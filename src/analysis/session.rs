@@ -316,6 +316,11 @@ pub(super) struct SessionHandoff {
     /// Chunks to emit before the session opens its file. They carry the
     /// session's track token and generation.
     pub(super) prelude: Vec<PrecomputedSpectrogramChunk>,
+    /// For a view the user moved, whose reset keeps the columns the UI's
+    /// ring holds of the track: where those columns end, in seconds, when
+    /// they run from where the session starts. The session decodes from
+    /// there first (see [`moved_view_backfill`]).
+    pub(super) ring_end_seconds: Option<f64>,
 }
 
 /// What the worker tells the analysis thread about its sessions: the
@@ -1281,6 +1286,7 @@ fn run_spectrogram_session(
     let SpectrogramWorkerCommand::NewTrack { handoff, .. } = initial_cmd else {
         return None;
     };
+    let ring_end_seconds = handoff.ring_end_seconds;
     // Emitted before the file opens, which can take a while.
     for chunk in std::mem::take(&mut handoff.prelude) {
         let _ = event_tx.send(AnalysisEvent::PrecomputedSpectrogramChunk(chunk));
@@ -1404,14 +1410,32 @@ fn run_spectrogram_session(
         hop_size,
         effective_hop,
     );
-    let backfill = if fills_from_left(view_anchor, !clear_history_on_reset) {
-        None
+    let backfill = if let Some(anchor) = view_anchor.filter(|_| !clear_history_on_reset) {
+        // The view as the session's will be, of the track's published
+        // frames.
+        let view = CenteredView::new(
+            widget_width,
+            zoom_level,
+            effective_rate,
+            track_length_out
+                .frames_of(path, effective_rate)
+                .map(|frames| {
+                    centered_view::decoded_end_column(frames, fft_size, zoom_level, effective_rate)
+                }),
+        );
+        moved_view_backfill(
+            display_mode,
+            start_column,
+            view.left_column(anchor) + view.window_columns(),
+            ring_end_seconds
+                .map(|seconds| stft_seek_grid(seconds, effective_rate, hop_size, effective_hop).0),
+        )
     } else {
         plan_backfill(display_mode, start_column, playhead_column)
     };
     // A centered session that starts left of its playhead, or of the middle
-    // of its view, decodes those columns first, unless it fills a view the
-    // user moved from the left.
+    // of its view, decodes those columns first; one of a view the user
+    // moved, the first its ring lacks.
     let first_column = backfill.map_or(start_column, |backfill| backfill.end);
     let (seek_frame, leading_silence) = centred_window_start(
         column_grid_frame(first_column, hop_size, effective_hop),
@@ -2416,12 +2440,15 @@ fn view_columns_reachable(session: &SpectrogramSessionState, view_seconds: f64) 
 
 /// Whether a centered session decodes on into the view centred on
 /// `view_seconds`: it decodes its columns in order, from its first, with no
-/// left of a view still to fill, and it has reached the view's left edge,
-/// which the UI's ring holds still, but not its right edge.
+/// left of a view still to fill but one the ring shows while it decodes the
+/// right, and it has reached the view's left edge, which the UI's ring
+/// holds still, but not its right edge.
 fn decodes_into_view(session: &SpectrogramSessionState, view_seconds: f64) -> bool {
     if session.display_mode != SpectrogramDisplayMode::Centered
         || session.timeline_of != ColumnTimeline::PlayingFile
-        || session.backfill.is_some()
+        || session
+            .backfill
+            .is_some_and(|backfill| !backfill.left_shown || backfill.resume.is_some())
         || session.source_reached_eof
     {
         return false;
@@ -2464,6 +2491,8 @@ fn decoded_columns_cover_view(session: &SpectrogramSessionState, position_second
     // The columns decoded left of the playhead a session started at, and
     // from there to the right.
     let (left_decoded_end, right_start) = match session.backfill {
+        // The ring shows the left.
+        Some(backfill) if backfill.left_shown => (backfill.end, backfill.end),
         Some(backfill) if backfill.resume.is_some() => (session.columns_produced, backfill.end),
         Some(backfill) => (backfill.next, backfill.end),
         None => (session.session_start_column, session.session_start_column),
@@ -2647,8 +2676,13 @@ fn handle_session_seek(
         session.effective_hop,
     );
     // The seek's reset keeps the columns the UI's ring holds of the track.
-    let backfill = if fills_from_left(view_anchor, true) {
-        None
+    let backfill = if view_anchor.is_some() {
+        moved_view_backfill(
+            session.display_mode,
+            new_column,
+            view_right_column(session),
+            ring_end_column(session, new_column),
+        )
     } else {
         plan_backfill(session.display_mode, new_column, playhead_column)
     };
@@ -2742,21 +2776,63 @@ struct Backfill {
     resume: Option<u64>,
     /// The right reached the end of the file.
     right_ended: bool,
+    /// The UI's ring shows the left already, of the session before, as
+    /// for a view moved on (see [`moved_view_backfill`]): a view there is
+    /// shown, and the session decodes the left again only after the right.
+    left_shown: bool,
 }
 
-/// Whether a centered session of a view the user moved, at
-/// `view_anchor`, decodes it from its left edge in order, rather than from
-/// its middle first: it does when the UI's ring keeps the columns of the
-/// track it holds (`ring_keeps_columns`), as across the refills and seeks
-/// of a pan. A pan uncovers one side of the view, and the ring shows the
-/// rest. Moved back in time, that side is the left, which the middle first
-/// leaves for last, after columns the view shows already: a drag that goes
-/// on moves the view again before any of it comes, and the view stays
-/// empty there, or fills in pieces, until the drag stops (#830). Moved on,
-/// the session decodes on into the view from the left. A view that follows
-/// the playhead has its playhead's columns first.
-fn fills_from_left(view_anchor: Option<f64>, ring_keeps_columns: bool) -> bool {
-    view_anchor.is_some() && ring_keeps_columns
+/// The backfill of a centered session, starting at `start_column`, of a
+/// view the user moved, whose reset keeps the columns the UI's ring holds
+/// of the track, as across the refills and seeks of a pan: it decodes the
+/// first column the ring lacks first. A pan uncovers one side of the view,
+/// and the ring shows the rest. Moved back in time, the ring lacks the
+/// columns from where the session starts on, and the session decodes them
+/// in order (`ring_end_column` is `None`). Moved on, the ring holds them up
+/// to `ring_end_column`, and the session decodes on from there, the right
+/// the pan uncovered, and the left after it. From the middle of the view,
+/// the side a pan uncovers would come last, after columns the view shows
+/// already: a drag that goes on moves the view again before any of it
+/// comes, and the view stays empty there, or fills in pieces, until the
+/// drag stops (#830). A ring that holds the view up to its right edge,
+/// `view_right_column`, or past it lacks none of it: the session decodes
+/// in order.
+fn moved_view_backfill(
+    display_mode: SpectrogramDisplayMode,
+    start_column: u64,
+    view_right_column: u64,
+    ring_end_column: Option<u64>,
+) -> Option<Backfill> {
+    ring_end_column
+        .filter(|&end| end < view_right_column)
+        .and_then(|end| plan_backfill(display_mode, start_column, end))
+        .map(|backfill| Backfill {
+            left_shown: true,
+            ..backfill
+        })
+}
+
+/// Where the columns the UI's ring holds of a session's track, from
+/// `start_column` on, end: what the session has sent from where it
+/// started, as far as the ring keeps it. `None` when the ring lacks the
+/// column at `start_column`.
+fn ring_end_column(session: &SpectrogramSessionState, start_column: u64) -> Option<u64> {
+    // Sent up to the right it decoded before it went on with the left, or
+    // up to the chunk it has not sent, which a seek drops.
+    let frontier = session
+        .backfill
+        .and_then(|backfill| backfill.resume)
+        .unwrap_or(session.chunk_start_index);
+    // From its playhead on, while the left it has still to decode is not
+    // shown.
+    let sent_from = match session.backfill {
+        Some(backfill) if !backfill.left_shown => backfill.end,
+        _ => session.session_start_column,
+    };
+    let held_start = sent_from.max(frontier.saturating_sub(buffer_limits(session).capacity));
+    (held_start..frontier)
+        .contains(&start_column)
+        .then_some(frontier)
 }
 
 /// The backfill of a session in `display_mode` whose columns start at
@@ -2773,6 +2849,7 @@ fn plan_backfill(
         end: playhead_column,
         resume: None,
         right_ended: false,
+        left_shown: false,
     })
 }
 
@@ -2902,6 +2979,7 @@ fn step_backfill(
                 end,
                 resume: None,
                 right_ended,
+                left_shown: false,
             });
         }
     }
@@ -3865,6 +3943,7 @@ mod tests {
             end: 1_000,
             resume: Some(2_000),
             right_ended: false,
+            left_shown: false,
         });
         let start = std::time::Instant::now();
         for _ in 0..3 {
@@ -5222,7 +5301,7 @@ mod tests {
     }
 
     #[test]
-    fn a_seek_for_a_moved_view_decodes_the_view_from_its_left_edge() {
+    fn a_seek_for_a_moved_view_decodes_first_the_columns_its_ring_lacks() {
         // 31 s.
         let path =
             super::super::waveform_window::tests::write_test_wave(&vec![0; 1_488_000], 48_000, 1);
@@ -5268,8 +5347,97 @@ mod tests {
             .expect("the left of the view comes after");
         assert_eq!(backfill.end, f64_to_u64_saturating(20.0 * 46.875));
         assert_eq!(following.columns_produced, backfill.end);
+
+        // A view moved on, whose start is in the columns the session sent
+        // from 2 s up to 25 s, has the columns its ring lacks first: on
+        // from 25 s, not those it has not sent, which the seek drops, and
+        // the left after them.
+        let (mut source, ..) = open_audio_file(&path).expect("open the fixture");
+        let mut moved_on = centered_session_behind(5.0);
+        moved_on.session_start_column = 94;
+        moved_on.chunk_start_index = 1_172;
+        moved_on.columns_produced = 1_200;
+        moved_on.view_anchor = Some(20.0);
+        handle_session_seek(&mut moved_on, 5.0, &mut source, &events, &reports)
+            .expect("the seek applies");
+        let backfill = moved_on.backfill.expect("the left of the view comes after");
+        assert_eq!(backfill.end, 1_172);
+        assert_eq!(backfill.next, moved_on.session_start_column);
+        assert_eq!(moved_on.columns_produced, 1_172);
         drop(source);
         std::fs::remove_file(path).expect("remove fixture");
+    }
+
+    /// A view moved on further while its session decodes the right the
+    /// pan before uncovered, left of where it resumes: the ring shows the
+    /// left of that session, so the view needs no seek, which would drop
+    /// what the session is decoding. The left a session that started at
+    /// its playhead has still to decode is not shown: a view there seeks.
+    #[test]
+    fn a_view_moved_on_over_the_left_its_ring_shows_needs_no_seek() {
+        let mut session = centered_session_behind(5.0);
+        session.session_start_column = 94;
+        session.columns_produced = 1_300;
+        session.chunk_start_index = 1_300;
+        session.backfill = Some(Backfill {
+            next: 94,
+            end: 1_172,
+            resume: None,
+            right_ended: false,
+            left_shown: true,
+        });
+        // Its middle, 1031, is left of the split.
+        set_view_anchor(&mut session, Some(22.0));
+        assert!(matches!(
+            apply_view_move(&mut session),
+            SessionAction::Continue
+        ));
+        // Nor does the session take the left it has not sent as held.
+        assert_eq!(ring_end_column(&session, 500), Some(1_300));
+        // Further on, the right it decodes has reached the left of the view
+        // but not its middle, 1500: it decodes on into it.
+        set_view_anchor(&mut session, Some(32.0));
+        assert!(matches!(
+            apply_view_move(&mut session),
+            SessionAction::Continue
+        ));
+        set_view_anchor(&mut session, Some(22.0));
+
+        session.backfill = Some(Backfill {
+            left_shown: false,
+            ..session.backfill.expect("a backfill")
+        });
+        assert!(matches!(
+            apply_view_move(&mut session),
+            SessionAction::SeekRequired { .. }
+        ));
+        assert_eq!(ring_end_column(&session, 500), None);
+        assert_eq!(ring_end_column(&session, 1_200), Some(1_300));
+    }
+
+    /// A ring that holds a moved view up to its right edge, or past it,
+    /// lacks none of it, and a column it would hold past the view, as of a
+    /// count published before a change of zoom or track, is not one to
+    /// seek to: the session decodes the view in order.
+    #[test]
+    fn a_moved_view_its_ring_holds_to_the_right_edge_is_decoded_in_order() {
+        let centered = SpectrogramDisplayMode::Centered;
+        assert_eq!(moved_view_backfill(centered, 100, 1_000, Some(1_000)), None);
+        assert_eq!(
+            moved_view_backfill(centered, 100, 1_000, Some(90_000)),
+            None
+        );
+        assert_eq!(moved_view_backfill(centered, 100, 1_000, None), None);
+        assert_eq!(
+            moved_view_backfill(centered, 100, 1_000, Some(600)),
+            Some(Backfill {
+                next: 100,
+                end: 600,
+                resume: None,
+                right_ended: false,
+                left_shown: true,
+            })
+        );
     }
 
     #[test]
@@ -9960,6 +10128,7 @@ mod tests {
                 end: 100 + MIN_BACKFILL_COLUMNS,
                 resume: None,
                 right_ended: false,
+                left_shown: false,
             })
         );
         // Rolling views show history in the order it arrives.
@@ -9987,6 +10156,7 @@ mod tests {
             end: 400,
             resume: Some(900),
             right_ended: false,
+            left_shown: false,
         });
         assert_eq!(decoded_frontier(&session), 900);
         let (events, event_rx) = unbounded();
@@ -10121,6 +10291,7 @@ mod tests {
                 end: playhead,
                 resume: Some(column_at(560.0)),
                 right_ended: false,
+                left_shown: false,
             });
             session
         };
@@ -10148,6 +10319,7 @@ mod tests {
                 end: playhead,
                 resume: None,
                 right_ended: false,
+                left_shown: false,
             });
             session
         };

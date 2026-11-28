@@ -1608,6 +1608,7 @@ impl AnalysisRuntimeState {
                 handoff: SessionHandoff {
                     finalize_previous: true,
                     prelude: staged,
+                    ..SessionHandoff::default()
                 },
                 ..SessionStart::default()
             },
@@ -2099,6 +2100,28 @@ impl AnalysisRuntimeState {
         }
     }
 
+    /// Where the columns of the active track that the UI's ring holds from
+    /// `start_seconds` on end, in seconds: what the live session has
+    /// decoded from where it started, as far as the ring keeps it. `None`
+    /// when the ring lacks the column at `start_seconds`, or the rate is not
+    /// known yet.
+    fn centered_ring_end_seconds(
+        &self,
+        start_seconds: f64,
+        ctx: &AnalysisContext<'_>,
+    ) -> Option<f64> {
+        let cols_per_second = self.current_centered_cols_per_second()?;
+        let produced = ctx
+            .spectrogram_decode_columns_produced
+            .load(Ordering::Relaxed);
+        // Column-to-seconds conversion only needs approximate
+        // floating-point precision: the session puts it on its grid.
+        #[allow(clippy::cast_precision_loss)]
+        let end_seconds = produced as f64 / cols_per_second;
+        (self.centered_retained_start_seconds(ctx) <= start_seconds && start_seconds < end_seconds)
+            .then_some(end_seconds)
+    }
+
     /// Compute the pre-decode margin for centered mode: how many seconds
     /// before the playhead to start decoding.  Based on the actual widget
     /// width, sample rate, zoom level, plus a small buffer.
@@ -2385,6 +2408,18 @@ impl AnalysisRuntimeState {
         };
         let view_seconds = self.spectrogram_view_anchor.unwrap_or(position_seconds);
         let start = self.spectrogram_restart_start_seconds(view_seconds, ctx);
+        // A moved view's session decodes the columns the ring lacks first.
+        // Not when the spectral stream is full: the chunks waiting there,
+        // which the frontier counts, are of a session the new one makes
+        // stale, and never reach the ring.
+        let ring_end_seconds = if keeps_columns
+            && self.spectrogram_view_anchor.is_some()
+            && !ctx.event_tx.spectral_backpressured()
+        {
+            self.centered_ring_end_seconds(start, ctx)
+        } else {
+            None
+        };
         self.start_session(
             SessionStart {
                 start_seconds: start,
@@ -2393,6 +2428,7 @@ impl AnalysisRuntimeState {
                 clear_history_on_reset: !keeps_columns,
                 handoff: SessionHandoff {
                     prelude: vec![clear_ring],
+                    ring_end_seconds,
                     ..SessionHandoff::default()
                 },
                 ..SessionStart::default()
@@ -3919,6 +3955,15 @@ mod tests {
                 .find(|&&(first, last)| first < right && last >= right)
                 .map_or(right, |&(first, _)| first)
         }
+
+        /// Where the held columns from `left` end: the start of what a view
+        /// starting at `left` lacks of them on its right.
+        fn end_of_run_from(&self, left: u64) -> u64 {
+            self.spans
+                .iter()
+                .find(|&&(first, last)| first <= left && last > left)
+                .map_or(left, |&(_, last)| last)
+        }
     }
 
     /// An engine as [`moved_view_engine_on`] makes, `width` pixels wide.
@@ -3942,98 +3987,139 @@ mod tests {
         (engine, events)
     }
 
-    /// A middle-drag that pans a centered view back in time, across several
-    /// of its sessions' windows, in the pane and in the wider full-screen
-    /// view: each time it moves the view, the columns it uncovers come
-    /// first, before any of those the view shows already is decoded again,
-    /// so that the view fills while the drag goes on, from its columns'
-    /// side (#830).
-    #[test]
-    fn a_pan_back_decodes_the_columns_it_uncovers_first() {
+    /// Drags a centered view `width` pixels wide from `from` seconds of a
+    /// 400 s track, `step` seconds a move (later in time for a positive
+    /// one), `steps` times, past where its sessions' windows end: each time
+    /// a move uncovers columns of the view and a session is reset for it,
+    /// the columns it uncovers come first, before any of those the view
+    /// shows already is decoded again, so that the view fills while the
+    /// drag goes on, from the side the drag uncovers.
+    fn pan_decodes_the_columns_it_uncovers_first(width: u32, from: f64, step: f64, steps: i32) {
         // 8 kHz at zoom 1: 46.78 columns a second.
-        for (width, steps) in [(1_165_u32, 24_i32), (3_440, 64)] {
-            let path = write_engine_test_wave(400, 8_000);
-            let (engine, events) = moved_view_engine_of_width(&path, width);
-            let half = f64::from(width) * 171.0 / 8_000.0 / 2.0;
-            let view = |center: f64| {
-                (
-                    moved_view_column(center - half),
-                    moved_view_column(center + half),
-                )
-            };
-            let mut held = HeldColumns::default();
-            // Takes the chunks until the view centred on `center` is held,
-            // and returns the columns of the view that came before it was,
-            // of every session from the first reset on: none of them are of
-            // those the view held already (from `held_from` on).
-            let fill = |held: &mut HeldColumns, center: f64, held_from: Option<u64>| {
-                let (left, right) = view(center);
-                let deadline = std::time::Instant::now() + Duration::from_secs(30);
-                let mut reset_seen = false;
-                while !held.covers(left, right) {
-                    let wait = deadline.saturating_duration_since(std::time::Instant::now());
-                    let chunk = match events.recv_timeout(wait) {
-                        Ok(AnalysisEvent::PrecomputedSpectrogramChunk(chunk)) => chunk,
-                        Ok(AnalysisEvent::WorkerFailed(error)) => panic!("{error}"),
-                        Ok(_) => continue,
-                        Err(error) => panic!(
-                            "width {width}: the view at {center} s was not filled: {error}; \
-                             held {:?}",
-                            held.spans
-                        ),
-                    };
-                    // The UI drops the columns of a session older than the
-                    // newest, and the analysis thread's own reset.
-                    if chunk.generation == 0 || chunk.generation < held.generation {
-                        continue;
-                    }
-                    held.generation = chunk.generation;
-                    if chunk.buffer_reset && chunk.bins_per_column > 0 {
-                        reset_seen = true;
-                    }
-                    if chunk.column_count == 0 {
-                        continue;
-                    }
-                    let first = u64::from(chunk.start_column_index);
-                    let end = first + u64::from(chunk.column_count);
-                    if let Some(held_from) = held_from.filter(|_| reset_seen) {
-                        assert!(
-                            first < held_from,
-                            "width {width}: the view at {center} s, which lacks the columns \
-                             {left}..{held_from}, was sent {first}..{end} of those it shows \
-                             first; held {:?}",
-                            held.spans
-                        );
-                    }
-                    held.add(first, end);
+        let path = write_engine_test_wave(400, 8_000);
+        let (engine, events) = moved_view_engine_of_width(&path, width);
+        let half = f64::from(width) * 171.0 / 8_000.0 / 2.0;
+        let view = |center: f64| {
+            (
+                moved_view_column(center - half),
+                moved_view_column(center + half),
+            )
+        };
+        let mut held = HeldColumns::default();
+        let mut resets_for_uncovered = 0;
+        // Takes the chunks until the view centred on `center` is held. Of
+        // every session from the first reset on, while the view lacks the
+        // columns `gap`, none may lie wholly on the side of the gap that
+        // the view held already: left of it after a move on, right of it
+        // after a move back.
+        let mut fill = |held: &mut HeldColumns, center: f64, gap: Option<(u64, u64)>| {
+            let (left, right) = view(center);
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            let mut reset_seen = false;
+            while !held.covers(left, right) {
+                let wait = deadline.saturating_duration_since(std::time::Instant::now());
+                let chunk = match events.recv_timeout(wait) {
+                    Ok(AnalysisEvent::PrecomputedSpectrogramChunk(chunk)) => chunk,
+                    Ok(AnalysisEvent::WorkerFailed(error)) => panic!("{error}"),
+                    Ok(_) => continue,
+                    Err(error) => panic!(
+                        "width {width}: the view at {center} s was not filled: {error}; \
+                         held {:?}",
+                        held.spans
+                    ),
+                };
+                // The UI drops the columns of a session older than the
+                // newest, and the analysis thread's own reset.
+                if chunk.generation == 0 || chunk.generation < held.generation {
+                    continue;
                 }
-                // The uncovered columns came of a session reset for the view.
-                assert!(
-                    held_from.is_none() || reset_seen,
-                    "width {width}: the view at {center} s filled without a reset"
-                );
-            };
-            // The view moved to 300 s, then dragged back to before 300 s
-            // less two full-screen views, 2.5 s a move: past where each
-            // session starts, 2 s left of its view.
+                held.generation = chunk.generation;
+                if chunk.buffer_reset && chunk.bins_per_column > 0 {
+                    reset_seen = true;
+                }
+                if chunk.column_count == 0 {
+                    continue;
+                }
+                let first = u64::from(chunk.start_column_index);
+                let end = first + u64::from(chunk.column_count);
+                if let Some((gap_first, gap_end)) = gap.filter(|_| reset_seen) {
+                    let held_side = if step > 0.0 {
+                        end <= gap_first
+                    } else {
+                        first >= gap_end
+                    };
+                    assert!(
+                        !held_side,
+                        "width {width}: the view at {center} s, which lacks the columns \
+                         {gap_first}..{gap_end}, was sent {first}..{end} of those it shows \
+                         first; held {:?}",
+                        held.spans
+                    );
+                }
+                held.add(first, end);
+            }
+            // A move back uncovers columns left of where the session
+            // starts, and only a reset brings them.
+            assert!(
+                step > 0.0 || gap.is_none() || reset_seen,
+                "width {width}: the view at {center} s filled without a reset"
+            );
+            if gap.is_some() && reset_seen {
+                resets_for_uncovered += 1;
+            }
+        };
+        engine.command(AnalysisCommand::SetSpectrogramViewAnchor {
+            track_token: 1,
+            center_seconds: Some(from),
+        });
+        fill(&mut held, from, None);
+        for move_index in 1..=steps {
+            let center = step.mul_add(f64::from(move_index), from);
             engine.command(AnalysisCommand::SetSpectrogramViewAnchor {
                 track_token: 1,
-                center_seconds: Some(300.0),
+                center_seconds: Some(center),
             });
-            fill(&mut held, 300.0, None);
-            for step in 1..=steps {
-                let center = 300.0 - 2.5 * f64::from(step);
-                engine.command(AnalysisCommand::SetSpectrogramViewAnchor {
-                    track_token: 1,
-                    center_seconds: Some(center),
-                });
-                let (left, right) = view(center);
-                let held_from = held.start_of_run_to(right);
-                fill(&mut held, center, (held_from > left).then_some(held_from));
+            let (left, right) = view(center);
+            let gap = if step > 0.0 {
+                Some((held.end_of_run_from(left), right))
+            } else {
+                Some((left, held.start_of_run_to(right)))
             }
-            drop(engine);
-            std::fs::remove_file(path).expect("remove fixture");
+            .filter(|(gap_first, gap_end)| gap_first < gap_end);
+            fill(&mut held, center, gap);
         }
+        // The drag reset its sessions for views it uncovered.
+        assert!(
+            resets_for_uncovered > 0,
+            "width {width}: no move reset a session for columns it uncovered"
+        );
+        drop(engine);
+        std::fs::remove_file(path).expect("remove fixture");
+    }
+
+    /// A middle-drag that pans a centered view back in time, across several
+    /// of its sessions' windows, in the pane and in the wider full-screen
+    /// view: each time it moves the view, the columns it uncovers on the
+    /// left come first, so that the view fills while the drag goes on, from
+    /// its columns' side (#830).
+    #[test]
+    fn a_pan_back_decodes_the_columns_it_uncovers_first() {
+        // From 300 s to before 300 s less two full-screen views, 2.5 s a
+        // move: past where each session starts, 2 s left of its view.
+        pan_decodes_the_columns_it_uncovers_first(1_165, 300.0, -2.5, 24);
+        pan_decodes_the_columns_it_uncovers_first(3_440, 300.0, -2.5, 64);
+    }
+
+    /// The mirror of [`a_pan_back_decodes_the_columns_it_uncovers_first`]:
+    /// a drag on, later in time, uncovers the right of the view, and those
+    /// columns come first, not after the left and the middle that the UI's
+    /// ring shows still.
+    #[test]
+    fn a_pan_on_decodes_the_columns_it_uncovers_first() {
+        // From 100 s to past 100 s and two full-screen views, 2.5 s a move:
+        // past where each session's window ends.
+        pan_decodes_the_columns_it_uncovers_first(1_165, 100.0, 2.5, 24);
+        pan_decodes_the_columns_it_uncovers_first(3_440, 100.0, 2.5, 64);
     }
 
     /// The channels of an analysis thread's state under test, at its
@@ -4194,6 +4280,61 @@ mod tests {
         }
     }
 
+    /// A restart for a view the user moved tells the session where the
+    /// columns the UI's ring holds from its start on end, so that it
+    /// decodes those the ring lacks first: after a move on, the right of
+    /// the view; after a move back, nothing, as the ring lacks the columns
+    /// from the session's start on (#830).
+    #[test]
+    fn a_restart_for_a_moved_view_hands_on_where_the_rings_columns_end() {
+        // 46.875 columns a second at 48 kHz. The session sent its columns
+        // from 60 s to 180 s, and the ring keeps them.
+        let ring_end_of = |center: f64, produced: u64, full: bool| {
+            let harness = AnchorHarness::new();
+            let mut state = centered_state_at_10_seconds();
+            state.snapshot.sample_rate_hz = 48_000;
+            state.spectrogram_session_start = 60.0;
+            harness
+                .spectrogram_decode_columns_produced
+                .store(produced, Ordering::Relaxed);
+            let backpressured = Backpressured(harness.event_tx.clone());
+            let ctx = AnalysisContext {
+                event_tx: if full {
+                    &backpressured
+                } else {
+                    &harness.event_tx
+                },
+                ..harness.ctx()
+            };
+            state.handle_command(anchor(3, Some(center)), &ctx);
+            let sent = harness.sent();
+            let [SpectrogramWorkerCommand::NewTrack {
+                start_seconds,
+                clear_history_on_reset: false,
+                handoff,
+                ..
+            }] = sent.as_slice()
+            else {
+                panic!("no restart for {center}: {sent:?}");
+            };
+            (*start_seconds, handoff.ring_end_seconds)
+        };
+        let ring_end = |center: f64, produced: u64| ring_end_of(center, produced, false);
+        // Moved on past the session's window: it starts 22.48 s left of
+        // the view's middle, in the columns the ring holds.
+        let (start, end) = ring_end(170.0, 8_438);
+        assert!((start - 147.52).abs() < 0.05, "{start}");
+        let end = end.expect("the ring holds the columns from the start");
+        assert!((end - 180.0).abs() < 0.05, "{end}");
+        // Further on than the ring holds: from the session's start on.
+        assert_eq!(ring_end(210.0, 8_438).1, None);
+        // Moved back before the session's start.
+        assert_eq!(ring_end(30.0, 8_438).1, None);
+        // With the spectral stream full, the chunks waiting there, which
+        // the count has, never reach the ring.
+        assert_eq!(ring_end_of(170.0, 8_438, true).1, None);
+    }
+
     #[test]
     fn a_refill_clears_the_columns_unless_they_are_the_tracks_own() {
         type Prepare = fn(&mut AnalysisRuntimeState);
@@ -4242,6 +4383,8 @@ mod tests {
                 panic!("{name}: no restart: {sent:?}");
             };
             assert_eq!(*clear_history_on_reset, !keeps, "{name}");
+            // A ring that is cleared holds no columns to decode on from.
+            assert!(keeps || handoff.ring_end_seconds.is_none(), "{name}");
             assert!(
                 matches!(handoff.prelude.as_slice(), [chunk]
                     if chunk.buffer_reset && chunk.clear_history != keeps),
