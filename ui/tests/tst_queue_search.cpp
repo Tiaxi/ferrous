@@ -2,8 +2,9 @@
 
 // Find in Queue (#814): the results model, a view of the queue's rows that
 // follows them through the queue's edits, and the palette's rows and keys:
-// Enter plays the row found without replacing the queue, Ctrl+Enter marks
-// it to play next, Alt+Enter shows it in the queue, and Esc closes.
+// Enter plays the row found without replacing the queue, Shift+Enter or
+// Ctrl+Enter marks it to play next, Alt+Enter shows it in the queue, and
+// Esc closes.
 
 #include <QApplication>
 #include <QQmlComponent>
@@ -244,6 +245,7 @@ private slots:
     void paletteSearchesOnlyWhileOpenAndShowsRowsInQueueOrder();
     void enterPlaysTheRowFoundAndCloses();
     void ctrlEnterMarksTheRowToPlayNextAndStaysOpen();
+    void shiftEnterMarksTheRowToPlayNextAsInTheLibrary();
     void altEnterShowsTheRowInTheQueue();
     void keysPressedDuringASearchActOnItsResults();
     void thePlayingRowIsMarkedNotOtherRowsOfItsFile();
@@ -384,7 +386,7 @@ void QueueSearchTest::paletteSearchesOnlyWhileOpenAndShowsRowsInQueueOrder() {
     QCOMPARE(textOf(rows[0], QStringLiteral("queueSearchResultPlace")), QStringLiteral("2"));
     QCOMPARE(textOf(rows[1], QStringLiteral("queueSearchResultPlace")), QStringLiteral("4"));
     QCOMPARE(harness.selected(), 0);
-    QCOMPARE(harness.hints(), (QStringList{QStringLiteral("Enter Play"), QStringLiteral("Ctrl+Enter Play Next"),
+    QCOMPARE(harness.hints(), (QStringList{QStringLiteral("Enter Play"), QStringLiteral("Shift+Enter Play Next"),
                                            QStringLiteral("Alt+Enter Show in Queue"), QStringLiteral("Esc Close")}));
     // Matches in the title are semibold.
     bool semibold = false;
@@ -458,13 +460,53 @@ void QueueSearchTest::ctrlEnterMarksTheRowToPlayNextAndStaysOpen() {
     harness.queue.setPlayNext({1});
     QTRY_COMPARE(textOf(harness.rows().value(1), QStringLiteral("queueSearchResultPlayNext")), QStringLiteral("1"));
     QCOMPARE(harness.rows().value(1)->property("playNextText").toString(), QStringLiteral("plays next, number 1"));
-    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Ctrl+Enter Don’t Play Next")));
+    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Don’t Play Next")));
     QTest::keyClick(harness.window, Qt::Key_Return, Qt::ControlModifier);
     QCOMPARE(harness.takeCommands(), QStringLiteral("play next 1"));
     // The keypad's Enter too.
     QTest::keyClick(harness.window, Qt::Key_Enter, Qt::ControlModifier | Qt::KeypadModifier);
     QCOMPARE(harness.takeCommands(), QStringLiteral("play next 1"));
     QVERIFY(harness.dialog->property("visible").toBool());
+}
+
+// Shift+Enter is Play Next's key, as in the library and global search
+// (#829): it marks the row, or unmarks it, as Ctrl+Enter does, and the
+// hints name it. Shift with Meta does nothing rather than play the row.
+void QueueSearchTest::shiftEnterMarksTheRowToPlayNextAsInTheLibrary() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    harness.queue.setRows(queueOf({QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma")}));
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("a"), {0, 1, 2});
+    QTRY_COMPARE(harness.rows().size(), 3);
+    QTest::keyClick(harness.window, Qt::Key_Down);
+    QTest::keyClick(harness.window, Qt::Key_Return, Qt::ShiftModifier);
+    QCOMPARE(harness.takeCommands(), QStringLiteral("play next 1"));
+    QVERIFY(harness.dialog->property("visible").toBool());
+
+    // Marked, the hints offer to unmark it, and Shift+Enter does.
+    harness.queue.setPlayNext({1});
+    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Don’t Play Next")));
+    QTest::keyClick(harness.window, Qt::Key_Return, Qt::ShiftModifier);
+    QCOMPARE(harness.takeCommands(), QStringLiteral("play next 1"));
+    // The keypad's Enter too.
+    QTest::keyClick(harness.window, Qt::Key_Enter, Qt::ShiftModifier | Qt::KeypadModifier);
+    QCOMPARE(harness.takeCommands(), QStringLiteral("play next 1"));
+    // Shift with Meta neither marks nor plays the row.
+    QTest::keyClick(harness.window, Qt::Key_Return, Qt::ShiftModifier | Qt::MetaModifier);
+    QTest::keyClick(harness.window, Qt::Key_Enter, Qt::ShiftModifier | Qt::MetaModifier | Qt::KeypadModifier);
+    QVERIFY(harness.takeCommands().isEmpty());
+    QVERIFY(harness.dialog->property("visible").toBool());
+
+    // The menu's Play Next and the help name Shift+Enter, not Ctrl+Enter.
+    QObject *playNextItem = harness.dialog->findChild<QObject *>(QStringLiteral("queueSearchPlayNextItem"));
+    QVERIFY(playNextItem != nullptr);
+    QCOMPARE(playNextItem->property("keyHint").toString(), QStringLiteral("Shift+Enter"));
+    QCOMPARE(playNextItem->property("text").toString(), QStringLiteral("Don’t Play Next"));
+    const QString help = harness.dialog->property("helpText").toString();
+    QVERIFY2(help.contains(QStringLiteral("Shift+Enter: play next")), qPrintable(help));
+    QVERIFY2(!help.contains(QStringLiteral("Ctrl+Enter")), qPrintable(help));
 }
 
 void QueueSearchTest::altEnterShowsTheRowInTheQueue() {
@@ -491,7 +533,8 @@ void QueueSearchTest::altEnterShowsTheRowInTheQueue() {
 }
 
 // Enter pressed while the search for the query as typed runs plays the
-// first row it finds, never a row of the older query's results (#723).
+// first row it finds, never a row of the older query's results (#723), and
+// Shift+Enter marks that row to play next (#829).
 void QueueSearchTest::keysPressedDuringASearchActOnItsResults() {
     Harness harness;
     QString error;
@@ -507,6 +550,27 @@ void QueueSearchTest::keysPressedDuringASearchActOnItsResults() {
     harness.results.setRows({2});
     harness.bridge->setProperty("queueSearchBusy", false);
     QCOMPARE(harness.takeCommands(), QStringLiteral("jump to 2"));
+    QTRY_VERIFY(!harness.dialog->property("visible").toBool());
+
+    // Shift+Enter waits for the results as Ctrl+Enter does, marks the row
+    // they find, and leaves the palette open.
+    QVERIFY(harness.open());
+    harness.bridge->setProperty("queueSearchBusy", true);
+    harness.field()->setProperty("text", QStringLiteral("beta"));
+    QTest::keyClick(harness.window, Qt::Key_Return, Qt::ShiftModifier);
+    QVERIFY(harness.takeCommands().isEmpty());
+    harness.results.setRows({1});
+    harness.bridge->setProperty("queueSearchBusy", false);
+    QCOMPARE(harness.takeCommands(), QStringLiteral("play next 1"));
+    QVERIFY(harness.dialog->property("visible").toBool());
+    // Shift with Meta holds nothing for the results.
+    harness.bridge->setProperty("queueSearchBusy", true);
+    harness.field()->setProperty("text", QStringLiteral("gamma"));
+    QTest::keyClick(harness.window, Qt::Key_Return, Qt::ShiftModifier | Qt::MetaModifier);
+    harness.results.setRows({2});
+    harness.bridge->setProperty("queueSearchBusy", false);
+    QVERIFY(harness.takeCommands().isEmpty());
+    QTest::keyClick(harness.window, Qt::Key_Escape);
     QTRY_VERIFY(!harness.dialog->property("visible").toBool());
 
     // Editing the query drops the held key.

@@ -9,8 +9,9 @@ import "../components" as Components
 // Find in Queue (#814), in global search's frame
 // (Components.SearchPalette), for the queue alone. The results are queue
 // rows in queue order, each with its place in the queue; Enter plays the
-// row without replacing the queue, Ctrl+Enter marks it to play next, and
-// Alt+Enter shows it in the queue. The queue's selection and scroll stay
+// row without replacing the queue, Shift+Enter (or Ctrl+Enter) marks it to
+// play next, as in the library and global search, and Alt+Enter shows it
+// in the queue. The queue's selection and scroll stay
 // as they are until one of them acts.
 Components.SearchPalette {
     id: root
@@ -44,7 +45,7 @@ Components.SearchPalette {
         + 'composer: · conductor: · performer: · label: · comment: · lyrics:\n'
         + 'root: · path: · track: · disc:\n\n'
         + I18n.i18nc("@info search help",
-            "Up/Down: select · Page Up/Down: move by page\nEnter: play · Ctrl+Enter: play next · Alt+Enter: show in the queue\nCtrl+F: edit the query · Esc: close")
+            "Up/Down: select · Page Up/Down: move by page\nEnter: play · Shift+Enter: play next · Alt+Enter: show in the queue\nCtrl+F: edit the query · Esc: close")
     // The place in the queue before the lead, right-aligned in a column as
     // wide as the queue's largest place, in tabular figures, as the
     // queue's own column; the lead and the title after it.
@@ -57,9 +58,9 @@ Components.SearchPalette {
 
     // The selected result; -1 for none.
     property int selectedIndex: -1
-    // What Enter, Ctrl+Enter or Alt+Enter pressed while the rows were not
-    // yet the results of the query as typed does once they are:
-    // "play", "playNext" or "show", as in global search (#723).
+    // What Enter, Shift+Enter, Ctrl+Enter or Alt+Enter pressed while the
+    // rows were not yet the results of the query as typed does once they
+    // are: "play", "playNext" or "show", as in global search (#723).
     property string pendingAction: ""
     // Counts the rows' changes, for what reads the selected row's data.
     property int rowsRevision: 0
@@ -148,8 +149,8 @@ Components.SearchPalette {
         root.uiBridge.jumpToQueueRow(row)
         root.close()
     }
-    // Ctrl+Enter: mark the row to play next, or unmark it; the palette
-    // stays open for more, as global search's Add to Queue.
+    // Shift+Enter or Ctrl+Enter: mark the row to play next, or unmark it;
+    // the palette stays open for more, as global search's Add to Queue.
     function togglePlayNextOfSelection() {
         if (root.deferUntilRowsMatchQuery("playNext")) return
         const row = root.selectedQueueRow()
@@ -173,7 +174,11 @@ Components.SearchPalette {
         } else if (enterKey) {
             if (event.modifiers & Qt.AltModifier) root.showSelectionInQueue()
             else if (event.modifiers & Qt.ControlModifier) root.togglePlayNextOfSelection()
-            else root.playSelection()
+            // Play Next takes Shift alone, as in global search; Shift with
+            // Meta does nothing, rather than play the row.
+            else if (event.modifiers & Qt.ShiftModifier) {
+                if ((event.modifiers & ~Qt.KeypadModifier) === Qt.ShiftModifier) root.togglePlayNextOfSelection()
+            } else root.playSelection()
         } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
             root.pendingAction = ""
             root.moveSelection(event.key === Qt.Key_Down ? 1 : -1, true)
@@ -265,13 +270,13 @@ Components.SearchPalette {
     // The selected row's data, for the key hints and the menu.
     readonly property var selectedRow: root.rowsRevision >= 0 && root.selectedIndex >= 0 && root.resultsModel
         && root.selectedIndex < root.rowCount ? root.resultsModel.rowDataAt(root.selectedIndex) : null
-    // Whether Ctrl+Enter unmarks the selected row rather than marking it.
+    // Whether Shift+Enter unmarks the selected row rather than marking it.
     readonly property bool selectedPlaysNext: !!root.selectedRow && (root.selectedRow.playNext || 0) > 0
     function hintsFor(withResult) {
         if (!withResult) return root.keyHintsWith([])
         return root.keyHintsWith([
             { key: I18n.i18nc("@info:shortcut key name", "Enter"), action: I18n.i18nc("@info:shortcut action", "Play") },
-            { key: I18n.i18nc("@info:shortcut key name", "Ctrl+Enter"),
+            { key: I18n.i18nc("@info:shortcut key name", "Shift+Enter"),
               action: root.selectedPlaysNext ? I18n.i18nc("@info:shortcut action", "Don’t Play Next")
                                              : I18n.i18nc("@info:shortcut action", "Play Next") },
             { key: I18n.i18nc("@info:shortcut key name", "Alt+Enter"), action: I18n.i18nc("@info:shortcut action", "Show in Queue") }
@@ -495,7 +500,7 @@ Components.SearchPalette {
             text: root.selectedPlaysNext ? I18n.i18nc("@action:inmenu", "Don’t Play Next")
                                          : I18n.i18nc("@action:inmenu", "Play Next")
             icon.name: "go-next"
-            keyHint: I18n.i18nc("@info:shortcut key name", "Ctrl+Enter")
+            keyHint: I18n.i18nc("@info:shortcut key name", "Shift+Enter")
             onTriggered: root.togglePlayNextOfSelection()
         }
         MenuSeparator {}
