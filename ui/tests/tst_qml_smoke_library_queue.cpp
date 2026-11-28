@@ -36,6 +36,7 @@ private slots:
     void librarySelectionFollowsItsRowsThroughTreeUpdates();
     void playingALibrarySelectionSendsOneBatch();
     void ctrlEnterAddsTheLibrarySelectionToTheQueue();
+    void shiftEnterMarksTheLibrarySelectionToPlayNext();
     void revealKeyExpandsADeepKeyInOneCall();
     void revealKeyWaitsForRowsTheBackendHasNotSentWithoutTimers();
     void revealKeyOpensTheCollapsedLibraryFolderOfTheRow();
@@ -2712,6 +2713,7 @@ Item {
     property alias viewRef: view
     property var played: []
     property var appended: []
+    property var playedNext: []
     property var inserted: []
     property var insertedRows: []
     property bool lastAccepted: false
@@ -2729,6 +2731,7 @@ Item {
     function playSelection() { controller.playSelection() }
     function appendSelection() { controller.appendSelection() }
     function playRow(row) { controller.playRowItems(testLibraryModel.rowDataForRow(row)) }
+    function playNextRow(row) { controller.playNextRowItems(testLibraryModel.rowDataForRow(row)) }
     function insertRow(row, at) {
         controller.insertRowItems(testLibraryModel.rowDataForRow(row), at)
     }
@@ -2744,6 +2747,7 @@ Item {
         function setLibraryNodeExpanded(key, expanded) {}
         function playLibraryItems(items) { harness.played = harness.played.concat([items]) }
         function appendLibraryItems(items) { harness.appended = harness.appended.concat([items]) }
+        function playNextLibraryItems(items) { harness.playedNext = harness.playedNext.concat([items]) }
         function insertLibraryItems(items, row) {
             harness.inserted = harness.inserted.concat([items])
             harness.insertedRows = harness.insertedRows.concat([row])
@@ -3074,6 +3078,96 @@ void LibraryQueueSmokeTest::ctrlEnterAddsTheLibrarySelectionToTheQueue() {
     QCOMPARE(model.rowCount(), 0);
     QVERIFY(!press(Qt::Key_Return, Qt::ControlModifier));
     QCOMPARE(recordedItems(harness.get(), "appended").size(), 3);
+}
+
+// Shift+Enter, on either Enter key, adds the library's selection to the
+// end of the queue marked to play next, as the context menu's Play Next
+// does: a selected row, a range as one batch in tree order, or, with nothing
+// selected, the focused row, which it selects. It plays nothing and adds
+// nothing unmarked; Shift with another modifier does nothing.
+void LibraryQueueSmokeTest::shiftEnterMarksTheLibrarySelectionToPlayNext() {
+    const QString a = QStringLiteral("/music/Artist/Album/01.flac");
+    const QString b = QStringLiteral("/music/Artist/Album/02.flac");
+    QVector<BinaryTreeRow> rows;
+    rows.push_back(BinaryTreeRow{1, 0, -1, 0, 1, QStringLiteral("Artist"),
+        QStringLiteral("artist|/music|Artist"), QStringLiteral("Artist"),
+        QStringLiteral("/music/Artist"), {}, {}, {}});
+    rows.push_back(BinaryTreeRow{2, 1, -1, 0, 2, QStringLiteral("Album"),
+        QStringLiteral("album|/music|Artist|Album"), QStringLiteral("Artist"),
+        QStringLiteral("/music/Artist/Album"), {}, {}, QStringList{a, b}});
+    for (const QString &path : {a, b}) {
+        rows.push_back(BinaryTreeRow{4, 2, -1, 1, 0, QFileInfo(path).fileName(),
+            QStringLiteral("track|") + path, QStringLiteral("Artist"), path, {}, path,
+            QStringList{path}});
+    }
+    LibraryTreeModel model;
+    model.setExpandedKeys(QStringList{QStringLiteral("artist|/music|Artist"),
+                                      QStringLiteral("album|/music|Artist|Album")});
+    QVERIFY(applyLibraryTree(model, encodeRows(rows)));
+    QCOMPARE(model.rowCount(), 4);
+
+    QQmlApplicationEngine engine;
+    QString errorText;
+    QScopedPointer<QObject> harness(createLibraryControllerHarness(engine, model, &errorText));
+    QVERIFY2(harness != nullptr, qPrintable(errorText));
+    QObject *controller = harness->property("controllerRef").value<QObject *>();
+    QVERIFY(controller != nullptr);
+    const auto press = [&harness](Qt::Key key, Qt::KeyboardModifiers modifiers) {
+        callWith(harness.get(), "pressKey", int(key), modifiers.toInt());
+        return harness->property("lastAccepted").toBool();
+    };
+    const QString trackA = QStringLiteral("track|") + a;
+    using Calls = QVector<BinaryBridgeCodec::LibraryQueueItems>;
+
+    // A selected row.
+    callWith(harness.get(), "clickRow", 2, int(Qt::NoModifier));
+    QVERIFY(press(Qt::Key_Return, Qt::ShiftModifier));
+    QCOMPARE(recordedItems(harness.get(), "playedNext"), (Calls{{pathsItem({a})}}));
+    QCOMPARE(model.selectedKeys(), QStringList{trackA});
+
+    // A range, as one batch in tree order, with the keypad's Enter.
+    callWith(harness.get(), "clickRow", 3, int(Qt::NoModifier));
+    callWith(harness.get(), "clickRow", 0, int(Qt::ShiftModifier));
+    const QStringList range = model.selectedKeys();
+    QCOMPARE(range.size(), 4);
+    QVERIFY(press(Qt::Key_Enter, Qt::ShiftModifier | Qt::KeypadModifier));
+    BinaryBridgeCodec::LibraryQueueItem artist;
+    artist.kind = BinaryBridgeCodec::LibraryQueueItem::Artist;
+    artist.value = QStringLiteral("artist|/music|Artist");
+    const BinaryBridgeCodec::LibraryQueueItems all{
+        artist, pathsItem({a, b}), pathsItem({a}), pathsItem({b})};
+    QCOMPARE(recordedItems(harness.get(), "playedNext"), (Calls{{pathsItem({a})}, all}));
+    QCOMPARE(model.selectedKeys(), range);
+
+    // With Alt or Meta as well as Shift, nothing.
+    for (const Qt::KeyboardModifiers modifiers :
+         {Qt::KeyboardModifiers(Qt::ShiftModifier | Qt::AltModifier),
+          Qt::KeyboardModifiers(Qt::ShiftModifier | Qt::MetaModifier)}) {
+        QVERIFY(!press(Qt::Key_Return, modifiers));
+        QVERIFY(!press(Qt::Key_Enter, modifiers | Qt::KeypadModifier));
+    }
+    QCOMPARE(recordedItems(harness.get(), "playedNext").size(), 2);
+
+    // Nothing selected: the focused row, which it selects.
+    callWith(harness.get(), "clickRow", 2, int(Qt::NoModifier));
+    callWith(harness.get(), "clickRow", 2, int(Qt::ControlModifier));
+    QCOMPARE(model.selectionCount(), 0);
+    QVERIFY(press(Qt::Key_Return, Qt::ShiftModifier));
+    QCOMPARE(recordedItems(harness.get(), "playedNext"), (Calls{{pathsItem({a})}, all, {pathsItem({a})}}));
+    QCOMPARE(model.selectedKeys(), QStringList{trackA});
+
+    // The menu's Play Next acts on the row, or on the selection it is in.
+    callWith(harness.get(), "playNextRow", 3);
+    QCOMPARE(recordedItems(harness.get(), "playedNext").last(), (BinaryBridgeCodec::LibraryQueueItems{pathsItem({b})}));
+
+    // It neither played nor added anything unmarked.
+    QVERIFY(recordedItems(harness.get(), "played").isEmpty());
+    QVERIFY(recordedItems(harness.get(), "appended").isEmpty());
+
+    // An empty library takes no key.
+    QVERIFY(applyLibraryTree(model, QByteArray{}));
+    QVERIFY(!press(Qt::Key_Return, Qt::ShiftModifier));
+    QCOMPARE(recordedItems(harness.get(), "playedNext").size(), 4);
 }
 
 void LibraryQueueSmokeTest::revealKeyExpandsADeepKeyInOneCall() {

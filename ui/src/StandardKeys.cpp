@@ -78,8 +78,12 @@ QString StandardKeys::keptKeyRole(const QVariant &sequence) {
         if (alone) {
             return QStringLiteral("activate");
         }
-        // The library and search add their selection to the queue with it.
-        return modifiers == Qt::ControlModifier ? QStringLiteral("queue") : QString();
+        // The library and search add their selection to the queue with
+        // Ctrl, and mark it to play next with Shift.
+        if (modifiers == Qt::ControlModifier) {
+            return QStringLiteral("queue");
+        }
+        return modifiers == Qt::ShiftModifier ? QStringLiteral("playNextFromLibrary") : QString();
     case Qt::Key_Delete:
     case Qt::Key_Backspace:
         return alone ? QStringLiteral("delete") : QString();

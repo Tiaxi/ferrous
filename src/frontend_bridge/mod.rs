@@ -184,6 +184,11 @@ pub enum BridgeQueueCommand {
         autoplay: bool,
     },
     Append(Vec<PathBuf>),
+    /// Append `tracks` and mark them to play next, after the rows marked
+    /// already, as one change to undo. Into an empty queue, the tracks load
+    /// as [`Self::Append`] loads them, and every row but the one the engine
+    /// opens is marked.
+    AppendPlayNext(Vec<PathBuf>),
     PlayAt(usize),
     /// Play the row as a jump to a track found in the queue, within the
     /// shuffle's round; see [`PlaybackCommand::JumpTo`].
@@ -246,6 +251,9 @@ pub enum LibraryQueueItem {
     Artist(String),
     /// Every track under this library root.
     Root(String),
+    /// Every track of the album with these tree keys or names, as
+    /// [`BridgeLibraryCommand::AppendAlbumByKey`] finds it.
+    Album { artist: String, album: String },
 }
 
 /// Where queued tracks go.
@@ -260,6 +268,9 @@ pub enum QueuePlacement {
         revision: u64,
         at: usize,
     },
+    /// Append and mark to play next; see
+    /// [`BridgeQueueCommand::AppendPlayNext`].
+    PlayNext,
 }
 
 #[derive(Debug, Clone)]
@@ -6777,6 +6788,180 @@ mod tests {
         );
         apply_next_import_result(&mut runtime, &event_tx);
         assert_eq!(runtime.state.queue, vec![first.clone(), queue[0].clone()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A library under a temporary root with Artist's Album of `tracks`
+    /// files, which the import worker reads; returns the root and the
+    /// album's files.
+    fn play_next_library(
+        runtime: &mut BridgeLoopRuntime,
+        name: &str,
+        tracks: usize,
+    ) -> (PathBuf, Vec<PathBuf>) {
+        let (dir, _) = import_fixture(name);
+        let root = std::fs::canonicalize(&dir).expect("root");
+        let album: Vec<PathBuf> = (1..=tracks)
+            .map(|track| {
+                let path = root.join(format!("Artist/Album/{track:02}.flac"));
+                std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+                std::fs::write(&path, b"stub").expect("track");
+                path
+            })
+            .collect();
+        runtime.state.library = Arc::new(LibrarySnapshot {
+            roots: vec![library_root(&root)],
+            tracks: album
+                .iter()
+                .enumerate()
+                .map(|(index, path)| {
+                    Arc::new(library_track(
+                        &path.to_string_lossy(),
+                        &root,
+                        "Artist",
+                        "Album",
+                        None,
+                        u32::try_from(index + 1).ok(),
+                    ))
+                })
+                .collect(),
+            ..LibrarySnapshot::default()
+        });
+        (dir, album)
+    }
+
+    fn play_next_items(
+        runtime: &mut BridgeLoopRuntime,
+        items: Vec<LibraryQueueItem>,
+        event_tx: &Sender<BridgeEvent>,
+    ) {
+        runtime.handle_command(
+            BridgeCommand::Library(BridgeLibraryCommand::QueueItems {
+                items,
+                placement: QueuePlacement::PlayNext,
+            }),
+            event_tx,
+        );
+        apply_next_import_result(runtime, event_tx);
+    }
+
+    #[test]
+    fn play_next_from_the_library_appends_the_rows_marked_after_the_marks_as_one_step() {
+        use crate::playback::PlayNextRestore;
+
+        let _guard = test_guard();
+        let (mut runtime, engine_rx, engine_events, event_tx, _) = play_next_runtime(0);
+        let (dir, album) = play_next_library(&mut runtime, "play-next-library", 2);
+        // The album's first track is queued already, and row 2 is marked.
+        let queue = vec![p("/music/a.flac"), album[0].clone(), p("/music/c.flac")];
+        replace_queue(&mut runtime, &queue, &event_tx);
+        engine_events
+            .send(marks_reported(&[2], runtime.playback.queue_commands_sent()))
+            .unwrap();
+        runtime.pump_bridge_events(&event_tx);
+        let _ = queue_ops(&engine_rx);
+        let before = queue_state(&runtime);
+
+        // The album row's Play Next.
+        play_next_items(
+            &mut runtime,
+            vec![LibraryQueueItem::Album {
+                artist: "Artist".to_string(),
+                album: "Album".to_string(),
+            }],
+            &event_tx,
+        );
+        let mut after = queue.clone();
+        after.extend(album.iter().cloned());
+        // The track queued already is there twice, its second copy marked.
+        assert_eq!(runtime.state.queue, after);
+        assert_eq!(marks_shown(&runtime), [2, 3, 4]);
+        // The engine adds and marks the rows in one edit, which it counts.
+        assert_eq!(
+            queue_ops(&engine_rx),
+            [format!("AddToQueuePlayNext({album:?})")]
+        );
+        // A report from before the engine marked them leaves the marks.
+        engine_events
+            .send(marks_reported(
+                &[2],
+                runtime.playback.queue_commands_sent() - 1,
+            ))
+            .unwrap();
+        runtime.pump_bridge_events(&event_tx);
+        assert_eq!(marks_shown(&runtime), [2, 3, 4]);
+        let offer = runtime.state.snapshot(false).queue_undo;
+        assert_eq!(offer.kind, Some(QueueUndoKind::PlayedNext));
+
+        // One undo takes the rows out with their marks.
+        runtime.handle_command(ui_undo(offer.offer_id), &event_tx);
+        assert_eq!(queue_state(&runtime), before);
+        assert_eq!(queue_ops(&engine_rx), ["RemoveMany([3, 4])"]);
+        let offer = runtime.state.snapshot(false).queue_undo;
+        assert_eq!(offer.redo_kind, Some(QueueUndoKind::PlayedNext));
+
+        // Its redo puts both back, and is the same kind of step to undo.
+        runtime.handle_command(ui_redo(offer.redo_id), &event_tx);
+        assert_eq!(runtime.state.queue, after);
+        assert_eq!(marks_shown(&runtime), [2, 3, 4]);
+        let restores: Vec<PlayNextRestore> = engine_rx
+            .try_iter()
+            .filter_map(|command| match command {
+                PlaybackCommand::RestoreQueue { play_next, .. } => Some(play_next),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            restores,
+            [PlayNextRestore::Reinserted {
+                rows: vec![3, 4],
+                before: vec![2, 3, 4],
+            }]
+        );
+        let offer = runtime.state.snapshot(false).queue_undo;
+        assert_eq!(offer.kind, Some(QueueUndoKind::PlayedNext));
+        runtime.handle_command(ui_undo(offer.offer_id), &event_tx);
+        assert_eq!(queue_state(&runtime), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn play_next_into_an_empty_queue_loads_the_tracks_and_marks_all_but_the_open_one() {
+        let _guard = test_guard();
+        let (mut runtime, engine_rx, _engine_events, event_tx, _) = play_next_runtime(0);
+        let (dir, album) = play_next_library(&mut runtime, "play-next-empty", 3);
+
+        play_next_items(
+            &mut runtime,
+            vec![LibraryQueueItem::Paths(album.clone())],
+            &event_tx,
+        );
+        assert_eq!(runtime.state.queue, album);
+        // The engine opens the first row, which plays first anyway.
+        assert_eq!(
+            queue_ops(&engine_rx),
+            [
+                format!("load {album:?}"),
+                "TogglePlayNext([1, 2])".to_string()
+            ]
+        );
+        assert_eq!(marks_shown(&runtime), [1, 2]);
+        let offer = runtime.state.snapshot(false).queue_undo;
+        assert_eq!(offer.kind, Some(QueueUndoKind::PlayedNext));
+        runtime.handle_command(ui_undo(offer.offer_id), &event_tx);
+        assert!(runtime.state.queue.is_empty());
+        assert!(marks_shown(&runtime).is_empty());
+        let _ = queue_ops(&engine_rx);
+
+        // One track alone loads with nothing to mark.
+        play_next_items(
+            &mut runtime,
+            vec![LibraryQueueItem::Paths(vec![album[0].clone()])],
+            &event_tx,
+        );
+        assert_eq!(runtime.state.queue, [album[0].clone()]);
+        assert_eq!(queue_ops(&engine_rx), [format!("load {:?}", [&album[0]])]);
+        assert!(marks_shown(&runtime).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

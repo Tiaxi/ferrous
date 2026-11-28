@@ -214,6 +214,11 @@ pub enum PlaybackCommand {
     /// Mark these rows to play next, in this order, in place of the marks,
     /// as a restored session does; none to clear the marks.
     SetPlayNext(Vec<usize>),
+    /// Append `paths` marked to play next, after the rows marked already, as
+    /// one edit: no track starts between the append and the marks, so the
+    /// first added row never plays before it is marked. A staged successor
+    /// that no longer follows is dropped.
+    AddToQueuePlayNext(Vec<PathBuf>),
     /// Make row `idx` the current track, from its start, keeping the
     /// playback state: a stopped player stays stopped and a paused one
     /// paused.
@@ -270,6 +275,7 @@ impl PlaybackCommand {
             Self::LoadQueue(_)
                 | Self::PlayQueue(_)
                 | Self::AddToQueue(_)
+                | Self::AddToQueuePlayNext(_)
                 | Self::RestoreQueue { .. }
                 | Self::RemoveAt(_)
                 | Self::RemoveMany(_)

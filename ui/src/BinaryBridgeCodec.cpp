@@ -1224,7 +1224,8 @@ QByteArray encodeCommandQueueLibraryItems(
                 }
             }
         } else {
-            appended = appendUtf8(payload, item.value);
+            appended = appendUtf8(payload, item.value)
+                && (item.kind != LibraryQueueItem::Album || appendUtf8(payload, item.album));
         }
         // Stop at the bound rather than build a list that cannot be sent.
         if (!appended || payload.size() > static_cast<qsizetype>(kMaxCommandPayloadBytes)) {

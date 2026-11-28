@@ -2715,9 +2715,10 @@ fn parse_system_command(
 }
 
 /// Library rows to queue: a u8 placement (0 append, 1 replace and play, 2
-/// insert), the u64 queue revision and u32 row an insertion goes before,
+/// insert, 3 append and mark to play next), the u64 queue revision and u32 row an insertion goes before,
 /// and a u32 count of rows, each a u8 kind and its value: 0 a list of
-/// paths, 1 an artist's tree key or name, 2 a library root's path.
+/// paths, 1 an artist's tree key or name, 2 a library root's path, 3 an
+/// album's artist and album, each a tree key or name.
 fn read_queue_items(reader: &mut BinaryReader<'_>) -> Result<BridgeLibraryCommand, String> {
     let placement = reader.read_u8()?;
     let revision = reader.read_u64()?;
@@ -2726,6 +2727,7 @@ fn read_queue_items(reader: &mut BinaryReader<'_>) -> Result<BridgeLibraryComman
         0 => QueuePlacement::Append,
         1 => QueuePlacement::Replace,
         2 => QueuePlacement::Insert { revision, at },
+        3 => QueuePlacement::PlayNext,
         _ => return Err("unknown queue placement".to_string()),
     };
     // A row is at least its kind and a u32 length or count.
@@ -2736,6 +2738,10 @@ fn read_queue_items(reader: &mut BinaryReader<'_>) -> Result<BridgeLibraryComman
             0 => LibraryQueueItem::Paths(read_path_vec(reader)?),
             1 => LibraryQueueItem::Artist(reader.read_string()?),
             2 => LibraryQueueItem::Root(reader.read_string()?),
+            3 => LibraryQueueItem::Album {
+                artist: reader.read_string()?,
+                album: reader.read_string()?,
+            },
             _ => return Err("unknown library queue row".to_string()),
         });
     }
@@ -4467,7 +4473,7 @@ mod tests {
             let mut payload = vec![placement];
             push_u64(&mut payload, 33);
             push_u32(&mut payload, 2);
-            push_u32(&mut payload, 3);
+            push_u32(&mut payload, 4);
             payload.push(0);
             push_u32(&mut payload, 2);
             push_string(&mut payload, "/music/a.flac");
@@ -4476,6 +4482,9 @@ mod tests {
             push_string(&mut payload, "artist|/music|Artist");
             payload.push(2);
             push_string(&mut payload, "/music");
+            payload.push(3);
+            push_string(&mut payload, "artist|/music|Artist");
+            push_string(&mut payload, "Album");
             payload
         };
         let items = vec![
@@ -4485,6 +4494,10 @@ mod tests {
             ]),
             LibraryQueueItem::Artist("artist|/music|Artist".to_string()),
             LibraryQueueItem::Root("/music".to_string()),
+            LibraryQueueItem::Album {
+                artist: "artist|/music|Artist".to_string(),
+                album: "Album".to_string(),
+            },
         ];
         for (byte, placement) in [
             (0, QueuePlacement::Append),
@@ -4496,6 +4509,7 @@ mod tests {
                     at: 2,
                 },
             ),
+            (3, QueuePlacement::PlayNext),
         ] {
             let parsed = parse_binary_command(&encode_command(69, &payload(byte)))
                 .expect("parse")
@@ -4511,10 +4525,14 @@ mod tests {
                 "{parsed:?}"
             );
         }
-        assert!(parse_binary_command(&encode_command(69, &payload(3))).is_err());
+        assert!(parse_binary_command(&encode_command(69, &payload(4))).is_err());
         let mut unknown = payload(0);
         unknown[17] = 9;
         assert!(parse_binary_command(&encode_command(69, &unknown)).is_err());
+        // An album row without its album.
+        let mut no_album = payload(0);
+        no_album.truncate(no_album.len() - 9);
+        assert!(parse_binary_command(&encode_command(69, &no_album)).is_err());
         let mut huge = vec![0];
         push_u64(&mut huge, 0);
         push_u32(&mut huge, 0);
@@ -8057,13 +8075,14 @@ mod tests {
     #[test]
     fn queue_undo_kinds_keep_their_values_on_the_wire() {
         // BridgeClientTest::queueUndoSectionIsDecoded decodes these values.
-        use super::super::QueueUndoKind::{Added, Cleared, Moved, Removed, Replaced};
+        use super::super::QueueUndoKind::{Added, Cleared, Moved, PlayedNext, Removed, Replaced};
         for (kind, value) in [
             (Cleared, 1),
             (Removed, 2),
             (Replaced, 3),
             (Moved, 4),
             (Added, 5),
+            (PlayedNext, 6),
         ] {
             let state = QueueUndoState {
                 offer_id: 7,

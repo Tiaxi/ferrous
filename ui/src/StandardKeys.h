@@ -48,8 +48,10 @@ public:
     // so that no action may take it, as a code the shortcut editor words:
     // "activate" for Enter, which plays a list's selection and presses a
     // dialog's default button; "queue" for Ctrl+Enter, which adds the
-    // library's or search's selection to the queue; "delete" for Delete and
-    // Backspace; "focus" for Tab and Shift+Tab; "cancel" for Escape;
+    // library's or search's selection to the queue; "playNextFromLibrary"
+    // for Shift+Enter, which adds it marked to play next; "delete" for
+    // Delete and Backspace; "focus" for Tab and Shift+Tab; "cancel" for
+    // Escape;
     // "navigate" for the arrow, Page, Home and End keys alone;
     // "contextMenu" for Menu and Shift+F10; "menuBar" for Ctrl+M, which
     // shows KDE's menu bar; "playNext" for Q alone, which marks the

@@ -2452,7 +2452,7 @@ void UiMenusTest::checkEditMenuNamesItsUndoAndRedoAndClearsTheQueue(QQuickWindow
     bridge->setProperty("queueUndoId", 7.0);
     const QStringList names{QStringLiteral("Undo Clear Queue"), QStringLiteral("Undo Remove from Queue"),
                             QStringLiteral("Undo Replace Queue"), QStringLiteral("Undo Move in Queue"),
-                            QStringLiteral("Undo Add to Queue")};
+                            QStringLiteral("Undo Add to Queue"), QStringLiteral("Undo Play Next")};
     for (qsizetype kind = 1; kind <= names.size(); ++kind) {
         bridge->setProperty("queueUndoKind", static_cast<int>(kind));
         QTRY_COMPARE(withoutMnemonic(undo->property("text").toString()), names.at(kind - 1));
@@ -2467,7 +2467,7 @@ void UiMenusTest::checkEditMenuNamesItsUndoAndRedoAndClearsTheQueue(QQuickWindow
     bridge->setProperty("queueRedoId", 8.0);
     const QStringList redoNames{QStringLiteral("Redo Clear Queue"), QStringLiteral("Redo Remove from Queue"),
                                 QStringLiteral("Redo Replace Queue"), QStringLiteral("Redo Move in Queue"),
-                                QStringLiteral("Redo Add to Queue")};
+                                QStringLiteral("Redo Add to Queue"), QStringLiteral("Redo Play Next")};
     for (qsizetype kind = 1; kind <= redoNames.size(); ++kind) {
         bridge->setProperty("queueRedoKind", static_cast<int>(kind));
         QTRY_COMPARE(withoutMnemonic(redo->property("text").toString()), redoNames.at(kind - 1));
@@ -2790,6 +2790,7 @@ void UiMenusTest::checkLibraryContextMenuNamesWhatItActsOn(MainWindowFixture &ma
              (QStringList{
                  QStringLiteral("hint|Play Album|Enter|media-playback-start"),
                  QStringLiteral("hint|Add Album to Queue|Ctrl+Enter|media-playlist-append"),
+                 QStringLiteral("hint|Play Next|Shift+Enter|go-next"),
                  QStringLiteral("sep"),
                  QStringLiteral("item|Open Folder||folder-open"),
                  QStringLiteral("item|Edit Tags…||document-edit"),
@@ -2800,18 +2801,20 @@ void UiMenusTest::checkLibraryContextMenuNamesWhatItActsOn(MainWindowFixture &ma
 
     menu = openOn(2);
     QVERIFY(menu != nullptr);
-    QCOMPARE(rowsOf(menu).mid(0, 2),
+    QCOMPARE(rowsOf(menu).mid(0, 3),
              (QStringList{QStringLiteral("hint|Play Track|Enter|media-playback-start"),
-                          QStringLiteral("hint|Add Track to Queue|Ctrl+Enter|media-playlist-append")}));
+                          QStringLiteral("hint|Add Track to Queue|Ctrl+Enter|media-playlist-append"),
+                          QStringLiteral("hint|Play Next|Shift+Enter|go-next")}));
     QVERIFY(close(menu));
 
     // The artist has no tags of its own to edit.
     menu = openOn(0);
     QVERIFY(menu != nullptr);
     const QStringList artistRows = rowsOf(menu);
-    QCOMPARE(artistRows.mid(0, 2),
+    QCOMPARE(artistRows.mid(0, 3),
              (QStringList{QStringLiteral("hint|Play Artist|Enter|media-playback-start"),
-                          QStringLiteral("hint|Add Artist to Queue|Ctrl+Enter|media-playlist-append")}));
+                          QStringLiteral("hint|Add Artist to Queue|Ctrl+Enter|media-playlist-append"),
+                          QStringLiteral("hint|Play Next|Shift+Enter|go-next")}));
     QVERIFY(!artistRows.contains(QStringLiteral("item|Edit Tags…||document-edit")));
     QVERIFY(close(menu));
 
@@ -2823,9 +2826,20 @@ void UiMenusTest::checkLibraryContextMenuNamesWhatItActsOn(MainWindowFixture &ma
     QTRY_COMPARE(libraryModel.property("selectionCount").toInt(), 2);
     menu = openOn(2);
     QVERIFY(menu != nullptr);
-    QCOMPARE(rowsOf(menu).mid(0, 2),
+    QCOMPARE(rowsOf(menu).mid(0, 3),
              (QStringList{QStringLiteral("hint|Play Selection|Enter|media-playback-start"),
-                          QStringLiteral("hint|Add Selection to Queue|Ctrl+Enter|media-playlist-append")}));
+                          QStringLiteral("hint|Add Selection to Queue|Ctrl+Enter|media-playlist-append"),
+                          QStringLiteral("hint|Play Next|Shift+Enter|go-next")}));
+    // Play Next adds them all, marked to play next, as one change.
+    QQuickItem *playNext = nullptr;
+    for (QQuickItem *item : menuItems(menu)) {
+        if (item->objectName() == QLatin1String("libraryPlayNextItem")) {
+            playNext = item;
+        }
+    }
+    QVERIFY(playNext != nullptr && playNext->isEnabled());
+    QMetaObject::invokeMethod(playNext, "triggered");
+    QTRY_COMPARE(bridge->property("playedNextLibraryItems").toInt(), 1);
     QVERIFY(close(menu));
 }
 

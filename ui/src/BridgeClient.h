@@ -626,9 +626,16 @@ public:
     // Files, folders or playlists, inserted before row `row`.
     Q_INVOKABLE void insertPaths(const QStringList &paths, int row);
     // Library rows, as the library model's queue items, as one change to the
-    // queue: replacing it and playing, appending, or inserting before `row`.
+    // queue: replacing it and playing, appending, appending marked to play
+    // next, or inserting before `row`.
     Q_INVOKABLE void playLibraryItems(const QVariant &items);
     Q_INVOKABLE void appendLibraryItems(const QVariant &items);
+    Q_INVOKABLE void playNextLibraryItems(const QVariant &items);
+    // A search result's track, album or artist, appended marked to play
+    // next, as the append* functions above name them.
+    Q_INVOKABLE void playNextTrack(const QString &path);
+    Q_INVOKABLE void playNextAlbumByKey(const QString &artist, const QString &album);
+    Q_INVOKABLE void playNextArtistByName(const QString &artist);
     Q_INVOKABLE void insertLibraryItems(const QVariant &items, int row);
     Q_INVOKABLE QString libraryAlbumCoverAt(int index) const;
     // stamp is the library tree's coverStamp role.

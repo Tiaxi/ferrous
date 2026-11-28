@@ -43,6 +43,9 @@ pub(super) fn handle_queue_command(
             playback.command(PlaybackCommand::SetPlayNext(Vec::new()));
             return false;
         }
+        BridgeQueueCommand::AppendPlayNext(tracks) => {
+            return append_play_next(tracks, state, playback, event_tx);
+        }
         // Rows inserted where the user dropped them go there even when the
         // queue changed while they were read.
         BridgeQueueCommand::InsertAt {
@@ -64,6 +67,41 @@ pub(super) fn handle_queue_command(
         state.queue_undo.record(change);
     }
     changed
+}
+
+/// Append `tracks` and mark them to play next, after the rows marked
+/// already, as one change to undo: its undo takes the rows out with their
+/// marks, and its redo puts both back. Into an empty queue, the tracks load
+/// as an append loads them, and the row the engine opens stays unmarked.
+fn append_play_next(
+    tracks: Vec<PathBuf>,
+    state: &mut BridgeState,
+    playback: &PlaybackEngine,
+    event_tx: &Sender<BridgeEvent>,
+) -> bool {
+    let at = state.queue.len();
+    let (changed, step) = apply_queue_command(
+        BridgeQueueCommand::AppendPlayNext(tracks),
+        state,
+        playback,
+        event_tx,
+    );
+    if !changed {
+        return false;
+    }
+    // The engine marks the rows it appends with them, and counts that edit,
+    // so a snapshot from before it leaves these marks be. A loaded queue
+    // opens its first row, and nothing plays until its marks are sent.
+    let rows: Vec<usize> = (at.max(1)..state.queue.len()).collect();
+    let marked = play_next::toggled(&state.queue_sync.play_next(), &rows, state.queue.len());
+    state.queue_sync.set_play_next(marked.into());
+    if at == 0 && !rows.is_empty() {
+        playback.command(PlaybackCommand::TogglePlayNext(rows));
+    }
+    if let HistoryStep::Change(change) = step {
+        state.queue_undo.record(change);
+    }
+    true
 }
 
 /// What a queue command leaves to undo.
@@ -133,6 +171,9 @@ fn apply_queue_command(
             QueuePlaybackOp::AddToQueue(tracks) => {
                 playback.command(PlaybackCommand::AddToQueue(tracks.clone()));
             }
+            QueuePlaybackOp::AddToQueuePlayNext(tracks) => {
+                playback.command(PlaybackCommand::AddToQueuePlayNext(tracks.clone()));
+            }
             QueuePlaybackOp::RemoveMany(indices) => {
                 playback.command(PlaybackCommand::RemoveMany(indices.clone()));
             }
@@ -183,6 +224,9 @@ fn undoable_change(cmd: &BridgeQueueCommand, state: &mut BridgeState) -> Option<
             (QueueUndoKind::Removed, removed_rows(&state.queue, indices))
         }
         BridgeQueueCommand::Append(tracks) => (QueueUndoKind::Added, added_rows(len, tracks)),
+        BridgeQueueCommand::AppendPlayNext(tracks) => {
+            (QueueUndoKind::PlayedNext, added_rows(len, tracks))
+        }
         // As `insert_queue_command_outcome` places them.
         BridgeQueueCommand::InsertAt { at, tracks, .. } => {
             (QueueUndoKind::Added, added_rows((*at).min(len), tracks))
@@ -734,6 +778,8 @@ pub(super) enum QueuePlaybackOp {
     /// Load the queue and play its first row, in one step of the engine.
     PlayQueue(Vec<PathBuf>),
     AddToQueue(Vec<PathBuf>),
+    /// Append the tracks marked to play next, in one step of the engine.
+    AddToQueuePlayNext(Vec<PathBuf>),
     Insert {
         at: usize,
         paths: Vec<PathBuf>,
@@ -793,9 +839,12 @@ fn replace_queue_command_outcome(
     }
 }
 
+/// Append `tracks`, marked to play next when `play_next` says so; into an
+/// empty queue, they load unmarked, and `append_play_next` marks them.
 fn append_queue_command_outcome(
     queue: &mut Vec<PathBuf>,
     tracks: Vec<PathBuf>,
+    play_next: bool,
 ) -> QueueCommandOutcome {
     if tracks.is_empty() {
         return QueueCommandOutcome::default();
@@ -805,6 +854,8 @@ fn append_queue_command_outcome(
     queue.extend(tracks.iter().cloned());
     let playback_ops = vec![if at == 0 {
         QueuePlaybackOp::LoadQueue(queue.clone())
+    } else if play_next {
+        QueuePlaybackOp::AddToQueuePlayNext(tracks.clone())
     } else {
         QueuePlaybackOp::AddToQueue(tracks.clone())
     }];
@@ -944,7 +995,10 @@ pub(super) fn apply_queue_command_state(
         BridgeQueueCommand::Replace { tracks, autoplay } => {
             replace_queue_command_outcome(queue, selected_queue_index, tracks, autoplay)
         }
-        BridgeQueueCommand::Append(tracks) => append_queue_command_outcome(queue, tracks),
+        BridgeQueueCommand::Append(tracks) => append_queue_command_outcome(queue, tracks, false),
+        BridgeQueueCommand::AppendPlayNext(tracks) => {
+            append_queue_command_outcome(queue, tracks, true)
+        }
         BridgeQueueCommand::InsertAt { at, tracks, .. } => {
             insert_queue_command_outcome(queue, selected_queue_index, at, tracks)
         }

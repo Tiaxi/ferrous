@@ -314,6 +314,9 @@ enum QueuePlacement : quint8 {
     QueuePlacementReplace = 1,
     // Before a row of the queue at a revision.
     QueuePlacementInsert = 2,
+    // After the last row, marked to play next after the rows marked
+    // already, as one change to undo.
+    QueuePlacementPlayNext = 3,
 };
 
 // Where CmdMoveQueueRows moves its rows.
@@ -335,10 +338,14 @@ struct LibraryQueueItem {
         Artist = 1,
         // Every track under this library root.
         Root = 2,
+        // Every track of the album of artist `value` named `album`, each a
+        // tree key or a name.
+        Album = 3,
     };
     Kind kind{Paths};
     QStringList paths;
     QString value;
+    QString album;
 
     bool operator==(const LibraryQueueItem &other) const = default;
 };
@@ -656,7 +663,9 @@ enum QueueUndoKind : quint8 {
     QueueUndoMoved = 4,
     // Rows added or inserted.
     QueueUndoAdded = 5,
-    QueueUndoLast = QueueUndoAdded,
+    // Rows added and marked to play next.
+    QueueUndoPlayedNext = 6,
+    QueueUndoLast = QueueUndoPlayedNext,
 };
 
 struct DecodedQueueUndo {
@@ -837,7 +846,8 @@ QByteArray encodeCommandMoveQueueRows(
     quint64 revision, QueueRowsMove how, quint32 before, const QList<quint32> &rows);
 // CmdQueueLibraryItems: a u8 QueuePlacement, the u64 revision and u32 row an
 // insertion goes before, and a u32 count of rows, each a u8 kind and its
-// value: the paths as a list of strings, or the artist or root as a string.
+// value: the paths as a list of strings, the artist or root as a string, or
+// an album's artist and album as two strings.
 QByteArray encodeCommandQueueLibraryItems(
     QueuePlacement placement, quint64 revision, quint32 before, const LibraryQueueItems &items);
 

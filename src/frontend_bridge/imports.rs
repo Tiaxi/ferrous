@@ -543,6 +543,7 @@ impl ImportWorker {
             if let Some(
                 BridgeQueueCommand::Replace { tracks, .. }
                 | BridgeQueueCommand::Append(tracks)
+                | BridgeQueueCommand::AppendPlayNext(tracks)
                 | BridgeQueueCommand::InsertAt { tracks, .. },
             ) = change.command.as_mut()
             {
@@ -628,8 +629,8 @@ fn run_import(
     ControlFlow::Continue(())
 }
 
-/// Replace the queue and start playback, append, or insert; nothing
-/// without tracks.
+/// Replace the queue and start playback, append, insert, or append and
+/// mark to play next; nothing without tracks.
 fn tracks_command(tracks: Vec<PathBuf>, placement: QueuePlacement) -> Option<BridgeQueueCommand> {
     if tracks.is_empty() {
         return None;
@@ -640,6 +641,7 @@ fn tracks_command(tracks: Vec<PathBuf>, placement: QueuePlacement) -> Option<Bri
             autoplay: true,
         },
         QueuePlacement::Append => BridgeQueueCommand::Append(tracks),
+        QueuePlacement::PlayNext => BridgeQueueCommand::AppendPlayNext(tracks),
         QueuePlacement::Insert { revision, at } => BridgeQueueCommand::InsertAt {
             revision,
             at,
@@ -958,6 +960,43 @@ mod tests {
             Some(BridgeQueueCommand::Append(tracks))
                 if tracks == vec![p("/album/new.flac"), p("/album/other.flac")]
         ));
+    }
+
+    #[test]
+    fn play_next_rows_become_one_marked_append_and_follow_renames_while_they_wait() {
+        let (mut worker, jobs) = manual_worker();
+        worker
+            .submit(QueueRequest::Import {
+                paths: vec![p("/slow.m3u")],
+                replace: false,
+            })
+            .expect("queued");
+        worker
+            .submit(QueueRequest::Placed {
+                paths: vec![p("/album")],
+                placement: QueuePlacement::PlayNext,
+            })
+            .expect("queued");
+        let _slow = jobs.try_recv().expect("the slow job");
+        let job = jobs.try_recv().expect("the play next job");
+        read(
+            &worker,
+            &job,
+            vec![p("/album/old.flac"), p("/album/other.flac")],
+        );
+        assert!(deliver(&mut worker).is_empty(), "waits for the slow import");
+        rename_on_disk(&worker, &[("/album/old.flac", "/album/new.flac")]);
+        assert!(deliver(&mut worker).is_empty(), "still waits");
+        let waiting = worker
+            .pending
+            .back()
+            .and_then(|pending| pending.change.clone());
+        assert!(matches!(
+            waiting.and_then(|change| change.command),
+            Some(BridgeQueueCommand::AppendPlayNext(tracks))
+                if tracks == vec![p("/album/new.flac"), p("/album/other.flac")]
+        ));
+        assert!(tracks_command(Vec::new(), QueuePlacement::PlayNext).is_none());
     }
 
     /// Renumbering `01 -> 02, 02 -> 03` and swapping `a <-> b` both rename a

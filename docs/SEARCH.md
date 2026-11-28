@@ -21,11 +21,12 @@ When a search finds nothing and a misspelled word has a close match in the libra
 | Move keyboard focus | Tab/Shift+Tab |
 | Play the selection and replace the queue | Enter or double-click |
 | Add the selection to the queue | Ctrl+Enter or Add to Queue in the context menu |
+| Add the selection to the queue marked to [play next](FEATURES.md#play-next) | Shift+Enter or Play Next in the context menu |
 | Show the selection in the library | Alt+Enter or Show in Library in the context menu |
 | Return to the query | Ctrl+F |
 | Close search | Esc |
 
-Search runs in a background worker. Enter, Ctrl+Enter or Alt+Enter pressed in the search field while a query runs acts on the selection once that query's results arrive, never on an older query's results. Editing the query, Up, Down, Page Up, Page Down, Esc or closing the palette cancels it. Clicks on an older query's results do nothing.
+Search runs in a background worker. Enter, Ctrl+Enter, Shift+Enter or Alt+Enter pressed in the search field while a query runs acts on the selection once that query's results arrive, never on an older query's results. Editing the query, Up, Down, Page Up, Page Down, Esc or closing the palette cancels it. Clicks on an older query's results do nothing.
 
 ## Find in Queue
 

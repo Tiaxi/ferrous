@@ -3691,6 +3691,38 @@ void BridgeClient::appendLibraryItems(const QVariant &items) {
                      items.value<BinaryBridgeCodec::LibraryQueueItems>(), -1);
 }
 
+void BridgeClient::playNextLibraryItems(const QVariant &items) {
+    sendLibraryItems(BinaryBridgeCodec::QueuePlacementPlayNext,
+                     items.value<BinaryBridgeCodec::LibraryQueueItems>(), -1);
+}
+
+void BridgeClient::playNextTrack(const QString &path) {
+    BinaryBridgeCodec::LibraryQueueItem item;
+    const QString normalized = normalizeLocalPathArg(path);
+    if (!normalized.isEmpty()) {
+        item.paths = {normalized};
+    }
+    sendLibraryItems(BinaryBridgeCodec::QueuePlacementPlayNext, {item}, -1);
+}
+
+void BridgeClient::playNextAlbumByKey(const QString &artist, const QString &album) {
+    if (artist.trimmed().isEmpty() || album.trimmed().isEmpty()) {
+        return;
+    }
+    BinaryBridgeCodec::LibraryQueueItem item;
+    item.kind = BinaryBridgeCodec::LibraryQueueItem::Album;
+    item.value = artist;
+    item.album = album;
+    sendLibraryItems(BinaryBridgeCodec::QueuePlacementPlayNext, {item}, -1);
+}
+
+void BridgeClient::playNextArtistByName(const QString &artist) {
+    BinaryBridgeCodec::LibraryQueueItem item;
+    item.kind = BinaryBridgeCodec::LibraryQueueItem::Artist;
+    item.value = artist;
+    sendLibraryItems(BinaryBridgeCodec::QueuePlacementPlayNext, {item}, -1);
+}
+
 void BridgeClient::insertLibraryItems(const QVariant &items, int row) {
     sendLibraryItems(BinaryBridgeCodec::QueuePlacementInsert,
                      items.value<BinaryBridgeCodec::LibraryQueueItems>(), row);
