@@ -1368,15 +1368,39 @@ mod tests {
     }
 
     pub(super) fn test_dir(name: &str) -> PathBuf {
+        // Tests run in parallel, and two can ask in the same nanosecond:
+        // the count keeps their directories apart.
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
         let dir = std::env::temp_dir().join(format!(
-            "ferrous-tag-editor-{name}-{}-{nanos}",
-            std::process::id()
+            "ferrous-tag-editor-{name}-{}-{nanos}-{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         fs::create_dir_all(&dir).expect("create test dir");
         dir
+    }
+
+    /// Two tests asked for "refused" in the same nanosecond and shared a
+    /// directory, each finding the other's fixture in it.
+    #[test]
+    fn test_dirs_asked_for_together_are_apart() {
+        let dirs: Vec<PathBuf> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| (0..8).map(|_| test_dir("apart")).collect::<Vec<_>>()))
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().expect("worker"))
+                .collect()
+        });
+        let distinct: HashSet<&PathBuf> = dirs.iter().collect();
+        assert_eq!(distinct.len(), dirs.len());
+        for dir in &dirs {
+            fs::remove_dir_all(dir).expect("remove test dir");
+        }
     }
 
     pub(super) fn dir_entries(dir: &Path) -> Vec<String> {
