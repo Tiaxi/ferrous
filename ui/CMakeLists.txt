@@ -892,8 +892,10 @@ if(BUILD_TESTING)
         ferrous_app_icon
         Qt6::QuickTest
     )
-    # Run alone, the binary takes about a minute.
-    ferrous_add_sharded_test(ferrous_ui_main_window_tests 2 35)
+    # Run alone, the binary takes about a minute. In CI's Debug build, two
+    # shards took up to 171 s of their 180 s, and one ran over; three keep
+    # each well within it.
+    ferrous_add_sharded_test(ferrous_ui_main_window_tests 3 24)
     ferrous_add_default_platform_test(ferrous_ui_main_window_tests drawsOffscreenUnlessAPlatformIsChosen)
 
     # Diagnostics' log view (#724): its cost, its selection and its copy.
