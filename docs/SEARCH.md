@@ -32,13 +32,13 @@ Search runs in a background worker. Enter, Ctrl+Enter, Shift+Enter or Alt+Enter 
 
 Find in Queue (Ctrl+J, J in the queue, or **Edit › Find in Queue…**) searches the queue alone, with the same matching and query syntax as global search, so `artist:` and quoted phrases work the same way in both. It matches each queue row's title, artist, album, tags such as the album artist, and file name. A track in the library matches as global search matches it, its path from the library root down; a file outside the library matches its folder's name and its file name. Every row is a track, so `type:track` finds them all and the other types find none. The search runs in the background, as global search's does, and finds every match.
 
-The results are the matching rows in the queue's order, each with its place in the queue, rather than ranked: a file in the queue twice gives two results. The first result is selected, and the bar at the bottom names what the keys do for it. A row marked to [play next](FEATURES.md#play-next) shows its place among the marked rows, and Ctrl+Enter unmarks it.
+The results are the matching rows in the queue's order, each with its place in the queue, rather than ranked: a file in the queue twice gives two results. The first result is selected, and the bar at the bottom names what the keys do for it. A row marked to [play next](FEATURES.md#play-next) shows its place among the marked rows, and Shift+Enter unmarks it.
 
 | Action | Control |
 | --- | --- |
 | Move through results | Up/Down; Page Up/Page Down; Home/End in the results |
 | Play the selection, without replacing the queue | Enter or double-click |
-| Mark the selection to play next, or unmark it | Ctrl+Enter or Play Next in the context menu |
+| Mark the selection to play next, or unmark it | Shift+Enter or Ctrl+Enter, or Play Next in the context menu |
 | Select and show the selection in the queue | Alt+Enter or Show in Queue in the context menu |
 | Return to the query | Ctrl+F |
 | Close | Esc |
