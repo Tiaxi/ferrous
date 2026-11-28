@@ -204,14 +204,18 @@ pub(crate) fn ripped_surround_bytes_after_junk(
 
 #[cfg(test)]
 fn test_path(name: &str, ext: &str) -> std::path::PathBuf {
+    // Tests run in parallel, and two can ask in the same nanosecond:
+    // the count keeps their names apart.
+    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut path = std::env::temp_dir();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_nanos())
         .unwrap_or(0);
     path.push(format!(
-        "ferrous-raw-audio-{name}-{}-{nanos}.{ext}",
-        std::process::id()
+        "ferrous-raw-audio-{name}-{}-{nanos}-{}.{ext}",
+        std::process::id(),
+        NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     path
 }

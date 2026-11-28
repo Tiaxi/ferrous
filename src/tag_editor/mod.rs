@@ -1368,12 +1368,17 @@ mod tests {
     }
 
     pub(super) fn test_dir(name: &str) -> PathBuf {
-        // Tests run in parallel, and two can ask in the same nanosecond:
-        // the count keeps their directories apart.
-        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
+        test_dir_at(name, nanos)
+    }
+
+    /// The directory `test_dir` makes for `name` at `nanos`.
+    fn test_dir_at(name: &str, nanos: u128) -> PathBuf {
+        // Tests run in parallel, and two can ask in the same nanosecond:
+        // the count keeps their directories apart.
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
             "ferrous-tag-editor-{name}-{}-{nanos}-{}",
             std::process::id(),
@@ -1386,21 +1391,12 @@ mod tests {
     /// Two tests asked for "refused" in the same nanosecond and shared a
     /// directory, each finding the other's fixture in it.
     #[test]
-    fn test_dirs_asked_for_together_are_apart() {
-        let dirs: Vec<PathBuf> = std::thread::scope(|scope| {
-            let workers: Vec<_> = (0..8)
-                .map(|_| scope.spawn(|| (0..8).map(|_| test_dir("apart")).collect::<Vec<_>>()))
-                .collect();
-            workers
-                .into_iter()
-                .flat_map(|worker| worker.join().expect("worker"))
-                .collect()
-        });
-        let distinct: HashSet<&PathBuf> = dirs.iter().collect();
-        assert_eq!(distinct.len(), dirs.len());
-        for dir in &dirs {
-            fs::remove_dir_all(dir).expect("remove test dir");
-        }
+    fn test_dirs_asked_for_in_the_same_nanosecond_are_apart() {
+        let first = test_dir_at("apart", 7);
+        let second = test_dir_at("apart", 7);
+        assert_ne!(first, second);
+        fs::remove_dir_all(first).expect("remove test dir");
+        fs::remove_dir_all(second).expect("remove test dir");
     }
 
     pub(super) fn dir_entries(dir: &Path) -> Vec<String> {

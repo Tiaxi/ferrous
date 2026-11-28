@@ -652,14 +652,18 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     fn metadata_test_path(name: &str, ext: &str) -> PathBuf {
+        // Tests run in parallel, and two can ask in the same nanosecond:
+        // the count keeps their names apart.
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let mut path = std::env::temp_dir();
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|value| value.as_nanos())
             .unwrap_or(0);
         path.push(format!(
-            "ferrous-metadata-{name}-{}-{nanos}.{ext}",
-            std::process::id()
+            "ferrous-metadata-{name}-{}-{nanos}-{}.{ext}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         path
     }
