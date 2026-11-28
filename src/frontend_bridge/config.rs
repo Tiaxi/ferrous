@@ -228,7 +228,8 @@ pub(super) fn apply_session_restore(
     if state.queue.is_empty() {
         return;
     }
-    playback.command(PlaybackCommand::LoadQueue(state.queue.clone()));
+    let load = PlaybackCommand::LoadQueue(state.queue.clone());
+    super::queue::send_queue_edit(state, playback, load);
     if let Some(idx) = restored_current_index {
         state.playback.current = state.queue.get(idx).cloned();
         state.playback.current_queue_index = Some(idx);
@@ -256,7 +257,7 @@ pub(super) fn apply_session_restore(
         crate::playback::play_next::sanitized(session.play_next.iter().copied(), state.queue.len());
     if !play_next.is_empty() {
         state.queue_sync.set_play_next(play_next.clone().into());
-        playback.command(PlaybackCommand::SetPlayNext(play_next));
+        super::queue::send_queue_edit(state, playback, PlaybackCommand::SetPlayNext(play_next));
     }
 }
 

@@ -11,6 +11,10 @@
 //!
 //! The selected row travels with queue updates. A change to it, or a
 //! selection command answered with no change, sends an update without edits.
+//!
+//! The engine's rows lag the bridge's until it applies the edits it is
+//! sent. [`QueueSync::engine_revision`] tells which revision the rows of
+//! one of its reports are at, so they can be followed to the rows now.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -256,6 +260,15 @@ pub(super) struct QueueSync {
     /// The rows marked to play next, as the engine last reported them,
     /// carried across the edits the bridge made since.
     play_next: Arc<[usize]>,
+    /// For the edits sent to the engine that it has not reported applying,
+    /// oldest first: the number of edits sent with it, as
+    /// [`crate::playback::PlaybackSnapshot::queue_commands`] counts them,
+    /// and the revision the engine's rows are at once it applies it. Only
+    /// an edit sent at another revision than the one before has an entry.
+    engine_edits: VecDeque<(u64, u64)>,
+    /// The revision the engine's rows were at when it last reported, or 0
+    /// when it is too old to follow.
+    engine_revision: u64,
 }
 
 impl Default for QueueSync {
@@ -272,6 +285,8 @@ impl Default for QueueSync {
             selection_serial: 0,
             sent_selection: (None, 0),
             play_next: Arc::default(),
+            engine_edits: VecDeque::new(),
+            engine_revision: 1,
         }
     }
 }
@@ -427,6 +442,47 @@ impl QueueSync {
             return None;
         }
         self.map_index(revision, index)
+    }
+
+    /// Note that the engine was sent an edit of the queue's rows or marks,
+    /// the `sent`th it is sent, which leaves its rows at the revision now.
+    pub(super) fn sent_to_engine(&mut self, sent: u64) {
+        let last = self
+            .engine_edits
+            .back()
+            .map_or(self.engine_revision, |(_, revision)| *revision);
+        if last == self.revision {
+            return;
+        }
+        self.engine_edits.push_back((sent, self.revision));
+        // The rows of a report from before an edit the journal no longer
+        // reaches cannot be followed, whichever edit it is from.
+        while self.engine_edits.len() > MAX_JOURNAL_EDITS
+            || self
+                .engine_edits
+                .front()
+                .is_some_and(|(_, revision)| *revision < self.journal_floor)
+        {
+            self.engine_edits.pop_front();
+            self.engine_revision = 0;
+        }
+    }
+
+    /// The revision the rows of the engine's report are at, given that the
+    /// engine had applied `applied` of the edits sent to it; see
+    /// [`Self::sent_to_engine`]. The engine reports in order, so later
+    /// reports are at this revision or a newer one. [`Self::follow`] takes
+    /// its rows to the rows now.
+    pub(super) fn engine_revision(&mut self, applied: u64) -> u64 {
+        while let Some((_, revision)) = self
+            .engine_edits
+            .front()
+            .filter(|(sent, _)| *sent <= applied)
+        {
+            self.engine_revision = *revision;
+            self.engine_edits.pop_front();
+        }
+        self.engine_revision
     }
 
     /// Where the gap before row `gap` at `revision` is now, for rows to be
@@ -936,5 +992,55 @@ mod tests {
         };
         assert!(!too_far.apply_to(&mut paths));
         assert_eq!(paths.len(), 4);
+    }
+
+    /// Where row `row` of an engine report made once the engine had
+    /// applied `applied` edits is now.
+    fn engine_row(sync: &mut QueueSync, applied: u64, row: usize) -> Option<usize> {
+        let revision = sync.engine_revision(applied);
+        sync.follow(revision, row)
+    }
+
+    #[test]
+    fn an_engine_report_is_at_the_revision_of_the_last_edit_it_applied() {
+        let mut sync = sent();
+        let start = sync.revision();
+        sync.record(QueueEdit::Move { from: 0, to: 2 }, 3);
+        sync.sent_to_engine(1);
+        let moved = sync.revision();
+        // A mark leaves the rows at the revision of the edit before it.
+        sync.sent_to_engine(2);
+        sync.record(QueueEdit::Remove(vec![0]), 2);
+        sync.sent_to_engine(3);
+        assert_eq!(sync.engine_revision(0), start);
+        // Row 0 went to row 2, and is row 1 once row 0 is removed.
+        assert_eq!(engine_row(&mut sync, 0, 0), Some(1));
+        assert_eq!(sync.engine_revision(1), moved);
+        assert_eq!(sync.engine_revision(2), moved);
+        assert_eq!(sync.engine_revision(3), sync.revision());
+        // A rename keeps the rows; the engine's report stays followable.
+        sync.record(QueueEdit::SetPaths(vec![(0, p("/renamed"))]), 2);
+        assert_eq!(engine_row(&mut sync, 3, 1), Some(1));
+    }
+
+    #[test]
+    fn an_engine_report_from_before_a_replacement_or_the_journal_has_no_rows_now() {
+        let mut sync = sent();
+        sync.sent_to_engine(1);
+        sync.reset();
+        sync.sent_to_engine(2);
+        assert_eq!(engine_row(&mut sync, 1, 0), None);
+        assert_eq!(engine_row(&mut sync, 2, 0), Some(0));
+
+        let mut sync = sent();
+        for sent in 1..=(MAX_JOURNAL_EDITS as u64 + 1) {
+            sync.record(QueueEdit::Move { from: 0, to: 1 }, 2);
+            sync.sent_to_engine(sent);
+        }
+        assert!(sync.engine_edits.len() <= MAX_JOURNAL_EDITS);
+        assert_eq!(engine_row(&mut sync, 0, 0), None);
+        let last = MAX_JOURNAL_EDITS as u64 + 1;
+        assert_eq!(engine_row(&mut sync, last - 1, 0), Some(1));
+        assert_eq!(engine_row(&mut sync, last, 0), Some(0));
     }
 }

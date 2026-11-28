@@ -36,11 +36,11 @@ pub(super) fn handle_queue_command(
         // The engine owns the marks; its next snapshot reports them. The
         // rows stay, and so does the history of their changes.
         BridgeQueueCommand::TogglePlayNext(rows) => {
-            playback.command(PlaybackCommand::TogglePlayNext(rows));
+            send_queue_edit(state, playback, PlaybackCommand::TogglePlayNext(rows));
             return false;
         }
         BridgeQueueCommand::ClearPlayNext => {
-            playback.command(PlaybackCommand::SetPlayNext(Vec::new()));
+            send_queue_edit(state, playback, PlaybackCommand::SetPlayNext(Vec::new()));
             return false;
         }
         BridgeQueueCommand::AppendPlayNext(tracks) => {
@@ -96,12 +96,27 @@ fn append_play_next(
     let marked = play_next::toggled(&state.queue_sync.play_next(), &rows, state.queue.len());
     state.queue_sync.set_play_next(marked.into());
     if at == 0 && !rows.is_empty() {
-        playback.command(PlaybackCommand::TogglePlayNext(rows));
+        send_queue_edit(state, playback, PlaybackCommand::TogglePlayNext(rows));
     }
     if let HistoryStep::Change(change) = step {
         state.queue_undo.record(change);
     }
     true
+}
+
+/// Send `command`, which edits the queue's rows or marks, to the engine,
+/// noting the revision it leaves the engine's rows at; the rows of an
+/// engine report from before it is applied are followed from there.
+pub(super) fn send_queue_edit(
+    state: &mut BridgeState,
+    playback: &PlaybackEngine,
+    command: PlaybackCommand,
+) {
+    debug_assert!(command.edits_queue());
+    playback.command(command);
+    state
+        .queue_sync
+        .sent_to_engine(playback.queue_commands_sent());
 }
 
 /// What a queue command leaves to undo.
@@ -160,37 +175,26 @@ fn apply_queue_command(
     if outcome.changed && validate_details {
         sync_queue_details(state);
     }
-    for op in &outcome.playback_ops {
-        match op {
-            QueuePlaybackOp::LoadQueue(tracks) => {
-                playback.command(PlaybackCommand::LoadQueue(tracks.clone()));
-            }
-            QueuePlaybackOp::PlayQueue(tracks) => {
-                playback.command(PlaybackCommand::PlayQueue(tracks.clone()));
-            }
-            QueuePlaybackOp::AddToQueue(tracks) => {
-                playback.command(PlaybackCommand::AddToQueue(tracks.clone()));
-            }
+    for op in outcome.playback_ops {
+        let command = match op {
+            QueuePlaybackOp::LoadQueue(tracks) => PlaybackCommand::LoadQueue(tracks),
+            QueuePlaybackOp::PlayQueue(tracks) => PlaybackCommand::PlayQueue(tracks),
+            QueuePlaybackOp::AddToQueue(tracks) => PlaybackCommand::AddToQueue(tracks),
             QueuePlaybackOp::AddToQueuePlayNext(tracks) => {
-                playback.command(PlaybackCommand::AddToQueuePlayNext(tracks.clone()));
+                PlaybackCommand::AddToQueuePlayNext(tracks)
             }
-            QueuePlaybackOp::RemoveMany(indices) => {
-                playback.command(PlaybackCommand::RemoveMany(indices.clone()));
-            }
-            QueuePlaybackOp::RemoveAt(idx) => playback.command(PlaybackCommand::RemoveAt(*idx)),
-            QueuePlaybackOp::Move { from, to } => playback.command(PlaybackCommand::MoveQueue {
-                from: *from,
-                to: *to,
-            }),
-            QueuePlaybackOp::Insert { at, paths } => {
-                playback.command(PlaybackCommand::InsertIntoQueue {
-                    at: *at,
-                    paths: paths.clone(),
-                });
-            }
-            QueuePlaybackOp::ClearQueue => playback.command(PlaybackCommand::ClearQueue),
-            QueuePlaybackOp::PlayAt(idx) => playback.command(PlaybackCommand::StartAt(*idx)),
-            QueuePlaybackOp::JumpTo(idx) => playback.command(PlaybackCommand::JumpTo(*idx)),
+            QueuePlaybackOp::RemoveMany(indices) => PlaybackCommand::RemoveMany(indices),
+            QueuePlaybackOp::RemoveAt(idx) => PlaybackCommand::RemoveAt(idx),
+            QueuePlaybackOp::Move { from, to } => PlaybackCommand::MoveQueue { from, to },
+            QueuePlaybackOp::Insert { at, paths } => PlaybackCommand::InsertIntoQueue { at, paths },
+            QueuePlaybackOp::ClearQueue => PlaybackCommand::ClearQueue,
+            QueuePlaybackOp::PlayAt(idx) => PlaybackCommand::StartAt(idx),
+            QueuePlaybackOp::JumpTo(idx) => PlaybackCommand::JumpTo(idx),
+        };
+        if command.edits_queue() {
+            send_queue_edit(state, playback, command);
+        } else {
+            playback.command(command);
         }
     }
     if let Some(error) = outcome.error {
@@ -414,19 +418,20 @@ fn swap_queue(
     state.selected_queue_index = selected.filter(|row| *row < state.queue.len());
     match state.queue.len().checked_sub(1) {
         // An empty queue was replaced: undoing that empties it again.
-        None => playback.command(PlaybackCommand::ClearQueue),
+        None => send_queue_edit(state, playback, PlaybackCommand::ClearQueue),
         Some(last) => {
             let marks = PlayNextRestore::Rows(play_next);
             let marked = play_next::restored(&[], &marks, state.queue.len());
             state.queue_sync.set_play_next(marked.into());
-            playback.command(PlaybackCommand::RestoreQueue {
+            let restore = PlaybackCommand::RestoreQueue {
                 paths: state.queue.clone(),
                 current: current
                     .or(state.selected_queue_index)
                     .unwrap_or(0)
                     .min(last),
                 play_next: marks,
-            });
+            };
+            send_queue_edit(state, playback, restore);
         }
     }
     sync_queue_details(state);
@@ -479,11 +484,12 @@ fn insert_rows(
         .or(state.selected_queue_index)
         .unwrap_or(0)
         .min(last);
-    playback.command(PlaybackCommand::RestoreQueue {
+    let restore = PlaybackCommand::RestoreQueue {
         paths: state.queue.clone(),
         current,
         play_next: marks,
-    });
+    };
+    send_queue_edit(state, playback, restore);
     sync_queue_details(state);
 }
 
@@ -668,7 +674,11 @@ fn apply_reorder(state: &mut BridgeState, playback: &PlaybackEngine, order: &[us
     state.selected_queue_index = follow(state.selected_queue_index);
     // Until the engine reports it, the playing row moves with its row.
     state.playback.current_queue_index = follow(state.playback.current_queue_index);
-    playback.command(PlaybackCommand::ReorderQueue(order.to_vec()));
+    send_queue_edit(
+        state,
+        playback,
+        PlaybackCommand::ReorderQueue(order.to_vec()),
+    );
 }
 
 /// The order of a queue of `len` rows once `rows` move as `to` says, and
