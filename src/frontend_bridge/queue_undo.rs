@@ -13,7 +13,8 @@
 //! each way: an undo or a redo with another ID is refused, so it never
 //! applies to a queue the user did not see. Marking rows to play next is
 //! no step of its own; an undo brings back the marks of the rows it
-//! restores. Renames keep the steps, with the new paths. The history lives
+//! restores. Adding tracks marked to play next is one step: its undo takes
+//! the rows out with their marks, and its redo puts both back. Renames keep the steps, with the new paths. The history lives
 //! in memory only, and drops its oldest steps past [`MAX_STEPS`] steps or
 //! [`MAX_PATHS`] stored paths.
 
@@ -61,6 +62,8 @@ pub enum QueueUndoKind {
     Moved = 4,
     // Rows added or inserted.
     Added = 5,
+    // Rows added and marked to play next.
+    PlayedNext = 6,
 }
 
 /// What a change did to the queue, for its undo.

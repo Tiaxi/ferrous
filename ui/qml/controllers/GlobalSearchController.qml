@@ -27,7 +27,8 @@ QtObject {
     // showed, so that the selection moves to the first one revealed.
     property var pendingExpansion: null
     // What a key pressed while the rows were not yet the results of the
-    // query as typed does once they are: "activate", "queue" or "reveal"
+    // query as typed does once they are: "activate", "queue", "playNext"
+    // or "reveal"
     // (#723). Editing the query, another key or closing drops it.
     property string pendingAction: ""
     // Whether the rows are the results of the query as typed: not an older
@@ -350,6 +351,7 @@ QtObject {
         if (!root.dialogVisible) return
         if (action === "activate") root.activateSelection()
         else if (action === "queue") root.queueSelection()
+        else if (action === "playNext") root.playNextSelection()
         else if (action === "reveal") root.navigateSelectionToLibrary()
     }
 
@@ -402,6 +404,18 @@ QtObject {
     }
 
     function queueRow(row) {
+        root.addRow(row, false)
+    }
+
+    // Adds the row to the end of the queue marked to play next, after the
+    // rows marked already, as one change to undo.
+    function playNextRow(row) {
+        root.addRow(row, true)
+    }
+
+    // Adds the row to the end of the queue, marked to play next when
+    // `playNext` says so.
+    function addRow(row, playNext) {
         if (!root.rowsMatchQuery) return
         if (!row || row.kind !== "item") {
             return
@@ -409,18 +423,22 @@ QtObject {
         root.rememberCurrentQuery()
         const rowType = row.rowType || ""
         if (rowType === "track") {
-            root.uiBridge.appendTrack(row.trackPath || "")
+            if (playNext) root.uiBridge.playNextTrack(row.trackPath || "")
+            else root.uiBridge.appendTrack(row.trackPath || "")
             return
         }
         if (rowType === "album") {
             const albumName = (row.album || row.label || "").trim()
-            root.uiBridge.appendAlbumByKey(
-                (row.artistKey || row.artist || "").trim(),
-                (row.albumKey || albumName).trim())
+            const artist = (row.artistKey || row.artist || "").trim()
+            const album = (row.albumKey || albumName).trim()
+            if (playNext) root.uiBridge.playNextAlbumByKey(artist, album)
+            else root.uiBridge.appendAlbumByKey(artist, album)
             return
         }
         if (rowType === "artist") {
-            root.uiBridge.appendArtistByName((row.artistKey || row.artist || row.label || "").trim())
+            const artist = (row.artistKey || row.artist || row.label || "").trim()
+            if (playNext) root.uiBridge.playNextArtistByName(artist)
+            else root.uiBridge.appendArtistByName(artist)
         }
     }
 
@@ -443,6 +461,16 @@ QtObject {
         const row = root.selectedRow()
         if (row) {
             root.queueRow(row)
+        }
+    }
+
+    // Marks the selected result to play next; the palette stays open for
+    // more.
+    function playNextSelection() {
+        if (root.deferUntilRowsMatchQuery("playNext")) return
+        const row = root.selectedRow()
+        if (row) {
+            root.playNextRow(row)
         }
     }
 

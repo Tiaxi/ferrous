@@ -521,6 +521,12 @@ ApplicationWindow {
         function insertPaths(paths, row) {}
         function playLibraryItems(items) {}
         function appendLibraryItems(items) {}
+        // The library's Play Next calls, for tests.
+        property int playedNextLibraryItems: 0
+        function playNextLibraryItems(items) { playedNextLibraryItems += 1 }
+        function playNextTrack(path) {}
+        function playNextAlbumByKey(artist, album) {}
+        function playNextArtistByName(artist) {}
         function insertLibraryItems(items, row) {}
         function moveQueueRows(rows, before) {}
         function shiftQueueRows(rows, direction) {}
@@ -913,6 +919,8 @@ ApplicationWindow {
                 return I18n.i18nc("@action:inmenu", "&Undo Move in Queue")
             case 5:
                 return I18n.i18nc("@action:inmenu", "&Undo Add to Queue")
+            case 6:
+                return I18n.i18nc("@action:inmenu", "&Undo Play Next")
             default:
                 return I18n.i18nc("@action:inmenu", "&Undo")
             }
@@ -941,6 +949,8 @@ ApplicationWindow {
                 return I18n.i18nc("@action:inmenu", "&Redo Move in Queue")
             case 5:
                 return I18n.i18nc("@action:inmenu", "&Redo Add to Queue")
+            case 6:
+                return I18n.i18nc("@action:inmenu", "&Redo Play Next")
             default:
                 return I18n.i18nc("@action:inmenu", "&Redo")
             }

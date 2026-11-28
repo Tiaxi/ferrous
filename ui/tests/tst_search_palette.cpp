@@ -110,6 +110,7 @@ ApplicationWindow {
         property var queries: []
         property var played: []
         property var queued: []
+        property var playedNext: []
         property var expanded: []
         property var revealed: []
         function setGlobalSearchQuery(query) { queries = queries.concat([query]) }
@@ -120,6 +121,9 @@ ApplicationWindow {
         function appendTrack(path) { queued = queued.concat(["track:" + path]) }
         function appendAlbumByKey(artist, album) { queued = queued.concat(["album:" + album]) }
         function appendArtistByName(artist) { queued = queued.concat(["artist:" + artist]) }
+        function playNextTrack(path) { playedNext = playedNext.concat(["track:" + path]) }
+        function playNextAlbumByKey(artist, album) { playedNext = playedNext.concat(["album:" + album]) }
+        function playNextArtistByName(artist) { playedNext = playedNext.concat(["artist:" + artist]) }
     }
 
     Controllers.GlobalSearchController {
@@ -1504,6 +1508,7 @@ void SearchPaletteTest::footerNamesTheKeysForEachState() {
 
     harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl), {1, 2, 26});
     QTRY_COMPARE(harness.hints(), (QStringList{QStringLiteral("Enter Play Track"), QStringLiteral("Ctrl+Enter Add to Queue"),
+                                               QStringLiteral("Shift+Enter Play Next"),
                                                QStringLiteral("Alt+Enter Show in Library"), QStringLiteral("Esc Close")}));
     const auto selectLabel = [&](const QString &label) {
         for (int i = 0; i < harness.model.rowCount(); ++i) {
@@ -1563,12 +1568,12 @@ void SearchPaletteTest::footerGapsFollowAFontSetBeforeTheyOpen() {
     QVERIFY2(harness.load(kBreezeDark, &errorText), qPrintable(errorText));
     QVERIFY(harness.open());
     harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl), {1, 2, 26});
-    QTRY_COMPARE(harness.hints().size(), 4);
+    QTRY_COMPARE(harness.hints().size(), 5);
     QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
     const auto keys = visibleNamed(footer, QStringLiteral("globalSearchKeyHintKey"));
     const auto actions = visibleNamed(footer, QStringLiteral("globalSearchKeyHintAction"));
-    QCOMPARE(keys.size(), 4);
-    QCOMPARE(actions.size(), 4);
+    QCOMPARE(keys.size(), 5);
+    QCOMPARE(actions.size(), 5);
     const QFontMetricsF small(actions.first()->property("font").value<QFont>());
     const qreal keyGap = std::max(6.0, std::round(1.5 * small.horizontalAdvance(QLatin1Char(' '))));
     QVERIFY(keyGap > 6.0);
@@ -1607,8 +1612,9 @@ void SearchPaletteTest::suggestionIsASelectableRow() {
     QCOMPARE(harness.hints(), (QStringList{QStringLiteral("Enter Search Instead"), QStringLiteral("Esc Close")}));
     // 8 px between the row and the footer's hairline.
     QTRY_COMPARE(sceneRect(harness.item(QStringLiteral("globalSearchFooterHairline"))).top() - sceneRect(row).bottom(), 8.0);
-    // Ctrl+Enter and Alt+Enter do nothing here.
+    // Ctrl+Enter, Shift+Enter and Alt+Enter do nothing here.
     QTest::keyClick(harness.window, Qt::Key_Return, Qt::ControlModifier);
+    QTest::keyClick(harness.window, Qt::Key_Return, Qt::ShiftModifier);
     QTest::keyClick(harness.window, Qt::Key_Return, Qt::AltModifier);
     QCOMPARE(harness.field()->property("text").toString(), QStringLiteral("merdian"));
     QTest::keyClick(harness.window, Qt::Key_Return);
@@ -2046,8 +2052,9 @@ void SearchPaletteTest::modelNotifiesItsCountAsRowsChange() {
 
 // Up and Down move between results (wrapping, skipping headings), Page Up
 // and Down by a page, Home and End to the ends in the list; Enter plays
-// and closes, Ctrl+Enter adds to the queue and stays open, Alt+Enter shows
-// the result in the library and closes, Esc closes.
+// and closes, Ctrl+Enter adds to the queue and Shift+Enter marks to play
+// next, both staying open, Alt+Enter shows the result in the library and
+// closes, Esc closes.
 void SearchPaletteTest::keyboardSelectsAndActs() {
     Harness harness;
     QString errorText;
@@ -2116,6 +2123,15 @@ void SearchPaletteTest::keyboardSelectsAndActs() {
     // Ctrl+Enter: the track goes to the queue; the palette stays.
     QTest::keyClick(harness.window, Qt::Key_Return, Qt::ControlModifier);
     QCOMPARE(harness.strings("queued"), QStringList{QStringLiteral("track:/fixture/drift.flac")});
+    QVERIFY(harness.strings("played").isEmpty());
+    QVERIFY(harness.dialog->property("visible").toBool());
+    // Shift+Enter, also the keypad's: the track goes to the queue marked to
+    // play next; the palette stays.
+    QTest::keyClick(harness.window, Qt::Key_Return, Qt::ShiftModifier);
+    QTest::keyClick(harness.window, Qt::Key_Enter, Qt::ShiftModifier | Qt::KeypadModifier);
+    QCOMPARE(harness.strings("playedNext"),
+             (QStringList{QStringLiteral("track:/fixture/drift.flac"), QStringLiteral("track:/fixture/drift.flac")}));
+    QCOMPARE(harness.strings("queued").size(), 1);
     QVERIFY(harness.strings("played").isEmpty());
     QVERIFY(harness.dialog->property("visible").toBool());
     // Alt+Enter: shown in the library; the palette closes.
@@ -2199,7 +2215,7 @@ void SearchPaletteTest::mouseSelectsAndActs() {
     QCOMPARE(menuSize.evaluate().toSizeF().toSize(), menuWindow->size());
     // Show in Library has the queue menu's icon.
     QQmlExpression showInLibraryIcon(qmlContext(harness.field()), harness.field(),
-                                     QStringLiteral("resultMenu.itemAt(3).text + '|' + resultMenu.itemAt(3).icon.name"));
+                                     QStringLiteral("resultMenu.itemAt(4).text + '|' + resultMenu.itemAt(4).icon.name"));
     QCOMPARE(showInLibraryIcon.evaluate().toString(), QStringLiteral("Show in Library|view-list-tree"));
     QTest::keyClick(harness.window, Qt::Key_Escape);
     settle();
@@ -2324,11 +2340,20 @@ void SearchPaletteTest::resultMenuNamesWhatItActsOn() {
                  (QStringList{
                      kind.play + QStringLiteral("|Enter|media-playback-start"),
                      kind.add + QStringLiteral("|Ctrl+Enter|media-playlist-append"),
+                     QStringLiteral("Play Next|Shift+Enter|go-next"),
                      QStringLiteral("sep"),
                      QStringLiteral("Show in Library|Alt+Enter|view-list-tree"),
                      kind.type == QStringLiteral("track") ? QStringLiteral("Open Containing Folder||folder-open")
                                                           : QStringLiteral("Open Folder||folder-open"),
                  }));
+        // Play Next marks the row's tracks to play next.
+        const qsizetype marked = harness.strings("playedNext").size();
+        QQmlExpression playNext(qmlContext(harness.field()), harness.field(),
+                                QStringLiteral("resultMenu.itemAt(2).triggered()"));
+        playNext.evaluate();
+        QVERIFY2(!playNext.hasError(), qPrintable(playNext.error().toString()));
+        QCOMPARE(harness.strings("playedNext").size(), marked + 1);
+        QVERIFY(harness.strings("playedNext").last().startsWith(kind.type + QLatin1Char(':')));
         QTest::keyClick(harness.window, Qt::Key_Escape);
         settle();
         QTRY_VERIFY(!menuOpened.evaluate().toBool());
@@ -2471,7 +2496,7 @@ void SearchPaletteTest::enterWhileSearchingActsOnTheQueryAsTyped() {
     };
     const auto none = [](const Harness &harness) {
         return harness.strings("played").isEmpty() && harness.strings("queued").isEmpty()
-            && harness.strings("revealed").isEmpty();
+            && harness.strings("playedNext").isEmpty() && harness.strings("revealed").isEmpty();
     };
     // "mer" finds the artist first, "meridian" a track.
     const QStringList meridianFirst{QStringLiteral("track:/fixture/drift.flac")};
@@ -2499,6 +2524,19 @@ void SearchPaletteTest::enterWhileSearchingActsOnTheQueryAsTyped() {
         answer(harness, merRows(harness.coverUrl));
         QCOMPARE(harness.strings("queued"), meridianFirst);
         harness.bridge->setProperty("queued", QVariantList{});
+
+        // Shift+Enter waits for them too, and marks the first to play next.
+        harness.field()->setProperty("text", QStringLiteral("meridian"));
+        QTest::keyClick(harness.window, Qt::Key_Return, Qt::ShiftModifier);
+        QCOMPARE(harness.controller->property("pendingAction").toString(), QStringLiteral("playNext"));
+        QVERIFY(none(harness));
+        answer(harness, meridianRows(harness.coverUrl));
+        QCOMPARE(harness.strings("playedNext"), meridianFirst);
+        QVERIFY(harness.strings("queued").isEmpty() && harness.strings("played").isEmpty());
+        QVERIFY(harness.dialog->property("visible").toBool());
+        harness.bridge->setProperty("playedNext", QVariantList{});
+        harness.field()->setProperty("text", QStringLiteral("mer"));
+        answer(harness, merRows(harness.coverUrl));
 
         // A query edited again before its results arrive drops the key,
         // Enter and Ctrl+Enter alike.
@@ -3118,11 +3156,11 @@ void SearchPaletteTest::largeFontRowsAndFooterHoldTheirText() {
     QVERIFY(rows >= 3);
     QVERIFY(headings >= 1);
 
-    // The footer's four pairs on one line, or wrapped to more than one in
+    // The footer's five pairs on one line, or wrapped to more than one in
     // a narrow window, every pair whole and inside the palette, and the
     // footer is as tall as its lines.
     // Each line starts where the results' titles do.
-    QTRY_COMPARE(harness.hints().size(), 4);
+    QTRY_COMPARE(harness.hints().size(), 5);
     QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
     const QRectF footerRect = sceneRect(footer);
     QCOMPARE(footerRect.bottom(), frame.bottom());
@@ -3173,12 +3211,15 @@ void SearchPaletteTest::shortWindowPaletteShowsFiveResults_data() {
     QTest::addColumn<int>("footerLines");
     // The app's band at 24 pt: the transport ends 190 px down, so the
     // palette's top was at 223 and showed three results.
-    QTest::newRow("24 pt, 1000x720") << 24.0 << 1000 << 720 << 138 << QStringLiteral("risen") << 4 << 2;
-    QTest::newRow("24 pt, 1000x560") << 24.0 << 1000 << 560 << 138 << QStringLiteral("menu bar") << 4 << 2;
-    QTest::newRow("24 pt, 1180x720") << 24.0 << 1180 << 720 << 138 << QStringLiteral("risen") << 3 << 1;
-    QTest::newRow("24 pt, 1600x1000") << 24.0 << 1600 << 1000 << 138 << QStringLiteral("transport") << 4 << 1;
-    QTest::newRow("default font, 1000x720") << 0.0 << 1000 << 720 << 48 << QStringLiteral("transport") << 4 << 1;
-    QTest::newRow("default font, 1600x1000") << 0.0 << 1600 << 1000 << 48 << QStringLiteral("transport") << 4 << 1;
+    QTest::newRow("24 pt, 1000x720") << 24.0 << 1000 << 720 << 138 << QStringLiteral("risen") << 5 << 2;
+    QTest::newRow("24 pt, 1000x560") << 24.0 << 1000 << 560 << 138 << QStringLiteral("menu bar") << 5 << 2;
+    // The four pairs wrap anyway, so Esc stays.
+    QTest::newRow("24 pt, 1180x720") << 24.0 << 1180 << 720 << 138 << QStringLiteral("risen") << 5 << 2;
+    // The four pairs fit one line, which Esc would wrap.
+    QTest::newRow("24 pt, 1500x720") << 24.0 << 1500 << 720 << 138 << QStringLiteral("risen") << 4 << 1;
+    QTest::newRow("24 pt, 1600x1000") << 24.0 << 1600 << 1000 << 138 << QStringLiteral("transport") << 5 << 1;
+    QTest::newRow("default font, 1000x720") << 0.0 << 1000 << 720 << 48 << QStringLiteral("transport") << 5 << 1;
+    QTest::newRow("default font, 1600x1000") << 0.0 << 1600 << 1000 << 48 << QStringLiteral("transport") << 5 << 1;
 }
 
 // At a large font in a short window, the palette 32 px under the transport
@@ -3252,13 +3293,13 @@ void SearchPaletteTest::shortWindowPaletteShowsFiveResults() {
 
     // The footer: its pairs on as many lines as they need.
     QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
-    QCOMPARE(harness.hints().size(), hintCount);
-    QCOMPARE(harness.hints().contains(QStringLiteral("Esc Close")), hintCount == 4);
     QList<qreal> lineTops;
     for (QQuickItem *hint : visibleNamed(footer, QStringLiteral("globalSearchKeyHint"))) {
         QVERIFY(within(sceneRect(hint), sceneRect(footer)));
         if (!lineTops.contains(sceneRect(hint).top())) lineTops << sceneRect(hint).top();
     }
+    QCOMPARE(harness.hints().size(), hintCount);
+    QCOMPARE(harness.hints().contains(QStringLiteral("Esc Close")), hintCount == 5);
     QCOMPARE(int(lineTops.size()), footerLines);
 
     // Typing on and clearing the field don't move it; with no query, Esc

@@ -1380,6 +1380,9 @@ pub(crate) fn collect_queue_item_paths(
                     emit_root_artists_paths(root_builder, sort_mode, &mut out);
                 }
             }
+            LibraryQueueItem::Album { artist, album } => out.extend(
+                super::commands::collect_album_paths_for_queue(library, artist, album),
+            ),
         }
     }
     out

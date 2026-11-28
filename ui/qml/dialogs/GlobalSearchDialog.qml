@@ -41,7 +41,7 @@ Components.SearchPalette {
         + I18n.i18nc("@info search help; keep the query as it is", "Example: %1", "signify year:1996 type:album")
         + '\n\n'
         + I18n.i18nc("@info search help",
-            "Up/Down: select · Page Up/Down: move by page\nEnter: play · Ctrl+Enter: add to the queue · Alt+Enter: show in the library\nCtrl+F: edit the query · Esc: close")
+            "Up/Down: select · Page Up/Down: move by page\nEnter: play · Ctrl+Enter: add to the queue · Shift+Enter: play next · Alt+Enter: show in the library\nCtrl+F: edit the query · Esc: close")
     // The palette opens where five results fit under two headings, with
     // the footer of the tallest result's keys.
     leastBodyHeight: root.rowHeightAt("section", 0) + root.rowHeightAt("section", 1)
@@ -282,7 +282,8 @@ Components.SearchPalette {
         }
         return root.selectedAuxRow ? root.selectedAuxRow.kind : "none"
     }
-    // What Enter, Ctrl+Enter and Alt+Enter do for the selected row, and Esc.
+    // What Enter, Ctrl+Enter, Shift+Enter and Alt+Enter do for the selected
+    // row, and Esc.
     function hintsFor(kind) {
         return root.keyHintsWith(root.actionHintsFor(kind))
     }
@@ -295,6 +296,7 @@ Components.SearchPalette {
                     : (kind === "album" ? I18n.i18nc("@info:shortcut action", "Play Album")
                                         : I18n.i18nc("@info:shortcut action", "Play Track")) },
                 { key: I18n.i18nc("@info:shortcut key name", "Ctrl+Enter"), action: I18n.i18nc("@info:shortcut action", "Add to Queue") },
+                { key: I18n.i18nc("@info:shortcut key name", "Shift+Enter"), action: I18n.i18nc("@info:shortcut action", "Play Next") },
                 { key: I18n.i18nc("@info:shortcut key name", "Alt+Enter"), action: I18n.i18nc("@info:shortcut action", "Show in Library") }
             ]
         }
@@ -323,7 +325,8 @@ Components.SearchPalette {
         if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_F) {
             root.controller.focusQueryField(true)
         } else if (!root.resultsShown && root.auxRows.length > 0 && (enterKey || upDown || page)) {
-            if (enterKey && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier))) {
+            // Only Enter acts on these rows, which nothing queues.
+            if (enterKey && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.ShiftModifier))) {
                 root.activateAuxRow(root.auxIndex)
             } else if (upDown) {
                 root.moveAuxSelection(event.key === Qt.Key_Down ? 1 : -1, true)
@@ -333,6 +336,7 @@ Components.SearchPalette {
         } else if (enterKey) {
             if (event.modifiers & Qt.AltModifier) root.controller.navigateSelectionToLibrary()
             else if (event.modifiers & Qt.ControlModifier) root.controller.queueSelection()
+            else if (event.modifiers & Qt.ShiftModifier) root.controller.playNextSelection()
             else root.controller.activateSelection()
         } else if (upDown) {
             root.controller.pendingAction = ""
@@ -866,6 +870,13 @@ Components.SearchPalette {
             icon.name: "media-playlist-append"
             keyHint: I18n.i18nc("@info:shortcut key name", "Ctrl+Enter")
             onTriggered: root.controller.queueRow(root.contextRowData)
+        }
+        Components.KeyHintMenuItem {
+            objectName: "globalSearchPlayNextItem"
+            text: I18n.i18nc("@action:inmenu", "Play Next")
+            icon.name: "go-next"
+            keyHint: I18n.i18nc("@info:shortcut key name", "Shift+Enter")
+            onTriggered: root.controller.playNextRow(root.contextRowData)
         }
         MenuSeparator {}
         Components.KeyHintMenuItem {

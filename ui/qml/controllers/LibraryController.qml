@@ -180,6 +180,13 @@ QtObject {
         root.uiBridge.appendLibraryItems(root.libraryModel.queueItemsForKey(rowMap.selectionKey || ""))
     }
 
+    // Adds them to the end of the queue marked to play next, after the rows
+    // marked already, as one change to undo.
+    function playNextRowItems(rowMap) {
+        root.uiBridge.playNextLibraryItems(
+            root.libraryModel.queueItemsForKey(rowMap.selectionKey || ""))
+    }
+
     function insertRowItems(rowMap, row) {
         root.uiBridge.insertLibraryItems(
             root.libraryModel.queueItemsForKey(rowMap.selectionKey || ""), row)
@@ -871,27 +878,56 @@ QtObject {
         root.playRowItems(root.libraryModel.rowDataForRow(index))
     }
 
-    // What Ctrl+Enter does: as activateSelection, but adds the rows to the
-    // end of the queue, leaving playback and the selection as they are.
-    function queueCurrentSelection() {
+    // The row data an Enter key acts on, as activateSelection finds it, or
+    // null with no row.
+    function currentRowForKey() {
         const index = root.currentSelectionIndex()
         if (index < 0) {
-            return
+            return null
         }
         if (root.selectedSelectionKey.length === 0) {
             root.selectIndex(index)
         }
-        root.appendRowItems(root.libraryModel.rowDataForRow(index))
+        return root.libraryModel.rowDataForRow(index)
     }
 
-    // Whether `event` is Ctrl+Enter, on either Enter key, with no other
-    // modifier: the library's key for adding its selection to the queue.
-    function isQueueKey(event) {
+    // What Ctrl+Enter does: as activateSelection, but adds the rows to the
+    // end of the queue, leaving playback and the selection as they are.
+    function queueCurrentSelection() {
+        const rowMap = root.currentRowForKey()
+        if (rowMap) {
+            root.appendRowItems(rowMap)
+        }
+    }
+
+    // What Shift+Enter does: as queueCurrentSelection, but marks the rows
+    // added to play next.
+    function playNextCurrentSelection() {
+        const rowMap = root.currentRowForKey()
+        if (rowMap) {
+            root.playNextRowItems(rowMap)
+        }
+    }
+
+    // Whether `event` is either Enter key with exactly `modifier`, the
+    // keypad's aside.
+    function isEnterWith(event, modifier) {
         if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter) {
             return false
         }
-        const modifiers = event.modifiers & ~Qt.KeypadModifier
-        return modifiers === Qt.ControlModifier
+        return (event.modifiers & ~Qt.KeypadModifier) === modifier
+    }
+
+    // Whether `event` is Ctrl+Enter: the library's key for adding its
+    // selection to the queue.
+    function isQueueKey(event) {
+        return root.isEnterWith(event, Qt.ControlModifier)
+    }
+
+    // Whether `event` is Shift+Enter: the library's key for marking its
+    // selection to play next.
+    function isPlayNextKey(event) {
+        return root.isEnterWith(event, Qt.ShiftModifier)
     }
 
     function typeAheadSearch(prefix) {
@@ -933,12 +969,17 @@ QtObject {
         if (root.tryCaptureGlobalSearchPrefill(event)) {
             return
         }
-        if (root.isQueueKey(event)) {
+        const queueKey = root.isQueueKey(event)
+        if (queueKey || root.isPlayNextKey(event)) {
             if (root.libraryModel.count > 0) {
                 // Where the user goes with the keyboard wins over a row
                 // still being revealed, as with Enter.
                 root.cancelPendingReveal()
-                root.queueCurrentSelection()
+                if (queueKey) {
+                    root.queueCurrentSelection()
+                } else {
+                    root.playNextCurrentSelection()
+                }
                 event.accepted = true
             }
             return

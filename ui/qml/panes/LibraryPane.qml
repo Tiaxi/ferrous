@@ -419,10 +419,12 @@ Rectangle {
 
                 // Typing selects by type-ahead, before shortcuts of a
                 // single letter, such as F, see the key; Ctrl+Enter adds the
-                // selection to the queue, before a shortcut stored for it.
+                // selection to the queue and Shift+Enter marks it to play
+                // next, before a shortcut stored for either.
                 Keys.onShortcutOverride: function(event) {
                     event.accepted = KeyUtils.isTypedCharacter(event)
                         || root.controller.isQueueKey(event)
+                        || root.controller.isPlayNextKey(event)
                 }
                 Keys.onPressed: function(event) {
                     if (event.key === Qt.Key_Menu
@@ -1048,6 +1050,16 @@ Rectangle {
                         keyHint: I18n.i18nc("@info:shortcut key name", "Ctrl+Enter")
                         enabled: root.controller.isActionableRow(libraryContextMenu.rowMap)
                         onTriggered: root.controller.appendRowItems(libraryContextMenu.rowMap)
+                    }
+
+                    Components.KeyHintMenuItem {
+                        objectName: "libraryPlayNextItem"
+                        text: I18n.i18nc("@action:inmenu", "Play Next")
+                        icon.name: "go-next"
+                        // What Shift+Enter does in the library.
+                        keyHint: I18n.i18nc("@info:shortcut key name", "Shift+Enter")
+                        enabled: root.controller.isActionableRow(libraryContextMenu.rowMap)
+                        onTriggered: root.controller.playNextRowItems(libraryContextMenu.rowMap)
                     }
 
                     MenuSeparator {}

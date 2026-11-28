@@ -8226,6 +8226,50 @@ mod engine_tests {
         assert_eq!(engine.snapshot.queue_commands, 2);
     }
 
+    /// Play Next from the library while the next row is staged, as the
+    /// bridge sends it: the tracks are appended, then marked. The staged
+    /// successor no longer follows and is dropped; the added rows follow
+    /// the current track gaplessly in their order, the second a copy of the
+    /// file that was staged.
+    #[test]
+    fn tracks_added_and_marked_while_a_successor_is_staged_play_next_in_their_order() {
+        let fixtures = Fixtures::new("play-next-added");
+        let a = fixtures.wav("a.wav", 4_000);
+        let b = fixtures.wav("b.wav", 4_500);
+        let c = fixtures.wav("c.wav", 5_000);
+        let d = fixtures.wav("d.wav", 3_000);
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::LoadQueue(vec![a.clone(), b.clone(), c]));
+        engine.send(PlaybackCommand::Play);
+        engine.wait_for_settled_window(&b);
+        let changes = engine.changes.len();
+        engine.send(PlaybackCommand::AddToQueue(vec![d.clone(), b.clone()]));
+        engine.send(PlaybackCommand::TogglePlayNext(vec![3, 4]));
+        engine.wait_until("the staged successor was not cancelled", |engine| {
+            engine.cancelled_staging == 1 && *engine.snapshot.play_next == [3, 4]
+        });
+        // Both edits are counted, so the bridge takes no marks from before
+        // the second.
+        assert_eq!(engine.snapshot.queue_commands, 3);
+        assert_eq!(engine.snapshot.current.as_deref(), Some(a.as_path()));
+        assert_change(
+            &engine.wait_for_changes(changes + 1),
+            &d,
+            3,
+            Expect::Gapless,
+        );
+        engine.wait_for_playing(3, millis(3_000));
+        assert_eq!(*engine.snapshot.play_next, [4]);
+        assert_change(
+            &engine.wait_for_changes(changes + 2),
+            &b,
+            4,
+            Expect::Gapless,
+        );
+        engine.wait_for_playing(4, millis(4_500));
+        assert!(engine.snapshot.play_next.is_empty());
+    }
+
     /// Stop keeps the marks, and marking rows while stopped gives the
     /// stopped track no row: Play starts it again, and the marked row
     /// follows it.

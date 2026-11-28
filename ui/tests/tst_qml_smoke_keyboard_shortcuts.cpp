@@ -282,6 +282,11 @@ void KeyboardShortcutsSmokeTest::keptKeysAndTypedKeysAreTold() {
     QCOMPARE(role("Ctrl+Enter"), QStringLiteral("queue"));
     QCOMPARE(StandardKeys::keptKeyRole(QKeySequence(Qt::ControlModifier | Qt::KeypadModifier | Qt::Key_Enter)),
              QStringLiteral("queue"));
+    // Shift+Enter marks the library's and search's selection to play next.
+    QCOMPARE(role("Shift+Return"), QStringLiteral("playNextFromLibrary"));
+    QCOMPARE(role("Shift+Enter"), QStringLiteral("playNextFromLibrary"));
+    QCOMPARE(StandardKeys::keptKeyRole(QKeySequence(Qt::ShiftModifier | Qt::KeypadModifier | Qt::Key_Enter)),
+             QStringLiteral("playNextFromLibrary"));
     QCOMPARE(role("Delete"), QStringLiteral("delete"));
     QCOMPARE(role("Backspace"), QStringLiteral("delete"));
     QCOMPARE(role("Tab"), QStringLiteral("focus"));
@@ -582,6 +587,10 @@ void KeyboardShortcutsSmokeTest::keysTheWindowKeepsAreRefused() {
                              Kept{Qt::Key_Return, Qt::ControlModifier, "adds the selection to the queue"},
                              Kept{Qt::Key_Enter, Qt::ControlModifier | Qt::KeypadModifier,
                                   "adds the selection to the queue"},
+                             Kept{Qt::Key_Return, Qt::ShiftModifier,
+                                  "marks the selection to play next in the library and in search"},
+                             Kept{Qt::Key_Enter, Qt::ShiftModifier | Qt::KeypadModifier,
+                                  "marks the selection to play next in the library and in search"},
                              Kept{Qt::Key_Q, Qt::NoModifier, "marks the selected tracks in the queue to play next"},
                              Kept{Qt::Key_J, Qt::NoModifier, "opens Find in Queue from the queue"}}) {
         QVERIFY(fixture.capture("keyboardShortcutsShortcutEditor", kept.key, kept.modifiers));
@@ -1065,7 +1074,7 @@ void KeyboardShortcutsSmokeTest::namesAndKeysAreQuotedAsInTheOtherDialogs() {
     QCOMPARE(fixture.item("keyboardShortcutsEditorTitle")->property("text").toString(),
              QStringLiteral("Shortcuts for “Play/Pause”"));
     // One key of each role that is kept, and the album art viewer's.
-    for (const char *key : {"Return", "Ctrl+Return", "Del", "Tab", "Esc", "Home", "Shift+F10", "Ctrl+M", "Q", "J", "I"}) {
+    for (const char *key : {"Return", "Ctrl+Return", "Shift+Return", "Del", "Tab", "Esc", "Home", "Shift+F10", "Ctrl+M", "Q", "J", "I"}) {
         QVariant refusal;
         QVERIFY(QMetaObject::invokeMethod(fixture.dialog, "refusalFor", Q_RETURN_ARG(QVariant, refusal),
                                           Q_ARG(QVariant, QVariant::fromValue(fixture.action("playPauseAction"))),

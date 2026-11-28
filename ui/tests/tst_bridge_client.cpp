@@ -4064,8 +4064,9 @@ void BridgeClientTest::queueUndoSectionIsDecoded() {
     QCOMPARE(decoded.queueUndo.redoId, quint64(0));
     QCOMPARE(decoded.queueUndo.redoKind, int(BinaryBridgeCodec::QueueUndoNone));
 
-    // A move, and an addition, the last kind the backend sends, as
-    // queue_undo_kinds_keep_their_values_on_the_wire encodes them.
+    // A move, an addition, and an addition marked to play next, the last
+    // kind the backend sends, as queue_undo_kinds_keep_their_values_on_the_wire
+    // encodes them.
     QByteArray moved = section;
     moved[8] = 4;
     QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(packet(moved), &decoded, &error),
@@ -4078,15 +4079,22 @@ void BridgeClientTest::queueUndoSectionIsDecoded() {
              qPrintable(error));
     QCOMPARE(decoded.queueUndo.kind, int(BinaryBridgeCodec::QueueUndoAdded));
     QCOMPARE(decoded.queueUndo.redoKind, int(BinaryBridgeCodec::QueueUndoAdded));
-    QCOMPARE(int(BinaryBridgeCodec::QueueUndoLast), 5);
+    QByteArray playedNext = section;
+    playedNext[8] = 6;
+    playedNext[17] = 6;
+    QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(packet(playedNext), &decoded, &error),
+             qPrintable(error));
+    QCOMPARE(decoded.queueUndo.kind, int(BinaryBridgeCodec::QueueUndoPlayedNext));
+    QCOMPARE(decoded.queueUndo.redoKind, int(BinaryBridgeCodec::QueueUndoPlayedNext));
+    QCOMPARE(int(BinaryBridgeCodec::QueueUndoLast), 6);
 
     // An unknown kind, a range count past the payload, and trailing bytes
     // are refused.
     QByteArray unknownKind = section;
-    unknownKind[8] = 6;
+    unknownKind[8] = 7;
     QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(packet(unknownKind), &decoded, &error));
     QByteArray unknownRedoKind = section;
-    unknownRedoKind[17] = 6;
+    unknownRedoKind[17] = 7;
     QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(packet(unknownRedoKind), &decoded, &error));
     QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(packet(section.left(section.size() - 4)),
                                                      &decoded, &error));
@@ -5529,18 +5537,30 @@ void BridgeClientTest::libraryItemsTravelAsOneCommandWithTheRustLayout() {
     Item root;
     root.kind = Item::Root;
     root.value = QStringLiteral("/music");
+    Item album;
+    album.kind = Item::Album;
+    album.value = QStringLiteral("artist|/music|Artist");
+    album.album = QStringLiteral("Album");
     Item empty;
-    const BinaryBridgeCodec::LibraryQueueItems items{paths, empty, artist, root};
+    const BinaryBridgeCodec::LibraryQueueItems items{paths, empty, artist, root, album};
     client.insertLibraryItems(QVariant::fromValue(items), 2);
     client.playLibraryItems(QVariant::fromValue(items));
     client.appendLibraryItems(QVariant::fromValue(items));
     // An insertion after the last row is an append.
     client.insertLibraryItems(QVariant::fromValue(items), 4);
     client.insertPaths(QStringList{QStringLiteral("/music/dropped")}, 1);
+    // Play Next appends, marked, rows of the library or of search.
+    client.playNextLibraryItems(QVariant::fromValue(items));
+    client.playNextTrack(QStringLiteral("/music/a.flac"));
+    client.playNextAlbumByKey(QStringLiteral("artist|/music|Artist"), QStringLiteral("Album"));
+    client.playNextArtistByName(QStringLiteral("Artist"));
     // Nothing to queue sends nothing.
     client.playLibraryItems(QVariant::fromValue(BinaryBridgeCodec::LibraryQueueItems{empty}));
     client.playLibraryItems(QVariant());
-    QCOMPARE(sent.size(), 5);
+    client.playNextTrack(QString());
+    client.playNextAlbumByKey(QStringLiteral("Artist"), QStringLiteral(" "));
+    client.playNextArtistByName(QString());
+    QCOMPARE(sent.size(), 9);
     // As the Rust tests of command 69 read it.
     const auto expected = [](quint8 placement, quint32 at, const QList<Item> &rows) {
         QByteArray payload;
@@ -5557,6 +5577,9 @@ void BridgeClientTest::libraryItemsTravelAsOneCommandWithTheRustLayout() {
                 }
             } else {
                 putString(payload, row.value);
+                if (row.kind == Item::Album) {
+                    putString(payload, row.album);
+                }
             }
         }
         QByteArray command;
@@ -5564,20 +5587,29 @@ void BridgeClientTest::libraryItemsTravelAsOneCommandWithTheRustLayout() {
         putLe<quint32>(command, static_cast<quint32>(payload.size()));
         return command + payload;
     };
-    QCOMPARE(sent.at(0), expected(2, 2, {paths, artist, root}));
-    QCOMPARE(sent.at(1), expected(1, 0, {paths, artist, root}));
-    QCOMPARE(sent.at(2), expected(0, 0, {paths, artist, root}));
-    QCOMPARE(sent.at(3), expected(0, 0, {paths, artist, root}));
+    QCOMPARE(sent.at(0), expected(2, 2, {paths, artist, root, album}));
+    QCOMPARE(sent.at(1), expected(1, 0, {paths, artist, root, album}));
+    QCOMPARE(sent.at(2), expected(0, 0, {paths, artist, root, album}));
+    QCOMPARE(sent.at(3), expected(0, 0, {paths, artist, root, album}));
     Item dropped;
     dropped.paths = {QStringLiteral("/music/dropped")};
     QCOMPARE(sent.at(4), expected(2, 1, {dropped}));
+    QCOMPARE(sent.at(5), expected(3, 0, {paths, artist, root, album}));
+    Item track;
+    track.paths = {QStringLiteral("/music/a.flac")};
+    QCOMPARE(sent.at(6), expected(3, 0, {track}));
+    QCOMPARE(sent.at(7), expected(3, 0, {album}));
+    Item artistByName;
+    artistByName.kind = Item::Artist;
+    artistByName.value = QStringLiteral("Artist");
+    QCOMPARE(sent.at(8), expected(3, 0, {artistByName}));
     QCOMPARE(errors.count(), 0);
 
     // Rows over the command bound are refused whole, and the user is told.
     Item huge;
     huge.paths = QStringList(9, QLatin1Char('/') + QString(1024 * 1024, QLatin1Char('a')));
     client.playLibraryItems(QVariant::fromValue(BinaryBridgeCodec::LibraryQueueItems{huge}));
-    QCOMPARE(sent.size(), 5);
+    QCOMPARE(sent.size(), 9);
     QCOMPARE(errors.count(), 1);
     QVERIFY(errors.at(0).at(0).toString().contains(QStringLiteral("The queue was not changed")));
 }

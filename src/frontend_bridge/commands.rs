@@ -848,7 +848,7 @@ fn normalized_library_album(track: &LibraryTrack) -> &str {
 /// The library tracks of the album selected by `artist` and `album`, in the
 /// order the tree plays them. Every library track is matched, so the match
 /// borrows from the tracks instead of building their tree keys.
-fn collect_album_paths_for_queue(
+pub(super) fn collect_album_paths_for_queue(
     library: &crate::library::LibrarySnapshot,
     artist: &str,
     album: &str,
