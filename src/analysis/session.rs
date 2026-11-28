@@ -1404,9 +1404,14 @@ fn run_spectrogram_session(
         hop_size,
         effective_hop,
     );
-    let backfill = plan_backfill(display_mode, start_column, playhead_column);
+    let backfill = if fills_from_left(view_anchor, !clear_history_on_reset) {
+        None
+    } else {
+        plan_backfill(display_mode, start_column, playhead_column)
+    };
     // A centered session that starts left of its playhead, or of the middle
-    // of its view, decodes those columns first.
+    // of its view, decodes those columns first, unless it fills a view the
+    // user moved from the left.
     let first_column = backfill.map_or(start_column, |backfill| backfill.end);
     let (seek_frame, leading_silence) = centred_window_start(
         column_grid_frame(first_column, hop_size, effective_hop),
@@ -2613,10 +2618,10 @@ fn handle_session_seek(
 ) -> anyhow::Result<()> {
     // The view: around the playhead, or where the user moved it. The
     // columns before the file are an earlier file's.
-    let view_seconds = session
+    let view_anchor = session
         .view_anchor
-        .filter(|_| session.display_mode == SpectrogramDisplayMode::Centered)
-        .unwrap_or(position_seconds);
+        .filter(|_| session.display_mode == SpectrogramDisplayMode::Centered);
+    let view_seconds = view_anchor.unwrap_or(position_seconds);
     let start_seconds =
         session_seek_start_seconds(session, view_seconds).max(file_start_seconds(session));
     profile_eprintln!(
@@ -2641,7 +2646,12 @@ fn handle_session_seek(
         session.hop_size,
         session.effective_hop,
     );
-    let backfill = plan_backfill(session.display_mode, new_column, playhead_column);
+    // The seek's reset keeps the columns the UI's ring holds of the track.
+    let backfill = if fills_from_left(view_anchor, true) {
+        None
+    } else {
+        plan_backfill(session.display_mode, new_column, playhead_column)
+    };
     reposition_decoder(
         session,
         source,
@@ -2732,6 +2742,21 @@ struct Backfill {
     resume: Option<u64>,
     /// The right reached the end of the file.
     right_ended: bool,
+}
+
+/// Whether a centered session of a view the user moved, at
+/// `view_anchor`, decodes it from its left edge in order, rather than from
+/// its middle first: it does when the UI's ring keeps the columns of the
+/// track it holds (`ring_keeps_columns`), as across the refills and seeks
+/// of a pan. A pan uncovers one side of the view, and the ring shows the
+/// rest. Moved back in time, that side is the left, which the middle first
+/// leaves for last, after columns the view shows already: a drag that goes
+/// on moves the view again before any of it comes, and the view stays
+/// empty there, or fills in pieces, until the drag stops (#830). Moved on,
+/// the session decodes on into the view from the left. A view that follows
+/// the playhead has its playhead's columns first.
+fn fills_from_left(view_anchor: Option<f64>, ring_keeps_columns: bool) -> bool {
+    view_anchor.is_some() && ring_keeps_columns
 }
 
 /// The backfill of a session in `display_mode` whose columns start at
@@ -5197,7 +5222,7 @@ mod tests {
     }
 
     #[test]
-    fn a_seek_for_a_moved_view_decodes_the_view_first() {
+    fn a_seek_for_a_moved_view_decodes_the_view_from_its_left_edge() {
         // 31 s.
         let path =
             super::super::waveform_window::tests::write_test_wave(&vec![0; 1_488_000], 48_000, 1);
@@ -5210,7 +5235,6 @@ mod tests {
         handle_session_seek(&mut session, 5.0, &mut source, &events, &reports)
             .expect("the seek applies");
         drop(source);
-        std::fs::remove_file(path).expect("remove fixture");
 
         let Ok(SessionReport::Repositioned { start_seconds, .. }) = report_rx.try_recv() else {
             panic!("no report of the new start");
@@ -5218,14 +5242,34 @@ mod tests {
         // Where the view starts, as for a playhead at 20 s, not at 5 s.
         assert!((start_seconds - 5.36).abs() < 0.01, "{start_seconds}");
         assert!((session.target_position_seconds - 5.0).abs() < f64::EPSILON);
-        // The view's middle first, then its left.
-        let backfill = session.backfill.expect("the left of the view comes after");
-        assert_eq!(backfill.end, f64_to_u64_saturating(20.0 * 46.875));
-        assert_eq!(session.columns_produced, backfill.end);
+        // From where the session starts on, in order: the side of the view
+        // a pan back uncovers comes first, not after the middle and the
+        // right that the UI's ring shows still (#830).
+        assert_eq!(session.backfill, None);
+        assert_eq!(session.columns_produced, session.session_start_column);
+        assert!(
+            session
+                .session_start_column
+                .abs_diff(f64_to_u64_saturating(5.36 * 46.875))
+                <= 1
+        );
         let Ok(AnalysisEvent::PrecomputedSpectrogramChunk(reset)) = event_rx.try_recv() else {
             panic!("no reset");
         };
         assert!(reset.buffer_reset);
+
+        // A view that follows the playhead has the playhead's columns first.
+        let (mut source, ..) = open_audio_file(&path).expect("open the fixture");
+        let mut following = centered_session_behind(5.0);
+        handle_session_seek(&mut following, 20.0, &mut source, &events, &reports)
+            .expect("the seek applies");
+        let backfill = following
+            .backfill
+            .expect("the left of the view comes after");
+        assert_eq!(backfill.end, f64_to_u64_saturating(20.0 * 46.875));
+        assert_eq!(following.columns_produced, backfill.end);
+        drop(source);
+        std::fs::remove_file(path).expect("remove fixture");
     }
 
     #[test]
