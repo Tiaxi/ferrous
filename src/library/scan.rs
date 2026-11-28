@@ -5371,14 +5371,18 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     fn test_dir(name: &str) -> PathBuf {
+        // Tests run in parallel, and two can ask in the same nanosecond:
+        // the count keeps their directories apart.
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let mut p = std::env::temp_dir();
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         p.push(format!(
-            "ferrous-libtest-{name}-{}-{nanos}",
-            std::process::id()
+            "ferrous-libtest-{name}-{}-{nanos}-{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         p
     }

@@ -27,12 +27,16 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Self {
+        // Tests run in parallel, and two can ask in the same nanosecond:
+        // the count keeps their names apart.
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
         let dir = std::env::temp_dir().join(format!(
-            "ferrous-failure-cause-{name}-{}-{nanos}",
-            std::process::id()
+            "ferrous-failure-cause-{name}-{}-{nanos}-{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         fs::create_dir_all(&dir).expect("create test dir");
         Self {
