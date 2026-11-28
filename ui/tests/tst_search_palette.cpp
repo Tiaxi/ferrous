@@ -2134,6 +2134,12 @@ void SearchPaletteTest::keyboardSelectsAndActs() {
     QCOMPARE(harness.strings("queued").size(), 1);
     QVERIFY(harness.strings("played").isEmpty());
     QVERIFY(harness.dialog->property("visible").toBool());
+    // Shift with Meta does nothing, on either Enter key.
+    QTest::keyClick(harness.window, Qt::Key_Return, Qt::ShiftModifier | Qt::MetaModifier);
+    QTest::keyClick(harness.window, Qt::Key_Enter, Qt::ShiftModifier | Qt::MetaModifier | Qt::KeypadModifier);
+    QCOMPARE(harness.strings("playedNext").size(), 2);
+    QVERIFY(harness.strings("played").isEmpty());
+    QVERIFY(harness.dialog->property("visible").toBool());
     // Alt+Enter: shown in the library; the palette closes.
     QTest::keyClick(harness.window, Qt::Key_Return, Qt::AltModifier);
     QCOMPARE(harness.strings("revealed"), QStringList{QStringLiteral("Meridian Drift")});

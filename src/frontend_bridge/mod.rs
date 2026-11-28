@@ -6876,13 +6876,10 @@ mod tests {
         // The track queued already is there twice, its second copy marked.
         assert_eq!(runtime.state.queue, after);
         assert_eq!(marks_shown(&runtime), [2, 3, 4]);
-        // The engine adds the rows, then marks them, both counted as edits.
+        // The engine adds and marks the rows in one edit, which it counts.
         assert_eq!(
             queue_ops(&engine_rx),
-            [
-                format!("add {album:?}"),
-                "TogglePlayNext([3, 4])".to_string()
-            ]
+            [format!("AddToQueuePlayNext({album:?})")]
         );
         // A report from before the engine marked them leaves the marks.
         engine_events

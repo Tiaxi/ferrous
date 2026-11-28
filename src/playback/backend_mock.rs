@@ -200,10 +200,8 @@ impl MockPlaybackRuntime {
                     self.snapshot.state = PlaybackState::Playing;
                 }
             }
-            PlaybackCommand::AddToQueue(paths) => {
-                let cancelled = self.queue.add_to_queue(paths);
-                self.continue_after_cancelled_advance(cancelled);
-            }
+            PlaybackCommand::AddToQueue(paths) => self.add_to_queue(paths, false),
+            PlaybackCommand::AddToQueuePlayNext(paths) => self.add_to_queue(paths, true),
             PlaybackCommand::RemapPaths(renames) => {
                 self.queue.remap_paths(&renames);
                 if let Some(current) = self.snapshot.current.as_mut() {
@@ -323,6 +321,16 @@ impl MockPlaybackRuntime {
             position: self.snapshot.position,
         });
     }
+    /// Append `paths`, marked to play next when `play_next` says so.
+    fn add_to_queue(&mut self, paths: Vec<PathBuf>, play_next: bool) {
+        let cancelled = if play_next {
+            self.queue.add_to_queue_play_next(paths)
+        } else {
+            self.queue.add_to_queue(paths)
+        };
+        self.continue_after_cancelled_advance(cancelled);
+    }
+
     /// The `GStreamer` backend restarts the current track when it drops a
     /// successor the pipeline was given, which asks for a successor again.
     fn continue_after_cancelled_advance(&mut self, cancelled: Option<CancelledAdvance>) {

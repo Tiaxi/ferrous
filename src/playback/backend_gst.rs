@@ -1175,10 +1175,15 @@ impl GstPlaybackRuntime {
         self.switch_to_path(first, current_index, TrackChangeKind::Manual, play);
     }
 
-    fn add_to_queue(&mut self, paths: Vec<PathBuf>) {
+    /// Append `paths`, marked to play next when `play_next` says so.
+    fn add_to_queue(&mut self, paths: Vec<PathBuf>, play_next: bool) {
         let Some((cancelled, repeat_mode, shuffle_enabled)) = (match self.queue_state.lock() {
             Ok(mut state) => Some((
-                state.add_to_queue(paths),
+                if play_next {
+                    state.add_to_queue_play_next(paths)
+                } else {
+                    state.add_to_queue(paths)
+                },
                 state.repeat_mode(),
                 state.shuffle_enabled(),
             )),
@@ -1186,6 +1191,7 @@ impl GstPlaybackRuntime {
         }) else {
             return;
         };
+        // Also takes the marks into the snapshot.
         self.set_queue_flags(repeat_mode, shuffle_enabled);
         self.continue_after_cancelled_advance(cancelled);
     }
@@ -2957,7 +2963,8 @@ impl GstPlaybackRuntime {
         match cmd {
             PlaybackCommand::LoadQueue(paths) => self.load_queue(paths, false),
             PlaybackCommand::PlayQueue(paths) => self.load_queue(paths, true),
-            PlaybackCommand::AddToQueue(paths) => self.add_to_queue(paths),
+            PlaybackCommand::AddToQueue(paths) => self.add_to_queue(paths, false),
+            PlaybackCommand::AddToQueuePlayNext(paths) => self.add_to_queue(paths, true),
             PlaybackCommand::RemapPaths(renames) => self.remap_paths(&renames),
             PlaybackCommand::RestoreQueue {
                 paths,
@@ -8227,10 +8234,10 @@ mod engine_tests {
     }
 
     /// Play Next from the library while the next row is staged, as the
-    /// bridge sends it: the tracks are appended, then marked. The staged
-    /// successor no longer follows and is dropped; the added rows follow
-    /// the current track gaplessly in their order, the second a copy of the
-    /// file that was staged.
+    /// bridge sends it: the tracks are appended and marked in one edit. The
+    /// staged successor no longer follows and is dropped; the added rows
+    /// follow the current track gaplessly in their order, the second a copy
+    /// of the file that was staged.
     #[test]
     fn tracks_added_and_marked_while_a_successor_is_staged_play_next_in_their_order() {
         let fixtures = Fixtures::new("play-next-added");
@@ -8243,14 +8250,14 @@ mod engine_tests {
         engine.send(PlaybackCommand::Play);
         engine.wait_for_settled_window(&b);
         let changes = engine.changes.len();
-        engine.send(PlaybackCommand::AddToQueue(vec![d.clone(), b.clone()]));
-        engine.send(PlaybackCommand::TogglePlayNext(vec![3, 4]));
+        engine.send(PlaybackCommand::AddToQueuePlayNext(vec![
+            d.clone(),
+            b.clone(),
+        ]));
         engine.wait_until("the staged successor was not cancelled", |engine| {
             engine.cancelled_staging == 1 && *engine.snapshot.play_next == [3, 4]
         });
-        // Both edits are counted, so the bridge takes no marks from before
-        // the second.
-        assert_eq!(engine.snapshot.queue_commands, 3);
+        assert_eq!(engine.snapshot.queue_commands, 2);
         assert_eq!(engine.snapshot.current.as_deref(), Some(a.as_path()));
         assert_change(
             &engine.wait_for_changes(changes + 1),
@@ -8267,6 +8274,45 @@ mod engine_tests {
             Expect::Gapless,
         );
         engine.wait_for_playing(4, millis(4_500));
+        assert!(engine.snapshot.play_next.is_empty());
+    }
+
+    /// Tracks added and marked as the last track ends play once each, in
+    /// their order: the first added row is marked as it is added, so it
+    /// cannot start unmarked and then be marked to play again.
+    #[test]
+    fn tracks_added_and_marked_as_the_last_track_ends_play_once_each() {
+        let fixtures = Fixtures::new("play-next-added-at-end");
+        let a = fixtures.wav("a.wav", 2_000);
+        let b = fixtures.wav("b.wav", 1_500);
+        let c = fixtures.wav("c.wav", 1_000);
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::LoadQueue(vec![a]));
+        engine.send(PlaybackCommand::Play);
+        engine.wait_until("the last track did not near its end", |engine| {
+            engine.snapshot.position >= Duration::from_millis(1_600)
+        });
+        let changes = engine.changes.len();
+        engine.send(PlaybackCommand::AddToQueuePlayNext(vec![
+            b.clone(),
+            c.clone(),
+        ]));
+        assert_change(
+            &engine.wait_for_changes(changes + 1),
+            &b,
+            1,
+            Expect::Automatic,
+        );
+        assert_change(
+            &engine.wait_for_changes(changes + 2),
+            &c,
+            2,
+            Expect::Automatic,
+        );
+        engine.wait_until("the queue did not end", |engine| {
+            engine.snapshot.state == PlaybackState::Stopped
+        });
+        assert_eq!(engine.changes.len(), changes + 2, "{:?}", engine.changes);
         assert!(engine.snapshot.play_next.is_empty());
     }
 

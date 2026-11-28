@@ -336,8 +336,10 @@ Components.SearchPalette {
         } else if (enterKey) {
             if (event.modifiers & Qt.AltModifier) root.controller.navigateSelectionToLibrary()
             else if (event.modifiers & Qt.ControlModifier) root.controller.queueSelection()
-            else if (event.modifiers & Qt.ShiftModifier) root.controller.playNextSelection()
-            else root.controller.activateSelection()
+            // Play Next takes Shift alone; Shift with Meta does nothing.
+            else if (event.modifiers & Qt.ShiftModifier) {
+                if ((event.modifiers & ~Qt.KeypadModifier) === Qt.ShiftModifier) root.controller.playNextSelection()
+            } else root.controller.activateSelection()
         } else if (upDown) {
             root.controller.pendingAction = ""
             const next = root.controller.nextSelectableIndex(root.controller.selectedDisplayIndex, event.key === Qt.Key_Down ? 1 : -1, true)

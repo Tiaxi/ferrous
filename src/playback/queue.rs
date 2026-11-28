@@ -667,6 +667,22 @@ impl GaplessQueue {
         self.revalidate_pending()
     }
 
+    /// Append `items` marked to play next, after the rows marked already;
+    /// see [`super::PlaybackCommand::AddToQueuePlayNext`].
+    pub(crate) fn add_to_queue_play_next(
+        &mut self,
+        items: Vec<PathBuf>,
+    ) -> Option<CancelledAdvance> {
+        let at = self.queue.len();
+        self.queue.extend(items);
+        let len = self.queue.len();
+        self.for_each_cursor(|cursor| cursor.rebuild_shuffle_pool(len));
+        let mut list = self.cursor.play_next.to_vec();
+        list.extend(at..len);
+        self.cursor.play_next = list.into();
+        self.revalidate_pending()
+    }
+
     pub(crate) fn clear(&mut self) -> Option<CancelledAdvance> {
         let cancelled = self.cancel_pending();
         self.queue.clear();
