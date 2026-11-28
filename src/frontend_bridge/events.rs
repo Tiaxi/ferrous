@@ -244,6 +244,7 @@ pub(super) fn process_playback_event(
             // The change and the playback it leaves are applied together,
             // so no snapshot the UI is sent shows the new row in the state
             // of the track before.
+            let queue_index = engine_row_now(state, snapshot.queue_commands, queue_index);
             process_track_change(
                 path,
                 queue_index,
@@ -302,11 +303,11 @@ pub(super) fn process_playback_event(
     }
 }
 
-/// Apply the engine's change to the track at `path`, row `queue_index`,
-/// before the snapshot that comes with it.
+/// Apply the engine's change to the track at `path`, row `queue_index` of
+/// the queue now, before the snapshot that comes with it.
 fn process_track_change(
     mut path: PathBuf,
-    queue_index: usize,
+    queue_index: Option<usize>,
     kind: &TrackChangeKind,
     track_token: u64,
     analysis: &AnalysisEngine,
@@ -315,7 +316,7 @@ fn process_track_change(
 ) {
     remap_unacknowledged_engine_path(state, &mut path);
     super::event_log::log_track_change(state, &path, kind);
-    state.playback.current_queue_index = Some(queue_index);
+    state.playback.current_queue_index = queue_index;
     state.analysis.waveform_peaks.clear();
     state.analysis.waveform_coverage_seconds = 0.0;
     state.analysis.waveform_complete = false;
@@ -433,14 +434,33 @@ fn take_engine_marks(snapshot: &PlaybackSnapshot, state: &mut BridgeState) -> bo
     true
 }
 
+/// Where row `row` of the engine's queue, in a report it made once it had
+/// applied `queue_commands` of the edits sent to it, is in the queue now.
+/// An edit it had not applied yet may have moved the row, also past
+/// another copy of its track, or taken it out.
+fn engine_row_now(state: &mut BridgeState, queue_commands: u64, row: usize) -> Option<usize> {
+    let revision = state.queue_sync.engine_revision(queue_commands);
+    state.queue_sync.follow(revision, row)
+}
+
+/// Take the playing row that `snapshot` reports to the row it is now, and
+/// the rows it marks to play next. Returns whether the marks the bridge
+/// shows changed.
+fn take_engine_rows(snapshot: &mut PlaybackSnapshot, state: &mut BridgeState) -> bool {
+    snapshot.current_queue_index = snapshot
+        .current_queue_index
+        .and_then(|row| engine_row_now(state, snapshot.queue_commands, row));
+    take_engine_marks(snapshot, state)
+}
+
 fn process_playback_snapshot_event(
-    snapshot: PlaybackSnapshot,
+    mut snapshot: PlaybackSnapshot,
     analysis: &AnalysisEngine,
     state: &mut BridgeState,
 ) -> SnapshotUrgency {
     let next_state = snapshot.state;
     // The queue numbers the rows marked to play next.
-    let mut urgency = if take_engine_marks(&snapshot, state) {
+    let mut urgency = if take_engine_rows(&mut snapshot, state) {
         SnapshotUrgency::Immediate
     } else {
         SnapshotUrgency::None

@@ -6324,11 +6324,13 @@ mod tests {
             let (a, b, c) = (p("/music/a.flac"), p("/music/b.flac"), p("/music/c.flac"));
             let queue = vec![a.clone(), b, a.clone(), c];
             replace_queue(&mut runtime, &queue, &event_tx);
+            let loaded = runtime.playback.queue_commands_sent();
             let engine = |state, row: Option<usize>| {
                 BridgeLoopWake::Playback(PlaybackEvent::Snapshot(PlaybackSnapshot {
                     state,
                     current: Some(a.clone()),
                     current_queue_index: row,
+                    queue_commands: loaded,
                     ..PlaybackSnapshot::default()
                 }))
             };
@@ -7619,6 +7621,173 @@ mod tests {
         assert_eq!(runtime.state.queue, queue[2..]);
         assert_eq!(runtime.state.playback.current_queue_index, Some(0));
         assert_eq!(marks_shown(&runtime), [1]);
+    }
+
+    /// The engine's report that `current` is paused at `row`, made once it
+    /// had applied `queue_commands` edits.
+    fn paused_at(current: &Path, row: usize, queue_commands: u64) -> PlaybackEvent {
+        PlaybackEvent::Snapshot(PlaybackSnapshot {
+            state: PlaybackState::Paused,
+            current: Some(current.to_path_buf()),
+            current_queue_index: Some(row),
+            queue_commands,
+            ..PlaybackSnapshot::default()
+        })
+    }
+
+    #[test]
+    fn an_engine_snapshot_from_before_an_edit_keeps_the_playing_row_on_its_copy() {
+        let _guard = test_guard();
+        let (a, b, x) = (p("/music/a.flac"), p("/music/b.flac"), p("/music/x.flac"));
+        // The edit, given the revision the UI shows; the queue it leaves;
+        // and the row of the second A then.
+        type Case = (
+            &'static str,
+            fn(u64) -> BridgeQueueCommand,
+            Vec<PathBuf>,
+            usize,
+        );
+        let cases: [Case; 5] = [
+            (
+                "move",
+                |_| BridgeQueueCommand::Move { from: 1, to: 2 },
+                vec![a.clone(), a.clone(), b.clone()],
+                1,
+            ),
+            (
+                "move rows",
+                |_| BridgeQueueCommand::MoveRows {
+                    rows: vec![1],
+                    to: RowsMove::Before(3),
+                },
+                vec![a.clone(), a.clone(), b.clone()],
+                1,
+            ),
+            (
+                "remove",
+                |_| BridgeQueueCommand::RemoveMany(vec![1]),
+                vec![a.clone(), a.clone()],
+                1,
+            ),
+            (
+                "insert",
+                |revision| BridgeQueueCommand::InsertAt {
+                    revision,
+                    at: 0,
+                    tracks: vec![p("/music/x.flac")],
+                },
+                vec![x.clone(), a.clone(), b.clone(), a.clone()],
+                3,
+            ),
+            (
+                "append to play next",
+                |_| BridgeQueueCommand::AppendPlayNext(vec![p("/music/x.flac")]),
+                vec![a.clone(), b.clone(), a.clone(), x.clone()],
+                2,
+            ),
+        ];
+        for (case, command, edited, row) in cases {
+            let (mut runtime, _engine_rx, engine_events, event_tx, _) = play_next_runtime(0);
+            replace_queue(&mut runtime, &[a.clone(), b.clone(), a.clone()], &event_tx);
+            // The second A is paused.
+            let before = runtime.playback.queue_commands_sent();
+            engine_events.send(paused_at(&a, 2, before)).unwrap();
+            runtime.pump_bridge_events(&event_tx);
+            let revision = runtime.state.queue_sync.revision();
+            queue_command(&mut runtime, command(revision));
+            assert_eq!(runtime.state.queue, edited, "{case}");
+            assert_eq!(
+                runtime.state.playback.current_queue_index,
+                Some(row),
+                "{case}"
+            );
+            // A snapshot the engine sent before it applied the edit names
+            // the row the A had then.
+            engine_events.send(paused_at(&a, 2, before)).unwrap();
+            runtime.pump_bridge_events(&event_tx);
+            assert_eq!(
+                runtime.state.snapshot(false).playback.current_queue_index,
+                Some(row),
+                "{case}"
+            );
+            // Once the engine applied it, it reports the row itself.
+            let sent = runtime.playback.queue_commands_sent();
+            engine_events.send(paused_at(&a, row, sent)).unwrap();
+            runtime.pump_bridge_events(&event_tx);
+            assert_eq!(
+                runtime.state.playback.current_queue_index,
+                Some(row),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_engine_snapshot_from_before_an_undo_keeps_the_playing_row_on_its_copy() {
+        let _guard = test_guard();
+        let (mut runtime, _engine_rx, engine_events, event_tx, _) = play_next_runtime(0);
+        let (a, b) = (p("/music/a.flac"), p("/music/b.flac"));
+        let queue = vec![a.clone(), b.clone(), a.clone()];
+        replace_queue(&mut runtime, &queue, &event_tx);
+        engine_events
+            .send(paused_at(&a, 2, runtime.playback.queue_commands_sent()))
+            .unwrap();
+        runtime.pump_bridge_events(&event_tx);
+        queue_command(&mut runtime, BridgeQueueCommand::Remove(1));
+        let removed = runtime.playback.queue_commands_sent();
+        engine_events.send(paused_at(&a, 1, removed)).unwrap();
+        runtime.pump_bridge_events(&event_tx);
+        assert_eq!(runtime.state.playback.current_queue_index, Some(1));
+
+        // The undo puts B back before the A; the engine's report of the
+        // removal arrives after it.
+        let undo = runtime.state.snapshot(false).queue_undo.offer_id;
+        runtime.handle_command(ui_undo(undo), &event_tx);
+        assert_eq!(runtime.state.queue, queue);
+        engine_events.send(paused_at(&a, 1, removed)).unwrap();
+        runtime.pump_bridge_events(&event_tx);
+        assert_eq!(
+            runtime.state.snapshot(false).playback.current_queue_index,
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn a_track_change_from_before_an_edit_marks_the_row_the_engine_went_to() {
+        let _guard = test_guard();
+        let (mut runtime, _engine_rx, engine_events, event_tx, _) = play_next_runtime(0);
+        let (a, b) = (p("/music/a.flac"), p("/music/b.flac"));
+        replace_queue(
+            &mut runtime,
+            &[a.clone(), b.clone(), a.clone(), b.clone()],
+            &event_tx,
+        );
+        let before = runtime.playback.queue_commands_sent();
+        engine_events.send(paused_at(&a, 0, before)).unwrap();
+        runtime.pump_bridge_events(&event_tx);
+        // The last B moves to the top while the engine goes on to the B
+        // after the playing A, before it applies the move.
+        queue_command(&mut runtime, BridgeQueueCommand::Move { from: 3, to: 0 });
+        assert_eq!(runtime.state.playback.current_queue_index, Some(1));
+        engine_events
+            .send(PlaybackEvent::track_change(
+                b.clone(),
+                1,
+                TrackChangeKind::Gapless,
+                2,
+                &PlaybackSnapshot {
+                    state: PlaybackState::Playing,
+                    queue_commands: before,
+                    ..PlaybackSnapshot::default()
+                },
+            ))
+            .unwrap();
+        runtime.pump_bridge_events(&event_tx);
+        // The B it plays is the one after the A, row 2 now.
+        assert_eq!(
+            runtime.state.snapshot(false).playback.current_queue_index,
+            Some(2)
+        );
     }
 
     #[test]
@@ -9237,6 +9406,7 @@ mod tests {
         let (playback_tx, playback_rx) = unbounded();
         runtime.playback_rx = playback_rx;
         // The UI has the queue the bridge started with.
+        runtime.state.queue = vec![p("/music/a.flac"), p("/music/b.flac")];
         runtime.state.queue_sync.request_full();
         assert!(runtime.emit_snapshot(&event_tx));
         while event_rx.try_recv().is_ok() {}
@@ -9274,7 +9444,7 @@ mod tests {
         assert_eq!(
             edits,
             vec![QueueEdit::Insert {
-                at: 0,
+                at: 2,
                 paths: vec![p("/music/edit.flac")]
             }]
         );
