@@ -29,7 +29,14 @@ private slots:
     void wheelZoomsAboutThePointerAtAnEndOfTheTrack();
     void farPanShowsTheOldCanvasAtItsOwnTimes();
     void detachedViewGlidesBackFromItsReattachPoint();
-    void playheadPastTheReattachPointLeavesTheView();
+    void playheadPastTheReattachPointGlidesBackAtTheEdge();
+    void playheadPastTheViewLeavesIt();
+    void noGlideStartsWhileAMiddlePressHoldsTheView_data();
+    void noGlideStartsWhileAMiddlePressHoldsTheView();
+    void pausedViewNeverGlidesBack();
+    void rollingViewIsNotHeldOrArmed();
+    void viewArmedForTheEdgeFollowsANewTrack_data();
+    void viewArmedForTheEdgeFollowsANewTrack();
     void ownSeekKeepsTheViewAndOthersBringItBack_data();
     void ownSeekKeepsTheViewAndOthersBringItBack();
     void followPlayheadReattachesAtOnce_data();
@@ -707,49 +714,309 @@ void SpectrogramFollowSmokeTest::detachedViewGlidesBackFromItsReattachPoint() {
     delete node;
 }
 
-// A playhead past the right edge, or past 85 % of the view when the drag
-// ends, leaves the view where it was put; the plot's own seek to the left of
-// that point lets it glide back again.
-void SpectrogramFollowSmokeTest::playheadPastTheReattachPointLeavesTheView() {
-    for (const double drag : {300.0, 160.0}) {
-        SpectrogramItem item;
-        TestTime time;
-        prepare(item, time, 60.0);
-        middleDrag(item, 0.0, drag);
-        QVERIFY(item.detached());
-        const qint64 put = viewOf(item).left;
-        QVERIFY(playheadFraction(item) > ViewFollow::kReattachViewFraction);
-        QVERIFY(std::isinf(item.viewFollow()->snapshot().reattachSeconds));
-        for (int step = 0; step < 5 * 60; ++step) {
-            time.advance(1.0 / 60.0);
-            frame(item);
-        }
-        QVERIFY(item.detached());
-        QCOMPARE(viewOf(item).left, put);
-        // The playhead past the view is not drawn at its edge.
-        if (drag == 300.0) {
-            QVERIFY(playheadFraction(item) >= 1.0);
-        }
+// A playhead past 85 % of the view but still in it when the drag ends
+// leaves the view where it was put until the playhead reaches its right
+// edge; the view then glides back, from the playhead on its last column to
+// the middle, so that the playhead never leaves the view (#798).
+void SpectrogramFollowSmokeTest::playheadPastTheReattachPointGlidesBackAtTheEdge() {
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0);
+    // Back by 160 columns: the playhead is at 90 % of the view.
+    middleDrag(item, 0.0, 160.0);
+    QVERIFY(item.detached());
+    const qint64 put = viewOf(item).left;
+    QVERIFY(std::abs(playheadFraction(item) - 0.9) < 0.01);
+    // Where the playhead would leave the view, held on its last column.
+    const double edge = static_cast<double>(put + kWindow) / kColumnsPerSecond;
+    const SpectrogramViewFollow::Snapshot armed = item.viewFollow()->snapshot();
+    QVERIFY(std::abs(armed.reattachSeconds - edge) < 1e-9);
+    QCOMPARE(armed.reattachFraction, static_cast<double>(kWindow - 1) / kWindow);
 
-        // A right-click seek near the view's start: it plays through the
-        // view and glides back.
-        PlaybackClock &clock = testClock(item);
-        const double target = rightClickAt(item, 40.0);
-        QVERIFY(std::abs(target - (static_cast<double>(put) + 40.0) / kColumnsPerSecond)
-            < 1.0 / kColumnsPerSecond);
-        clock.holdAt(target);
-        engineLands(item, target);
+    bool glided = false;
+    double previousLeft = static_cast<double>(put);
+    for (int step = 0; step < 240 * 6 && !(glided && modeOf(item) == ViewFollow::Mode::Playhead);
+         ++step) {
+        time.advance(1.0 / 240.0);
         frame(item);
-        QVERIFY(item.detached());
-        QCOMPARE(viewOf(item).left, put);
+        const double position = positionOf(item);
+        const SpectrogramItem::CenteredView view = viewOf(item);
+        // In every frame, the playhead is on a column of the view.
+        const double fraction = playheadFraction(item);
+        QVERIFY2(fraction >= 0.0 && fraction < 1.0,
+            qPrintable(QStringLiteral("%1 at %2 s").arg(fraction).arg(position)));
+        QVERIFY(static_cast<double>(view.left) >= previousLeft);
+        previousLeft = static_cast<double>(view.left);
+        if (position < edge) {
+            QCOMPARE(view.left, put);
+            QVERIFY(item.detached());
+        } else if (position < edge + ViewFollow::kReattachGlideSeconds) {
+            glided = true;
+            QCOMPARE(modeOf(item), ViewFollow::Mode::Gliding);
+            QVERIFY(!item.detached());
+        }
+    }
+    QVERIFY(glided);
+    QCOMPARE(modeOf(item), ViewFollow::Mode::Playhead);
+    QCOMPARE(viewOf(item).left, followingLeftOf(item));
+    QVERIFY(std::abs(playheadFraction(item) - 0.5) <= 1.0 / kWindow);
+}
+
+// A playhead past the right edge when the drag ends leaves the view where
+// it was put; the plot's own seek to the left of the re-attach point lets
+// it glide back again.
+void SpectrogramFollowSmokeTest::playheadPastTheViewLeavesIt() {
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0);
+    middleDrag(item, 0.0, 300.0);
+    QVERIFY(item.detached());
+    const qint64 put = viewOf(item).left;
+    QVERIFY(playheadFraction(item) >= 1.0);
+    QVERIFY(std::isinf(item.viewFollow()->snapshot().reattachSeconds));
+    for (int step = 0; step < 5 * 60; ++step) {
+        time.advance(1.0 / 60.0);
+        frame(item);
+    }
+    QVERIFY(item.detached());
+    QCOMPARE(viewOf(item).left, put);
+    // The playhead past the view is not drawn at its edge.
+    QVERIFY(playheadFraction(item) >= 1.0);
+
+    // A right-click seek near the view's start: it plays through the view
+    // and glides back.
+    PlaybackClock &clock = testClock(item);
+    const double target = rightClickAt(item, 40.0);
+    QVERIFY(std::abs(target - (static_cast<double>(put) + 40.0) / kColumnsPerSecond)
+        < 1.0 / kColumnsPerSecond);
+    clock.holdAt(target);
+    engineLands(item, target);
+    frame(item);
+    QVERIFY(item.detached());
+    QCOMPARE(viewOf(item).left, put);
+    QCOMPARE(item.viewFollow()->snapshot().reattachFraction, ViewFollow::kReattachViewFraction);
+    QVERIFY(std::isfinite(item.viewFollow()->snapshot().reattachSeconds));
+    for (int step = 0; step < 10 * 60 && modeOf(item) != ViewFollow::Mode::Playhead; ++step) {
+        time.advance(1.0 / 60.0);
+        frame(item);
+    }
+    QCOMPARE(modeOf(item), ViewFollow::Mode::Playhead);
+    QVERIFY(!item.detached());
+}
+
+void SpectrogramFollowSmokeTest::noGlideStartsWhileAMiddlePressHoldsTheView_data() {
+    QTest::addColumn<bool>("dragging");
+    QTest::addColumn<double>("releasedAt");
+    QTest::addRow("drag let go short of the edge") << true << 0.92;
+    QTest::addRow("drag let go past the view") << true << 1.2;
+    // A press on a view moved before, not yet dragged as far as a pan.
+    QTest::addRow("press let go short of the edge") << false << 0.92;
+    QTest::addRow("press let go past the view") << false << 1.2;
+}
+
+// While a middle press holds the view, dragging it or before it has moved
+// far enough to pan, no glide back starts, however far the playhead goes:
+// the view never moves under the user's hand (#798). Let go, the view is
+// armed for where the playhead is then: short of the edge, it glides back
+// as the playhead reaches it; past the view, it stays where it is.
+void SpectrogramFollowSmokeTest::noGlideStartsWhileAMiddlePressHoldsTheView() {
+    QFETCH(bool, dragging);
+    QFETCH(double, releasedAt);
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0);
+    if (dragging) {
+        sendMouse(item, QEvent::MouseButtonPress, 300.0, Qt::MiddleButton, Qt::MiddleButton);
+        for (const double x : {250.0, 200.0}) {
+            sendMouse(item, QEvent::MouseMove, x, Qt::NoButton, Qt::MiddleButton);
+        }
+        QVERIFY(item.panning());
+    } else {
+        // Let go with the playhead at a quarter, the view glides back at
+        // 85 %; pressed again, it does not.
+        middleDrag(item, 300.0, 200.0);
         QVERIFY(std::isfinite(item.viewFollow()->snapshot().reattachSeconds));
-        for (int step = 0; step < 10 * 60 && modeOf(item) != ViewFollow::Mode::Playhead;
-             ++step) {
-            time.advance(1.0 / 60.0);
+        sendMouse(item, QEvent::MouseButtonPress, 200.0, Qt::MiddleButton, Qt::MiddleButton);
+        QVERIFY(!item.panning());
+    }
+    QVERIFY(item.detached());
+    QVERIFY(std::abs(playheadFraction(item) - 0.25) < 0.01);
+    const qint64 held = viewOf(item).left;
+    bool passedTheReattachPoint = false;
+    while (playheadFraction(item) < releasedAt) {
+        time.advance(1.0 / 120.0);
+        frame(item);
+        QCOMPARE(viewOf(item).left, held);
+        QCOMPARE(modeOf(item), ViewFollow::Mode::Detached);
+        passedTheReattachPoint = passedTheReattachPoint || playheadFraction(item) > 0.86;
+    }
+    QVERIFY(passedTheReattachPoint);
+    if (!dragging) {
+        // Dragged on, and back to where it was pressed: a pan that leaves
+        // the view where it was held.
+        sendMouse(item, QEvent::MouseMove, 240.0, Qt::NoButton, Qt::MiddleButton);
+        QVERIFY(item.panning());
+        sendMouse(item, QEvent::MouseMove, 200.0, Qt::NoButton, Qt::MiddleButton);
+        QCOMPARE(viewOf(item).left, held);
+    }
+    sendMouse(item, QEvent::MouseButtonRelease, 200.0, Qt::MiddleButton, Qt::NoButton);
+    QVERIFY(!item.panning() && item.detached());
+    const bool inView = releasedAt < 1.0;
+    QCOMPARE(std::isfinite(item.viewFollow()->snapshot().reattachSeconds), inView);
+    bool glided = false;
+    for (int step = 0; step < 120 * 5; ++step) {
+        time.advance(1.0 / 120.0);
+        frame(item);
+        if (modeOf(item) == ViewFollow::Mode::Detached) {
+            QCOMPARE(viewOf(item).left, held);
+        } else {
+            glided = true;
+        }
+        if (inView) {
+            QVERIFY2(playheadFraction(item) >= 0.0 && playheadFraction(item) < 1.0,
+                qPrintable(QString::number(playheadFraction(item))));
+        }
+    }
+    QCOMPARE(glided, inView);
+    QCOMPARE(item.detached(), !inView);
+}
+
+// Paused, a view the user moved never glides back, wherever its playhead
+// is, also after the plot's own seek to its last column; once playback goes
+// on, it glides back as the playhead reaches the edge.
+void SpectrogramFollowSmokeTest::pausedViewNeverGlidesBack() {
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0, false);
+    middleDrag(item, 0.0, 160.0);
+    QVERIFY(item.detached());
+    const qint64 put = viewOf(item).left;
+    QCOMPARE(item.viewFollow()->snapshot().reattachFraction,
+             static_cast<double>(kWindow - 1) / kWindow);
+    // On the last column of the view.
+    PlaybackClock &clock = testClock(item);
+    const double target = rightClickAt(item, kWidth - 0.5);
+    QCOMPARE(columnAt(target), put + kWindow - 1);
+    clock.holdAt(target);
+    engineLands(item, target);
+    frame(item);
+    QVERIFY(item.detached());
+    QVERIFY(std::isfinite(item.viewFollow()->snapshot().reattachSeconds));
+    for (int step = 0; step < 60 * 5; ++step) {
+        time.advance(1.0 / 60.0);
+        frame(item);
+        QCOMPARE(viewOf(item).left, put);
+        QCOMPARE(modeOf(item), ViewFollow::Mode::Detached);
+    }
+
+    // Playback goes on from there, without a seek.
+    item.setPlaying(true);
+    setTestPosition(item, target);
+    bool glided = false;
+    for (int step = 0; step < 120 * 3; ++step) {
+        time.advance(1.0 / 120.0);
+        frame(item);
+        QVERIFY2(playheadFraction(item) >= 0.0 && playheadFraction(item) < 1.0,
+            qPrintable(QString::number(playheadFraction(item))));
+        glided = glided || modeOf(item) == ViewFollow::Mode::Gliding;
+    }
+    QVERIFY(glided);
+    QCOMPARE(modeOf(item), ViewFollow::Mode::Playhead);
+}
+
+// A rolling view follows playback: a middle press there neither holds nor
+// moves the view, and a centered view armed for its edge, switched to
+// rolling and back, follows the playhead with nothing left of that arm.
+void SpectrogramFollowSmokeTest::rollingViewIsNotHeldOrArmed() {
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0);
+    middleDrag(item, 0.0, 160.0);
+    QVERIFY(item.detached());
+    QVERIFY(std::isfinite(item.viewFollow()->snapshot().reattachSeconds));
+    // Switched with the button still down on the centered view.
+    sendMouse(item, QEvent::MouseButtonPress, 200.0, Qt::MiddleButton, Qt::MiddleButton);
+    item.setDisplayMode(0);
+    QVERIFY(!item.detached());
+    QCOMPARE(item.viewFollow()->snapshot().state.mode, ViewFollow::Mode::Playhead);
+    sendMouse(item, QEvent::MouseButtonRelease, 200.0, Qt::MiddleButton, Qt::NoButton);
+    sendMouse(item, QEvent::MouseButtonPress, 300.0, Qt::MiddleButton, Qt::MiddleButton);
+    for (int step = 0; step < 60; ++step) {
+        time.advance(1.0 / 60.0);
+        frame(item);
+        QCOMPARE(modeOf(item), ViewFollow::Mode::Playhead);
+    }
+    sendMouse(item, QEvent::MouseMove, 100.0, Qt::NoButton, Qt::MiddleButton);
+    sendMouse(item, QEvent::MouseButtonRelease, 100.0, Qt::MiddleButton, Qt::NoButton);
+    QVERIFY(!item.detached());
+    QCOMPARE(item.viewFollow()->snapshot().state.mode, ViewFollow::Mode::Playhead);
+
+    item.setDisplayMode(1);
+    frame(item);
+    QCOMPARE(modeOf(item), ViewFollow::Mode::Playhead);
+    QVERIFY(std::isinf(item.viewFollow()->snapshot().reattachSeconds));
+    for (int step = 0; step < 60 * 3; ++step) {
+        time.advance(1.0 / 60.0);
+        frame(item);
+        QCOMPARE(modeOf(item), ViewFollow::Mode::Playhead);
+        QCOMPARE(viewOf(item).left, followingLeftOf(item));
+    }
+    // Nothing holds the view from before: a drag let go short of the edge
+    // glides back there.
+    middleDrag(item, 0.0, 160.0);
+    QVERIFY(item.detached());
+    QCOMPARE(item.viewFollow()->snapshot().reattachFraction,
+             static_cast<double>(kWindow - 1) / kWindow);
+}
+
+void SpectrogramFollowSmokeTest::viewArmedForTheEdgeFollowsANewTrack_data() {
+    QTest::addColumn<bool>("gliding");
+    QTest::addRow("armed, gapless successor or Repeat-One") << false;
+    QTest::addRow("gliding, gapless successor or Repeat-One") << true;
+}
+
+// A view armed to glide back at its edge, or gliding back from there,
+// follows the next track's playhead at once, gapless or Repeat-One, which
+// only the track token tells apart, and nothing of that glide is left to
+// start or go on in the new track.
+void SpectrogramFollowSmokeTest::viewArmedForTheEdgeFollowsANewTrack() {
+    QFETCH(bool, gliding);
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0);
+    middleDrag(item, 0.0, 160.0);
+    QVERIFY(item.detached());
+    const qint64 put = viewOf(item).left;
+    QVERIFY(std::isfinite(item.viewFollow()->snapshot().reattachSeconds));
+    if (gliding) {
+        for (int step = 0; step < 120 * 3 && modeOf(item) != ViewFollow::Mode::Gliding; ++step) {
+            time.advance(1.0 / 120.0);
             frame(item);
         }
+        QCOMPARE(modeOf(item), ViewFollow::Mode::Gliding);
+        time.advance(0.5);
+        frame(item);
+        QCOMPARE(modeOf(item), ViewFollow::Mode::Gliding);
+    }
+    // The next track starts where the view's edge was in the one before,
+    // without a seek.
+    PlaybackClock &clock = testClock(item);
+    PlaybackSample next;
+    next.positionSeconds = static_cast<double>(put + kWindow) / kColumnsPerSecond;
+    next.sampledAtNs = clock.nowNs();
+    next.advancing = true;
+    next.trackToken = clock.state().trackToken + 1;
+    clock.applySample(next, false);
+    feedTrack(item, next.trackToken, 2);
+    frame(item);
+    QVERIFY(!item.detached());
+    QCOMPARE(item.viewFollow()->snapshot().state.mode, ViewFollow::Mode::Playhead);
+    QVERIFY(std::isinf(item.viewFollow()->snapshot().reattachSeconds));
+    for (int step = 0; step < 60 * 3; ++step) {
+        time.advance(1.0 / 60.0);
+        frame(item);
         QCOMPARE(modeOf(item), ViewFollow::Mode::Playhead);
-        QVERIFY(!item.detached());
+        QCOMPARE(viewOf(item).left, followingLeftOf(item));
     }
 }
 

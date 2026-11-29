@@ -1954,10 +1954,10 @@ SpectrogramItem::CenteredDisplayRange SpectrogramItem::followedDisplayRange(
     }
     case ViewFollow::Mode::Gliding:
         // Whole columns from following, so that the glide ends on the view
-        // that follows, with the playhead easing from its re-attach point to
-        // the middle.
+        // that follows, with the playhead easing from where the glide began
+        // to the middle.
         centre = nowCol - std::llround(
-            (ViewFollow::glidePlayheadFraction(positionSeconds, state.glideFrom) - 0.5) * window);
+            (ViewFollow::glidePlayheadFraction(positionSeconds, state) - 0.5) * window);
         break;
     case ViewFollow::Mode::Playhead:
         break;
@@ -2020,6 +2020,12 @@ SpectrogramItem::FollowGeometry SpectrogramItem::followGeometryLocked() const {
         return geometry;
     }
     geometry.spanSeconds = static_cast<double>(view.windowColumns) / view.columnsPerSecond;
+    // A column's playhead is drawn at its left pixel, rounded, and not at
+    // all from the canvas's width on: the columns that draw it are those
+    // that start short of half a pixel from there.
+    const auto canvasWidth = static_cast<double>(std::max(1, canvasWidthLocked()));
+    geometry.edge = {static_cast<double>(view.windowColumns),
+        std::ceil((canvasWidth - 0.5) / view.canvasZoom)};
     geometry.endSeconds = static_cast<double>(view.estimateCount) / view.columnsPerSecond;
     // As centeredDisplayRange locks it.
     geometry.wholeTrack =
@@ -2043,8 +2049,8 @@ void SpectrogramItem::reportFollowGeometry() {
         position = std::max(0.0, currentRenderPositionSecondsLocked(m_now()));
     }
     if (geometry.spanSeconds > 0.0) {
-        follow->setGeometry(
-            geometry.spanSeconds, geometry.endSeconds, geometry.wholeTrack, position);
+        follow->setGeometry(geometry.spanSeconds, geometry.edge, geometry.endSeconds,
+            geometry.wholeTrack, position);
     }
     // A glide begun or ended as playback went on.
     follow->settle(position);
@@ -2923,9 +2929,13 @@ void SpectrogramItem::setDisplayMode(int value) {
             redraw = true;
         }
     }
-    // A switch between rolling and centered follows the playhead.
+    // A switch between rolling and centered follows the playhead, and lets
+    // go of a press that held it.
     setPanPressed(false);
     endPan();
+    if (m_viewFollow != nullptr) {
+        m_viewFollow->setPanning(false);
+    }
     followPlayhead();
     emit displayModeChanged();
     if (redraw) {
@@ -3618,8 +3628,8 @@ void SpectrogramItem::setZoomLevel(double value) {
 
     lock.unlock();
     emit zoomLevelChanged();
-    // A view the user moved keeps its anchor at its place in the new width;
-    // a playhead the zoom puts past the re-attach point leaves it there.
+    // A view the user moved keeps its anchor at its place in the new width,
+    // and is armed for where the zoom puts the playhead in it.
     reportFollowGeometry();
     // A view autoscroll held at an end of the track may have room now,
     // whichever lane of the plot the zoom came from.
@@ -7002,6 +7012,12 @@ void SpectrogramItem::mousePressEvent(QMouseEvent *event) {
         endPan();
         m_panPressPosition = event->position();
         m_panStopsAutoscroll = m_autoscroll.takeStopPress(event->timestamp());
+        // Held from the press, before it has moved far enough to pan:
+        // nothing starts to glide back under the user's hand until it is
+        // let go (#798).
+        if (m_panPressed && m_viewFollow != nullptr) {
+            m_viewFollow->setPanning(true);
+        }
         return;
     }
 
@@ -7341,8 +7357,8 @@ void SpectrogramItem::autoscrollStopped() {
     }
     follow->setAutoscrolling(false);
     reportFollowGeometry();
-    // A playhead already past the re-attach point, or past the view, leaves
-    // the view where autoscroll left it, as at the end of a drag.
+    // Armed for where the playhead is as autoscroll stops, as at the end
+    // of a drag.
     follow->arm(position);
 }
 
@@ -7352,9 +7368,6 @@ void SpectrogramItem::mouseUngrabEvent() {
         return;
     }
     setPanPressed(false);
-    if (!m_panning) {
-        return;
-    }
     endPan();
     SpectrogramViewFollow *follow = m_viewFollow.data();
     if (follow == nullptr) {
@@ -7367,8 +7380,8 @@ void SpectrogramItem::mouseUngrabEvent() {
     }
     follow->setPanning(false);
     reportFollowGeometry();
-    // A playhead already past the re-attach point, or past the view, leaves
-    // the view where it was put.
+    // Armed for where the playhead is as the user lets go, whether the
+    // press dragged or not: see ViewFollow::Arm.
     follow->arm(position);
 }
 

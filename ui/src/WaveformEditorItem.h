@@ -125,11 +125,12 @@ class WaveformEditorItem : public QQuickItem, public PlaybackFrameScheduler::Cli
     // covers the view at its resolution, as its next frame draws.
     Q_PROPERTY(bool pictureReady READ pictureReady NOTIFY pictureReadyChanged)
     // Whether a zoomed view stays where a middle-drag panned it, or where
-    // autoscroll moves it, rather than following the playhead. It follows
-    // again once the playhead, moving through it, reaches
-    // kReattachViewFraction of its width, and at once on followPlayhead(), a
-    // seek other than the plot's own, a track change or a reset of the zoom.
-    // A view gliding back to the playhead is not.
+    // autoscroll moves it, rather than following the playhead. It glides
+    // back once the playhead, moving through it, reaches the point it was
+    // armed with as the user let go of it (see ViewFollow::Arm), and follows
+    // at once on followPlayhead(), a seek other than the plot's own, a track
+    // change or a reset of the zoom. A view gliding back to the playhead is
+    // not.
     Q_PROPERTY(bool detached READ detached NOTIFY detachedChanged)
     // Whether autoscroll runs: told before detached as it starts, and after
     // it as following again ends it (see publishDetached).
@@ -550,20 +551,25 @@ private:
     // within the track: on the track's grid of device columns, with
     // m_anchorSeconds at m_anchorFraction of its width.
     double detachedStartLocked(double span) const;
-    // Where the playhead starts the glide back in a detached view of
-    // `span` seconds: kReattachViewFraction of its width, kept within the
+    // Where a detached view of `span` seconds starts, kept within the
     // track.
-    double reattachSecondsLocked(double span) const;
-    // Where the playhead starts the glide back: the re-attach point of the
-    // view a zoom out still shows while it is handed over and, for the
+    double detachedClampedStartLocked(double span) const;
+    // A detached view's edge: its device columns, all of which draw the
+    // playhead, to the view's end.
+    ViewFollow::Edge edgeLocked() const;
+    // Where the playhead starts the glide back in a detached view of
+    // `span` seconds so armed.
+    ViewFollow::Reattach reattachForLocked(ViewFollow::Arm arm, double span) const;
+    // Where the playhead starts the glide back: the point of the view a
+    // zoom out still shows while it is handed over and, for the
     // `requestedView`, of the view at the zoom asked for, whichever comes
     // first of those armed; infinity for none.
-    double reattachPointLocked(bool requestedView) const;
-    // Where a view of `span` seconds gliding back starts, with the
-    // playhead at `position` and the glide begun at `from`: the playhead
-    // eases from kReattachViewFraction of the width to the middle column,
-    // so it never leaves the view, however deep the zoom.
-    double glidingStartLocked(double span, double position, double from) const;
+    ViewFollow::Reattach reattachPointLocked(bool requestedView) const;
+    // Where a view of `span` seconds gliding back in `state` starts, with
+    // the playhead at `position`: the playhead eases from where the glide
+    // began to the middle column, so it never leaves the view, however
+    // deep the zoom.
+    double glidingStartLocked(double span, double position, const FollowState &state) const;
     // The view's speed over playback's: 0 held still, 1 following, more
     // while it glides back.
     double viewSpeedLocked(double span, double position) const;
@@ -577,13 +583,14 @@ private:
     // The view stays where it shows now at the presented zoom, anchored at
     // `fraction` of its width.
     void detachAtLocked(qint64 nowNs, double fraction);
-    // Whether a detached view glides back once the playhead reaches its
-    // re-attach point: only when it is left of it now.
+    // How a detached view glides back, from where the playhead is in it
+    // now: see ViewFollow::Arm. Not while a middle press holds it, or
+    // autoscroll moves it.
     void armReattachLocked(qint64 nowNs);
     // The view follows the playhead again.
     void reattachLocked();
     // A middle press that held the view leads to nothing: it follows the
-    // playhead again.
+    // playhead again, or, moved by the user before, is armed again.
     void releasePressHold();
     // Autoscroll, the plot's second way to move its view, beside the
     // middle-drag: a middle click that did not drag, at `position`, starts
@@ -863,13 +870,15 @@ private:
     // under it, also while a zoom out is handed over.
     double m_anchorSeconds{0.0};
     double m_anchorFraction{0.5};
-    // Detached: whether the playhead was left of the re-attach point when
-    // the user last placed the view, so that reaching it glides back.
-    bool m_reattachArmed{false};
+    // Detached: where the playhead was in the view when the user last
+    // placed it, and so which point glides it back (see ViewFollow::Arm).
+    ViewFollow::Arm m_reattachArm{ViewFollow::Arm::None};
     // The same for the view a zoom out still shows while it is handed over.
-    bool m_shownReattachArmed{false};
-    // Gliding: where the playhead was as the glide began.
+    ViewFollow::Arm m_shownReattachArm{ViewFollow::Arm::None};
+    // Gliding: where the playhead was as the glide began, in the track and
+    // in the view's width.
     double m_glideFrom{0.0};
+    double m_glideFromFraction{kReattachViewFraction};
     // The time the plot last asked to seek to while detached, or NaN; see
     // kOwnSeekToleranceSeconds. Once a jump has landed there, a later jump
     // is the same seek only from there, as the engine confirms it: a seek

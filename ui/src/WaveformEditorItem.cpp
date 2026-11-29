@@ -535,8 +535,8 @@ void WaveformEditorItem::setZoomLevel(double value) {
                 || sampleCurveScaleChanged)) {
             invalidateCacheLocked();
         }
-        // A detached view zoomed so that the playhead is past its re-attach
-        // point stays, as one dragged there does.
+        // A detached view zoomed is armed for where the playhead is in it
+        // now, as one dragged there is.
         armReattachLocked(m_nowNs());
     }
     emit zoomLevelChanged();
@@ -838,8 +838,8 @@ void WaveformEditorItem::geometryChange(const QRectF &newGeometry, const QRectF 
             invalidateDetailRequestLocked();
             clearPendingRequestLocked();
             invalidateCacheLocked();
-            // A detached view keeps its anchor at its place in the width; a
-            // playhead the new width puts past the re-attach point stays.
+            // A detached view keeps its anchor at its place in the width, and
+            // is armed for where the new width puts the playhead.
             settleFollowLocked(m_nowNs());
             armReattachLocked(m_nowNs());
         }
@@ -1294,13 +1294,13 @@ WaveformEditorItem::FollowState WaveformEditorItem::followStateLocked(
     double zoomLevel, double position) const {
     // While a zoom out is handed over, the view still shown glides only
     // from its own point, and the view it hands over to from either.
-    double reattach = std::numeric_limits<double>::infinity();
+    ViewFollow::Reattach reattach;
     if (m_follow == Follow::Detached) {
         const bool handedOver = m_zoomOutHandoffPending
             && std::abs(zoomLevel - m_zoomLevel) >= 0.0001;
         reattach = reattachPointLocked(!handedOver);
     }
-    return ViewFollow::advance({m_follow, m_glideFrom}, position, reattach);
+    return ViewFollow::advance({m_follow, m_glideFrom, m_glideFromFraction}, position, reattach);
 }
 
 double WaveformEditorItem::detachedStartLocked(double span) const {
@@ -1310,26 +1310,36 @@ double WaveformEditorItem::detachedStartLocked(double span) const {
     return column > 0.0 ? std::round(start / column) * column : start;
 }
 
-double WaveformEditorItem::reattachPointLocked(bool requestedView) const {
-    constexpr double never = std::numeric_limits<double>::infinity();
-    const double reattach = requestedView && m_reattachArmed
-        ? reattachSecondsLocked(visibleSpanForZoomLocked(m_zoomLevel)) : never;
-    return m_zoomOutHandoffPending && m_shownReattachArmed
-        ? std::min(reattach, reattachSecondsLocked(visibleSpanForZoomLocked(m_presentedZoomLevel)))
+ViewFollow::Reattach WaveformEditorItem::reattachPointLocked(bool requestedView) const {
+    const ViewFollow::Reattach reattach = requestedView
+        ? reattachForLocked(m_reattachArm, visibleSpanForZoomLocked(m_zoomLevel))
+        : ViewFollow::Reattach{};
+    return m_zoomOutHandoffPending
+        ? ViewFollow::earlier(reattach, reattachForLocked(
+              m_shownReattachArm, visibleSpanForZoomLocked(m_presentedZoomLevel)))
         : reattach;
 }
 
-double WaveformEditorItem::reattachSecondsLocked(double span) const {
-    const double start = std::clamp(
-        detachedStartLocked(span), 0.0, std::max(0.0, m_durationSeconds - span));
-    return start + kReattachViewFraction * span;
+double WaveformEditorItem::detachedClampedStartLocked(double span) const {
+    return std::clamp(detachedStartLocked(span), 0.0, std::max(0.0, m_durationSeconds - span));
+}
+
+ViewFollow::Edge WaveformEditorItem::edgeLocked() const {
+    // The playhead is drawn on every column, up to the view's end.
+    const double columns = deviceColumnsLocked();
+    return {columns, columns};
+}
+
+ViewFollow::Reattach WaveformEditorItem::reattachForLocked(
+    ViewFollow::Arm arm, double span) const {
+    return ViewFollow::reattachOf(arm, detachedClampedStartLocked(span), span, edgeLocked());
 }
 
 double WaveformEditorItem::glidingStartLocked(
-    double span, double position, double from) const {
-    // Where the playhead is in the view's width: from the re-attach point
-    // to the middle.
-    const double fraction = ViewFollow::glidePlayheadFraction(position, from);
+    double span, double position, const FollowState &state) const {
+    // Where the playhead is in the view's width: from where the glide
+    // began to the middle.
+    const double fraction = ViewFollow::glidePlayheadFraction(position, state);
     // Whole device columns from following, so that the glide ends on the
     // view that follows.
     const double columns = deviceColumnsLocked();
@@ -1343,7 +1353,7 @@ double WaveformEditorItem::viewSpeedLocked(double span, double position) const {
     case Follow::Detached:
         return 0.0;
     case Follow::Gliding:
-        return ViewFollow::glideViewSpeed(span, position, state.glideFrom);
+        return ViewFollow::glideViewSpeed(span, position, state);
     case Follow::Playhead:
         break;
     }
@@ -1368,6 +1378,7 @@ void WaveformEditorItem::settleFollowLocked(qint64 nowNs, double zoomLevel) {
     } else if (state.mode == Follow::Gliding) {
         m_follow = Follow::Gliding;
         m_glideFrom = state.glideFrom;
+        m_glideFromFraction = state.glideFromFraction;
         m_ownSeekSeconds = std::numeric_limits<double>::quiet_NaN();
     }
 }
@@ -1379,21 +1390,26 @@ void WaveformEditorItem::detachAtLocked(qint64 nowNs, double fraction) {
     m_anchorFraction = fraction;
     if (m_follow != Follow::Detached) {
         m_ownSeekSeconds = std::numeric_limits<double>::quiet_NaN();
-        m_reattachArmed = false;
-        m_shownReattachArmed = false;
+        m_reattachArm = ViewFollow::Arm::None;
+        m_shownReattachArm = ViewFollow::Arm::None;
     }
     m_follow = Follow::Detached;
 }
 
 void WaveformEditorItem::armReattachLocked(qint64 nowNs) {
-    // A view the user still drags, or autoscroll moves, stays where it is
-    // put.
-    if (m_follow != Follow::Detached || m_panning || m_autoscrolling) return;
-    // Each view's point counts only for a playhead left of it now.
+    // A view a middle press still holds, as it drags it or before, or that
+    // autoscroll moves, stays where it is put.
+    if (m_follow != Follow::Detached || m_panPressed || m_panning || m_autoscrolling) return;
+    // Each view from where the playhead is in it now.
     const double position = displayedPositionSecondsLocked(nowNs);
-    m_reattachArmed = position < reattachSecondsLocked(visibleSpanForZoomLocked(m_zoomLevel));
-    m_shownReattachArmed = m_zoomOutHandoffPending
-        && position < reattachSecondsLocked(visibleSpanForZoomLocked(m_presentedZoomLevel));
+    const ViewFollow::Edge edge = edgeLocked();
+    const auto armFor = [&](double zoomLevel) {
+        const double span = visibleSpanForZoomLocked(zoomLevel);
+        return ViewFollow::armFor(position, detachedClampedStartLocked(span), span, edge);
+    };
+    m_reattachArm = armFor(m_zoomLevel);
+    m_shownReattachArm = m_zoomOutHandoffPending ? armFor(m_presentedZoomLevel)
+                                                 : ViewFollow::Arm::None;
 }
 
 void WaveformEditorItem::reattachLocked() {
@@ -1402,8 +1418,8 @@ void WaveformEditorItem::reattachLocked() {
     // A view brought back to the playhead ends autoscroll; see
     // publishDetached.
     m_autoscrolling = false;
-    m_reattachArmed = false;
-    m_shownReattachArmed = false;
+    m_reattachArm = ViewFollow::Arm::None;
+    m_shownReattachArm = ViewFollow::Arm::None;
     m_ownSeekSeconds = std::numeric_limits<double>::quiet_NaN();
 }
 
@@ -1506,7 +1522,7 @@ std::pair<double, double> WaveformEditorItem::visibleRangeForZoomLocked(
         start = detachedStartLocked(span);
         break;
     case Follow::Gliding:
-        start = glidingStartLocked(span, position, state.glideFrom);
+        start = glidingStartLocked(span, position, state);
         break;
     case Follow::Playhead:
         start = followingStartLocked(span, position);
@@ -2117,7 +2133,7 @@ double WaveformEditorItem::frameChangeSecondsLocked(
     const FollowState follow = wholeTrack
         ? FollowState{} : followStateLocked(m_presentedZoomLevel, position);
     if (follow.mode == Follow::Gliding
-        && glidingStartLocked(span, position, follow.glideFrom) < m_durationSeconds - span) {
+        && glidingStartLocked(span, position, follow) < m_durationSeconds - span) {
         // Gliding back, the view moves on by more than the playhead does,
         // by a column at a time of its own: each frame differs from the
         // last, until it follows again.
@@ -2131,8 +2147,9 @@ double WaveformEditorItem::frameChangeSecondsLocked(
     }
     // Held still, as a detached view is, the playhead moves a device
     // column at a time, and leaves the view after its end: see paint. A
-    // detached view starts to glide back where the playhead reaches its
-    // re-attach point, past the start of a column it is drawn on.
+    // detached view starts to glide back where the playhead reaches the
+    // point it was armed with, past the start of a column it is drawn on,
+    // or at the view's end (see ViewFollow::Arm).
     const TimeAxis axis{visibleStart, visibleEnd, width, renderScaleLocked()};
     double change = std::numeric_limits<double>::infinity();
     if (position < visibleStart) {
@@ -4284,6 +4301,11 @@ void WaveformEditorItem::mousePressEvent(QMouseEvent *event) {
                 detachAtLocked(nowNs, 0.5);
                 m_pressHolds = true;
             }
+            // Nor does a view the user moved start to glide back under the
+            // press, before it has moved far enough to pan: only once it is
+            // let go (#798).
+            m_reattachArm = ViewFollow::Arm::None;
+            m_shownReattachArm = ViewFollow::Arm::None;
         }
         return;
     }
@@ -4345,8 +4367,8 @@ void WaveformEditorItem::mouseMoveEvent(QMouseEvent *event) {
             detachAtLocked(nowNs, 0.5);
             m_pressHolds = false;
             // Nothing glides back until the user lets go.
-            m_reattachArmed = false;
-            m_shownReattachArmed = false;
+            m_reattachArm = ViewFollow::Arm::None;
+            m_shownReattachArm = ViewFollow::Arm::None;
             m_panning = true;
             startsPan = true;
             m_panOriginStart = visibleRangeLocked(nowNs).first;
@@ -4406,8 +4428,8 @@ void WaveformEditorItem::mouseUngrabEvent() {
     m_panning = false;
     {
         QMutexLocker lock(&m_stateMutex);
-        // A playhead already past the re-attach point, or past the view,
-        // leaves the view where it was put.
+        // Armed for where the playhead is as the user lets go: see
+        // ViewFollow::Arm.
         armReattachLocked(m_nowNs());
     }
     emit panningChanged();
@@ -4415,12 +4437,23 @@ void WaveformEditorItem::mouseUngrabEvent() {
 }
 
 void WaveformEditorItem::releasePressHold() {
+    bool held = false;
     {
         QMutexLocker lock(&m_stateMutex);
-        if (!m_pressHolds) return;
-        reattachLocked();
+        held = m_pressHolds;
+        if (held) {
+            reattachLocked();
+        } else {
+            // A view the user moved, let go of without a pan, is armed for
+            // where the playhead is now, as at the end of one.
+            armReattachLocked(m_nowNs());
+        }
     }
-    viewMoved();
+    if (held) {
+        viewMoved();
+    } else {
+        publishDetached();
+    }
 }
 
 void WaveformEditorItem::startAutoscroll(QPointF position) {
@@ -4438,8 +4471,8 @@ void WaveformEditorItem::startAutoscroll(QPointF position) {
         m_pressHolds = false;
         // Nothing glides back until autoscroll stops.
         m_autoscrolling = true;
-        m_reattachArmed = false;
-        m_shownReattachArmed = false;
+        m_reattachArm = ViewFollow::Arm::None;
+        m_shownReattachArm = ViewFollow::Arm::None;
     }
     m_autoscroll.start(position);
     viewMoved();
@@ -4469,8 +4502,8 @@ void WaveformEditorItem::autoscrollStopped() {
     {
         QMutexLocker lock(&m_stateMutex);
         m_autoscrolling = false;
-        // A playhead already past the re-attach point, or past the view,
-        // leaves the view where autoscroll left it, as at the end of a drag.
+        // Armed for where the playhead is as autoscroll stops, as at the
+        // end of a drag.
         armReattachLocked(m_nowNs());
     }
     publishDetached();
