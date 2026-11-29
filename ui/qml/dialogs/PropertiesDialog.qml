@@ -355,8 +355,13 @@ Components.DialogWindow {
             }
             const gained = Number(d.tracksWithAlbumGain) || 0
             const read = d.formats.reduce(function(sum, format) { return sum + (Number(format.tracks) || 0) }, 0)
+            // Of the files that could be read: one that could not may
+            // have a gain or not.
+            const someUnread = (Number(d.unreadableCount) || 0) > 0
             formatRows.push({ id: "albumGain", label: I18n.i18nc("@label", "Album gain:"),
                 value: read === 0 ? ""
+                    : someUnread ? I18n.i18ncp("@info", "%1 of %2 readable tracks has one",
+                        "%1 of %2 readable tracks have one", gained, read)
                     : gained === read ? I18n.i18nc("@info", "Every track has one")
                     : gained === 0 ? I18n.i18nc("@info", "No track has one")
                     : I18n.i18ncp("@info", "%1 of %2 tracks has one", "%1 of %2 tracks have one", gained, read) })
@@ -365,20 +370,34 @@ Components.DialogWindow {
 
         const roots = d.roots || []
         if (roots.length > 0) {
+            // A folder scanned before Ferrous kept the time has none.
+            const scannedText = function(entry) {
+                return entry.lastScannedAt ? root.formatTime(entry.lastScannedAt)
+                    : I18n.i18nc("@info a library folder's last scan time that is not known", "Unknown")
+            }
             const scanRows = []
-            for (let i = 0; i < roots.length; ++i) {
-                const entry = roots[i]
-                const name = String(entry.name || "").trim()
-                scanRows.push({ id: "lastScanned",
-                    label: roots.length === 1 ? I18n.i18nc("@label", "Last scanned:")
-                        : I18n.i18nc("@label %1 is a library folder's name", "%1:",
-                            name.length > 0 ? name : FormatUtils.basenameFromPath(String(entry.path || ""))),
-                    value: entry.lastScannedAt ? root.formatTime(entry.lastScannedAt) : I18n.i18nc("@info", "Never") })
+            if (root.subject === "root") {
+                // The folder is named above.
+                scanRows.push({ id: "lastScanned", label: I18n.i18nc("@label", "Last scanned:"),
+                    value: scannedText(roots[0]) })
+            } else {
+                // Each folder by its name and path, which tells apart two
+                // of one name, and when it was last scanned.
+                for (let i = 0; i < roots.length; ++i) {
+                    const entry = roots[i]
+                    const path = String(entry.path || "")
+                    const name = String(entry.name || "").trim()
+                    scanRows.push({ id: "lastScanned", path: path, value: path,
+                        label: I18n.i18nc("@label %1 is a library folder's name", "%1:",
+                            name.length > 0 ? name : FormatUtils.basenameFromPath(path)),
+                        detail: I18n.i18nc("@info %1 is when the library folder was last scanned",
+                            "Last scanned: %1", scannedText(entry)) })
+                }
             }
             out.push({
                 id: "scans",
-                title: roots.length === 1 ? I18n.i18nc("@title:group", "Scanning")
-                    : I18n.i18nc("@title:group the time each library folder was last scanned", "Last Scanned"),
+                title: root.subject === "root" ? I18n.i18nc("@title:group", "Scanning")
+                    : I18n.i18nc("@title:group", "Library Folders"),
                 rows: scanRows
             })
         }

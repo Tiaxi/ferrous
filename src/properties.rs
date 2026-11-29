@@ -264,10 +264,13 @@ pub(crate) fn load(
     open_library: impl FnOnce() -> Result<Connection, String>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<PropertiesResponse, Cancelled> {
+    if cancelled() {
+        return Err(Cancelled);
+    }
     if let [PropertiesItem::Track { path }] = request.items.as_slice() {
         let library = open_library();
         let conn = library.as_ref().ok();
-        let mut track = load_track(Path::new(path), conn);
+        let mut track = load_track(Path::new(path), conn, cancelled)?;
         if let Err(error) = library {
             track.library_error = Some(error);
         }
@@ -288,7 +291,16 @@ pub(crate) fn load(
 
 /// The details of the file at `path`; the library's database `conn`, when
 /// it could be opened, tells whether the library has it.
-pub(crate) fn load_track(path: &Path, conn: Option<&Connection>) -> TrackProperties {
+///
+/// # Errors
+///
+/// Returns [`Cancelled`] once `cancelled` says the caller no longer waits,
+/// between the stages of reading the file.
+pub(crate) fn load_track(
+    path: &Path,
+    conn: Option<&Connection>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<TrackProperties, Cancelled> {
     let mut track = TrackProperties {
         path: path.to_string_lossy().into_owned(),
         file_name: path
@@ -311,7 +323,7 @@ pub(crate) fn load_track(path: &Path, conn: Option<&Connection>) -> TrackPropert
             }
         }
         Some(Err(error)) => {
-            track.library_error = Some(format!("could not read the library: {error}"))
+            track.library_error = Some(format!("could not read the library: {error}"));
         }
         None => {}
     }
@@ -321,7 +333,7 @@ pub(crate) fn load_track(path: &Path, conn: Option<&Connection>) -> TrackPropert
                 reason: "folder",
                 detail: String::new(),
             });
-            return track;
+            return Ok(track);
         }
         Ok(metadata) => {
             track.size_bytes = Some(metadata.len());
@@ -333,13 +345,19 @@ pub(crate) fn load_track(path: &Path, conn: Option<&Connection>) -> TrackPropert
         }
         Err(error) => {
             track.failure = Some(ReadFailure::of_io(&error));
-            return track;
+            return Ok(track);
         }
+    }
+    if cancelled() {
+        return Err(Cancelled);
     }
     if is_raw_surround_file(path) {
         read_raw_surround(path, &mut track);
     } else {
         match crate::panic_guard::read_tags(path) {
+            // Probing the stream for what the tags leave out can read the
+            // whole file.
+            Ok(_) if cancelled() => return Err(Cancelled),
             Ok(tagged) => read_tagged(path, &tagged, &mut track),
             Err(error) => {
                 track.format = crate::metadata::format_label_for_extension(path);
@@ -347,7 +365,7 @@ pub(crate) fn load_track(path: &Path, conn: Option<&Connection>) -> TrackPropert
             }
         }
     }
-    track
+    Ok(track)
 }
 
 /// Reads a file that lofty reads: its properties and tags, and what the
@@ -380,9 +398,12 @@ fn read_raw_surround(path: &Path, track: &mut TrackProperties) {
     let metadata = crate::metadata::load_metadata_for_path(path);
     track.tags = tags_of(&metadata, None);
     track.format = metadata.format_label;
-    let Some(details) = probe_raw_surround_technical_details(path) else {
-        track.failure = Some(ReadFailure::unreadable("the stream could not be read"));
-        return;
+    let details = match raw_stream_details(path) {
+        Ok(details) => details,
+        Err(failure) => {
+            track.failure = Some(failure);
+            return;
+        }
     };
     if !details.format_label.is_empty() {
         track.format = details.format_label;
@@ -396,6 +417,18 @@ fn read_raw_surround(path: &Path, track: &mut TrackProperties) {
     track.bit_depth = details.bit_depth;
     track.channels = details.channels;
     track.bitrate_kbps = details.bitrate_kbps;
+}
+
+/// The stream of a raw AC3 or DTS file, as `GStreamer` reads it. The probe
+/// names the format from the file's extension alone when it cannot read the
+/// stream, so a file whose stream gives neither a sample rate nor, from its
+/// frames, a length is one that could not be read.
+fn raw_stream_details(
+    path: &Path,
+) -> Result<crate::raw_audio::RawAudioTechnicalDetails, ReadFailure> {
+    probe_raw_surround_technical_details(path)
+        .filter(|details| details.sample_rate_hz.is_some() || details.duration_secs.is_some())
+        .ok_or_else(|| ReadFailure::unreadable("the stream could not be read"))
 }
 
 /// The tags of a track: those the player reads, as `metadata` has them,
@@ -708,8 +741,12 @@ fn summarize(gathered: &Gathered, cancelled: &dyn Fn() -> bool) -> Result<SetPro
             Ok((size, duration)) => {
                 set.size_bytes = set.size_bytes.saturating_add(size);
                 match duration {
-                    Some(seconds) => set.duration_secs += seconds,
-                    None => set.tracks_without_duration += 1,
+                    Ok(Some(seconds)) => set.duration_secs += seconds,
+                    Ok(None) => set.tracks_without_duration += 1,
+                    Err(failure) => {
+                        set.tracks_without_duration += 1;
+                        note_unreadable(&mut set, path, failure);
+                    }
                 }
             }
             Err(failure) => {
@@ -721,16 +758,25 @@ fn summarize(gathered: &Gathered, cancelled: &dyn Fn() -> bool) -> Result<SetPro
     Ok(set)
 }
 
-/// The size and length of a file the library does not have.
-fn outside_track_totals(path: &Path) -> Result<(u64, Option<f64>), ReadFailure> {
+/// The size of a file the library does not have, and its length, if its
+/// stream tells it, or why its stream could not be read.
+type OutsideTotals = (u64, Result<Option<f64>, ReadFailure>);
+
+fn outside_track_totals(path: &Path) -> Result<OutsideTotals, ReadFailure> {
     let size = fs::metadata(path)
         .map_err(|error| ReadFailure::of_io(&error))?
         .len();
-    let duration = crate::panic_guard::read_tags(path)
-        .ok()
-        .map(|tagged| tagged.properties().duration().as_secs_f64())
-        .filter(|seconds| *seconds > 0.0);
-    Ok((size, duration))
+    let duration = if is_raw_surround_file(path) {
+        raw_stream_details(path).map(|details| details.duration_secs.map(f64::from))
+    } else {
+        crate::panic_guard::read_tags(path)
+            .map(|tagged| Some(tagged.properties().duration().as_secs_f64()))
+            .map_err(|error| ReadFailure::unreadable(error.to_string()))
+    };
+    Ok((
+        size,
+        duration.map(|seconds| seconds.filter(|seconds| *seconds > 0.0)),
+    ))
 }
 
 fn note_unreadable(set: &mut SetProperties, path: &Path, failure: ReadFailure) {
@@ -755,8 +801,7 @@ struct BriefDetails {
 fn brief_details(path: &Path) -> Result<BriefDetails, ReadFailure> {
     fs::metadata(path).map_err(|error| ReadFailure::of_io(&error))?;
     if is_raw_surround_file(path) {
-        let details = probe_raw_surround_technical_details(path)
-            .ok_or_else(|| ReadFailure::unreadable("the stream could not be read"))?;
+        let details = raw_stream_details(path)?;
         // The player reads no gain from a raw stream's tags.
         return Ok(BriefDetails {
             format: details.format_label,

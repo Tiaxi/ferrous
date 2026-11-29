@@ -89,6 +89,10 @@ fn a_version_0_library_migrates_without_losing_a_row_and_a_second_run_changes_no
     // Every track and saved waveform has an unknown file identity, which
     // it takes from the file it matches next; see `migrate_to_version_4`.
     let mut before = before;
+    // No library folder has a known scan time; see `migrate_to_version_5`.
+    for row in &mut before[0] {
+        row.push(Value::Null);
+    }
     for row in &mut before[1] {
         row.extend([Value::Null, Value::Null, Value::Null]);
     }
@@ -283,6 +287,10 @@ fn a_version_0_library_without_the_waveform_cache_gets_it_and_keeps_its_rows() {
 
     assert_eq!(notice, None);
     assert_eq!(user_version(&conn).expect("version"), SCHEMA_VERSION);
+    // No library folder has a known scan time; see `migrate_to_version_5`.
+    for row in &mut before[0] {
+        row.push(Value::Null);
+    }
     for row in &mut before[1] {
         row.extend([Value::Null, Value::Null, Value::Null]);
     }

@@ -13,6 +13,7 @@
 
 class BridgeClient;
 class QThreadPool;
+class QueueRowsModel;
 
 // What the Properties dialog shows: the details of a track, or a summary of
 // a set of library items, read by the backend on a worker of its own (see
@@ -36,8 +37,8 @@ class PropertiesController final : public QObject {
     Q_PROPERTY(QVariantMap details READ details NOTIFY changed)
     Q_PROPERTY(QString errorText READ errorText NOTIFY changed)
     // For a track's details: the queue's rows that hold the track, counted
-    // from 1, as the queue numbers them. They follow the queue while the
-    // details show.
+    // from 1, as the queue numbers them. They follow the queue's rows as
+    // they are inserted, removed, moved or replaced while the details show.
     Q_PROPERTY(QVariantList queueRows READ queueRows NOTIFY queueRowsChanged)
 
 public:
@@ -73,15 +74,13 @@ private:
     // it was stopped. Tests answer requests with one of their own.
     using Execute = std::function<QByteArray(const QByteArray &payload, const CancelFlag &cancelled)>;
     static QByteArray execute(const QByteArray &payload, const CancelFlag &cancelled);
-    void applyResponse(const QByteArray &response);
+    // Follows `rows`, the queue's rows: the bridge's, or a test's.
+    void watchQueue(const QueueRowsModel *rows);
     void refreshQueueRows();
     void stopRunning();
 
-    BridgeClient *m_bridge{nullptr};
     Execute m_execute{execute};
-    // The queue's rows, from 0, that hold a path; the bridge's, unless a
-    // test gives its own.
-    std::function<QVector<int>(const QString &)> m_queueRowsOfPath;
+    const QueueRowsModel *m_queue{nullptr};
     quint64 m_generation{0};
     CancelFlag m_cancelled;
     // How long destruction waits for a running read; a read stalled on

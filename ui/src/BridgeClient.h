@@ -647,9 +647,6 @@ public:
     Q_INVOKABLE int queueIndexOfPath(const QString &path) const;
     // Whether a row of the queue holds `path`, whatever the queue's length.
     Q_INVOKABLE bool queueContainsPath(const QString &path) const;
-    // The rows of the queue that hold `path`, from 0, in order. It reads
-    // the rows, unless the queue's index says none does.
-    QVector<int> queueIndicesOfPath(const QString &path) const;
     Q_INVOKABLE QVariant queueTrackNumberAt(int index) const;
     Q_INVOKABLE void addLibraryRoot(const QString &path, const QString &name = QString());
     Q_INVOKABLE void setLibraryRootName(const QString &path, const QString &name);

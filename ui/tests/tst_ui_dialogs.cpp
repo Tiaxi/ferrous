@@ -950,13 +950,22 @@ bool closeProperties(DialogsWindow &main) {
 // tags, ReplayGain and embedded art, and whether the library and the queue
 // have it, by the queue's rows, which follow the queue.
 void UiDialogsTest::propertiesShowsATracksFileAudioTagsAndPlace() {
+    // The queue, with the track on its 3rd and 17th rows; it outlives the
+    // window that follows it.
+    QueueRowsModel queue;
+    QVector<QueueRowData> rows;
+    for (int i = 0; i < 18; ++i) {
+        QueueRowData row;
+        row.title = QStringLiteral("Row %1").arg(i + 1);
+        row.path = i == 2 || i == 16 ? QStringLiteral("/fixture/music/Song.flac")
+                                     : QStringLiteral("/fixture/music/%1.flac").arg(i);
+        rows.push_back(row);
+    }
+    QVERIFY(queue.setRows(rows));
     DialogsWindow main;
     QVERIFY2(main.window != nullptr, "Main.qml failed to show");
     answerProperties(main, trackPropertiesJson());
-    QVector<int> queueRows{2, 16};
-    main.properties.m_queueRowsOfPath = [&queueRows](const QString &path) {
-        return path == QStringLiteral("/fixture/music/Song.flac") ? queueRows : QVector<int>{};
-    };
+    main.properties.watchQueue(&queue);
     QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
     QVERIFY(dialog != nullptr);
 
@@ -1004,12 +1013,13 @@ void UiDialogsTest::propertiesShowsATracksFileAudioTagsAndPlace() {
     QCOMPARE(headingInterface->role(), QAccessible::Heading);
     QCOMPARE(headingInterface->text(QAccessible::Name), QStringLiteral("File"));
 
-    // The queue's rows follow the queue.
-    queueRows = {0};
-    main.properties.refreshQueueRows();
+    // The queue's rows follow the queue: a move, which keeps its length,
+    // a removal, and a new queue.
+    QVERIFY(queue.moveRow(2, 0));
+    QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Rows 1, 17"));
+    QVERIFY(queue.removeRowsAt(16, 1));
     QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Row 1"));
-    queueRows = {};
-    main.properties.refreshQueueRows();
+    QVERIFY(queue.setRows({}));
     QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Not in the queue"));
     QVERIFY(closeProperties(main));
 }
@@ -1101,8 +1111,9 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
              (QStringList{QStringLiteral("FLAC · 16-bit / 44.1 kHz: 2 tracks"),
                           QStringLiteral("WAV · 16-bit / 1 kHz: 1 track")}));
     QCOMPARE(rowLabel(dialog, QStringLiteral("formats"), QStringLiteral("format")), QStringLiteral("Formats:"));
+    // Of the tracks read: the one that could not be read may have one.
     QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")),
-             QStringLiteral("2 of 3 tracks have one"));
+             QStringLiteral("2 of 3 readable tracks have one"));
     QCOMPARE(rowValue(dialog, QStringLiteral("unreadable"), QStringLiteral("unreadable")),
              QStringLiteral("/fixture/music/A/One/x.flac"));
     QVERIFY(closeProperties(main));
@@ -1122,10 +1133,11 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
     QCOMPARE(sectionIds(dialog), (QStringList{QStringLiteral("contents"), QStringLiteral("totals"), QStringLiteral("scans")}));
     QCOMPARE(rowLabel(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned")), QStringLiteral("Last scanned:"));
     QVERIFY(!rowValue(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned")).isEmpty());
-    QVERIFY(rowValue(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned")) != QStringLiteral("Never"));
+    QVERIFY(rowValue(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned")) != QStringLiteral("Unknown"));
     QVERIFY(closeProperties(main));
 
-    // The whole library: each folder's last scan, by its name.
+    // The whole library: each folder by its name and path, and its last
+    // scan, which is not known for a folder scanned before Ferrous kept it.
     answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals + QByteArrayLiteral(
         R"j(,"formats":null,"tracksWithAlbumGain":null,"roots":[)j"
         R"j({"path":"/fixture/music","name":"Music","lastScannedAt":1700000000},)j"
@@ -1137,7 +1149,15 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
     QVERIFY(rowValues(dialog, QStringLiteral("contents"), QStringLiteral("folder")).isEmpty());
     QCOMPARE(rowLabel(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned"), 0), QStringLiteral("Music:"));
     QCOMPARE(rowLabel(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned"), 1), QStringLiteral("more:"));
-    QCOMPARE(rowValues(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned")).value(1), QStringLiteral("Never"));
+    QCOMPARE(rowValues(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned")),
+             (QStringList{QStringLiteral("/fixture/music"), QStringLiteral("/fixture/more")}));
+    QStringList details;
+    for (const QVariant &row : dialog->property("sections").toList().constLast().toMap().value(QStringLiteral("rows")).toList()) {
+        details << row.toMap().value(QStringLiteral("detail")).toString();
+    }
+    QCOMPARE(details.size(), 2);
+    QVERIFY(details[0].startsWith(QStringLiteral("Last scanned: ")) && !details[0].endsWith(QStringLiteral("Unknown")));
+    QCOMPARE(details[1], QStringLiteral("Last scanned: Unknown"));
     QVERIFY(closeProperties(main));
 
     // Several items, some outside the library.

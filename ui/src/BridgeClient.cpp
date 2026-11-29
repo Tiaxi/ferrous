@@ -3869,21 +3869,6 @@ int BridgeClient::queueIndexOfPath(const QString &path) const {
     return -1;
 }
 
-QVector<int> BridgeClient::queueIndicesOfPath(const QString &path) const {
-    QVector<int> indices;
-    if (path.isEmpty() || !m_queueRowsModel.containsPath(path)) {
-        return indices;
-    }
-    const int count = m_queueRowsModel.rowCount();
-    for (int index = 0; index < count; ++index) {
-        const QueueRowData *row = m_queueRowsModel.rowAt(index);
-        if (row != nullptr && row->path == path) {
-            indices.push_back(index);
-        }
-    }
-    return indices;
-}
-
 bool BridgeClient::applyQueueRows(const BinaryBridgeCodec::DecodedQueue &queue,
                                   PreparedQueueRows *prepared) {
     const bool usePrepared = prepared != nullptr && prepared->prepared;

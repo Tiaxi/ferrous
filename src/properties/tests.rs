@@ -78,6 +78,11 @@ fn not_cancelled() -> bool {
     false
 }
 
+/// [`super::load_track`] for a caller that waits for it.
+fn load_track(path: &Path, conn: Option<&Connection>) -> TrackProperties {
+    super::load_track(path, conn, &not_cancelled).expect("not cancelled")
+}
+
 fn request(items: Vec<PropertiesItem>) -> PropertiesRequest {
     PropertiesRequest { items }
 }
@@ -548,12 +553,26 @@ fn an_album_names_the_files_it_cannot_read() {
         None,
         7,
     );
+    // A raw stream named only by its extension is not one that was read.
+    let raw = write(
+        &library.root.join("Artist B/Album Three/04.ac3"),
+        b"not a stream",
+    );
+    add_track(
+        &library.conn,
+        &library.root,
+        &raw,
+        "Artist B",
+        None,
+        None,
+        12,
+    );
     let album = album_row_key(&library.key(), "Artist B", "Album Three");
 
     let set = set_of(&library.conn, vec![row(album)]);
 
-    assert_eq!(set.track_count, 3);
-    assert_eq!(set.unreadable_count, 2);
+    assert_eq!(set.track_count, 4);
+    assert_eq!(set.unreadable_count, 3);
     let reasons: Vec<(String, &str)> = set
         .unreadable
         .iter()
@@ -564,9 +583,58 @@ fn an_album_names_the_files_it_cannot_read() {
         vec![
             (broken.to_string_lossy().into_owned(), "unreadable"),
             (gone.to_string_lossy().into_owned(), "missing"),
+            (raw.to_string_lossy().into_owned(), "unreadable"),
         ]
     );
+    // Nor is it when asked about alone.
+    let track = load_track(&raw, None);
+    assert_eq!(
+        track.failure.map(|failure| failure.reason),
+        Some("unreadable")
+    );
     assert_eq!(set.formats.as_ref().map(Vec::len), Some(1));
+}
+
+#[test]
+fn a_file_outside_the_library_that_cannot_be_read_is_named_with_its_size() {
+    let library = fixture();
+    let broken = write(&test_dir("selection-broken").join("y.flac"), b"broken");
+
+    let set = set_of(
+        &library.conn,
+        vec![track_item(&library.loose), track_item(&broken)],
+    );
+
+    assert_eq!(set.track_count, 2);
+    assert_eq!(set.outside_library, 1);
+    assert_eq!(set.size_bytes, 6_000 + 6);
+    assert_eq!(set.tracks_without_duration, 1);
+    assert_eq!(set.unreadable_count, 1);
+    assert_eq!(set.unreadable[0].path, broken.to_string_lossy());
+    assert_eq!(set.unreadable[0].failure.reason, "unreadable");
+}
+
+#[test]
+fn a_track_request_stops_before_reading_once_its_caller_no_longer_waits() {
+    let dir = test_dir("cancelled-track");
+    let path = tagged_flac(&dir.join("a.flac"), &[b"TITLE=A"]);
+    let opened = std::cell::Cell::new(false);
+    let cancelled = || true;
+    let result = load(
+        &request(vec![track_item(&path)]),
+        || {
+            opened.set(true);
+            Ok(library())
+        },
+        &cancelled,
+    );
+    assert_eq!(result.err(), Some(Cancelled));
+    assert!(!opened.get(), "the library is not opened");
+    // Nor is the file read once the caller stops waiting after the stat.
+    assert_eq!(
+        super::load_track(&path, None, &cancelled).err(),
+        Some(Cancelled)
+    );
 }
 
 #[test]

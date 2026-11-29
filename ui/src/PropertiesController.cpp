@@ -11,6 +11,7 @@
 
 #include "BridgeClient.h"
 #include "FerrousBridgeFfi.h"
+#include "QueueRows.h"
 
 namespace {
 
@@ -28,11 +29,9 @@ struct ParsedResponse {
 
 PropertiesController::PropertiesController(BridgeClient *bridge, QObject *parent)
     : QObject(parent)
-    , m_bridge(bridge)
     , m_workerPool(new QThreadPool()) {
-    if (m_bridge != nullptr) {
-        m_queueRowsOfPath = [bridge](const QString &path) { return bridge->queueIndicesOfPath(path); };
-        connect(m_bridge, &BridgeClient::queueChanged, this, &PropertiesController::refreshQueueRows);
+    if (bridge != nullptr) {
+        watchQueue(qobject_cast<const QueueRowsModel *>(bridge->queueRows()));
     }
 }
 
@@ -173,15 +172,41 @@ void PropertiesController::close() {
     }
 }
 
+void PropertiesController::watchQueue(const QueueRowsModel *rows) {
+    m_queue = rows;
+    if (rows == nullptr) {
+        return;
+    }
+    // Every edit that can put the track on other rows. A move keeps the
+    // queue's length, and so its count and totals, which queueChanged
+    // follows.
+    connect(rows, &QAbstractItemModel::rowsInserted, this, &PropertiesController::refreshQueueRows);
+    connect(rows, &QAbstractItemModel::rowsRemoved, this, &PropertiesController::refreshQueueRows);
+    connect(rows, &QAbstractItemModel::rowsMoved, this, &PropertiesController::refreshQueueRows);
+    connect(rows, &QAbstractItemModel::modelReset, this, &PropertiesController::refreshQueueRows);
+    // A row given another file, as by a rename, changes with no roles named;
+    // the play-next marks name theirs.
+    connect(rows, &QAbstractItemModel::dataChanged, this,
+            [this](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
+                if (roles.isEmpty()) {
+                    refreshQueueRows();
+                }
+            });
+}
+
 void PropertiesController::refreshQueueRows() {
     QVariantList rows;
     const QString path = m_kind == QStringLiteral("track") ? m_details.value(QStringLiteral("path")).toString()
                                                             : QString{};
-    if (!path.isEmpty() && m_queueRowsOfPath) {
-        const QVector<int> indices = m_queueRowsOfPath(path);
-        rows.reserve(indices.size());
-        for (int index : indices) {
-            rows.push_back(index + 1);
+    // The index of the rows' paths answers at once for a track the queue
+    // does not hold.
+    if (!path.isEmpty() && m_queue != nullptr && m_queue->containsPath(path)) {
+        const int count = m_queue->rowCount();
+        for (int index = 0; index < count; ++index) {
+            const QueueRowData *row = m_queue->rowAt(index);
+            if (row != nullptr && row->path == path) {
+                rows.push_back(index + 1);
+            }
         }
     }
     if (rows != m_queueRows) {
