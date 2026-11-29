@@ -847,8 +847,27 @@ pub(crate) mod decode_test_hooks {
         (reached, release)
     }
 
-    /// Wait before opening `path` if a test holds it, once.
+    /// The files sessions opened, in order.
+    static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    /// How many times a session opened `path`.
+    #[cfg(feature = "gst")]
+    pub(crate) fn opens_of(path: &Path) -> usize {
+        OPENED
+            .lock()
+            .expect("opened files")
+            .iter()
+            .filter(|opened| *opened == path)
+            .count()
+    }
+
+    /// Wait before opening `path` if a test holds it, once, and count the
+    /// open.
     pub(super) fn wait_to_open(path: &Path) {
+        OPENED
+            .lock()
+            .expect("opened files")
+            .push(path.to_path_buf());
         let held = {
             let mut held = HELD_OPENS.lock().expect("held opens");
             held.iter()
@@ -917,6 +936,9 @@ fn spectrogram_worker_loop(
     reports: &Sender<SessionReport>,
 ) {
     let mut next_cmd: Option<SpectrogramWorkerCommand> = None;
+    // The file the last session read, open still, for a next session of
+    // the same file, as a pan's restarts are.
+    let mut kept: Option<OpenFile> = None;
     loop {
         let cmd = match next_cmd.take() {
             Some(cmd) => cmd,
@@ -934,8 +956,9 @@ fn spectrogram_worker_loop(
                 generation: session_generation,
                 ..
             } => {
-                next_cmd = run_spectrogram_session(
+                let end = run_session(
                     next,
+                    kept.take(),
                     cmd_rx,
                     event_tx,
                     generation,
@@ -943,6 +966,8 @@ fn spectrogram_worker_loop(
                     track_length_out,
                     reports,
                 );
+                next_cmd = end.next;
+                kept = end.file;
                 // A superseded session ends for the newer one; any other
                 // end leaves the worker with no session.
                 if next_cmd.is_none() && generation.load(Ordering::Relaxed) == session_generation {
@@ -951,6 +976,8 @@ fn spectrogram_worker_loop(
                     });
                 }
             }
+            // The worker releases its decoder until the next session.
+            SpectrogramWorkerCommand::StopSession => kept = None,
             SpectrogramWorkerCommand::ContinueWithFile { path, .. } => {
                 // No session to continue: the analysis thread starts one,
                 // as only it creates generations, and positions it sends
@@ -1275,9 +1302,68 @@ enum SessionAction {
 // Session lifecycle
 // ---------------------------------------------------------------------------
 
-/// Runs a spectrogram decode session for a single track.
-/// Returns `Some(cmd)` if interrupted by a NewTrack/Stop, `None` if session ended naturally.
-#[allow(clippy::too_many_lines)]
+/// A file that a session opened, for the session after it.
+struct OpenFile {
+    path: PathBuf,
+    /// The file's stamp when it was opened: a file replaced or rewritten
+    /// since is opened again.
+    stamp: Option<WaveformSourceStamp>,
+    source: AudioFrameSource,
+    sample_rate: u64,
+    channels: usize,
+    length: TrackLength,
+}
+
+impl OpenFile {
+    fn open(path: &Path) -> Option<Self> {
+        #[cfg(test)]
+        decode_test_hooks::wait_to_open(path);
+        let (source, sample_rate, channels, length) = open_audio_file(path)?;
+        Some(Self {
+            path: path.to_path_buf(),
+            stamp: source_stamp(path),
+            source,
+            sample_rate,
+            channels,
+            length,
+        })
+    }
+
+    /// The file a session ending now leaves open for the next, if that
+    /// one can go on reading it (see [`AudioFrameSource::is_worth_keeping`]).
+    fn kept(
+        source: AudioFrameSource,
+        path: &Path,
+        stamp: Option<WaveformSourceStamp>,
+        format: (u64, usize, TrackLength),
+    ) -> Option<Self> {
+        let (sample_rate, channels, length) = format;
+        (stamp.is_some() && source.is_worth_keeping()).then(|| Self {
+            path: path.to_path_buf(),
+            stamp,
+            source,
+            sample_rate,
+            channels,
+            length,
+        })
+    }
+
+    /// This file, if it is the one at `path` still, as it was opened.
+    fn of(self, path: &Path) -> Option<Self> {
+        (self.path == path && source_stamp(path) == self.stamp).then_some(self)
+    }
+}
+
+/// How a session ended.
+struct SessionEnd {
+    /// The command that ended it, if one did: see [`run_session`].
+    next: Option<SpectrogramWorkerCommand>,
+    /// The file it read, open still, unless it failed.
+    file: Option<OpenFile>,
+}
+
+/// [`run_session`] with a file of its own.
+#[cfg(test)]
 fn run_spectrogram_session(
     start: QueuedCommand,
     cmd_rx: &Receiver<SpectrogramWorkerCommand>,
@@ -1287,13 +1373,45 @@ fn run_spectrogram_session(
     track_length_out: &PublishedTrackLength,
     reports: &Sender<SessionReport>,
 ) -> Option<SpectrogramWorkerCommand> {
+    run_session(
+        start,
+        None,
+        cmd_rx,
+        event_tx,
+        generation,
+        columns_produced_out,
+        track_length_out,
+        reports,
+    )
+    .next
+}
+
+/// Runs a spectrogram decode session for a single track, reading `kept`, the
+/// file the session before left open, if it is the session's file still.
+/// Its end's `next` is `Some(cmd)` if a `NewTrack` or a stop interrupted it,
+/// `None` if the session ended naturally.
+// The worker's channels and outputs, which every session shares, are six
+// of its arguments; the command and the kept file are the session's own.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+fn run_session(
+    start: QueuedCommand,
+    kept: Option<OpenFile>,
+    cmd_rx: &Receiver<SpectrogramWorkerCommand>,
+    event_tx: &dyn AnalysisEventOutput,
+    generation: &AtomicU64,
+    columns_produced_out: &AtomicU64,
+    track_length_out: &PublishedTrackLength,
+    reports: &Sender<SessionReport>,
+) -> SessionEnd {
+    // The ends of a session that leaves no file open.
+    let ended = |next| SessionEnd { next, file: None };
     let QueuedCommand {
         cmd: mut initial_cmd,
         behind: queued_commands,
     } = start;
     let initial_cmd = &mut initial_cmd;
     let SpectrogramWorkerCommand::NewTrack { handoff, .. } = initial_cmd else {
-        return None;
+        return ended(None);
     };
     let ring_end_seconds = handoff.ring_end_seconds;
     // Emitted before the file opens, which can take a while.
@@ -1319,7 +1437,7 @@ fn run_spectrogram_session(
         handoff: _,
     } = initial_cmd
     else {
-        return None;
+        return ended(None);
     };
 
     #[cfg(feature = "profiling-logs")]
@@ -1329,9 +1447,18 @@ fn run_spectrogram_session(
         path.file_name().unwrap_or_default().to_string_lossy(),
     );
 
-    #[cfg(test)]
-    decode_test_hooks::wait_to_open(path);
-    let Some((mut source, native_sample_rate, native_channels, length)) = open_audio_file(path)
+    // A file the session before left open is sought rather than opened
+    // again, which keeps what its decoder knows of the file.
+    let kept = kept.and_then(|file| file.of(path));
+    let reused = kept.is_some();
+    let Some(OpenFile {
+        mut source,
+        sample_rate: native_sample_rate,
+        channels: native_channels,
+        length,
+        stamp,
+        ..
+    }) = kept.or_else(|| OpenFile::open(path))
     else {
         let cause = match std::fs::File::open(path) {
             Err(error) => FailureCause::Unopenable(error),
@@ -1348,14 +1475,18 @@ fn run_spectrogram_session(
                 cause,
             },
         );
-        return None;
+        return ended(None);
     };
 
     profile_eprintln!(
-        "[spect-worker] file opened in {:.2}ms sr={native_sample_rate} ch={native_channels} est_cols={}",
+        "[spect-worker] file {} in {:.2}ms sr={native_sample_rate} ch={native_channels} est_cols={}",
+        if reused { "kept open" } else { "opened" },
         session_started_at.elapsed().as_secs_f64() * 1000.0,
         length.columns,
     );
+    // What the session leaves open for the next: the file it reads.
+    let mut file_stamp = stamp;
+    let mut file_format = (native_sample_rate, native_channels, length);
 
     let effective_rate = u32::try_from(native_sample_rate).unwrap_or(48_000);
     let bins_per_column = shown_bins(fft_size, effective_rate, frequency_cap);
@@ -1365,7 +1496,7 @@ fn run_spectrogram_session(
         generation: gen,
         track_token,
         path: path.clone(),
-        stamp: source_stamp(path),
+        stamp,
         format: TrackFormat::Known {
             sample_rate: effective_rate,
             channels: native_channels,
@@ -1450,7 +1581,8 @@ fn run_spectrogram_session(
         column_grid_frame(first_column, hop_size, effective_hop),
         fft_size,
     );
-    if seek_frame > 0 {
+    // A file kept open is wherever the session before left it.
+    if seek_frame > 0 || reused {
         if let Err(error) = source.seek_to_frame(seek_frame, effective_rate) {
             fail_session(
                 event_tx,
@@ -1463,7 +1595,7 @@ fn run_spectrogram_session(
                     cause: FailureCause::Analysis(format!("seeking failed ({error})")),
                 },
             );
-            return None;
+            return ended(None);
         }
     }
 
@@ -1583,7 +1715,7 @@ fn run_spectrogram_session(
                 reports,
             ) {
                 session.fail(event_tx, reports, format!("seeking failed ({error})"));
-                return None;
+                return ended(None);
             }
             continue;
         }
@@ -1616,7 +1748,7 @@ fn run_spectrogram_session(
                     };
                     *sr == u64::from(session.effective_rate) && eff_ch == session.channel_count
                 });
-                let (Some((new_source, _, _, new_length)), Some(format), true) =
+                let (Some((new_source, new_rate, new_channels, new_length)), Some(format), true) =
                     (opened, format, compatible)
                 else {
                     // The analysis thread starts the file afresh: the
@@ -1644,7 +1776,7 @@ fn run_spectrogram_session(
                         format,
                     });
                     if track_token != session.track_token {
-                        return None;
+                        return ended(None);
                     }
                     session.rejected_continuation = Some(path);
                     continue;
@@ -1665,6 +1797,8 @@ fn run_spectrogram_session(
                     continued_at: Some(file_start_seconds(&session)),
                 });
                 source = new_source;
+                file_stamp = stamp;
+                file_format = (new_rate, new_channels, new_length);
                 session.source_reached_eof = false;
                 session.rejected_continuation = None;
                 session.end_column = None;
@@ -1722,12 +1856,15 @@ fn run_spectrogram_session(
                     session_started_at.elapsed().as_secs_f64() * 1000.0,
                     session.columns_produced.saturating_sub(start_column),
                 );
-                return Some(cmd);
+                return SessionEnd {
+                    next: Some(cmd),
+                    file: OpenFile::kept(source, &session.path, file_stamp, file_format),
+                };
             }
             None => {
                 if let Some(error) = session.failure.take() {
                     session.fail(event_tx, reports, error);
-                    return None;
+                    return ended(None);
                 }
                 // EOF is published before parking; session exit must not
                 // publish it again or turn a cancelled decode into completion.
@@ -1741,7 +1878,10 @@ fn run_spectrogram_session(
                     session_started_at.elapsed().as_secs_f64() * 1000.0,
                     session.columns_produced.saturating_sub(start_column),
                 );
-                return None;
+                return SessionEnd {
+                    next: None,
+                    file: OpenFile::kept(source, &session.path, file_stamp, file_format),
+                };
             }
         }
     }
@@ -11240,5 +11380,139 @@ mod tests {
         let hops = column_hops(2_048, 1.0, rate);
         let (start_column, _) = stft_seek_grid(unknown, rate, hops.stft_hop, hops.effective_hop);
         assert_eq!(u64::from(first_chunk.start_column_index), start_column);
+    }
+
+    /// A centered session of `path` from `start_seconds`, of `generation`.
+    #[cfg(feature = "gst")]
+    fn centered_session_from(
+        path: &Path,
+        generation: u64,
+        start_seconds: f64,
+    ) -> SpectrogramWorkerCommand {
+        let mut command = test_new_track(&path.to_string_lossy(), generation);
+        if let SpectrogramWorkerCommand::NewTrack {
+            start_seconds: start,
+            target_position_seconds,
+            display_mode,
+            ..
+        } = &mut command
+        {
+            *start = start_seconds;
+            *target_position_seconds = start_seconds;
+            *display_mode = SpectrogramDisplayMode::Centered;
+        }
+        command
+    }
+
+    /// The first 200 columns of the session of `generation` that `events`
+    /// carry, from its first.
+    #[cfg(feature = "gst")]
+    fn first_columns_of(events: &Receiver<AnalysisEvent>, generation: u64) -> (u32, Vec<u8>) {
+        let first = wait_for_chunk(events, |chunk| {
+            chunk.generation == generation && chunk.column_count > 0
+        })
+        .expect("the session's first columns");
+        let mut columns = first.columns_u8.clone();
+        let mut end = first.start_column_index + u32::from(first.column_count);
+        let bins = usize::from(first.bins_per_column);
+        while columns.len() < 200 * bins {
+            let chunk = wait_for_chunk(events, |chunk| {
+                chunk.generation == generation && chunk.column_count > 0
+            })
+            .expect("the session's columns");
+            assert_eq!(chunk.start_column_index, end, "the columns come in order");
+            end += u32::from(chunk.column_count);
+            columns.extend_from_slice(&chunk.columns_u8);
+        }
+        columns.truncate(200 * bins);
+        (first.start_column_index, columns)
+    }
+
+    /// A pan restarts the session of a file `GStreamer` decodes again and
+    /// again. The restart seeks the pipeline the session before had open
+    /// rather than build another: a new pipeline's parser has no index of
+    /// the file, and an accurate seek in a FLAC or WavPack file then reads
+    /// it from its start, longer than the pan takes to move again (#837).
+    /// The restart's columns are those of a session that opens the file,
+    /// from where it starts, even one at the start of the file. A stop
+    /// releases the file, and a file replaced since is opened again.
+    #[cfg(feature = "gst")]
+    #[test]
+    fn a_restart_seeks_the_gstreamer_pipeline_the_session_before_had_open() {
+        // PCM in Matroska, which Symphonia does not read. Unlike a lossy
+        // decoder, which a seek resets, PCM gives the same samples after a
+        // seek as read from the start.
+        let path = super::super::tests::encode_tone("mka", "matroskamux", 30, 48_000, 1);
+        let (source, ..) = open_audio_file(&path).expect("open the fixture");
+        assert!(source.decodes_on_its_own_thread(), "GStreamer decodes it");
+        drop(source);
+        let reference_path = path.with_extension("reference.mka");
+        std::fs::copy(&path, &reference_path).expect("reference copy");
+
+        // What sessions that open the file send.
+        let reference: Vec<(u32, Vec<u8>)> = [10.0, 0.0]
+            .into_iter()
+            .map(|start| {
+                let generation = Arc::new(AtomicU64::new(1));
+                let (commands, events, worker) = spawn_worker_on_threads(1, generation);
+                commands
+                    .send(centered_session_from(&reference_path, 1, start))
+                    .unwrap();
+                let columns = first_columns_of(&events, 1);
+                drop(commands);
+                worker.join().expect("worker");
+                columns
+            })
+            .collect();
+        std::fs::remove_file(&reference_path).expect("remove reference");
+
+        let generation = Arc::new(AtomicU64::new(1));
+        let (commands, events, worker) = spawn_worker_on_threads(1, Arc::clone(&generation));
+        commands.send(centered_session_from(&path, 1, 0.0)).unwrap();
+        // The session reads on, past the start of the file.
+        let _ = first_columns_of(&events, 1);
+        for (session, start, index) in [(2, 10.0, 0), (3, 0.0, 1)] {
+            generation.store(session, Ordering::Relaxed);
+            commands
+                .send(centered_session_from(&path, session, start))
+                .unwrap();
+            let columns = first_columns_of(&events, session);
+            assert_eq!(columns.0, reference[index].0, "from {start} s");
+            assert!(
+                columns.1 == reference[index].1,
+                "the columns from {start} s"
+            );
+        }
+        assert_eq!(
+            decode_test_hooks::opens_of(&path),
+            1,
+            "the restarts sought the pipeline the first session opened"
+        );
+
+        // A stop releases the file; the next session opens it.
+        generation.store(4, Ordering::Relaxed);
+        commands
+            .send(SpectrogramWorkerCommand::StopSession)
+            .unwrap();
+        generation.store(5, Ordering::Relaxed);
+        commands.send(centered_session_from(&path, 5, 0.0)).unwrap();
+        let _ = first_columns_of(&events, 5);
+        assert_eq!(decode_test_hooks::opens_of(&path), 2, "after a stop");
+
+        // A file replaced, as a tag edit replaces it, is opened again.
+        let replacement = path.with_extension("new.mka");
+        std::fs::copy(&path, &replacement).expect("replacement");
+        std::fs::rename(&replacement, &path).expect("replace");
+        generation.store(6, Ordering::Relaxed);
+        commands
+            .send(centered_session_from(&path, 6, 10.0))
+            .unwrap();
+        let columns = first_columns_of(&events, 6);
+        assert!(columns == reference[0], "the replaced file's columns");
+        assert_eq!(decode_test_hooks::opens_of(&path), 3, "after a replace");
+
+        drop(commands);
+        worker.join().expect("worker");
+        std::fs::remove_file(path).expect("remove fixture");
     }
 }
