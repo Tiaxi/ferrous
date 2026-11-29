@@ -1583,7 +1583,23 @@ fn run_session(
     );
     // A file kept open is wherever the session before left it.
     if seek_frame > 0 || reused {
-        if let Err(error) = source.seek_to_frame(seek_frame, effective_rate) {
+        let mut sought = source.seek_to_frame(seek_frame, effective_rate);
+        // One that does not seek is opened again, as a new session reads it.
+        if sought.is_err() && reused {
+            if let Some(file) = OpenFile::open(path).filter(|file| {
+                (file.sample_rate, file.channels) == (native_sample_rate, native_channels)
+            }) {
+                source = file.source;
+                file_stamp = file.stamp;
+                file_format = (file.sample_rate, file.channels, file.length);
+                sought = if seek_frame > 0 {
+                    source.seek_to_frame(seek_frame, effective_rate)
+                } else {
+                    Ok(())
+                };
+            }
+        }
+        if let Err(error) = sought {
             fail_session(
                 event_tx,
                 reports,
