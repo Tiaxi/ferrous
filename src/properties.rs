@@ -594,30 +594,34 @@ where
     Ok(found)
 }
 
-/// The library's row of the file at `path`, a track of a selection, as
-/// [`library_summary_of`] finds it, but among `tracks_by_name`, which is
-/// read the first time a track is not found by its path, so a selection of
-/// many files outside the library reads the library once.
-fn selected_summary(
-    conn: &Connection,
-    path: &Path,
-    tracks_by_name: &mut Option<HashMap<OsString, Vec<TrackSummary>>>,
+/// Takes into `gathered` the tracks of `unmatched`, which the library has
+/// no rows of by their paths: the rows of `by_name` the library holds them
+/// as through links, or else each as outside the library.
+fn take_linked(
+    gathered: &mut Gathered,
+    roots: &[LibraryRoot],
+    unmatched: Vec<PathBuf>,
+    by_name: &HashMap<OsString, Vec<TrackSummary>>,
     cancelled: &dyn Fn() -> bool,
-) -> Result<Option<TrackSummary>, SetError> {
-    if let Some(summary) = crate::library::load_track_summary(conn, path)? {
-        return Ok(Some(summary));
-    }
-    let found = linked_summary(path, cancelled, |name| {
-        if tracks_by_name.is_none() {
-            *tracks_by_name = Some(summaries_by_name(conn, cancelled)?);
+) -> Result<(), SetError> {
+    for path in unmatched {
+        if gathered.seen.contains(&path) {
+            continue;
         }
-        Ok(tracks_by_name
-            .as_ref()
-            .and_then(|by_name| by_name.get(name))
-            .into_iter()
-            .flatten())
-    })?;
-    Ok(found.cloned())
+        let named = |name: &OsStr| Ok(by_name.get(name).into_iter().flatten());
+        match linked_summary(&path, cancelled, named)? {
+            Some(summary) => {
+                let (_, keys) = keys_of(roots, summary);
+                gathered.take(summary.clone(), &keys);
+            }
+            None => {
+                if gathered.seen.insert(path.clone()) {
+                    gathered.outside.push(path);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Every row of the library, by the name of its file.
@@ -625,6 +629,9 @@ fn summaries_by_name(
     conn: &Connection,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<HashMap<OsString, Vec<TrackSummary>>, SetError> {
+    if cancelled() {
+        return Err(SetError::Cancelled);
+    }
     let mut by_name = HashMap::<OsString, Vec<TrackSummary>>::new();
     for (index, summary) in crate::library::load_track_summaries(conn)?
         .into_iter()
@@ -782,10 +789,13 @@ fn load_set(
             }
         }
     }
-    // The library's rows by file name, read once a track is not found by
-    // its path.
-    let mut tracks_by_name = None;
-    for item in items {
+    // The tracks not found by their paths, which the library may hold
+    // through links.
+    let mut unmatched = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        if index % CANCEL_CHECK_INTERVAL == 0 && cancelled() {
+            return Err(SetError::Cancelled);
+        }
         let PropertiesItem::Track { path } = item else {
             continue;
         };
@@ -793,20 +803,23 @@ fn load_set(
         if gathered.seen.contains(&path) {
             continue;
         }
-        let summary = selected_summary(&tx, &path, &mut tracks_by_name, cancelled)?;
-        match summary {
+        match crate::library::load_track_summary(&tx, &path)? {
             Some(summary) => {
                 let (_, keys) = keys_of(&roots, &summary);
                 gathered.take(summary, &keys);
             }
-            None => {
-                if gathered.seen.insert(path.clone()) {
-                    gathered.outside.push(path);
-                }
-            }
+            None => unmatched.push(path),
         }
     }
+    let by_name = if unmatched.is_empty() {
+        HashMap::new()
+    } else {
+        summaries_by_name(&tx, cancelled)?
+    };
+    // The links are resolved after the transaction ends, as the files are
+    // read, so a slow file system does not hold up a scan's writes.
     drop(tx);
+    take_linked(&mut gathered, &roots, unmatched, &by_name, cancelled)?;
 
     let mut set = summarize(&gathered, cancelled)?;
     if whole_library {
