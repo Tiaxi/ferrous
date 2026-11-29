@@ -355,6 +355,8 @@ pub(crate) fn load_track(
         read_raw_surround(path, &mut track, cancelled)?;
     } else {
         match crate::panic_guard::read_tags(path) {
+            // The metadata reads the file's tags again.
+            Ok(_) if cancelled() => return Err(Cancelled),
             Ok(tagged) => read_tagged(path, &tagged, &mut track, cancelled)?,
             Err(error) => {
                 track.format = crate::metadata::format_label_for_extension(path);
