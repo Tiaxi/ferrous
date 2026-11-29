@@ -134,6 +134,9 @@ private:
     // Whether the user holds the view where it is, dragging it or
     // autoscrolling it: nothing glides back meanwhile.
     bool heldLocked() const { return m_panning || m_autoscrolling; }
+    // Whether playback goes on: paused, or held at a seek, nothing starts
+    // to glide back, wherever a sample puts the playhead.
+    bool playingLocked() const { return m_clockKnown && m_clockState.advancing(); }
     double detachedLeftLocked() const;
     // Where the lanes draw a detached view from: on a whole column.
     double shownLeftLocked() const;

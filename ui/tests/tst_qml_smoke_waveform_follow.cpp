@@ -31,6 +31,7 @@ private slots:
     void noGlideStartsWhileAMiddlePressHoldsTheView_data();
     void noGlideStartsWhileAMiddlePressHoldsTheView();
     void pausedViewNeverGlidesBack();
+    void pauseSamplePastTheEdgeStartsNoGlide();
     void viewArmedForTheEdgeFollowsANewTrack_data();
     void viewArmedForTheEdgeFollowsANewTrack();
     void ownSeekKeepsTheViewAndOthersBringItBack_data();
@@ -958,6 +959,50 @@ void WaveformFollowSmokeTest::pausedViewNeverGlidesBack() {
     }
     QVERIFY(glided);
     QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Playhead);
+}
+
+// A pause whose sample puts the playhead past the edge it was about to
+// reach starts no glide: the view stays where it was put until playback
+// goes on, then glides back.
+void WaveformFollowSmokeTest::pauseSamplePastTheEdgeStartsNoGlide() {
+    WaveformEditorItem item;
+    TestTime time;
+    playZoomed(item, time, 8.0, 30.0);
+    middleDrag(item, 0.0, 0.4 * kWidth);
+    QCOMPARE(item.m_reattachArm, ViewFollow::Arm::Edge);
+    const auto put = viewOf(item);
+    while (item.positionSeconds() < put.second - 0.05) {
+        time.advance(1.0 / 240.0);
+        frame(item);
+    }
+    QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Detached);
+    // The engine's last sample, a tenth on: no seek.
+    const double paused = item.positionSeconds() + 0.1;
+    item.setPlaying(false);
+    PlaybackClock &clock = testClock(item);
+    const quint64 epoch = clock.state().epoch;
+    PlaybackSample sample;
+    sample.positionSeconds = paused;
+    sample.sampledAtNs = clock.nowNs();
+    sample.trackToken = clock.state().trackToken;
+    clock.applySample(sample, false);
+    QCOMPARE(clock.state().epoch, epoch);
+    QVERIFY(item.positionSeconds() > put.second);
+    for (int step = 0; step < 60 * 3; ++step) {
+        time.advance(1.0 / 60.0);
+        frame(item);
+        QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Detached);
+        QVERIFY(sameView(viewOf(item), put));
+    }
+    QVERIFY(item.detached());
+
+    item.setPlaying(true);
+    setTestPosition(item, paused);
+    time.advance(1.0 / 240.0);
+    frame(item);
+    QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Gliding);
+    const auto view = viewOf(item);
+    QVERIFY(item.positionSeconds() >= view.first && item.positionSeconds() < view.second);
 }
 
 void WaveformFollowSmokeTest::viewArmedForTheEdgeFollowsANewTrack_data() {

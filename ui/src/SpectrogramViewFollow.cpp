@@ -39,7 +39,7 @@ SpectrogramViewFollow::Snapshot SpectrogramViewFollow::snapshot() const {
     if (m_state.mode == ViewFollow::Mode::Detached && m_panning) {
         snapshot.panPointerSeconds = m_panPointerSeconds;
     }
-    if (m_state.mode == ViewFollow::Mode::Detached && !heldLocked()) {
+    if (m_state.mode == ViewFollow::Mode::Detached && !heldLocked() && playingLocked()) {
         const ViewFollow::Reattach reattach = reattachPointLocked();
         snapshot.reattachSeconds = reattach.seconds;
         snapshot.reattachFraction = reattach.fraction;
@@ -151,7 +151,7 @@ void SpectrogramViewFollow::settle(double position) {
             return;
         }
         const ViewFollow::Reattach reattach =
-            m_state.mode == ViewFollow::Mode::Detached && !heldLocked()
+            m_state.mode == ViewFollow::Mode::Detached && !heldLocked() && playingLocked()
             ? reattachPointLocked()
             : ViewFollow::Reattach{};
         const ViewFollow::State next = ViewFollow::advance(m_state, position, reattach);

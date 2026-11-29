@@ -1295,7 +1295,9 @@ WaveformEditorItem::FollowState WaveformEditorItem::followStateLocked(
     // While a zoom out is handed over, the view still shown glides only
     // from its own point, and the view it hands over to from either.
     ViewFollow::Reattach reattach;
-    if (m_follow == Follow::Detached) {
+    // Paused, or held at a seek, nothing starts to glide back, wherever a
+    // sample puts the playhead.
+    if (m_follow == Follow::Detached && m_clockState.advancing()) {
         const bool handedOver = m_zoomOutHandoffPending
             && std::abs(zoomLevel - m_zoomLevel) >= 0.0001;
         reattach = reattachPointLocked(!handedOver);
@@ -4296,16 +4298,16 @@ void WaveformEditorItem::mousePressEvent(QMouseEvent *event) {
             QMutexLocker lock(&m_stateMutex);
             const double span = visibleSpanForZoomLocked(m_presentedZoomLevel);
             const qint64 nowNs = m_nowNs();
+            // Nor does a view the user moved start to glide back under the
+            // press, before it has moved far enough to pan: it stays as the
+            // press found it until it is let go (#798).
+            m_reattachArm = ViewFollow::Arm::None;
+            m_shownReattachArm = ViewFollow::Arm::None;
             settleFollowLocked(nowNs);
             if (span > 0.0 && span < m_durationSeconds && m_follow != Follow::Detached) {
                 detachAtLocked(nowNs, 0.5);
                 m_pressHolds = true;
             }
-            // Nor does a view the user moved start to glide back under the
-            // press, before it has moved far enough to pan: only once it is
-            // let go (#798).
-            m_reattachArm = ViewFollow::Arm::None;
-            m_shownReattachArm = ViewFollow::Arm::None;
         }
         return;
     }

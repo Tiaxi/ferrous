@@ -34,6 +34,7 @@ private slots:
     void noGlideStartsWhileAMiddlePressHoldsTheView_data();
     void noGlideStartsWhileAMiddlePressHoldsTheView();
     void pausedViewNeverGlidesBack();
+    void pauseSamplePastTheEdgeStartsNoGlide();
     void rollingViewIsNotHeldOrArmed();
     void dragHeldThroughATrackChangeStillHoldsTheView();
     void viewArmedForTheEdgeFollowsANewTrack_data();
@@ -892,8 +893,8 @@ void SpectrogramFollowSmokeTest::pausedViewNeverGlidesBack() {
     middleDrag(item, 0.0, 160.0);
     QVERIFY(item.detached());
     const qint64 put = viewOf(item).left;
-    QCOMPARE(item.viewFollow()->snapshot().reattachFraction,
-             static_cast<double>(kWindow - 1) / kWindow);
+    // Paused, nothing is due to glide back.
+    QVERIFY(std::isinf(item.viewFollow()->snapshot().reattachSeconds));
     // On the last column of the view.
     PlaybackClock &clock = testClock(item);
     const double target = rightClickAt(item, kWidth - 0.5);
@@ -902,7 +903,7 @@ void SpectrogramFollowSmokeTest::pausedViewNeverGlidesBack() {
     engineLands(item, target);
     frame(item);
     QVERIFY(item.detached());
-    QVERIFY(std::isfinite(item.viewFollow()->snapshot().reattachSeconds));
+    QVERIFY(std::isinf(item.viewFollow()->snapshot().reattachSeconds));
     for (int step = 0; step < 60 * 5; ++step) {
         time.advance(1.0 / 60.0);
         frame(item);
@@ -913,6 +914,8 @@ void SpectrogramFollowSmokeTest::pausedViewNeverGlidesBack() {
     // Playback goes on from there, without a seek.
     item.setPlaying(true);
     setTestPosition(item, target);
+    QCOMPARE(item.viewFollow()->snapshot().reattachFraction,
+             static_cast<double>(kWindow - 1) / kWindow);
     bool glided = false;
     for (int step = 0; step < 120 * 3; ++step) {
         time.advance(1.0 / 120.0);
@@ -923,6 +926,50 @@ void SpectrogramFollowSmokeTest::pausedViewNeverGlidesBack() {
     }
     QVERIFY(glided);
     QCOMPARE(modeOf(item), ViewFollow::Mode::Playhead);
+}
+
+// A pause whose sample puts the playhead past the edge it was about to
+// reach starts no glide: the view stays where it was put until playback
+// goes on, then glides back.
+void SpectrogramFollowSmokeTest::pauseSamplePastTheEdgeStartsNoGlide() {
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0);
+    middleDrag(item, 0.0, 160.0);
+    QVERIFY(item.detached());
+    const qint64 put = viewOf(item).left;
+    const double edge = static_cast<double>(put + kWindow) / kColumnsPerSecond;
+    while (positionOf(item) < edge - 0.05) {
+        time.advance(1.0 / 240.0);
+        frame(item);
+    }
+    QCOMPARE(modeOf(item), ViewFollow::Mode::Detached);
+    // The engine's last sample, a tenth on: no seek.
+    const double paused = positionOf(item) + 0.1;
+    item.setPlaying(false);
+    PlaybackClock &clock = testClock(item);
+    const quint64 epoch = clock.state().epoch;
+    PlaybackSample sample;
+    sample.positionSeconds = paused;
+    sample.sampledAtNs = clock.nowNs();
+    sample.trackToken = clock.state().trackToken;
+    clock.applySample(sample, false);
+    QCOMPARE(clock.state().epoch, epoch);
+    QVERIFY(positionOf(item) > edge);
+    for (int step = 0; step < 60 * 3; ++step) {
+        time.advance(1.0 / 60.0);
+        frame(item);
+        QCOMPARE(modeOf(item), ViewFollow::Mode::Detached);
+        QCOMPARE(viewOf(item).left, put);
+    }
+    QVERIFY(item.detached());
+
+    item.setPlaying(true);
+    setTestPosition(item, paused);
+    time.advance(1.0 / 240.0);
+    frame(item);
+    QCOMPARE(modeOf(item), ViewFollow::Mode::Gliding);
+    QVERIFY(playheadFraction(item) >= 0.0 && playheadFraction(item) < 1.0);
 }
 
 // A rolling view follows playback: a middle press there neither holds nor
