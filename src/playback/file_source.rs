@@ -41,7 +41,10 @@
 //! reader works in turn, so the tags are known by the time the stream's
 //! first audio has been read, and a streaming thread waits for them only as
 //! it waits for that read, which a flush interrupts. The source tells them
-//! to whoever asks upstream (`gain_tags_upstream`).
+//! to whoever asks upstream (`gain_tags_upstream`). It has them read with
+//! the first thing it asks the reader for, not when it starts: `basesrc`
+//! also starts a source only to learn whether it can be read anywhere, and
+//! stops it again at once, and such a start reads nothing.
 //!
 //! The source opens its file on the thread that starts it, as `filesrc`
 //! does, because the pipeline needs the file's size and type then. A file
@@ -629,6 +632,9 @@ struct Open {
     /// The gain tags of the file, once the reader has read them, when the
     /// source reads them.
     gain_tags: Option<Arc<OnceLock<GainTags>>>,
+    /// The source reads the gain tags, and has not asked the reader for
+    /// anything since it started. Its first request reads them first.
+    gain_tags_unasked: bool,
 }
 
 impl Drop for Open {
@@ -700,23 +706,35 @@ mod imp {
             self.reads_gain_tags.store(true, Ordering::Relaxed);
         }
 
-        /// Have the reader read the gain tags of `open`'s file, if the
-        /// source reads them and `GStreamer` leaves them out, ahead of the
-        /// reads the source asks for after it.
-        fn ask_gain_tags(&self, open: &mut Open) {
+        /// Have the first request of `open` read the gain tags of its file
+        /// first, if the source reads them and `GStreamer` leaves them out.
+        fn want_gain_tags(&self, open: &mut Open) {
             if !self.reads_gain_tags.load(Ordering::Relaxed)
                 || !open.seekable
                 || !super::super::file_gain_tags::reads_gain_tags(&open.path)
             {
                 return;
             }
-            let tags = Arc::new(OnceLock::new());
-            open.gain_tags = Some(Arc::clone(&tags));
+            open.gain_tags = Some(Arc::new(OnceLock::new()));
+            open.gain_tags_unasked = true;
+        }
+
+        /// Have the reader read the gain tags that `open` wants, ahead of
+        /// the request about to be asked for, if it has not asked already.
+        fn ask_gain_tags(&self, open: &mut Open) {
+            if !std::mem::take(&mut open.gain_tags_unasked) {
+                return;
+            }
+            let Some(tags) = open.gain_tags.as_ref() else {
+                return;
+            };
+            #[cfg(test)]
+            super::test_support::asked_gain_tags(&open.path);
             open.reader.push(Job::GainTags {
                 handle: open.handle,
                 path: Arc::clone(&open.path),
                 wait: Arc::clone(&self.wait),
-                tags,
+                tags: Arc::clone(tags),
             });
         }
 
@@ -803,6 +821,7 @@ mod imp {
                 size_unasked: true,
                 release: None,
                 gain_tags: None,
+                gain_tags_unasked: false,
             })
         }
 
@@ -814,10 +833,13 @@ mod imp {
         /// unless the source flushes or stops first.
         fn ask(&self, op: Op) -> Result<Answer, gst::FlowError> {
             let (reader, mut request) = {
-                let open = lock(&self.open);
-                let Some(open) = open.as_ref() else {
+                let mut open = lock(&self.open);
+                let Some(open) = open.as_mut() else {
                     return Err(gst::FlowError::Flushing);
                 };
+                // Under the lock, so that every request of the source
+                // reaches the reader after the read of the gain tags.
+                self.ask_gain_tags(open);
                 let request = Request {
                     handle: open.handle,
                     #[cfg(test)]
@@ -989,7 +1011,7 @@ mod imp {
             self.obj().set_dynamic_size(false);
             lock(&self.wait.state).handle = handle;
             // Before the pipeline can ask for a read.
-            self.ask_gain_tags(&mut open);
+            self.want_gain_tags(&mut open);
             *lock(&self.open) = Some(open);
             Ok(())
         }
@@ -1149,7 +1171,8 @@ pub(crate) mod test_support {
         /// A streaming thread that has found the source's file and is about
         /// to ask the reader.
         Ask,
-        /// The reader, about to read or to ask for the size.
+        /// The reader, about to read, to ask for the size, or to read the
+        /// gain tags.
         Read,
         /// The reader, about to close a file.
         Close,
@@ -1181,6 +1204,11 @@ pub(crate) mod test_support {
 
     /// The threads that closed each file, by its path, in order.
     static CLOSED: LazyLock<Mutex<HashMap<PathBuf, Vec<String>>>> = LazyLock::new(Mutex::default);
+
+    /// How often sources had the reader read the gain tags of each file, by
+    /// its path.
+    static GAIN_TAGS_ASKED: LazyLock<Mutex<HashMap<PathBuf, usize>>> =
+        LazyLock::new(Mutex::default);
 
     /// Hold the threads that reach `point` for the file at `path`.
     pub(crate) fn hold(path: &Path, point: Point) -> Arc<Hold> {
@@ -1255,6 +1283,18 @@ pub(crate) mod test_support {
             .push(thread);
     }
 
+    pub(super) fn asked_gain_tags(path: &Path) {
+        *lock(&GAIN_TAGS_ASKED)
+            .entry(path.to_path_buf())
+            .or_default() += 1;
+    }
+
+    /// How often sources had the reader read the gain tags of the file at
+    /// `path`.
+    pub(crate) fn gain_tags_asked(path: &Path) -> usize {
+        lock(&GAIN_TAGS_ASKED).get(path).copied().unwrap_or(0)
+    }
+
     /// How many readers have been started for the file at `path`.
     pub(crate) fn readers_started(path: &Path) -> usize {
         lock(&STARTED).get(path).copied().unwrap_or(0)
@@ -1282,8 +1322,11 @@ mod tests {
     use gst::subclass::prelude::ObjectSubclassIsExt;
     use gstreamer as gst;
 
-    use super::test_support::{closed_on, hold, hold_reads, reader_runs, readers_started, Point};
-    use super::{register, Releases, FACTORY_NAME};
+    use super::super::replay_gain::GainTags;
+    use super::test_support::{
+        closed_on, gain_tags_asked, hold, hold_reads, reader_runs, readers_started, Point,
+    };
+    use super::{gain_tags_upstream, register, Releases, FACTORY_NAME};
 
     /// How long a test waits for a thread to get somewhere.
     const TIMEOUT: Duration = Duration::from_secs(10);
@@ -1483,6 +1526,45 @@ mod tests {
         pad.activate_mode(gst::PadMode::Pull, false).unwrap();
         src.set_state(gst::State::Null).unwrap();
         wait_until("the reader ends", || !reader_runs(&path));
+    }
+
+    #[test]
+    fn a_start_that_only_checks_random_access_reads_no_gain_tags() {
+        // Asked whether a source that has not started can be read anywhere,
+        // `basesrc` starts it and stops it again at once. That start reads
+        // nothing, so a file whose reads do not return is released at once.
+        let fixture = Fixture::new("random-access-gains");
+        let (path, _) = fixture.file("a.ac3", 10_000);
+        let src = source(&path);
+        src.downcast_ref::<super::FileSource>()
+            .unwrap()
+            .read_gain_tags();
+        let releases = track(&src);
+        let reads = hold_reads(&path);
+        src.set_state(gst::State::Ready).unwrap();
+        let pad = src.static_pad("src").unwrap();
+        let mut scheduling = gst::query::Scheduling::new();
+        assert!(pad.query(&mut scheduling));
+        assert!(scheduling.has_scheduling_mode(gst::PadMode::Pull));
+        assert_eq!(gain_tags_asked(&path), 0);
+        assert!(releases.wait_released(Instant::now() + TIMEOUT).is_empty());
+        assert!(!reads.holds());
+
+        // A start that is read from reads the gain tags ahead of its first
+        // read, once.
+        pad.activate_mode(gst::PadMode::Pull, true).unwrap();
+        assert_eq!(gain_tags_asked(&path), 0);
+        let read = pull(&pad, 0, 100);
+        wait_until("no read was held", || reads.holds());
+        assert_eq!(gain_tags_asked(&path), 1);
+        assert_eq!(gain_tags_upstream(&pad), None);
+        reads.release();
+        assert!(read.recv_timeout(TIMEOUT).unwrap().is_ok());
+        assert_eq!(gain_tags_upstream(&pad), Some(GainTags::default()));
+        pad.range(100, 100).unwrap();
+        assert_eq!(gain_tags_asked(&path), 1);
+        stop_pulling(&src, &pad);
+        assert!(releases.wait_released(Instant::now() + TIMEOUT).is_empty());
     }
 
     #[test]
