@@ -542,6 +542,25 @@ QtObject {
         }
     }
 
+    // Whether moveRowsOf(index, delta) moves any row: a run of its rows
+    // moves while an unmoved row is beside it that way.
+    function canMoveRowsOf(index, delta) {
+        const length = root.uiBridge.queueLength
+        if (index < 0 || index >= length || delta === 0) {
+            return false
+        }
+        const step = delta < 0 ? -1 : 1
+        const rows = root.rowsFor(index)
+        if (rows.length === 1) {
+            return index + step >= 0 && index + step < length
+        }
+        return rows.some(function(row) {
+            const beside = row + step
+            return row >= 0 && row < length && beside >= 0 && beside < length
+                && !root.isIndexSelected(beside)
+        })
+    }
+
     function moveRowsOf(index, delta) {
         if (index < 0 || index >= root.uiBridge.queueLength || delta === 0) {
             return
