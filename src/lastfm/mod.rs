@@ -820,7 +820,10 @@ impl Service {
             waiting_commands: None,
             flush_ignored: IgnoredScrobbles::default(),
             listed_scrobbles: 0,
-            queue_path: options.queue_path,
+            // A build without Last.fm cannot send scrobbles, so it neither
+            // reads nor writes the queue file another build may still send
+            // from.
+            queue_path: options.queue_path.filter(|_| build_configured),
             queue: Vec::new(),
             now_utc: backends.now_utc,
             queue_load_notice: None,
@@ -4062,6 +4065,41 @@ mod tests {
         assert_eq!(state.dropped_scrobble_count, 2);
         assert_eq!(state.pending_scrobble_count, 2);
         assert!(!state.unsaved_scrobbles);
+    }
+
+    #[test]
+    fn a_build_without_lastfm_leaves_the_queue_file_untouched() {
+        let dir = scratch_dir("queue-without-credentials");
+        let queue_path = dir.join("lastfm_queue.json");
+        // One scrobble too old to send, which a build with Last.fm drops
+        // from the file on load.
+        let saved = vec![
+            entry_aged(0, MAX_SCROBBLE_AGE_SECONDS + 3600),
+            entry_aged(1, 60),
+        ];
+        let bytes = serde_json::to_vec(&saved).expect("encode");
+        fs::write(&queue_path, &bytes).expect("write");
+
+        let mut service = Service::new(
+            ServiceOptions {
+                queue_path: Some(queue_path.clone()),
+                initial_enabled: true,
+            },
+            ServiceBackends {
+                credentials: None,
+                ..backends(&ScriptedTransport::default(), MemorySessionKeys::default())
+            },
+        );
+        let state = service.published_state();
+        assert!(!state.build_configured);
+        assert_eq!(state.pending_scrobble_count, 0);
+        assert_eq!(state.dropped_scrobble_count, 0);
+
+        service.handle_command(Command::Disconnect { clear_queue: true });
+        service.handle_command(Command::Flush);
+        assert_eq!(service.save_unsaved_queue(), Ok(()));
+        assert_eq!(fs::read(&queue_path).expect("read queue file"), bytes);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
