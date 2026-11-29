@@ -160,7 +160,9 @@ def itunes_status(kind, n=5):
 
 
 def m_itunes(r, arg):
-    """The iTunes dialog over a stand-in bridge (no network): its rows invented, its status text the app's."""
+    """The iTunes dialog over a stand-in bridge: its rows invented, its status text the app's. No network: the real
+    search that opening the dialog starts (root.openItunesArtworkDialog) goes to the session's refusing proxy
+    (driver.App.block_network) and fails at once, unseen behind the stand-in."""
     if arg == "empty":
         r.s.ev(f"{FAKE_ITUNES}([], false, {json.dumps(itunes_status('empty'))})")
     elif arg == "searching":
@@ -230,9 +232,10 @@ def m_screenfacts(r, arg):
 
 
 def m_itunesfail(r, arg):
-    """itunesfail: a real failed iTunes search, through the app's own path: Qt's application proxy set to
-    127.0.0.1:9 in the app (probe "netproxy": every request refused at once; nothing leaves the machine, as in the
-    app's own test), the dialog given the real bridge back (not the stand-in), the real search for the current track;
+    """itunesfail: a real failed iTunes search, through the app's own path: Qt's application proxy at 127.0.0.1:9
+    in the app (probe "netproxy": every request refused at once; nothing leaves the machine, as in the app's own
+    test; every session starts behind it, driver.App.block_network, and this sets it again and checks it), the
+    dialog given the real bridge back (not the stand-in), the real search for the current track;
     BridgeClient sets itunesArtworkFailed and its texts. Loud when the proxy is not in place (then no search runs) or
     the search does not fail within 15 s."""
     got = str(r.s.cmd("netproxy 127.0.0.1 9")).split()

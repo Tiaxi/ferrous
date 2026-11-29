@@ -6,8 +6,9 @@ review-sized images with text reports. It drives a Release build of a source tre
 both Breeze themes, at several window sizes, fonts and scales.
 
 Everything runs headless and private: a nested `kwin_wayland --virtual` (so Qt Quick renders with OpenGL, as on a
-desktop), a private D-Bus session, throwaway `HOME` and XDG folders, `fakeaudiosink`, and a generated fixture
-library. Nothing opens on the screen, nothing plays aloud, and nothing reaches a Ferrous you are running.
+desktop), a private D-Bus session, throwaway `HOME` and XDG folders, `fakeaudiosink`, a generated fixture
+library, and a proxy at 127.0.0.1:9 that refuses every request the app makes. Nothing opens on the screen,
+nothing plays aloud, nothing reaches the network, and nothing reaches a Ferrous you are running.
 
 This is an optional developer tool. It is not part of the build, the tests or CI.
 
