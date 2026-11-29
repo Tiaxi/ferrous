@@ -952,6 +952,25 @@ Rectangle {
                     id: playlistPointer
                 }
 
+                // A click below the last row clears the selection, and so
+                // does a right-click, as in Qt's item views; with Ctrl or
+                // Shift it keeps it. The row the keyboard is on stays the
+                // current one. The queue's menu acts only on rows, so no
+                // menu opens there.
+                TapHandler {
+                    objectName: "queueEmptySpaceTap"
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onTapped: {
+                        const tapped = point.position
+                        if (playlistView.indexAt(tapped.x + playlistView.contentX,
+                                                 tapped.y + playlistView.contentY) >= 0) {
+                            return
+                        }
+                        playlistView.forceActiveFocus()
+                        root.controller.clickEmptySpace(point.modifiers)
+                    }
+                }
+
                 MouseArea {
                     anchors.fill: parent
                     acceptedButtons: Qt.NoButton

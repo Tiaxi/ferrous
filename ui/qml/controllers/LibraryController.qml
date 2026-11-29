@@ -2,6 +2,7 @@
 
 import QtQuick 2.15
 import "../logic/ListRows.js" as ListRows
+import "../logic/KeyUtils.js" as KeyUtils
 
 QtObject {
     id: root
@@ -311,6 +312,27 @@ QtObject {
         root.selectedOpenPath = ""
         root.selectedPlayPaths = []
         root.scheduleLibraryViewStatePersist()
+    }
+
+    // Clears the selection, if there is one; the row the keyboard is on
+    // stays the current one. Returns whether there was one.
+    function clearSelection() {
+        if (root.selectionCount() === 0 && root.selectedSelectionKey.length === 0) {
+            return false
+        }
+        // What the user does wins over a row still being revealed.
+        root.cancelPendingReveal()
+        root.libraryModel.clearSelection()
+        root.clearPrimarySelection()
+        return true
+    }
+
+    // A click below the last row clears the selection, as in Qt's item
+    // views; with Ctrl or Shift it keeps it.
+    function clickEmptySpace(modifiers) {
+        if ((modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) === 0) {
+            root.clearSelection()
+        }
     }
 
     function applyPrimaryRow(rowMap) {
@@ -1009,6 +1031,13 @@ QtObject {
 
     function handleKeyPress(event) {
         if (root.tryCaptureGlobalSearchPrefill(event)) {
+            return
+        }
+        // Escape clears the selection, before type-ahead takes its text.
+        if (event.key === Qt.Key_Escape) {
+            if (KeyUtils.isUnmodified(event)) {
+                event.accepted = root.clearSelection()
+            }
             return
         }
         const queueKey = root.isQueueKey(event)

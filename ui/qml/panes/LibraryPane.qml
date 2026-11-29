@@ -408,6 +408,25 @@ Rectangle {
                     id: libraryPointer
                 }
 
+                // A click below the last row clears the selection, and so
+                // does a right-click, as in Qt's item views; with Ctrl or
+                // Shift it keeps it. The row the keyboard is on stays the
+                // current one. The library's menu acts only on rows, so no
+                // menu opens there.
+                TapHandler {
+                    objectName: "libraryEmptySpaceTap"
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onTapped: {
+                        const tapped = point.position
+                        if (libraryAlbumView.indexAt(tapped.x + libraryAlbumView.contentX,
+                                                     tapped.y + libraryAlbumView.contentY) >= 0) {
+                            return
+                        }
+                        libraryAlbumView.forceActiveFocus()
+                        root.controller.clickEmptySpace(point.modifiers)
+                    }
+                }
+
                 MouseArea {
                     anchors.fill: parent
                     acceptedButtons: Qt.NoButton

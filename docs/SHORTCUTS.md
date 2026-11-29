@@ -44,6 +44,7 @@ Alt and an underlined letter open a menu, such as Alt+P for **Playback**. The me
 | --- | --- |
 | Move the selection | Up, Down, PageUp, PageDown, Home, End |
 | Extend the selection | Shift with the keys above |
+| Clear the selection | Escape, or a click below the last row |
 | Expand or collapse a library row | Right, Left |
 | Play the selection | Enter |
 | Add the selection to the queue (library) | Ctrl+Enter |
@@ -52,6 +53,8 @@ Alt and an underlined letter open a menu, such as Alt+P for **Playback**. The me
 | Open [Find in Queue](FEATURES.md#find-in-queue) (queue only) | J |
 | Remove the selected tracks (queue only) | Delete |
 | Open the context menu | Menu, Shift+F10 |
+
+A click or right-click below the last row clears the selection, and opens no menu; with Ctrl or Shift held, it keeps the selection. Either way, the arrow keys go on from the row they were on. In the queue, Escape during a row drag stops the drag and keeps the selection; the next Escape clears it.
 
 In the library, typing the start of an artist's name selects that artist. While the library has focus, the letters you type go to it, so F there selects rather than follows the playhead.
 
