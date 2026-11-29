@@ -5901,9 +5901,9 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredCanvasMovesBackAsItsRasteriz
     const QImage before = canvasInViewOrder(item);
     const int writeXBefore = item.m_canvasWriteX;
     const int filledBefore = item.m_canvasFilledCols;
-    // Within a thousandth of a pixel to a column, it moves as a canvas of
-    // one does, not as a rasterization at its zoom.
-    const bool onePixelAColumn = std::abs(scale - 1.0) <= 0.001;
+    // Within a thousandth of a pixel to a column, but not one, it moves as
+    // a canvas of one does, not as a rasterization at its zoom.
+    const bool onePixelAColumn = scale != 1.0 && std::abs(scale - 1.0) <= 0.001;
 
     // Moved back by part of a pixel, the canvas's pixel q starts where a
     // rasterization from `back` columns earlier puts its pixel q + shift.
