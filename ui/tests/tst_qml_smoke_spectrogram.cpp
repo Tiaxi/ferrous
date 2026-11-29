@@ -2925,16 +2925,16 @@ void SpectrogramSmokeTest::spectrogramOverlayImagesFollowTheApplicationFont() {
 
     // The images of text under the frequency scale's, the time scale's and
     // the crosshair's layers (children 5 to 7): the crosshair's lines are
-    // images a pixel or two thick.
+    // images a logical pixel or two thick.
     struct Shown {
         QVector<QPair<QRectF, QSize>> labels;
         QVector<QPair<QRectF, QSize>> plates;
     };
-    const auto shown = [&node]() {
+    const auto shown = [&node, scale]() {
         Shown text;
         for (int layer = 5; layer <= 7; ++layer) {
             for (const auto &image : overlayOnScreen(node, layer).images) {
-                if (std::min(image.second.width(), image.second.height()) > 2) {
+                if (std::min(image.second.width(), image.second.height()) > 2.0 * scale) {
                     (layer == 7 ? text.plates : text.labels).push_back(image);
                 }
             }
@@ -3002,22 +3002,30 @@ void SpectrogramSmokeTest::spectrogramOverlayImagesFollowTheApplicationFont() {
         QVERIFY(atLarger.plates[index].first.width() > before.plates[index].first.width());
     }
 
-    // Another family at the same size draws them again too, whatever the
-    // size it gives them: none keeps the texture drawn in the old family.
-    QFont family = larger;
-    family.setFamily(QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
-    family.setLetterSpacing(QFont::AbsoluteSpacing, 2.0);
-    QVERIFY(family != larger);
-    QGuiApplication::setFont(family);
+    // A font that differs only in a feature, the slashed zero, which keeps
+    // every glyph's advance: each label and plate keeps its text and its
+    // rect, and is drawn again in the new font all the same.
+    QFont slashedZero = larger;
+    slashedZero.setFeature(QFont::Tag("zero"), 1);
+    QVERIFY(slashedZero != larger);
+    QGuiApplication::setFont(slashedZero);
     node = item.updatePaintNode(node, nullptr);
     QCOMPARE(laidOutReadout(), readout);
-    const Shown inFamily = shown();
-    checkDrawnAtTheirSize(inFamily, "another family");
+    const Shown inFeature = shown();
+    checkDrawnAtTheirSize(inFeature, "another feature");
     if (QTest::currentTestFailed()) {
         return;
     }
+    QCOMPARE(inFeature.labels.size(), atLarger.labels.size());
+    QCOMPARE(inFeature.plates.size(), atLarger.plates.size());
+    for (qsizetype index = 0; index < atLarger.labels.size(); ++index) {
+        QCOMPARE(inFeature.labels[index].first, atLarger.labels[index].first);
+    }
+    for (qsizetype index = 0; index < atLarger.plates.size(); ++index) {
+        QCOMPARE(inFeature.plates[index].first, atLarger.plates[index].first);
+    }
     const SpectrogramSceneStatistics statistics = SpectrogramItem::sceneStatistics(node);
-    QCOMPARE(statistics.overlayTextures, inFamily.labels.size() + inFamily.plates.size());
+    QCOMPARE(statistics.overlayTextures, inFeature.labels.size() + inFeature.plates.size());
 
     // And back, as at first.
     QGuiApplication::setFont(applicationFont);
