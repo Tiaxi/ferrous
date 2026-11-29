@@ -6,6 +6,7 @@ Self-contained: a temporary work folder, no KWin, no app, no network. Run with
   python3 -m unittest discover -s tools/ui-capture -p 'test_*.py'
 """
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -20,7 +21,6 @@ os.environ.setdefault("SHOT_APP", os.path.join(_TMP, "no-app"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import driver  # noqa: E402
-import shotlib  # noqa: E402
 import states  # noqa: E402
 
 REFUSED = "3 127.0.0.1 9"  # the probe's netproxy reply: QNetworkProxy::HttpProxy, its host and port
@@ -70,6 +70,7 @@ class AppStartTest(unittest.TestCase):
 
         with mock.patch.object(driver, "WORK", work), \
                 mock.patch.object(driver, "require_fake_sink", lambda: None), \
+                mock.patch.object(driver, "kdeglobals", lambda *a: "[General]\n"), \
                 mock.patch.object(driver.subprocess, "Popen", fake_popen), \
                 mock.patch.object(driver.App, "wait_reply", lambda app, rid, timeout=20: "started"), \
                 mock.patch.object(driver.App, "cmd", cmd), \
@@ -98,8 +99,31 @@ class AppStartTest(unittest.TestCase):
                     self.start(netproxy_reply=reply, sent=sent)
                 self.assertEqual(sent, ["netproxy 127.0.0.1 9", "quit"])  # (quit at once: no state runs)
 
-    def test_a_session_starts_its_app_through_the_driver(self):
-        self.assertIs(shotlib.App, driver.App)
+
+class ItunesStandInTest(unittest.TestCase):
+    """The iTunes stand-in (states.FAKE_ITUNES) answers everything the dialog asks its bridge: the real search that
+    opening the dialog starts fails at once behind the refusing proxy, and showed through as "Couldn't search
+    iTunes" in the shots of an empty result."""
+    DIALOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ui", "qml", "dialogs",
+                          "ItunesArtworkDialog.qml")
+
+    def test_every_itunes_name_the_dialog_reads_is_the_stand_ins(self):
+        with open(self.DIALOG, encoding="utf-8") as f:
+            read = set(re.findall(r"uiBridge\.(\w*[Ii]tunes\w*)", f.read()))
+        stand_in = set(re.findall(r"(\w+):", states.FAKE_ITUNES.split("var o={", 1)[1].split("};", 1)[0]))
+        self.assertIn("itunesArtworkFailed", read)
+        self.assertEqual(read - stand_in, set())
+
+    def test_only_the_error_state_shows_a_failed_search(self):
+        for arg, failed in (("empty", False), ("searching", False), ("results", False), ("loading", False),
+                            ("error", True)):
+            with self.subTest(arg=arg):
+                s = mock.Mock()
+                with mock.patch.object(states, "itunes_status", lambda kind, n=5: f"{kind} text: detail"), \
+                        mock.patch.object(states, "itunes_rows", lambda *a, **kw: [{}] * 5):
+                    states.m_itunes(mock.Mock(s=s), arg)
+                no_error = s.ev.call_args[0][0].endswith(", '')")  # (the stand-in's last argument: its error text)
+                self.assertEqual(no_error, not failed)
 
 
 class ItunesFailTest(unittest.TestCase):
