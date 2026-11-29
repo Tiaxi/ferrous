@@ -58,6 +58,8 @@ private slots:
     void spectrogramScaleChangeRebuildsOnceAndDropsStaleRasters();
     void spectrogramDevicePixelCanvasAdvancesAsItsRasterization_data();
     void spectrogramDevicePixelCanvasAdvancesAsItsRasterization();
+    void spectrogramCenteredCanvasMovesBackAsItsRasterization_data();
+    void spectrogramCenteredCanvasMovesBackAsItsRasterization();
     void spectrogramCachedBackwardSeekKeepsTheCanvasOnScreen();
     void spectrogramCachedForwardSeekRasterizesOffTheRenderSync();
     void spectrogramResumedForwardSeekRasterizesOffTheRenderSync();
@@ -5835,6 +5837,95 @@ void SpectrogramCanvasSmokeTest::spectrogramDevicePixelCanvasAdvancesAsItsRaster
             }
         }
     }
+}
+
+void SpectrogramCanvasSmokeTest::spectrogramCenteredCanvasMovesBackAsItsRasterization_data() {
+    // Canvas pixels to a display column, from the device pixel ratio or,
+    // at a ratio of 1, from the zoom, which can put several columns on a
+    // pixel too.
+    QTest::addColumn<double>("scale");
+    QTest::addColumn<bool>("viaZoom");
+    QTest::addColumn<int>("step");
+    QTest::addRow("1x") << 1.0 << false << 1;
+    QTest::addRow("1x by 7") << 1.0 << false << 7;
+    for (const bool viaZoom : {false, true}) {
+        const char *by = viaZoom ? "zoom" : "scale";
+        QTest::addRow("%s 2x", by) << 2.0 << viaZoom << 1;
+        QTest::addRow("%s 1.5x", by) << 1.5 << viaZoom << 1;
+        QTest::addRow("%s 1.25x", by) << 1.25 << viaZoom << 1;
+        QTest::addRow("%s 1.25x by 3", by) << 1.25 << viaZoom << 3;
+    }
+    QTest::addRow("zoom 0.5x by 3") << 0.5 << true << 3;
+    QTest::addRow("zoom 0.75x") << 0.75 << true << 1;
+    QTest::addRow("zoom 0.75x by 5") << 0.75 << true << 5;
+}
+
+// A centered view moved back, as a pan back moves it, moves its canvas
+// back in the frame: the pixels it uncovers are drawn, as a rasterization
+// of the view draws them, and the rest kept. A pan back of a view a full
+// screen wide rasterized the whole canvas for each move, which the next
+// move superseded, and drew nothing it uncovered until the drag stopped
+// (#830).
+void SpectrogramCanvasSmokeTest::spectrogramCenteredCanvasMovesBackAsItsRasterization() {
+    QFETCH(double, scale);
+    QFETCH(bool, viaZoom);
+    QFETCH(int, step);
+    SpectrogramItem item;
+    item.setWidth(120);
+    item.setHeight(40);
+    item.setDisplayMode(1);
+    if (!viaZoom) {
+        item.m_canvasScale = scale;
+    }
+    constexpr int bins = 16;
+    constexpr int columns = 600;
+    QByteArray data(bins * columns, '\0');
+    for (int i = 0; i < data.size(); ++i) {
+        data[i] = static_cast<char>(1 + (i * 37 + (i / bins) * 11) % 250);
+    }
+    item.feedPrecomputedChunk(data, bins, 0, columns, 0, columns, 48000, 1024, true, true, 1, false, 1);
+    QMutexLocker lock(&item.m_stateMutex);
+    if (viaZoom) {
+        item.m_renderZoomLevel = scale;
+    }
+    item.m_binsPerColumn = bins;
+    const int width = item.canvasWidthLocked();
+    const int height = item.canvasHeightLocked();
+    item.ensureMapping(height);
+    const qint64 span = static_cast<qint64>(std::ceil(width / scale)) - 1;
+    constexpr qint64 start = 300;
+    rebuildCanvasNow(item, width, height, start, start + span, false);
+
+    // Moved back by part of a pixel, the canvas's pixel q starts where a
+    // rasterization from `back` columns earlier puts its pixel q + shift.
+    for (qint64 left = start - step; left >= start - 6 * step; left -= step) {
+        QVERIFY(item.advancePrecomputedCanvasLocked(left, left + span, false, item.m_now()));
+        QVERIFY(!item.m_rasterPending);
+        QCOMPARE(item.m_precomputedCanvasDisplayLeft, left);
+        const double offset = item.m_precomputedCanvasSubpixelOffset;
+        int back = 0;
+        while (std::abs(back * scale - offset - std::round(back * scale - offset)) > 1e-6) {
+            ++back;
+        }
+        const int shift = static_cast<int>(std::lround(back * scale - offset));
+        const QImage incremental = canvasInViewOrder(item);
+        const QImage reference = freshCanvas(item, width, height, left - back, left + span, false);
+        QVERIFY(!reference.isNull());
+        const int compared = std::min(incremental.width(), reference.width() - shift);
+        QVERIFY(compared >= width - shift - 1);
+        for (int x = 0; x < compared; ++x) {
+            for (int y = 0; y < height; ++y) {
+                QVERIFY2(incremental.pixel(x, y) == reference.pixel(x + shift, y),
+                         qPrintable(QStringLiteral("left %1 pixel %2,%3 offset %4")
+                             .arg(left).arg(x).arg(y).arg(offset)));
+            }
+        }
+    }
+    // A move back by the canvas's width or more is a rasterization's.
+    const qint64 left = item.m_precomputedCanvasDisplayLeft;
+    const qint64 far = left - static_cast<qint64>(std::ceil(width / scale));
+    QVERIFY(!item.advancePrecomputedCanvasLocked(far, far + span, false, item.m_now()));
+    QCOMPARE(item.m_precomputedCanvasDisplayLeft, left);
 }
 
 namespace {

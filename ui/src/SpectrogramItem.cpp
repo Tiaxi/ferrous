@@ -5168,8 +5168,9 @@ void SpectrogramItem::applyPrecomputedResetLocked(
         m_precomputedSessionGeneration = generation;
         m_precomputedCommittedGeneration = std::max(m_precomputedCommittedGeneration, generation);
     }
-    // A rasterization of the columns before the reset is obsolete.
-    cancelPendingRasterLocked();
+    // Whether the times of the columns stay as they are: not when a gapless
+    // track's offset starts over at the reset.
+    const bool keepsTimes = m_gaplessPositionOffset == 0.0 && !continuesGapless;
     // A session that decodes the view the user moved, or one gliding back,
     // of the same track: what is drawn stands in for its columns until they
     // arrive, at the times of its own, as for a zoom.
@@ -5200,9 +5201,6 @@ void SpectrogramItem::applyPrecomputedResetLocked(
         // the crosshair's level reads them while the preview shows them.
         reserveRingBeforeResetLocked();
         keepShownColumnsLocked();
-    }
-    if (!preserveRollingHistory) {
-        ++m_ringGeneration;
     }
     // The canvas stays on screen until the rasterization replacing it
     // arrives when it shows rolling history that keeps its write sequences,
@@ -5239,6 +5237,19 @@ void SpectrogramItem::applyPrecomputedResetLocked(
         && byColumn
         && m_displayMode == 1
         && keepRingColumnsFromLocked(startIndex, trackToken, keptColumnsRoom);
+    // Such a refill of the view the user moved, as each move of a pan back
+    // makes, leaves the canvas as it is, and a rasterization of it under
+    // way: what they show are the ring's columns still, which it keeps where
+    // they were. Drawn again for each refill, the canvas of a view a full
+    // screen wide followed a pan back only once the drag stopped (#830).
+    const bool keepsCanvasColumns = keptColumns && keepCanvas && decodesMovedView && keepsTimes;
+    if (!keepsCanvasColumns) {
+        // A rasterization of the columns before the reset is obsolete.
+        cancelPendingRasterLocked();
+        if (!preserveRollingHistory) {
+            ++m_ringGeneration;
+        }
+    }
     if (keptColumns) {
         m_trackEpochSeq = 0;
         m_rollingEpoch = 0;
@@ -5312,9 +5323,9 @@ void SpectrogramItem::applyPrecomputedResetLocked(
     if (m_zoomFillActive && !m_canvas.isNull()) {
         // Keep old canvas — canvasFreeze in updatePaintNode will
         // prevent rebuild/advance until the ring covers the display.
-    } else if (keepCanvas) {
+    } else if (keepCanvas && !keepsCanvasColumns) {
         m_precomputedCanvasDirty = true;
-    } else {
+    } else if (!keepCanvas) {
         invalidateCanvas();
     }
 }
@@ -5890,8 +5901,12 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                     || m_canvas.height() != ch
                     || rollingMode != m_precomputedCanvasRolling
                     || !hasCanvasRange
-                    || displayLeft < m_precomputedCanvasDisplayLeft
-                    || displayRight < m_precomputedCanvasDisplayRight
+                    // A centered view moved back, as a pan back moves it,
+                    // moves its canvas back with it (see
+                    // retreatPrecomputedCanvasLocked).
+                    || (displayLeft < m_precomputedCanvasDisplayLeft && rollingMode)
+                    || (displayRight < m_precomputedCanvasDisplayRight
+                        && (rollingMode || displayLeft >= m_precomputedCanvasDisplayLeft))
                     || std::abs(canvasZoom - m_precomputedCanvasZoomLevel) > 0.001);
 
             // During a zoom fill, keep the old canvas visible.
@@ -8695,8 +8710,16 @@ bool SpectrogramItem::pendingRasterOutdatedLocked(
         return true;
     }
     // Columns arriving while it rasterizes are drawn in once it arrives, as
-    // the view moves on. A view behind it, or a canvas width ahead, needs
-    // another one.
+    // the view moves on, or back for a centered view (see
+    // retreatPrecomputedCanvasLocked): only a canvas width away, either way,
+    // needs another one. A pan back moves the view left of it in every
+    // frame, and with another for each move, none arrived while the drag
+    // went on at a full screen's width (#830). A rolling view behind it
+    // needs another one too.
+    if (displayLeft < target.displayLeft && !rollingMode) {
+        return static_cast<double>(target.displayLeft - displayLeft) * canvasZoom
+            >= static_cast<double>(width);
+    }
     const qint64 targetRight = rasterDisplayRight(
         target.displayLeft,
         rasterDrawPixels(
@@ -9261,8 +9284,11 @@ bool SpectrogramItem::advancePrecomputedCanvasLocked(
         return false;
     }
 
-    if (displayLeft < m_precomputedCanvasDisplayLeft
-        || displayRight < m_precomputedCanvasDisplayRight) {
+    // A pan back moves a centered view left of its canvas.
+    if (displayLeft < m_precomputedCanvasDisplayLeft) {
+        return !rollingMode && retreatPrecomputedCanvasLocked(displayLeft, displayRight, now);
+    }
+    if (displayRight < m_precomputedCanvasDisplayRight) {
         return false;
     }
 
@@ -9389,6 +9415,98 @@ bool SpectrogramItem::advancePrecomputedCanvasLocked(
         m_canvasWriteX = (firstCanvasX + newFilledPixels - firstPixel) % width;
     }
 
+    m_canvasFilledCols = newFilledPixels;
+    m_precomputedCanvasDisplayLeft = displayLeft;
+    m_precomputedCanvasDisplayRight =
+        newFilledPixels > 0
+            ? (displayLeft + static_cast<qint64>(std::floor(
+                   (static_cast<double>(newFilledPixels) - nextSubpixelOffset) / canvasZoom
+                   + 1e-9)) - 1)
+            : (displayLeft - 1);
+    m_precomputedCanvasViewRight = displayRight;
+    m_precomputedCanvasDirty = false;
+    m_precomputedCanvasSubpixelOffset = nextSubpixelOffset;
+    m_precomputedCanvasDrawnTravelSeconds = playbackTravelSecondsLocked(now);
+    return true;
+}
+
+bool SpectrogramItem::retreatPrecomputedCanvasLocked(
+    qint64 displayLeft,
+    qint64 displayRight,
+    std::chrono::steady_clock::time_point now) {
+    // The canvas of a pan back moves back as one of a pan on moves on
+    // (advancePrecomputedCanvasLocked): its pixels move right by whole
+    // pixels, keeping the part of a pixel it has scrolled past, and only
+    // those it uncovers are drawn. Rasterizing the whole canvas for each
+    // move instead, a pan back that moved the view again before that
+    // finished, as it does in every frame at a full screen's width, drew
+    // nothing it uncovered until the drag stopped (#830).
+    const double canvasZoom = canvasZoomLocked();
+    if (std::abs(canvasZoom - m_precomputedCanvasZoomLevel) > 0.001) {
+        return false;
+    }
+    const int width = m_canvas.width();
+    const int oldFilledPixels = std::clamp(m_canvasFilledCols, 0, width);
+    const qint64 retreatColumns = m_precomputedCanvasDisplayLeft - displayLeft;
+    const double requestedShiftPixels = m_precomputedCanvasSubpixelOffset
+        - static_cast<double>(retreatColumns) * canvasZoom;
+    // How far the canvas's pixels move right.
+    const double movePixels = -std::floor(requestedShiftPixels + 1e-9);
+    if (movePixels >= static_cast<double>(width)) {
+        return false;
+    }
+    const int shiftPixels = static_cast<int>(movePixels);
+    double nextSubpixelOffset = std::clamp(
+        requestedShiftPixels + static_cast<double>(shiftPixels), 0.0, 0.999999);
+    if (nextSubpixelOffset < 1e-9) {
+        nextSubpixelOffset = 0.0;
+    }
+    const int newFilledPixels = std::min(
+        width,
+        static_cast<int>(std::ceil(
+            static_cast<double>(displayRight - displayLeft + 1) * canvasZoom
+            + nextSubpixelOffset - 1e-9)));
+    // Old pixel p is new pixel p + shiftPixels. The new pixel just right of
+    // those uncovered was the canvas's first, drawn with no columns left of
+    // it in its view: it is drawn again with them.
+    const int keptFirst = std::min(newFilledPixels, shiftPixels + 1);
+    const int keptEnd = std::clamp(oldFilledPixels + shiftPixels, keptFirst, newFilledPixels);
+    // Pixels at the new right end, drawn before from columns past the
+    // view's new right edge, are drawn again without them, as a
+    // rasterization of this view draws them.
+    int rightFirst = keptEnd;
+    while (rightFirst > keptFirst
+        && rasterPixelColumns(static_cast<double>(rightFirst - 1) - nextSubpixelOffset,
+               displayLeft, std::numeric_limits<qint64>::max(), canvasZoom).second
+            > displayRight) {
+        --rightFirst;
+    }
+    if (keptFirst + (newFilledPixels - rightFirst) > maxSyncAppendPixelsLocked(width, canvasZoom, now)) {
+        return false;
+    }
+
+    const int oldCanvasStart = ((m_canvasWriteX - oldFilledPixels) % width + width) % width;
+    const int canvasStart = ((oldCanvasStart - shiftPixels) % width + width) % width;
+    const auto projectionOwner = precomputedProjectionLocked();
+    if (keptFirst > 0) {
+        drawPrecomputedPixelsLocked(canvasStart, 0, keptFirst, nextSubpixelOffset,
+            displayLeft, displayRight, false, canvasZoom, *projectionOwner);
+    }
+    if (newFilledPixels > rightFirst) {
+        drawPrecomputedPixelsLocked((canvasStart + rightFirst) % width, rightFirst, newFilledPixels,
+            nextSubpixelOffset, displayLeft, displayRight, false, canvasZoom, *projectionOwner);
+    }
+    // The columns it uncovered that the ring lacks yet are drawn as they
+    // come (drawCenteredColumnsInPlaceLocked); until then the canvas lacks
+    // them, as a rasterization of the view would.
+    for (qint64 column = displayLeft; column < m_precomputedCanvasDisplayLeft; ++column) {
+        if (ringSlotForDisplayIndexLocked(column, false) < 0) {
+            m_canvasComplete = false;
+            break;
+        }
+    }
+
+    m_canvasWriteX = (canvasStart + newFilledPixels) % width;
     m_canvasFilledCols = newFilledPixels;
     m_precomputedCanvasDisplayLeft = displayLeft;
     m_precomputedCanvasDisplayRight =

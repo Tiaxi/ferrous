@@ -941,6 +941,12 @@ private:
         qint64 displayRight,
         bool rollingMode,
         std::chrono::steady_clock::time_point now);
+    // A centered canvas moved back to a view that starts left of it, as a
+    // pan back moves it: the pixels it uncovers drawn, the rest kept.
+    bool retreatPrecomputedCanvasLocked(
+        qint64 displayLeft,
+        qint64 displayRight,
+        std::chrono::steady_clock::time_point now);
     void drawPrecomputedColumnAtLocked(
         int x,
         qint64 displayIndex,
