@@ -1076,7 +1076,7 @@ private:
     QList<quint32> queueRowList(const QVariantList &rows) const;
     void sendLibraryRootCommand(quint16 cmdId, const QString &path);
     void sendLibraryRootCommand(quint16 cmdId, const QString &path, const QString &name);
-    static QString formatSeconds(double seconds);
+    static QString formatLength(double seconds);
     static QString formatDurationCompact(double seconds);
 
     FerrousFfiBridge *m_ffiBridge{nullptr};

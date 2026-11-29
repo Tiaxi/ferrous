@@ -6264,7 +6264,7 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         emit seekLanded(pos);
     }
 
-    const QString durText = formatSeconds(dur);
+    const QString durText = formatLength(dur);
     if (m_durationText != durText) {
         m_durationText = durText;
         changed = true;
@@ -6370,7 +6370,7 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         // with no leading zero on the minutes; and, while a queued track's
         // length is unknown (one that can't be read never gets one), a
         // floor in words, not "01:49+?".
-        QString nextQueueDurationText = formatSeconds(queue.totalDurationSeconds);
+        QString nextQueueDurationText = formatLength(queue.totalDurationSeconds);
         if (nextQueueDurationText.size() > 2 && nextQueueDurationText.at(0) == QLatin1Char('0')
             && nextQueueDurationText.at(1).isDigit() && nextQueueDurationText.at(2) == QLatin1Char(':')) {
             nextQueueDurationText.remove(0, 1);
@@ -7352,8 +7352,8 @@ void BridgeClient::applyQueueUndo(const BinaryBridgeCodec::DecodedQueueUndo &und
     }
 }
 
-QString BridgeClient::formatSeconds(double seconds) {
-    return PlaybackClock::formatSeconds(seconds);
+QString BridgeClient::formatLength(double seconds) {
+    return PlaybackClock::formatLength(seconds);
 }
 
 QString BridgeClient::formatDurationCompact(double seconds) {

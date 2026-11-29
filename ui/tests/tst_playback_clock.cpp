@@ -67,6 +67,8 @@ private:
 private slots:
     void monotonicClockIsTheSteadyClock();
     void unknownTimeIsWrittenWithEnDashes();
+    void positionIsItsWholeSecondAndALengthIsRounded();
+    void textTurnsAtTheEndOfATrackThatEndsOnASecond();
     void steadyPlaybackAdvancesInRealTime();
     void lateDeliveryDoesNotDelayThePosition();
     void pauseHoldsAndResumeStartsFromTheNewSample();
@@ -99,9 +101,67 @@ private slots:
 // dashes, not hyphens.
 void PlaybackClockTest::unknownTimeIsWrittenWithEnDashes() {
     const QString unknown = QStringLiteral("\u2013:\u2013\u2013");
-    QCOMPARE(PlaybackClock::formatSeconds(-1.0), unknown);
-    QCOMPARE(PlaybackClock::formatSeconds(std::numeric_limits<double>::quiet_NaN()), unknown);
-    QCOMPARE(PlaybackClock::formatSeconds(std::numeric_limits<double>::infinity()), unknown);
+    for (const auto format : {&PlaybackClock::formatPosition, &PlaybackClock::formatLength}) {
+        QCOMPARE(format(-1.0), unknown);
+        QCOMPARE(format(std::numeric_limits<double>::quiet_NaN()), unknown);
+        QCOMPARE(format(std::numeric_limits<double>::infinity()), unknown);
+    }
+}
+
+// A position reads the second it is in, as the playhead is drawn in it, and
+// never the next before the playhead reaches it (#752); a length is rounded,
+// as the queue's rows give it.
+void PlaybackClockTest::positionIsItsWholeSecondAndALengthIsRounded() {
+    QCOMPARE(PlaybackClock::formatPosition(0.0), QStringLiteral("00:00"));
+    QCOMPARE(PlaybackClock::formatPosition(0.999), QStringLiteral("00:00"));
+    QCOMPARE(PlaybackClock::formatPosition(1.0), QStringLiteral("00:01"));
+    QCOMPARE(PlaybackClock::formatPosition(80.5), QStringLiteral("01:20"));
+    QCOMPARE(PlaybackClock::formatPosition(160.64), QStringLiteral("02:40"));
+    QCOMPARE(PlaybackClock::formatPosition(3599.9), QStringLiteral("59:59"));
+    QCOMPARE(PlaybackClock::formatPosition(3600.0), QStringLiteral("1:00:00"));
+    QCOMPARE(PlaybackClock::wholeSecond(160.64), 160);
+    QCOMPARE(PlaybackClock::wholeSecond(-1.0), 0);
+    QCOMPARE(PlaybackClock::formatLength(200.4), QStringLiteral("03:20"));
+    QCOMPARE(PlaybackClock::formatLength(200.6), QStringLiteral("03:21"));
+    QCOMPARE(PlaybackClock::formatLength(3599.6), QStringLiteral("1:00:00"));
+
+    // The clock's text of a seek's target.
+    PlaybackClock clock;
+    attach(clock);
+    clock.holdAt(160.64);
+    QCOMPARE(clock.positionText(), QStringLiteral("02:40"));
+    QCOMPARE(clock.positionSecond(), 160);
+    clock.applySample(sample(80.5, m_now, true), true);
+    QCOMPARE(clock.positionText(), QStringLiteral("01:20"));
+    QCOMPARE(clock.positionSecond(), 80);
+}
+
+// The position stops at the end of a track; one that ends on a whole second
+// reads it, though no later second comes.
+void PlaybackClockTest::textTurnsAtTheEndOfATrackThatEndsOnASecond() {
+    PlaybackClock clock;
+    attach(clock);
+    clock.setPositionStepSeconds(0.1);
+    clock.applySample(sample(198.62, kStart, true, 1, 200.0), true);
+    QCOMPARE(clock.positionText(), QStringLiteral("03:18"));
+    while (clock.nextTickNs().has_value()) {
+        tick(clock);
+        QCOMPARE(clock.positionText(), PlaybackClock::formatPosition(clock.positionAt(m_now)));
+    }
+    QCOMPARE(clock.positionAt(m_now), 200.0);
+    QCOMPARE(clock.positionText(), QStringLiteral("03:20"));
+    QCOMPARE(clock.positionSecond(), 200);
+    // It ended at the end, not a frame or a millisecond loop after it.
+    QVERIFY(m_now - kStart <= 1381 * kMs);
+
+    // One that ends within a second reads that second from its start.
+    clock.applySample(sample(199.62, m_now, true, 2, 200.5), true);
+    QCOMPARE(clock.positionText(), QStringLiteral("03:19"));
+    while (clock.nextTickNs().has_value()) {
+        tick(clock);
+    }
+    QVERIFY(clock.positionAt(m_now) >= 200.0);
+    QCOMPARE(clock.positionText(), QStringLiteral("03:20"));
 }
 
 void PlaybackClockTest::monotonicClockIsTheSteadyClock() {
@@ -582,7 +642,7 @@ void PlaybackClockTest::positionMovesByStepsAndTextBySeconds() {
         const double late = shown[i] - (step - 0.5) * kStep;
         QVERIFY2(late >= 0.0 && late <= 0.0012, qPrintable(QString::number(late)));
     }
-    // The text changed at 10.5, 11.5 and 12.5 s.
+    // The text changed at 11, 12 and 13 s.
     QCOMPARE(text.count(), 3);
     QCOMPARE(clock.positionText(), QStringLiteral("00:13"));
     // The clock woke only for those changes, not frame by frame.
@@ -656,11 +716,16 @@ void PlaybackClockTest::ticksStopAtTheEndOfTheTrack() {
     attach(clock);
     clock.setPositionStepSeconds(0.1);
     clock.applySample(sample(3.9, kStart, true, 1, 4.0), true);
-    QCOMPARE(clock.positionText(), QStringLiteral("00:04"));
-    // The step at 3.95 s is the last before the position stops at 4.0 s.
+    QCOMPARE(clock.positionText(), QStringLiteral("00:03"));
+    // The step at 3.95 s is the last before the position stops at 4.0 s,
+    // where the text turns to its last second.
     QVERIFY(dueIn(clock, 50));
     tick(clock);
     QVERIFY(clock.positionSeconds() > 3.95);
+    QCOMPARE(clock.positionText(), QStringLiteral("00:03"));
+    QVERIFY(dueIn(clock, 50));
+    tick(clock);
+    QCOMPARE(clock.positionText(), QStringLiteral("00:04"));
     QVERIFY(clock.advancing());
     QVERIFY(!clock.m_tickTimer.isActive());
 }
@@ -698,7 +763,7 @@ void PlaybackClockTest::shortTrackTicksNoFasterThanTheScreen() {
             tick(clock);
             ++ticks;
             const double position = clock.positionAt(m_now);
-            QCOMPARE(clock.positionText(), PlaybackClock::formatSeconds(position));
+            QCOMPARE(clock.positionText(), PlaybackClock::formatPosition(position));
             if (moves.count() == movesBefore) {
                 // Only the text's change, once a second, comes between the
                 // frames; the playhead follows at its frame.
@@ -722,11 +787,9 @@ void PlaybackClockTest::shortTrackTicksNoFasterThanTheScreen() {
     // so: 600 ms is 36 frames, and the text took a tick of its own.
     playUntil(kStart + 600 * kMs);
     QVERIFY2(ticks <= 36 + text.count() && ticks >= 30, qPrintable(QString::number(ticks)));
-    // The text turned to 00:01 when the position reached 0.5 s.
-    QCOMPARE(text.count(), 1);
-    QCOMPARE(clock.positionText(), QStringLiteral("00:01"));
-    QVERIFY(textChangedAt >= kStart + 500 * kMs);
-    QVERIFY(textChangedAt <= kStart + 501 * kMs);
+    // The text stays 00:00 until the position reaches 1 s.
+    QCOMPARE(text.count(), 0);
+    QCOMPARE(clock.positionText(), QStringLiteral("00:00"));
 
     // Paused: the exact position, and no ticks.
     clock.applySample(sample(0.6, m_now, false, 1, kDuration), false);
@@ -751,17 +814,20 @@ void PlaybackClockTest::shortTrackTicksNoFasterThanTheScreen() {
     m_now += 30 * kMs;
     clock.applySample(sample(0.1, m_now, true, 1, kDuration), true);
     QCOMPARE(clock.positionSeconds(), 0.1);
+    const qint64 endsAt = m_now + 900 * kMs;
     playUntil(m_now + 1'000 * kMs);
 
     // Bounded by the screen's rate over all the playback, with the text's
     // ticks, and stopped at the end of the clip, which the playhead reached.
     const double playedSeconds = seconds(playedNs);
-    QCOMPARE(text.count(), 3);
+    QCOMPARE(text.count(), 1);
     QVERIFY2(ticks <= std::ceil(playedSeconds * 60.0) + text.count(),
              qPrintable(QStringLiteral("%1 ticks in %2 s").arg(ticks).arg(playedSeconds)));
     QVERIFY(!clock.m_tickTimer.isActive());
     QVERIFY(std::abs(clock.positionSeconds() - kDuration) <= kStep);
+    // The text turned to 00:01 when the position reached the end, 1 s.
     QCOMPARE(clock.positionText(), QStringLiteral("00:01"));
+    QVERIFY(textChangedAt >= endsAt && textChangedAt <= endsAt + kMs);
     QCOMPARE(clock.currentPositionSeconds(), kDuration);
 }
 
@@ -775,18 +841,19 @@ void PlaybackClockTest::unknownDurationTicksOnlyAtSeconds() {
     clock.applySample(sample(0.2, kStart, true, 1, 0.0), true);
     QSignalSpy text(&clock, &PlaybackClock::positionTextChanged);
     // The first tick is when the text turns to 00:01.
-    QVERIFY(dueIn(clock, 300));
+    QVERIFY(dueIn(clock, 800));
 
-    // Three seconds: a tick at 0.5, 1.5 and 2.5 s, each for the text.
+    // Three seconds: a tick at 1, 2 and 3 s of the position, each for the
+    // text.
     QList<qint64> tickTimes;
     while (clock.nextTickNs().has_value() && *clock.nextTickNs() <= kStart + 3000 * kMs) {
         tick(clock);
         tickTimes.push_back(m_now - kStart);
-        QCOMPARE(clock.positionText(), PlaybackClock::formatSeconds(clock.positionAt(m_now)));
+        QCOMPARE(clock.positionText(), PlaybackClock::formatPosition(clock.positionAt(m_now)));
     }
     QCOMPARE(tickTimes.size(), 3);
     for (qsizetype i = 0; i < tickTimes.size(); ++i) {
-        const qint64 due = (300 + 1000 * i) * kMs;
+        const qint64 due = (800 + 1000 * i) * kMs;
         QVERIFY(tickTimes[i] >= due && tickTimes[i] <= due + kMs);
     }
     QCOMPARE(text.count(), 3);
@@ -800,7 +867,7 @@ void PlaybackClockTest::unknownDurationTicksOnlyAtSeconds() {
     QCOMPARE(clock.positionSeconds(), 10.0);
     QCOMPARE(clock.positionText(), QStringLiteral("00:10"));
     clock.applySample(sample(10.0, m_now, true, 1, 0.0), true);
-    QVERIFY(dueIn(clock, 500));
+    QVERIFY(dueIn(clock, 1000));
     // Paused and resumed, the same.
     m_now += 100 * kMs;
     clock.applySample(sample(10.1, m_now, false, 1, 0.0), false);
@@ -808,7 +875,7 @@ void PlaybackClockTest::unknownDurationTicksOnlyAtSeconds() {
     QCOMPARE(clock.positionSeconds(), 10.1);
     m_now += 1000 * kMs;
     clock.applySample(sample(10.1, m_now, true, 1, 0.0), false);
-    QVERIFY(dueIn(clock, 400));
+    QVERIFY(dueIn(clock, 900));
 
     // Once the duration is known, the playhead moves again, frame by frame.
     clock.setDurationSeconds(200.0);
@@ -872,8 +939,9 @@ void PlaybackClockTest::samplesKeepAShortTracksPlayheadToItsFrames() {
     }
     QVERIFY2(movedAt.size() <= 54 && movedAt.size() >= 45, qPrintable(QString::number(movedAt.size())));
     QVERIFY2(ticks <= 54 + text.count(), qPrintable(QString::number(ticks)));
-    QCOMPARE(text.count(), 1);
-    QCOMPARE(clock.positionText(), PlaybackClock::formatSeconds(clock.positionAt(m_now)));
+    // The clip's first second, which the text names throughout.
+    QCOMPARE(text.count(), 0);
+    QCOMPARE(clock.positionText(), PlaybackClock::formatPosition(clock.positionAt(m_now)));
 }
 
 void PlaybackClockTest::sparseStepsAfterASeekComeAtTheirBoundaries() {
@@ -897,8 +965,8 @@ void PlaybackClockTest::sparseStepsAfterASeekComeAtTheirBoundaries() {
     tick(clock);
     QVERIFY(clock.positionSeconds() >= 10.15 && clock.positionSeconds() <= 10.151);
     // And the boundaries after it, each at most a millisecond late; the
-    // text's tick at 10.5 s comes between them.
-    for (int i = 0; i < 5; ++i) {
+    // text's tick at 11 s comes between them.
+    for (int i = 0; i < 9; ++i) {
         const double boundary = 10.25 + 0.1 * i;
         tick(clock);
         if (clock.positionSeconds() < boundary - 0.05) {

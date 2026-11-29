@@ -147,9 +147,15 @@ public:
     // One frame of frameRate, rounded up to whole nanoseconds.
     qint64 frameIntervalNs() const;
 
-    static QString formatSeconds(double seconds);
-    // The whole second formatSeconds shows: rounded to the nearest.
+    // A position, as positionText gives it: the whole second it is in, as
+    // the transport gives a drag's or a hover's time, so that the text
+    // never names a second the playhead has not reached.
+    static QString formatPosition(double seconds);
+    // The whole second formatPosition shows.
     static int wholeSecond(double seconds);
+    // A length, such as a track's or the queue's: rounded to the nearest
+    // second, as the queue's rows give a track's.
+    static QString formatLength(double seconds);
 
 signals:
     void stateChanged();

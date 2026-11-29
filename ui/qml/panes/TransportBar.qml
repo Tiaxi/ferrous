@@ -57,7 +57,7 @@ ToolBar {
     property string positionText: "00:00"
     // The whole second positionText shows, which changes every second
     // however few pixels the position moves by.
-    property int positionSecond: Math.floor(root.displayedPositionSeconds + 0.5)
+    property int positionSecond: Math.floor(root.displayedPositionSeconds)
     required property var toggleMutedVolume
     required property var setAppVolume
     required property var normalizedVolumeValue
@@ -1080,8 +1080,7 @@ ToolBar {
             readonly property int valueSecond: adjusting ? Math.floor(shownSeconds) : root.positionSecond
 
             Accessible.name: I18n.i18nc("@label", "Seek")
-            // The value's second, which a track's last half second would
-            // otherwise give past its length.
+            // The value's second, the number assistive technology reads.
             Accessible.description: !seekAllowed
                 ? I18n.i18nc("@info", "No track playing")
                 : root.endsEarlySeconds >= 0
