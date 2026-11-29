@@ -8,7 +8,7 @@ Ferrous started as the player I wanted for my own music: one that feels at home 
 
 ## What Ferrous aims for
 
-**At home on Plasma.** Ferrous should feel like it belongs next to Dolphin and Kate. It follows Breeze, your colour scheme and Plasma's animation settings, and it works with the desktop's media controls and media keys.
+**At home on Plasma.** Ferrous should feel like it belongs next to Dolphin and Kate. It follows Breeze, your colour scheme and Plasma's animation settings, and it works with the desktop's media controls, media keys and Global Menu.
 
 **Quick, always.** Playing, scanning, searching and analysing happen in the background, so the window keeps up with you. A stutter or a frozen moment is treated as a bug to fix, not something to live with.
 

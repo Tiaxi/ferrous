@@ -28,6 +28,7 @@ Install these tools and development libraries:
 - KDE Frameworks 6 KI18n 6.8 or newer, which translates the interface
 - GNU gettext (`xgettext`, `msgen`, `msgfilter`, `msgfmt`) for the tests and the translation template, and the `en_US.UTF-8` locale for the translation tests
 - `flock` from util-linux, for `scripts/build-slot.sh` and its test
+- `dbus-daemon`, for the tests, which start session buses of their own
 - GLib/GIO and GStreamer development libraries, including app, audio, and pbutils
 - The D-Bus development library (libdbus), which the Last.fm keyring support links
 - GStreamer runtime codec plugins for the formats you want to play
@@ -45,7 +46,8 @@ sudo dnf install git rust cargo cmake ninja-build gcc-c++ \
   gstreamer1-plugins-base-devel qt6-qtbase-devel \
   qt6-qtdeclarative-devel qt6-qtquickcontrols2-devel kf6-kirigami-devel \
   kf6-ki18n-devel kf6-qqc2-desktop-style kf6-kdeclarative breeze-icon-theme \
-  google-noto-sans-vf-fonts gettext glibc-langpack-en util-linux-core
+  google-noto-sans-vf-fonts gettext glibc-langpack-en util-linux-core \
+  dbus-daemon
 ```
 
 ### Optional developer tools

@@ -131,6 +131,7 @@ qt_add_library(ferrous_ui_core STATIC
     src/PlaybackFrameScheduler.cpp
     src/WindowPresence.cpp
     src/InputModality.cpp
+    src/GlobalMenu.cpp
     src/StandardKeys.cpp
     src/WaveformReaderLease.cpp
     src/PropertiesController.cpp
@@ -269,6 +270,9 @@ qt_add_qml_module(ferrous_ui_qml
         qml/components/FollowNotice.qml
         qml/components/FormHelpText.qml
         qml/components/FullscreenControlsAutoHide.qml
+        qml/components/GlobalMenuBar.qml
+        qml/components/GlobalMenuBarMenu.qml
+        qml/components/GlobalMenuItem.qml
         qml/components/KeyScrollView.qml
         qml/components/KeyHintMenuItem.qml
         qml/components/LaneScrollBar.qml
@@ -973,6 +977,34 @@ if(BUILD_TESTING)
         TIMEOUT 60
     )
     ferrous_add_default_platform_test(ferrous_app_instance_tests drawsOffscreenUnlessAPlatformIsChosen)
+
+    # Whether a Global Menu takes the menus, and the native menus the
+    # window gives it, on dbus-daemons of the test's own.
+    qt_add_executable(ferrous_global_menu_tests
+        tests/tst_global_menu.cpp
+        src/GlobalMenu.cpp
+    )
+    target_include_directories(ferrous_global_menu_tests PRIVATE src)
+    target_compile_definitions(ferrous_global_menu_tests PRIVATE
+        FERROUS_UI_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    target_link_libraries(ferrous_global_menu_tests PRIVATE
+        Qt6::Core
+        Qt6::DBus
+        Qt6::Gui
+        Qt6::Qml
+        Qt6::Quick
+        Qt6::QuickControls2
+        Qt6::Widgets
+        Qt6::Test
+    )
+    ferrous_enable_strict_warnings(ferrous_global_menu_tests)
+    add_test(NAME ferrous_global_menu_tests COMMAND ferrous_global_menu_tests)
+    set_tests_properties(ferrous_global_menu_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 60
+    )
+    ferrous_add_default_platform_test(ferrous_global_menu_tests drawsOffscreenUnlessAPlatformIsChosen)
 
     qt_add_executable(ferrous_display_sleep_inhibitor_tests
         tests/tst_display_sleep_inhibitor.cpp

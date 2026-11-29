@@ -34,7 +34,6 @@ These are open ideas, not a release schedule. Implemented features are described
 
 ## Desktop and interface
 
-- Export the menus to Plasma's Global Menu ([#783](https://github.com/Tiaxi/ferrous/issues/783)).
 - Give a short window at a large font a layout of its own ([#761](https://github.com/Tiaxi/ferrous/issues/761)).
 - Say how many rows the queue's Move Up and Move Down act on ([#763](https://github.com/Tiaxi/ferrous/issues/763)).
 

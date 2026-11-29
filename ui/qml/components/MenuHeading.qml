@@ -9,9 +9,9 @@ import org.kde.kirigami 2.20 as Kirigami
 // sits with the items under it. It is not an item to pick: the pointer and
 // the keyboard pass over it, and a click on it does nothing.
 //
-// It is a menu item, not a bare Item, so that a native menu (DBusMenu, the
-// Plasma Global Menu) would show it as a labelled item rather than drop it.
-// Qt 6.11 draws a MenuBar's menus itself on Linux, so today it never is.
+// It is a menu item, not a bare Item, so that the native menus of Plasma's
+// Global Menu (GlobalMenuItem) show it as a labelled item that cannot be
+// picked, rather than drop it.
 AppMenuItem {
     id: root
 

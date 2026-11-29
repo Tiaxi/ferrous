@@ -50,6 +50,7 @@
 
 #include "../src/AboutComponents.h"
 #include "../src/DiagnosticsLogView.h"
+#include "../src/GlobalMenu.h"
 #include "../src/InputModality.h"
 #include "../src/LevelMeterItem.h"
 #include "../src/LibraryTreeModel.h"
@@ -861,6 +862,7 @@ void UiDialogsTest::initTestCase() {
     qmlRegisterType<LevelMeterItem>("FerrousUi", 1, 0, "LevelMeterItem");
     qmlRegisterType<WindowPresence>("FerrousUi", 1, 0, "WindowPresence");
     InputModality::registerQmlTypes();
+    GlobalMenu::registerQmlTypes();
     StandardKeys::registerQmlTypes();
 }
 

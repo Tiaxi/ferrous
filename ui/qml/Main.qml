@@ -217,7 +217,7 @@ ApplicationWindow {
             + root.splitHandleAllowance,
         transportBar.implicitWidth))
     readonly property int contentMinimumHeight: Math.ceil(
-        (root.menuBar ? root.menuBar.implicitHeight : 0)
+        (root.menuBar && root.menuBar.visible ? root.menuBar.implicitHeight : 0)
         + transportBar.implicitHeight
         + queuePane.SplitView.minimumHeight
         + root.visualizationMinimumHeight
@@ -1513,10 +1513,42 @@ ApplicationWindow {
         spectrogramModeAction, waveformModeAction, resetZoomAction, followPlayheadAction,
         quitAction
     ]
+    // Whether Plasma's Global Menu takes the menus (GlobalMenu.h). Tests
+    // set it, offscreen where there is none.
+    property bool globalMenuAvailable: GlobalMenu.available
+    // The menus as a native menu bar, which Qt exports to the Global Menu,
+    // while it takes them; the window's own bar is hidden then. Made with
+    // no parent: its items' shortcuts must be in no window (GlobalMenuBar).
+    property var globalMenuBar: null
+    onGlobalMenuAvailableChanged: root.updateGlobalMenuBar()
+
+    function updateGlobalMenuBar() {
+        if (root.globalMenuAvailable && root.globalMenuBar === null) {
+            root.globalMenuBar = globalMenuBarComponent.createObject(null, {
+                source: root.menuBar,
+                window: root
+            })
+        } else if (!root.globalMenuAvailable && root.globalMenuBar !== null) {
+            root.globalMenuBar.destroy()
+            root.globalMenuBar = null
+        }
+    }
+
+    Component {
+        id: globalMenuBarComponent
+        Components.GlobalMenuBar {}
+    }
+
+    Component.onDestruction: {
+        if (root.globalMenuBar !== null)
+            root.globalMenuBar.destroy()
+    }
+
     // The menus take the style's size, icons and motion. The open or hovered
     // title is lit with the selection tint, as in the lists.
     menuBar: MenuBar {
         objectName: "mainMenuBar"
+        visible: root.globalMenuBar === null
         delegate: Components.AppMenuBarItem {
             uiPalette: root.uiPalette
         }
@@ -2806,6 +2838,8 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        // Before the window shows, so its first frame has the bar it keeps.
+        root.updateGlobalMenuBar()
         windowLayoutController.showWindow()
         root.reportBackendFailure()
         libraryController.requestTreeApply(uiBridge.libraryVersion, uiBridge.libraryTreeBinary || "")
