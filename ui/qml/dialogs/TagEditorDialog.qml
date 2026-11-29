@@ -21,7 +21,8 @@ Components.DialogWindow {
     required property var tagEditorApi
 
     property int selectionAnchor: -1
-    readonly property int totalRows: tagEditorTable.count
+    // The table's, which its view lets go of while they are replaced.
+    readonly property int totalRows: root.tagEditorApi.tableModel.count
     readonly property int selectedCount: root.tagEditorApi.selectedCount || 0
     property bool operationInFlight: false
     property string operationText: ""
@@ -943,7 +944,9 @@ Components.DialogWindow {
         tagEditorTable.forceActiveFocus()
     }
     onClosed: {
-        root.clearSelection()
+        // The controller drops the selection with the rows, after this:
+        // cleared here, the form would sum up every row first.
+        root.selectionAnchor = -1
         root.renamePreviewPending = false
         root.operationInFlight = false
         root.operationText = ""
@@ -1636,7 +1639,11 @@ Components.DialogWindow {
                 focus: true
                 activeFocusOnTab: true
                 KeyNavigation.backtab: root.tabStopFrom(tagEditorTable, -1)
-                model: root.tagEditorApi.tableModel
+                // Only while the rows hold still: the controller empties
+                // them as it closes or reloads, and the view lets go first,
+                // so it never cancels a row it is still making that the
+                // table no longer has (#749).
+                model: root.tagEditorApi.open && !root.tagEditorApi.loading ? root.tagEditorApi.tableModel : null
                 currentIndex: -1
                 keyNavigationEnabled: false
                 highlightFollowsCurrentItem: false
