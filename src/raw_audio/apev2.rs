@@ -82,6 +82,12 @@ fn read_apev2_footer(file: &mut File, file_len: u64) -> Option<Apev2Footer> {
         .ok()?;
     let mut footer = [0u8; APE_TAG_HEADER_BYTES];
     file.read_exact(&mut footer).ok()?;
+    parse_apev2_footer(&footer, file_len)
+}
+
+/// The footer `footer`, the last bytes of a file of `file_len` bytes, if it
+/// is the footer of an `APEv2` tag that fits in the file.
+fn parse_apev2_footer(footer: &[u8; APE_TAG_HEADER_BYTES], file_len: u64) -> Option<Apev2Footer> {
     if &footer[..8] != APE_PREAMBLE {
         return None;
     }
@@ -102,6 +108,132 @@ fn read_apev2_footer(file: &mut File, file_len: u64) -> Option<Apev2Footer> {
         item_count,
         tag_size,
     })
+}
+
+/// Bytes that [`read_appended_apev2_text_items_at`] reads at a time.
+#[cfg(feature = "gst")]
+const ITEM_WINDOW_BYTES: usize = 16 * 1024;
+
+/// The longest value that [`read_appended_apev2_text_items_at`] reads.
+#[cfg(feature = "gst")]
+const MAX_WANTED_VALUE_BYTES: u32 = 1024;
+
+/// The text items of the `APEv2` tag appended to `file`, `file_len` bytes
+/// long, whose keys `wanted` accepts, each as its key and its value. Reads
+/// at offsets, so the file's position stays where it was, and reads only
+/// the tag's items: the value of an item that is not wanted, such as a
+/// picture, is skipped unread, and so is a value longer than
+/// [`MAX_WANTED_VALUE_BYTES`]. Items after one that is malformed are left
+/// out.
+#[cfg(feature = "gst")]
+pub(crate) fn read_appended_apev2_text_items_at(
+    file: &File,
+    file_len: u64,
+    wanted: impl Fn(&str) -> bool,
+) -> Vec<(String, String)> {
+    use std::os::unix::fs::FileExt;
+
+    let mut items = Vec::new();
+    let Some(footer_start) = file_len.checked_sub(APE_TAG_HEADER_BYTES_U64) else {
+        return items;
+    };
+    let mut footer = [0u8; APE_TAG_HEADER_BYTES];
+    if file.read_exact_at(&mut footer, footer_start).is_err() {
+        return items;
+    }
+    let Some(footer) = parse_apev2_footer(&footer, file_len) else {
+        return items;
+    };
+    // The tag size covers the items and the footer, not the header.
+    let items_end = footer_start;
+    let mut position = file_len - u64::from(footer.tag_size);
+    let mut window = ItemWindow {
+        file,
+        end: items_end,
+        start: position,
+        bytes: Vec::new(),
+    };
+    for _ in 0..footer.item_count {
+        if items_end.saturating_sub(position) < APE_MIN_ITEM_BYTES {
+            break;
+        }
+        // The value's length and flags, then a key of up to 255 bytes and
+        // its terminating zero.
+        let head_len = usize::try_from(items_end - position)
+            .unwrap_or(usize::MAX)
+            .min(8 + 256);
+        let Some(head) = window.bytes_at(position, head_len) else {
+            break;
+        };
+        let value_len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+        let flags = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
+        let Some(key_len) = head[8..].iter().position(|&byte| byte == 0) else {
+            break;
+        };
+        let Ok(key) = std::str::from_utf8(&head[8..8 + key_len]) else {
+            break;
+        };
+        if key.is_empty() {
+            break;
+        }
+        let key = key.to_owned();
+        let value_start = position + 8 + key_len as u64 + 1;
+        let value_end = value_start + u64::from(value_len);
+        if value_end > items_end {
+            break;
+        }
+        // Bits 1 and 2 tell the item type, 0 for UTF-8 text.
+        let is_text = flags & 0b110 == 0;
+        if is_text && value_len <= MAX_WANTED_VALUE_BYTES && wanted(&key) {
+            let value = window
+                .bytes_at(value_start, value_len as usize)
+                .and_then(|value| std::str::from_utf8(value).ok())
+                .map(|value| value.trim_end_matches('\0').trim().to_owned());
+            if let Some(value) = value {
+                items.push((key, value));
+            }
+        }
+        position = value_end;
+    }
+    items
+}
+
+/// The bytes of an appended tag's items, read from the file a window at a
+/// time.
+#[cfg(feature = "gst")]
+struct ItemWindow<'a> {
+    file: &'a File,
+    /// The end of the items.
+    end: u64,
+    /// The offset of the window's first byte.
+    start: u64,
+    bytes: Vec<u8>,
+}
+
+#[cfg(feature = "gst")]
+impl ItemWindow<'_> {
+    /// The `len` bytes at `offset`, read with the bytes after them unless
+    /// the window holds them already. `None` past the end of the items, or
+    /// when the read fails.
+    fn bytes_at(&mut self, offset: u64, len: usize) -> Option<&[u8]> {
+        use std::os::unix::fs::FileExt;
+
+        let window_end = self.start + self.bytes.len() as u64;
+        if offset < self.start || offset + len as u64 > window_end {
+            let left = usize::try_from(self.end.checked_sub(offset)?).unwrap_or(usize::MAX);
+            if left < len {
+                return None;
+            }
+            self.bytes.resize(left.min(len.max(ITEM_WINDOW_BYTES)), 0);
+            self.start = offset;
+            if self.file.read_exact_at(&mut self.bytes, offset).is_err() {
+                self.bytes.clear();
+                return None;
+            }
+        }
+        let at = usize::try_from(offset - self.start).ok()?;
+        self.bytes.get(at..at + len)
+    }
 }
 
 /// Length of the `APEv2` tag at the end of a file, including its optional

@@ -155,6 +155,34 @@ pub struct GainTags {
 }
 
 impl GainTags {
+    /// Whether the stream has no gain tag.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The gain tags among `items`, the names and values of a file's text
+    /// tags, as `ReplayGain` names them in Vorbis comments, `APEv2` items
+    /// and `ID3v2` `TXXX` frames, in any case. A value that is not a number
+    /// is left out.
+    #[must_use]
+    pub fn from_text_items<'a>(items: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        let mut tags = Self::default();
+        for (name, value) in items {
+            let slot = match name.trim().to_ascii_uppercase().as_str() {
+                "REPLAYGAIN_TRACK_GAIN" => &mut tags.track_gain,
+                "REPLAYGAIN_TRACK_PEAK" => &mut tags.track_peak,
+                "REPLAYGAIN_ALBUM_GAIN" => &mut tags.album_gain,
+                "REPLAYGAIN_ALBUM_PEAK" => &mut tags.album_peak,
+                _ => continue,
+            };
+            if slot.is_none() {
+                *slot = gain_value(value);
+            }
+        }
+        tags
+    }
+
     /// Take the values that `newer` has; keep the others. A stream sends
     /// its tags in several events, such as the container's and the
     /// codec's, and not every one has the gains.
@@ -298,6 +326,19 @@ pub fn r128_to_replay_gain_db(r128_db: f64) -> f64 {
     r128_db + 5.0
 }
 
+/// A gain or peak tag's value: a number, maybe followed by its unit.
+#[must_use]
+pub fn gain_value(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let number = text
+        .strip_suffix("dB")
+        .or_else(|| text.strip_suffix("db"))
+        .or_else(|| text.strip_suffix("DB"))
+        .unwrap_or(text)
+        .trim();
+    number.parse::<f64>().ok().filter(|value| value.is_finite())
+}
+
 /// The gain of an Opus `R128_TRACK_GAIN` or `R128_ALBUM_GAIN` comment: a
 /// signed Q7.8 number of dB, to the R128 reference level.
 #[must_use]
@@ -338,6 +379,24 @@ mod tag_list {
     }
 
     impl GainTags {
+        /// Add the gains and peaks to `tags`, an event's tags, where `tags`
+        /// has none of its own.
+        pub fn add_to(&self, tags: &mut gst::TagListRef) {
+            let keep = gst::TagMergeMode::Keep;
+            if let Some(gain) = self.track_gain {
+                tags.add::<gst::tags::TrackGain>(&gain, keep);
+            }
+            if let Some(peak) = self.track_peak {
+                tags.add::<gst::tags::TrackPeak>(&peak, keep);
+            }
+            if let Some(gain) = self.album_gain {
+                tags.add::<gst::tags::AlbumGain>(&gain, keep);
+            }
+            if let Some(peak) = self.album_peak {
+                tags.add::<gst::tags::AlbumPeak>(&peak, keep);
+            }
+        }
+
         /// The gain tags in `tags`, an event's tags. An Opus file's R128
         /// gains take the place of any `ReplayGain` tags it has, as the Opus
         /// format defines them.

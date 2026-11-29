@@ -27,6 +27,8 @@ pub(crate) use ac3_conceal::{
 };
 #[cfg(feature = "gst")]
 pub(crate) use ac3_conceal::{prepare_ac3_frames, prepare_and_report_ac3_frames};
+#[cfg(feature = "gst")]
+pub(crate) use apev2::read_appended_apev2_text_items_at;
 #[cfg(test)]
 pub(crate) use apev2::{build_test_apev2_tag, write_test_apev2_file};
 pub(crate) use apev2::{

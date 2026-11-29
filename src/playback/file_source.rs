@@ -35,6 +35,14 @@
 //! they are closed, so that the engine can tell the user about one that is
 //! not, and at shutdown.
 //!
+//! A source that is asked to (`FileSource::read_gain_tags`) also reads the
+//! gain tags of a file whose stream `GStreamer` sends without them (see
+//! `file_gain_tags`), on the reader, before any of the file's audio: the
+//! reader works in turn, so the tags are known by the time the stream's
+//! first audio has been read, and a streaming thread waits for them only as
+//! it waits for that read, which a flush interrupts. The source tells them
+//! to whoever asks upstream (`gain_tags_upstream`).
+//!
 //! The source opens its file on the thread that starts it, as `filesrc`
 //! does, because the pipeline needs the file's size and type then. A file
 //! that grows while it plays, such as a download, is read on: when the
@@ -53,6 +61,8 @@ use std::time::{Duration, Instant};
 use gst::glib;
 use gstreamer as gst;
 use gstreamer_base as gst_base;
+
+use super::replay_gain::GainTags;
 use gstreamer_base::prelude::*;
 use gstreamer_base::subclass::prelude::*;
 
@@ -86,6 +96,17 @@ pub(crate) fn register() {
 /// inode numbers of the file it has open.
 const OPENED_FILE_QUERY: &str = "ferrous-opened-file";
 
+/// Name of the custom query that a source answers with the gain tags it
+/// read from the file it has open.
+const GAIN_TAGS_QUERY: &str = "ferrous-gain-tags";
+
+/// The fields of the answer to [`GAIN_TAGS_QUERY`], each there when the
+/// file has that tag.
+const TRACK_GAIN_FIELD: &str = "track-gain";
+const TRACK_PEAK_FIELD: &str = "track-peak";
+const ALBUM_GAIN_FIELD: &str = "album-gain";
+const ALBUM_PEAK_FIELD: &str = "album-peak";
+
 /// The identity of the file that the source upstream of `pad` has open:
 /// the file it reads, whichever file is at its location by now. `None` if
 /// no source of this module answers. Asks without reading.
@@ -99,6 +120,26 @@ pub(crate) fn opened_file_upstream(pad: &gst::Pad) -> Option<crate::file_identit
         structure.get::<u64>("device").ok()?,
         structure.get::<u64>("inode").ok()?,
     ))
+}
+
+/// The gain tags that the source upstream of `pad`, an output pad of an
+/// element downstream of it, read from the file it has open, as
+/// [`FileSource::read_gain_tags`] asked it to. `None` if no source of this
+/// module answers with tags it has read. Asks without reading, so it can be
+/// asked on a streaming thread.
+pub(crate) fn gain_tags_upstream(pad: &gst::Pad) -> Option<GainTags> {
+    let mut query = gst::query::Custom::new(gst::Structure::new_empty(GAIN_TAGS_QUERY));
+    if !pad.query(&mut query) {
+        return None;
+    }
+    let structure = query.structure()?;
+    let field = |name: &str| structure.get::<f64>(name).ok();
+    Some(GainTags {
+        track_gain: field(TRACK_GAIN_FIELD),
+        track_peak: field(TRACK_PEAK_FIELD),
+        album_gain: field(ALBUM_GAIN_FIELD),
+        album_peak: field(ALBUM_PEAK_FIELD),
+    })
 }
 
 glib::wrapper! {
@@ -122,6 +163,13 @@ impl FileSource {
     /// location.
     pub(crate) fn read_opened(&self, file: File) {
         self.imp().read_opened(file);
+    }
+
+    /// Read the gain tags of each file the source opens from now on whose
+    /// stream `GStreamer` sends without them, and tell them upstream; see
+    /// the module. Set it before the source starts.
+    pub(crate) fn read_gain_tags(&self) {
+        self.imp().read_gain_tags();
     }
 }
 
@@ -321,6 +369,14 @@ struct ReaderState {
 
 enum Job {
     Ask(Request),
+    /// Read the gain tags of the file that a source opened as `handle`, at
+    /// `path`, into `tags`, unless the source has stopped.
+    GainTags {
+        handle: u64,
+        path: Arc<Path>,
+        wait: Arc<Wait>,
+        tags: Arc<OnceLock<GainTags>>,
+    },
     /// A source has stopped. Close its file, then end its release.
     Close {
         handle: u64,
@@ -404,6 +460,12 @@ impl Reader {
             };
             match job {
                 Some(Job::Ask(request)) => request.run(&self),
+                Some(Job::GainTags {
+                    handle,
+                    path,
+                    wait,
+                    tags,
+                }) => self.read_gain_tags(handle, &path, &wait, &tags),
                 Some(Job::Close {
                     handle,
                     path,
@@ -422,6 +484,21 @@ impl Reader {
                 None => {}
             }
         }
+    }
+
+    /// Read the gain tags of the file that the source waiting at `wait`
+    /// opened as `handle`, at `path`, unless the source has stopped.
+    fn read_gain_tags(&self, handle: u64, path: &Path, wait: &Wait, tags: &OnceLock<GainTags>) {
+        if lock(&wait.state).handle != handle {
+            return;
+        }
+        let Some(file) = lock(&self.state).files.get(&handle).cloned() else {
+            return;
+        };
+        #[cfg(test)]
+        test_support::wait_if_held(path, test_support::Point::Read);
+        let _ = tags.set(super::file_gain_tags::read_gain_tags(path, &file));
+        drop(file);
     }
 
     /// Leave the table if no source has the file open and nothing is left
@@ -549,6 +626,9 @@ struct Open {
     size_unasked: bool,
     /// Given to the reader with the close, which ends it.
     release: Option<Release>,
+    /// The gain tags of the file, once the reader has read them, when the
+    /// source reads them.
+    gain_tags: Option<Arc<OnceLock<GainTags>>>,
 }
 
 impl Drop for Open {
@@ -563,14 +643,17 @@ impl Drop for Open {
 
 mod imp {
     use super::{lock, Answer, FileKey, Job, Op, Open, Reader, Releases, Request, Wait};
+    use super::{
+        ALBUM_GAIN_FIELD, ALBUM_PEAK_FIELD, GAIN_TAGS_QUERY, TRACK_GAIN_FIELD, TRACK_PEAK_FIELD,
+    };
     use super::{FACTORY_NAME, NEXT_HANDLE};
 
     use std::fs::File;
     use std::io;
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::Ordering;
-    use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
     use gst::glib;
     use gstreamer as gst;
@@ -587,6 +670,8 @@ mod imp {
         open: Mutex<Option<Open>>,
         wait: Arc<Wait>,
         releases: Mutex<Option<Arc<Releases>>>,
+        /// Whether the source reads the gain tags of the files it opens.
+        reads_gain_tags: AtomicBool,
     }
 
     impl FileSource {
@@ -609,6 +694,52 @@ mod imp {
 
         pub(super) fn read_opened(&self, file: File) {
             *lock(&self.opened) = Some(file);
+        }
+
+        pub(super) fn read_gain_tags(&self) {
+            self.reads_gain_tags.store(true, Ordering::Relaxed);
+        }
+
+        /// Have the reader read the gain tags of `open`'s file, if the
+        /// source reads them and `GStreamer` leaves them out, ahead of the
+        /// reads the source asks for after it.
+        fn ask_gain_tags(&self, open: &mut Open) {
+            if !self.reads_gain_tags.load(Ordering::Relaxed)
+                || !open.seekable
+                || !super::super::file_gain_tags::reads_gain_tags(&open.path)
+            {
+                return;
+            }
+            let tags = Arc::new(OnceLock::new());
+            open.gain_tags = Some(Arc::clone(&tags));
+            open.reader.push(Job::GainTags {
+                handle: open.handle,
+                path: Arc::clone(&open.path),
+                wait: Arc::clone(&self.wait),
+                tags,
+            });
+        }
+
+        /// Answer a [`GAIN_TAGS_QUERY`] with the gain tags of the file, if
+        /// the reader has read them.
+        fn answer_gain_tags(&self, structure: &mut gst::StructureRef) -> bool {
+            let Some(tags) = lock(&self.open)
+                .as_ref()
+                .and_then(|open| open.gain_tags.as_ref()?.get().copied())
+            else {
+                return false;
+            };
+            for (field, value) in [
+                (TRACK_GAIN_FIELD, tags.track_gain),
+                (TRACK_PEAK_FIELD, tags.track_peak),
+                (ALBUM_GAIN_FIELD, tags.album_gain),
+                (ALBUM_PEAK_FIELD, tags.album_peak),
+            ] {
+                if let Some(value) = value {
+                    structure.set(field, value);
+                }
+            }
+            true
         }
 
         /// Open the file at `path`, unless `opened` is open there already,
@@ -671,6 +802,7 @@ mod imp {
                 metadata,
                 size_unasked: true,
                 release: None,
+                gain_tags: None,
             })
         }
 
@@ -849,14 +981,16 @@ mod imp {
                     ("No file name specified for reading.")
                 ));
             };
-            let open = Self::open(&path, lock(&self.opened).take())?;
+            let mut open = Self::open(&path, lock(&self.opened).take())?;
             let handle = open.handle;
             // The pipeline asks for the size again only when it reaches the
             // end it knows, never for a duration query, which the engine's
             // thread makes too.
             self.obj().set_dynamic_size(false);
-            *lock(&self.open) = Some(open);
             lock(&self.wait.state).handle = handle;
+            // Before the pipeline can ask for a read.
+            self.ask_gain_tags(&mut open);
+            *lock(&self.open) = Some(open);
             Ok(())
         }
 
@@ -946,6 +1080,12 @@ mod imp {
                     structure.set("device", metadata.dev());
                     structure.set("inode", metadata.ino());
                     return true;
+                }
+                if custom
+                    .structure()
+                    .is_some_and(|structure| structure.name() == GAIN_TAGS_QUERY)
+                {
+                    return self.answer_gain_tags(custom.structure_mut());
                 }
             }
             BaseSrcImplExt::parent_query(self, query)

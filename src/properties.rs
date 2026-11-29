@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::frontend_bridge::library_tree::{root_row_key, track_ancestor_keys};
 use crate::frontend_bridge::ResolvedFile;
 use crate::library::{LibraryRoot, LibraryTrack, TrackSummary};
-use crate::playback::replay_gain::{parse_r128_comment, r128_to_replay_gain_db};
+use crate::playback::replay_gain::{gain_value, parse_r128_comment, r128_to_replay_gain_db};
 use crate::raw_audio::{is_raw_surround_file, probe_raw_surround_technical_details};
 
 /// How many folders and unreadable files a summary names; it counts them
@@ -482,18 +482,6 @@ fn tags_of(metadata: &crate::metadata::TrackMetadata, tagged: Option<&TaggedFile
         tags.disc_total = tag.disk_total().filter(|total| *total > 0);
     }
     tags
-}
-
-/// A gain or peak tag's value: a number, maybe followed by its unit.
-fn gain_value(text: &str) -> Option<f64> {
-    let text = text.trim();
-    let number = text
-        .strip_suffix("dB")
-        .or_else(|| text.strip_suffix("db"))
-        .or_else(|| text.strip_suffix("DB"))
-        .unwrap_or(text)
-        .trim();
-    number.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
 /// The gain tags of `tagged`, the file at `path`. An Opus file's R128 gains

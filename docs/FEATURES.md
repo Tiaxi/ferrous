@@ -40,7 +40,7 @@ ReplayGain plays tracks at a similar loudness, from the gain tags in their files
 - **Clipping.** Where a file's peak tag tells how loud its loudest sample is, the gain stays low enough for that sample not to clip. There is no limiter.
 - **Where it changes.** Each track's gain starts with its first sample, also between gapless tracks and when Repeat One plays a track again. A seek keeps it, and a change in Configure applies at once. The gain is apart from the volume, which the volume slider, Plasma and MPRIS still set as before.
 - **What you see.** The status bar shows the gain after the track's format, such as "ReplayGain −6.4 dB", and its tooltip tells how the gain was chosen, which gain Auto chose, and whether the peak lowered it. Configure can keep it to the tooltip. The waveform and the spectrogram show the file's own level, without the gain.
-- **Tags.** Ferrous reads `REPLAYGAIN_*` tags in FLAC, Ogg Vorbis and Opus files, in the ID3v2 or APEv2 tags of MP3 files and in the iTunes tags of M4A files, and an Opus file's `R128_*` gains. WAV files and raw AC-3 and DTS files play at the gain for untagged files: GStreamer doesn't read a WAV file's ID3 tags, and Ferrous doesn't yet pass on the APEv2 tags of AC-3 and DTS files ([#806](https://github.com/Tiaxi/ferrous/issues/806)).
+- **Tags.** Ferrous reads `REPLAYGAIN_*` tags in FLAC, Ogg Vorbis and Opus files, in the ID3v2 or APEv2 tags of MP3 files, in the iTunes tags of M4A files, in the ID3v2 tag of a WAV file's `id3 ` chunk and in the APEv2 tag at the end of a raw AC-3 or DTS file, and an Opus file's `R128_*` gains.
 - **Tagging.** Ferrous doesn't measure loudness itself. A tagger such as [rsgain](https://github.com/complexlogic/rsgain) (`sudo dnf install rsgain`) writes the tags.
 
 ## Library
