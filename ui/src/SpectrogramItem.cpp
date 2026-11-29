@@ -1644,17 +1644,34 @@ QVector<FrequencyScaleTick> frequencyScaleTicks(
     return ticks;
 }
 
+// All `font` draws by: QFont::toString, with its OpenType features and
+// variable axes, which it leaves out before Qt 6.11. In tag order, so that
+// equal fonts are described alike.
+QString fontDescription(const QFont &font) {
+    QString description = font.toString();
+    const auto appendTags = [&description](QList<QFont::Tag> tags, const auto &value) {
+        std::sort(tags.begin(), tags.end(),
+                  [](QFont::Tag a, QFont::Tag b) { return a.value() < b.value(); });
+        description += QLatin1Char('|');
+        for (const QFont::Tag tag : tags) {
+            description += QStringLiteral("%1=%2,").arg(tag.toString()).arg(value(tag), 0, 'g', 17);
+        }
+    };
+    appendTags(font.featureTags(), [&font](QFont::Tag tag) { return double(font.featureValue(tag)); });
+    appendTags(font.variableAxisTags(), [&font](QFont::Tag tag) { return double(font.variableAxisValue(tag)); });
+    return description;
+}
+
 // The fonts the text of the overlay images is drawn in, at `textScale`,
-// described as QFont::toString does: a readout's plate's, and a scale
-// label's. Both follow the application's font, which can change while the
-// app runs.
+// described by fontDescription: a readout's plate's, and a scale label's.
+// Both follow the application's font, which can change while the app runs.
 struct OverlayTextFonts {
     QString readout;
     QString scaleLabel;
 };
 
 OverlayTextFonts overlayTextFonts(double textScale) {
-    return {CrosshairReadout::font(textScale).toString(), scaleLabelFont(textScale).toString()};
+    return {fontDescription(CrosshairReadout::font(textScale)), fontDescription(scaleLabelFont(textScale))};
 }
 
 // The name of an overlay image's texture, of all it is drawn from: a
