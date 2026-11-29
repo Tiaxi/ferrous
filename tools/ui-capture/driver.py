@@ -4,7 +4,9 @@
 Isolation: own HOME/XDG_* dirs, XDG_RUNTIME_DIR and TMPDIR under <work>/run/<name>,
 a private session bus (dbus-run-session), no display variables, fakeaudiosink. The app falls back to
 autoaudiosink (a real device) when it cannot create the sink it is given, so no app starts unless
-fakeaudiosink can be created (require_fake_sink).
+fakeaudiosink can be created (require_fake_sink). No network: every app runs behind a proxy that refuses
+every request (REFUSING_PROXY; offline_env, App.block_network), so a state that starts a real request (the
+iTunes dialog's search) fails at once and nothing leaves the machine.
 
 Environment:
   SHOT_APP   the ferrous binary to run (required)
@@ -93,7 +95,8 @@ def require_fake_sink():
 
 def kdeglobals(scheme, pt=10, anim_off=False):
     src = f"/usr/share/color-schemes/{scheme}.colors"
-    text = open(src, encoding="utf-8").read()
+    with open(src, encoding="utf-8") as f:
+        text = f.read()
     icon = "breeze-dark" if "Dark" in scheme else "breeze"
     return (text + f"\n[General]\nColorScheme={scheme}\nfont=Noto Sans,{pt},-1,5,400,0,0,0,0,0,0,0,0,0,0,1\n"
             f"fixed=Hack,{pt},-1,5,400,0,0,0,0,0,0,0,0,0,0,1\n"
@@ -150,6 +153,27 @@ def kwin_session(iso, size, scale, script):
             "--inputmethod", "/bin/true", "--exit-with-session", launcher]
 
 
+# A proxy nothing listens on (port 9, discard): every request through it is refused at once, on this machine.
+REFUSING_PROXY = ("127.0.0.1", 9)
+HTTP_PROXY_TYPE = 3  # QNetworkProxy::HttpProxy, as the probe's netproxy reply gives the type
+PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+NO_PROXY_VARS = ("no_proxy", "NO_PROXY")
+
+
+def offline_env(env):
+    """`env` with every request the app's Rust side makes (reqwest, which reads these variables: Last.fm) sent to
+    REFUSING_PROXY, and no host exempt. Qt's own requests get the same proxy from App.block_network."""
+    env = {k: v for k, v in env.items() if k not in NO_PROXY_VARS}
+    url = "http://%s:%d" % REFUSING_PROXY
+    env.update({k: url for k in PROXY_VARS})
+    return env
+
+
+def write_text(path, text):
+    with open(path, "w") as f:
+        f.write(text)
+
+
 def app_caches():
     """The app's GStreamer registry and shader cache: one of each per worker (SHOT_CACHE_SLOT), so parallel apps
     never share them, and the same from round to round (one run at a time per work folder), so a run's workers
@@ -170,7 +194,7 @@ class App:
         for d in ("home", "config/ferrous", "data/ferrous", "cache", "tmp", "runtime", "probe"):
             os.makedirs(os.path.join(self.iso, d), exist_ok=True)
         os.chmod(os.path.join(self.iso, "runtime"), 0o700)
-        open(os.path.join(self.iso, "config", "kdeglobals"), "w").write(kdeglobals(scheme, font_pt, anim_off))
+        write_text(os.path.join(self.iso, "config", "kdeglobals"), kdeglobals(scheme, font_pt, anim_off))
         # Lets this harness's Python call KWin's restricted org.kde.KWin.ScreenShot2 (window captures with
         # their decoration) and send input through its fake-input protocol (kwin_input.py) inside this isolated
         # session only: KWin allows callers whose executable a .desktop file declares with
@@ -178,7 +202,7 @@ class App:
         apps = os.path.join(self.iso, "data", "applications")
         os.makedirs(apps, exist_ok=True)
         import sys as _sys
-        open(os.path.join(apps, "ferrous-shot-capture.desktop"), "w").write(
+        write_text(os.path.join(apps, "ferrous-shot-capture.desktop"),
             "[Desktop Entry]\nType=Application\nName=Ferrous shot capture\nNoDisplay=true\n"
             f"Exec={os.path.realpath(_sys.executable)}\n"
             "X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\n"
@@ -189,7 +213,7 @@ class App:
             # install); every other session gets the harness's fixed settings
             text = (f"window_geometry=0,0,{size[0]},{size[1]}\nwindow_maximized=0\n" if app_defaults
                     else SETTINGS.format(w=size[0], h=size[1]))
-            open(settings, "w").write(text + settings_extra)
+            write_text(settings, text + settings_extra)
         if db_from:
             for suffix in ("", "-wal", "-shm"):
                 p = db_from + suffix
@@ -228,6 +252,7 @@ class App:
         if not env["QT_QUICK_BACKEND"]:
             del env["QT_QUICK_BACKEND"]
         env.update(extra_env or {})
+        env = offline_env(env)  # (after extra_env: nothing turns it off)
         self.log = open(os.path.join(self.iso, "app.log"), "w")
         # Inside the private bus: record the bus, then exec the app.
         script = ('busctl --user list --no-legend > "$SHOTPROBE_DIR/bus-before.txt" 2>&1; '
@@ -239,7 +264,7 @@ class App:
         sock = os.path.join(WORK, "b", name[:12] + "-" + hashlib.sha1(name.encode()).hexdigest()[:7] + ".sock")
         if os.path.exists(sock):
             os.remove(sock)
-        open(busconf, "w").write(
+        write_text(busconf,
             '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" '
             '"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n'
             '<busconfig><type>session</type>'
@@ -249,7 +274,7 @@ class App:
             '<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>\n')
         screens = os.path.join(self.iso, "screens.json")
         sw, sh = max(size[0], 1600) + 400, max(size[1], 1000) + 400
-        open(screens, "w").write(
+        write_text(screens,
             '{"screens": [{"name": "Shot", "x": 0, "y": 0, '
             f'"width": {sw * scale}, "height": {sh * scale}, '
             f'"logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1}}]}}')
@@ -269,6 +294,20 @@ class App:
         self.n = 0
         self.fifo = os.fdopen(os.open(fifo, os.O_RDWR), "w")
         self.wait_reply("0", 30)
+        try:
+            self.block_network()
+        except Exception:
+            self.quit()
+            raise
+
+    def block_network(self):
+        """Qt's application proxy (every QNetworkAccessManager's default, the iTunes search's among them) set to
+        REFUSING_PROXY, as the probe's first command: the probe reads commands once the app's event loop runs,
+        before any step. Loud when the app reports another proxy: then a state could reach the network."""
+        host, port = REFUSING_PROXY
+        got = str(self.cmd(f"netproxy {host} {port}")).split()
+        if got != [str(HTTP_PROXY_TYPE), host, str(port)]:
+            raise RuntimeError(f"the app's proxy is not {host}:{port} ({got}): its requests could leave the machine")
 
     def wait_reply(self, rid, timeout=20):
         # Only complete (newline-terminated) lines count: the probe may still be writing the last one,

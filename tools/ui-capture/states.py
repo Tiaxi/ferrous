@@ -75,8 +75,12 @@ FAKE_LASTFM = ("(function(over){var real=root.uiBridge;var o={lastFmShowScrobble
                "if(it.objectName==='scrobbleIndicator'){ind=it;break}var c=it.children;for(var i=0;i<c.length;i++)s.push(c[i]);}"
                "ind.uiBridge=p;return true})")
 
-FAKE_ITUNES = ("(function(rows, loading, status){var real=root.uiBridge;"
+# Every iTunes property and call the dialog reads from its uiBridge is the stand-in's (test_offline checks it against
+# ItunesArtworkDialog.qml): the real search that opening the dialog starts fails at once behind the session's
+# refusing proxy, and that failure must not show through the stand-in.
+FAKE_ITUNES = ("(function(rows, loading, status, error){var real=root.uiBridge;"
                "var o={itunesArtworkResults:rows,itunesArtworkLoading:loading,itunesArtworkStatusText:status,"
+               "itunesArtworkFailed:error.length>0,itunesArtworkErrorText:error,"
                "itunesArtworkResultAt:function(i){return rows[i]||({})},"
                "searchCurrentTrackArtworkSuggestions:function(){},clearItunesArtworkSuggestions:function(){},"
                "prepareItunesArtworkSuggestion:function(i){},"
@@ -160,25 +164,28 @@ def itunes_status(kind, n=5):
 
 
 def m_itunes(r, arg):
-    """The iTunes dialog over a stand-in bridge (no network): its rows invented, its status text the app's."""
+    """The iTunes dialog over a stand-in bridge: its rows invented, its status text the app's. No network: the real
+    search that opening the dialog starts (root.openItunesArtworkDialog) goes to the session's refusing proxy
+    (driver.App.block_network) and fails at once, unseen behind the stand-in (FAKE_ITUNES)."""
     if arg == "empty":
-        r.s.ev(f"{FAKE_ITUNES}([], false, {json.dumps(itunes_status('empty'))})")
+        r.s.ev(f"{FAKE_ITUNES}([], false, {json.dumps(itunes_status('empty'))}, '')")
     elif arg == "searching":
-        r.s.ev(f"{FAKE_ITUNES}([], true, {json.dumps(itunes_status('searching'))})")
+        r.s.ev(f"{FAKE_ITUNES}([], true, {json.dumps(itunes_status('searching'))}, '')")
     elif arg == "error":
-        r.s.ev(f"{FAKE_ITUNES}([], false, {json.dumps(itunes_status('failed'))})")
+        status = itunes_status('failed')
+        r.s.ev(f"{FAKE_ITUNES}([], false, {json.dumps(status)}, {json.dumps(status.partition(': ')[2])})")
     elif arg == "showcase":  # the showcase album's editions, every row ready
         rows = itunes_rows([os.path.join(SHOWCASE_ITUNES, f"{k}.jpg") for k in range(5)],
                            [SC_ALBUM] + SC_ITUNES[1:], SC_ARTIST, loading=None)
         missing = [p for p in (x["normalizedPath"] for x in rows) if not os.path.exists(p)]
         if missing:
             raise FileNotFoundError(f"itunes showcase: no {missing[0]} (make_showcase_fixtures.py)")
-        r.s.ev(f"{FAKE_ITUNES}({json.dumps(rows)}, false, {json.dumps(itunes_status('found', len(rows)))})")
+        r.s.ev(f"{FAKE_ITUNES}({json.dumps(rows)}, false, {json.dumps(itunes_status('found', len(rows)))}, '')")
     elif arg in ("results", "loading"):
         rows = itunes_rows()
         if arg == "loading":  # as the app marks a row while its full-size image downloads (assetLoading)
             rows[0] = dict(rows[0], assetLoading=True)
-        r.s.ev(f"{FAKE_ITUNES}({json.dumps(rows)}, false, {json.dumps(itunes_status('found', len(rows)))})")
+        r.s.ev(f"{FAKE_ITUNES}({json.dumps(rows)}, false, {json.dumps(itunes_status('found', len(rows)))}, '')")
     else:
         raise ValueError(f"itunes: unknown state '{arg}'")
     time.sleep(0.3)
@@ -230,9 +237,10 @@ def m_screenfacts(r, arg):
 
 
 def m_itunesfail(r, arg):
-    """itunesfail: a real failed iTunes search, through the app's own path: Qt's application proxy set to
-    127.0.0.1:9 in the app (probe "netproxy": every request refused at once; nothing leaves the machine, as in the
-    app's own test), the dialog given the real bridge back (not the stand-in), the real search for the current track;
+    """itunesfail: a real failed iTunes search, through the app's own path: Qt's application proxy at 127.0.0.1:9
+    in the app (probe "netproxy": every request refused at once; nothing leaves the machine, as in the app's own
+    test; every session starts behind it, driver.App.block_network, and this sets it again and checks it), the
+    dialog given the real bridge back (not the stand-in), the real search for the current track;
     BridgeClient sets itunesArtworkFailed and its texts. Loud when the proxy is not in place (then no search runs) or
     the search does not fail within 15 s."""
     got = str(r.s.cmd("netproxy 127.0.0.1 9")).split()
