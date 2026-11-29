@@ -5011,7 +5011,19 @@ void AlbumArtSmokeTest::albumArtDetailsAreOnThePlotStripInEitherTheme() {
     QTRY_COMPARE(column->width(), detailsColumnWidth(column, fullscreen, surface->width()));
     QQuickItem *image = itemNamed(surface, QStringLiteral("albumArtImage"));
     QVERIFY(image != nullptr);
-    QTRY_VERIFY(paintedRectOf(image).left() > 16);
+    // The art as drawn once it has loaded: before, it has no painted size,
+    // and its "painted" left edge was the middle of its space. Where the
+    // square art fills its space's width, as over the whole screen beside
+    // the wider column, its left edge is exactly on the 16 px gutter; a
+    // check for more than 16 px passed only while the image was loading.
+    QTRY_COMPARE(image->property("status").toInt(), 1);
+    QVERIFY(paintedRectOf(image).width() > 0);
+    QQuickItem *seam = itemNamed(surface, QStringLiteral("albumArtInfoSeam"));
+    QVERIFY(seam != nullptr);
+    QVERIFY2(paintedRectOf(image).left() >= 16 - 0.5, qPrintable(QString::number(paintedRectOf(image).left())));
+    QVERIFY2(paintedRectOf(image).right() <= sceneRectOf(seam).left() - 16 + 0.5,
+             qPrintable(QStringLiteral("%1, the seam at %2")
+                            .arg(paintedRectOf(image).right()).arg(sceneRectOf(seam).left())));
     const QPoint leftOfTheArt(int(paintedRectOf(image).left() / 2), int(paintedRectOf(image).center().y()));
     QTRY_VERIFY(window->grabWindow().convertToFormat(QImage::Format_RGB32).pixel(leftOfTheArt) == qRgb(0, 0, 0));
     QCOMPARE(window->grabWindow().convertToFormat(QImage::Format_RGB32).pixel(
