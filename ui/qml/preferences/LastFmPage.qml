@@ -129,10 +129,12 @@ Preferences.PreferencesPage {
         Layout.maximumWidth: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 24)
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
-        text: root.connected
-            ? I18n.i18nc("@info", "Connected as %1", root.uiBridge.lastFmUsername)
-            : (root.authState === 1
-                ? I18n.i18nc("@info", "Allow Ferrous in the browser, then complete the connection.")
+        // A reconnect keeps the account until it completes; the line asks
+        // for the approval then, which no status repeats.
+        text: root.authState === 1
+            ? I18n.i18nc("@info", "Allow Ferrous in the browser, then complete the connection.")
+            : (root.connected
+                ? I18n.i18nc("@info", "Connected as %1", root.uiBridge.lastFmUsername)
                 : I18n.i18nc("@info", "Not connected"))
     }
 

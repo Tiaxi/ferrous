@@ -777,15 +777,40 @@ bool decodeLastFmSection(const QByteArray &payload, DecodedLastFm *out) {
     quint8 buildConfigured = 0;
     quint8 authState = 0;
     quint32 pendingScrobbleCount = 0;
+    quint8 statusKind = LastFmStatusNone;
+    quint8 failure = LastFmRequestFailureNone;
+    quint8 queueLoadProblem = LastFmQueueLoadNone;
+    quint8 queueSaveFailed = 0;
+    DecodedLastFmStatus &status = out->status;
     if (!reader.readU8(&enabled)
         || !reader.readU8(&buildConfigured)
         || !reader.readU8(&authState)
         || !reader.readU32(&pendingScrobbleCount)
         || !reader.readUtf8(&out->username)
-        || !reader.readUtf8(&out->statusText)
-        || !reader.readUtf8(&out->authUrl)) {
+        || !reader.readU8(&statusKind)
+        || !reader.readU8(&failure)
+        || !reader.readI32(&status.code)
+        || !reader.readU32(&status.count)
+        || !reader.readU32(&status.delayMs)
+        || !reader.readUtf8(&status.text)
+        || !reader.readUtf8(&status.title)
+        || !reader.readU8(&queueLoadProblem)
+        || !reader.readUtf8(&status.queueLoadPath)
+        || !reader.readUtf8(&status.queueLoadReason)
+        || !reader.readU8(&queueSaveFailed)
+        || !reader.readUtf8(&status.queueSavePath)
+        || !reader.readUtf8(&status.queueSaveReason)
+        || !reader.readUtf8(&out->authUrl)
+        || statusKind > LastFmStatusLast
+        || failure > LastFmRequestFailureLast
+        || queueLoadProblem > LastFmQueueLoadLast
+        || queueSaveFailed > 1) {
         return false;
     }
+    status.kind = static_cast<int>(statusKind);
+    status.failure = static_cast<int>(failure);
+    status.queueLoadProblem = static_cast<int>(queueLoadProblem);
+    status.queueSaveFailed = queueSaveFailed != 0;
     // Older backends end the section here.
     quint8 scrobblingPaused = 0;
     quint8 scrobbleState = ScrobbleStateIdle;

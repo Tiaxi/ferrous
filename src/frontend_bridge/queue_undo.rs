@@ -385,7 +385,7 @@ impl QueueUndo {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn p(path: &str) -> PathBuf {
@@ -405,7 +405,10 @@ mod tests {
     /// The `Name = value` members of the enum that `declaration` opens,
     /// without `...Last`, which names another member. Any other line fails,
     /// so that no member escapes the comparison.
-    fn enum_values<'a>(source: &'a str, declaration: &str) -> Vec<(&'a str, u8)> {
+    pub(in crate::frontend_bridge) fn enum_values<'a>(
+        source: &'a str,
+        declaration: &str,
+    ) -> Vec<(&'a str, u8)> {
         let (_, body) = source.split_once(declaration).expect("the enum");
         let (body, _) = body.split_once('}').expect("the end of the enum");
         body.lines()

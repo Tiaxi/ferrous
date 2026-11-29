@@ -3589,7 +3589,7 @@ fn encode_lastfm_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     // The UI shows only the scrobbles that wait, not one on its way.
     push_u32(&mut out, clamp_u32(snapshot.lastfm.waiting_scrobble_count));
     push_string(&mut out, &snapshot.lastfm.username);
-    push_string(&mut out, &snapshot.lastfm.status_text);
+    push_lastfm_status(&mut out, &snapshot.lastfm);
     push_string(&mut out, &snapshot.lastfm.auth_url);
     // Scrobbling paused, then the scrobble progress indicator.
     push_u8(&mut out, u8::from(snapshot.lastfm_scrobbling_paused));
@@ -3602,6 +3602,97 @@ fn encode_lastfm_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     // The scrobbles dropped unsent in this run, last.
     push_u32(&mut out, clamp_u32(snapshot.lastfm.dropped_scrobble_count));
     out
+}
+
+/// Last.fm's status as the UI words it, never as a sentence: the u8 status
+/// kind, the u8 kind of the request failure it tells (0 for none), an i32
+/// code (the HTTP status, Last.fm's error code or its ignore code), a u32
+/// count of scrobbles, a u32 delay in ms, then two strings: the reason the
+/// system, the keyring or Last.fm gave, or the artist, and the title. Then
+/// the queue file's problems: the u8 load problem kind with its path and
+/// reason, and a u8 that is 1 when the queue could not be saved, with its
+/// path and reason. Values a kind has not are 0 or empty.
+fn push_lastfm_status(out: &mut Vec<u8>, lastfm: &crate::lastfm::RuntimeState) {
+    use crate::lastfm::{QueueLoadProblem, RequestFailureKind, Status};
+
+    let status = &lastfm.status;
+    let failure = match status {
+        Status::RequestFailed(failure)
+        | Status::ScrobblesStayQueued(failure)
+        | Status::Retrying { failure, .. } => Some(failure),
+        _ => None,
+    };
+    let (code, count, delay, text, title) = match status {
+        Status::SessionKeyUnreadable { reason }
+        | Status::SessionKeyNotSaved { reason }
+        | Status::SessionKeyNotRemoved { reason } => (0, 0, None, reason.as_str(), ""),
+        Status::NowPlaying { artist, title } => (0, 0, None, artist.as_str(), title.as_str()),
+        Status::RequestFailed(failure) | Status::ScrobblesStayQueued(failure) => {
+            (failure.code(), 0, None, failure.reason(), "")
+        }
+        Status::Retrying { failure, delay } => {
+            (failure.code(), 0, Some(*delay), failure.reason(), "")
+        }
+        Status::DailyLimitReached { delay } => (0, 0, Some(*delay), "", ""),
+        Status::ScrobblesIgnored { count, reason } => {
+            (reason.code, *count, None, reason.text.as_str(), "")
+        }
+        Status::None
+        | Status::NotConfigured
+        | Status::NoPendingConnection
+        | Status::SessionKeyMissing
+        | Status::SessionExpired
+        | Status::ScrobblesSent => (0, 0, None, "", ""),
+    };
+    push_u8(out, status.kind() as u8);
+    push_u8(
+        out,
+        failure.map_or(
+            RequestFailureKind::None,
+            crate::lastfm::RequestFailure::kind,
+        ) as u8,
+    );
+    push_i32(out, clamp_i64_to_i32(code));
+    push_u32(out, clamp_u32(count));
+    push_u32(
+        out,
+        delay.map_or(0, |delay| {
+            u32::try_from(delay.as_millis()).unwrap_or(u32::MAX)
+        }),
+    );
+    push_string(out, text);
+    push_string(out, title);
+
+    let (load_kind, load_path, load_reason) = match &lastfm.queue_load_problem {
+        None => (0, String::new(), ""),
+        Some(problem @ QueueLoadProblem::MovedAside { kept_as }) => {
+            (problem.kind() as u8, kept_as.display().to_string(), "")
+        }
+        Some(problem @ QueueLoadProblem::Unreadable { path, reason }) => (
+            problem.kind() as u8,
+            path.display().to_string(),
+            reason.as_str(),
+        ),
+    };
+    push_u8(out, load_kind);
+    push_string(out, &load_path);
+    push_string(out, load_reason);
+    match &lastfm.queue_save_problem {
+        None => {
+            push_u8(out, 0);
+            push_string(out, "");
+            push_string(out, "");
+        }
+        Some(problem) => {
+            push_u8(out, 1);
+            push_string(out, &problem.path.display().to_string());
+            push_string(out, &problem.reason);
+        }
+    }
+}
+
+fn clamp_i64_to_i32(value: i64) -> i32 {
+    i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX })
 }
 
 fn clamp_u16(value: usize) -> u16 {
@@ -4243,7 +4334,10 @@ mod tests {
                 pending_scrobble_count: 3,
                 waiting_scrobble_count: 2,
                 dropped_scrobble_count: 4,
-                status_text: "Connected".to_string(),
+                status: crate::lastfm::Status::NowPlaying {
+                    artist: "Artist".to_string(),
+                    title: "Title".to_string(),
+                },
                 auth_url: String::new(),
                 ..crate::lastfm::RuntimeState::default()
             },
@@ -6750,7 +6844,15 @@ mod tests {
         // The scrobbles that wait, not every queued one.
         assert_eq!(read_u32(&lastfm, &mut lastfm_offset), 2);
         assert_eq!(read_string(&lastfm, &mut lastfm_offset), "tester");
-        assert_eq!(read_string(&lastfm, &mut lastfm_offset), "Connected");
+        assert_eq!(
+            read_lastfm_status(&lastfm, &mut lastfm_offset),
+            SentLastFmStatus {
+                kind: 7,
+                text: "Artist".to_string(),
+                title: "Title".to_string(),
+                ..SentLastFmStatus::default()
+            }
+        );
         assert_eq!(read_string(&lastfm, &mut lastfm_offset), "");
         // Not paused, and nothing playing.
         assert_eq!(&lastfm[lastfm_offset..lastfm_offset + 3], &[0, 0, 0]);
@@ -6761,6 +6863,289 @@ mod tests {
         // The scrobbles dropped unsent.
         assert_eq!(read_u32(&lastfm, &mut lastfm_offset), 4);
         assert_eq!(lastfm_offset, lastfm.len());
+    }
+
+    /// Last.fm's status as the section sends it.
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct SentLastFmStatus {
+        kind: u8,
+        failure: u8,
+        code: i32,
+        count: u32,
+        delay_ms: u32,
+        text: String,
+        title: String,
+        load_problem: u8,
+        load_path: String,
+        load_reason: String,
+        save_failed: u8,
+        save_path: String,
+        save_reason: String,
+    }
+
+    fn read_lastfm_status(bytes: &[u8], offset: &mut usize) -> SentLastFmStatus {
+        let read_u8 = |offset: &mut usize| {
+            *offset += 1;
+            bytes[*offset - 1]
+        };
+        let kind = read_u8(offset);
+        let failure = read_u8(offset);
+        let code = read_i32(bytes, offset);
+        let count = read_u32(bytes, offset);
+        let delay_ms = read_u32(bytes, offset);
+        let text = read_string(bytes, offset);
+        let title = read_string(bytes, offset);
+        let load_problem = read_u8(offset);
+        let load_path = read_string(bytes, offset);
+        let load_reason = read_string(bytes, offset);
+        let save_failed = read_u8(offset);
+        let save_path = read_string(bytes, offset);
+        let save_reason = read_string(bytes, offset);
+        SentLastFmStatus {
+            kind,
+            failure,
+            code,
+            count,
+            delay_ms,
+            text,
+            title,
+            load_problem,
+            load_path,
+            load_reason,
+            save_failed,
+            save_path,
+            save_reason,
+        }
+    }
+
+    /// The status `lastfm` sends, read from the section of a snapshot
+    /// with it.
+    fn sent_lastfm_status(lastfm: crate::lastfm::RuntimeState) -> SentLastFmStatus {
+        let mut snapshot = sample_snapshot();
+        snapshot.lastfm = lastfm;
+        let section = lastfm_section_of(&snapshot);
+        // After the three flags, the waiting count and the user name.
+        let mut offset = 3 + 4;
+        let _ = read_string(&section, &mut offset);
+        read_lastfm_status(&section, &mut offset)
+    }
+
+    #[test]
+    fn lastfm_status_is_sent_as_its_kind_and_values() {
+        use crate::lastfm::{IgnoredReason, RequestFailure, RuntimeState, Status};
+        let status = |status: Status| RuntimeState {
+            status,
+            ..RuntimeState::default()
+        };
+        let text = |kind: u8, text: &str| SentLastFmStatus {
+            kind,
+            text: text.to_string(),
+            ..SentLastFmStatus::default()
+        };
+        let failed = |kind: u8, failure: u8, code: i32, reason: &str| SentLastFmStatus {
+            kind,
+            failure,
+            code,
+            text: reason.to_string(),
+            ..SentLastFmStatus::default()
+        };
+        let reason = |reason: &str| reason.to_string();
+        let unreachable = || RequestFailure::Unreachable {
+            reason: reason("timed out"),
+        };
+        let cases = [
+            (Status::None, text(0, "")),
+            (Status::NotConfigured, text(1, "")),
+            (Status::NoPendingConnection, text(2, "")),
+            (Status::SessionKeyMissing, text(3, "")),
+            (
+                Status::SessionKeyUnreadable {
+                    reason: reason("keyring locked"),
+                },
+                text(4, "keyring locked"),
+            ),
+            (
+                Status::SessionKeyUnreadable { reason: reason("") },
+                text(4, ""),
+            ),
+            (
+                Status::SessionKeyNotSaved {
+                    reason: reason("no keyring"),
+                },
+                text(5, "no keyring"),
+            ),
+            (
+                Status::SessionKeyNotRemoved {
+                    reason: reason("keyring locked"),
+                },
+                text(6, "keyring locked"),
+            ),
+            (
+                Status::NowPlaying {
+                    artist: reason("Artist"),
+                    title: reason("Title"),
+                },
+                SentLastFmStatus {
+                    title: reason("Title"),
+                    ..text(7, "Artist")
+                },
+            ),
+            (
+                Status::RequestFailed(unreachable()),
+                failed(8, 1, 0, "timed out"),
+            ),
+            (
+                Status::RequestFailed(RequestFailure::HttpError { status: 502 }),
+                failed(8, 2, 502, ""),
+            ),
+            (
+                Status::RequestFailed(RequestFailure::ApiError {
+                    code: 10,
+                    message: reason("Invalid API key"),
+                }),
+                failed(8, 3, 10, "Invalid API key"),
+            ),
+            (
+                Status::RequestFailed(RequestFailure::InvalidReply),
+                failed(8, 4, 0, ""),
+            ),
+            (
+                Status::RequestFailed(RequestFailure::UnreadableReply {
+                    status: 200,
+                    reason: reason("connection closed"),
+                }),
+                failed(8, 5, 200, "connection closed"),
+            ),
+            // A code past an i32 is clamped.
+            (
+                Status::ScrobblesStayQueued(RequestFailure::ApiError {
+                    code: i64::MAX,
+                    message: reason("Odd"),
+                }),
+                failed(9, 3, i32::MAX, "Odd"),
+            ),
+            (
+                Status::Retrying {
+                    failure: unreachable(),
+                    delay: Duration::from_secs(120),
+                },
+                SentLastFmStatus {
+                    delay_ms: 120_000,
+                    ..failed(10, 1, 0, "timed out")
+                },
+            ),
+            // A delay past a u32 of ms is clamped.
+            (
+                Status::DailyLimitReached {
+                    delay: Duration::from_secs(u64::from(u32::MAX)),
+                },
+                SentLastFmStatus {
+                    delay_ms: u32::MAX,
+                    ..text(11, "")
+                },
+            ),
+            (Status::SessionExpired, text(12, "")),
+            (Status::ScrobblesSent, text(13, "")),
+            (
+                Status::ScrobblesIgnored {
+                    count: 2,
+                    reason: IgnoredReason {
+                        code: 1,
+                        text: reason("Artist ignored"),
+                    },
+                },
+                SentLastFmStatus {
+                    code: 1,
+                    count: 2,
+                    ..text(14, "Artist ignored")
+                },
+            ),
+        ];
+        for (state, sent) in cases {
+            assert_eq!(sent_lastfm_status(status(state.clone())), sent, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn lastfm_queue_file_problems_are_sent_beside_the_status() {
+        use crate::lastfm::{QueueLoadProblem, QueueSaveProblem, RuntimeState, Status};
+        let sent = sent_lastfm_status(RuntimeState {
+            status: Status::ScrobblesSent,
+            queue_load_problem: Some(QueueLoadProblem::MovedAside {
+                kept_as: PathBuf::from("/config/lastfm_queue.json.corrupt"),
+            }),
+            queue_save_problem: Some(QueueSaveProblem {
+                path: PathBuf::from("/config/lastfm_queue.json"),
+                reason: "Permission denied (os error 13)".to_string(),
+            }),
+            ..RuntimeState::default()
+        });
+        assert_eq!(
+            sent,
+            SentLastFmStatus {
+                kind: 13,
+                load_problem: 1,
+                load_path: "/config/lastfm_queue.json.corrupt".to_string(),
+                save_failed: 1,
+                save_path: "/config/lastfm_queue.json".to_string(),
+                save_reason: "Permission denied (os error 13)".to_string(),
+                ..SentLastFmStatus::default()
+            }
+        );
+        let sent = sent_lastfm_status(RuntimeState {
+            queue_load_problem: Some(QueueLoadProblem::Unreadable {
+                path: PathBuf::from("/config/lastfm_queue.json"),
+                reason: "Is a directory (os error 21)".to_string(),
+            }),
+            ..RuntimeState::default()
+        });
+        assert_eq!(
+            sent,
+            SentLastFmStatus {
+                load_problem: 2,
+                load_path: "/config/lastfm_queue.json".to_string(),
+                load_reason: "Is a directory (os error 21)".to_string(),
+                ..SentLastFmStatus::default()
+            }
+        );
+    }
+
+    #[test]
+    fn lastfm_status_kinds_are_the_ones_the_qt_decoder_knows() {
+        use super::super::queue_undo::tests::enum_values;
+        let header = include_str!("../../ui/src/BinaryBridgeCodec.h");
+        for (qt_enum, prefix, rust_source, rust_enum) in [
+            (
+                "enum LastFmStatusKind : quint8 {",
+                "LastFmStatus",
+                include_str!("../lastfm/status.rs"),
+                "pub enum StatusKind {",
+            ),
+            (
+                "enum LastFmRequestFailure : quint8 {",
+                "LastFmRequestFailure",
+                include_str!("../lastfm/status.rs"),
+                "pub enum RequestFailureKind {",
+            ),
+            (
+                "enum LastFmQueueLoadProblem : quint8 {",
+                "LastFmQueueLoad",
+                include_str!("../lastfm/status.rs"),
+                "pub enum QueueLoadProblemKind {",
+            ),
+        ] {
+            let qt: Vec<(&str, u8)> = enum_values(header, qt_enum)
+                .into_iter()
+                .map(|(name, value)| (name.strip_prefix(prefix).expect("the prefix"), value))
+                .collect();
+            let rust = enum_values(rust_source, rust_enum);
+            assert_eq!(qt, rust, "{qt_enum}");
+            let (last, _) = rust.last().expect("the kinds");
+            assert!(
+                header.contains(&format!("{prefix}Last = {prefix}{last},")),
+                "the decoder must accept {prefix}{last}"
+            );
+        }
     }
 
     #[test]

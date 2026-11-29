@@ -5,6 +5,7 @@
 #include "CoverImageProvider.h"
 #include "DiagnosticsLog.h"
 #include "FerrousBridgeFfi.h"
+#include "LastFmStatusText.h"
 #include "SpectrogramItem.h"
 #include "SpectrogramViewFollow.h"
 #include "SpectrogramSeekTrace.h"
@@ -7002,7 +7003,9 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         snapshotSignalChanged = true;
     }
 
-    const QString lastFmStatusText = snapshot.lastfm.present ? snapshot.lastfm.statusText : m_lastFmStatusText;
+    // Worded here, from the kind and values the backend sends.
+    const QString lastFmStatusText =
+        snapshot.lastfm.present ? ::lastFmStatusText(snapshot.lastfm.status) : m_lastFmStatusText;
     if (m_lastFmStatusText != lastFmStatusText) {
         m_lastFmStatusText = lastFmStatusText;
         changed = true;

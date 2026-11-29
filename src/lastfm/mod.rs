@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod queue_file;
+mod status;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -12,6 +13,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use queue_file::LoadOutcome;
+pub use status::{
+    IgnoredReason, QueueLoadProblem, QueueLoadProblemKind, QueueSaveProblem, RequestFailure,
+    RequestFailureKind, Status, StatusKind,
+};
 
 use crate::frontend_bridge::{log_info, log_undelivered, log_warning, BridgeError, ErrorCategory};
 use crate::save_cause::SaveProblem;
@@ -72,7 +77,14 @@ pub struct RuntimeState {
     /// Last.fm for the first time. A scrobble waits once a send of it
     /// failed or was held back, or when it cannot be sent at once.
     pub waiting_scrobble_count: usize,
-    pub status_text: String,
+    /// The latest thing the service did or failed to do, which the UI
+    /// words.
+    pub status: Status,
+    /// Why the queue file could not be read at startup; shown for the
+    /// session.
+    pub queue_load_problem: Option<QueueLoadProblem>,
+    /// Why the queue could not be saved, until a save succeeds.
+    pub queue_save_problem: Option<QueueSaveProblem>,
     pub auth_url: String,
     /// Whether queued scrobbles exist only in memory, because the queue
     /// file could not be read or saved, so quitting would lose them.
@@ -82,7 +94,7 @@ pub struct RuntimeState {
     /// matches [`Handle::scrobbles_sent`] unless one waits behind a request.
     pub scrobbles_received: u64,
     /// What went wrong since the previous state, for the user. The status
-    /// text shows the latest; these are shown once each.
+    /// shows the latest; these are shown once each.
     pub problems: Vec<Problem>,
     /// What became of the most recent [`Command::QueueScrobble`].
     pub latest_scrobble: Option<LatestScrobble>,
@@ -208,7 +220,8 @@ pub enum ShutdownOutcome {
 
 #[derive(Debug, Clone)]
 pub enum Event {
-    State(RuntimeState),
+    /// Boxed, as the state is many times the size of the other events.
+    State(Box<RuntimeState>),
     /// The answer to [`Command::SaveForQuit`] with that request ID: why
     /// the scrobbles quitting would lose are not saved, if the queue still
     /// could not be saved.
@@ -589,7 +602,7 @@ struct Service {
     /// See [`ServiceBackends::now_utc`].
     now_utc: fn() -> i64,
     /// Problem found while loading the queue file, shown for the session.
-    queue_load_notice: Option<String>,
+    queue_load_notice: Option<QueueLoadProblem>,
     /// Why the queue file could not be read at startup. Saving stays off
     /// while this is set, so that a file that may still hold scrobbles is
     /// not replaced, and every queued scrobble exists only in memory.
@@ -639,7 +652,6 @@ enum RequestError {
         error: String,
         retry_after: Option<Duration>,
     },
-    Keyring(String),
 }
 
 /// What Last.fm answered for the scrobbles sent since a temporary failure.
@@ -662,7 +674,7 @@ struct Hold {
 struct IgnoredScrobbles {
     count: usize,
     /// Reason given for the first ignored entry.
-    reason: Option<String>,
+    reason: Option<IgnoredReason>,
 }
 
 /// What Last.fm did with each entry of an accepted scrobble batch.
@@ -673,11 +685,11 @@ struct ScrobbleOutcome {
     deferred: Vec<bool>,
     /// Per entry, in request order: why Last.fm ignored it for good, if it
     /// did.
-    ignored_reasons: Vec<Option<String>>,
+    ignored_reasons: Vec<Option<IgnoredReason>>,
     /// Entries Last.fm ignored permanently.
     ignored: usize,
     /// Reason given for the first ignored entry.
-    ignored_reason: Option<String>,
+    ignored_reason: Option<IgnoredReason>,
 }
 
 #[must_use]
@@ -839,10 +851,10 @@ impl Service {
             state: RuntimeState {
                 enabled: options.initial_enabled,
                 build_configured,
-                status_text: if build_configured {
-                    String::new()
+                status: if build_configured {
+                    Status::None
                 } else {
-                    "Last.fm not configured in this build.".to_string()
+                    Status::NotConfigured
                 },
                 ..RuntimeState::default()
             },
@@ -868,11 +880,8 @@ impl Service {
                     path.display(),
                     moved_to.display()
                 );
-                let notice = format!(
-                    "Saved scrobbles could not be read; the file was kept as {}.",
-                    moved_to.display()
-                );
-                self.report(&notice, true);
+                let notice = QueueLoadProblem::MovedAside { kept_as: moved_to };
+                self.report(&notice.message(), true);
                 self.queue_load_notice = Some(notice);
             }
             LoadOutcome::Unavailable { error } => {
@@ -882,19 +891,18 @@ impl Service {
                 );
                 // Saving now would replace a file that may still hold scrobbles.
                 self.queue_unreadable = Some(error.clone());
-                let notice = format!(
-                    "Saved scrobbles in {} could not be read ({error}). New scrobbles \
-                     are kept in memory only; Ferrous tries to save them again when it quits.",
-                    path.display()
-                );
-                self.report(&notice, false);
+                let notice = QueueLoadProblem::Unreadable {
+                    path,
+                    reason: error,
+                };
+                self.report(&notice.message(), false);
                 self.queue_load_notice = Some(notice);
             }
         }
     }
 
-    /// The state shown in the UI. Queue file problems stay visible above
-    /// later status messages.
+    /// The state shown in the UI. Queue file problems stay visible beside
+    /// later statuses.
     fn published_state(&self) -> RuntimeState {
         let mut state = self.state.clone();
         state.pending_scrobble_count = self.queue.len();
@@ -902,18 +910,11 @@ impl Service {
             .queue
             .len()
             .saturating_sub(usize::from(self.latest_queued && self.latest_on_first_send));
-        state.status_text = [
-            self.queue_load_notice.as_deref(),
-            self.queue_save_error
-                .as_ref()
-                .map(|error| error.message.as_str()),
-            Some(self.state.status_text.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+        state.queue_load_problem.clone_from(&self.queue_load_notice);
+        state.queue_save_problem = self
+            .queue_save_error
+            .as_ref()
+            .map(|error| error.save.clone());
         state.unsaved_scrobbles = self.queue_save_error.is_some()
             || (self.queue_unreadable.is_some() && !self.queue.is_empty());
         state
@@ -926,7 +927,7 @@ impl Service {
         self.log_auth_change();
         let mut state = self.published_state();
         state.problems = std::mem::take(&mut self.problems);
-        if let Err(unsent) = event_tx.send(Event::State(state)) {
+        if let Err(unsent) = event_tx.send(Event::State(Box::new(state))) {
             if let Event::State(state) = unsent.into_inner() {
                 for problem in state.problems {
                     log_undelivered(&problem.into_bridge_error());
@@ -967,10 +968,10 @@ impl Service {
         });
     }
 
-    /// Show `message` as the status, and tell the user about it.
-    fn fail(&mut self, message: String, warning: bool) {
-        self.report(&message, warning);
-        self.state.status_text = message;
+    /// Show `status`, and tell the user about it with `message`.
+    fn fail(&mut self, status: Status, message: &str, warning: bool) {
+        self.report(message, warning);
+        self.state.status = status;
     }
 
     fn handle_command(&mut self, command: Command) {
@@ -1098,7 +1099,7 @@ impl Service {
         }
         let Some(credentials) = self.credentials.as_ref() else {
             self.state.auth_state = AuthState::Error;
-            self.state.status_text = "Last.fm not configured in this build.".to_string();
+            self.state.status = Status::NotConfigured;
             return;
         };
         match request_token(self.transport.as_ref(), credentials) {
@@ -1113,13 +1114,12 @@ impl Service {
                 });
                 self.state.auth_state = AuthState::AwaitingBrowserApproval;
                 self.state.auth_url = auth_url;
-                self.state.status_text =
-                    "Authorize Ferrous in your browser, then click Complete Connection."
-                        .to_string();
+                // The account line asks for the approval.
+                self.state.status = Status::None;
             }
             Err(err) => {
                 self.state.auth_state = AuthState::Error;
-                self.fail(request_error_message(&err), false);
+                self.fail_request(&err, false);
             }
         }
     }
@@ -1130,12 +1130,12 @@ impl Service {
         }
         let Some(credentials) = self.credentials.as_ref() else {
             self.state.auth_state = AuthState::Error;
-            self.state.status_text = "Last.fm not configured in this build.".to_string();
+            self.state.status = Status::NotConfigured;
             return;
         };
         let Some(pending_auth) = self.pending_auth.clone() else {
             self.state.auth_state = AuthState::Error;
-            self.state.status_text = "No Last.fm authorization is pending.".to_string();
+            self.state.status = Status::NoPendingConnection;
             return;
         };
         match request_session(self.transport.as_ref(), credentials, &pending_auth.token) {
@@ -1145,7 +1145,8 @@ impl Service {
                     .store(&session.username, &session.session_key)
                 {
                     self.state.auth_state = AuthState::Error;
-                    self.fail(request_error_message(&RequestError::Keyring(err)), false);
+                    let message = keyring_error_message(&err);
+                    self.fail(Status::SessionKeyNotSaved { reason: err }, &message, false);
                     return;
                 }
                 self.session = Some(session.clone());
@@ -1153,7 +1154,8 @@ impl Service {
                 self.state.username = session.username;
                 self.state.auth_state = AuthState::Connected;
                 self.state.auth_url.clear();
-                self.state.status_text = "Last.fm account connected.".to_string();
+                // The account line tells the account.
+                self.state.status = Status::None;
                 self.retry_attempt = 0;
                 // The user asked for this, so it need not wait for a rate
                 // limit: the queue is sent now.
@@ -1162,7 +1164,7 @@ impl Service {
             }
             Err(err) => {
                 self.state.auth_state = AuthState::Error;
-                self.fail(request_error_message(&err), false);
+                self.fail_request(&err, false);
             }
         }
     }
@@ -1179,7 +1181,7 @@ impl Service {
                 });
                 self.state.username = username;
                 self.state.auth_state = AuthState::Connected;
-                self.state.status_text.clear();
+                self.state.status = Status::None;
                 self.flush_queue();
             }
             // The log is shared in bug reports, so it never names the
@@ -1192,33 +1194,49 @@ impl Service {
                 );
                 self.state.username = username;
                 self.state.auth_state = AuthState::Disconnected;
-                self.fail("Reconnect Last.fm to resume scrobbling.".to_string(), true);
+                self.fail(
+                    Status::SessionKeyMissing,
+                    "Reconnect Last.fm to resume scrobbling.",
+                    true,
+                );
             }
             Err(err) => {
-                // The keyring's own error may name its entry, the account.
-                let message = request_error_message(&RequestError::Keyring(
-                    keyring_error_without_account(&err, &username),
-                ));
+                // The keyring's own error may name its entry, the account,
+                // and is then described instead.
+                let reason = if keyring_error_names_account(&err, &username) {
+                    String::new()
+                } else {
+                    err
+                };
+                let message = keyring_error_message(if reason.is_empty() {
+                    "the keyring could not give the saved account's session key"
+                } else {
+                    &reason
+                });
                 log_warning(
                     ErrorCategory::LastFm,
                     &format!("The saved account's session key could not be read: {message}"),
                 );
                 self.state.username = username;
                 self.state.auth_state = AuthState::Error;
-                self.fail(message, false);
+                self.fail(Status::SessionKeyUnreadable { reason }, &message, false);
             }
         }
     }
 
     fn disconnect(&mut self, clear_queue: bool) {
-        let mut status_text = "Last.fm disconnected.".to_string();
+        // The account line says it is not connected.
+        let mut status = Status::None;
         if !self.state.username.trim().is_empty() {
             if let Err(err) = self.session_keys.delete(&self.state.username) {
-                status_text = format!(
-                    "Last.fm disconnected, but the session key could not be removed \
-                     from the keyring: {err}"
+                self.report(
+                    &format!(
+                        "Last.fm disconnected, but the session key could not be removed \
+                         from the keyring: {err}"
+                    ),
+                    true,
                 );
-                self.report(&status_text, true);
+                status = Status::SessionKeyNotRemoved { reason: err };
             }
         }
         self.session = None;
@@ -1229,7 +1247,7 @@ impl Service {
         self.state.username.clear();
         self.state.auth_url.clear();
         self.state.auth_state = AuthState::Disconnected;
-        self.state.status_text = status_text;
+        self.state.status = status;
         if clear_queue {
             self.queue.clear();
             self.listed_scrobbles = 0;
@@ -1272,7 +1290,10 @@ impl Service {
                     Some(reason) => format!("Last.fm ignored now playing: {logged} ({reason})."),
                 };
                 log_info(ErrorCategory::LastFm, &result);
-                self.state.status_text = format!("Now playing: {} - {}", track.artist, track.track);
+                self.state.status = Status::NowPlaying {
+                    artist: track.artist.clone(),
+                    title: track.track.clone(),
+                };
                 // Last.fm is reachable again; do not wait for the scheduled retry.
                 if self.retry_due.is_some() {
                     self.flush_queue();
@@ -1299,10 +1320,10 @@ impl Service {
                 };
                 log_warning(ErrorCategory::LastFm, &logged);
                 self.recovering.get_or_insert_with(Answered::default);
-                self.state.status_text = message;
+                self.state.status = Status::RequestFailed(request_failure(&err));
             }
             Err(err) => {
-                self.fail(request_error_message(&err), true);
+                self.fail_request(&err, true);
             }
         }
     }
@@ -1399,7 +1420,11 @@ impl Service {
                     let message =
                         format!("{}. Scrobbles stay queued.", request_error_message(&err));
                     self.set_latest_delivery(ScrobbleDelivery::Failed, &message, true);
-                    self.fail(message, false);
+                    self.fail(
+                        Status::ScrobblesStayQueued(request_failure(&err)),
+                        &message,
+                        false,
+                    );
                     return;
                 }
             }
@@ -1407,9 +1432,9 @@ impl Service {
         self.log_recovery();
         let ignored = std::mem::take(&mut self.flush_ignored);
         match ignored.reason {
-            None => self.state.status_text = "Last.fm scrobble queue flushed.".to_string(),
-            Some(reason) => self.fail(
-                format!(
+            None => self.state.status = Status::ScrobblesSent,
+            Some(reason) => {
+                let message = format!(
                     "Last.fm ignored {} {}: {reason}",
                     ignored.count,
                     if ignored.count == 1 {
@@ -1417,9 +1442,16 @@ impl Service {
                     } else {
                         "scrobbles"
                     }
-                ),
-                true,
-            ),
+                );
+                self.fail(
+                    Status::ScrobblesIgnored {
+                        count: ignored.count,
+                        reason,
+                    },
+                    &message,
+                    true,
+                );
+            }
         }
     }
 
@@ -1440,7 +1472,7 @@ impl Service {
                     true,
                 );
             } else if let Some(reason) = &outcome.ignored_reasons[last] {
-                self.set_latest_delivery(ScrobbleDelivery::Failed, reason, false);
+                self.set_latest_delivery(ScrobbleDelivery::Failed, &reason.to_string(), false);
             } else {
                 self.set_latest_delivery(ScrobbleDelivery::Accepted, "", false);
             }
@@ -1500,7 +1532,8 @@ impl Service {
     }
 
     /// Retry the flush after a temporary failure, `message`, which `error`
-    /// caused if a request failed. The scrobbles stay queued until Last.fm
+    /// caused if a request failed; without one, the daily scrobble limit
+    /// was reached. The scrobbles stay queued until Last.fm
     /// takes them, so the user need not act: the failure is logged, and the
     /// status shows when the next retry is. The retry waits as long as the
     /// reply's `Retry-After` asks, and after a rate limit nothing but what
@@ -1519,9 +1552,17 @@ impl Service {
             });
         }
         self.recovering.get_or_insert_with(Answered::default);
-        let status = format!("{message}; retrying in {}.", describe_delay(delay));
-        log_warning(ErrorCategory::LastFm, &status);
-        self.state.status_text = status;
+        log_warning(
+            ErrorCategory::LastFm,
+            &format!("{message}; retrying in {}.", describe_delay(delay)),
+        );
+        self.state.status = match error {
+            Some(error) => Status::Retrying {
+                failure: request_failure(error),
+                delay,
+            },
+            None => Status::DailyLimitReached { delay },
+        };
     }
 
     /// Hold back requests after a request other than a flush failed with
@@ -1597,7 +1638,16 @@ impl Service {
         self.recovering = None;
         self.state.auth_url.clear();
         self.state.auth_state = AuthState::ReauthRequired;
-        self.fail(message.to_string(), false);
+        self.fail(Status::SessionExpired, message, false);
+    }
+
+    /// Show that a request failed with `error`, and tell the user about it.
+    fn fail_request(&mut self, error: &RequestError, warning: bool) {
+        self.fail(
+            Status::RequestFailed(request_failure(error)),
+            &request_error_message(error),
+            warning,
+        );
     }
 
     /// [`Self::try_save_unsaved_queue`], as the service stops: fails with
@@ -1636,20 +1686,23 @@ impl Service {
     /// the queue file is unreadable. Every change to the queue is saved, so
     /// it differs from the file only then. Fails with why the scrobbles
     /// that exist only in memory still cannot be saved.
-    fn try_save_unsaved_queue(&mut self) -> Result<(), QueueSaveError> {
+    fn try_save_unsaved_queue(&mut self) -> Result<(), UnsavedQueue> {
         if self.queue_unreadable.is_some() {
             self.save_beside_unreadable_queue();
         } else if self.queue_save_error.is_some() {
             self.save_queue();
         }
         let problem = match (&self.queue_unreadable, &self.queue_save_error) {
-            (_, Some(error)) => error.clone(),
+            (_, Some(error)) => UnsavedQueue {
+                message: error.save.message(),
+                problem: error.problem.clone(),
+            },
             (Some(error), None) if !self.queue.is_empty() => {
                 let path = self
                     .queue_path
                     .as_deref()
                     .map_or_else(String::new, |path| path.display().to_string());
-                QueueSaveError {
+                UnsavedQueue {
                     message: format!(
                         "Saved scrobbles in {path} could not be read ({error}), so new ones \
                          were not saved."
@@ -1724,10 +1777,10 @@ impl Service {
 
     fn record_save_error(&mut self, path: &Path, err: &std::io::Error) {
         let error = QueueSaveError {
-            message: format!(
-                "Pending scrobbles could not be saved to {} ({err}).",
-                path.display()
-            ),
+            save: QueueSaveProblem {
+                path: path.to_path_buf(),
+                reason: err.to_string(),
+            },
             problem: SaveProblem::io(
                 err.kind(),
                 format!("failed to save {}: {err}", path.display()),
@@ -1736,18 +1789,30 @@ impl Service {
         // A save that keeps failing the same way is told once, and Recent
         // Issues logs it then; the failures after it are only logged.
         if self.queue_save_error.as_ref() == Some(&error) {
-            log_warning(ErrorCategory::LastFm, &format!("{} Again.", error.message));
+            log_warning(
+                ErrorCategory::LastFm,
+                &format!("{} Again.", error.save.message()),
+            );
         } else {
-            self.report(&error.message, false);
+            self.report(&error.save.message(), false);
         }
         self.queue_save_error = Some(error);
     }
 }
 
-/// Why the queue could not be saved: the message the user is told while
-/// it is not, and what failed, for a save before quitting.
+/// Why the queue could not be saved: what the user is told while it is
+/// not, and what failed, for a save before quitting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct QueueSaveError {
+    save: QueueSaveProblem,
+    problem: SaveProblem,
+}
+
+/// Why scrobbles that exist only in memory still cannot be saved: the
+/// message for the log as the service stops, and what failed, for a save
+/// before quitting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UnsavedQueue {
     message: String,
     problem: SaveProblem,
 }
@@ -1778,25 +1843,19 @@ fn request_token(
         })
 }
 
-/// The keyring's error `error` for the session key of `account`, for the
-/// user and the log, which never name the account: when the error names it,
-/// as a word of its own, a description that does not stands in for it. A
-/// word is a run of letters, digits, `_` and `-`, which a user name is made
-/// of, so the name inside a longer word, such as "in" in "keyring", is not
-/// the account.
-fn keyring_error_without_account(error: &str, account: &str) -> String {
+/// Whether the keyring's error `error` for the session key of `account`
+/// names the account, as a word of its own, so that the user and the log,
+/// which never name it, must be told something else. A word is a run of
+/// letters, digits, `_` and `-`, which a user name is made of, so the name
+/// inside a longer word, such as "in" in "keyring", is not the account.
+fn keyring_error_names_account(error: &str, account: &str) -> bool {
     let in_word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
-    let names_account = !account.is_empty()
+    !account.is_empty()
         && error.match_indices(account).any(|(at, _)| {
             let before = error[..at].chars().next_back();
             let after = error[at + account.len()..].chars().next();
             !before.is_some_and(in_word) && !after.is_some_and(in_word)
-        });
-    if names_account {
-        "the keyring could not give the saved account's session key".to_string()
-    } else {
-        error.to_string()
-    }
+        })
 }
 
 fn request_session(
@@ -1839,7 +1898,7 @@ fn send_now_playing_request(
     credentials: &AppCredentials,
     session: &Session,
     track: &NowPlayingTrack,
-) -> Result<Option<String>, RequestError> {
+) -> Result<Option<IgnoredReason>, RequestError> {
     let album = normalize_album_for_submission(&track.album);
     let mut params = vec![
         ("artist".to_string(), track.artist.clone()),
@@ -1953,9 +2012,13 @@ fn scrobble_outcome(payload: &Value, batch_len: usize) -> Result<ScrobbleOutcome
             LASTFM_IGNORED_DAILY_LIMIT => outcome.deferred[index] = true,
             _ => {
                 outcome.ignored += 1;
-                let reason = ignored_message
-                    .and_then(ignored_reason)
-                    .unwrap_or_else(|| format!("ignore code {code}"));
+                let reason =
+                    ignored_message
+                        .and_then(ignored_reason)
+                        .unwrap_or_else(|| IgnoredReason {
+                            code,
+                            text: String::new(),
+                        });
                 if outcome.ignored_reason.is_none() {
                     outcome.ignored_reason = Some(reason.clone());
                 }
@@ -1968,7 +2031,7 @@ fn scrobble_outcome(payload: &Value, batch_len: usize) -> Result<ScrobbleOutcome
 
 /// Why Last.fm ignored a scrobble or a now-playing update, from its
 /// `ignoredMessage`; `None` for one it accepted, with code 0.
-fn ignored_reason(ignored_message: &Value) -> Option<String> {
+fn ignored_reason(ignored_message: &Value) -> Option<IgnoredReason> {
     let code = ignored_message.get("code").and_then(json_integer)?;
     if code == 0 {
         return None;
@@ -1976,9 +2039,8 @@ fn ignored_reason(ignored_message: &Value) -> Option<String> {
     let text = ignored_message
         .get("#text")
         .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty());
-    Some(text.map_or_else(|| format!("ignore code {code}"), ToString::to_string))
+        .map_or_else(String::new, |text| text.trim().to_string());
+    Some(IgnoredReason { code, text })
 }
 
 /// `artist – title`, as the diagnostics log names a track.
@@ -2282,7 +2344,6 @@ fn is_transient(error: &RequestError) -> bool {
                 | LASTFM_ERROR_TEMPORARY
                 | LASTFM_ERROR_RATE_LIMIT
         ),
-        RequestError::Keyring(_) => false,
     }
 }
 
@@ -2301,7 +2362,30 @@ fn request_error_message(error: &RequestError) -> String {
         RequestError::UnreadableReply { status, error, .. } => {
             format!("Last.fm response error: could not read the reply (HTTP {status}): {error}")
         }
-        RequestError::Keyring(message) => format!("Last.fm keyring error: {message}"),
+    }
+}
+
+/// The message Recent Issues shows for the keyring's error `error`.
+fn keyring_error_message(error: &str) -> String {
+    format!("Last.fm keyring error: {error}")
+}
+
+/// `error` as the status tells it.
+fn request_failure(error: &RequestError) -> RequestFailure {
+    match error {
+        RequestError::Transport(reason) => RequestFailure::Unreachable {
+            reason: reason.clone(),
+        },
+        RequestError::Http { status, .. } => RequestFailure::HttpError { status: *status },
+        RequestError::Api { code, message, .. } => RequestFailure::ApiError {
+            code: *code,
+            message: message.clone(),
+        },
+        RequestError::InvalidResponse(_) => RequestFailure::InvalidReply,
+        RequestError::UnreadableReply { status, error, .. } => RequestFailure::UnreadableReply {
+            status: *status,
+            reason: error.clone(),
+        },
     }
 }
 
@@ -2772,6 +2856,7 @@ mod tests {
             ),
         ];
         for (name, failure) in cases {
+            test_log::clear();
             let transport = ScriptedTransport::with_replies([failure]);
             let mut service = connected_service(&transport, None, entries(0..3));
 
@@ -2784,9 +2869,9 @@ mod tests {
             let state = service.published_state();
             assert_eq!(state.pending_scrobble_count, 3, "{name}");
             assert!(
-                state.status_text.contains("retrying in"),
-                "{name}: {}",
-                state.status_text
+                matches!(state.status, Status::Retrying { .. }),
+                "{name}: {:?}",
+                state.status
             );
             // Recent Issues is not told; the diagnostics log is.
             assert!(
@@ -2794,10 +2879,11 @@ mod tests {
                 "{name}: {:?}",
                 service.problems
             );
-            let logged = format!("[ferrous] [lastfm] warning: {}", state.status_text);
             assert!(
-                !test_log::lines_containing(&logged).is_empty(),
-                "{name}: {logged}"
+                test_log::lines_containing("[ferrous] [lastfm] warning: ")
+                    .iter()
+                    .any(|line| line.contains("; retrying in ")),
+                "{name}"
             );
         }
     }
@@ -2945,10 +3031,14 @@ mod tests {
         let due = service.retry_due.expect("a retry");
         assert!(due >= Instant::now() + Duration::from_secs(110));
         assert_eq!(service.hold.as_ref().map(|hold| hold.until), Some(due));
-        assert!(service
-            .published_state()
-            .status_text
-            .contains("retrying in 2 min"));
+        assert!(
+            matches!(
+                service.published_state().status,
+                Status::Retrying { delay, .. } if delay == Duration::from_secs(120)
+            ),
+            "{:?}",
+            service.published_state().status
+        );
 
         // A new scrobble queues behind the wait, and neither it, a flush, a
         // resume nor a now-playing update sends anything.
@@ -3003,7 +3093,7 @@ mod tests {
         event_rx
             .try_iter()
             .filter_map(|event| match event {
-                Event::State(state) => Some(state),
+                Event::State(state) => Some(*state),
                 _ => None,
             })
             .collect()
@@ -3207,6 +3297,99 @@ mod tests {
                 assert!(!line.contains(secret), "{secret} in {line}");
             }
         }
+    }
+
+    /// Each step of the account tells its status as a kind and its values,
+    /// never as a sentence; the account line tells the rest.
+    #[test]
+    fn each_account_step_tells_its_status() {
+        let options = || ServiceOptions {
+            queue_path: None,
+            initial_enabled: true,
+        };
+        // A build without Last.fm.
+        let transport = ScriptedTransport::default();
+        let mut service = Service::new(
+            options(),
+            ServiceBackends {
+                credentials: None,
+                ..backends(&transport, MemorySessionKeys::default())
+            },
+        );
+        assert_eq!(service.published_state().status, Status::NotConfigured);
+        service.handle_command(Command::BeginDesktopAuth);
+        assert_eq!(service.published_state().status, Status::NotConfigured);
+
+        // Connecting: the account line asks for the approval and tells the
+        // account, so the status is empty.
+        let transport = ScriptedTransport::with_replies([
+            reply(200, r#"{"token":"token"}"#),
+            reply(200, r#"{"session":{"name":"tester","key":"key"}}"#),
+            reply(200, r#"{"nowplaying":{}}"#),
+            reply(403, r#"{"error":9,"message":"Invalid session key"}"#),
+        ]);
+        let mut service = Service::new(
+            options(),
+            backends(&transport, MemorySessionKeys::default()),
+        );
+        assert_eq!(service.published_state().status, Status::None);
+        service.handle_command(Command::CompleteDesktopAuth);
+        assert_eq!(service.state.status, Status::NoPendingConnection);
+        service.handle_command(Command::BeginDesktopAuth);
+        assert_eq!(service.state.status, Status::None);
+        service.handle_command(Command::CompleteDesktopAuth);
+        assert_eq!(service.state.auth_state, AuthState::Connected);
+        assert_eq!(service.state.status, Status::None);
+        service.handle_command(Command::SendNowPlaying(now_playing_track()));
+        assert_eq!(
+            service.state.status,
+            Status::NowPlaying {
+                artist: "Artist 0".to_string(),
+                title: "Track 0".to_string()
+            }
+        );
+        service.handle_command(Command::SendNowPlaying(now_playing_track()));
+        assert_eq!(service.state.status, Status::SessionExpired);
+        service.handle_command(Command::Disconnect { clear_queue: false });
+        assert_eq!(service.state.status, Status::None);
+
+        // The keyring refuses the session key, then to remove it.
+        let transport = ScriptedTransport::with_replies([
+            reply(200, r#"{"token":"token"}"#),
+            reply(200, r#"{"session":{"name":"tester","key":"key"}}"#),
+        ]);
+        let mut service = Service::new(
+            options(),
+            backends(&transport, MemorySessionKeys::failing("keyring locked")),
+        );
+        service.handle_command(Command::BeginDesktopAuth);
+        service.handle_command(Command::CompleteDesktopAuth);
+        assert_eq!(
+            service.state.status,
+            Status::SessionKeyNotSaved {
+                reason: "keyring locked".to_string()
+            }
+        );
+        service.state.username = "tester".to_string();
+        service.handle_command(Command::Disconnect { clear_queue: false });
+        assert_eq!(
+            service.state.status,
+            Status::SessionKeyNotRemoved {
+                reason: "keyring locked".to_string()
+            }
+        );
+
+        // A saved account without its session key.
+        let mut service = Service::new(
+            options(),
+            backends(&transport, MemorySessionKeys::default()),
+        );
+        service.handle_command(Command::LoadStoredSession {
+            username: "tester".to_string(),
+        });
+        assert_eq!(service.state.status, Status::SessionKeyMissing);
+        // Recent Issues still tells the user what to do.
+        assert_eq!(service.problems.len(), 1, "{:?}", service.problems);
     }
 
     #[test]
@@ -3421,8 +3604,10 @@ mod tests {
         assert!(service.problems.is_empty(), "{:?}", service.problems);
         // The status shows the latest; the log has both.
         assert_eq!(
-            service.published_state().status_text,
-            "Last.fm transport error: timed out"
+            service.published_state().status,
+            Status::RequestFailed(RequestFailure::Unreachable {
+                reason: "timed out".to_string()
+            })
         );
         for message in [
             "Last.fm HTTP error 502",
@@ -3828,9 +4013,13 @@ mod tests {
             assert_eq!(scrobble_requests(&transport).len(), 1, "code {code}");
             assert_eq!(service.queue, entries(0..120), "code {code}");
             assert!(service.retry_due.is_none(), "code {code}");
-            let status = service.published_state().status_text;
-            assert!(status.contains(message), "{status}");
-            assert!(status.contains("Scrobbles stay queued"), "{status}");
+            assert_eq!(
+                service.published_state().status,
+                Status::ScrobblesStayQueued(RequestFailure::ApiError {
+                    code,
+                    message: message.to_string()
+                })
+            );
         }
     }
 
@@ -3867,10 +4056,12 @@ mod tests {
         assert_eq!(read_queue_file(&queue_path), vec![entry(2)]);
         assert!(service.retry_due.is_some());
         assert!(service.problems.is_empty(), "{:?}", service.problems);
-        assert!(service
-            .published_state()
-            .status_text
-            .contains("daily scrobble limit"));
+        assert_eq!(
+            service.published_state().status,
+            Status::DailyLimitReached {
+                delay: RetryPolicy::DEFAULT.initial
+            }
+        );
     }
 
     #[test]
@@ -3883,8 +4074,14 @@ mod tests {
         assert!(service.queue.is_empty());
         assert!(service.retry_due.is_none());
         assert_eq!(
-            service.published_state().status_text,
-            "Last.fm ignored 1 scrobble: Ignored for testing"
+            service.published_state().status,
+            Status::ScrobblesIgnored {
+                count: 1,
+                reason: IgnoredReason {
+                    code: 3,
+                    text: "Ignored for testing".to_string()
+                }
+            }
         );
     }
 
@@ -3921,10 +4118,7 @@ mod tests {
         assert!(service.queue.is_empty());
         assert!(!queue_path.exists());
         assert!(service.retry_due.is_none());
-        assert_eq!(
-            service.published_state().status_text,
-            "Last.fm scrobble queue flushed."
-        );
+        assert_eq!(service.published_state().status, Status::ScrobblesSent);
     }
 
     #[test]
@@ -3951,10 +4145,14 @@ mod tests {
         let due = service.retry_due.expect("retry scheduled");
         assert_eq!(service.retry_attempt, 2);
         assert!(due >= Instant::now() + Duration::from_secs(50));
-        assert!(service
-            .published_state()
-            .status_text
-            .contains("retrying in 60 s"));
+        assert!(
+            matches!(
+                service.published_state().status,
+                Status::Retrying { delay, .. } if delay == Duration::from_secs(60)
+            ),
+            "{:?}",
+            service.published_state().status
+        );
 
         service.handle_command(Command::Flush);
         assert!(service.queue.is_empty());
@@ -3986,7 +4184,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut flushed = false;
         while let Ok(Event::State(state)) = events.recv_deadline(deadline) {
-            if state.status_text == "Last.fm scrobble queue flushed." {
+            if state.status == Status::ScrobblesSent {
                 assert_eq!(state.pending_scrobble_count, 0);
                 flushed = true;
                 break;
@@ -4186,10 +4384,12 @@ mod tests {
         let kept = dir.join("lastfm_queue.json.corrupt");
         assert!(service.queue.is_empty());
         assert_eq!(fs::read(&kept).expect("kept copy"), truncated);
-        assert!(service
-            .published_state()
-            .status_text
-            .contains("could not be read"));
+        assert_eq!(
+            service.published_state().queue_load_problem,
+            Some(QueueLoadProblem::MovedAside {
+                kept_as: kept.clone()
+            })
+        );
 
         service.handle_command(Command::QueueScrobble(entry(1)));
         assert_eq!(read_queue_file(&queue_path), vec![entry(1)]);
@@ -4231,9 +4431,13 @@ mod tests {
         let state = service.published_state();
         assert_eq!(state.pending_scrobble_count, 1);
         assert!(
-            state.status_text.contains("could not be read"),
-            "{}",
-            state.status_text
+            matches!(
+                &state.queue_load_problem,
+                Some(QueueLoadProblem::Unreadable { path, reason })
+                    if *path == queue_path && !reason.is_empty()
+            ),
+            "{:?}",
+            state.queue_load_problem
         );
         assert!(queue_path.is_dir());
         assert_eq!(
@@ -4261,9 +4465,13 @@ mod tests {
         let state = service.published_state();
         assert_eq!(state.pending_scrobble_count, 1);
         assert!(
-            state.status_text.contains("could not be saved"),
-            "{}",
-            state.status_text
+            matches!(
+                &state.queue_save_problem,
+                Some(QueueSaveProblem { path, reason })
+                    if *path == blocker.join("lastfm_queue.json") && !reason.is_empty()
+            ),
+            "{:?}",
+            state.queue_save_problem
         );
         // Recent Issues is told, and logs it; the service logs nothing of
         // its own for it.
@@ -4362,7 +4570,12 @@ mod tests {
         )));
         assert_eq!(failing.auth_state, AuthState::Error);
         // The keyring's error named the account, so it is described.
-        assert!(failing.status_text.contains("the keyring could not give"));
+        assert_eq!(
+            failing.status,
+            Status::SessionKeyUnreadable {
+                reason: String::new()
+            }
+        );
 
         // The log tells both, without the account's name.
         let logged = test_log::lines_containing("[ferrous] [lastfm] warning: ");
@@ -4387,22 +4600,28 @@ mod tests {
             service.state
         };
         let locked = load_short(MemorySessionKeys::failing("keyring locked"));
-        assert_eq!(locked.status_text, "Last.fm keyring error: keyring locked");
+        assert_eq!(
+            locked.status,
+            Status::SessionKeyUnreadable {
+                reason: "keyring locked".to_string()
+            }
+        );
         test_log::clear();
         let named = load_short(MemorySessionKeys::failing(
             "no entry ferrous.lastfm/in in the login keyring",
         ));
         assert_eq!(
-            named.status_text,
-            "Last.fm keyring error: the keyring could not give the saved account's session key"
+            named.status,
+            Status::SessionKeyUnreadable {
+                reason: String::new()
+            }
         );
         assert_eq!(
             test_log::lines_containing("could not be read: "),
-            [format!(
+            [
                 "[ferrous] [lastfm] warning: The saved account's session key could not be read: \
-                 {}",
-                named.status_text
-            )]
+              Last.fm keyring error: the keyring could not give the saved account's session key"
+            ]
         );
     }
 
@@ -4547,8 +4766,17 @@ mod tests {
 
             assert_eq!(service.queue, entries(0..3), "{name}");
             assert!(service.retry_due.is_some(), "{name}");
-            let status = service.published_state().status_text;
-            assert!(status.contains("response error"), "{name}: {status}");
+            assert!(
+                matches!(
+                    service.published_state().status,
+                    Status::Retrying {
+                        failure: RequestFailure::InvalidReply,
+                        ..
+                    }
+                ),
+                "{name}: {:?}",
+                service.published_state().status
+            );
         }
 
         // Counts that agree with the results are accepted.
@@ -4634,7 +4862,7 @@ mod tests {
         event_rx
             .try_iter()
             .filter_map(|event| match event {
-                Event::State(state) => Some(state),
+                Event::State(state) => Some(*state),
                 Event::SavedForQuit { .. } => None,
             })
             .collect()
@@ -4691,8 +4919,8 @@ mod tests {
         // Handled after the flush, the new scrobble would need a fourth batch.
         assert_eq!(sizes, vec![50, 50, 21]);
         assert_eq!(
-            states.last().map(|state| state.status_text.as_str()),
-            Some("Last.fm scrobble queue flushed.")
+            states.last().map(|state| &state.status),
+            Some(&Status::ScrobblesSent)
         );
         assert_eq!(done_rx.try_recv(), Ok(Ok(())));
         assert!(!queue_path.exists());
@@ -4821,10 +5049,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !matches!(
             events.recv_deadline(deadline).expect("state"),
-            Event::State(RuntimeState {
-                unsaved_scrobbles: true,
-                ..
-            })
+            Event::State(state) if state.unsaved_scrobbles
         ) {}
         // The user frees the folder, then retries quitting.
         fs::remove_file(&config_dir).expect("remove blocking file");
@@ -4896,12 +5121,15 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut offline = false;
         while let Ok(Event::State(state)) = events.recv_deadline(deadline) {
-            if state.status_text.contains("retrying in") {
+            if matches!(state.status, Status::Retrying { .. }) {
                 // Saving stays visibly off.
                 assert!(
-                    state.status_text.contains("could not be read"),
-                    "{}",
-                    state.status_text
+                    matches!(
+                        state.queue_load_problem,
+                        Some(QueueLoadProblem::Unreadable { .. })
+                    ),
+                    "{:?}",
+                    state.queue_load_problem
                 );
                 assert_eq!(state.pending_scrobble_count, 1);
                 offline = true;

@@ -2540,7 +2540,7 @@ impl BridgeLoopRuntime {
         match event {
             LastFmEvent::State(runtime) => {
                 let urgency =
-                    process_lastfm_state(runtime, &mut self.state, &mut self.flags, event_tx);
+                    process_lastfm_state(*runtime, &mut self.state, &mut self.flags, event_tx);
                 if urgency.is_pending() {
                     self.flags.session_dirty = true;
                 }
@@ -4101,10 +4101,10 @@ mod tests {
     }
 
     fn lastfm_connected_as(username: &str) -> LastFmEvent {
-        LastFmEvent::State(crate::lastfm::RuntimeState {
+        LastFmEvent::State(Box::new(crate::lastfm::RuntimeState {
             username: username.to_string(),
             ..crate::lastfm::RuntimeState::default()
-        })
+        }))
     }
 
     #[test]
@@ -4876,7 +4876,7 @@ mod tests {
             ..runtime.state.lastfm.clone()
         };
         runtime.handle_wake(
-            BridgeLoopWake::LastFm(LastFmEvent::State(received)),
+            BridgeLoopWake::LastFm(LastFmEvent::State(Box::new(received))),
             &event_tx,
         );
         runtime.handle_wake(
@@ -4970,7 +4970,7 @@ mod tests {
         cut_off_workers(&mut runtime, &[]);
         let (event_tx, event_rx) = event_channel();
         let state = LastFmRuntimeState {
-            status_text: "Last.fm session expired.".to_string(),
+            status: crate::lastfm::Status::SessionExpired,
             problems: vec![
                 crate::lastfm::Problem {
                     message: "Last.fm session expired.".to_string(),
@@ -4983,7 +4983,10 @@ mod tests {
             ],
             ..LastFmRuntimeState::default()
         };
-        runtime.handle_wake(BridgeLoopWake::LastFm(LastFmEvent::State(state)), &event_tx);
+        runtime.handle_wake(
+            BridgeLoopWake::LastFm(LastFmEvent::State(Box::new(state))),
+            &event_tx,
+        );
 
         let errors: Vec<BridgeError> = event_rx
             .try_iter()
@@ -5004,7 +5007,10 @@ mod tests {
         );
         // The bridge keeps the state without them, so they are not sent again.
         assert!(runtime.state.lastfm.problems.is_empty());
-        assert_eq!(runtime.state.lastfm.status_text, "Last.fm session expired.");
+        assert_eq!(
+            runtime.state.lastfm.status,
+            crate::lastfm::Status::SessionExpired
+        );
     }
 
     #[test]

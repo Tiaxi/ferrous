@@ -244,6 +244,9 @@ private slots:
     void stretchShortTracksSettingIsSentAndDecodedAsTheBackendHasIt();
     void lastFmScrobbleIndicatorIsDecodedAsTheBackendSendsIt();
     void lastFmScrobbleIndicatorFollowsSnapshotsAndPausingIsSent();
+    void lastFmStatusIsDecodedAsTheBackendSendsIt();
+    void lastFmStatusIsWordedForEachKind();
+    void lastFmQueueFileProblemsAreWordedBeforeTheStatus();
     void queueColumnWidthsKeepTheNewestWhileAcksAreLate();
     void keyboardShortcutsAreSentAsTheBackendReadsThem();
     void keyboardShortcutsAreDecodedFromTheSettingsWithinTheirBounds();
@@ -2566,10 +2569,29 @@ void BridgeClientTest::stretchShortTracksSettingIsSentAndDecodedAsTheBackendHasI
 
 namespace {
 
-// The Last.fm section as the backend lays it out, with 4 scrobbles
-// dropped; without `indicator`, as older backends send it.
+// Last.fm's status as the backend lays it out: see push_lastfm_status in
+// src/frontend_bridge/ffi.rs.
+struct LastFmStatusFields {
+    quint8 kind{0};
+    quint8 failure{0};
+    qint32 code{0};
+    quint32 count{0};
+    quint32 delayMs{0};
+    QByteArray text;
+    QByteArray title;
+    quint8 queueLoadProblem{0};
+    QByteArray queueLoadPath;
+    QByteArray queueLoadReason;
+    quint8 queueSaveFailed{0};
+    QByteArray queueSavePath;
+    QByteArray queueSaveReason;
+};
+
+// The Last.fm section as the backend lays it out, with `status` and 4
+// scrobbles dropped; without `indicator`, as older backends send it.
 QByteArray lastFmSectionPayload(bool indicator, quint8 paused, quint8 state, quint8 ineligibility,
-                                quint32 listenedMs, quint32 thresholdMs, const QByteArray &message) {
+                                quint32 listenedMs, quint32 thresholdMs, const QByteArray &message,
+                                const LastFmStatusFields &status = {}) {
     QByteArray payload;
     QDataStream out(&payload, QIODevice::WriteOnly);
     out.setByteOrder(QDataStream::LittleEndian);
@@ -2579,7 +2601,15 @@ QByteArray lastFmSectionPayload(bool indicator, quint8 paused, quint8 state, qui
     };
     out << quint8(1) << quint8(1) << quint8(2) << quint32(3);
     string("tester");
-    string("Connected");
+    out << status.kind << status.failure << status.code << status.count << status.delayMs;
+    string(status.text);
+    string(status.title);
+    out << status.queueLoadProblem;
+    string(status.queueLoadPath);
+    string(status.queueLoadReason);
+    out << status.queueSaveFailed;
+    string(status.queueSavePath);
+    string(status.queueSaveReason);
     string("");
     if (indicator) {
         out << paused << state << ineligibility << listenedMs << thresholdMs;
@@ -2587,6 +2617,20 @@ QByteArray lastFmSectionPayload(bool indicator, quint8 paused, quint8 state, qui
         out << quint32(4);
     }
     return payload;
+}
+
+// The status line `client` words for `status`, sent in a snapshot.
+QString wordedLastFmStatus(BridgeClient &client, const LastFmStatusFields &status) {
+    BinaryBridgeCodec::DecodedSnapshot decoded;
+    QString error;
+    if (!BinaryBridgeCodec::decodeSnapshotPacket(
+            packetWithSection(BinaryBridgeCodec::SectionLastFm,
+                              lastFmSectionPayload(true, 0, 0, 0, 0, 0, "", status)),
+            &decoded, &error)) {
+        return QStringLiteral("<undecodable: %1>").arg(error);
+    }
+    client.processBinarySnapshot(decoded);
+    return client.lastFmStatusText();
 }
 
 } // namespace
@@ -2736,6 +2780,197 @@ void BridgeClientTest::lastFmScrobbleIndicatorFollowsSnapshotsAndPausingIsSent()
     client.processBinarySnapshot(playbackOnly);
     QCOMPARE(client.lastFmScrobbleState(), int(BinaryBridgeCodec::ScrobbleStateFailed));
     QCOMPARE(client.lastFmDroppedScrobbleCount(), 3);
+}
+
+void BridgeClientTest::lastFmStatusIsDecodedAsTheBackendSendsIt() {
+    LastFmStatusFields status;
+    status.kind = BinaryBridgeCodec::LastFmStatusRetrying;
+    status.failure = BinaryBridgeCodec::LastFmRequestFailureUnreadableReply;
+    status.code = 502;
+    status.count = 7;
+    status.delayMs = 120000;
+    status.text = "connection closed";
+    status.title = "unused";
+    status.queueLoadProblem = BinaryBridgeCodec::LastFmQueueLoadUnreadable;
+    status.queueLoadPath = "/config/lastfm_queue.json";
+    status.queueLoadReason = "Is a directory (os error 21)";
+    status.queueSaveFailed = 1;
+    status.queueSavePath = "/config/lastfm_queue.json";
+    status.queueSaveReason = "Permission denied (os error 13)";
+    BinaryBridgeCodec::DecodedSnapshot decoded;
+    QString error;
+    QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(
+                 packetWithSection(BinaryBridgeCodec::SectionLastFm,
+                                   lastFmSectionPayload(true, 0, 0, 0, 0, 0, "", status)),
+                 &decoded, &error),
+             qPrintable(error));
+    const BinaryBridgeCodec::DecodedLastFmStatus &got = decoded.lastfm.status;
+    QCOMPARE(got.kind, int(BinaryBridgeCodec::LastFmStatusRetrying));
+    QCOMPARE(got.failure, int(BinaryBridgeCodec::LastFmRequestFailureUnreadableReply));
+    QCOMPARE(got.code, 502);
+    QCOMPARE(got.count, quint32(7));
+    QCOMPARE(got.delayMs, quint32(120000));
+    QCOMPARE(got.text, QStringLiteral("connection closed"));
+    QCOMPARE(got.title, QStringLiteral("unused"));
+    QCOMPARE(got.queueLoadProblem, int(BinaryBridgeCodec::LastFmQueueLoadUnreadable));
+    QCOMPARE(got.queueLoadPath, QStringLiteral("/config/lastfm_queue.json"));
+    QCOMPARE(got.queueLoadReason, QStringLiteral("Is a directory (os error 21)"));
+    QVERIFY(got.queueSaveFailed);
+    QCOMPARE(got.queueSavePath, QStringLiteral("/config/lastfm_queue.json"));
+    QCOMPARE(got.queueSaveReason, QStringLiteral("Permission denied (os error 13)"));
+    // The fields after the status are where they were.
+    QCOMPARE(decoded.lastfm.username, QStringLiteral("tester"));
+    QCOMPARE(decoded.lastfm.authUrl, QString());
+    QCOMPARE(decoded.lastfm.droppedScrobbleCount, quint32(4));
+
+    // A kind the decoder doesn't know is refused, whichever it is.
+    const auto refused = [](LastFmStatusFields fields) {
+        BinaryBridgeCodec::DecodedSnapshot snapshot;
+        QString ignored;
+        return !BinaryBridgeCodec::decodeSnapshotPacket(
+            packetWithSection(BinaryBridgeCodec::SectionLastFm,
+                              lastFmSectionPayload(true, 0, 0, 0, 0, 0, "", fields)),
+            &snapshot, &ignored);
+    };
+    LastFmStatusFields past;
+    past.kind = BinaryBridgeCodec::LastFmStatusLast + 1;
+    QVERIFY(refused(past));
+    past = {};
+    past.failure = BinaryBridgeCodec::LastFmRequestFailureLast + 1;
+    QVERIFY(refused(past));
+    past = {};
+    past.queueLoadProblem = BinaryBridgeCodec::LastFmQueueLoadLast + 1;
+    QVERIFY(refused(past));
+    past = {};
+    past.queueSaveFailed = 2;
+    QVERIFY(refused(past));
+    past = {};
+    past.kind = BinaryBridgeCodec::LastFmStatusLast;
+    QVERIFY(!refused(past));
+}
+
+void BridgeClientTest::lastFmStatusIsWordedForEachKind() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    const auto status = [](quint8 kind, const QByteArray &text = {}) {
+        LastFmStatusFields fields;
+        fields.kind = kind;
+        fields.text = text;
+        return fields;
+    };
+    const auto failed = [](quint8 kind, quint8 failure, qint32 code, const QByteArray &text = {},
+                           quint32 delayMs = 0) {
+        LastFmStatusFields fields;
+        fields.kind = kind;
+        fields.failure = failure;
+        fields.code = code;
+        fields.text = text;
+        fields.delayMs = delayMs;
+        return fields;
+    };
+    using namespace BinaryBridgeCodec;
+
+    QCOMPARE(wordedLastFmStatus(client, status(LastFmStatusNone)), QString());
+    QCOMPARE(wordedLastFmStatus(client, status(LastFmStatusNotConfigured)),
+             QStringLiteral("Last.fm isn’t available in this build."));
+    QCOMPARE(wordedLastFmStatus(client, status(LastFmStatusNoPendingConnection)),
+             QStringLiteral("There’s no connection to complete. Connect again."));
+    QCOMPARE(wordedLastFmStatus(client, status(LastFmStatusSessionKeyMissing)),
+             QStringLiteral("The keyring has no session key for this account. Reconnect to resume scrobbling."));
+    QCOMPARE(wordedLastFmStatus(client, status(LastFmStatusSessionKeyUnreadable, "keyring locked")),
+             QStringLiteral("Couldn’t read this account’s session key from the keyring: keyring locked"));
+    // Without the keyring's reason, which would have named the account.
+    QCOMPARE(wordedLastFmStatus(client, status(LastFmStatusSessionKeyUnreadable)),
+             QStringLiteral("Couldn’t read this account’s session key from the keyring."));
+    QCOMPARE(wordedLastFmStatus(client, status(LastFmStatusSessionKeyNotSaved, "no keyring")),
+             QStringLiteral("Couldn’t save the session key in the keyring: no keyring"));
+    QCOMPARE(wordedLastFmStatus(client, status(LastFmStatusSessionKeyNotRemoved, "keyring locked")),
+             QStringLiteral("Disconnected, but couldn’t remove the session key from the keyring: keyring locked"));
+    LastFmStatusFields nowPlaying = status(LastFmStatusNowPlaying, "Artist");
+    nowPlaying.title = "Title";
+    QCOMPARE(wordedLastFmStatus(client, nowPlaying), QStringLiteral("Now playing: Artist – Title"));
+
+    // Each failure of a request, as it is told.
+    QCOMPARE(wordedLastFmStatus(client, failed(LastFmStatusRequestFailed, LastFmRequestFailureUnreachable, 0,
+                                               "timed out")),
+             QStringLiteral("Couldn’t reach Last.fm: timed out"));
+    QCOMPARE(wordedLastFmStatus(client, failed(LastFmStatusRequestFailed, LastFmRequestFailureHttpError, 1502)),
+             QStringLiteral("Last.fm answered with HTTP error 1502"));
+    QCOMPARE(wordedLastFmStatus(client, failed(LastFmStatusRequestFailed, LastFmRequestFailureApiError, 10,
+                                               "Invalid API key")),
+             QStringLiteral("Last.fm reported error 10: Invalid API key"));
+    QCOMPARE(wordedLastFmStatus(client, failed(LastFmStatusRequestFailed, LastFmRequestFailureInvalidReply, 0)),
+             QStringLiteral("Last.fm sent a reply that Ferrous couldn’t understand"));
+    QCOMPARE(wordedLastFmStatus(client, failed(LastFmStatusRequestFailed, LastFmRequestFailureUnreadableReply,
+                                               200, "connection closed")),
+             QStringLiteral("Couldn’t read Last.fm’s reply (HTTP 200): connection closed"));
+    QCOMPARE(wordedLastFmStatus(client, failed(LastFmStatusScrobblesStayQueued, LastFmRequestFailureApiError, 6,
+                                               "Invalid parameters")),
+             QStringLiteral("Last.fm reported error 6: Invalid parameters. The scrobbles stay queued."));
+
+    // The retry is in seconds below two minutes, and in minutes from them.
+    QCOMPARE(wordedLastFmStatus(client, failed(LastFmStatusRetrying, LastFmRequestFailureHttpError, 502, {},
+                                               30000)),
+             QStringLiteral("Last.fm answered with HTTP error 502; trying again in 30 seconds."));
+    QCOMPARE(wordedLastFmStatus(client, failed(LastFmStatusRetrying, LastFmRequestFailureUnreachable, 0,
+                                               "timed out", 120000)),
+             QStringLiteral("Couldn’t reach Last.fm: timed out; trying again in 2 minutes."));
+    // Below a second, it still says one.
+    QCOMPARE(wordedLastFmStatus(client, failed(LastFmStatusRetrying, LastFmRequestFailureInvalidReply, 0, {}, 5)),
+             QStringLiteral("Last.fm sent a reply that Ferrous couldn’t understand; trying again in 1 second."));
+    LastFmStatusFields dailyLimit = status(LastFmStatusDailyLimitReached);
+    dailyLimit.delayMs = 60000;
+    QCOMPARE(wordedLastFmStatus(client, dailyLimit),
+             QStringLiteral("Last.fm’s daily scrobble limit is reached; trying again in 60 seconds."));
+    QCOMPARE(wordedLastFmStatus(client, status(LastFmStatusSessionExpired)),
+             QStringLiteral("Last.fm no longer accepts this connection. Reconnect to resume scrobbling."));
+    QCOMPARE(wordedLastFmStatus(client, status(LastFmStatusScrobblesSent)),
+             QStringLiteral("All scrobbles have been sent."));
+
+    // The count, and Last.fm's reason, or its code without one.
+    LastFmStatusFields ignored = status(LastFmStatusScrobblesIgnored, "Artist ignored");
+    ignored.count = 1;
+    ignored.code = 1;
+    QCOMPARE(wordedLastFmStatus(client, ignored), QStringLiteral("Last.fm ignored 1 scrobble: Artist ignored"));
+    ignored.count = 3;
+    ignored.text.clear();
+    QCOMPARE(wordedLastFmStatus(client, ignored), QStringLiteral("Last.fm ignored 3 scrobbles: ignore code 1"));
+
+    // The backend's English sentence is never what shows: a text without
+    // a kind that tells it shows nothing.
+    QCOMPARE(wordedLastFmStatus(client, status(LastFmStatusScrobblesSent, "Last.fm scrobble queue flushed.")),
+             QStringLiteral("All scrobbles have been sent."));
+    QCOMPARE(wordedLastFmStatus(client, status(LastFmStatusNone, "Last.fm scrobble queue flushed.")), QString());
+}
+
+void BridgeClientTest::lastFmQueueFileProblemsAreWordedBeforeTheStatus() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    LastFmStatusFields status;
+    status.kind = BinaryBridgeCodec::LastFmStatusScrobblesSent;
+    status.queueLoadProblem = BinaryBridgeCodec::LastFmQueueLoadMovedAside;
+    status.queueLoadPath = "/config/lastfm_queue.json.corrupt";
+    QCOMPARE(wordedLastFmStatus(client, status),
+             QStringLiteral("Saved scrobbles couldn’t be read; the file was kept as "
+                            "/config/lastfm_queue.json.corrupt. All scrobbles have been sent."));
+
+    status.kind = BinaryBridgeCodec::LastFmStatusNone;
+    status.queueLoadProblem = BinaryBridgeCodec::LastFmQueueLoadUnreadable;
+    status.queueLoadPath = "/config/lastfm_queue.json";
+    status.queueLoadReason = "Is a directory (os error 21)";
+    status.queueSaveFailed = 1;
+    status.queueSavePath = "/config/lastfm_queue.json";
+    status.queueSaveReason = "Permission denied (os error 13)";
+    QCOMPARE(wordedLastFmStatus(client, status),
+             QStringLiteral("Saved scrobbles in /config/lastfm_queue.json couldn’t be read (Is a directory (os "
+                            "error 21)). New scrobbles are kept in memory only; Ferrous tries to save them again "
+                            "when it quits. Scrobbles waiting to be sent couldn’t be saved to "
+                            "/config/lastfm_queue.json (Permission denied (os error 13))."));
+
+    // Once the file is saved again, its line goes.
+    status.queueLoadProblem = BinaryBridgeCodec::LastFmQueueLoadNone;
+    status.queueSaveFailed = 0;
+    QCOMPARE(wordedLastFmStatus(client, status), QString());
 }
 
 void BridgeClientTest::queueColumnWidthsAreDecodedFromTheSettingsAndTheWindowLayout() {

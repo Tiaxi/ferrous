@@ -123,6 +123,7 @@ qt_add_library(ferrous_ui_core STATIC
     src/DisplaySleepInhibitor.cpp
     src/GlobalSearchResultsModel.cpp
     src/LibraryTreeModel.cpp
+    src/LastFmStatusText.cpp
     src/MprisController.cpp
     src/CoverRevisionLinks.cpp
     src/PlaybackClock.cpp
