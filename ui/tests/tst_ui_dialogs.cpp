@@ -638,6 +638,7 @@ private slots:
     void propertiesSaysWhyAFileCouldNotBeRead();
     void propertiesSumsUpEachKindOfSet();
     void propertiesDropsTheAnswerToAnOlderRequest();
+    void propertiesShowsWholePathsAndOpensTheFolderFromTheFooter();
     void configureAndAboutAreWindowsOfTheirOwn();
     void configureLaysOutItsPages();
     void libraryFolderListLaysOutItsFolders();
@@ -999,8 +1000,8 @@ void UiDialogsTest::propertiesShowsATracksFileAudioTagsAndPlace() {
              QStringLiteral("In the library folder /fixture/music"));
     QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Rows 3, 17"));
 
-    // The rows show, the sections' titles are headings, and the path has
-    // its button; no error shows.
+    // The rows show, the sections' titles are headings, and Open Containing
+    // Folder shows; no error shows.
     QQuickWindow *dialogWindow = windowOf(dialog);
     QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_replayGain")) != nullptr);
     QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesOpenFolderButton")) != nullptr);
@@ -1213,6 +1214,8 @@ void UiDialogsTest::propertiesDropsTheAnswerToAnOlderRequest() {
     QVERIFY(main.properties.loading());
     QTRY_VERIFY(visibleNamed(windowOf(dialog), QStringLiteral("propertiesLoading")) != nullptr);
     QVERIFY(sectionIds(dialog).isEmpty());
+    // Nothing to open yet.
+    QVERIFY(visibleNamed(windowOf(dialog), QStringLiteral("propertiesOpenFolderButton")) == nullptr);
 
     QVERIFY(main.properties.load(trackRequest(QStringLiteral("/fixture/music/Song.flac"))));
     QTRY_COMPARE(main.properties.details().value(QStringLiteral("path")).toString(),
@@ -1239,6 +1242,160 @@ void UiDialogsTest::propertiesDropsTheAnswerToAnOlderRequest() {
     QVERIFY(main.properties.kind().isEmpty());
     QVERIFY(main.properties.details().isEmpty());
     QVERIFY(!main.properties.loading());
+}
+
+namespace {
+
+// A path too long for one line of the dialog at its narrowest.
+QString longFixturePath(const QString &name = QStringLiteral("01 A Track Title Long Enough To Need A Line Of Its Own.flac")) {
+    return QStringLiteral("/fixture/music/A Very Long Artist Name For Wrapping/"
+                          "An Even Longer Album Title That Keeps Going On And On/")
+        + name;
+}
+
+// A track's details, as the backend writes them, of the file at `path`.
+QByteArray trackPropertiesJson(const QString &path) {
+    QByteArray json = trackPropertiesJson();
+    json.replace("\"path\":\"/fixture/music/Song.flac\"", "\"path\":\"" + path.toUtf8() + '"');
+    return json;
+}
+
+// The shown paths of the dialog in `window`: each, its whole text on as
+// many lines as it needs, broken at any character.
+QList<QQuickItem *> shownPaths(QQuickWindow *window) {
+    QList<QQuickItem *> shown;
+    for (QQuickItem *item : itemsNamed(window->contentItem(), QStringLiteral("propertiesPath"))) {
+        if (item->isVisible()) {
+            shown << item;
+        }
+    }
+    return shown;
+}
+
+bool showsWholeOnLines(QQuickItem *path, const QString &text) {
+    return path->property("text").toString() == text && !path->property("truncated").toBool()
+        && path->property("elide").toInt() == Qt::ElideNone
+        && path->property("wrapMode").toInt() == QTextOption::WrapAnywhere && path->property("lineCount").toInt() > 1
+        && path->implicitHeight() <= path->height() + 0.5;
+}
+
+} // namespace
+
+// Every path shows whole, wrapped where it is too long for a line, and
+// Open Containing Folder sits in the footer, apart from Close, for a track
+// only: the Location row's value has the whole width of the values.
+void UiDialogsTest::propertiesShowsWholePathsAndOpensTheFolderFromTheFooter() {
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    const QString path = longFixturePath();
+    answerProperties(main, trackPropertiesJson(path));
+    QObject *dialog = openProperties(main, trackRequest(path));
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    dialogWindow->resize(dialogWindow->minimumWidth(), dialogWindow->height());
+    QTRY_COMPARE(dialogWindow->width(), dialogWindow->minimumWidth());
+
+    QQuickItem *location = nullptr;
+    QTRY_VERIFY((location = visibleNamed(dialogWindow, QStringLiteral("propertiesPath"))) != nullptr);
+    QTRY_VERIFY2(showsWholeOnLines(location, path),
+                 qPrintable(QStringLiteral("%1 on %2 lines, %3 tall of %4")
+                                .arg(location->property("text").toString())
+                                .arg(location->property("lineCount").toInt())
+                                .arg(location->height())
+                                .arg(location->implicitHeight())));
+    // As wide as the values' column: no button beside it.
+    QQuickItem *size = visibleNamed(dialogWindow, QStringLiteral("propertiesRowValue"));
+    QVERIFY(size != nullptr);
+    QCOMPARE(sceneRect(location).left(), sceneRect(size).left());
+    QCOMPARE(sceneRect(location).right(), sceneRect(size).right());
+    // Its label beside its first line, as every row's.
+    QQuickItem *label = visibleNamed(dialogWindow, QStringLiteral("propertiesRowLabel"));
+    QVERIFY(label != nullptr);
+    QCOMPARE(label->property("text").toString(), QStringLiteral("Location:"));
+    QCOMPARE(sceneRect(label).top(), sceneRect(location).top());
+
+    // The button, in the footer on the left of Close, by keyboard and to
+    // assistive technology too, which reads its text.
+    QQuickItem *footer = qvariant_cast<QQuickItem *>(dialog->property("footer"));
+    QQuickItem *openFolder = visibleNamed(dialogWindow, QStringLiteral("propertiesOpenFolderButton"));
+    QQuickItem *close = visibleNamed(dialogWindow, QStringLiteral("propertiesCloseButton"));
+    QVERIFY(footer != nullptr && openFolder != nullptr && close != nullptr);
+    QVERIFY(footer->isAncestorOf(openFolder));
+    QVERIFY(sceneRect(openFolder).right() < sceneRect(close).left());
+    QCOMPARE(openFolder->property("text").toString(), QStringLiteral("Open Containing Folder"));
+    QAccessibleInterface *openFolderInterface = QAccessible::queryAccessibleInterface(openFolder);
+    QVERIFY(openFolderInterface != nullptr);
+    QCOMPARE(openFolderInterface->role(), QAccessible::Button);
+
+    // Tab reaches it, and Space shows the track's file in its folder.
+    QQmlComponent component(&main.engine);
+    component.setData(QByteArrayLiteral(R"QML(
+import QtQml 2.15
+QtObject {
+    property var opened: []
+    function openContainingFolder(path) { opened = opened.concat([path]) }
+}
+)QML"),
+                      QUrl());
+    std::unique_ptr<QObject> bridge(component.create());
+    QVERIFY2(bridge != nullptr, qPrintable(component.errorString()));
+    const QVariant shownBridge = dialog->property("uiBridge");
+    dialog->setProperty("uiBridge", QVariant::fromValue(bridge.get()));
+    QVERIFY(tabTo(dialogWindow, openFolder));
+    QTest::keyClick(dialogWindow, Qt::Key_Space);
+    QCOMPARE(bridge->property("opened").toStringList(), QStringList{path});
+    dialog->setProperty("uiBridge", shownBridge);
+    QVERIFY(closeProperties(main));
+
+    // A set has no one folder to open; its folders and the files it could
+    // not read show whole.
+    const QString folder = longFixturePath(QString()).chopped(1);
+    const QString unreadable = longFixturePath(QStringLiteral("02 Another Track Title That Could Not Be Read At All.flac"));
+    answerProperties(main, QByteArrayLiteral(
+        R"j({"kind":"set","trackCount":2,"artistCount":1,"albumCount":1,"durationSecs":150,"tracksWithoutDuration":0,)j"
+        R"j("sizeBytes":6000,"outsideLibrary":0,"folders":[")j") + folder.toUtf8() + QByteArrayLiteral(
+        R"j("],"folderCount":1,"firstYear":null,"lastYear":null,"formats":null,"tracksWithAlbumGain":null,)j"
+        R"j("roots":[],"unreadable":[{"path":")j") + unreadable.toUtf8() + QByteArrayLiteral(
+        R"j(","reason":"unreadable","detail":"bad"}],"unreadableCount":1})j"));
+    QVariantMap album{{QStringLiteral("subject"), QStringLiteral("album")}, {QStringLiteral("title"), QStringLiteral("One")},
+                      {QStringLiteral("items"),
+                       QVariantList{QVariantMap{{QStringLiteral("kind"), QStringLiteral("row")}, {QStringLiteral("key"), QStringLiteral("0")}}}}};
+    QVERIFY((dialog = openProperties(main, album)) != nullptr);
+    QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_unreadable")) != nullptr);
+    QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesOpenFolderButton")) == nullptr);
+    QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesCloseButton")) != nullptr);
+    QList<QQuickItem *> paths = shownPaths(dialogWindow);
+    QCOMPARE(paths.size(), 2);
+    QTRY_VERIFY(showsWholeOnLines(paths[0], folder));
+    QTRY_VERIFY(showsWholeOnLines(paths[1], unreadable));
+    QVERIFY(closeProperties(main));
+
+    // The whole library's folders show whole too.
+    answerProperties(main, QByteArrayLiteral(
+        R"j({"kind":"set","trackCount":2,"artistCount":1,"albumCount":1,"durationSecs":150,"tracksWithoutDuration":0,)j"
+        R"j("sizeBytes":6000,"outsideLibrary":0,"folders":[],"folderCount":0,"firstYear":null,"lastYear":null,)j"
+        R"j("formats":null,"tracksWithAlbumGain":null,"unreadable":[],"unreadableCount":0,"roots":[)j"
+        R"j({"path":")j") + folder.toUtf8() + QByteArrayLiteral(R"j(","name":"Music","lastScannedAt":1700000000},)j"
+        R"j({"path":"/fixture/more","name":"","lastScannedAt":null}]})j"));
+    QVERIFY((dialog = openProperties(main, {{QStringLiteral("subject"), QStringLiteral("library")},
+                                            {QStringLiteral("items"),
+                                             QVariantList{QVariantMap{{QStringLiteral("kind"), QStringLiteral("library")}}}}}))
+            != nullptr);
+    QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_scans")) != nullptr);
+    QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesOpenFolderButton")) == nullptr);
+    paths = shownPaths(dialogWindow);
+    QCOMPARE(paths.size(), 2);
+    QTRY_VERIFY(showsWholeOnLines(paths[0], folder));
+    QCOMPARE(paths[1]->property("text").toString(), QStringLiteral("/fixture/more"));
+    QCOMPARE(paths[1]->property("lineCount").toInt(), 1);
+    QVERIFY(closeProperties(main));
+
+    // Nor has an error.
+    answerProperties(main, QByteArrayLiteral(R"j({"kind":"error","error":"could not open the library: busy"})j"));
+    QVERIFY((dialog = openProperties(main, trackRequest(path))) != nullptr);
+    QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesFailure")) != nullptr);
+    QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesOpenFolderButton")) == nullptr);
+    QVERIFY(closeProperties(main));
 }
 
 // Configure Ferrous, About and About KDE are windows of their own, as

@@ -43,8 +43,11 @@ Components.DialogWindow {
     readonly property string failureDetail: root.kind === "track" && root.details.failure
         ? String(root.details.failure.detail || "")
         : ""
+    // The file of the track that shows, if one does.
+    readonly property string trackPath: !root.loading && root.kind === "track" ? String(root.details.path || "") : ""
     // The sections as they show, each a map of its `id`, its `title` and
-    // its `rows`, each a map of its `id`, `label` and `value`.
+    // its `rows`, each a map of its `id`, `label` and `value`, and a path's
+    // `path`.
     readonly property var sections: root.loading ? []
         : root.kind === "track" ? root.trackSections(root.details, root.queueRows)
         : root.kind === "set" ? root.setSections(root.details)
@@ -189,7 +192,8 @@ Components.DialogWindow {
         out.push({
             id: "file",
             title: I18n.i18nc("@title:group", "File"),
-            rows: [{ id: "path", label: I18n.i18nc("@label", "Location:"), value: String(d.path || "") }]
+            rows: [{ id: "path", label: I18n.i18nc("@label", "Location:"), path: String(d.path || ""),
+                     value: String(d.path || "") }]
                 .concat(root.rows([
                     { id: "size", label: I18n.i18nc("@label", "Size:"),
                       value: d.sizeBytes !== undefined && d.sizeBytes !== null ? root.formatFileSize(d.sizeBytes) : "" },
@@ -425,15 +429,37 @@ Components.DialogWindow {
         return out
     }
 
-    footer: Components.DialogButtons {
-        primary: propertiesCloseButton
+    // Open Containing Folder on the left, apart from Close, as About's
+    // Copy Version Information: beside the path it took half the Location
+    // row, which cut the path short. Only a track has one file to show.
+    footer: RowLayout {
+        spacing: 0
+
         Button {
-            id: propertiesCloseButton
-            objectName: "propertiesCloseButton"
-            text: I18n.i18nc("@action:button", "Close")
-            icon.name: "window-close"
-            DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            onClicked: root.reject()
+            objectName: "propertiesOpenFolderButton"
+            visible: root.trackPath.length > 0
+            Layout.leftMargin: propertiesButtons.inset
+            Layout.bottomMargin: propertiesButtons.bottomPadding
+            icon.width: propertiesButtons.glyphSize
+            icon.height: propertiesButtons.glyphSize
+            icon.name: "folder-open"
+            text: I18n.i18nc("@action:button", "Open Containing Folder")
+            onClicked: root.uiBridge.openContainingFolder(root.trackPath)
+        }
+
+        Components.DialogButtons {
+            id: propertiesButtons
+            primary: propertiesCloseButton
+            Layout.fillWidth: true
+
+            Button {
+                id: propertiesCloseButton
+                objectName: "propertiesCloseButton"
+                text: I18n.i18nc("@action:button", "Close")
+                icon.name: "window-close"
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: root.reject()
+            }
         }
     }
 
@@ -585,10 +611,8 @@ Components.DialogWindow {
                             Label {
                                 objectName: "propertiesRowLabel"
                                 Layout.preferredWidth: labelColumn.width
-                                // Beside the path's line, which its button
-                                // makes taller; at the first line of a
-                                // value that wraps.
-                                Layout.alignment: propertyRow.modelData.id === "path" ? Qt.AlignVCenter : Qt.AlignTop
+                                // At the first line of a value that wraps.
+                                Layout.alignment: Qt.AlignTop
                                 horizontalAlignment: Text.AlignRight
                                 text: propertyRow.modelData.label || ""
                                 textFormat: Text.PlainText
@@ -597,45 +621,26 @@ Components.DialogWindow {
                                 Accessible.ignored: text.length === 0
                             }
 
-                            // A path: one line, cut in the middle, and the
-                            // button that shows the file in its folder.
-                            RowLayout {
-                                visible: propertyRow.modelData.id === "path"
-                                Layout.fillWidth: true
-                                spacing: Kirigami.Units.smallSpacing
-                                Components.PathLabel {
-                                    objectName: "propertiesPath"
-                                    Layout.fillWidth: true
-                                    path: propertyRow.modelData.id === "path" ? propertyRow.valueText : ""
-                                    color: root.uiPalette.text
-                                }
-                                Button {
-                                    objectName: "propertiesOpenFolderButton"
-                                    text: I18n.i18nc("@action:button", "Open Containing Folder")
-                                    icon.name: "folder-open"
-                                    enabled: propertyRow.valueText.length > 0
-                                    onClicked: root.uiBridge.openContainingFolder(propertyRow.valueText)
-                                }
-                            }
-
-                            Components.PathLabel {
-                                visible: propertyRow.modelData.path !== undefined && propertyRow.modelData.id !== "path"
-                                    && !propertyRow.modelData.detail
-                                Layout.fillWidth: true
-                                path: visible ? propertyRow.valueText : ""
-                                color: root.uiPalette.text
-                            }
-
+                            // A path, whole: where it is too long for a
+                            // line it wraps at any character, as Dolphin's
+                            // Properties shows a location, so none of it
+                            // waits for a hover (PathLabel's one line cut
+                            // it in the middle). Under it, what the dialog
+                            // says of it, if anything.
                             ColumnLayout {
-                                visible: !!propertyRow.modelData.detail
+                                visible: propertyRow.modelData.path !== undefined
                                 Layout.fillWidth: true
                                 spacing: 0
-                                Components.PathLabel {
+                                Label {
+                                    objectName: "propertiesPath"
                                     Layout.fillWidth: true
-                                    path: propertyRow.modelData.detail ? propertyRow.valueText : ""
+                                    text: propertyRow.modelData.path !== undefined ? propertyRow.valueText : ""
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.WrapAnywhere
                                     color: root.uiPalette.text
                                 }
                                 Label {
+                                    visible: !!propertyRow.modelData.detail
                                     Layout.fillWidth: true
                                     text: propertyRow.modelData.detail || ""
                                     textFormat: Text.PlainText
@@ -646,7 +651,7 @@ Components.DialogWindow {
 
                             Label {
                                 objectName: "propertiesRowValue"
-                                visible: propertyRow.modelData.path === undefined && propertyRow.modelData.id !== "path"
+                                visible: propertyRow.modelData.path === undefined
                                 Layout.fillWidth: true
                                 text: propertyRow.valueText
                                 textFormat: Text.PlainText
