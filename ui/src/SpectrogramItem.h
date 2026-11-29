@@ -731,9 +731,11 @@ private:
         return followSnapshotLocked().state.mode != ViewFollow::Mode::Playhead;
     }
     // The view the zoom asked for shows this many seconds of the track, of
-    // `endSeconds`, or the whole track; 0 seconds while unknown.
+    // `endSeconds`, or the whole track; 0 seconds while unknown. Its edge is
+    // the last of its columns the playhead is drawn on.
     struct FollowGeometry {
         double spanSeconds{0.0};
+        ViewFollow::Edge edge;
         double endSeconds{0.0};
         bool wholeTrack{false};
     };

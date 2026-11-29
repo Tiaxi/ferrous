@@ -649,7 +649,7 @@ void BridgeClientTest::spectrogramViewAnchorsReachTheBackend() {
     state.anchorSeconds = 10.0;
     follow.clockChanged(state, 0);
     // An 8 s view of a 120 s track, centred where the drag puts it.
-    follow.setGeometry(8.0, 120.0, false, 10.0);
+    follow.setGeometry(8.0, ViewFollow::Edge{400.0, 400.0}, 120.0, false, 10.0);
     QVERIFY(sent.isEmpty());
     follow.detach(30.0, 0.5);
     QCOMPARE(sent.size(), 1);

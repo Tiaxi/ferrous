@@ -39,14 +39,17 @@ SpectrogramViewFollow::Snapshot SpectrogramViewFollow::snapshot() const {
     if (m_state.mode == ViewFollow::Mode::Detached && m_panning) {
         snapshot.panPointerSeconds = m_panPointerSeconds;
     }
-    if (m_state.mode == ViewFollow::Mode::Detached && m_reattachArmed && !heldLocked()) {
-        snapshot.reattachSeconds = reattachPointLocked();
+    if (m_state.mode == ViewFollow::Mode::Detached && !heldLocked() && playingLocked()) {
+        const ViewFollow::Reattach reattach = reattachPointLocked();
+        snapshot.reattachSeconds = reattach.seconds;
+        snapshot.reattachFraction = reattach.fraction;
     }
     return snapshot;
 }
 
 ViewFollow::State SpectrogramViewFollow::stateAt(const Snapshot &snapshot, double position) {
-    return ViewFollow::advance(snapshot.state, position, snapshot.reattachSeconds);
+    return ViewFollow::advance(
+        snapshot.state, position, {snapshot.reattachSeconds, snapshot.reattachFraction});
 }
 
 void SpectrogramViewFollow::detach(double anchorSeconds, double fraction, double panPointerSeconds) {
@@ -54,9 +57,9 @@ void SpectrogramViewFollow::detach(double anchorSeconds, double fraction, double
         QMutexLocker lock(&m_mutex);
         if (m_state.mode != ViewFollow::Mode::Detached) {
             m_ownSeekSeconds = std::numeric_limits<double>::quiet_NaN();
-            m_reattachArmed = false;
+            m_reattachArm = ViewFollow::Arm::None;
         }
-        m_state = {ViewFollow::Mode::Detached, 0.0};
+        m_state = {ViewFollow::Mode::Detached};
         m_anchorSeconds = std::max(0.0, anchorSeconds);
         m_anchorFraction = std::clamp(fraction, 0.0, 1.0);
         m_panPointerSeconds = panPointerSeconds;
@@ -70,7 +73,7 @@ void SpectrogramViewFollow::setPanning(bool panning) {
     m_panning = panning;
     if (panning) {
         // Nothing glides back until the user lets go.
-        m_reattachArmed = false;
+        m_reattachArm = ViewFollow::Arm::None;
     } else {
         m_panPointerSeconds = std::numeric_limits<double>::quiet_NaN();
     }
@@ -82,7 +85,7 @@ void SpectrogramViewFollow::setAutoscrolling(bool autoscrolling) {
         m_autoscrolling = autoscrolling;
         if (autoscrolling) {
             // Nothing glides back until autoscroll stops.
-            m_reattachArmed = false;
+            m_reattachArm = ViewFollow::Arm::None;
         }
     }
     publishAutoscrolling();
@@ -93,14 +96,16 @@ bool SpectrogramViewFollow::autoscrolling() const {
     return m_autoscrolling;
 }
 
-void SpectrogramViewFollow::setGeometry(
-    double spanSeconds, double endSeconds, bool wholeTrack, double position) {
+void SpectrogramViewFollow::setGeometry(double spanSeconds, ViewFollow::Edge edge,
+    double endSeconds, bool wholeTrack, double position) {
     {
         QMutexLocker lock(&m_mutex);
-        if (!wholeTrack && spanSeconds == m_spanSeconds && endSeconds == m_endSeconds) {
+        if (!wholeTrack && spanSeconds == m_spanSeconds && endSeconds == m_endSeconds
+            && edge.columns == m_edge.columns && edge.shownColumns == m_edge.shownColumns) {
             return;
         }
         m_spanSeconds = spanSeconds;
+        m_edge = edge;
         m_endSeconds = endSeconds;
         if (m_state.mode == ViewFollow::Mode::Playhead) {
             return;
@@ -109,7 +114,7 @@ void SpectrogramViewFollow::setGeometry(
             // A view of the whole track has nothing to follow.
             reattachLocked();
         } else {
-            // A playhead the new width puts past the re-attach point stays.
+            // Armed for where the new width puts the playhead.
             armLocked(position);
         }
     }
@@ -131,9 +136,12 @@ void SpectrogramViewFollow::armLocked(double position) {
     if (m_state.mode != ViewFollow::Mode::Detached || heldLocked()) {
         return;
     }
-    // A playhead past the point already, or past the view, leaves the view
-    // where it was put.
-    m_reattachArmed = position < reattachPointLocked();
+    // Left of the re-attach point, the view glides back there; past it but
+    // in the view, at the view's edge; past the view, it stays where it
+    // was put.
+    m_reattachArm = m_spanSeconds > 0.0
+        ? ViewFollow::armFor(position, shownLeftLocked(), m_spanSeconds, m_edge)
+        : ViewFollow::Arm::None;
 }
 
 void SpectrogramViewFollow::settle(double position) {
@@ -142,10 +150,10 @@ void SpectrogramViewFollow::settle(double position) {
         if (m_state.mode == ViewFollow::Mode::Playhead) {
             return;
         }
-        const double reattach = m_state.mode == ViewFollow::Mode::Detached && m_reattachArmed
-                && !heldLocked()
+        const ViewFollow::Reattach reattach =
+            m_state.mode == ViewFollow::Mode::Detached && !heldLocked() && playingLocked()
             ? reattachPointLocked()
-            : std::numeric_limits<double>::infinity();
+            : ViewFollow::Reattach{};
         const ViewFollow::State next = ViewFollow::advance(m_state, position, reattach);
         if (next.mode == m_state.mode) {
             return;
@@ -232,9 +240,10 @@ void SpectrogramViewFollow::reattach() {
 }
 
 void SpectrogramViewFollow::reattachLocked() {
-    m_state = {ViewFollow::Mode::Playhead, 0.0};
-    m_reattachArmed = false;
-    m_panning = false;
+    m_state = {};
+    m_reattachArm = ViewFollow::Arm::None;
+    // A press still holds the view, which its drag may move again: only
+    // the lane it is on lets go of it (setPanning).
     m_panPointerSeconds = std::numeric_limits<double>::quiet_NaN();
     m_autoscrolling = false;
     m_ownSeekSeconds = std::numeric_limits<double>::quiet_NaN();
@@ -248,11 +257,23 @@ double SpectrogramViewFollow::detachedLeftLocked() const {
     return std::clamp(left, 0.0, lastLeft);
 }
 
-double SpectrogramViewFollow::reattachPointLocked() const {
+ViewFollow::Reattach SpectrogramViewFollow::reattachPointLocked() const {
     if (m_spanSeconds <= 0.0) {
-        return std::numeric_limits<double>::infinity();
+        return {};
     }
-    return detachedLeftLocked() + ViewFollow::kReattachViewFraction * m_spanSeconds;
+    return ViewFollow::reattachOf(m_reattachArm, shownLeftLocked(), m_spanSeconds, m_edge);
+}
+
+double SpectrogramViewFollow::shownLeftLocked() const {
+    // The lanes draw the view from a whole column, rounded from its anchor
+    // (SpectrogramItem::followedDisplayRange), and stop drawing the playhead
+    // at the edge from there.
+    const double left = detachedLeftLocked();
+    if (m_edge.columns <= 0.0 || m_spanSeconds <= 0.0) {
+        return left;
+    }
+    const double column = m_spanSeconds / m_edge.columns;
+    return std::round(left / column) * column;
 }
 
 void SpectrogramViewFollow::publish(bool sameTrack) {

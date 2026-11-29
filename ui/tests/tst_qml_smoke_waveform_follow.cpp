@@ -25,8 +25,15 @@ private slots:
     void zoomOutHandoffKeepsTheDetachedView();
     void detachedViewGlidesBackFromItsReattachPoint_data();
     void detachedViewGlidesBackFromItsReattachPoint();
-    void playheadPastTheReattachPointLeavesTheView_data();
-    void playheadPastTheReattachPointLeavesTheView();
+    void playheadPastTheReattachPointGlidesBackAtTheEdge_data();
+    void playheadPastTheReattachPointGlidesBackAtTheEdge();
+    void playheadPastTheViewLeavesIt();
+    void noGlideStartsWhileAMiddlePressHoldsTheView_data();
+    void noGlideStartsWhileAMiddlePressHoldsTheView();
+    void pausedViewNeverGlidesBack();
+    void pauseSamplePastTheEdgeStartsNoGlide();
+    void viewArmedForTheEdgeFollowsANewTrack_data();
+    void viewArmedForTheEdgeFollowsANewTrack();
     void ownSeekKeepsTheViewAndOthersBringItBack_data();
     void ownSeekKeepsTheViewAndOthersBringItBack();
     void dragHeldThroughAJumpPansAgain_data();
@@ -482,8 +489,9 @@ void WaveformFollowSmokeTest::wheelZoomsAboutThePlayheadOrThePointer() {
 
 // A zoom out that waits for the wider view's detail keeps showing the
 // detached view until it is handed over: the playhead past the re-attach
-// point of the wider view leaves it where it is, and a zoom out to the
-// whole track shows the detached view until the whole track shows.
+// point of the wider view leaves it where it is until it reaches its edge,
+// and a zoom out to the whole track shows the detached view until the
+// whole track shows.
 void WaveformFollowSmokeTest::zoomOutHandoffKeepsTheDetachedView() {
     WaveformEditorItem item;
     TestTime time;
@@ -521,12 +529,13 @@ void WaveformFollowSmokeTest::zoomOutHandoffKeepsTheDetachedView() {
     QVERIFY(sameView(viewOf(item), shown));
     QVERIFY(sameView(targetViewOf(item), target));
     commitHandoff();
-    for (int step = 0; step < 20; ++step) {
+    QCOMPARE(item.m_reattachArm, ViewFollow::Arm::Edge);
+    while (item.positionSeconds() < target.second - 0.1) {
         time.advance(0.1);
         frame(item);
+        QVERIFY(item.detached());
+        QVERIFY(sameView(viewOf(item), target));
     }
-    QVERIFY(item.detached());
-    QVERIFY(sameView(viewOf(item), target));
 
     // Out to the whole track: the detached view, and Follow Playhead,
     // stay until it is handed over, here by a switch of the lanes; the
@@ -722,28 +731,91 @@ void WaveformFollowSmokeTest::detachedViewGlidesBackFromItsReattachPoint() {
     QCOMPARE(detachedChanges.count(), 2);
 }
 
-void WaveformFollowSmokeTest::playheadPastTheReattachPointLeavesTheView_data() {
-    QTest::addColumn<double>("dragBy");
-    // The view a whole span back: the playhead is past its right edge.
-    QTest::addRow("past the view") << kWidth;
-    // 0.4 of a span back: the playhead at 90 %, past the re-attach point,
-    // as the drag ends.
-    QTest::addRow("past the re-attach point") << 0.4 * kWidth;
+void WaveformFollowSmokeTest::playheadPastTheReattachPointGlidesBackAtTheEdge_data() {
+    QTest::addColumn<double>("zoom");
+    QTest::addRow("7.5 s") << 8.0;
+    // 30 ms: the playhead crosses the last tenth of the view within a frame.
+    QTest::addRow("30 ms") << 2000.0;
 }
 
-// A playhead past a detached view, or past its re-attach point when the
-// drag ends, leaves the view where the user put it: re-attaching starts
-// only once the playhead crosses that point from the left, as after the
-// plot's own seek to the start of the view.
-void WaveformFollowSmokeTest::playheadPastTheReattachPointLeavesTheView() {
-    QFETCH(double, dragBy);
+// A playhead past the re-attach point but still in the view when the drag
+// ends leaves the view where the user put it until the playhead reaches its
+// right edge; the view then glides back, from the playhead on its last
+// column to the middle over 2 s of playback, so that the playhead never
+// leaves the view (#798).
+void WaveformFollowSmokeTest::playheadPastTheReattachPointGlidesBackAtTheEdge() {
+    QFETCH(double, zoom);
+    WaveformEditorItem item;
+    TestTime time;
+    playZoomed(item, time, zoom, 30.0);
+    QSignalSpy detachedChanges(&item, &WaveformEditorItem::detachedChanged);
+    const double span = kDuration / zoom;
+    const double column = span / kWidth;
+    // The view 0.4 of a span back: the playhead at 90 %.
+    middleDrag(item, 0.0, 0.4 * kWidth);
+    QVERIFY(item.detached());
+    QVERIFY(std::abs(playheadFraction(item) - 0.9) < 2.0 / kWidth);
+    QCOMPARE(item.m_reattachArm, ViewFollow::Arm::Edge);
+    const auto put = viewOf(item);
+
+    constexpr double kStep = 1.0 / 240.0;
+    double glideStarted = -1.0;
+    double glideStartedAt = -1.0;
+    double following = -1.0;
+    double elapsed = 0.0;
+    while (elapsed < 0.1 * span + 3.0) {
+        time.advance(kStep);
+        elapsed += kStep;
+        frame(item);
+        const auto view = viewOf(item);
+        const double position = item.positionSeconds();
+        // In every frame, the playhead is drawn: on a column of the view.
+        QVERIFY2(position >= view.first && position < view.second,
+                 qPrintable(QStringLiteral("%1 s in: playhead at %2, view %3")
+                                .arg(elapsed).arg(position, 0, 'f', 6).arg(describe(view))));
+        if (item.detached()) {
+            QVERIFY(sameView(view, put));
+        } else if (following < 0.0 && item.m_follow == WaveformEditorItem::Follow::Gliding) {
+            if (glideStarted < 0.0) {
+                glideStarted = elapsed;
+                glideStartedAt = position;
+            }
+            // From the last column, never further right.
+            QVERIFY2(playheadFraction(item) < 1.0,
+                     qPrintable(QString::number(playheadFraction(item), 'f', 6)));
+        } else if (following < 0.0) {
+            QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Playhead);
+            following = elapsed;
+        }
+    }
+    QVERIFY(glideStarted > 0.0);
+    QVERIFY(following > 0.0);
+    // At the view's right edge, by the frame that finds the playhead there.
+    QVERIFY2(glideStartedAt >= put.second && glideStartedAt < put.second + kStep + column,
+             qPrintable(QStringLiteral("glide began at %1, view %2")
+                            .arg(glideStartedAt, 0, 'f', 6).arg(describe(put))));
+    QVERIFY2(std::abs(following - glideStarted - 2.0) < 2 * kStep,
+             qPrintable(QStringLiteral("glided %1 s").arg(following - glideStarted)));
+    QVERIFY(!item.detached());
+    QVERIFY(sameView(viewOf(item), followingViewOf(item)));
+    QVERIFY(std::abs(playheadFraction(item) - 0.5) < 1.0 / kWidth + 1e-9);
+    QCOMPARE(detachedChanges.count(), 2);
+}
+
+// A playhead already past the view when the drag ends leaves the view where
+// the user put it; re-attaching starts only once the playhead crosses the
+// re-attach point from the left, as after the plot's own seek to the start
+// of the view.
+void WaveformFollowSmokeTest::playheadPastTheViewLeavesIt() {
     WaveformEditorItem item;
     TestTime time;
     playZoomed(item, time, 8.0, 30.0);
     const double span = kDuration / 8.0;
-    middleDrag(item, 0.0, dragBy);
+    // The view a whole span back: the playhead is past its right edge.
+    middleDrag(item, 0.0, kWidth);
     QVERIFY(item.detached());
-    QVERIFY(playheadFraction(item) > 0.85);
+    QVERIFY(playheadFraction(item) >= 1.0);
+    QCOMPARE(item.m_reattachArm, ViewFollow::Arm::None);
     const auto put = viewOf(item);
     for (int step = 0; step < 60; ++step) {
         time.advance(0.1);
@@ -761,6 +833,7 @@ void WaveformFollowSmokeTest::playheadPastTheReattachPointLeavesTheView() {
     engineLands(item, target + 0.02);
     QVERIFY(item.detached());
     QVERIFY(sameView(viewOf(item), put));
+    QCOMPARE(item.m_reattachArm, ViewFollow::Arm::ReattachPoint);
     for (int step = 0; step < 240 * 10 && item.m_follow != WaveformEditorItem::Follow::Playhead; ++step) {
         time.advance(1.0 / 240.0);
         frame(item);
@@ -768,6 +841,228 @@ void WaveformFollowSmokeTest::playheadPastTheReattachPointLeavesTheView() {
     QVERIFY(!item.detached());
     QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Playhead);
     QVERIFY(sameView(viewOf(item), followingViewOf(item)));
+}
+
+void WaveformFollowSmokeTest::noGlideStartsWhileAMiddlePressHoldsTheView_data() {
+    QTest::addColumn<bool>("dragging");
+    QTest::addColumn<double>("releasedAt");
+    QTest::addRow("drag let go short of the edge") << true << 0.92;
+    QTest::addRow("drag let go past the view") << true << 1.2;
+    // A press on a view moved before, not yet dragged as far as a pan.
+    QTest::addRow("press let go short of the edge") << false << 0.92;
+    QTest::addRow("press let go past the view") << false << 1.2;
+}
+
+// While a middle press holds the view, dragging it or before it has moved
+// far enough to pan, no glide back starts, however far the playhead goes:
+// the view never moves under the user's hand (#798). Let go, the view is
+// armed for where the playhead is then: short of the edge, it glides back
+// as the playhead reaches it; past the view, it stays where it is.
+void WaveformFollowSmokeTest::noGlideStartsWhileAMiddlePressHoldsTheView() {
+    QFETCH(bool, dragging);
+    QFETCH(double, releasedAt);
+    WaveformEditorItem item;
+    TestTime time;
+    playZoomed(item, time, 8.0, 30.0);
+    const double span = kDuration / 8.0;
+    if (dragging) {
+        sendMouse(item, QEvent::MouseButtonPress, 300.0, Qt::MiddleButton, Qt::MiddleButton);
+        for (const double x : {250.0, 200.0}) {
+            sendMouse(item, QEvent::MouseMove, x, Qt::NoButton, Qt::MiddleButton);
+        }
+        QVERIFY(item.panning());
+    } else {
+        // Let go with the playhead at a quarter, the view glides back at
+        // 85 %; pressed again, it does not.
+        middleDrag(item, 300.0, 200.0);
+        QCOMPARE(item.m_reattachArm, ViewFollow::Arm::ReattachPoint);
+        sendMouse(item, QEvent::MouseButtonPress, 200.0, Qt::MiddleButton, Qt::MiddleButton);
+        QVERIFY(!item.panning());
+    }
+    QVERIFY(item.detached());
+    QVERIFY(std::abs(playheadFraction(item) - 0.25) < 2.0 / kWidth);
+    const auto held = viewOf(item);
+    bool passedTheReattachPoint = false;
+    while (item.positionSeconds() < held.first + releasedAt * span) {
+        time.advance(1.0 / 240.0);
+        frame(item);
+        QVERIFY(sameView(viewOf(item), held));
+        QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Detached);
+        passedTheReattachPoint = passedTheReattachPoint || playheadFraction(item) > 0.86;
+    }
+    QVERIFY(passedTheReattachPoint);
+    if (!dragging) {
+        // Dragged on, and back to where it was pressed: a pan that leaves
+        // the view where it was held.
+        sendMouse(item, QEvent::MouseMove, 240.0, Qt::NoButton, Qt::MiddleButton);
+        QVERIFY(item.panning());
+        sendMouse(item, QEvent::MouseMove, 200.0, Qt::NoButton, Qt::MiddleButton);
+        QVERIFY(sameView(viewOf(item), held));
+    }
+    sendMouse(item, QEvent::MouseButtonRelease, 200.0, Qt::MiddleButton, Qt::NoButton);
+    QVERIFY(!item.panning() && item.detached());
+    const bool inView = releasedAt < 1.0;
+    QCOMPARE(item.m_reattachArm, inView ? ViewFollow::Arm::Edge : ViewFollow::Arm::None);
+    bool glided = false;
+    for (int step = 0; step < 240 * 5; ++step) {
+        time.advance(1.0 / 240.0);
+        frame(item);
+        const auto view = viewOf(item);
+        if (item.m_follow == WaveformEditorItem::Follow::Detached) {
+            QVERIFY(sameView(view, held));
+        } else {
+            glided = true;
+        }
+        if (inView) {
+            QVERIFY(item.positionSeconds() >= view.first && item.positionSeconds() < view.second);
+        }
+    }
+    QCOMPARE(glided, inView);
+    QCOMPARE(item.detached(), !inView);
+}
+
+// Paused, a view the user moved never glides back, wherever its playhead
+// is, also after the plot's own seek to its last column; once playback goes
+// on, it glides back as the playhead reaches the edge.
+void WaveformFollowSmokeTest::pausedViewNeverGlidesBack() {
+    WaveformEditorItem item;
+    TestTime time;
+    playZoomed(item, time, 8.0, 30.0, false);
+    middleDrag(item, 0.0, 0.4 * kWidth);
+    QVERIFY(item.detached());
+    QCOMPARE(item.m_reattachArm, ViewFollow::Arm::Edge);
+    const auto put = viewOf(item);
+    // On the last column of the view.
+    const double target = rightClickAt(item, kWidth - 0.5);
+    QVERIFY(target >= put.second - columnOf(item) - 1e-9 && target < put.second);
+    testClock(item).holdAt(target);
+    engineLands(item, target);
+    QVERIFY(item.detached());
+    QCOMPARE(item.m_reattachArm, ViewFollow::Arm::Edge);
+    for (int step = 0; step < 60 * 5; ++step) {
+        time.advance(1.0 / 60.0);
+        frame(item);
+        QVERIFY(sameView(viewOf(item), put));
+        QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Detached);
+    }
+
+    // Playback goes on from there, without a seek.
+    item.setPlaying(true);
+    setTestPosition(item, target);
+    bool glided = false;
+    for (int step = 0; step < 240 * 3; ++step) {
+        time.advance(1.0 / 240.0);
+        frame(item);
+        const auto view = viewOf(item);
+        QVERIFY(item.positionSeconds() >= view.first && item.positionSeconds() < view.second);
+        glided = glided || item.m_follow == WaveformEditorItem::Follow::Gliding;
+    }
+    QVERIFY(glided);
+    QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Playhead);
+}
+
+// A pause whose sample puts the playhead past the edge it was about to
+// reach starts no glide: the view stays where it was put until playback
+// goes on, then glides back.
+void WaveformFollowSmokeTest::pauseSamplePastTheEdgeStartsNoGlide() {
+    WaveformEditorItem item;
+    TestTime time;
+    playZoomed(item, time, 8.0, 30.0);
+    middleDrag(item, 0.0, 0.4 * kWidth);
+    QCOMPARE(item.m_reattachArm, ViewFollow::Arm::Edge);
+    const auto put = viewOf(item);
+    while (item.positionSeconds() < put.second - 0.05) {
+        time.advance(1.0 / 240.0);
+        frame(item);
+    }
+    QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Detached);
+    // The engine's last sample, a tenth on: no seek.
+    const double paused = item.positionSeconds() + 0.1;
+    item.setPlaying(false);
+    PlaybackClock &clock = testClock(item);
+    const quint64 epoch = clock.state().epoch;
+    PlaybackSample sample;
+    sample.positionSeconds = paused;
+    sample.sampledAtNs = clock.nowNs();
+    sample.trackToken = clock.state().trackToken;
+    clock.applySample(sample, false);
+    QCOMPARE(clock.state().epoch, epoch);
+    QVERIFY(item.positionSeconds() > put.second);
+    for (int step = 0; step < 60 * 3; ++step) {
+        time.advance(1.0 / 60.0);
+        frame(item);
+        QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Detached);
+        QVERIFY(sameView(viewOf(item), put));
+    }
+    QVERIFY(item.detached());
+
+    item.setPlaying(true);
+    setTestPosition(item, paused);
+    time.advance(1.0 / 240.0);
+    frame(item);
+    QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Gliding);
+    const auto view = viewOf(item);
+    QVERIFY(item.positionSeconds() >= view.first && item.positionSeconds() < view.second);
+}
+
+void WaveformFollowSmokeTest::viewArmedForTheEdgeFollowsANewTrack_data() {
+    QTest::addColumn<QString>("event");
+    QTest::addColumn<bool>("gliding");
+    for (const bool gliding : {false, true}) {
+        const char *state = gliding ? "gliding" : "armed";
+        QTest::addRow("%s, gapless successor", state) << QStringLiteral("gapless successor") << gliding;
+        QTest::addRow("%s, repeat one", state) << QStringLiteral("repeat one") << gliding;
+        QTest::addRow("%s, next track", state) << QStringLiteral("next track") << gliding;
+    }
+}
+
+// A view armed to glide back at its edge, or gliding back from there, follows
+// the next track's playhead at once, gapless or Repeat-One, and nothing of
+// that glide is left to start or go on in the new track.
+void WaveformFollowSmokeTest::viewArmedForTheEdgeFollowsANewTrack() {
+    QFETCH(QString, event);
+    QFETCH(bool, gliding);
+    WaveformEditorItem item;
+    TestTime time;
+    playZoomed(item, time, 8.0, 30.0);
+    item.setSourcePath(QStringLiteral("/fixture/one.wav"));
+    middleDrag(item, 0.0, 0.4 * kWidth);
+    QCOMPARE(item.m_reattachArm, ViewFollow::Arm::Edge);
+    const auto put = viewOf(item);
+    if (gliding) {
+        while (item.m_follow != WaveformEditorItem::Follow::Gliding
+               && item.positionSeconds() < put.second + 1.0) {
+            time.advance(1.0 / 240.0);
+            frame(item);
+        }
+        QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Gliding);
+        time.advance(0.5);
+        frame(item);
+        QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Gliding);
+    }
+    PlaybackClock &clock = testClock(item);
+    if (event == QStringLiteral("next track")) {
+        item.setSourcePath(QStringLiteral("/fixture/two.wav"));
+    }
+    // A gapless successor and Repeat-One start without a seek; only the
+    // track token tells them apart. Repeat-One plays the same file. The new
+    // track starts at 6 s here, past the view's edge in the track before.
+    PlaybackSample next;
+    next.positionSeconds = put.second - put.first;
+    next.sampledAtNs = clock.nowNs();
+    next.advancing = true;
+    next.trackToken = clock.state().trackToken + 1;
+    clock.applySample(next, false);
+    frame(item);
+    QVERIFY(!item.detached());
+    QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Playhead);
+    QCOMPARE(item.m_reattachArm, ViewFollow::Arm::None);
+    for (int step = 0; step < 240 * 3; ++step) {
+        time.advance(1.0 / 240.0);
+        frame(item);
+        QCOMPARE(item.m_follow, WaveformEditorItem::Follow::Playhead);
+        QVERIFY(sameView(viewOf(item), followingViewOf(item)));
+    }
 }
 
 void WaveformFollowSmokeTest::ownSeekKeepsTheViewAndOthersBringItBack_data() {
@@ -1002,16 +1297,20 @@ void WaveformFollowSmokeTest::gstreamerSeeksAndTrackChangesBringTheViewBack() {
         return bridge.playbackClock()->advancing();
     };
 
-    // The plot's own seek, past the re-attach point of a view behind the
-    // playhead, keeps the view while the engine seeks and confirms it.
+    // The plot's own seek into a view behind the playhead keeps the view
+    // while the engine seeks and confirms it.
     bridge.seek(3.0);
     QTRY_VERIFY_WITH_TIMEOUT(engineDone(), 10000);
     QVERIFY(detachBehind());
     const auto put = viewOf(item);
-    rightClickAt(item, 0.95 * kWidth);
+    rightClickAt(item, 0.1 * kWidth);
     QTRY_VERIFY_WITH_TIMEOUT(engineDone(), 10000);
-    QVERIFY(item.detached());
-    QVERIFY(sameView(viewOf(item), put));
+    // Until the playhead, playing on, reaches its re-attach point, 0.56 s
+    // of playback on.
+    if (item.positionSeconds() < put.first + 0.85 * (put.second - put.first)) {
+        QVERIFY(item.detached());
+        QVERIFY(sameView(viewOf(item), put));
+    }
 
     // A seek from elsewhere, as the seek bar's, brings it back.
     bridge.seek(0.5);
@@ -1244,9 +1543,9 @@ void WaveformFollowSmokeTest::autoscrollArmsTheReattachPointWhenItStops_data() {
 }
 
 // While autoscroll runs, nothing glides back, however far the playhead
-// goes. When it stops, the view arms its re-attach point as at the end of a
-// drag: a playhead left of it glides the view back as it reaches it, one
-// past it, or past the view, leaves the view where it is.
+// goes. When it stops, the view is armed as at the end of a drag: a
+// playhead left of the re-attach point glides the view back as it reaches
+// it, one past the view leaves the view where it is.
 void WaveformFollowSmokeTest::autoscrollArmsTheReattachPointWhenItStops() {
     QFETCH(double, pointer);
     QFETCH(bool, glidesBack);
@@ -1270,7 +1569,7 @@ void WaveformFollowSmokeTest::autoscrollArmsTheReattachPointWhenItStops() {
     autoscrollFor(item, time, 0.25);
     QVERIFY(item.detached());
     item.m_autoscroll.stop();
-    QCOMPARE(item.m_reattachArmed, glidesBack);
+    QCOMPARE(item.m_reattachArm != ViewFollow::Arm::None, glidesBack);
     bool glided = false;
     for (int step = 0; step < 60 * 20; ++step) {
         time.advance(1.0 / 60.0);
