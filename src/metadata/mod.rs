@@ -24,9 +24,6 @@ use symphonia::core::codecs::{
     CODEC_TYPE_WAVPACK,
 };
 use symphonia::core::formats::{FormatOptions, Packet};
-use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 use symphonia::core::units::TimeBase;
 
 use crate::folder_cover::FolderImages;
@@ -433,25 +430,10 @@ fn round_f64_to_u16(value: f64) -> u16 {
 }
 
 fn probe_stream_details(track_path: &Path) -> Option<StreamTechnicalDetails> {
-    let mut hint = Hint::new();
-    if let Some(ext) = track_path.extension().and_then(|value| value.to_str()) {
-        hint.with_extension(ext);
-    }
-
     let file = File::open(track_path).ok()?;
-    let mss = MediaSourceStream::new(
-        crate::analysis::stream_end::without_trailing_tags(Box::new(file)),
-        MediaSourceStreamOptions::default(),
-    );
-    let mut format = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .ok()?
-        .format;
+    let mut format =
+        crate::analysis::format_probe::probe_format(Box::new(file), FormatOptions::default())
+            .ok()?;
 
     let track = format.default_track()?;
     let track_id = track.id;
@@ -665,9 +647,9 @@ fn codec_label(codec: CodecType) -> Option<&'static str> {
 mod tests {
     use super::{
         bytes_to_kbps, encoded_picture, format_label_from_extension, load_metadata_for_path,
-        needs_stream_details_probe, run_metadata_worker, test_cache, track_number_and_total,
-        write_wav_with_picture, CoverCacheBinding, EmbeddedCoverCache, MetadataEvent,
-        MetadataService, TrackMetadata,
+        needs_stream_details_probe, probe_stream_details, run_metadata_worker, test_cache,
+        track_number_and_total, write_wav_with_picture, CoverCacheBinding, EmbeddedCoverCache,
+        MetadataEvent, MetadataService, TrackMetadata,
     };
     use crate::raw_audio::write_test_apev2_file;
     use std::path::{Path, PathBuf};
@@ -1229,5 +1211,29 @@ mod tests {
         assert_eq!(metadata.format_label, "DTS");
 
         let _ = std::fs::remove_file(path);
+    }
+
+    /// A WavPack file made from a WAV file keeps the WAV header in its
+    /// first block. The probe of what the tags leave out must not take it
+    /// for a WAV file and give the bitrate and format of PCM.
+    #[test]
+    fn a_wav_header_inside_another_format_is_not_probed_as_wav() {
+        let wave_path = metadata_test_path("wave-probe", "wav");
+        write_test_wave(&wave_path);
+        let wave = std::fs::read(&wave_path).expect("read wave fixture");
+        let details = probe_stream_details(&wave_path).expect("a WAV file");
+        assert_eq!(details.format_label, "PCM");
+        assert_eq!(details.sample_rate_hz, Some(1000));
+
+        // A WavPack block header and the start of its first sub-block.
+        let mut wavpack = b"wvpk".to_vec();
+        wavpack.resize(34, 0x11);
+        wavpack.extend_from_slice(&wave);
+        let wavpack_path = metadata_test_path("wavpack-probe", "wv");
+        std::fs::write(&wavpack_path, wavpack).expect("write wavpack fixture");
+        assert!(probe_stream_details(&wavpack_path).is_none());
+
+        let _ = std::fs::remove_file(wave_path);
+        let _ = std::fs::remove_file(wavpack_path);
     }
 }

@@ -9,9 +9,7 @@ use symphonia::core::codecs::DecoderOptions;
 use symphonia::core::conv::IntoSample;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::FormatOptions;
-use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
+use symphonia::core::io::MediaSource;
 use symphonia::core::sample::Sample;
 
 #[cfg(feature = "gst")]
@@ -713,28 +711,13 @@ impl GstFallback {
     }
 }
 
-/// The format reader of the audio `source` reads, a file of `extension`.
-/// The stream ends where the audio does, before tags appended after it.
+/// The format reader of the audio `source` reads, if it is in a format
+/// Symphonia reads (see [`super::format_probe`]). The stream ends where the
+/// audio does, before tags appended after it.
 pub(super) fn probe_audio(
     source: Box<dyn MediaSource>,
-    extension: Option<&str>,
 ) -> symphonia::core::errors::Result<Box<dyn symphonia::core::formats::FormatReader>> {
-    let mut hint = Hint::new();
-    if let Some(ext) = extension {
-        hint.with_extension(ext);
-    }
-    let mss = MediaSourceStream::new(
-        super::stream_end::without_trailing_tags(source),
-        MediaSourceStreamOptions::default(),
-    );
-    Ok(symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &analysis_format_options(),
-            &MetadataOptions::default(),
-        )?
-        .format)
+    super::format_probe::probe_format(source, analysis_format_options())
 }
 
 /// Open an audio file with symphonia, returning the format reader,
@@ -743,7 +726,7 @@ pub(super) fn probe_audio(
 /// network-mounted storage during gapless transitions.
 pub(super) fn open_symphonia_file(path: &Path) -> Option<SymphoniaFile> {
     let file = File::open(path).ok()?;
-    let format = probe_audio(Box::new(file), path.extension().and_then(|e| e.to_str())).ok()?;
+    let format = probe_audio(Box::new(file)).ok()?;
     let track = format.default_track()?;
     let track_id = track.id;
     let (native_sample_rate, native_channels) = symphonia_track_shape(&track.codec_params);
@@ -1843,6 +1826,113 @@ mod tests {
         // This confirms the Symphonia path is still active for non-surround.
         let result = open_audio_file(Path::new("/nonexistent/path/to/file.flac"));
         assert!(result.is_none());
+    }
+
+    /// A WavPack file of `seconds` of a 1 kHz mono tone at 8 kHz, which
+    /// keeps the WAV header of its input in its first block, as files the
+    /// `wavpack` tool makes from WAV files do.
+    #[cfg(feature = "gst")]
+    fn encoded_wavpack_tone(seconds: u32) -> Vec<u8> {
+        gst::init().expect("GStreamer");
+        assert!(
+            gst::ElementFactory::find("wavpackenc").is_some(),
+            "install the GStreamer good plugins: missing wavpackenc"
+        );
+        let path = std::env::temp_dir().join(format!(
+            "ferrous-decoders-wavpack-tone-{}.wv",
+            std::process::id()
+        ));
+        let pipeline = gst::parse::launch(&format!(
+            "audiotestsrc freq=1000 num-buffers={seconds} samplesperbuffer=8000 \
+             ! audio/x-raw,format=S16LE,rate=8000,channels=1 ! audioconvert ! wavpackenc \
+             ! filesink location=\"{}\"",
+            path.display()
+        ))
+        .expect("encoder");
+        pipeline.set_state(gst::State::Playing).expect("encode");
+        let message = pipeline.bus().expect("bus").timed_pop_filtered(
+            gst::ClockTime::from_seconds(30),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        );
+        pipeline.set_state(gst::State::Null).expect("stop");
+        assert!(
+            matches!(
+                message.as_ref().map(|message| message.view()),
+                Some(gst::MessageView::Eos(_))
+            ),
+            "{message:?}"
+        );
+        let bytes = std::fs::read(&path).expect("encoded tone");
+        std::fs::remove_file(path).expect("remove encoded tone");
+        bytes
+    }
+
+    /// Symphonia's own probe found the WAV header inside such a file and
+    /// read its compressed audio as PCM, so the spectrogram and the
+    /// waveform showed noise where the file holds a tone.
+    #[cfg(feature = "gst")]
+    #[test]
+    fn wavpack_with_a_wav_header_inside_is_decoded_by_gstreamer() {
+        use crate::raw_audio::tone_share;
+        use std::time::{Duration, Instant};
+
+        let bytes = encoded_wavpack_tone(2);
+        assert!(bytes.starts_with(b"wvpk"));
+        assert!(
+            bytes[..64].windows(4).any(|window| window == b"RIFF"),
+            "the fixture keeps no WAV header"
+        );
+        let path = std::env::temp_dir().join(format!(
+            "ferrous-analysis-wav-header-inside-{}.wv",
+            std::process::id()
+        ));
+        std::fs::write(&path, &bytes).expect("write fixture");
+
+        // The overview reads the file with Symphonia only if this succeeds.
+        let file = File::open(&path).expect("open fixture");
+        assert!(probe_audio(Box::new(file)).is_err());
+
+        let (mut source, rate, channels, _) = open_audio_file(&path).expect("open");
+        assert!(source.decodes_on_its_own_thread(), "not read by GStreamer");
+        assert_eq!((rate, channels), (8_000, 1));
+        let mut samples = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match source.next_frames().expect("decode") {
+                AudioRead::Frames(frames) => samples.extend(frames.samples),
+                AudioRead::Pending => assert!(Instant::now() < deadline, "stalled"),
+                AudioRead::Eof => break,
+            }
+        }
+        drop(source);
+        std::fs::remove_file(&path).expect("remove fixture");
+        assert_eq!(samples.len(), 16_000);
+        let share = tone_share(&samples[4_000..12_000], 8_000, 1_000.0);
+        assert!(share > 0.9, "the tone has {share} of the power");
+    }
+
+    /// Symphonia reads the formats it has a reader for whatever the file's
+    /// extension says.
+    #[test]
+    fn a_file_symphonia_reads_goes_to_symphonia_under_another_extension() {
+        use crate::analysis::format_probe::tests::silent_wav;
+
+        let samples: Vec<i32> = (0..8_000).map(|i| (i % 64) * 256).collect();
+        let flac = crate::analysis::test_flac::flac_bytes(&samples, 8_000, 1, 16, None);
+        for (name, bytes) in [
+            ("flac-named.wv", flac),
+            ("wav-named.mp3", silent_wav(8_000)),
+        ] {
+            let path = std::env::temp_dir()
+                .join(format!("ferrous-analysis-{}-{name}", std::process::id()));
+            std::fs::write(&path, bytes).expect("write fixture");
+            let (source, rate, channels, _) =
+                open_audio_file(&path).unwrap_or_else(|| panic!("{name} does not open"));
+            assert!(!source.decodes_on_its_own_thread(), "{name}");
+            assert_eq!((rate, channels), (8_000, 1), "{name}");
+            drop(source);
+            std::fs::remove_file(&path).expect("remove fixture");
+        }
     }
 
     #[test]

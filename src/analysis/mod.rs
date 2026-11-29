@@ -7,6 +7,7 @@ mod column_hop;
 pub(crate) use channel_layout::probe_source_channel_labels;
 mod decoders;
 mod fft;
+pub(crate) mod format_probe;
 mod frequency_cap;
 mod output;
 mod quantize;
@@ -2843,7 +2844,6 @@ where
             prefill.opened(path, metadata);
             decode_waveform_peaks_symphonia(
                 Box::new(file),
-                path.extension().and_then(|e| e.to_str()),
                 max_points,
                 prefill,
                 &mut on_update,
@@ -2878,7 +2878,6 @@ where
 /// the summaries `prefill` asks for.
 fn decode_waveform_peaks_symphonia<F, C>(
     source: Box<dyn MediaSource>,
-    extension: Option<&str>,
     max_points: usize,
     prefill: &mut PrefillSlot<'_>,
     on_update: &mut F,
@@ -2891,7 +2890,7 @@ where
     if is_cancelled() {
         return Ok(true);
     }
-    let mut format = probe_audio(source, extension)?;
+    let mut format = probe_audio(source)?;
 
     let track = format
         .default_track()
@@ -8589,14 +8588,10 @@ mod tests {
     }
 
     /// The overview updates of a Symphonia decode of `source`.
-    fn symphonia_overview(
-        source: Box<dyn MediaSource>,
-        extension: &str,
-    ) -> Vec<(Vec<f32>, f32, OverviewProgress)> {
+    fn symphonia_overview(source: Box<dyn MediaSource>) -> Vec<(Vec<f32>, f32, OverviewProgress)> {
         let mut updates = Vec::new();
         let decoded = decode_waveform_peaks_symphonia(
             source,
-            Some(extension),
             1024,
             &mut PrefillSlot::default(),
             &mut |peaks, coverage, progress| {
@@ -8622,13 +8617,13 @@ mod tests {
             })
         };
 
-        let updates = symphonia_overview(source(u64::MAX), "wav");
+        let updates = symphonia_overview(source(u64::MAX));
         let (_, coverage, progress) = updates.last().expect("final update");
         assert_eq!(*progress, OverviewProgress::Complete);
         assert!((coverage - 8.0).abs() < 0.01, "covers {coverage} s");
 
         // A read error half way through.
-        let updates = symphonia_overview(source(64 * 1024), "wav");
+        let updates = symphonia_overview(source(64 * 1024));
         let (peaks, coverage, progress) = updates.last().expect("final update");
         assert_eq!(*progress, OverviewProgress::Truncated);
         assert!((0.5..6.0).contains(coverage), "covers {coverage} s");
@@ -8646,7 +8641,7 @@ mod tests {
         // The header still says 8 s; the data stops after 5 s.
         bytes.truncate(44 + 5 * 8_000 * 2);
 
-        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)), "wav");
+        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)));
         let (peaks, coverage, progress) = updates.last().expect("final update");
         assert_eq!(
             *progress,
@@ -8679,7 +8674,7 @@ mod tests {
         // decoded, and the ones after it can.
         let frames = 10 * 4_096;
         let bytes = test_flac::flac_bytes(&tone(frames, 2), 48_000, 2, 16, Some(3));
-        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)), "flac");
+        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)));
         let (_, coverage, progress) = updates.last().expect("final update");
         // The damaged block did not decode: the decoded samples fall a block
         // short.
@@ -8700,7 +8695,7 @@ mod tests {
         let mut bytes = test_flac::flac_bytes(&tone(frames, 2), 48_000, 2, 16, None);
         let block_bytes = (bytes.len() - 42) / 10;
         bytes.truncate(bytes.len() - block_bytes * 3 / 2);
-        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)), "flac");
+        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)));
         let (_, coverage, progress) = updates.last().expect("final update");
         let OverviewProgress::EndsEarly(cut) = *progress else {
             panic!("{progress:?}");
@@ -8713,7 +8708,7 @@ mod tests {
         // timeline ends, not where the decoded samples would reach.
         let mut bytes = test_flac::flac_bytes(&tone(frames, 2), 48_000, 2, 16, Some(3));
         bytes.truncate(bytes.len() - block_bytes * 3 / 2);
-        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)), "flac");
+        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)));
         let (_, _, progress) = updates.last().expect("final update");
         let OverviewProgress::EndsEarly(cut) = *progress else {
             panic!("{progress:?}");
@@ -8753,7 +8748,7 @@ mod tests {
             ),
         ] {
             let bytes = [audio.clone(), tags].concat();
-            let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)), "flac");
+            let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)));
             let (_, coverage, progress) = updates.last().expect("final update");
             assert_eq!(*progress, OverviewProgress::Complete, "{name}");
             assert!(
@@ -8772,7 +8767,7 @@ mod tests {
         test_flac::with_tag_marker_at_the_end(&mut samples);
         let bytes = test_flac::flac_bytes(&samples, 44_100, 2, 16, None);
         assert_eq!(&bytes[bytes.len() - 128..bytes.len() - 125], b"TAG");
-        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)), "flac");
+        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)));
         let (_, coverage, progress) = updates.last().expect("final update");
         assert_eq!(*progress, OverviewProgress::Complete);
         #[allow(clippy::cast_precision_loss)] // A few seconds of frames.
@@ -8786,7 +8781,7 @@ mod tests {
         let (mut bytes, _, last_frame) = flac_with_a_short_last_block();
         bytes.truncate(bytes.len() - last_frame / 2);
         bytes.extend(test_flac::id3v1_tag());
-        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)), "flac");
+        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)));
         let (_, coverage, progress) = updates.last().expect("final update");
         let OverviewProgress::EndsEarly(cut) = *progress else {
             panic!("{progress:?}");
@@ -8905,7 +8900,7 @@ mod tests {
         std::fs::remove_file(wave).expect("remove fixture");
 
         // The decode takes far less than the preview interval.
-        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)), "wav");
+        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)));
         let [(first, coverage, progress), .., (_, _, last)] = updates.as_slice() else {
             panic!("{} updates", updates.len());
         };
@@ -8956,7 +8951,7 @@ mod tests {
     fn an_mp3_overview_starts_where_playback_does() {
         // A click at 0.2 s of 0.4 s; see `fixtures/README.md`.
         let bytes = include_bytes!("fixtures/gapless-click.mp3").to_vec();
-        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)), "mp3");
+        let updates = symphonia_overview(Box::new(std::io::Cursor::new(bytes)));
         let (peaks, coverage, progress) = updates.last().expect("final update");
         assert_eq!(*progress, OverviewProgress::Complete);
         assert!((coverage - 0.4).abs() < 0.001, "covers {coverage} s");
