@@ -65,6 +65,7 @@ private slots:
     void spectrogramCrosshairWidestValueCoversRoundedHertz();
     void spectrogramCrosshairReadoutReadsEachView_data();
     void spectrogramCrosshairReadoutReadsEachView();
+    void spectrogramCrosshairLevelIsOfTheColumnDrawnUnderTheLine();
     void spectrogramCrosshairReadoutAcrossAGaplessBoundary();
     void spectrogramCrosshairTimeShowsOnTheLowestLane();
     void spectrogramCrosshairReadoutPlatesTakeThePlotColors();
@@ -3501,6 +3502,51 @@ void SpectrogramSmokeTest::spectrogramCrosshairReadoutReadsEachView() {
             // scale.
             QCOMPARE(plate.rect, QRectF(plate.rect.toRect()));
         }
+    }
+}
+
+// The level the readout shows is that of the column drawn on the line's
+// device pixel, also on a pixel where a column starts: at 1.6x zoom and a
+// scale of 1.25 a column is two device pixels, and reckoned through logical
+// pixels the start of column 3 at device pixel 6 came out a hair short of
+// it, so the readout showed column 2's level there, and a pan that holds
+// the grabbed column on that pixel read the column before it (#733).
+void SpectrogramSmokeTest::spectrogramCrosshairLevelIsOfTheColumnDrawnUnderTheLine() {
+    SpectrogramItem item;
+    item.setSampleRateHz(48'000);
+    item.setCrosshairEnabled(true);
+    constexpr int bins = 4'097;
+    constexpr int columns = 400;
+    // −75, −32 and −3 dB in turn: 1..255 span −150..0 dB.
+    constexpr unsigned char levels[] = {128, 200, 250};
+    const QString shown[] = {
+        QStringLiteral("\u221275 dB"), QStringLiteral("\u221232 dB"), QStringLiteral("\u22123 dB")};
+    QByteArray data(bins * columns, '\0');
+    for (int column = 0; column < columns; ++column) {
+        std::fill_n(data.data() + column * bins, bins,
+                    static_cast<char>(levels[column % std::size(levels)]));
+    }
+    item.feedPrecomputedChunk(data, bins, 0, columns, 0, 1'000, 48'000, 1'024, false, true, 1,
+                              false);
+    constexpr double scale = 1.25;
+    double canvasZoom = 0.0;
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.m_renderZoomLevel = 1.6;
+        item.m_canvasScale = scale;
+        canvasZoom = item.canvasZoomLocked();
+    }
+    QVERIFY(std::abs(canvasZoom - 2.0) < 1e-12);
+    const QSize lane(200, 120);
+    for (int pixel = 0; pixel < 250; ++pixel) {
+        layOutReadout(item, lane, scale, QPointF((pixel + 0.5) / scale, 60.0));
+        const QVector<SpectrogramOverlayImage> plates = readoutPlatesOf(item.m_crosshair);
+        QVERIFY(!plates.isEmpty());
+        // As the canvas draws it: the column the pixel starts in.
+        const auto column = static_cast<int>(std::floor(pixel * (1.0 / canvasZoom)));
+        QVERIFY2(plates[0].text.endsWith(shown[column % 3]),
+                 qPrintable(QStringLiteral("pixel %1, column %2: %3")
+                                .arg(pixel).arg(column).arg(plates[0].text)));
     }
 }
 

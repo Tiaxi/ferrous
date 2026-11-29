@@ -69,6 +69,8 @@ private slots:
     void crosshairIsOneColumnInEveryFrame();
     void panStartsFromTheTimeTheCrosshairShowed();
     void panHoldsTheTimeShownAtASubpixelPress();
+    void panHoldsTheGrabbedColumnAtFractionalPositions_data();
+    void panHoldsTheGrabbedColumnAtFractionalPositions();
 };
 
 namespace {
@@ -3066,6 +3068,86 @@ void SpectrogramFollowSmokeTest::panHoldsTheTimeShownAtASubpixelPress() {
         QCOMPARE(timeShown(), pressed);
     }
     send(QEvent::MouseButtonRelease, pressX - 60.0, Qt::MiddleButton, Qt::NoButton);
+}
+
+void SpectrogramFollowSmokeTest::panHoldsTheGrabbedColumnAtFractionalPositions_data() {
+    QTest::addColumn<double>("zoom");
+    QTest::addColumn<double>("scale");
+    QTest::addRow("default zoom") << 1.0 << 1.0;
+    QTest::addRow("zoomed in") << 2.5 << 1.0;
+    QTest::addRow("zoomed out") << 0.4 << 1.0;
+    QTest::addRow("default zoom at a scale of 1.25") << 1.0 << 1.25;
+    QTest::addRow("zoomed in at a scale of 1.25") << 2.5 << 1.25;
+}
+
+// Through a pan at the pointer's fractions of a device pixel, as fractional
+// display scaling places it, the column grabbed stays under the crosshair's device
+// pixel, and the time shown at the pointer is the time grabbed. The view
+// was anchored on the pointer's own x, rounded to whole columns otherwise
+// than the crosshair's pixel: the column under the line wobbled a column
+// off the one grabbed, 21 ms at the default zoom (#733).
+void SpectrogramFollowSmokeTest::panHoldsTheGrabbedColumnAtFractionalPositions() {
+    QFETCH(double, zoom);
+    QFETCH(double, scale);
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0);
+    double columnsPerPixel = 0.0;
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.applyCanvasScaleLocked(scale);
+        item.m_renderZoomLevel = zoom;
+        columnsPerPixel = 1.0 / item.canvasZoomLocked();
+    }
+    frame(item);
+    const qint64 pressedLeft = viewOf(item).left;
+    const double pressX = 200.4;
+    sendMouse(item, QEvent::MouseButtonPress, pressX, Qt::MiddleButton, Qt::MiddleButton);
+    double grabbed = std::numeric_limits<double>::quiet_NaN();
+    const auto holds = [&](double x) {
+        sendMouse(item, QEvent::MouseMove, x, Qt::NoButton, Qt::MiddleButton);
+        frame(item);
+        const double shown = item.viewFollow()->snapshot().panPointerSeconds;
+        if (!std::isfinite(shown)) {
+            return QStringLiteral("no time shown at %1").arg(x);
+        }
+        if (!std::isfinite(grabbed)) {
+            grabbed = shown;
+        }
+        if (std::abs(shown - grabbed) > 1e-9) {
+            return QStringLiteral("%1 s shown at %2, %3 s grabbed").arg(shown).arg(x).arg(grabbed);
+        }
+        // A view the user moved is drawn from its left column, on whole
+        // device pixels; the line is on the pixel under the pointer.
+        const SpectrogramItem::CenteredView view = viewOf(item);
+        if (view.drawX != 0.0) {
+            return QStringLiteral("drawn %1 px off its columns").arg(view.drawX);
+        }
+        int line = 0;
+        {
+            QMutexLocker lock(&item.m_stateMutex);
+            line = item.crosshairDeviceColumnLocked(x, item.canvasWidthLocked());
+        }
+        const qint64 under = view.left
+            + static_cast<qint64>(std::floor(line * columnsPerPixel + 1e-9));
+        const qint64 held = static_cast<qint64>(std::floor(grabbed * kColumnsPerSecond + 1e-6));
+        if (under != held) {
+            return QStringLiteral("column %1 under the line at %2, %3 grabbed")
+                .arg(under).arg(x).arg(held);
+        }
+        return QString();
+    };
+    // Back and on, in steps of a fraction of a pixel.
+    for (double x = pressX - 11.3; x > pressX - 150.0; x -= 0.37) {
+        QCOMPARE(holds(x), QString());
+    }
+    QVERIFY(viewOf(item).left > pressedLeft);
+    for (double x = pressX - 150.0; x < pressX + 150.0; x += 0.29) {
+        QCOMPARE(holds(x), QString());
+    }
+    QVERIFY(viewOf(item).left < pressedLeft);
+    QVERIFY(item.detached());
+    sendMouse(item, QEvent::MouseButtonRelease, pressX + 150.0, Qt::MiddleButton, Qt::NoButton);
 }
 
 // A closed hand from the pan's drag distance to its release, over any lane,

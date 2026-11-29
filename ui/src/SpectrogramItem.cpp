@@ -7429,24 +7429,35 @@ void SpectrogramItem::mouseMoveEvent(QMouseEvent *event) {
                       m_panPressPosition.x(), std::max(1, canvasWidthLocked()))) / m_canvasScale
                 : m_panPressPosition.x();
         }
-        // The column grabbed stays under the pointer. Held at an end of the
+        // The time grabbed stays under the pointer: the view moves by the
+        // device pixels the crosshair moves by, not by the pointer's
+        // fractions of one, as the waveform's does. Held at an end of the
         // track, the pan starts again from there, so that a move back moves
         // the view at once.
-        const double desired = m_panOriginLeft
-            - (pointer.x() - m_panOriginX) * m_canvasScale / view.canvasZoom;
+        const auto devicePixelAt = [this](double x) {
+            return std::floor(x * m_canvasScale + 1e-9);
+        };
+        const double pointerPixel = devicePixelAt(pointer.x());
+        double grabbed = m_panOriginLeft + devicePixelAt(m_panOriginX) / view.canvasZoom;
+        const double desired = grabbed - pointerPixel / view.canvasZoom;
         const double left = std::clamp(desired, 0.0,
             static_cast<double>(std::max<qint64>(0, view.estimateCount - view.windowColumns)));
         if (left != desired) {
             m_panOriginLeft = left;
             m_panOriginX = pointer.x();
+            grabbed = left + pointerPixel / view.canvasZoom;
         }
-        // Anchored at its middle, whole columns from the track's start.
-        anchorSeconds = (std::round(left) + 0.5 * static_cast<double>(view.windowColumns))
+        // Anchored at its middle, whole columns from the track's start: those
+        // that draw the column grabbed on the crosshair's pixel. Rounded from
+        // `left`, the column there was a column off it for up to half the
+        // pointer's positions, 21 ms at the default zoom (#733).
+        const double drawnLeft = std::floor(grabbed + 1e-9)
+            - std::floor(pointerPixel / view.canvasZoom + 1e-9);
+        anchorSeconds = (drawnLeft + 0.5 * static_cast<double>(view.windowColumns))
             / view.columnsPerSecond;
-        // The time grabbed, before that rounding: what the lanes' readout
+        // The time grabbed, within that column: what the lanes' readout
         // shows at the pointer while the pan lasts.
-        pointerSeconds = (left + pointer.x() * m_canvasScale / view.canvasZoom)
-            / view.columnsPerSecond;
+        pointerSeconds = grabbed / view.columnsPerSecond;
     }
     if (startsPan) {
         // Where it glides back from is reckoned from the view's width.
@@ -7824,7 +7835,11 @@ void SpectrogramItem::updateCrosshairOverlayLocked(
             const quint8 *bins = preview ? shownColumnLocked(previewSeconds + m_streamOrigin) : nullptr;
             int binCount = bins != nullptr ? m_shownColumns.ring.bins() : m_ring.bins();
             if (bins == nullptr && std::isfinite(columnF)) {
-                bins = ringColumnLocked(static_cast<qint64>(std::floor(columnF)), rollingMode);
+                // A hair short of a column's start, as reckoned through
+                // logical pixels, is on it: that column is drawn there, and
+                // a pan holds the column grabbed there (#733).
+                bins = ringColumnLocked(
+                    static_cast<qint64>(std::floor(columnF + 1e-9)), rollingMode);
             }
             const int row = height - 1 - deviceY;
             // Without one, the level's field stays, with a dash for its
