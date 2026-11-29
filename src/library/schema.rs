@@ -599,6 +599,29 @@ pub(super) fn load_track_summary(
     .optional()
 }
 
+/// The rows of tracks whose path ends in a file named `name`, summed up
+/// for the Properties dialog. `LIKE` ignores the case of ASCII letters, so
+/// a few rows of another case may come too; callers compare the names.
+pub(super) fn load_track_summaries_named(
+    conn: &Connection,
+    name: &str,
+) -> rusqlite::Result<Vec<TrackSummary>> {
+    let mut pattern = String::from("%/");
+    for c in name.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {TRACK_SUMMARY_COLUMNS} FROM tracks WHERE path LIKE ?1 ESCAPE '\\'"
+    ))?;
+    let rows = stmt
+        .query_map(params![pattern], track_summary_from_row)?
+        .collect();
+    rows
+}
+
 /// Each configured root and when a scan of the whole of it last finished,
 /// in seconds since the Unix epoch; `None` for a root no finished scan is
 /// known of.

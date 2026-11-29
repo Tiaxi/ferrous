@@ -76,6 +76,7 @@ use events::{
     tick_lastfm_playback,
 };
 pub use keyboard_shortcuts::KeyboardShortcuts;
+pub(crate) use library_alias::ResolvedFile;
 pub use queue_columns::{QueueColumnSettings, QueueColumnWidths};
 pub use queue_sync::{QueueEdit, QueueUpdate};
 pub use queue_undo::{QueueUndoKind, QueueUndoRestored, QueueUndoState};
