@@ -1261,7 +1261,7 @@ QByteArray trackPropertiesJson(const QString &path) {
 }
 
 // The shown paths of the dialog in `window`: each, its whole text on as
-// many lines as it needs.
+// many lines as it needs, broken at any character.
 QList<QQuickItem *> shownPaths(QQuickWindow *window) {
     QList<QQuickItem *> shown;
     for (QQuickItem *item : itemsNamed(window->contentItem(), QStringLiteral("propertiesPath"))) {
@@ -1274,7 +1274,8 @@ QList<QQuickItem *> shownPaths(QQuickWindow *window) {
 
 bool showsWholeOnLines(QQuickItem *path, const QString &text) {
     return path->property("text").toString() == text && !path->property("truncated").toBool()
-        && path->property("elide").toInt() == Qt::ElideNone && path->property("lineCount").toInt() > 1
+        && path->property("elide").toInt() == Qt::ElideNone
+        && path->property("wrapMode").toInt() == QTextOption::WrapAnywhere && path->property("lineCount").toInt() > 1
         && path->implicitHeight() <= path->height() + 0.5;
 }
 
@@ -1322,12 +1323,11 @@ void UiDialogsTest::propertiesShowsWholePathsAndOpensTheFolderFromTheFooter() {
     QVERIFY(footer->isAncestorOf(openFolder));
     QVERIFY(sceneRect(openFolder).right() < sceneRect(close).left());
     QCOMPARE(openFolder->property("text").toString(), QStringLiteral("Open Containing Folder"));
-    QVERIFY(openFolder->activeFocusOnTab());
     QAccessibleInterface *openFolderInterface = QAccessible::queryAccessibleInterface(openFolder);
     QVERIFY(openFolderInterface != nullptr);
     QCOMPARE(openFolderInterface->role(), QAccessible::Button);
 
-    // It shows the track's file in its folder.
+    // Tab reaches it, and Space shows the track's file in its folder.
     QQmlComponent component(&main.engine);
     component.setData(QByteArrayLiteral(R"QML(
 import QtQml 2.15
@@ -1341,7 +1341,8 @@ QtObject {
     QVERIFY2(bridge != nullptr, qPrintable(component.errorString()));
     const QVariant shownBridge = dialog->property("uiBridge");
     dialog->setProperty("uiBridge", QVariant::fromValue(bridge.get()));
-    click(dialogWindow, openFolder);
+    QVERIFY(tabTo(dialogWindow, openFolder));
+    QTest::keyClick(dialogWindow, Qt::Key_Space);
     QCOMPARE(bridge->property("opened").toStringList(), QStringList{path});
     dialog->setProperty("uiBridge", shownBridge);
     QVERIFY(closeProperties(main));
