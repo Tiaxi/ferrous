@@ -2483,6 +2483,34 @@ void SpectrogramItem::clockStateChanged() {
     const PlaybackClockState next = m_clock ? m_clock->state() : PlaybackClockState{};
     bool courseCorrection = false;
     bool defaultChanged = false;
+    bool successorStarts = false;
+    {
+        // A centered view waiting for a successor's start goes on waiting
+        // while the clock still waits for it; anything else, such as a
+        // seek, a pause or another track, comes after the successor's
+        // columns.
+        QMutexLocker lock(&m_stateMutex);
+        if (m_centeredSuccessorStartNs == kSuccessorStartUnknown) {
+            // The clock's track plays on, or the clock tells of the
+            // successor, which the change below takes up.
+            const bool clockTrackPlaysOn = next.trackToken == m_clockState.trackToken
+                && next.epoch == m_clockState.epoch && next.advancing();
+            successorStarts = !clockTrackPlaysOn && next.trackToken != m_centeredSuccessorToken;
+        } else if (m_centeredSuccessorStartNs != 0) {
+            qint64 startNs = 0;
+            if (next.trackToken == m_centeredSuccessorToken
+                && next.epoch == m_clockState.epoch
+                && centeredSuccessorLeadsLocked(
+                    m_previousTrackClockState, next, monotonicNs(m_now()), &startNs)) {
+                m_centeredSuccessorStartNs = startNs;
+            } else {
+                successorStarts = true;
+            }
+        }
+    }
+    if (std::exchange(successorStarts, false)) {
+        startCenteredSuccessor();
+    }
     {
         QMutexLocker lock(&m_stateMutex);
         const auto now = m_now();
@@ -2508,11 +2536,29 @@ void SpectrogramItem::clockStateChanged() {
             // view's gapless successor does not tell.
             defaultChanged = refreshDefaultZoomLocked(false);
         }
-        if (m_displayMode != 0) {
+        qint64 successorStartNs = 0;
+        const bool successorDataFirst = m_centeredSuccessorStartNs == kSuccessorStartUnknown;
+        if (m_centeredSuccessorStartNs != 0 && !successorDataFirst) {
+            // The previous track plays on until the successor's start.
+        } else if (successorDataFirst && next.trackToken != m_centeredSuccessorToken) {
+            // The clock's track plays on before the clock tells of the
+            // successor whose columns wait.
+        } else if (m_displayMode != 0
+            && centeredSuccessorLeadsLocked(
+                m_previousTrackClockState, next, nowNs, &successorStartNs)) {
+            // Until a gapless successor starts, the end of the previous
+            // track plays: the view shows it, with its columns, rather than
+            // the successor's start waiting at the left edge (#813).
+            holdPositionLocked(m_previousTrackClockState, m_previousTrackPositionOffset, now);
+            m_centeredSuccessorStartNs = successorStartNs;
+            m_centeredSuccessorToken = next.trackToken;
+        } else if (m_displayMode != 0) {
             // Centered views are random access: a seek or a new track moves
-            // them at once, even before its data arrives.
+            // them at once, even before its data arrives, and with the
+            // columns that came before the clock told of it.
             m_positionJumpHoldActive = false;
             m_positionJumpHoldUntilNs = 0;
+            successorStarts = successorDataFirst;
         } else if (m_gaplessContinuationPending
             && next.trackToken != 0
             && next.trackToken == m_precomputedTrackToken) {
@@ -2551,6 +2597,9 @@ void SpectrogramItem::clockStateChanged() {
             && next.durationSeconds == previous.durationSeconds
             && held == positionHeldLocked(nowNs);
     }
+    if (successorStarts) {
+        startCenteredSuccessor();
+    }
     emit positionSecondsChanged();
     if (defaultChanged) {
         publishDefaultZoomChange();
@@ -2585,6 +2634,11 @@ void SpectrogramItem::holdPositionLocked(
 }
 
 void SpectrogramItem::releasePositionHoldLocked(std::chrono::steady_clock::time_point now) {
+    if (m_centeredSuccessorStartNs != 0 && m_centeredSuccessorStartNs != kSuccessorStartUnknown) {
+        // The previous track's own columns, such as a zoom's restart, come
+        // while it plays to its end: the successor's start ends the hold.
+        return;
+    }
     foldPlaybackTravelLocked(now);
     m_positionJumpHoldActive = false;
     m_positionJumpHoldUntilNs = 0;
@@ -2654,12 +2708,116 @@ void SpectrogramItem::continueGaplessLocked(std::chrono::steady_clock::time_poin
     }
 }
 
+bool SpectrogramItem::centeredSuccessorLeadsLocked(const PlaybackClockState &previous,
+    const PlaybackClockState &next, qint64 nowNs, qint64 *startNs) const {
+    if (m_displayMode != 1 || !m_playing || !m_precomputedReady || m_storageReleased
+        || previous.trackToken == 0 || next.trackToken == 0
+        || next.trackToken == previous.trackToken
+        || !previous.advancing() || !next.advancing()
+        // The view shows the previous track's columns, not the successor's.
+        || m_precomputedTrackToken != previous.trackToken
+        || !showsPlaybackFrames()) {
+        return false;
+    }
+    // Where the successor's position is 0: its start.
+    const qint64 start = next.anchorNs
+        - static_cast<qint64>(std::llround(next.anchorSeconds / next.rate * 1'000'000'000.0));
+    if (start <= nowNs) {
+        return false;
+    }
+    *startNs = start;
+    return true;
+}
+
+bool SpectrogramItem::keepCenteredSuccessorChunk(const PrecomputedChunk &chunk) {
+    {
+        QMutexLocker lock(&m_stateMutex);
+        if (m_centeredSuccessorStartNs == 0) {
+            // The bridge can hand over a successor's first columns before
+            // the playback sample that tells of it. Tokens only grow, so a
+            // newer one than the clock's is of a track the clock has yet to
+            // report, which shows when the clock tells when it starts.
+            if (m_displayMode != 1 || !m_playing || !m_precomputedReady || m_storageReleased
+                || !m_clockState.advancing() || m_clockState.trackToken == 0
+                || m_precomputedTrackToken != m_clockState.trackToken
+                || chunk.trackToken <= m_clockState.trackToken || !showsPlaybackFrames()) {
+                return false;
+            }
+            m_centeredSuccessorStartNs = kSuccessorStartUnknown;
+            m_centeredSuccessorToken = chunk.trackToken;
+        }
+        if (monotonicNs(m_now()) < m_centeredSuccessorStartNs) {
+            // The previous track's own columns, with none of the
+            // successor's before them, apply as they come.
+            if (m_centeredSuccessorChunks.empty() && chunk.trackToken != m_centeredSuccessorToken) {
+                return false;
+            }
+            PrecomputedChunk kept = chunk;
+            // The caller's data may be a view of a buffer it reuses.
+            kept.data = QByteArray(chunk.data.constData(), chunk.data.size());
+            m_centeredSuccessorChunks.push_back(std::move(kept));
+            return true;
+        }
+    }
+    // The successor has started: its columns come before this chunk.
+    startCenteredSuccessor();
+    return false;
+}
+
+void SpectrogramItem::startCenteredSuccessor() {
+    std::vector<PrecomputedChunk> chunks;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        if (m_centeredSuccessorStartNs == 0) {
+            return;
+        }
+        chunks = std::exchange(m_centeredSuccessorChunks, {});
+        dropCenteredSuccessorLocked();
+    }
+    // Applied as they would have been had they not waited, whatever the
+    // view is in the meantime.
+    for (const PrecomputedChunk &chunk : chunks) {
+        applyPrecomputedChunk(chunk);
+    }
+    emit positionSecondsChanged();
+    requestPlaybackFrame();
+}
+
+void SpectrogramItem::startCenteredSuccessorIfDue() {
+    {
+        QMutexLocker lock(&m_stateMutex);
+        if (m_centeredSuccessorStartNs == 0
+            || monotonicNs(m_now()) < m_centeredSuccessorStartNs) {
+            return;
+        }
+    }
+    startCenteredSuccessor();
+}
+
+void SpectrogramItem::dropCenteredSuccessorLocked() {
+    if (m_centeredSuccessorStartNs == 0) {
+        return;
+    }
+    const bool held = m_centeredSuccessorStartNs != kSuccessorStartUnknown;
+    m_centeredSuccessorStartNs = 0;
+    m_centeredSuccessorToken = 0;
+    m_centeredSuccessorChunks.clear();
+    // The playhead held on the previous track follows the clock.
+    if (held && m_positionJumpHoldActive) {
+        releasePositionHoldLocked(m_now());
+    }
+}
+
 bool SpectrogramItem::isPlaying() const {
     QMutexLocker lock(&m_stateMutex);
     return m_playing;
 }
 
 void SpectrogramItem::setPlaying(bool value) {
+    if (!value) {
+        // Paused, the successor's columns no longer wait for its start.
+        startCenteredSuccessor();
+    }
     bool changed = false;
     {
         QMutexLocker lock(&m_stateMutex);
@@ -2914,6 +3072,8 @@ void SpectrogramItem::setDisplayMode(int value) {
     if (m_displayMode == clamped) {
         return;
     }
+    // A rolling view goes on into the successor in its history.
+    startCenteredSuccessor();
     bool redraw = false;
     {
         QMutexLocker lock(&m_stateMutex);
@@ -3988,6 +4148,33 @@ void SpectrogramItem::feedPrecomputedChunk(
     bool bufferReset, quint64 trackToken, bool clearHistoryOnReset,
     quint64 generation, int sessionWidth, int fftSize, quint64 trackFrames, int endColumn,
     bool placedByColumn) {
+    const PrecomputedChunk chunk{data, bins, channelIndex, columns, startIndex, totalEstimate,
+        sampleRate, hopSize, complete, bufferReset, trackToken, clearHistoryOnReset, generation,
+        sessionWidth, fftSize, trackFrames, endColumn, placedByColumn};
+    if (!keepCenteredSuccessorChunk(chunk)) {
+        applyPrecomputedChunk(chunk);
+    }
+}
+
+void SpectrogramItem::applyPrecomputedChunk(const PrecomputedChunk &chunk) {
+    const QByteArray &data = chunk.data;
+    const int bins = chunk.bins;
+    const int channelIndex = chunk.channelIndex;
+    const int columns = chunk.columns;
+    const int startIndex = chunk.startIndex;
+    const int totalEstimate = chunk.totalEstimate;
+    const int sampleRate = chunk.sampleRate;
+    const int hopSize = chunk.hopSize;
+    const bool complete = chunk.complete;
+    const bool bufferReset = chunk.bufferReset;
+    const quint64 trackToken = chunk.trackToken;
+    const bool clearHistoryOnReset = chunk.clearHistoryOnReset;
+    const quint64 generation = chunk.generation;
+    const int sessionWidth = chunk.sessionWidth;
+    const int fftSize = chunk.fftSize;
+    const quint64 trackFrames = chunk.trackFrames;
+    const int endColumn = chunk.endColumn;
+    const bool placedByColumn = chunk.placedByColumn;
     QMutexLocker lock(&m_stateMutex);
     if (m_storageReleased) {
         // No one sees it: it keeps no columns until it is shown again.
@@ -5073,6 +5260,7 @@ void SpectrogramItem::clearPrecomputed() {
     FERROUS_SPECTROGRAM_LOGF(stderr, "[Qt-clearPrecomputed] ringCap=%d ready=%d\n",
         m_ringCapacity, m_precomputedReady ? 1 : 0);
     QMutexLocker lock(&m_stateMutex);
+    dropCenteredSuccessorLocked();
     m_ring.clear();
     ++m_ringGeneration;
     m_ringColumnId.clear();
@@ -6850,6 +7038,11 @@ void SpectrogramItem::releaseResources() {
 
 void SpectrogramItem::itemChange(ItemChange change, const ItemChangeData &value) {
     QQuickItem::itemChange(change, value);
+    if (change == ItemVisibleHasChanged && !value.boolValue) {
+        // No frame shows the previous track until a successor starts.
+        startCenteredSuccessor();
+        return;
+    }
     if (change != ItemDevicePixelRatioHasChanged && change != ItemSceneChange) {
         return;
     }
@@ -7034,7 +7227,10 @@ void SpectrogramItem::mousePressEvent(QMouseEvent *event) {
             ? static_cast<double>(m_precomputedSampleRateHz)
                   / static_cast<double>(m_precomputedHopSize)
             : 0.0;
-    if (columnsPerSecond <= 0.0) {
+    if (columnsPerSecond <= 0.0 || m_centeredSuccessorStartNs != 0) {
+        // Without columns, or showing the end of the track playback has
+        // left for its successor, the view has no time of the playing
+        // track under the pointer.
         lock.unlock();
         event->ignore();
         return;
@@ -9672,7 +9868,9 @@ bool SpectrogramItem::showsPlaybackFrames() const {
 
 void SpectrogramItem::windowPresenceChanged() {
     if (!showsPlaybackFrames()) {
-        // Nothing would see them: no frames until the window is back.
+        // Nothing would see them: no frames until the window is back, and
+        // nothing to show the previous track for until a successor starts.
+        startCenteredSuccessor();
         cancelPlaybackFrame();
         return;
     }
@@ -9724,6 +9922,7 @@ bool SpectrogramItem::storageReleased() const {
 
 void SpectrogramItem::releaseStorageLocked() {
     m_storageReleased = true;
+    dropCenteredSuccessorLocked();
     // Freeing a ring of a few thousand blocks, and a canvas, takes a few
     // milliseconds: a worker does it.
     struct Released {
@@ -9790,9 +9989,9 @@ std::pair<double, double> SpectrogramItem::visibleRangeLocked(
         || m_precomputedTotalColumnsEstimate <= 0 || canvasWidth <= 0 || canvasZoom <= 0.0) {
         return {unknown, unknown};
     }
-    // A rolling view that still plays another track than the clock's, until
-    // the clock's track's columns come or its gapless start, shows none of
-    // the clock's track. A token of 0 is unknown.
+    // A view that still plays another track than the clock's, until the
+    // clock's track's columns come or its gapless start, shows none of the
+    // clock's track. A token of 0 is unknown.
     if (positionHeldLocked(monotonicNs(now))
         && m_positionHoldTrajectory.trackToken != 0 && m_clockState.trackToken != 0
         && m_positionHoldTrajectory.trackToken != m_clockState.trackToken) {
@@ -9842,6 +10041,8 @@ void SpectrogramItem::publishVisibleRange() {
 
 void SpectrogramItem::handleWindowAfterAnimating() {
     if (!isVisible()) return;
+    // A successor the view waited for starts in the frame of its start.
+    startCenteredSuccessorIfDue();
     // The view the frame showed, paused or playing.
     publishVisibleRange();
     const auto now = m_now();
@@ -9862,9 +10063,11 @@ void SpectrogramItem::handleWindowAfterAnimating() {
         // A hold for the start of a gapless successor ends then; one for
         // data that does not arrive gives up after a timeout.
         // A stopped or paused playhead may wait for as long as it stays.
+        // A centered successor's start ends its own (see above).
         const bool expired = m_positionJumpHoldUntilNs != 0
             ? monotonicNs(now) >= m_positionJumpHoldUntilNs
-            : m_clockState.advancing()
+            : m_centeredSuccessorStartNs == 0
+                && m_clockState.advancing()
                 && std::chrono::duration<double>(now - m_positionJumpHoldStartedAt).count()
                     >= kPositionJumpHoldTimeoutSeconds;
         if (expired) {

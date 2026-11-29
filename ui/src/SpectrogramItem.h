@@ -866,6 +866,49 @@ private:
         std::chrono::steady_clock::time_point now);
     void releasePositionHoldLocked(std::chrono::steady_clock::time_point now);
     void continueGaplessLocked(std::chrono::steady_clock::time_point now);
+    // A chunk of feedPrecomputedChunk, kept with its own copy of the data.
+    struct PrecomputedChunk {
+        QByteArray data;
+        int bins{0};
+        int channelIndex{0};
+        int columns{0};
+        int startIndex{0};
+        int totalEstimate{0};
+        int sampleRate{0};
+        int hopSize{0};
+        bool complete{false};
+        bool bufferReset{false};
+        quint64 trackToken{0};
+        bool clearHistoryOnReset{false};
+        quint64 generation{0};
+        int sessionWidth{0};
+        int fftSize{0};
+        quint64 trackFrames{0};
+        int endColumn{0};
+        bool placedByColumn{false};
+    };
+    // What feedPrecomputedChunk does with a chunk that does not wait for a
+    // centered successor's start.
+    void applyPrecomputedChunk(const PrecomputedChunk &chunk);
+    // Whether a centered view that changes from the clock's `previous`
+    // track to `next` goes on showing the previous track until `next`
+    // starts, at `startNs`: a gapless successor, or a Repeat-One replay,
+    // that the engine reports while the previous track still plays.
+    bool centeredSuccessorLeadsLocked(const PlaybackClockState &previous,
+        const PlaybackClockState &next, qint64 nowNs, qint64 *startNs) const;
+    // Keeps `chunk` for the successor until its start, if the view waits
+    // for it; applies the columns kept for it first if it has started.
+    // Returns whether the chunk was kept.
+    bool keepCenteredSuccessorChunk(const PrecomputedChunk &chunk);
+    // The successor starts in the view now: the playhead follows the clock,
+    // and the successor's columns kept until now are applied, in the order
+    // they came.
+    void startCenteredSuccessor();
+    // As startCenteredSuccessor, once its start has come.
+    void startCenteredSuccessorIfDue();
+    // Forgets the successor's columns kept, as a clear of the columns would
+    // have removed them.
+    void dropCenteredSuccessorLocked();
     // At canvasZoom pixels a column, or else the canvas's zoom, of the
     // ring's columns from heldLeft to heldRight; any others are missing.
     std::shared_ptr<SpectrogramRasterJob> makeRasterJobLocked(
@@ -1429,6 +1472,20 @@ private:
     // state before it changed tracks, and the offset it was shown with.
     PlaybackClockState m_previousTrackClockState;
     double m_previousTrackPositionOffset{0.0};
+    // A centered view shows the previous track until the start of the
+    // successor the clock has gone on to, in the times of m_now() (#813):
+    // the engine reports a gapless successor when its stream starts, while
+    // the output still plays the end of the previous track. The playhead
+    // follows the previous track, held with no deadline, and the
+    // successor's columns, of the token m_centeredSuccessorToken, wait in
+    // m_centeredSuccessorChunks, with any that come after them. 0 when the
+    // view waits for none, and kSuccessorStartUnknown while the successor's
+    // columns have come before the clock tells of it: the playhead follows
+    // the clock's track until it does.
+    static constexpr qint64 kSuccessorStartUnknown = std::numeric_limits<qint64>::max();
+    qint64 m_centeredSuccessorStartNs{0};
+    quint64 m_centeredSuccessorToken{0};
+    std::vector<PrecomputedChunk> m_centeredSuccessorChunks;
     // Data for a gapless successor arrived before the clock changed tracks.
     bool m_gaplessContinuationPending{false};
     // A zoom's restart of the successor came while it was pending: its

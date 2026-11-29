@@ -44,6 +44,11 @@ private slots:
     void spectrogramFreshWidgetAcceptsDataWithImplicitReset();
     void spectrogramCenteredGaplessPreStagedFill();
     void spectrogramCenteredGaplessFollowsTheClock();
+    void spectrogramCenteredGaplessShowsThePreviousTrackUntilTheSuccessorStarts_data();
+    void spectrogramCenteredGaplessShowsThePreviousTrackUntilTheSuccessorStarts();
+    void spectrogramCenteredSuccessorWaitingForItsStartGivesWayToAChange_data();
+    void spectrogramCenteredSuccessorWaitingForItsStartGivesWayToAChange();
+    void spectrogramCenteredSuccessorDataBeforeAManualChangeShowsAtOnce();
     void spectrogramCenteredSeekRestartRebuildsEarlierWindow();
     void spectrogramFullscreenRefillAfterSeekCoversLeftEdge();
     void spectrogramCenteredFinalizeChunkShrinksTotalEstimate();
@@ -2742,6 +2747,290 @@ void SpectrogramPlaybackSmokeTest::spectrogramCenteredGaplessFollowsTheClock() {
 
 namespace {
 
+constexpr int kLeadBins = 8;
+constexpr int kLeadRate = 48'000;
+constexpr int kLeadHop = 1'024;
+// 4 s at 48 kHz, 1024 samples a column.
+constexpr int kLeadColumns = 188;
+// When the engine reports the successor, the previous track has this long
+// to play: the audio the output holds.
+constexpr qint64 kLeadNs = 200'000'000;
+
+void feedCenteredSuccessor(SpectrogramItem &item);
+
+// A centered pane, as `time` drives it, that plays the last 0.4 s of the
+// 4 s track 1, with all its columns, when the engine reports the gapless
+// successor 2, stamped with the end of track 1, kLeadNs from now. With
+// `dataFirst`, the successor's first columns come before that report, as
+// the bridge can hand them over.
+void startCenteredSuccessorLead(SpectrogramItem &item, TestTime &time, bool dataFirst = false) {
+    time.drive(item);
+    item.setWidth(320);
+    item.setHeight(100);
+    item.setDisplayMode(1); // Centered
+    item.setPlaying(true);
+    item.feedPrecomputedChunk(QByteArray(), kLeadBins, 0, 0, 0, kLeadColumns, kLeadRate,
+        kLeadHop, false, true, 1, true, 1);
+    item.feedPrecomputedChunk(QByteArray(kLeadColumns * kLeadBins, '\x30'), kLeadBins, 0,
+        kLeadColumns, 0, kLeadColumns, kLeadRate, kLeadHop, true, false, 1, false, 1);
+    item.m_precomputedReady = true;
+    PlaybackClock &clock = testClock(item);
+    PlaybackSample previous;
+    previous.positionSeconds = 4.0 - 0.2 - static_cast<double>(kLeadNs) / 1e9;
+    previous.sampledAtNs = time.nowNs - 200'000'000;
+    previous.advancing = true;
+    previous.durationSeconds = 4.0;
+    previous.trackToken = 1;
+    clock.applySample(previous, true);
+    PlaybackSample successor = previous;
+    successor.positionSeconds = 0.0;
+    successor.sampledAtNs = time.nowNs + kLeadNs;
+    successor.trackToken = 2;
+    if (dataFirst) {
+        feedCenteredSuccessor(item);
+        // Track 1 plays on, as the clock still tells.
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.m_precomputedTrackToken, 1ULL);
+        QVERIFY(!item.m_positionJumpHoldActive);
+    }
+    clock.applySample(successor, false);
+}
+
+// The successor's first columns, as the worker sends them for a centered
+// view: a reset that carries them.
+void feedCenteredSuccessor(SpectrogramItem &item) {
+    item.feedPrecomputedChunk(QByteArray(100 * kLeadBins, '\x60'), kLeadBins, 0, 100, 0,
+        kLeadColumns, kLeadRate, kLeadHop, false, true, 2, true, 1);
+}
+
+} // namespace
+
+void SpectrogramPlaybackSmokeTest::spectrogramCenteredGaplessShowsThePreviousTrackUntilTheSuccessorStarts_data() {
+    QTest::addColumn<QString>("data");
+    QTest::addColumn<bool>("outgoingReset");
+    for (const char *data : {"before the clock", "during the lead", "after its start"}) {
+        QTest::addRow("successor's data %s", data) << QString::fromLatin1(data) << false;
+    }
+    QTest::addRow("a reset of the previous track during the lead")
+        << QStringLiteral("during the lead") << true;
+}
+
+void SpectrogramPlaybackSmokeTest::spectrogramCenteredGaplessShowsThePreviousTrackUntilTheSuccessorStarts() {
+    // The engine reports a gapless successor, or a Repeat-One replay, when
+    // its stream starts, while the output still plays the end of the
+    // previous track (#813). Until the successor's start, the centered
+    // pane goes on showing the previous track, its columns and its
+    // playhead, rather than the successor's view with the playhead waiting
+    // at its left edge; from its start, the successor's.
+    QFETCH(QString, data);
+    QFETCH(bool, outgoingReset);
+    TestTime time;
+    SpectrogramItem item;
+    startCenteredSuccessorLead(item, time, data == QLatin1String("before the clock"));
+    const qint64 startNs = time.nowNs + kLeadNs;
+    if (outgoingReset) {
+        // The previous track's columns again, before the successor's, as a
+        // zoom's restart of it sends them: its playhead stays held.
+        item.feedPrecomputedChunk(QByteArray(), kLeadBins, 0, 0, 0, kLeadColumns, kLeadRate,
+            kLeadHop, false, true, 1, false, 1);
+        item.feedPrecomputedChunk(QByteArray(kLeadColumns * kLeadBins, '\x30'), kLeadBins, 0,
+            kLeadColumns, 0, kLeadColumns, kLeadRate, kLeadHop, true, false, 1, false, 1);
+    }
+    if (data == QLatin1String("during the lead")) {
+        feedCenteredSuccessor(item);
+    }
+
+    QSGNode *node = nullptr;
+    for (const double into : {0.0, 0.1, 0.19}) {
+        time.nowNs = startNs - kLeadNs + static_cast<qint64>(into * 1e9);
+        item.handleWindowAfterAnimating();
+        {
+            QMutexLocker lock(&item.m_stateMutex);
+            const double position = item.currentRenderPositionSecondsLocked(item.m_now());
+            QVERIFY2(std::abs(position - (3.8 + into)) < 1e-6, qPrintable(QString::number(position)));
+            QCOMPARE(item.m_precomputedTrackToken, 1ULL);
+        }
+        node = paintSettled(item, node);
+        QVERIFY(item.m_shownFrame.valid);
+        QCOMPARE(item.m_shownFrame.trackToken, 1ULL);
+        QVERIFY(item.m_shownFrame.showPlayhead);
+        // Near the end of the previous track, its playhead is right of
+        // the middle, moving on to the right edge.
+        QVERIFY2(item.m_shownFrame.playheadRect.x() > item.width() / 2.0,
+            qPrintable(QString::number(item.m_shownFrame.playheadRect.x())));
+    }
+    // Playback has left the track shown: a click there seeks in neither.
+    item.setCrosshairEnabled(true);
+    QSignalSpy seeks(&item, &SpectrogramItem::seekRequested);
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(100.0, 50.0), QPointF(100.0, 50.0),
+        Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+    item.mousePressEvent(&press);
+    QCOMPARE(seeks.count(), 0);
+    QVERIFY(!press.isAccepted());
+
+    // The successor starts.
+    time.nowNs = startNs + 10'000'000;
+    item.handleWindowAfterAnimating();
+    if (data == QLatin1String("after its start")) {
+        feedCenteredSuccessor(item);
+    }
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.m_precomputedTrackToken, 2ULL);
+        QVERIFY(!item.positionHeldLocked(time.nowNs));
+        const double position = item.currentRenderPositionSecondsLocked(item.m_now());
+        QVERIFY2(std::abs(position - 0.01) < 1e-6, qPrintable(QString::number(position)));
+    }
+    node = paintSettled(item, node);
+    QCOMPARE(item.m_shownFrame.trackToken, 2ULL);
+    const double firstX = item.m_shownFrame.playheadRect.x();
+    // And its playhead moves on from its first frame.
+    time.nowNs += 100'000'000;
+    item.handleWindowAfterAnimating();
+    node = paintSettled(item, node);
+    QVERIFY2(item.m_shownFrame.playheadRect.x() > firstX,
+        qPrintable(QStringLiteral("%1 then %2").arg(firstX).arg(item.m_shownFrame.playheadRect.x())));
+    delete node;
+}
+
+void SpectrogramPlaybackSmokeTest::spectrogramCenteredSuccessorWaitingForItsStartGivesWayToAChange_data() {
+    QTest::addColumn<QString>("change");
+    QTest::addColumn<bool>("dataFirst");
+    for (const char *change : {"seek", "pause", "next track", "rolling", "data cleared"}) {
+        QTest::newRow(change) << QString::fromLatin1(change) << false;
+    }
+    QTest::newRow("rolling, before the clock tells of the successor")
+        << QStringLiteral("rolling") << true;
+}
+
+void SpectrogramPlaybackSmokeTest::spectrogramCenteredSuccessorWaitingForItsStartGivesWayToAChange() {
+    // The successor's columns wait for its start only while playback goes
+    // on towards it. A seek, a pause, another track, a switch to rolling
+    // mode, or a cleared view comes at once, after the columns that came
+    // before it, which nothing holds back any longer.
+    QFETCH(QString, change);
+    QFETCH(bool, dataFirst);
+    TestTime time;
+    SpectrogramItem item;
+    if (dataFirst) {
+        // The successor's columns wait for the clock to tell of it, which
+        // the change comes before.
+        time.drive(item);
+        item.setWidth(320);
+        item.setHeight(100);
+        item.setDisplayMode(1); // Centered
+        item.setPlaying(true);
+        item.feedPrecomputedChunk(QByteArray(), kLeadBins, 0, 0, 0, kLeadColumns, kLeadRate,
+            kLeadHop, false, true, 1, true, 1);
+        item.feedPrecomputedChunk(QByteArray(kLeadColumns * kLeadBins, '\x30'), kLeadBins, 0,
+            kLeadColumns, 0, kLeadColumns, kLeadRate, kLeadHop, true, false, 1, false, 1);
+        item.m_precomputedReady = true;
+        setTestPosition(item, 3.6, 1);
+    } else {
+        startCenteredSuccessorLead(item, time);
+    }
+    feedCenteredSuccessor(item);
+    time.advance(0.05);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.m_precomputedTrackToken, 1ULL);
+    }
+    PlaybackClock &clock = testClock(item);
+    PlaybackSample sample;
+    sample.sampledAtNs = time.nowNs;
+    sample.advancing = true;
+    sample.durationSeconds = 4.0;
+    sample.trackToken = 2;
+    quint64 shownToken = 2;
+    double shownPosition = 0.0;
+    if (change == QLatin1String("seek")) {
+        sample.positionSeconds = 2.0;
+        clock.applySample(sample, true);
+        shownPosition = 2.0;
+    } else if (change == QLatin1String("pause")) {
+        sample.advancing = false;
+        clock.applySample(sample, false);
+        item.setPlaying(false);
+    } else if (change == QLatin1String("next track")) {
+        // Its reset comes with its own columns, after the clock.
+        sample.trackToken = 3;
+        clock.applySample(sample, false);
+        shownToken = 2;
+    } else if (change == QLatin1String("rolling")) {
+        item.setDisplayMode(0);
+    } else {
+        item.clearPrecomputed();
+        shownToken = 0;
+    }
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.m_precomputedTrackToken, shownToken);
+        QVERIFY(item.m_centeredSuccessorChunks.empty());
+        QCOMPARE(item.m_centeredSuccessorStartNs, qint64(0));
+    }
+    if (change == QLatin1String("rolling")) {
+        // And the successor's next columns come in as they arrive.
+        const int writeSeq = static_cast<int>(item.m_ringWriteSeq);
+        item.feedPrecomputedChunk(QByteArray(8 * kLeadBins, '\x60'), kLeadBins, 0, 8, 100,
+            kLeadColumns, kLeadRate, kLeadHop, false, false, 2, false, 1);
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY(item.m_centeredSuccessorChunks.empty());
+        QCOMPARE(item.m_centeredSuccessorStartNs, qint64(0));
+        QVERIFY(item.m_ringWriteSeq > writeSeq);
+    }
+    QMutexLocker lock(&item.m_stateMutex);
+    if (change != QLatin1String("rolling") && change != QLatin1String("data cleared")) {
+        QVERIFY(!item.positionHeldLocked(time.nowNs));
+        const double position = item.currentRenderPositionSecondsLocked(item.m_now());
+        QVERIFY2(std::abs(position - shownPosition) < 1e-6, qPrintable(QString::number(position)));
+    }
+}
+
+void SpectrogramPlaybackSmokeTest::spectrogramCenteredSuccessorDataBeforeAManualChangeShowsAtOnce() {
+    // A track the user changes to plays at once: its columns, come before
+    // the clock tells of it, show as soon as it does.
+    TestTime time;
+    SpectrogramItem item;
+    time.drive(item);
+    item.setWidth(320);
+    item.setHeight(100);
+    item.setDisplayMode(1); // Centered
+    item.setPlaying(true);
+    item.feedPrecomputedChunk(QByteArray(), kLeadBins, 0, 0, 0, kLeadColumns, kLeadRate,
+        kLeadHop, false, true, 1, true, 1);
+    item.feedPrecomputedChunk(QByteArray(kLeadColumns * kLeadBins, '\x30'), kLeadBins, 0,
+        kLeadColumns, 0, kLeadColumns, kLeadRate, kLeadHop, true, false, 1, false, 1);
+    item.m_precomputedReady = true;
+    setTestPosition(item, 1.0, 1);
+    feedCenteredSuccessor(item);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.m_precomputedTrackToken, 1ULL);
+    }
+    // Track 1's own report, before the change, leaves them waiting: one
+    // sample, advancing, as the bridge's heartbeat sends it.
+    time.advance(0.01);
+    PlaybackSample heartbeat;
+    heartbeat.positionSeconds = 1.01;
+    heartbeat.sampledAtNs = time.nowNs;
+    heartbeat.advancing = true;
+    heartbeat.trackToken = 1;
+    testClock(item).applySample(heartbeat, false);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.m_precomputedTrackToken, 1ULL);
+    }
+    setTestPosition(item, 0.0, 2);
+    QMutexLocker lock(&item.m_stateMutex);
+    QCOMPARE(item.m_precomputedTrackToken, 2ULL);
+    QVERIFY(item.m_centeredSuccessorChunks.empty());
+    QCOMPARE(item.m_centeredSuccessorStartNs, qint64(0));
+    QVERIFY(!item.positionHeldLocked(time.nowNs));
+    QVERIFY(item.currentRenderPositionSecondsLocked(item.m_now()) < 1e-6);
+}
+
+namespace {
+
 // A file at 48 kHz with 8192-sample windows, as the backend's sessions
 // decode it: 1 s is a short track, a minute a long one.
 constexpr int kStretchRate = 48'000;
@@ -2945,6 +3234,8 @@ void SpectrogramPlaybackSmokeTest::spectrogramGaplessLongToShortTrackStretchesTh
         item.feedPrecomputedChunk(
             QByteArray(16 * kStretchBins, '\x40'), kStretchBins, 0, 16, 0, end, kStretchRate,
             1024, false, false, shortToken, false, 0, 0, kStretchFft, kShortFrames, end);
+        // Playback reports the short track, whose columns waited for it.
+        setTestPosition(item, 0.0, shortToken);
         QCOMPARE(item.defaultZoomLevel(), fit);
         QCOMPARE(item.zoomLevel(), fit);
         QCOMPARE(zoomReset.count(), 1);
