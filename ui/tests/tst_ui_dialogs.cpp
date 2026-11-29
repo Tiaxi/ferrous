@@ -1016,11 +1016,19 @@ void UiDialogsTest::propertiesShowsATracksFileAudioTagsAndPlace() {
     // The queue's rows follow the queue: a move, which keeps its length,
     // a removal, and a new queue.
     QVERIFY(queue.moveRow(2, 0));
-    QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Rows 1, 17"));
+    QTRY_COMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Rows 1, 17"));
     QVERIFY(queue.removeRowsAt(16, 1));
-    QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Row 1"));
+    QTRY_COMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Row 1"));
+    // Edits in one turn of the event loop, as of one queue update, read the
+    // rows once, after them all.
+    QSignalSpy rowsRead(&main.properties, &PropertiesController::queueRowsChanged);
+    QVERIFY(queue.moveRow(0, 5));
+    QVERIFY(queue.moveRow(5, 1));
+    QVERIFY(queue.moveRow(1, 3));
+    QTRY_COMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Row 4"));
+    QCOMPARE(rowsRead.count(), 1);
     QVERIFY(queue.setRows({}));
-    QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Not in the queue"));
+    QTRY_COMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Not in the queue"));
     QVERIFY(closeProperties(main));
 }
 

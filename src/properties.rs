@@ -352,13 +352,10 @@ pub(crate) fn load_track(
         return Err(Cancelled);
     }
     if is_raw_surround_file(path) {
-        read_raw_surround(path, &mut track);
+        read_raw_surround(path, &mut track, cancelled)?;
     } else {
         match crate::panic_guard::read_tags(path) {
-            // Probing the stream for what the tags leave out can read the
-            // whole file.
-            Ok(_) if cancelled() => return Err(Cancelled),
-            Ok(tagged) => read_tagged(path, &tagged, &mut track),
+            Ok(tagged) => read_tagged(path, &tagged, &mut track, cancelled)?,
             Err(error) => {
                 track.format = crate::metadata::format_label_for_extension(path);
                 track.failure = Some(ReadFailure::unreadable(error.to_string()));
@@ -370,8 +367,18 @@ pub(crate) fn load_track(
 
 /// Reads a file that lofty reads: its properties and tags, and what the
 /// stream itself tells of what they leave out.
-fn read_tagged(path: &Path, tagged: &TaggedFile, track: &mut TrackProperties) {
+fn read_tagged(
+    path: &Path,
+    tagged: &TaggedFile,
+    track: &mut TrackProperties,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), Cancelled> {
     let mut metadata = crate::metadata::load_metadata_for_path(path);
+    // Probing the stream for what the tags leave out can read the whole
+    // file.
+    if cancelled() {
+        return Err(Cancelled);
+    }
     crate::metadata::apply_technical_details_at_once(path, &mut metadata);
     let properties = tagged.properties();
     let duration = properties.duration().as_secs_f64();
@@ -390,19 +397,28 @@ fn read_tagged(path: &Path, tagged: &TaggedFile, track: &mut TrackProperties) {
     track.tags = tags_of(&metadata, Some(tagged));
     track.replay_gain = replay_gain_of(path, tagged);
     track.embedded_pictures = tagged.tags().iter().map(|tag| tag.pictures().len()).sum();
+    Ok(())
 }
 
 /// Reads a raw AC3 or DTS file, which lofty does not read: its stream
 /// through `GStreamer`, and its appended APE tags.
-fn read_raw_surround(path: &Path, track: &mut TrackProperties) {
+fn read_raw_surround(
+    path: &Path,
+    track: &mut TrackProperties,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), Cancelled> {
     let metadata = crate::metadata::load_metadata_for_path(path);
     track.tags = tags_of(&metadata, None);
     track.format = metadata.format_label;
+    // The probe runs `GStreamer` over the stream.
+    if cancelled() {
+        return Err(Cancelled);
+    }
     let details = match raw_stream_details(path) {
         Ok(details) => details,
         Err(failure) => {
             track.failure = Some(failure);
-            return;
+            return Ok(());
         }
     };
     if !details.format_label.is_empty() {
@@ -417,6 +433,7 @@ fn read_raw_surround(path: &Path, track: &mut TrackProperties) {
     track.bit_depth = details.bit_depth;
     track.channels = details.channels;
     track.bitrate_kbps = details.bitrate_kbps;
+    Ok(())
 }
 
 /// The stream of a raw AC3 or DTS file, as `GStreamer` reads it. The probe

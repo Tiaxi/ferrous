@@ -635,6 +635,24 @@ fn a_track_request_stops_before_reading_once_its_caller_no_longer_waits() {
         super::load_track(&path, None, &cancelled).err(),
         Some(Cancelled)
     );
+    // Nor is its stream probed once it stops waiting while the tags are
+    // read: the last check comes right before the probe, for a raw stream
+    // too.
+    let raw = write(&dir.join("b.ac3"), b"not a stream");
+    for path in [&path, &raw] {
+        let checks = std::cell::Cell::new(0);
+        let stops_at_the_second = || {
+            checks.set(checks.get() + 1);
+            checks.get() >= 2
+        };
+        assert_eq!(
+            super::load_track(path, None, &stops_at_the_second).err(),
+            Some(Cancelled),
+            "{}",
+            path.display()
+        );
+        assert_eq!(checks.get(), 2, "{}", path.display());
+    }
 }
 
 #[test]

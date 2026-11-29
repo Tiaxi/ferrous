@@ -180,18 +180,35 @@ void PropertiesController::watchQueue(const QueueRowsModel *rows) {
     // Every edit that can put the track on other rows. A move keeps the
     // queue's length, and so its count and totals, which queueChanged
     // follows.
-    connect(rows, &QAbstractItemModel::rowsInserted, this, &PropertiesController::refreshQueueRows);
-    connect(rows, &QAbstractItemModel::rowsRemoved, this, &PropertiesController::refreshQueueRows);
-    connect(rows, &QAbstractItemModel::rowsMoved, this, &PropertiesController::refreshQueueRows);
-    connect(rows, &QAbstractItemModel::modelReset, this, &PropertiesController::refreshQueueRows);
+    connect(rows, &QAbstractItemModel::rowsInserted, this, &PropertiesController::scheduleQueueRowsRefresh);
+    connect(rows, &QAbstractItemModel::rowsRemoved, this, &PropertiesController::scheduleQueueRowsRefresh);
+    connect(rows, &QAbstractItemModel::rowsMoved, this, &PropertiesController::scheduleQueueRowsRefresh);
+    connect(rows, &QAbstractItemModel::modelReset, this, &PropertiesController::scheduleQueueRowsRefresh);
     // A row given another file, as by a rename, changes with no roles named;
     // the play-next marks name theirs.
     connect(rows, &QAbstractItemModel::dataChanged, this,
             [this](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
                 if (roles.isEmpty()) {
-                    refreshQueueRows();
+                    scheduleQueueRowsRefresh();
                 }
             });
+}
+
+void PropertiesController::scheduleQueueRowsRefresh() {
+    // The bridge applies a queue update's edits in one turn of the event
+    // loop, each with its row signals: the rows are read once, after them
+    // all, and only while a track's details show.
+    if (m_queueRefreshPending || m_kind != QStringLiteral("track")) {
+        return;
+    }
+    m_queueRefreshPending = true;
+    QMetaObject::invokeMethod(
+        this,
+        [this]() {
+            m_queueRefreshPending = false;
+            refreshQueueRows();
+        },
+        Qt::QueuedConnection);
 }
 
 void PropertiesController::refreshQueueRows() {

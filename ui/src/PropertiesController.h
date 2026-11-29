@@ -76,11 +76,15 @@ private:
     static QByteArray execute(const QByteArray &payload, const CancelFlag &cancelled);
     // Follows `rows`, the queue's rows: the bridge's, or a test's.
     void watchQueue(const QueueRowsModel *rows);
+    // Reads the queue's rows again once the edits of this turn of the
+    // event loop are done.
+    void scheduleQueueRowsRefresh();
     void refreshQueueRows();
     void stopRunning();
 
     Execute m_execute{execute};
     const QueueRowsModel *m_queue{nullptr};
+    bool m_queueRefreshPending{false};
     quint64 m_generation{0};
     CancelFlag m_cancelled;
     // How long destruction waits for a running read; a read stalled on
