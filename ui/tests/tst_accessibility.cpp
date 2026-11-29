@@ -3985,7 +3985,8 @@ ApplicationWindow {
 
     QtObject {
         id: tagEditorApi
-        property bool open: false
+        // The table shows the rows of an open editor.
+        property bool open: true
         property bool loading: false
         property bool saving: false
         property bool dirty: false

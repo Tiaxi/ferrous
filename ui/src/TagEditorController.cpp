@@ -693,16 +693,23 @@ void TagEditorController::close() {
     if (m_saving) return;
     ++m_operationGeneration;
     m_renamePreview = {};
-    if (m_loading) { m_loading = false; emit loadingChanged(); }
+    const bool wasLoading = m_loading;
     const bool wasOpen = m_open;
+    m_loading = false;
     m_open = false;
+    // The table's view lets go of the rows before they go. Emptied under
+    // the view, a row it was still making past the visible ones was
+    // cancelled once the table no longer had it, and Qt warned (#749).
+    if (wasLoading) {
+        emit loadingChanged();
+    }
+    if (wasOpen) {
+        emit openChanged();
+    }
     m_loadedPaths.clear();
     m_tableModel.clear();
     resetSelection();
     setStatusText(QString());
-    if (wasOpen) {
-        emit openChanged();
-    }
 }
 
 void TagEditorController::reload() {

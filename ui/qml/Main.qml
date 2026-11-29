@@ -682,7 +682,7 @@ ApplicationWindow {
         property bool statusIsError: false
         property int selectedCount: 0
         property var operationFiles: []
-        property var tableModel: []
+        property ListModel tableModel: ListModel {}
         signal statusChanged()
         signal renamePreviewReady(var rows, string error)
         function openSelection(selections) { return false }

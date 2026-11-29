@@ -48,6 +48,9 @@ struct TagEditorRowState {
 
 class TagEditorTableModel final : public QAbstractListModel {
     Q_OBJECT
+    // The rows, whether or not a view shows them: Edit Tags' table lets go
+    // of the model while the rows are replaced.
+    Q_PROPERTY(int count READ count NOTIFY rowsChanged)
 
 public:
     enum Role {
@@ -77,6 +80,7 @@ public:
     explicit TagEditorTableModel(QObject *parent = nullptr);
 
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    int count() const { return rowCount(); }
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
     QHash<int, QByteArray> roleNames() const override;
 
