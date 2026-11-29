@@ -794,6 +794,17 @@ Rectangle {
                             event.accepted = resizeHandle.keyResizes(event)
                         }
                         Keys.onPressed: function(event) {
+                            // Escape stops a row drag, as in the list, and
+                            // otherwise clears the queue's selection here too.
+                            if (event.key === Qt.Key_Escape && playlistView.draggingRow) {
+                                playlistView.draggingRow.cancelDrag()
+                                event.accepted = true
+                                return
+                            }
+                            if (event.key === Qt.Key_Escape && KeyUtils.isUnmodified(event)) {
+                                event.accepted = root.controller.clearSelectedRows()
+                                return
+                            }
                             if (!resizeHandle.keyResizes(event)) {
                                 return
                             }
@@ -950,6 +961,24 @@ Rectangle {
 
                 HoverHandler {
                     id: playlistPointer
+                }
+
+                // A click below the last row clears the selection, and so
+                // does a right-click, as in Qt's item views; with Ctrl or
+                // Shift it keeps it. The row the keyboard is on stays the
+                // current one. The queue's menu acts only on rows, so no
+                // menu opens there.
+                TapHandler {
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onTapped: {
+                        const tapped = point.position
+                        if (playlistView.indexAt(tapped.x + playlistView.contentX,
+                                                 tapped.y + playlistView.contentY) >= 0) {
+                            return
+                        }
+                        playlistView.forceActiveFocus()
+                        root.controller.clickEmptySpace(point.modifiers)
+                    }
                 }
 
                 MouseArea {

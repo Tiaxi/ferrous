@@ -55,6 +55,7 @@ private slots:
     void queueDropLineKeepsTheScrollbarLaneOnlyWhileItShows();
     void aRevealDuringTheSavedViewRestoreKeepsSavingTheView();
     void escapeCancelsAQueueRowDrag();
+    void aClickBelowTheQueueRowsOrEscapeClearsTheSelection();
     void aRevealBeforeTheFirstTreeWinsOverTheSavedViewRestore();
     void openingOrClosingARowEndsTheSavedViewRestore();
     void trackIdentityChangedSignalTriggersQmlHandler();
@@ -82,6 +83,8 @@ private:
     void checkCtrlZWalksTheHistoryBackAndCtrlShiftZForward(QQuickWindow *window);
     void checkLibraryRowsLayOutTheirYearsWithoutWarnings(QQuickWindow *window, LibraryTreeModel &libraryModel);
     void checkLibraryKeysReachBothEndsAndOpenTheContextMenu(QQuickWindow *window, LibraryTreeModel &libraryModel);
+    void checkAClickBelowTheLibraryRowsOrEscapeClearsTheSelection(QQuickWindow *window,
+                                                                  LibraryTreeModel &libraryModel);
 };
 
 namespace {
@@ -1884,7 +1887,8 @@ void LibraryQueueSmokeTest::mainWindowLibraryLaysOutItsRowsAndAnswersTheKeys() {
                    // when it cancels one the tree no longer has.
                    QVERIFY(finishIncubation(main.engine));
                    checkLibraryKeysReachBothEndsAndOpenTheContextMenu(main.window, main.libraryModel);
-               }});
+               },
+               [&] { checkAClickBelowTheLibraryRowsOrEscapeClearsTheSelection(main.window, main.libraryModel); }});
 }
 
 void LibraryQueueSmokeTest::checkWheelScrollsListsByTheWheelDelta(QQuickWindow *window) {
@@ -2025,6 +2029,71 @@ void LibraryQueueSmokeTest::checkLibraryKeysReachBothEndsAndOpenTheContextMenu(Q
     QTest::keyClick(window, Qt::Key_Escape);
     settle();
     QTRY_VERIFY(!rowMenuVisible());
+}
+
+// A click or right-click below the library's last row, or Escape, clears
+// its selection and opens no menu; Ctrl and Shift keep it. The keys go on
+// from the row they were on.
+void LibraryQueueSmokeTest::checkAClickBelowTheLibraryRowsOrEscapeClearsTheSelection(QQuickWindow *window,
+                                                                                      LibraryTreeModel &libraryModel) {
+    libraryModel.setExpandedKeys(QStringList{
+        QStringLiteral("artist|Artist A"),
+        QStringLiteral("album|Artist A|Album A"),
+    });
+    libraryModel.setLibraryTreeFromBinary(sampleArtistAlbumTreeBinary());
+    QTRY_COMPARE(libraryModel.rowCount(), 3);
+    auto *view = qvariant_cast<QQuickItem *>(window->property("libraryViewRef"));
+    QObject *library = window->findChild<QObject *>(QStringLiteral("libraryController"));
+    QVERIFY(view != nullptr && library != nullptr);
+    QTRY_VERIFY(!queueRowPoint(view, 2, 0.5).isNull());
+    // The empty area below the rows.
+    const QPoint empty = view->mapToScene(QPointF(view->width() / 2, view->height() - 4)).toPoint();
+    QVERIFY(queueRowPoint(view, 2, 1.0).y() < empty.y() - 4);
+    const auto selectedCount = [&libraryModel] { return libraryModel.selectionCount(); };
+    const auto currentKey = [library] { return library->property("currentRowKey").toString(); };
+    const auto current = [library] { return callIntFunction(library, "currentSelectionIndex"); };
+    const auto rowMenuVisible = [window] { return anyMenuVisible(window, QStringLiteral("libraryContextMenu")); };
+
+    // Rows 0 and 1 are selected; row 0 is the one the keys are on.
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, queueRowPoint(view, 0, 0.5));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, queueRowPoint(view, 1, 0.5));
+    QTRY_COMPARE(selectedCount(), 2);
+    QTRY_VERIFY(view->hasActiveFocus());
+    const QString keyRow = currentKey();
+    QCOMPARE(current(), 0);
+
+    // Ctrl and Shift keep the selection.
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, empty);
+    QCOMPARE(selectedCount(), 2);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, empty);
+    QCOMPARE(selectedCount(), 2);
+
+    // A plain click clears it; the keys stay on their row, and go on from it.
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, empty);
+    QCOMPARE(selectedCount(), 0);
+    QCOMPARE(currentKey(), keyRow);
+    QCOMPARE(current(), 0);
+    QTest::keyClick(window, Qt::Key_Down);
+    QTRY_COMPARE(current(), 1);
+    QCOMPARE(selectedCount(), 1);
+
+    // So does a right-click, which opens no menu.
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, empty);
+    QCOMPARE(selectedCount(), 0);
+    QCOMPARE(current(), 1);
+    QCoreApplication::processEvents();
+    QVERIFY(!rowMenuVisible());
+
+    // And Escape.
+    QTest::keyClick(window, Qt::Key_End, Qt::ShiftModifier);
+    QTRY_COMPARE(selectedCount(), 2);
+    const QString endRow = currentKey();
+    QTest::keyClick(window, Qt::Key_Escape);
+    QCOMPARE(selectedCount(), 0);
+    QCOMPARE(currentKey(), endRow);
+    QTest::keyClick(window, Qt::Key_Up);
+    QTRY_COMPARE(selectedCount(), 1);
+    QCOMPARE(current(), 1);
 }
 
 namespace {
@@ -4525,6 +4594,102 @@ void LibraryQueueSmokeTest::escapeCancelsAQueueRowDrag() {
     // The next drag works as before.
     dragWithMouse(window, queueRowPoint(view, 3, 0.5), queueRowPoint(view, 8, 0.25));
     QCOMPARE(pane.takeCommands(), QStringLiteral("move 2,3,6 before 8"));
+
+    // With the focus moved on to a column's resize handle mid-drag, Escape
+    // still stops the drag first and keeps the highlight.
+    QQuickItem *handle = shownItemNamed(window->contentItem(), QStringLiteral("queueColumnHandle_artist"));
+    QVERIFY(handle != nullptr);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 20; ++step) {
+        QTest::mouseMove(window, from + (over - from) * step / 20);
+    }
+    QTRY_VERIFY(indicator->isVisible());
+    handle->forceActiveFocus();
+    QTRY_VERIFY(handle->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!indicator->isVisible());
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, over);
+    QCOMPARE(pane.takeCommands(), QString());
+    QCOMPARE(queueSelection(controller), (QList<int>{2, 3, 6}));
+    QVERIFY(QMetaObject::invokeMethod(view, "forceActiveFocus"));
+
+    // With no drag, Escape clears the selection.
+    QTest::keyClick(window, Qt::Key_Escape);
+    QCOMPARE(queueSelection(controller), QList<int>());
+}
+
+// A click or right-click below the queue's last row, or Escape, clears the
+// selection and opens no menu; Ctrl and Shift keep it. The keys go on from
+// the row they were on, and the playing track stays as it was.
+void LibraryQueueSmokeTest::aClickBelowTheQueueRowsOrEscapeClearsTheSelection() {
+    QueueRowsModel rows;
+    loadQueueRows(rows, 6);
+    QueuePane pane;
+    QString errorText;
+    QVERIFY2(pane.load(rows, kQueuePaneHarness, &errorText), qPrintable(errorText));
+    QQuickWindow *window = pane.window;
+    QObject *controller = pane.controller;
+    QQuickItem *view = pane.view;
+    pane.bridge->setProperty("playingQueueIndex", 0);
+    pane.bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    QTRY_VERIFY(!queueRowPoint(view, 5, 0.5).isNull());
+    // The empty area below the rows.
+    const QPoint empty = view->mapToScene(QPointF(view->width() / 2, view->height() - 4)).toPoint();
+    QVERIFY(queueRowPoint(view, 5, 1.0).y() < empty.y() - 4);
+    const auto current = [controller] { return controller->property("currentRowIndex").toInt(); };
+    const auto menuVisible = [window] { return anyMenuVisible(window, QStringLiteral("playlistContextMenu")); };
+
+    // Rows 1 and 3 are highlighted; row 3 is the one the keys are on.
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, queueRowPoint(view, 1, 0.5));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, queueRowPoint(view, 3, 0.5));
+    QCOMPARE(queueSelection(controller), (QList<int>{1, 3}));
+    QTRY_VERIFY(view->hasActiveFocus());
+    QCOMPARE(current(), 3);
+
+    // Ctrl and Shift keep the selection.
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, empty);
+    QCOMPARE(queueSelection(controller), (QList<int>{1, 3}));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, empty);
+    QCOMPARE(queueSelection(controller), (QList<int>{1, 3}));
+
+    // A plain click clears it; the keys stay on their row, and go on from it.
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, empty);
+    QCOMPARE(queueSelection(controller), QList<int>());
+    QCOMPARE(current(), 3);
+    QTest::keyClick(window, Qt::Key_Down);
+    QCOMPARE(queueSelection(controller), (QList<int>{4}));
+
+    // So does a right-click, which opens no menu.
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, empty);
+    QCOMPARE(queueSelection(controller), QList<int>());
+    QCOMPARE(current(), 4);
+    QCoreApplication::processEvents();
+    QVERIFY(!menuVisible());
+
+    // And Escape.
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, queueRowPoint(view, 2, 0.5));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, queueRowPoint(view, 4, 0.5));
+    QCOMPARE(queueSelection(controller), (QList<int>{2, 4}));
+    QTest::keyClick(window, Qt::Key_Escape);
+    QCOMPARE(queueSelection(controller), QList<int>());
+    QCOMPARE(current(), 4);
+    QTest::keyClick(window, Qt::Key_Up);
+    QCOMPARE(queueSelection(controller), (QList<int>{3}));
+    // Shift goes on from that row too.
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTest::keyClick(window, Qt::Key_Down, Qt::ShiftModifier);
+    QCOMPARE(queueSelection(controller), (QList<int>{3, 4}));
+    // Escape clears it from a column's resize handle too.
+    QQuickItem *handle = shownItemNamed(window->contentItem(), QStringLiteral("queueColumnHandle_artist"));
+    QVERIFY(handle != nullptr);
+    handle->forceActiveFocus();
+    QTRY_VERIFY(handle->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Escape);
+    QCOMPARE(queueSelection(controller), QList<int>());
+
+    // Nothing played, and the playing track stays.
+    QCOMPARE(pane.takeCommands(), QString());
+    QCOMPARE(pane.bridge->property("playingQueueIndex").toInt(), 0);
 }
 
 void LibraryQueueSmokeTest::aRevealBeforeTheFirstTreeWinsOverTheSavedViewRestore() {

@@ -280,8 +280,27 @@ QtObject {
             root.focusRowIndex = primary
         }
         root.setSelectedIndices([])
-        root.selectionAnchorIndex = -1
+        // Shift goes on from that row, as in Qt's item views.
+        root.selectionAnchorIndex = primary
         root.uiBridge.selectQueueIndex(-1)
+    }
+
+    // A click below the last row clears the selection, as in Qt's item
+    // views; with Ctrl or Shift it keeps it.
+    function clickEmptySpace(modifiers) {
+        if ((modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) === 0) {
+            root.clearSelectedRows()
+        }
+    }
+
+    // Clears the selection, if there is one; the row the keyboard is on
+    // stays the current one. Returns whether there was one.
+    function clearSelectedRows() {
+        if (root.selectedIndices.length === 0) {
+            return false
+        }
+        root.clearSelection()
+        return true
     }
 
     function handleSnapshotChanged(view) {
@@ -667,6 +686,13 @@ QtObject {
         const modifiers = event.modifiers || Qt.NoModifier
         const ctrl = (modifiers & Qt.ControlModifier) !== 0
         const shift = (modifiers & Qt.ShiftModifier) !== 0
+
+        // Escape clears the selection; a row drag, which the view stops
+        // first, takes it before.
+        if (event.key === Qt.Key_Escape && KeyUtils.isUnmodified(event)) {
+            event.accepted = root.clearSelectedRows()
+            return
+        }
 
         if (!ctrl && !shift
                 && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
