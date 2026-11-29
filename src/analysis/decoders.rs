@@ -373,6 +373,25 @@ impl AudioFrameSource {
         }
     }
 
+    /// Whether the next session of the file can go on with this source,
+    /// seeking it, rather than open the file again: a `GStreamer` source
+    /// whose pipeline has not failed. Its parser keeps the seek index of
+    /// the file it has read: a fresh `flacparse` or `wavpackparse` that is
+    /// sought far reads the file from its start, which takes longer than a
+    /// pan moves the view again. A Symphonia source opens in a fraction of
+    /// a millisecond, and seeks without reading up to its target.
+    pub(super) fn is_worth_keeping(&self) -> bool {
+        match self {
+            Self::Symphonia { .. } => false,
+            #[cfg(feature = "gst")]
+            Self::Gst {
+                pipeline,
+                on_failure,
+                ..
+            } => *on_failure == GstFailure::Immediate && pipeline_failure(pipeline).is_none(),
+        }
+    }
+
     /// Let a `GStreamer` source read the audio its decoder queued before a
     /// failure, before it reports the failure.
     #[cfg(feature = "gst")]

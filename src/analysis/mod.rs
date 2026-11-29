@@ -9254,7 +9254,7 @@ mod tests {
 
     /// A tone encoded by `encoder` at `rate` Hz with `channels` channels.
     #[cfg(feature = "gst")]
-    fn encode_tone(
+    pub(super) fn encode_tone(
         extension: &str,
         encoder: &str,
         seconds: u32,
