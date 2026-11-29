@@ -102,7 +102,7 @@ Components.DialogWindow {
         case "folder":
             return I18n.i18nc("@info", "This is a folder, not a file.")
         default:
-            return I18n.i18nc("@info", "The file could not be read as audio.")
+            return I18n.i18nc("@info", "The file couldn’t be read as audio.")
         }
     }
 
@@ -417,7 +417,7 @@ Components.DialogWindow {
             }
             out.push({
                 id: "unreadable",
-                title: I18n.i18ncp("@title:group", "%1 File Could Not Be Read", "%1 Files Could Not Be Read",
+                title: I18n.i18ncp("@title:group", "%1 File Couldn’t Be Read", "%1 Files Couldn’t Be Read",
                     d.unreadableCount || unreadable.length),
                 rows: unreadableRows
             })
@@ -504,7 +504,7 @@ Components.DialogWindow {
                 id: failureRow
                 objectName: "propertiesFailure"
                 readonly property string causeText: root.kind === "error"
-                    ? I18n.i18nc("@info", "The details could not be read.")
+                    ? I18n.i18nc("@info", "The details couldn’t be read.")
                     : root.failureText
                 readonly property string detailText: root.kind === "error"
                     ? String(root.propertiesApi.errorText || "")

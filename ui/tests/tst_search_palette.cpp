@@ -249,13 +249,10 @@ QVector<Row> meridianRows(const QString &coverUrl) {
     QVector<Row> rows;
     Row artist = result(QStringLiteral("artist"), QStringLiteral("The Quiet Meridian"), 2.0f);
     artist.count = 4;
-    artist.artistKey = QStringLiteral("artist|/fixture|The Quiet Meridian");
     rows << artist;
     for (const auto &[name, year] : {std::pair{QStringLiteral("Small Hours"), 2005}, {QStringLiteral("Grey Lines"), 2009}}) {
         Row album = result(QStringLiteral("album"), name, 3.0f);
         album.artist = QStringLiteral("The Quiet Meridian");
-        album.artistKey = artist.artistKey;
-        album.albumKey = QStringLiteral("album|/fixture|The Quiet Meridian|") + name;
         album.year = year;
         album.coverUrl = coverUrl;
         rows << album;
@@ -2313,7 +2310,17 @@ void SearchPaletteTest::resultMenuNamesWhatItActsOn() {
     QString errorText;
     QVERIFY2(harness.load(kBreezeDark, &errorText), qPrintable(errorText));
     QVERIFY(harness.open());
-    harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl), {1, 2, 4});
+    // The artist's and the albums' keys in the library's tree, which
+    // Properties asks for.
+    QVector<Row> rows = meridianRows(harness.coverUrl);
+    for (Row &row : rows) {
+        if (row.rowType == QStringLiteral("artist")) {
+            row.artistKey = QStringLiteral("artist|/fixture|") + row.label;
+        } else if (row.rowType == QStringLiteral("album")) {
+            row.albumKey = QStringLiteral("album|/fixture|The Quiet Meridian|") + row.label;
+        }
+    }
+    harness.search(QStringLiteral("meridian"), rows, {1, 2, 4});
     QTRY_VERIFY(harness.view()->isVisible());
     SteppedAnimationDriver animations;
     const auto settle = [&animations] { (void)animations.step(1000); };

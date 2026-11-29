@@ -1064,7 +1064,7 @@ void UiDialogsTest::propertiesSaysWhyAFileCouldNotBeRead() {
     QVERIFY(sectionIds(dialog).isEmpty());
     QTRY_VERIFY((failure = visibleNamed(windowOf(dialog), QStringLiteral("propertiesFailure"))) != nullptr);
     QCOMPARE(failure->property("message").toString(),
-             QStringLiteral("The details could not be read.\ncould not open the library: busy"));
+             QStringLiteral("The details couldn\u2019t be read.\ncould not open the library: busy"));
     QVERIFY(closeProperties(main));
 
     // So does a read that answered nothing.
@@ -1072,7 +1072,7 @@ void UiDialogsTest::propertiesSaysWhyAFileCouldNotBeRead() {
     QVERIFY((dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/x.flac")))) != nullptr);
     QCOMPARE(main.properties.kind(), QStringLiteral("error"));
     QTRY_VERIFY((failure = visibleNamed(windowOf(dialog), QStringLiteral("propertiesFailure"))) != nullptr);
-    QCOMPARE(failure->property("message").toString(), QStringLiteral("The details could not be read."));
+    QCOMPARE(failure->property("message").toString(), QStringLiteral("The details couldn\u2019t be read."));
     QVERIFY(closeProperties(main));
 }
 
