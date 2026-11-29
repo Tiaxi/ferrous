@@ -7444,7 +7444,7 @@ void SpectrogramItem::mouseMoveEvent(QMouseEvent *event) {
             static_cast<double>(std::max<qint64>(0, view.estimateCount - view.windowColumns)));
         if (left != desired) {
             m_panOriginLeft = left;
-            m_panOriginX = pointerPixel / m_canvasScale;
+            m_panOriginX = pointer.x();
             grabbed = left + pointerPixel / view.canvasZoom;
         }
         // Anchored at its middle, whole columns from the track's start: those
@@ -7835,7 +7835,11 @@ void SpectrogramItem::updateCrosshairOverlayLocked(
             const quint8 *bins = preview ? shownColumnLocked(previewSeconds + m_streamOrigin) : nullptr;
             int binCount = bins != nullptr ? m_shownColumns.ring.bins() : m_ring.bins();
             if (bins == nullptr && std::isfinite(columnF)) {
-                bins = ringColumnLocked(static_cast<qint64>(std::floor(columnF)), rollingMode);
+                // A hair short of a column's start, as reckoned through
+                // logical pixels, is on it: that column is drawn there, and
+                // a pan holds the column grabbed there (#733).
+                bins = ringColumnLocked(
+                    static_cast<qint64>(std::floor(columnF + 1e-9)), rollingMode);
             }
             const int row = height - 1 - deviceY;
             // Without one, the level's field stays, with a dash for its
