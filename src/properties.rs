@@ -10,7 +10,9 @@
 //! from the files and from the library's database, and never on the UI or
 //! bridge thread.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -22,6 +24,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::frontend_bridge::library_tree::{root_row_key, track_ancestor_keys};
+use crate::frontend_bridge::ResolvedFile;
 use crate::library::{LibraryRoot, LibraryTrack, TrackSummary};
 use crate::playback::replay_gain::{parse_r128_comment, r128_to_replay_gain_db};
 use crate::raw_audio::{is_raw_surround_file, probe_raw_surround_technical_details};
@@ -313,7 +316,7 @@ pub(crate) fn load_track(
             .unwrap_or_default(),
         ..TrackProperties::default()
     };
-    let indexed = conn.map(|conn| crate::library::load_track_summary(conn, path));
+    let indexed = conn.map(|conn| library_summary_of(conn, path, cancelled));
     match indexed {
         Some(Ok(summary)) => {
             track.in_library = Some(summary.is_some());
@@ -322,7 +325,8 @@ pub(crate) fn load_track(
                 track.duration_secs = summary.duration_secs;
             }
         }
-        Some(Err(error)) => {
+        Some(Err(SetError::Cancelled)) => return Err(Cancelled),
+        Some(Err(SetError::Library(error))) => {
             track.library_error = Some(format!("could not read the library: {error}"));
         }
         None => {}
@@ -537,7 +541,109 @@ fn opus_r128_gains(path: &Path) -> (Option<f64>, Option<f64>) {
     (gain("R128_TRACK_GAIN"), gain("R128_ALBUM_GAIN"))
 }
 
-/// Why a summary could not be made.
+/// The library's row of the file at `path`: the row of `path` itself, or
+/// else the row of the track the library holds the file as through links;
+/// see [`linked_summary`].
+fn library_summary_of(
+    conn: &Connection,
+    path: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<TrackSummary>, SetError> {
+    if let Some(summary) = crate::library::load_track_summary(conn, path)? {
+        return Ok(Some(summary));
+    }
+    linked_summary(path, cancelled, |name| {
+        // The library keeps paths as text, so it holds no file whose name
+        // is not.
+        name.to_str().map_or_else(
+            || Ok(Vec::new()),
+            |name| Ok(crate::library::load_track_summaries_named(conn, name)?),
+        )
+    })
+}
+
+/// The row of the track the library holds the file at `path` as under
+/// another spelling of its path, among the rows `named` gives for the
+/// file's name; see [`ResolvedFile`]. A scan keeps a file it reached
+/// through a link inside a library folder at the link's path, while the
+/// queue has a file opened from elsewhere by its canonical path.
+fn linked_summary<I>(
+    path: &Path,
+    cancelled: &dyn Fn() -> bool,
+    named: impl FnOnce(&OsStr) -> Result<I, SetError>,
+) -> Result<Option<I::Item>, SetError>
+where
+    I: IntoIterator,
+    I::Item: Borrow<TrackSummary>,
+{
+    // Resolving the paths reads the file system.
+    if cancelled() {
+        return Err(SetError::Cancelled);
+    }
+    let Some(file) = ResolvedFile::of(path) else {
+        return Ok(None);
+    };
+    let found = file.find(
+        named(file.name())?,
+        |summary| &summary.borrow().path,
+        cancelled,
+    );
+    if cancelled() {
+        return Err(SetError::Cancelled);
+    }
+    Ok(found)
+}
+
+/// The library's row of the file at `path`, a track of a selection, as
+/// [`library_summary_of`] finds it, but among `tracks_by_name`, which is
+/// read the first time a track is not found by its path, so a selection of
+/// many files outside the library reads the library once.
+fn selected_summary(
+    conn: &Connection,
+    path: &Path,
+    tracks_by_name: &mut Option<HashMap<OsString, Vec<TrackSummary>>>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<TrackSummary>, SetError> {
+    if let Some(summary) = crate::library::load_track_summary(conn, path)? {
+        return Ok(Some(summary));
+    }
+    let found = linked_summary(path, cancelled, |name| {
+        if tracks_by_name.is_none() {
+            *tracks_by_name = Some(summaries_by_name(conn, cancelled)?);
+        }
+        Ok(tracks_by_name
+            .as_ref()
+            .and_then(|by_name| by_name.get(name))
+            .into_iter()
+            .flatten())
+    })?;
+    Ok(found.cloned())
+}
+
+/// Every row of the library, by the name of its file.
+fn summaries_by_name(
+    conn: &Connection,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<HashMap<OsString, Vec<TrackSummary>>, SetError> {
+    let mut by_name = HashMap::<OsString, Vec<TrackSummary>>::new();
+    for (index, summary) in crate::library::load_track_summaries(conn)?
+        .into_iter()
+        .enumerate()
+    {
+        if index % CANCEL_CHECK_INTERVAL == 0 && cancelled() {
+            return Err(SetError::Cancelled);
+        }
+        if let Some(name) = summary.path.file_name() {
+            by_name
+                .entry(name.to_os_string())
+                .or_default()
+                .push(summary);
+        }
+    }
+    Ok(by_name)
+}
+
+/// Why a summary, or the library's row of a track, could not be read.
 #[derive(Debug)]
 enum SetError {
     Cancelled,
@@ -676,6 +782,9 @@ fn load_set(
             }
         }
     }
+    // The library's rows by file name, read once a track is not found by
+    // its path.
+    let mut tracks_by_name = None;
     for item in items {
         let PropertiesItem::Track { path } = item else {
             continue;
@@ -684,7 +793,8 @@ fn load_set(
         if gathered.seen.contains(&path) {
             continue;
         }
-        match crate::library::load_track_summary(&tx, &path)? {
+        let summary = selected_summary(&tx, &path, &mut tracks_by_name, cancelled)?;
+        match summary {
             Some(summary) => {
                 let (_, keys) = keys_of(&roots, &summary);
                 gathered.take(summary, &keys);

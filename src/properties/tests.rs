@@ -702,3 +702,96 @@ fn requests_and_responses_have_the_dialogs_shape() {
     assert_eq!(json["failure"]["reason"], "missing");
     assert!(json["failure"]["detail"].is_string());
 }
+
+/// A library folder with a link inside it to an album folder elsewhere,
+/// with the album's track in the library under the link's path, as a scan
+/// keeps it, and a file of the same name in another folder.
+struct LinkedAlbum {
+    conn: Connection,
+    root: PathBuf,
+    /// The track as the library holds it, through the link.
+    linked: PathBuf,
+    /// The same file by its canonical path, as the queue holds it.
+    canonical: PathBuf,
+    /// Another file of the same name, outside the library.
+    other: PathBuf,
+}
+
+fn linked_album() -> LinkedAlbum {
+    let base = test_dir("linked");
+    // Not audio, so the length shown is the library's.
+    let canonical = write(&base.join("elsewhere/Album/01.flac"), b"audio");
+    let other = write(&base.join("elsewhere/Other/01.flac"), b"audio");
+    let root = base.join("Music");
+    fs::create_dir_all(&root).expect("library folder");
+    std::os::unix::fs::symlink(canonical.parent().expect("album"), root.join("Album"))
+        .expect("link");
+    let linked = root.join("Album/01.flac");
+    let conn = library();
+    add_root(&conn, &root, "", None);
+    add_track(&conn, &root, &linked, "Artist", None, Some(42.0), 5);
+    LinkedAlbum {
+        conn,
+        root,
+        linked,
+        canonical,
+        other,
+    }
+}
+
+#[test]
+fn a_track_is_in_the_library_by_either_spelling_of_a_path_through_a_link() {
+    let album = linked_album();
+    for path in [&album.linked, &album.canonical] {
+        let track = load_track(path, Some(&album.conn));
+        assert_eq!(track.in_library, Some(true), "{}", path.display());
+        assert_eq!(
+            track.library_folder.as_deref(),
+            Some(&*album.root.to_string_lossy()),
+            "{}",
+            path.display()
+        );
+        assert!(close(track.duration_secs, 42.0), "{}", path.display());
+        assert_eq!(
+            track.path,
+            path.to_string_lossy(),
+            "the dialog names the path asked about"
+        );
+    }
+
+    // A file of the same name in another folder is another file.
+    let track = load_track(&album.other, Some(&album.conn));
+    assert_eq!(track.in_library, Some(false));
+    assert_eq!(track.library_folder, None);
+}
+
+#[test]
+fn a_track_through_a_link_is_counted_once_in_a_selection() {
+    let album = linked_album();
+    let set = set_of(
+        &album.conn,
+        vec![
+            row(root_row_key(&album.root.to_string_lossy())),
+            track_item(&album.canonical),
+            track_item(&album.other),
+        ],
+    );
+    assert_eq!(set.track_count, 2);
+    assert_eq!(set.outside_library, 1, "only the other file");
+}
+
+#[test]
+fn finding_a_track_through_a_link_stops_once_its_caller_no_longer_waits() {
+    let album = linked_album();
+    let asked = std::cell::Cell::new(0);
+    // Waits while the path asked about is resolved, then stops before the
+    // library's folders are.
+    let cancelled = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 1
+    };
+    assert_eq!(
+        super::load_track(&album.canonical, Some(&album.conn), &cancelled).err(),
+        Some(Cancelled)
+    );
+}
