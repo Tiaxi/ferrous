@@ -2104,7 +2104,9 @@ impl AnalysisRuntimeState {
     /// `start_seconds` on end, in seconds: what the live session has
     /// decoded from where it started, as far as the ring keeps it. `None`
     /// when the ring lacks the column at `start_seconds`, or the rate is not
-    /// known yet.
+    /// known yet. The worker counts a chunk once it has sent it, so the end
+    /// may lack the chunk it sent last, which the session then decodes
+    /// again first, but never has a column the ring lacks.
     fn centered_ring_end_seconds(
         &self,
         start_seconds: f64,
@@ -3925,6 +3927,16 @@ mod tests {
     struct HeldColumns {
         spans: Vec<(u64, u64)>,
         generation: u64,
+        /// The session and the end of the last chunk of columns taken
+        /// since the last reset.
+        run_end: Option<(u64, u64)>,
+        /// A column that the count of the columns sent, which a restart
+        /// reads for where the ring's columns end, has reached: the start of
+        /// the last chunk taken that went on from the one before it, of its
+        /// session, since the last reset. The worker publishes the count as
+        /// it sends each chunk, so before it sent that one, the count was as
+        /// far as its start.
+        counted_to: u64,
     }
 
     impl HeldColumns {
@@ -3993,7 +4005,10 @@ mod tests {
     /// a move uncovers columns of the view and a session is reset for it,
     /// the columns it uncovers come first, before any of those the view
     /// shows already is decoded again, so that the view fills while the
-    /// drag goes on, from the side the drag uncovers.
+    /// drag goes on, from the side the drag uncovers. Only the columns of
+    /// the last chunk taken before a move may come again first: the count
+    /// the restart reads lacks them while the worker, which counts a chunk
+    /// once it has sent it, has yet to.
     fn pan_decodes_the_columns_it_uncovers_first(width: u32, from: f64, step: f64, steps: i32) {
         // 8 kHz at zoom 1: 46.78 columns a second.
         let path = write_engine_test_wave(400, 8_000);
@@ -4010,10 +4025,12 @@ mod tests {
         // Takes the chunks until the view centred on `center` is held. Of
         // every session from the first reset on, while the view lacks the
         // columns `gap`, none may lie wholly on the side of the gap that
-        // the view held already: left of it after a move on, right of it
-        // after a move back.
+        // the view held already: right of it after a move back, and left of
+        // it after a move on, unless it starts where the count the restart
+        // read may not have reached (see `HeldColumns::counted_to`).
         let mut fill = |held: &mut HeldColumns, center: f64, gap: Option<(u64, u64)>| {
             let (left, right) = view(center);
+            let counted_to = held.counted_to;
             let deadline = std::time::Instant::now() + Duration::from_secs(30);
             let mut reset_seen = false;
             while !held.covers(left, right) {
@@ -4034,6 +4051,10 @@ mod tests {
                     continue;
                 }
                 held.generation = chunk.generation;
+                if chunk.buffer_reset {
+                    held.run_end = None;
+                    held.counted_to = 0;
+                }
                 if chunk.buffer_reset && chunk.bins_per_column > 0 {
                     reset_seen = true;
                 }
@@ -4044,7 +4065,7 @@ mod tests {
                 let end = first + u64::from(chunk.column_count);
                 if let Some((gap_first, gap_end)) = gap.filter(|_| reset_seen) {
                     let held_side = if step > 0.0 {
-                        end <= gap_first
+                        end <= gap_first && first < counted_to
                     } else {
                         first >= gap_end
                     };
@@ -4052,10 +4073,14 @@ mod tests {
                         !held_side,
                         "width {width}: the view at {center} s, which lacks the columns \
                          {gap_first}..{gap_end}, was sent {first}..{end} of those it shows \
-                         first; held {:?}",
+                         first, which the count, at {counted_to}, had; held {:?}",
                         held.spans
                     );
                 }
+                if held.run_end == Some((chunk.generation, first)) {
+                    held.counted_to = first;
+                }
+                held.run_end = Some((chunk.generation, end));
                 held.add(first, end);
             }
             // A move back uncovers columns left of where the session

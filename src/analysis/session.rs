@@ -108,6 +108,15 @@ fn stft_seek_grid(
     (column, column_grid_frame(column, hop, effective_hop))
 }
 
+/// The column where the UI's ring ends, handed on as `seconds` from a
+/// count of columns on the session's grid: the nearest column, as the
+/// round trip through seconds can fall a hair short of the count, which
+/// [`stft_seek_grid`], taking the column a time lies in, would put one
+/// column early.
+fn ring_end_grid_column(seconds: f64, rate: u32, effective_hop: usize) -> u64 {
+    f64_to_u64_saturating((seconds * f64::from(rate) / usize_to_f64_approx(effective_hop)).round())
+}
+
 /// The frame of the first input FFT window contributing to the absolute
 /// output column `column`.
 fn column_grid_frame(column: u64, hop: usize, effective_hop: usize) -> u64 {
@@ -1428,7 +1437,7 @@ fn run_spectrogram_session(
             start_column,
             view.left_column(anchor) + view.window_columns(),
             ring_end_seconds
-                .map(|seconds| stft_seek_grid(seconds, effective_rate, hop_size, effective_hop).0),
+                .map(|seconds| ring_end_grid_column(seconds, effective_rate, effective_hop)),
         )
     } else {
         plan_backfill(display_mode, start_column, playhead_column)
@@ -3369,7 +3378,7 @@ fn session_send_full_chunk(
         u64::from(session.effective_rate),
     );
     let start_col_u32 = u64_to_u32_saturating(session.chunk_start_index);
-    let _ = event_tx.send(AnalysisEvent::PrecomputedSpectrogramChunk(
+    let sent = event_tx.send(AnalysisEvent::PrecomputedSpectrogramChunk(
         PrecomputedSpectrogramChunk {
             track_token: session.track_token,
             generation: session.gen,
@@ -3394,7 +3403,7 @@ fn session_send_full_chunk(
     ));
     session.chunk_start_index = session.columns_produced;
     session.chunk_columns = 0;
-    columns_produced_out.store(decoded_frontier(session), Ordering::Relaxed);
+    publish_frontier(session, sent, columns_produced_out);
     // Ramp up chunk size in rolling mode only to a latency-friendly cap.
     session.target_chunk_columns = next_target_chunk_columns_for_payload(
         session.target_chunk_columns,
@@ -3587,7 +3596,7 @@ fn session_emit_pending_chunk(
             u64::from(session.effective_rate),
         );
         let start_col_u32 = u64_to_u32_saturating(session.chunk_start_index);
-        let _ = event_tx.send(AnalysisEvent::PrecomputedSpectrogramChunk(
+        let sent = event_tx.send(AnalysisEvent::PrecomputedSpectrogramChunk(
             PrecomputedSpectrogramChunk {
                 track_token: session.track_token,
                 generation: session.gen,
@@ -3612,10 +3621,21 @@ fn session_emit_pending_chunk(
         ));
         session.chunk_columns = 0;
         session.chunk_start_index = session.columns_produced;
+        publish_frontier(session, sent, columns_produced_out);
     }
-    // Always publish the final columns_produced so the analysis runtime
-    // has the exact boundary at EOF for staged-commit alignment.
-    columns_produced_out.store(decoded_frontier(session), Ordering::Relaxed);
+}
+
+/// Publish where the columns the session has sent end, for the analysis
+/// thread, which reads from it what the UI's ring holds, once `sent`, the
+/// send of a chunk of columns, has reached the spectral stream: never for
+/// a chunk that a send to a stale session drops, nor before the session
+/// has sent a column. The analysis thread, which reads it as it starts a
+/// newer session, may then find it short of the last chunk sent, but never
+/// past what the ring holds.
+fn publish_frontier(session: &SpectrogramSessionState, sent: Result<(), ()>, out: &AtomicU64) {
+    if sent.is_ok() {
+        out.store(decoded_frontier(session), Ordering::Relaxed);
+    }
 }
 
 /// Flush any partial chunk and emit a 0-column metadata chunk carrying
@@ -5438,6 +5458,80 @@ mod tests {
                 left_shown: true,
             })
         );
+    }
+
+    /// The ring end a restart hands on, a count of columns as seconds, is
+    /// that column again on the session's grid. The column the time lies
+    /// in is one early for many counts, and the session would decode a
+    /// column the ring holds before those it lacks (#830).
+    #[test]
+    fn a_ring_end_handed_on_in_seconds_is_its_column_again() {
+        for (rate, effective_hop) in [
+            (8_000, 171),
+            (44_100, 1_024),
+            (48_000, 512),
+            (96_000, 2_048),
+        ] {
+            let cols_per_second = f64::from(rate) / usize_to_f64_approx(effective_hop);
+            let mut early = 0;
+            for column in 0..50_000_u32 {
+                let seconds = f64::from(column) / cols_per_second;
+                assert_eq!(
+                    ring_end_grid_column(seconds, rate, effective_hop),
+                    u64::from(column),
+                    "{rate} Hz, hop {effective_hop}"
+                );
+                if stft_seek_grid(seconds, rate, effective_hop, effective_hop).0 < u64::from(column)
+                {
+                    early += 1;
+                }
+            }
+            assert!(early > 0, "{rate} Hz, hop {effective_hop}");
+        }
+    }
+
+    /// A session publishes where its columns end only as far as its chunks
+    /// reach the spectral stream. A chunk of a stale session does not, nor
+    /// reach the UI's ring, and a ring end that counted it would leave its
+    /// columns out of the view until the next session decodes the view's
+    /// left (#830).
+    #[test]
+    fn a_session_publishes_none_of_the_columns_its_sends_drop() {
+        let (event_tx, event_rx) = unbounded::<AnalysisEvent>();
+        let published = AtomicU64::new(0);
+        let mut session = make_test_session();
+        session.display_mode = SpectrogramDisplayMode::Centered;
+        let compute = |session: &mut SpectrogramSessionState, columns: u16| {
+            session.chunk_buf = vec![0; usize::from(columns) * session.bins_per_column];
+            session.chunk_columns = columns;
+            session.columns_produced += u64::from(columns);
+        };
+        session.chunk_start_index = 100;
+        session.columns_produced = 100;
+        compute(&mut session, 32);
+        session_send_full_chunk(&mut session, &event_tx, &published);
+        assert_eq!(published.load(Ordering::Relaxed), 132);
+        compute(&mut session, 32);
+        session_emit_pending_chunk(&mut session, &event_tx, &published);
+        assert_eq!(published.load(Ordering::Relaxed), 164);
+        assert_eq!(event_rx.try_iter().count(), 2);
+        // The stream takes no more chunks.
+        drop(event_rx);
+        compute(&mut session, 32);
+        session_send_full_chunk(&mut session, &event_tx, &published);
+        assert_eq!(published.load(Ordering::Relaxed), 164);
+        compute(&mut session, 8);
+        session_emit_pending_chunk(&mut session, &event_tx, &published);
+        assert_eq!(published.load(Ordering::Relaxed), 164);
+        // Nor does an end with no columns waiting count those it dropped,
+        // or the column a session that sent none starts at.
+        session_emit_pending_chunk(&mut session, &event_tx, &published);
+        assert_eq!(published.load(Ordering::Relaxed), 164);
+        let mut fresh = make_test_session();
+        fresh.chunk_start_index = 5_000;
+        fresh.columns_produced = 5_000;
+        session_emit_pending_chunk(&mut fresh, &event_tx, &published);
+        assert_eq!(published.load(Ordering::Relaxed), 164);
     }
 
     #[test]
@@ -10172,8 +10266,14 @@ mod tests {
         session.session_start_column = 250;
         session.lookahead_columns = 512;
         assert!(apply_position(&mut session, 15.0).is_none());
-        // Its partial interval at the end of the left is not a column.
+        // A chunk of the left publishes the right's end, which the session
+        // published as it sent the right's last chunk, before the left.
         let produced = AtomicU64::new(0);
+        session.chunk_buf = vec![0; session.bins_per_column];
+        session.chunk_columns = 1;
+        session_emit_pending_chunk(&mut session, &events, &produced);
+        assert_eq!(produced.load(Ordering::Relaxed), 900);
+        // Its partial interval at the end of the left is not a column.
         session.resamplers = vec![PeakHoldResampler::new(1.0)];
         session_flush_chunk(&mut session, &events, &produced);
         assert_eq!(session.columns_produced, 300);
