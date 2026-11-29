@@ -23,6 +23,7 @@ When a search finds nothing and a misspelled word has a close match in the libra
 | Add the selection to the queue | Ctrl+Enter or Add to Queue in the context menu |
 | Add the selection to the queue marked to [play next](FEATURES.md#play-next) | Shift+Enter or Play Next in the context menu |
 | Show the selection in the library | Alt+Enter or Show in Library in the context menu |
+| Show the selection's [properties](FEATURES.md#properties) | Properties in the context menu |
 | Return to the query | Ctrl+F |
 | Close search | Esc |
 
@@ -40,6 +41,7 @@ The results are the matching rows in the queue's order, each with its place in t
 | Play the selection, without replacing the queue | Enter or double-click |
 | Mark the selection to play next, or unmark it | Shift+Enter or Ctrl+Enter, or Play Next in the context menu |
 | Select and show the selection in the queue | Alt+Enter or Show in Queue in the context menu |
+| Show the selection's track's [properties](FEATURES.md#properties) | Properties in the context menu |
 | Return to the query | Ctrl+F |
 | Close | Esc |
 

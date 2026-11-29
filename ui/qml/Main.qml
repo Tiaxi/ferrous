@@ -94,6 +94,9 @@ ApplicationWindow {
 
         ? tagEditor
         : tagEditorFallback
+    readonly property var propertiesApi: (typeof itemProperties !== "undefined" && itemProperties)
+        ? itemProperties
+        : propertiesFallback
     readonly property var displaySleepInhibitorApi:
         (typeof displaySleepInhibitor !== "undefined" && displaySleepInhibitor)
         ? displaySleepInhibitor
@@ -142,6 +145,7 @@ ApplicationWindow {
         requestLibraryRevealForSearchRow: libraryController.requestRevealForSearchRow
         focusLibraryViewForNavigation: libraryController.focusViewForNavigation
         requestOpenInFileBrowserForSearchRow: libraryController.requestOpenInFileBrowserForSearchRow
+        openProperties: root.openProperties
     }
 
     Controllers.QueueController {
@@ -151,6 +155,7 @@ ApplicationWindow {
         autoCenterSelection: windowLayoutController.initialFollowCurrentTrack
         tagEditorApi: root.tagEditorApi
         openTagEditorDialog: function() { tagEditorDialog.open() }
+        openProperties: root.openProperties
         playAt: function(index) { playbackController.playAt(index) }
         openFindInQueue: function() { findInQueueAction.trigger() }
     }
@@ -172,6 +177,7 @@ ApplicationWindow {
         tryCaptureGlobalSearchPrefill: globalSearchController.tryCapturePrefill
         tagEditorApi: root.tagEditorApi
         openTagEditorDialog: function() { tagEditorDialog.open() }
+        openProperties: root.openProperties
     }
 
     Controllers.ErrorController {
@@ -641,6 +647,27 @@ ApplicationWindow {
         function soloChannel(channelIndex) {}
         function isChannelSilent(channelIndex) { return false }
         function setChannelButtonsVisibility(value) { channelButtonsVisibility = value }
+    }
+
+    QtObject {
+        id: propertiesFallback
+        property bool loading: false
+        property string kind: ""
+        property string subject: ""
+        property string title: ""
+        property int itemCount: 0
+        property var details: ({})
+        property string errorText: ""
+        property var queueRows: []
+        function load(request) { return false }
+        function close() {}
+    }
+
+    // Opens Properties for `request`, a PropertiesController request.
+    function openProperties(request) {
+        if (root.propertiesApi.load(request)) {
+            propertiesDialog.open()
+        }
     }
 
     QtObject {
@@ -1506,6 +1533,19 @@ ApplicationWindow {
             MenuSeparator {}
             Components.AppMenuItem { action: playAllLibraryTracksAction }
             Components.AppMenuItem { action: appendAllLibraryTracksAction }
+            // Beside the items that play the whole library, which it
+            // tells about. No shortcut: it is not used often enough.
+            Components.AppMenuItem {
+                objectName: "libraryPropertiesMenuItem"
+                text: I18n.i18nc("@action:inmenu", "Library P&roperties")
+                icon.name: "document-properties"
+                enabled: (root.uiBridge.libraryRootCount || 0) > 0
+                onTriggered: root.openProperties({
+                    subject: "library",
+                    title: "",
+                    items: [{ kind: "library" }]
+                })
+            }
             MenuSeparator {}
             Components.AppMenuItem { action: quitAction }
         }
@@ -1679,6 +1719,7 @@ ApplicationWindow {
     Dialogs.QueueSearchDialog {
         id: queueSearchDialog
         uiBridge: root.uiBridge
+        openProperties: root.openProperties
         uiPalette: root.uiPalette
         windowRoot: root
         anchorItem: transportBar
@@ -1690,6 +1731,14 @@ ApplicationWindow {
         }
         snappyScrollFlickDeceleration: root.snappyScrollFlickDeceleration
         snappyScrollMaxFlickVelocity: root.snappyScrollMaxFlickVelocity
+    }
+
+    Dialogs.PropertiesDialog {
+        id: propertiesDialog
+        uiBridge: root.uiBridge
+        propertiesApi: root.propertiesApi
+        uiPalette: root.uiPalette
+        windowRoot: root
     }
 
     Dialogs.DiagnosticsDialog {

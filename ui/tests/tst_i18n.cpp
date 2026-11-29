@@ -332,6 +332,13 @@ void TranslationTest::mainWindowShowsTranslatedText() {
     QObject *dialog = window->findChild<QObject *>(QStringLiteral("tagEditorDialog"));
     QVERIFY(dialog != nullptr);
     QCOMPARE(dialog->property("title").toString(), pseudo(QStringLiteral("Edit Tags")));
+    // Properties, as nothing has been asked of it.
+    QObject *properties = window->findChild<QObject *>(QStringLiteral("propertiesDialog"));
+    QVERIFY(properties != nullptr);
+    QCOMPARE(properties->property("title").toString(), pseudo(QStringLiteral("Properties")));
+    QObject *libraryProperties = window->findChild<QObject *>(QStringLiteral("libraryPropertiesMenuItem"));
+    QVERIFY(libraryProperties != nullptr);
+    QCOMPARE(libraryProperties->property("text").toString(), pseudo(QStringLiteral("Library P&roperties")));
 
     // The bridge's playback state is a code; the status bar shows its text.
     QObject *state = window->findChild<QObject *>(QStringLiteral("statusBarPlaybackStateLabel"));

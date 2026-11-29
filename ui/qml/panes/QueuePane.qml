@@ -1524,6 +1524,18 @@ Rectangle {
                             }
                         }
                     }
+
+                    MenuSeparator {}
+
+                    // Last, as in Dolphin: of the row's track, or of every
+                    // selected track when the row is one of several.
+                    Components.AppMenuItem {
+                        objectName: "queuePropertiesItem"
+                        text: I18n.i18nc("@action:inmenu", "Properties")
+                        icon.name: "document-properties"
+                        enabled: playlistContextMenu.rowIndex >= 0
+                        onTriggered: root.controller.showPropertiesForRow(playlistContextMenu.rowIndex)
+                    }
                 }
             }
 

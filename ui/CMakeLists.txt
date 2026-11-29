@@ -131,6 +131,7 @@ qt_add_library(ferrous_ui_core STATIC
     src/InputModality.cpp
     src/StandardKeys.cpp
     src/WaveformReaderLease.cpp
+    src/PropertiesController.cpp
     src/TagEditorController.cpp
     src/TagEditorTableModel.cpp
     src/SpectrogramItem.cpp
@@ -316,6 +317,7 @@ qt_add_qml_module(ferrous_ui_qml
         qml/dialogs/KeyboardShortcutsDialog.qml
         qml/dialogs/LibraryRootNameDialog.qml
         qml/dialogs/PreferencesDialog.qml
+        qml/dialogs/PropertiesDialog.qml
         qml/dialogs/QueueSearchDialog.qml
         qml/dialogs/QuitSaveFailedDialog.qml
         qml/dialogs/RecentErrorsDialog.qml

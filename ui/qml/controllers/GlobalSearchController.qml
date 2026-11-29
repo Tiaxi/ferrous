@@ -10,6 +10,8 @@ QtObject {
     required property var requestLibraryRevealForSearchRow
     required property var focusLibraryViewForNavigation
     required property var requestOpenInFileBrowserForSearchRow
+    // Opens Properties for a request of the PropertiesController's.
+    property var openProperties: function(request) {}
 
     property int selectedDisplayIndex: -1
     property bool opening: false
@@ -444,6 +446,26 @@ QtObject {
 
     function openRowInFileBrowser(row) {
         root.requestOpenInFileBrowserForSearchRow(row)
+    }
+
+    // Properties of a result: a track's file, or an album's or an artist's
+    // tracks, by the library tree's keys, which the results share.
+    function showPropertiesForRow(row) {
+        if (!row || row.kind !== "item") {
+            return
+        }
+        const rowType = row.rowType || "track"
+        let item = null
+        if (rowType === "artist" && (row.artistKey || "").length > 0) {
+            item = { kind: "row", key: row.artistKey }
+        } else if (rowType === "album" && (row.albumKey || "").length > 0) {
+            item = { kind: "row", key: row.albumKey }
+        } else if (rowType === "track" && (row.trackPath || "").length > 0) {
+            item = { kind: "track", path: row.trackPath }
+        }
+        if (item) {
+            root.openProperties({ subject: rowType, title: row.label || "", items: [item] })
+        }
     }
 
     function activateSelection() {

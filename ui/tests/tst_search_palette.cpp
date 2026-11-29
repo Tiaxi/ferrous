@@ -113,6 +113,7 @@ ApplicationWindow {
         property var playedNext: []
         property var expanded: []
         property var revealed: []
+        property var properties: []
         function setGlobalSearchQuery(query) { queries = queries.concat([query]) }
         function expandGlobalSearch(rowType) { expanded = expanded.concat([rowType]) }
         function replaceWithPaths(paths) { played = played.concat(["track:" + paths.join(",")]) }
@@ -133,6 +134,7 @@ ApplicationWindow {
         requestLibraryRevealForSearchRow: function(row) { bridge.revealed = bridge.revealed.concat([row.label]) }
         focusLibraryViewForNavigation: function() {}
         requestOpenInFileBrowserForSearchRow: function(row) {}
+        openProperties: function(request) { bridge.properties = bridge.properties.concat([request]) }
     }
 
     Item {
@@ -247,10 +249,13 @@ QVector<Row> meridianRows(const QString &coverUrl) {
     QVector<Row> rows;
     Row artist = result(QStringLiteral("artist"), QStringLiteral("The Quiet Meridian"), 2.0f);
     artist.count = 4;
+    artist.artistKey = QStringLiteral("artist|/fixture|The Quiet Meridian");
     rows << artist;
     for (const auto &[name, year] : {std::pair{QStringLiteral("Small Hours"), 2005}, {QStringLiteral("Grey Lines"), 2009}}) {
         Row album = result(QStringLiteral("album"), name, 3.0f);
         album.artist = QStringLiteral("The Quiet Meridian");
+        album.artistKey = artist.artistKey;
+        album.albumKey = QStringLiteral("album|/fixture|The Quiet Meridian|") + name;
         album.year = year;
         album.coverUrl = coverUrl;
         rows << album;
@@ -2351,7 +2356,32 @@ void SearchPaletteTest::resultMenuNamesWhatItActsOn() {
                      QStringLiteral("Show in Library|Alt+Enter|view-list-tree"),
                      kind.type == QStringLiteral("track") ? QStringLiteral("Open Containing Folder||folder-open")
                                                           : QStringLiteral("Open Folder||folder-open"),
+                     QStringLiteral("sep"),
+                     QStringLiteral("Properties||document-properties"),
                  }));
+        // Properties shows the result: a track's file, or an album's or an
+        // artist's tracks by the library tree's key, which results share.
+        const QVariantMap data = harness.model.rowDataAt(index);
+        const QVariantMap item = kind.type == QStringLiteral("track")
+            ? QVariantMap{{QStringLiteral("kind"), QStringLiteral("track")},
+                          {QStringLiteral("path"), data.value(QStringLiteral("trackPath"))}}
+            : QVariantMap{{QStringLiteral("kind"), QStringLiteral("row")},
+                          {QStringLiteral("key"), data.value(kind.type == QStringLiteral("artist")
+                                                                  ? QStringLiteral("artistKey")
+                                                                  : QStringLiteral("albumKey"))}};
+        QVERIFY(!item.value(item.contains(QStringLiteral("key")) ? QStringLiteral("key") : QStringLiteral("path"))
+                     .toString()
+                     .isEmpty());
+        QQmlExpression properties(qmlContext(harness.field()), harness.field(),
+                                  QStringLiteral("resultMenu.itemAt(resultMenu.count - 1).triggered()"));
+        properties.evaluate();
+        QVERIFY2(!properties.hasError(), qPrintable(properties.error().toString()));
+        const QVariantList requests = harness.bridge->property("properties").toList();
+        QVERIFY(!requests.isEmpty());
+        const QVariantMap request = requests.last().toMap();
+        QCOMPARE(request.value(QStringLiteral("subject")).toString(), kind.type);
+        QCOMPARE(request.value(QStringLiteral("title")).toString(), data.value(QStringLiteral("label")).toString());
+        QCOMPARE(request.value(QStringLiteral("items")).toList(), QVariantList{item});
         // Play Next marks the row's tracks to play next.
         const qsizetype marked = harness.strings("playedNext").size();
         QQmlExpression playNext(qmlContext(harness.field()), harness.field(),

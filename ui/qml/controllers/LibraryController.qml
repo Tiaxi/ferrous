@@ -11,6 +11,8 @@ QtObject {
     required property var tryCaptureGlobalSearchPrefill
     required property var tagEditorApi
     required property var openTagEditorDialog
+    // Opens Properties for a request of the PropertiesController's.
+    property var openProperties: function(request) {}
 
     property string selectedSelectionKey: ""
     property int selectedSourceIndex: -1
@@ -237,6 +239,46 @@ QtObject {
         }
         if (selections.length > 0 && root.tagEditorApi.openSelection(selections)) {
             root.openTagEditorDialog()
+        }
+    }
+
+    // What Properties shows for what an action on `rowMap` acts on: the
+    // row, or every selected row when it is one of several. A track is its
+    // file; any other row, the library's tracks under it.
+    function propertiesRequestForRow(rowMap) {
+        const rows = root.rowsForAction(rowMap)
+        const items = []
+        for (let i = 0; i < rows.length; ++i) {
+            const row = rows[i]
+            if ((row.rowType || "") === "track") {
+                if ((row.trackPath || "").length > 0) {
+                    items.push({ kind: "track", path: row.trackPath })
+                }
+            } else if ((row.selectionKey || "").length > 0) {
+                items.push({ kind: "row", key: row.selectionKey })
+            }
+        }
+        const single = rows.length === 1
+        return {
+            subject: single ? (rows[0].rowType || "") : "selection",
+            title: single ? (rows[0].title || rows[0].name || rows[0].artist || "") : "",
+            items: items
+        }
+    }
+
+    function canShowPropertiesForRow(rowMap) {
+        if (!rowMap) {
+            return false
+        }
+        return (rowMap.rowType || "") === "track"
+            ? (rowMap.trackPath || "").length > 0
+            : (rowMap.selectionKey || "").length > 0
+    }
+
+    function showPropertiesForRow(rowMap) {
+        const request = root.propertiesRequestForRow(rowMap)
+        if (request.items.length > 0) {
+            root.openProperties(request)
         }
     }
 

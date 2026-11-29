@@ -24,6 +24,8 @@ Components.SearchPalette {
     // Gives the queue the keyboard, once the palette has closed and given
     // back the focus it took.
     property var focusQueue: function() {}
+    // Opens Properties for a request of the PropertiesController's.
+    property var openProperties: function(request) {}
     // Whether the queue takes the keyboard as the palette closes.
     property bool focusQueueOnClose: false
 
@@ -157,6 +159,15 @@ Components.SearchPalette {
         if (row >= 0) root.uiBridge.togglePlayNext([row])
     }
     // Alt+Enter: select the row in the queue and show it there.
+    // Properties of the selected result's track.
+    function showSelectionProperties() {
+        const row = root.selectedQueueRow()
+        const path = row >= 0 ? root.uiBridge.queuePathAt(row) : ""
+        if (path && path.length > 0) {
+            root.openProperties({ subject: "track", title: "", items: [{ kind: "track", path: path }] })
+        }
+    }
+
     function showSelectionInQueue() {
         if (root.deferUntilRowsMatchQuery("show")) return
         const row = root.selectedQueueRow()
@@ -510,6 +521,13 @@ Components.SearchPalette {
             icon.name: "view-media-playlist"
             keyHint: I18n.i18nc("@info:shortcut key name", "Alt+Enter")
             onTriggered: root.showSelectionInQueue()
+        }
+        MenuSeparator {}
+        Components.AppMenuItem {
+            objectName: "queueSearchPropertiesItem"
+            text: I18n.i18nc("@action:inmenu", "Properties")
+            icon.name: "document-properties"
+            onTriggered: root.showSelectionProperties()
         }
     }
 }
