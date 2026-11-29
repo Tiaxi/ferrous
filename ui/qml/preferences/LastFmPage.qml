@@ -25,10 +25,11 @@ Preferences.PreferencesPage {
     // its height for Configure's.
     // Only a connected account has scrobbles to show.
     readonly property bool showsScrobbleProgress: root.authState === 2
-    // The first line already says when the build has no Last.fm.
+    // The first line already says when the build has no Last.fm, and a
+    // queue another build left is not this one's to send.
     readonly property bool showsStatus: (root.uiBridge.lastFmStatusText || "").length > 0 && root.buildConfigured
-    readonly property bool showsPending: (root.uiBridge.lastFmPendingScrobbleCount || 0) > 0
-    readonly property bool showsDropped: (root.uiBridge.lastFmDroppedScrobbleCount || 0) > 0
+    readonly property bool showsPending: (root.uiBridge.lastFmPendingScrobbleCount || 0) > 0 && root.buildConfigured
+    readonly property bool showsDropped: (root.uiBridge.lastFmDroppedScrobbleCount || 0) > 0 && root.buildConfigured
 
     title: I18n.i18nc("@title preferences page", "Last.fm")
 

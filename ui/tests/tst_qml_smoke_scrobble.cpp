@@ -21,6 +21,7 @@ private slots:
     void scrobbleIndicatorClickAndMenuPauseScrobbling();
     void scrobbleIndicatorHidesWithoutLastFmOrWhenTurnedOff();
     void lastFmPageShowsTheScrobbleProgressSettingWhileConnected();
+    void lastFmPageHidesTheScrobbleQueueWithoutLastFm();
     void scrobbleIndicatorPausesScrobbling();
 };
 
@@ -138,6 +139,69 @@ bool makeScrobbleHarness(ScrobbleHarness &harness, QString *error) {
     harness.bridge = harness.root->findChild<QObject *>(QStringLiteral("bridge"));
     harness.indicator = harness.root->findChild<QQuickItem *>(QStringLiteral("scrobbleIndicator"));
     return harness.bridge != nullptr && harness.indicator != nullptr;
+}
+
+// Configure's Last.fm page over a stand-in bridge, whose objectName is
+// "bridge".
+QObject *createLastFmPageHarness(QQmlApplicationEngine &engine, QString *errorText) {
+    const QUrl baseUrl = QUrl::fromLocalFile(
+        QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/QmlSmokeHarness.qml"));
+    return createQmlObjectFromSource(engine, QByteArrayLiteral(R"QML(
+import QtQuick 2.15
+import QtQuick.Controls 2.15
+import "components" as Components
+import "preferences" as Preferences
+
+ApplicationWindow {
+    id: harness
+    width: 720
+    height: 640
+    visible: true
+
+    QtObject {
+        id: bridge
+        objectName: "bridge"
+        property bool lastFmScrobblingEnabled: true
+        property bool lastFmBuildConfigured: true
+        property string lastFmUsername: ""
+        property int lastFmAuthState: 0
+        property int lastFmPendingScrobbleCount: 0
+        property int lastFmDroppedScrobbleCount: 0
+        property string lastFmStatusText: ""
+        property bool lastFmShowScrobbleProgress: true
+        property int settingChanges: 0
+        function setLastFmScrobblingEnabled(value) {}
+        function setLastFmShowScrobbleProgress(value) {
+            lastFmShowScrobbleProgress = value
+            settingChanges += 1
+        }
+        function beginLastFmAuth() {}
+        function completeLastFmAuth() {}
+        function disconnectLastFm() {}
+    }
+
+    Components.UiPalette {
+        id: palette
+        windowRoot: harness
+    }
+
+    // Applies each change at once, where Configure Ferrous waits for OK.
+    QtObject {
+        id: settings
+        function value(key) { return bridge[key] }
+        function setValue(key, value) {
+            bridge["set" + key.charAt(0).toUpperCase() + key.slice(1)](value)
+        }
+    }
+
+    Preferences.LastFmPage {
+        anchors.fill: parent
+        uiBridge: bridge
+        uiPalette: palette
+        settings: settings
+    }
+}
+)QML"), baseUrl, errorText);
 }
 
 } // namespace
@@ -623,64 +687,8 @@ void ScrobbleSmokeTest::scrobbleIndicatorHidesWithoutLastFmOrWhenTurnedOff() {
 
 void ScrobbleSmokeTest::lastFmPageShowsTheScrobbleProgressSettingWhileConnected() {
     QQmlApplicationEngine engine;
-    const QUrl baseUrl = QUrl::fromLocalFile(
-        QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/QmlSmokeHarness.qml"));
     QString errorText;
-    QScopedPointer<QObject> root(createQmlObjectFromSource(engine, QByteArrayLiteral(R"QML(
-import QtQuick 2.15
-import QtQuick.Controls 2.15
-import "components" as Components
-import "preferences" as Preferences
-
-ApplicationWindow {
-    id: harness
-    width: 720
-    height: 640
-    visible: true
-
-    QtObject {
-        id: bridge
-        objectName: "bridge"
-        property bool lastFmScrobblingEnabled: true
-        property bool lastFmBuildConfigured: true
-        property string lastFmUsername: ""
-        property int lastFmAuthState: 0
-        property int lastFmPendingScrobbleCount: 0
-        property string lastFmStatusText: ""
-        property bool lastFmShowScrobbleProgress: true
-        property int settingChanges: 0
-        function setLastFmScrobblingEnabled(value) {}
-        function setLastFmShowScrobbleProgress(value) {
-            lastFmShowScrobbleProgress = value
-            settingChanges += 1
-        }
-        function beginLastFmAuth() {}
-        function completeLastFmAuth() {}
-        function disconnectLastFm() {}
-    }
-
-    Components.UiPalette {
-        id: palette
-        windowRoot: harness
-    }
-
-    // Applies each change at once, where Configure Ferrous waits for OK.
-    QtObject {
-        id: settings
-        function value(key) { return bridge[key] }
-        function setValue(key, value) {
-            bridge["set" + key.charAt(0).toUpperCase() + key.slice(1)](value)
-        }
-    }
-
-    Preferences.LastFmPage {
-        anchors.fill: parent
-        uiBridge: bridge
-        uiPalette: palette
-        settings: settings
-    }
-}
-)QML"), baseUrl, &errorText));
+    QScopedPointer<QObject> root(createLastFmPageHarness(engine, &errorText));
     QVERIFY2(root != nullptr, qPrintable(errorText));
     auto *window = qobject_cast<QQuickWindow *>(root.data());
     QVERIFY(window != nullptr && QTest::qWaitForWindowExposed(window));
@@ -707,6 +715,33 @@ ApplicationWindow {
 
     bridge->setProperty("lastFmAuthState", 3);
     QTRY_VERIFY(!checkBox->isVisible());
+}
+
+void ScrobbleSmokeTest::lastFmPageHidesTheScrobbleQueueWithoutLastFm() {
+    QQmlApplicationEngine engine;
+    QString errorText;
+    QScopedPointer<QObject> root(createLastFmPageHarness(engine, &errorText));
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    auto *window = qobject_cast<QQuickWindow *>(root.data());
+    QVERIFY(window != nullptr && QTest::qWaitForWindowExposed(window));
+    QObject *bridge = root->findChild<QObject *>(QStringLiteral("bridge"));
+    QQuickItem *pending = findQuickItemByObjectName(window->contentItem(), QStringLiteral("lastFmPendingLabel"));
+    QQuickItem *dropped = findQuickItemByObjectName(window->contentItem(), QStringLiteral("lastFmDroppedLabel"));
+    QVERIFY(bridge != nullptr && pending != nullptr && dropped != nullptr);
+
+    // A queue another build left: this build cannot send it.
+    bridge->setProperty("lastFmBuildConfigured", false);
+    bridge->setProperty("lastFmPendingScrobbleCount", 3);
+    bridge->setProperty("lastFmDroppedScrobbleCount", 2);
+    QCoreApplication::processEvents();
+    QVERIFY(!pending->isVisible());
+    QVERIFY(!dropped->isVisible());
+
+    bridge->setProperty("lastFmBuildConfigured", true);
+    QTRY_VERIFY(pending->isVisible());
+    QTRY_VERIFY(dropped->isVisible());
+    QCOMPARE(pending->property("text").toString(), QStringLiteral("3 scrobbles waiting to be sent"));
+    QCOMPARE(dropped->property("text").toString(), QStringLiteral("2 old scrobbles were discarded unsent"));
 }
 
 void ScrobbleSmokeTest::scrobbleIndicatorPausesScrobbling() {
