@@ -29,6 +29,7 @@ private slots:
     void spectrogramRollingGaplessContinuesWhereThePreviousTrackEnds();
     void spectrogramGaplessTrackChangePreservesRollingHistory();
     void spectrogramRollingRepeatOneDrawsTheReplay();
+    void spectrogramNaturalTrackResetPreservesRollingHistory_data();
     void spectrogramNaturalTrackResetPreservesRollingHistory();
     void spectrogramManualTrackResetClearsRollingHistory();
     void spectrogramRollingZoomResetAnchorsEpochToResetStart();
@@ -1018,7 +1019,20 @@ void SpectrogramPlaybackSmokeTest::spectrogramGaplessTrackChangePreservesRolling
     QCOMPARE(item.m_ringTrackToken[5], 12ULL);
 }
 
+void SpectrogramPlaybackSmokeTest::spectrogramNaturalTrackResetPreservesRollingHistory_data() {
+    QTest::addColumn<quint64>("outgoingGeneration");
+    QTest::addColumn<quint64>("resetGeneration");
+    QTest::newRow("no generation") << quint64{0} << quint64{0};
+    QTest::newRow("a new generation") << quint64{5} << quint64{6};
+    // A rolling restart after the outgoing session ended on a continuation
+    // it rejected continues its generation, so that its last columns stay
+    // the outgoing track's history (#719).
+    QTest::newRow("the outgoing session's generation") << quint64{5} << quint64{5};
+}
+
 void SpectrogramPlaybackSmokeTest::spectrogramNaturalTrackResetPreservesRollingHistory() {
+    QFETCH(quint64, outgoingGeneration);
+    QFETCH(quint64, resetGeneration);
     SpectrogramItem item;
     item.setWidth(320);
     item.setHeight(180);
@@ -1037,7 +1051,9 @@ void SpectrogramPlaybackSmokeTest::spectrogramNaturalTrackResetPreservesRollingH
         1'024,
         false,
         true,
-        11);
+        11,
+        false,
+        outgoingGeneration);
 
     const qint64 writeSeqBeforeReset = item.m_ringWriteSeq;
     QCOMPARE(writeSeqBeforeReset, 4);
@@ -1053,7 +1069,9 @@ void SpectrogramPlaybackSmokeTest::spectrogramNaturalTrackResetPreservesRollingH
         1'024,
         false,
         true,
-        12);
+        12,
+        false,
+        resetGeneration);
 
     QVERIFY(item.m_precomputedResetPending);
     QCOMPARE(item.m_ringWriteSeq, writeSeqBeforeReset);
@@ -1070,7 +1088,9 @@ void SpectrogramPlaybackSmokeTest::spectrogramNaturalTrackResetPreservesRollingH
         1'024,
         false,
         false,
-        12);
+        12,
+        false,
+        resetGeneration);
 
     QVERIFY(!item.m_precomputedResetPending);
     QCOMPARE(item.m_rollingEpoch, static_cast<qint64>(0));

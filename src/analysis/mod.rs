@@ -582,7 +582,8 @@ struct SessionStart {
     emit_initial_reset: bool,
     clear_history_on_reset: bool,
     /// Continue the current generation instead of superseding it, for a
-    /// gapless switch whose outgoing session finishes its stream first.
+    /// gapless switch whose outgoing session finishes its stream first, or
+    /// a restart after the session of the generation has ended.
     continue_generation: bool,
     handoff: SessionHandoff,
 }
@@ -1699,8 +1700,9 @@ impl AnalysisRuntimeState {
             ) != (rate, channels)
             {
                 // The file changed after its format was read, and does not
-                // fit the continued timeline.
-                self.restart_changed_format(ctx);
+                // fit the continued timeline: what the worker decodes of it
+                // there is stale.
+                self.restart_changed_format(false, ctx);
             }
         }
         if let Some(peaks) = peaks {
@@ -1761,11 +1763,25 @@ impl AnalysisRuntimeState {
     /// the worker starts it afresh, so the position offset would send it
     /// past the end.  Start a session at the playback position, without
     /// the offset; its reset keeps the history shown.
-    fn restart_changed_format(&mut self, ctx: &AnalysisContext<'_>) {
+    ///
+    /// The session continues the generation of one that has ended
+    /// (`continue_generation`), so that the columns the UI has not taken
+    /// of it yet, up to the outgoing track's end, stay its history.
+    fn restart_changed_format(&mut self, continue_generation: bool, ctx: &AnalysisContext<'_>) {
         self.clear_early_continuation(ctx);
         self.reset_position_offset();
         let position = self.last_spectrogram_position;
-        self.start_spectrogram_session(position, true, false, ctx);
+        self.start_session(
+            SessionStart {
+                start_seconds: position,
+                target_position_seconds: position,
+                emit_initial_reset: true,
+                clear_history_on_reset: false,
+                continue_generation,
+                ..SessionStart::default()
+            },
+            ctx,
+        );
     }
 
     /// The worker went on with `path` at `start` seconds of its timeline:
@@ -1849,7 +1865,13 @@ impl AnalysisRuntimeState {
                         self.worker_format_track = Some(self.active_track_token);
                         self.apply_track_format(format);
                     }
-                    self.restart_changed_format(ctx);
+                    // A session that rejects the track playing now ends,
+                    // which the worker reports first, and sends nothing
+                    // after the outgoing track's end. One still parked at
+                    // that end rejected it before the switch reached it,
+                    // and the restart supersedes it.
+                    let ended = self.worker_file.is_none();
+                    self.restart_changed_format(ended, ctx);
                 }
             }
             SessionReport::Failed {
@@ -3234,7 +3256,12 @@ mod tests {
     /// Write a mono 16-bit PCM WAV and return its path.  Used by the
     /// end-to-end engine tests below to drive the real decode worker.
     fn write_engine_test_wave(seconds: u32, sample_rate: u32) -> std::path::PathBuf {
-        let samples_len = usize::try_from(seconds * sample_rate).unwrap_or(0);
+        write_engine_test_wave_frames(seconds * sample_rate, sample_rate)
+    }
+
+    /// [`write_engine_test_wave`] `frames` long.
+    fn write_engine_test_wave_frames(frames: u32, sample_rate: u32) -> std::path::PathBuf {
+        let samples_len = usize::try_from(frames).unwrap_or(0);
         static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
         let mut path = std::env::temp_dir();
         path.push(format!(
@@ -9700,11 +9727,15 @@ mod tests {
             stamp: None,
             format: Some(surround),
         };
-        // Rejected before the switch, or after it.
-        for rejected_first in [true, false] {
+        // Rejected before the switch, or after it: by a session parked at
+        // the outgoing track's end, or by one that ended with it, which the
+        // worker reports first.
+        for (rejected_first, ended_first) in [(true, false), (false, false), (false, true)] {
             let channels = TestChannels::new();
             let ctx = channels.ctx();
             let mut state = playing_state(SpectrogramDisplayMode::Rolling, a);
+            // A's session.
+            channels.generation.store(1, Ordering::Relaxed);
             state.spectrogram_view_mode = SpectrogramViewMode::PerChannel;
             state.active_session_channel_count = 2;
             state.last_spectrogram_position = 200.0;
@@ -9738,26 +9769,241 @@ mod tests {
                 assert!((state.spectrogram_position_offset - 200.0).abs() < 0.001);
                 state.handle_command(AnalysisCommand::PositionUpdate(0.4), &ctx);
                 channels.spectrogram_cmd_rx.try_iter().for_each(drop);
+                if ended_first {
+                    state.handle_session_report(SessionReport::Ended { generation }, &ctx);
+                }
                 state.handle_session_report(rejected(generation, b), &ctx);
             }
             let commands: Vec<_> = channels.spectrogram_cmd_rx.try_iter().collect();
             let start = if rejected_first { 0.0 } else { 0.4 };
+            // After a session that ended, the restart continues its
+            // generation: the columns it sent up to the outgoing track's
+            // end stay. A parked one's are made stale.
             assert!(
                 matches!(commands.as_slice(), [SpectrogramWorkerCommand::NewTrack {
                     track_token: 2, start_seconds, emit_initial_reset: true,
                     clear_history_on_reset: false, channel_count: 6, generation: g, ..
-                }] if (*start_seconds - start).abs() < 0.001 && *g > generation),
-                "rejected_first={rejected_first}: {commands:?}"
+                }] if (*start_seconds - start).abs() < 0.001
+                    && (*g == generation) == ended_first
+                    && *g >= generation),
+                "rejected_first={rejected_first} ended_first={ended_first}: {commands:?}"
             );
+            assert_eq!(state.worker_file.as_deref(), Some(b));
             assert_eq!(state.spectrogram_position_offset, 0.0);
             state.handle_command(AnalysisCommand::PositionUpdate(0.5), &ctx);
             assert!(matches!(
                 channels.spectrogram_cmd_rx.try_recv(),
                 Ok(SpectrogramWorkerCommand::PositionUpdate { position_seconds }) if position_seconds == 0.5
             ));
-            // A rejection the restart superseded changes nothing.
-            state.handle_session_report(rejected(generation, b), &ctx);
-            assert!(channels.spectrogram_cmd_rx.try_recv().is_err());
+            if !ended_first {
+                // A rejection the restart superseded changes nothing.
+                state.handle_session_report(rejected(generation, b), &ctx);
+                assert!(channels.spectrogram_cmd_rx.try_recv().is_err());
+            }
+        }
+    }
+
+    /// How the worker's rejection of a continuation reaches the analysis
+    /// thread: after playback switched to the file, or before; or after the
+    /// switch in a view that went centered since.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum RejectedContinuation {
+        AfterTheSwitch,
+        BeforeTheSwitch,
+        AfterTheSwitchCentered,
+    }
+
+    #[test]
+    fn a_rejected_continuation_leaves_the_outgoing_track_its_last_column() {
+        use RejectedContinuation::{AfterTheSwitch, AfterTheSwitchCentered, BeforeTheSwitch};
+        for case in [AfterTheSwitch, BeforeTheSwitch, AfterTheSwitchCentered] {
+            // The worker, still decoding A, reaches its end with the
+            // continuation to B pending, and finds that B does not fit: its
+            // rate differs. It sends A's last column, which the end left
+            // for B's rows, then reports the rejection. After the switch,
+            // a rolling view starts B afresh at the playback position.
+            let a = write_engine_test_wave_frames(2 * 8_000 + 333, 8_000);
+            let b = write_engine_test_wave(1, 16_000);
+            let generation = Arc::new(AtomicU64::new(0));
+            let (spectra, spectra_rx) = unbounded();
+            let (snapshots, _snapshot_rx) = unbounded();
+            let outputs = AnalysisOutputs {
+                snapshots,
+                spectra,
+                generation: Arc::clone(&generation),
+                pending_resets: Arc::default(),
+                closed: Arc::default(),
+            };
+            let (cmd_tx, cmd_rx) = unbounded();
+            let (waveform_job_tx, _waveform_jobs) = unbounded();
+            let waveform_decode_active_token = AtomicU64::new(0);
+            let columns_produced = Arc::new(AtomicU64::new(0));
+            let track_length = Arc::new(PublishedTrackLength::default());
+            let ctx = AnalysisContext {
+                event_tx: &outputs,
+                waveform_job_tx: &waveform_job_tx,
+                waveform_decode_active_token: &waveform_decode_active_token,
+                spectrogram_cmd_tx: &cmd_tx,
+                spectrogram_decode_generation: &generation,
+                spectrogram_decode_columns_produced: &columns_produced,
+                spectrogram_track_length: &track_length,
+            };
+            let mut state = playing_state(SpectrogramDisplayMode::Rolling, &a);
+            state.active_session_effective_rate = 8_000;
+            state.start_spectrogram_session(0.0, true, true, &ctx);
+            if case == BeforeTheSwitch {
+                // B was probed at A's rate, and has been replaced since.
+                state.formats.insert(
+                    b.clone(),
+                    TrackFormat::Known {
+                        sample_rate: 8_000,
+                        channels: 1,
+                    },
+                    None,
+                );
+                state.handle_prepare_gapless_continuation(b.clone(), &ctx);
+                assert_eq!(state.staged_continuation_path.as_ref(), Some(&b));
+            } else {
+                // Nothing tells B's format, as for a file only GStreamer
+                // reads: the switch continues the timeline with it, and the
+                // worker judges it.
+                state.formats.insert(b.clone(), TrackFormat::Unknown, None);
+                state.handle_command(
+                    AnalysisCommand::SetTrack {
+                        path: b.clone(),
+                        reset_spectrogram: false,
+                        track_token: 2,
+                        gapless: true,
+                    },
+                    &ctx,
+                );
+                assert_eq!(state.worker_continuation.as_ref(), Some(&b), "{case:?}");
+                if case == AfterTheSwitchCentered {
+                    state.handle_command(
+                        AnalysisCommand::SetSpectrogramDisplayMode(
+                            SpectrogramDisplayMode::Centered,
+                        ),
+                        &ctx,
+                    );
+                }
+            }
+            // The worker starts now, and takes the commands queued behind
+            // the session with it: the continuation is pending when the
+            // session reaches A's end.
+            let (reports_tx, reports) = unbounded();
+            let worker = spawn_spectrogram_decode_worker(
+                cmd_rx,
+                outputs.clone(),
+                Arc::clone(&generation),
+                Arc::clone(&columns_produced),
+                Arc::clone(&track_length),
+                reports_tx,
+                &SpectrogramWorkerStatus::default(),
+            )
+            .expect("worker");
+            let chunk_of = |event| match event {
+                AnalysisEvent::PrecomputedSpectrogramChunk(chunk) => chunk,
+                other => panic!("not a chunk: {other:?}"),
+            };
+            // What reaches the UI of the chunks the worker sends, and the
+            // chunks it sent with the rejection, which the relay has not
+            // taken yet when the analysis thread handles it.
+            let mut shown = Vec::new();
+            let mut at_rejection = Vec::new();
+            let (mut rejected, mut ended, mut b_opened) = (false, false, false);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !(rejected
+                && match case {
+                    AfterTheSwitch => b_opened,
+                    BeforeTheSwitch => true,
+                    AfterTheSwitchCentered => ended,
+                })
+            {
+                let report = reports
+                    .recv_deadline(deadline)
+                    .unwrap_or_else(|error| panic!("{case:?}: no report: {error}"));
+                match &report {
+                    SessionReport::ContinuationRejected { path, .. } => {
+                        assert_eq!(path, &b, "{case:?}");
+                        rejected = true;
+                        let queued: Vec<_> = spectra_rx.try_iter().map(chunk_of).collect();
+                        let last = queued
+                            .iter()
+                            .rposition(|chunk| chunk.column_count > 0)
+                            .expect("A's columns");
+                        shown.extend_from_slice(&queued[..last]);
+                        at_rejection = queued[last..].to_vec();
+                    }
+                    SessionReport::Ended { .. } => ended = true,
+                    SessionReport::Opened { track_token: 2, .. } => b_opened = true,
+                    _ => {}
+                }
+                state.handle_session_report(report, &ctx);
+                if rejected && case == AfterTheSwitch {
+                    // The worker decodes B from where the restart sent it.
+                    assert_eq!(state.worker_file.as_ref(), Some(&b), "{case:?}");
+                }
+            }
+            // The relay drops a chunk of a generation older than the latest.
+            let latest = generation.load(Ordering::Relaxed);
+            let [last_column, end] = at_rejection.as_slice() else {
+                panic!("{case:?}: the rejection's chunks: {at_rejection:?}");
+            };
+            // The last column, with A's end, and the end's finalize.
+            let end_column = u32::from(last_column.column_count) + last_column.start_column_index;
+            assert_eq!(last_column.track_token, 1, "{case:?}");
+            assert_eq!(last_column.end_column, end_column, "{case:?}");
+            assert!(
+                end.complete && end.end_column == end_column,
+                "{case:?}: {end:?}"
+            );
+            shown.extend(
+                at_rejection
+                    .into_iter()
+                    .filter(|chunk| chunk.generation >= latest),
+            );
+            let history_end = shown
+                .iter()
+                .filter(|chunk| chunk.track_token == 1 && chunk.column_count > 0)
+                .map(|chunk| chunk.start_column_index + u32::from(chunk.column_count))
+                .max();
+            assert_eq!(history_end, Some(end_column), "{case:?}: A's history");
+            match case {
+                AfterTheSwitch => {
+                    // B's session keeps the history, and shows B after it.
+                    let reset = loop {
+                        let chunk = chunk_of(
+                            spectra_rx
+                                .recv_deadline(deadline)
+                                .expect("B's session's reset"),
+                        );
+                        if chunk.track_token == 2 {
+                            break chunk;
+                        }
+                    };
+                    assert!(reset.buffer_reset && !reset.clear_history, "{reset:?}");
+                    assert_eq!(reset.generation, latest);
+                    assert_eq!(reset.sample_rate_hz, 16_000);
+                }
+                BeforeTheSwitch => {
+                    // The outgoing track stays parked at its end, and the
+                    // switch judges B again.
+                    assert_eq!(state.staged_continuation_path, None);
+                    assert_eq!(state.worker_file.as_ref(), Some(&a));
+                }
+                AfterTheSwitchCentered => {
+                    // Nothing decodes B, so a seek in it starts a session.
+                    assert_eq!(state.worker_file, None);
+                    assert_eq!(state.worker_continuation, None);
+                }
+            }
+            drop(cmd_tx);
+            assert!(
+                worker.join_by(Instant::now() + Duration::from_secs(10)),
+                "{case:?}"
+            );
+            std::fs::remove_file(a).unwrap();
+            std::fs::remove_file(b).unwrap();
         }
     }
 

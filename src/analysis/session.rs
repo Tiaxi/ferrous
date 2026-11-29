@@ -975,6 +975,9 @@ fn spectrogram_worker_loop(
                         generation: session_generation,
                     });
                 }
+                if let Some(rejected) = end.rejected {
+                    let _ = reports.send(rejected);
+                }
             }
             // The worker releases its decoder until the next session.
             SpectrogramWorkerCommand::StopSession => kept = None,
@@ -1360,9 +1363,15 @@ struct SessionEnd {
     next: Option<SpectrogramWorkerCommand>,
     /// The file it read, open still, unless it failed.
     file: Option<OpenFile>,
+    /// The continuation of the track playing now that the session ended
+    /// on, as it does not fit: reported after the session's end, so that
+    /// the analysis thread can start the file in the session's generation,
+    /// in which the columns it sent before stay the outgoing track's.
+    rejected: Option<SessionReport>,
 }
 
-/// [`run_session`] with a file of its own.
+/// [`run_session`] with a file of its own, and the rejection it ends on
+/// reported, as the worker reports it after the end.
 #[cfg(test)]
 fn run_spectrogram_session(
     start: QueuedCommand,
@@ -1373,7 +1382,7 @@ fn run_spectrogram_session(
     track_length_out: &PublishedTrackLength,
     reports: &Sender<SessionReport>,
 ) -> Option<SpectrogramWorkerCommand> {
-    run_session(
+    let end = run_session(
         start,
         None,
         cmd_rx,
@@ -1382,8 +1391,11 @@ fn run_spectrogram_session(
         columns_produced_out,
         track_length_out,
         reports,
-    )
-    .next
+    );
+    if let Some(rejected) = end.rejected {
+        let _ = reports.send(rejected);
+    }
+    end.next
 }
 
 /// Runs a spectrogram decode session for a single track, reading `kept`, the
@@ -1404,7 +1416,11 @@ fn run_session(
     reports: &Sender<SessionReport>,
 ) -> SessionEnd {
     // The ends of a session that leaves no file open.
-    let ended = |next| SessionEnd { next, file: None };
+    let ended = |next| SessionEnd {
+        next,
+        file: None,
+        rejected: None,
+    };
     let QueuedCommand {
         cmd: mut initial_cmd,
         behind: queued_commands,
@@ -1778,22 +1794,27 @@ fn run_session(
                     // The timeline ends with the file after all: the rows
                     // of the interval it ends in, which the end of the file
                     // left for the continuation, are its last column. They
-                    // are sent, with the file's end, before the report,
-                    // which can end the session's generation.
+                    // are sent, with the file's end, before the report.
                     if append_partial_interval(&mut session) {
                         record_end_column(&mut session);
                         session_emit_pending_chunk(&mut session, event_tx, columns_produced_out);
                         session_emit_finalize_chunk(&session, event_tx);
                     }
-                    let _ = reports.send(SessionReport::ContinuationRejected {
+                    let rejected = SessionReport::ContinuationRejected {
                         generation: session.gen,
                         path: path.clone(),
                         stamp,
                         format,
-                    });
+                    };
                     if track_token != session.track_token {
-                        return ended(None);
+                        // Playback has switched to the file: the session
+                        // ends, and the worker reports that first.
+                        return SessionEnd {
+                            rejected: Some(rejected),
+                            ..ended(None)
+                        };
                     }
+                    let _ = reports.send(rejected);
                     session.rejected_continuation = Some(path);
                     continue;
                 };
@@ -1875,6 +1896,7 @@ fn run_session(
                 return SessionEnd {
                     next: Some(cmd),
                     file: OpenFile::kept(source, &session.path, file_stamp, file_format),
+                    rejected: None,
                 };
             }
             None => {
@@ -1897,6 +1919,7 @@ fn run_session(
                 return SessionEnd {
                     next: None,
                     file: OpenFile::kept(source, &session.path, file_stamp, file_format),
+                    rejected: None,
                 };
             }
         }
