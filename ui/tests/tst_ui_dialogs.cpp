@@ -9,6 +9,7 @@
 #include <QStyleFactory>
 #include <QClipboard>
 #include <QColor>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -107,6 +108,38 @@ struct DialogsWindow {
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
     QQuickWindow *window = nullptr;
+};
+
+// Builds what `engine` builds in the background only when told to, until
+// the end of the scope: a view's rows past the visible ones stay half made
+// for as long as a test needs them so, however fast the machine would have
+// made them. What the engine was building is finished first, and what is
+// left at the end; then the engine's own controller takes over again.
+class HeldIncubation final : public QQmlIncubationController {
+public:
+    explicit HeldIncubation(QQmlEngine &engine)
+        : m_engine(engine), m_previous(engine.incubationController()) {
+        m_engine.setIncubationController(this);
+        finish();
+    }
+    ~HeldIncubation() override {
+        finish();
+        m_engine.setIncubationController(m_previous);
+    }
+    Q_DISABLE_COPY_MOVE(HeldIncubation)
+
+    // Builds everything held; whether nothing is left.
+    bool finish() {
+        QDeadlineTimer deadline(5000);
+        while (incubatingObjectCount() > 0 && !deadline.hasExpired()) {
+            incubateFor(10);
+        }
+        return incubatingObjectCount() == 0;
+    }
+
+private:
+    QQmlEngine &m_engine;
+    QQmlIncubationController *m_previous;
 };
 
 // KDE's default font, Noto Sans, at `pointSize` until the end of the scope.
@@ -5288,35 +5321,44 @@ void UiDialogsTest::recentIssuesLookUpALargeQueueAtTheSameCost() {
 
 // Edit Tags closes, and reloads, while its table is still making the rows
 // below the view: at 24 pt the rows are tall enough that some are left to
-// the view's cache. Emptying the table under the view had Qt cancel a row
-// the table no longer held, with a warning (#749). Opened again, the table
-// shows its rows.
+// the view's cache, which makes them in the background. Emptying the table
+// under the view had Qt cancel a row the table no longer held, with a
+// warning (#749). The test holds those rows half made rather than racing
+// the machine to look while they are (#864). Opened again, the table shows
+// its rows.
 void UiDialogsTest::editTagsClosesAndReloadsWhileItsRowsAreStillBeingMade() {
     QTest::failOnWarning(QRegularExpression(QStringLiteral("DelegateModel::cancel")));
     const ScopedNotoSans font(24);
     DialogsWindow main(1000, 1000);
     QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQmlIncubationController *incubation = main.engine.incubationController();
-    QVERIFY(incubation != nullptr);
     QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
     QVERIFY(dialog != nullptr);
-    for (const bool reload : {false, true}) {
-        QQuickWindow *tags = openTagEditor(main, tagRows(40));
-        QVERIFY(tags != nullptr);
-        // The rows past the view start to be made once the window shows,
-        // and again once a reload has the files again.
-        QTRY_VERIFY(incubation->incubatingObjectCount() > 0);
-        if (reload) {
-            main.editor.reload();
-            QTRY_VERIFY(!main.editor.loading());
-            QTRY_VERIFY(incubation->incubatingObjectCount() > 0);
-            // Reloaded, the table has its rows, the first selected.
-            QCOMPARE(object(main.window, QStringLiteral("tagEditorTable"))->property("count").toInt(), 40);
-            QCOMPARE(main.editor.selectedRows(), QVariantList{0});
-            QCOMPARE(object(main.window, QStringLiteral("tagEditorTable"))->property("currentIndex").toInt(), 0);
+    {
+        HeldIncubation incubation(main.engine);
+        QCOMPARE(incubation.incubatingObjectCount(), 0);
+        for (const bool reload : {false, true}) {
+            QQuickWindow *tags = openTagEditor(main, tagRows(40));
+            QVERIFY(tags != nullptr);
+            // The rows past the view are being made once the window shows,
+            // and again once a reload has the files again.
+            QTRY_VERIFY(incubation.incubatingObjectCount() > 0);
+            if (reload) {
+                main.editor.reload();
+                // Loading, the view has let go of the rows it was making.
+                QCOMPARE(incubation.incubatingObjectCount(), 0);
+                QTRY_VERIFY(!main.editor.loading());
+                QTRY_VERIFY(incubation.incubatingObjectCount() > 0);
+                // Reloaded, the table has its rows, the first selected.
+                QCOMPARE(object(main.window, QStringLiteral("tagEditorTable"))->property("count").toInt(), 40);
+                QCOMPARE(main.editor.selectedRows(), QVariantList{0});
+                QCOMPARE(object(main.window, QStringLiteral("tagEditorTable"))->property("currentIndex").toInt(), 0);
+            }
+            main.editor.close();
+            // Closing, too, the view lets go of them.
+            QCOMPARE(incubation.incubatingObjectCount(), 0);
+            QTRY_VERIFY(!dialog->property("visible").toBool());
         }
-        main.editor.close();
-        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(incubation.finish());
     }
     QVERIFY(openTagEditor(main, tagRows(40)) != nullptr);
     QTRY_VERIFY(visibleNamed(windowOf(dialog), QStringLiteral("tagEditorCell_title")) != nullptr);
