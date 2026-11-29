@@ -38,6 +38,8 @@ private slots:
     void movedViewKeepsWhatItShowsWhileItsColumnsCome();
     void staleChunksAfterFastPansAreDiscarded();
     void secondRefillKeepsTheColumnsTheFirstDrew();
+    void panBackDrawsTheColumnsItUncoversWhileHeld();
+    void panOnDrawsTheColumnsItUncoversWhileHeld();
     void refillForAWiderViewKeepsTheColumnsOfTheViewBefore();
     void gstreamerMovedViewIsDecodedAndSeeksBringItBack();
     void autoscrollMovesByThePointersDistance();
@@ -1061,6 +1063,184 @@ void SpectrogramFollowSmokeTest::staleChunksAfterFastPansAreDiscarded() {
     QCOMPARE(ringUnlike(item, columnAt(90.0) - 200, columnAt(90.0) + 199, '\x30'), QString());
     QMutexLocker lock(&item.m_stateMutex);
     QVERIFY(item.ringColumnLocked(columnAt(80.0), false) == nullptr);
+}
+
+// A middle-drag back in time, its button still held: the session the
+// analysis restarts around the view sends the columns the pan uncovered
+// first, from the view's left edge on (src/analysis/session.rs,
+// moved_view_backfill), and the view draws them as they come, next to the
+// columns it showed, while the drag goes on, rather than the floor until
+// the button is released (#830).
+void SpectrogramFollowSmokeTest::panBackDrawsTheColumnsItUncoversWhileHeld() {
+    QQuickWindow window;
+    window.resize(400, 100);
+    presentWithoutDrawing(window);
+    SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
+    TestTime time;
+    prepare(item, time, 60.0);
+    QSGNode *node = paintSettled(item, nullptr);
+
+    // Moved on, and decoded there by a session from 94 columns left of the
+    // view: the ring has nothing left of that.
+    middleDrag(item, 350.0, 50.0);
+    const SpectrogramItem::CenteredView first = viewOf(item);
+    const qint64 firstStart = first.left - 94;
+    restartSession(item, firstStart, 2, false);
+    sessionColumns(item, firstStart, first.right + 200 - firstStart, 2, '\x70');
+    node = paintSettled(item, node);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY(item.m_canvasComplete);
+        QVERIFY(item.ringColumnLocked(firstStart - 1, false) == nullptr);
+    }
+
+    // Dragged back by half a view, and held there.
+    sendMouse(item, QEvent::MouseButtonPress, 100.0, Qt::MiddleButton, Qt::MiddleButton);
+    for (int step = 1; step <= 4; ++step) {
+        sendMouse(item, QEvent::MouseMove, 100.0 + 50.0 * step, Qt::NoButton, Qt::MiddleButton);
+    }
+    QVERIFY(item.panning());
+    const SpectrogramItem::CenteredView second = viewOf(item);
+    QCOMPARE(second.left, first.left - 200);
+    QVERIFY(second.left < firstStart);
+    // Until the uncovered columns come, the view lacks them.
+    node = paintSettled(item, node);
+    QRgb missing = 0;
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY(!item.m_canvasComplete);
+        missing = canvasInViewOrder(item).pixel(0, 50);
+    }
+
+    // The analysis restarts the session around the view, which sends the
+    // columns from its start up to those the view showed first.
+    const qint64 secondStart = second.left - 94;
+    restartSession(item, secondStart, 3, false);
+    sessionColumns(item, secondStart, firstStart - secondStart, 3, '\x30');
+    node = paintSettled(item, node);
+    QVERIFY(item.panning());
+    QCOMPARE(viewOf(item).left, second.left);
+    QCOMPARE(ringUnlike(item, second.left, firstStart - 1, '\x30'), QString());
+    QCOMPARE(ringUnlike(item, firstStart, second.right, '\x70'), QString());
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.m_precomputedCanvasDisplayLeft, second.left);
+        QVERIFY(item.m_canvasComplete);
+    }
+    // Drawn, as the columns the view showed are: the canvas's columns of
+    // the session's own value differ from those of the session before, and
+    // none is the floor.
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        const QImage shown = canvasInViewOrder(item);
+        QCOMPARE(shown.width(), kWindow);
+        const int uncovered = static_cast<int>(firstStart - second.left);
+        const QRgb drawn = shown.pixel(0, 50);
+        const QRgb before = shown.pixel(uncovered, 50);
+        QVERIFY(drawn != before);
+        QVERIFY(drawn != missing);
+        for (int x = 0; x < uncovered; ++x) {
+            QCOMPARE(shown.pixel(x, 50), drawn);
+        }
+        for (int x = uncovered; x < kWindow; ++x) {
+            QCOMPARE(shown.pixel(x, 50), before);
+        }
+    }
+    sendMouse(item, QEvent::MouseButtonRelease, 300.0, Qt::MiddleButton, Qt::NoButton);
+    QVERIFY(!item.panning());
+    QCOMPARE(viewOf(item).left, second.left);
+    delete node;
+}
+
+// The mirror of panBackDrawsTheColumnsItUncoversWhileHeld: a middle-drag on,
+// later in time, uncovers the right of the view. The session the analysis
+// restarts around the view starts left of it, in the columns the ring
+// holds, and sends those the ring lacks first, from where the ring's columns end
+// (src/analysis/session.rs, moved_view_backfill), out of order: the view
+// draws them as they come, next to the columns it showed, which it keeps
+// until the session sends its left again (#830).
+void SpectrogramFollowSmokeTest::panOnDrawsTheColumnsItUncoversWhileHeld() {
+    QQuickWindow window;
+    window.resize(400, 100);
+    presentWithoutDrawing(window);
+    SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
+    TestTime time;
+    prepare(item, time, 60.0);
+    QSGNode *node = paintSettled(item, nullptr);
+
+    // Moved on, and decoded there by a session from 94 columns left of the
+    // view up to its right edge, after a reset that cleared the ring: the
+    // ring has nothing right of that.
+    middleDrag(item, 350.0, 50.0);
+    const SpectrogramItem::CenteredView first = viewOf(item);
+    const qint64 firstStart = first.left - 94;
+    const qint64 firstEnd = first.right + 1;
+    restartSession(item, firstStart, 2, true);
+    sessionColumns(item, firstStart, firstEnd - firstStart, 2, '\x70');
+    node = paintSettled(item, node);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY(item.m_canvasComplete);
+        QVERIFY(item.ringColumnLocked(firstEnd, false) == nullptr);
+    }
+
+    // Dragged on by half a view, and held there.
+    sendMouse(item, QEvent::MouseButtonPress, 300.0, Qt::MiddleButton, Qt::MiddleButton);
+    for (int step = 1; step <= 4; ++step) {
+        sendMouse(item, QEvent::MouseMove, 300.0 - 50.0 * step, Qt::NoButton, Qt::MiddleButton);
+    }
+    QVERIFY(item.panning());
+    const SpectrogramItem::CenteredView second = viewOf(item);
+    QCOMPARE(second.left, first.left + 200);
+    QVERIFY(second.right >= firstEnd);
+    // Until the uncovered columns come, the view lacks them.
+    node = paintSettled(item, node);
+    QRgb missing = 0;
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY(!item.m_canvasComplete);
+        missing = canvasInViewOrder(item).pixel(kWindow - 1, 50);
+    }
+
+    // The analysis restarts the session around the view, from inside the
+    // columns the ring holds, which sends those the view lacks first.
+    const qint64 secondStart = second.left - 94;
+    QVERIFY(secondStart > firstStart);
+    restartSession(item, secondStart, 3, false);
+    sessionColumns(item, firstEnd, second.right + 1 - firstEnd, 3, '\x30');
+    node = paintSettled(item, node);
+    QVERIFY(item.panning());
+    QCOMPARE(viewOf(item).left, second.left);
+    QCOMPARE(ringUnlike(item, secondStart, firstEnd - 1, '\x70'), QString());
+    QCOMPARE(ringUnlike(item, firstEnd, second.right, '\x30'), QString());
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.m_precomputedCanvasDisplayLeft, second.left);
+        QVERIFY(item.m_canvasComplete);
+    }
+    // Drawn, as the columns the view showed are: the canvas's columns of
+    // the session's own value differ from those of the session before, and
+    // none is the floor.
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        const QImage shown = canvasInViewOrder(item);
+        QCOMPARE(shown.width(), kWindow);
+        const int held = static_cast<int>(firstEnd - second.left);
+        const QRgb before = shown.pixel(0, 50);
+        const QRgb drawn = shown.pixel(kWindow - 1, 50);
+        QVERIFY(drawn != before);
+        QVERIFY(drawn != missing);
+        for (int x = 0; x < held; ++x) {
+            QCOMPARE(shown.pixel(x, 50), before);
+        }
+        for (int x = held; x < kWindow; ++x) {
+            QCOMPARE(shown.pixel(x, 50), drawn);
+        }
+    }
+    sendMouse(item, QEvent::MouseButtonRelease, 100.0, Qt::MiddleButton, Qt::NoButton);
+    QVERIFY(!item.panning());
+    QCOMPARE(viewOf(item).left, second.left);
+    delete node;
 }
 
 // Two refills in quick succession, as two quick pans make: the columns the
