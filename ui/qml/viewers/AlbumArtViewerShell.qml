@@ -435,10 +435,17 @@ Item {
                 color: root.uiPalette.mediaPlot.plotBg
                 title: root.titleText
 
+                // Hidden with the keyboard, it gives it back to the main
+                // window, as the app's dialogs do: a platform that left it on
+                // the hidden window left the viewer that opens next in the
+                // main window without the keys, so Escape did nothing (#736).
                 onVisibilityChanged: function() {
                     if (albumArtFullscreenWindow.visibility === Window.FullScreen) {
                         requestActivate()
                         root.focusView()
+                    } else if (albumArtFullscreenWindow.visibility === Window.Hidden
+                            && albumArtFullscreenWindow.active && root.windowRoot.visible) {
+                        root.windowRoot.requestActivate()
                     }
                 }
 

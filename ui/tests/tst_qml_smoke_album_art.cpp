@@ -3,6 +3,8 @@
 #include "QmlSmokeTest.h"
 #include "TestColor.h"
 
+#include <Kirigami/Platform/Units>
+
 #include <QFontInfo>
 #include <QFontMetricsF>
 #include <QQmlContext>
@@ -13,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 // The album art viewer: its zoom and details, and the iTunes artwork
@@ -75,6 +78,8 @@ private slots:
     void albumArtPanShowsItsHand();
     void albumArtCopyPathIsOnTheFoldersLineUnderClose_data();
     void albumArtCopyPathIsOnTheFoldersLineUnderClose();
+    void viewerReopenedInTheOtherModeTakesTheKeys_data();
+    void viewerReopenedInTheOtherModeTakesTheKeys();
 };
 
 namespace {
@@ -597,7 +602,12 @@ private:
 // Main.qml, active, with a track playing, and what the album art tests use
 // of it: with the cover provider recording what it is asked for.
 struct AlbumArtWindow {
-    AlbumArtWindow() : provider(new RecordingCoverImageProvider) {
+    // With `fastAnimations` false, the animations run on whatever driver
+    // the test installs, or on real time.
+    explicit AlbumArtWindow(bool fastAnimations = true) : provider(new RecordingCoverImageProvider) {
+        if (fastAnimations) {
+            animations.emplace();
+        }
         engine.addImageProvider(QStringLiteral("covers"), provider);
         window = loadMainWindow(engine, libraryModel);
         if (window == nullptr) {
@@ -656,7 +666,7 @@ struct AlbumArtWindow {
 
     // The fades and slides, each to its end at once: the checks that use
     // this window check where they end.
-    FastAnimationDriver animations;
+    std::optional<FastAnimationDriver> animations;
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
     RecordingCoverImageProvider *provider;
@@ -5584,6 +5594,192 @@ void AlbumArtSmokeTest::itunesReplaceShowsWhatWasChosen() {
     QVERIFY(!QTest::currentTestFailed());
     QVERIFY(QMetaObject::invokeMethod(question, "reject"));
     QTRY_VERIFY(!question->isVisible());
+}
+
+namespace {
+
+// How the windowed viewer's fade runs: at the desktop's normal speed, a
+// frame at each pass of the event loop (FastAnimationDriver), or with the
+// desktop's animations off, when Kirigami's long duration is 1 ms.
+enum class FadePace { Normal, Accelerated, Off };
+
+// When the viewer opens over the whole screen after Escape closed it in
+// the window: at once, half way through the windowed viewer's fade, on its
+// last frame, or once it ended. Escape closes the popup, which fades out;
+// the viewer is closed once it has. Only at normal speed does a frame of
+// the fade end short of its end: a pass of the event loop runs the whole of
+// it with FastAnimationDriver, as does one frame at 1 ms.
+enum class FadeStage { Start, Middle, End, After };
+
+// One of the two viewers, by the names Main.qml gives them.
+struct ViewerNames {
+    const char *open;
+    const char *isOpen;
+    QString popup;
+    QString wholeScreenWindow;
+    QString wholeScreenScope;
+};
+
+const ViewerNames kAlbumArtViewer{"openAlbumArtViewer", "albumArtViewerOpen",
+                                  QStringLiteral("albumArtViewerPopup"),
+                                  QStringLiteral("albumArtFullscreenWindow"),
+                                  QStringLiteral("albumArtFullscreenFocusScope")};
+const ViewerNames kVisualizationViewer{"openSpectrogramViewer", "spectrogramViewerOpen",
+                                       QStringLiteral("spectrogramViewerPopup"),
+                                       QStringLiteral("spectrogramFullscreenWindow"),
+                                       QStringLiteral("spectrogramFullscreenFocusScope")};
+
+QString describeFocus(QQuickWindow *window) {
+    QQuickItem *focused = window != nullptr ? window->activeFocusItem() : nullptr;
+    const QWindow *focusWindow = QGuiApplication::focusWindow();
+    return QStringLiteral("the keys are on %1 in %2")
+        .arg(focused == nullptr ? QStringLiteral("nothing")
+                                : (focused->objectName().isEmpty() ? QString::fromLatin1(focused->metaObject()->className())
+                                                                   : focused->objectName()),
+             focusWindow == nullptr ? QStringLiteral("no window")
+                                    : (focusWindow->objectName().isEmpty() ? QStringLiteral("an unnamed window")
+                                                                           : focusWindow->objectName()));
+}
+
+} // namespace
+
+void AlbumArtSmokeTest::viewerReopenedInTheOtherModeTakesTheKeys_data() {
+    QTest::addColumn<bool>("albumArt");
+    QTest::addColumn<FadePace>("pace");
+    for (const bool albumArt : {true, false}) {
+        const char *viewer = albumArt ? "album art" : "visualization";
+        QTest::addRow("%s, normal speed", viewer) << albumArt << FadePace::Normal;
+        QTest::addRow("%s, accelerated", viewer) << albumArt << FadePace::Accelerated;
+        QTest::addRow("%s, animations off", viewer) << albumArt << FadePace::Off;
+    }
+}
+
+// A viewer opened in one mode right after Escape closed it in the other
+// takes the keys, whatever the closing one's fade is doing, and Escape
+// closes it (#736): over the whole screen after the window's popup closed,
+// at each stage of its fade, and in the window right after the whole
+// screen's window hid. The offscreen platform, unlike a compositor, leaves
+// the keyboard on a window that hides, so the viewer's window gives it back
+// itself. The whole screen's window is made as the viewer first opens
+// there, then kept.
+void AlbumArtSmokeTest::viewerReopenedInTheOtherModeTakesTheKeys() {
+    QFETCH(bool, albumArt);
+    QFETCH(FadePace, pace);
+    const ViewerNames &names = albumArt ? kAlbumArtViewer : kVisualizationViewer;
+    AlbumArtWindow ui(pace == FadePace::Accelerated);
+    QVERIFY2(ui.loaded(), "Main.qml failed to show");
+    std::optional<SteppedAnimationDriver> stepped;
+    if (pace != FadePace::Accelerated) {
+        stepped.emplace();
+    }
+    if (pace == FadePace::Off) {
+        auto *units = qobject_cast<Kirigami::Platform::Units *>(
+            evaluateOn(ui.surface, QStringLiteral("Kirigami.Units")).value<QObject *>());
+        QVERIFY(units != nullptr);
+        units->setLongDuration(1);
+        units->setShortDuration(0);
+    }
+    auto *popup = ui.window->findChild<QObject *>(names.popup);
+    QVERIFY(popup != nullptr);
+    auto *popupContent = qvariant_cast<QQuickItem *>(popup->property("contentItem"));
+    QVERIFY(popupContent != nullptr && popupContent->parentItem() != nullptr);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    ui.bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(savedCover(dir, 400, 400)).toString());
+
+    // A frame of the animations, and the events since.
+    const auto frame = [&]() {
+        if (stepped) {
+            (void)stepped->step(16);
+        } else {
+            QCoreApplication::processEvents();
+        }
+    };
+    // Frames until `done`, for up to 5 s of animation time.
+    const auto framesUntil = [&](const std::function<bool()> &done) {
+        for (int i = 0; i < 300 && !done(); ++i) {
+            frame();
+        }
+        return done();
+    };
+    const auto viewerOpen = [&]() { return ui.viewer->property(names.isOpen).toBool(); };
+    const auto popupVisible = [&]() { return popup->property("visible").toBool(); };
+    const auto popupOpacity = [&]() { return popup->property("opacity").toReal(); };
+    // The viewer's window as it opens in `mode`, and the item that holds
+    // it there.
+    const auto shownIn = [&](int mode) -> std::pair<QQuickWindow *, QQuickItem *> {
+        if (mode == 0) {
+            return {ui.window, popupContent->parentItem()};
+        }
+        QQuickWindow *wholeScreen = viewerWindowNamed(ui.engine, names.wholeScreenWindow);
+        return {wholeScreen,
+                wholeScreen != nullptr ? itemNamed(wholeScreen->contentItem(), names.wholeScreenScope) : nullptr};
+    };
+    // Opens the viewer in `mode`, waits until every fade has ended and some
+    // frames after, for anything the closing viewer does late, and checks
+    // that the viewer has the keys: the window it shows in, or null.
+    const auto open = [&](int mode, const QString &at) -> QQuickWindow * {
+        ui.bridge->setProperty("viewerFullscreenMode", mode);
+        QMetaObject::invokeMethod(ui.viewer, names.open);
+        if (!viewerOpen()) {
+            qWarning("%s: the viewer did not open", qPrintable(at));
+            return nullptr;
+        }
+        if (!framesUntil([&]() {
+                const auto [window, viewer] = shownIn(mode);
+                return window != nullptr && viewer != nullptr && viewer->isVisible() && window->isExposed()
+                    && (mode == 1) != popupVisible() && popupsSettled();
+            })) {
+            qWarning("%s: the viewer did not show", qPrintable(at));
+            return nullptr;
+        }
+        for (int i = 0; i < 20; ++i) {
+            frame();
+        }
+        const auto [window, viewer] = shownIn(mode);
+        QQuickItem *focused = window->activeFocusItem();
+        if (QGuiApplication::focusWindow() != window || !isWithin(focused, viewer)
+            || QGuiApplication::focusObject() != focused) {
+            qWarning("%s: %s", qPrintable(at), qPrintable(describeFocus(window)));
+            return nullptr;
+        }
+        return window;
+    };
+
+    for (const FadeStage stage : {FadeStage::Start, FadeStage::Middle, FadeStage::End, FadeStage::After}) {
+        const QString at = QStringLiteral("at fade stage %1").arg(static_cast<int>(stage));
+        QQuickWindow *windowed = open(0, at + QStringLiteral(", in the window"));
+        QVERIFY(windowed == ui.window);
+        QTest::keyClick(windowed, Qt::Key_Escape);
+        switch (stage) {
+        case FadeStage::Start:
+            QVERIFY(popupVisible());
+            break;
+        case FadeStage::Middle:
+            QVERIFY(framesUntil([&]() { return !popupVisible() || popupOpacity() <= 0.5; }));
+            QVERIFY(pace != FadePace::Normal || popupVisible());
+            break;
+        case FadeStage::End:
+            QVERIFY(framesUntil([&]() { return !popupVisible() || popupOpacity() <= 0.1; }));
+            QVERIFY(pace != FadePace::Normal || popupVisible());
+            break;
+        case FadeStage::After:
+            QVERIFY(framesUntil([&]() { return !popupVisible() && !viewerOpen(); }));
+            break;
+        }
+        // Over the whole screen, while the popup fades, or after it.
+        QQuickWindow *wholeScreen = open(1, at + QStringLiteral(", over the whole screen"));
+        QVERIFY(wholeScreen != nullptr && wholeScreen != ui.window);
+        QTest::keyClick(wholeScreen, Qt::Key_Escape);
+        QVERIFY2(!viewerOpen(), qPrintable(at + QStringLiteral(": Escape left the whole screen's viewer open")));
+        // In the window again, at once: the whole screen's window has no
+        // fade, and hides as the viewer closes.
+        windowed = open(0, at + QStringLiteral(", in the window after the whole screen"));
+        QVERIFY(windowed == ui.window);
+        QTest::keyClick(windowed, Qt::Key_Escape);
+        QVERIFY2(framesUntil([&]() { return !viewerOpen() && !popupVisible() && popupsSettled(); }),
+                 qPrintable(at + QStringLiteral(": Escape left the windowed viewer open")));
+    }
 }
 
 #include "tst_qml_smoke_album_art.moc"
