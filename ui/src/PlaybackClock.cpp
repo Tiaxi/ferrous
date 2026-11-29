@@ -225,7 +225,7 @@ void PlaybackClock::update(bool exact) {
         }
         emit positionChanged();
     }
-    QString text = formatSeconds(position);
+    QString text = formatPosition(position);
     if (text != m_positionText) {
         m_positionText = std::move(text);
         m_positionSecond = wholeSecond(position);
@@ -250,8 +250,15 @@ void PlaybackClock::scheduleTick(qint64 now, double position) {
     // short of it then.
     constexpr double kPastBoundarySeconds = 1e-6;
     const qint64 frameNs = frameIntervalNs();
-    // formatSeconds rounds to whole seconds, so the text changes at halves.
-    consider(m_state.reachesAt(std::floor(position + 0.5) + 0.5 + kPastBoundarySeconds));
+    // The text changes at the next whole second; for a track that ends on
+    // one, the position reaches its end but never goes past it.
+    const double nextSecond = std::floor(position) + 1.0;
+    const double duration = m_state.durationSeconds;
+    if (duration <= 0.0 || nextSecond + kPastBoundarySeconds <= duration) {
+        consider(m_state.reachesAt(nextSecond + kPastBoundarySeconds));
+    } else if (nextSecond <= duration) {
+        consider(m_state.reachesAt(duration));
+    }
     // Without a duration, no view has a place for the position, such as the
     // seek bar, whose playhead waits at the start; only the text changes.
     if (m_state.durationSeconds > 0.0) {
@@ -290,13 +297,10 @@ void PlaybackClock::scheduleTick(qint64 now, double position) {
     m_nextTickNs = now + intervalMs * 1'000'000;
 }
 
-QString PlaybackClock::formatSeconds(double seconds) {
-    if (!std::isfinite(seconds) || seconds < 0.0) {
-        // En dashes, as the transport and the queue write a time they do
-        // not know.
-        return QStringLiteral("\u2013:\u2013\u2013");
-    }
-    const int total = wholeSecond(seconds);
+namespace {
+
+// `total` seconds as the clock texts write a time: "01:17", "1:02:03".
+QString clockTime(int total) {
     const int hours = total / 3600;
     const int minutes = (total % 3600) / 60;
     const int secs = total % 60;
@@ -311,9 +315,34 @@ QString PlaybackClock::formatSeconds(double seconds) {
         .arg(secs, 2, 10, QChar('0'));
 }
 
+// En dashes, as the transport and the queue write a time they do not know.
+QString unknownTime() {
+    return QStringLiteral("\u2013:\u2013\u2013");
+}
+
+int clampedSeconds(double seconds) {
+    return static_cast<int>(std::min(seconds, static_cast<double>(std::numeric_limits<int>::max())));
+}
+
+} // namespace
+
+QString PlaybackClock::formatPosition(double seconds) {
+    if (!std::isfinite(seconds) || seconds < 0.0) {
+        return unknownTime();
+    }
+    return clockTime(wholeSecond(seconds));
+}
+
 int PlaybackClock::wholeSecond(double seconds) {
     if (!std::isfinite(seconds) || seconds < 0.0) {
         return 0;
     }
-    return static_cast<int>(std::min(seconds + 0.5, static_cast<double>(std::numeric_limits<int>::max())));
+    return clampedSeconds(std::floor(seconds));
+}
+
+QString PlaybackClock::formatLength(double seconds) {
+    if (!std::isfinite(seconds) || seconds < 0.0) {
+        return unknownTime();
+    }
+    return clockTime(clampedSeconds(seconds + 0.5));
 }

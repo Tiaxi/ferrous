@@ -276,6 +276,7 @@ private slots:
     void seekBarPlayheadContrastsWithTheBar();
     void playbackClockMovesTheSeekBarByPixelsAndItsTextsBySeconds();
     void seekBarDescriptionFollowsTheSecondsBetweenPixels();
+    void transportTimeIsTheSecondOfThePlayhead();
     void seekBarCatchesUpWithRealPlayback();
     void seekBarStepsFromThePositionBetweenItsPixels();
     void transportBarHasNoWarnings();
@@ -1100,8 +1101,10 @@ void AccessibilityTest::slidersAnnounceWholeSecondsAndPercents() {
     root->setProperty("positionSeconds", 30.353452042);
     QCOMPARE(announced(seek), QStringLiteral("30 (0 to 200), 0:30 of 3:20"));
     QVERIFY(fuzzyEqual(seek->property("shownSeconds").toDouble(), 30.353452042));
+    // The second it is in, also past its half, as the time beside the bar
+    // and a drag give it (#752).
     root->setProperty("positionSeconds", 30.6);
-    QCOMPARE(announced(seek), QStringLiteral("31 (0 to 200), 0:31 of 3:20"));
+    QCOMPARE(announced(seek), QStringLiteral("30 (0 to 200), 0:30 of 3:20"));
 
     // A key's step, from the exact position, announces the second it
     // reaches and seeks to the exact time.
@@ -1111,16 +1114,18 @@ void AccessibilityTest::slidersAnnounceWholeSecondsAndPercents() {
     QVERIFY(fuzzyEqual(seek->property("shownSeconds").toDouble(), 35.6));
     QTest::keyRelease(window, Qt::Key_Right);
     QVERIFY2(sameValues(seeks(), {35.6}), qPrintable(describeValues(seeks())));
+    // Playback landing there gives the same second the step announced.
     root->setProperty("positionSeconds", 35.6);
-    QCOMPARE(announced(seek), QStringLiteral("36 (0 to 200), 0:36 of 3:20"));
+    QCOMPARE(announced(seek), QStringLiteral("35 (0 to 200), 0:35 of 3:20"));
 
     // So does the wheel's, and playback then moves the bar on.
     seek->setProperty("wheelEnabled", true);
     QVERIFY(sendWheel(window, seek->mapToScene(QPointF(seek->width() / 2, seek->height() / 2)),
                       QPoint(0, 120)));
     QVERIFY2(sameValues(seeks(), {35.6, 40.6}), qPrintable(describeValues(seeks())));
+    QCOMPARE(announced(seek), QStringLiteral("40 (0 to 200), 0:40 of 3:20"));
     root->setProperty("positionSeconds", 40.6);
-    QCOMPARE(announced(seek), QStringLiteral("41 (0 to 200), 0:41 of 3:20"));
+    QCOMPARE(announced(seek), QStringLiteral("40 (0 to 200), 0:40 of 3:20"));
     root->setProperty("positionSeconds", 42.2);
     QCOMPARE(announced(seek), QStringLiteral("42 (0 to 200), 0:42 of 3:20"));
     QVERIFY(fuzzyEqual(seek->property("shownSeconds").toDouble(), 42.2));
@@ -1131,14 +1136,14 @@ void AccessibilityTest::slidersAnnounceWholeSecondsAndPercents() {
     QTest::keyClick(window, Qt::Key_Left);
     QVERIFY2(sameValues(seeks(), {35.6, 40.6, 0.3}), qPrintable(describeValues(seeks())));
 
-    // Within half a second of the start the value is already there, and a
-    // step back still seeks to it; likewise at the end.
+    // Within half a second of the start, a step back still seeks to it;
+    // likewise at the end.
     root->setProperty("positionSeconds", 0.3);
     QCOMPARE(announced(seek), QStringLiteral("0 (0 to 200), 0:00 of 3:20"));
     QTest::keyClick(window, Qt::Key_Left);
     QVERIFY2(sameValues(seeks(), {35.6, 40.6, 0.3, 0.0}), qPrintable(describeValues(seeks())));
     root->setProperty("positionSeconds", 199.7);
-    QCOMPARE(announced(seek), QStringLiteral("200 (0 to 200), 3:20 of 3:20"));
+    QCOMPARE(announced(seek), QStringLiteral("199 (0 to 200), 3:19 of 3:20"));
     QTest::keyClick(window, Qt::Key_Right);
     QVERIFY2(sameValues(seeks(), {35.6, 40.6, 0.3, 0.0, 200.0}), qPrintable(describeValues(seeks())));
     // At the end of a track whose length falls within a second, the value
@@ -1687,8 +1692,8 @@ void AccessibilityTest::seekPointerReachesEitherEndOnItsWholeSecond() {
     };
     const auto seeks = [&root]() { return recordedValues(root, "seeks"); };
 
-    // Within half a second of the start, the slider's value is already
-    // there, and a click at the start seeks to it.
+    // Within half a second of the start, the slider's value is the first
+    // second, and a click at the start seeks to it.
     root->setProperty("positionSeconds", 0.3);
     QCOMPARE(value->currentValue().toDouble(), 0.0);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, start.scene);
@@ -1705,10 +1710,11 @@ void AccessibilityTest::seekPointerReachesEitherEndOnItsWholeSecond() {
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, start.scene);
     QVERIFY2(sameValues(seeks(), {0.0, 0.0}), qPrintable(describeValues(seeks())));
 
-    // Within half a second of the end, a click at the end, or a drag past
-    // it, seeks to the length.
+    // Within half a second of the end, where the value is still the
+    // second playback is in, a click at the end, or a drag past it, seeks
+    // to the length.
     root->setProperty("positionSeconds", 199.7);
-    QCOMPARE(value->currentValue().toDouble(), 200.0);
+    QCOMPARE(value->currentValue().toDouble(), 199.0);
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, end.scene);
     QVERIFY2(sameValues(seeks(), {0.0, 0.0, 200.0}), qPrintable(describeValues(seeks())));
     const QPoint pastEnd = end.scene + QPoint(20, 0);
@@ -3180,7 +3186,7 @@ void AccessibilityTest::playbackClockMovesTheSeekBarByPixelsAndItsTextsBySeconds
         QVERIFY2(late >= 0.0 && late <= 0.0011, qPrintable(QString::number(late)));
     }
     // The texts and the slider's value, which assistive technology reads,
-    // changed at 1.5, 2.5 and 3.5 s, and only then.
+    // changed at 2, 3 and 4 s, and only then.
     QCOMPARE(texts.count(), 3);
     QCOMPARE(values.count(), 3);
     QCOMPARE(harness.seek->property("value").toDouble(), 4.0);
@@ -3236,7 +3242,7 @@ void AccessibilityTest::seekBarDescriptionFollowsTheSecondsBetweenPixels() {
         expected.push_back(QStringLiteral("%1 of 1:00:00").arg(minutesAndSeconds(second)));
     }
     QCOMPARE(descriptions, expected);
-    QCOMPARE(clock.positionText(), PlaybackClock::formatSeconds(110));
+    QCOMPARE(clock.positionText(), PlaybackClock::formatPosition(110));
     QVERIFY2(shownTimes.count() <= static_cast<int>(10.0 / step) + 1, qPrintable(QString::number(shownTimes.count())));
     // The slider's value, which assistive technology reads, takes every
     // second with the description.
@@ -3252,6 +3258,110 @@ void AccessibilityTest::seekBarDescriptionFollowsTheSecondsBetweenPixels() {
     QTest::keyRelease(harness.window, Qt::Key_Right);
     const QList<double> seeks = recordedValues(harness.root.data(), "seeks");
     QVERIFY2(sameValues(seeks, {115.2}), qPrintable(describeValues(seeks)));
+}
+
+// The transport's time names the second the drawn playhead is in, after a
+// seek on the bar or on a plot, paused or playing, and as playback goes on
+// from it (#752): rounded, it read the next second from each half second
+// on, as "2:41" with the playhead at 2:40.6.
+void AccessibilityTest::transportTimeIsTheSecondOfThePlayhead() {
+    PlaybackClock clock;
+    qint64 now = kClockStartNs;
+    clock.setTimeSource([&now]() { return now; });
+    ClockHarness harness;
+    QString errorText;
+    constexpr double kDuration = 200.0;
+    QVERIFY2(harness.load(clock, kDuration, &errorText), qPrintable(errorText));
+    QQuickItem *time = visibleItemNamed(harness.window, QStringLiteral("transportTimePosition"));
+    QVERIFY(time != nullptr);
+    const double step = clock.positionStepSeconds();
+    QVERIFY(step > 0.0 && step < 0.45);
+
+    // The time the line is drawn at, from its place on the bar.
+    const auto drawnSeconds = [&harness]() {
+        const qreal centre = harness.line->mapToItem(
+            harness.seek, QPointF(harness.line->width() / 2, 0)).x();
+        return secondsAtX(harness.seek, centre);
+    };
+    // Why the time and the playhead disagree, or an empty text: the time is
+    // the whole second of the clock's position, and the playhead is drawn
+    // in that second, to within the device pixel it moves by.
+    const auto disagreement = [&]() {
+        const double position = clock.positionAt(now);
+        const double drawn = drawnSeconds();
+        const QString shown = time->property("text").toString();
+        const double second = std::floor(position);
+        if (shown != minutesAndSeconds(position) || drawn < second - step
+            || drawn >= second + 1.0 + step) {
+            return QStringLiteral("\"%1\" at %2 s, the playhead drawn at %3 s")
+                .arg(shown).arg(position, 0, 'f', 3).arg(drawn, 0, 'f', 3);
+        }
+        const QString description = harness.description();
+        if (description != QStringLiteral("%1 of 3:20").arg(minutesAndSeconds(position))) {
+            return QStringLiteral("described as \"%1\" at %2 s").arg(description).arg(position, 0, 'f', 3);
+        }
+        return QString();
+    };
+    clock.applySample(PlaybackSample{10.0, now, true, kDuration, 1}, true);
+    QString error = disagreement();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+
+    // A click on the bar, at a time past a half second, seeks there; the
+    // bridge holds the clock at the target until the engine lands on it,
+    // a moment later.
+    std::optional<SeekPoint> target;
+    const qreal y = harness.seek->height() / 2;
+    for (int x = qRound(harness.seek->width() * 0.8); x < harness.seek->width() && !target; ++x) {
+        const QPoint scene = harness.seek->mapToScene(QPointF(x, y)).toPoint();
+        const double seconds = secondsAtX(harness.seek, harness.seek->mapFromScene(QPointF(scene)).x());
+        const double fraction = seconds - std::floor(seconds);
+        if (fraction > 0.55 && fraction < 0.95) {
+            target = SeekPoint{scene, seconds};
+        }
+    }
+    QVERIFY(target.has_value());
+    QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier, target->scene);
+    const QList<double> seeks = recordedValues(harness.root.data(), "seeks");
+    QVERIFY2(sameValues(seeks, {target->seconds}), qPrintable(describeValues(seeks)));
+    clock.holdAt(seeks.last());
+    error = disagreement();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    now += 30'000'000;
+    clock.applySample(PlaybackSample{seeks.last(), now, true, kDuration, 1}, true);
+    error = disagreement();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+
+    // A seek on a plot takes the same way to the clock; paused, as well.
+    for (const bool playing : {true, false}) {
+        const double plotTarget = playing ? 80.5 : 120.7;
+        clock.holdAt(plotTarget);
+        error = disagreement();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        now += 30'000'000;
+        clock.applySample(PlaybackSample{plotTarget, now, playing, kDuration, 1}, true);
+        error = disagreement();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+    }
+
+    // Playing on for three seconds, the time turns at each whole second,
+    // never before the playhead reaches it.
+    clock.applySample(PlaybackSample{160.6, now, true, kDuration, 1}, true);
+    QSignalSpy texts(&clock, &PlaybackClock::positionTextChanged);
+    const qint64 end = now + 3 * kNsPerSecond;
+    while (clock.nextTickNs().has_value() && *clock.nextTickNs() <= end) {
+        now = *clock.nextTickNs();
+        clock.tick();
+        error = disagreement();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+    }
+    QCOMPARE(texts.count(), 3);
+    QCOMPARE(time->property("text").toString(), QStringLiteral("2:43"));
+
+    // The next track starts from its own beginning.
+    clock.applySample(PlaybackSample{0.6, now, true, kDuration, 2}, true);
+    error = disagreement();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(time->property("text").toString(), QStringLiteral("0:00"));
 }
 
 void AccessibilityTest::seekBarCatchesUpWithRealPlayback() {
@@ -3285,7 +3395,7 @@ void AccessibilityTest::seekBarCatchesUpWithRealPlayback() {
     // the time label shows the second playback is in.
     QTRY_VERIFY(std::abs(harness.seek->property("shownSeconds").toDouble() - clock.currentPositionSeconds())
                 <= step + 0.005);
-    QTRY_COMPARE(clock.positionText(), PlaybackClock::formatSeconds(clock.currentPositionSeconds()));
+    QTRY_COMPARE(clock.positionText(), PlaybackClock::formatPosition(clock.currentPositionSeconds()));
     QCOMPARE(withinAPixel, 0);
 
     // Paused: nothing more changes.
