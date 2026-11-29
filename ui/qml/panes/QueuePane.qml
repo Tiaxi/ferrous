@@ -958,7 +958,6 @@ Rectangle {
                 // current one. The queue's menu acts only on rows, so no
                 // menu opens there.
                 TapHandler {
-                    objectName: "queueEmptySpaceTap"
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     onTapped: {
                         const tapped = point.position

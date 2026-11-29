@@ -4657,6 +4657,10 @@ void LibraryQueueSmokeTest::aClickBelowTheQueueRowsOrEscapeClearsTheSelection() 
     QCOMPARE(current(), 4);
     QTest::keyClick(window, Qt::Key_Up);
     QCOMPARE(queueSelection(controller), (QList<int>{3}));
+    // Shift goes on from that row too.
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTest::keyClick(window, Qt::Key_Down, Qt::ShiftModifier);
+    QCOMPARE(queueSelection(controller), (QList<int>{3, 4}));
 
     // Nothing played, and the playing track stays.
     QCOMPARE(pane.takeCommands(), QString());

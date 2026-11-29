@@ -280,7 +280,8 @@ QtObject {
             root.focusRowIndex = primary
         }
         root.setSelectedIndices([])
-        root.selectionAnchorIndex = -1
+        // Shift goes on from that row, as in Qt's item views.
+        root.selectionAnchorIndex = primary
         root.uiBridge.selectQueueIndex(-1)
     }
 

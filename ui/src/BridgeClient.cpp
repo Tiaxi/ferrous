@@ -3392,9 +3392,9 @@ void BridgeClient::applyQueueSearchResults(const BinaryBridgeCodec::DecodedQueue
 }
 
 void BridgeClient::selectQueueIndex(int index) {
-    if (index < 0) {
-        return;
-    }
+    // -1 clears the selection, in the backend too, so that a row inserted
+    // above does not bring back the row that was selected.
+    index = std::max(index, -1);
     if (m_selectedQueueIndex == index) {
         return;
     }

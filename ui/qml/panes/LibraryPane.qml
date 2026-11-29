@@ -414,7 +414,6 @@ Rectangle {
                 // current one. The library's menu acts only on rows, so no
                 // menu opens there.
                 TapHandler {
-                    objectName: "libraryEmptySpaceTap"
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     onTapped: {
                         const tapped = point.position

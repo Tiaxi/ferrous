@@ -286,6 +286,7 @@ private slots:
     void redoSendsTheOfferedRedoAndFollowsItsKind();
     void aClearedQueueComesBackAndGoesAgainThroughTheBackend();
     void removedAndReplacedRowsComeBackThroughTheBackend();
+    void aClearedQueueSelectionStaysClearedAsRowsAreInserted();
     void playNextSectionIsDecoded();
     void queueSearchSectionIsDecoded();
     void queueSearchTakesOnlyResultsOfItsQueryForTheRowsShown();
@@ -4195,6 +4196,38 @@ void BridgeClientTest::redoSendsTheOfferedRedoAndFollowsItsKind() {
     QCOMPARE(client.queueUndoId(), 13.0);
     client.redoQueueChange();
     QCOMPARE(sent.size(), 1);
+}
+
+// Clearing the queue's selection clears the backend's too: a row inserted
+// above the row that was selected does not select the row it moves down.
+void BridgeClientTest::aClearedQueueSelectionStaysClearedAsRowsAreInserted() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = QFileInfo(dir.path()).canonicalFilePath();
+    QStringList paths;
+    for (const char *name : {"a.flac", "b.flac", "c.flac", "d.flac"}) {
+        const QString path = base + QLatin1Char('/') + QLatin1String(name);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("stub"), qint64(4));
+        paths.push_back(path);
+    }
+    BridgeClient bridge;
+    QVERIFY(bridge.m_ffiBridge != nullptr);
+    // A queue an earlier test left behind is cleared first.
+    bridge.clearQueue();
+    bridge.appendPaths(paths.first(3));
+    QTRY_VERIFY_WITH_TIMEOUT(bridge.queueLength() == 3 && bridge.queuePathAt(2) == paths[2], 10000);
+    bridge.selectQueueIndex(1);
+    QTRY_COMPARE_WITH_TIMEOUT(bridge.selectedQueueIndex(), 1, 10000);
+
+    bridge.selectQueueIndex(-1);
+    QCOMPARE(bridge.selectedQueueIndex(), -1);
+    bridge.insertPaths(QStringList{paths[3]}, 0);
+    QTRY_VERIFY_WITH_TIMEOUT(bridge.queueLength() == 4 && bridge.queuePathAt(0) == paths[3], 10000);
+    QCOMPARE(bridge.selectedQueueIndex(), -1);
+    bridge.clearQueue();
+    QTRY_COMPARE_WITH_TIMEOUT(bridge.queueLength(), 0, 10000);
 }
 
 void BridgeClientTest::removedAndReplacedRowsComeBackThroughTheBackend() {
