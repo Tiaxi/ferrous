@@ -242,7 +242,8 @@ void SpectrogramViewFollow::reattach() {
 void SpectrogramViewFollow::reattachLocked() {
     m_state = {};
     m_reattachArm = ViewFollow::Arm::None;
-    m_panning = false;
+    // A press still holds the view, which its drag may move again: only
+    // the lane it is on lets go of it (setPanning).
     m_panPointerSeconds = std::numeric_limits<double>::quiet_NaN();
     m_autoscrolling = false;
     m_ownSeekSeconds = std::numeric_limits<double>::quiet_NaN();

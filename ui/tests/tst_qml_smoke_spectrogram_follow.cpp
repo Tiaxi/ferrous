@@ -35,6 +35,7 @@ private slots:
     void noGlideStartsWhileAMiddlePressHoldsTheView();
     void pausedViewNeverGlidesBack();
     void rollingViewIsNotHeldOrArmed();
+    void dragHeldThroughATrackChangeStillHoldsTheView();
     void viewArmedForTheEdgeFollowsANewTrack_data();
     void viewArmedForTheEdgeFollowsANewTrack();
     void ownSeekKeepsTheViewAndOthersBringItBack_data();
@@ -967,6 +968,54 @@ void SpectrogramFollowSmokeTest::rollingViewIsNotHeldOrArmed() {
     QVERIFY(item.detached());
     QCOMPARE(item.viewFollow()->snapshot().reattachFraction,
              static_cast<double>(kWindow - 1) / kWindow);
+}
+
+// A gapless successor brings a view still dragged back to the playhead,
+// and the drag's next move detaches it again: the press still holds it, so
+// that a zoom meanwhile, which arms a view let go of, arms nothing, and no
+// glide starts until the user lets go (#798).
+void SpectrogramFollowSmokeTest::dragHeldThroughATrackChangeStillHoldsTheView() {
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0);
+    takeZoomRequests(item);
+    sendMouse(item, QEvent::MouseButtonPress, 300.0, Qt::MiddleButton, Qt::MiddleButton);
+    for (const double x : {250.0, 200.0}) {
+        sendMouse(item, QEvent::MouseMove, x, Qt::NoButton, Qt::MiddleButton);
+    }
+    QVERIFY(item.panning() && item.detached());
+    PlaybackClock &clock = testClock(item);
+    PlaybackSample next;
+    next.positionSeconds = 20.0;
+    next.sampledAtNs = clock.nowNs();
+    next.advancing = true;
+    next.trackToken = clock.state().trackToken + 1;
+    clock.applySample(next, false);
+    feedTrack(item, next.trackToken, 2);
+    frame(item);
+    QVERIFY(!item.detached());
+    QVERIFY(item.panning());
+    // Dragged on.
+    sendMouse(item, QEvent::MouseMove, 150.0, Qt::NoButton, Qt::MiddleButton);
+    QVERIFY(item.detached());
+    wheelAt(item, 150.0, 120);
+    frame(item);
+    QVERIFY(item.detached());
+    QVERIFY(std::isinf(item.viewFollow()->snapshot().reattachSeconds));
+    // Held while the playhead plays on.
+    const qint64 held = viewOf(item).left;
+    for (int step = 0; step < 60 * 10; ++step) {
+        time.advance(1.0 / 60.0);
+        frame(item);
+        QCOMPARE(modeOf(item), ViewFollow::Mode::Detached);
+        QCOMPARE(viewOf(item).left, held);
+    }
+    // Let go, it is armed: the drag went on from where it had put the view
+    // in the track before, ahead of the new track's playhead.
+    QVERIFY(positionOf(item) < static_cast<double>(held) / kColumnsPerSecond);
+    sendMouse(item, QEvent::MouseButtonRelease, 150.0, Qt::MiddleButton, Qt::NoButton);
+    QVERIFY(!item.panning() && item.detached());
+    QVERIFY(std::isfinite(item.viewFollow()->snapshot().reattachSeconds));
 }
 
 void SpectrogramFollowSmokeTest::viewArmedForTheEdgeFollowsANewTrack_data() {

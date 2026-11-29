@@ -78,7 +78,8 @@ public:
                 double panPointerSeconds = std::numeric_limits<double>::quiet_NaN());
     // Whether a middle press holds the view, for the drag that pans it:
     // until it is let go, nothing glides back, so that the view never moves
-    // under the user's hand.
+    // under the user's hand. A view brought back to the playhead meanwhile
+    // stays held.
     void setPanning(bool panning);
     // Whether autoscroll moves the view: until it stops, nothing glides
     // back. A view brought back to the playhead is not autoscrolled, and
