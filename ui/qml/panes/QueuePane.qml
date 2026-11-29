@@ -794,6 +794,11 @@ Rectangle {
                             event.accepted = resizeHandle.keyResizes(event)
                         }
                         Keys.onPressed: function(event) {
+                            // Escape clears the queue's selection here too.
+                            if (event.key === Qt.Key_Escape && KeyUtils.isUnmodified(event)) {
+                                event.accepted = root.controller.clearSelectedRows()
+                                return
+                            }
                             if (!resizeHandle.keyResizes(event)) {
                                 return
                             }

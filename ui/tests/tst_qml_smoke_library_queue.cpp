@@ -4661,6 +4661,13 @@ void LibraryQueueSmokeTest::aClickBelowTheQueueRowsOrEscapeClearsTheSelection() 
     QTest::keyClick(window, Qt::Key_Escape);
     QTest::keyClick(window, Qt::Key_Down, Qt::ShiftModifier);
     QCOMPARE(queueSelection(controller), (QList<int>{3, 4}));
+    // Escape clears it from a column's resize handle too.
+    QQuickItem *handle = shownItemNamed(window->contentItem(), QStringLiteral("queueColumnHandle_artist"));
+    QVERIFY(handle != nullptr);
+    handle->forceActiveFocus();
+    QTRY_VERIFY(handle->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Escape);
+    QCOMPARE(queueSelection(controller), QList<int>());
 
     // Nothing played, and the playing track stays.
     QCOMPARE(pane.takeCommands(), QString());
