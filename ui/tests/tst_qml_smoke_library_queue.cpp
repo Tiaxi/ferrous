@@ -4595,6 +4595,24 @@ void LibraryQueueSmokeTest::escapeCancelsAQueueRowDrag() {
     dragWithMouse(window, queueRowPoint(view, 3, 0.5), queueRowPoint(view, 8, 0.25));
     QCOMPARE(pane.takeCommands(), QStringLiteral("move 2,3,6 before 8"));
 
+    // With the focus moved on to a column's resize handle mid-drag, Escape
+    // still stops the drag first and keeps the highlight.
+    QQuickItem *handle = shownItemNamed(window->contentItem(), QStringLiteral("queueColumnHandle_artist"));
+    QVERIFY(handle != nullptr);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 20; ++step) {
+        QTest::mouseMove(window, from + (over - from) * step / 20);
+    }
+    QTRY_VERIFY(indicator->isVisible());
+    handle->forceActiveFocus();
+    QTRY_VERIFY(handle->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!indicator->isVisible());
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, over);
+    QCOMPARE(pane.takeCommands(), QString());
+    QCOMPARE(queueSelection(controller), (QList<int>{2, 3, 6}));
+    QVERIFY(QMetaObject::invokeMethod(view, "forceActiveFocus"));
+
     // With no drag, Escape clears the selection.
     QTest::keyClick(window, Qt::Key_Escape);
     QCOMPARE(queueSelection(controller), QList<int>());

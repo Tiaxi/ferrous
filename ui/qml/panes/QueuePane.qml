@@ -794,7 +794,13 @@ Rectangle {
                             event.accepted = resizeHandle.keyResizes(event)
                         }
                         Keys.onPressed: function(event) {
-                            // Escape clears the queue's selection here too.
+                            // Escape stops a row drag, as in the list, and
+                            // otherwise clears the queue's selection here too.
+                            if (event.key === Qt.Key_Escape && playlistView.draggingRow) {
+                                playlistView.draggingRow.cancelDrag()
+                                event.accepted = true
+                                return
+                            }
                             if (event.key === Qt.Key_Escape && KeyUtils.isUnmodified(event)) {
                                 event.accepted = root.controller.clearSelectedRows()
                                 return
