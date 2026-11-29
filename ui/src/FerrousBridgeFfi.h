@@ -107,6 +107,15 @@ std::uint8_t *ferrous_ffi_tag_editor_rename(
 std::uint8_t *ferrous_ffi_tag_editor_preview_rename(
     const std::uint8_t *data, std::size_t size, std::size_t *len_out);
 void ferrous_ffi_tag_editor_free_buffer(std::uint8_t *ptr, std::size_t len);
+// Reads what the Properties dialog shows for a JSON request, from files and the
+// library's database: call it from a worker thread. Free the response with
+// ferrous_ffi_tag_editor_free_buffer. Null once `cancelled(context)` is true.
+std::uint8_t *ferrous_ffi_properties_load(
+    const std::uint8_t *data,
+    std::size_t size,
+    std::size_t *len_out,
+    bool (*cancelled)(const void *),
+    const void *context);
 std::uint8_t *ferrous_ffi_waveform_window_cancellable(
     const std::uint8_t *path_ptr, std::size_t path_len,
     double start_seconds, double end_seconds, std::uint32_t max_points,

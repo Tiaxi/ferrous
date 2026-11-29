@@ -64,6 +64,32 @@ fn open_library_database_at(
     Ok(conn)
 }
 
+pub(crate) use schema::TrackSummary;
+
+/// Every track of the library, summed up for the Properties dialog.
+pub(crate) fn load_track_summaries(
+    conn: &rusqlite::Connection,
+) -> rusqlite::Result<Vec<TrackSummary>> {
+    schema::load_track_summaries(conn)
+}
+
+/// The library's row of `path`, summed up for the Properties dialog, if it
+/// has the track.
+pub(crate) fn load_track_summary(
+    conn: &rusqlite::Connection,
+    path: &std::path::Path,
+) -> rusqlite::Result<Option<TrackSummary>> {
+    schema::load_track_summary(conn, path)
+}
+
+/// The library folders, each with when a scan of the whole of it last
+/// finished, in seconds since the Unix epoch, if one is known to have.
+pub(crate) fn load_roots_with_scan_times(
+    conn: &rusqlite::Connection,
+) -> rusqlite::Result<Vec<(LibraryRoot, Option<i64>)>> {
+    schema::load_roots_with_scan_times(conn)
+}
+
 /// Brings the schema of the library database `conn` is open on up to date.
 #[cfg(test)]
 pub(crate) fn init_library_schema(conn: &rusqlite::Connection) -> anyhow::Result<()> {

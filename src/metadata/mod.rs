@@ -223,6 +223,28 @@ pub(crate) fn load_metadata_for_path(path: &Path) -> TrackMetadata {
     metadata
 }
 
+/// Fills in what the tags left out of `metadata`, which
+/// [`load_metadata_for_path`] read from the file at `path`, by probing the
+/// stream: all at once, where the metadata worker sends each step as it
+/// comes.
+pub(crate) fn apply_technical_details_at_once(path: &Path, metadata: &mut TrackMetadata) {
+    // Nothing waits for the steps; sending to a channel without a receiver
+    // drops them at once.
+    let (event_tx, _) = unbounded();
+    apply_technical_details(path, metadata, &event_tx);
+}
+
+/// The format label of a file that lofty reads as `file_type`, as the
+/// status bar names it.
+pub(crate) fn format_label_for(file_type: FileType, path: &Path) -> String {
+    format_label_from_lofty_file_type(file_type, path.extension().and_then(|value| value.to_str()))
+}
+
+/// The format label of a file lofty cannot read, from its extension.
+pub(crate) fn format_label_for_extension(path: &Path) -> String {
+    format_label_from_extension(path.extension().and_then(|value| value.to_str()))
+}
+
 fn apply_lofty_metadata(path: &Path, metadata: &mut TrackMetadata) {
     let Ok(tagged) = crate::panic_guard::read_tags(path) else {
         return;

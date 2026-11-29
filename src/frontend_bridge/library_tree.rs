@@ -238,7 +238,7 @@ struct AlbumRowConfig<'a, S> {
     section_track_depth: u16,
 }
 
-fn root_row_key(root_path: &str) -> String {
+pub(crate) fn root_row_key(root_path: &str) -> String {
     tree_key("root", &[root_path])
 }
 

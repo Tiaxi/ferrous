@@ -30,8 +30,8 @@ use crate::raw_audio::{
 
 use super::publish::WorkerLibrary;
 use super::schema::{
-    init_schema, load_roots, load_snapshot, normalize_root_name, open_library_db,
-    stamp_from_column, stamp_to_column, u128_to_i64, u64_to_i64, usize_to_f32,
+    init_schema, load_roots, load_snapshot, mark_root_scanned, normalize_root_name,
+    open_library_db, stamp_from_column, stamp_to_column, u128_to_i64, u64_to_i64, usize_to_f32,
 };
 use super::{
     file_id_columns, file_id_from_columns, identity_changed, CoverReadAt, IndexedTrack,
@@ -887,6 +887,9 @@ impl ScanRun<'_> {
                     });
                 }
                 RootScanOutcome::log_notes(&outcome.notes);
+                if stopped.is_none() && scope.is_none() && outcome.problem.is_none() {
+                    self.note_root_scanned(root);
+                }
                 if stopped.is_none() {
                     self.note_root_problem(root, scope.is_some(), outcome.problem);
                 } else {
@@ -961,6 +964,20 @@ impl ScanRun<'_> {
         progress.supported_files_total = Some(processed);
         progress.eta_seconds = None;
         self.library.publish(self.event_tx);
+    }
+
+    /// Records that a scan of `root` just finished: one that went through
+    /// the whole root, and that nothing kept from checking its tracks.
+    fn note_root_scanned(&self, root: &Path) {
+        if let Err(error) = mark_root_scanned(self.conn, root, unix_ts_i64()) {
+            log_warning(
+                ErrorCategory::Library,
+                &format!(
+                    "Could not record when {} was scanned: {error}",
+                    quoted_path(root)
+                ),
+            );
+        }
     }
 
     /// Record what a finished scan of `root` found, for the command and for

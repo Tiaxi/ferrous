@@ -36,6 +36,7 @@ use crate::playback::{
     GainChoice, PathRenames, PlaybackState, RepeatMode, ReplayGainMode, ReplayGainReport,
     ReplayGainSettings,
 };
+use crate::properties;
 use crate::save_cause::SaveCause;
 use crate::tag_editor;
 
@@ -1966,10 +1967,59 @@ fn renamed_paths(response: &tag_editor::RenameResponse) -> PathRenames {
         .collect()
 }
 
+/// How long the Properties dialog's read of the library waits for a scan's
+/// write to the database to end.
+const PROPERTIES_LIBRARY_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[no_mangle]
+/// Read what the Properties dialog shows for a JSON request: the details
+/// of one track, or a summary of a set of library items; see
+/// [`properties::load`]. It reads files and the library's database, so call
+/// it from a worker thread, never from the UI or bridge thread. Free the
+/// response with [`ferrous_ffi_tag_editor_free_buffer`]. Returns null once
+/// `cancelled` says the caller no longer waits for it, or if it fails.
+///
+/// # Safety
+///
+/// `data` must point to `len` readable bytes for the duration of this call.
+/// If `len_out` is non-null it must be writable for one `usize`.
+/// `cancelled` must be safe to call with `context` from this thread until
+/// this call returns.
+pub unsafe extern "C" fn ferrous_ffi_properties_load(
+    data: *const c_uchar,
+    len: usize,
+    len_out: *mut usize,
+    cancelled: unsafe extern "C" fn(*const std::ffi::c_void) -> bool,
+    context: *const std::ffi::c_void,
+) -> *mut c_uchar {
+    let request = || {
+        // SAFETY: The caller guarantees `len` readable bytes at `data`.
+        let blob = unsafe { input_bytes(data, len) }?;
+        let request = match properties::parse_request(blob) {
+            Ok(request) => request,
+            Err(error) => return Some(tag_editor::serialize_error_response(&error)),
+        };
+        let is_cancelled = || {
+            // SAFETY: The caller guarantees the callback may be called with
+            // `context` until this function returns.
+            unsafe { cancelled(context) }
+        };
+        let open_library = || {
+            crate::library::open_library_database(PROPERTIES_LIBRARY_TIMEOUT)
+                .map_err(|error| format!("could not open the library: {error:#}"))
+        };
+        let response = properties::load(&request, open_library, &is_cancelled).ok()?;
+        properties::serialize_response(&response).ok()
+    };
+    // SAFETY: The caller guarantees that `len_out` is null or writable.
+    unsafe { tag_editor_call("ferrous_ffi_properties_load", len_out, request) }
+}
+
 #[no_mangle]
 /// # Safety
 ///
-/// `ptr` and `len` must describe a buffer previously returned by one of the tag editor helpers.
+/// `ptr` and `len` must describe a buffer previously returned by one of the
+/// tag editor helpers or by [`ferrous_ffi_properties_load`].
 pub unsafe extern "C" fn ferrous_ffi_tag_editor_free_buffer(ptr: *mut c_uchar, len: usize) {
     ffi_call(
         "ferrous_ffi_tag_editor_free_buffer",
@@ -9103,6 +9153,64 @@ mod tests {
         let error = failures[0]["error"].as_str().expect("error");
         assert!(error.contains("malformed tag data"), "{error}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    unsafe extern "C" fn never_cancelled(_: *const std::ffi::c_void) -> bool {
+        false
+    }
+
+    unsafe extern "C" fn always_cancelled(_: *const std::ffi::c_void) -> bool {
+        true
+    }
+
+    fn ffi_properties_load(
+        request: &[u8],
+        cancelled: unsafe extern "C" fn(*const std::ffi::c_void) -> bool,
+    ) -> Option<serde_json::Value> {
+        let mut len = 0_usize;
+        // SAFETY: `request` is readable and `len` writable during the call,
+        // and the callback ignores its context.
+        let ptr = unsafe {
+            ferrous_ffi_properties_load(
+                request.as_ptr(),
+                request.len(),
+                &raw mut len,
+                cancelled,
+                std::ptr::null(),
+            )
+        };
+        if ptr.is_null() {
+            return None;
+        }
+        // SAFETY: The call handed out `len` bytes at `ptr`, which are freed
+        // once below.
+        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
+        // SAFETY: `ptr` and `len` came from the load and are not used again.
+        unsafe { ferrous_ffi_tag_editor_free_buffer(ptr, len) };
+        Some(serde_json::from_slice(&bytes).expect("JSON response"))
+    }
+
+    #[test]
+    fn properties_answer_for_a_missing_file_and_a_malformed_request() {
+        let missing = crate::paths::test_root().join("ffi-properties-missing.flac");
+        let request = serde_json::json!({
+            "items": [{ "kind": "track", "path": missing.to_string_lossy() }]
+        });
+        let response = ffi_properties_load(request.to_string().as_bytes(), never_cancelled)
+            .expect("a response");
+        assert_eq!(response["kind"], "track", "{response}");
+        assert_eq!(response["failure"]["reason"], "missing", "{response}");
+        assert_eq!(response["fileName"], "ffi-properties-missing.flac");
+
+        let response = ffi_properties_load(b"{}", never_cancelled).expect("a response");
+        let error = response["error"].as_str().expect("an error");
+        assert!(error.contains("invalid properties request"), "{error}");
+    }
+
+    #[test]
+    fn a_cancelled_properties_summary_answers_with_nothing() {
+        let request = serde_json::json!({ "items": [{ "kind": "library" }] });
+        assert!(ffi_properties_load(request.to_string().as_bytes(), always_cancelled).is_none());
     }
 
     #[test]
