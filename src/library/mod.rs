@@ -82,6 +82,15 @@ pub(crate) fn load_track_summary(
     schema::load_track_summary(conn, path)
 }
 
+/// The library's rows of tracks in files named `name`, and perhaps of a
+/// few named so in another case, summed up for the Properties dialog.
+pub(crate) fn load_track_summaries_named(
+    conn: &rusqlite::Connection,
+    name: &str,
+) -> rusqlite::Result<Vec<TrackSummary>> {
+    schema::load_track_summaries_named(conn, name)
+}
+
 /// The library folders, each with when a scan of the whole of it last
 /// finished, in seconds since the Unix epoch, if one is known to have.
 pub(crate) fn load_roots_with_scan_times(

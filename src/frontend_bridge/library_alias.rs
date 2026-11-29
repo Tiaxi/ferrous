@@ -17,6 +17,7 @@
 //! once the library changed.
 
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -135,27 +136,78 @@ impl Drop for LibraryAliasWorker {
     }
 }
 
-/// The path of the track in `library` that is the file at `path`, found
-/// by resolving links: a track with the same file name whose folder
-/// resolves to the folder of `path`. `None` when `path` cannot be resolved
-/// or no track is the file.
+/// The path of the track in `library` that is the file at `path`; see
+/// [`ResolvedFile`]. `None` when `path` cannot be resolved or no track is
+/// the file.
 fn library_path_of(library: &LibrarySnapshot, path: &Path) -> Option<PathBuf> {
-    let file = path.canonicalize().ok()?;
-    let (folder, name) = (file.parent()?, file.file_name()?);
-    // The folders resolved so far, as tracks of one folder share it.
-    let mut resolves_to_folder = HashMap::<&Path, bool>::new();
-    library
-        .tracks
-        .iter()
-        .find(|track| {
-            track.path.file_name() == Some(name)
-                && track.path.parent().is_some_and(|parent| {
-                    *resolves_to_folder
-                        .entry(parent)
-                        .or_insert_with(|| parent.canonicalize().is_ok_and(|c| c == folder))
-                })
-        })
+    ResolvedFile::of(path)?
+        .find(library.tracks.iter(), |track| &track.path, &|| false)
         .map(|track| track.path.clone())
+}
+
+/// A file by its canonical path, to find the track that is the file among
+/// tracks that may spell its path through links.
+///
+/// A track is the file when it has the file's name and its folder resolves
+/// to the file's folder. Callers pick the tracks with that name from what
+/// they hold, the bridge from its snapshot and the Properties dialog from
+/// the library's database, and [`Self::find`] does the rest.
+pub(crate) struct ResolvedFile {
+    folder: PathBuf,
+    name: OsString,
+}
+
+impl ResolvedFile {
+    /// The file at `path`, resolved; `None` when it cannot be.
+    pub(crate) fn of(path: &Path) -> Option<Self> {
+        let file = path.canonicalize().ok()?;
+        Some(Self {
+            folder: file.parent()?.to_path_buf(),
+            name: file.file_name()?.to_os_string(),
+        })
+    }
+
+    /// The file's name, which every track that is the file has.
+    pub(crate) fn name(&self) -> &OsStr {
+        &self.name
+    }
+
+    /// The first of `tracks` that is the file, where `path_of` tells a
+    /// track's path. Tracks of another name are passed over without
+    /// looking at the file system. `None` when no track is the file, or
+    /// once `cancelled`, which is asked before each folder is resolved.
+    pub(crate) fn find<T>(
+        &self,
+        tracks: impl IntoIterator<Item = T>,
+        path_of: impl Fn(&T) -> &Path,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<T> {
+        // The folders resolved so far, as tracks of one folder share it.
+        let mut resolves_to_folder = HashMap::<PathBuf, bool>::new();
+        for track in tracks {
+            let path = path_of(&track);
+            if path.file_name() != Some(self.name.as_os_str()) {
+                continue;
+            }
+            let Some(parent) = path.parent() else {
+                continue;
+            };
+            let same = if let Some(&same) = resolves_to_folder.get(parent) {
+                same
+            } else {
+                if cancelled() {
+                    return None;
+                }
+                let same = parent.canonicalize().is_ok_and(|c| c == self.folder);
+                resolves_to_folder.insert(parent.to_path_buf(), same);
+                same
+            };
+            if same {
+                return Some(track);
+            }
+        }
+        None
+    }
 }
 
 /// The worker's answers, for the library they were found in.
