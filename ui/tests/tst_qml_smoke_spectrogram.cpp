@@ -58,6 +58,7 @@ private slots:
     void spectrogramCrosshairReadoutStaysReadableInNarrowLanes();
     void spectrogramCrosshairReadoutKeepsItsPlatesAsTheLevelChanges();
     void crosshairReadoutWidestWidthsFollowTheFont();
+    void spectrogramOverlayImagesFollowTheApplicationFont();
     void crosshairReadoutTextIsTheSmallTextOfTheDesign();
     void crosshairReadoutAndScaleFollowTheTextScale();
     void spectrogramSurfaceFollowsTheStretchedDefaultZoom();
@@ -2889,6 +2890,145 @@ void SpectrogramSmokeTest::crosshairReadoutWidestWidthsFollowTheFont() {
     // And back.
     QGuiApplication::setFont(applicationFont);
     QCOMPARE(widest(spectrogram, waveform), before);
+}
+
+void SpectrogramSmokeTest::spectrogramOverlayImagesFollowTheApplicationFont() {
+    // The scale's labels and the readout's plates are drawn in the
+    // application's font, which can change while the app runs (#747). A
+    // change lays them out again and draws each in the new font, even where
+    // its text stays: a label or plate kept the texture of its text in the
+    // old font, at the old font's size, on a rect laid out for the new one.
+    const QFont applicationFont = QGuiApplication::font();
+    const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
+    QQuickWindow window;
+    window.resize(400, 300);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
+    item.setWidth(400);
+    item.setHeight(300);
+    item.setDisplayMode(1);
+    item.setPlaying(false);
+    item.setGridEnabled(true);
+    item.setShowTimeLabels(true);
+    item.setCrosshairEnabled(true);
+    constexpr int bins = 64;
+    constexpr int columns = 2'000;
+    item.feedPrecomputedChunk(QByteArray(bins * columns, '\x50'), bins, 0, columns,
+        0, columns, 48000, 1024, true, true, 1, false, 1);
+    setTestPosition(item, 10.0);
+    QHoverEvent hover(QEvent::HoverEnter, QPointF(200.0, 150.0), QPointF(200.0, 150.0), QPointF());
+    item.hoverEnterEvent(&hover);
+    QSGNode *node = paintSettled(item, nullptr);
+    const auto deleteNode = qScopeGuard([&node] { delete node; });
+    const double scale = window.effectiveDevicePixelRatio();
+
+    // The images of text under the frequency scale's, the time scale's and
+    // the crosshair's layers (children 5 to 7): the crosshair's lines are
+    // images a pixel or two thick.
+    struct Shown {
+        QVector<QPair<QRectF, QSize>> labels;
+        QVector<QPair<QRectF, QSize>> plates;
+    };
+    const auto shown = [&node]() {
+        Shown text;
+        for (int layer = 5; layer <= 7; ++layer) {
+            for (const auto &image : overlayOnScreen(node, layer).images) {
+                if (std::min(image.second.width(), image.second.height()) > 2) {
+                    (layer == 7 ? text.plates : text.labels).push_back(image);
+                }
+            }
+        }
+        return text;
+    };
+    // Each drawn at its rect's size, one texel to a device pixel.
+    const auto checkDrawnAtTheirSize = [scale](const Shown &text, const char *where) {
+        for (const auto &images : {text.labels, text.plates}) {
+            for (const auto &[rect, texture] : images) {
+                const QSize pixels(qRound(rect.width() * scale), qRound(rect.height() * scale));
+                QVERIFY2(texture == pixels,
+                         qPrintable(QStringLiteral("%1: a %2 x %3 texture on a %4 x %5 rect")
+                                        .arg(QLatin1String(where))
+                                        .arg(texture.width()).arg(texture.height())
+                                        .arg(pixels.width()).arg(pixels.height())));
+            }
+        }
+    };
+    // What the readout's plates read, as the frame laid them out.
+    const auto laidOutReadout = [&item]() {
+        QMutexLocker lock(&item.m_stateMutex);
+        return item.m_crosshairLaidOutReadout;
+    };
+    const QString readout = laidOutReadout();
+    QVERIFY(!readout.isEmpty());
+    const Shown before = shown();
+    QVERIFY(!before.labels.isEmpty());
+    QCOMPARE(before.plates.size(), 2);
+    checkDrawnAtTheirSize(before, "before");
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    // A larger font: every label and plate larger, the readout's text the
+    // same.
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.m_freqGridDirty = false;
+        item.m_timeGridDirty = false;
+        item.m_crosshairDirty = false;
+    }
+    QFont larger = applicationFont;
+    const qreal points = applicationFont.pointSizeF() > 0.0
+        ? applicationFont.pointSizeF() : applicationFont.pixelSize() * 0.75;
+    larger.setPointSizeF(points * 1.5);
+    QGuiApplication::setFont(larger);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY(item.m_freqGridDirty);
+        QVERIFY(item.m_timeGridDirty);
+        QVERIFY(item.m_crosshairDirty);
+    }
+    node = item.updatePaintNode(node, nullptr);
+    QCOMPARE(laidOutReadout(), readout);
+    const Shown atLarger = shown();
+    QCOMPARE(atLarger.plates.size(), 2);
+    QVERIFY(!atLarger.labels.isEmpty());
+    checkDrawnAtTheirSize(atLarger, "larger font");
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QVERIFY(atLarger.labels.first().first.height() > before.labels.first().first.height());
+    for (int index = 0; index < 2; ++index) {
+        QVERIFY(atLarger.plates[index].first.width() > before.plates[index].first.width());
+    }
+
+    // Another family at the same size draws them again too, whatever the
+    // size it gives them: none keeps the texture drawn in the old family.
+    QFont family = larger;
+    family.setFamily(QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
+    family.setLetterSpacing(QFont::AbsoluteSpacing, 2.0);
+    QVERIFY(family != larger);
+    QGuiApplication::setFont(family);
+    node = item.updatePaintNode(node, nullptr);
+    QCOMPARE(laidOutReadout(), readout);
+    const Shown inFamily = shown();
+    checkDrawnAtTheirSize(inFamily, "another family");
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    const SpectrogramSceneStatistics statistics = SpectrogramItem::sceneStatistics(node);
+    QCOMPARE(statistics.overlayTextures, inFamily.labels.size() + inFamily.plates.size());
+
+    // And back, as at first.
+    QGuiApplication::setFont(applicationFont);
+    node = item.updatePaintNode(node, nullptr);
+    const Shown again = shown();
+    checkDrawnAtTheirSize(again, "back");
+    QCOMPARE(again.plates.size(), before.plates.size());
+    QCOMPARE(again.labels.size(), before.labels.size());
+    for (qsizetype index = 0; index < before.labels.size(); ++index) {
+        QCOMPARE(again.labels[index].first.size(), before.labels[index].first.size());
+    }
 }
 
 void SpectrogramSmokeTest::spectrogramCrosshairWidestValueCoversRoundedHertz() {

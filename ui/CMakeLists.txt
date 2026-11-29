@@ -110,6 +110,7 @@ add_custom_target(ferrous_rust_bridge ALL
 # while Cargo runs; a program that links it waits, with add_dependencies.
 qt_add_library(ferrous_ui_core STATIC
     src/AboutComponents.cpp
+    src/ApplicationFontWatch.cpp
     src/BinaryBridgeCodec.cpp
     src/BridgeClient.cpp
     src/ConsoleTee.cpp

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "SpectrogramItem.h"
+
+#include "ApplicationFontWatch.h"
 #include "SpectrogramColorMap.h"
 #include "FerrousBridgeFfi.h"
 #include "SceneGraphParentNode.h"
@@ -1642,18 +1644,35 @@ QVector<FrequencyScaleTick> frequencyScaleTicks(
     return ticks;
 }
 
-// The name of an overlay image's texture; a readout's plate is in `plate`,
-// and its text, and a scale label's, at `textScale`.
+// The fonts the text of the overlay images is drawn in, at `textScale`,
+// described as QFont::toString does: a readout's plate's, and a scale
+// label's. Both follow the application's font, which can change while the
+// app runs.
+struct OverlayTextFonts {
+    QString readout;
+    QString scaleLabel;
+};
+
+OverlayTextFonts overlayTextFonts(double textScale) {
+    return {CrosshairReadout::font(textScale).toString(), scaleLabelFont(textScale).toString()};
+}
+
+// The name of an overlay image's texture, of all it is drawn from: a
+// readout's plate is in `plate`, and its text, and a scale label's, in
+// `fonts` at the image's size. An image of the same text in another font,
+// or at another size, is another texture (#747).
 QString overlayImageKey(
     const SpectrogramOverlayImage &image, double scale, const CrosshairReadout::Colors &plate,
-    const QColor &floor, double textScale) {
+    const QColor &floor, const OverlayTextFonts &fonts) {
     QString colors;
     if (image.kind == SpectrogramOverlayImage::DashedColumn
         || image.kind == SpectrogramOverlayImage::DashedRow) {
         colors = QStringLiteral("%1|").arg(floor.rgba(), 0, 16);
     } else {
-        // Its text's size.
-        colors = QStringLiteral("%1|").arg(textScale, 0, 'g', 17);
+        colors = QStringLiteral("%1|%2|%3|")
+            .arg(image.kind == SpectrogramOverlayImage::ReadoutPlate ? fonts.readout : fonts.scaleLabel)
+            .arg(image.rect.width(), 0, 'g', 17)
+            .arg(image.rect.height(), 0, 'g', 17);
     }
     if (image.kind == SpectrogramOverlayImage::ReadoutPlate) {
         colors += QStringLiteral("%1|%2|%3|")
@@ -2273,6 +2292,19 @@ SpectrogramItem::SpectrogramItem(QQuickItem *parent)
     });
     connect(this, &QQuickItem::windowChanged, this, &SpectrogramItem::bindWindowFpsTracking);
     bindWindowFpsTracking(window());
+    // The scales' labels, the readout's plates and the frame rate are drawn
+    // in the application's font: a change of it, as Plasma's font settings
+    // make while the app runs, measures and draws them again (#747).
+    connect(ApplicationFontWatch::instance(), &ApplicationFontWatch::changed, this, [this]() {
+        {
+            QMutexLocker lock(&m_stateMutex);
+            m_freqGridDirty = true;
+            m_timeGridDirty = true;
+            m_crosshairDirty = true;
+            m_overlayDirty = true;
+        }
+        update();
+    });
     m_zoomDebounceTimer = new QTimer(this);
     m_zoomDebounceTimer->setSingleShot(true);
     m_zoomDebounceTimer->setInterval(150);
@@ -7927,8 +7959,12 @@ double SpectrogramItem::crosshairTrackTimeLocked(double continuousTime) const {
 }
 
 void SpectrogramItem::nameOverlayImagesLocked(SpectrogramOverlayLayout &layout) const {
+    if (layout.images.isEmpty()) {
+        return;
+    }
+    const OverlayTextFonts fonts = overlayTextFonts(m_textScale);
     for (SpectrogramOverlayImage &image : layout.images) {
-        image.key = overlayImageKey(image, m_canvasScale, m_readoutColors, m_floorColor, m_textScale);
+        image.key = overlayImageKey(image, m_canvasScale, m_readoutColors, m_floorColor, fonts);
     }
 }
 

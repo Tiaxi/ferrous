@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "WaveformEditorItem.h"
+
+#include "ApplicationFontWatch.h"
 #include "WaveformSceneGraph.h"
 
 #include "CrosshairReadout.h"
@@ -216,6 +218,11 @@ WaveformEditorItem::WaveformEditorItem(QQuickItem *parent)
     connect(this, &QQuickItem::windowChanged, this, &WaveformEditorItem::bindWindowFrameLoop);
     connect(this, &QQuickItem::visibleChanged, this, &WaveformEditorItem::shownChanged);
     connect(&m_autoscroll, &ViewAutoscroll::stopped, this, &WaveformEditorItem::autoscrollStopped);
+    // The time scale's labels and the readout's plates are drawn in the
+    // application's font, and their images kept by it: a change of it, as
+    // Plasma's font settings make while the app runs, draws a frame in the
+    // new one, as the waveform rests too (#747).
+    connect(ApplicationFontWatch::instance(), &ApplicationFontWatch::changed, this, [this]() { update(); });
     // An item made with a parent in a window already has it; no change follows.
     if (window()) bindWindowFrameLoop(window());
 }

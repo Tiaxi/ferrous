@@ -17,6 +17,7 @@ public:
 
 private slots:
     void waveformSurfaceFollowsSharedChannelAndOverlaySettings();
+    void waveformDrawsAgainInANewApplicationFont();
     void waveformSurfaceMuteButtonsFollowTheMutedChannels();
     void waveformPointerBringsTheControlsBackOverItsOverlays();
     void pointerOverTheViewBringsTheViewerControlsBack();
@@ -362,6 +363,44 @@ private:
     quint64 m_soloedChannelsMask{0};
     int m_channelButtonsVisibility{2};
 };
+
+void WaveformSmokeTest::waveformDrawsAgainInANewApplicationFont() {
+    // The time scale's labels and the readout's plates are drawn in the
+    // application's font, which can change while the app runs (#747): a
+    // waveform at rest, which draws no frame of its own, draws one in the
+    // new font.
+    const QFont applicationFont = QGuiApplication::font();
+    const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
+    QQuickWindow window;
+    window.resize(400, 120);
+    auto *item = new WaveformEditorItem(window.contentItem());
+    item->setWidth(400.0);
+    item->setHeight(120.0);
+    item->setDurationSeconds(60.0);
+    item->setGridEnabled(true);
+    item->setCrosshairEnabled(true);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QTest::mouseMove(&window, QPoint(200, 60));
+    QSignalSpy frames(&window, &QQuickWindow::frameSwapped);
+    // Paused, the window draws nothing more once it has settled.
+    const auto settle = [&frames]() {
+        for (int attempt = 0; attempt < 50; ++attempt) {
+            frames.clear();
+            QTest::qWait(100);
+            if (frames.isEmpty()) return true;
+        }
+        return false;
+    };
+    QVERIFY(settle());
+
+    QFont larger = applicationFont;
+    const qreal points = applicationFont.pointSizeF() > 0.0
+        ? applicationFont.pointSizeF() : applicationFont.pixelSize() * 0.75;
+    larger.setPointSizeF(points * 1.5);
+    QGuiApplication::setFont(larger);
+    QTRY_VERIFY_WITH_TIMEOUT(!frames.isEmpty(), 2000);
+}
 
 void WaveformSmokeTest::waveformSurfaceFollowsSharedChannelAndOverlaySettings() {
     QQmlApplicationEngine engine;
