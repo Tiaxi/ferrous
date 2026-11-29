@@ -10,6 +10,7 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSignalSpy>
@@ -88,6 +89,7 @@ ApplicationWindow {
     property alias bridge: bridge
     property alias dialog: dialog
     property var shown: []
+    property var properties: []
     property int queueFocused: 0
     QtObject {
         id: bridge
@@ -101,6 +103,7 @@ ApplicationWindow {
         function setQueueSearchQuery(query) { queries = queries.concat([query]) }
         function jumpToQueueRow(row) { commands = commands.concat(["jump to " + row]) }
         function togglePlayNext(rows) { commands = commands.concat(["play next " + rows.join(",")]) }
+        function queuePathAt(row) { return "/fixture/queue/" + row + ".flac" }
     }
     Components.UiPalette {
         id: tokens
@@ -119,6 +122,7 @@ ApplicationWindow {
         anchorItem: transport
         showQueueRow: function(row) { window.shown = window.shown.concat([row]) }
         focusQueue: function() { window.queueFocused += 1 }
+        openProperties: function(request) { window.properties = window.properties.concat([request]) }
         snappyScrollFlickDeceleration: 18000
         snappyScrollMaxFlickVelocity: 1400
     }
@@ -251,6 +255,7 @@ private slots:
     void thePlayingRowIsMarkedNotOtherRowsOfItsFile();
     void theSelectionStaysOnItsRowThroughTheQueuesEdits();
     void thePaletteHasGlobalSearchsFrame();
+    void propertiesShowsTheFoundRowsTrack();
 };
 
 void QueueSearchTest::initTestCase() {
@@ -641,6 +646,38 @@ void QueueSearchTest::theSelectionStaysOnItsRowThroughTheQueuesEdits() {
     QTRY_VERIFY(!menu->property("visible").toBool());
     QCOMPARE(harness.results.rowCount(), 1);
     QCOMPARE(harness.selected(), 0);
+    QVERIFY(harness.takeCommands().isEmpty());
+}
+
+// The result's menu ends with Properties, as the queue's does, which
+// shows the found row's track.
+void QueueSearchTest::propertiesShowsTheFoundRowsTrack() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    harness.queue.setRows(queueOf({QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma")}));
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("beta"), {1});
+    QTRY_COMPARE(harness.rows().size(), 1);
+    QObject *menu = harness.dialog->findChild<QObject *>(QStringLiteral("queueSearchResultMenu"));
+    QVERIFY(menu != nullptr);
+    QTest::keyClick(harness.window, Qt::Key_Menu);
+    QTRY_VERIFY(menu->property("opened").toBool());
+    QQuickItem *last = nullptr;
+    QVERIFY(QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, last),
+                                      Q_ARG(int, menu->property("count").toInt() - 1)));
+    QVERIFY(last != nullptr);
+    QCOMPARE(last->objectName(), QStringLiteral("queueSearchPropertiesItem"));
+    QCOMPARE(last->property("text").toString(), QStringLiteral("Properties"));
+    QCOMPARE(QQmlProperty::read(last, QStringLiteral("icon.name")).toString(), QStringLiteral("document-properties"));
+    QVERIFY(QMetaObject::invokeMethod(last, "triggered"));
+    const QVariantList requests = harness.window->property("properties").toList();
+    QCOMPARE(requests.size(), 1);
+    const QVariantMap request = requests.first().toMap();
+    QCOMPARE(request.value(QStringLiteral("subject")).toString(), QStringLiteral("track"));
+    QCOMPARE(request.value(QStringLiteral("items")).toList(),
+             (QVariantList{QVariantMap{{QStringLiteral("kind"), QStringLiteral("track")},
+                                       {QStringLiteral("path"), QStringLiteral("/fixture/queue/1.flac")}}}));
     QVERIFY(harness.takeCommands().isEmpty());
 }
 

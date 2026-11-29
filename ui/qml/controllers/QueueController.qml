@@ -10,6 +10,8 @@ QtObject {
     required property var uiBridge
     required property var tagEditorApi
     required property var openTagEditorDialog
+    // Opens Properties for a request of the PropertiesController's.
+    property var openProperties: function(request) {}
 
     property var playAt: function(index) { root.uiBridge.playAt(index) }
     // Opens Find in Queue, which J opens while the queue has the focus.
@@ -577,6 +579,32 @@ QtObject {
         }
         if (selections.length > 0 && root.tagEditorApi.openSelection(selections)) {
             root.openTagEditorDialog()
+        }
+    }
+
+    // Properties of the row's track, or of every selected track when the
+    // row is one of several selected.
+    function showPropertiesForRow(rowIndex) {
+        if (rowIndex < 0) {
+            return
+        }
+        let indices = [rowIndex]
+        if (root.isIndexSelected(rowIndex) && root.selectedIndices.length > 1) {
+            indices = root.selectedIndices.slice().sort(function(a, b) { return a - b })
+        }
+        const items = []
+        for (let i = 0; i < indices.length; ++i) {
+            const path = root.uiBridge.queuePathAt(indices[i])
+            if (path && path.length > 0) {
+                items.push({ kind: "track", path: path })
+            }
+        }
+        if (items.length > 0) {
+            root.openProperties({
+                subject: items.length === 1 ? "track" : "selection",
+                title: "",
+                items: items
+            })
         }
     }
 

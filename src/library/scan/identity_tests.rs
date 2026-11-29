@@ -143,11 +143,15 @@ fn the_first_scan_after_the_migration_reads_no_file_and_stores_every_identity() 
         assert!(file_id(path).is_some());
         assert_eq!(stored_file_id(&conn, path), file_id(path));
     }
-    // Nor does the next scan write anything.
+    // Nor does the next scan write anything but when it finished.
     let changes = conn.total_changes();
     rescan(&conn, &mut library, &root);
     assert_eq!(reads(&paths), [1, 1, 1]);
-    assert_eq!(conn.total_changes(), changes);
+    assert_eq!(
+        conn.total_changes(),
+        changes + 1,
+        "the root's last scan time"
+    );
     fs::remove_dir_all(root.parent().expect("dir")).expect("cleanup");
 }
 

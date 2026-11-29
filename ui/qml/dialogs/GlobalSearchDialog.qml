@@ -893,6 +893,13 @@ Components.SearchPalette {
             icon.name: "folder-open"
             onTriggered: root.controller.openRowInFileBrowser(root.contextRowData)
         }
+        MenuSeparator {}
+        Components.AppMenuItem {
+            objectName: "globalSearchPropertiesItem"
+            text: I18n.i18nc("@action:inmenu", "Properties")
+            icon.name: "document-properties"
+            onTriggered: root.controller.showPropertiesForRow(root.contextRowData)
+        }
     }
     // The result row under the pointer.
     property Item hoveredResultRow: null

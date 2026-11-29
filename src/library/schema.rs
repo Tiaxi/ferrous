@@ -33,7 +33,10 @@ use super::LibraryTrack;
 ///   rows of a size and time. Rows from before have none, and take that of
 ///   the file they match next, without being read or decoded again; see
 ///   [`migrate_to_version_4`].
-pub(super) const SCHEMA_VERSION: i32 = 4;
+/// - 5: `roots.last_scanned_at`, when a scan of the whole library folder
+///   last finished, in seconds since the Unix epoch. Folders from before
+///   have none until their next scan finishes; see [`migrate_to_version_5`].
+pub(super) const SCHEMA_VERSION: i32 = 5;
 
 /// How long a connection waits for another connection's write lock.
 pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -145,6 +148,10 @@ const FILE_ID_COLUMNS: &[(&str, &str, &str)] = &[
     ("waveform_cache", "file_device", "INTEGER"),
     ("waveform_cache", "file_inode", "INTEGER"),
 ];
+
+/// The column of version 5: when a scan of each library folder last
+/// finished.
+const ROOT_SCAN_COLUMNS: &[(&str, &str, &str)] = &[("roots", "last_scanned_at", "INTEGER")];
 
 /// Columns that later versions added to the library tables, with the
 /// definitions that add them. Every other column of [`CREATE_TABLES`] has
@@ -314,6 +321,9 @@ fn migrate(conn: &Connection) -> anyhow::Result<()> {
     if version < 4 {
         migrate_to_version_4(&tx)?;
     }
+    if version < 5 {
+        migrate_to_version_5(&tx)?;
+    }
     tx.execute_batch(DROP_FULL_TEXT_INDEX)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
@@ -392,6 +402,12 @@ fn migrate_to_version_4(conn: &Connection) -> anyhow::Result<()> {
         "CREATE INDEX IF NOT EXISTS idx_tracks_size_mtime ON tracks(size_bytes, mtime_ns)",
     )?;
     Ok(())
+}
+
+/// Version 4 to 5: add `roots.last_scanned_at`, NULL in every row: no scan
+/// is known to have finished until the next one does.
+fn migrate_to_version_5(conn: &Connection) -> anyhow::Result<()> {
+    add_missing_columns(conn, ROOT_SCAN_COLUMNS)
 }
 
 /// Add those of `columns`, `(table, column, definition)`, that their tables
@@ -523,6 +539,88 @@ pub(super) fn load_roots(conn: &Connection) -> Vec<super::LibraryRoot> {
     roots
 }
 
+/// Records that a scan of the whole of `root` finished at `at`, seconds
+/// since the Unix epoch. A root no longer configured is left alone.
+pub(super) fn mark_root_scanned(conn: &Connection, root: &Path, at: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE roots SET last_scanned_at = ?2 WHERE path = ?1",
+        params![root.to_string_lossy(), at],
+    )
+    .map(drop)
+}
+
+/// What the Properties dialog sums up of a track's row.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct TrackSummary {
+    pub(crate) path: PathBuf,
+    pub(crate) root_path: PathBuf,
+    /// The artist tag, which names the artist of a file directly in its
+    /// library folder; see [`crate::frontend_bridge::library_tree::track_ancestor_keys`].
+    pub(crate) artist: String,
+    pub(crate) year: Option<i32>,
+    pub(crate) duration_secs: Option<f64>,
+    pub(crate) size_bytes: u64,
+}
+
+const TRACK_SUMMARY_COLUMNS: &str = "path, root_path, artist, year, duration_secs, size_bytes";
+
+fn track_summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackSummary> {
+    Ok(TrackSummary {
+        path: PathBuf::from(row.get::<_, String>(0)?),
+        root_path: PathBuf::from(row.get::<_, String>(1)?),
+        artist: row.get(2)?,
+        year: row
+            .get::<_, Option<i64>>(3)?
+            .and_then(|year| i32::try_from(year).ok()),
+        duration_secs: row
+            .get::<_, Option<f64>>(4)?
+            .filter(|seconds| seconds.is_finite() && *seconds >= 0.0),
+        size_bytes: u64::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+    })
+}
+
+/// Every track row, summed up for the Properties dialog.
+pub(super) fn load_track_summaries(conn: &Connection) -> rusqlite::Result<Vec<TrackSummary>> {
+    let mut stmt = conn.prepare(&format!("SELECT {TRACK_SUMMARY_COLUMNS} FROM tracks"))?;
+    let rows = stmt.query_map([], track_summary_from_row)?.collect();
+    rows
+}
+
+/// The row of `path`, summed up for the Properties dialog, if the library
+/// has the track.
+pub(super) fn load_track_summary(
+    conn: &Connection,
+    path: &Path,
+) -> rusqlite::Result<Option<TrackSummary>> {
+    conn.prepare_cached(&format!(
+        "SELECT {TRACK_SUMMARY_COLUMNS} FROM tracks WHERE path = ?1"
+    ))?
+    .query_row(params![path.to_string_lossy()], track_summary_from_row)
+    .optional()
+}
+
+/// Each configured root and when a scan of the whole of it last finished,
+/// in seconds since the Unix epoch; `None` for a root no finished scan is
+/// known of.
+pub(super) fn load_roots_with_scan_times(
+    conn: &Connection,
+) -> rusqlite::Result<Vec<(super::LibraryRoot, Option<i64>)>> {
+    let mut stmt =
+        conn.prepare("SELECT path, name, last_scanned_at FROM roots ORDER BY path COLLATE NOCASE")?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                super::LibraryRoot {
+                    path: PathBuf::from(row.get::<_, String>(0)?),
+                    name: normalize_root_name(&row.get::<_, String>(1)?),
+                },
+                row.get::<_, Option<i64>>(2)?,
+            ))
+        })?
+        .collect();
+    rows
+}
+
 pub(super) fn normalize_root_name(name: &str) -> String {
     name.trim().to_string()
 }
@@ -570,9 +668,20 @@ mod tests {
         );
     }
 
+    /// Takes a current database back to version 4: without the times the
+    /// roots were last scanned.
+    fn back_to_version_4(conn: &Connection) {
+        conn.execute_batch(
+            "ALTER TABLE roots DROP COLUMN last_scanned_at;
+             PRAGMA user_version = 4;",
+        )
+        .expect("version 4 schema");
+    }
+
     /// Takes a current database back to version 3: without the identities
     /// of files and the index by size and time.
     fn back_to_version_3(conn: &Connection) {
+        back_to_version_4(conn);
         conn.execute_batch(
             "DROP INDEX idx_tracks_size_mtime;
              ALTER TABLE tracks DROP COLUMN file_device;
@@ -888,5 +997,66 @@ mod tests {
         migrate_to_version_4(&tx).expect("second");
         assert_eq!(schema_sql(&tx), schema);
         assert_eq!(rows(&tx, "waveform_cache"), rows_after);
+    }
+
+    fn scan_times(conn: &Connection) -> Vec<(PathBuf, Option<i64>)> {
+        load_roots_with_scan_times(conn)
+            .expect("scan times")
+            .into_iter()
+            .map(|(root, at)| (root.path, at))
+            .collect()
+    }
+
+    #[test]
+    fn a_version_4_database_keeps_its_roots_with_no_scan_known() {
+        use rusqlite::types::Value;
+        let conn = Connection::open_in_memory().expect("db");
+        init_schema(&conn).expect("schema");
+        back_to_version_4(&conn);
+        conn.execute(
+            "INSERT INTO roots(path, name, added_at) VALUES ('/music', 'Music', 10)",
+            [],
+        )
+        .expect("root row");
+        let mut roots = rows(&conn, "roots");
+
+        init_schema(&conn).expect("migration");
+
+        assert_eq!(user_version(&conn).expect("version"), SCHEMA_VERSION);
+        for row in &mut roots {
+            row.push(Value::Null);
+        }
+        assert_eq!(rows(&conn, "roots"), roots);
+        assert_eq!(scan_times(&conn), vec![(PathBuf::from("/music"), None)]);
+
+        let schema = schema_sql(&conn);
+        let changes = conn.total_changes();
+        init_schema(&conn).expect("second run");
+        assert_eq!(conn.total_changes(), changes, "a second run writes nothing");
+        assert_eq!(schema_sql(&conn), schema);
+    }
+
+    #[test]
+    fn marking_a_root_scanned_records_the_time_for_that_root_only() {
+        let conn = Connection::open_in_memory().expect("db");
+        init_schema(&conn).expect("schema");
+        for path in ["/a", "/b"] {
+            conn.execute(
+                "INSERT INTO roots(path, name, added_at) VALUES (?1, '', 1)",
+                params![path],
+            )
+            .expect("root row");
+        }
+
+        mark_root_scanned(&conn, Path::new("/b"), 1234).expect("mark");
+        mark_root_scanned(&conn, Path::new("/gone"), 99).expect("an unknown root");
+
+        assert_eq!(
+            scan_times(&conn),
+            vec![
+                (PathBuf::from("/a"), None),
+                (PathBuf::from("/b"), Some(1234))
+            ]
+        );
     }
 }

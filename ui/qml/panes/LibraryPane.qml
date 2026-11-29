@@ -1107,6 +1107,18 @@ Rectangle {
                         enabled: root.libraryModel.hasExpandedRows
                         onTriggered: root.controller.collapseAll()
                     }
+
+                    MenuSeparator {}
+
+                    // Last, as in Dolphin: of the row, or of every selected
+                    // row when it is one of several.
+                    Components.AppMenuItem {
+                        objectName: "libraryPropertiesItem"
+                        text: I18n.i18nc("@action:inmenu", "Properties")
+                        icon.name: "document-properties"
+                        enabled: root.controller.canShowPropertiesForRow(libraryContextMenu.rowMap)
+                        onTriggered: root.controller.showPropertiesForRow(libraryContextMenu.rowMap)
+                    }
                 }
             }
 

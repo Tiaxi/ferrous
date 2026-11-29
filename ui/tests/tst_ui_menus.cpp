@@ -271,9 +271,10 @@ const QString kTrackPath = QStringLiteral("/music/Artist A/Album A/02.flac");
 const QString kArtistKey = QStringLiteral("artist|Artist A");
 const QString kRootKey = QStringLiteral("root|/music");
 const QString kAlbumKey = QStringLiteral("album|Artist A|Album A");
+const QString kSectionKey = QStringLiteral("section|Artist A|Album A|CD2");
 
 // An artist with an album of one track, in the bridge's tree format.
-QByteArray artistAlbumTrackTree(bool underFolder = false) {
+QByteArray artistAlbumTrackTree(bool underFolder = false, bool inSection = false) {
     struct Row {
         quint8 rowType;
         quint16 depth;
@@ -290,6 +291,12 @@ QByteArray artistAlbumTrackTree(bool underFolder = false) {
         {2, 1, 0, 1, 2005, QStringLiteral("Album A"), kAlbumKey, QStringLiteral("/music/Artist A/Album A"), {}},
         {4, 2, 2, 0, 0, QStringLiteral("Second"), QStringLiteral("track|") + kTrackPath, kTrackPath, kTrackPath},
     };
+    // In a subfolder of the album, such as a disc's.
+    if (inSection) {
+        rows[2].depth += 1;
+        rows.insert(2, {3, 2, 0, 1, 0, QStringLiteral("CD2"), kSectionKey, QStringLiteral("/music/Artist A/Album A/CD2"),
+                        {}});
+    }
     // Under a library folder's row, as with more than one folder.
     if (underFolder) {
         for (Row &row : rows) {
@@ -622,6 +629,7 @@ private slots:
     void playbackItemsAreOffWhereTheyCannotAct();
     void playbackItemsKeepTheirStateAsTheActionsChange();
     void everyMenuHeadingStartsItsGroup();
+    void propertiesEndsEveryRowsMenuAndAsksForItsItems();
 
 private:
     // The checks that the tests above run in turn in one window; each says
@@ -1984,6 +1992,7 @@ void UiMenusTest::checkMenusListTheirItemsInOrder(QQuickWindow *window) {
                  QStringLiteral("sep"),
                  QStringLiteral("item|Play Whole Library||media-playback-start"),
                  QStringLiteral("item|Add Whole Library to Queue||media-playlist-append"),
+                 QStringLiteral("item|Library Properties||document-properties"),
                  QStringLiteral("sep"),
                  QStringLiteral("item|Quit|%1|application-exit").arg(standardKey(QKeySequence::Quit)),
              }));
@@ -2701,6 +2710,8 @@ void UiMenusTest::checkQueueContextMenuShowsKeysItDoesNotTake(QQuickWindow *wind
                  QStringLiteral("hint|Move Up|Ctrl+Shift+Up|go-up"),
                  QStringLiteral("hint|Move Down|Ctrl+Shift+Down|go-down"),
                  QStringLiteral("hint|Remove from Queue|Del|list-remove"),
+                 QStringLiteral("sep"),
+                 QStringLiteral("item|Properties||document-properties"),
              }));
 
     // The key sits where a shortcut does, clear of the item's text.
@@ -2796,6 +2807,8 @@ void UiMenusTest::checkLibraryContextMenuNamesWhatItActsOn(MainWindowFixture &ma
                  QStringLiteral("item|Edit Tags…||document-edit"),
                  QStringLiteral("sep"),
                  QStringLiteral("item|Collapse All||collapse-all"),
+                 QStringLiteral("sep"),
+                 QStringLiteral("item|Properties||document-properties"),
              }));
     QVERIFY(close(menu));
 
@@ -3014,6 +3027,125 @@ void UiMenusTest::openFolderNamesWhereItGoes() {
         window->requestActivate();
         QTRY_VERIFY(window->isActive());
     }
+}
+
+// Properties is the last item of the queue's menu and of the library's on
+// every kind of row, as in Dolphin, and asks for what the row stands for:
+// a track's file, or a library row's tracks by its key; on one of several
+// selected rows, for them all. File's Library Properties asks for the whole
+// library.
+void UiMenusTest::propertiesEndsEveryRowsMenuAndAsksForItsItems() {
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQmlComponent recorderComponent(&engine);
+    recorderComponent.setData(QByteArrayLiteral("import QtQml\n"
+                                                "QtObject {\n"
+                                                "    property var requests: []\n"
+                                                "    function load(request) { requests = requests.concat([request]); return false }\n"
+                                                "    function close() {}\n"
+                                                "}\n"),
+                              QUrl());
+    QObject *recorder = recorderComponent.create();
+    QVERIFY2(recorder != nullptr, qPrintable(recorderComponent.errorString()));
+    recorder->setParent(&engine);
+    engine.rootContext()->setContextProperty(QStringLiteral("itemProperties"), recorder);
+    QQuickWindow *window = loadMainWindow(engine, libraryModel, wideWindow());
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    const auto lastRequest = [recorder]() {
+        const QVariantList requests = recorder->property("requests").toList();
+        return requests.isEmpty() ? QVariantMap{} : requests.last().toMap();
+    };
+    const auto rowItem = [](const QString &key) {
+        return QVariantMap{{QStringLiteral("kind"), QStringLiteral("row")}, {QStringLiteral("key"), key}};
+    };
+    const QVariantMap trackItem{{QStringLiteral("kind"), QStringLiteral("track")}, {QStringLiteral("path"), kTrackPath}};
+    // Opens the menu of `viewName`'s row `index`, checks that Properties
+    // ends it, and triggers it.
+    const auto triggerProperties = [&](const char *viewName, const char *menuName, const char *itemName, int index) {
+        QQuickItem *row = viewRow(window, viewName, index);
+        if (row == nullptr) {
+            return false;
+        }
+        rightClick(window, row);
+        QObject *menu = nullptr;
+        if (!QTest::qWaitFor([&]() {
+                menu = visibleMenu(window, QString::fromLatin1(menuName));
+                return menu != nullptr && menu->property("opened").toBool();
+            })) {
+            return false;
+        }
+        const QStringList rows = rowsOf(menu);
+        const QList<QQuickItem *> items = menuItems(menu);
+        QQuickItem *last = items.isEmpty() ? nullptr : items.last();
+        const bool ends = rows.size() >= 2 && rows.last() == QStringLiteral("item|Properties||document-properties")
+            && rows.at(rows.size() - 2) == QStringLiteral("sep") && last != nullptr
+            && last->objectName() == QLatin1String(itemName) && last->isEnabled();
+        if (!ends) {
+            qWarning() << "the menu of row" << index << "is" << rows;
+            QMetaObject::invokeMethod(menu, "close");
+            return false;
+        }
+        QMetaObject::invokeMethod(last, "triggered");
+        QMetaObject::invokeMethod(menu, "close");
+        if (!QTest::qWaitFor([&]() { return !menu->property("visible").toBool(); })) {
+            return false;
+        }
+        window->requestActivate();
+        return QTest::qWaitFor([&]() { return window->isActive(); });
+    };
+
+    bridge->setProperty("libraryRootCount", 2);
+    libraryModel.setExpandedKeys({kRootKey, kArtistKey, kAlbumKey, kSectionKey});
+    libraryModel.setLibraryTreeFromBinary(artistAlbumTrackTree(true, true));
+    QTRY_VERIFY(viewRow(window, "libraryView", 4) != nullptr);
+    const struct {
+        QString subject;
+        QVariantMap item;
+    } libraryRows[] = {
+        {QStringLiteral("root"), rowItem(kRootKey)},       {QStringLiteral("artist"), rowItem(kArtistKey)},
+        {QStringLiteral("album"), rowItem(kAlbumKey)},     {QStringLiteral("section"), rowItem(kSectionKey)},
+        {QStringLiteral("track"), trackItem},
+    };
+    for (int index = 0; index < 5; ++index) {
+        QVERIFY2(triggerProperties("libraryView", "libraryContextMenu", "libraryPropertiesItem", index),
+                 qPrintable(libraryRows[index].subject));
+        const QVariantMap request = lastRequest();
+        QCOMPARE(request.value(QStringLiteral("subject")).toString(), libraryRows[index].subject);
+        QCOMPARE(request.value(QStringLiteral("items")).toList(), QVariantList{libraryRows[index].item});
+    }
+    QCOMPARE(lastRequest().value(QStringLiteral("title")).toString(), QStringLiteral("Second"));
+
+    // On one of several selected rows: all of them.
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                      sceneRect(viewRow(window, "libraryView", 2)).center().toPoint());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier,
+                      sceneRect(viewRow(window, "libraryView", 4)).center().toPoint());
+    QTRY_COMPARE(libraryModel.property("selectionCount").toInt(), 2);
+    QVERIFY(triggerProperties("libraryView", "libraryContextMenu", "libraryPropertiesItem", 4));
+    QCOMPARE(lastRequest().value(QStringLiteral("subject")).toString(), QStringLiteral("selection"));
+    QCOMPARE(lastRequest().value(QStringLiteral("items")).toList(), (QVariantList{rowItem(kAlbumKey), trackItem}));
+
+    // The queue's rows are tracks.
+    bridge->setProperty("queueRows", sampleQueueRows(3));
+    bridge->setProperty("queueLength", 3);
+    QTRY_VERIFY(viewRow(window, "playlistView", 1) != nullptr);
+    QVERIFY(triggerProperties("playlistView", "playlistContextMenu", "queuePropertiesItem", 1));
+    QCOMPARE(lastRequest().value(QStringLiteral("subject")).toString(), QStringLiteral("track"));
+    QCOMPARE(lastRequest().value(QStringLiteral("items")).toList(),
+             (QVariantList{QVariantMap{{QStringLiteral("kind"), QStringLiteral("track")},
+                                       {QStringLiteral("path"), QStringLiteral("/music/1.flac")}}}));
+
+    // File › Library Properties, while the library has a folder.
+    QObject *libraryProperties = child(window, "libraryPropertiesMenuItem");
+    QVERIFY(libraryProperties != nullptr);
+    QVERIFY(libraryProperties->property("enabled").toBool());
+    QMetaObject::invokeMethod(libraryProperties, "triggered");
+    QCOMPARE(lastRequest().value(QStringLiteral("subject")).toString(), QStringLiteral("library"));
+    QCOMPARE(lastRequest().value(QStringLiteral("items")).toList(),
+             (QVariantList{QVariantMap{{QStringLiteral("kind"), QStringLiteral("library")}}}));
+    bridge->setProperty("libraryRootCount", 0);
+    QTRY_VERIFY(!libraryProperties->property("enabled").toBool());
 }
 
 // Playback's Play/Pause is off with nothing to play, Stop while stopped,

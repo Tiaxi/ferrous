@@ -59,10 +59,14 @@
 #include "../src/WaveformEditorItem.h"
 #include "../src/WaveformItem.h"
 #include "../src/WindowPresence.h"
-// The tests answer the tag editor's file operations themselves.
+// The tests answer the tag editor's file operations and Properties'
+// requests themselves.
 #define private public
+#include "../src/PropertiesController.h"
 #include "../src/TagEditorController.h"
 #undef private
+#include <QSemaphore>
+#include <QThreadPool>
 #include "TestColor.h"
 #include "TestItems.h"
 #include "TestMainWindow.h"
@@ -89,6 +93,7 @@ QVariantMap quitSaveFailure(const QString &detail, const QString &cause = {}) {
 struct DialogsWindow {
     explicit DialogsWindow(int width = 1600, int height = 1000) {
         engine.rootContext()->setContextProperty(QStringLiteral("tagEditor"), &editor);
+        engine.rootContext()->setContextProperty(QStringLiteral("itemProperties"), &properties);
         MainWindowOptions options;
         options.width = width;
         options.height = height;
@@ -98,6 +103,7 @@ struct DialogsWindow {
     }
 
     TagEditorController editor{nullptr};
+    PropertiesController properties{nullptr};
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
     QQuickWindow *window = nullptr;
@@ -527,7 +533,8 @@ void forEachDialogWithButtons(QQuickWindow *window,
     for (const char *name : {"quitSaveFailedDialog", "libraryRootNameDialog", "removeLibraryRootConfirmDialog",
                              "tagEditorCloseConfirmDialog", "autoNumberDialog", "renamePreviewDialog",
                              "tagEditorStatusDetailsDialog", "clearDiagnosticsConfirmDialog", "itunesArtworkDialog",
-                             "aboutDialog", "diagnosticsDialog", "preferencesDialog", "tagEditorDialog"}) {
+                             "aboutDialog", "diagnosticsDialog", "propertiesDialog", "preferencesDialog",
+                             "tagEditorDialog"}) {
         QObject *dialog = object(window, QString::fromLatin1(name));
         QVERIFY2(dialog != nullptr, name);
         const bool opened = dialog->property("opened").toBool();
@@ -627,6 +634,10 @@ private slots:
     void cleanup();
     void cleanupTestCase();
     void drawsOffscreenUnlessAPlatformIsChosen();
+    void propertiesShowsATracksFileAudioTagsAndPlace();
+    void propertiesSaysWhyAFileCouldNotBeRead();
+    void propertiesSumsUpEachKindOfSet();
+    void propertiesDropsTheAnswerToAnOlderRequest();
     void configureAndAboutAreWindowsOfTheirOwn();
     void configureLaysOutItsPages();
     void libraryFolderListLaysOutItsFolders();
@@ -841,6 +852,393 @@ void UiDialogsTest::cleanupTestCase() {
 
 void UiDialogsTest::drawsOffscreenUnlessAPlatformIsChosen() {
     verifyOffscreenPlatformByDefault();
+}
+
+namespace {
+
+// A track's details, as the backend writes them.
+QByteArray trackPropertiesJson() {
+    return QByteArrayLiteral(R"j({"kind":"track","path":"/fixture/music/Song.flac","fileName":"Song.flac",)j"
+                             R"j("folder":"/fixture/music","failure":null,"sizeBytes":4404019,)j"
+                             R"j("modifiedSecs":1700000000,"format":"FLAC","durationSecs":205.4,)j"
+                             R"j("sampleRateHz":44100,"bitDepth":16,"channels":2,"bitrateKbps":900,)j"
+                             R"j("tags":{"title":"Song","artist":"Someone","album":"Record","albumArtist":"",)j"
+                             R"j("genre":"Jazz","composer":"","comment":"","year":2001,"trackNumber":3,)j"
+                             R"j("trackTotal":9,"discNumber":null,"discTotal":null},)j"
+                             R"j("replayGain":{"trackGain":-6.5,"trackPeak":0.988,"albumGain":null,"albumPeak":null},)j"
+                             R"j("embeddedPictures":1,"inLibrary":true,"libraryFolder":"/fixture/music",)j"
+                             R"j("libraryError":null})j");
+}
+
+QVariantMap trackRequest(const QString &path) {
+    return {{QStringLiteral("subject"), QStringLiteral("track")},
+            {QStringLiteral("title"), QString()},
+            {QStringLiteral("items"),
+             QVariantList{QVariantMap{{QStringLiteral("kind"), QStringLiteral("track")}, {QStringLiteral("path"), path}}}}};
+}
+
+// Answers every Properties request with `json`.
+void answerProperties(DialogsWindow &main, const QByteArray &json) {
+    main.properties.m_execute = [json](const QByteArray &, const PropertiesController::CancelFlag &) { return json; };
+}
+
+// Opens Properties for `request` as the menus do, and waits for its answer.
+QObject *openProperties(DialogsWindow &main, const QVariantMap &request) {
+    QObject *dialog = object(main.window, QStringLiteral("propertiesDialog"));
+    if (dialog == nullptr
+        || !QMetaObject::invokeMethod(main.window, "openProperties", Q_ARG(QVariant, QVariant(request)))
+        || !waitForDialogWindow(dialog)
+        || !QTest::qWaitFor([&]() { return !main.properties.loading() && !main.properties.kind().isEmpty(); })) {
+        return nullptr;
+    }
+    return dialog;
+}
+
+QStringList sectionIds(QObject *dialog) {
+    QStringList ids;
+    for (const QVariant &section : dialog->property("sections").toList()) {
+        ids << section.toMap().value(QStringLiteral("id")).toString();
+    }
+    return ids;
+}
+
+// The values of the rows `rowId` of the section `sectionId`, as shown.
+QStringList rowValues(QObject *dialog, const QString &sectionId, const QString &rowId) {
+    QStringList values;
+    for (const QVariant &section : dialog->property("sections").toList()) {
+        const QVariantMap map = section.toMap();
+        if (map.value(QStringLiteral("id")).toString() != sectionId) {
+            continue;
+        }
+        for (const QVariant &row : map.value(QStringLiteral("rows")).toList()) {
+            if (row.toMap().value(QStringLiteral("id")).toString() == rowId) {
+                values << row.toMap().value(QStringLiteral("value")).toString();
+            }
+        }
+    }
+    return values;
+}
+
+QString rowValue(QObject *dialog, const QString &sectionId, const QString &rowId) {
+    return rowValues(dialog, sectionId, rowId).value(0);
+}
+
+QString rowLabel(QObject *dialog, const QString &sectionId, const QString &rowId, int index = 0) {
+    for (const QVariant &section : dialog->property("sections").toList()) {
+        const QVariantMap map = section.toMap();
+        if (map.value(QStringLiteral("id")).toString() != sectionId) {
+            continue;
+        }
+        int seen = 0;
+        for (const QVariant &row : map.value(QStringLiteral("rows")).toList()) {
+            if (row.toMap().value(QStringLiteral("id")).toString() == rowId && seen++ == index) {
+                return row.toMap().value(QStringLiteral("label")).toString();
+            }
+        }
+    }
+    return {};
+}
+
+bool closeProperties(DialogsWindow &main) {
+    QObject *dialog = object(main.window, QStringLiteral("propertiesDialog"));
+    return dialog != nullptr && reject(dialog) && main.properties.kind().isEmpty();
+}
+
+} // namespace
+
+// A track's Properties: its file, with Open Containing Folder, its audio,
+// tags, ReplayGain and embedded art, and whether the library and the queue
+// have it, by the queue's rows, which follow the queue.
+void UiDialogsTest::propertiesShowsATracksFileAudioTagsAndPlace() {
+    // The queue, with the track on its 3rd and 17th rows; it outlives the
+    // window that follows it.
+    QueueRowsModel queue;
+    QVector<QueueRowData> rows;
+    for (int i = 0; i < 18; ++i) {
+        QueueRowData row;
+        row.title = QStringLiteral("Row %1").arg(i + 1);
+        row.path = i == 2 || i == 16 ? QStringLiteral("/fixture/music/Song.flac")
+                                     : QStringLiteral("/fixture/music/%1.flac").arg(i);
+        rows.push_back(row);
+    }
+    QVERIFY(queue.setRows(rows));
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    answerProperties(main, trackPropertiesJson());
+    main.properties.watchQueue(&queue);
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
+    QVERIFY(dialog != nullptr);
+
+    QCOMPARE(windowOf(dialog)->title(), QStringLiteral("Properties for Song"));
+    QCOMPARE(sectionIds(dialog), (QStringList{QStringLiteral("file"), QStringLiteral("audio"), QStringLiteral("tags"),
+                                              QStringLiteral("replayGain"), QStringLiteral("art"),
+                                              QStringLiteral("library")}));
+    QCOMPARE(rowValue(dialog, QStringLiteral("file"), QStringLiteral("path")), QStringLiteral("/fixture/music/Song.flac"));
+    // In the locale's figures.
+    const QLocale locale;
+    QCOMPARE(rowValue(dialog, QStringLiteral("file"), QStringLiteral("size")),
+             QStringLiteral("%1 (%2 bytes)")
+                 .arg(locale.formattedDataSize(4404019, 1, QLocale::DataSizeIecFormat), locale.toString(4404019)));
+    QVERIFY(locale.formattedDataSize(4404019, 1, QLocale::DataSizeIecFormat).endsWith(QStringLiteral("MiB")));
+    QVERIFY(!rowValue(dialog, QStringLiteral("file"), QStringLiteral("modified")).isEmpty());
+    QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("format")), QStringLiteral("FLAC"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("length")), QStringLiteral("3:25"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("sampleRate")), QStringLiteral("44.1 kHz"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("bitDepth")), QStringLiteral("16-bit"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("channels")), QStringLiteral("Stereo"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("bitrate")), QStringLiteral("900 kbps"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("tags"), QStringLiteral("title")), QStringLiteral("Song"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("tags"), QStringLiteral("trackNumber")), QStringLiteral("3 of 9"));
+    // Tags the file lacks are left out.
+    QVERIFY(rowValues(dialog, QStringLiteral("tags"), QStringLiteral("composer")).isEmpty());
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackGain")), QStringLiteral("−6.5 dB"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackPeak")), locale.toString(0.988, 'f', 6));
+    QVERIFY(rowValues(dialog, QStringLiteral("replayGain"), QStringLiteral("albumGain")).isEmpty());
+    QCOMPARE(rowValue(dialog, QStringLiteral("art"), QStringLiteral("embeddedArt")), QStringLiteral("The file holds 1 picture."));
+    QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")),
+             QStringLiteral("In the library folder /fixture/music"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Rows 3, 17"));
+
+    // The rows show, the sections' titles are headings, and the path has
+    // its button; no error shows.
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_replayGain")) != nullptr);
+    QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesOpenFolderButton")) != nullptr);
+    QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesFailure")) == nullptr);
+    QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesLoading")) == nullptr);
+    QQuickItem *heading = visibleNamed(dialogWindow, QStringLiteral("propertiesSectionTitle"));
+    QVERIFY(heading != nullptr);
+    QAccessibleInterface *headingInterface = QAccessible::queryAccessibleInterface(heading);
+    QVERIFY(headingInterface != nullptr);
+    QCOMPARE(headingInterface->role(), QAccessible::Heading);
+    QCOMPARE(headingInterface->text(QAccessible::Name), QStringLiteral("File"));
+
+    // The queue's rows follow the queue: a move, which keeps its length,
+    // a removal, and a new queue.
+    QVERIFY(queue.moveRow(2, 0));
+    QTRY_COMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Rows 1, 17"));
+    QVERIFY(queue.removeRowsAt(16, 1));
+    QTRY_COMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Row 1"));
+    // Edits in one turn of the event loop, as of one queue update, read the
+    // rows once, after them all.
+    QSignalSpy rowsRead(&main.properties, &PropertiesController::queueRowsChanged);
+    QVERIFY(queue.moveRow(0, 5));
+    QVERIFY(queue.moveRow(5, 1));
+    QVERIFY(queue.moveRow(1, 3));
+    QTRY_COMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Row 4"));
+    QCOMPARE(rowsRead.count(), 1);
+    QVERIFY(queue.setRows({}));
+    QTRY_COMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Not in the queue"));
+    QVERIFY(closeProperties(main));
+}
+
+// A file that could not be read shows its path and why, in the system's
+// words too, and what is known without reading it.
+void UiDialogsTest::propertiesSaysWhyAFileCouldNotBeRead() {
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    answerProperties(main, QByteArrayLiteral(
+        R"j({"kind":"track","path":"/fixture/music/gone.flac","fileName":"gone.flac","folder":"/fixture/music",)j"
+        R"j("failure":{"reason":"missing","detail":"No such file or directory (os error 2)"},"sizeBytes":null,)j"
+        R"j("modifiedSecs":null,"format":"","durationSecs":null,"tags":{},"replayGain":{},"embeddedPictures":0,)j"
+        R"j("inLibrary":false,"libraryFolder":null,"libraryError":null})j"));
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/gone.flac")));
+    QVERIFY(dialog != nullptr);
+
+    QCOMPARE(windowOf(dialog)->title(), QStringLiteral("Properties for gone.flac"));
+    QCOMPARE(sectionIds(dialog), (QStringList{QStringLiteral("file"), QStringLiteral("library")}));
+    QCOMPARE(rowValue(dialog, QStringLiteral("file"), QStringLiteral("path")), QStringLiteral("/fixture/music/gone.flac"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")), QStringLiteral("Not in the library"));
+    QQuickItem *failure = nullptr;
+    QTRY_VERIFY((failure = visibleNamed(windowOf(dialog), QStringLiteral("propertiesFailure"))) != nullptr);
+    QCOMPARE(failure->property("message").toString(),
+             QStringLiteral("The file does not exist.\nNo such file or directory (os error 2)"));
+    QVERIFY(closeProperties(main));
+
+    // A library that could not be read says so.
+    answerProperties(main, QByteArrayLiteral(R"j({"kind":"error","error":"could not open the library: busy"})j"));
+    dialog = openProperties(main, {{QStringLiteral("subject"), QStringLiteral("library")},
+                                   {QStringLiteral("items"),
+                                    QVariantList{QVariantMap{{QStringLiteral("kind"), QStringLiteral("library")}}}}});
+    QVERIFY(dialog != nullptr);
+    QVERIFY(sectionIds(dialog).isEmpty());
+    QTRY_VERIFY((failure = visibleNamed(windowOf(dialog), QStringLiteral("propertiesFailure"))) != nullptr);
+    QCOMPARE(failure->property("message").toString(),
+             QStringLiteral("The details couldn\u2019t be read.\ncould not open the library: busy"));
+    QVERIFY(closeProperties(main));
+
+    // So does a read that answered nothing.
+    answerProperties(main, QByteArray());
+    QVERIFY((dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/x.flac")))) != nullptr);
+    QCOMPARE(main.properties.kind(), QStringLiteral("error"));
+    QTRY_VERIFY((failure = visibleNamed(windowOf(dialog), QStringLiteral("propertiesFailure"))) != nullptr);
+    QCOMPARE(failure->property("message").toString(), QStringLiteral("The details couldn\u2019t be read."));
+    QVERIFY(closeProperties(main));
+}
+
+// The summaries of an album, an artist, a library folder, the whole library
+// and several selected items: their contents and totals; an album's
+// formats, its album gains and the files that could not be read; a
+// folder's last scan, and each folder's for the whole library.
+void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    const auto request = [](const QString &subject, const QString &title, int items) {
+        QVariantList list;
+        for (int i = 0; i < items; ++i) {
+            list << QVariantMap{{QStringLiteral("kind"), QStringLiteral("row")}, {QStringLiteral("key"), QString::number(i)}};
+        }
+        return QVariantMap{{QStringLiteral("subject"), subject}, {QStringLiteral("title"), title},
+                           {QStringLiteral("items"), list}};
+    };
+    const QByteArray totals = QByteArrayLiteral(
+        R"j("trackCount":3,"artistCount":2,"albumCount":2,"durationSecs":150,"tracksWithoutDuration":1,)j"
+        R"j("sizeBytes":6000,"outsideLibrary":0,"folders":["/fixture/music/A/One"],"folderCount":1,)j"
+        R"j("firstYear":1999,"lastYear":2001,"unreadable":[],"unreadableCount":0)j");
+
+    answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals + QByteArrayLiteral(
+        R"j(,"formats":[{"format":"FLAC","sampleRateHz":44100,"bitDepth":16,"tracks":2},)j"
+        R"j({"format":"WAV","sampleRateHz":1000,"bitDepth":16,"tracks":1}],"tracksWithAlbumGain":2,"roots":[],)j"
+        R"j("unreadable":[{"path":"/fixture/music/A/One/x.flac","reason":"unreadable","detail":"bad"}],)j"
+        R"j("unreadableCount":1})j"));
+    QObject *dialog = openProperties(main, request(QStringLiteral("album"), QStringLiteral("One"), 1));
+    QVERIFY(dialog != nullptr);
+    QCOMPARE(windowOf(dialog)->title(), QStringLiteral("Properties for One"));
+    QCOMPARE(sectionIds(dialog), (QStringList{QStringLiteral("contents"), QStringLiteral("totals"),
+                                              QStringLiteral("formats"), QStringLiteral("unreadable")}));
+    QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("folder")), QStringLiteral("/fixture/music/A/One"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("tracks")), QStringLiteral("3"));
+    // An album's artists and albums go without saying.
+    QVERIFY(rowValues(dialog, QStringLiteral("contents"), QStringLiteral("artists")).isEmpty());
+    QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("years")), QStringLiteral("1999–2001"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("totals"), QStringLiteral("length")),
+             QStringLiteral("2:30 (1 track of unknown length)"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("totals"), QStringLiteral("size")),
+             QLocale().formattedDataSize(6000, 1, QLocale::DataSizeIecFormat));
+    QCOMPARE(rowValues(dialog, QStringLiteral("formats"), QStringLiteral("format")),
+             (QStringList{QStringLiteral("FLAC · 16-bit / 44.1 kHz: 2 tracks"),
+                          QStringLiteral("WAV · 16-bit / 1 kHz: 1 track")}));
+    QCOMPARE(rowLabel(dialog, QStringLiteral("formats"), QStringLiteral("format")), QStringLiteral("Formats:"));
+    // Of the tracks read: the one that could not be read may have one.
+    QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")),
+             QStringLiteral("2 of 3 readable tracks have one"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("unreadable"), QStringLiteral("unreadable")),
+             QStringLiteral("/fixture/music/A/One/x.flac"));
+    QVERIFY(closeProperties(main));
+
+    answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals
+                               + QByteArrayLiteral(R"j(,"formats":null,"tracksWithAlbumGain":null,"roots":[]})j"));
+    QVERIFY((dialog = openProperties(main, request(QStringLiteral("artist"), QStringLiteral("A"), 1))) != nullptr);
+    QCOMPARE(sectionIds(dialog), (QStringList{QStringLiteral("contents"), QStringLiteral("totals")}));
+    QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("artists")), QStringLiteral("2"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("albums")), QStringLiteral("2"));
+    QVERIFY(closeProperties(main));
+
+    answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals + QByteArrayLiteral(
+        R"j(,"formats":null,"tracksWithAlbumGain":null,)j"
+        R"j("roots":[{"path":"/fixture/music","name":"Music","lastScannedAt":1700000000}]})j"));
+    QVERIFY((dialog = openProperties(main, request(QStringLiteral("root"), QStringLiteral("Music"), 1))) != nullptr);
+    QCOMPARE(sectionIds(dialog), (QStringList{QStringLiteral("contents"), QStringLiteral("totals"), QStringLiteral("scans")}));
+    QCOMPARE(rowLabel(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned")), QStringLiteral("Last scanned:"));
+    QVERIFY(!rowValue(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned")).isEmpty());
+    QVERIFY(rowValue(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned")) != QStringLiteral("Unknown"));
+    QVERIFY(closeProperties(main));
+
+    // The whole library: each folder by its name and path, and its last
+    // scan, which is not known for a folder scanned before Ferrous kept it.
+    answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals + QByteArrayLiteral(
+        R"j(,"formats":null,"tracksWithAlbumGain":null,"roots":[)j"
+        R"j({"path":"/fixture/music","name":"Music","lastScannedAt":1700000000},)j"
+        R"j({"path":"/fixture/more","name":"","lastScannedAt":null}]})j"));
+    QVERIFY((dialog = openProperties(main, request(QStringLiteral("library"), QString(), 1))) != nullptr);
+    QCOMPARE(windowOf(dialog)->title(), QStringLiteral("Library Properties"));
+    QCOMPARE(sectionIds(dialog), (QStringList{QStringLiteral("contents"), QStringLiteral("totals"), QStringLiteral("scans")}));
+    // The folders are the scans' rows.
+    QVERIFY(rowValues(dialog, QStringLiteral("contents"), QStringLiteral("folder")).isEmpty());
+    QCOMPARE(rowLabel(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned"), 0), QStringLiteral("Music:"));
+    QCOMPARE(rowLabel(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned"), 1), QStringLiteral("more:"));
+    QCOMPARE(rowValues(dialog, QStringLiteral("scans"), QStringLiteral("lastScanned")),
+             (QStringList{QStringLiteral("/fixture/music"), QStringLiteral("/fixture/more")}));
+    QStringList details;
+    for (const QVariant &row : dialog->property("sections").toList().constLast().toMap().value(QStringLiteral("rows")).toList()) {
+        details << row.toMap().value(QStringLiteral("detail")).toString();
+    }
+    QCOMPARE(details.size(), 2);
+    QVERIFY(details[0].startsWith(QStringLiteral("Last scanned: ")) && !details[0].endsWith(QStringLiteral("Unknown")));
+    QCOMPARE(details[1], QStringLiteral("Last scanned: Unknown"));
+    QVERIFY(closeProperties(main));
+
+    // Several items, some outside the library.
+    answerProperties(main, QByteArrayLiteral(
+        R"j({"kind":"set","trackCount":3,"artistCount":1,"albumCount":1,"durationSecs":3725,)j"
+        R"j("tracksWithoutDuration":0,"sizeBytes":1048576,"outsideLibrary":1,"folders":[],"folderCount":0,)j"
+        R"j("firstYear":null,"lastYear":null,"formats":null,"tracksWithAlbumGain":null,"unreadable":[],)j"
+        R"j("unreadableCount":0,"roots":[]})j"));
+    QVERIFY((dialog = openProperties(main, request(QStringLiteral("selection"), QString(), 2))) != nullptr);
+    QCOMPARE(windowOf(dialog)->title(), QStringLiteral("Properties for 2 Items"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("tracks")),
+             QStringLiteral("3 (1 not in the library)"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("totals"), QStringLiteral("length")), QStringLiteral("1:02:05"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("totals"), QStringLiteral("size")),
+             QLocale().formattedDataSize(1048576, 1, QLocale::DataSizeIecFormat));
+    QVERIFY(closeProperties(main));
+}
+
+// A newer request stops the one before, whose answer is dropped when it
+// comes; closing the dialog stops the one it waits for.
+void UiDialogsTest::propertiesDropsTheAnswerToAnOlderRequest() {
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    auto release = std::make_shared<QSemaphore>();
+    auto started = std::make_shared<QSemaphore>();
+    auto sawCancel = std::make_shared<std::atomic_bool>(false);
+    const QByteArray newer = trackPropertiesJson();
+    QByteArray older = newer;
+    older.replace("/fixture/music/Song.flac", "/fixture/music/Old.flac");
+    main.properties.m_execute = [=](const QByteArray &payload, const PropertiesController::CancelFlag &cancelled) {
+        if (!payload.contains("Old.flac")) {
+            return newer;
+        }
+        started->release();
+        release->acquire();
+        sawCancel->store(cancelled->load());
+        return older;
+    };
+    QObject *dialog = object(main.window, QStringLiteral("propertiesDialog"));
+    QVERIFY(dialog != nullptr);
+    QVERIFY(QMetaObject::invokeMethod(main.window, "openProperties",
+                                      Q_ARG(QVariant, QVariant(trackRequest(QStringLiteral("/fixture/music/Old.flac"))))));
+    QVERIFY(waitForDialogWindow(dialog));
+    QVERIFY(started->tryAcquire(1, 5000));
+    QVERIFY(main.properties.loading());
+    QTRY_VERIFY(visibleNamed(windowOf(dialog), QStringLiteral("propertiesLoading")) != nullptr);
+    QVERIFY(sectionIds(dialog).isEmpty());
+
+    QVERIFY(main.properties.load(trackRequest(QStringLiteral("/fixture/music/Song.flac"))));
+    QTRY_COMPARE(main.properties.details().value(QStringLiteral("path")).toString(),
+                 QStringLiteral("/fixture/music/Song.flac"));
+    release->release();
+    QVERIFY(main.properties.m_workerPool->waitForDone(5000));
+    QCoreApplication::processEvents();
+    QCOMPARE(main.properties.details().value(QStringLiteral("path")).toString(),
+             QStringLiteral("/fixture/music/Song.flac"));
+    QVERIFY2(sawCancel->load(), "the older request was told to stop");
+    QCOMPARE(rowValue(dialog, QStringLiteral("file"), QStringLiteral("path")), QStringLiteral("/fixture/music/Song.flac"));
+
+    // Closed while it reads: the read is told to stop, and its answer is
+    // dropped.
+    sawCancel->store(false);
+    QVERIFY(QMetaObject::invokeMethod(main.window, "openProperties",
+                                      Q_ARG(QVariant, QVariant(trackRequest(QStringLiteral("/fixture/music/Old.flac"))))));
+    QVERIFY(started->tryAcquire(1, 5000));
+    QVERIFY(reject(dialog));
+    release->release();
+    QVERIFY(main.properties.m_workerPool->waitForDone(5000));
+    QCoreApplication::processEvents();
+    QVERIFY(sawCancel->load());
+    QVERIFY(main.properties.kind().isEmpty());
+    QVERIFY(main.properties.details().isEmpty());
+    QVERIFY(!main.properties.loading());
 }
 
 // Configure Ferrous, About and About KDE are windows of their own, as
@@ -8214,7 +8612,7 @@ void UiDialogsTest::checkDialogsPutTheirButtonsOnTheContentInset(QQuickWindow *w
                              "tagEditorCloseConfirmDialog", "tagEditorQuitWaitDialog", "autoNumberDialog",
                              "renamePreviewDialog", "tagEditorStatusDetailsDialog", "clearDiagnosticsConfirmDialog",
                              "itunesArtworkDialog", "aboutDialog", "aboutKdeDialog", "diagnosticsDialog",
-                             "keyboardShortcutsDialog", "preferencesDialog", "tagEditorDialog"}) {
+                             "propertiesDialog", "keyboardShortcutsDialog", "preferencesDialog", "tagEditorDialog"}) {
         QObject *dialog = object(window, QString::fromLatin1(name));
         QVERIFY2(dialog != nullptr, name);
         QCOMPARE(dialog->property("contentPadding").toReal(), inset);
@@ -8302,7 +8700,8 @@ void UiDialogsTest::checkDialogButtonGlyphsFollowTheFont(QQuickWindow *window, q
 void UiDialogsTest::checkDialogsUseOneCharacterEllipsesAndNoTextGlyphs(QQuickWindow *window) {
     for (const char *name : {"preferencesDialog", "aboutDialog", "tagEditorDialog", "recentErrorsDialog",
                              "quitSaveFailedDialog", "autoNumberDialog", "renamePreviewDialog",
-                             "tagEditorCloseConfirmDialog", "tagEditorQuitWaitDialog", "libraryRootNameDialog"}) {
+                             "tagEditorCloseConfirmDialog", "tagEditorQuitWaitDialog", "libraryRootNameDialog",
+                             "propertiesDialog"}) {
         QObject *dialog = object(window, QString::fromLatin1(name));
         QVERIFY2(dialog != nullptr, name);
         if (QString::fromLatin1(name) == QStringLiteral("preferencesDialog")) {

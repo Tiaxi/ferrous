@@ -361,3 +361,50 @@ fn a_run_of_two_roots_shows_one_total_that_fills_once() {
     let _ = fs::remove_dir_all(first);
     let _ = fs::remove_dir_all(second);
 }
+
+/// When `root` was last scanned, as the database records it.
+fn scanned_at(conn: &Connection, root: &Path) -> Option<i64> {
+    crate::library::load_roots_with_scan_times(conn)
+        .expect("scan times")
+        .into_iter()
+        .find_map(|(known, at)| (known.path == root).then_some(at))
+        .flatten()
+}
+
+#[test]
+fn a_finished_scan_of_the_whole_root_records_when_it_was_scanned() {
+    let root = test_root("scanned-at");
+    write_tracks(&root, 3);
+    let conn = Connection::open_in_memory().expect("db");
+    init_schema(&conn).expect("schema");
+    insert_root(&conn, &root, "").expect("root");
+    let mut library = WorkerLibrary::default();
+    let (tx, _rx) = unbounded();
+    assert_eq!(scanned_at(&conn, &root), None, "never scanned");
+
+    let before = unix_ts_i64();
+    run_scans(&conn, std::slice::from_ref(&root), None, &mut library, &tx).expect("scan");
+    let first = scanned_at(&conn, &root).expect("a finished scan is recorded");
+    assert!(first >= before && first <= unix_ts_i64(), "{first}");
+
+    // A scan of a changed path is not a scan of the folder.
+    conn.execute("UPDATE roots SET last_scanned_at = 5", [])
+        .expect("an older time");
+    write_tracks(&root, 4);
+    run_scoped_scan(
+        &conn,
+        &root,
+        &[root.join("003.mp3")],
+        None,
+        &mut library,
+        &tx,
+        &mut Uninterrupted,
+    )
+    .expect("scoped scan");
+    assert_eq!(scanned_at(&conn, &root), Some(5));
+
+    // Nor is a scan that could not check the folder's tracks.
+    fs::remove_dir_all(&root).expect("remove the folder");
+    let _ = run_scans(&conn, std::slice::from_ref(&root), None, &mut library, &tx);
+    assert_eq!(scanned_at(&conn, &root), Some(5));
+}

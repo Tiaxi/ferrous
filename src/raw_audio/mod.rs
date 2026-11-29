@@ -40,7 +40,7 @@ pub(crate) use byte_filter::{
 };
 #[cfg(feature = "gst")]
 pub(crate) use discover::estimate_duration_from_bitstream;
-pub(crate) use discover::probe_raw_surround_technical_details;
+pub(crate) use discover::{probe_raw_surround_technical_details, RawAudioTechnicalDetails};
 #[cfg(feature = "gst")]
 pub(crate) use gst_setup::configure_raw_surround_decoding;
 #[cfg(feature = "gst")]

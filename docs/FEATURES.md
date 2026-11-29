@@ -76,6 +76,16 @@ The plot under the queue shows the playing track as a spectrogram or a waveform.
 
 ![Edit Tags with several files selected](assets/screenshots/edit-tags-light.png)
 
+## Properties
+
+**Properties**, the last item of the queue's and the library's context menus and of global search's and Find in Queue's, shows what is known of the item, read only. **File › Library Properties** shows the whole library.
+
+- **A track:** its file's path (with **Open Containing Folder**), size and modified time; its format, length, sample rate, bit depth, channels and bitrate; its tags, ReplayGain values and embedded art; the library folder it is in, if any, and its rows in the queue, which follow the queue while the window is open. A file that can't be read shows why.
+- **An album, an artist, a library folder or the whole library:** its folders, its tracks, artists and albums, their years, total length and size. An album or an album's subfolder also lists the formats and sample rates its files mix, how many of them have an album gain, and any file that can't be read. A library folder shows when a scan of the whole folder last finished, and the whole library shows that for each folder.
+- **Several selected items:** a summary of all their tracks, each counted once, with those outside the library.
+
+The details are read in the background, never on the interface's thread; a newer request, or closing the window, stops the one before.
+
 ## Album art
 
 - **Covers.** A folder's cover is its `cover`, `folder` or `front` image, in that order and in any letter case, or else its first JPEG or PNG image by name. The library and the now-playing view show the folder's cover before a track's embedded picture.

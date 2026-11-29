@@ -1,0 +1,682 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import QtQuick 2.15
+import QtQuick.Controls 2.15
+import QtQuick.Layouts 1.15
+import QtQuick.Window 2.15
+import org.kde.kirigami 2.20 as Kirigami
+import FerrousUi 1.0
+import "../components" as Components
+import "../logic/FormatUtils.js" as FormatUtils
+
+// Properties: what is known of a track, an album, an artist, a library
+// folder, the whole library or several selected items, read only, in a
+// window of its own, as Dolphin's Properties. The backend reads it off the
+// UI thread (PropertiesController); a busy indicator shows meanwhile.
+Components.DialogWindow {
+    id: root
+
+    required property var uiBridge
+    // The PropertiesController, or a stand-in without one.
+    required property var propertiesApi
+
+    readonly property bool loading: !!root.propertiesApi.loading
+    readonly property string kind: root.propertiesApi.kind || ""
+    readonly property string subject: root.propertiesApi.subject || ""
+    readonly property var details: root.propertiesApi.details || ({})
+    readonly property var queueRows: root.propertiesApi.queueRows || []
+    // The name the header shows: the row's, or the file's.
+    readonly property string itemName: {
+        const title = String(root.propertiesApi.title || "").trim()
+        if (title.length > 0) {
+            return title
+        }
+        if (root.subject === "library") {
+            return I18n.i18nc("@title the whole library", "Library")
+        }
+        const tags = root.details.tags || {}
+        return String(tags.title || root.details.fileName || "")
+    }
+    readonly property string failureText: root.kind === "track" && root.details.failure
+        ? root.failureMessage(root.details.failure.reason || "")
+        : ""
+    readonly property string failureDetail: root.kind === "track" && root.details.failure
+        ? String(root.details.failure.detail || "")
+        : ""
+    // The sections as they show, each a map of its `id`, its `title` and
+    // its `rows`, each a map of its `id`, `label` and `value`.
+    readonly property var sections: root.loading ? []
+        : root.kind === "track" ? root.trackSections(root.details, root.queueRows)
+        : root.kind === "set" ? root.setSections(root.details)
+        : []
+
+    objectName: "propertiesDialog"
+    title: {
+        if (root.subject === "library") {
+            return I18n.i18nc("@title:window", "Library Properties")
+        }
+        if (root.subject === "selection") {
+            return I18n.i18ncp("@title:window", "Properties for %1 Item", "Properties for %1 Items",
+                root.propertiesApi.itemCount || 0)
+        }
+        return root.itemName.length > 0
+            ? I18n.i18nc("@title:window %1 is a track, album, artist or folder", "Properties for %1", root.itemName)
+            : I18n.i18nc("@title:window", "Properties")
+    }
+    minimumWidth: Kirigami.Units.gridUnit * 24
+    minimumHeight: Kirigami.Units.gridUnit * 16
+    defaultWidth: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 30)
+    defaultHeight: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 34)
+
+    onClosed: root.propertiesApi.close()
+
+    // What the header says the item is.
+    function subjectText() {
+        switch (root.subject) {
+        case "track":
+            return I18n.i18nc("@info the kind of item whose properties show", "Track")
+        case "album":
+            return I18n.i18nc("@info the kind of item whose properties show", "Album")
+        case "section":
+            return I18n.i18nc("@info the kind of item whose properties show", "Album subfolder")
+        case "artist":
+            return I18n.i18nc("@info the kind of item whose properties show", "Artist")
+        case "root":
+            return I18n.i18nc("@info the kind of item whose properties show", "Library folder")
+        case "library":
+            return I18n.i18nc("@info the kind of item whose properties show", "The whole library")
+        case "selection":
+            return I18n.i18ncp("@info the kind of item whose properties show", "%1 selected item",
+                "%1 selected items", root.propertiesApi.itemCount || 0)
+        default:
+            return ""
+        }
+    }
+
+    function failureMessage(reason) {
+        switch (reason) {
+        case "missing":
+            return I18n.i18nc("@info", "The file does not exist.")
+        case "permission":
+            return I18n.i18nc("@info", "Ferrous is not allowed to read the file.")
+        case "folder":
+            return I18n.i18nc("@info", "This is a folder, not a file.")
+        default:
+            return I18n.i18nc("@info", "The file couldn’t be read as audio.")
+        }
+    }
+
+    function formatCount(count) {
+        return Number(count).toLocaleString(Qt.locale(), "f", 0)
+    }
+
+    function formatSize(bytes) {
+        const value = Number(bytes)
+        if (!isFinite(value) || value < 0) {
+            return ""
+        }
+        return Qt.locale().formattedDataSize(value, 1, Locale.DataSizeIecFormat)
+    }
+
+    // A file's size and its exact bytes, as Dolphin shows them.
+    function formatFileSize(bytes) {
+        const value = Number(bytes)
+        if (!isFinite(value) || value < 0) {
+            return ""
+        }
+        return I18n.i18ncp("@info file size, then its exact bytes", "%2 (%3 byte)", "%2 (%3 bytes)",
+            value, root.formatSize(value), root.formatCount(value))
+    }
+
+    function formatTime(seconds) {
+        const value = Number(seconds)
+        if (!isFinite(value) || value <= 0) {
+            return ""
+        }
+        return new Date(value * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)
+    }
+
+    // A length as the queue shows it: "3:25", "1:02:03".
+    function formatDuration(seconds) {
+        const value = Number(seconds)
+        if (!isFinite(value) || value < 0) {
+            return ""
+        }
+        const total = Math.round(value)
+        const hours = Math.floor(total / 3600)
+        const minutes = Math.floor((total % 3600) / 60)
+        const secs = total % 60
+        const two = function(n) { return n < 10 ? "0" + n : String(n) }
+        return hours > 0 ? hours + ":" + two(minutes) + ":" + two(secs) : minutes + ":" + two(secs)
+    }
+
+    function channelsText(channels) {
+        const value = Number(channels)
+        if (!isFinite(value) || value <= 0) {
+            return ""
+        }
+        if (value === 1) {
+            return I18n.i18nc("@info channel layout", "Mono")
+        }
+        if (value === 2) {
+            return I18n.i18nc("@info channel layout", "Stereo")
+        }
+        return I18n.i18ncp("@info number of audio channels", "%1 channel", "%1 channels", value)
+    }
+
+    // "3 of 9", "3", or nothing.
+    function numberOfText(number, total) {
+        const n = Number(number) || 0
+        const t = Number(total) || 0
+        if (n <= 0) {
+            return ""
+        }
+        return t > 0 ? I18n.i18nc("@info track or disc number of the album's", "%1 of %2", n, t) : String(n)
+    }
+
+    function peakText(peak) {
+        const value = Number(peak)
+        return isFinite(value) ? value.toLocaleString(Qt.locale(), "f", 6) : ""
+    }
+
+    // Rows with values only: what a file does not say is left out.
+    function rows(list) {
+        return list.filter(function(row) { return row.value !== undefined && String(row.value).length > 0 })
+    }
+
+    function trackSections(d, queueRows) {
+        const out = []
+        out.push({
+            id: "file",
+            title: I18n.i18nc("@title:group", "File"),
+            rows: [{ id: "path", label: I18n.i18nc("@label", "Location:"), value: String(d.path || "") }]
+                .concat(root.rows([
+                    { id: "size", label: I18n.i18nc("@label", "Size:"),
+                      value: d.sizeBytes !== undefined && d.sizeBytes !== null ? root.formatFileSize(d.sizeBytes) : "" },
+                    { id: "modified", label: I18n.i18nc("@label", "Modified:"), value: root.formatTime(d.modifiedSecs) }
+                ]))
+        })
+        if (!d.failure) {
+            out.push({
+                id: "audio",
+                title: I18n.i18nc("@title:group", "Audio"),
+                rows: root.rows([
+                    { id: "format", label: I18n.i18nc("@label", "Format:"), value: String(d.format || "") },
+                    { id: "length", label: I18n.i18nc("@label", "Length:"),
+                      value: d.durationSecs ? root.formatDuration(d.durationSecs) : "" },
+                    { id: "sampleRate", label: I18n.i18nc("@label", "Sample rate:"),
+                      value: FormatUtils.formatSampleRateText(d.sampleRateHz) },
+                    { id: "bitDepth", label: I18n.i18nc("@label", "Bit depth:"),
+                      value: d.bitDepth ? I18n.i18nc("@info bit depth", "%1-bit", d.bitDepth) : "" },
+                    { id: "channels", label: I18n.i18nc("@label", "Channels:"), value: root.channelsText(d.channels) },
+                    { id: "bitrate", label: I18n.i18nc("@label", "Bitrate:"),
+                      value: d.bitrateKbps ? I18n.i18nc("@info bitrate", "%1 kbps", d.bitrateKbps) : "" }
+                ])
+            })
+            const t = d.tags || {}
+            const tagRows = root.rows([
+                { id: "title", label: I18n.i18nc("@label", "Title:"), value: t.title || "" },
+                { id: "artist", label: I18n.i18nc("@label", "Artist:"), value: t.artist || "" },
+                { id: "album", label: I18n.i18nc("@label", "Album:"), value: t.album || "" },
+                { id: "albumArtist", label: I18n.i18nc("@label", "Album artist:"), value: t.albumArtist || "" },
+                { id: "genre", label: I18n.i18nc("@label", "Genre:"), value: t.genre || "" },
+                { id: "composer", label: I18n.i18nc("@label", "Composer:"), value: t.composer || "" },
+                { id: "year", label: I18n.i18nc("@label", "Year:"), value: t.year ? String(t.year) : "" },
+                { id: "trackNumber", label: I18n.i18nc("@label", "Track:"),
+                  value: root.numberOfText(t.trackNumber, t.trackTotal) },
+                { id: "discNumber", label: I18n.i18nc("@label", "Disc:"),
+                  value: root.numberOfText(t.discNumber, t.discTotal) },
+                { id: "comment", label: I18n.i18nc("@label", "Comment:"), value: t.comment || "" }
+            ])
+            out.push({
+                id: "tags",
+                title: I18n.i18nc("@title:group", "Tags"),
+                rows: tagRows.length > 0 ? tagRows
+                    : [{ id: "noTags", label: "", value: I18n.i18nc("@info", "The file has no tags.") }]
+            })
+            const g = d.replayGain || {}
+            const gainRows = root.rows([
+                { id: "trackGain", label: I18n.i18nc("@label", "Track gain:"),
+                  value: g.trackGain !== undefined && g.trackGain !== null ? FormatUtils.formatGainDb(g.trackGain) : "" },
+                { id: "trackPeak", label: I18n.i18nc("@label", "Track peak:"),
+                  value: g.trackPeak !== undefined && g.trackPeak !== null ? root.peakText(g.trackPeak) : "" },
+                { id: "albumGain", label: I18n.i18nc("@label", "Album gain:"),
+                  value: g.albumGain !== undefined && g.albumGain !== null ? FormatUtils.formatGainDb(g.albumGain) : "" },
+                { id: "albumPeak", label: I18n.i18nc("@label", "Album peak:"),
+                  value: g.albumPeak !== undefined && g.albumPeak !== null ? root.peakText(g.albumPeak) : "" }
+            ])
+            out.push({
+                id: "replayGain",
+                title: I18n.i18nc("@title:group", "ReplayGain"),
+                rows: gainRows.length > 0 ? gainRows
+                    : [{ id: "noReplayGain", label: "", value: I18n.i18nc("@info", "The file has no ReplayGain tags.") }]
+            })
+            const pictures = Number(d.embeddedPictures) || 0
+            out.push({
+                id: "art",
+                title: I18n.i18nc("@title:group", "Embedded Art"),
+                rows: [{ id: "embeddedArt", label: "",
+                         value: pictures > 0
+                            ? I18n.i18ncp("@info", "The file holds %1 picture.", "The file holds %1 pictures.", pictures)
+                            : I18n.i18nc("@info", "The file holds no pictures.") }]
+            })
+        }
+        let libraryText
+        if (d.inLibrary === true) {
+            libraryText = I18n.i18nc("@info %1 is a library folder", "In the library folder %1", d.libraryFolder || "")
+        } else if (d.inLibrary === false) {
+            libraryText = I18n.i18nc("@info", "Not in the library")
+        } else {
+            libraryText = I18n.i18nc("@info %1 is why the library could not be read",
+                "Not known: %1", d.libraryError || "")
+        }
+        const rowNumbers = queueRows.map(function(row) { return root.formatCount(row) })
+        out.push({
+            id: "library",
+            title: I18n.i18nc("@title:group", "Library and Queue"),
+            rows: [
+                { id: "inLibrary", label: I18n.i18nc("@label", "Library:"), value: libraryText },
+                { id: "queueRows", label: I18n.i18nc("@label", "In the queue:"),
+                  value: rowNumbers.length > 0
+                    ? I18n.i18ncp("@info %2 is a list of row numbers", "Row %2", "Rows %2",
+                        rowNumbers.length, rowNumbers.join(I18n.i18nc("@info list separator", ", ")))
+                    : I18n.i18nc("@info", "Not in the queue") }
+            ]
+        })
+        return out
+    }
+
+    function setSections(d) {
+        const out = []
+        const albumLike = root.subject === "album" || root.subject === "section"
+        const folders = (d.folders || []).slice()
+        const folderRows = []
+        if (root.subject !== "library") {
+            for (let i = 0; i < folders.length; ++i) {
+                folderRows.push({ id: "folder", path: folders[i],
+                    label: i === 0 ? I18n.i18ncp("@label the folders the items are in", "Folder:", "Folders:", d.folderCount || folders.length) : "",
+                    value: folders[i] })
+            }
+            const more = (d.folderCount || 0) - folders.length
+            if (more > 0) {
+                folderRows.push({ id: "moreFolders", label: "",
+                    value: I18n.i18ncp("@info", "and %1 more folder", "and %1 more folders", more) })
+            }
+        }
+        const trackCount = Number(d.trackCount) || 0
+        const outside = Number(d.outsideLibrary) || 0
+        const firstYear = Number(d.firstYear) || 0
+        const lastYear = Number(d.lastYear) || 0
+        const contents = folderRows.concat(root.rows([
+            { id: "tracks", label: I18n.i18nc("@label", "Tracks:"),
+              value: outside > 0
+                ? I18n.i18ncp("@info %2 is the tracks, %3 those not in the library",
+                    "%2 (%3 not in the library)", "%2 (%3 not in the library)", outside,
+                    root.formatCount(trackCount), root.formatCount(outside))
+                : root.formatCount(trackCount) },
+            { id: "artists", label: I18n.i18nc("@label", "Artists:"),
+              value: albumLike ? "" : root.formatCount(d.artistCount || 0) },
+            { id: "albums", label: I18n.i18nc("@label", "Albums:"),
+              value: albumLike ? "" : root.formatCount(d.albumCount || 0) },
+            { id: "years", label: I18n.i18nc("@label", "Year:"),
+              value: firstYear <= 0 ? ""
+                : firstYear === lastYear ? String(firstYear)
+                : I18n.i18nc("@info a range of years", "%1–%2", String(firstYear), String(lastYear)) }
+        ]))
+        out.push({ id: "contents", title: I18n.i18nc("@title:group", "Contents"), rows: contents })
+
+        const withoutLength = Number(d.tracksWithoutDuration) || 0
+        out.push({
+            id: "totals",
+            title: I18n.i18nc("@title:group", "Totals"),
+            rows: [
+                { id: "length", label: I18n.i18nc("@label", "Length:"),
+                  value: withoutLength > 0
+                    ? I18n.i18ncp("@info %2 is the total length", "%2 (%1 track of unknown length)",
+                        "%2 (%1 tracks of unknown length)", withoutLength, root.formatDuration(d.durationSecs || 0))
+                    : root.formatDuration(d.durationSecs || 0) },
+                { id: "size", label: I18n.i18nc("@label", "Size:"), value: root.formatSize(d.sizeBytes || 0) }
+            ]
+        })
+
+        if (d.formats) {
+            const formatRows = []
+            for (let i = 0; i < d.formats.length; ++i) {
+                const format = d.formats[i]
+                const parts = [String(format.format || I18n.i18nc("@info", "Unknown format"))]
+                const resolution = FormatUtils.formatBitDepthSampleRateText(format.bitDepth, format.sampleRateHz)
+                if (resolution.length > 0) {
+                    parts.push(resolution)
+                }
+                formatRows.push({ id: "format",
+                    label: i === 0 ? I18n.i18ncp("@label the formats of the files", "Format:", "Formats:", d.formats.length) : "",
+                    value: I18n.i18ncp("@info %2 is a format, %1 its tracks", "%2: %1 track", "%2: %1 tracks",
+                        format.tracks, parts.join(" · ")) })
+            }
+            const gained = Number(d.tracksWithAlbumGain) || 0
+            const read = d.formats.reduce(function(sum, format) { return sum + (Number(format.tracks) || 0) }, 0)
+            // Of the files that could be read: one that could not may
+            // have a gain or not.
+            const someUnread = (Number(d.unreadableCount) || 0) > 0
+            formatRows.push({ id: "albumGain", label: I18n.i18nc("@label", "Album gain:"),
+                value: read === 0 ? ""
+                    : someUnread ? I18n.i18ncp("@info", "%1 of %2 readable tracks has one",
+                        "%1 of %2 readable tracks have one", gained, read)
+                    : gained === read ? I18n.i18nc("@info", "Every track has one")
+                    : gained === 0 ? I18n.i18nc("@info", "No track has one")
+                    : I18n.i18ncp("@info", "%1 of %2 tracks has one", "%1 of %2 tracks have one", gained, read) })
+            out.push({ id: "formats", title: I18n.i18nc("@title:group", "Files"), rows: root.rows(formatRows) })
+        }
+
+        const roots = d.roots || []
+        if (roots.length > 0) {
+            // A folder scanned before Ferrous kept the time has none.
+            const scannedText = function(entry) {
+                return entry.lastScannedAt ? root.formatTime(entry.lastScannedAt)
+                    : I18n.i18nc("@info a library folder's last scan time that is not known", "Unknown")
+            }
+            const scanRows = []
+            if (root.subject === "root") {
+                // The folder is named above.
+                scanRows.push({ id: "lastScanned", label: I18n.i18nc("@label", "Last scanned:"),
+                    value: scannedText(roots[0]) })
+            } else {
+                // Each folder by its name and path, which tells apart two
+                // of one name, and when it was last scanned.
+                for (let i = 0; i < roots.length; ++i) {
+                    const entry = roots[i]
+                    const path = String(entry.path || "")
+                    const name = String(entry.name || "").trim()
+                    scanRows.push({ id: "lastScanned", path: path, value: path,
+                        label: I18n.i18nc("@label %1 is a library folder's name", "%1:",
+                            name.length > 0 ? name : FormatUtils.basenameFromPath(path)),
+                        detail: I18n.i18nc("@info %1 is when the library folder was last scanned",
+                            "Last scanned: %1", scannedText(entry)) })
+                }
+            }
+            out.push({
+                id: "scans",
+                title: root.subject === "root" ? I18n.i18nc("@title:group", "Scanning")
+                    : I18n.i18nc("@title:group", "Library Folders"),
+                rows: scanRows
+            })
+        }
+
+        const unreadable = d.unreadable || []
+        if (unreadable.length > 0) {
+            const unreadableRows = []
+            for (let i = 0; i < unreadable.length; ++i) {
+                unreadableRows.push({ id: "unreadable", path: unreadable[i].path,
+                    label: "", value: unreadable[i].path,
+                    detail: root.failureMessage(unreadable[i].reason || "") })
+            }
+            const more = (d.unreadableCount || 0) - unreadable.length
+            if (more > 0) {
+                unreadableRows.push({ id: "moreUnreadable", label: "",
+                    value: I18n.i18ncp("@info", "and %1 more file", "and %1 more files", more) })
+            }
+            out.push({
+                id: "unreadable",
+                title: I18n.i18ncp("@title:group", "%1 File Couldn’t Be Read", "%1 Files Couldn’t Be Read",
+                    d.unreadableCount || unreadable.length),
+                rows: unreadableRows
+            })
+        }
+        return out
+    }
+
+    footer: Components.DialogButtons {
+        primary: propertiesCloseButton
+        Button {
+            id: propertiesCloseButton
+            objectName: "propertiesCloseButton"
+            text: I18n.i18nc("@action:button", "Close")
+            icon.name: "window-close"
+            DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            onClicked: root.reject()
+        }
+    }
+
+    ScrollView {
+        id: propertiesScroll
+        objectName: "propertiesScroll"
+        anchors.fill: parent
+        anchors.topMargin: root.contentPadding
+        anchors.leftMargin: root.contentPadding
+        anchors.bottomMargin: Kirigami.Units.largeSpacing
+        contentWidth: availableWidth
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        // The text keeps clear of the scroll bar, which shows at the
+        // window's edge.
+        rightPadding: root.contentPadding
+
+        ColumnLayout {
+            id: propertiesContent
+            width: propertiesScroll.availableWidth
+            spacing: Kirigami.Units.largeSpacing
+
+            // What the properties are of: its name, and what it is.
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+
+                Label {
+                    objectName: "propertiesItemName"
+                    Layout.fillWidth: true
+                    text: root.subject === "selection" ? root.subjectText() : root.itemName
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    font.weight: Font.DemiBold
+                    font.pointSize: root.uiPalette.baseFont.pointSize * 1.2
+                    color: root.uiPalette.text
+                }
+                Label {
+                    objectName: "propertiesItemKind"
+                    Layout.fillWidth: true
+                    visible: root.subject !== "selection" && text.length > 0
+                    text: root.subjectText()
+                    textFormat: Text.PlainText
+                    color: root.uiPalette.textSecondary
+                }
+            }
+
+            RowLayout {
+                objectName: "propertiesLoading"
+                visible: root.loading
+                spacing: Kirigami.Units.largeSpacing
+                BusyIndicator {
+                    running: root.loading && root.visible
+                    Layout.preferredWidth: Kirigami.Units.iconSizes.medium
+                    Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                }
+                Label {
+                    text: I18n.i18nc("@info:status", "Reading the details…")
+                    textFormat: Text.PlainText
+                    color: root.uiPalette.textSecondary
+                }
+            }
+
+            // A file that could not be read, or a library that could not:
+            // what went wrong, then the system's or the backend's words for
+            // it in the small font and secondary ink, as Ferrous's other
+            // failures show them.
+            RowLayout {
+                id: failureRow
+                objectName: "propertiesFailure"
+                readonly property string causeText: root.kind === "error"
+                    ? I18n.i18nc("@info", "The details couldn’t be read.")
+                    : root.failureText
+                readonly property string detailText: root.kind === "error"
+                    ? String(root.propertiesApi.errorText || "")
+                    : root.failureDetail
+                // The whole message, as assistive technology reads it.
+                readonly property string message: [failureRow.causeText, failureRow.detailText]
+                    .filter(function(part) { return part.length > 0 }).join("\n")
+                Layout.fillWidth: true
+                visible: !root.loading && failureRow.causeText.length > 0
+                spacing: Kirigami.Units.largeSpacing
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: failureRow.message
+
+                Kirigami.Icon {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.preferredWidth: Kirigami.Units.iconSizes.medium
+                    Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                    source: "dialog-error"
+                    Accessible.ignored: true
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: root.uiPalette.scaledSize(4)
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: failureRow.causeText
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: root.uiPalette.text
+                    }
+
+                    Components.MessageLabel {
+                        Layout.fillWidth: true
+                        visible: failureRow.detailText.length > 0
+                        message: failureRow.detailText
+                        font.pointSize: root.uiPalette.smallPointSize
+                        color: root.uiPalette.textSecondary
+                    }
+                }
+            }
+
+            Repeater {
+                model: root.sections
+
+                delegate: ColumnLayout {
+                    id: section
+                    required property var modelData
+                    objectName: "propertiesSection_" + section.modelData.id
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
+
+                    Label {
+                        objectName: "propertiesSectionTitle"
+                        Layout.fillWidth: true
+                        Layout.topMargin: Kirigami.Units.smallSpacing
+                        text: section.modelData.title
+                        textFormat: Text.PlainText
+                        font.weight: Font.DemiBold
+                        color: root.uiPalette.text
+                        Accessible.role: Accessible.Heading
+                    }
+
+                    // Each row: its label, right-aligned in a column as wide
+                    // as the widest of every section, and its value.
+                    Repeater {
+                        model: section.modelData.rows
+
+                        delegate: RowLayout {
+                            id: propertyRow
+                            required property var modelData
+                            objectName: "propertiesRow_" + propertyRow.modelData.id
+                            readonly property string valueText: String(propertyRow.modelData.value || "")
+                            Layout.fillWidth: true
+                            spacing: Kirigami.Units.largeSpacing
+
+                            Label {
+                                objectName: "propertiesRowLabel"
+                                Layout.preferredWidth: labelColumn.width
+                                // Beside the path's line, which its button
+                                // makes taller; at the first line of a
+                                // value that wraps.
+                                Layout.alignment: propertyRow.modelData.id === "path" ? Qt.AlignVCenter : Qt.AlignTop
+                                horizontalAlignment: Text.AlignRight
+                                text: propertyRow.modelData.label || ""
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                                color: root.uiPalette.textSecondary
+                                Accessible.ignored: text.length === 0
+                            }
+
+                            // A path: one line, cut in the middle, and the
+                            // button that shows the file in its folder.
+                            RowLayout {
+                                visible: propertyRow.modelData.id === "path"
+                                Layout.fillWidth: true
+                                spacing: Kirigami.Units.smallSpacing
+                                Components.PathLabel {
+                                    objectName: "propertiesPath"
+                                    Layout.fillWidth: true
+                                    path: propertyRow.modelData.id === "path" ? propertyRow.valueText : ""
+                                    color: root.uiPalette.text
+                                }
+                                Button {
+                                    objectName: "propertiesOpenFolderButton"
+                                    text: I18n.i18nc("@action:button", "Open Containing Folder")
+                                    icon.name: "folder-open"
+                                    enabled: propertyRow.valueText.length > 0
+                                    onClicked: root.uiBridge.openContainingFolder(propertyRow.valueText)
+                                }
+                            }
+
+                            Components.PathLabel {
+                                visible: propertyRow.modelData.path !== undefined && propertyRow.modelData.id !== "path"
+                                    && !propertyRow.modelData.detail
+                                Layout.fillWidth: true
+                                path: visible ? propertyRow.valueText : ""
+                                color: root.uiPalette.text
+                            }
+
+                            ColumnLayout {
+                                visible: !!propertyRow.modelData.detail
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Components.PathLabel {
+                                    Layout.fillWidth: true
+                                    path: propertyRow.modelData.detail ? propertyRow.valueText : ""
+                                    color: root.uiPalette.text
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: propertyRow.modelData.detail || ""
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    color: root.uiPalette.textSecondary
+                                }
+                            }
+
+                            Label {
+                                objectName: "propertiesRowValue"
+                                visible: propertyRow.modelData.path === undefined && propertyRow.modelData.id !== "path"
+                                Layout.fillWidth: true
+                                text: propertyRow.valueText
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                color: root.uiPalette.text
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The labels' column: as wide as the widest label of the sections.
+    Item {
+        id: labelColumn
+        visible: false
+        width: {
+            let widest = Kirigami.Units.gridUnit * 5
+            for (let s = 0; s < root.sections.length; ++s) {
+                const rows = root.sections[s].rows
+                for (let r = 0; r < rows.length; ++r) {
+                    widest = Math.max(widest, labelMetrics.advanceWidth(String(rows[r].label || "")))
+                }
+            }
+            return Math.ceil(Math.min(widest, Kirigami.Units.gridUnit * 12))
+        }
+        FontMetrics {
+            id: labelMetrics
+            font: root.uiPalette.baseFont
+        }
+    }
+}

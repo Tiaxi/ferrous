@@ -34,6 +34,7 @@
 #include "Localization.h"
 #include "MprisController.h"
 #include "QmlTypes.h"
+#include "PropertiesController.h"
 #include "TagEditorController.h"
 #include "WindowActivation.h"
 #include "WindowPresence.h"
@@ -134,12 +135,14 @@ int main(int argc, char *argv[]) {
     DisplaySleepInhibitor displaySleepInhibitor;
     LibraryTreeModel libraryModel;
     TagEditorController tagEditor(&bridge);
+    PropertiesController itemProperties(&bridge);
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("covers"), new CoverImageProvider);
     registerFerrousQmlTypes();
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
     engine.rootContext()->setContextProperty(QStringLiteral("libraryModel"), &libraryModel);
     engine.rootContext()->setContextProperty(QStringLiteral("tagEditor"), &tagEditor);
+    engine.rootContext()->setContextProperty(QStringLiteral("itemProperties"), &itemProperties);
     engine.rootContext()->setContextProperty(
         QStringLiteral("displaySleepInhibitor"),
         &displaySleepInhibitor);

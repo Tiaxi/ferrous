@@ -24,6 +24,7 @@ mod panic_guard;
 mod paths;
 pub mod playback;
 mod profile_logging;
+mod properties;
 mod raw_audio;
 mod safe_save;
 pub mod save_cause;
