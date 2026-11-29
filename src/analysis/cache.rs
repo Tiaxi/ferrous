@@ -23,12 +23,23 @@ pub(super) const PERSISTENT_WAVEFORM_CACHE_PRUNE_INTERVAL: usize = 24;
 // decodes at the stream's own rate, where earlier versions resampled it to
 // 44.1 kHz. Version 6 reads a FLAC file to the end of its last frame when
 // tags follow it, where earlier versions dropped that frame and could save
-// the short waveform as complete; see `is_current_format`.
-const WAVEFORM_CACHE_FORMAT_VERSION: i64 = 6;
+// the short waveform as complete. Version 7 reads with Symphonia only a
+// file that starts with the marker of its format, where earlier versions
+// read a WavPack file as the WAV header it keeps, and could read any file
+// as the format of a marker its data held; see `is_current_format`.
+const WAVEFORM_CACHE_FORMAT_VERSION: i64 = 7;
+
+/// The extensions of the formats Symphonia has a reader for in this build;
+/// see `Cargo.toml`.
+const SYMPHONIA_EXTENSIONS: [&str; 23] = [
+    "aac", "aif", "aifc", "aiff", "flac", "m4a", "m4b", "m4p", "m4r", "m4v", "mov", "mp1", "mp2",
+    "mp3", "mp4", "oga", "ogg", "ogm", "ogv", "ogx", "spx", "wav", "wave",
+];
 
 /// Whether a waveform of `path` saved in format `version` is that of the
 /// current one. Each version since 3 changed only the waveforms of some
 /// files, and keeps those of the others, as far as the extension tells:
+/// version 7 those of files that may have been read as another format,
 /// version 6 those of FLAC files, and versions 4 and 5 those that
 /// `GStreamer` decodes. Those are raw AC3 and DTS files, and Opus, which
 /// Symphonia cannot read; the resampled overview of another file that only
@@ -36,14 +47,28 @@ const WAVEFORM_CACHE_FORMAT_VERSION: i64 = 6;
 ///
 /// A FLAC file has its waveform decoded again once, the next time it is
 /// played, though only those with tags after the audio change: a saved
-/// waveform does not tell which file had them.
+/// waveform does not tell which file had them. So has a file of a format
+/// Symphonia doesn't read, such as `WavPack`, though only some were misread.
 fn is_current_format(version: i64, path: &Path) -> bool {
     match version {
         WAVEFORM_CACHE_FORMAT_VERSION => true,
-        5 => !is_flac(path),
-        3 | 4 => !is_flac(path) && !gstreamer_decodes(path),
+        6 => !may_have_been_misread(path),
+        5 => !is_flac(path) && !may_have_been_misread(path),
+        3 | 4 => !is_flac(path) && !gstreamer_decodes(path) && !may_have_been_misread(path),
         _ => false,
     }
+}
+
+/// Whether a version before 7 may have read `path` as a format it isn't, as
+/// far as its extension tells: if it is neither of a format Symphonia reads
+/// nor one that Symphonia was never asked to read.
+fn may_have_been_misread(path: &Path) -> bool {
+    !gstreamer_decodes(path)
+        && !path.extension().is_some_and(|extension| {
+            SYMPHONIA_EXTENSIONS
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
 }
 
 /// Whether `path` is that of a FLAC file, as far as its extension tells.
@@ -463,19 +488,25 @@ mod tests {
             modified_nanos: 0,
             file_id: None,
         };
-        // Whether the waveform of each file is kept from versions 3, 4
-        // and 5.
+        // Whether the waveform of each file is kept from versions 3, 4, 5
+        // and 6.
         for (name, kept) in [
-            ("a.flac", [false, false, false]),
-            ("A.FLAC", [false, false, false]),
-            ("b.mp3", [true, true, true]),
-            ("b.wav", [true, true, true]),
-            ("c.dts", [false, false, true]),
-            ("d.DTS", [false, false, true]),
-            ("e.ac3", [false, false, true]),
-            ("f.Opus", [false, false, true]),
+            ("a.flac", [false, false, false, true]),
+            ("A.FLAC", [false, false, false, true]),
+            ("b.mp3", [true, true, true, true]),
+            ("b.wav", [true, true, true, true]),
+            ("b.M4A", [true, true, true, true]),
+            ("c.dts", [false, false, true, true]),
+            ("d.DTS", [false, false, true, true]),
+            ("e.ac3", [false, false, true, true]),
+            ("f.Opus", [false, false, true, true]),
+            // Symphonia may have taken these for another format.
+            ("g.wv", [false, false, false, false]),
+            ("h.APE", [false, false, false, false]),
+            ("i.wma", [false, false, false, false]),
+            ("no-extension", [false, false, false, false]),
         ] {
-            for (version, kept) in [3, 4, 5].into_iter().zip(kept) {
+            for (version, kept) in [3, 4, 5, 6].into_iter().zip(kept) {
                 let path = Path::new(name);
                 persist_waveform_to_db(&conn, path, stamp, &[0.5], 1.0).expect("save");
                 assert!(
