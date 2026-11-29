@@ -1949,6 +1949,8 @@ mod channel_mix;
 #[cfg(feature = "gst")]
 mod collection_order;
 #[cfg(feature = "gst")]
+mod file_gain_tags;
+#[cfg(feature = "gst")]
 pub(crate) mod file_source;
 #[cfg(all(test, feature = "gst"))]
 mod gain_fixtures;
@@ -1963,6 +1965,8 @@ mod queue;
 mod seek_locate;
 #[cfg(feature = "gst")]
 pub(crate) mod source_activation;
+#[cfg(feature = "gst")]
+mod source_gain_tags;
 #[cfg(feature = "gst")]
 mod stream_volume;
 

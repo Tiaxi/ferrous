@@ -48,7 +48,7 @@ pub(crate) fn connect(playbin: &gst::Element) {
 
 /// The `parsebin` of a `urisourcebin` that a `deep-element-added` signal
 /// with `values` reports, if it reports one.
-fn source_parsebin(values: &[glib::Value]) -> Option<gst::Element> {
+pub(super) fn source_parsebin(values: &[glib::Value]) -> Option<gst::Element> {
     let bin = values.get(1)?.get::<gst::Bin>().ok()?;
     let element = values.get(2)?.get::<gst::Element>().ok()?;
     let factory_is = |element: &gst::Element, name: &str| {

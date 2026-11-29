@@ -3308,6 +3308,9 @@ fn start_gst_engine(
     // sync-aligned audio.  Without this, the parser must scan for sync
     // words through garbage data, causing gaps during gapless transitions.
     install_raw_surround_source_probe(&playbin);
+    // That stripped tag holds the gains of a raw AC3/DTS file, and
+    // `wavparse` skips a WAV file's: send them with the stream.
+    super::source_gain_tags::connect(&playbin);
     prepare_and_report_ac3_frames(&playbin);
     // Accurate seeks in a raw AC3 file read from the second before their
     // target rather than from the last frame played.
@@ -5977,6 +5980,32 @@ mod gst_integration_tests {
     /// bin with `stage` to a fake sink, and tell what each stream sent the
     /// sink.
     fn play_twice_through_the_output(path: &Path, stage: &Arc<GainStage>) -> Vec<OutputStream> {
+        play_twice_through(path, stage, |_| {})
+    }
+
+    /// [`play_twice_through_the_output`] with the sources the engine reads
+    /// with, raw surround files filtered as the engine filters them, and
+    /// the gain tags that `GStreamer` leaves out sent with the streams if
+    /// `send_file_gain_tags`.
+    fn play_twice_as_the_engine(
+        path: &Path,
+        stage: &Arc<GainStage>,
+        send_file_gain_tags: bool,
+    ) -> Vec<OutputStream> {
+        play_twice_through(path, stage, |playbin| {
+            configure_raw_surround_decoding();
+            install_raw_surround_source_probe(playbin);
+            if send_file_gain_tags {
+                super::super::source_gain_tags::connect(playbin);
+            }
+        })
+    }
+
+    fn play_twice_through(
+        path: &Path,
+        stage: &Arc<GainStage>,
+        configure: impl FnOnce(&gst::Element),
+    ) -> Vec<OutputStream> {
         gst::init().unwrap();
         let (analysis_tx, _analysis_rx) = unbounded();
         let sink = gst::ElementFactory::make("fakesink")
@@ -6011,23 +6040,26 @@ mod gst_integration_tests {
         );
         let output = build_audio_output_bin(analysis_tx, &Arc::default(), stage, &sink).unwrap();
         let playbin = gst::ElementFactory::make("playbin3").build().unwrap();
+        let activation = SourceActivation::connect(&playbin);
+        configure(&playbin);
         playbin.set_property("audio-sink", &output);
         let uri = file_uri(path).unwrap();
         playbin.set_property("uri", &uri);
         let again = std::sync::atomic::AtomicBool::new(true);
+        let handover = Arc::clone(&activation);
         playbin.connect("about-to-finish", false, move |values| {
             if again.swap(false, Ordering::SeqCst) {
                 let playbin = values[0].get::<gst::Element>().unwrap();
-                playbin.set_property("uri", &uri);
+                handover.hand_over(|| playbin.set_property("uri", &uri));
             }
             None
         });
-        playbin.set_state(gst::State::Playing).unwrap();
+        activation.set_state(&playbin, gst::State::Playing).unwrap();
         let message = playbin.bus().unwrap().timed_pop_filtered(
             gst::ClockTime::from_seconds(30),
             &[gst::MessageType::Eos, gst::MessageType::Error],
         );
-        playbin.set_state(gst::State::Null).unwrap();
+        activation.set_state(&playbin, gst::State::Null).unwrap();
         assert!(
             matches!(
                 message.as_ref().map(|message| message.view()),
@@ -6043,8 +6075,9 @@ mod gst_integration_tests {
     /// Each format's demuxer or decoder sends the file's gain tags with its
     /// stream, before its audio, and again when the same file plays again:
     /// what the gain stage applies, also for Repeat-One. WAV files are the
-    /// exception, as `wavparse` leaves out their ID3 tags, so they play at
-    /// the gain for untagged files.
+    /// exception, as `wavparse` leaves out their ID3 tags; the engine sends
+    /// those itself (see
+    /// `the_engine_sends_the_gain_tags_that_gstreamer_leaves_out_before_the_audio`).
     #[test]
     fn gain_tags_reach_the_output_before_the_audio_also_when_the_file_plays_again() {
         use crate::playback::gain_fixtures::{
@@ -6121,6 +6154,95 @@ mod gst_integration_tests {
                 "{}: {applied:?}",
                 path.display()
             );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The gain tags of a raw AC3 or DTS file, in its appended `APEv2` tag
+    /// that the engine's source hides from the parser, and of a WAV file,
+    /// in the ID3 chunk that `wavparse` skips, reach the output with the
+    /// stream before its audio, and again when the file plays again, as
+    /// Repeat-One plays it. Without `source_gain_tags` they don't.
+    #[test]
+    fn the_engine_sends_the_gain_tags_that_gstreamer_leaves_out_before_the_audio() {
+        use crate::playback::gain_fixtures::Encoding;
+        use crate::playback::gain_fixtures::{encode, replay_gain_items, wav_bytes, write_tag};
+        use lofty::tag::TagType;
+
+        gst::init().unwrap();
+        for element in ["ac3parse", "dcaparse", "avdec_dca"] {
+            assert!(
+                gst::ElementFactory::find(element).is_some(),
+                "install the GStreamer good and libav plugins: missing {element}"
+            );
+        }
+        let dir =
+            std::env::temp_dir().join(format!("ferrous-file-gain-tags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let apev2 = crate::raw_audio::build_test_apev2_tag(
+            &[
+                ("Title", "Tone"),
+                ("REPLAYGAIN_TRACK_GAIN", "-6.40 dB"),
+                ("REPLAYGAIN_TRACK_PEAK", "0.500000"),
+                ("REPLAYGAIN_ALBUM_GAIN", "-3.00 dB"),
+                ("REPLAYGAIN_ALBUM_PEAK", "0.600000"),
+            ],
+            true,
+        );
+        let raw_surround = |name: &str, stream: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, [stream, &apev2].concat()).unwrap();
+            path
+        };
+        let samples: Vec<i32> = (0..48_000)
+            .map(|frame| (frame % 40) * 400 - 8_000)
+            .collect();
+        let wav = encode(
+            &dir,
+            "a.wav",
+            &wav_bytes(48_000, 16, &samples),
+            Encoding::Wav,
+        );
+        write_tag(
+            &wav,
+            TagType::Id3v2,
+            &replay_gain_items("-6.40 dB", "0.500000", "-3.00 dB", "0.600000"),
+        );
+        let all = GainTags {
+            track_gain: Some(-6.4),
+            track_peak: Some(0.5),
+            album_gain: Some(-3.0),
+            album_peak: Some(0.6),
+        };
+        let cases = [
+            raw_surround("a.ac3", crate::raw_audio::TEST_AC3),
+            raw_surround("a.dts", &crate::raw_audio::TEST_DTS.repeat(2)),
+            wav,
+        ];
+        for path in cases {
+            for send in [true, false] {
+                let stage = GainStage::new();
+                stage.set_settings(super::super::ReplayGainSettings {
+                    mode: super::super::ReplayGainMode::Album,
+                    untagged_db: -9.0,
+                    ..Default::default()
+                });
+                let streams = play_twice_as_the_engine(&path, &stage, send);
+                let what = format!("{}, sent: {send}", path.display());
+                assert_eq!(streams.len(), 2, "{what}: {streams:?}");
+                let expected = if send { all } else { GainTags::default() };
+                for stream in &streams {
+                    assert!(stream.buffers > 0, "{what}: {streams:?}");
+                    assert_eq!(stream.tags, expected, "{what}");
+                }
+                let applied = stage.output().applied.unwrap();
+                let expected_db = if send { -3.0 } else { -9.0 };
+                assert!(
+                    (applied.gain_db - expected_db).abs() < 1e-9,
+                    "{what}: {applied:?}"
+                );
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -15979,6 +16101,191 @@ mod engine_tests {
             );
             // The track played to its end: it reports no gain stopped.
             assert_eq!(engine.snapshot.replay_gain, None);
+        }
+
+        /// The gain tags of the files whose streams `GStreamer` sends
+        /// without them, which the engine sends itself.
+        mod file_gain_tags {
+            use super::*;
+
+            /// The track and album gain of the tagged files.
+            const TRACK_DB: f64 = -6.02;
+            const ALBUM_DB: f64 = -12.04;
+
+            /// The `APEv2` tag with the gains, which a tagger appends to a
+            /// raw AC3 or DTS file.
+            fn apev2_gains() -> Vec<u8> {
+                crate::raw_audio::build_test_apev2_tag(
+                    &[
+                        ("Title", "Tone"),
+                        ("REPLAYGAIN_TRACK_GAIN", "-6.02 dB"),
+                        ("REPLAYGAIN_ALBUM_GAIN", "-12.04 dB"),
+                    ],
+                    true,
+                )
+            }
+
+            impl Fixtures {
+                /// `stream`, a raw AC3 or DTS stream, as the file `name`,
+                /// with the gains in an appended tag if `tagged`.
+                fn raw_surround(&self, name: &str, stream: &[u8], tagged: bool) -> PathBuf {
+                    let path = self.dir.join(name);
+                    let tag = if tagged { apev2_gains() } else { Vec::new() };
+                    std::fs::write(&path, [stream, &tag].concat()).unwrap();
+                    path
+                }
+            }
+
+            fn require_libav() {
+                gst::init().unwrap();
+                for element in ["ac3parse", "dcaparse", "avdec_dca"] {
+                    assert!(
+                        gst::ElementFactory::find(element).is_some(),
+                        "install the GStreamer good and libav plugins: missing {element}"
+                    );
+                }
+            }
+
+            /// Play `lead`, without gain tags, and gaplessly after it
+            /// `tagged`, with `settings` that give an untagged file 0 dB.
+            /// Returns the engine and the buffers of each track that
+            /// reached the output, after checking that the engine reported
+            /// `tagged`'s gain `db` from `source` with its track.
+            fn play_gaplessly_into(
+                lead: PathBuf,
+                tagged: PathBuf,
+                mode: ReplayGainMode,
+                source: GainSource,
+                db: f64,
+            ) -> (Vec<OutputBuffer>, Vec<OutputBuffer>) {
+                let (mut engine, output) = start_recording(TestOutput::Fake);
+                engine.send(PlaybackCommand::SetReplayGain(settings(mode, 0.0, 0.0)));
+                engine.send(PlaybackCommand::LoadQueue(vec![lead, tagged.clone()]));
+                engine.send(PlaybackCommand::Play);
+                engine.wait_for_changes(2);
+                assert_change(&engine.changes[1], &tagged, 1, Expect::Gapless);
+                engine.wait_until("the tagged track's gain was not reported", |engine| {
+                    engine.snapshot.replay_gain.is_some_and(|report| {
+                        report.track_token == engine.changes[1].token
+                            && report.applied.source == source
+                            && (report.applied.gain_db - db).abs() < 1e-9
+                    })
+                });
+                engine.wait_until("the queue did not play to its end", |engine| {
+                    engine.snapshot.state == PlaybackState::Stopped
+                });
+                // The lead's gain was its own: 0 dB, as an untagged file's.
+                for snapshot in &engine.snapshots {
+                    let Some(report) = snapshot.replay_gain else {
+                        continue;
+                    };
+                    if report.track_token == engine.changes[0].token {
+                        assert_eq!(report.applied.source, GainSource::Untagged, "{report:?}");
+                    }
+                }
+                let buffers = output.lock().unwrap().clone();
+                // The tagged track's buffers start where the stream time
+                // goes back.
+                let switch = buffers
+                    .windows(2)
+                    .position(|pair| pair[1].stream_time < pair[0].stream_time)
+                    .expect("the output played into the tagged track")
+                    + 1;
+                let (lead, tagged) = buffers.split_at(switch);
+                (lead.to_vec(), tagged.to_vec())
+            }
+
+            /// Assert that the tone of the tagged track, in `tagged_times`,
+            /// is the tone of the lead, in `lead_times`, at `db`.
+            #[track_caller]
+            fn assert_tone_at(
+                (lead, tagged): (Vec<OutputBuffer>, Vec<OutputBuffer>),
+                lead_times: std::ops::Range<Duration>,
+                tagged_times: std::ops::Range<Duration>,
+                db: f64,
+            ) {
+                let full = loudest_within(&lead, lead_times);
+                let leveled = loudest_within(&tagged, tagged_times);
+                assert!(full > 0.05, "the lead's tone peaks at {full}");
+                let expected = full * db_to_linear(db);
+                assert!(
+                    (leveled - expected).abs() < expected * 0.02,
+                    "the tagged track's tone peaks at {leveled}, not {expected}"
+                );
+            }
+
+            #[test]
+            fn a_wav_file_plays_at_the_gain_of_its_id3_chunk_from_its_first_sample() {
+                let fixtures = Fixtures::new("replay-gain-wav-id3");
+                let lead = fixtures.wav_at("lead.wav", 4_000, 48_000);
+                let tagged = fixtures.wav_at("tagged.wav", 2_000, 48_000);
+                write_tag(
+                    &tagged,
+                    TagType::Id3v2,
+                    &[
+                        (ItemKey::ReplayGainTrackGain, "-6.02 dB"),
+                        (ItemKey::ReplayGainAlbumGain, "-12.04 dB"),
+                    ],
+                );
+                let (lead, tagged) = play_gaplessly_into(
+                    lead,
+                    tagged,
+                    ReplayGainMode::Album,
+                    GainSource::Album,
+                    ALBUM_DB,
+                );
+                assert_at_gain_from_the_start(&lead, 1.0);
+                assert_at_gain_from_the_start(&tagged, db_to_linear(ALBUM_DB));
+            }
+
+            #[test]
+            fn a_raw_ac3_file_plays_at_the_gain_of_its_apev2_tag() {
+                require_libav();
+                let fixtures = Fixtures::new("replay-gain-ac3-apev2");
+                let stream = crate::raw_audio::TEST_AC3.repeat(2);
+                let lead = fixtures.raw_surround("lead.ac3", &stream, false);
+                let tagged = fixtures.raw_surround("tagged.ac3", &stream, true);
+                let played = play_gaplessly_into(
+                    lead,
+                    tagged,
+                    ReplayGainMode::Track,
+                    GainSource::Track,
+                    TRACK_DB,
+                );
+                // After the lead's fade-in, and after the decoder's start.
+                assert_tone_at(
+                    played,
+                    millis(500)..millis(1_900),
+                    millis(200)..millis(1_900),
+                    TRACK_DB,
+                );
+            }
+
+            #[test]
+            fn a_raw_dts_file_plays_at_the_gain_of_its_apev2_tag() {
+                require_libav();
+                let fixtures = Fixtures::new("replay-gain-dts-apev2");
+                let lead =
+                    fixtures.raw_surround("lead.dts", &crate::raw_audio::TEST_DTS.repeat(6), false);
+                let tagged = fixtures.raw_surround(
+                    "tagged.dts",
+                    &crate::raw_audio::TEST_DTS.repeat(4),
+                    true,
+                );
+                let played = play_gaplessly_into(
+                    lead,
+                    tagged,
+                    ReplayGainMode::Album,
+                    GainSource::Album,
+                    ALBUM_DB,
+                );
+                assert_tone_at(
+                    played,
+                    millis(1_000)..millis(2_800),
+                    millis(200)..millis(1_800),
+                    ALBUM_DB,
+                );
+            }
         }
     }
 }
