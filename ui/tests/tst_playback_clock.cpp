@@ -68,7 +68,6 @@ private slots:
     void monotonicClockIsTheSteadyClock();
     void unknownTimeIsWrittenWithEnDashes();
     void positionIsItsWholeSecondAndALengthIsRounded();
-    void textTurnsAtTheEndOfATrackThatEndsOnASecond();
     void steadyPlaybackAdvancesInRealTime();
     void lateDeliveryDoesNotDelayThePosition();
     void pauseHoldsAndResumeStartsFromTheNewSample();
@@ -134,34 +133,6 @@ void PlaybackClockTest::positionIsItsWholeSecondAndALengthIsRounded() {
     clock.applySample(sample(80.5, m_now, true), true);
     QCOMPARE(clock.positionText(), QStringLiteral("01:20"));
     QCOMPARE(clock.positionSecond(), 80);
-}
-
-// The position stops at the end of a track; one that ends on a whole second
-// reads it, though no later second comes.
-void PlaybackClockTest::textTurnsAtTheEndOfATrackThatEndsOnASecond() {
-    PlaybackClock clock;
-    attach(clock);
-    clock.setPositionStepSeconds(0.1);
-    clock.applySample(sample(198.62, kStart, true, 1, 200.0), true);
-    QCOMPARE(clock.positionText(), QStringLiteral("03:18"));
-    while (clock.nextTickNs().has_value()) {
-        tick(clock);
-        QCOMPARE(clock.positionText(), PlaybackClock::formatPosition(clock.positionAt(m_now)));
-    }
-    QCOMPARE(clock.positionAt(m_now), 200.0);
-    QCOMPARE(clock.positionText(), QStringLiteral("03:20"));
-    QCOMPARE(clock.positionSecond(), 200);
-    // It ended at the end, not a frame or a millisecond loop after it.
-    QVERIFY(m_now - kStart <= 1381 * kMs);
-
-    // One that ends within a second reads that second from its start.
-    clock.applySample(sample(199.62, m_now, true, 2, 200.5), true);
-    QCOMPARE(clock.positionText(), QStringLiteral("03:19"));
-    while (clock.nextTickNs().has_value()) {
-        tick(clock);
-    }
-    QVERIFY(clock.positionAt(m_now) >= 200.0);
-    QCOMPARE(clock.positionText(), QStringLiteral("03:20"));
 }
 
 void PlaybackClockTest::monotonicClockIsTheSteadyClock() {
@@ -726,8 +697,20 @@ void PlaybackClockTest::ticksStopAtTheEndOfTheTrack() {
     QVERIFY(dueIn(clock, 50));
     tick(clock);
     QCOMPARE(clock.positionText(), QStringLiteral("00:04"));
+    QCOMPARE(clock.positionSecond(), 4);
     QVERIFY(clock.advancing());
     QVERIFY(!clock.m_tickTimer.isActive());
+
+    // A track that ends within a second reads that second from its start,
+    // and the ticks stop before its end.
+    clock.applySample(sample(3.62, m_now, true, 2, 4.5), true);
+    QCOMPARE(clock.positionText(), QStringLiteral("00:03"));
+    for (int ticks = 0; clock.nextTickNs().has_value(); ++ticks) {
+        QVERIFY(ticks < 20);
+        tick(clock);
+    }
+    QVERIFY(clock.positionAt(m_now) >= 4.0);
+    QCOMPARE(clock.positionText(), QStringLiteral("00:04"));
 }
 
 void PlaybackClockTest::shortTrackTicksNoFasterThanTheScreen() {

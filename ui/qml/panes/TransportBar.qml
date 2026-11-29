@@ -1136,9 +1136,9 @@ ToolBar {
                         root.seekCommitted(target)
                     }
                 }
-                // A gesture's second, as valueSecond's, or the one playback
-                // shows once it is there.
-                value = valueOfSecond(adjusting ? Math.floor(target) : Math.round(target))
+                // The second of the time, as valueSecond's: a gesture's, or
+                // the one playback shows once it is there.
+                value = valueOfSecond(Math.floor(target))
             }
             // The value, a whole second, can be at an end of the range while
             // the time is not, and then a step towards that end leaves it

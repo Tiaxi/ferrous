@@ -1123,6 +1123,7 @@ void AccessibilityTest::slidersAnnounceWholeSecondsAndPercents() {
     QVERIFY(sendWheel(window, seek->mapToScene(QPointF(seek->width() / 2, seek->height() / 2)),
                       QPoint(0, 120)));
     QVERIFY2(sameValues(seeks(), {35.6, 40.6}), qPrintable(describeValues(seeks())));
+    QCOMPARE(announced(seek), QStringLiteral("40 (0 to 200), 0:40 of 3:20"));
     root->setProperty("positionSeconds", 40.6);
     QCOMPARE(announced(seek), QStringLiteral("40 (0 to 200), 0:40 of 3:20"));
     root->setProperty("positionSeconds", 42.2);
