@@ -483,10 +483,15 @@ Item {
                 color: root.uiPalette.plotColors(root.visualizationMode).plotBg
                 title: root.titleText
 
+                // Hidden with the keyboard, it gives it back to the main
+                // window, as the album art viewer's does (#736).
                 onVisibilityChanged: function() {
                     if (spectrogramFullscreenWindow.visibility === Window.FullScreen) {
                         requestActivate()
                         spectrogramFullscreenFocusSink.forceActiveFocus()
+                    } else if (spectrogramFullscreenWindow.visibility === Window.Hidden
+                            && spectrogramFullscreenWindow.active && root.windowRoot.visible) {
+                        root.windowRoot.requestActivate()
                     }
                 }
 
