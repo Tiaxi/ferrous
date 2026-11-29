@@ -40,6 +40,8 @@ private slots:
     void secondRefillKeepsTheColumnsTheFirstDrew();
     void panBackDrawsTheColumnsItUncoversWhileHeld();
     void panOnDrawsTheColumnsItUncoversWhileHeld();
+    void panBackOfAFullScreenViewFollowsItInEveryFrame();
+    void panBackLeavesTheRasterizationUnderWayToFinish();
     void refillForAWiderViewKeepsTheColumnsOfTheViewBefore();
     void gstreamerMovedViewIsDecodedAndSeeksBringItBack();
     void autoscrollMovesByThePointersDistance();
@@ -1413,6 +1415,165 @@ void SpectrogramFollowSmokeTest::secondRefillKeepsTheColumnsTheFirstDrew() {
         QMutexLocker lock(&item.m_stateMutex);
         QCOMPARE(item.m_ringCapacity, 0);
     }
+    delete node;
+}
+
+// A middle-drag back in time over a view a full screen wide, its button
+// held, while the analysis restarts the session around the view, keeping
+// the ring's columns, as the drag goes on (src/analysis/mod.rs,
+// refill_centered_spectrogram): in every frame the canvas moves back with
+// the view, the columns it uncovers drawn in that frame, with no
+// rasterization to wait for, and the session's columns are drawn as they
+// come. The canvas was rasterized whole for each move and each restart,
+// each superseding the last, and one a full screen wide took longer than
+// the moves came: the view drew nothing it uncovered until the drag
+// stopped (#830).
+void SpectrogramFollowSmokeTest::panBackOfAFullScreenViewFollowsItInEveryFrame() {
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0);
+    constexpr int kFullScreen = 3'440;
+    item.setWidth(kFullScreen);
+    frame(item);
+    QSGNode *node = paintSettled(item, nullptr);
+    const SpectrogramItem::CenteredView first = viewOf(item);
+    QCOMPARE(first.right - first.left + 1, static_cast<qint64>(kFullScreen));
+    QRgb held = 0;
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY(item.m_canvasComplete);
+        held = canvasInViewOrder(item).pixel(0, 50);
+    }
+
+    // 20 px a frame, back by 900 columns, past the left of the session
+    // each restart starts.
+    constexpr int kFrames = 45;
+    sendMouse(item, QEvent::MouseButtonPress, 1'000.0, Qt::MiddleButton, Qt::MiddleButton);
+    quint64 generation = 1;
+    QRgb resent = 0;
+    for (int step = 1; step <= kFrames; ++step) {
+        sendMouse(item, QEvent::MouseMove, 1'000.0 + 20.0 * step, Qt::NoButton,
+                  Qt::MiddleButton);
+        const SpectrogramItem::CenteredView view = viewOf(item);
+        QCOMPARE(view.left, first.left - 20 * step);
+        const bool restarts = step % 3 == 0;
+        if (restarts) {
+            // Its first columns, those the move uncovered and on, of a
+            // value of their own.
+            const qint64 start = view.left - 94;
+            restartSession(item, start, ++generation, false);
+            sessionColumns(item, start, 150, generation, '\x30');
+        }
+        frame(item);
+        node = item.updatePaintNode(node, nullptr);
+        QVERIFY(item.panning());
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY2(!item.m_rasterPending, qPrintable(QStringLiteral("frame %1").arg(step)));
+        QCOMPARE(item.m_precomputedCanvasDisplayLeft, view.left);
+        const QImage shown = canvasInViewOrder(item);
+        QCOMPARE(shown.width(), kFullScreen);
+        // Drawn as the ring holds them: the track's columns, or those the
+        // session sent again.
+        const QRgb uncovered = shown.pixel(0, 50);
+        if (restarts) {
+            QVERIFY(uncovered != held);
+            QVERIFY(resent == 0 || uncovered == resent);
+            resent = uncovered;
+        } else if (resent == 0) {
+            QCOMPARE(uncovered, held);
+        }
+        QCOMPARE(shown.pixel(kFullScreen - 1, 50), held);
+    }
+    sendMouse(item, QEvent::MouseButtonRelease, 1'000.0 + 20.0 * kFrames, Qt::MiddleButton,
+              Qt::NoButton);
+    QVERIFY(!item.panning());
+
+    // As a rasterization of the view draws it.
+    QImage scrolled;
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        scrolled = canvasInViewOrder(item);
+        item.m_precomputedCanvasDirty = true;
+    }
+    node = paintSettled(item, node);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.m_precomputedCanvasDisplayLeft, first.left - 20 * kFrames);
+        QVERIFY(canvasInViewOrder(item) == scrolled);
+    }
+    delete node;
+}
+
+// A rasterization under way when a pan back moves the view left of it is
+// not given up for another of the view: it arrives, and the canvas moves
+// back from it to the view. Superseded in every frame of the pan, as it
+// was, none arrived while the drag went on (#830).
+void SpectrogramFollowSmokeTest::panBackLeavesTheRasterizationUnderWayToFinish() {
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0);
+    QSGNode *node = paintSettled(item, nullptr);
+    const SpectrogramItem::CenteredView first = viewOf(item);
+    quint64 serial = 0;
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.m_precomputedCanvasDirty = true;
+    }
+    node = item.updatePaintNode(node, nullptr);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY(item.m_rasterPending);
+        serial = item.m_rasterSerial;
+        QCOMPARE(item.m_rasterTarget.displayLeft, first.left);
+    }
+
+    sendMouse(item, QEvent::MouseButtonPress, 100.0, Qt::MiddleButton, Qt::MiddleButton);
+    for (int step = 1; step <= 4; ++step) {
+        sendMouse(item, QEvent::MouseMove, 100.0 + 20.0 * step, Qt::NoButton, Qt::MiddleButton);
+        frame(item);
+        node = item.updatePaintNode(node, nullptr);
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY(item.m_rasterPending);
+        QCOMPARE(item.m_rasterSerial, serial);
+    }
+    QCOMPARE(viewOf(item).left, first.left - 80);
+    // Nor for a restart of the session around the view that keeps the
+    // ring's columns, which sends those the pan uncovered again.
+    const qint64 start = first.left - 80 - 94;
+    restartSession(item, start, 2, false);
+    sessionColumns(item, start, 150, 2, '\x30');
+    frame(item);
+    node = item.updatePaintNode(node, nullptr);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY(item.m_rasterPending);
+        QCOMPARE(item.m_rasterSerial, serial);
+    }
+
+    // It arrives, and the next frame has the canvas at the view.
+    QVERIFY(QTest::qWaitFor([&item]() { return !spectrogramRasterPending(item); }, 5000));
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.m_precomputedCanvasDisplayLeft, first.left);
+    }
+    frame(item);
+    node = item.updatePaintNode(node, nullptr);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY(!item.m_rasterPending);
+        QCOMPARE(item.m_precomputedCanvasDisplayLeft, first.left - 80);
+        // The restart's columns, there and in what it rasterized, as a
+        // rasterization of the view draws them.
+        const QImage shown = canvasInViewOrder(item);
+        QVERIFY(shown.pixel(0, 50) != shown.pixel(100, 50));
+        item.m_precomputedCanvasDirty = true;
+        lock.unlock();
+        node = paintSettled(item, node);
+        lock.relock();
+        QCOMPARE(item.m_precomputedCanvasDisplayLeft, first.left - 80);
+        QVERIFY(canvasInViewOrder(item) == shown);
+    }
+    sendMouse(item, QEvent::MouseButtonRelease, 180.0, Qt::MiddleButton, Qt::NoButton);
     delete node;
 }
 
