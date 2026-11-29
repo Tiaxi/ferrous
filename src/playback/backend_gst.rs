@@ -1152,27 +1152,28 @@ impl GstPlaybackRuntime {
         self.snapshot.duration = Duration::ZERO;
     }
 
-    /// Replace the queue with `paths` and open its first row, playing it
-    /// when `play` is set and otherwise keeping the playback state.
-    fn load_queue(&mut self, paths: Vec<PathBuf>, play: bool) {
+    /// Replace the queue with `paths` and open row `current`, or the first
+    /// row when `current` is past the last, playing it when `play` is set
+    /// and otherwise keeping the playback state.
+    fn load_queue(&mut self, paths: Vec<PathBuf>, current: usize, play: bool) {
         if paths.is_empty() {
             return;
         }
         let Ok(mut state) = self.queue_state.lock() else {
             return;
         };
-        let cancelled = state.set_queue(paths);
+        let cancelled = state.set_queue_at(paths, current);
         let repeat_mode = state.repeat_mode();
         let shuffle_enabled = state.shuffle_enabled();
-        let first = state.current();
+        let opened = state.current();
         let current_index = state.current_index().unwrap_or(0);
         drop(state);
         self.set_queue_flags(repeat_mode, shuffle_enabled);
         self.release_staged_spectrogram(cancelled, false);
-        let Some(first) = first else {
+        let Some(opened) = opened else {
             return;
         };
-        self.switch_to_path(first, current_index, TrackChangeKind::Manual, play);
+        self.switch_to_path(opened, current_index, TrackChangeKind::Manual, play);
     }
 
     /// Append `paths`, marked to play next when `play_next` says so.
@@ -2948,6 +2949,7 @@ impl GstPlaybackRuntime {
         if matches!(
             cmd,
             PlaybackCommand::LoadQueue(_)
+                | PlaybackCommand::LoadQueueAt { .. }
                 | PlaybackCommand::PlayQueue(_)
                 | PlaybackCommand::ClearQueue
                 | PlaybackCommand::PlayAt(_)
@@ -2961,8 +2963,11 @@ impl GstPlaybackRuntime {
             self.reset_failures();
         }
         match cmd {
-            PlaybackCommand::LoadQueue(paths) => self.load_queue(paths, false),
-            PlaybackCommand::PlayQueue(paths) => self.load_queue(paths, true),
+            PlaybackCommand::LoadQueue(paths) => self.load_queue(paths, 0, false),
+            PlaybackCommand::LoadQueueAt { paths, current } => {
+                self.load_queue(paths, current, false);
+            }
+            PlaybackCommand::PlayQueue(paths) => self.load_queue(paths, 0, true),
             PlaybackCommand::AddToQueue(paths) => self.add_to_queue(paths, false),
             PlaybackCommand::AddToQueuePlayNext(paths) => self.add_to_queue(paths, true),
             PlaybackCommand::RemapPaths(renames) => self.remap_paths(&renames),
@@ -7687,6 +7692,76 @@ mod engine_tests {
         assert_eq!(engine.snapshot.position, Duration::ZERO);
     }
 
+    /// A session restored at a later row opens that row alone, stopped,
+    /// and Play starts it and goes on to its successor gapless, also with
+    /// shuffle and Repeat-One on as the session saved them (#760).
+    #[test]
+    fn a_queue_loaded_at_a_row_opens_it_stopped_in_one_change_and_plays_on_from_it() {
+        let fixtures = Fixtures::new("load-queue-at");
+        let queue = vec![
+            fixtures.wav("a.wav", 4_000),
+            fixtures.wav("b.wav", 1_500),
+            fixtures.wav("c.wav", 4_000),
+        ];
+        let cases = [
+            (RepeatMode::Off, false),
+            (RepeatMode::One, false),
+            (RepeatMode::Off, true),
+        ];
+        for (repeat, shuffle) in cases {
+            let case = format!("repeat {repeat:?}, shuffle {shuffle}");
+            let mut engine = Engine::start();
+            engine.case = Some(case.clone());
+            // As a restored session does.
+            engine.send(PlaybackCommand::SetRepeatMode(repeat));
+            engine.send(PlaybackCommand::SetShuffle(shuffle));
+            engine.send(PlaybackCommand::LoadQueueAt {
+                paths: queue.clone(),
+                current: 1,
+            });
+            let change = engine.wait_for_changes(1);
+            assert_change(&change, &queue[1], 1, Expect::Manual);
+            let until = Instant::now() + millis(400);
+            engine.wait_until(&format!("{case}: time passed"), |_| Instant::now() >= until);
+            assert_eq!(engine.changes.len(), 1, "{case}: {:?}", engine.changes);
+            assert_eq!(
+                (
+                    engine.snapshot.current.as_ref(),
+                    engine.snapshot.current_queue_index,
+                    engine.snapshot.state,
+                    engine.snapshot.position,
+                    engine.snapshot.track_token,
+                ),
+                (
+                    Some(&queue[1]),
+                    Some(1),
+                    PlaybackState::Stopped,
+                    Duration::ZERO,
+                    change.token,
+                ),
+                "{case}"
+            );
+
+            engine.send(PlaybackCommand::Play);
+            engine.wait_until(&format!("{case}: the row did not play"), |engine| {
+                engine.snapshot.state == PlaybackState::Playing
+                    && engine.snapshot.current_queue_index == Some(1)
+                    && engine.snapshot.position >= millis(300)
+            });
+            assert_eq!(engine.changes.len(), 1, "{case}: {:?}", engine.changes);
+            let successor = engine.wait_for_changes(2);
+            let row = match (repeat, shuffle) {
+                (RepeatMode::One, _) => 1,
+                (_, false) => 2,
+                // Shuffle picks either other row.
+                (_, true) => successor.index,
+            };
+            assert_ne!((shuffle, row), (true, 1), "{case}: {successor:?}");
+            assert_change(&successor, &queue[row], row, Expect::Gapless);
+            assert!(engine.errors.is_empty(), "{case}: {:?}", engine.errors);
+        }
+    }
+
     #[test]
     fn a_cue_opens_the_stopped_track_paused_at_its_position_and_play_goes_on_from_there() {
         let fixtures = Fixtures::new("cue");
@@ -7694,8 +7769,10 @@ mod engine_tests {
         let b = fixtures.wav("b.wav", 4_500);
         let mut engine = Engine::start();
         // As a restored session does.
-        engine.send(PlaybackCommand::LoadQueue(vec![a, b.clone()]));
-        engine.send(PlaybackCommand::PlayAt(1));
+        engine.send(PlaybackCommand::LoadQueueAt {
+            paths: vec![a, b.clone()],
+            current: 1,
+        });
         engine.send(PlaybackCommand::Cue {
             position: millis(2_500),
             expected: FileStamp::of(&b).expect("stamp"),
@@ -7736,7 +7813,9 @@ mod engine_tests {
                 .all(|snapshot| snapshot.position >= millis(2_400)),
             "played from the start"
         );
-        assert_eq!(engine.changes.len(), 2, "{:?}", engine.changes);
+        // The restored track is the only one opened.
+        assert_eq!(engine.changes.len(), 1, "{:?}", engine.changes);
+        assert_change(&engine.changes[0], &b, 1, Expect::Manual);
     }
 
     #[test]

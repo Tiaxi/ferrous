@@ -228,13 +228,16 @@ pub(super) fn apply_session_restore(
     if state.queue.is_empty() {
         return;
     }
-    let load = PlaybackCommand::LoadQueue(state.queue.clone());
+    // The engine opens the restored row, stopped, in one track change.
+    let load = PlaybackCommand::LoadQueueAt {
+        paths: state.queue.clone(),
+        current: restored_current_index.unwrap_or(0),
+    };
     super::queue::send_queue_edit(state, playback, load);
     if let Some(idx) = restored_current_index {
         state.playback.current = state.queue.get(idx).cloned();
         state.playback.current_queue_index = Some(idx);
         state.restored_track_pending = true;
-        playback.command(PlaybackCommand::PlayAt(idx));
         // The position was saved for the track at `current_path`. The
         // engine opens it paused there, unless its file has changed since;
         // nothing starts playing.
@@ -1786,10 +1789,11 @@ mod tests {
                 [
                     PlaybackCommand::SetRepeatMode(RepeatMode::All),
                     PlaybackCommand::SetShuffle(true),
-                    PlaybackCommand::LoadQueue(_),
-                    PlaybackCommand::PlayAt(1),
+                    PlaybackCommand::LoadQueueAt { paths, current: 1 },
                     PlaybackCommand::Cue { position, expected },
-                ] if *position == Duration::from_millis(61_500) && *expected == stamp()
+                ] if *paths == session.queue
+                    && *position == Duration::from_millis(61_500)
+                    && *expected == stamp()
             ),
             "{summary:?}"
         );
@@ -1857,8 +1861,7 @@ mod tests {
                 [
                     PlaybackCommand::SetRepeatMode(_),
                     PlaybackCommand::SetShuffle(_),
-                    PlaybackCommand::LoadQueue(_),
-                    PlaybackCommand::PlayAt(1),
+                    PlaybackCommand::LoadQueueAt { current: 1, .. },
                     PlaybackCommand::SetPlayNext(rows),
                 ] if *rows == vec![1, 2]
             ),
@@ -1886,7 +1889,10 @@ mod tests {
             ..SessionSnapshot::default()
         };
         let (_, commands) = restore_commands(&session);
-        assert!(matches!(commands.last(), Some(PlaybackCommand::PlayAt(0))));
+        assert!(matches!(
+            commands.last(),
+            Some(PlaybackCommand::LoadQueueAt { current: 0, .. })
+        ));
         assert!(!commands
             .iter()
             .any(|command| matches!(command, PlaybackCommand::Cue { .. })));

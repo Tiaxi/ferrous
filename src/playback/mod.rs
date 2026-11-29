@@ -160,6 +160,14 @@ pub enum PlaybackCommand {
     /// start, keeping the playback state: a stopped player stays stopped
     /// and a paused one paused.
     LoadQueue(Vec<PathBuf>),
+    /// Replace the queue with `paths` and open row `current` from its
+    /// start, keeping the playback state as [`Self::LoadQueue`] does: one
+    /// track change, as a restored session needs. A row past the last
+    /// opens the first.
+    LoadQueueAt {
+        paths: Vec<PathBuf>,
+        current: usize,
+    },
     /// Replace the queue with `paths` and play its first row from its
     /// start, whatever the playback state was: one track change, whose
     /// snapshot already plays.
@@ -273,6 +281,7 @@ impl PlaybackCommand {
         matches!(
             self,
             Self::LoadQueue(_)
+                | Self::LoadQueueAt { .. }
                 | Self::PlayQueue(_)
                 | Self::AddToQueue(_)
                 | Self::AddToQueuePlayNext(_)
@@ -1530,8 +1539,42 @@ mod tests {
         assert_eq!(
             snap.state,
             PlaybackState::Stopped,
-            "PlayAt alone must not start playback (session restore relies on this)"
+            "PlayAt alone must not start playback"
         );
+    }
+
+    /// A queue loaded at a later row, as a restored session loads it,
+    /// changes track once, to that row, and starts no playback (#760).
+    #[test]
+    fn a_queue_loaded_at_a_row_changes_track_once_and_stays_stopped() {
+        let paths: Vec<_> = (0..3)
+            .map(|index| PathBuf::from(format!("/fixture/{index}.flac")))
+            .collect();
+        for (current, row) in [(1, 1), (2, 2), (9, 0)] {
+            let (engine, rx) = make_test_engine();
+            engine.command(PlaybackCommand::LoadQueueAt {
+                paths: paths.clone(),
+                current,
+            });
+            engine.command(PlaybackCommand::Poll);
+            let mut changes = Vec::new();
+            let deadline = Instant::now() + Duration::from_millis(300);
+            let snapshot = loop {
+                assert!(Instant::now() < deadline, "row {current}: no snapshot");
+                match rx.recv_timeout(Duration::from_millis(10)) {
+                    Ok(PlaybackEvent::TrackChanged {
+                        path, queue_index, ..
+                    }) => changes.push((path, queue_index)),
+                    Ok(PlaybackEvent::Snapshot(snapshot)) => break snapshot,
+                    _ => {}
+                }
+            };
+            assert_eq!(changes, [(paths[row].clone(), row)], "row {current}");
+            assert_eq!(snapshot.current.as_ref(), Some(&paths[row]));
+            assert_eq!(snapshot.current_queue_index, Some(row));
+            assert_eq!(snapshot.state, PlaybackState::Stopped, "row {current}");
+            assert_eq!(snapshot.queue_commands, 1);
+        }
     }
 
     #[test]
