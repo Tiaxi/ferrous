@@ -5301,6 +5301,10 @@ void UiDialogsTest::editTagsClosesAndReloadsWhileItsRowsAreStillBeingMade() {
             main.editor.reload();
             QTRY_VERIFY(!main.editor.loading());
             QTRY_VERIFY(incubation->incubatingObjectCount() > 0);
+            // Reloaded, the table has its rows, the first selected.
+            QCOMPARE(object(main.window, QStringLiteral("tagEditorTable"))->property("count").toInt(), 40);
+            QCOMPARE(main.editor.selectedRows(), QVariantList{0});
+            QCOMPARE(object(main.window, QStringLiteral("tagEditorTable"))->property("currentIndex").toInt(), 0);
         }
         main.editor.close();
         QTRY_VERIFY(!dialog->property("visible").toBool());

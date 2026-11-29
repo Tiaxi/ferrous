@@ -944,7 +944,9 @@ Components.DialogWindow {
         tagEditorTable.forceActiveFocus()
     }
     onClosed: {
-        root.clearSelection()
+        // The controller drops the selection with the rows, after this:
+        // cleared here, the form would sum up every row first.
+        root.selectionAnchor = -1
         root.renamePreviewPending = false
         root.operationInFlight = false
         root.operationText = ""
