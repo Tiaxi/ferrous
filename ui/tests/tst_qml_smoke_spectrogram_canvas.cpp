@@ -6771,7 +6771,9 @@ void SpectrogramCanvasSmokeTest::spectrogramLateGaplessZoomRestartOfUnknownLengt
             successorPlays(latency);
         }
         feedRollingZoomRestart(item, 0.0, 0.5, next, 2);
-        QVERIFY(!item.m_awaitingZoomData);
+        // A centered view shows the successor's columns once the clock
+        // tells of it (#813).
+        QCOMPARE(item.m_awaitingZoomData, centered && !clockFirst);
         if (rasterUnderWay && !clockFirst) {
             node = item.updatePaintNode(node, nullptr);
             QVERIFY(spectrogramRasterPending(item));
@@ -6965,10 +6967,17 @@ void SpectrogramCanvasSmokeTest::spectrogramZoomRestartThatGoesOnIntoTheSuccesso
         item.feedPrecomputedChunk(QByteArray(bins * 16, successorColor), bins, 0, 16, start,
             estimate, 48'000, hop, false, false, next, false, 2);
     }
+    if (centered && !clockFirst) {
+        // A centered view shows the successor's columns once the clock
+        // tells of it (#813).
+        QVERIFY(item.m_awaitingZoomData);
+        QCOMPARE(item.m_precomputedTrackToken, before);
+        successorPlays();
+    }
     QVERIFY(!item.m_awaitingZoomData);
     QVERIFY(!item.m_precomputedResetPending);
     QCOMPARE(item.m_precomputedTrackToken, next);
-    if (!clockFirst) {
+    if (!clockFirst && !centered) {
         successorPlays();
     }
     node = paintWithReserve(item, node);
