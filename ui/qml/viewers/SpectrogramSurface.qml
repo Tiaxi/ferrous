@@ -305,6 +305,7 @@ Item {
     readonly property var restInputs: [root.atRest, root.uiBridge.spectrogramViewMode]
     onRestInputsChanged: root.followRest()
 
+    // Reports the pointer's activity at x, y in the scene.
     function notePointerActivity(x, y) {
         if (root.pointerActivity) {
             root.pointerActivity(x, y)
@@ -452,7 +453,9 @@ Item {
             if (root._seamHovered) {
                 root.shareSeamCrosshair()
             }
-            root.notePointerActivity(mouse.x, mouse.y)
+            // In the scene, as the lanes report it.
+            const scene = pointerArea.mapToItem(null, mouse.x, mouse.y)
+            root.notePointerActivity(scene.x, scene.y)
         }
     }
 

@@ -48,6 +48,7 @@ private slots:
     void mainPaneCornerAndCrosshairShareOneHover();
     void laneSeamIsOnThePlot_data();
     void laneSeamIsOnThePlot();
+    void spectrogramPointerActivityIsInScene();
     void resetZoomResetsOnlyTheShownPlotsZoom();
     void resetZoomIsOffAtAShortTracksStretchedDefault();
     void movedViewSaysSoInTheCorner_data();
@@ -3034,6 +3035,49 @@ void TransportInputSmokeTest::laneSeamIsOnThePlot() {
     }
     QTest::mouseMove(window, away.toPoint());
     QTRY_VERIFY2(agree(away, false).isEmpty(), qPrintable(agree(away, false)));
+}
+
+// The spectrogram reports its pointer's activity in the scene, from its
+// lanes and from its seams alike: in a pane away from the scene's origin,
+// the seam reported the pointer in the surface, so the reports jumped as it
+// crossed from a lane onto a seam, a move that didn't happen (#754).
+void TransportInputSmokeTest::spectrogramPointerActivityIsInScene() {
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    auto *surface = window->findChild<QQuickItem *>(QStringLiteral("mainSpectrogramSurface"));
+    QVERIFY(bridge && surface);
+    setPlayingTrack(bridge);
+    setChannelCount(bridge, surface, 2);
+    QTRY_COMPARE(surface->property("laneCount").toInt(), 2);
+    const QRectF plot = sceneRectOf(surface);
+    // Away from the origin, the surface's points and the scene's differ.
+    QVERIFY(plot.left() > 0 || plot.top() > 0);
+    QJSValue activity = engine.evaluate(QStringLiteral(
+        "(function() { const seen = []; const f = function(x, y) { seen.push([x, y]) };"
+        " f.seen = seen; return f })()"));
+    QVERIFY(activity.isCallable());
+    surface->setProperty("pointerActivity", QVariant::fromValue(activity));
+    const QJSValue seen = activity.property(QStringLiteral("seen"));
+    const int seamRow = int(std::round(plot.height() / 2));
+    const QPoint above = QPointF(plot.center().x(), plot.top() + seamRow - 6).toPoint();
+    const QPoint seam = QPointF(plot.center().x() + 3, plot.top() + seamRow).toPoint();
+    const QPoint below = QPointF(plot.center().x() + 6, plot.top() + seamRow + 6).toPoint();
+    QTest::mouseMove(window, QPoint(8, window->height() - 8));
+    for (const QPoint &at : {above, seam, below, seam}) {
+        const int before = seen.property(QStringLiteral("length")).toInt();
+        QTest::mouseMove(window, at);
+        QTRY_VERIFY(seen.property(QStringLiteral("length")).toInt() > before);
+        // Every report of the move is where the pointer is in the scene.
+        const int after = seen.property(QStringLiteral("length")).toInt();
+        for (int i = before; i < after; ++i) {
+            const QPointF reported(seen.property(i).property(0).toNumber(), seen.property(i).property(1).toNumber());
+            QVERIFY2(reported == QPointF(at), qPrintable(QStringLiteral("at %1, %2: reported %3, %4")
+                .arg(at.x()).arg(at.y()).arg(reported.x()).arg(reported.y())));
+        }
+    }
 }
 
 // The main pane shows its zoom while it is zoomed (with the scale off,
