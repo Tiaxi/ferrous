@@ -613,6 +613,7 @@ private slots:
     void markedGlyphsKeepTwoColumns();
     void mirroredMenusReadFromTheRight();
     void queueMenuNamesHowManyRowsItRemoves();
+    void queueMenuNamesHowManyRowsItMovesAndWhetherAnyCan();
     void queueMenuMarksItsRowsToPlayNextOrUnmarksThem();
     void showInLibraryShowsTheLibraryTree();
     void clearQueueShowsALineGlyph();
@@ -1846,6 +1847,92 @@ void UiMenusTest::queueMenuNamesHowManyRowsItRemoves() {
     QMetaObject::invokeMethod(menu->findChild<QObject *>(QStringLiteral("queueRemoveItem")), "triggered");
     QTRY_COMPARE(bridge->property("queueCommands").toStringList(), QStringList{QStringLiteral("remove 1,0")});
     QTRY_VERIFY(!menu->property("visible").toBool());
+}
+
+// On one of several selected rows, Move Up and Move Down move them all, so
+// they say how many, as Remove does; on a row alone they keep their words.
+// Each is enabled when a row of the run would move: a run stops only when
+// it fills the start or the end of the queue.
+void UiMenusTest::queueMenuNamesHowManyRowsItMovesAndWhetherAnyCan() {
+    MainWindowFixture main(wideWindow());
+    QQuickWindow *window = main.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    bridge->setProperty("queueRows", sampleQueueRows(3));
+    bridge->setProperty("queueLength", 3);
+    QTRY_VERIFY(viewRow(window, "playlistView", 2) != nullptr);
+
+    const auto select = [&](int first, int second) {
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          sceneRect(viewRow(window, "playlistView", first)).center().toPoint());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier,
+                          sceneRect(viewRow(window, "playlistView", second)).center().toPoint());
+    };
+    const auto openOn = [&](int index) -> QObject * {
+        rightClick(window, viewRow(window, "playlistView", index));
+        QObject *menu = nullptr;
+        if (!QTest::qWaitFor([&]() {
+                menu = visibleMenu(window, QStringLiteral("playlistContextMenu"));
+                return menu != nullptr && menu->property("opened").toBool();
+            })) {
+            return nullptr;
+        }
+        return menu;
+    };
+    const auto item = [](QObject *menu, const char *name) {
+        return menu->findChild<QObject *>(QLatin1String(name));
+    };
+    const auto close = [&](QObject *menu) {
+        QMetaObject::invokeMethod(menu, "close");
+        return QTest::qWaitFor([&]() { return !menu->property("visible").toBool(); });
+    };
+    const auto check = [&](QObject *menu, const QString &up, bool upEnabled, const QString &down,
+                           bool downEnabled) {
+        QObject *upItem = item(menu, "queueMoveUpItem");
+        QObject *downItem = item(menu, "queueMoveDownItem");
+        QVERIFY(upItem != nullptr && downItem != nullptr);
+        QCOMPARE(upItem->property("text").toString(), up);
+        QCOMPARE(upItem->property("enabled").toBool(), upEnabled);
+        QCOMPARE(downItem->property("text").toString(), down);
+        QCOMPARE(downItem->property("enabled").toBool(), downEnabled);
+    };
+    const QString moveUp = QStringLiteral("Move Up");
+    const QString moveDown = QStringLiteral("Move Down");
+    const QString moveTwoUp = QStringLiteral("Move 2 Tracks Up");
+    const QString moveTwoDown = QStringLiteral("Move 2 Tracks Down");
+
+    // A row alone: its own words, and it stops at either end.
+    QObject *menu = openOn(1);
+    QVERIFY(menu != nullptr);
+    check(menu, moveUp, true, moveDown, true);
+    QVERIFY(close(menu));
+    menu = openOn(0);
+    QVERIFY(menu != nullptr);
+    check(menu, moveUp, false, moveDown, true);
+    QVERIFY(close(menu));
+
+    // The first and last rows, opened on either: each can move inward.
+    for (const int row : {0, 2}) {
+        select(0, 2);
+        menu = openOn(row);
+        QVERIFY(menu != nullptr);
+        check(menu, moveTwoUp, true, moveTwoDown, true);
+        QVERIFY(close(menu));
+    }
+
+    // A run at the start cannot move up, even from its lower row.
+    select(0, 1);
+    menu = openOn(1);
+    QVERIFY(menu != nullptr);
+    check(menu, moveTwoUp, false, moveTwoDown, true);
+    QVERIFY(close(menu));
+
+    // A run at the end cannot move down, even from its upper row.
+    select(1, 2);
+    menu = openOn(1);
+    QVERIFY(menu != nullptr);
+    check(menu, moveTwoUp, true, moveTwoDown, false);
+    QVERIFY(close(menu));
 }
 
 // Play Next marks the rows the menu acts on, as Remove names them: the

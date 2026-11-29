@@ -542,6 +542,22 @@ QtObject {
         }
     }
 
+    // Whether moveRowsOf(index, delta) moves any row: a run of its rows
+    // moves while an unmoved row is beside it that way, so nothing moves
+    // only when the rows fill the start (up) or the end (down) of the queue.
+    function canMoveRowsOf(index, delta) {
+        const length = root.uiBridge.queueLength
+        if (index < 0 || index >= length || delta === 0) {
+            return false
+        }
+        const rows = root.rowsFor(index)
+            .filter(function(row, i, all) { return row >= 0 && row < length && all.indexOf(row) === i })
+            .sort(function(a, b) { return a - b })
+        return delta < 0
+            ? rows[rows.length - 1] > rows.length - 1
+            : rows[0] < length - rows.length
+    }
+
     function moveRowsOf(index, delta) {
         if (index < 0 || index >= root.uiBridge.queueLength || delta === 0) {
             return

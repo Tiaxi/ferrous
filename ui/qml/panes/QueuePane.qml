@@ -1439,7 +1439,7 @@ Rectangle {
                     id: playlistContextMenu
                     objectName: "playlistContextMenu"
                     property int rowIndex: -1
-                    // The rows Remove acts on: every selected row, when the
+                    // The rows Remove and Move act on: every selected row, when the
                     // menu's row is one of several selected; else its own.
                     readonly property bool actsOnSelection: playlistContextMenu.rowIndex >= 0
                         && root.controller.isIndexSelected(playlistContextMenu.rowIndex)
@@ -1514,20 +1514,26 @@ Rectangle {
 
                     Components.KeyHintMenuItem {
                         objectName: "queueMoveUpItem"
-                        text: I18n.i18nc("@action:inmenu", "Move Up")
+                        // Names how many rows it moves, as Remove does.
+                        text: playlistContextMenu.actsOnSelection
+                            ? I18n.i18ncp("@action:inmenu", "Move %1 Track Up", "Move %1 Tracks Up",
+                                          root.controller.selectedIndices.length)
+                            : I18n.i18nc("@action:inmenu", "Move Up")
                         icon.name: "go-up"
                         keyHint: root.moveUpKeyHint
-                        enabled: playlistContextMenu.rowIndex > 0
+                        enabled: root.controller.canMoveRowsOf(playlistContextMenu.rowIndex, -1)
                         onTriggered: root.controller.moveRowsOf(playlistContextMenu.rowIndex, -1)
                     }
 
                     Components.KeyHintMenuItem {
                         objectName: "queueMoveDownItem"
-                        text: I18n.i18nc("@action:inmenu", "Move Down")
+                        text: playlistContextMenu.actsOnSelection
+                            ? I18n.i18ncp("@action:inmenu", "Move %1 Track Down", "Move %1 Tracks Down",
+                                          root.controller.selectedIndices.length)
+                            : I18n.i18nc("@action:inmenu", "Move Down")
                         icon.name: "go-down"
                         keyHint: root.moveDownKeyHint
-                        enabled: playlistContextMenu.rowIndex >= 0
-                            && playlistContextMenu.rowIndex < root.uiBridge.queueLength - 1
+                        enabled: root.controller.canMoveRowsOf(playlistContextMenu.rowIndex, 1)
                         onTriggered: root.controller.moveRowsOf(playlistContextMenu.rowIndex, 1)
                     }
 
