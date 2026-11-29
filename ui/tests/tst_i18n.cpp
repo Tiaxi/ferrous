@@ -152,6 +152,7 @@ private slots:
     void albumArtRefusalsAreTranslated();
     void backendStopWithoutAReasonIsTranslated();
     void backendStartFailureIsTranslated();
+    void lastFmStatusIsTranslated();
     void mainWindowShowsTranslatedText();
     void tagEditorTellsMixedValuesByAFlag();
     void drawsOffscreenUnlessAPlatformIsChosen();
@@ -319,6 +320,37 @@ void TranslationTest::backendStartFailureIsTranslated() {
     BridgeClient client;
     QCOMPARE(client.backendFailure(),
              pseudo(QStringLiteral("The playback engine couldn\u2019t start. Restart Ferrous to try again.")));
+}
+
+void TranslationTest::lastFmStatusIsTranslated() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    BinaryBridgeCodec::DecodedSnapshot decoded;
+    decoded.lastfm.present = true;
+    BinaryBridgeCodec::DecodedLastFmStatus &status = decoded.lastfm.status;
+    status.kind = BinaryBridgeCodec::LastFmStatusRetrying;
+    status.failure = BinaryBridgeCodec::LastFmRequestFailureUnreachable;
+    status.text = QStringLiteral("timed out");
+    status.delayMs = 120000;
+    status.queueSaveFailed = true;
+    status.queueSavePath = QStringLiteral("/config/lastfm_queue.json");
+    status.queueSaveReason = QStringLiteral("Permission denied");
+    client.processBinarySnapshot(decoded);
+    // The system's reasons and the path stay as they are.
+    QCOMPARE(client.lastFmStatusText(),
+             pseudo(QStringLiteral("Scrobbles waiting to be sent couldn\u2019t be saved to "
+                                   "/config/lastfm_queue.json (Permission denied)."))
+                 + QLatin1Char(' ')
+                 + pseudo(pseudo(QStringLiteral("Couldn\u2019t reach Last.fm: timed out"))
+                          + QStringLiteral("; trying again in 2 minutes.")));
+
+    status = {};
+    status.kind = BinaryBridgeCodec::LastFmStatusScrobblesIgnored;
+    status.count = 2;
+    status.code = 1;
+    client.processBinarySnapshot(decoded);
+    QCOMPARE(client.lastFmStatusText(),
+             pseudo(QStringLiteral("Last.fm ignored 2 scrobbles: ") + pseudo(QStringLiteral("ignore code 1"))));
 }
 
 void TranslationTest::mainWindowShowsTranslatedText() {

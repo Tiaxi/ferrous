@@ -3796,7 +3796,7 @@ void UiDialogsTest::lastFmButtonsHaveGlyphsAtTheDialogsSize() {
 void UiDialogsTest::checkLastFmStatusCountsDroppedScrobbles(QQuickWindow *window) {
     QObject *bridge = bridgeOf(window);
     QVERIFY(bridge->setProperty("lastFmBuildConfigured", true));
-    QVERIFY(bridge->setProperty("lastFmStatusText", QStringLiteral("Last.fm scrobble queue flushed.")));
+    QVERIFY(bridge->setProperty("lastFmStatusText", QStringLiteral("All scrobbles have been sent.")));
     QVERIFY(bridge->setProperty("lastFmPendingScrobbleCount", 2));
     QVERIFY(bridge->setProperty("lastFmDroppedScrobbleCount", 0));
     QObject *dialog = openPreferences(window, 4);
@@ -3813,9 +3813,9 @@ void UiDialogsTest::checkLastFmStatusCountsDroppedScrobbles(QQuickWindow *window
     QTRY_VERIFY(!layoutPendingUnder(stack->childItems().at(4)));
     const qreal buttonsTop = sceneRect(buttons).top();
     QTRY_VERIFY(sceneRect(pending).top() >= sceneRect(buttons).bottom());
-    for (const QString &status : {QString(), QStringLiteral("Now playing: The Quiet Meridian - A Remarkably "
+    for (const QString &status : {QString(), QStringLiteral("Now playing: The Quiet Meridian – A Remarkably "
                                                             "Long Track Title That Wraps Onto A Second Line"),
-                                  QStringLiteral("Last.fm scrobble queue flushed.")}) {
+                                  QStringLiteral("All scrobbles have been sent.")}) {
         QVERIFY(bridge->setProperty("lastFmStatusText", status));
         QCoreApplication::processEvents();
         QTRY_VERIFY(!layoutPendingUnder(stack->childItems().at(4)));
@@ -10439,7 +10439,7 @@ void UiDialogsTest::configureHelpStartsAtItsBoxsText() {
     QVERIFY2(window != nullptr, "Main.qml failed to show");
     QObject *bridge = bridgeOf(window);
     QVERIFY(bridge->setProperty("lastFmBuildConfigured", true));
-    QVERIFY(bridge->setProperty("lastFmStatusText", QStringLiteral("Scrobble queue flushed.")));
+    QVERIFY(bridge->setProperty("lastFmStatusText", QStringLiteral("All scrobbles have been sent.")));
     QObject *dialog = openPreferences(window, 0);
     QVERIFY(dialog != nullptr);
     QQuickWindow *prefs = windowOf(dialog);

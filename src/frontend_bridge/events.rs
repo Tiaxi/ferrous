@@ -2497,7 +2497,7 @@ mod tests {
             else {
                 panic!("the Last.fm service publishes its state");
             };
-            state.lastfm = runtime;
+            state.lastfm = *runtime;
             assert!(state.lastfm.enabled);
             assert_eq!(state.lastfm.build_configured, with_credentials);
             assert_ne!(state.lastfm.auth_state, lastfm::AuthState::Connected);

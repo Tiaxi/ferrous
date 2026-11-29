@@ -626,6 +626,92 @@ enum ScrobbleIneligibility : quint8 {
     ScrobbleIneligibilityLast = ScrobbleIneligibilityEndedEarly,
 };
 
+// Mirrors StatusKind in src/lastfm/status.rs, whose bridge tests compare
+// the two: what the Last.fm page's status line tells. The decoder refuses
+// a kind past LastFmStatusLast.
+enum LastFmStatusKind : quint8 {
+    LastFmStatusNone = 0,
+    LastFmStatusNotConfigured = 1,
+    // Completing the connection was asked for when none was begun.
+    LastFmStatusNoPendingConnection = 2,
+    // The keyring has no session key for the saved account.
+    LastFmStatusSessionKeyMissing = 3,
+    // The keyring couldn't give the key; the reason is empty when the
+    // keyring's own would name the account.
+    LastFmStatusSessionKeyUnreadable = 4,
+    LastFmStatusSessionKeyNotSaved = 5,
+    // Disconnected, but the key stays in the keyring.
+    LastFmStatusSessionKeyNotRemoved = 6,
+    // The text is the artist, the title the title.
+    LastFmStatusNowPlaying = 7,
+    // A request failed; see LastFmRequestFailure.
+    LastFmStatusRequestFailed = 8,
+    // Last.fm refused a request; its scrobbles stay queued.
+    LastFmStatusScrobblesStayQueued = 9,
+    // A flush failed for a while, and is tried again after the delay.
+    LastFmStatusRetrying = 10,
+    // The daily scrobble limit; tried again after the delay.
+    LastFmStatusDailyLimitReached = 11,
+    // Last.fm no longer accepts the session.
+    LastFmStatusSessionExpired = 12,
+    LastFmStatusScrobblesSent = 13,
+    // The count Last.fm ignored for good, the first with the code and text.
+    LastFmStatusScrobblesIgnored = 14,
+    LastFmStatusLast = LastFmStatusScrobblesIgnored,
+};
+
+// Mirrors RequestFailureKind in src/lastfm/status.rs: why a request to
+// Last.fm failed.
+enum LastFmRequestFailure : quint8 {
+    LastFmRequestFailureNone = 0,
+    // No reply came; the text is the system's reason.
+    LastFmRequestFailureUnreachable = 1,
+    // The code is the HTTP status.
+    LastFmRequestFailureHttpError = 2,
+    // The code is Last.fm's error code, the text its message.
+    LastFmRequestFailureApiError = 3,
+    // A reply that isn't what Last.fm sends.
+    LastFmRequestFailureInvalidReply = 4,
+    // The code is the HTTP status, the text why the reply couldn't be read.
+    LastFmRequestFailureUnreadableReply = 5,
+    LastFmRequestFailureLast = LastFmRequestFailureUnreadableReply,
+};
+
+// Mirrors QueueLoadProblemKind in src/lastfm/status.rs: why the scrobbles
+// saved at startup couldn't be read.
+enum LastFmQueueLoadProblem : quint8 {
+    LastFmQueueLoadNone = 0,
+    // The file was moved aside, to the path.
+    LastFmQueueLoadMovedAside = 1,
+    // The file at the path couldn't be read, for the reason.
+    LastFmQueueLoadUnreadable = 2,
+    LastFmQueueLoadLast = LastFmQueueLoadUnreadable,
+};
+
+// Last.fm's status as the backend sends it: a kind and its values, never a
+// sentence. Values a kind hasn't are 0 or empty.
+struct DecodedLastFmStatus {
+    int kind{LastFmStatusNone};
+    int failure{LastFmRequestFailureNone};
+    // The HTTP status, Last.fm's error code, or its ignore code.
+    qint32 code{0};
+    // Scrobbles Last.fm ignored.
+    quint32 count{0};
+    // When the flush is tried again.
+    quint32 delayMs{0};
+    // The reason the system, the keyring or Last.fm gave, or the artist.
+    QString text;
+    QString title;
+    int queueLoadProblem{LastFmQueueLoadNone};
+    QString queueLoadPath;
+    QString queueLoadReason;
+    // Whether the queued scrobbles couldn't be saved, to the path, for the
+    // reason.
+    bool queueSaveFailed{false};
+    QString queueSavePath;
+    QString queueSaveReason;
+};
+
 struct DecodedLastFm {
     bool present{false};
     bool enabled{false};
@@ -635,7 +721,7 @@ struct DecodedLastFm {
     // Last.fm for the first time is not one of them.
     int pendingScrobbleCount{0};
     QString username;
-    QString statusText;
+    DecodedLastFmStatus status;
     QString authUrl;
     // Whether scrobbling is paused for this run of the app.
     bool scrobblingPaused{false};
