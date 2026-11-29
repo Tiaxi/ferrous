@@ -2856,6 +2856,7 @@ mod tests {
             ),
         ];
         for (name, failure) in cases {
+            test_log::clear();
             let transport = ScriptedTransport::with_replies([failure]);
             let mut service = connected_service(&transport, None, entries(0..3));
 

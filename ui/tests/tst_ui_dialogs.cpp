@@ -3874,8 +3874,17 @@ void UiDialogsTest::checkLastFmPageShowsOnlyTheButtonsThatApply(QQuickWindow *wi
     QTRY_COMPARE(shownButtons(), (QStringList{QStringLiteral("lastFmReconnectButton"),
                                               QStringLiteral("lastFmDisconnectButton")}));
     QVERIFY(visibleNamed(prefs, QStringLiteral("lastFmShowScrobbleProgressCheckBox")));
-    QCOMPARE(visibleNamed(prefs, QStringLiteral("lastFmAccountLabel"))->property("text").toString(),
-             QStringLiteral("Connected as listener"));
+    QQuickItem *account = visibleNamed(prefs, QStringLiteral("lastFmAccountLabel"));
+    QCOMPARE(account->property("text").toString(), QStringLiteral("Connected as listener"));
+    // Reconnecting keeps the account until it completes: the line asks for
+    // the approval, which the status no longer repeats.
+    QVERIFY(bridge->setProperty("lastFmAuthState", 1));
+    QTRY_COMPARE(account->property("text").toString(),
+                 QStringLiteral("Allow Ferrous in the browser, then complete the connection."));
+    QTRY_COMPARE(shownButtons(), (QStringList{QStringLiteral("lastFmCompleteButton"),
+                                              QStringLiteral("lastFmDisconnectButton")}));
+    QVERIFY(bridge->setProperty("lastFmAuthState", 2));
+    QTRY_COMPARE(account->property("text").toString(), QStringLiteral("Connected as listener"));
     QVERIFY(reject(dialog));
 }
 
