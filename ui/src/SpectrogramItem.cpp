@@ -9441,10 +9441,13 @@ bool SpectrogramItem::retreatPrecomputedCanvasLocked(
     // move instead, a pan back that moved the view again before that
     // finished, as it does in every frame at a full screen's width, drew
     // nothing it uncovered until the drag stopped (#830).
-    const double canvasZoom = canvasZoomLocked();
-    if (std::abs(canvasZoom - m_precomputedCanvasZoomLevel) > 0.001) {
+    if (std::abs(canvasZoomLocked() - m_precomputedCanvasZoomLevel) > 0.001) {
         return false;
     }
+    // A pixel to a column within a thousandth, as the canvas moves on, so
+    // that a pan that turns back puts the pixels where they were.
+    const double canvasZoom =
+        std::abs(canvasZoomLocked() - 1.0) <= 0.001 ? 1.0 : canvasZoomLocked();
     const int width = m_canvas.width();
     const int oldFilledPixels = std::clamp(m_canvasFilledCols, 0, width);
     const qint64 retreatColumns = m_precomputedCanvasDisplayLeft - displayLeft;

@@ -5858,6 +5858,9 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredCanvasMovesBackAsItsRasteriz
     QTest::addRow("zoom 0.5x by 3") << 0.5 << true << 3;
     QTest::addRow("zoom 0.75x") << 0.75 << true << 1;
     QTest::addRow("zoom 0.75x by 5") << 0.75 << true << 5;
+    // A pixel to a column within a thousandth, which a canvas moving on
+    // takes as one: moved back, it does too.
+    QTest::addRow("zoom 1.0004x by 20") << 1.0004 << true << 20;
 }
 
 // A centered view moved back, as a pan back moves it, moves its canvas
@@ -5895,6 +5898,12 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredCanvasMovesBackAsItsRasteriz
     const qint64 span = static_cast<qint64>(std::ceil(width / scale)) - 1;
     constexpr qint64 start = 300;
     rebuildCanvasNow(item, width, height, start, start + span, false);
+    const QImage before = canvasInViewOrder(item);
+    const int writeXBefore = item.m_canvasWriteX;
+    const int filledBefore = item.m_canvasFilledCols;
+    // Within a thousandth of a pixel to a column, it moves as a canvas of
+    // one does, not as a rasterization at its zoom.
+    const bool onePixelAColumn = std::abs(scale - 1.0) <= 0.001;
 
     // Moved back by part of a pixel, the canvas's pixel q starts where a
     // rasterization from `back` columns earlier puts its pixel q + shift.
@@ -5908,6 +5917,10 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredCanvasMovesBackAsItsRasteriz
             ++back;
         }
         const int shift = static_cast<int>(std::lround(back * scale - offset));
+        if (onePixelAColumn) {
+            QCOMPARE(offset, 0.0);
+            continue;
+        }
         const QImage incremental = canvasInViewOrder(item);
         const QImage reference = freshCanvas(item, width, height, left - back, left + span, false);
         QVERIFY(!reference.isNull());
@@ -5926,6 +5939,18 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredCanvasMovesBackAsItsRasteriz
     const qint64 far = left - static_cast<qint64>(std::ceil(width / scale));
     QVERIFY(!item.advancePrecomputedCanvasLocked(far, far + span, false, item.m_now()));
     QCOMPARE(item.m_precomputedCanvasDisplayLeft, left);
+
+    // Moved on again to where it started, as a pan that turns back moves
+    // it, its pixels are where they were: the canvas it was, unless it
+    // drew them a pixel to a column rather than at its zoom.
+    for (qint64 on = left + step; on <= start; on += step) {
+        QVERIFY(item.advancePrecomputedCanvasLocked(on, on + span, false, item.m_now()));
+    }
+    QCOMPARE(item.m_precomputedCanvasDisplayLeft, start);
+    QCOMPARE(item.m_precomputedCanvasSubpixelOffset, 0.0);
+    QCOMPARE(item.m_canvasWriteX, writeXBefore);
+    QCOMPARE(item.m_canvasFilledCols, filledBefore);
+    QVERIFY(onePixelAColumn || canvasInViewOrder(item) == before);
 }
 
 namespace {
