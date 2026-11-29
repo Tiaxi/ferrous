@@ -193,10 +193,11 @@ impl MockPlaybackRuntime {
             self.snapshot.queue_commands += 1;
         }
         match cmd {
-            PlaybackCommand::LoadQueue(paths) => self.load_queue(paths),
+            PlaybackCommand::LoadQueue(paths) => self.load_queue(paths, 0),
+            PlaybackCommand::LoadQueueAt { paths, current } => self.load_queue(paths, current),
             PlaybackCommand::PlayQueue(paths) => {
                 if !paths.is_empty() {
-                    self.load_queue(paths);
+                    self.load_queue(paths, 0);
                     self.snapshot.state = PlaybackState::Playing;
                 }
             }
@@ -359,11 +360,13 @@ impl MockPlaybackRuntime {
         self.snapshot.position = Duration::ZERO;
         self.change_track(path, queue_index, TrackChangeKind::Manual);
     }
-    fn load_queue(&mut self, paths: Vec<PathBuf>) {
+    /// Like the `GStreamer` backend: open row `current`, or the first row
+    /// when `current` is past the last.
+    fn load_queue(&mut self, paths: Vec<PathBuf>, current: usize) {
         if paths.is_empty() {
             return;
         }
-        let _ = self.queue.set_queue(paths);
+        let _ = self.queue.set_queue_at(paths, current);
         if let (Some(path), Some(index)) = (self.queue.current(), self.queue.current_index()) {
             self.switch_manually(path, index);
             let _ = self

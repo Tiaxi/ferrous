@@ -566,9 +566,20 @@ impl GaplessQueue {
     }
 
     pub(crate) fn set_queue(&mut self, queue: Vec<PathBuf>) -> Option<CancelledAdvance> {
+        self.set_queue_at(queue, 0)
+    }
+
+    /// Replace the queue with `queue`, with row `current` the current
+    /// track, as [`Self::set_queue`] and then [`Self::set_current`] would
+    /// leave it; a row past the last leaves the first current.
+    pub(crate) fn set_queue_at(
+        &mut self,
+        queue: Vec<PathBuf>,
+        current: usize,
+    ) -> Option<CancelledAdvance> {
         let cancelled = self.cancel_pending();
+        self.cursor.index = if current < queue.len() { current } else { 0 };
         self.queue = queue;
-        self.cursor.index = 0;
         self.cursor.pick = TrackPick::Other;
         self.cursor.play_next = Arc::default();
         self.cursor.jumps.clear();
@@ -2084,6 +2095,33 @@ mod tests {
         assert_eq!(marks(&queue), vec![7]);
         assert_eq!(queue.next_manual().map(|next| next.index), Some(7));
         assert_eq!(queue.next_manual(), None, "the queue ends after row 7");
+    }
+
+    /// Setting a queue at a row leaves it as setting the queue and then
+    /// moving to that row does, the shuffle's round included (#760).
+    #[test]
+    fn a_queue_set_at_a_row_is_the_queue_set_and_then_moved_to_it() {
+        for shuffle in [false, true] {
+            let (mut moved, _) = queue_of(2);
+            moved.seed_shuffle(5);
+            moved.set_shuffle_enabled(shuffle);
+            moved.toggle_play_next(&[1]);
+            let mut loaded = moved.clone();
+            let rows = paths(4);
+
+            let _ = moved.set_queue(rows.clone());
+            let target = moved.set_current(2).expect("row 2");
+            assert_eq!(target.cancelled, None);
+            assert_eq!(loaded.set_queue_at(rows.clone(), 2), None);
+            assert_eq!(loaded.cursor, moved.cursor, "shuffle {shuffle}");
+            assert_eq!(loaded.current(), Some(rows[2].clone()));
+            assert_eq!(loaded.current_index(), Some(2));
+            assert!(!loaded.cursor.shuffle_pool.contains(&2));
+
+            // A row past the last leaves the first current, as a load does.
+            let _ = loaded.set_queue_at(rows.clone(), 4);
+            assert_eq!(loaded.current_index(), Some(0));
+        }
     }
 
     #[test]
