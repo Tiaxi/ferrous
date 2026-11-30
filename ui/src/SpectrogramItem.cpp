@@ -5958,7 +5958,8 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
         // (prepareFrame): the clock read again here could decide otherwise
         // whether a jump moves the canvas on or holds the frame before, and
         // show the plot a frame from the band (#896).
-        renderNow = std::exchange(m_frameNow, std::nullopt).value_or(m_now());
+        const auto frameNow = std::exchange(m_frameNow, std::nullopt);
+        renderNow = frameNow ? *frameNow : m_now();
     }
     auto *node = static_cast<SpectrogramSceneNode *>(oldNode);
     QQuickWindow *currentWindow = window();
