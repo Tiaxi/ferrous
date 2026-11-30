@@ -3521,6 +3521,10 @@ void UiMenusTest::checkGlobalMenuHasTheWindowsMenus(QQuickWindow *window) {
                 QVERIFY2(QQmlProperty::read(native, QStringLiteral("icon.name")).toString()
                              == (heading ? QString() : QQmlProperty::read(item, QStringLiteral("icon.name")).toString()),
                          where.constData());
+                // A glyph of a file of its own too, as About Ferrous's.
+                QVERIFY2(QQmlProperty::read(native, QStringLiteral("icon.source")).toUrl()
+                             == (heading ? QUrl() : QQmlProperty::read(item, QStringLiteral("icon.source")).toUrl()),
+                         where.constData());
                 auto *action = qvariant_cast<QObject *>(item->property("action"));
                 const QString shortcut = action != nullptr ? shortcutText(action->property("shortcut")) : QString();
                 QVERIFY2(shortcutText(native->property("shortcut")) == shortcut, where.constData());
@@ -3628,6 +3632,9 @@ void UiMenusTest::checkGlobalMenuHasTheWindowsMenus(QQuickWindow *window) {
     pickNativeItem(properties);
     QCOMPARE(propertiesTriggered.count(), 1);
     bridge->setProperty("keyboardShortcuts", QVariantMap{});
+    QObject *about = nativeItem("helpMenu", QStringLiteral("About Ferrous"));
+    QVERIFY(about != nullptr);
+    QVERIFY(!QQmlProperty::read(about, QStringLiteral("icon.source")).toUrl().isEmpty());
     compareMenus();
 }
 

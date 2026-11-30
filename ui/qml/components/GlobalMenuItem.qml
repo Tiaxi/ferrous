@@ -31,6 +31,7 @@ Platform.MenuItem {
     separator: root.source !== null && !root.sourceIsItem
     text: root.sourceIsItem ? root.source.text : ""
     icon.name: root.sourceIsItem && !root.sourceIsHeading ? root.source.icon.name : ""
+    icon.source: root.sourceIsItem && !root.sourceIsHeading ? root.source.icon.source : ""
     enabled: root.sourceIsItem && !root.sourceIsHeading && root.source.enabled
     checkable: root.sourceIsItem && root.source.checkable
     checked: root.sourceCheck()

@@ -308,6 +308,7 @@ ApplicationWindow {
 
     ActionGroup { id: modes; exclusive: true }
     Action { id: openAction; text: "&Open…"; shortcut: "Ctrl+O"; icon.name: "document-open" }
+    Action { id: aboutAction; text: "&About"; icon.source: "%2" }
     Action { id: quitAction; text: "&Quit"; enabled: false }
     Action { id: firstAction; objectName: "first"; text: "&First"; shortcut: "Ctrl+1"; checkable: true; checked: true; ActionGroup.group: modes }
     Action { id: secondAction; objectName: "second"; text: "&Second"; shortcut: "Ctrl+2"; checkable: true; ActionGroup.group: modes }
@@ -316,6 +317,7 @@ ApplicationWindow {
         Menu {
             title: "&File"
             MenuItem { action: openAction }
+            MenuItem { action: aboutAction }
             MenuSeparator {}
             MenuItem { action: quitAction }
         }
@@ -483,7 +485,10 @@ void GlobalMenuTest::windowsMenusGoToTheGlobalMenuOverDBusMenu() {
     QQmlEngine engine;
     QQmlComponent component(&engine);
     component.setData(QString::fromUtf8(windowQml)
-                          .arg(QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR "/qml/components")).toString())
+                          .arg(QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR "/qml/components")).toString(),
+                               QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR
+                                                                  "/assets/icons/hicolor/16x16/apps/ferrous.svg"))
+                                   .toString())
                           .toUtf8(),
                       QUrl());
     std::unique_ptr<QObject> root(component.create());
@@ -507,13 +512,17 @@ void GlobalMenuTest::windowsMenusGoToTheGlobalMenuOverDBusMenu() {
     QCOMPARE(layout.children.at(0).label(), QStringLiteral("_File"));
     QCOMPARE(layout.children.at(1).label(), QStringLiteral("_View"));
     const MenuLayout &file = layout.children.at(0);
-    QCOMPARE(file.children.size(), 3);
+    QCOMPARE(file.children.size(), 4);
     const MenuLayout *open = file.child(QStringLiteral("_Open…"));
     QVERIFY(open != nullptr);
     QCOMPARE(qdbus_cast<QList<QStringList>>(open->properties.value(QStringLiteral("shortcut"))),
              (QList<QStringList>{{QStringLiteral("Control"), QStringLiteral("O")}}));
     QCOMPARE(open->properties.value(QStringLiteral("icon-name")).toString(), QStringLiteral("document-open"));
-    QCOMPARE(file.children.at(1).properties.value(QStringLiteral("type")).toString(), QStringLiteral("separator"));
+    // A glyph of a file of its own goes as the image itself.
+    const MenuLayout *about = file.child(QStringLiteral("_About"));
+    QVERIFY(about != nullptr);
+    QVERIFY(!about->properties.value(QStringLiteral("icon-data")).toByteArray().isEmpty());
+    QCOMPARE(file.children.at(2).properties.value(QStringLiteral("type")).toString(), QStringLiteral("separator"));
     const MenuLayout *quit = file.child(QStringLiteral("_Quit"));
     QVERIFY(quit != nullptr);
     QCOMPARE(quit->properties.value(QStringLiteral("enabled"), true).toBool(), false);
