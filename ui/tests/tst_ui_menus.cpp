@@ -1163,7 +1163,8 @@ void UiMenusTest::changedShortcutHasOneOwnerInTheWindow() {
     QQuickItem *shownKey = childNamed(stopItem, "appMenuItemShortcut");
     QVERIFY(shownKey != nullptr);
     const QKeySequence defaultKey(QStringLiteral("Ctrl+Shift+Space"));
-    const QKeySequence changedKey(QStringLiteral("Ctrl+Alt+P"));
+    // Keys without Alt, which alone would close the open menu.
+    const QKeySequence changedKey(QStringLiteral("Ctrl+Shift+F7"));
     window->contentItem()->forceActiveFocus();
 
     ShortcutDeliveries deliveries;
@@ -1183,6 +1184,24 @@ void UiMenusTest::changedShortcutHasOneOwnerInTheWindow() {
     QCOMPARE(shownKeyOpen(window, playback, shownKey, stop, changedKey), changedKey.toString(QKeySequence::NativeText));
     QCOMPARE(pressesThatTrigger(window, stop, changedKey, 3), 3);
     QCOMPARE(deliveries.sent, 12);
+    QCOMPARE(deliveries.ambiguous, 0);
+
+    // An alternate is the window's alone: the open menu's item takes only
+    // the key it shows, as Qt's do, and leaves the rest, which could be a
+    // mnemonic's letter, to the menu.
+    const QKeySequence alternate(QStringLiteral("Ctrl+Shift+F8"));
+    bridge->setProperty("keyboardShortcuts", QVariantMap{
+        {QStringLiteral("stop"), changedKey.toString() + QStringLiteral("; ") + alternate.toString()}});
+    QCOMPARE(pressesThatTrigger(window, stop, alternate, 2), 2);
+    QMetaObject::invokeMethod(playback, "open");
+    QTRY_VERIFY(playback->property("opened").toBool());
+    QCOMPARE(pressesThatTrigger(shownKey->window(), stop, alternate, 2), 0);
+    QCOMPARE(pressesThatTrigger(shownKey->window(), stop, changedKey, 2), 2);
+    QMetaObject::invokeMethod(playback, "close");
+    QTRY_VERIFY(!playback->property("visible").toBool());
+    window->requestActivate();
+    QTRY_VERIFY(window->isActive());
+    window->contentItem()->forceActiveFocus();
     QCOMPARE(deliveries.ambiguous, 0);
 
     // Back to the default, which has one owner again.

@@ -171,12 +171,15 @@ MenuItem {
         }
     }
 
-    // While its menu is open, the item takes its ShortcutAction's keys, as
-    // a widget menu's items do: the open menu keeps the keys from the
-    // main window's shortcuts (WindowShortcuts), so each key still has
-    // one owner. A plain action's shortcut is Qt's to take.
+    // While its menu is open, the item takes the shortcut it shows, its
+    // ShortcutAction's first binding, as Qt's items take their action's:
+    // the open menu keeps the key from the main window's shortcuts
+    // (WindowShortcuts), so it still has one owner. The other bindings
+    // wait for the menu to close, so they never take a mnemonic's key. A
+    // plain action's shortcut is Qt's to take.
     Shortcut {
-        sequences: root.action !== null && root.action.keyBindings !== undefined ? root.action.keyBindings : []
+        sequence: root.action !== null && root.action.primaryKeyBinding !== undefined
+            ? root.action.primaryKeyBinding : ""
         context: Qt.WindowShortcut
         enabled: root.visible && root.action !== null && root.action.enabled
         onActivated: root.action.trigger(root)

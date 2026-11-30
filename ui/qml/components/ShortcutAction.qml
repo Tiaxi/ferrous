@@ -12,8 +12,8 @@ import FerrousUi 1.0
 // Given a standard key, an action takes only its first binding, and the
 // menu item that shows it warns of the rest. Its menu items and tooltips
 // show the first of its bindings, primaryKeyBinding. WindowShortcuts take
-// all of them in the main window, its menu items while their menu is open
-// (AppMenuItem), and ActionShortcuts in a viewer.
+// all of them in the main window, and ActionShortcuts in a viewer; its
+// menu items take the first while their menu is open (AppMenuItem).
 //
 // It leaves Action's own shortcut empty. Given a new one, as a changed
 // binding gives it, Qt's Action grabs the key for itself and again for
