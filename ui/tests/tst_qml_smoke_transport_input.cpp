@@ -79,6 +79,7 @@ private slots:
     void seekBarBandLandsWithThePlot();
     void seekBarBandMovesInTheFrameThePlotDraws_data();
     void seekBarBandMovesInTheFrameThePlotDraws();
+    void waveformZoomOutPaintsInTheFrameItIsPublishedFor();
     void zoomPlateSpacesItsDividerEvenly();
     void zoomPlateKeepsToWholePixels_data();
     void zoomPlateKeepsToWholePixels();
@@ -5133,22 +5134,26 @@ namespace {
 // waits for it: the zoom out stages its cache from it, a part a frame, and
 // shows in the frame whose paint draws the last part
 // (advanceStagedCacheLocked).
+void stageWaveformZoomOutLocked(WaveformEditorItem *waveform) {
+    constexpr int rate = 640;
+    const auto points = static_cast<quint32>(229.0 * rate);
+    waveform->m_channelCount = 1;
+    waveform->m_sampleRateHz = rate;
+    waveform->m_detail.sampleRateHz = rate;
+    waveform->m_detail.channelCount = 1;
+    waveform->m_detail.startSeconds = 0.0;
+    waveform->m_detail.endSeconds = 229.0;
+    waveform->m_detail.framesPerPoint = 1;
+    waveform->m_detail.pointCount = points;
+    waveform->m_detail.extrema.assign(2 * static_cast<size_t>(points), 0.25F);
+    const auto [start, end] = waveform->detailRequestVisibleRangeLocked();
+    waveform->beginStagedCacheForRangeLocked(start, end, true);
+}
+
 void finishWaveformZoomOut(WaveformEditorItem *waveform) {
     {
         QMutexLocker lock(&waveform->m_stateMutex);
-        constexpr int rate = 640;
-        const auto points = static_cast<quint32>(229.0 * rate);
-        waveform->m_channelCount = 1;
-        waveform->m_sampleRateHz = rate;
-        waveform->m_detail.sampleRateHz = rate;
-        waveform->m_detail.channelCount = 1;
-        waveform->m_detail.startSeconds = 0.0;
-        waveform->m_detail.endSeconds = 229.0;
-        waveform->m_detail.framesPerPoint = 1;
-        waveform->m_detail.pointCount = points;
-        waveform->m_detail.extrema.assign(2 * static_cast<size_t>(points), 0.25F);
-        const auto [start, end] = waveform->detailRequestVisibleRangeLocked();
-        waveform->beginStagedCacheForRangeLocked(start, end, true);
+        stageWaveformZoomOutLocked(waveform);
     }
     waveform->update();
 }
@@ -5385,6 +5390,75 @@ void TransportInputSmokeTest::seekBarBandMovesInTheFrameThePlotDraws() {
         QVERIFY2(std::abs(frames.last().right - pixel(130.0)) <= 2.0 / ratio + 1e-6,
                  qPrintable(log.join(QLatin1Char('\n'))));
     }
+}
+
+// A waveform zoom out that waits for its detail shows in the frame whose
+// range says it does, even when that frame begins before the paint before
+// it has asked for one (#756). A paint asks for the next from the render
+// thread, queued to the GUI thread. The range was published for a frame
+// that would draw the staged cache's last part, but a frame begun before
+// that request came did not paint at all: the band showed the whole track
+// a frame before the plot, as seekBarBandMovesInTheFrameThePlotDraws
+// caught now and then in the Debug CI job.
+void TransportInputSmokeTest::waveformZoomOutPaintsInTheFrameItIsPublishedFor() {
+    PlaybackClock clock;
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    PlotCorner corner;
+    const QString error = loadPlotCorner(engine, libraryModel, 1, corner);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QQuickWindow *window = corner.window;
+    QVERIFY(shareClock(window, clock, 100.0));
+    QTest::mouseMove(window, corner.away());
+    QVERIFY(zoomWithColumns(corner, 4.0));
+    WaveformEditorItem *waveform = corner.waveform;
+    QObject *resetAction = window->findChild<QObject *>(QStringLiteral("resetZoomAction"));
+    QVERIFY(resetAction != nullptr && resetAction->property("enabled").toBool());
+    QVERIFY(QMetaObject::invokeMethod(resetAction, "trigger"));
+    for (int frame = 0; frame < 4; ++frame) {
+        window->grabWindow();
+        QTest::qWait(16);
+    }
+    // A frame that paints whatever is to be painted, and leaves the plot
+    // with no paint asked for: no event is handled until the frame below.
+    window->grabWindow();
+    {
+        QMutexLocker lock(&waveform->m_stateMutex);
+        QVERIFY(waveform->m_zoomOutHandoffPending);
+        // Every part of the cache but the last, as the paints before drew
+        // them; the last of them has not yet asked for the next frame.
+        stageWaveformZoomOutLocked(waveform);
+        QVERIFY(!waveform->m_stagedCache.isNull());
+        while (waveform->m_stagedCacheNextX + WaveformEditorItem::kStagedCacheColumnsPerPaint
+               < waveform->m_stagedCache.width()) {
+            QVERIFY(!waveform->advanceStagedCacheLocked());
+        }
+        QVERIFY(waveform->m_zoomOutHandoffPending);
+    }
+    // A whole frame: the software scene graph these tests draw with grabs
+    // through its frame, afterAnimating (prepareFrame) and all, which the
+    // RHI render loops' grabs skip.
+    QSignalSpy frameBegun(window, &QQuickWindow::afterAnimating);
+    window->grabWindow();
+    QCOMPARE(frameBegun.count(), 1);
+    double drawnStart = 0.0;
+    double drawnEnd = 0.0;
+    bool staging = true;
+    bool pending = true;
+    {
+        QMutexLocker lock(&waveform->m_stateMutex);
+        std::tie(drawnStart, drawnEnd) = waveform->m_drawnRange;
+        staging = !waveform->m_stagedCache.isNull();
+        pending = waveform->m_zoomOutHandoffPending;
+    }
+    // The range the frame was published with is the one it drew: the
+    // whole track, from the cache it completed.
+    QCOMPARE(drawnStart, waveform->visibleStartSeconds());
+    QCOMPARE(drawnEnd, waveform->visibleEndSeconds());
+    QCOMPARE(drawnStart, 0.0);
+    QCOMPARE(drawnEnd, waveform->durationSeconds());
+    QVERIFY(!staging);
+    QVERIFY(!pending);
 }
 
 // "Not following" and its divider come in over 100 ms, OutCubic, with
