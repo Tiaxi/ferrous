@@ -226,13 +226,14 @@ ferrous_enable_strict_warnings(ferrous)
 # directories serve at 1x and 2x), installed
 # in the hicolor icon theme and built in, for the window icon and the queue's
 # first-run image. The QML that shows it is loaded from the source directory
-# by the tests, which link this library too.
+# by the tests, which link this library too. The library also finds the
+# desktop entry the app runs as (src/DesktopEntry.h).
 set(FERROUS_APP_ICON_DIRS 16x16 16x16@2 22x22 22x22@2 24x24 32x32 32x32@2 36x36 36x36@2 48x48 48x48@2 64x64 64x64@2 128x128 256x256 scalable)
 set(FERROUS_APP_ICON_FILES "")
 foreach(_icon_dir IN LISTS FERROUS_APP_ICON_DIRS)
     list(APPEND FERROUS_APP_ICON_FILES assets/icons/hicolor/${_icon_dir}/apps/ferrous.svg)
 endforeach()
-qt_add_library(ferrous_app_icon STATIC src/AppIcon.cpp src/AppIcon.h)
+qt_add_library(ferrous_app_icon STATIC src/AppIcon.cpp src/AppIcon.h src/DesktopEntry.cpp src/DesktopEntry.h)
 target_include_directories(ferrous_app_icon PUBLIC src)
 target_link_libraries(ferrous_app_icon PUBLIC Qt6::Core Qt6::Gui)
 ferrous_enable_strict_warnings(ferrous_app_icon)

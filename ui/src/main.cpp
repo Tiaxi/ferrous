@@ -7,7 +7,6 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QScreen>
-#include <QStandardPaths>
 #include <QWindow>
 
 #include <ki18n_version.h>
@@ -26,6 +25,7 @@
 #include "AppInstanceController.h"
 #include "ConsoleTee.h"
 #include "CoverImageProvider.h"
+#include "DesktopEntry.h"
 #include "DiagnosticsLog.h"
 #include "DisplaySleepInhibitor.h"
 #include "HeapAllocator.h"
@@ -42,14 +42,6 @@
 #include "WindowPresence.h"
 
 namespace {
-
-bool hasInstalledDesktopEntry(const QString &desktopFileName) {
-    return !QStandardPaths::locate(
-                QStandardPaths::ApplicationsLocation,
-                desktopFileName,
-                QStandardPaths::LocateFile)
-                .isEmpty();
-}
 
 // Logs what the UI runs with, for a bug report: the versions, the session,
 // the platform and the style. The backend logs its own versions and folders.
@@ -97,8 +89,8 @@ int main(int argc, char *argv[]) {
     QApplication::setApplicationName(QStringLiteral("Ferrous"));
     QApplication::setApplicationDisplayName(QStringLiteral("Ferrous"));
     QApplication::setWindowIcon(FerrousAppIcon::icon());
-    if (hasInstalledDesktopEntry(QStringLiteral("ferrous.desktop"))) {
-        QApplication::setDesktopFileName(QStringLiteral("ferrous"));
+    if (const QString desktopEntry = FerrousDesktopEntry::installedName(); !desktopEntry.isEmpty()) {
+        QApplication::setDesktopFileName(desktopEntry);
     }
     // The console's lines go through the app's log, in order with its own.
     const auto diagnosticsQueue = std::make_shared<DiagnosticsLog::LineQueue>();

@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "AppIcon.h"
+#include "DesktopEntry.h"
 #include "TestColor.h"
 #include "TestPlatform.h"
 #include "TestSessionIsolation.h"
@@ -592,6 +593,8 @@ private slots:
     void hicolorsOwnIndexPicksTheSlotsDrawings_data();
     void hicolorsOwnIndexPicksTheSlotsDrawings();
     void desktopFileNamesTheIcon();
+    void desktopEntryIsTheInstalledOne_data();
+    void desktopEntryIsTheInstalledOne();
     void commentsDescribeTheDrawingNotItsHistory_data() { addDrawingRows(); }
     void commentsDescribeTheDrawingNotItsHistory();
     void contentSniffingFindsAnSvg_data() { addDrawingRows(); }
@@ -1436,6 +1439,62 @@ void AppIconTest::desktopFileNamesTheIcon() {
     QVERIFY2(QFile::exists(path), qPrintable(path));
     const QStringList lines = QString::fromUtf8(contentsOf(path)).split(QLatin1Char('\n'));
     QVERIFY(lines.contains(QStringLiteral("Icon=ferrous")));
+}
+
+void AppIconTest::desktopEntryIsTheInstalledOne_data() {
+    QTest::addColumn<bool>("rpm");
+    QTest::addColumn<bool>("flatpak");
+    QTest::addColumn<QString>("expected");
+    QTest::newRow("neither") << false << false << QString();
+    QTest::newRow("RPM") << true << false << QStringLiteral("ferrous");
+    QTest::newRow("Flatpak") << false << true << QStringLiteral("io.github.tiaxi.ferrous");
+    // On a host with both, where the Flatpak's exported entry comes first in
+    // the data directories, the RPM runs as its own entry.
+    QTest::newRow("both") << true << true << QStringLiteral("ferrous");
+}
+
+void AppIconTest::desktopEntryIsTheInstalledOne() {
+    QFETCH(bool, rpm);
+    QFETCH(bool, flatpak);
+    QFETCH(QString, expected);
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString home = root.filePath(QStringLiteral("home"));
+    const QString exports = root.filePath(QStringLiteral("flatpak-exports"));
+    const QString system = root.filePath(QStringLiteral("usr"));
+    const auto install = [](const QString &dataDir, const QString &name) {
+        QVERIFY(QDir().mkpath(dataDir + QStringLiteral("/applications")));
+        QFile entry(QStringLiteral("%1/applications/%2.desktop").arg(dataDir, name));
+        QVERIFY(entry.open(QIODevice::WriteOnly));
+        QVERIFY(entry.write("[Desktop Entry]\nType=Application\nName=Ferrous\n") > 0);
+    };
+    if (flatpak) {
+        install(exports, QStringLiteral("io.github.tiaxi.ferrous"));
+    }
+    if (rpm) {
+        install(system, QStringLiteral("ferrous"));
+    }
+    const auto saved = [](const char *name) -> std::optional<QByteArray> {
+        if (!qEnvironmentVariableIsSet(name)) {
+            return std::nullopt;
+        }
+        return qgetenv(name);
+    };
+    const std::optional<QByteArray> savedHome = saved("XDG_DATA_HOME");
+    const std::optional<QByteArray> savedDirs = saved("XDG_DATA_DIRS");
+    const auto restore = qScopeGuard([&savedHome, &savedDirs]() {
+        for (const auto &[name, value] : {std::pair{"XDG_DATA_HOME", savedHome}, std::pair{"XDG_DATA_DIRS", savedDirs}}) {
+            if (value) {
+                qputenv(name, *value);
+            } else {
+                qunsetenv(name);
+            }
+        }
+    });
+    qputenv("XDG_DATA_HOME", QFile::encodeName(home));
+    qputenv("XDG_DATA_DIRS", QFile::encodeName(exports + QLatin1Char(':') + system));
+
+    QCOMPARE(FerrousDesktopEntry::installedName(), expected);
 }
 
 // Each drawing's comment says how it is built, the rule its size follows and
