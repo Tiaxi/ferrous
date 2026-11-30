@@ -27,6 +27,8 @@ Preferences.PreferencesPage {
         && root.currentRootIndex < root.rootEntries.length
         ? root.rootEntries[root.currentRootIndex]
         : null
+    // The folders' menu, once it has opened.
+    property var _rootContextMenu: null
 
     // The rows' name column: as wide as the widest folder name, up to 8
     // grid units scaled with the font, past which a name elides, so every
@@ -126,6 +128,17 @@ Preferences.PreferencesPage {
         if (entry) {
             root.uiBridge.openInFileBrowser(entry.path || "")
         }
+    }
+
+    // Opens the folders' menu at a point of `item`. The menu is made the
+    // first time it opens, not with the page: Configure makes every page
+    // before its first frame (#734). (Not in a Loader: an item here is a
+    // row of the form.)
+    function popupRootMenuAt(item, x, y) {
+        if (!root._rootContextMenu) {
+            root._rootContextMenu = rootContextMenuComponent.createObject(root)
+        }
+        root._rootContextMenu.popupAt(item, x, y)
     }
 
     onRootEntriesChanged: {
@@ -264,7 +277,7 @@ Preferences.PreferencesPage {
                     const row = rootList.currentItem
                     if (row) {
                         const listBottom = row.mapFromItem(rootList, 0, rootList.height).y
-                        rootContextMenu.popupAt(row, 0, Math.min(row.height, listBottom))
+                        root.popupRootMenuAt(row, 0, Math.min(row.height, listBottom))
                     }
                 }
 
@@ -312,14 +325,14 @@ Preferences.PreferencesPage {
                     }
                     onPressAndHold: {
                         rootList.currentIndex = rootRow.index
-                        rootContextMenu.popupAt(rootRow, rootRow.pressX, rootRow.pressY)
+                        root.popupRootMenuAt(rootRow, rootRow.pressX, rootRow.pressY)
                     }
 
                     TapHandler {
                         acceptedButtons: Qt.RightButton
                         onTapped: function(eventPoint) {
                             rootList.currentIndex = rootRow.index
-                            rootContextMenu.popupAt(rootRow, eventPoint.position.x, eventPoint.position.y)
+                            root.popupRootMenuAt(rootRow, eventPoint.position.x, eventPoint.position.y)
                         }
                     }
 
@@ -515,37 +528,40 @@ Preferences.PreferencesPage {
         onActivated: function(index) { root.settings.setValue("librarySortMode", index) }
     }
 
-    Components.AppMenu {
-        id: rootContextMenu
-        objectName: "libraryRootContextMenu"
-        Components.AppMenuItem {
-            text: I18n.i18nc("@action:inmenu %1 is the file manager", "Open in %1", root.uiBridge.fileBrowserName || "")
-            icon.name: "system-file-manager"
-            onTriggered: root.openCurrentRoot()
-        }
-        Components.AppMenuItem {
-            text: I18n.i18nc("@action:inmenu", "Rename…")
-            icon.name: "edit-rename"
-            onTriggered: root.renameCurrentRoot()
-        }
-        Components.AppMenuItem {
-            text: I18n.i18nc("@action:inmenu", "Rescan")
-            icon.name: "view-refresh"
-            onTriggered: root.rescanCurrentRoot()
-        }
-        Components.AppMenuItem {
-            objectName: "libraryRootRescanAllMenuItem"
-            text: I18n.i18nc("@action:inmenu", "Rescan All Folders")
-            // A folder with sync arrows, not Rescan's: the two read apart,
-            // and the menu's glyph column has no hole.
-            icon.name: "folder-sync"
-            onTriggered: root.uiBridge.rescanAllLibraryRoots()
-        }
-        MenuSeparator {}
-        Components.AppMenuItem {
-            text: I18n.i18nc("@action:inmenu", "Remove")
-            icon.name: "list-remove"
-            onTriggered: root.removeCurrentRoot()
+    Component {
+        id: rootContextMenuComponent
+
+        Components.AppMenu {
+            objectName: "libraryRootContextMenu"
+            Components.AppMenuItem {
+                text: I18n.i18nc("@action:inmenu %1 is the file manager", "Open in %1", root.uiBridge.fileBrowserName || "")
+                icon.name: "system-file-manager"
+                onTriggered: root.openCurrentRoot()
+            }
+            Components.AppMenuItem {
+                text: I18n.i18nc("@action:inmenu", "Rename…")
+                icon.name: "edit-rename"
+                onTriggered: root.renameCurrentRoot()
+            }
+            Components.AppMenuItem {
+                text: I18n.i18nc("@action:inmenu", "Rescan")
+                icon.name: "view-refresh"
+                onTriggered: root.rescanCurrentRoot()
+            }
+            Components.AppMenuItem {
+                objectName: "libraryRootRescanAllMenuItem"
+                text: I18n.i18nc("@action:inmenu", "Rescan All Folders")
+                // A folder with sync arrows, not Rescan's: the two read apart,
+                // and the menu's glyph column has no hole.
+                icon.name: "folder-sync"
+                onTriggered: root.uiBridge.rescanAllLibraryRoots()
+            }
+            MenuSeparator {}
+            Components.AppMenuItem {
+                text: I18n.i18nc("@action:inmenu", "Remove")
+                icon.name: "list-remove"
+                onTriggered: root.removeCurrentRoot()
+            }
         }
     }
 

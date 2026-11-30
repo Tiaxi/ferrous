@@ -27,9 +27,16 @@ GridLayout {
     readonly property var rows: root._rows
 
     property var _rows: []
-    // The rows given a label so far. A label is a child too, so making one
-    // runs relayout() again before it returns.
+    // The rows given a label so far.
     property var _labelled: []
+    // Whether the form is complete: its rows are placed once all of them
+    // are its children, not again for each one added as the page is made,
+    // which, with the page's measures of the rows, came to about 20 passes
+    // a page as Configure first opened (#734).
+    property bool _complete: false
+    // Whether relayout() is running: a label it makes is a child too, and
+    // changes nothing it places.
+    property bool _relayingOut: false
 
     // The form's last row: nothing to see, but the one field that takes
     // any width left over. Every other field has a maximum, and without it
@@ -52,36 +59,55 @@ GridLayout {
 
     // Gives each new row its label, and every row its place.
     function relayout() {
-        const rows = []
-        const children = root.children
-        for (let i = 0; i < children.length; ++i) {
-            const item = children[i]
-            if (item.formLabel !== true && item.formFill !== true && !(item instanceof Repeater)) {
-                rows.push(item)
+        // Setting the rows can change wideMode, which runs this again
+        // before it returns.
+        const outer = root._relayingOut
+        root._relayingOut = true
+        try {
+            const rows = []
+            const children = root.children
+            for (let i = 0; i < children.length; ++i) {
+                const item = children[i]
+                if (item.formLabel !== true && item.formFill !== true && !(item instanceof Repeater)) {
+                    rows.push(item)
+                }
             }
-        }
-        root._labelled = root._labelled.filter(function(item) { return rows.indexOf(item) !== -1 })
-        // Set only as the rows change: what the page measures of them
-        // decides the layout, which runs this again.
-        const same = rows.length === root._rows.length
-            && rows.every(function(item, i) { return root._rows[i] === item })
-        if (!same) {
-            root._rows = rows
-        }
-        for (let i = 0; i < rows.length; ++i) {
-            const item = rows[i]
-            item.Layout.row = root.wideMode ? i : 2 * i + 1
-            item.Layout.column = root.wideMode ? 1 : 0
-            if (root._labelled.indexOf(item) === -1) {
-                root._labelled = root._labelled.concat([item])
-                labelComponent.createObject(root, { item: item })
+            root._labelled = root._labelled.filter(function(item) { return rows.indexOf(item) !== -1 })
+            // Set only as the rows change: what the page measures of them
+            // decides the layout, which runs this again.
+            const same = rows.length === root._rows.length
+                && rows.every(function(item, i) { return root._rows[i] === item })
+            if (!same) {
+                root._rows = rows
             }
+            for (let i = 0; i < rows.length; ++i) {
+                const item = rows[i]
+                item.Layout.row = root.wideMode ? i : 2 * i + 1
+                item.Layout.column = root.wideMode ? 1 : 0
+                if (root._labelled.indexOf(item) === -1) {
+                    root._labelled = root._labelled.concat([item])
+                    labelComponent.createObject(root, { item: item })
+                }
+            }
+        } finally {
+            root._relayingOut = outer
         }
     }
 
-    onChildrenChanged: root.relayout()
-    onWideModeChanged: root.relayout()
-    Component.onCompleted: root.relayout()
+    onChildrenChanged: {
+        if (root._complete && !root._relayingOut) {
+            root.relayout()
+        }
+    }
+    onWideModeChanged: {
+        if (root._complete) {
+            root.relayout()
+        }
+    }
+    Component.onCompleted: {
+        root._complete = true
+        root.relayout()
+    }
 
     Component {
         id: labelComponent

@@ -307,6 +307,46 @@ QVariant pendingValue(QObject *dialog, const QString &key) {
     return value;
 }
 
+// A library folder, as the bridge lists one.
+QVariantMap oneLibraryFolder() {
+    return QVariantMap{{QStringLiteral("path"), QStringLiteral("/music/library")},
+                       {QStringLiteral("displayName"), QStringLiteral("/music/library")},
+                       {QStringLiteral("trackCount"), 10}};
+}
+
+// Opens the menu of the first library folder in Configure, `prefs`, by the
+// Menu key on its selected row: the menu, once open, or null.
+QObject *openLibraryFolderMenu(QQuickWindow *prefs, QQuickWindow *window) {
+    QQuickItem *list = visibleNamed(prefs, QStringLiteral("libraryRootList"));
+    QQuickItem *row = nullptr;
+    if (list == nullptr || !QTest::qWaitFor([&]() {
+            return (row = visibleNamed(prefs, QStringLiteral("libraryRootRow"))) != nullptr && !layoutPending(row);
+        })) {
+        return nullptr;
+    }
+    click(prefs, row);
+    if (!QTest::qWaitFor([&]() { return list->property("currentIndex").toInt() == 0 && list->hasActiveFocus(); })) {
+        return nullptr;
+    }
+    QTest::keyClick(prefs, Qt::Key_Menu);
+    QObject *menu = nullptr;
+    const bool opened = QTest::qWaitFor([&]() {
+        menu = object(window, QStringLiteral("libraryRootContextMenu"));
+        return menu != nullptr && menu->property("opened").toBool();
+    });
+    return opened ? menu : nullptr;
+}
+
+// Closes an open menu by Escape in its own window, and waits until it hides.
+bool closeMenu(QObject *menu) {
+    auto *content = qvariant_cast<QQuickItem *>(menu->property("contentItem"));
+    if (content == nullptr || content->window() == nullptr) {
+        return false;
+    }
+    QTest::keyClick(content->window(), Qt::Key_Escape);
+    return QTest::qWaitFor([&]() { return !menu->property("visible").toBool(); });
+}
+
 // Tag rows as the tag editor's load answers them: `count` tracks of one
 // album, all in the genre Classical.
 QByteArray tagRows(int count) {
@@ -714,6 +754,7 @@ private slots:
     void recentIssuesDiagnosticsCaptionIsOnTheTextColumn_data();
     void recentIssuesDiagnosticsCaptionIsOnTheTextColumn();
     void libraryFolderMenuGivesEachItemItsOwnGlyph();
+    void configureMakesListsAndMenusAsTheyFirstOpen();
     void visualizationStretchSaysWhatItFills();
     void diagnosticsCopiesAreNamedByTheirPaths();
     void recentIssuesActionsShowTheFileOrOpenTheSettings();
@@ -3115,8 +3156,8 @@ void UiDialogsTest::checkLibraryFolderMenuOpensOnItsFolder(QQuickWindow *window)
     QQuickWindow *prefs = windowOf(dialog);
     QQuickItem *list = nullptr;
     QTRY_VERIFY((list = visibleNamed(prefs, QStringLiteral("libraryRootList"))) != nullptr);
-    QObject *menu = object(window, QStringLiteral("libraryRootContextMenu"));
-    QVERIFY(menu != nullptr);
+    // The menu is made as it first opens.
+    QObject *menu = nullptr;
     const auto rowAt = [&](int index) -> QQuickItem * {
         QQuickItem *row = nullptr;
         QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
@@ -3132,6 +3173,7 @@ void UiDialogsTest::checkLibraryFolderMenuOpensOnItsFolder(QQuickWindow *window)
     list->setProperty("contentY", list->property("contentHeight").toReal() - list->height());
     QTRY_VERIFY(rowAt(0) == nullptr || !sceneRect(list).intersects(sceneRect(rowAt(0))));
     QTest::keyClick(prefs, Qt::Key_Menu);
+    QTRY_VERIFY((menu = object(window, QStringLiteral("libraryRootContextMenu"))) != nullptr);
     QTRY_VERIFY(menu->property("opened").toBool());
     auto *anchor = qvariant_cast<QQuickItem *>(menu->property("parent"));
     QVERIFY(anchor != nullptr && rowAt(0) != nullptr && rowAt(0)->isAncestorOf(anchor));
@@ -10660,10 +10702,11 @@ void UiDialogsTest::libraryFolderMenuGivesEachItemItsOwnGlyph() {
     DialogsWindow main;
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QVERIFY(bridgeOf(window)->setProperty("libraryRootEntries", QVariantList{oneLibraryFolder()}));
     QObject *dialog = openPreferences(window, 0);
     QVERIFY(dialog != nullptr);
-    QObject *menu = nullptr;
-    QTRY_VERIFY((menu = object(window, QStringLiteral("libraryRootContextMenu"))) != nullptr);
+    QObject *menu = openLibraryFolderMenu(windowOf(dialog), window);
+    QVERIFY(menu != nullptr);
     QStringList glyphs;
     QString rescanAll;
     const int count = menu->property("count").toInt();
@@ -10685,12 +10728,92 @@ void UiDialogsTest::libraryFolderMenuGivesEachItemItsOwnGlyph() {
         }
     }
     QCOMPARE(rescanAll, QStringLiteral("folder-sync"));
+    QVERIFY(closeMenu(menu));
     const QString iconTheme = QIcon::themeName();
     const auto restoreTheme = qScopeGuard([&iconTheme] { QIcon::setThemeName(iconTheme); });
     for (const QString &theme : {QStringLiteral("breeze"), QStringLiteral("breeze-dark")}) {
         QIcon::setThemeName(theme);
         QVERIFY2(QIcon::hasThemeIcon(QStringLiteral("folder-sync")), qPrintable(theme));
     }
+    QVERIFY(reject(dialog));
+}
+
+// Configure makes every page before its first frame, so the lists and menus
+// of its pages are made as they first open (#734): each combo box's rows,
+// which are empty items until then, and the library folders' menu. A list
+// opened the first time shows every row, highlights the box's choice, and
+// leaves that choice as it was; a row picked from it is the box's choice.
+// The menu is made once.
+void UiDialogsTest::configureMakesListsAndMenusAsTheyFirstOpen() {
+    DialogsWindow main;
+    QQuickWindow *window = main.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    QVERIFY(bridge->setProperty("libraryRootEntries", QVariantList{oneLibraryFolder()}));
+    QVERIFY(bridge->setProperty("fftSize", 2048));
+    QObject *dialog = openPreferences(window, 0);
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *prefs = windowOf(dialog);
+    QVERIFY(object(window, QStringLiteral("libraryRootContextMenu")) == nullptr);
+
+    const auto rowsOf = [](QObject *combo) {
+        QList<QQuickItem *> rows;
+        QObject *list = qvariant_cast<QObject *>(combo->property("popup"));
+        const int count = list != nullptr ? list->property("count").toInt() : 0;
+        for (int i = 0; i < count; ++i) {
+            QQuickItem *row = nullptr;
+            QMetaObject::invokeMethod(list, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i));
+            rows.append(row);
+        }
+        return rows;
+    };
+    const QList<const char *> combos{"librarySortComboBox",          "spectrogramViewComboBox",
+                                     "spectrogramFftComboBox",       "spectrogramDisplayComboBox",
+                                     "channelButtonsComboBox",       "viewerFullscreenComboBox",
+                                     "replayGainModeComboBox",       "replayGainShowComboBox"};
+    for (const char *name : combos) {
+        QObject *combo = object(prefs, QString::fromLatin1(name));
+        QVERIFY2(combo != nullptr, name);
+        const QList<QQuickItem *> rows = rowsOf(combo);
+        QVERIFY2(rows.size() == combo->property("count").toInt() && !rows.isEmpty(), name);
+        for (QQuickItem *row : rows) {
+            QVERIFY2(row != nullptr && !row->inherits("QQuickAbstractButton"), name);
+        }
+    }
+
+    QVERIFY(dialog->setProperty("pageIndex", 1));
+    QQuickItem *fft = nullptr;
+    QTRY_VERIFY((fft = visibleNamed(prefs, QStringLiteral("spectrogramFftComboBox"))) != nullptr);
+    const int choice = fft->property("currentIndex").toInt();
+    QCOMPARE(fft->property("displayText").toString(), QStringLiteral("2048"));
+    QSignalSpy indexChanges(fft, SIGNAL(currentIndexChanged()));
+    QObject *list = qvariant_cast<QObject *>(fft->property("popup"));
+    fft->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(prefs, Qt::Key_Space);
+    QTRY_VERIFY(list->property("opened").toBool());
+    const QList<QQuickItem *> rows = rowsOf(fft);
+    QCOMPARE(rows.size(), 5);
+    for (int i = 0; i < rows.size(); ++i) {
+        QVERIFY(rows[i] != nullptr && rows[i]->inherits("QQuickAbstractButton"));
+        QString text;
+        QVERIFY(QMetaObject::invokeMethod(fft, "textAt", Q_RETURN_ARG(QString, text), Q_ARG(int, i)));
+        QCOMPARE(rows[i]->property("text").toString(), text);
+        QCOMPARE(rows[i]->property("highlighted").toBool(), i == choice);
+    }
+    QCOMPARE(fft->property("currentIndex").toInt(), choice);
+    QCOMPARE(fft->property("displayText").toString(), QStringLiteral("2048"));
+    QCOMPARE(indexChanges.count(), 0);
+    QVERIFY(emitClicked(rows[1]));
+    QTRY_VERIFY(!list->property("visible").toBool());
+    QCOMPARE(fft->property("displayText").toString(), QStringLiteral("1024"));
+    QCOMPARE(pendingValue(dialog, QStringLiteral("fftSize")).toInt(), 1024);
+
+    QVERIFY(dialog->setProperty("pageIndex", 0));
+    QObject *menu = openLibraryFolderMenu(prefs, window);
+    QVERIFY(menu != nullptr);
+    QVERIFY(closeMenu(menu));
+    QCOMPARE(openLibraryFolderMenu(prefs, window), menu);
+    QVERIFY(closeMenu(menu));
     QVERIFY(reject(dialog));
 }
 
