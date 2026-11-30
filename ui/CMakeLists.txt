@@ -117,6 +117,7 @@ qt_add_library(ferrous_ui_core STATIC
     src/QueueRows.cpp
     src/QueueSearchResultsModel.cpp
     src/CoverImageProvider.cpp
+    src/ItunesPreviewImageProvider.cpp
     src/DiagnosticsLog.cpp
     src/DiagnosticsLogLayout.cpp
     src/DiagnosticsLogView.cpp
@@ -146,6 +147,7 @@ qt_add_library(ferrous_ui_core STATIC
     src/WaveformSceneGraph.h
     src/WaveformEditorItem.cpp
     src/LevelMeterItem.cpp
+    src/QmlNetworkAccess.cpp
     src/QmlTypes.cpp
 )
 target_include_directories(ferrous_ui_core PUBLIC src)

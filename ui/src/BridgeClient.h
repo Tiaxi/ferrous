@@ -37,6 +37,7 @@
 
 struct FerrousFfiBridge;
 struct FerrousFfiRenameGate;
+class ItunesPreviewStore;
 class KLocalizedString;
 class QNetworkReply;
 class QSocketNotifier;
@@ -306,6 +307,11 @@ public:
     // they see does not depend on the desktop they run in. Call it on the GUI
     // thread only.
     static void setFileBrowserNameDetector(FileBrowserNameDetector detector);
+
+    // The previews of the iTunes suggestions, for the engine's image
+    // provider (ItunesPreviewImageProvider): each suggestion's
+    // previewSource names one until its full-size image has come.
+    std::shared_ptr<ItunesPreviewStore> itunesArtworkPreviews() const;
 
     // Adds a line to the diagnostics log (Help > Diagnostics).
     void logDiagnostic(const QString &category, const QString &message);
@@ -953,6 +959,12 @@ private:
     // The largest rendition of the iTunes artwork whose 100 px thumbnail is
     // `artworkUrl100`, or empty when it is not an Apple thumbnail URL.
     static QString itunesArtworkUrl(const QString &artworkUrl100);
+    // The 600 px preview of the iTunes artwork whose 100 px thumbnail is
+    // `artworkUrl100`, or empty when it is not an Apple thumbnail URL.
+    static QString itunesArtworkPreviewUrl(const QString &artworkUrl100);
+    // Fetches suggestion `index`'s preview of search `generation` for the
+    // store, once at a time; the store asks when the engine first shows it.
+    void fetchItunesArtworkPreview(quint64 generation, int index);
     // The line over `count` iTunes artwork suggestions, in plain words.
     static QString itunesArtworkFoundText(int count);
     // A suggestion's details before its full-size image has come, and while
@@ -1294,8 +1306,12 @@ private:
     // What itunesArtworkTarget describes.
     QVariantMap m_itunesArtworkTarget;
     quint64 m_itunesArtworkGeneration{0};
-    QNetworkAccessManager m_itunesArtworkNetwork;
+    // A pointer, so that a test can give it a manager that answers itself.
+    std::unique_ptr<QNetworkAccessManager> m_itunesArtworkNetwork{std::make_unique<QNetworkAccessManager>()};
     QSet<QNetworkReply *> m_itunesArtworkReplies;
+    std::shared_ptr<ItunesPreviewStore> m_itunesArtworkPreviews;
+    // The suggestions whose previews are fetched or being fetched.
+    QSet<int> m_itunesArtworkPreviewsFetched;
     std::unique_ptr<QTemporaryDir> m_itunesArtworkTempDir;
     QHash<QString, QVariantMap> m_imageFileDetailsCache;
     QSet<QString> m_pendingImageFileDetailsPaths;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <QApplication>
+#include <QBuffer>
 #include <QDateTime>
 #include <QDBusAbstractAdaptor>
 #include <QDBusArgument>
@@ -14,7 +15,10 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QMetaProperty>
+#include <QMutex>
 #include <QNetworkProxy>
+#include <QNetworkReply>
+#include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -56,6 +60,8 @@
 #include "../src/MprisController.h"
 #include "../src/TagEditorController.h"
 #include "../src/CoverImageProvider.h"
+#include "../src/ItunesPreviewImageProvider.h"
+#include "../src/QmlNetworkAccess.h"
 #include "../src/CoverRevisionLinks.h"
 #include "../src/GlobalSearchResultsModel.h"
 #include "../src/MprisController.h"
@@ -393,6 +399,11 @@ private slots:
     void currentTrackTotalBelongsToTheCurrentTracksNumber();
     void currentTrackCoverNamedFollowsTheMetadataCover();
     void itunesSquareArtworkReuseSkipsRedundantNormalization();
+    void itunesArtworkPreviewUrlIsCheckedAsTheFullSizeOne_data();
+    void itunesArtworkPreviewUrlIsCheckedAsTheFullSizeOne();
+    void itunesPreviewStoreAnswersEachWaiterOnce();
+    void itunesPreviewsComeFromTheAppAndTheEngineFetchesNothing();
+    void aStaleOrOversizedItunesPreviewShowsNothing();
     void trackOnlySnapshotSetsTrackFlagOnly();
     void gaplessHandoffSetsIdentityFlagBeforeMetadata();
     void trackCoverIsTheBackendsChoiceWithItsStamp();
@@ -5285,7 +5296,7 @@ void BridgeClientTest::aFailedArtworkSearchSaysSoApartFromFindingNothing() {
     BridgeClient client;
     isolateBridgeClient(client);
     // The search must not reach the network: every request fails at once.
-    client.m_itunesArtworkNetwork.setProxy(
+    client.m_itunesArtworkNetwork->setProxy(
         QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), 9));
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -5344,7 +5355,7 @@ void BridgeClientTest::artworkGoesToTheTrackItWasSearchedForAfterPlaybackMovesOn
     BridgeClient client;
     isolateBridgeClient(client);
     // The search must not reach the network: every request fails at once.
-    client.m_itunesArtworkNetwork.setProxy(
+    client.m_itunesArtworkNetwork->setProxy(
         QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), 9));
     QList<QByteArray> sent;
     client.m_sendCommandOverride = [&sent](const QByteArray &payload) {
@@ -8199,6 +8210,439 @@ void BridgeClientTest::itunesSquareArtworkReuseSkipsRedundantNormalization() {
     QVERIFY(!downloadPath.isEmpty());
     QCOMPARE(normalizedPath, downloadPath);
     QCOMPARE(result.value(QStringLiteral("fileSizeBytes")).toLongLong(), QFileInfo(normalizedPath).size());
+}
+
+namespace {
+
+// An image of `size` in `color`, encoded as `format`.
+QByteArray encodedImage(const QSize &size, const QColor &color, const char *format) {
+    QImage image(size, QImage::Format_RGB32);
+    image.fill(color);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, format);
+    return bytes;
+}
+
+// A reply with `data`, which finishes when the test says or at once.
+class FakeNetworkReply final : public QNetworkReply {
+public:
+    FakeNetworkReply(const QNetworkRequest &request, QByteArray data, QObject *parent)
+        : QNetworkReply(parent), m_data(std::move(data)) {
+        setRequest(request);
+        setUrl(request.url());
+        setOperation(QNetworkAccessManager::GetOperation);
+        open(QIODevice::ReadOnly);
+        if (m_data.isEmpty()) {
+            setError(ContentNotFoundError, QStringLiteral("Not found"));
+        }
+    }
+
+    void finishNow() {
+        if (isFinished()) {
+            return;
+        }
+        setFinished(true);
+        if (error() != NoError) {
+            emit errorOccurred(error());
+        } else {
+            emit downloadProgress(m_data.size(), m_data.size());
+            emit readyRead();
+        }
+        emit finished();
+    }
+
+    void abort() override {
+        if (isFinished()) {
+            return;
+        }
+        m_data.clear();
+        setError(OperationCanceledError, QStringLiteral("Operation canceled"));
+        setFinished(true);
+        emit errorOccurred(OperationCanceledError);
+        emit finished();
+    }
+
+    qint64 bytesAvailable() const override { return m_data.size() - m_read + QIODevice::bytesAvailable(); }
+    bool isSequential() const override { return true; }
+
+protected:
+    qint64 readData(char *data, qint64 maxSize) override {
+        const qint64 count = std::min(maxSize, qint64(m_data.size()) - m_read);
+        if (count <= 0) {
+            return isFinished() ? -1 : 0;
+        }
+        std::memcpy(data, m_data.constData() + m_read, size_t(count));
+        m_read += count;
+        return count;
+    }
+
+private:
+    QByteArray m_data;
+    qint64 m_read{0};
+};
+
+// iTunes, answered in the process: the search finds three albums with
+// Apple's thumbnail URLs and one whose artwork is elsewhere; Apple's image
+// CDN has a 600 px preview, each in a colour of its own, and the full-size
+// image. Records each request. With `holdPreviews`, a preview's reply
+// finishes when the test releases it.
+class FakeItunesNetwork final : public QNetworkAccessManager {
+public:
+    static QString thumbnail(int album) {
+        return QStringLiteral("https://is1-ssl.mzstatic.com/image/thumb/Music/v4/a%1/source.jpg/100x100bb.jpg")
+            .arg(album);
+    }
+    static QString preview(int album) {
+        return QStringLiteral("https://is1-ssl.mzstatic.com/image/thumb/Music/v4/a%1/source.jpg/600x600bb.jpg")
+            .arg(album);
+    }
+    static QColor previewColor(int album) { return QColor::fromHsv(album * 90, 200, 200); }
+
+    QStringList requests;
+    QList<QPointer<FakeNetworkReply>> heldPreviews;
+    bool holdPreviews{false};
+    QByteArray oversizedPreview;
+
+    QStringList previewRequests() const {
+        QStringList found;
+        for (const QString &url : requests) {
+            if (url.endsWith(QStringLiteral("/600x600bb.jpg"))) {
+                found << url;
+            }
+        }
+        return found;
+    }
+
+protected:
+    QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override {
+        const QUrl url = request.url();
+        requests << url.toString();
+        QByteArray data;
+        bool previewReply = false;
+        if (url.host() == QStringLiteral("itunes.apple.com") && url.path() == QStringLiteral("/search")) {
+            QJsonArray results;
+            for (int album = 0; album < 3; ++album) {
+                results.append(QJsonObject{{QStringLiteral("collectionId"), 100 + album},
+                                           {QStringLiteral("collectionName"), QStringLiteral("Album %1").arg(album)},
+                                           {QStringLiteral("artistName"), QStringLiteral("Someone Else")},
+                                           {QStringLiteral("artworkUrl100"), thumbnail(album)}});
+            }
+            results.append(QJsonObject{{QStringLiteral("collectionId"), 199},
+                                       {QStringLiteral("collectionName"), QStringLiteral("Album")},
+                                       {QStringLiteral("artistName"), QStringLiteral("Someone Else")},
+                                       {QStringLiteral("artworkUrl100"),
+                                        QStringLiteral("https://example.invalid/image/thumb/a/100x100bb.jpg")}});
+            data = QJsonDocument(QJsonObject{{QStringLiteral("results"), results}}).toJson();
+        } else if (url.host() == QStringLiteral("is1-ssl.mzstatic.com")) {
+            for (int album = 0; album < 3; ++album) {
+                if (url.toString() == preview(album)) {
+                    previewReply = true;
+                    data = oversizedPreview.isEmpty()
+                        ? encodedImage(QSize(600, 600), previewColor(album), "JPG") : oversizedPreview;
+                } else if (url.path().contains(QStringLiteral("/a%1/source.jpg/10000x10000-999.jpg").arg(album))) {
+                    data = encodedImage(QSize(64, 64), previewColor(album), "JPG");
+                }
+            }
+        }
+        auto *reply = new FakeNetworkReply(request, data, this);
+        if (previewReply && holdPreviews) {
+            heldPreviews << reply;
+        } else {
+            QMetaObject::invokeMethod(reply, &FakeNetworkReply::finishNow, Qt::QueuedConnection);
+        }
+        return reply;
+    }
+};
+
+// A track playing from `path` on the album "Album" by "Artist".
+BinaryBridgeCodec::DecodedSnapshot playingAlbum(const QString &path) {
+    BinaryBridgeCodec::DecodedSnapshot snapshot;
+    snapshot.playback.present = true;
+    snapshot.playback.state = 1;
+    snapshot.playback.currentPath = path;
+    snapshot.metadata.present = true;
+    snapshot.metadata.sourcePath = path;
+    snapshot.metadata.title = QStringLiteral("Song");
+    snapshot.metadata.artist = QStringLiteral("Artist");
+    snapshot.metadata.album = QStringLiteral("Album");
+    return snapshot;
+}
+
+// An engine as the app's: it loads nothing from the network, and has the
+// iTunes previews of `client`. Records what it refused.
+struct PreviewEngine {
+    explicit PreviewEngine(BridgeClient &client)
+        : localOnly([this](const QString &message) {
+              QMutexLocker locker(&mutex);
+              refused << message;
+          }) {
+        engine.setNetworkAccessManagerFactory(&localOnly);
+        engine.addImageProvider(ItunesPreviewStore::providerName(),
+                                new ItunesPreviewImageProvider(client.itunesArtworkPreviews()));
+    }
+    // A new image, at 32 px, without the engine's cache, so each source is
+    // loaded anew.
+    std::unique_ptr<QObject> image() {
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nImage { asynchronous: true; cache: false; "
+                          "sourceSize.width: 32; sourceSize.height: 32 }",
+                          QUrl());
+        return std::unique_ptr<QObject>(component.create());
+    }
+    QStringList refusals() {
+        QMutexLocker locker(&mutex);
+        return refused;
+    }
+
+    QMutex mutex;
+    QStringList refused;
+    // Before the engine, which asks it from its threads until it goes.
+    LocalOnlyNetworkAccessFactory localOnly;
+    QQmlEngine engine;
+};
+
+// The status of `image` once it has loaded `source` or failed: Image.Ready
+// (1) or Image.Error (3); still loading (2) after 5 s.
+int loadedStatus(QObject *image, const QString &source) {
+    image->setProperty("source", QUrl(source));
+    const bool settled = QTest::qWaitFor([image]() {
+        const int status = image->property("status").toInt();
+        return status == 1 || status == 3;
+    }, 5000);
+    return settled ? image->property("status").toInt() : 2;
+}
+
+} // namespace
+
+void BridgeClientTest::itunesArtworkPreviewUrlIsCheckedAsTheFullSizeOne_data() {
+    QTest::addColumn<QString>("thumbnail");
+    QTest::addColumn<QString>("expected");
+
+    const QString thumb = QStringLiteral("https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/aa/bb/cc");
+    QTest::newRow("600 px of the thumbnail")
+        << thumb + QStringLiteral("/source.jpg/100x100bb.jpg") << thumb + QStringLiteral("/source.jpg/600x600bb.jpg");
+    QTest::newRow("drops user, query and fragment")
+        << QStringLiteral(" https://me@is4-ssl.mzstatic.com/image/thumb/Music/x.png/100x100bb.jpg?a=1#b ")
+        << QStringLiteral("https://is4-ssl.mzstatic.com/image/thumb/Music/x.png/600x600bb.jpg");
+    QTest::newRow("only the image's name changes")
+        << thumb + QStringLiteral("/100x100bb/100x100bb.jpg") << thumb + QStringLiteral("/100x100bb/600x600bb.jpg");
+    // Each source that the full-size image refuses.
+    QTest::newRow("empty") << QString() << QString();
+    QTest::newRow("http")
+        << QStringLiteral("http://is1-ssl.mzstatic.com/image/thumb/Music116/v4/aa/source.jpg/100x100bb.jpg")
+        << QString();
+    QTest::newRow("lookalike host")
+        << QStringLiteral("https://mzstatic.com.evil.test/image/thumb/Music116/source.jpg/100x100bb.jpg")
+        << QString();
+    QTest::newRow("other host")
+        << QStringLiteral("https://evil.test/image/thumb/Music116/source.jpg/100x100bb.jpg") << QString();
+    QTest::newRow("not a thumbnail")
+        << QStringLiteral("https://is1-ssl.mzstatic.com/other/path/100x100bb.jpg") << QString();
+    QTest::newRow("local file")
+        << QStringLiteral("file:///image/thumb/Music116/source.jpg/100x100bb.jpg") << QString();
+}
+
+void BridgeClientTest::itunesArtworkPreviewUrlIsCheckedAsTheFullSizeOne() {
+    QFETCH(QString, thumbnail);
+    QFETCH(QString, expected);
+    QCOMPARE(BridgeClient::itunesArtworkPreviewUrl(thumbnail), expected);
+    QCOMPARE(BridgeClient::itunesArtworkPreviewUrl(thumbnail).isEmpty(),
+             BridgeClient::itunesArtworkUrl(thumbnail).isEmpty());
+}
+
+// The store answers each waiter once: with the preview when it has it or
+// it comes, and with nothing for another search, a failed fetch, a reset;
+// a cancelled waiter never.
+void BridgeClientTest::itunesPreviewStoreAnswersEachWaiterOnce() {
+    ItunesPreviewStore store;
+    QList<std::pair<quint64, int>> fetched;
+    store.setFetch([&fetched](quint64 generation, int index) { fetched.push_back({generation, index}); });
+    store.reset(4);
+    QStringList answers;
+    const auto waiter = [&answers](const QString &name) {
+        return [&answers, name](const QByteArray &bytes) {
+            answers << name + QLatin1Char('=') + QString::fromLatin1(bytes);
+        };
+    };
+
+    // A waiter waits, and the fetch is asked for.
+    const quint64 first = store.request(4, 2, waiter(QStringLiteral("first")));
+    const quint64 second = store.request(4, 2, waiter(QStringLiteral("second")));
+    QVERIFY(first != 0 && second != 0 && first != second);
+    QCOMPARE(fetched, (QList<std::pair<quint64, int>>{{4, 2}, {4, 2}}));
+    QVERIFY(answers.isEmpty());
+    QVERIFY(store.cancel(second));
+    QVERIFY(!store.cancel(second));
+    store.deliver(4, 2, "png");
+    QCOMPARE(answers, QStringList{QStringLiteral("first=png")});
+    QVERIFY(!store.cancel(first));
+    // Then at once, from the store.
+    QCOMPARE(store.request(4, 2, waiter(QStringLiteral("held"))), quint64(0));
+    QCOMPARE(answers.last(), QStringLiteral("held=png"));
+    QCOMPARE(fetched.size(), 2);
+    // Another search's: nothing, at once, and no fetch.
+    QCOMPARE(store.request(3, 2, waiter(QStringLiteral("old"))), quint64(0));
+    QCOMPARE(answers.last(), QStringLiteral("old="));
+    store.deliver(3, 1, "stale");
+    QCOMPARE(store.heldCount(), 1);
+    // A failed fetch answers nothing and keeps nothing.
+    store.request(4, 1, waiter(QStringLiteral("failed")));
+    store.deliver(4, 1, {});
+    QCOMPARE(answers.last(), QStringLiteral("failed="));
+    QCOMPARE(store.heldCount(), 1);
+    // A reset answers who waits with nothing and drops the previews.
+    store.request(4, 0, waiter(QStringLiteral("reset")));
+    store.reset(5);
+    QCOMPARE(answers.last(), QStringLiteral("reset="));
+    QCOMPARE(store.heldCount(), 0);
+    store.deliver(4, 0, "late");
+    QCOMPARE(store.heldCount(), 0);
+    QCOMPARE(answers.size(), 5);
+
+    quint64 generation = 0;
+    int index = -1;
+    QVERIFY(ItunesPreviewStore::parseId(QStringLiteral("5/12"), &generation, &index));
+    QCOMPARE(generation, quint64(5));
+    QCOMPARE(index, 12);
+    QCOMPARE(ItunesPreviewStore::urlFor(5, 12), QStringLiteral("image://itunes-previews/5/12"));
+    for (const QString &id : {QStringLiteral("5"), QStringLiteral("/1"), QStringLiteral("5/-1"),
+                              QStringLiteral("a/1"), QStringLiteral("5/1x")}) {
+        QVERIFY2(!ItunesPreviewStore::parseId(id, &generation, &index), qPrintable(id));
+    }
+}
+
+// The iTunes previews come from the app's own requests to Apple's image
+// CDN, each when the engine first shows it, and the engine, which fetches
+// nothing itself, shows them through the app's image provider; the
+// full-size image comes as a local file, which the engine reads, and
+// applying it asks the backend for it. Nothing here leaves the process.
+void BridgeClientTest::itunesPreviewsComeFromTheAppAndTheEngineFetchesNothing() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    auto *network = new FakeItunesNetwork;
+    client.m_itunesArtworkNetwork.reset(network);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    client.m_itunesArtworkTempDir =
+        std::make_unique<QTemporaryDir>(dir.filePath(QStringLiteral("itunes-artwork-XXXXXX")));
+    const QString track = dir.filePath(QStringLiteral("a.flac"));
+    {
+        QFile file(track);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("stub"), qint64(4));
+    }
+    QList<QByteArray> sent;
+    client.m_sendCommandOverride = [&sent](const QByteArray &payload) {
+        sent.push_back(payload);
+        return true;
+    };
+    QVERIFY(client.processBinarySnapshot(playingAlbum(track)));
+
+    client.searchCurrentTrackArtworkSuggestions();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.itunesArtworkLoading(), 10000);
+    // The album whose artwork is elsewhere is no suggestion.
+    const QVariantList rows = client.itunesArtworkResults();
+    QCOMPARE(rows.size(), 3);
+    const quint64 generation = client.m_itunesArtworkGeneration;
+    for (int i = 0; i < rows.size(); ++i) {
+        QCOMPARE(rows[i].toMap().value(QStringLiteral("previewSource")).toString(),
+                 ItunesPreviewStore::urlFor(generation, i));
+    }
+    // None fetched before the engine shows one.
+    QVERIFY(network->previewRequests().isEmpty());
+    const QString album = rows[1].toMap().value(QStringLiteral("albumTitle")).toString();
+    const int albumNumber = album.right(1).toInt();
+    QCOMPARE(album, QStringLiteral("Album %1").arg(albumNumber));
+
+    PreviewEngine preview(client);
+    std::unique_ptr<QObject> image = preview.image();
+    QVERIFY(image != nullptr);
+    const QString previewSource = rows[1].toMap().value(QStringLiteral("previewSource")).toString();
+    QCOMPARE(loadedStatus(image.get(), previewSource), 1);
+    // Decoded at the size the engine asks for.
+    QCOMPARE(image->property("implicitWidth").toReal(), 32.0);
+    QCOMPARE(network->previewRequests(), QStringList{FakeItunesNetwork::preview(albumNumber)});
+    const QByteArray held = client.itunesArtworkPreviews()->held(1);
+    // The album's own, within what JPEG keeps of its hue.
+    QVERIFY(std::abs(QImage::fromData(held).pixelColor(300, 300).hue()
+                     - FakeItunesNetwork::previewColor(albumNumber).hue()) < 20);
+    // Shown again, it comes from the store.
+    std::unique_ptr<QObject> again = preview.image();
+    QCOMPARE(loadedStatus(again.get(), previewSource), 1);
+    QCOMPARE(network->previewRequests().size(), 1);
+
+    // Preview and Apply first fetch the full-size image, a local file then,
+    // which the engine reads.
+    client.prepareItunesArtworkSuggestion(1);
+    QTRY_VERIFY_WITH_TIMEOUT(client.itunesArtworkResultAt(1).value(QStringLiteral("assetReady")).toBool(), 5000);
+    const QVariantMap ready = client.itunesArtworkResultAt(1);
+    const QString local = ready.value(QStringLiteral("previewSource")).toString();
+    QVERIFY2(QUrl(local).isLocalFile(), qPrintable(local));
+    QCOMPARE(loadedStatus(image.get(), local), 1);
+    client.applyItunesArtworkSuggestion(1);
+    const QFileInfo trackInfo(track);
+    QCOMPARE(sent, (QList<QByteArray>{BinaryBridgeCodec::encodeCommandApplyAlbumArt(
+                       track, ready.value(QStringLiteral("normalizedPath")).toString(),
+                       static_cast<quint64>(trackInfo.size()),
+                       trackInfo.fileTime(QFileDevice::FileModificationTime).toMSecsSinceEpoch())}));
+
+    // The engine refuses the preview's own URL, and nothing is fetched.
+    const int requests = network->requests.size();
+    QCOMPARE(loadedStatus(image.get(), FakeItunesNetwork::preview(0)), 3);
+    QCOMPARE(network->requests.size(), requests);
+    QCOMPARE(preview.refusals(), QStringList{LocalOnlyNetworkAccessFactory::refusalMessage(
+                                     QUrl(FakeItunesNetwork::preview(0)))});
+
+    // Closing drops the previews: their URLs show nothing.
+    client.clearItunesArtworkSuggestions();
+    QCOMPARE(client.itunesArtworkPreviews()->heldCount(), 0);
+    QCOMPARE(loadedStatus(image.get(), rows[0].toMap().value(QStringLiteral("previewSource")).toString()), 3);
+    QCOMPARE(network->requests.size(), requests);
+}
+
+// A preview that comes after its search has gone, or is larger than any
+// preview, is kept for no row; the engine's image shows nothing.
+void BridgeClientTest::aStaleOrOversizedItunesPreviewShowsNothing() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    auto *network = new FakeItunesNetwork;
+    client.m_itunesArtworkNetwork.reset(network);
+    network->holdPreviews = true;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(client.processBinarySnapshot(playingAlbum(dir.filePath(QStringLiteral("a.flac")))));
+    PreviewEngine preview(client);
+
+    // Stale: the dialog closes while the preview downloads.
+    client.searchCurrentTrackArtworkSuggestions();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.itunesArtworkLoading(), 10000);
+    std::unique_ptr<QObject> image = preview.image();
+    QVERIFY(image != nullptr);
+    const QString pending = client.itunesArtworkResultAt(0).value(QStringLiteral("previewSource")).toString();
+    image->setProperty("source", QUrl(pending));
+    QTRY_COMPARE(network->heldPreviews.size(), 1);
+    QCOMPARE(image->property("status").toInt(), 2);
+    client.clearItunesArtworkSuggestions();
+    // Cancelled with its search, and the engine's image is answered.
+    QTRY_COMPARE(image->property("status").toInt(), 3);
+    QVERIFY(network->heldPreviews.first() == nullptr || network->heldPreviews.first()->isFinished());
+    QCOMPARE(client.itunesArtworkPreviews()->heldCount(), 0);
+
+    // Oversized: the reply is dropped, and the row shows no preview.
+    network->holdPreviews = false;
+    network->oversizedPreview = QByteArray(2 * 1024 * 1024, 'x');
+    client.searchCurrentTrackArtworkSuggestions();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.itunesArtworkLoading(), 10000);
+    const QString source = client.itunesArtworkResultAt(0).value(QStringLiteral("previewSource")).toString();
+    QCOMPARE(loadedStatus(image.get(), source), 3);
+    QCOMPARE(client.itunesArtworkPreviews()->heldCount(), 0);
+    // A preview that is no JPEG or PNG image shows nothing either.
+    QString error;
+    QVERIFY(ItunesPreviewResponse::decode(QByteArray("<svg/>"), QSize(32, 32), &error).isNull());
+    QVERIFY(!error.isEmpty());
+    QVERIFY(preview.refusals().isEmpty());
 }
 
 void BridgeClientTest::trackOnlySnapshotSetsTrackFlagOnly() {
