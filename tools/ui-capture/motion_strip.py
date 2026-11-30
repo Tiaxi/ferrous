@@ -662,8 +662,8 @@ def presence_text(c):
             + (f" and {len(gs) - 6} more" if len(gs) > 6 else ""))
 
 
-SEAM_BAND = 8  # px: a seam's lane is read in bands this thick across it (rows averaged: the plot's noise evens out)
-SEAM_BANDS = 10  # a lane of fewer bands is read with the others, as one
+SEAM_BAND = 8  # px: a seam's lane is read in bands this thick across it (rows averaged: the plot's noise evens out),
+SEAM_BANDS = 10  # thinner in a lane too short for this many (down to SEAM_BAND // 2: a 5.1 plot's six lanes)
 SEAM_WIN, SEAM_WINS = 8, 3  # each side of a seam is read as this many windows of this many px
 SEAM_STEP = 6.0  # a band steps across a seam by over this many luminance levels (two exposures side by side)
 # or its texture (the mean step between neighbouring pixels: what a coarser or blurred picture has less of) by over
@@ -673,16 +673,17 @@ SEAM_GRAIN = 3.0  # texture() caps a pixel's at this many times the lane's media
 SEAM_FLOOR = (4.0, 0.5)  # a side's windows always agree within this much (of luminance, of texture): a band's noise
 SEAM_SPAN = 0.7  # a seam steps in this share of its lane's bands: of its height (a vertical one) or width
 SEAM_MOVE = 8  # px: an edge this near one of the same kind in the frame before (or after) is that edge moving
+SEAM_SHIFT = 0.25  # content_shift: the share of the difference a shift may leave
 SEAM_SIDE, SEAM_BLANK = 8, 0.8  # a side of an edge is blank where this share of its SEAM_SIDE px is one level (±3)
 SEAM_SAME = 2.0  # levels: a side whose pixels' median difference from a blend of the settled frames is at most this
 SEAM_BLEND = 0.25  # shows that blend; two sides whose blends differ by at most this show one picture
 BLENDS = np.linspace(0.0, 1.0, 21)
 
 
-def step_lines(g, octaves=False, span=SEAM_SPAN):
+def step_lines(g, octaves=False, span=SEAM_SPAN, band=SEAM_BAND):
     """The vertical step edges across a lane's luminance g (rows, cols): the column boundaries where the lane steps
     from one level to another and stays there, along most of its height. The rows are averaged in bands of
-    SEAM_BAND; a band steps at x when the SEAM_WIN px either side of x differ by over SEAM_STEP and, on each side,
+    `band` px; a band steps at x when the SEAM_WIN px either side of x differ by over SEAM_STEP and, on each side,
     the SEAM_WINS windows of SEAM_WIN px going away from x agree within half of that step (or SEAM_FLOOR). With
     `octaves`, g is a texture (texture()): the step is in octaves, over SEAM_TEXTURE, and each side's windows agree
     within half their mean. So a thin line (a playhead, a crosshair, a grid line, a transient in a spectrogram) is no
@@ -692,10 +693,10 @@ def step_lines(g, octaves=False, span=SEAM_SPAN):
     side that steps in over `span` of the bands."""
     h, w = g.shape
     reach = SEAM_WIN * SEAM_WINS
-    bands = h // SEAM_BAND
+    bands = h // band
     if w < 2 * reach + 1 or bands < 2:
         return []
-    g = g[:bands * SEAM_BAND].reshape(bands, SEAM_BAND, w).mean(axis=1)
+    g = g[:bands * band].reshape(bands, band, w).mean(axis=1)
     c = np.zeros((bands, w + 1), dtype=np.float32)
     np.cumsum(g, axis=1, out=c[:, 1:])
     xs = np.arange(reach, w - reach + 1)
@@ -745,7 +746,8 @@ def blank(a):
 def content_shift(p, q, most):
     """How far the plot's content moved sideways from one frame to the next: the shift s (px, at most `most` either
     way) that brings the column profile q (each column's mean) closest to p, q[x + s] against p[x] (the least mean
-    squared difference, over at least half of the width; the smaller shift of two as close)."""
+    squared difference, over at least half of the width; the smaller shift of two as close), where it leaves at
+    most SEAM_SHIFT of the difference no shift leaves; 0 otherwise."""
     w = len(p)
     p, q = p.astype(np.float64), q.astype(np.float64)
     lags = np.arange(-(w - 1), w)
@@ -757,7 +759,9 @@ def content_shift(p, q, most):
     msd = (pp[lo + n] - pp[lo] + qq[lo + lags + n] - qq[lo + lags] - 2.0 * cross) / n
     ok = (np.abs(lags) <= most) & (n >= w // 2)
     best = np.where(ok, msd + 1e-9 * np.abs(lags), np.inf)
-    return int(lags[int(best.argmin())])
+    k = int(best.argmin())
+    # (a shift only where it explains the change: a part of the plot changing its level is no movement)
+    return int(lags[k]) if msd[k] <= SEAM_SHIFT * msd[w - 1] else 0
 
 
 def plot_seams(ims, times, spans, pane, lanes, at_=(0, 0)):
@@ -770,7 +774,8 @@ def plot_seams(ims, times, spans, pane, lanes, at_=(0, 0)):
       where the content's sideways shift takes it (content_shift: the plot scrolling, a seek or a pan moving it);
     - an edge whose two sides both show one blend of those two frames (SEAM_SAME, SEAM_BLEND, over the SEAM_WIN *
       SEAM_WINS px either side): the plot's own, mid-fade, or hidden in those frames by a playhead passing by;
-    - an edge with a blank side, the plot's flat floor (blank()): the plot filling in as its analysis arrives;
+    - an edge with one side on the plot's blank floor (blank()), the other drawn: the plot filling in as its
+      analysis arrives;
     - a thin line, or two side by side (a playhead, a crosshair, a transient), is no step edge at all (step_lines).
     pane (x, y, w, h) in the recording's images, its lanes sharing its height equally; at_: where those images start
     in the window. Returns dict(lanes: how many were read, found: [dict(axis "x" (a vertical seam at x) or "y",
@@ -778,9 +783,8 @@ def plot_seams(ims, times, spans, pane, lanes, at_=(0, 0)):
     indices, frames, start_ms, ms)], the longest first)."""
     x, y, w, h = pane
     lanes = max(1, lanes)
-    if h / lanes - 6 < SEAM_BAND * SEAM_BANDS:  # (lanes too short to tell a seam from their noise: read as one)
-        lanes = 1
     lh = h / lanes
+    band = int(min(SEAM_BAND, max(SEAM_BAND // 2, (lh - 6) // SEAM_BANDS)))  # (across a lane's height)
     pre = [k for k in range(len(ims)) if times[k] < 0]
     k0 = pre[-1] if pre else 0
     if len(ims) - k0 < 3:
@@ -799,14 +803,8 @@ def plot_seams(ims, times, spans, pane, lanes, at_=(0, 0)):
             top = int(i * lh) + 3
             ln = g[top:int((i + 1) * lh) - 3]  # (a lane's edge rows hold the lane bounds)
             for kind, oct_ in ((ln, False), (texture(ln), True)):
-                for ax, im_, off_ in (("x", kind, 0), ("y", kind.T, top)):
-                    lum = ln if ax == "x" else ln.T
-                    for p_, s_ in step_lines(im_, oct_):
-                        # (past the windows next to it: where the strongest boundary is can be a px or two off)
-                        sides = (lum[:, max(0, p_ - SEAM_WIN - SEAM_SIDE):max(0, p_ - SEAM_WIN)],
-                                 lum[:, p_ + SEAM_WIN:p_ + SEAM_WIN + SEAM_SIDE])
-                        if all(sd.size for sd in sides) and not any(blank(sd) for sd in sides):
-                            found.append((ax, i, p_ + off_, s_))
+                for ax, im_, off_, bd in (("x", kind, 0, band), ("y", kind.T, top, SEAM_BAND)):
+                    found.extend((ax, i, p_ + off_, s_) for p_, s_ in step_lines(im_, oct_, band=bd))
         kept = set()  # (one edge of each place: its step in luminance and in texture are one edge)
         for e in sorted(found, key=lambda e: -e[3]):
             if not any(o[:2] == e[:2] and abs(o[2] - e[2]) <= SEAM_WIN for o in kept):
@@ -818,24 +816,34 @@ def plot_seams(ims, times, spans, pane, lanes, at_=(0, 0)):
     cum = np.cumsum(shifts)  # (content at x in frame k is at x + cum[j] - cum[k] in frame j)
     reach = SEAM_WIN * SEAM_WINS
 
-    def settled(k, e):
-        """Whether both sides of edge e (frame k0 + k) show one blend of what the frame before the action and the last
-        frame show there (where the content's shift takes it), each side as much of the one as the other: the plot's
-        own edge, mid-fade, or one that a line passing by hid in those frames. A seam shows two pictures side by
-        side, or one picture in two exposures: a different blend on each side, or a side that is no blend at all."""
-        ax, i, p_, _ = e
+    def region(im, ax, i, a, b, d=0):  # (px a to b across edge axis `ax` in lane i, moved by d; None outside)
         top, bot = int(i * lh) + 3, int((i + 1) * lh) - 3
+        if ax == "x":
+            a, b = max(0, a), min(w, b)
+            return im[top:bot, a + d:b + d] if b > a and 0 <= a + d and b + d <= w else None
+        a, b = max(top, a), min(bot, b)
+        return im[a:b] if b > a else None
+
+    def settled(k, e):
+        """Whether edge e (frame k0 + k) is the plot's own: one side of it, not both, is the plot's blank floor
+        (blank(), past the window next to it: where the strongest boundary is can be a px or two off), the plot
+        filling in as its analysis arrives; or both sides show one blend of what the frame before the action and the
+        last frame show there (where the content's shift takes it), each side as much of the one as the other:
+        mid-fade, or hidden in those frames by a line passing by. A seam shows two pictures side by side, or one
+        picture in two exposures: a different blend on each side, or a side that is no blend."""
+        ax, i, p_, _ = e
         g = np.asarray(ims[k0 + k].crop((x, y, x + w, y + h)).convert("L"), dtype=np.float32)
+        outer = [region(g, ax, i, a, b) for a, b in ((p_ - SEAM_WIN - SEAM_SIDE, p_ - SEAM_WIN),
+                                                     (p_ + SEAM_WIN, p_ + SEAM_WIN + SEAM_SIDE))]
+        floor = [o is not None and blank(o) for o in outer]
+        if sum(floor) == 1:  # (both sides even: a split of plain content, no floor beside the plot)
+            return True
+        refs = ((first, -int(cum[k])), (prev, int(cum[-1] - cum[k])))
         blends = []
         for a, b in ((p_ - reach, p_), (p_, p_ + reach)):
-            if ax == "x":
-                a, b = max(0, a), min(w, b)
-                cut = lambda im, d: im[top:bot, a + d:b + d] if 0 <= a + d and b + d <= w else None
-                here, f_, l_ = cut(g, 0), cut(first, -int(cum[k])), cut(prev, int(cum[-1] - cum[k]))
-            else:
-                a, b = max(top, a), min(bot, b)
-                here, f_, l_ = g[a:b], first[a:b], prev[a:b]
-            if not here.size or (f_ is None and l_ is None):
+            here = region(g, ax, i, a, b)
+            f_, l_ = (region(ref, ax, i, a, b, d) for ref, d in refs)
+            if here is None or (f_ is None and l_ is None):
                 return False
             f_ = l_ if f_ is None else f_
             l_ = f_ if l_ is None else l_

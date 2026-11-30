@@ -135,6 +135,20 @@ class Seams(unittest.TestCase):
         self.assertEqual([(s["axis"], s["lane"]) for s in got["found"]], [("x", 1)])
         self.assertIn("in lane 2", motion_strip.seam_text(got))
 
+    def test_a_seam_in_one_of_six_lanes_names_that_lane(self):
+        # (a 5.1 plot: six lanes of 40 px)
+        c = content()
+        ims = [frame(c, lanes=6)] * 3 + [frame(c, lanes=6, lane_seam=(4, 300, 30))] * 3 + [frame(c, lanes=6)] * 3
+        got = seams(ims, lanes=6)
+        self.assertEqual([(s["axis"], s["lane"], s["frames"]) for s in got["found"]], [("x", 4, 3)])
+
+    def test_a_split_of_plain_content_is_a_seam_though_both_sides_are_even(self):
+        # (a plot's plain stretch, its right half a brighter level for three frames: both sides as even as a floor)
+        c = content()
+        c[:, MARGIN + 200:MARGIN + 600] = 45.0
+        ims = [frame(c)] * 3 + [frame(c, seam=(400, 25))] * 3 + [frame(c)] * 3
+        self.assertEqual([(s["axis"], s["frames"]) for s in seams(ims)["found"]], [("x", 3)])
+
     def test_a_seam_still_there_at_the_end_is_the_plots_own(self):
         c = content()
         ims = [frame(c)] * 3 + [frame(c, seam=(200, 30))] * 5
