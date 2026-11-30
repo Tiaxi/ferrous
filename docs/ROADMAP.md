@@ -49,4 +49,3 @@ These are open ideas, not a release schedule. Implemented features are described
 
 - Add structured telemetry counters for performance regression tracking.
 - Upgrade Rust from edition 2021 to edition 2024, with full validation.
-- Run the menu window checks under the UI capture harness's KWin ([#667](https://github.com/Tiaxi/ferrous/issues/667)).

@@ -965,6 +965,22 @@ if(BUILD_TESTING)
     )
     ferrous_add_default_platform_test(ferrous_ui_menus_tests drawsOffscreenUnlessAPlatformIsChosen)
 
+    # The menus' windows on KWin, with real input (#667), in a nested,
+    # headless KWin of the test's own. It skips (77) without KWin or a DRM
+    # render node, as on CI's runners; see tests/run_under_kwin.sh.
+    ferrous_add_app_test(ferrous_menu_window_tests
+        tests/tst_menu_windows.cpp
+    )
+    target_link_libraries(ferrous_menu_window_tests PRIVATE ferrous_app_icon)
+    add_test(NAME ferrous_menu_window_tests
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_under_kwin.sh $<TARGET_FILE:ferrous_menu_window_tests>
+    )
+    set_tests_properties(ferrous_menu_window_tests PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 180
+    )
+    ferrous_add_default_platform_test(ferrous_menu_window_tests drawsOffscreenUnlessAPlatformIsChosen)
+
     qt_add_executable(ferrous_app_instance_tests
         tests/tst_app_instance_controller.cpp
         src/AppInstanceController.cpp
@@ -1257,6 +1273,7 @@ if(BUILD_TESTING)
             ferrous_accessibility_tests:14
             ferrous_bridge_client_tests:14
             ferrous_ui_menus_tests:7
+            ferrous_menu_window_tests:25
             ferrous_qml_smoke_library_queue:6
             ferrous_qml_smoke_window:11)
         string(REPLACE ":" ";" test_and_cost "${test_and_cost}")

@@ -52,6 +52,8 @@ sudo dnf install git rust cargo cmake ninja-build gcc-c++ \
 
 ### Optional developer tools
 
+KWin (`kwin` on Fedora) also lets the UI tests check the menus' windows on KWin, which they skip without it; see [Validation](DEVELOPMENT.md#validation).
+
 The [UI capture harness](../tools/ui-capture/README.md), which takes and measures screenshots of the interface, needs more tools on top of the build dependencies. Neither the build nor the tests use it:
 
 - Python 3 with Pillow, numpy, mutagen, and dbus-python
