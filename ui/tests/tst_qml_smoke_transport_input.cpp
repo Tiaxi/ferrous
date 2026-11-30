@@ -77,6 +77,8 @@ private slots:
     void plotsTellFollowingAgainInOneOrder();
     void seekBarBandLandsWithThePlot_data();
     void seekBarBandLandsWithThePlot();
+    void seekBarBandMovesInTheFrameThePlotDraws_data();
+    void seekBarBandMovesInTheFrameThePlotDraws();
     void zoomPlateSpacesItsDividerEvenly();
     void zoomPlateKeepsToWholePixels_data();
     void zoomPlateKeepsToWholePixels();
@@ -4896,11 +4898,14 @@ void TransportInputSmokeTest::plotsTellFollowingAgainInOneOrder_data() {
 }
 
 // A moved view that follows the playhead again tells where it is now, then
-// where it was, then that it follows, in either plot: the spectrogram told
-// that it followed first and where it was a frame later, the waveform where
-// it was first, so that the seek bar's band could not glide from one to the
-// other without waiting for both (H15). Where it was, only in its own
-// track: by Follow Playhead and a seek, not by Repeat-One or another track.
+// where it was, as it shows the view that follows, in either plot: the
+// spectrogram told that it followed first and where it was a frame later,
+// the waveform where it was first, so that the seek bar's band could not
+// glide from one to the other without waiting for both (H15). A spectrogram
+// whose jump keeps the frame before until the new view's canvas lands tells
+// both then, after it has told that it follows (#756); else they come
+// before that. Where it was, only in its own track: by Follow Playhead and a
+// seek, not by Repeat-One or another track.
 void TransportInputSmokeTest::plotsTellFollowingAgainInOneOrder() {
     QFETCH(int, mode);
     PlaybackClock clock;
@@ -4949,17 +4954,27 @@ void TransportInputSmokeTest::plotsTellFollowingAgainInOneOrder() {
         from.clear();
         return start();
     };
-    const auto onTheWay = [&]() {
-        // The first of them as it follows again; a frame may tell more.
-        const qsizetype detached = told.indexOf(QStringLiteral("detached"));
-        return detached > 0 ? told.mid(0, detached + 1) : told;
+    // Where it is, then where it was, once, and that it follows; "" if so.
+    const auto toldInOrder = [&]() -> QString {
+        if (!QTest::qWaitFor([&]() { return told.contains(QStringLiteral("from")); })) {
+            return QStringLiteral("never told where it was: ") + told.join(u' ');
+        }
+        const qsizetype at = told.indexOf(QStringLiteral("from"));
+        if (at < 1 || told.at(at - 1) != QStringLiteral("range") || told.count(QStringLiteral("from")) != 1
+            || !told.contains(QStringLiteral("detached"))) {
+            return told.join(u' ');
+        }
+        // The waveform shows the view at once.
+        if (mode == 1 && told.indexOf(QStringLiteral("detached")) < at) return told.join(u' ');
+        return {};
     };
 
     // Follow Playhead.
     double moved = moveView();
     QVERIFY(moved >= 0.0);
     QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
-    QCOMPARE(onTheWay(), (QStringList{QStringLiteral("range"), QStringLiteral("from"), QStringLiteral("detached")}));
+    QString order = toldInOrder();
+    QVERIFY2(order.isEmpty(), qPrintable(order));
     QCOMPARE(from, QList<double>{moved});
     QVERIFY2(std::abs(start() - moved) > 5.0, qPrintable(QString::number(start())));
 
@@ -4967,8 +4982,36 @@ void TransportInputSmokeTest::plotsTellFollowingAgainInOneOrder() {
     moved = moveView();
     QVERIFY(moved >= 0.0);
     setSharedPosition(clock, 150.0);
-    QCOMPARE(onTheWay(), (QStringList{QStringLiteral("range"), QStringLiteral("from"), QStringLiteral("detached")}));
+    order = toldInOrder();
+    QVERIFY2(order.isEmpty(), qPrintable(order));
     QCOMPARE(from, QList<double>{moved});
+
+    if (mode == 0) {
+        // Moved again while the frame before still shows, it never showed
+        // the view that followed: it tells no more where it was.
+        moved = moveView();
+        QVERIFY(moved >= 0.0);
+        QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
+        QVERIFY2(!told.contains(QStringLiteral("from")), qPrintable(told.join(u' ')));
+        SpectrogramViewFollow *follow = spectrogramFollow(corner.window);
+        follow->detach(60.0, 0.5);
+        QVERIFY(follow->detached());
+        corner.window->grabWindow();
+        QTRY_VERIFY(std::abs(start() - moved) > 5.0);
+        QTest::qWait(50);
+        QVERIFY2(!told.contains(QStringLiteral("from")), qPrintable(told.join(u' ')));
+
+        // Nor when another track starts while the frame before still
+        // shows: the view moves for that track, not back to the playhead.
+        moved = moveView();
+        QVERIFY(moved >= 0.0);
+        QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
+        QVERIFY2(!told.contains(QStringLiteral("from")), qPrintable(told.join(u' ')));
+        setSharedPosition(clock, 50.0, clock.state().trackToken + 1);
+        corner.window->grabWindow();
+        QTest::qWait(50);
+        QVERIFY2(!told.contains(QStringLiteral("from")), qPrintable(told.join(u' ')));
+    }
 
     // Repeat-One: the track again, from its start, as a gapless successor
     // of itself; and another track.
@@ -4993,7 +5036,7 @@ void TransportInputSmokeTest::seekBarBandLandsWithThePlot_data() {
 // shows it in, and stays there, in either plot: it glided there over 120
 // ms, behind a plot that had already landed, so the two moved differently
 // for one change (H16). On Repeat-One, from the track's end back to its
-// start, too.
+// start, too. The frames it lands in: seekBarBandMovesInTheFrameThePlotDraws.
 void TransportInputSmokeTest::seekBarBandLandsWithThePlot() {
     QFETCH(int, mode);
     PlaybackClock clock;
@@ -5040,18 +5083,19 @@ void TransportInputSmokeTest::seekBarBandLandsWithThePlot() {
         return band->isVisible() ? bandAt().x() : -1.0;
     };
     // Frame by frame from the one the view comes back in: the band is
-    // where the plot is, which is not where it was moved to.
+    // where the plot is, which, by the last, is not where it was moved to.
     const auto landsWithThePlot = [&](SteppedAnimationDriver &animations, double movedLeft) {
         QString path;
         for (int frame = 0; frame <= 12; ++frame) {
             window->grabWindow();
             const QPointF at = bandAt();
             path += QString::number(at.x()) + QLatin1Char(' ');
-            if (at != plotAt() || std::abs(at.x() - movedLeft) < 20.0) {
+            if (at != plotAt() || (frame == 12 && std::abs(at.x() - movedLeft) < 20.0)) {
                 return QStringLiteral("frame %1: band %2-%3, plot %4-%5; band %6")
                     .arg(frame).arg(at.x()).arg(at.y()).arg(plotAt().x()).arg(plotAt().y()).arg(path);
             }
             (void)animations.step(16);
+            QTest::qWait(16);
         }
         return QString();
     };
@@ -5080,6 +5124,266 @@ void TransportInputSmokeTest::seekBarBandLandsWithThePlot() {
         QTRY_VERIFY(!corner.surface->property("detached").toBool());
         const QString failure = landsWithThePlot(animations, movedLeft);
         QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    }
+}
+
+namespace {
+
+// The whole track's detail, as the reader sends it for a zoom out that
+// waits for it: the zoom out stages its cache from it, a part a frame, and
+// shows in the frame whose paint draws the last part
+// (advanceStagedCacheLocked).
+void finishWaveformZoomOut(WaveformEditorItem *waveform) {
+    {
+        QMutexLocker lock(&waveform->m_stateMutex);
+        constexpr int rate = 640;
+        const auto points = static_cast<quint32>(229.0 * rate);
+        waveform->m_channelCount = 1;
+        waveform->m_sampleRateHz = rate;
+        waveform->m_detail.sampleRateHz = rate;
+        waveform->m_detail.channelCount = 1;
+        waveform->m_detail.startSeconds = 0.0;
+        waveform->m_detail.endSeconds = 229.0;
+        waveform->m_detail.framesPerPoint = 1;
+        waveform->m_detail.pointCount = points;
+        waveform->m_detail.extrema.assign(2 * static_cast<size_t>(points), 0.25F);
+        const auto [start, end] = waveform->detailRequestVisibleRangeLocked();
+        waveform->beginStagedCacheForRangeLocked(start, end, true);
+    }
+    waveform->update();
+}
+
+} // namespace
+
+void TransportInputSmokeTest::seekBarBandMovesInTheFrameThePlotDraws_data() {
+    QTest::addColumn<int>("mode");
+    QTest::addColumn<int>("display");
+    QTest::addColumn<bool>("viewer");
+    QTest::addColumn<QString>("action");
+    const QStringList actions{QStringLiteral("follow"), QStringLiteral("seek"), QStringLiteral("seek ahead"),
+                              QStringLiteral("zoom in"), QStringLiteral("zoom out"), QStringLiteral("reset")};
+    for (const bool viewer : {false, true}) {
+        for (const int display : {1, 0}) {
+            for (const QString &action : actions) {
+                // A rolling view is never moved, and zooms out as it zooms
+                // in; the viewer's view changes as the main window's does.
+                // A seek past the columns a rolling view has is its own.
+                if ((display == 0 && (action == QStringLiteral("follow") || action == QStringLiteral("zoom out")))
+                    || (display == 1 && action == QStringLiteral("seek ahead"))
+                    || (viewer && (display == 0 || (action != QStringLiteral("follow")
+                                                    && action != QStringLiteral("zoom in"))))) {
+                    continue;
+                }
+                QTest::newRow(qPrintable(QStringLiteral("spectrogram %1 %2%3")
+                                             .arg(display == 1 ? "centered" : "rolling", action,
+                                                  viewer ? " in the viewer" : "")))
+                    << 0 << display << viewer << action;
+            }
+        }
+    }
+    for (const QString &action : actions) {
+        if (action == QStringLiteral("seek ahead")) continue;
+        QTest::newRow(qPrintable(QStringLiteral("waveform %1").arg(action))) << 1 << 1 << false << action;
+    }
+}
+
+// As Follow Playhead, a seek, a wheel notch or Reset Zoom moves the plot's
+// view, the seek bar's band moves, or goes, in the frame the plot shows the
+// view in, and in every frame is where the plot's view is: in either plot,
+// and either mode of the spectrogram. In the viewer the band is in another
+// window, which draws its frames on its own: it has the range of each frame
+// of the viewer as that frame is synchronized, for the main window's next
+// frame. The
+// band took the range as the view changed, and a centered spectrogram whose
+// jump keeps the frame before until its canvas lands, as Follow Playhead's
+// does, showed the band there a frame or two before it (#756); a zoom's
+// preview, and a waveform's zoom out that waited for its detail, show in a
+// frame that the band only followed a frame later.
+void TransportInputSmokeTest::seekBarBandMovesInTheFrameThePlotDraws() {
+    QFETCH(int, mode);
+    QFETCH(int, display);
+    QFETCH(bool, viewer);
+    QFETCH(QString, action);
+    PlaybackClock clock;
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    PlotCorner corner;
+    const QString error = loadPlotCorner(engine, libraryModel, mode, corner);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QQuickWindow *window = corner.window;
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    // Playing, a rolling view holds a seek until its columns come.
+    if (display == 0) bridge->setProperty("playbackState", QStringLiteral("Paused"));
+    QVERIFY(shareClock(window, clock, 100.0));
+    auto *seek = window->findChild<QQuickItem *>(QStringLiteral("seekSlider"));
+    auto *band = window->findChild<QQuickItem *>(QStringLiteral("seekViewBand"));
+    QVERIFY(seek && band && band->parentItem());
+    auto *lane = qobject_cast<SpectrogramItem *>(
+        itemNamed(corner.spectrogramSurface, QStringLiteral("spectrogramPaneItem")));
+    QVERIFY(lane != nullptr);
+    QTest::mouseMove(window, corner.away());
+    QVERIFY(zoomWithColumns(corner, 4.0));
+    QQuickWindow *plotWindow = window;
+    if (viewer) {
+        // At the viewer's own zoom, the same, which has its columns.
+        corner.spectrogramSurface->setProperty("_viewerZoomLevel", 4.0);
+        bridge->setProperty("viewerFullscreenMode", 1);
+        QObject *viewerController = window->findChild<QObject *>(QStringLiteral("viewerController"));
+        QVERIFY(QMetaObject::invokeMethod(viewerController, "openSpectrogramViewer"));
+        QTRY_VERIFY(corner.spectrogramSurface->window() != nullptr && corner.spectrogramSurface->window() != window);
+        plotWindow = corner.spectrogramSurface->window();
+        QVERIFY(QTest::qWaitForWindowExposed(plotWindow));
+        QTRY_COMPARE(lane->width(), plotWindow->width());
+        QVERIFY(std::abs(lane->zoomLevel() - 4.0) < 0.01);
+        QTRY_VERIFY([lane]() {
+            QMutexLocker lock(&lane->m_stateMutex);
+            return !lane->zoomPreviewWantedLocked() && !lane->m_rasterPending;
+        }());
+    }
+    if (display == 0) {
+        // Switched from centered mode, the rolling view numbers the columns
+        // it has as its history, and has them up to the playhead once the
+        // analysis restarts in rolling mode.
+        bridge->setProperty("spectrogramDisplayMode", 0);
+        int hop = 0;
+        {
+            QMutexLocker lock(&lane->m_stateMutex);
+            hop = lane->m_precomputedHopSize;
+        }
+        QVERIFY(hop > 0);
+        const int total = static_cast<int>(229.0 * 48'000 / hop) + 1;
+        const int first = static_cast<int>(70.0 * 48'000 / hop);
+        const int columns = static_cast<int>(130.0 * 48'000 / hop) - first;
+        lane->feedPrecomputedChunk(QByteArray(16 * columns, '\x50'), 16, 0, columns, first, total, 48'000, hop,
+                                   false, true, 1, true);
+        QTRY_VERIFY([lane]() {
+            QMutexLocker lock(&lane->m_stateMutex);
+            return !lane->m_rasterPending && !lane->m_canvas.isNull() && lane->m_canvasFilledCols > 0;
+        }());
+    }
+    QTRY_VERIFY(band->isVisible());
+    if (action == QStringLiteral("follow")) {
+        if (viewer) {
+            lane->viewFollow()->detach(30.0, 0.5);
+            QVERIFY(lane->viewFollow()->detached());
+        } else {
+            QVERIFY(corner.moveView());
+        }
+    }
+
+    // The band as it is when the plot's window synchronizes a frame, and
+    // the range that frame shows.
+    struct Frame {
+        bool shown = false;
+        double left = 0.0;
+        double right = 0.0;
+        double start = 0.0;
+        double end = 0.0;
+    };
+    QList<Frame> frames;
+    bool recording = false;
+    const QMetaObject::Connection synced = QObject::connect(
+        plotWindow, &QQuickWindow::afterSynchronizing, plotWindow,
+        [&]() {
+            if (!recording) return;
+            Frame frame;
+            frame.shown = band->isVisible();
+            frame.left = band->x();
+            frame.right = band->x() + band->width();
+            if (mode == 0) {
+                QMutexLocker lock(&lane->m_stateMutex);
+                std::tie(frame.start, frame.end) = lane->m_drawnRange;
+            } else {
+                QMutexLocker lock(&corner.waveform->m_stateMutex);
+                std::tie(frame.start, frame.end) = corner.waveform->m_drawnRange;
+            }
+            frames << frame;
+        },
+        Qt::DirectConnection);
+    const auto runFrames = [plotWindow](int count) {
+        for (int i = 0; i < count; ++i) {
+            plotWindow->grabWindow();
+            QTest::qWait(16);
+        }
+    };
+    runFrames(4);
+    recording = true;
+    runFrames(2);
+    const qsizetype actionAt = frames.size();
+    if (action == QStringLiteral("follow")) {
+        QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
+    } else if (action == QStringLiteral("seek")) {
+        setSharedPosition(clock, 20.0);
+    } else if (action == QStringLiteral("seek ahead")) {
+        // Past the newest column the rolling view has, 130 s, whose
+        // successors the analysis has not sent.
+        setSharedPosition(clock, 200.0);
+    } else if (action == QStringLiteral("reset")) {
+        QObject *resetAction = window->findChild<QObject *>(QStringLiteral("resetZoomAction"));
+        QVERIFY(resetAction->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(resetAction, "trigger"));
+    } else {
+        QQuickItem *plot = mode == 0 ? static_cast<QQuickItem *>(lane) : corner.waveform;
+        const QPointF point = plot->mapToScene(QPointF(plot->width() / 2, plot->height() / 2));
+        QWheelEvent wheel(point, plotWindow->mapToGlobal(point), QPoint(),
+                          QPoint(0, action == QStringLiteral("zoom in") ? 120 : -120), Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(plotWindow, &wheel);
+    }
+    if (mode == 1 && (action == QStringLiteral("zoom out") || action == QStringLiteral("reset"))) {
+        // Without the detail of the zoom, the zoom out waits for it.
+        runFrames(2);
+        QVERIFY(corner.waveform->m_zoomOutHandoffPending);
+        finishWaveformZoomOut(corner.waveform);
+    }
+    runFrames(16);
+    recording = false;
+    QObject::disconnect(synced);
+
+    const qreal ratio = window->effectiveDevicePixelRatio();
+    const double within = 1.0 / ratio + 1e-6;
+    const auto pixel = [&](double seconds) {
+        QVariant at;
+        if (!std::isfinite(seconds)
+            || !QMetaObject::invokeMethod(seek, "barPixelOf", Q_RETURN_ARG(QVariant, at), Q_ARG(QVariant, seconds))) {
+            return std::numeric_limits<double>::quiet_NaN();
+        }
+        return std::round(at.toDouble()) / ratio;
+    };
+    const auto moved = [within](double a, double b) { return !(std::abs(a - b) <= within); };
+    QStringList log;
+    QString failure;
+    bool plotMoved = false;
+    for (qsizetype index = 0; index < frames.size(); ++index) {
+        const Frame &frame = frames[index];
+        const double left = pixel(frame.start);
+        const double right = pixel(frame.end);
+        if (index == actionAt) log << QStringLiteral("-- %1").arg(action);
+        log << QStringLiteral("band %1 %2-%3, plot %4-%5")
+                   .arg(frame.shown ? "at" : "hidden, was").arg(frame.left).arg(frame.right).arg(left).arg(right);
+        // Where the band is, the plot is.
+        if (failure.isEmpty() && frame.shown && (moved(frame.left, left) || moved(frame.right, right))) {
+            failure = QStringLiteral("frame %1: the band is not where the plot is").arg(index);
+        }
+        if (index == 0) continue;
+        // And it moves, or goes, in the frames the plot moves in.
+        const Frame &before = frames[index - 1];
+        const bool plotChanged = moved(left, pixel(before.start)) || moved(right, pixel(before.end));
+        const bool bandChanged = frame.shown != before.shown
+            || (frame.shown && (moved(frame.left, before.left) || moved(frame.right, before.right)));
+        plotMoved = plotMoved || (index >= actionAt && plotChanged);
+        if (failure.isEmpty() && plotChanged != bandChanged) {
+            failure = QStringLiteral("frame %1: the %2 moved without the %3")
+                          .arg(index)
+                          .arg(plotChanged ? "plot" : "band", plotChanged ? "band" : "plot");
+        }
+    }
+    QVERIFY2(failure.isEmpty(), qPrintable(failure + QLatin1Char('\n') + log.join(QLatin1Char('\n'))));
+    QVERIFY2(plotMoved, qPrintable(QStringLiteral("the view stayed\n") + log.join(QLatin1Char('\n'))));
+    if (action == QStringLiteral("seek ahead")) {
+        // At the newest column, where the view ends, and not the playhead.
+        QVERIFY2(std::abs(frames.last().right - pixel(130.0)) <= 2.0 / ratio + 1e-6,
+                 qPrintable(log.join(QLatin1Char('\n'))));
     }
 }
 
