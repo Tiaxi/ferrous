@@ -41,6 +41,7 @@
 // The plot layer's tests give the meter levels to draw.
 #define private public
 #include "../src/DiagnosticsLogView.h"
+#include "../src/GlobalMenu.h"
 #include "../src/InputModality.h"
 #include "../src/LevelMeterItem.h"
 #undef private
@@ -328,6 +329,7 @@ void AccessibilityTest::initTestCase() {
     qmlRegisterType<LevelMeterItem>("FerrousUi", 1, 0, "LevelMeterItem");
     qmlRegisterType<WindowPresence>("FerrousUi", 1, 0, "WindowPresence");
     InputModality::registerQmlTypes();
+    GlobalMenu::registerQmlTypes();
     StandardKeys::registerQmlTypes();
 }
 

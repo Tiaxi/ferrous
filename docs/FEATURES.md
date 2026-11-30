@@ -114,6 +114,7 @@ Connect an account in the Last.fm page of Configure Ferrous; Ferrous authenticat
 ## Desktop integration
 
 - MPRIS media controls, so Plasma's media widget, the lock screen and media keys control playback.
+- Plasma's Global Menu: with a Global Menu widget or the title bar's menu button set up, the menus show there and the window's own menu bar is hidden. Set up or removed while Ferrous runs, the menus move there or come back to the window.
 - One instance: files opened from Dolphin or the command line replace the queue in the window that is already open.
 - A `.desktop` file, an AppStream listing and MIME types for the formats below.
 - Breeze, your colour scheme and accent, and Plasma's animation speed, including animations turned off.

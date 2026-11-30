@@ -6,6 +6,7 @@
 #include <qqml.h>
 
 #include "DiagnosticsLogView.h"
+#include "GlobalMenu.h"
 #include "InputModality.h"
 #include "LevelMeterItem.h"
 #include "Localization.h"
@@ -28,6 +29,7 @@ void registerFerrousQmlTypes() {
     qmlRegisterType<LevelMeterItem>("FerrousUi", 1, 0, "LevelMeterItem");
     qmlRegisterType<WindowPresence>("FerrousUi", 1, 0, "WindowPresence");
     InputModality::registerQmlTypes();
+    GlobalMenu::registerQmlTypes();
     StandardKeys::registerQmlTypes();
     qmlRegisterUncreatableType<PlaybackClock>(
         "FerrousUi", 1, 0, "PlaybackClock", QStringLiteral("The bridge owns the playback clock"));

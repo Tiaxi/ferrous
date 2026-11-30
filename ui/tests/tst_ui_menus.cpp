@@ -43,8 +43,10 @@
 #include <functional>
 #include <memory>
 #include <tuple>
+#include <vector>
 
 #include "../src/DiagnosticsLogView.h"
+#include "../src/GlobalMenu.h"
 #include "../src/InputModality.h"
 #include "../src/LevelMeterItem.h"
 #include "../src/LibraryTreeModel.h"
@@ -230,6 +232,28 @@ QList<QObject *> actionsOf(QQuickWindow *window) {
         }
     }
     return actions;
+}
+
+// The native menu bar the window gives its menus to while a Global Menu
+// takes them, or null.
+QObject *globalMenuBarOf(QQuickWindow *window) {
+    return qvariant_cast<QObject *>(window->property("globalMenuBar"));
+}
+
+QList<QObject *> listOf(QObject *object, const char *property) {
+    QList<QObject *> objects;
+    QQmlListReference list(object, property);
+    for (qsizetype i = 0; i < list.count(); ++i) {
+        objects.push_back(list.at(i));
+    }
+    return objects;
+}
+
+// Picks a native menu item as Qt does when the Global Menu activates it:
+// the item turns its own mark, then triggers.
+void pickNativeItem(QObject *item) {
+    QMetaObject::invokeMethod(item, "toggle");
+    QMetaObject::invokeMethod(item, "triggered");
 }
 
 // Title Case as KDE writes it: every word capitalized but the short words
@@ -631,6 +655,7 @@ private slots:
     void playbackItemsKeepTheirStateAsTheActionsChange();
     void everyMenuHeadingStartsItsGroup();
     void propertiesEndsEveryRowsMenuAndAsksForItsItems();
+    void globalMenuTakesTheMenusOnlyWhileThereIsOne();
 
 private:
     // The checks that the tests above run in turn in one window; each says
@@ -659,6 +684,7 @@ private:
     void checkMenusAreWindowsOfTheirOwn(QQuickWindow *window);
     void checkContextMenuOpensAtThePointer(QQuickWindow *window);
     void checkShortcutsTriggerTheirActions(QQuickWindow *window);
+    void checkGlobalMenuHasTheWindowsMenus(QQuickWindow *window);
 };
 
 void UiMenusTest::initTestCase() {
@@ -673,6 +699,7 @@ void UiMenusTest::initTestCase() {
     qmlRegisterType<LevelMeterItem>("FerrousUi", 1, 0, "LevelMeterItem");
     qmlRegisterType<WindowPresence>("FerrousUi", 1, 0, "WindowPresence");
     InputModality::registerQmlTypes();
+    GlobalMenu::registerQmlTypes();
     StandardKeys::registerQmlTypes();
 }
 
@@ -3389,6 +3416,228 @@ void UiMenusTest::everyMenuHeadingStartsItsGroup() {
 }
 
 
+// The menus go to Plasma's Global Menu while one takes them, as KDE's apps'
+// do, and the window's bar is hidden then; without one (offscreen, as
+// here), the window keeps its bar. The native menus are the window's, from
+// the same actions: words, shortcuts, marks and whether they can act, as
+// these change, and a pick of a native item does what the window's does.
+// The keys stay the window's actions', each taken once.
+void UiMenusTest::globalMenuTakesTheMenusOnlyWhileThereIsOne() {
+    MainWindowFixture main(wideWindow());
+    QQuickWindow *window = main.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    auto *menuBar = qobject_cast<QQuickItem *>(menuBarOf(window));
+    auto *content = qvariant_cast<QQuickItem *>(window->property("contentItem"));
+    QVERIFY(menuBar != nullptr && content != nullptr);
+
+    // No Global Menu: the window's bar, as before.
+    QVERIFY(!window->property("globalMenuAvailable").toBool());
+    QVERIFY(globalMenuBarOf(window) == nullptr);
+    QVERIFY(menuBar->isVisible());
+    QVERIFY(menuBar->height() > 0);
+    const qreal barHeight = menuBar->height();
+    const qreal contentTop = content->y();
+    const int minimumHeight = window->minimumHeight();
+
+    // A Global Menu takes the menus: the window's bar goes, with its row.
+    window->setProperty("globalMenuAvailable", true);
+    QVERIFY(globalMenuBarOf(window) != nullptr);
+    QVERIFY(!menuBar->isVisible());
+    QTRY_COMPARE(content->y(), contentTop - barHeight);
+    // The window's minimum no longer counts the bar's row; the transport
+    // keeps the room above it that its boxes borrowed from the bar.
+    QVERIFY(window->minimumHeight() <= minimumHeight);
+    // The native bar is in no window: its items' keys never match there.
+    QVERIFY(globalMenuBarOf(window)->parent() == nullptr);
+    QCOMPARE(qvariant_cast<QWindow *>(globalMenuBarOf(window)->property("window")), window);
+    // The keys trigger the window's actions, and never a native item.
+    std::vector<std::unique_ptr<QSignalSpy>> nativeTriggers;
+    for (QObject *nativeMenu : listOf(globalMenuBarOf(window), "menus")) {
+        for (QObject *native : listOf(nativeMenu, "items")) {
+            nativeTriggers.push_back(std::make_unique<QSignalSpy>(native, SIGNAL(triggered())));
+        }
+    }
+    checkShortcutsTriggerTheirActions(window);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    for (const auto &spy : nativeTriggers) {
+        QCOMPARE(spy->count(), 0);
+    }
+    checkGlobalMenuHasTheWindowsMenus(window);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    // It is gone again: the window's bar is back, with its row.
+    QPointer<QObject> nativeBar = globalMenuBarOf(window);
+    window->setProperty("globalMenuAvailable", false);
+    QVERIFY(globalMenuBarOf(window) == nullptr);
+    QVERIFY(menuBar->isVisible());
+    QTRY_COMPARE(content->y(), contentTop);
+    QCOMPARE(window->minimumHeight(), minimumHeight);
+    QTRY_VERIFY(nativeBar.isNull());
+}
+
+void UiMenusTest::checkGlobalMenuHasTheWindowsMenus(QQuickWindow *window) {
+    QObject *nativeBar = globalMenuBarOf(window);
+    QVERIFY(nativeBar != nullptr);
+    // Item for item, as the window's menus show now.
+    const auto compareMenus = [&] {
+        const QList<QObject *> menus = menusOf(window);
+        const QList<QObject *> nativeMenus = listOf(nativeBar, "menus");
+        QCOMPARE(nativeMenus.size(), menus.size());
+        for (qsizetype m = 0; m < menus.size(); ++m) {
+            QObject *menu = menus.at(m);
+            QObject *nativeMenu = nativeMenus.at(m);
+            const QString title = menu->property("title").toString();
+            QCOMPARE(nativeMenu->property("title").toString(), title);
+            const QList<QQuickItem *> items = menuItems(menu);
+            const QList<QObject *> nativeItems = listOf(nativeMenu, "items");
+            QCOMPARE(nativeItems.size(), items.size());
+            QObject *radioGroup = nullptr;
+            for (qsizetype i = 0; i < items.size(); ++i) {
+                QQuickItem *item = items.at(i);
+                QObject *native = nativeItems.at(i);
+                QVERIFY(item != nullptr && native != nullptr);
+                const bool isItem = item->inherits("QQuickMenuItem");
+                const QByteArray where = (withoutMnemonic(title) + QStringLiteral(": ")
+                                          + (isItem ? withoutMnemonic(item->property("text").toString())
+                                                    : QStringLiteral("separator %1").arg(i)))
+                                             .toUtf8();
+                QVERIFY2(native->property("separator").toBool() == !isItem, where.constData());
+                if (!isItem) {
+                    continue;
+                }
+                const bool heading = item->property("isHeading").toBool();
+                QVERIFY2(native->property("text").toString() == item->property("text").toString(),
+                         where.constData());
+                QVERIFY2(native->property("enabled").toBool() == (item->property("enabled").toBool() && !heading),
+                         where.constData());
+                QVERIFY2(native->property("checkable").toBool() == item->property("checkable").toBool(),
+                         where.constData());
+                QVERIFY2(native->property("checked").toBool() == item->property("checked").toBool(),
+                         where.constData());
+                QVERIFY2(QQmlProperty::read(native, QStringLiteral("icon.name")).toString()
+                             == (heading ? QString() : QQmlProperty::read(item, QStringLiteral("icon.name")).toString()),
+                         where.constData());
+                // A glyph of a file of its own too, as About Ferrous's.
+                QVERIFY2(QQmlProperty::read(native, QStringLiteral("icon.source")).toUrl()
+                             == (heading ? QUrl() : QQmlProperty::read(item, QStringLiteral("icon.source")).toUrl()),
+                         where.constData());
+                auto *action = qvariant_cast<QObject *>(item->property("action"));
+                const QString shortcut = action != nullptr ? shortcutText(action->property("shortcut")) : QString();
+                QVERIFY2(shortcutText(native->property("shortcut")) == shortcut, where.constData());
+                // The window's radios are radios: one exclusive group a menu.
+                auto *indicator = qvariant_cast<QQuickItem *>(item->property("indicator"));
+                const bool radio = item->property("checkable").toBool() && indicator != nullptr
+                    && indicator->property("elementType").toString() == QStringLiteral("radiobutton");
+                auto *group = qvariant_cast<QObject *>(native->property("group"));
+                QVERIFY2((group != nullptr) == radio, where.constData());
+                if (radio) {
+                    QVERIFY2(group->property("exclusive").toBool(), where.constData());
+                    if (radioGroup != nullptr && !heading && items.at(i - 1)->property("isHeading").toBool()) {
+                        // A heading starts the next group.
+                        QVERIFY2(group != radioGroup, where.constData());
+                    }
+                    radioGroup = group;
+                }
+            }
+        }
+    };
+    const auto nativeItem = [&](const char *menuName, const QString &text) -> QObject * {
+        QObject *menu = menuNamed(window, menuName);
+        const qsizetype index = menu != nullptr ? indexOfItem(menu, menuItemWithText(menu, text)) : -1;
+        const QList<QObject *> nativeMenus = listOf(nativeBar, "menus");
+        const qsizetype menuIndex = menusOf(window).indexOf(menu);
+        if (index < 0 || menuIndex < 0) {
+            return nullptr;
+        }
+        return listOf(nativeMenus.at(menuIndex), "items").value(index);
+    };
+    compareMenus();
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QObject *bridge = bridgeOf(window);
+    QObject *editMenu = menuNamed(window, "editMenu");
+    QObject *nativeUndo = listOf(listOf(nativeBar, "menus").value(menusOf(window).indexOf(editMenu)), "items").value(0);
+    QVERIFY(nativeUndo != nullptr);
+    bridge->setProperty("queueUndoId", 0.0);
+    bridge->setProperty("queueUndoKind", 0);
+    QTRY_VERIFY(!nativeUndo->property("enabled").toBool());
+
+    // As they change: Undo's words and whether it can act, Repeat's radio,
+    // Shuffle's mark, a shortcut the user changed, Play's and Pause's words.
+    bridge->setProperty("queueUndoId", 7.0);
+    bridge->setProperty("queueUndoKind", 1);
+    QTRY_COMPARE(withoutMnemonic(nativeUndo->property("text").toString()), QStringLiteral("Undo Clear Queue"));
+    QVERIFY(nativeUndo->property("enabled").toBool());
+    bridge->setProperty("repeatMode", 2);
+    bridge->setProperty("shuffleEnabled", true);
+    bridge->setProperty("keyboardShortcuts", QVariantMap{{QStringLiteral("waveform_mode"), QStringLiteral("Ctrl+3")}});
+    bridge->setProperty("queueRows", sampleQueueRows(3));
+    bridge->setProperty("queueLength", 3);
+    bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    QObject *waveform = nativeItem("viewMenu", QStringLiteral("Waveform"));
+    QVERIFY(waveform != nullptr);
+    QTRY_COMPARE(shortcutText(waveform->property("shortcut")), QStringLiteral("Ctrl+3"));
+    QObject *pause = nativeItem("playbackMenu", QStringLiteral("Pause"));
+    QVERIFY(pause != nullptr);
+    QCOMPARE(withoutMnemonic(pause->property("text").toString()), QStringLiteral("Pause"));
+    QVERIFY(pause->property("enabled").toBool());
+    compareMenus();
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    // A pick does what the window's item does, and the native marks follow
+    // what it did.
+    QObject *repeatOne = nativeItem("playbackMenu", QStringLiteral("One Track"));
+    QObject *repeatAll = nativeItem("playbackMenu", QStringLiteral("Whole Queue"));
+    QObject *shuffle = nativeItem("playbackMenu", QStringLiteral("Shuffle"));
+    QVERIFY(repeatOne != nullptr && repeatAll != nullptr && shuffle != nullptr);
+    QVERIFY(repeatAll->property("checked").toBool());
+    pickNativeItem(repeatOne);
+    QTRY_COMPARE(bridge->property("repeatMode").toInt(), 1);
+    QTRY_VERIFY(repeatOne->property("checked").toBool());
+    QVERIFY(!repeatAll->property("checked").toBool());
+    // A radio picked again stays on, as the window's does.
+    pickNativeItem(repeatOne);
+    QCoreApplication::processEvents();
+    QCOMPARE(bridge->property("repeatMode").toInt(), 1);
+    QVERIFY(repeatOne->property("checked").toBool());
+    QVERIFY(shuffle->property("checked").toBool());
+    pickNativeItem(shuffle);
+    QTRY_VERIFY(!bridge->property("shuffleEnabled").toBool());
+    QVERIFY(!shuffle->property("checked").toBool());
+    // An item that cannot act does nothing.
+    bridge->setProperty("queueRows", QVariantList{});
+    bridge->setProperty("queueLength", 0);
+    bridge->setProperty("playbackState", QStringLiteral("Stopped"));
+    QObject *next = nativeItem("playbackMenu", QStringLiteral("Next"));
+    QVERIFY(next != nullptr);
+    QTRY_VERIFY(!next->property("enabled").toBool());
+    QSignalSpy nextTriggered(child(window, "nextAction"), SIGNAL(triggered(QObject *)));
+    pickNativeItem(next);
+    QCoreApplication::processEvents();
+    QCOMPARE(nextTriggered.count(), 0);
+    // An item of no action, Library Properties, does what the window's does.
+    QObject *properties = nativeItem("fileMenu", QStringLiteral("Library Properties"));
+    QVERIFY(properties != nullptr);
+    QVERIFY(!properties->property("enabled").toBool());
+    bridge->setProperty("libraryRootCount", 1);
+    QTRY_VERIFY(properties->property("enabled").toBool());
+    QSignalSpy propertiesTriggered(child(window, "libraryPropertiesMenuItem"), SIGNAL(triggered()));
+    pickNativeItem(properties);
+    QCOMPARE(propertiesTriggered.count(), 1);
+    bridge->setProperty("keyboardShortcuts", QVariantMap{});
+    QObject *about = nativeItem("helpMenu", QStringLiteral("About Ferrous"));
+    QVERIFY(about != nullptr);
+    QVERIFY(!QQmlProperty::read(about, QStringLiteral("icon.source")).toUrl().isEmpty());
+    compareMenus();
+}
+
 int main(int argc, char **argv) {
     useOffscreenPlatformByDefault(argc, argv);
     disableGpuShaderCaches();
@@ -3406,6 +3655,11 @@ int main(int argc, char **argv) {
     qputenv("XDG_CONFIG_DIRS", QFile::encodeName(fixtures.filePath(QStringLiteral("config-dirs"))));
     qputenv("XDG_DATA_HOME", QFile::encodeName(fixtures.filePath(QStringLiteral("data"))));
     qputenv("XDG_CACHE_HOME", QFile::encodeName(fixtures.filePath(QStringLiteral("cache"))));
+    // A session bus that is not there: the Global Menu's test makes a
+    // native menu bar, which must never reach the desktop's bus, nor find
+    // its AppMenu registrar.
+    qputenv("DBUS_SESSION_BUS_ADDRESS",
+            "unix:path=" + QFile::encodeName(fixtures.filePath(QStringLiteral("no-session-bus"))));
     QApplication app(argc, argv);
     returnFocusFromClosedPopups();
     UiMenusTest test;

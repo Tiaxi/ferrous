@@ -296,6 +296,7 @@ jobs:
             gettext \
             glibc-langpack-en \
             util-linux-core \
+            dbus-daemon \
             xorg-x11-server-Xvfb \
             mesa-dri-drivers
 
@@ -393,3 +394,16 @@ jobs:
             QT_SCALE_FACTOR=$scale ./ui/build/ferrous_qml_smoke_tests spectrogramSceneGraphDrawsTheCanvas
           done
           QSG_RENDER_LOOP=threaded ./ui/build/ferrous_qml_smoke_tests spectrogramSceneGraphDrawsTheCanvas
+
+      # Qt exports the menus of X11 and Wayland windows only: offscreen,
+      # the export's test skips.
+      - name: Export the menus to a Global Menu over DBusMenu
+        run: |
+          Xvfb :98 -screen 0 1280x800x24 -nolisten tcp &
+          trap 'kill $!' EXIT
+          for attempt in 1 2 3 4 5; do
+            [ -S /tmp/.X11-unix/X98 ] && break
+            sleep 1
+          done
+          DISPLAY=:98 QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ./ui/build/ferrous_global_menu_tests \
+            windowsMenusGoToTheGlobalMenuOverDBusMenu nativeMenuTakesItsItemsOnceInItsMenuBar
