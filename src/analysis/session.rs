@@ -939,6 +939,9 @@ fn spectrogram_worker_loop(
     // The file the last session read, open still, for a next session of
     // the same file, as a pan's restarts are.
     let mut kept: Option<OpenFile> = None;
+    // Whether the UI's ring has the last session's columns where their
+    // column puts them, as a ring end handed to the next session counts.
+    let mut ring_by_column = false;
     loop {
         let cmd = match next_cmd.take() {
             Some(cmd) => cmd,
@@ -959,6 +962,7 @@ fn spectrogram_worker_loop(
                 let end = run_session(
                     next,
                     kept.take(),
+                    ring_by_column,
                     cmd_rx,
                     event_tx,
                     generation,
@@ -968,6 +972,7 @@ fn spectrogram_worker_loop(
                 );
                 next_cmd = end.next;
                 kept = end.file;
+                ring_by_column = end.ring_by_column;
                 // A superseded session ends for the newer one; any other
                 // end leaves the worker with no session.
                 if next_cmd.is_none() && generation.load(Ordering::Relaxed) == session_generation {
@@ -1371,6 +1376,9 @@ struct SessionEnd {
     next: Option<SpectrogramWorkerCommand>,
     /// The file it read, open still, unless it failed.
     file: Option<OpenFile>,
+    /// Whether the UI's ring has its columns where their column puts them
+    /// (see `SpectrogramSessionState::ring_by_column`).
+    ring_by_column: bool,
     /// The continuation of the track playing now that the session ended
     /// on, as it does not fit: reported after the session's end, so that
     /// the analysis thread can start the file in the session's generation,
@@ -1393,6 +1401,7 @@ fn run_spectrogram_session(
     let end = run_session(
         start,
         None,
+        false,
         cmd_rx,
         event_tx,
         generation,
@@ -1408,6 +1417,10 @@ fn run_spectrogram_session(
 
 /// Runs a spectrogram decode session for a single track, reading `kept`, the
 /// file the session before left open, if it is the session's file still.
+/// A ring end it is handed counts only with `ring_by_column`, when the UI's
+/// ring has the columns of the session before where their column puts them:
+/// a ring that took them in the order they came, as after a rolling start,
+/// is cleared by the reset.
 /// Its end's `next` is `Some(cmd)` if a `NewTrack` or a stop interrupted it,
 /// `None` if the session ended naturally.
 // The worker's channels and outputs, which every session shares, are six
@@ -1416,6 +1429,7 @@ fn run_spectrogram_session(
 fn run_session(
     start: QueuedCommand,
     kept: Option<OpenFile>,
+    ring_by_column: bool,
     cmd_rx: &Receiver<SpectrogramWorkerCommand>,
     event_tx: &dyn AnalysisEventOutput,
     generation: &AtomicU64,
@@ -1427,6 +1441,7 @@ fn run_session(
     let ended = |next| SessionEnd {
         next,
         file: None,
+        ring_by_column: false,
         rejected: None,
     };
     let QueuedCommand {
@@ -1437,7 +1452,7 @@ fn run_session(
     let SpectrogramWorkerCommand::NewTrack { handoff, .. } = initial_cmd else {
         return ended(None);
     };
-    let ring_end_seconds = handoff.ring_end_seconds;
+    let ring_end_seconds = handoff.ring_end_seconds.filter(|_| ring_by_column);
     // Emitted before the file opens, which can take a while.
     for chunk in std::mem::take(&mut handoff.prelude) {
         let _ = event_tx.send(AnalysisEvent::PrecomputedSpectrogramChunk(chunk));
@@ -1909,6 +1924,7 @@ fn run_session(
                 return SessionEnd {
                     next: Some(cmd),
                     file: OpenFile::kept(source, &session.path, file_stamp, file_format),
+                    ring_by_column: session.ring_by_column,
                     rejected: None,
                 };
             }
@@ -1932,6 +1948,7 @@ fn run_session(
                 return SessionEnd {
                     next: None,
                     file: OpenFile::kept(source, &session.path, file_stamp, file_format),
+                    ring_by_column: session.ring_by_column,
                     rejected: None,
                 };
             }
@@ -7313,22 +7330,60 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
-    /// A restart for a view moved on whose ring holds it to past its right
-    /// edge decodes in order, and a move on that the session then takes
-    /// seeks: the seek decodes the columns past the ring's end first, which
-    /// the move uncovered, not those from the view's left that the ring
-    /// holds still. The session knows where the ring's columns end from
-    /// the restart, before it has sent a column (#873).
-    #[test]
-    fn a_move_on_after_a_restart_the_ring_held_decodes_past_the_rings_end_first() {
-        let rate = 8_000;
-        let path = write_tone_fixture("moved-on-after-held-restart", 60, rate);
-        let view = centered_view::CenteredView::new(1_165, 1.0, rate, None);
-        let cols_per_second = f64::from(rate) / 171.0;
-        let view_right = |center: f64| view.left_column(center) + view.window_columns();
-        // The ring holds the view at 20 s, and 30 columns past it.
-        let ring_end = view_right(20.0) + 30;
-        let mut restart = session_on(&path, 1, 1);
+    /// A worker that ran a session of `path` in centered mode, or one that
+    /// started rolling and went centered, and then restarts for a view
+    /// 1,165 pixels wide moved to 20 s, handed `ring_end` as where the UI's
+    /// ring ends, with `behind` queued behind the restart. Returns the
+    /// commands, the restart's chunks, and the worker.
+    fn restart_for_a_moved_view(
+        path: &Path,
+        rolling_first: bool,
+        ring_end: u64,
+        behind: Vec<SpectrogramWorkerCommand>,
+    ) -> (
+        Sender<SpectrogramWorkerCommand>,
+        Receiver<PrecomputedSpectrogramChunk>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let view = centered_view::CenteredView::new(1_165, 1.0, 8_000, None);
+        let cols_per_second = 8_000.0 / 171.0;
+        let generation = Arc::new(AtomicU64::new(1));
+        let (commands, command_rx) = unbounded();
+        let (events, event_rx) = unbounded();
+        let (reports, _report_rx) = unbounded();
+        let worker_generation = Arc::clone(&generation);
+        let worker = std::thread::spawn(move || {
+            spectrogram_worker_loop(
+                &command_rx,
+                &events,
+                &worker_generation,
+                &AtomicU64::new(0),
+                &PublishedTrackLength::default(),
+                &reports,
+            );
+        });
+        let mut first = session_on(path, 1, 1);
+        if let SpectrogramWorkerCommand::NewTrack {
+            widget_width,
+            display_mode,
+            ..
+        } = &mut first
+        {
+            *widget_width = 1_165;
+            if rolling_first {
+                *display_mode = SpectrogramDisplayMode::Rolling;
+            }
+        }
+        commands.send(first).unwrap();
+        while next_chunk(&event_rx).column_count == 0 {}
+        if rolling_first {
+            commands
+                .send(SpectrogramWorkerCommand::SetDisplayMode(
+                    SpectrogramDisplayMode::Centered,
+                ))
+                .unwrap();
+        }
+        let mut restart = session_on(path, 1, 2);
         if let SpectrogramWorkerCommand::NewTrack {
             widget_width,
             start_seconds,
@@ -7348,39 +7403,57 @@ mod tests {
             let ring_end_seconds = ring_end as f64 / cols_per_second;
             handoff.ring_end_seconds = Some(ring_end_seconds);
         }
-        // Queued behind the restart, the move reaches the session before it
-        // decodes a column.
-        let (commands, command_rx) = unbounded();
+        generation.store(2, Ordering::Relaxed);
         commands.send(restart).unwrap();
-        commands
-            .send(SpectrogramWorkerCommand::SetViewAnchor {
-                anchor_seconds: Some(22.5),
-            })
-            .unwrap();
-        assert!(view_right(22.5) > ring_end);
-        let (events, event_rx) = unbounded();
-        let (reports, _report_rx) = unbounded();
-        let worker = std::thread::spawn(move || {
-            spectrogram_worker_loop(
-                &command_rx,
-                &events,
-                &AtomicU64::new(1),
-                &AtomicU64::new(0),
-                &PublishedTrackLength::default(),
-                &reports,
-            );
+        for command in behind {
+            commands.send(command).unwrap();
+        }
+        let (restart_tx, restart_rx) = unbounded();
+        std::thread::spawn(move || {
+            while let Ok(AnalysisEvent::PrecomputedSpectrogramChunk(chunk)) =
+                event_rx.recv_timeout(OUTPUT_WAIT)
+            {
+                if chunk.generation == 2 && restart_tx.send(chunk).is_err() {
+                    break;
+                }
+            }
         });
+        (commands, restart_rx, worker)
+    }
+
+    /// A restart for a view moved on whose ring holds it to past its right
+    /// edge decodes in order, and a move on that the session then takes
+    /// seeks: the seek decodes the columns past the ring's end first, which
+    /// the move uncovered, not those from the view's left that the ring
+    /// holds still. The session knows where the ring's columns end from
+    /// the restart, before it has sent a column there (#873).
+    #[test]
+    fn a_move_on_after_a_restart_the_ring_held_decodes_past_the_rings_end_first() {
+        let path = write_tone_fixture("moved-on-after-held-restart", 60, 8_000);
+        let view = centered_view::CenteredView::new(1_165, 1.0, 8_000, None);
+        let view_right = |center: f64| view.left_column(center) + view.window_columns();
+        // The ring holds the view at 20 s, and 30 columns past it.
+        let ring_end = view_right(20.0) + 30;
+        assert!(view_right(22.5) > ring_end);
+        let (commands, restart, worker) = restart_for_a_moved_view(
+            &path,
+            false,
+            ring_end,
+            vec![SpectrogramWorkerCommand::SetViewAnchor {
+                anchor_seconds: Some(22.5),
+            }],
+        );
+        // The columns after the seek's reset, which follows the restart's:
+        // any before it are of the view at 20 s, in order.
         let mut resets = 0;
         let first = loop {
-            let chunk = next_chunk(&event_rx);
+            let chunk = next_restart_chunk(&restart);
             if chunk.buffer_reset {
                 resets += 1;
-            } else if chunk.column_count > 0 {
+            } else if resets == 2 && chunk.column_count > 0 {
                 break chunk;
             }
         };
-        // The restart's reset and the seek's.
-        assert_eq!(resets, 2);
         assert_eq!(u64::from(first.start_column_index), ring_end);
         // The left of the view comes after the right: none is skipped.
         let mut held = vec![(ring_end, ring_end + u64::from(first.column_count))];
@@ -7389,7 +7462,7 @@ mod tests {
             .iter()
             .any(|&(first, end)| first <= left && end >= right)
         {
-            let chunk = next_chunk(&event_rx);
+            let chunk = next_restart_chunk(&restart);
             assert!(!chunk.buffer_reset);
             let first = u64::from(chunk.start_column_index);
             held.push((first, first + u64::from(chunk.column_count)));
@@ -7405,6 +7478,51 @@ mod tests {
         drop(commands);
         worker.join().expect("worker");
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// A ring that took the columns of the session before in the order they
+    /// came, as one that started rolling and went centered does, is cleared
+    /// by a restart's reset: a ring end handed on for it is none, and the
+    /// restart decodes its view from where it starts, not from that end.
+    #[test]
+    fn a_restart_after_a_rolling_start_takes_no_ring_end() {
+        let path = write_tone_fixture("restart-after-rolling", 60, 8_000);
+        let view = centered_view::CenteredView::new(1_165, 1.0, 8_000, None);
+        // Within the view at 20 s.
+        let ring_end = view.left_column(20.0) + 600;
+        for rolling_first in [false, true] {
+            let (commands, restart, worker) =
+                restart_for_a_moved_view(&path, rolling_first, ring_end, Vec::new());
+            let reset = next_restart_chunk(&restart);
+            assert!(reset.buffer_reset);
+            let first = loop {
+                let chunk = next_restart_chunk(&restart);
+                if chunk.column_count > 0 {
+                    break chunk;
+                }
+            };
+            let expected = if rolling_first {
+                u64::from(reset.start_column_index)
+            } else {
+                ring_end
+            };
+            assert_eq!(
+                u64::from(first.start_column_index),
+                expected,
+                "rolling_first={rolling_first}"
+            );
+            drop(commands);
+            worker.join().expect("worker");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    fn next_restart_chunk(
+        chunks: &Receiver<PrecomputedSpectrogramChunk>,
+    ) -> PrecomputedSpectrogramChunk {
+        chunks
+            .recv_timeout(OUTPUT_WAIT)
+            .expect("a chunk of the restart")
     }
 
     #[test]
