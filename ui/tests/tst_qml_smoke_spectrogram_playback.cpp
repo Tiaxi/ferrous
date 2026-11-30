@@ -1463,7 +1463,7 @@ void SpectrogramPlaybackSmokeTest::spectrogramSmoothnessProfileTracksAdvanceFall
         item.m_precomputedCanvasDisplayRight = 0;
         item.m_precomputedCanvasRolling = false;
         // A jump past the whole canvas goes to a worker.
-        QVERIFY(!item.advancePrecomputedCanvasLocked(400, 410, false, item.m_now()));
+        QVERIFY(!advanceCanvasLocked(item, 400, 410, false));
         state = item.debugSmoothnessProfileStateLocked();
     }
 

@@ -1448,17 +1448,30 @@ std::pair<qint64, qint64> rasterPixelColumns(
         displayLeft + static_cast<qint64>(std::ceil(rangeEnd - 1.0)), displayRight))};
 }
 
+// The zoom a canvas's pixels are placed at: a pixel to a column within a
+// thousandth, as the canvas moves on (advancePrecomputedCanvasLocked).
+double canvasGridZoom(double canvasZoom) {
+    return std::abs(canvasZoom - 1.0) <= 0.001 ? 1.0 : canvasZoom;
+}
+
+// The canvas pixel that column `column` starts in, of one grid of pixels
+// from display column 0 for every canvas at a zoom.
+double canvasGridPixel(qint64 column, double canvasZoom) {
+    return std::floor(static_cast<double>(column) * canvasGridZoom(canvasZoom) + 1e-9);
+}
+
 // How many pixels a full rasterization of display columns
-// [displayLeft, displayRight] fills, `scale` of them to a logical pixel.
-int rasterDrawPixels(
-    int width, qint64 displayLeft, qint64 displayRight, double canvasZoom, double scale) {
+// [displayLeft, displayRight] fills, `scale` of them to a logical pixel, its
+// first column `subpixelOffset` into its first pixel.
+int rasterDrawPixels(int width, qint64 displayLeft, qint64 displayRight, double canvasZoom,
+    double scale, double subpixelOffset) {
     if (width <= 0 || displayRight < displayLeft || canvasZoom <= 0.0) {
         return 0;
     }
     const qint64 sourceColumns = displayRight - displayLeft + 1;
     int drawPixels = std::min(width,
         static_cast<int>(std::ceil(
-            static_cast<double>(sourceColumns) * canvasZoom)));
+            static_cast<double>(sourceColumns) * canvasZoom + subpixelOffset - 1e-9)));
     // At max zoom-out, hop rounding can produce a few fewer columns
     // than the canvas width.  Pad to width when the display covers
     // nearly all the content — the colFirst clamping in the loop
@@ -1471,13 +1484,39 @@ int rasterDrawPixels(
     return drawPixels;
 }
 
-// The last display column a rasterization of `drawPixels` pixels shows.
-qint64 rasterDisplayRight(qint64 displayLeft, int drawPixels, double canvasZoom) {
-    const double columnsPerPixel = 1.0 / canvasZoom;
+// The last display column a rasterization of `drawPixels` pixels shows,
+// its first column `subpixelOffset` into its first pixel.
+qint64 rasterDisplayRight(
+    qint64 displayLeft, int drawPixels, double canvasZoom, double subpixelOffset) {
     return drawPixels > 0
-        ? (displayLeft + static_cast<qint64>(
-               static_cast<double>(drawPixels) * columnsPerPixel) - 1)
+        ? (displayLeft + static_cast<qint64>(std::floor(
+               (static_cast<double>(drawPixels) - subpixelOffset) / canvasZoom + 1e-9)) - 1)
         : (displayLeft - 1);
+}
+
+// Where a view the user moved goes, `leftColumns` its left in columns: on
+// whole canvas pixels of the grid (SpectrogramItem::gridSubpixelOffset), so
+// that its canvas is on whole device pixels however it got there, from its
+// first column on screen. drawX is where that column starts, at 0 or left
+// of it.
+struct DetachedPlacement {
+    qint64 left{0};
+    double drawX{0.0};
+};
+
+DetachedPlacement detachedPlacement(double leftColumns, double canvasZoom) {
+    const double zoom = canvasGridZoom(canvasZoom);
+    if (zoom <= 0.0 || !std::isfinite(leftColumns)) {
+        return {};
+    }
+    const double firstPixel = std::round(leftColumns * zoom);
+    DetachedPlacement placement;
+    placement.left = static_cast<qint64>(std::floor(firstPixel / zoom + 1e-9));
+    placement.drawX = static_cast<double>(placement.left) * zoom - firstPixel;
+    if (placement.drawX > -1e-9) {
+        placement.drawX = 0.0;
+    }
+    return placement;
 }
 
 // Device pixels for `logical` pixels at `scale`, whole ones only: a canvas
@@ -1842,6 +1881,15 @@ QString crosshairFrequency(double hz) {
 
 } // namespace
 
+double SpectrogramItem::gridSubpixelOffset(qint64 displayLeft, double canvasZoom) {
+    if (canvasZoom <= 0.0) {
+        return 0.0;
+    }
+    const double offset = static_cast<double>(displayLeft) * canvasGridZoom(canvasZoom)
+        - canvasGridPixel(displayLeft, canvasZoom);
+    return offset < 1e-9 ? 0.0 : std::min(offset, 0.999999);
+}
+
 // Shared across all SpectrogramItem instances so the ring-cap floor
 // survives instance tear-downs (channel-count changes destroy and
 // recreate the widgets).  Matches the singleton tracker on the Rust
@@ -1929,8 +1977,8 @@ SpectrogramItem::CenteredView SpectrogramItem::centeredViewLocked(
     const SpectrogramViewFollow::Snapshot follow = followSnapshotLocked();
     const ViewFollow::Mode followMode =
         SpectrogramViewFollow::stateAt(follow, positionSeconds).mode;
-    const CenteredDisplayRange range = followedDisplayRange(
-        follow, positionSeconds, visibleWindowCols, maxColCount, estimateCount, columnsPerSecond);
+    const CenteredDisplayRange range = followedDisplayRange(follow, positionSeconds,
+        visibleWindowCols, maxColCount, estimateCount, columnsPerSecond, canvasZoom);
     CenteredView view;
     view.left = range.left;
     view.right = range.right;
@@ -1950,8 +1998,9 @@ SpectrogramItem::CenteredView SpectrogramItem::centeredViewLocked(
         referenceRight = rasterDisplayRight(
             referenceLeft,
             rasterDrawPixels(m_rasterTarget.width, referenceLeft,
-                m_rasterTarget.displayRight, referenceZoom, m_rasterTarget.scale),
-            referenceZoom);
+                m_rasterTarget.displayRight, referenceZoom, m_rasterTarget.scale,
+                m_rasterTarget.subpixelOffset),
+            referenceZoom, m_rasterTarget.subpixelOffset);
         referenceComparable = !m_rasterTarget.rollingMode
             && m_rasterTarget.width == canvasWidth
             && m_rasterTarget.height == canvasHeight;
@@ -1984,7 +2033,26 @@ SpectrogramItem::CenteredView SpectrogramItem::centeredViewLocked(
     view.scrolls = followMode != ViewFollow::Mode::Detached
         && centeredRangeScrolls(
             view.left, view.right, maxColCount, estimateCount, view.decodedTailLooksFinal);
-    view.drawX = view.scrolls ? -columnPhase * canvasZoom : 0.0;
+    if (view.scrolls) {
+        view.drawX = -columnPhase * canvasZoom;
+        view.canvasOffset = gridSubpixelOffset(view.left, canvasZoom);
+        return view;
+    }
+    // One the user moved is on the whole pixels of the canvases' grid that
+    // its anchor puts it on, so that its canvas moves with it by whole
+    // device pixels. Drawn from its first column, a canvas that a pan had
+    // moved by part of a pixel was drawn between device pixels. Held at an
+    // end of the track, it stays still from its first column.
+    if (followMode == ViewFollow::Mode::Detached) {
+        const DetachedPlacement placement = detachedPlacement(
+            follow.anchorSeconds * columnsPerSecond
+                - follow.anchorFraction * static_cast<double>(visibleWindowCols),
+            canvasZoom);
+        if (placement.left == view.left) {
+            view.drawX = placement.drawX;
+            view.canvasOffset = gridSubpixelOffset(view.left, canvasZoom);
+        }
+    }
     return view;
 }
 
@@ -1994,7 +2062,8 @@ SpectrogramItem::CenteredDisplayRange SpectrogramItem::followedDisplayRange(
     int visibleWindowCols,
     qint64 maxColCount,
     qint64 estimateCount,
-    double columnsPerSecond) {
+    double columnsPerSecond,
+    double canvasZoom) {
     const qint64 nowCol = static_cast<qint64>(
         std::floor(std::max(0.0, positionSeconds) * columnsPerSecond));
     const auto window = static_cast<double>(visibleWindowCols);
@@ -2003,9 +2072,11 @@ SpectrogramItem::CenteredDisplayRange SpectrogramItem::followedDisplayRange(
     const ViewFollow::State state = SpectrogramViewFollow::stateAt(follow, positionSeconds);
     switch (state.mode) {
     case ViewFollow::Mode::Detached: {
-        // The anchor stays at its fraction of the view's width.
-        const qint64 left = std::llround(
-            follow.anchorSeconds * columnsPerSecond - follow.anchorFraction * window);
+        // The anchor stays at its fraction of the view's width, to the
+        // canvas pixel.
+        const qint64 left = detachedPlacement(
+            follow.anchorSeconds * columnsPerSecond - follow.anchorFraction * window,
+            canvasZoom).left;
         centre = left + static_cast<qint64>(visibleWindowCols / 2);
         break;
     }
@@ -2057,8 +2128,10 @@ SpectrogramItem::RequestedView SpectrogramItem::requestedViewLocked(
         view.estimateCount = target.estimateCount;
     } else {
         view.canvasZoom = std::max(0.001, canvasZoomLocked());
-        view.left = centeredViewLocked(positionSeconds, width, canvasHeightLocked(),
-            view.canvasZoom, columnsPerSecond).left;
+        const CenteredView shown = centeredViewLocked(positionSeconds, width,
+            canvasHeightLocked(), view.canvasZoom, columnsPerSecond);
+        view.left = shown.left;
+        view.drawX = shown.scrolls ? 0.0 : shown.drawX;
         view.windowColumns = static_cast<qint64>(
             std::ceil(static_cast<double>(width) / view.canvasZoom));
         view.columnsPerSecond = columnsPerSecond;
@@ -3824,7 +3897,8 @@ SpectrogramItem::ZoomTargetView SpectrogramItem::centeredZoomTargetLocked(
     // Where the view is placed, as at the zoom shown: a view the user moved
     // keeps its anchor at its fraction of the width.
     target.range = followedDisplayRange(followSnapshotLocked(), positionSeconds,
-        target.windowColumns, targetMaxColCount, targetEstimateCount, targetColumnsPerSecond);
+        target.windowColumns, targetMaxColCount, targetEstimateCount, targetColumnsPerSecond,
+        target.canvasZoom);
     target.estimateCount = std::max<qint64>(1, targetEstimateCount);
     target.columnsPerSecond = targetColumnsPerSecond;
     target.valid = true;
@@ -4125,7 +4199,7 @@ void SpectrogramItem::updateCanvasFillReadinessLocked() {
                 // Now, not at the next frame, so that a wait for the whole
                 // view costs no frame of its own.
                 requestPrecomputedRasterLocked(canvasWidthLocked(), canvasHeightLocked(),
-                    replacing->left, replacing->right, false);
+                    replacing->left, replacing->right, false, replacing->canvasOffset);
             }
             return;
         }
@@ -6115,8 +6189,11 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                 displayLeft = centeredView.left;
                 displayRight = centeredView.right;
 
+                // At its column's left, which a view the user moved draws
+                // from left of its first pixel.
                 playheadPixel = static_cast<int>(std::round(
-                    static_cast<double>(nowCol - displayLeft) * canvasZoom));
+                    static_cast<double>(nowCol - displayLeft) * canvasZoom
+                    + (centeredView.scrolls ? 0.0 : centeredView.drawX)));
 
             } else {
                 rollingMode = true;
@@ -6180,9 +6257,18 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                     ? displayLeft + static_cast<qint64>(visibleCols) - 1
                     : displayLeft - 1) != m_precomputedCanvasDisplayRight
                 || rollingMode != m_precomputedCanvasRolling;
+            // Where the view's first column starts in its canvas's first
+            // pixel (CenteredView::canvasOffset); a rolling view scrolls.
+            const double canvasOffset = rollingMode
+                ? gridSubpixelOffset(displayLeft, canvasZoom)
+                : centeredView.canvasOffset;
             const bool needsFullRebuild =
                 visibleCols > 0
                 && (m_canvas.isNull()
+                    // Its pixels elsewhere in the view, as when the view
+                    // stops scrolling at an end of the track.
+                    || (displayLeft == m_precomputedCanvasDisplayLeft
+                        && std::abs(m_precomputedCanvasSubpixelOffset - canvasOffset) > 1e-6)
                     || m_canvas.width() != cw
                     || m_canvas.height() != ch
                     || rollingMode != m_precomputedCanvasRolling
@@ -6206,25 +6292,25 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
             // the canvas on screen stays there, aligned to this view.
             if (visibleCols > 0 && !canvasFreeze) {
                 if (m_rasterPending) {
+                    // One whose pixels are not this view's moved by whole
+                    // pixels is rasterized again once it arrives
+                    // (advancePrecomputedCanvasLocked).
                     if (pendingRasterOutdatedLocked(cw, ch, displayLeft, displayRight, rollingMode)) {
-                        requestPrecomputedRasterLocked(cw, ch, displayLeft, displayRight, rollingMode);
+                        requestPrecomputedRasterLocked(
+                            cw, ch, displayLeft, displayRight, rollingMode, canvasOffset);
                     }
                 } else if (needsFullRebuild || m_precomputedCanvasDirty) {
-                    requestPrecomputedRasterLocked(cw, ch, displayLeft, displayRight, rollingMode);
-                } else if (rangeChanged) {
-                    // At sub-1.0 zoom, multiple source columns map to each
-                    // pixel.  Small column shifts don't produce visible
-                    // changes — skip the expensive full rebuild until the
-                    // accumulated shift reaches at least one pixel.
-                    const double pixelShift = std::abs(
-                        static_cast<double>(displayLeft - m_precomputedCanvasDisplayLeft))
-                        * canvasZoom;
-                    if (canvasZoom < 0.999 && pixelShift < 1.0) {
-                        // Old canvas is still close enough — skip.
-                    } else if (!advancePrecomputedCanvasLocked(
-                                   displayLeft, displayRight, rollingMode, renderNow)) {
-                        requestPrecomputedRasterLocked(cw, ch, displayLeft, displayRight, rollingMode);
-                    }
+                    requestPrecomputedRasterLocked(
+                        cw, ch, displayLeft, displayRight, rollingMode, canvasOffset);
+                } else if (rangeChanged
+                    // A move within a pixel too, which at a zoom of several
+                    // columns to a pixel keeps the canvas's pixels: kept for
+                    // the view before, the canvas was drawn up to a pixel off
+                    // its grid.
+                    && !advancePrecomputedCanvasLocked(
+                        displayLeft, displayRight, rollingMode, renderNow, canvasOffset)) {
+                    requestPrecomputedRasterLocked(
+                        cw, ch, displayLeft, displayRight, rollingMode, canvasOffset);
                 }
                 m_precomputedLastRightCol = nowCol;
                 m_precomputedLastDisplaySeq = rollingMode
@@ -6252,7 +6338,8 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
             if (rollingMode) {
                 const int viewPixels = canvasIsView
                     ? std::min(m_canvasFilledCols, m_canvas.width())
-                    : rasterDrawPixels(cw, displayLeft, displayRight, canvasZoom, scale);
+                    : rasterDrawPixels(
+                          cw, displayLeft, displayRight, canvasZoom, scale, canvasOffset);
                 drawX = static_cast<double>(cw - viewPixels)
                     - columnPhase * canvasZoom;
             } else {
@@ -6269,12 +6356,18 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                 drawCols = std::min(m_canvasFilledCols, canvasSize.width());
                 srcStart = (m_canvasWriteX - drawCols + canvasSize.width()) % canvasSize.width();
                 // A view that scrolls has moved part of a column past its
-                // last one; a centered one that stays still has not.
-                scrollOffset = rollingMode || centeredScrolling ? columnPhase * canvasZoom : 0.0;
+                // last one, and one the user moved can start left of its
+                // first pixel; a centered one that stays still has not.
+                scrollOffset = rollingMode || centeredScrolling ? columnPhase * canvasZoom : -drawX;
                 canvasEndGap = canvasIsView || rollingMode ? m_precomputedCanvasSubpixelOffset : 0.0;
                 // Where the canvas goes as drawn: at the view's start when
                 // it is the view's, and else where it went last.
                 canvasDrawX = drawX - canvasSubpixelOffset;
+                if (!rollingMode && !centeredScrolling && canvasIsView) {
+                    // A view that stays still is placed on the canvas's
+                    // whole pixels (centeredViewLocked).
+                    canvasDrawX = std::round(canvasDrawX);
+                }
                 if (rollingMode && !canvasIsView) {
                     canvasDrawX = static_cast<double>(cw - drawCols)
                         - columnPhase * canvasZoom
@@ -6637,13 +6730,15 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                 for (; column <= nowCol + kMaxIdleColumns; ++column) {
                     const double columnSeconds = static_cast<double>(column) / columnsPerSecond;
                     const CenteredDisplayRange next = followedDisplayRange(follow, columnSeconds,
-                        visibleWindowCols, maxColCount, estimateCount, columnsPerSecond);
+                        visibleWindowCols, maxColCount, estimateCount, columnsPerSecond,
+                        canvasZoom);
                     // The view keeps the canvas's range, as above.
                     if (SpectrogramViewFollow::stateAt(follow, columnSeconds).mode != followMode
                         || std::max(next.left, displayLeft) != displayLeft
                         || std::max(next.right, displayRight) != displayRight
                         || drawnPlayhead(static_cast<int>(std::round(
-                               static_cast<double>(column - displayLeft) * canvasZoom)))
+                               static_cast<double>(column - displayLeft) * canvasZoom
+                               + (centeredView.scrolls ? 0.0 : centeredView.drawX))))
                             != shownPlayhead) {
                         break;
                     }
@@ -7421,7 +7516,7 @@ double SpectrogramItem::viewSecondsAtLocked(double x) const {
     if (!view.valid) {
         return -1.0;
     }
-    return (static_cast<double>(view.left) + x * m_canvasScale / view.canvasZoom)
+    return (static_cast<double>(view.left) + (x * m_canvasScale - view.drawX) / view.canvasZoom)
         / view.columnsPerSecond;
 }
 
@@ -7472,7 +7567,7 @@ void SpectrogramItem::mouseMoveEvent(QMouseEvent *event) {
             m_panOriginLeft = fromCrosshair
                 ? static_cast<double>(m_crosshairCachedDisplayLeft)
                     - m_crosshairCachedDrawX / std::max(1e-9, effectiveZoomLocked())
-                : static_cast<double>(view.left);
+                : static_cast<double>(view.left) - view.drawX / view.canvasZoom;
             // And at the device pixel the crosshair was drawn on, whose time
             // it showed: from the pointer's own x, which a compositor places
             // between pixels, the time slipped by up to a pixel's as the drag
@@ -7500,12 +7595,24 @@ void SpectrogramItem::mouseMoveEvent(QMouseEvent *event) {
             m_panOriginX = pointer.x();
             grabbed = left + pointerPixel / view.canvasZoom;
         }
-        // Anchored at its middle, whole columns from the track's start: those
-        // that draw the column grabbed on the crosshair's pixel. Rounded from
-        // `left`, the column there was a column off it for up to half the
-        // pointer's positions, 21 ms at the default zoom (#733).
-        const double drawnLeft = std::floor(grabbed + 1e-9)
-            - std::floor(pointerPixel / view.canvasZoom + 1e-9);
+        // Anchored at its middle, on the whole pixels of the canvases' grid
+        // (gridSubpixelOffset) that draw the pixel grabbed, and the column
+        // in it, on the crosshair's pixel. Rounded from `left`, the column
+        // there was a column off it for up to half the pointer's positions,
+        // 21 ms at the default zoom (#733); on whole columns, the canvas of
+        // a fractional zoom was drawn between device pixels (#863). Where
+        // the pixel the time is on starts in the column before, the column's
+        // first pixel is held instead. A pixel to a column within a
+        // thousandth is a column to a pixel.
+        const double zoom = view.canvasZoom;
+        const double grabbedColumn = std::floor(grabbed + 1e-9);
+        double grabbedPixel = std::floor(grabbed * zoom + 1e-6);
+        if (zoom > 1.0) {
+            grabbedPixel = std::max(grabbedPixel, std::ceil(grabbedColumn * zoom - 1e-6));
+        }
+        const double drawnLeft = std::abs(zoom - 1.0) <= 0.001
+            ? grabbedColumn - std::floor(pointerPixel / zoom + 1e-9)
+            : (grabbedPixel - pointerPixel) / zoom;
         anchorSeconds = (drawnLeft + 0.5 * static_cast<double>(view.windowColumns))
             / view.columnsPerSecond;
         // The time grabbed, within that column: what the lanes' readout
@@ -7591,7 +7698,7 @@ void SpectrogramItem::startAutoscroll(QPointF position) {
         }
         // The view stays where it is, anchored at its middle, as a drag
         // anchors it.
-        anchorSeconds = (static_cast<double>(view.left)
+        anchorSeconds = (static_cast<double>(view.left) - view.drawX / view.canvasZoom
                             + 0.5 * static_cast<double>(view.windowColumns))
             / view.columnsPerSecond;
     }
@@ -7753,8 +7860,9 @@ void SpectrogramItem::wheelEvent(QWheelEvent *event) {
         const SpectrogramViewFollow::Snapshot anchored = followSnapshotLocked();
         const RequestedView view = requestedViewLocked(position);
         const bool atAnchor = view.valid
-            && view.left == std::llround(anchored.anchorSeconds * view.columnsPerSecond
-                - anchored.anchorFraction * static_cast<double>(view.windowColumns));
+            && view.left == detachedPlacement(anchored.anchorSeconds * view.columnsPerSecond
+                - anchored.anchorFraction * static_cast<double>(view.windowColumns),
+                view.canvasZoom).left;
         pointerSeconds = atAnchor
             ? anchored.anchorSeconds + (pointerFraction - anchored.anchorFraction)
                 * static_cast<double>(view.windowColumns) / view.columnsPerSecond
@@ -7774,7 +7882,7 @@ void SpectrogramItem::wheelEvent(QWheelEvent *event) {
         const RequestedView view =
             requestedViewLocked(std::max(0.0, currentRenderPositionSecondsLocked(m_now())));
         if (view.valid) {
-            m_panOriginLeft = static_cast<double>(view.left);
+            m_panOriginLeft = static_cast<double>(view.left) - view.drawX / view.canvasZoom;
             m_panOriginX = event->position().x();
         }
     }
@@ -7882,11 +7990,20 @@ void SpectrogramItem::updateCrosshairOverlayLocked(
             // or else of the columns at hand. Read from the session's own,
             // which come from the playhead on, it said "— dB" for a frame
             // at each wheel notch and on Reset Zoom (H23).
-            const double columnF = preview
+            // While a drag pans the view, the column grabbed, which the
+            // pixel under the line shows: zoomed out, of the columns it
+            // shows, the first is not always that one (#863).
+            const double panPointerSeconds =
+                rollingMode || preview ? std::numeric_limits<double>::quiet_NaN()
+                                       : followSnapshotLocked().panPointerSeconds;
+            double columnF = preview
                 ? previewSeconds * columnsPerSecond
                     + (rollingMode ? static_cast<double>(m_rollingEpoch) : 0.0)
                 : static_cast<double>(displayLeft)
                     + (lineX - logicalDrawX) / std::max(1e-9, effectiveZoomLocked());
+            if (std::isfinite(panPointerSeconds)) {
+                columnF = panPointerSeconds * columnsPerSecond;
+            }
             const quint8 *bins = preview ? shownColumnLocked(previewSeconds + m_streamOrigin) : nullptr;
             int binCount = bins != nullptr ? m_shownColumns.ring.bins() : m_ring.bins();
             if (bins == nullptr && std::isfinite(columnF)) {
@@ -8817,6 +8934,7 @@ std::shared_ptr<SpectrogramRasterJob> SpectrogramItem::makeRasterJobLocked(
     qint64 displayLeft,
     qint64 displayRight,
     bool rollingMode,
+    double subpixelOffset,
     double canvasZoom,
     qint64 heldLeft,
     qint64 heldRight) {
@@ -8834,6 +8952,7 @@ std::shared_ptr<SpectrogramRasterJob> SpectrogramItem::makeRasterJobLocked(
     target.displayRight = displayRight;
     target.rollingMode = rollingMode;
     target.effectiveZoom = canvasZoom > 0.0 ? canvasZoom : canvasZoomLocked();
+    target.subpixelOffset = std::clamp(subpixelOffset, 0.0, 0.999999);
     target.columnsPerSecond = m_precomputedHopSize > 0
         ? static_cast<double>(m_precomputedSampleRateHz)
             / static_cast<double>(m_precomputedHopSize)
@@ -8849,21 +8968,28 @@ std::shared_ptr<SpectrogramRasterJob> SpectrogramItem::makeRasterJobLocked(
     // display column, costs anything here.
     job->ring = m_ring;
     job->tileWidth = m_sceneTileWidth;
-    const qint64 columnCount = displayRight - displayLeft + 1;
+    // From the column the first pixel starts in.
+    job->firstSlotColumn = rasterPixelColumns(
+        -target.subpixelOffset, displayLeft, displayRight, target.effectiveZoom).first;
+    const qint64 leadingColumns = displayLeft - job->firstSlotColumn;
+    const qint64 columnCount = displayRight - job->firstSlotColumn + 1;
     job->columnSlots.resize(static_cast<size_t>(columnCount));
     for (qint64 i = 0; i < columnCount; ++i) {
-        const qint64 column = displayLeft + i;
+        const qint64 column = job->firstSlotColumn + i;
         job->columnSlots[static_cast<size_t>(i)] = column >= heldLeft && column <= heldRight
             ? ringSlotForDisplayIndexLocked(column, rollingMode)
             : -1;
     }
-    const int drawPixels = rasterDrawPixels(
-        width, displayLeft, displayRight, target.effectiveZoom, target.scale);
-    const qint64 drawnColumns = std::min(columnCount,
-        rasterDisplayRight(displayLeft, drawPixels, target.effectiveZoom) - displayLeft + 1);
+    const int drawPixels = rasterDrawPixels(width, displayLeft, displayRight,
+        target.effectiveZoom, target.scale, target.subpixelOffset);
+    const qint64 drawnColumns = std::min(columnCount - leadingColumns,
+        rasterDisplayRight(displayLeft, drawPixels, target.effectiveZoom, target.subpixelOffset)
+            - displayLeft + 1);
+    const auto viewSlots =
+        job->columnSlots.begin() + static_cast<std::ptrdiff_t>(leadingColumns);
     target.missingColumns = drawPixels < width
-        || std::any_of(job->columnSlots.begin(),
-            job->columnSlots.begin() + static_cast<std::ptrdiff_t>(std::max<qint64>(0, drawnColumns)),
+        || std::any_of(viewSlots,
+            viewSlots + static_cast<std::ptrdiff_t>(std::max<qint64>(0, drawnColumns)),
             [](int slot) { return slot < 0; });
     return job;
 }
@@ -8885,15 +9011,15 @@ std::shared_ptr<SpectrogramRasterResult> SpectrogramItem::rasterize(
         return {};
     }
     const auto source = spectrogramColumns([&job](qint64 index) -> const quint8 * {
-        const qint64 offset = index - job.target.displayLeft;
+        const qint64 offset = index - job.firstSlotColumn;
         if (offset < 0 || offset >= static_cast<qint64>(job.columnSlots.size())) {
             return nullptr;
         }
         const int slot = job.columnSlots[static_cast<size_t>(offset)];
         return slot >= 0 ? job.ring.column(slot) : nullptr;
     });
-    const int drawPixels = rasterDrawPixels(
-        target.width, target.displayLeft, target.displayRight, target.effectiveZoom, target.scale);
+    const int drawPixels = rasterDrawPixels(target.width, target.displayLeft,
+        target.displayRight, target.effectiveZoom, target.scale, target.subpixelOffset);
     // Every pixel drawn is written; the rest has no column.
     if (drawPixels < target.width) {
         for (int y = 0; y < target.height; ++y) {
@@ -8907,14 +9033,16 @@ std::shared_ptr<SpectrogramRasterResult> SpectrogramItem::rasterize(
         if (px % kCanvasTileWidth == 0 && !wanted()) {
             return {};
         }
+        // A pixel starts that far before where it would from displayLeft.
+        const double pixelStart = static_cast<double>(px) - target.subpixelOffset;
         if (job.sampleColumns > 0 && target.effectiveZoom < 1.0) {
             const qint64 first = std::min(target.displayRight, target.displayLeft
-                + static_cast<qint64>(static_cast<double>(px) / target.effectiveZoom));
+                + static_cast<qint64>(std::floor(pixelStart / target.effectiveZoom)));
             const qint64 last = std::min(target.displayRight,
                 first + static_cast<qint64>(job.sampleColumns - 1) * job.sampleStride);
             rasterPeakHold(canvas, px, first, last, maxima, job.sampleStride);
         } else {
-            rasterPixel(canvas, px, static_cast<double>(px), target.displayLeft,
+            rasterPixel(canvas, px, pixelStart, target.displayLeft,
                 target.displayRight, target.effectiveZoom, maxima);
         }
     }
@@ -8924,8 +9052,8 @@ std::shared_ptr<SpectrogramRasterResult> SpectrogramItem::rasterize(
         && target.effectiveZoom > 0.0) {
         // Under the pixels without a column, at its seconds.
         const double pixelsPerSecond = target.effectiveZoom * target.columnsPerSecond;
-        const double leftSeconds =
-            static_cast<double>(target.displayLeft - target.epoch) / target.columnsPerSecond;
+        const double leftSeconds = (static_cast<double>(target.displayLeft - target.epoch)
+            - target.subpixelOffset / target.effectiveZoom) / target.columnsPerSecond;
         QPainter painter(&canvas);
         painter.setCompositionMode(QPainter::CompositionMode_DestinationOver);
         painter.drawImage(
@@ -8956,6 +9084,7 @@ std::shared_ptr<SpectrogramRasterResult> SpectrogramItem::rasterize(
     result->serial = job.serial;
     result->target = target;
     result->drawPixels = drawPixels;
+    result->firstSlotColumn = job.firstSlotColumn;
     result->columnSlots = job.columnSlots;
     result->tileWidth = job.tileWidth;
     if (!job.makeTiles) {
@@ -8980,9 +9109,10 @@ void SpectrogramItem::requestPrecomputedRasterLocked(
     int height,
     qint64 displayLeft,
     qint64 displayRight,
-    bool rollingMode) {
-    std::shared_ptr<SpectrogramRasterJob> job =
-        makeRasterJobLocked(width, height, displayLeft, displayRight, rollingMode);
+    bool rollingMode,
+    double subpixelOffset) {
+    std::shared_ptr<SpectrogramRasterJob> job = makeRasterJobLocked(
+        width, height, displayLeft, displayRight, rollingMode, subpixelOffset);
     if (!job) {
         return;
     }
@@ -9054,9 +9184,9 @@ bool SpectrogramItem::pendingRasterOutdatedLocked(
     }
     const qint64 targetRight = rasterDisplayRight(
         target.displayLeft,
-        rasterDrawPixels(
-            width, target.displayLeft, target.displayRight, target.effectiveZoom, target.scale),
-        target.effectiveZoom);
+        rasterDrawPixels(width, target.displayLeft, target.displayRight, target.effectiveZoom,
+            target.scale, target.subpixelOffset),
+        target.effectiveZoom, target.subpixelOffset);
     return displayLeft < target.displayLeft
         || displayRight < targetRight
         || static_cast<double>(displayLeft - target.displayLeft) * canvasZoom
@@ -9208,7 +9338,7 @@ void SpectrogramItem::requestReserveLocked(double seconds, double endSeconds,
     // Only the ring's columns are looked up: the reserve under them has
     // the rest.
     std::shared_ptr<SpectrogramRasterJob> job = makeRasterJobLocked(drawWidth, height,
-        displayLeft, displayRight, rollingMode, canvasZoom, ringLeft, ringRight);
+        displayLeft, displayRight, rollingMode, 0.0, canvasZoom, ringLeft, ringRight);
     if (!job) {
         return;
     }
@@ -9495,13 +9625,13 @@ bool SpectrogramItem::installRasterResultLocked(const SpectrogramRasterResult &r
     m_canvasWriteX = result.drawPixels % target.width;
     m_canvasFilledCols = result.drawPixels;
     m_precomputedCanvasDisplayLeft = target.displayLeft;
-    m_precomputedCanvasDisplayRight =
-        rasterDisplayRight(target.displayLeft, result.drawPixels, target.effectiveZoom);
+    m_precomputedCanvasDisplayRight = rasterDisplayRight(
+        target.displayLeft, result.drawPixels, target.effectiveZoom, target.subpixelOffset);
     m_precomputedCanvasViewRight = target.displayRight;
     m_precomputedCanvasRolling = target.rollingMode;
     m_precomputedCanvasZoomLevel = target.effectiveZoom;
     m_precomputedCanvasScale = target.scale;
-    m_precomputedCanvasSubpixelOffset = 0.0;
+    m_precomputedCanvasSubpixelOffset = target.subpixelOffset;
     m_precomputedCanvasColumnsPerSecond = target.columnsPerSecond;
     m_precomputedCanvasEpoch = target.epoch;
     m_precomputedCanvasStreamOrigin = target.streamOrigin;
@@ -9515,7 +9645,7 @@ bool SpectrogramItem::installRasterResultLocked(const SpectrogramRasterResult &r
         // Draw in the centered columns that arrived during the rasterization.
         qint64 runStart = -1;
         for (size_t i = 0; i <= result.columnSlots.size(); ++i) {
-            const qint64 column = target.displayLeft + static_cast<qint64>(i);
+            const qint64 column = result.firstSlotColumn + static_cast<qint64>(i);
             const bool arrived = i < result.columnSlots.size()
                 && result.columnSlots[i] < 0
                 && ringSlotForDisplayIndexLocked(column, false) >= 0;
@@ -9606,7 +9736,8 @@ bool SpectrogramItem::advancePrecomputedCanvasLocked(
     qint64 displayLeft,
     qint64 displayRight,
     bool rollingMode,
-    std::chrono::steady_clock::time_point now) {
+    std::chrono::steady_clock::time_point now,
+    double subpixelOffset) {
     const double canvasZoom = canvasZoomLocked();
     if (m_canvas.isNull()
         || m_canvas.width() <= 0
@@ -9618,7 +9749,8 @@ bool SpectrogramItem::advancePrecomputedCanvasLocked(
 
     // A pan back moves a centered view left of its canvas.
     if (displayLeft < m_precomputedCanvasDisplayLeft) {
-        return !rollingMode && retreatPrecomputedCanvasLocked(displayLeft, displayRight, now);
+        return !rollingMode
+            && retreatPrecomputedCanvasLocked(displayLeft, displayRight, now, subpixelOffset);
     }
     if (displayRight < m_precomputedCanvasDisplayRight) {
         return false;
@@ -9677,11 +9809,10 @@ bool SpectrogramItem::advancePrecomputedCanvasLocked(
     }
 
     // Any other number of pixels to a column, such as a column's two device
-    // pixels at a scale of 2: the canvas scrolls by whole pixels and keeps
-    // the part of a pixel it has scrolled past. Its pixels then start that
-    // much before where a rasterization from displayLeft would put them, and
-    // the new ones are drawn so, which makes the canvas what a rasterization
-    // of the same pixels would be.
+    // pixels at a scale of 2: the canvas scrolls by whole pixels, its first
+    // column `subpixelOffset` into its first pixel, as in a rasterization of
+    // the view (gridSubpixelOffset). The new pixels are drawn so, which
+    // makes the canvas that rasterization.
     const auto fallBack = [&]() {
 #if defined(FERROUS_ENABLE_PROFILE_LOGS) && FERROUS_ENABLE_PROFILE_LOGS
         if (m_profileEnabled) {
@@ -9691,24 +9822,16 @@ bool SpectrogramItem::advancePrecomputedCanvasLocked(
         return false;
     };
     const int oldFilledPixels = std::clamp(m_canvasFilledCols, 0, width);
-    const qint64 advanceColumns = displayLeft - m_precomputedCanvasDisplayLeft;
-    const double requestedShiftPixels =
-        m_precomputedCanvasSubpixelOffset
-        + static_cast<double>(advanceColumns) * canvasZoom;
-    const int shiftPixels = std::max(
-        0,
-        static_cast<int>(std::floor(requestedShiftPixels + 1e-9)));
-    double nextSubpixelOffset = std::clamp(
-        requestedShiftPixels - static_cast<double>(shiftPixels),
-        0.0,
-        0.999999);
-    if (nextSubpixelOffset < 1e-9) {
-        nextSubpixelOffset = 0.0;
-    }
-
-    if (shiftPixels >= width) {
+    const double nextSubpixelOffset = std::clamp(subpixelOffset, 0.0, 0.999999);
+    // Whole pixels, or a rasterization: a canvas of a view that stayed
+    // still, moved by part of a pixel, or one of a zoom a hair from this one.
+    const double shift = (static_cast<double>(displayLeft) * canvasZoom - nextSubpixelOffset)
+        - (static_cast<double>(m_precomputedCanvasDisplayLeft) * canvasZoom
+            - m_precomputedCanvasSubpixelOffset);
+    if (std::abs(shift - std::round(shift)) > 1e-6 || shift >= static_cast<double>(width)) {
         return fallBack();
     }
+    const int shiftPixels = std::max(0, static_cast<int>(std::round(shift)));
 
     const int newFilledPixels = std::min(
         width,
@@ -9765,7 +9888,8 @@ bool SpectrogramItem::advancePrecomputedCanvasLocked(
 bool SpectrogramItem::retreatPrecomputedCanvasLocked(
     qint64 displayLeft,
     qint64 displayRight,
-    std::chrono::steady_clock::time_point now) {
+    std::chrono::steady_clock::time_point now,
+    double subpixelOffset) {
     // The canvas of a pan back moves back as one of a pan on moves on
     // (advancePrecomputedCanvasLocked): its pixels move right by whole
     // pixels, keeping the part of a pixel it has scrolled past, and only
@@ -9782,20 +9906,20 @@ bool SpectrogramItem::retreatPrecomputedCanvasLocked(
         std::abs(canvasZoomLocked() - 1.0) <= 0.001 ? 1.0 : canvasZoomLocked();
     const int width = m_canvas.width();
     const int oldFilledPixels = std::clamp(m_canvasFilledCols, 0, width);
-    const qint64 retreatColumns = m_precomputedCanvasDisplayLeft - displayLeft;
-    const double requestedShiftPixels = m_precomputedCanvasSubpixelOffset
-        - static_cast<double>(retreatColumns) * canvasZoom;
-    // How far the canvas's pixels move right.
-    const double movePixels = -std::floor(requestedShiftPixels + 1e-9);
-    if (movePixels >= static_cast<double>(width)) {
+    // A pixel to a column within a thousandth starts its columns on its
+    // pixels, as there.
+    const double nextSubpixelOffset =
+        canvasZoom == 1.0 ? 0.0 : std::clamp(subpixelOffset, 0.0, 0.999999);
+    // How far the canvas's pixels move right, by whole pixels as there.
+    const double movePixels =
+        (static_cast<double>(m_precomputedCanvasDisplayLeft) * canvasZoom
+            - m_precomputedCanvasSubpixelOffset)
+        - (static_cast<double>(displayLeft) * canvasZoom - nextSubpixelOffset);
+    if (std::abs(movePixels - std::round(movePixels)) > 1e-6
+        || movePixels >= static_cast<double>(width)) {
         return false;
     }
-    const int shiftPixels = static_cast<int>(movePixels);
-    double nextSubpixelOffset = std::clamp(
-        requestedShiftPixels + static_cast<double>(shiftPixels), 0.0, 0.999999);
-    if (nextSubpixelOffset < 1e-9) {
-        nextSubpixelOffset = 0.0;
-    }
+    const int shiftPixels = static_cast<int>(std::round(movePixels));
     const int newFilledPixels = std::min(
         width,
         static_cast<int>(std::ceil(
