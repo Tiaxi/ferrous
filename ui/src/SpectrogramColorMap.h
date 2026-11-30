@@ -18,8 +18,9 @@ inline constexpr QRgb kFloor = qRgb(0x14, 0x06, 0x2e);
 
 // Where the map leaves its blend from the floor and follows SoX's ramp.
 // SoX's ramp is darker than the floor up to about 0.11, so the blend has
-// to run past that; at 0.20 every level the plot draws (256 of them) is
-// lighter than the one under it.
+// to run past that; at 0.20 each level the plot draws (256 of them) over
+// the blend and where it joins the ramp is at least as light as the one
+// under it.
 inline constexpr double kFloorBlendEnd = 0.20;
 
 // SoX's default spectrogram palette (spectrogram.c, perm=0), its red,

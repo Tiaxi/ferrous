@@ -817,8 +817,8 @@ ApplicationWindow {
     QTRY_COMPARE(tokens->property("themeIsDark").toBool(), dark);
     pane->setProperty("visualizationMode", visualizationMode);
 
-    // The plot's floor: its indigo, in both themes, not the colour map's
-    // lowest entry, black.
+    // The plot's floor: its indigo, in both themes, which is also the
+    // colour map's lowest entry, silence.
     const QColor mapFloor = tokens->property("plotFloor").value<QColor>();
     const QColor view = tokens->property("view").value<QColor>();
     const QColor wanted = visualizationMode == 1 ? view : mapFloor;
@@ -4798,18 +4798,16 @@ void SpectrogramSmokeTest::colourMapRisesFromTheFloorIntoSoxsRamp() {
     QCOMPARE(item.m_palette32.back(), SpectrogramColorMap::kFloor);
     QCOMPARE(hex(item.m_palette32.front()), QStringLiteral("#ffffff"));
 
-    // Above the blend, SoX's ramp, entry for entry; the blend ends on it.
-    int blendEntries = 0;
+    // Above the blend, SoX's ramp, entry for entry; the blend ends on it,
+    // and halfway it is halfway in linear light.
     for (int index = 0; index < size; ++index) {
         const double x = xOf(index);
         if (x >= SpectrogramColorMap::kFloorBlendEnd) {
             QVERIFY2(item.m_palette32[static_cast<size_t>(index)] == soxPaletteColour(x),
                      qPrintable(QStringLiteral("x %1: %2, SoX's %3").arg(x).arg(hex(item.m_palette32[static_cast<size_t>(index)]), hex(soxPaletteColour(x)))));
-        } else {
-            ++blendEntries;
         }
     }
-    QVERIFY(blendEntries > 100);
+    QCOMPARE(hex(SpectrogramColorMap::colorAt(SpectrogramColorMap::kFloorBlendEnd / 2.0)), QStringLiteral("#240356"));
     const QRgb joint = SpectrogramColorMap::colorAt(SpectrogramColorMap::kFloorBlendEnd - 1e-9);
     const QRgb sox = soxPaletteColour(SpectrogramColorMap::kFloorBlendEnd);
     QVERIFY2(std::abs(qRed(joint) - qRed(sox)) <= 1 && std::abs(qGreen(joint) - qGreen(sox)) <= 1
