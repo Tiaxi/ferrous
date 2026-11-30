@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Ferrous as a Flatpak on KDE's runtime, built from the checkout it is in:
+# for local builds, CI and the bundle that each release attaches
+# (packaging/flatpak/README.md).
+id: io.github.tiaxi.ferrous
+# KDE's runtime: Qt 6.11, KDE Frameworks, the Breeze style and GStreamer 1.26
+# with the base, good and bad plugins. Its codecs-extra extension, which
+# Flatpak installs with it, adds the libav plugin and full FFmpeg: AC-3 and
+# DTS (avdec_ac3, avdec_dca) and AAC.
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: ferrous
+# Flatpak exports only a desktop entry and icons named by the app ID; Ferrous
+# looks for its desktop entry under either name.
+rename-desktop-file: ferrous.desktop
+rename-icon: ferrous
+finish-args:
+  # The window: Wayland, or X11 in an X11 session.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # Qt Quick draws the window, the spectrogram and the waveform on the GPU.
+  - --device=dri
+  # Audio output through PulseAudio or PipeWire's PulseAudio server
+  # (GStreamer's pulsesink).
+  - --socket=pulseaudio
+  # Album art suggestions from the iTunes catalog.
+  - --share=network
+  # The music library: Ferrous reads it, writes tags, renames files and
+  # watches it for changes. Other folders: README.md in this directory.
+  - --filesystem=xdg-music
+  # MPRIS media controls and media keys.
+  - --own-name=org.mpris.MediaPlayer2.ferrous
+  # The single instance: a second launch hands its files to the first.
+  - --own-name=org.ferrous.Application
+  # Keeps the screen on while the fullscreen viewers show playback.
+  - --talk-name=org.freedesktop.ScreenSaver
+modules:
+  - name: ferrous
+    buildsystem: cmake-ninja
+    subdir: ui
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        # The vendored crates of cargo-sources.json, and its config.
+        CARGO_HOME: /run/build/ferrous/cargo
+        CARGO_NET_OFFLINE: 'true'
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - -DBUILD_TESTING=OFF
+      # A newer compiler in a runtime update must not fail the build.
+      - -DFERROUS_WARNINGS_AS_ERRORS=OFF
+      - -DFERROUS_CARGO_ARGS=--frozen
+    post-install:
+      # PNG icons in the fixed-size folders and SVG only in scalable, as
+      # flatpak-builder-lint wants: each size's own drawing, rendered at its
+      # size in pixels (twice it in the @2 folders).
+      - |
+        set -e
+        for svg in "${FLATPAK_DEST}"/share/icons/hicolor/*x*/apps/ferrous.svg; do
+          folder="$(basename "$(dirname "$(dirname "${svg}")")")"
+          pixels="${folder%%x*}"
+          case "${folder}" in *@2) pixels=$((pixels * 2)) ;; esac
+          rsvg-convert --width="${pixels}" --height="${pixels}" --output="${svg%.svg}.png" "${svg}"
+          rm "${svg}"
+        done
+      # Last.fm is not built in (README.md in this directory), so the store
+      # listing does not offer it.
+      - |
+        set -e
+        metainfo="${FLATPAK_DEST}/share/metainfo/io.github.tiaxi.ferrous.metainfo.xml"
+        sed -i -e 's|<li>Last.fm scrobbling, MPRIS media controls and media keys</li>|<li>MPRIS media controls and media keys</li>|' \
+          -e '/<keyword>Last.fm<\/keyword>/d' "${metainfo}"
+        # Fails the build when the metainfo's wording changes under these edits.
+        grep -q '<li>MPRIS media controls and media keys</li>' "${metainfo}"
+        ! grep -q '<keyword>Last.fm</keyword>' "${metainfo}"
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - target
+          - ui/build
+          - dist
+          - .flatpak-builder
+          - build.env
+          # The Flatpak workflow's build folder, repository and bundle.
+          - flatpak_app
+          - repo
+          - ferrous.flatpak
+      - cargo-sources.json

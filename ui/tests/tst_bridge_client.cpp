@@ -416,6 +416,7 @@ private slots:
     void trackCoverTakesTheQueueRowsCoverBeforeTheMetadata();
     void mprisRepublishesOnTrackMetadataChanged();
     void mprisRepublishesOnTrackIdentityChanged();
+    void mprisDesktopEntryIsTheAppsDesktopEntry();
     void mprisPublishesPlaybackStateOnPlaybackSignal();
     void mprisCanPauseWhilePaused();
     void mprisControllerConstructionDoesNotCrash();
@@ -9164,6 +9165,22 @@ void BridgeClientTest::mprisRepublishesOnTrackIdentityChanged() {
     // Clean up D-Bus state before destruction.
     controller.m_serviceRegistered = false;
     controller.m_objectRegistered = false;
+}
+
+// The player names the desktop entry the app runs as, which is the app ID in
+// the Flatpak, so that MPRIS clients such as Plasma's media controls find the
+// app's name and icon.
+void BridgeClientTest::mprisDesktopEntryIsTheAppsDesktopEntry() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    MprisController controller(&client);
+    const QString previous = QGuiApplication::desktopFileName();
+    const auto restore = qScopeGuard([&previous]() { QGuiApplication::setDesktopFileName(previous); });
+
+    QGuiApplication::setDesktopFileName(QString());
+    QCOMPARE(controller.desktopEntry(), QStringLiteral("ferrous"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.tiaxi.ferrous"));
+    QCOMPARE(controller.desktopEntry(), QStringLiteral("io.github.tiaxi.ferrous"));
 }
 
 void BridgeClientTest::mprisPublishesPlaybackStateOnPlaybackSignal() {

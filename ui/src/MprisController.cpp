@@ -19,6 +19,7 @@
 #include <QDBusMessage>
 #include <QDBusObjectPath>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QUrl>
 #include <QTimer>
 #include <QVariant>
@@ -29,6 +30,8 @@ constexpr auto kMprisService = "org.mpris.MediaPlayer2.ferrous";
 constexpr auto kMprisObjectPath = "/org/mpris/MediaPlayer2";
 constexpr auto kMprisRootInterface = "org.mpris.MediaPlayer2";
 constexpr auto kMprisPlayerInterface = "org.mpris.MediaPlayer2.Player";
+// The desktop entry when the app has none set: tests, and a build run from
+// its build directory.
 constexpr auto kDesktopEntryName = "ferrous";
 constexpr auto kNoTrackPath = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
 
@@ -249,7 +252,9 @@ QString MprisController::identity() const {
 }
 
 QString MprisController::desktopEntry() const {
-    return QString::fromUtf8(kDesktopEntryName);
+    // The entry the app runs as, which is the Flatpak's app ID there.
+    const QString desktopFileName = QGuiApplication::desktopFileName();
+    return desktopFileName.isEmpty() ? QString::fromUtf8(kDesktopEntryName) : desktopFileName;
 }
 
 QStringList MprisController::supportedUriSchemes() const {

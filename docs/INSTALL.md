@@ -16,6 +16,39 @@ Each release also has a `SHA256SUMS` file. To check the package you downloaded, 
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
+### Flatpak
+
+For other distributions with Flatpak, such as Debian, Kubuntu, KDE neon and openSUSE, releases after 0.4.0 also
+have a Flatpak bundle for x86_64, `ferrous-X.Y.Z.flatpak`. `SHA256SUMS` lists it too. It runs on KDE's Flatpak runtime,
+which Flatpak installs from Flathub's repository, so add that for your user if you have not:
+
+```bash
+flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+```
+
+Then install the bundle and start Ferrous from your application menu, or with `flatpak run`:
+
+```bash
+flatpak install --user ./ferrous-X.Y.Z.flatpak
+flatpak run io.github.tiaxi.ferrous
+```
+
+Ferrous is not on Flathub, and `flatpak update` does not update it, only its runtime. To update Ferrous, download
+the newer release's bundle and install it the same way; your settings and library stay.
+
+The Flatpak plays every [supported format](FEATURES.md#supported-formats), AC-3 and DTS included, with no codecs
+to install. Within its sandbox:
+
+- It reads and writes your Music folder. For a library folder elsewhere, grant it first, then add it in Ferrous:
+
+  ```bash
+  flatpak override --user --filesystem=/path/to/music io.github.tiaxi.ferrous
+  ```
+
+- Last.fm scrobbling is not available in the Flatpak. The RPM has it, and so does a build from source with Last.fm
+  credentials (see [development](DEVELOPMENT.md#build-and-run)).
+- Its settings, library and caches are in `~/.var/app/io.github.tiaxi.ferrous/`, apart from an RPM install's.
+
 ## Build dependencies
 
 Install these tools and development libraries:
@@ -123,6 +156,8 @@ rustup toolchain link fedora /usr
 RUSTUP_TOOLCHAIN=fedora ./scripts/build-rpm.sh
 ```
 
+To build the Flatpak locally, see [packaging/flatpak](../packaging/flatpak/README.md).
+
 ## Formats
 
 See [supported formats](FEATURES.md#supported-formats). Playback codec support depends on installed GStreamer plugins; file import and visualization support also depend on Ferrous's decoders.
@@ -139,7 +174,7 @@ See [supported formats](FEATURES.md#supported-formats). Playback codec support d
 | Embedded cover art | `$XDG_CACHE_HOME/ferrous/embedded_covers` |
 | Album art links for desktop media controls (MPRIS) | `$XDG_CACHE_HOME/ferrous/mpris_art` |
 
-Unset XDG variables fall back to `~/.local/share`, `~/.config`, and `~/.cache`. Last.fm session keys are stored in the system keyring.
+Unset XDG variables fall back to `~/.local/share`, `~/.config`, and `~/.cache`. The Flatpak sets them to `data`, `config` and `cache` in `~/.var/app/io.github.tiaxi.ferrous/`. Last.fm session keys are stored in the system keyring.
 
 The embedded cover cache keeps one file per distinct embedded picture. Files that the library database no longer references are removed after library scans.
 
