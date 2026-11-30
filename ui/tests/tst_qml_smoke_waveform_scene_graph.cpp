@@ -1674,22 +1674,24 @@ void WaveformSceneGraphSmokeTest::waveformSceneGraphFadesTheCrosshairsValue() {
     };
     // The horizontal line, and the level's plate on the right edge: drawn,
     // fainter at half, and gone.
-    int valueDrawn = 0;
-    int valueFainter = 0;
+    // The line and the plate each, as they are drawn apart: the line left
+    // of the vertical one, the plate right of it.
     int valueLeft = 0;
-    for (int y = 0; y < 140; ++y) {
-        for (int x = 0; x < 320; ++x) {
-            if (std::abs(x - lineX) <= 2) continue;
-            const bool drawn = at(whole, x, y) != at(baseline, x, y);
-            valueDrawn += drawn ? 1 : 0;
-            valueFainter += drawn && at(half, x, y) != at(whole, x, y)
-                && at(half, x, y) != at(baseline, x, y) ? 1 : 0;
-            valueLeft += at(none, x, y) != at(baseline, x, y) ? 1 : 0;
+    for (const bool plate : {false, true}) {
+        int drawn = 0;
+        int fainter = 0;
+        for (int y = plate ? 0 : lineY; y < (plate ? 140 : lineY + 1); ++y) {
+            for (int x = plate ? lineX + 3 : 0; x < (plate ? 320 : lineX - 2); ++x) {
+                const bool shown = at(whole, x, y) != at(baseline, x, y);
+                drawn += shown ? 1 : 0;
+                fainter += shown && at(half, x, y) != at(whole, x, y)
+                    && at(half, x, y) != at(baseline, x, y) ? 1 : 0;
+                valueLeft += at(none, x, y) != at(baseline, x, y) ? 1 : 0;
+            }
         }
+        QVERIFY2(drawn > (plate ? 250 : 60), qPrintable(QString::number(drawn)));
+        QVERIFY2(fainter > drawn / 2, qPrintable(QStringLiteral("%1 of %2").arg(fainter).arg(drawn)));
     }
-    QVERIFY2(valueDrawn > 250, qPrintable(QString::number(valueDrawn)));
-    QVERIFY2(valueFainter > valueDrawn / 2,
-             qPrintable(QStringLiteral("%1 of %2").arg(valueFainter).arg(valueDrawn)));
     QCOMPARE(valueLeft, 0);
     // The vertical line, and the time's plate along the bottom edge: as
     // they were.
