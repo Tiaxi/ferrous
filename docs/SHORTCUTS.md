@@ -62,6 +62,10 @@ Delete, Q and J act only while the queue has focus. Q marks the selected tracks 
 
 The handles between the queue's column headings resize the Artist, Album and Length columns; the title takes the rest. Tab reaches them: Left widens the column after the handle, Right narrows it, and Home, or a double-click, restores its default width. Ferrous keeps the widths you set.
 
+## Panes
+
+Drag the seam between the library and the queue, or between the queue and the visualization, to resize the panes. Ferrous keeps their shares as the window is resized, and the next time it starts. **View › Lock Panes** holds the seams where they are, so a stray drag can't move them: while it is on, they don't drag and the pointer shows no resize cursor over them, and a window resize still shares the space out as before. Turn it off to resize the panes again. It is off by default, Ferrous keeps it on until you turn it off, and it has no shortcut unless you give it one in **Configure Keyboard Shortcuts**.
+
 ## Controls and dialogs
 
 Tab and Shift+Tab move between the controls, including the transport buttons, the seek bar and the volume. With the seek bar focused, Left and Right seek back or forward 5 seconds.

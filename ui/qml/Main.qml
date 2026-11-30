@@ -1169,6 +1169,20 @@ ApplicationWindow {
         checked: queueController.autoCenterSelection
         onTriggered: queueController.autoCenterSelection = checked
     }
+    // The seams between the panes, held where they are against a stray
+    // drag. "Panes", as Ferrous calls them: Dolphin's "Lock Panels" is for
+    // panels that dock, and these are a split's. No default key; one can
+    // be set in Configure Keyboard Shortcuts.
+    Components.ShortcutAction {
+        id: lockPanesAction
+        objectName: "lockPanesAction"
+        shortcutId: "lock_panes"
+        overrides: root.keyboardShortcutOverrides
+        text: I18n.i18nc("@action:inmenu", "Loc&k Panes")
+        checkable: true
+        checked: windowLayoutController.panesLocked
+        onTriggered: windowLayoutController.setPanesLocked(checked)
+    }
     // The shown plot's zoom back to the default, as the viewer's Reset does.
     // Ctrl+0 is KDE's Actual Size key. The album art viewer zooms the art,
     // not the plot, so it leaves the key alone.
@@ -1466,7 +1480,7 @@ ApplicationWindow {
             actions: [
                 visualizationViewerAction, albumArtViewerAction, spectrogramModeAction, waveformModeAction,
                 showLevelMeterAction, showScaleAction, autoCenterSelectionAction, resetZoomAction,
-                followPlayheadAction
+                followPlayheadAction, lockPanesAction
             ]
         },
         {
@@ -1620,6 +1634,9 @@ ApplicationWindow {
             Components.AppMenuItem { action: followPlayheadAction }
             MenuSeparator {}
             Components.AppMenuItem { action: autoCenterSelectionAction }
+            // The window's own, last.
+            MenuSeparator {}
+            Components.AppMenuItem { action: lockPanesAction }
         }
         Components.AppMenu {
             objectName: "playbackMenu"
@@ -1832,6 +1849,8 @@ ApplicationWindow {
     }
 
     // A split handle: a 1 px seam, grabbable a few pixels either side.
+    // Locked (View › Lock Panes), the pointer finds none of it: the split
+    // view neither drags it nor shows its resize cursor over it.
     Component {
         id: seamHandle
 
@@ -1839,7 +1858,9 @@ ApplicationWindow {
             id: seam
             objectName: "seamHandle"
             // How far across the pointer finds it.
-            readonly property int grab: Kirigami.Units.smallSpacing * 2 - 1
+            readonly property int grab: windowLayoutController.panesLocked
+                ? 0
+                : Kirigami.Units.smallSpacing * 2 - 1
             implicitWidth: 1
             implicitHeight: 1
             color: seam.SplitHandle.pressed ? root.uiPalette.focusRing : root.uiPalette.seam

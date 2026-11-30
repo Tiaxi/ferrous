@@ -1067,7 +1067,7 @@ QByteArray encodeCommandLibraryViewState(
 
 QByteArray encodeCommandWindowLayout(const WindowLayout &layout) {
     QByteArray payload;
-    payload.reserve(32);
+    payload.reserve(29);
     const auto appendF32 = [&payload](float value) {
         quint32 bits = 0;
         static_assert(sizeof(value) == sizeof(bits), "float size mismatch");
@@ -1084,6 +1084,7 @@ QByteArray encodeCommandWindowLayout(const WindowLayout &layout) {
     appendF32(layout.queueHeightRatio);
     appendLe<quint8>(payload, layout.visualizationMode);
     appendLe<quint8>(payload, layout.followCurrentTrack ? 1 : 0);
+    appendLe<quint8>(payload, layout.panesLocked ? 1 : 0);
     return finalizeCommand(CmdSetWindowLayout, payload);
 }
 
@@ -1395,15 +1396,16 @@ bool decodeSnapshotPacket(const QByteArray &packet, DecodedSnapshot *out, QStrin
             quint8 hasGeometry = 0;
             quint8 maximized = 0;
             quint8 follow = 0;
+            quint8 locked = 0;
             ok = sectionReader.readU8(&hasGeometry) && sectionReader.readI32(&layout.x)
                 && sectionReader.readI32(&layout.y) && sectionReader.readU32(&layout.width)
                 && sectionReader.readU32(&layout.height) && sectionReader.readU8(&maximized)
                 && sectionReader.readF32(&layout.sidebarWidthRatio)
                 && sectionReader.readF32(&layout.queueHeightRatio)
                 && sectionReader.readU8(&layout.visualizationMode)
-                && sectionReader.readU8(&follow);
-            // Older backends end the section with the layout, or with the
-            // queue's column widths.
+                && sectionReader.readU8(&follow) && sectionReader.readU8(&locked);
+            // The queue's column widths and the keyboard shortcuts follow
+            // the layout; either may be left off the end.
             QueueColumnWidths queueColumns;
             KeyboardShortcuts keyboardShortcuts;
             ok = ok && (sectionReader.atEnd() || readQueueColumnWidths(sectionReader, &queueColumns))
@@ -1413,6 +1415,7 @@ bool decodeSnapshotPacket(const QByteArray &packet, DecodedSnapshot *out, QStrin
                 layout.hasGeometry = hasGeometry != 0;
                 layout.maximized = maximized != 0;
                 layout.followCurrentTrack = follow != 0;
+                layout.panesLocked = locked != 0;
                 out->hasWindowLayout = true;
                 out->windowLayout = layout;
                 out->windowLayoutQueueColumns = queueColumns;

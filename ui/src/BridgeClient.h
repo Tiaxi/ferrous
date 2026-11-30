@@ -535,8 +535,8 @@ public:
     // are "x", "y", "width", and "height" (if a geometry was saved, fitted
     // to the screens there were when it arrived; see fitWindowToScreens),
     // "maximized", "sidebarWidthRatio" and "queueHeightRatio" (if saved),
-    // "visualizationMode", and "followCurrentTrack". Empty until it has
-    // arrived.
+    // "visualizationMode", "followCurrentTrack", and "panesLocked". Empty
+    // until it has arrived.
     Q_INVOKABLE QVariantMap savedWindowLayout() const;
     // A failed save before quitting as QuitSaveFailedDialog reads it:
     // "settings", "queue" and "scrobbles", whether each could not be saved;

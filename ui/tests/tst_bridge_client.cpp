@@ -2050,6 +2050,7 @@ void BridgeClientTest::windowLayoutIsSentAsTheBackendReadsIt() {
         {QStringLiteral("queueHeightRatio"), 0.6},
         {QStringLiteral("visualizationMode"), 1},
         {QStringLiteral("followCurrentTrack"), false},
+        {QStringLiteral("panesLocked"), true},
     });
     // Without a geometry, with shares that are not numbers and a mode out
     // of range.
@@ -2061,10 +2062,10 @@ void BridgeClientTest::windowLayoutIsSentAsTheBackendReadsIt() {
     });
     QCOMPARE(sent.size(), 2);
     for (const QByteArray &command : sent) {
-        QCOMPARE(command.size(), BinaryBridgeCodec::kCommandHeaderBytes + 28);
+        QCOMPARE(command.size(), BinaryBridgeCodec::kCommandHeaderBytes + 29);
         QCOMPARE(qFromLittleEndian<quint16>(command.constData()),
                  quint16(BinaryBridgeCodec::CmdSetWindowLayout));
-        QCOMPARE(qFromLittleEndian<quint32>(command.constData() + 2), quint32(28));
+        QCOMPARE(qFromLittleEndian<quint32>(command.constData() + 2), quint32(29));
     }
     const char *first = sent[0].constData() + BinaryBridgeCodec::kCommandHeaderBytes;
     QCOMPARE(quint8(first[0]), quint8(1));
@@ -2077,6 +2078,7 @@ void BridgeClientTest::windowLayoutIsSentAsTheBackendReadsIt() {
     QCOMPARE(f32(first + 22), 0.6F);
     QCOMPARE(quint8(first[26]), quint8(1));
     QCOMPARE(quint8(first[27]), quint8(0));
+    QCOMPARE(quint8(first[28]), quint8(1));
 
     const char *second = sent[1].constData() + BinaryBridgeCodec::kCommandHeaderBytes;
     QCOMPARE(quint8(second[0]), quint8(0));
@@ -2084,8 +2086,9 @@ void BridgeClientTest::windowLayoutIsSentAsTheBackendReadsIt() {
     QVERIFY(f32(second + 18) < 0.0F);
     QVERIFY(f32(second + 22) < 0.0F);
     QCOMPARE(quint8(second[26]), quint8(1));
-    // Following the current track is the default.
+    // Following the current track is the default, and unlocked panes.
     QCOMPARE(quint8(second[27]), quint8(1));
+    QCOMPARE(quint8(second[28]), quint8(0));
 }
 
 void BridgeClientTest::savedWindowLayoutIsDecodedAndFittedToTheScreens() {
@@ -2100,6 +2103,7 @@ void BridgeClientTest::savedWindowLayoutIsDecodedAndFittedToTheScreens() {
     saved.sidebarWidthRatio = 0.25F;
     saved.visualizationMode = 1;
     saved.followCurrentTrack = false;
+    saved.panesLocked = true;
     const QByteArray section = BinaryBridgeCodec::encodeCommandWindowLayout(saved).mid(
         BinaryBridgeCodec::kCommandHeaderBytes);
     QByteArray packet;
@@ -2126,6 +2130,7 @@ void BridgeClientTest::savedWindowLayoutIsDecodedAndFittedToTheScreens() {
     QVERIFY(!layout.contains(QStringLiteral("queueHeightRatio")));
     QCOMPARE(layout.value(QStringLiteral("visualizationMode")).toInt(), 1);
     QCOMPARE(layout.value(QStringLiteral("followCurrentTrack")).toBool(), false);
+    QCOMPARE(layout.value(QStringLiteral("panesLocked")).toBool(), true);
 
     // Without a geometry, the window manager places the window.
     decoded.windowLayout.hasGeometry = false;
