@@ -9,11 +9,13 @@ session's first line, which a focus capture of any scope also shoots, in the dar
 px the menu bar (0 while it is hidden: Plasma's Global Menu has the menus), the transport band, the seam under it,
 the status bar and the height left for the panes (the main split view).
 
-    chrome.py ROUND_DIR [--compare EARLIER_ROUND_DIR]
+    chrome.py ROUND_DIR [--compare EARLIER_ROUND_DIR] [--since EPOCH_SECONDS]
 
 writes one fact per session and theme (`chrome-<session>` in facts.jsonl, which pack.py puts in CORE-FACTS.md and in
 each focus pack's FOCUS-FACTS.md) and `chrome.txt`, the lines shoot_round.sh prints in its summary. With --compare,
-any height that changed by more than TOLERANCE px since the earlier round is flagged there and in the facts.
+any height that changed by more than TOLERANCE px since the earlier round is flagged there and in the facts. With
+--since (the run's start), a rest shot from before it (a partial run that did not shoot its session or theme) is
+said to be from an earlier run.
 """
 import argparse
 import json
@@ -114,7 +116,7 @@ def facts_line(facts):
         f = by[(session, themes[0])]
         parts.append(f"{label} ({f.get('where', session)}): {f['summary']}")
         for t in themes[1:]:
-            if by[(session, t)].get("heights") != f.get("heights"):
+            if by[(session, t)]["summary"] != f["summary"]:
                 parts.append(f"{label}, {t}: {by[(session, t)]['summary']}")
     return ("The chrome's heights at rest (logical px, `main/library-idle`, from the layout walk; chrome.py): "
             + "; ".join(parts) + ".")
@@ -139,9 +141,9 @@ def rest_shots(rd):
     return out
 
 
-def run(rd, baseline=None):
+def run(rd, baseline=None, since=None):
     """Measures the rest shot of every session in the round `rd` that has one; returns (fact dicts, summary
-    lines). `baseline`: an earlier round's folder to compare with."""
+    lines). `baseline`: an earlier round's folder to compare with; `since`: the run's start (epoch seconds)."""
     shots = rest_shots(rd)
     before = read_facts(baseline) if baseline else {}
     name = os.path.basename(baseline.rstrip("/")) if baseline else ""
@@ -170,12 +172,15 @@ def run(rd, baseline=None):
                     fact["changes"] = compare(m, old["heights"])
                     if fact["changes"]:
                         fact["summary"] += f"; CHANGED since {name}: {change_text(fact['changes'])}"
+                if since is not None and os.path.getmtime(os.path.join(rd, e["layout"])) < since:
+                    fact["earlier"] = True
+                    fact["summary"] += " (shot in an earlier run of this round)"
             fact["text"] = f"Chrome, {label} ({where}, {theme}): {fact['summary']}"
             mine.append(fact)
         if not mine:
             lines.append(f"    {label}: not shot in this run")
         for i, f_ in enumerate(mine):
-            if i == 0 or f_["heights"] != mine[0]["heights"]:  # (the other theme only where it differs)
+            if i == 0 or f_["summary"] != mine[0]["summary"]:  # (the other theme only where it differs)
                 bad = f_["heights"] is None or f_.get("changes")
                 lines.append(f"{'!!!' if bad else '   '} {label} ({where}{', ' + f_['theme'] if i else ''}): {f_['summary']}")
         facts += mine
@@ -190,10 +195,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("round_dir")
     ap.add_argument("--compare", default="", help="an earlier round's folder, whose chrome heights to compare with")
+    ap.add_argument("--since", type=float, default=None, help="the run's start: older rest shots are an earlier run's")
     o = ap.parse_args()
     if o.compare and not os.path.isdir(o.compare) and not os.path.isdir(o.compare.rstrip("/") + "-focus"):
         sys.exit(f"chrome.py: no round folder {o.compare} to compare with")
-    facts, lines = run(o.round_dir, o.compare or None)
+    facts, lines = run(o.round_dir, o.compare or None, o.since)
     with open(os.path.join(o.round_dir, "facts.jsonl"), "a", encoding="utf-8") as f:
         for f_ in facts:
             f.write(json.dumps(f_) + "\n")

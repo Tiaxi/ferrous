@@ -212,6 +212,33 @@ class Round(unittest.TestCase):
         _, lines = self.run_round(r2, r0)
         self.assertEqual(lines[-1], f"    (no chrome heights in {r0} to compare with)")
 
+    def test_a_theme_that_changed_alone_keeps_its_line(self):
+        r1, r2 = os.path.join(self.d, "r1"), os.path.join(self.d, "r2")
+        self.shoot(r1, "main")
+        self.shoot(r1, "main", "light", transport=56)
+        with open(os.path.join(r1, "facts.jsonl"), "w") as f:
+            for f_ in self.run_round(r1)[0]:
+                f.write(json.dumps(f_) + "\n")
+        self.shoot(r2, "main")
+        self.shoot(r2, "main", "light")  # (both 48 px now: the light theme's band shrank, the dark one's did not)
+        facts, lines = self.run_round(r2, r1)
+        self.assertEqual(facts[0]["heights"], facts[1]["heights"])
+        self.assertTrue(lines[2].startswith("!!! default (1600x1000, 10 pt, light)"), lines)
+        self.assertIn("CHANGED since r1: transport band 56 -> 80 (+24)", lines[2])
+        self.assertIn("default, light: menu bar 30, transport band 80", chrome.facts_line(facts))
+
+    def test_a_rest_shot_from_before_the_run_is_said_to_be_from_an_earlier_one(self):
+        rd = os.path.join(self.d, "r1")
+        self.shoot(rd, "main")
+        self.shoot(rd, "narrow", height=720)
+        old = os.path.join(rd, "layout", f"main_library-idle_{suffix('dark', states.SESSIONS['narrow'])}.json")
+        t = os.path.getmtime(old)
+        os.utime(old, (t - 60, t - 60))
+        facts, lines = chrome.run(rd, since=t - 1)
+        self.assertEqual([f_.get("earlier", False) for f_ in facts], [False, True])
+        self.assertTrue(lines[2].endswith("panes 581 of 720 (shot in an earlier run of this round)"), lines)
+        self.assertNotIn("earlier run", lines[1])
+
     def test_the_facts_line_names_each_session_once_in_the_dark_theme(self):
         rd = os.path.join(self.d, "r1")
         self.shoot(rd, "main", "light")
@@ -279,6 +306,14 @@ class Harness(unittest.TestCase):
             qml = f.read()
         for name, _ in chrome.CHROME_ITEMS:
             self.assertIn(f'objectName: "{name}"', qml, name)
+
+    def test_a_partial_run_of_other_areas_shoots_the_rest_shots_too(self):
+        import runner
+        for session, *_ in chrome.SESSIONS:
+            self.assertTrue(runner.in_only(session, *chrome.REST, ["transport"]), session)
+        self.assertTrue(runner.in_only("main", "transport", "at-rest", ["transport"]))
+        self.assertFalse(runner.in_only("main", "main", "playing-spectrogram-centered", ["transport"]))
+        self.assertFalse(runner.in_only("empty", *chrome.REST, ["transport"]))  # (not a session measured)
 
     def test_every_focus_capture_shoots_the_rest_shots_in_the_dark_theme(self):
         for name in focus.SCOPES:

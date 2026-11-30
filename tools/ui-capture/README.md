@@ -124,7 +124,9 @@ When a round needs both the census packs and the full capture's checks, `--focus
 publishes the packs only when the full capture's own checks pass too; while one of those fails, use `--census`.
 
 While fixing one area: `--only AREA[,AREA]`, `--sessions S1,S2` or `--themes dark` re-shoot just those states
-into an existing round (wiping nothing) and rebuild its sheets and `INDEX.md`. `--workers N` sets the parallel
+into an existing round (wiping nothing) and rebuild its sheets and `INDEX.md`. `--only` also shoots the chrome's
+rest shots, and the heights of a session or theme the run did not shoot are said to be from an earlier run.
+`--workers N` sets the parallel
 sessions (at most 8; default: half the CPU threads, from 4 to 8). They mostly wait, but as they start and analyse
 their first tracks 8 fill every CPU for a second or two; 12 already cost the recordings' timing fidelity.
 

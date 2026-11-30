@@ -270,7 +270,7 @@ phase contrast
 nice -n 10 python3 "$H/layout.py" "$OUT"
 phase layout
 # the chrome's heights (chrome.py), into facts.jsonl for the packs and chrome.txt for the summary below
-python3 "$H/chrome.py" "$OUT" ${CHROME_COMPARE:+--compare "$CHROME_COMPARE"}
+python3 "$H/chrome.py" "$OUT" --since "$START" ${CHROME_COMPARE:+--compare "$CHROME_COMPARE"}
 phase chrome
 PACK_STATUS=0
 SHOT_PARTIAL="$PARTIAL" nice -n 10 python3 "$H/pack.py" "$OUT" "$SRC" "${PACK_ARGS[@]}" || PACK_STATUS=$?
