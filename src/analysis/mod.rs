@@ -4026,7 +4026,7 @@ mod tests {
     }
 
     /// Drags a centered view `width` pixels wide from `from` seconds of a
-    /// 400 s track, `step` seconds a move (later in time for a positive
+    /// 600 s track, `step` seconds a move (later in time for a positive
     /// one), `steps` times, past where its sessions' windows end: each time
     /// a move uncovers columns of the view and a session is reset for it,
     /// the columns it uncovers come first, before any of those the view
@@ -4037,7 +4037,7 @@ mod tests {
     /// once it has sent it, has yet to.
     fn pan_decodes_the_columns_it_uncovers_first(width: u32, from: f64, step: f64, steps: i32) {
         // 8 kHz at zoom 1: 46.78 columns a second.
-        let path = write_engine_test_wave(400, 8_000);
+        let path = write_engine_test_wave(600, 8_000);
         let (engine, events) = moved_view_engine_of_width(&path, width);
         let half = f64::from(width) * 171.0 / 8_000.0 / 2.0;
         let view = |center: f64| {
@@ -4167,10 +4167,14 @@ mod tests {
     /// ring shows still.
     #[test]
     fn a_pan_on_decodes_the_columns_it_uncovers_first() {
-        // From 100 s to past 100 s and two full-screen views, 2.5 s a move:
-        // past where each session's window ends.
-        pan_decodes_the_columns_it_uncovers_first(1_165, 100.0, 2.5, 24);
-        pan_decodes_the_columns_it_uncovers_first(3_440, 100.0, 2.5, 64);
+        // From 100 s, 2.5 s a move: past where each session's window ends,
+        // and past where the first session decodes to before it parks
+        // (twice the view and 10 s past the furthest view it takes, which
+        // is in its window), even if it takes no move until the drag is
+        // over, as a busy analysis thread may: the drag then still uncovers
+        // columns that only a newer session sends (#873).
+        pan_decodes_the_columns_it_uncovers_first(1_165, 100.0, 2.5, 48);
+        pan_decodes_the_columns_it_uncovers_first(3_440, 100.0, 2.5, 108);
     }
 
     /// The channels of an analysis thread's state under test, at its
