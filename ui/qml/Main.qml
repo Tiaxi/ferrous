@@ -1492,9 +1492,8 @@ ApplicationWindow {
     readonly property var shortcutActions: root.shortcutActionGroups.reduce(
         function(all, group) { return all.concat(group.actions) }, [])
 
-    // The bindings after the first, which the actions do not take
-    // themselves: the Open key beside Ctrl+O, and the user's second ones.
-    Components.AlternateShortcuts {
+    // The actions' keys, which they do not take themselves.
+    Components.WindowShortcuts {
         actions: root.shortcutActions
     }
 
@@ -2002,8 +2001,8 @@ ApplicationWindow {
                     playlistOrderText: FormatUtils.playlistOrderText
                     libraryController: libraryController
                     stepScrollView: root.stepScrollView
-                    moveUpKeyHint: String(moveTrackUpAction.shortcut)
-                    moveDownKeyHint: String(moveTrackDownAction.shortcut)
+                    moveUpKeyHint: moveTrackUpAction.primaryKeyBinding
+                    moveDownKeyHint: moveTrackDownAction.primaryKeyBinding
                     snappyScrollFlickDeceleration: root.snappyScrollFlickDeceleration
                     snappyScrollMaxFlickVelocity: root.snappyScrollMaxFlickVelocity
                     droppedExternalPaths: PathUtils.droppedExternalPaths

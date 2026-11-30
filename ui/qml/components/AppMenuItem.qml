@@ -43,6 +43,13 @@ MenuItem {
         && !(root.menu !== null && root.menu.hasMarkedGlyphs === true)
     readonly property real markWidth: root.indicator !== null ? root.indicator.width : 0
 
+    // The action's shortcut, as the item shows it: a ShortcutAction's
+    // first binding, which the window takes for it, or a plain action's
+    // own; undefined for an action without one.
+    readonly property var shownShortcut: root.action === null ? undefined
+        : root.action.primaryKeyBinding !== undefined ? root.action.primaryKeyBinding
+        : root.action.shortcut
+
     // A glyph beside a line of the menu's text: the largest icon size a
     // line of the font holds, at most a medium icon's 32 px.
     readonly property int glyphSize: Math.min(Kirigami.Units.iconSizes.medium,
@@ -145,7 +152,7 @@ MenuItem {
         Label {
             objectName: "appMenuItemShortcut"
             Layout.alignment: Qt.AlignVCenter
-            visible: root.action !== null && root.action.shortcut !== undefined
+            visible: root.shownShortcut !== undefined
             textFormat: Text.PlainText
             text: visible ? itemShortcut.nativeText : ""
             font: root.font
@@ -155,13 +162,27 @@ MenuItem {
 
             Shortcut {
                 id: itemShortcut
-                sequence: root.action !== null && root.action.shortcut !== undefined ? root.action.shortcut : ""
+                sequence: root.shownShortcut !== undefined ? root.shownShortcut : ""
                 enabled: false
             }
         }
         Item {
             Layout.preferredWidth: Kirigami.Units.smallSpacing
         }
+    }
+
+    // While its menu is open, the item takes the shortcut it shows, its
+    // ShortcutAction's first binding, as Qt's items take their action's:
+    // the open menu keeps the key from the main window's shortcuts
+    // (WindowShortcuts), so it still has one owner. The other bindings
+    // wait for the menu to close, so they never take a mnemonic's key. A
+    // plain action's shortcut is Qt's to take.
+    Shortcut {
+        sequence: root.action !== null && root.action.primaryKeyBinding !== undefined
+            ? root.action.primaryKeyBinding : ""
+        context: Qt.WindowShortcut
+        enabled: root.visible && root.action !== null && root.action.enabled
+        onActivated: root.action.trigger(root)
     }
 
     // The style's mark, centred in the column it shares with the glyphs.

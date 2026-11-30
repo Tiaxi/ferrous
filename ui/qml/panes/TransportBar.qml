@@ -728,9 +728,7 @@ ToolBar {
         // The action's text without its mnemonic, and its shortcut.
         readonly property string label: FormatUtils.withoutMnemonic(
             transportButton.action ? transportButton.action.text || "" : "")
-        property string shortcutText: transportButton.action && transportButton.action.shortcut
-            ? String(transportButton.action.shortcut)
-            : ""
+        property string shortcutText: KeyUtils.shownShortcut(transportButton.action)
         // The text colour, also while the button is off: Kirigami draws a
         // disabled icon's tint as a grey at half its alpha, Breeze's
         // disabled look, once. Tinted the disabled text colour as well, the
@@ -845,9 +843,7 @@ ToolBar {
                 glyphSize: root.playPauseGlyphSize
                 action: root.playing ? root.pauseAction : root.playAction
                 // Space plays and pauses, as the tooltip says.
-                shortcutText: root.playPauseAction && root.playPauseAction.shortcut
-                    ? String(root.playPauseAction.shortcut)
-                    : ""
+                shortcutText: KeyUtils.shownShortcut(root.playPauseAction)
 
                 contentItem: Item {
                     id: playPauseGlyphs
@@ -1738,7 +1734,7 @@ ToolBar {
             icon.height: root.smallGlyphSize
             // "Mute · Ctrl+Shift+M", as the other buttons name theirs.
             readonly property string toolTipText: root.actionToolTip(muteButton.text,
-                root.muteAction && root.muteAction.shortcut ? String(root.muteAction.shortcut) : "")
+                KeyUtils.shownShortcut(root.muteAction))
             // In the lane, as the other buttons' are, not while held down.
             LaneToolTip {
                 id: muteToolTip

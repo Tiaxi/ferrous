@@ -38,3 +38,15 @@ function isEnter(event) {
 function editsText(item) {
     return !!item && ("cursorPosition" in item) && ("readOnly" in item) && !item.readOnly
 }
+
+// The shortcut `action` shows, as portable text: a ShortcutAction's first
+// binding, which the window takes for it, or a plain action's own.
+function shownShortcut(action) {
+    if (!action) {
+        return ""
+    }
+    if (action.primaryKeyBinding !== undefined) {
+        return action.primaryKeyBinding
+    }
+    return action.shortcut ? String(action.shortcut) : ""
+}
