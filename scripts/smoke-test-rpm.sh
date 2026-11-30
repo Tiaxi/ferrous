@@ -81,6 +81,6 @@ echo "Testing ${rpm_name} in fedora:${FEDORA_RELEASE}"
 
 podman run --rm \
     -v "${rpm_path}:/rpm/${rpm_name}:ro,Z" \
-    -v "${SCRIPT_DIR}/check-rpm-install.sh:/usr/local/bin/check-rpm-install:ro,Z" \
+    -v "${SCRIPT_DIR}/check-rpm-install.sh:/usr/local/bin/check-rpm-install:ro,z" \
     "fedora:${FEDORA_RELEASE}" \
     check-rpm-install "/rpm/${rpm_name}"
