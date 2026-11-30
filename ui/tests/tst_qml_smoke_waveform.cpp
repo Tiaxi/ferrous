@@ -61,6 +61,7 @@ private slots:
     void waveformEditorFullscreenWholeTrackRetainsCache();
     void waveformEditorZoomOutDefersOverviewUntilDetailReady();
     void waveformEditorDeferredZoomOutCommitsCompletedDetailCache();
+    void waveformEditorDeferredZoomOutCommitsInTheFrameDecidedFor();
     void waveformEditorZoomOutKeepsReadyDetail();
     void waveformEditorZoomInRetainsCoveredCacheWhileRefining();
     void waveformEditorSparseZoomDetailFallsBackUntilReady();
@@ -1895,6 +1896,70 @@ void WaveformSmokeTest::waveformEditorZoomOutDefersOverviewUntilDetailReady() {
     QCOMPARE(requestStart, 0.0);
     QCOMPARE(requestEnd, 10.0);
     item.m_requestTimer.stop();
+}
+
+// A paint commits a zoom out its staged cache completes as the GUI thread
+// decided before the frame (prepareFrame), which published the frame's
+// range from that decision: a frame decided without the zoom keeps the
+// cache, complete, for the next frame, which commits it (#756).
+void WaveformSmokeTest::waveformEditorDeferredZoomOutCommitsInTheFrameDecidedFor() {
+    WaveformEditorItem item;
+    item.setWidth(320);
+    item.setHeight(180);
+    item.setDurationSeconds(10.0);
+    setTestPosition(item, 5.0);
+    item.m_sampleRateHz = 100;
+    item.m_detail.sampleRateHz = 100;
+    item.m_detail.channelCount = 1;
+    item.m_detail.startSeconds = 4.0;
+    item.m_detail.endSeconds = 6.0;
+    item.m_detail.framesPerPoint = 1;
+    item.m_detail.pointCount = 200;
+    item.m_detail.extrema.assign(400, 0.25F);
+    item.setZoomLevel(5.0);
+    QImage canvas(320, 180, QImage::Format_RGB32);
+    QPainter painter(&canvas);
+    item.paint(&painter);
+    painter.end();
+    item.setZoomLevel(1.0);
+    item.m_requestTimer.stop();
+    QVERIFY(item.m_zoomOutHandoffPending);
+
+    item.m_sampleRateHz = 640;
+    item.m_detail.sampleRateHz = 640;
+    item.m_detail.startSeconds = 0.0;
+    item.m_detail.endSeconds = 10.0;
+    item.m_detail.framesPerPoint = 1;
+    item.m_detail.pointCount = 6'400;
+    item.m_detail.extrema.assign(12'800, 0.5F);
+    QMutexLocker lock(&item.m_stateMutex);
+    item.beginStagedCacheForRangeLocked(0.0, 10.0, true);
+    QVERIFY(!item.m_stagedCache.isNull());
+    using Step = WaveformEditorItem::DeferredZoomStep;
+    while (item.deferredZoomStepLocked(item.m_nowNs()) == Step::Wait) {
+        QVERIFY(!item.advanceStagedCacheLocked());
+        QVERIFY(!item.m_stagedCache.isNull());
+    }
+    QCOMPARE(item.deferredZoomStepLocked(item.m_nowNs()), Step::Commit);
+
+    // Decided without the zoom: its last part is drawn, and it waits.
+    item.m_frameDeferredZoomStep = Step::Wait;
+    QVERIFY(!item.advanceStagedCacheLocked());
+    QVERIFY(!item.m_stagedCache.isNull());
+    QCOMPARE(item.m_stagedCacheNextX, item.m_stagedCache.width());
+    QVERIFY(item.m_zoomOutHandoffPending);
+    QCOMPARE(item.m_presentedZoomLevel, 5.0);
+    QVERIFY(!item.m_frameDeferredZoomStep.has_value());
+
+    // The next frame's decision shows it.
+    QCOMPARE(item.deferredZoomStepLocked(item.m_nowNs()), Step::Commit);
+    item.m_frameDeferredZoomStep = Step::Commit;
+    QVERIFY(item.advanceStagedCacheLocked());
+    QVERIFY(item.m_stagedCache.isNull());
+    QVERIFY(!item.m_zoomOutHandoffPending);
+    QCOMPARE(item.m_presentedZoomLevel, 1.0);
+    QCOMPARE(item.m_cacheStartSeconds, 0.0);
+    QCOMPARE(item.m_cacheEndSeconds, 10.0);
 }
 
 void WaveformSmokeTest::waveformEditorDeferredZoomOutCommitsCompletedDetailCache() {

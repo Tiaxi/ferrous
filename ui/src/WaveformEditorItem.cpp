@@ -60,7 +60,6 @@ constexpr double kMinimumDetailMarginSeconds = 0.75;
 constexpr double kPlaybackDetailMarginBehind = 0.1;
 // How much of a margin may be used up before more detail is asked for.
 constexpr double kDetailMarginSafety = 0.6;
-constexpr int kStagedCacheColumnsPerPaint = 128;
 constexpr int kPlaybackTileWidth = 64;
 // The tiles a paint makes ahead of the view, besides those it shows.
 constexpr int kPlaybackTilesPerPaint = 2;
@@ -1496,8 +1495,39 @@ void WaveformEditorItem::publishVisibleRange() {
     double end = start;
     {
         QMutexLocker lock(&m_stateMutex);
-        if (m_durationSeconds > 0.0) std::tie(start, end) = nextFrameRangeLocked(m_nowNs());
+        if (m_durationSeconds > 0.0) {
+            const qint64 nowNs = m_nowNs();
+            std::tie(start, end) = nextFrameRangeLocked(nowNs, deferredZoomStepLocked(nowNs));
+        }
     }
+    publishVisibleRange(start, end);
+}
+
+void WaveformEditorItem::prepareFrame() {
+    double start = std::numeric_limits<double>::quiet_NaN();
+    double end = start;
+    bool paintWanted = false;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        // Decided here, once, for the band and for the paint: the paint
+        // does what the published range shows, whatever the clock reads by
+        // the time it runs.
+        const qint64 nowNs = m_nowNs();
+        const DeferredZoomStep step = deferredZoomStepLocked(nowNs);
+        m_frameDeferredZoomStep = step;
+        if (m_durationSeconds > 0.0) std::tie(start, end) = nextFrameRangeLocked(nowNs, step);
+        // The paint that shows the zoom is this frame's: a paint asks for
+        // the next only once it is done, and that request, queued from the
+        // render thread (queueGuiContinuationFromPaint), can come after
+        // this frame has begun, which would then show the band at the zoom
+        // and the plot still without it.
+        paintWanted = step != DeferredZoomStep::Wait;
+    }
+    if (paintWanted) update();
+    publishVisibleRange(start, end);
+}
+
+void WaveformEditorItem::publishVisibleRange(double start, double end) {
     const auto same = [](double a, double b) {
         return a == b || (std::isnan(a) && std::isnan(b));
     };
@@ -1953,7 +1983,7 @@ void WaveformEditorItem::bindWindowFrameLoop(QQuickWindow *window) {
     // show, which whatever shows it, such as the seek bar's band, then
     // shows in the same frame.
     m_frameRangeConnection = connect(window, &QQuickWindow::afterAnimating, this, [this]() {
-        if (isVisible()) publishVisibleRange();
+        if (isVisible()) prepareFrame();
     });
     m_windowVisibilityConnection = connect(
         window,
@@ -2381,6 +2411,7 @@ void WaveformEditorItem::invalidateCacheLocked() {
 }
 
 void WaveformEditorItem::clearStagedCacheLocked() {
+    m_frameDeferredZoomStep.reset();
     m_stagedCache = QImage{};
     m_stagedCacheStartSeconds = 0.0;
     m_stagedCacheEndSeconds = 0.0;
@@ -2401,6 +2432,8 @@ void WaveformEditorItem::beginStagedCacheLocked() {
 void WaveformEditorItem::beginStagedCacheForRangeLocked(
     double visibleStart, double visibleEnd,
     bool commitsDeferredZoom) {
+    // A step decided for the cache this replaces is not this one's.
+    m_frameDeferredZoomStep.reset();
     if (!detailCoversRangeLocked(visibleStart, visibleEnd)
         || !detailResolutionCoversLocked(visibleStart, visibleEnd)) {
         clearStagedCacheLocked();
@@ -2434,8 +2467,13 @@ bool WaveformEditorItem::advanceStagedCacheLocked(qint64 nowNs) {
     m_profile.lastStagedCacheColumns = 0;
     const auto profileStageStarted = std::chrono::steady_clock::now();
 #endif
+    // As the GUI thread decided it for this frame, and published the
+    // frame's range from it (prepareFrame), or else as the staged cache is.
+    const DeferredZoomStep step =
+        m_frameDeferredZoomStep ? *m_frameDeferredZoomStep : deferredZoomStepLocked(nowNs);
+    m_frameDeferredZoomStep.reset();
     if (m_stagedCache.isNull()) return false;
-    if (m_stagedCacheCommitsDeferredZoom && deferredZoomDrawnByPlaybackLocked(nowNs)) {
+    if (step == DeferredZoomStep::HandToPlayback) {
         // Playback started while the zoom's raster was drawn: it draws
         // the zoom now, and the view would move on past the raster.
         invalidateCacheLocked();
@@ -2491,8 +2529,15 @@ bool WaveformEditorItem::advanceStagedCacheLocked(qint64 nowNs) {
     const auto [visibleStart, visibleEnd] = commitsDeferredZoom
         ? visibleRangeForZoomLocked(m_zoomLevel, nowNs)
         : visibleRangeLocked(nowNs);
+    const bool covers = stagedCacheCoversLocked(nowNs);
+    if (commitsDeferredZoom && step != DeferredZoomStep::Commit && covers) {
+        // Complete, and good for the zoom, in a frame decided without it:
+        // the next frame's decision shows it (stagingContinues asks for
+        // that frame).
+        return false;
+    }
     bool presentationCommitted = false;
-    if (stagedCacheCoversLocked(nowNs)) {
+    if (commitsDeferredZoom ? step == DeferredZoomStep::Commit : covers) {
         m_cache = std::move(m_stagedCache);
         m_cacheStartSeconds = m_stagedCacheStartSeconds;
         m_cacheEndSeconds = m_stagedCacheEndSeconds;
@@ -2543,19 +2588,23 @@ bool WaveformEditorItem::stagedCacheCoversLocked(qint64 nowNs) const {
         m_stagedCacheStartSeconds, m_stagedCacheEndSeconds, visibleStart, visibleEnd);
 }
 
-std::pair<double, double> WaveformEditorItem::nextFrameRangeLocked(qint64 nowNs) const {
-    // A zoom out a staged cache waits for shows from the frame whose paint
-    // draws the cache's last columns, or at once once playback would draw
-    // it (advanceStagedCacheLocked).
-    if (!m_stagedCache.isNull() && m_stagedCacheCommitsDeferredZoom) {
-        const bool drawnThisPaint =
-            m_stagedCacheNextX + kStagedCacheColumnsPerPaint >= m_stagedCache.width();
-        if (deferredZoomDrawnByPlaybackLocked(nowNs)
-            || (drawnThisPaint && stagedCacheCoversLocked(nowNs))) {
-            return visibleRangeForZoomLocked(m_zoomLevel, nowNs);
-        }
-    }
-    return visibleRangeLocked(nowNs);
+WaveformEditorItem::DeferredZoomStep WaveformEditorItem::deferredZoomStepLocked(
+    qint64 nowNs) const {
+    if (m_stagedCache.isNull() || !m_stagedCacheCommitsDeferredZoom) return DeferredZoomStep::Wait;
+    // At once once playback would draw the zoom, and else from the paint
+    // that draws the cache's last columns, if the cache covers the zoom's
+    // view (advanceStagedCacheLocked).
+    if (deferredZoomDrawnByPlaybackLocked(nowNs)) return DeferredZoomStep::HandToPlayback;
+    const bool drawnThisPaint =
+        m_stagedCacheNextX + kStagedCacheColumnsPerPaint >= m_stagedCache.width();
+    return drawnThisPaint && stagedCacheCoversLocked(nowNs) ? DeferredZoomStep::Commit
+                                                             : DeferredZoomStep::Wait;
+}
+
+std::pair<double, double> WaveformEditorItem::nextFrameRangeLocked(
+    qint64 nowNs, DeferredZoomStep step) const {
+    return step == DeferredZoomStep::Wait ? visibleRangeLocked(nowNs)
+                                          : visibleRangeForZoomLocked(m_zoomLevel, nowNs);
 }
 
 void WaveformEditorItem::queueGuiContinuationFromPaint(

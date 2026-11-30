@@ -615,14 +615,27 @@ private:
     // after the state has changed; `sameTrack` for a view brought back to
     // the playhead in its track, which followedAgain tells.
     void publishDetached(bool sameTrack = false);
-    // Follows visibleStartSeconds and visibleEndSeconds on the GUI thread:
-    // before each frame of the window, and as the view is moved.
+    // Follows visibleStartSeconds and visibleEndSeconds on the GUI thread
+    // as the view is moved: the range the next frame shows, as
+    // nextFrameRangeLocked foresees it.
     void publishVisibleRange();
+    // On the GUI thread, before each frame of the window is synchronized:
+    // decides what the frame's paint does with a zoom out deferred to its
+    // detail (m_frameDeferredZoomStep), asks for that paint when it shows
+    // the zoom, and publishes the range the frame shows.
+    void prepareFrame();
+    void publishVisibleRange(double start, double end);
+    // What a paint does with a zoom out that waits for a staged cache of
+    // its detail: nothing yet, commit the cache it completes, or leave the
+    // zoom to playback, which draws it as it moves the view.
+    enum class DeferredZoomStep { Wait, Commit, HandToPlayback };
+    // The step a paint at `nowNs` takes, from the staged cache as it is.
+    DeferredZoomStep deferredZoomStepLocked(qint64 nowNs) const;
     // The part of the track a frame at `nowNs` shows, as visibleStartSeconds
     // and visibleEndSeconds give it, before the frame draws it: the zoom a
     // zoom out deferred to its staged cache from the frame whose paint
-    // commits it, and else the view's.
-    std::pair<double, double> nextFrameRangeLocked(qint64 nowNs) const;
+    // commits it (`step`), and else the view's.
+    std::pair<double, double> nextFrameRangeLocked(qint64 nowNs, DeferredZoomStep step) const;
     // Whether the staged cache covers the view it is drawn for: the zoom's
     // where it commits a deferred zoom out.
     bool stagedCacheCoversLocked(qint64 nowNs) const;
@@ -1026,6 +1039,8 @@ private:
     // it still covers shows until then.
     quint64 m_detailArrivals{0};
     quint64 m_cacheDetailArrivals{0};
+    // The columns of the staged cache a paint draws.
+    static constexpr int kStagedCacheColumnsPerPaint = 128;
     QImage m_stagedCache;
     double m_stagedCacheStartSeconds{0.0};
     double m_stagedCacheEndSeconds{0.0};
@@ -1037,6 +1052,12 @@ private:
     int m_stagedCacheViewportWidth{0};
     int m_stagedCacheViewportHeight{0};
     bool m_stagedCacheCommitsDeferredZoom{false};
+    // The step the next paint takes with a deferred zoom out, as the GUI
+    // thread decided it before the frame (prepareFrame) and published the
+    // frame's range from it, so that the band and the plot show the zoom
+    // in the same frame. Without it, as outside a window, or once the
+    // staged cache it was decided for has gone, the paint decides itself.
+    std::optional<DeferredZoomStep> m_frameDeferredZoomStep;
     std::map<qint64, PlaybackTile> m_playbackTiles;
     double m_playbackTileSecondsPerPixel{0.0};
     int m_playbackTileHeight{0};
