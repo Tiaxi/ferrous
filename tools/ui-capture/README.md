@@ -211,7 +211,12 @@ documents), then everything else as reference.
   window under the darker end of a transition (its mean luminance, of the sRGB values as the compositor blends them
   and over the eye's 45 ms, under 97 % of that end); for a cross-fade (`cross_fade` in `states.MOTION_FOCUS`: the
   windowed viewers' opening and closing) how far any frame falls under the one-layer mix of its two ends, fitted at
-  one opacity, over 3 % failing (a popup whose floor and content fade apart); text overlap
+  one opacity, over 3 % failing (a popup whose floor and content fade apart); for a plot recording (`seam` in
+  `states.MOTION_FOCUS`), a seam: a straight edge across most of a lane's height or width, where two parts of the
+  plot show different exposures or resolutions side by side, that shows after the action and is gone by the end
+  (its place, length, frames and time; the plot's own edges are none of them: those of the frames before and after,
+  followed as the content moves, an edge both of whose sides are one blend of those two frames, an edge beside the
+  plot's blank floor as it fills in, and thin lines such as the playhead and the crosshair); text overlap
   (two texts in one place, one mid-fade), movement after the stated end, and frames that are neither the start nor
   the end nor a blend of them. Key frames are far slower than real time, so each image also has **real-speed rows**,
   labelled as a simulation: each cell is the time-weighted mean of the frames on screen in the 45 ms before it (the
