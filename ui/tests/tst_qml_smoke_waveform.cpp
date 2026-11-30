@@ -81,6 +81,7 @@ private slots:
     void waveformEditorFollowsThePlaybackClock();
     void waveformEditorSeeksMoveAtOnce();
     void waveformEditorHoverDrawsCrosshairAndReadouts();
+    void waveformEditorCrosshairValueFadesOnItsOwn();
     void waveformEditorCrosshairReadsOverTheFill_data();
     void waveformEditorCrosshairReadsOverTheFill();
     void waveformEditorCrosshairLabelsMatchSpectrogramMargins();
@@ -2656,6 +2657,80 @@ void WaveformSmokeTest::waveformEditorHoverDrawsCrosshairAndReadouts() {
         }
     }
     QVERIFY(changedPixels > 250);
+}
+
+// The crosshair's horizontal line and the level's plate fade on their own,
+// as a pan fades them (#766): its vertical line and the time's plate stay
+// as they are, in their places, at any of their opacity.
+void WaveformSmokeTest::waveformEditorCrosshairValueFadesOnItsOwn() {
+    WaveformEditorItem item;
+    item.setWidth(320);
+    item.setHeight(180);
+    item.setDurationSeconds(10.0);
+    item.setCrosshairEnabled(true);
+    QCOMPARE(item.crosshairValueOpacity(), 1.0);
+    const auto painted = [&item]() {
+        QImage image(320, 180, QImage::Format_RGB32);
+        image.fill(Qt::black);
+        QPainter painter(&image);
+        item.paint(&painter);
+        painter.end();
+        return image;
+    };
+    const QImage baseline = painted();
+    constexpr int lineX = 137;
+    constexpr int lineY = 53;
+    item.setHoverPosition(lineX, lineY, true);
+    const QImage whole = painted();
+
+    QSignalSpy changes(&item, &WaveformEditorItem::crosshairValueOpacityChanged);
+    item.setCrosshairValueOpacity(0.5);
+    const QImage half = painted();
+    item.setCrosshairValueOpacity(0.0);
+    const QImage none = painted();
+    QCOMPARE(changes.count(), 2);
+
+    // The horizontal line, left of the vertical one: drawn whole, fainter
+    // at half, and gone.
+    int lineDrawn = 0;
+    int lineFainter = 0;
+    for (int x = 0; x < lineX - 4; ++x) {
+        lineDrawn += whole.pixel(x, lineY) != baseline.pixel(x, lineY) ? 1 : 0;
+        lineFainter += half.pixel(x, lineY) != baseline.pixel(x, lineY)
+            && half.pixel(x, lineY) != whole.pixel(x, lineY) ? 1 : 0;
+        QCOMPARE(none.pixel(x, lineY), baseline.pixel(x, lineY));
+    }
+    QVERIFY2(lineDrawn > 60, qPrintable(QString::number(lineDrawn)));
+    QVERIFY2(lineFainter > 60, qPrintable(QString::number(lineFainter)));
+    // The level's plate, on the right edge at the line, right of the
+    // vertical line and above the time's: gone with it.
+    int plateDrawn = 0;
+    for (int y = 0; y < 140; ++y) {
+        for (int x = lineX + 4; x < 320; ++x) {
+            plateDrawn += whole.pixel(x, y) != baseline.pixel(x, y) ? 1 : 0;
+            QCOMPARE(none.pixel(x, y), baseline.pixel(x, y));
+        }
+    }
+    QVERIFY2(plateDrawn > 250, qPrintable(QString::number(plateDrawn)));
+    // The vertical line, away from the horizontal one, and the time's
+    // plate along the bottom edge: as they were.
+    int timeDrawn = 0;
+    for (int y = 0; y < 180; ++y) {
+        for (int x = 0; x < 320; ++x) {
+            if (std::abs(y - lineY) <= 1 || (y < 140 && x != lineX)) {
+                continue;
+            }
+            timeDrawn += whole.pixel(x, y) != baseline.pixel(x, y) ? 1 : 0;
+            QCOMPARE(half.pixel(x, y), whole.pixel(x, y));
+            QCOMPARE(none.pixel(x, y), whole.pixel(x, y));
+        }
+    }
+    QVERIFY2(timeDrawn > 150, qPrintable(QString::number(timeDrawn)));
+
+    // Out of range, it keeps to 0 to 1.
+    item.setCrosshairValueOpacity(2.0);
+    QCOMPARE(item.crosshairValueOpacity(), 1.0);
+    QCOMPARE(painted(), whole);
 }
 
 void WaveformSmokeTest::waveformEditorCrosshairReadsOverTheFill_data() {

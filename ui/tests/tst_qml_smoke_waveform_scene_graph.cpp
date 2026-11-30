@@ -37,6 +37,7 @@ private slots:
     void waveformSceneGraphStrokeWeightHoldsAcrossTheThreshold_data();
     void waveformSceneGraphStrokeWeightHoldsAcrossTheThreshold();
     void waveformSceneGraphDrawsEveryLaneAtDeepZoom();
+    void waveformSceneGraphFadesTheCrosshairsValue();
     void waveformSceneGraphScrollsSampleChunks_data();
     void waveformSceneGraphScrollsSampleChunks();
     void waveformSceneGraphSampleChunkBoundariesDoNotShow_data();
@@ -1640,6 +1641,69 @@ void WaveformSceneGraphSmokeTest::waveformSceneGraphDrawsEveryLaneAtDeepZoom() {
         playheadX + static_cast<int>(std::ceil(scale)) + 1);
     if (!empty.isEmpty()) grab.save(QDir::tempPath() + QStringLiteral("/waveform-deep-zoom-grab.png"));
     QVERIFY2(empty.isEmpty(), qPrintable(empty));
+}
+
+// The scene graph, which draws the window, fades the crosshair's horizontal
+// line and the level's plate as a pan does (#766), and keeps its vertical
+// line and the time's plate, as the item's own painting does.
+void WaveformSceneGraphSmokeTest::waveformSceneGraphFadesTheCrosshairsValue() {
+    QQuickWindow window;
+    window.resize(320, 180);
+    WaveformEditorItem item;
+    item.setParentItem(window.contentItem());
+    item.setWidth(320);
+    item.setHeight(180);
+    item.setDurationSeconds(10.0);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    // Without the crosshair, which the window would draw at its pointer.
+    const QImage baseline = window.grabWindow();
+    constexpr int lineX = 137;
+    constexpr int lineY = 53;
+    item.setCrosshairEnabled(true);
+    item.setHoverPosition(lineX, lineY, true);
+    const QImage whole = window.grabWindow();
+    item.setCrosshairValueOpacity(0.5);
+    const QImage half = window.grabWindow();
+    item.setCrosshairValueOpacity(0.0);
+    const QImage none = window.grabWindow();
+    QVERIFY(!baseline.isNull() && baseline.size() == none.size());
+    const double scale = window.effectiveDevicePixelRatio();
+    const auto at = [scale](const QImage &image, int x, int y) {
+        return image.pixel(static_cast<int>(x * scale), static_cast<int>(y * scale));
+    };
+    // The horizontal line, and the level's plate on the right edge: drawn,
+    // fainter at half, and gone.
+    int valueDrawn = 0;
+    int valueFainter = 0;
+    int valueLeft = 0;
+    for (int y = 0; y < 140; ++y) {
+        for (int x = 0; x < 320; ++x) {
+            if (std::abs(x - lineX) <= 2) continue;
+            const bool drawn = at(whole, x, y) != at(baseline, x, y);
+            valueDrawn += drawn ? 1 : 0;
+            valueFainter += drawn && at(half, x, y) != at(whole, x, y)
+                && at(half, x, y) != at(baseline, x, y) ? 1 : 0;
+            valueLeft += at(none, x, y) != at(baseline, x, y) ? 1 : 0;
+        }
+    }
+    QVERIFY2(valueDrawn > 250, qPrintable(QString::number(valueDrawn)));
+    QVERIFY2(valueFainter > valueDrawn / 2,
+             qPrintable(QStringLiteral("%1 of %2").arg(valueFainter).arg(valueDrawn)));
+    QCOMPARE(valueLeft, 0);
+    // The vertical line, and the time's plate along the bottom edge: as
+    // they were.
+    int timeDrawn = 0;
+    int timeChanged = 0;
+    for (int y = 0; y < 180; ++y) {
+        for (int x = 0; x < 320; ++x) {
+            if (std::abs(y - lineY) <= 1 || (y < 140 && std::abs(x - lineX) > 2)) continue;
+            timeDrawn += at(whole, x, y) != at(baseline, x, y) ? 1 : 0;
+            timeChanged += at(none, x, y) != at(whole, x, y) ? 1 : 0;
+        }
+    }
+    QVERIFY2(timeDrawn > 150, qPrintable(QString::number(timeDrawn)));
+    QCOMPARE(timeChanged, 0);
 }
 
 namespace {

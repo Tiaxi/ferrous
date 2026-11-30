@@ -2,6 +2,8 @@
 
 #include "QmlSmokeTest.h"
 
+#include <QSGOpacityNode>
+
 // The spectrogram's zoom, its canvas, ring and rasters, and drawing at
 // device pixels.
 class SpectrogramCanvasSmokeTest : public QmlSmokeTest {
@@ -635,10 +637,14 @@ void SpectrogramCanvasSmokeTest::spectrogramZoomPreviewRequestsEveryFrame() {
 // Regression (H21): the crosshair and its readout were left out of every
 // frame of a zoom's preview, a fifth of a second at each wheel notch and on
 // Reset Zoom. They stay, and read the canvas as the preview shows it: the
-// time where the view the frame shows puts it, and a level.
+// time where the view the frame shows puts it, and a level. So they do
+// with the value's line and plate faded out, as a pan fades them (#766),
+// each in its layer at its opacity.
 void SpectrogramCanvasSmokeTest::spectrogramCrosshairStaysThroughZoomPreviews() {
-    for (const int mode : {0, 1}) {
-        const QByteArray label = mode == 0 ? "rolling" : "centered";
+    const std::initializer_list<std::pair<int, double>> runs{{0, 1.0}, {1, 1.0}, {0, 0.0}, {1, 0.0}};
+    for (const auto &[mode, valueOpacity] : runs) {
+        const QByteArray label = QByteArray(mode == 0 ? "rolling" : "centered")
+            + (valueOpacity > 0.0 ? "" : ", value faded out");
         // A window, which makes the readout's textures.
         QQuickWindow window;
         window.resize(400, 100);
@@ -648,6 +654,7 @@ void SpectrogramCanvasSmokeTest::spectrogramCrosshairStaysThroughZoomPreviews() 
         SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
         prepareScrollingPlayback(item, time, mode);
         item.setCrosshairEnabled(true);
+        item.setCrosshairValueOpacity(valueOpacity);
         item.setZoomEnabled(true);
         // As the surface takes the zoom the wheel asks for.
         connect(&item, &SpectrogramItem::zoomRequested, &item, &SpectrogramItem::setZoomLevel);
@@ -670,8 +677,17 @@ void SpectrogramCanvasSmokeTest::spectrogramCrosshairStaysThroughZoomPreviews() 
             const QString where = QStringLiteral("%1, %2").arg(QString::fromLatin1(label),
                 QString::fromLatin1(step));
             item.handleWindowAfterAnimating();
-            const qsizetype placed = overlayOnScreen(node, 7).images.size();
+            const qsizetype placed = crosshairOnScreen(node).images.size();
             QVERIFY2(placed == 4, qPrintable(QStringLiteral("%1: %2 placed").arg(where).arg(placed)));
+            // The value's line and plate in their layer, at its opacity, the
+            // vertical line and the time's plate in theirs.
+            QCOMPARE(overlayOnScreen(node, kCrosshairValueChild).images.size(), 2);
+            for (const auto &[layer, opacity] : {std::pair{kCrosshairChild, 1.0},
+                                                 std::pair{kCrosshairValueChild, valueOpacity},
+                                                 std::pair{kCrosshairTimeChild, 1.0}}) {
+                const auto *fades = dynamic_cast<QSGOpacityNode *>(node->childAtIndex(layer));
+                QVERIFY2(fades != nullptr && fades->opacity() == opacity, qPrintable(where));
+            }
             QString readout;
             {
                 QMutexLocker lock(&item.m_stateMutex);
@@ -4976,7 +4992,7 @@ void SpectrogramCanvasSmokeTest::spectrogramDrawsAtDevicePixels() {
     const int crosshairY = static_cast<int>(std::floor(41.0 * scale));
     QCOMPARE(item.m_crosshairVerticalLineRect, QRect(crosshairX, 0, lineWidth, deviceHeight));
     QCOMPARE(item.m_crosshairHorizontalLineRect, QRect(0, crosshairY, deviceWidth, lineWidth));
-    const OverlayOnScreen crosshair = overlayOnScreen(node, 7);
+    const OverlayOnScreen crosshair = crosshairOnScreen(node);
     checkImages(crosshair);
     // Its lines, then the readout's plates, inside the pane.
     QCOMPARE(crosshair.images.size(), 4);

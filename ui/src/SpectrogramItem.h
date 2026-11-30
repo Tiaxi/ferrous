@@ -243,6 +243,12 @@ struct SpectrogramOverlayImage {
     // lane at rest, before it has columns, in the secondary text colour.
     enum Kind { ScaleLabel, DashedColumn, DashedRow, ReadoutPlate, RestScaleLabel };
     Kind kind{ScaleLabel};
+    // The layer of the crosshair's it goes in, each faded on its own: its
+    // value's, which a pan fades out (the horizontal line and the plate of
+    // the frequency and level at it), and its time's plate, over both, as
+    // the plates are over the lines; the vertical line's, and every other
+    // overlay's own, otherwise.
+    enum Part { Own, CrosshairValue, CrosshairTime };
     // A label's text, or a dotted line's length in device pixels.
     QString text;
     int length{0};
@@ -250,6 +256,7 @@ struct SpectrogramOverlayImage {
     QRectF rect;
     // The name of its texture, at the scale it was laid out for.
     QString key;
+    Part part{Own};
 };
 
 // What an overlay draws: solid lines, in device pixels, and small images.
@@ -320,6 +327,13 @@ class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client
     // How much the crosshair, its lines and its readout, shows, from 0 to 1:
     // a viewer's controls fade it out and in with them.
     Q_PROPERTY(double crosshairOpacity READ crosshairOpacity WRITE setCrosshairOpacity NOTIFY crosshairOpacityChanged)
+    // How much of that its horizontal line and the plate of the frequency
+    // and level at it show, from 0 to 1: a pan fades them out, as the
+    // levels under the still pointer churn through it, and keeps the
+    // vertical line and the time's plate, which hold what the drag holds
+    // (#766). They keep their places, and the readout its text, at any
+    // value.
+    Q_PROPERTY(double crosshairValueOpacity READ crosshairValueOpacity WRITE setCrosshairValueOpacity NOTIFY crosshairValueOpacityChanged)
     // What the crosshair's plates on this pane read, a line each: the
     // frequency and level at the pointer ("4.4 kHz, −62 dB") on the hovered
     // pane, then the time ("1:46.0") on the pane that shows it. Empty while
@@ -495,6 +509,8 @@ public:
     void setCrosshairEnabled(bool value);
     double crosshairOpacity() const;
     void setCrosshairOpacity(double value);
+    double crosshairValueOpacity() const;
+    void setCrosshairValueOpacity(double value);
 
     bool gridEnabled() const;
     void setGridEnabled(bool value);
@@ -605,6 +621,7 @@ signals:
     void displayModeChanged();
     void crosshairEnabledChanged();
     void crosshairOpacityChanged();
+    void crosshairValueOpacityChanged();
     void crosshairReadoutChanged();
     void showCrosshairTimeChanged();
     void laneHeadBoundsChanged();
@@ -1635,6 +1652,7 @@ private:
     // Crosshair overlay state.
     bool m_crosshairEnabled{false};
     double m_crosshairOpacity{1.0};
+    double m_crosshairValueOpacity{1.0};
     bool m_hoverActive{false};
     // Whether a button pressed on the lane is held: the item has the
     // pointer's grab, and no hover, until the release.

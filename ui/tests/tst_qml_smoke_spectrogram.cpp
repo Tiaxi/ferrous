@@ -104,6 +104,7 @@ private slots:
     void spectrogramClickToSeekMatchesCrosshairAtDevicePixels();
     void spectrogramOverlaysDrawNoPaneSizedImages();
     void spectrogramCrosshairFadesAsAWhole();
+    void spectrogramCrosshairValueFadesOnItsOwn();
 };
 
 namespace {
@@ -2933,7 +2934,7 @@ void SpectrogramSmokeTest::spectrogramOverlayImagesFollowTheApplicationFont() {
     const double scale = window.effectiveDevicePixelRatio();
 
     // The images of text under the frequency scale's, the time scale's and
-    // the crosshair's layers (children 5 to 7): the crosshair's lines are
+    // the crosshair's layers (children 5 to 9): the crosshair's lines are
     // images a logical pixel or two thick.
     struct Shown {
         QVector<QPair<QRectF, QSize>> labels;
@@ -2941,10 +2942,10 @@ void SpectrogramSmokeTest::spectrogramOverlayImagesFollowTheApplicationFont() {
     };
     const auto shown = [&node, scale]() {
         Shown text;
-        for (int layer = 5; layer <= 7; ++layer) {
+        for (int layer = 5; layer <= kCrosshairTimeChild; ++layer) {
             for (const auto &image : overlayOnScreen(node, layer).images) {
                 if (std::min(image.second.width(), image.second.height()) > 2.0 * scale) {
-                    (layer == 7 ? text.plates : text.labels).push_back(image);
+                    (layer >= kCrosshairChild ? text.plates : text.labels).push_back(image);
                 }
             }
         }
@@ -5249,7 +5250,7 @@ void SpectrogramSmokeTest::spectrogramOverlaysDrawNoPaneSizedImages() {
 
     const auto largestOverlayTexture = [&node]() {
         // Every texture under the grid and crosshair layers, which are
-        // children 4 to 6, the layer nodes included.
+        // children 5 to 9, the layer nodes included.
         QSize largest;
         std::function<void(QSGNode *)> visit = [&](QSGNode *visited) {
             if (const auto *texture = dynamic_cast<QSGSimpleTextureNode *>(visited);
@@ -5265,7 +5266,7 @@ void SpectrogramSmokeTest::spectrogramOverlaysDrawNoPaneSizedImages() {
                 visit(visited->childAtIndex(i));
             }
         };
-        for (int layer = 4; layer <= 6; ++layer) {
+        for (int layer = 5; layer <= kCrosshairTimeChild; ++layer) {
             visit(node->childAtIndex(layer));
         }
         return largest;
@@ -5278,7 +5279,7 @@ void SpectrogramSmokeTest::spectrogramOverlaysDrawNoPaneSizedImages() {
     };
     QVERIFY(!overlayOnScreen(node, 5).lines.isEmpty());
     QVERIFY(!overlayOnScreen(node, 6).images.isEmpty());
-    QVERIFY(!overlayOnScreen(node, 7).images.isEmpty());
+    QVERIFY(!crosshairOnScreen(node).images.isEmpty());
     checkFrame("first frame");
 
     {
@@ -5305,6 +5306,18 @@ void SpectrogramSmokeTest::spectrogramOverlaysDrawNoPaneSizedImages() {
     delete node;
 }
 
+namespace {
+
+// The crosshair's layers in the scene: its vertical line, its value's
+// line and plate, and its time's plate.
+std::array<QSGOpacityNode *, 3> crosshairLayers(QSGNode *node) {
+    return {dynamic_cast<QSGOpacityNode *>(node->childAtIndex(kCrosshairChild)),
+            dynamic_cast<QSGOpacityNode *>(node->childAtIndex(kCrosshairValueChild)),
+            dynamic_cast<QSGOpacityNode *>(node->childAtIndex(kCrosshairTimeChild))};
+}
+
+} // namespace
+
 // The crosshair, its lines and its readout's plates, fades as one, at the
 // opacity a viewer's controls give it as they fade (it went at once while
 // they faded); the scene keeps its layers where they were.
@@ -5328,11 +5341,13 @@ void SpectrogramSmokeTest::spectrogramCrosshairFadesAsAWhole() {
     item.hoverEnterEvent(&hover);
     QCOMPARE(item.crosshairOpacity(), 1.0);
     QSGNode *node = paintSettled(item, nullptr);
-    // The crosshair's layer, child 7, under the scale's.
-    auto *layer = dynamic_cast<QSGOpacityNode *>(node->childAtIndex(7));
-    QVERIFY(layer != nullptr);
-    QCOMPARE(layer->opacity(), 1.0);
-    const OverlayOnScreen shown = overlayOnScreen(node, 7);
+    // The crosshair's layers, children 7 to 9, over the scale's.
+    const std::array<QSGOpacityNode *, 3> layers = crosshairLayers(node);
+    for (QSGOpacityNode *layer : layers) {
+        QVERIFY(layer != nullptr);
+        QCOMPARE(layer->opacity(), 1.0);
+    }
+    const OverlayOnScreen shown = crosshairOnScreen(node);
     QVERIFY(!shown.images.isEmpty());
 
     QSignalSpy changes(&item, &SpectrogramItem::crosshairOpacityChanged);
@@ -5340,10 +5355,12 @@ void SpectrogramSmokeTest::spectrogramCrosshairFadesAsAWhole() {
         item.setCrosshairOpacity(opacity);
         QCOMPARE(item.crosshairOpacity(), opacity);
         node = item.updatePaintNode(node, nullptr);
-        QCOMPARE(node->childAtIndex(7), layer);
-        QCOMPARE(layer->opacity(), opacity);
+        QCOMPARE(crosshairLayers(node), layers);
+        for (QSGOpacityNode *layer : layers) {
+            QCOMPARE(layer->opacity(), opacity);
+        }
         // Its lines and plates stay laid out while it fades.
-        QCOMPARE(overlayOnScreen(node, 7).images.size(), shown.images.size());
+        QCOMPARE(crosshairOnScreen(node).images, shown.images);
     }
     QCOMPARE(changes.count(), 3);
     // Out of range, it keeps to 0 to 1.
@@ -5351,6 +5368,76 @@ void SpectrogramSmokeTest::spectrogramCrosshairFadesAsAWhole() {
     QCOMPARE(item.crosshairOpacity(), 1.0);
     QCOMPARE(changes.count(), 3);
     delete node;
+}
+
+// The crosshair's horizontal line and the plate of the frequency and level
+// at it fade on their own, as a pan fades them (#766), at their part of
+// the crosshair's opacity: its vertical line and the time's plate stay as
+// they are, and every plate, the readout's text too, keeps its place.
+void SpectrogramSmokeTest::spectrogramCrosshairValueFadesOnItsOwn() {
+    QQuickWindow window;
+    if (!showOnScreen(window, 2.0)) {
+        QSKIP("Needs the offscreen platform's HiDPI test screens");
+    }
+    SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
+    item.setWidth(400);
+    item.setHeight(200);
+    item.setDisplayMode(1);
+    item.setPlaying(false);
+    item.setCrosshairEnabled(true);
+    constexpr int bins = 64;
+    constexpr int columns = 2'000;
+    item.feedPrecomputedChunk(QByteArray(bins * columns, '\x50'), bins, 0, columns,
+        0, columns, 48000, 1024, true, true, 1, false, 1);
+    setTestPosition(item, 10.0);
+    // Left of the playhead in the middle, which the vertical line gives
+    // way to.
+    QHoverEvent hover(QEvent::HoverEnter, QPointF(150.0, 100.0), QPointF(150.0, 100.0), QPointF());
+    item.hoverEnterEvent(&hover);
+    QCOMPARE(item.crosshairValueOpacity(), 1.0);
+    QSGNode *node = paintSettled(item, nullptr);
+    const auto deleteNode = qScopeGuard([&node] { delete node; });
+    const std::array<QSGOpacityNode *, 3> layers = crosshairLayers(node);
+    for (QSGOpacityNode *layer : layers) {
+        QVERIFY(layer != nullptr);
+    }
+    // The vertical line in the first; the horizontal one and the value's
+    // plate in the second; the time's plate in the third.
+    const OverlayOnScreen line = overlayOnScreen(node, kCrosshairChild);
+    const OverlayOnScreen value = overlayOnScreen(node, kCrosshairValueChild);
+    const OverlayOnScreen time = overlayOnScreen(node, kCrosshairTimeChild);
+    const double scale = window.effectiveDevicePixelRatio();
+    QCOMPARE(line.images.size(), 1);
+    QVERIFY(line.images[0].first.width() <= 2.0 / scale + 1e-9);
+    QCOMPARE(value.images.size(), 2);
+    QVERIFY(value.images[0].first.height() <= 2.0 / scale + 1e-9);
+    QVERIFY(value.images[1].first.right() > 300.0);
+    QCOMPARE(time.images.size(), 1);
+    QVERIFY(time.images[0].first.bottom() > 170.0);
+    const QString readout = item.crosshairReadout();
+    QCOMPARE(readout.split(QLatin1Char('\n')).size(), 2);
+
+    QSignalSpy changes(&item, &SpectrogramItem::crosshairValueOpacityChanged);
+    for (const double crosshair : {1.0, 0.5}) {
+        item.setCrosshairOpacity(crosshair);
+        for (const double opacity : {0.5, 0.0, 1.0}) {
+            item.setCrosshairValueOpacity(opacity);
+            QCOMPARE(item.crosshairValueOpacity(), opacity);
+            node = item.updatePaintNode(node, nullptr);
+            QCOMPARE(crosshairLayers(node), layers);
+            QCOMPARE(layers[0]->opacity(), crosshair);
+            QCOMPARE(layers[1]->opacity(), crosshair * opacity);
+            QCOMPARE(layers[2]->opacity(), crosshair);
+            QCOMPARE(overlayOnScreen(node, kCrosshairChild).images, line.images);
+            QCOMPARE(overlayOnScreen(node, kCrosshairValueChild).images, value.images);
+            QCOMPARE(overlayOnScreen(node, kCrosshairTimeChild).images, time.images);
+            QCOMPARE(item.crosshairReadout(), readout);
+        }
+    }
+    QCOMPARE(changes.count(), 6);
+    // Out of range, it keeps to 0 to 1.
+    item.setCrosshairValueOpacity(-1.0);
+    QCOMPARE(item.crosshairValueOpacity(), 0.0);
 }
 
 void SpectrogramSmokeTest::spectrogramClickToSeekMatchesCrosshairAtDevicePixels() {

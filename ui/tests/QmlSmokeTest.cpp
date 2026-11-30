@@ -142,6 +142,17 @@ OverlayOnScreen overlayOnScreen(QSGNode *node, int layer) {
     return shown;
 }
 
+OverlayOnScreen crosshairOnScreen(QSGNode *node) {
+    OverlayOnScreen shown;
+    for (const int layer : {kCrosshairChild, kCrosshairValueChild, kCrosshairTimeChild}) {
+        const OverlayOnScreen part = overlayOnScreen(node, layer);
+        shown.lines += part.lines;
+        shown.casings += part.casings;
+        shown.images += part.images;
+    }
+    return shown;
+}
+
 bool sendPendingBackendZoom(SpectrogramItem &item) {
     // At once, as the debounce's end would: its 150 ms are real time.
     if (item.m_zoomDebounceTimer->isActive()) {
