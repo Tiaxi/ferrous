@@ -826,9 +826,14 @@ if(BUILD_TESTING)
     # 40 s each). The waveform's classes ran as one area until it ran out
     # its 120 s in the Debug CI job (#808); each class is now an area, and
     # the largest, `waveform` (62-69 s there), runs in two shards.
+    # `album_art` took 55 s in one process in CI and 85 s in the profiling
+    # Debug job, and 111-115 s of its 120 s on a busy machine: its cases
+    # each open the window and go through the viewer's and the iTunes
+    # dialog's states, none of them long, so it runs in three shards.
     set(FERROUS_QML_SMOKE_SHARDED_AREAS
         transport_input 5 40
         waveform 2 22
+        album_art 3 20
     )
     set(ferrous_smoke_area_names "")
     list(LENGTH FERROUS_QML_SMOKE_AREAS ferrous_smoke_area_values)
@@ -1242,7 +1247,6 @@ if(BUILD_TESTING)
     # Sharded tests, such as ferrous_ui_motion_tests and the smoke tests'
     # transport_input, have theirs where they are added.
     foreach(test_and_cost IN ITEMS
-            ferrous_qml_smoke_album_art:18
             ferrous_qml_smoke_tag_editor:36
             ferrous_qml_smoke_waveform_scene_graph:15
             ferrous_qml_smoke_waveform_follow:9
