@@ -206,6 +206,46 @@ class Seams(unittest.TestCase):
         shifts = [0, 0, 0, 25, 50, 75, 100, 125, 150, 150]  # (a pan's animation: its content edge 25 px a frame)
         self.assertEqual(seams([frame(c, shift=s) for s in shifts])["found"], [])
 
+    def test_a_scrolling_content_edge_that_wavers_around_the_span_limit_is_none(self):
+        # (#889: the rolling view's track start, mid-fade: the edge scrolls left a whole px a frame, steps in 76 % of
+        # the bands for one frame, then 62 % for two, then 97 % to the end. The fade's frames sit half a px off the
+        # settled ones, so no blend of the settled frames shows them. Its dip under SEAM_SPAN breaks no plot edge;
+        # one that all but goes (38 %) leaves the frame that rose over the limit new, a seam)
+        h, w = PANE[3], PANE[2] + 2 * MARGIN
+        rows = lambda seed: np.linspace(40.0, 80.0, h)[:, None] + np.random.default_rng(seed).normal(0, 10, (h, w))
+        before, after = rows(12), rows(11)
+
+        def wavering(dip):
+            ims = [frame(before)] * 2
+            for k, share in enumerate([0.73, dip, dip] + [0.95] * 8):
+                c = after.copy()
+                c[:int(share * h), MARGIN + 400:] += 30.0
+                if k < 3:
+                    c[:, :-1] = (c[:, :-1] + c[:, 1:]) / 2
+                ims.append(frame(c, shift=-k))
+            return seams(ims)["found"]
+        self.assertEqual(wavering(0.62), [])
+        got = wavering(0.38)
+        self.assertEqual([(s["axis"], s["first"], s["frames"]) for s in got], [("x", 2, 1)])
+        self.assertLessEqual(abs(got[0]["at"] - (AT[0] + PANE[0] + 400)), 2)
+
+    def test_a_weak_edge_between_a_plot_edge_and_a_seam_hands_the_seam_no_ownership(self):
+        # (the plot's edge at 400 in the settled frames; between them a weak edge, 62 % of the bands, 7 px off, then
+        # for three frames a step 14 px off: a seam, though each is within SEAM_MOVE of the one before)
+        h, w = PANE[3], PANE[2] + 2 * MARGIN
+        base = np.linspace(40.0, 80.0, h)[:, None] + np.random.default_rng(13).normal(0, 10, (h, w))
+        for x in (40, 120, 200, 280, 520, 600):  # (transients that stay put: the plot is not scrolling)
+            base[:, MARGIN + x:MARGIN + x + 2] += 60.0
+
+        def step(x, share=1.0):
+            c = base.copy()
+            c[:int(share * h), MARGIN + x:] += 30.0
+            return frame(c)
+        ims = [step(400)] * 2 + [step(407, 0.62)] + [step(414)] * 3 + [step(400)] * 3
+        got = seams(ims)["found"]
+        self.assertEqual([(s["axis"], s["first"], s["frames"]) for s in got], [("x", 3, 3)])
+        self.assertLessEqual(abs(got[0]["at"] - (AT[0] + PANE[0] + 414)), 2)
+
     def test_a_cross_fade_between_two_plots_is_none(self):
         a, b = content(0, edge=330), content(5, edge=150)
         fa, fb = (np.asarray(frame(v), dtype=np.float32) for v in (a, b))

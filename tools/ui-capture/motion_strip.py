@@ -672,6 +672,9 @@ SEAM_TEXTURE = 0.75
 SEAM_GRAIN = 3.0  # texture() caps a pixel's at this many times the lane's median
 SEAM_FLOOR = (4.0, 0.5)  # a side's windows always agree within this much (of luminance, of texture): a band's noise
 SEAM_SPAN = 0.7  # a seam steps in this share of its lane's bands: of its height (a vertical one) or width
+SEAM_HOLD = 0.5  # an edge followed from frame to frame stays that edge while it steps in this share (hysteresis:
+# a plot edge whose share wavers around SEAM_SPAN, as a scrolling one mid-fade does, is not new each time it rises)
+SEAM_HOLD_MOVE = 4  # px: a frame-to-frame link to or from an edge under SEAM_SPAN spans at most this (not SEAM_MOVE)
 SEAM_MOVE = 8  # px: an edge this near one of the same kind in the frame before (or after) is that edge moving
 SEAM_SHIFT = 0.25  # content_shift: the share of the difference a shift may leave
 SEAM_SIDE, SEAM_BLANK = 8, 0.8  # a side of an edge is blank where this share of its SEAM_SIDE px is one level (±3)
@@ -771,7 +774,9 @@ def plot_seams(ims, times, spans, pane, lanes, at_=(0, 0)):
     blink measure saw it: nothing dips and returns). The plot's own edges are none of them:
     - an edge of the frame before the action or of the last frame (the scale's ticks, grid and lane bounds, a content
       edge such as silence to music), followed frame by frame while it stays within SEAM_MOVE px of where it was, or of
-      where the content's sideways shift takes it (content_shift: the plot scrolling, a seek or a pan moving it);
+      where the content's sideways shift takes it (content_shift: the plot scrolling, a seek or a pan moving it), and
+      steps in SEAM_HOLD of the bands (a scrolling edge mid-fade wavers around SEAM_SPAN, #889; under SEAM_SPAN, it
+      moves at most SEAM_HOLD_MOVE px a frame);
     - an edge whose two sides both show one blend of those two frames (SEAM_SAME, SEAM_BLEND, over the SEAM_WIN *
       SEAM_WINS px either side): the plot's own, mid-fade, or hidden in those frames by a playhead passing by;
     - an edge with one side on the plot's blank floor (blank()), the other drawn: the plot filling in as its
@@ -806,7 +811,7 @@ def plot_seams(ims, times, spans, pane, lanes, at_=(0, 0)):
             ln = g[top:int((i + 1) * lh) - 3]  # (a lane's edge rows hold the lane bounds)
             for kind, oct_ in ((ln, False), (texture(ln), True)):
                 for ax, im_, off_, bd, wn in (("x", kind, 0, band, SEAM_WIN), ("y", kind.T, top, SEAM_BAND, win_y)):
-                    found.extend((ax, i, p_ + off_, s_) for p_, s_ in step_lines(im_, oct_, band=bd, win_=wn))
+                    found.extend((ax, i, p_ + off_, s_) for p_, s_ in step_lines(im_, oct_, SEAM_HOLD, bd, wn))
         kept = set()  # (one edge of each place: its step in luminance and in texture are one edge)
         for e in sorted(found, key=lambda e: -e[3]):
             if not any(o[:2] == e[:2] and abs(o[2] - e[2]) <= SEAM_WIN for o in kept):
@@ -863,20 +868,22 @@ def plot_seams(ims, times, spans, pane, lanes, at_=(0, 0)):
 
     def near(e, es, s_):  # (e is where an edge of es is, or where the content's shift s_ took it)
         return any(o[:2] == e[:2] and min(abs(o[2] - e[2]), abs(o[2] + s_ - e[2]) if e[0] == "x" else SEAM_MOVE + 1)
-                   <= SEAM_MOVE for o in es)
-    # the plot's own edges: those of the frame before the action, followed forward, and of the last, backward
-    own = [set(edges[0])]
+                   <= (SEAM_MOVE if min(o[3], e[3]) >= SEAM_SPAN else SEAM_HOLD_MOVE) for o in es)
+    # the plot's own edges: those of the frame before the action, followed forward, and of the last, backward, while
+    # they step in SEAM_HOLD of their bands (the edges found are those; only one over SEAM_SPAN starts an edge)
+    strong = lambda es: {e for e in es if e[3] >= SEAM_SPAN}
+    own = [strong(edges[0])]
     for k in range(1, len(edges)):
         own.append({e for e in edges[k] if near(e, own[k - 1], shifts[k])})
-    back = set(edges[-1])
+    back = strong(edges[-1])
     own[-1] |= back
     for k in range(len(edges) - 2, -1, -1):
         back = {e for e in edges[k] if near(e, back, -shifts[k + 1])}
         own[k] |= back
-    # the rest, chained from frame to frame by place (a seam that creeps is one seam)
+    # the rest over SEAM_SPAN, chained from frame to frame by place (a seam that creeps is one seam)
     runs = []
     for k in range(1, len(edges) - 1):
-        for e in sorted(edges[k] - own[k]):
+        for e in sorted(strong(edges[k]) - own[k]):
             if settled(k, e):
                 continue
             run = next((r for r in runs if r["last"] == k0 + k - 1 and near(e, [r["edge"]], shifts[k])), None)
