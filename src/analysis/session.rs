@@ -1139,6 +1139,14 @@ struct SpectrogramSessionState {
     columns_produced: u64,
     /// Column index where the current decode segment started (after last seek/reset).
     session_start_column: u64,
+    /// For a view the user moved, whose last reset kept the columns the
+    /// UI's ring holds of the track from where the session starts: where
+    /// those columns end, as the restart handed it on or the seek reckoned
+    /// it. A session whose ring holds its view to past its right edge
+    /// decodes the view in order, and sends those columns again only after
+    /// it reaches them, so until then it knows where the ring ends from
+    /// this, not from what it sent (see [`ring_held_end`]).
+    ring_end_at_reset: Option<u64>,
 
     // Chunking / STFT state
     stfts: Vec<StftComputer>,
@@ -1566,6 +1574,11 @@ fn run_session(
         hop_size,
         effective_hop,
     );
+    // Where the columns the ring holds from the session's start end, for a
+    // moved view whose reset keeps them.
+    let ring_end_at_reset = ring_end_seconds
+        .filter(|_| view_anchor.is_some() && !clear_history_on_reset)
+        .map(|seconds| ring_end_grid_column(seconds, effective_rate, effective_hop));
     let backfill = if let Some(anchor) = view_anchor.filter(|_| !clear_history_on_reset) {
         // The view as the session's will be, of the track's published
         // frames.
@@ -1583,8 +1596,7 @@ fn run_session(
             display_mode,
             start_column,
             view.left_column(anchor) + view.window_columns(),
-            ring_end_seconds
-                .map(|seconds| ring_end_grid_column(seconds, effective_rate, effective_hop)),
+            ring_end_at_reset,
         )
     } else {
         plan_backfill(display_mode, start_column, playhead_column)
@@ -1653,6 +1665,7 @@ fn run_session(
         timeline_of: ColumnTimeline::PlayingFile,
         columns_produced: first_column,
         session_start_column: start_column,
+        ring_end_at_reset,
         stfts: (0..actual_channel_count)
             .map(|_| StftComputer::new(fft_size, hop_size))
             .collect(),
@@ -2622,8 +2635,26 @@ fn apply_view_move(session: &mut SpectrogramSessionState) -> SessionAction {
 /// then comes in as the session goes on, without the reset a seek makes,
 /// which would drop the columns the view shows already.
 fn view_columns_reachable(session: &SpectrogramSessionState, view_seconds: f64) -> bool {
+    if decodes_held_columns_first(session, view_seconds) {
+        return false;
+    }
     decoded_columns_cover_view(session, view_seconds)
         || (session.view_anchor.is_some() && decodes_into_view(session, view_seconds))
+}
+
+/// Whether a session of a view the user moved decodes again, in order,
+/// columns the UI's ring held at its reset, and would reach the end of
+/// them, past which the view centred on `view_seconds` lacks columns, only
+/// after them: as after a restart whose ring held the view before it moved
+/// on (#873). A seek decodes from where the ring's columns end instead.
+fn decodes_held_columns_first(session: &SpectrogramSessionState, view_seconds: f64) -> bool {
+    let view = session_view(session);
+    session.view_anchor.is_some()
+        && session.backfill.is_none()
+        && session.ring_end_at_reset.is_some_and(|end| {
+            session.columns_produced < end
+                && end < view.left_column(view_seconds) + view.window_columns()
+        })
 }
 
 /// Whether a centered session decodes on into the view centred on
@@ -2864,12 +2895,13 @@ fn handle_session_seek(
         session.effective_hop,
     );
     // The seek's reset keeps the columns the UI's ring holds of the track.
+    let ring_end = view_anchor.and_then(|_| ring_end_column(session, new_column));
     let backfill = if view_anchor.is_some() {
         moved_view_backfill(
             session.display_mode,
             new_column,
             view_right_column(session),
-            ring_end_column(session, new_column),
+            ring_end,
         )
     } else {
         plan_backfill(session.display_mode, new_column, playhead_column)
@@ -2880,6 +2912,7 @@ fn handle_session_seek(
         backfill.map_or(new_column, |backfill| backfill.end),
     )?;
     session.backfill = backfill;
+    session.ring_end_at_reset = ring_end;
     session.stream_at_end = None;
     // The seek's reset starts the UI's ring over, in order of arrival in a
     // rolling view.
@@ -3006,11 +3039,15 @@ fn moved_view_backfill(
 /// column at `start_column`.
 fn ring_end_column(session: &SpectrogramSessionState, start_column: u64) -> Option<u64> {
     // Sent up to the right it decoded before it went on with the left, or
-    // up to the chunk it has not sent, which a seek drops.
-    let frontier = session
-        .backfill
-        .and_then(|backfill| backfill.resume)
-        .unwrap_or(session.chunk_start_index);
+    // up to the chunk it has not sent, which a seek drops; or held from
+    // before its reset up to further on.
+    let frontier = ring_held_end(
+        session,
+        session
+            .backfill
+            .and_then(|backfill| backfill.resume)
+            .unwrap_or(session.chunk_start_index),
+    );
     // From its playhead on, while the left it has still to decode is not
     // shown.
     let sent_from = match session.backfill {
@@ -3021,6 +3058,16 @@ fn ring_end_column(session: &SpectrogramSessionState, start_column: u64) -> Opti
     (held_start..frontier)
         .contains(&start_column)
         .then_some(frontier)
+}
+
+/// Where the columns the UI's ring holds of the session's track end, of
+/// a session that has sent them up to `sent_end`: there, or further on,
+/// where they ended at its reset, while it decodes in order those the ring
+/// holds already (see `ring_end_at_reset`).
+fn ring_held_end(session: &SpectrogramSessionState, sent_end: u64) -> u64 {
+    session
+        .ring_end_at_reset
+        .map_or(sent_end, |end| end.max(sent_end))
 }
 
 /// The backfill of a session in `display_mode` whose columns start at
@@ -3302,8 +3349,10 @@ fn apply_display_mode(session: &mut SpectrogramSessionState, mode: SpectrogramDi
     let previous = session.display_mode;
     session.display_mode = mode;
     if mode == SpectrogramDisplayMode::Rolling {
-        // A rolling view follows playback: its history is the playhead's.
+        // A rolling view follows playback: its history is the playhead's,
+        // and its ring holds columns in the order they come.
         session.view_anchor = None;
+        session.ring_end_at_reset = None;
     }
     match mode {
         SpectrogramDisplayMode::Rolling if previous == SpectrogramDisplayMode::Centered => {
@@ -3804,16 +3853,20 @@ fn session_emit_pending_chunk(
     }
 }
 
-/// Publish where the columns the session has sent end, for the analysis
-/// thread, which reads from it what the UI's ring holds, once `sent`, the
-/// send of a chunk of columns, has reached the spectral stream: never for
-/// a chunk that a send to a stale session drops, nor before the session
-/// has sent a column. The analysis thread, which reads it as it starts a
-/// newer session, may then find it short of the last chunk sent, but never
-/// past what the ring holds.
+/// Publish where the columns the session has sent end, or those the ring
+/// held at its reset, while it decodes them again (see [`ring_held_end`]),
+/// for the analysis thread, which reads from it what the UI's ring holds,
+/// once `sent`, the send of a chunk of columns, has reached the spectral
+/// stream: never for a chunk that a send to a stale session drops, nor
+/// before the session has sent a column. The analysis thread, which reads
+/// it as it starts a newer session, may then find it short of the last
+/// chunk sent, but never past what the ring holds.
 fn publish_frontier(session: &SpectrogramSessionState, sent: Result<(), ()>, out: &AtomicU64) {
     if sent.is_ok() {
-        out.store(decoded_frontier(session), Ordering::Relaxed);
+        out.store(
+            ring_held_end(session, decoded_frontier(session)),
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -4750,6 +4803,7 @@ mod tests {
             timeline_of: ColumnTimeline::PlayingFile,
             columns_produced: 256,
             session_start_column: 0,
+            ring_end_at_reset: None,
             stfts: Vec::new(),
             resamplers: Vec::new(),
             packet_counter: 0,
@@ -4870,6 +4924,7 @@ mod tests {
             timeline_of: ColumnTimeline::PlayingFile,
             columns_produced: 400,
             session_start_column: 400,
+            ring_end_at_reset: None,
             stfts: Vec::new(),
             resamplers: Vec::new(),
             packet_counter: 0,
@@ -4933,6 +4988,7 @@ mod tests {
             timeline_of: ColumnTimeline::PlayingFile,
             columns_produced: 320,
             session_start_column: 0,
+            ring_end_at_reset: None,
             stfts: Vec::new(),
             resamplers: Vec::new(),
             packet_counter: 0,
@@ -5004,6 +5060,7 @@ mod tests {
             timeline_of: ColumnTimeline::PlayingFile,
             columns_produced: 320,
             session_start_column: 0,
+            ring_end_at_reset: None,
             stfts: Vec::new(),
             resamplers: Vec::new(),
             packet_counter: 0,
@@ -5067,6 +5124,7 @@ mod tests {
             timeline_of: ColumnTimeline::PlayingFile,
             columns_produced: 320,
             session_start_column: 0,
+            ring_end_at_reset: None,
             stfts: Vec::new(),
             resamplers: Vec::new(),
             packet_counter: 0,
@@ -5161,6 +5219,7 @@ mod tests {
             timeline_of: ColumnTimeline::PlayingFile,
             columns_produced: 256,
             session_start_column: 0,
+            ring_end_at_reset: None,
             stfts: Vec::new(),
             resamplers: Vec::new(),
             packet_counter: 0,
@@ -5612,6 +5671,60 @@ mod tests {
         ));
         assert_eq!(ring_end_column(&session, 500), None);
         assert_eq!(ring_end_column(&session, 1_200), Some(1_300));
+    }
+
+    /// A session that decodes in order the columns its ring held at its
+    /// reset, up to column 13,000, as one whose ring held its view does,
+    /// takes the ring as ending there: a view moved on past it seeks, even
+    /// one the session decodes into, and the seek decodes from there first.
+    /// It publishes that end for a restart, too, until it passes it (#873).
+    #[test]
+    fn a_session_that_decodes_again_what_its_ring_held_takes_the_ring_as_ending_past_it() {
+        let mut session = centered_session_decoded_from_10_000(300.0);
+        session.chunk_start_index = 12_112;
+        session.ring_end_at_reset = Some(13_000);
+        // Centred on 12,400: the view, up to 12,993, is held.
+        set_view_anchor(&mut session, Some(seconds_of_column(12_400)));
+        assert!(matches!(
+            apply_view_move(&mut session),
+            SessionAction::Continue
+        ));
+        // Centred on 12,600: the session decodes into the view from
+        // 12,008, but 13,000 to 13,193 come only after the held ones.
+        set_view_anchor(&mut session, Some(seconds_of_column(12_600)));
+        assert!(matches!(
+            apply_view_move(&mut session),
+            SessionAction::SeekRequired { .. }
+        ));
+        assert_eq!(ring_end_column(&session, 11_914), Some(13_000));
+        assert_eq!(
+            moved_view_backfill(
+                session.display_mode,
+                11_914,
+                view_right_column(&session),
+                ring_end_column(&session, 11_914),
+            )
+            .map(|backfill| backfill.end),
+            Some(13_000)
+        );
+
+        let (event_tx, _event_rx) = unbounded::<AnalysisEvent>();
+        let published = AtomicU64::new(0);
+        session.chunk_buf = vec![0; 32 * session.bins_per_column];
+        session.chunk_columns = 32;
+        session.columns_produced += 32;
+        session_emit_pending_chunk(&mut session, &event_tx, &published);
+        assert_eq!(published.load(Ordering::Relaxed), 13_000);
+        session.chunk_buf = vec![0; 900 * session.bins_per_column];
+        session.chunk_columns = 900;
+        session.columns_produced += 900;
+        session_emit_pending_chunk(&mut session, &event_tx, &published);
+        assert_eq!(published.load(Ordering::Relaxed), 13_044);
+        // Past it, the session decodes on into a view moved on.
+        assert!(matches!(
+            apply_view_move(&mut session),
+            SessionAction::Continue
+        ));
     }
 
     /// A ring that holds a moved view up to its right edge, or past it,
@@ -7194,6 +7307,100 @@ mod tests {
         for chunk in &chunks {
             assert_eq!(chunk.track_frames, 16_000);
             assert_eq!(u64::from(chunk.end_column), end);
+        }
+        drop(commands);
+        worker.join().expect("worker");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// A restart for a view moved on whose ring holds it to past its right
+    /// edge decodes in order, and a move on that the session then takes
+    /// seeks: the seek decodes the columns past the ring's end first, which
+    /// the move uncovered, not those from the view's left that the ring
+    /// holds still. The session knows where the ring's columns end from
+    /// the restart, before it has sent a column (#873).
+    #[test]
+    fn a_move_on_after_a_restart_the_ring_held_decodes_past_the_rings_end_first() {
+        let rate = 8_000;
+        let path = write_tone_fixture("moved-on-after-held-restart", 60, rate);
+        let view = centered_view::CenteredView::new(1_165, 1.0, rate, None);
+        let cols_per_second = f64::from(rate) / 171.0;
+        let view_right = |center: f64| view.left_column(center) + view.window_columns();
+        // The ring holds the view at 20 s, and 30 columns past it.
+        let ring_end = view_right(20.0) + 30;
+        let mut restart = session_on(&path, 1, 1);
+        if let SpectrogramWorkerCommand::NewTrack {
+            widget_width,
+            start_seconds,
+            view_anchor,
+            clear_history_on_reset,
+            handoff,
+            ..
+        } = &mut restart
+        {
+            *widget_width = 1_165;
+            #[allow(clippy::cast_precision_loss)]
+            let left_seconds = view.left_column(20.0) as f64 / cols_per_second;
+            *start_seconds = left_seconds - centered_view::WARMUP_SECONDS;
+            *view_anchor = Some(20.0);
+            *clear_history_on_reset = false;
+            #[allow(clippy::cast_precision_loss)]
+            let ring_end_seconds = ring_end as f64 / cols_per_second;
+            handoff.ring_end_seconds = Some(ring_end_seconds);
+        }
+        // Queued behind the restart, the move reaches the session before it
+        // decodes a column.
+        let (commands, command_rx) = unbounded();
+        commands.send(restart).unwrap();
+        commands
+            .send(SpectrogramWorkerCommand::SetViewAnchor {
+                anchor_seconds: Some(22.5),
+            })
+            .unwrap();
+        assert!(view_right(22.5) > ring_end);
+        let (events, event_rx) = unbounded();
+        let (reports, _report_rx) = unbounded();
+        let worker = std::thread::spawn(move || {
+            spectrogram_worker_loop(
+                &command_rx,
+                &events,
+                &AtomicU64::new(1),
+                &AtomicU64::new(0),
+                &PublishedTrackLength::default(),
+                &reports,
+            );
+        });
+        let mut resets = 0;
+        let first = loop {
+            let chunk = next_chunk(&event_rx);
+            if chunk.buffer_reset {
+                resets += 1;
+            } else if chunk.column_count > 0 {
+                break chunk;
+            }
+        };
+        // The restart's reset and the seek's.
+        assert_eq!(resets, 2);
+        assert_eq!(u64::from(first.start_column_index), ring_end);
+        // The left of the view comes after the right: none is skipped.
+        let mut held = vec![(ring_end, ring_end + u64::from(first.column_count))];
+        let (left, right) = (view.left_column(22.5), view_right(22.5));
+        while !held
+            .iter()
+            .any(|&(first, end)| first <= left && end >= right)
+        {
+            let chunk = next_chunk(&event_rx);
+            assert!(!chunk.buffer_reset);
+            let first = u64::from(chunk.start_column_index);
+            held.push((first, first + u64::from(chunk.column_count)));
+            held.sort_unstable();
+            held.dedup_by(|next, previous| {
+                let joins = next.0 <= previous.1;
+                if joins {
+                    previous.1 = previous.1.max(next.1);
+                }
+                joins
+            });
         }
         drop(commands);
         worker.join().expect("worker");
