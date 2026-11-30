@@ -1168,8 +1168,10 @@ mod tests {
             queue_height_ratio: Some(0.7),
             visualization_mode: 1,
             follow_current_track: false,
+            panes_locked: true,
         };
         let text = format_settings_text(&settings);
+        assert!(text.contains("\npanes_locked=1\n"), "{text}");
         assert!(
             text.contains("\nwindow_geometry=10,20,1100,700\n"),
             "{text}"

@@ -2566,7 +2566,8 @@ fn parse_library_ui_command(
 /// The payload of the command that sets the window layout: `has_geometry`
 /// (u8), `x`, `y` (i32), `width`, `height` (u32), `maximized` (u8), the
 /// sidebar and queue shares (f32, negative for the default),
-/// `visualization_mode` (u8), and `follow_current_track` (u8). Values out
+/// `visualization_mode` (u8), `follow_current_track` (u8), and
+/// `panes_locked` (u8). Values out
 /// of range are dropped or brought in range, as when the settings are read.
 fn read_window_layout(reader: &mut BinaryReader<'_>) -> Result<WindowLayout, String> {
     let has_geometry = reader.read_u8()? != 0;
@@ -2582,6 +2583,7 @@ fn read_window_layout(reader: &mut BinaryReader<'_>) -> Result<WindowLayout, Str
     let queue_height_ratio = ratio(reader.read_f32()?);
     let visualization_mode = reader.read_u8()?.min(1);
     let follow_current_track = reader.read_u8()? != 0;
+    let panes_locked = reader.read_u8()? != 0;
     Ok(WindowLayout {
         geometry: has_geometry
             .then(|| WindowGeometry::checked(x, y, width, height))
@@ -2591,6 +2593,7 @@ fn read_window_layout(reader: &mut BinaryReader<'_>) -> Result<WindowLayout, Str
         queue_height_ratio,
         visualization_mode,
         follow_current_track,
+        panes_locked,
     })
 }
 
@@ -3051,7 +3054,7 @@ fn encode_window_layout_event(
         width: 0,
         height: 0,
     });
-    let mut payload = Vec::with_capacity(34);
+    let mut payload = Vec::with_capacity(35);
     push_u8(&mut payload, u8::from(layout.geometry.is_some()));
     payload.extend_from_slice(&geometry.x.to_le_bytes());
     payload.extend_from_slice(&geometry.y.to_le_bytes());
@@ -3062,6 +3065,7 @@ fn encode_window_layout_event(
     payload.extend_from_slice(&layout.queue_height_ratio.unwrap_or(-1.0).to_le_bytes());
     push_u8(&mut payload, layout.visualization_mode);
     push_u8(&mut payload, u8::from(layout.follow_current_track));
+    push_u8(&mut payload, u8::from(layout.panes_locked));
     push_queue_column_widths(&mut payload, queue_columns);
     push_keyboard_shortcuts(&mut payload, keyboard_shortcuts);
     encode_packet(&[(SECTION_WINDOW_LAYOUT, payload)])
@@ -4932,7 +4936,7 @@ mod tests {
         maximized: bool,
         ratios: (f32, f32),
         mode: u8,
-        follow: bool,
+        (follow, locked): (bool, bool),
     ) -> Vec<u8> {
         let (x, y, width, height) = geometry.unwrap_or_default();
         let mut payload = vec![u8::from(geometry.is_some())];
@@ -4945,6 +4949,7 @@ mod tests {
         payload.extend_from_slice(&ratios.1.to_le_bytes());
         payload.push(mode);
         payload.push(u8::from(follow));
+        payload.push(u8::from(locked));
         payload
     }
 
@@ -4964,7 +4969,7 @@ mod tests {
             true,
             (0.3, 0.6),
             1,
-            false,
+            (false, true),
         ))
         .expect("parse");
         assert_eq!(
@@ -4981,6 +4986,7 @@ mod tests {
                 queue_height_ratio: Some(0.6),
                 visualization_mode: 1,
                 follow_current_track: false,
+                panes_locked: true,
             }
         );
 
@@ -4990,7 +4996,7 @@ mod tests {
             false,
             (-1.0, f32::NAN),
             9,
-            true,
+            (true, false),
         ))
         .expect("parse");
         assert_eq!(
@@ -5000,14 +5006,20 @@ mod tests {
                 ..WindowLayout::default()
             }
         );
-        let layout = parsed_window_layout(&window_layout_payload(None, false, (3.0, 0.0), 0, true))
-            .expect("parse");
+        let layout = parsed_window_layout(&window_layout_payload(
+            None,
+            false,
+            (3.0, 0.0),
+            0,
+            (true, false),
+        ))
+        .expect("parse");
         assert_eq!(layout.geometry, None);
         assert_eq!(layout.sidebar_width_ratio, Some(0.95));
         assert_eq!(layout.queue_height_ratio, Some(0.05));
 
         // A payload of another length is refused.
-        let mut long = window_layout_payload(None, false, (0.5, 0.5), 0, true);
+        let mut long = window_layout_payload(None, false, (0.5, 0.5), 0, (true, false));
         long.push(0);
         assert!(parsed_window_layout(&long).is_err());
         assert!(parsed_window_layout(&long[..long.len() - 2]).is_err());
@@ -5028,6 +5040,7 @@ mod tests {
             queue_height_ratio: None,
             visualization_mode: 1,
             follow_current_track: false,
+            panes_locked: true,
         };
         let saved_columns = QueueColumnWidths {
             artist: None,

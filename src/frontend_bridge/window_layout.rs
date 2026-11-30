@@ -34,6 +34,9 @@ pub struct WindowLayout {
     pub visualization_mode: u8,
     /// Whether the queue keeps the current track in view.
     pub follow_current_track: bool,
+    /// Whether View › Lock Panes keeps the seams between the panes from
+    /// being dragged.
+    pub panes_locked: bool,
 }
 
 impl Default for WindowLayout {
@@ -45,6 +48,7 @@ impl Default for WindowLayout {
             queue_height_ratio: None,
             visualization_mode: 0,
             follow_current_track: true,
+            panes_locked: false,
         }
     }
 }
@@ -135,6 +139,11 @@ pub(super) fn parse_setting(layout: &mut WindowLayout, key: &str, value: &str) -
                 layout.follow_current_track = follow;
             }
         }
+        "panes_locked" => {
+            if let Some(locked) = parse_flag(value) {
+                layout.panes_locked = locked;
+            }
+        }
         _ => return false,
     }
     true
@@ -164,6 +173,7 @@ pub(super) fn format_settings(layout: &WindowLayout, text: &mut String) {
         "follow_current_track={}",
         i32::from(layout.follow_current_track)
     );
+    let _ = writeln!(text, "panes_locked={}", i32::from(layout.panes_locked));
 }
 
 #[cfg(test)]
@@ -202,8 +212,10 @@ mod tests {
             queue_height_ratio: Some(0.5),
             visualization_mode: 1,
             follow_current_track: false,
+            panes_locked: true,
         };
         assert_eq!(parse(&format(&layout)), layout);
+        assert!(format(&layout).contains("\npanes_locked=1\n"));
         assert_eq!(
             parse(&format(&WindowLayout::default())),
             WindowLayout::default()
@@ -219,7 +231,8 @@ mod tests {
              sidebar_width_ratio=NaN\n\
              queue_height_ratio=inf\n\
              visualization_mode=2\n\
-             follow_current_track=\n",
+             follow_current_track=\n\
+             panes_locked=locked\n",
         );
         assert_eq!(layout, WindowLayout::default());
         for geometry in [
@@ -240,6 +253,16 @@ mod tests {
         let layout = parse("sidebar_width_ratio=1.5\nqueue_height_ratio=-2\n");
         assert_eq!(layout.sidebar_width_ratio, Some(MAX_RATIO));
         assert_eq!(layout.queue_height_ratio, Some(MIN_RATIO));
+    }
+
+    #[test]
+    fn panes_are_unlocked_until_locked() {
+        assert!(!WindowLayout::default().panes_locked);
+        // A file saved before the setting existed.
+        assert!(!parse("follow_current_track=1\n").panes_locked);
+        assert!(format(&WindowLayout::default()).contains("\npanes_locked=0\n"));
+        assert!(parse("panes_locked=1\n").panes_locked);
+        assert!(!parse("panes_locked=0\n").panes_locked);
     }
 
     #[test]

@@ -58,6 +58,7 @@ private slots:
     void loadsMainQmlWithFallbackBridge();
     void loadsExtractedQmlSlicesWithFallbackProps();
     void splitsFitTheSmallestWindowAndKeepTheirDraggedShares();
+    void lockedPanesKeepTheirSeamsFromDragging();
     void windowLayoutSurvivesARestart();
     void aWindowSavedOffTheScreensOpensOnOne();
     void unmuteShowsTheVolumeAtOnce();
@@ -611,17 +612,30 @@ QQuickItem *splitItemAt(QQuickItem *split, int index) {
     return item;
 }
 
+// The middle of the handle between `item` and `next`, the item after it in
+// their split view: on the seam, which fills the gap between them.
+QPoint splitHandleMiddle(QQuickItem *item, QQuickItem *next) {
+    const QPointF end = item->mapToScene(QPointF(item->width(), item->height()));
+    const QPointF start = next->mapToScene(QPointF(0, 0));
+    return QPointF((end.x() + start.x()) / 2, (start.y() + end.y()) / 2).toPoint();
+}
+
+// The pointer's shape on the handle between `item` and `next`, as the
+// pointer comes to it from inside `item`.
+Qt::CursorShape cursorOnSplitHandle(QQuickWindow *window, QQuickItem *item, QQuickItem *next,
+                                    Qt::Orientation orientation) {
+    const QPoint at = splitHandleMiddle(item, next);
+    QTest::mouseMove(window, at - (orientation == Qt::Horizontal ? QPoint(24, 0) : QPoint(0, 24)));
+    QTest::mouseMove(window, at);
+    return window->cursor().shape();
+}
+
 // Drags the handle between `item` and `next`, the item after it in their
 // split view, by `delta`, as the user does.
 void dragSplitHandleBetween(QQuickWindow *window, QQuickItem *item, QQuickItem *next,
                             Qt::Orientation orientation, int delta) {
     const bool horizontal = orientation == Qt::Horizontal;
-    // In the middle of the handle, which fills the gap between them.
-    const QPointF end = item->mapToScene(QPointF(item->width(), item->height()));
-    const QPointF start = next->mapToScene(QPointF(0, 0));
-    QPoint at = horizontal
-        ? QPointF((end.x() + start.x()) / 2, (start.y() + end.y()) / 2).toPoint()
-        : QPointF((start.x() + end.x()) / 2, (end.y() + start.y()) / 2).toPoint();
+    QPoint at = splitHandleMiddle(item, next);
     QTest::mouseMove(window, at);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, at);
     const QPoint step = horizontal ? QPoint(delta / 10, 0) : QPoint(0, delta / 10);
@@ -652,6 +666,13 @@ struct MainSplits {
             && qFuzzyCompare(visualization->y() + visualization->height(), right->height());
     }
     qreal sidebarShare() const { return sidebar->width() / main->width(); }
+    // The pointer's shape on the sidebar's handle and on the queue's.
+    Qt::CursorShape sidebarHandleCursor(QQuickWindow *window) const {
+        return cursorOnSplitHandle(window, sidebar, right, Qt::Horizontal);
+    }
+    Qt::CursorShape queueHandleCursor(QQuickWindow *window) const {
+        return cursorOnSplitHandle(window, queue, visualization, Qt::Vertical);
+    }
     qreal queueShare() const { return queue->height() / right->height(); }
     // Drags the sidebar's handle by `sidebarDelta` and the queue's by
     // `queueDelta`, as the user does; whether each moved most of the way.
@@ -842,9 +863,85 @@ void WindowSmokeTest::splitsFitTheSmallestWindowAndKeepTheirDraggedShares() {
     QVERIFY(finishIncubation(engine));
 }
 
+// View › Lock Panes holds the seams between the panes: while it is on, a
+// drag on one moves nothing and the pointer shows no resize cursor there,
+// and a window resize still shares the space out by the panes' shares. Off,
+// which it is by default, the seams show their cursors and drag.
+void WindowSmokeTest::lockedPanesKeepTheirSeamsFromDragging() {
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadMainWindowShown(engine, libraryModel);
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    const MainSplits splits(window);
+    QObject *lock = window->findChild<QObject *>(QStringLiteral("lockPanesAction"));
+    QObject *layout = window->findChild<QObject *>(QStringLiteral("windowLayoutController"));
+    QVERIFY(splits.found() && lock != nullptr && layout != nullptr);
+    window->resize(1400, 860);
+    QTRY_COMPARE(window->size(), QSize(1400, 860));
+    QTRY_COMPARE(splits.main->width(), 1400.0);
+    QTRY_VERIFY(splits.laidOut());
+
+    QVERIFY(lock->property("checkable").toBool());
+    QVERIFY(!lock->property("checked").toBool());
+    QCOMPARE(splits.sidebarHandleCursor(window), Qt::SplitHCursor);
+    QCOMPARE(splits.queueHandleCursor(window), Qt::SplitVCursor);
+    QVERIFY(splits.drag(window, 120, -60));
+
+    QVERIFY(QMetaObject::invokeMethod(lock, "trigger"));
+    QVERIFY(lock->property("checked").toBool());
+    QVERIFY(layout->property("panesLocked").toBool());
+    // What the backend saves.
+    QVariant saved;
+    QVERIFY(QMetaObject::invokeMethod(layout, "layout", Q_RETURN_ARG(QVariant, saved)));
+    QCOMPARE(saved.toMap().value(QStringLiteral("panesLocked")).toBool(), true);
+    const auto isResizeCursor = [](Qt::CursorShape shape) {
+        return shape == Qt::SplitHCursor || shape == Qt::SplitVCursor || shape == Qt::SizeHorCursor
+            || shape == Qt::SizeVerCursor;
+    };
+    QVERIFY(!isResizeCursor(splits.sidebarHandleCursor(window)));
+    QVERIFY(!isResizeCursor(splits.queueHandleCursor(window)));
+    const qreal sidebarWidth = splits.sidebar->width();
+    const qreal queueHeight = splits.queue->height();
+    dragSplitHandleBetween(window, splits.sidebar, splits.right, Qt::Horizontal, 120);
+    dragSplitHandleBetween(window, splits.queue, splits.visualization, Qt::Vertical, -60);
+    QTest::qWait(50);
+    QCOMPARE(splits.sidebar->width(), sidebarWidth);
+    QCOMPARE(splits.queue->height(), queueHeight);
+    // Nor a press a pixel or two beside the seam, where it is found while
+    // unlocked.
+    for (const int offset : {-2, 2}) {
+        const QPoint at = splitHandleMiddle(splits.sidebar, splits.right) + QPoint(offset, 0);
+        QTest::mouseMove(window, at);
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, at);
+        QTest::mouseMove(window, at + QPoint(60, 0));
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, at + QPoint(60, 0));
+    }
+    QTest::qWait(50);
+    QCOMPARE(splits.sidebar->width(), sidebarWidth);
+
+    // The window still shares its space out by the shares.
+    const qreal sidebarShare = splits.sidebarShare();
+    const qreal queueShare = splits.queueShare();
+    window->resize(1700, 1000);
+    QTRY_COMPARE(window->size(), QSize(1700, 1000));
+    QTRY_COMPARE(splits.main->width(), 1700.0);
+    QTRY_VERIFY(splits.laidOut());
+    QTRY_VERIFY2(splits.sharesProblem(sidebarShare, queueShare).isEmpty(),
+                 qPrintable(splits.sharesProblem(sidebarShare, queueShare)));
+
+    // Unlocked again, the seams drag.
+    QVERIFY(QMetaObject::invokeMethod(lock, "trigger"));
+    QVERIFY(!lock->property("checked").toBool());
+    QVERIFY(!layout->property("panesLocked").toBool());
+    QCOMPARE(splits.sidebarHandleCursor(window), Qt::SplitHCursor);
+    QCOMPARE(splits.queueHandleCursor(window), Qt::SplitVCursor);
+    QVERIFY(splits.drag(window, 100, -50));
+    QVERIFY(finishIncubation(engine));
+}
+
 // The window's place and size, maximized or not, the splits' shares, the
-// visualization, Follow Current Track and the queue's column widths
-// survive a restart, and so do the settings this build does not know.
+// visualization, Follow Current Track, Lock Panes and the queue's column
+// widths survive a restart, and so do the settings this build does not know.
 void WindowSmokeTest::windowLayoutSurvivesARestart() {
     // On one of the large test screens, which has room for the window and
     // its columns beside the wider sidebar; saved by a build that also had a Genre column, which
@@ -897,6 +994,9 @@ void WindowSmokeTest::windowLayoutSurvivesARestart() {
         queueShare = splits.queueShare();
         QVERIFY(QMetaObject::invokeMethod(viewer, "setVisualizationMode", Q_ARG(QVariant, 1)));
         QVERIFY(queueController->setProperty("autoCenterSelection", false));
+        QObject *lock = window->findChild<QObject *>(QStringLiteral("lockPanesAction"));
+        QVERIFY(lock != nullptr && !lock->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(lock, "trigger"));
 
         QVERIFY(closeThroughTheQuitFlow(window));
     }
@@ -904,6 +1004,7 @@ void WindowSmokeTest::windowLayoutSurvivesARestart() {
     QVERIFY2(saved.contains("\nwindow_geometry=100200,150,1500,820\n"), saved.constData());
     QVERIFY2(saved.contains("\nvisualization_mode=1\n"), saved.constData());
     QVERIFY2(saved.contains("\nfollow_current_track=0\n"), saved.constData());
+    QVERIFY2(saved.contains("\npanes_locked=1\n"), saved.constData());
     const QByteArray columnWidths = "\nqueue_column_widths=artist:260,album:" + QByteArray::number(int(album))
         + ",genre:99\n";
     QVERIFY2(saved.contains(columnWidths), saved.constData());
@@ -934,6 +1035,15 @@ void WindowSmokeTest::windowLayoutSurvivesARestart() {
         }
         QVERIFY(followAction != nullptr);
         QCOMPARE(followAction->property("checked").toBool(), false);
+        // Locked: checked, and the seams hold.
+        QObject *lock = window->findChild<QObject *>(QStringLiteral("lockPanesAction"));
+        QVERIFY(lock != nullptr);
+        QVERIFY(lock->property("checked").toBool());
+        QVERIFY(splits.sidebarHandleCursor(window) != Qt::SplitHCursor);
+        const qreal sidebarWidth = splits.sidebar->width();
+        dragSplitHandleBetween(window, splits.sidebar, splits.right, Qt::Horizontal, 120);
+        QTest::qWait(50);
+        QCOMPARE(splits.sidebar->width(), sidebarWidth);
         QCOMPARE(queueHeader(window, "artist")->width(), 260.0);
         QCOMPARE(queueHeader(window, "album")->width(), album);
 
@@ -967,6 +1077,7 @@ void WindowSmokeTest::windowLayoutSurvivesARestart() {
     const QByteArray savedMaximized = readSavedSettings();
     QVERIFY2(savedMaximized.contains("\nwindow_geometry=40,40,880,600\n"), savedMaximized.constData());
     QVERIFY2(savedMaximized.contains("\nwindow_maximized=1\n"), savedMaximized.constData());
+    QVERIFY2(savedMaximized.contains("\npanes_locked=1\n"), savedMaximized.constData());
     BridgeClient bridge;
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;

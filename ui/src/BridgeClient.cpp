@@ -3151,6 +3151,7 @@ QVariantMap BridgeClient::windowLayoutMap(
     }
     layout.insert(QStringLiteral("visualizationMode"), std::min<int>(saved.visualizationMode, 1));
     layout.insert(QStringLiteral("followCurrentTrack"), saved.followCurrentTrack);
+    layout.insert(QStringLiteral("panesLocked"), saved.panesLocked);
     return layout;
 }
 
@@ -3187,6 +3188,7 @@ void BridgeClient::setWindowLayout(const QVariantMap &layout) {
         std::clamp(layout.value(QStringLiteral("visualizationMode")).toInt(), 0, 1));
     command.followCurrentTrack =
         layout.value(QStringLiteral("followCurrentTrack"), true).toBool();
+    command.panesLocked = layout.value(QStringLiteral("panesLocked")).toBool();
     sendBinaryCommand(BinaryBridgeCodec::encodeCommandWindowLayout(command));
 }
 

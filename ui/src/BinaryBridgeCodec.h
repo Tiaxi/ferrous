@@ -784,6 +784,8 @@ struct WindowLayout {
     float queueHeightRatio{-1.0F};
     quint8 visualizationMode{0};
     bool followCurrentTrack{true};
+    // View › Lock Panes: the seams between the panes are not dragged.
+    bool panesLocked{false};
 };
 
 struct DecodedPlayNext {
@@ -910,7 +912,7 @@ QByteArray encodeCommandQueueSearch(quint32 seq, const QString &query);
 
 // CmdSetWindowLayout: hasGeometry (u8), x, y (i32), width, height (u32),
 // maximized (u8), the sidebar and queue ratios (f32), visualizationMode (u8),
-// and followCurrentTrack (u8).
+// followCurrentTrack (u8), and panesLocked (u8).
 QByteArray encodeCommandWindowLayout(const WindowLayout &layout);
 // CmdSetQueueColumnWidths: the artist, album and length widths (u16), 0 for
 // the default, then the request's u32 generation.

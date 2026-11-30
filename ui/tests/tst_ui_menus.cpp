@@ -2357,6 +2357,9 @@ void UiMenusTest::checkMenusListTheirItemsInOrder(QQuickWindow *window) {
                  QStringLiteral("item|Follow Playhead|F|"),
                  QStringLiteral("sep"),
                  QStringLiteral("check|Follow Current Track in Queue||"),
+                 // The window's own, last.
+                 QStringLiteral("sep"),
+                 QStringLiteral("check|Lock Panes||"),
              }));
     QCOMPARE(rowsOf(menuNamed(window, "playbackMenu")),
              (QStringList{
@@ -3830,6 +3833,21 @@ void UiMenusTest::checkGlobalMenuHasTheWindowsMenus(QQuickWindow *window) {
     pickNativeItem(shuffle);
     QTRY_VERIFY(!bridge->property("shuffleEnabled").toBool());
     QVERIFY(!shuffle->property("checked").toBool());
+    // Lock Panes, which the window's layout keeps rather than the backend's
+    // settings: a pick locks them, and the mark follows the window's item.
+    QObject *lock = nativeItem("viewMenu", QStringLiteral("Lock Panes"));
+    QObject *lockAction = child(window, "lockPanesAction");
+    QObject *layout = child(window, "windowLayoutController");
+    QVERIFY(lock != nullptr && lockAction != nullptr && layout != nullptr);
+    QVERIFY(lock->property("checkable").toBool());
+    QVERIFY(!lock->property("checked").toBool());
+    pickNativeItem(lock);
+    QTRY_VERIFY(layout->property("panesLocked").toBool());
+    QVERIFY(lockAction->property("checked").toBool());
+    QTRY_VERIFY(lock->property("checked").toBool());
+    QVERIFY(QMetaObject::invokeMethod(lockAction, "trigger"));
+    QTRY_VERIFY(!lock->property("checked").toBool());
+    QVERIFY(!layout->property("panesLocked").toBool());
     // An item that cannot act does nothing.
     bridge->setProperty("queueRows", QVariantList{});
     bridge->setProperty("queueLength", 0);

@@ -4,8 +4,8 @@ import QtQuick 2.15
 import QtQuick.Window 2.15
 
 // The main window's layout: its geometry, whether it is maximized, the
-// shares of the library pane and the queue, the visualization mode, and
-// whether the queue follows the current track. The backend saves it with
+// shares of the library pane and the queue, whether they are locked, the
+// visualization mode, and whether the queue follows the current track. The backend saves it with
 // the settings and sends it back at startup. The window waits for it,
 // hidden, so that it opens as it was without a visible jump, but only for
 // `layoutDeadlineMs`: settings on a slow or hung drive must not keep the
@@ -44,6 +44,11 @@ QtObject {
     property real queueHeightRatio: root.saved.queueHeightRatio !== undefined
         ? root.saved.queueHeightRatio
         : 0
+
+    // View › Lock Panes: the seams between the panes are not dragged, so
+    // the shares stay as they are; the window still shares its space out
+    // by them as it is resized.
+    property bool panesLocked: root.saved.panesLocked === true
 
     // The window's geometry when it was last neither maximized, minimized,
     // nor fullscreen: what it returns to, and what is saved.
@@ -200,6 +205,13 @@ QtObject {
         }
     }
 
+    function setPanesLocked(locked) {
+        if (root.panesLocked !== locked) {
+            root.panesLocked = locked
+            root.persist()
+        }
+    }
+
     function noteWindowGeometry() {
         if (root.window.visibility === Window.Windowed) {
             root.normalGeometry = Qt.rect(
@@ -212,7 +224,8 @@ QtObject {
         const result = {
             "maximized": root.maximizedWhenShown,
             "visualizationMode": root.viewerController.visualizationMode,
-            "followCurrentTrack": root.queueController.autoCenterSelection
+            "followCurrentTrack": root.queueController.autoCenterSelection,
+            "panesLocked": root.panesLocked
         }
         if (geometry.width > 0 && geometry.height > 0) {
             result.x = geometry.x
