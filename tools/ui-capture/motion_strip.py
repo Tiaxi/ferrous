@@ -5,6 +5,7 @@ A strip lays a ~100 ms change out as frozen frames: slow motion a reviewer canno
 measures the recording and draws ONE merged image per transition, at the reviewers' 1568 px width:
 - caption: whether every lane's crosshair is at one x (the recordings MOTION_FOCUS "lanes" names);
   whether the crosshair stays shown from the action on (MOTION_FOCUS "presence": a zoom with the pointer resting);
+  a seam in a plot (MOTION_FOCUS "seam"): a straight edge across it that shows during the recording and goes again;
   latency (action to first change), each transition (first to last change; changes more than
   100 ms apart are separate transitions, e.g. a hover fade in and out, or a wait then an auto-hide) and the
   recording, kept apart; blink per scope and per changed item; text overlap; movement after the stated end;
@@ -661,6 +662,242 @@ def presence_text(c):
             + (f" and {len(gs) - 6} more" if len(gs) > 6 else ""))
 
 
+SEAM_BAND = 8  # px: a seam's lane is read in bands this thick across it (rows averaged: the plot's noise evens out)
+SEAM_BANDS = 10  # a lane of fewer bands is read with the others, as one
+SEAM_WIN, SEAM_WINS = 8, 3  # each side of a seam is read as this many windows of this many px
+SEAM_STEP = 6.0  # a band steps across a seam by over this many luminance levels (two exposures side by side)
+# or its texture (the mean step between neighbouring pixels: what a coarser or blurred picture has less of) by over
+# this many octaves (log2 of 1 + it), two resolutions side by side
+SEAM_TEXTURE = 0.75
+SEAM_GRAIN = 3.0  # texture() caps a pixel's at this many times the lane's median
+SEAM_FLOOR = (4.0, 0.5)  # a side's windows always agree within this much (of luminance, of texture): a band's noise
+SEAM_SPAN = 0.7  # a seam steps in this share of its lane's bands: of its height (a vertical one) or width
+SEAM_MOVE = 8  # px: an edge this near one of the same kind in the frame before (or after) is that edge moving
+SEAM_SIDE, SEAM_BLANK = 8, 0.8  # a side of an edge is blank where this share of its SEAM_SIDE px is one level (±3)
+SEAM_SAME = 2.0  # levels: a side whose pixels' median difference from a blend of the settled frames is at most this
+SEAM_BLEND = 0.25  # shows that blend; two sides whose blends differ by at most this show one picture
+BLENDS = np.linspace(0.0, 1.0, 21)
+
+
+def step_lines(g, octaves=False, span=SEAM_SPAN):
+    """The vertical step edges across a lane's luminance g (rows, cols): the column boundaries where the lane steps
+    from one level to another and stays there, along most of its height. The rows are averaged in bands of
+    SEAM_BAND; a band steps at x when the SEAM_WIN px either side of x differ by over SEAM_STEP and, on each side,
+    the SEAM_WINS windows of SEAM_WIN px going away from x agree within half of that step (or SEAM_FLOOR). With
+    `octaves`, g is a texture (texture()): the step is in octaves, over SEAM_TEXTURE, and each side's windows agree
+    within half their mean. So a thin line (a playhead, a crosshair, a grid line, a transient in a spectrogram) is no
+    step edge, nor two of them side by side, nor a ramp: each puts one side's windows apart. The step may go either
+    way from band to band (two exposures differ one way, two resolutions of one picture either way). Returns
+    [(x, share of bands)]: x the first column right of the boundary; the strongest boundary of any SEAM_WIN either
+    side that steps in over `span` of the bands."""
+    h, w = g.shape
+    reach = SEAM_WIN * SEAM_WINS
+    bands = h // SEAM_BAND
+    if w < 2 * reach + 1 or bands < 2:
+        return []
+    g = g[:bands * SEAM_BAND].reshape(bands, SEAM_BAND, w).mean(axis=1)
+    c = np.zeros((bands, w + 1), dtype=np.float32)
+    np.cumsum(g, axis=1, out=c[:, 1:])
+    xs = np.arange(reach, w - reach + 1)
+    win = lambda a: (c[:, xs + a + SEAM_WIN] - c[:, xs + a]) / SEAM_WIN  # the mean of columns x + a to x + a + WIN
+    left = [win(-SEAM_WIN * (i + 1)) for i in range(SEAM_WINS)]
+    right = [win(SEAM_WIN * i) for i in range(SEAM_WINS)]
+    spread = lambda ws: np.maximum.reduce(ws) - np.minimum.reduce(ws)
+    if octaves:
+        step = np.log2(1.0 + right[0]) - np.log2(1.0 + left[0])
+        # (a side's texture agrees in levels, within half its mean: in octaves, windows that each hold a line or two
+        # of the plot's own, such as a playhead beside a crosshair, are as alike as the windows of an even texture)
+        alike = lambda ws: spread(ws) <= 0.5 * sum(ws) / len(ws) + SEAM_FLOOR[1]
+        ok = (np.abs(step) > SEAM_TEXTURE) & alike(left) & alike(right)
+    else:
+        step = right[0] - left[0]
+        tol = np.maximum(0.5 * np.abs(step), SEAM_FLOOR[0])
+        ok = (np.abs(step) > SEAM_STEP) & (spread(left) <= tol) & (spread(right) <= tol)
+    share = ok.mean(axis=0)
+    # (of a seam's neighbouring boundaries, which step in as many bands, the one with the largest step: the seam)
+    score = share + 1e-3 * np.where(ok, np.abs(step), 0.0).mean(axis=0) / (1.0 + np.abs(step).max(initial=0.0))
+    out = []
+    for i in np.flatnonzero(share >= span):
+        lo, hi = max(0, i - SEAM_WIN), i + SEAM_WIN + 1
+        if score[i] >= score[lo:hi].max() and not (out and xs[i] - out[-1][0] <= SEAM_WIN):
+            out.append((int(xs[i]), float(share[i])))
+    return out
+
+
+def texture(g):
+    """Each pixel's step to its neighbours right and below (the last column and row repeat the one before): how
+    much fine detail a picture has, which a coarser or blurred copy of it has less of. Capped at SEAM_GRAIN times
+    its median (or twice SEAM_FLOOR's levels): a line's few columns (a playhead, a crosshair) then count as a little
+    more of the plot's grain, not as a textured stretch of their own."""
+    t = np.zeros_like(g)
+    t[:, :-1] += np.abs(np.diff(g, axis=1))
+    t[:-1, :] += np.abs(np.diff(g, axis=0))
+    t[:, -1], t[-1, :] = t[:, -2], t[-2, :]
+    return np.minimum(t, max(SEAM_GRAIN * float(np.median(t)), 2 * SEAM_FLOOR[0]))
+
+
+def blank(a):
+    """Whether pixels show the plot's flat floor: SEAM_BLANK of them within 3 levels of their median (the few others:
+    a line or two drawn over it)."""
+    return float((np.abs(a - np.median(a)) <= 3.0).mean()) >= SEAM_BLANK
+
+
+def content_shift(p, q, most):
+    """How far the plot's content moved sideways from one frame to the next: the shift s (px, at most `most` either
+    way) that brings the column profile q (each column's mean) closest to p, q[x + s] against p[x] (the least mean
+    squared difference, over at least half of the width; the smaller shift of two as close)."""
+    w = len(p)
+    p, q = p.astype(np.float64), q.astype(np.float64)
+    lags = np.arange(-(w - 1), w)
+    cross = np.correlate(q, p, mode="full")  # (at lag s: the sum of q[x + s] * p[x])
+    pp = np.concatenate(([0.0], np.cumsum(p * p)))
+    qq = np.concatenate(([0.0], np.cumsum(q * q)))
+    n = w - np.abs(lags)
+    lo = np.maximum(0, -lags)  # (p's overlap: lo to lo + n; q's: lo + s to lo + s + n)
+    msd = (pp[lo + n] - pp[lo] + qq[lo + lags + n] - qq[lo + lags] - 2.0 * cross) / n
+    ok = (np.abs(lags) <= most) & (n >= w // 2)
+    best = np.where(ok, msd + 1e-9 * np.abs(lags), np.inf)
+    return int(lags[int(best.argmin())])
+
+
+def plot_seams(ims, times, spans, pane, lanes, at_=(0, 0)):
+    """Seams in a plot: a straight step edge across most of a lane (SEAM_SPAN of its height, vertical, or of its
+    width, horizontal) that shows during the recording and is gone again by its end, where two parts of the plot show
+    different exposures or resolutions side by side (Reset Zoom once showed a full-height edge for ~167 ms, and no
+    blink measure saw it: nothing dips and returns). The plot's own edges are none of them:
+    - an edge of the frame before the action or of the last frame (the scale's ticks, grid and lane bounds, a content
+      edge such as silence to music), followed frame by frame while it stays within SEAM_MOVE px of where it was, or of
+      where the content's sideways shift takes it (content_shift: the plot scrolling, a seek or a pan moving it);
+    - an edge whose two sides both show one blend of those two frames (SEAM_SAME, SEAM_BLEND, over the SEAM_WIN *
+      SEAM_WINS px either side): the plot's own, mid-fade, or hidden in those frames by a playhead passing by;
+    - an edge with a blank side, the plot's flat floor (blank()): the plot filling in as its analysis arrives;
+    - a thin line, or two side by side (a playhead, a crosshair, a transient), is no step edge at all (step_lines).
+    pane (x, y, w, h) in the recording's images, its lanes sharing its height equally; at_: where those images start
+    in the window. Returns dict(lanes: how many were read, found: [dict(axis "x" (a vertical seam at x) or "y",
+    lane, at: x or y in the window, length: px along it, share of the lane's height or width, first, last: frame
+    indices, frames, start_ms, ms)], the longest first)."""
+    x, y, w, h = pane
+    lanes = max(1, lanes)
+    if h / lanes - 6 < SEAM_BAND * SEAM_BANDS:  # (lanes too short to tell a seam from their noise: read as one)
+        lanes = 1
+    lh = h / lanes
+    pre = [k for k in range(len(ims)) if times[k] < 0]
+    k0 = pre[-1] if pre else 0
+    if len(ims) - k0 < 3:
+        return dict(lanes=lanes, found=[])
+    edges, shifts, prev = [], [0], None
+    for k in range(k0, len(ims)):
+        g = np.asarray(ims[k].crop((x, y, x + w, y + h)).convert("L"), dtype=np.float32)
+        if prev is not None and np.array_equal(g, prev):
+            edges.append(edges[-1])  # (an unchanged frame has its edges)
+            shifts.append(0)
+            continue
+        if prev is not None:
+            shifts.append(content_shift(prev.mean(axis=0), g.mean(axis=0), w // 2))
+        found = []
+        for i in range(lanes):
+            top = int(i * lh) + 3
+            ln = g[top:int((i + 1) * lh) - 3]  # (a lane's edge rows hold the lane bounds)
+            for kind, oct_ in ((ln, False), (texture(ln), True)):
+                for ax, im_, off_ in (("x", kind, 0), ("y", kind.T, top)):
+                    lum = ln if ax == "x" else ln.T
+                    for p_, s_ in step_lines(im_, oct_):
+                        # (past the windows next to it: where the strongest boundary is can be a px or two off)
+                        sides = (lum[:, max(0, p_ - SEAM_WIN - SEAM_SIDE):max(0, p_ - SEAM_WIN)],
+                                 lum[:, p_ + SEAM_WIN:p_ + SEAM_WIN + SEAM_SIDE])
+                        if all(sd.size for sd in sides) and not any(blank(sd) for sd in sides):
+                            found.append((ax, i, p_ + off_, s_))
+        kept = set()  # (one edge of each place: its step in luminance and in texture are one edge)
+        for e in sorted(found, key=lambda e: -e[3]):
+            if not any(o[:2] == e[:2] and abs(o[2] - e[2]) <= SEAM_WIN for o in kept):
+                kept.add(e)
+        edges.append(kept)
+        prev = g
+        if k == k0:
+            first = g
+    cum = np.cumsum(shifts)  # (content at x in frame k is at x + cum[j] - cum[k] in frame j)
+    reach = SEAM_WIN * SEAM_WINS
+
+    def settled(k, e):
+        """Whether both sides of edge e (frame k0 + k) show one blend of what the frame before the action and the last
+        frame show there (where the content's shift takes it), each side as much of the one as the other: the plot's
+        own edge, mid-fade, or one that a line passing by hid in those frames. A seam shows two pictures side by
+        side, or one picture in two exposures: a different blend on each side, or a side that is no blend at all."""
+        ax, i, p_, _ = e
+        top, bot = int(i * lh) + 3, int((i + 1) * lh) - 3
+        g = np.asarray(ims[k0 + k].crop((x, y, x + w, y + h)).convert("L"), dtype=np.float32)
+        blends = []
+        for a, b in ((p_ - reach, p_), (p_, p_ + reach)):
+            if ax == "x":
+                a, b = max(0, a), min(w, b)
+                cut = lambda im, d: im[top:bot, a + d:b + d] if 0 <= a + d and b + d <= w else None
+                here, f_, l_ = cut(g, 0), cut(first, -int(cum[k])), cut(prev, int(cum[-1] - cum[k]))
+            else:
+                a, b = max(top, a), min(bot, b)
+                here, f_, l_ = g[a:b], first[a:b], prev[a:b]
+            if not here.size or (f_ is None and l_ is None):
+                return False
+            f_ = l_ if f_ is None else f_
+            l_ = f_ if l_ is None else l_
+            dl = l_ - f_
+            # (the blend with the least median difference: a playhead passing by is no part of either frame there)
+            res, al = min((float(np.median(np.abs(here - f_ - v * dl))), v) for v in BLENDS)
+            if res > SEAM_SAME:
+                return False
+            blends.append(al if float(np.abs(dl).mean()) > SEAM_SAME else None)  # (a side alike in both: any blend)
+        known = [v for v in blends if v is not None]
+        return len(known) < 2 or abs(known[0] - known[1]) <= SEAM_BLEND
+
+    def near(e, es, s_):  # (e is where an edge of es is, or where the content's shift s_ took it)
+        return any(o[:2] == e[:2] and min(abs(o[2] - e[2]), abs(o[2] + s_ - e[2]) if e[0] == "x" else SEAM_MOVE + 1)
+                   <= SEAM_MOVE for o in es)
+    # the plot's own edges: those of the frame before the action, followed forward, and of the last, backward
+    own = [set(edges[0])]
+    for k in range(1, len(edges)):
+        own.append({e for e in edges[k] if near(e, own[k - 1], shifts[k])})
+    back = set(edges[-1])
+    own[-1] |= back
+    for k in range(len(edges) - 2, -1, -1):
+        back = {e for e in edges[k] if near(e, back, -shifts[k + 1])}
+        own[k] |= back
+    # the rest, chained from frame to frame by place (a seam that creeps is one seam)
+    runs = []
+    for k in range(1, len(edges) - 1):
+        for e in sorted(edges[k] - own[k]):
+            if settled(k, e):
+                continue
+            run = next((r for r in runs if r["last"] == k0 + k - 1 and near(e, [r["edge"]], shifts[k])), None)
+            if run is None:
+                run = dict(edge=e, first=k0 + k, best=e)
+                runs.append(run)
+            run["edge"], run["last"] = e, k0 + k
+            if e[3] > run["best"][3]:
+                run["best"] = e
+    out = []
+    for r in runs:
+        ax, lane, p_, s_ = r["best"]
+        a, b = r["first"], r["last"]
+        out.append(dict(axis=ax, lane=lane, at=int(p_ + (x if ax == "x" else y) + at_[0 if ax == "x" else 1]),
+                        length=int(round(s_ * ((lh - 6) if ax == "x" else w))), share=round(s_, 2), first=a, last=b,
+                        frames=b - a + 1, start_ms=round(times[a]), ms=round(spans[b][1] - spans[a][0])))
+    return dict(lanes=lanes, found=sorted(out, key=lambda r: (-r["ms"], r["first"], r["axis"], r["at"])))
+
+
+def seam_text(c):
+    """plot_seams in words: c = dict(lanes, found)."""
+    q = "A seam in the plot (a straight edge across it that shows and goes again):"
+    found = c["found"]
+    if not found:
+        return f"{q} none"
+    one = lambda s: (f"{'vertical' if s['axis'] == 'x' else 'horizontal'} at {s['axis']} {s['at']}"
+                     + (f" in lane {s['lane'] + 1}" if c["lanes"] > 1 else "") + f", {s['length']} px long "
+                     f"({100 * s['share']:.0f} % of the lane's {'height' if s['axis'] == 'x' else 'width'}), "
+                     f"f{s['first']:04d}-f{s['last']:04d} ({s['frames']} frame{'s' if s['frames'] != 1 else ''}) "
+                     f"from +{s['start_ms']} ms for {s['ms']} ms")
+    return (f"{q} SEAM (FAIL): " + "; ".join(one(s) for s in found[:3])
+            + (f"; {len(found) - 3} more" if len(found) > 3 else ""))
+
+
 def traced_lanes(tracks, pane):
     """How many lanes a plot pane (window coordinates) has: the distinct heights of its lane labels in the trace."""
     x, y, w, h = pane
@@ -1009,6 +1246,11 @@ def measure(frames, ims, t0, region, shown_idx, meta, d, zoom=1, t_stop=None, fo
         pane = resolve_rect(fo["presence"], meta, ims[0].width, ims[0].height)
         in_window = (pane[0] + off[0], pane[1] + off[1], pane[2], pane[3])
         presence = crosshair_presence(ims, times, pane, traced_lanes(tracks, in_window))
+    seam = None
+    if fo.get("seam"):  # (a plot: a straight edge across it that shows and goes again)
+        pane = resolve_rect(fo["seam"], meta, ims[0].width, ims[0].height)
+        seam = plot_seams(ims, times, spans, pane, traced_lanes(tracks, (pane[0] + off[0], pane[1] + off[1], pane[2],
+                                                                          pane[3])), off)
     overlap = text_overlap(tracks, segs)
     # the overlap per transition, and per now-playing line (states.ELEMENT_INK: only that line's text items, e.g.
     # the outgoing and incoming titles)
@@ -1300,6 +1542,8 @@ def measure(frames, ims, t0, region, shown_idx, meta, d, zoom=1, t_stop=None, fo
         metrics["crosshair"] = cross
     if presence is not None:
         metrics["crosshair_presence"] = presence
+    if seam is not None:
+        metrics["seam"] = seam
     if travel_px is not None:
         metrics["travel_px"] = round(travel_px)
         metrics["plot_note"] = travel_note
@@ -1351,6 +1595,8 @@ def caption(m, segs, continuous):
     parts = [crosshair_text(m["crosshair"]) + "."] if m.get("crosshair") else []
     if m.get("crosshair_presence"):
         parts.append(presence_text(m["crosshair_presence"]) + ".")
+    if m.get("seam"):
+        parts.append(seam_text(m["seam"]) + ".")
     if not segs:
         parts.append("No change after the action.")
     else:

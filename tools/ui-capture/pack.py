@@ -1958,6 +1958,19 @@ def after_cell(m, side):
     return f"{v} ms" + (f" ({w.replace('|', '/')})" if v and w else "")
 
 
+def seam_cell(c):
+    """MOTION-METRICS' seam cell: — where the recording is not checked for one (motion_strip.plot_seams)."""
+    if c is None:
+        return "—"
+    if not c["found"]:
+        return "none"
+    s = c["found"][0]
+    return (f"SEAM {'vertical' if s['axis'] == 'x' else 'horizontal'} at {s['axis']} {s['at']}"
+            + (f" (lane {s['lane'] + 1})" if c["lanes"] > 1 else "") + f", {s['length']} px, {s['frames']} frames "
+            f"from +{s['start_ms']} ms for {s['ms']} ms"
+            + (f"; {len(c['found']) - 1} more" if len(c["found"]) > 1 else ""))
+
+
 def write_motion_metrics(rd, strips, geo_samples=None):
     """MOTION-METRICS.md: per transition, measured from the recording and the item tree."""
     seen = collections.OrderedDict()
@@ -1991,9 +2004,10 @@ def write_motion_metrics(rd, strips, geo_samples=None):
          "**After end** is split: the app's own items (and changed pixels no item explains) apart from tooltips "
          "and other popups (items on a popup layer), so a tooltip fading in after a transition is not read as the "
          "transition running long. **Neither** (plot recordings only): frames that are neither the start nor the end "
-         "nor a blend of them.\n",
-         "| transition | theme | latency | transitions (start: duration) | recording | blink: text / other | blink per changed item | blink per element (own rect) | whole window under the darker end | under the one-layer mix | text overlap | after stated end: the app's items | after stated end: tooltip/popup | neither | animations that ran | image |",
-         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+         "nor a blend of them. **Seam** (plot recordings only): a straight edge across the plot that shows and goes "
+         "again, where two parts of it show different exposures or resolutions side by side.\n",
+         "| transition | theme | latency | transitions (start: duration) | recording | blink: text / other | blink per changed item | blink per element (own rect) | whole window under the darker end | under the one-layer mix | text overlap | after stated end: the app's items | after stated end: tooltip/popup | neither | seam | animations that ran | image |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for (name, theme), s in seen.items():
         m = s["metrics"]
         anims = "; ".join(f"{a['target']}.{a['prop']} {a['frm']}→{a['to']} {a['duration']} ms {a['easing']} "
@@ -2013,7 +2027,7 @@ def write_motion_metrics(rd, strips, geo_samples=None):
         L.append(f"| {name} | {theme} | {m['latency_ms']} ms | {segs}{' (content keeps moving)' if m['continuous'] else ''} | "
                  f"{m['recording_ms']} ms | {bl} | {ib} | {el} | {wd} | {ms_} | {m['overlap_ms']} ms | {after_cell(m, 'app')} | "
                  f"{after_cell(m, 'overlay')} | {'—' if m.get('neither_ms') is None else str(m['neither_ms']) + ' ms'} | "
-                 f"{anims or '—'} | `strips/{s['file']}` |")
+                 f"{seam_cell(m.get('seam'))} | {anims or '—'} | `strips/{s['file']}` |")
     for (name, theme), (times, rows, note, *_pf) in sorted((geo_samples or {}).items()):
         L += ["", f"## {name} ({theme}): geometry every {times[1] - times[0]} ms\n",
               f"Each item's rect (window px: its top y and height) and opacity from the trace, sampled at evenly spaced "
@@ -2311,6 +2325,9 @@ def strip_facts(m):
     if m.get("crosshair_presence"):  # (first too: the fact a zoom is read for)
         import motion_strip
         first.append(motion_strip.presence_text(m["crosshair_presence"]))
+    if m.get("seam"):  # (and a plot's seam)
+        import motion_strip
+        first.append(motion_strip.seam_text(m["seam"]))
     parts = first + [f"latency {m['latency_ms']} ms"] + ([f"visual handover: {', '.join(hv)}"] if hv else []) + [
         f"pixel transition {m['duration_ms']} ms ({m['frames_60']} frames at 60 fps; every changed pixel, playback content "
         "and tooltips included)"]
@@ -3113,7 +3130,8 @@ def _write_index_rest(rd, rnd, src, rev, dirty, entries, sheets, strips, core, c
     if os.path.exists(os.path.join(rd, "MOTION-METRICS.md")):
         docs.append("`MOTION-METRICS.md` — per transition: latency, each transition's duration, the recording, blink "
                     "per scope (text, other), text overlap, the whole window under its darker end, cross-fades under the "
-                    "one-layer mix of their ends, movement after the stated end, the QML animations that ran.")
+                    "one-layer mix of their ends, movement after the stated end, a seam in a plot, the QML animations "
+                    "that ran.")
     n_a11y, n_unnamed = write_focus_a11y(rd)
     if n_a11y:
         docs.append(f"`FOCUS-A11Y.md` — the focus walk's accessibility transcript: role, name, value and states at each of "

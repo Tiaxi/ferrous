@@ -7582,6 +7582,15 @@ MOTION_FOCUS = {
     "no-art-to-art-24pt": dict(rect=(0, 0, None, 700), max_h=200, b_lines=1, band=360, pursuit=_HEADER_PURSUIT, travel=_HEADER_TRAVEL),
     "no-art-to-art": dict(rect=(0, 0, None, 560), max_h=200, b_lines=1, band=360, pursuit=_HEADER_PURSUIT, travel=_HEADER_TRAVEL),
 }
+# The plot's recordings checked for a seam (motion_strip.plot_seams): a straight edge across the plot that shows and
+# goes again, where two parts of it show different exposures or resolutions side by side (#738: Reset Zoom showed one
+# for ~167 ms, which no blink measure saw). The pane as the recording has it (a lane's crop: that lane).
+for _n in ("spectrogram-zoom", "vi-zoom-waveform", "zoom-notch-lane", "zoom-reset-lane", "vi-pan-waveform",
+           "vi-pan-spectrogram", "vi-follow-waveform", "vi-follow-spectrogram", "vi-autoscroll", "vi-seek-plot",
+           "vi-seek-bar", "mode-switch-lane", "mode-switch-lane-first", "mode-switch-lane-back",
+           "visualization-mode-switch", "visualization-mode-switch-back", "mode-switch-5.1", "mode-switch-mixed",
+           "mode-switch-mixed-back", "mode-switch-mixed-first", "rolling-after-mode-switch"):
+    MOTION_FOCUS[_n] = dict(MOTION_FOCUS.get(_n, {}), seam="spectrogramPane")
 
 # ---- layout checker (layout.py): allowlists, fnmatch patterns against an item's objectName/id, its
 # "path/name", its QML file or its type.
