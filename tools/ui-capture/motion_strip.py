@@ -680,11 +680,11 @@ SEAM_BLEND = 0.25  # shows that blend; two sides whose blends differ by at most 
 BLENDS = np.linspace(0.0, 1.0, 21)
 
 
-def step_lines(g, octaves=False, span=SEAM_SPAN, band=SEAM_BAND):
+def step_lines(g, octaves=False, span=SEAM_SPAN, band=SEAM_BAND, win_=SEAM_WIN):
     """The vertical step edges across a lane's luminance g (rows, cols): the column boundaries where the lane steps
     from one level to another and stays there, along most of its height. The rows are averaged in bands of
     `band` px; a band steps at x when the SEAM_WIN px either side of x differ by over SEAM_STEP and, on each side,
-    the SEAM_WINS windows of SEAM_WIN px going away from x agree within half of that step (or SEAM_FLOOR). With
+    the SEAM_WINS windows of `win_` px going away from x agree within half of that step (or SEAM_FLOOR). With
     `octaves`, g is a texture (texture()): the step is in octaves, over SEAM_TEXTURE, and each side's windows agree
     within half their mean. So a thin line (a playhead, a crosshair, a grid line, a transient in a spectrogram) is no
     step edge, nor two of them side by side, nor a ramp: each puts one side's windows apart. The step may go either
@@ -692,7 +692,7 @@ def step_lines(g, octaves=False, span=SEAM_SPAN, band=SEAM_BAND):
     [(x, share of bands)]: x the first column right of the boundary; the strongest boundary of any SEAM_WIN either
     side that steps in over `span` of the bands."""
     h, w = g.shape
-    reach = SEAM_WIN * SEAM_WINS
+    reach = win_ * SEAM_WINS
     bands = h // band
     if w < 2 * reach + 1 or bands < 2:
         return []
@@ -700,9 +700,9 @@ def step_lines(g, octaves=False, span=SEAM_SPAN, band=SEAM_BAND):
     c = np.zeros((bands, w + 1), dtype=np.float32)
     np.cumsum(g, axis=1, out=c[:, 1:])
     xs = np.arange(reach, w - reach + 1)
-    win = lambda a: (c[:, xs + a + SEAM_WIN] - c[:, xs + a]) / SEAM_WIN  # the mean of columns x + a to x + a + WIN
-    left = [win(-SEAM_WIN * (i + 1)) for i in range(SEAM_WINS)]
-    right = [win(SEAM_WIN * i) for i in range(SEAM_WINS)]
+    win = lambda a: (c[:, xs + a + win_] - c[:, xs + a]) / win_  # the mean of columns x + a to x + a + win_
+    left = [win(-win_ * (i + 1)) for i in range(SEAM_WINS)]
+    right = [win(win_ * i) for i in range(SEAM_WINS)]
     spread = lambda ws: np.maximum.reduce(ws) - np.minimum.reduce(ws)
     if octaves:
         step = np.log2(1.0 + right[0]) - np.log2(1.0 + left[0])
@@ -719,8 +719,8 @@ def step_lines(g, octaves=False, span=SEAM_SPAN, band=SEAM_BAND):
     score = share + 1e-3 * np.where(ok, np.abs(step), 0.0).mean(axis=0) / (1.0 + np.abs(step).max(initial=0.0))
     out = []
     for i in np.flatnonzero(share >= span):
-        lo, hi = max(0, i - SEAM_WIN), i + SEAM_WIN + 1
-        if score[i] >= score[lo:hi].max() and not (out and xs[i] - out[-1][0] <= SEAM_WIN):
+        lo, hi = max(0, i - win_), i + win_ + 1
+        if score[i] >= score[lo:hi].max() and not (out and xs[i] - out[-1][0] <= win_):
             out.append((int(xs[i]), float(share[i])))
     return out
 
@@ -785,6 +785,8 @@ def plot_seams(ims, times, spans, pane, lanes, at_=(0, 0)):
     lanes = max(1, lanes)
     lh = h / lanes
     band = int(min(SEAM_BAND, max(SEAM_BAND // 2, (lh - 6) // SEAM_BANDS)))  # (across a lane's height)
+    # (and windows along it short enough for a horizontal seam in a short lane: a 5.1 plot's)
+    win_y = int(min(SEAM_WIN, max(2, (lh - 7) // (2 * SEAM_WINS))))
     pre = [k for k in range(len(ims)) if times[k] < 0]
     k0 = pre[-1] if pre else 0
     if len(ims) - k0 < 3:
@@ -803,8 +805,8 @@ def plot_seams(ims, times, spans, pane, lanes, at_=(0, 0)):
             top = int(i * lh) + 3
             ln = g[top:int((i + 1) * lh) - 3]  # (a lane's edge rows hold the lane bounds)
             for kind, oct_ in ((ln, False), (texture(ln), True)):
-                for ax, im_, off_, bd in (("x", kind, 0, band), ("y", kind.T, top, SEAM_BAND)):
-                    found.extend((ax, i, p_ + off_, s_) for p_, s_ in step_lines(im_, oct_, band=bd))
+                for ax, im_, off_, bd, wn in (("x", kind, 0, band, SEAM_WIN), ("y", kind.T, top, SEAM_BAND, win_y)):
+                    found.extend((ax, i, p_ + off_, s_) for p_, s_ in step_lines(im_, oct_, band=bd, win_=wn))
         kept = set()  # (one edge of each place: its step in luminance and in texture are one edge)
         for e in sorted(found, key=lambda e: -e[3]):
             if not any(o[:2] == e[:2] and abs(o[2] - e[2]) <= SEAM_WIN for o in kept):
@@ -826,8 +828,8 @@ def plot_seams(ims, times, spans, pane, lanes, at_=(0, 0)):
 
     def settled(k, e):
         """Whether edge e (frame k0 + k) is the plot's own: one side of it, not both, is the plot's blank floor
-        (blank(), past the window next to it: where the strongest boundary is can be a px or two off), the plot
-        filling in as its analysis arrives; or both sides show one blend of what the frame before the action and the
+        (blank(), past the window next to it: where the strongest boundary is can be a px or two off), at a level
+        over SEAM_STEP from the other side's, the plot filling in as its analysis arrives; or both sides show one blend of what the frame before the action and the
         last frame show there (where the content's shift takes it), each side as much of the one as the other:
         mid-fade, or hidden in those frames by a line passing by. A seam shows two pictures side by side, or one
         picture in two exposures: a different blend on each side, or a side that is no blend."""
@@ -836,7 +838,10 @@ def plot_seams(ims, times, spans, pane, lanes, at_=(0, 0)):
         outer = [region(g, ax, i, a, b) for a, b in ((p_ - SEAM_WIN - SEAM_SIDE, p_ - SEAM_WIN),
                                                      (p_ + SEAM_WIN, p_ + SEAM_WIN + SEAM_SIDE))]
         floor = [o is not None and blank(o) for o in outer]
-        if sum(floor) == 1:  # (both sides even: a split of plain content, no floor beside the plot)
+        # (one side only: both even is a split of plain content; and at a level of its own: a blurred or coarser
+        # copy of the plot is as even, but keeps the level of what it blurs)
+        if sum(floor) == 1 and outer[1 - floor.index(True)] is not None and \
+                abs(float(np.median(outer[0])) - float(np.median(outer[1]))) > SEAM_STEP:
             return True
         refs = ((first, -int(cum[k])), (prev, int(cum[-1] - cum[k])))
         blends = []

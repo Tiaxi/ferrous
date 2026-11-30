@@ -119,6 +119,15 @@ class Seams(unittest.TestCase):
         self.assertEqual([(s["axis"], s["frames"]) for s in got], [("x", 4)])
         self.assertLessEqual(abs(got[0]["at"] - (AT[0] + PANE[0] + 250)), 3)
 
+    def test_a_blurred_side_as_even_as_the_floor_is_a_seam(self):
+        # (a plain stretch of the plot, fine grain only: blurred, its right part is as even as a floor, but at the
+        # level of what it blurs)
+        c = content()
+        rng = np.random.default_rng(3)
+        c[:, MARGIN + 200:MARGIN + 600] = 50.0 + rng.normal(0, 6, size=(PANE[3], 400))
+        ims = [frame(c)] * 3 + [frame(c, blur=400)] * 3 + [frame(c)] * 3
+        self.assertEqual([(s["axis"], s["frames"]) for s in seams(ims)["found"]], [("x", 3)])
+
     def test_a_horizontal_seam_is_flagged_in_rows(self):
         c = content()
         ims = [frame(c)] * 3 + [frame(c, hseam=(100, 30))] * 3 + [frame(c)] * 3
@@ -141,6 +150,10 @@ class Seams(unittest.TestCase):
         ims = [frame(c, lanes=6)] * 3 + [frame(c, lanes=6, lane_seam=(4, 300, 30))] * 3 + [frame(c, lanes=6)] * 3
         got = seams(ims, lanes=6)
         self.assertEqual([(s["axis"], s["lane"], s["frames"]) for s in got["found"]], [("x", 4, 3)])
+        hs = [frame(c, lanes=6)] * 3 + [frame(c, lanes=6, hseam=(100, 30))] * 3 + [frame(c, lanes=6)] * 3
+        got = seams(hs, lanes=6)["found"]  # (row 100: inside lane 3, rows 80 to 120)
+        self.assertEqual([(s["axis"], s["lane"], s["frames"]) for s in got], [("y", 2, 3)])
+        self.assertLessEqual(abs(got[0]["at"] - (AT[1] + PANE[1] + 100)), 2)
 
     def test_a_split_of_plain_content_is_a_seam_though_both_sides_are_even(self):
         # (a plot's plain stretch, its right half a brighter level for three frames: both sides as even as a floor)
