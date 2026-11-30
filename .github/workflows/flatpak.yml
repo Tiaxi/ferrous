@@ -1,0 +1,77 @@
+name: Flatpak
+
+# Builds the Flatpak as Flathub would, lints it with Flathub's linter and
+# starts it headless (packaging/flatpak/smoke-test.sh). A build takes about
+# as long as the UI job, so pull requests run it only when they change what
+# the Flatpak build reads besides the sources: the packaging, the crates and
+# the build files. Every push to main builds it, which catches a source
+# change that breaks it, such as Qt API newer than the runtime's, without
+# slowing pull requests; the weekly run catches a runtime update that breaks
+# it.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/flatpak.yml
+      - packaging/flatpak/**
+      - Cargo.toml
+      - Cargo.lock
+      - build.rs
+      - ui/CMakeLists.txt
+      - ui/cmake/**
+      - ui/ferrous.desktop
+      - ui/io.github.tiaxi.ferrous.metainfo.xml
+      - ui/assets/icons/**
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request or to main cancels the build of the one before.
+concurrency:
+  group: flatpak-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flatpak:
+    name: Flatpak build, lint and smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Flathub's builder image: flatpak-builder, flatpak-builder-lint and the
+    # KDE 6.11 runtime and SDK. Privileged, for flatpak-builder's sandbox.
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11
+      options: --privileged
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # Builds into the repository `repo` and the bundle, which the run keeps
+      # as an artifact for trying the Flatpak on other distributions.
+      # Screenshots are mirrored as Flathub does, which the repository lint
+      # checks.
+      - name: Build
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: packaging/flatpak/io.github.tiaxi.ferrous.yml
+          bundle: ferrous.flatpak
+          cache-key: flatpak-builder-${{ hashFiles('packaging/flatpak/**', 'Cargo.lock') }}
+          mirror-screenshots-url: https://dl.flathub.org/media/
+          upload-artifact: true
+
+      - name: Lint the manifest
+        run: flatpak-builder-lint manifest packaging/flatpak/io.github.tiaxi.ferrous.yml
+
+      - name: Lint the build
+        run: flatpak-builder-lint repo repo
+
+      - name: Install
+        run: flatpak install --user -y --noninteractive ferrous.flatpak
+
+      - name: Smoke test
+        run: bash packaging/flatpak/smoke-test.sh
