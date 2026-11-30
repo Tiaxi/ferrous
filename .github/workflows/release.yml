@@ -31,20 +31,30 @@ jobs:
     needs: [version]
     uses: ./.github/workflows/ci.yml
 
+  # A release has one RPM, built on the oldest supported Fedora with no dist
+  # tag in its release. The binary needs the Qt minor version and the glibc it
+  # was built against or newer, so a package built on the oldest Fedora runs
+  # on the newer ones, but not the other way round. When a new Fedora comes
+  # out, keep the build host; when the oldest reaches end of life, move the
+  # build host up one.
+  #
+  # The newer Fedoras build too, with the spec's %check, so that the UI tests
+  # run against their Qt; those packages are not published.
   build-rpm:
-    name: "Build RPM (Fedora ${{ matrix.fedora }}${{ matrix.experimental && ', non-blocking' || '' }})"
+    name: "Build RPM (Fedora ${{ matrix.fedora }}${{ matrix.publish && ', published' || ', test only' }}${{ matrix.experimental && ', non-blocking' || '' }})"
     needs: [version]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        # experimental: a Fedora release that is not out yet. Its packages are
-        # published when they build, but a failure does not block the release.
-        # Drop the flag once that Fedora is released, and require its package
-        # in create-release with --require-dist.
+        # publish: the build whose package the release attaches. Exactly one.
+        # experimental: a test build on a Fedora release that is not out yet;
+        # its failure does not block the release. Drop the flag once that
+        # Fedora is released.
         include:
           - fedora: '44'
+            publish: true
           - fedora: '45'
     continue-on-error: ${{ matrix.experimental == true }}
     container:
@@ -52,6 +62,11 @@ jobs:
     env:
       # Give up on a stalled mirror instead of waiting on it.
       DNF_OPTS: --setopt=retries=3 --setopt=timeout=30 --setopt=minrate=10240
+      PUBLISH: ${{ matrix.publish == true }}
+      # The published package has no dist tag: it is for every supported
+      # Fedora. A test build keeps its tag, so its package cannot pass for
+      # the release's.
+      RPM_RELEASE: ${{ matrix.publish && '1' || '1%{?dist}' }}
     steps:
       - name: Install packaging tools
         timeout-minutes: 10
@@ -77,15 +92,20 @@ jobs:
         env:
           FERROUS_LASTFM_API_KEY: ${{ secrets.FERROUS_LASTFM_API_KEY }}
           FERROUS_LASTFM_SHARED_SECRET: ${{ secrets.FERROUS_LASTFM_SHARED_SECRET }}
-        run: ./scripts/build-rpm.sh --release "1%{?dist}"
+        run: ./scripts/build-rpm.sh --release "$RPM_RELEASE"
 
-      - name: Check package versions
+      - name: Check package version and release
         run: |
           version="${GITHUB_REF_NAME#v}"
           for rpm in dist/rpm/RPMS/*/*.rpm; do
             rpm_version="$(rpm -qp --queryformat '%{VERSION}' "$rpm")"
             if [ "$rpm_version" != "$version" ]; then
               echo "$rpm has version $rpm_version, not $version." >&2
+              exit 1
+            fi
+            rpm_release="$(rpm -qp --queryformat '%{RELEASE}' "$rpm")"
+            if [ "$PUBLISH" = true ] && [ "$rpm_release" != 1 ]; then
+              echo "$rpm has release $rpm_release, not 1 without a dist tag." >&2
               exit 1
             fi
           done
@@ -104,18 +124,60 @@ jobs:
           done
 
       - name: Upload RPM artifact
+        if: matrix.publish
         uses: actions/upload-artifact@v5
         with:
-          name: rpm-package-fc${{ matrix.fedora }}
+          name: rpm-package
           if-no-files-found: error
           path: |
             dist/rpm/RPMS/**/*.rpm
             !dist/rpm/RPMS/**/*-debuginfo-*.rpm
             !dist/rpm/RPMS/**/*-debugsource-*.rpm
 
+  # Installs the published package on a fresh system of each supported
+  # Fedora and starts it, which catches requires that only the build host
+  # met and libraries or QML modules missing at run time. The job's
+  # container has no git, so checkout downloads the tree, and nothing but the
+  # package and its checks' tools is installed.
+  install-rpm:
+    name: "Install and start RPM (Fedora ${{ matrix.fedora }})"
+    needs: [build-rpm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ['44', '45']
+    container:
+      image: fedora:${{ matrix.fedora }}
+    env:
+      DNF_OPTS: --setopt=retries=3 --setopt=timeout=30 --setopt=minrate=10240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Download RPM artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: rpm-package
+          path: packages
+
+      - name: Install and start Ferrous
+        timeout-minutes: 15
+        run: |
+          shopt -s globstar nullglob
+          rpms=(packages/**/*.rpm)
+          if [ "${#rpms[@]}" -ne 1 ]; then
+            echo "Expected one package, found ${#rpms[@]}: ${rpms[*]}" >&2
+            exit 1
+          fi
+          ./scripts/check-rpm-install.sh "${rpms[0]}"
+
   create-release:
     name: Create GitHub Release
-    needs: [ci, build-rpm]
+    needs: [ci, build-rpm, install-rpm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -126,22 +188,18 @@ jobs:
         with:
           persist-credentials: false
 
-      # A failed experimental build uploads nothing, and the download then has
-      # one artifact, which download-artifact@v5 extracts straight into
-      # packages/ instead of packages/<artifact name>/. The collect script
-      # finds the packages in either layout.
-      - name: Download artifacts
+      - name: Download RPM artifact
         uses: actions/download-artifact@v5
         with:
-          pattern: rpm-package-fc*
+          name: rpm-package
           path: packages
 
-      # The release lists assets by file name, so collect them in one directory
-      # and checksum them by name; `sha256sum -c SHA256SUMS` then works in a
-      # directory of downloaded assets. --require-dist names each build in the
-      # build-rpm matrix that is not experimental.
+      # The release lists assets by file name, so collect the package and
+      # checksum it by name; `sha256sum -c SHA256SUMS` then works in a
+      # directory of downloaded assets. The script fails unless there is
+      # exactly one package.
       - name: Collect assets and write SHA256SUMS
-        run: ./scripts/collect-release-assets.sh --require-dist fc44 --require-dist fc45 packages release-assets
+        run: ./scripts/collect-release-assets.sh packages release-assets
 
       - name: Create release
         uses: softprops/action-gh-release@v2

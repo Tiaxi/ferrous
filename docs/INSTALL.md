@@ -4,13 +4,13 @@ Ferrous is a Linux desktop app built with Qt6/Kirigami and an in-process Rust li
 
 ## Prebuilt packages
 
-Check [GitHub Releases](https://github.com/Tiaxi/ferrous/releases) for Fedora RPM assets. Choose a package built for your Fedora version and architecture:
+Check [GitHub Releases](https://github.com/Tiaxi/ferrous/releases) for the Fedora RPM. Each release has one x86_64 package for every supported Fedora release:
 
 ```bash
 sudo dnf install ./ferrous-*.rpm
 ```
 
-Each release also has a `SHA256SUMS` file. To check the packages you downloaded, run this in the directory that holds them and `SHA256SUMS`:
+Each release also has a `SHA256SUMS` file. To check the package you downloaded, run this in the directory that holds it and `SHA256SUMS`:
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
