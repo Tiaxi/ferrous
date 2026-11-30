@@ -3,8 +3,12 @@
 #include "QmlSmokeTest.h"
 #include "TestColor.h"
 
+#include "../src/ItunesPreviewImageProvider.h"
+#include "../src/QmlNetworkAccess.h"
+
 #include <Kirigami/Platform/Units>
 
+#include <QBuffer>
 #include <QFontInfo>
 #include <QFontMetricsF>
 #include <QQmlContext>
@@ -43,6 +47,7 @@ private slots:
     void albumArtWholeScreenDetailsFitTheirText();
     void itunesBackToResultsKeepsThePreviewThroughTheFade();
     void itunesPreviewCannotApplyACandidateThatIsNotReady();
+    void itunesPreviewsFromTheAppsProviderShowWithTheEngineClosed();
     void itunesPreviewShowsTheSearchedAlbumsArtAfterPlaybackMovesOn();
     void itunesPreviewApplyShowsTheAppliedCoverAfterPlaybackMovesOn();
     void itunesAppliedCoverGivesWayWhenTheSameTrackPlaysAgain();
@@ -4628,6 +4633,116 @@ void AlbumArtSmokeTest::itunesPreviewCannotApplyACandidateThatIsNotReady() {
     QVERIFY(applied().isEmpty());
     QVERIFY(clickPreviewButton(window, QStringLiteral("albumArtPreviewBackButton")));
     QTRY_VERIFY(dialog->property("opened").toBool());
+}
+
+// The suggestions' previews come from the app's image provider, as
+// BridgeClient fetches them, to an engine that loads nothing from the
+// network: each row draws its own, and previewing one, comparing it with
+// the current art and applying it work as with any other image.
+void AlbumArtSmokeTest::itunesPreviewsFromTheAppsProviderShowWithTheEngineClosed() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString coverUrl = QUrl::fromLocalFile(savedCover(dir)).toString();
+    QVariantList fixture = itunesArtworkFixture(dir, 3);
+    QCOMPARE(fixture.size(), 3);
+    // As the search leaves them: a preview each, no full-size image yet.
+    constexpr quint64 search = 9;
+    auto previews = std::make_shared<ItunesPreviewStore>();
+    previews->reset(search);
+    QList<int> fetched;
+    previews->setFetch([store = std::weak_ptr<ItunesPreviewStore>(previews), &fetched](quint64 generation,
+                                                                                       int index) {
+        QMetaObject::invokeMethod(
+            QCoreApplication::instance(),
+            [store, &fetched, generation, index]() {
+                const auto previews = store.lock();
+                if (previews == nullptr) {
+                    return;
+                }
+                fetched << index;
+                QImage image(60, 60, QImage::Format_RGB32);
+                image.fill(QColor::fromHsv(index * 100, 200, 200));
+                QByteArray bytes;
+                QBuffer buffer(&bytes);
+                buffer.open(QIODevice::WriteOnly);
+                image.save(&buffer, "JPG");
+                previews->deliver(generation, index, bytes);
+            },
+            Qt::QueuedConnection);
+    });
+    QVariantList rows;
+    for (int i = 0; i < fixture.size(); ++i) {
+        QVariantMap row = fixture.at(i).toMap();
+        row.insert(QStringLiteral("previewSource"), ItunesPreviewStore::urlFor(search, i));
+        row.insert(QStringLiteral("normalizedUrl"), QString());
+        row.insert(QStringLiteral("normalizedPath"), QString());
+        row.insert(QStringLiteral("assetReady"), false);
+        rows << row;
+    }
+    ItunesWindow ui(coverUrl);
+    QVERIFY2(ui.loaded(), "Main.qml failed to show");
+    QVERIFY(dynamic_cast<LocalOnlyNetworkAccessFactory *>(ui.engine.networkAccessManagerFactory()) != nullptr);
+    ui.engine.addImageProvider(ItunesPreviewStore::providerName(), new ItunesPreviewImageProvider(previews));
+    ui.bridge->setProperty("viewerFullscreenMode", 0);
+    QObject *viewer = ui.viewer;
+    QVERIFY(openItunesArtworkDialog(ui.window, ui.dialog, ui.fake, rows, QVariantMap{
+        {QStringLiteral("trackPath"), QStringLiteral("/music/Morning Tide Field.flac")},
+        {QStringLiteral("album"), QStringLiteral("Small Hours")},
+        {QStringLiteral("coverPath"), coverUrl},
+    }));
+    auto *dialogWindow = qobject_cast<QQuickWindow *>(ui.dialog);
+    QVERIFY(dialogWindow != nullptr);
+    const auto drawnThumbnails = [dialogWindow]() {
+        QList<QQuickItem *> items;
+        collectQuickItems(dialogWindow->contentItem(), &items);
+        QStringList drawn;
+        for (QQuickItem *item : std::as_const(items)) {
+            if (item->objectName() == QStringLiteral("itunesArtworkResultThumbnail")) {
+                QQuickItem *image = item->childItems().first();
+                if (image->property("status").toInt() == 1) {
+                    drawn << image->property("source").toString();
+                }
+            }
+        }
+        drawn.sort();
+        return drawn;
+    };
+    QStringList expected;
+    for (int i = 0; i < rows.size(); ++i) {
+        expected << ItunesPreviewStore::urlFor(search, i);
+    }
+    QTRY_COMPARE(drawnThumbnails(), expected);
+    std::sort(fetched.begin(), fetched.end());
+    QCOMPARE(fetched, (QList<int>{0, 1, 2}));
+
+    // Preview fetches the full-size image first, a local file.
+    QVERIFY(QMetaObject::invokeMethod(ui.dialog, "requestSuggestionPreview", Q_ARG(QVariant, 1)));
+    QTRY_COMPARE(ui.fake->property("preparedItunesArtwork").toList(), (QVariantList{1}));
+    const QString readyUrl = fixture.at(1).toMap().value(QStringLiteral("normalizedUrl")).toString();
+    updateItunesArtworkRow(ui.fake, 1, {
+        {QStringLiteral("assetReady"), true},
+        {QStringLiteral("previewSource"), readyUrl},
+        {QStringLiteral("normalizedUrl"), readyUrl},
+        {QStringLiteral("normalizedPath"), fixture.at(1).toMap().value(QStringLiteral("normalizedPath"))},
+    });
+    QTRY_VERIFY(viewer->property("albumArtViewerOpen").toBool());
+    QCOMPARE(viewer->property("albumArtViewerSource").toString(), readyUrl);
+    QQuickItem *surface = ui.surface;
+    QTRY_COMPARE(surface->property("imageStatus").toInt(), 1);
+    // Compared with the current art, and back.
+    QTRY_VERIFY(popupsSettled());
+    QTest::keyClick(ui.window, Qt::Key_Left);
+    QTRY_VERIFY(viewer->property("albumArtViewerShowsCurrentTrack").toBool());
+    QCOMPARE(viewer->property("albumArtViewerSource").toString(), coverUrl);
+    QTRY_COMPARE(surface->property("imageStatus").toInt(), 1);
+    QTest::keyClick(ui.window, Qt::Key_Right);
+    QTRY_VERIFY(!viewer->property("albumArtViewerShowsCurrentTrack").toBool());
+    QCOMPARE(viewer->property("albumArtViewerSource").toString(), readyUrl);
+    QVERIFY(clickPreviewButton(ui.window, QStringLiteral("albumArtPreviewBackButton")));
+    QTRY_VERIFY(ui.dialog->property("opened").toBool());
+    // Applied from the preview, past the question; the viewer then shows the
+    // playing track's art, which the backend replaces.
+    applyItunesCandidateFromPreview(ui.window, ui.dialog, ui.fake, viewer, 1, coverUrl, "provider previews");
 }
 
 void AlbumArtSmokeTest::itunesPreviewShowsTheSearchedAlbumsArtAfterPlaybackMovesOn() {

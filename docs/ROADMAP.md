@@ -49,5 +49,4 @@ These are open ideas, not a release schedule. Implemented features are described
 
 - Add structured telemetry counters for performance regression tracking.
 - Upgrade Rust from edition 2021 to edition 2024, with full validation.
-- Refuse network loads by the QML engine, and fetch iTunes previews in C++ ([#728](https://github.com/Tiaxi/ferrous/issues/728)).
 - Run the menu window checks under the UI capture harness's KWin ([#667](https://github.com/Tiaxi/ferrous/issues/667)).

@@ -30,9 +30,11 @@
 #include "DisplaySleepInhibitor.h"
 #include "HeapAllocator.h"
 #include "HeapTrimmer.h"
+#include "ItunesPreviewImageProvider.h"
 #include "LibraryTreeModel.h"
 #include "Localization.h"
 #include "MprisController.h"
+#include "QmlNetworkAccess.h"
 #include "QmlTypes.h"
 #include "PropertiesController.h"
 #include "TagEditorController.h"
@@ -136,8 +138,16 @@ int main(int argc, char *argv[]) {
     LibraryTreeModel libraryModel;
     TagEditorController tagEditor(&bridge);
     PropertiesController itemProperties(&bridge);
+    // The windows load nothing from the network: a refusal goes to the
+    // diagnostics log only, as a warning, from the engine's threads.
+    LocalOnlyNetworkAccessFactory localOnlyNetwork([diagnosticsQueue](const QString &message) {
+        diagnosticsQueue->post(QStringLiteral("qml"), {QStringLiteral("warning: ") + message});
+    });
     QQmlApplicationEngine engine;
+    engine.setNetworkAccessManagerFactory(&localOnlyNetwork);
     engine.addImageProvider(QStringLiteral("covers"), new CoverImageProvider);
+    engine.addImageProvider(ItunesPreviewStore::providerName(),
+                            new ItunesPreviewImageProvider(bridge.itunesArtworkPreviews()));
     registerFerrousQmlTypes();
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
     engine.rootContext()->setContextProperty(QStringLiteral("libraryModel"), &libraryModel);

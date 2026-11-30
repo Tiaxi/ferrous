@@ -5,6 +5,7 @@
 #include "CoverImageProvider.h"
 #include "DiagnosticsLog.h"
 #include "FerrousBridgeFfi.h"
+#include "ItunesPreviewImageProvider.h"
 #include "LastFmStatusText.h"
 #include "SpectrogramItem.h"
 #include "SpectrogramViewFollow.h"
@@ -96,6 +97,10 @@ constexpr quint32 kMaxAnalysisFrameBytes = 8 * 1024 * 1024;
 constexpr int kMaxDiagnosticsLines = 2000;
 constexpr int kItunesArtworkSearchRequestLimit = 50;
 constexpr int kItunesArtworkResultDisplayLimit = 40;
+// A 600 px preview is some 100 KiB: a larger answer is no preview, and the
+// store keeps at most one of each of the 40 suggestions.
+constexpr qint64 kItunesArtworkPreviewMaxBytes = 1024 * 1024;
+constexpr int kItunesArtworkPreviewTimeoutMs = 15000;
 // The farthest the library view's top edge is saved from the top of the
 // row at it, as MAX_LIBRARY_VIEW_ANCHOR_OFFSET bounds it in the bridge.
 // The rows' height follows the font size, so this only rules out nonsense.
@@ -292,14 +297,24 @@ QString normalizedItunesMatchKey(const QString &value) {
     return value.simplified().toCaseFolded();
 }
 
-QString deriveItunesPreviewUrl(const QString &artworkUrl100) {
-    QString previewUrl = artworkUrl100.trimmed();
-    if (previewUrl.isEmpty()) {
-        return {};
+// Apple's https thumbnail URL `artworkUrl100` without its user, query and
+// fragment, or nothing when it is none: the URLs fetched from it go only to
+// Apple's image CDN.
+std::optional<QUrl> itunesThumbnailUrl(const QString &artworkUrl100) {
+    QUrl url(artworkUrl100.trimmed(), QUrl::StrictMode);
+    if (!url.isValid() || url.scheme() != QStringLiteral("https")
+        || !url.host().endsWith(QStringLiteral(".mzstatic.com"))) {
+        return std::nullopt;
     }
-
-    previewUrl.replace(QStringLiteral("100x100bb"), QStringLiteral("600x600bb"));
-    return previewUrl;
+    const QString path = url.path();
+    const qsizetype lastSlash = path.lastIndexOf(QLatin1Char('/'));
+    if (!path.left(std::max<qsizetype>(0, lastSlash)).contains(QStringLiteral("/image/thumb/"))) {
+        return std::nullopt;
+    }
+    url.setUserInfo(QString());
+    url.setQuery(QString());
+    url.setFragment(QString());
+    return url;
 }
 
 QString imageFormatExtension(const QByteArray &format) {
@@ -431,27 +446,35 @@ QString BridgeClient::itunesArtworkUrl(const QString &artworkUrl100) {
     // 10000 px (100000x100000-999 answers 400). A 10000x10000-999 rendition
     // is the source image at its own size, not upscaled. The URL is fetched,
     // so only Apple's https thumbnail URLs are accepted.
-    QUrl url(artworkUrl100.trimmed(), QUrl::StrictMode);
-    if (!url.isValid() || url.scheme() != QStringLiteral("https")
-        || !url.host().endsWith(QStringLiteral(".mzstatic.com"))) {
+    std::optional<QUrl> thumbnail = itunesThumbnailUrl(artworkUrl100);
+    if (!thumbnail) {
         return {};
     }
+    QUrl url = *thumbnail;
     const QString path = url.path();
-    const int lastSlash = path.lastIndexOf(QLatin1Char('/'));
-    const QString sourcePath = path.left(std::max(0, lastSlash));
-    if (!sourcePath.contains(QStringLiteral("/image/thumb/"))) {
-        return {};
-    }
+    const QString sourcePath = path.left(path.lastIndexOf(QLatin1Char('/')));
     // PNG sources stay lossless; JPEG, TIFF and other sources come as JPEG.
     const QString sourceSegment = sourcePath.mid(sourcePath.lastIndexOf(QLatin1Char('/')) + 1);
     const bool pngSource =
         QFileInfo(sourceSegment).suffix().compare(QStringLiteral("png"), Qt::CaseInsensitive) == 0;
-    url.setUserInfo(QString());
-    url.setQuery(QString());
-    url.setFragment(QString());
     url.setPath(sourcePath + QStringLiteral("/10000x10000-999.")
                 + (pngSource ? QStringLiteral("png") : QStringLiteral("jpg")));
     return url.toString(QUrl::FullyEncoded);
+}
+
+QString BridgeClient::itunesArtworkPreviewUrl(const QString &artworkUrl100) {
+    // The rendition the 100 px thumbnail names, 600 px instead: the same
+    // URL check as the full-size image's, as it is fetched too.
+    std::optional<QUrl> url = itunesThumbnailUrl(artworkUrl100);
+    if (!url) {
+        return {};
+    }
+    const QString path = url->path();
+    const qsizetype nameStart = path.lastIndexOf(QLatin1Char('/')) + 1;
+    QString name = path.mid(nameStart);
+    name.replace(QStringLiteral("100x100bb"), QStringLiteral("600x600bb"));
+    url->setPath(path.left(nameStart) + name);
+    return url->toString(QUrl::FullyEncoded);
 }
 
 BridgeClient::ItunesArtworkAssetJobResult BridgeClient::processItunesArtworkAssetPayload(
@@ -697,6 +720,15 @@ BridgeClient::BridgeClient(std::shared_ptr<DiagnosticsLog::LineQueue> diagnostic
     reloadDiagnosticsFromDisk();
     logDiagnostic(QStringLiteral("ui"), QStringLiteral("BridgeClient started"));
 
+    // The engine asks for a preview on its own threads; the store posts the
+    // request here, and the destructor unsets it before this object goes.
+    m_itunesArtworkPreviews = std::make_shared<ItunesPreviewStore>();
+    m_itunesArtworkPreviews->setFetch([this](quint64 generation, int index) {
+        QMetaObject::invokeMethod(
+            this, [this, generation, index]() { fetchItunesArtworkPreview(generation, index); },
+            Qt::QueuedConnection);
+    });
+
     m_snapshotNotifyTimer.setSingleShot(true);
     m_snapshotNotifyTimer.setInterval(readEnvMillis("FERROUS_UI_SNAPSHOT_NOTIFY_MS", 33));
     connect(&m_snapshotNotifyTimer, &QTimer::timeout, this, [this]() {
@@ -841,7 +873,10 @@ BridgeClient::~BridgeClient() {
     m_uiStallWatchdogTimer.stop();
     m_globalSearchDebounceTimer.stop();
     m_searchApplyDispatchTimer.stop();
+    m_itunesArtworkPreviews->setFetch({});
     cancelItunesArtworkRequests();
+    // The engine's waiters for previews get none, if it is still there.
+    m_itunesArtworkPreviews->reset(++m_itunesArtworkGeneration);
     resetItunesArtworkTempDir();
     shutdownBridgeGracefully();
     stopSearchApplyWorker();
@@ -1035,6 +1070,7 @@ int BridgeClient::queuePathFirstIndex(const QString &path) const {
 void BridgeClient::cancelItunesArtworkRequests() {
     const auto replies = m_itunesArtworkReplies.values();
     m_itunesArtworkReplies.clear();
+    m_itunesArtworkPreviewsFetched.clear();
     for (QNetworkReply *reply : replies) {
         if (!reply) {
             continue;
@@ -1042,6 +1078,63 @@ void BridgeClient::cancelItunesArtworkRequests() {
         reply->abort();
         reply->deleteLater();
     }
+}
+
+std::shared_ptr<ItunesPreviewStore> BridgeClient::itunesArtworkPreviews() const {
+    return m_itunesArtworkPreviews;
+}
+
+void BridgeClient::fetchItunesArtworkPreview(quint64 generation, int index) {
+    if (generation != m_itunesArtworkGeneration || m_itunesArtworkPreviewsFetched.contains(index)) {
+        return;
+    }
+    const QString url = index >= 0 && index < m_itunesArtworkCandidates.size()
+        ? m_itunesArtworkCandidates[index].previewUrl : QString();
+    if (url.isEmpty()) {
+        m_itunesArtworkPreviews->deliver(generation, index, {});
+        return;
+    }
+    m_itunesArtworkPreviewsFetched.insert(index);
+    QNetworkRequest request{QUrl(url)};
+    request.setTransferTimeout(kItunesArtworkPreviewTimeoutMs);
+    // Checked as Apple's thumbnail URL: a redirect stays on its host.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+    auto *reply = m_itunesArtworkNetwork->get(request);
+    m_itunesArtworkReplies.insert(reply);
+    // Qt reads no more than one byte past the cap, however fast the bytes
+    // come, and the reply is dropped once they pass it, also without a
+    // length.
+    reply->setReadBufferSize(kItunesArtworkPreviewMaxBytes + 1);
+    const auto abortWhenTooLarge = [reply](qint64 received, qint64 total) {
+        if (received > kItunesArtworkPreviewMaxBytes || total > kItunesArtworkPreviewMaxBytes) {
+            reply->abort();
+        }
+    };
+    connect(reply, &QNetworkReply::downloadProgress, this, abortWhenTooLarge);
+    connect(reply, &QNetworkReply::readyRead, this,
+            [reply, abortWhenTooLarge]() { abortWhenTooLarge(reply->bytesAvailable(), -1); });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, generation, index]() {
+        reply->deleteLater();
+        // Not when it was cancelled with its search.
+        if (!m_itunesArtworkReplies.remove(reply) || generation != m_itunesArtworkGeneration) {
+            return;
+        }
+        QByteArray bytes;
+        if (reply->error() == QNetworkReply::NoError && reply->bytesAvailable() <= kItunesArtworkPreviewMaxBytes) {
+            bytes = reply->readAll();
+        }
+        if (bytes.isEmpty()) {
+            // The row shows no preview, and the engine asks again for one
+            // that it shows anew.
+            m_itunesArtworkPreviewsFetched.remove(index);
+            logDebug(QStringLiteral("itunes"),
+                     QStringLiteral("The preview of suggestion %1 couldn't be loaded: %2")
+                         .arg(index)
+                         .arg(reply->error() == QNetworkReply::NoError ? QStringLiteral("too large or empty")
+                                                                       : reply->errorString()));
+        }
+        m_itunesArtworkPreviews->deliver(generation, index, bytes);
+    });
 }
 
 void BridgeClient::startItunesArtworkAssetDownload(int candidateIndex) {
@@ -1082,7 +1175,7 @@ void BridgeClient::startItunesArtworkAssetDownload(int candidateIndex) {
     const QString tempDirPath = m_itunesArtworkTempDir ? m_itunesArtworkTempDir->path() : QString();
     QNetworkRequest request{QUrl(trimmedUrl)};
     request.setTransferTimeout(30000);
-    auto *reply = m_itunesArtworkNetwork.get(request);
+    auto *reply = m_itunesArtworkNetwork->get(request);
     m_itunesArtworkReplies.insert(reply);
 
     connect(reply, &QNetworkReply::finished, this, [this, reply, generation, candidateIndex, tempDirPath]() {
@@ -4152,6 +4245,7 @@ void BridgeClient::searchCurrentTrackArtworkSuggestions() {
 
     cancelItunesArtworkRequests();
     m_itunesArtworkGeneration++;
+    m_itunesArtworkPreviews->reset(m_itunesArtworkGeneration);
     captureItunesArtworkTargetIdentity(m_itunesArtworkGeneration);
     m_itunesArtworkCandidates.clear();
     m_itunesArtworkResults.clear();
@@ -4254,7 +4348,7 @@ void BridgeClient::searchCurrentTrackArtworkSuggestions() {
             candidate.albumTitle = obj.value(QStringLiteral("collectionName")).toString().trimmed();
             candidate.artistName = obj.value(QStringLiteral("artistName")).toString().trimmed();
             candidate.collectionUrl = obj.value(QStringLiteral("collectionViewUrl")).toString().trimmed();
-            candidate.previewUrl = deriveItunesPreviewUrl(artworkUrl100);
+            candidate.previewUrl = itunesArtworkPreviewUrl(artworkUrl100);
             candidate.assetUrl = assetUrl;
             const QByteArray candidateAlbumUtf8 = candidate.albumTitle.toUtf8();
             const QByteArray candidateArtistUtf8 = candidate.artistName.toUtf8();
@@ -4272,7 +4366,7 @@ void BridgeClient::searchCurrentTrackArtworkSuggestions() {
         }
     };
 
-    auto finalizeSearch = [this, aggregation]() {
+    auto finalizeSearch = [this, aggregation, generation]() {
         std::stable_sort(
             aggregation->candidates.begin(),
             aggregation->candidates.end(),
@@ -4310,7 +4404,10 @@ void BridgeClient::searchCurrentTrackArtworkSuggestions() {
             row.insert(QStringLiteral("albumTitle"), candidate.albumTitle);
             row.insert(QStringLiteral("artistName"), candidate.artistName);
             row.insert(QStringLiteral("collectionUrl"), candidate.collectionUrl);
-            row.insert(QStringLiteral("previewSource"), candidate.previewUrl);
+            // Fetched here when the engine shows it: the engine loads
+            // nothing from the network.
+            row.insert(QStringLiteral("previewSource"),
+                       candidate.previewUrl.isEmpty() ? QString() : ItunesPreviewStore::urlFor(generation, i));
             row.insert(QStringLiteral("normalizedPath"), QString());
             row.insert(QStringLiteral("normalizedUrl"), QString());
             row.insert(QStringLiteral("downloadPath"), QString());
@@ -4349,7 +4446,7 @@ void BridgeClient::searchCurrentTrackArtworkSuggestions() {
 
         QNetworkRequest request(url);
         request.setTransferTimeout(30000);
-        auto *reply = m_itunesArtworkNetwork.get(request);
+        auto *reply = m_itunesArtworkNetwork->get(request);
         m_itunesArtworkReplies.insert(reply);
 
         connect(reply, &QNetworkReply::finished, this, [this, reply, generation, aggregation, finalizeSearch, artistId, albumPreviewStrings, addAlbumResults]() {
@@ -4391,7 +4488,7 @@ void BridgeClient::searchCurrentTrackArtworkSuggestions() {
 
         QNetworkRequest request(url);
         request.setTransferTimeout(30000);
-        auto *reply = m_itunesArtworkNetwork.get(request);
+        auto *reply = m_itunesArtworkNetwork->get(request);
         m_itunesArtworkReplies.insert(reply);
 
         connect(reply, &QNetworkReply::finished, this, [this, reply, generation, album, artist, aggregation, finalizeSearch, searchTerm, albumPreviewStrings, addAlbumResults, dispatchArtistLookup]() {
@@ -4444,6 +4541,7 @@ void BridgeClient::searchCurrentTrackArtworkSuggestions() {
 void BridgeClient::clearItunesArtworkSuggestions() {
     cancelItunesArtworkRequests();
     m_itunesArtworkGeneration++;
+    m_itunesArtworkPreviews->reset(m_itunesArtworkGeneration);
     m_itunesArtworkTarget.clear();
     m_itunesArtworkCandidates.clear();
     m_itunesArtworkResults.clear();

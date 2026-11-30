@@ -5,9 +5,16 @@
 #include <QBuffer>
 #include <QDirIterator>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QNetworkRequest>
 #include <QQmlNetworkAccessManagerFactory>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTextDocument>
+
+#include "../src/CoverImageProvider.h"
+#include "../src/ItunesPreviewImageProvider.h"
+#include "../src/QmlNetworkAccess.h"
 
 // Text from outside the app, such as tags, file names and answers from the
 // network, shows as it is: never as markup, which could also load an image.
@@ -31,6 +38,10 @@ private slots:
     void everyTextItemStatesASafeFormat();
     void theFormatCheckFindsAnUnsafeItem_data();
     void theFormatCheckFindsAnUnsafeItem();
+    void theEngineLoadsNothingFromTheNetwork_data();
+    void theEngineLoadsNothingFromTheNetwork();
+    void theClosedEngineStillReadsWhatIsLocal();
+    void theAppsWindowLoadsNothingFromTheNetwork();
 };
 
 namespace {
@@ -917,6 +928,233 @@ void PlainTextSmokeTest::theFormatCheckFindsAnUnsafeItem() {
     QFETCH(QString, source);
     QFETCH(bool, safe);
     QCOMPARE(scanTextItems(source, QStringLiteral("Sample.qml")).problems.isEmpty(), safe);
+}
+
+namespace {
+
+// An HTTP server on this machine that records each request's path and
+// answers 404: what a loader of the engine asks the network for.
+class LocalHttpServer final : public QObject {
+public:
+    LocalHttpServer() {
+        connect(&m_server, &QTcpServer::newConnection, this, [this]() {
+            while (QTcpSocket *socket = m_server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket]() {
+                    m_pending[socket] += socket->readAll();
+                    const QByteArray &received = m_pending[socket];
+                    if (!received.contains("\r\n\r\n")) {
+                        return;
+                    }
+                    const QList<QByteArray> requestLine = received.left(received.indexOf("\r\n")).split(' ');
+                    if (requestLine.size() >= 2) {
+                        m_paths << QString::fromLatin1(requestLine[1]);
+                    }
+                    m_pending.remove(socket);
+                    socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+    }
+    bool listen() { return m_server.listen(QHostAddress::LocalHost); }
+    QString url(const QString &path) const {
+        return QStringLiteral("http://127.0.0.1:%1%2").arg(m_server.serverPort()).arg(path);
+    }
+    const QStringList &paths() const { return m_paths; }
+
+private:
+    QTcpServer m_server;
+    QHash<QTcpSocket *, QByteArray> m_pending;
+    QStringList m_paths;
+};
+
+// The engine's refusals, which it logs from its own threads.
+struct Refusals {
+    LocalOnlyNetworkAccessFactory factory{[this](const QString &message) {
+        QMutexLocker locker(&mutex);
+        messages << message;
+    }};
+    bool contains(const QString &url) {
+        QMutexLocker locker(&mutex);
+        return messages.contains(LocalOnlyNetworkAccessFactory::refusalMessage(QUrl(url)));
+    }
+    QStringList all() {
+        QMutexLocker locker(&mutex);
+        return messages;
+    }
+    QMutex mutex;
+    QStringList messages;
+};
+
+// Requests go straight to the server, whatever proxy the environment names.
+auto withoutProxy() {
+    const QNetworkProxy proxy = QNetworkProxy::applicationProxy();
+    QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+    return qScopeGuard([proxy]() { QNetworkProxy::setApplicationProxy(proxy); });
+}
+
+} // namespace
+
+// Each loader of the engine asks the network for its URL, which the local
+// server shows; with the app's network access, none does, and the engine
+// logs each refusal. A style control's own label is among them: the guard
+// of everyTextItemStatesASafeFormat can't see it.
+void PlainTextSmokeTest::theEngineLoadsNothingFromTheNetwork_data() {
+    QTest::addColumn<QString>("source");
+    const QString img = QStringLiteral("text: '<img src=\"%1\">x'");
+    QTest::newRow("image") << QStringLiteral("import QtQuick\nImage { source: '%1' }");
+    QTest::newRow("asynchronous image") << QStringLiteral("import QtQuick\nImage { asynchronous: true; source: '%1' }");
+    QTest::newRow("animated image") << QStringLiteral("import QtQuick\nAnimatedImage { source: '%1' }");
+    QTest::newRow("border image") << QStringLiteral("import QtQuick\nBorderImage { source: '%1' }");
+    QTest::newRow("auto text") << QStringLiteral("import QtQuick\nText { %1 }").arg(img);
+    QTest::newRow("rich text") << QStringLiteral("import QtQuick\nText { textFormat: Text.RichText; %1 }").arg(img);
+    QTest::newRow("styled text") << QStringLiteral("import QtQuick\nText { textFormat: Text.StyledText; %1 }").arg(img);
+    QTest::newRow("text edit")
+        << QStringLiteral("import QtQuick\nTextEdit { textFormat: TextEdit.RichText; %1 }").arg(img);
+    QTest::newRow("style label") << QStringLiteral("import QtQuick.Controls\nLabel { %1 }").arg(img);
+    QTest::newRow("style check box") << QStringLiteral("import QtQuick.Controls\nCheckBox { %1 }").arg(img);
+    QTest::newRow("style menu item") << QStringLiteral("import QtQuick.Controls\nMenuItem { %1 }").arg(img);
+    QTest::newRow("kirigami icon")
+        << QStringLiteral("import QtQuick\nimport org.kde.kirigami as Kirigami\nWindow { visible: true; "
+                          "Kirigami.Icon { width: 16; height: 16; source: '%1' } }");
+    QTest::newRow("font loader") << QStringLiteral("import QtQuick\nFontLoader { source: '%1' }");
+    QTest::newRow("loader") << QStringLiteral("import QtQuick\nLoader { source: '%1' }");
+    QTest::newRow("xml http request")
+        << QStringLiteral("import QtQuick\nItem { Component.onCompleted: { const r = new XMLHttpRequest(); "
+                          "r.open('GET', '%1'); r.send() } }");
+}
+
+void PlainTextSmokeTest::theEngineLoadsNothingFromTheNetwork() {
+    QFETCH(QString, source);
+    const auto proxy = withoutProxy();
+    LocalHttpServer server;
+    QVERIFY(server.listen());
+    const QString row = QString::fromLatin1(QTest::currentDataTag()).replace(QLatin1Char(' '), QLatin1Char('-'));
+    for (const bool closed : {false, true}) {
+        const QString path = QStringLiteral("/%1/%2.png").arg(row, closed ? QStringLiteral("closed")
+                                                                          : QStringLiteral("open"));
+        const QString url = server.url(path);
+        Refusals refusals;
+        QQmlEngine engine;
+        if (closed) {
+            engine.setNetworkAccessManagerFactory(&refusals.factory);
+        }
+        QString error;
+        const std::unique_ptr<QObject> object(
+            createQmlObjectFromSource(engine, source.arg(url).toUtf8(), QUrl(), &error));
+        QVERIFY2(object != nullptr, qPrintable(error));
+        if (!closed) {
+            // The control: without the app's network access, it asks.
+            QTRY_VERIFY2(server.paths().contains(path), qPrintable(server.paths().join(QLatin1Char(' '))));
+            continue;
+        }
+        QTRY_VERIFY2(refusals.contains(url), qPrintable(refusals.all().join(QLatin1Char('\n'))));
+        // Long enough for a request that had been made to reach the server.
+        QTest::qWait(200);
+        QVERIFY2(!server.paths().contains(path), qPrintable(path));
+    }
+    // The loaders' own warnings of the 404 and the refusal.
+    clearCapturedMessages();
+}
+
+// With the app's network access, the engine reads files, Qt resources,
+// data: URLs and the app's image providers, and refuses nothing.
+void PlainTextSmokeTest::theClosedEngineStillReadsWhatIsLocal() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString cover = writeCover(dir);
+    QVERIFY(!cover.isEmpty());
+    const QString coverPath = QUrl(cover).toLocalFile();
+    QByteArray png;
+    {
+        QBuffer buffer(&png);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QImage image(8, 8, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(&buffer, "PNG"));
+    }
+    const QString qmlPath = dir.filePath(QStringLiteral("Local.qml"));
+    {
+        QFile qml(qmlPath);
+        QVERIFY(qml.open(QIODevice::WriteOnly));
+        qml.write("import QtQuick\nItem { objectName: 'local' }\n");
+    }
+    auto previews = std::make_shared<ItunesPreviewStore>();
+    previews->reset(7);
+    // As BridgeClient does: the preview, from the GUI thread.
+    previews->setFetch([store = std::weak_ptr<ItunesPreviewStore>(previews), png](quint64 generation, int index) {
+        QMetaObject::invokeMethod(
+            QCoreApplication::instance(),
+            [store, png, generation, index]() {
+                if (const auto previews = store.lock()) {
+                    previews->deliver(generation, index, png);
+                }
+            },
+            Qt::QueuedConnection);
+    });
+
+    Refusals refusals;
+    QQmlEngine engine;
+    engine.setNetworkAccessManagerFactory(&refusals.factory);
+    engine.addImageProvider(QStringLiteral("covers"), new CoverImageProvider);
+    engine.addImageProvider(ItunesPreviewStore::providerName(), new ItunesPreviewImageProvider(previews));
+    const QStringList sources{
+        cover,
+        QStringLiteral("qrc:/icons/hicolor/48x48/apps/ferrous.svg"),
+        QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64()),
+        CoverImageProvider::urlForPath(coverPath),
+        ItunesPreviewStore::urlFor(7, 3),
+    };
+    for (const QString &url : sources) {
+        for (const bool asynchronous : {false, true}) {
+            QString error;
+            const QByteArray source =
+                QStringLiteral("import QtQuick\nImage { asynchronous: %1; cache: false; source: '%2' }")
+                    .arg(asynchronous ? QStringLiteral("true") : QStringLiteral("false"), url)
+                    .toUtf8();
+            const std::unique_ptr<QObject> image(createQmlObjectFromSource(engine, source, QUrl(), &error));
+            QVERIFY2(image != nullptr, qPrintable(error));
+            QTRY_VERIFY2(image->property("status").toInt() == 1, qPrintable(url.left(80)));
+            QVERIFY(image->property("implicitWidth").toReal() > 0);
+        }
+    }
+    // A component from a file, and rich text with a local image.
+    QString error;
+    const QByteArray loaderSource =
+        QStringLiteral("import QtQuick\nLoader { source: '%1' }").arg(QUrl::fromLocalFile(qmlPath).toString()).toUtf8();
+    const std::unique_ptr<QObject> loader(createQmlObjectFromSource(engine, loaderSource, QUrl(), &error));
+    QVERIFY2(loader != nullptr, qPrintable(error));
+    QTRY_COMPARE(loader->property("status").toInt(), 1);
+    const QByteArray textSource =
+        QStringLiteral("import QtQuick\nText { textFormat: Text.RichText; text: '<img src=\"%1\">' }").arg(cover).toUtf8();
+    const std::unique_ptr<QObject> text(createQmlObjectFromSource(engine, textSource, QUrl(), &error));
+    QVERIFY2(text != nullptr, qPrintable(error));
+    QTRY_VERIFY(text->property("implicitWidth").toReal() >= 16);
+    QVERIFY2(refusals.all().isEmpty(), qPrintable(refusals.all().join(QLatin1Char('\n'))));
+}
+
+// The tests' main windows have the app's network access (TestMainWindow.h),
+// so every smoke test of them runs with the engine closed, as the app's is
+// (main.cpp): a remote image in one is refused.
+void PlainTextSmokeTest::theAppsWindowLoadsNothingFromTheNetwork() {
+    const auto proxy = withoutProxy();
+    LocalHttpServer server;
+    QVERIFY(server.listen());
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadMainWindowShown(engine, libraryModel);
+    QVERIFY(window != nullptr);
+    QVERIFY(dynamic_cast<LocalOnlyNetworkAccessFactory *>(engine.networkAccessManagerFactory()) != nullptr);
+    QString error;
+    const QByteArray source =
+        QStringLiteral("import QtQuick\nImage { source: '%1' }").arg(server.url(QStringLiteral("/window.png"))).toUtf8();
+    const std::unique_ptr<QObject> image(createQmlObjectFromSource(engine, source, QUrl(), &error));
+    QVERIFY2(image != nullptr, qPrintable(error));
+    QTRY_COMPARE(image->property("status").toInt(), 3);
+    QTest::qWait(200);
+    QVERIFY(server.paths().isEmpty());
+    clearCapturedMessages();
 }
 
 std::unique_ptr<QmlSmokeTest> makePlainTextSmokeTest(const QString &userDirectoriesParent) {

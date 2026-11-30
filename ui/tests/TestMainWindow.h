@@ -17,6 +17,7 @@
 #include <initializer_list>
 
 #include "../src/LibraryTreeModel.h"
+#include "../src/QmlNetworkAccess.h"
 #include "TestPlatform.h"
 
 // Loading the main window from the QML sources, with its fallback bridge,
@@ -55,10 +56,17 @@ struct MainWindowOptions {
 };
 
 // Main.qml, shown, at the options' size, and active unless they say not,
-// with the pointer off it. Null when it failed to load or to show.
+// with the pointer off it. Null when it failed to load or to show. Its
+// engine loads nothing from the network, as the app's, unless the test has
+// given it a network of its own.
 inline QQuickWindow *loadMainWindow(QQmlApplicationEngine &engine, LibraryTreeModel &libraryModel,
                                     const MainWindowOptions &options = {}) {
     movePointerOffTheWindows();
+    if (engine.networkAccessManagerFactory() == nullptr) {
+        // Outlives every engine: the engines ask it from their own threads.
+        static LocalOnlyNetworkAccessFactory localOnlyNetwork;
+        engine.setNetworkAccessManagerFactory(&localOnlyNetwork);
+    }
     QQmlContext *context = engine.rootContext();
     context->setContextProperty(QStringLiteral("libraryModel"), &libraryModel);
     context->setContextProperty(QStringLiteral("appVersion"), options.appVersion);
