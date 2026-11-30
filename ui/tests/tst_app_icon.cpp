@@ -594,6 +594,8 @@ private slots:
     void desktopFileNamesTheIcon();
     void commentsDescribeTheDrawingNotItsHistory_data() { addDrawingRows(); }
     void commentsDescribeTheDrawingNotItsHistory();
+    void contentSniffingFindsAnSvg_data() { addDrawingRows(); }
+    void contentSniffingFindsAnSvg();
 };
 
 void AppIconTest::everySizeIsBuiltIn_data() {
@@ -1449,6 +1451,18 @@ void AppIconTest::commentsDescribeTheDrawingNotItsHistory() {
     static const QRegularExpression history(QStringLiteral("#373|hill climb|\\bH[0-9]+\\b"));
     const QRegularExpressionMatch match = history.match(comment);
     QVERIFY2(!match.hasMatch(), qPrintable(match.captured(0)));
+}
+
+// Tools that tell an image's format from its first bytes find the drawing an
+// SVG: shared-mime-info looks for "<svg" starting in the first 256 bytes, as do
+// gdk-pixbuf, Flatpak's icon check when it exports the app's icons, and the
+// GTK desktops that show them. The drawing's comment goes inside the svg
+// element, where its length cannot push the tag past them.
+void AppIconTest::contentSniffingFindsAnSvg() {
+    QFETCH(Drawing, drawing);
+    const QByteArray source = contentsOf(drawing.path);
+    const qsizetype tag = source.indexOf("<svg");
+    QVERIFY2(tag >= 0 && tag <= 256, qPrintable(QString::number(tag)));
 }
 
 int main(int argc, char **argv) {
