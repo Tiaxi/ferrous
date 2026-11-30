@@ -92,6 +92,40 @@ Menu {
         }
     }
 
+    // A menu window on Wayland is where the compositor puts it, and Qt
+    // learns where only from the compositor's answer, after the window has
+    // shown. Until then Qt has the window where it last showed, or at
+    // (0, 0) the first time, which is the main window's top left on
+    // Wayland, and maps the pointer into it there. The release of the click that opened a menu of the menu bar,
+    // and the pointer's entering, were taken as the pointer over the
+    // menu's first rows: the menu opened with a row highlighted, as if
+    // opened from the keyboard, as did a context menu opened near the
+    // window's top left or inside the last one's place (#900).
+    //
+    // So the window is moved, before it shows, to where Qt asks the
+    // compositor to put it: under the item it opens at, from the item's
+    // bottom left (the menu bar's title, or the point a context menu opens
+    // at), or beside the item of a submenu, from the item's top right;
+    // mirrored, from the other side. Near a screen's edge the compositor
+    // may move it, and Qt then takes its place from the answer, as before.
+    // Elsewhere Qt places the window itself.
+    function placeWindow(window) {
+        const item = root.parent
+        if (!Qt.platform.pluginName.startsWith("wayland") || item === null || item.Window.window === null)
+            return
+        const submenu = item.subMenu === root
+        const mirrored = Qt.application.layoutDirection === Qt.RightToLeft
+        const corner = submenu
+            ? item.mapToGlobal(mirrored ? 0 : item.width, 0)
+            : item.mapToGlobal(mirrored ? item.width : 0, item.height)
+        const x = Math.round(mirrored ? corner.x - window.width : corner.x)
+        const y = Math.round(corner.y)
+        if (window.x !== x)
+            window.x = x
+        if (window.y !== y)
+            window.y = y
+    }
+
     function showWithWindow() {
         // The item that holds the menu, which Qt shows next.
         const menuItem = root.contentItem.parent
@@ -102,6 +136,8 @@ Menu {
             if (item && item.contentItem)
                 item.contentItem.ensurePolished()
         }
+        // At the menu's size as its rows are laid out.
+        root.placeWindow(root.contentItem.Window.window)
     }
 
     // Whether an item of the menu has both a check mark and a glyph, found
