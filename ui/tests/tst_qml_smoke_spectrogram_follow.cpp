@@ -45,6 +45,7 @@ private slots:
     void followPlayheadReattachesAtOnce_data();
     void followPlayheadReattachesAtOnce();
     void followPlayheadMovesThePlayheadWithTheColumns();
+    void followPlayheadAtTheHoldThresholdKeepsTheBandWithThePlot();
     void movedViewKeepsWhatItShowsWhileItsColumnsCome();
     void staleChunksAfterFastPansAreDiscarded();
     void secondRefillKeepsTheColumnsTheFirstDrew();
@@ -1350,6 +1351,104 @@ void SpectrogramFollowSmokeTest::followPlayheadMovesThePlayheadWithTheColumns() 
     QCOMPARE(landed.playhead.left(), static_cast<double>(columnAt(positionOf(item)) - sought));
     QVERIFY(landed.readout != followed.readout);
     QVERIFY(landed.timeScale != followed.timeScale);
+    delete node;
+}
+
+// Follow Playhead from a view moved back by about half a view, while it
+// plays: until the new view's rasterization lands, the canvas before shows
+// aligned to the new view while at least half of it stays on screen, and
+// else the frame before is held. Which, depends on where the playhead is in
+// the frame. The seek bar's band, published on the GUI thread before the
+// frame, and the frame's paint each read the clock for it: a frame whose
+// playhead crossed a column between the two reads showed the band at the
+// new view and the plot at the view before (#896). The paint draws the
+// frame at the time its range was published for.
+void SpectrogramFollowSmokeTest::followPlayheadAtTheHoldThresholdKeepsTheBandWithThePlot() {
+    QQuickWindow window;
+    window.resize(400, 100);
+    presentWithoutDrawing(window);
+    SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
+    TestTime time;
+    prepare(item, time, 60.0);
+    QSGNode *node = paintSettled(item, nullptr);
+    // Back by 120 columns, of the 400 the view shows.
+    middleDrag(item, 100.0, 220.0);
+    QVERIFY(item.detached());
+    QCoreApplication::processEvents();
+    node = paintSettled(item, node);
+    QVERIFY(!spectrogramRasterPending(item));
+    const auto moved = std::make_pair(item.visibleStartSeconds(), item.visibleEndSeconds());
+
+    item.followPlayhead();
+    QCoreApplication::processEvents();
+    QVERIFY(!item.detached());
+    // Whether a frame `seconds` from now holds the frame before: not at
+    // once, and once the playhead has gone on by as many columns again.
+    const auto holdsIn = [&item](double seconds) {
+        QMutexLocker lock(&item.m_stateMutex);
+        bool holds = false;
+        item.nextFrameRangeLocked(
+            item.m_now() + std::chrono::nanoseconds(std::llround(seconds * 1e9)), &holds);
+        return holds;
+    };
+    QVERIFY(!holdsIn(0.0));
+    QVERIFY(holdsIn(2.0));
+    double before = 0.0;
+    double after = 2.0;
+    while (after - before > 1e-5) {
+        const double middle = (before + after) / 2.0;
+        (holdsIn(middle) ? after : before) = middle;
+    }
+
+    // Frames of the window, as it draws them: the frame's range is
+    // published before its sync (afterAnimating), and the paint comes a
+    // moment later. The first frame begins just before the playhead
+    // crosses the column, and is synchronized just after it; the frames
+    // after it go on until the new view's canvas has landed.
+    time.advance(before);
+    // Within the pixel the plot's scroll waits on (scrolledPixel), a column
+    // at this zoom.
+    const double pixel = 1.0 / kColumnsPerSecond + 1e-9;
+    for (int frame = 0; frame < 6; ++frame) {
+        Q_EMIT window.afterAnimating();
+        time.advance(frame == 0 ? after - before : 0.002);
+        node = item.updatePaintNode(node, nullptr);
+        Q_EMIT window.afterSynchronizing();
+        std::pair<double, double> drawn;
+        {
+            QMutexLocker lock(&item.m_stateMutex);
+            drawn = item.m_drawnRange;
+        }
+        const std::pair<double, double> band{item.visibleStartSeconds(), item.visibleEndSeconds()};
+        QVERIFY2(std::abs(band.first - drawn.first) <= pixel
+                && std::abs(band.second - drawn.second) <= pixel,
+            qPrintable(QStringLiteral("frame %1: the band shows %2-%3 s, the plot %4-%5 s")
+                .arg(frame).arg(band.first, 0, 'f', 4).arg(band.second, 0, 'f', 4)
+                .arg(drawn.first, 0, 'f', 4).arg(drawn.second, 0, 'f', 4)));
+        if (frame == 0) {
+            // The frame it was asked for shows the view that follows the
+            // playhead, over the canvas before, whose rasterization lands
+            // for a later frame.
+            QVERIFY(std::abs(band.first - moved.first) > 1.0);
+            QVERIFY(spectrogramRasterPending(item));
+            QVERIFY(QTest::qWaitFor([&item]() { return !spectrogramRasterPending(item); }, 5000));
+        }
+        time.advance(1.0 / 60.0 - 0.002);
+    }
+
+    // A frame that did not paint the item keeps its time from a paint
+    // after it, such as a grab's, which draws at its own.
+    Q_EMIT window.afterAnimating();
+    Q_EMIT window.afterSynchronizing();
+    time.advance(1.0);
+    node = item.updatePaintNode(node, nullptr);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        const auto now = item.nextFrameRangeLocked(item.m_now());
+        QVERIFY2(std::abs(item.m_drawnRange.first - now.first) <= pixel,
+            qPrintable(QStringLiteral("drawn from %1 s at a time that shows %2 s")
+                .arg(item.m_drawnRange.first).arg(now.first)));
+    }
     delete node;
 }
 

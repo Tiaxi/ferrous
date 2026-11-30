@@ -1306,8 +1306,14 @@ private:
     std::pair<double, double> previewRangeLocked(
         double anchorSeconds, double anchorX, double pixelsPerSecond) const;
     // Follows visibleStartSeconds and visibleEndSeconds on the GUI thread,
-    // before each frame of the window and as the view follows again.
-    void publishVisibleRange();
+    // before each frame of the window and as the view follows again, for a
+    // frame at `now`.
+    void publishVisibleRange(std::chrono::steady_clock::time_point now);
+    void publishVisibleRange() { publishVisibleRange(m_now()); }
+    // On the GUI thread, before each frame of the window is synchronized:
+    // reads the frame's time once (m_frameNow), and publishes the range the
+    // frame shows at that time, which its paint then draws.
+    void prepareFrame();
     void releaseStorageLocked();
     // What a data chunk could change of a frame besides its columns.
     struct ShownDataState {
@@ -1500,6 +1506,7 @@ private:
     quint64 m_sceneGraphGeneration{0};
     QMetaObject::Connection m_animationTickConnection;
     QMetaObject::Connection m_frameRangeConnection;
+    QMetaObject::Connection m_frameSyncedConnection;
     QMetaObject::Connection m_windowVisibilityConnection;
     QPointer<WindowPresence> m_windowPresence;
     QMetaObject::Connection m_windowPresenceConnection;
@@ -1568,6 +1575,13 @@ private:
     // Now on the clock playback is stamped with; tests set their own.
     std::function<std::chrono::steady_clock::time_point()> m_now{
         &std::chrono::steady_clock::now};
+    // The time of the frame the window is about to synchronize, as
+    // prepareFrame read it and published the frame's range for: its paint
+    // draws the frame at that time, so that what it decides from the clock,
+    // such as whether a jump holds the frame before, is what the range
+    // shows. Until the frame's sync ends; without it, as for a paint
+    // outside a window's frame, the paint reads the clock itself.
+    std::optional<std::chrono::steady_clock::time_point> m_frameNow;
     QMetaObject::Connection m_clockConnection;
     // A copy of the clock's state, which the render thread evaluates.
     PlaybackClockState m_clockState;
