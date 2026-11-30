@@ -674,7 +674,7 @@ SEAM_FLOOR = (4.0, 0.5)  # a side's windows always agree within this much (of lu
 SEAM_SPAN = 0.7  # a seam steps in this share of its lane's bands: of its height (a vertical one) or width
 SEAM_HOLD = 0.5  # an edge followed from frame to frame stays that edge while it steps in this share (hysteresis:
 # a plot edge whose share wavers around SEAM_SPAN, as a scrolling one mid-fade does, is not new each time it rises)
-SEAM_HOLD_MOVE = 4  # px: and while under SEAM_SPAN, within this of where it was (no weak edge relays one to a seam)
+SEAM_HOLD_MOVE = 4  # px: a frame-to-frame link to or from an edge under SEAM_SPAN spans at most this (not SEAM_MOVE)
 SEAM_MOVE = 8  # px: an edge this near one of the same kind in the frame before (or after) is that edge moving
 SEAM_SHIFT = 0.25  # content_shift: the share of the difference a shift may leave
 SEAM_SIDE, SEAM_BLANK = 8, 0.8  # a side of an edge is blank where this share of its SEAM_SIDE px is one level (±3)
