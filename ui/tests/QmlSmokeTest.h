@@ -191,7 +191,92 @@ int drawnCanvasFragments(QSGNode *node);
 // second, one a pixel, with 12000 columns decoded and the playhead at
 // 0.5 s. That is eight times the columns of the deepest zoom, 750 a
 // second at every rate, as a margin.
-void prepareHighRatePlayback(SpectrogramItem &item, int width, int height, int bins, bool rolling);
+// With another `hop`, 384,000 / hop columns a second.
+void prepareHighRatePlayback(
+    SpectrogramItem &item, int width, int height, int bins, bool rolling, int hop = 64);
+
+// A window's frames as Qt Quick's threaded render loop makes them on
+// Wayland, with a display refreshing every `refreshNs` from `firstVblankNs`
+// (#799), on the test's time:
+// - The compositor's frame callback for a committed frame comes with the
+//   next refresh. A request made while one is outstanding starts a frame
+//   with it; one made with none outstanding starts a frame at once.
+// - A frame's GUI part and sync (afterAnimating and the items' paints) run
+//   kSyncNs after it starts. Its swap returns, committing it, with the
+//   callback outstanding then, or kRenderNs after it starts with none. The
+//   GUI handles the swap (frameSwapped) kSlotNs after that.
+// - The item's scheduler wakes it on time.
+struct WaylandFrameCadence {
+    static constexpr qint64 kSyncNs = 60'000;
+    static constexpr qint64 kRenderNs = 200'000;
+    static constexpr qint64 kSlotNs = 170'000;
+
+    WaylandFrameCadence(TestTime &testTime, qint64 refresh, qint64 firstVblank)
+        : time(testTime), refreshNs(refresh), firstVblankNs(firstVblank) {}
+
+    TestTime &time;
+    qint64 refreshNs;
+    qint64 firstVblankNs;
+    // The frames the item has asked for so far: to draw it, and of the
+    // window only.
+    std::function<quint64()> requests;
+    std::function<quint64()> windowRequests;
+    // A frame's GUI part and sync, at time.nowNs, drawing the item if it
+    // asked for the frame (`paints`).
+    std::function<void(bool paints)> sync;
+    // The GUI handling a swap.
+    std::function<void()> swapped;
+    // When the item's scheduler wakes it next, or -1 for never.
+    std::function<qint64()> wakeNs;
+    std::function<void()> wake;
+
+    struct Frame {
+        qint64 startNs{0};
+        // Whether it started with a frame callback, rather than at once.
+        bool atCallback{false};
+        // Whether it drew the item.
+        bool paints{false};
+    };
+    std::vector<Frame> frames;
+    // When the scheduler woke the item.
+    std::vector<qint64> wakes;
+
+    // Runs from a frame asked for at once until endNs. With each refresh,
+    // `refresh(vblankNs)` is called before a frame starts with it, if one
+    // does.
+    void run(qint64 endNs, const std::function<void(qint64)> &refresh);
+    // The frame drawing the item that started in the first `withinNs`
+    // after vblankNs, if any.
+    const Frame *paintStartedAfter(qint64 vblankNs, qint64 withinNs) const;
+
+private:
+    void noteRequests(qint64 atNs);
+    void startFrame(qint64 startNs, bool atCallback);
+    void commit(qint64 ns);
+
+    quint64 m_seen{0};
+    quint64 m_seenWindow{0};
+    bool m_requested{false};
+    bool m_paintRequested{false};
+    qint64 m_nextVblankNs{0};
+    qint64 m_callbackNs{-1};
+    bool m_commitWaits{false};
+    qint64 m_slotNs{-1};
+    qint64 m_immediateNs{-1};
+};
+
+// Plays a second of `window`'s refreshes and checks the frames of the item
+// it draws (#799), moving on by `stepsPerRefresh` of its `steps`: a frame
+// drawing it starts with each refresh at whose frame `stale(sampleNs)` says
+// the frame on screen is out of date, and every frame starts with a
+// refresh, at its callback or by the scheduler soon after. It draws about
+// a frame for each step, or on every refresh if it moves more. Moving on
+// with most refreshes, every frame of the window starts with a callback and
+// none is woken by the scheduler's timer, so that each is shown as long
+// after it started as the others. Returns an error, or none.
+QString checkFramesKeepToRefreshes(WaylandFrameCadence &window,
+    const std::function<bool(qint64)> &stale, const std::function<qint64()> &steps,
+    double stepsPerRefresh);
 
 // The offscreen screen at `scale` that main() adds for HiDPI tests, if any;
 // see addHiDpiTestScreens() in tst_qml_smoke.cpp.
@@ -429,6 +514,12 @@ void prepareWholeTrackPlayback(SpectrogramItem &item, double position);
 
 // Whether the item waits for its next playback frame.
 bool playbackFrameScheduled(const SpectrogramItem &item);
+
+// The offscreen platform delivers an update request some 5 ms after it is
+// made (QPlatformWindow::requestUpdate, QT_QPA_UPDATE_IDLE_TIME), not with
+// a display's refresh: a test that counts a window's frames gives its items
+// this refresh rate, which their frames then keep to.
+inline constexpr double kOffscreenUpdateRateHz = 200.0;
 
 // 4000 columns at 48 kHz and a hop of 1024, 46.875 columns a second, each
 // column of another colour than its neighbours.

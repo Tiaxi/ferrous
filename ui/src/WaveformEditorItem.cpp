@@ -233,6 +233,7 @@ WaveformEditorItem::~WaveformEditorItem() {
     disconnect(this, nullptr, this, nullptr);
     disconnect(m_frameSwappedConnection);
     disconnect(m_frameRangeConnection);
+    disconnect(m_frameSyncedConnection);
     disconnect(m_windowVisibilityConnection);
     disconnect(m_windowPresenceConnection);
     disconnect(m_screenConnection);
@@ -1507,12 +1508,20 @@ void WaveformEditorItem::prepareFrame() {
     double start = std::numeric_limits<double>::quiet_NaN();
     double end = start;
     bool paintWanted = false;
+    qint64 refreshNs = 0;
+    const qint64 frameNs = m_nowNs();
     {
         QMutexLocker lock(&m_stateMutex);
+        refreshNs = PlaybackFrameScheduler::refreshIntervalNs(m_refreshRateHz);
         // Decided here, once, for the band and for the paint: the paint
         // does what the published range shows, whatever the clock reads by
         // the time it runs.
-        const qint64 nowNs = m_nowNs();
+        const qint64 nowNs = frameNs;
+        // The time the frame draws playback at, as the band shows it: the
+        // window's frames start with its refreshes, and the frames the
+        // items ask for are timed by these starts (see
+        // PlaybackFrameScheduler).
+        m_frameNs = frameNs;
         const DeferredZoomStep step = deferredZoomStepLocked(nowNs);
         m_frameDeferredZoomStep = step;
         if (m_durationSeconds > 0.0) std::tie(start, end) = nextFrameRangeLocked(nowNs, step);
@@ -1522,6 +1531,15 @@ void WaveformEditorItem::prepareFrame() {
         // this frame has begun, which would then show the band at the zoom
         // and the plot still without it.
         paintWanted = step != DeferredZoomStep::Wait;
+    }
+    // A frame asked for right after a swap starts with the next refresh's
+    // frame callback, within a refresh or so: its start is on the window's
+    // refresh grid, which wakes the frames due later (see
+    // PlaybackFrameScheduler).
+    const qint64 requestedNs = std::exchange(m_frameRequestedWithRefreshNs, -1);
+    if (refreshNs > 0) {
+        frameScheduler()->frameStarted(frameNs, refreshNs,
+            requestedNs >= 0 && frameNs - requestedNs <= 2 * refreshNs);
     }
     if (paintWanted) update();
     publishVisibleRange(start, end);
@@ -1956,10 +1974,12 @@ void WaveformEditorItem::bindWindowFrameLoop(QQuickWindow *window) {
     if (m_frameSwappedConnection) disconnect(m_frameSwappedConnection);
     if (m_windowVisibilityConnection) disconnect(m_windowVisibilityConnection);
     disconnect(m_frameRangeConnection);
+    disconnect(m_frameSyncedConnection);
     disconnect(m_windowPresenceConnection);
     disconnect(m_screenConnection);
     m_frameSwappedConnection = {};
     m_frameRangeConnection = {};
+    m_frameSyncedConnection = {};
     m_windowVisibilityConnection = {};
     m_windowPresenceConnection = {};
     m_screenConnection = {};
@@ -1985,6 +2005,13 @@ void WaveformEditorItem::bindWindowFrameLoop(QQuickWindow *window) {
     m_frameRangeConnection = connect(window, &QQuickWindow::afterAnimating, this, [this]() {
         if (isVisible()) prepareFrame();
     });
+    // On the render thread, while the GUI thread waits: the frame's time is
+    // the frame's only, and a paint without it, such as a grab's, reads the
+    // clock.
+    m_frameSyncedConnection = connect(window, &QQuickWindow::afterSynchronizing, this, [this]() {
+        QMutexLocker lock(&m_stateMutex);
+        m_frameNs.reset();
+    }, Qt::DirectConnection);
     m_windowVisibilityConnection = connect(
         window,
         &QWindow::visibleChanged,
@@ -2187,7 +2214,7 @@ void WaveformEditorItem::handleWindowFrameSwapped() {
     // At the first raw-sample zoom, the point cap can leave less than 40 ms
     // of headroom when prefetch becomes due. Do not spend it on zoom debounce.
     if (request) scheduleDetailRequest(true);
-    schedulePlaybackFrame(frameDelayNs, nowNs);
+    schedulePlaybackFrame(frameDelayNs, nowNs, true);
 }
 
 double WaveformEditorItem::frameChangeSecondsLocked(
@@ -2281,9 +2308,11 @@ qint64 WaveformEditorItem::cappedFrameDelayNsLocked(qint64 nowNs) const {
 void WaveformEditorItem::requestArrivalFrame() {
     const qint64 nowNs = m_nowNs();
     qint64 delayNs = 0;
+    qint64 refreshNs = 0;
     {
         QMutexLocker lock(&m_stateMutex);
         delayNs = cappedFrameDelayNsLocked(nowNs);
+        refreshNs = PlaybackFrameScheduler::refreshIntervalNs(m_refreshRateHz);
     }
     if (delayNs <= 0 || !shownOnScreen()) {
         update();
@@ -2292,7 +2321,9 @@ void WaveformEditorItem::requestArrivalFrame() {
     // A frame asked for by then shows it too.
     PlaybackFrameScheduler *scheduler = frameScheduler();
     const qint64 dueNs = scheduler->dueNs(this);
-    if (dueNs < 0 || dueNs > nowNs + delayNs) scheduler->schedule(this, nowNs + delayNs, nowNs);
+    if (dueNs < 0 || dueNs > nowNs + delayNs) {
+        scheduler->schedule(this, nowNs + delayNs, nowNs, refreshNs);
+    }
 }
 
 double WaveformEditorItem::screenRefreshRate(const QScreen &screen) {
@@ -2322,19 +2353,55 @@ bool WaveformEditorItem::clipSampleChunksLocked(double column) const {
     return moved >= (m_sampleChunksClipped ? kSampleChunkWholeViewFraction * columns : columns);
 }
 
-void WaveformEditorItem::schedulePlaybackFrame(qint64 delayNs, qint64 nowNs) {
+void WaveformEditorItem::schedulePlaybackFrame(qint64 delayNs, qint64 nowNs, bool swapped) {
+    qint64 refreshNs = 0;
+    bool keepRefreshes = false;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        refreshNs = PlaybackFrameScheduler::refreshIntervalNs(m_refreshRateHz);
+        // Capped frames leave refreshes out on purpose.
+        keepRefreshes = cappedFrameIntervalNsLocked() <= 0
+            && PlaybackFrameScheduler::movesWithMostRefreshes(
+                scrollPixelsPerSecondLocked(std::max(1, static_cast<int>(std::floor(width()))),
+                    displayedPositionSecondsLocked(nowNs))
+                    * renderScaleLocked(),
+                refreshNs);
+    }
     if (!shownOnScreen()) {
         // Showing it asks for its frame.
         cancelPlaybackFrame();
-    } else if (delayNs == 0) {
+        return;
+    }
+    // Right after a swap, the window's next frame starts with the frame
+    // callback of the next refresh, with a request made now in time for it.
+    const qint64 frames = swapped && delayNs > 0
+        ? frameScheduler()->framesUntilShown(nowNs + delayNs, nowNs, refreshNs, keepRefreshes)
+        : 0;
+    if (delayNs == 0 || frames == 1) {
         cancelPlaybackFrame();
         requestPlaybackFrame();
+        if (swapped) m_frameRequestedWithRefreshNs = nowNs;
+    } else if ((frames == 2 && keepRefreshes)
+        || (frames > 1 && window() != nullptr && !frameScheduler()->gridKnown(nowNs, refreshNs))) {
+        // The window's frame after the next, while the view moves on with
+        // most refreshes: the next frame keeps the window's frames going,
+        // and its swap asks for it. A frame due later is woken on the
+        // window's refresh grid, which the next frame shows, starting with
+        // a callback.
+        cancelPlaybackFrame();
+        requestWindowFrame();
+        m_frameRequestedWithRefreshNs = nowNs;
     } else if (delayNs < 0) {
         // Nothing moves until the clock changes course, which reschedules.
         cancelPlaybackFrame();
     } else {
-        frameScheduler()->schedule(this, nowNs + delayNs, nowNs);
+        frameScheduler()->schedule(this, nowNs + delayNs, nowNs, refreshNs);
     }
+}
+
+void WaveformEditorItem::requestWindowFrame() {
+    ++m_windowFrameRequests;
+    if (QQuickWindow *view = window()) view->update();
 }
 
 void WaveformEditorItem::requestPlaybackFrame() {
@@ -2849,8 +2916,10 @@ void WaveformEditorItem::paint(QPainter *painter) {
     {
         QMutexLocker lock(&m_stateMutex);
         // One time for the whole frame: the view and the playhead move with
-        // the clock, and must not move apart while the frame is drawn.
-        const qint64 frameNs = m_nowNs();
+        // the clock, and must not move apart while the frame is drawn. It
+        // is the one the GUI thread published the frame's range for
+        // (prepareFrame), or, without it, as in a grab, now.
+        const qint64 frameNs = m_frameNs ? *std::exchange(m_frameNs, std::nullopt) : m_nowNs();
         colors = m_colors;
         markerSeconds = m_markerSeconds;
         playheadVisible = m_playheadVisible;

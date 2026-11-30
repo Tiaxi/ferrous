@@ -23,6 +23,7 @@
 #include <QMutexLocker>
 #include <QPainter>
 #include <QQuickWindow>
+#include <QScreen>
 #include <QSGNode>
 #include <QSGOpacityNode>
 #include <QSGSimpleRectNode>
@@ -2514,6 +2515,8 @@ SpectrogramItem::~SpectrogramItem() {
     disconnect(m_frameSyncedConnection);
     disconnect(m_windowVisibilityConnection);
     disconnect(m_windowPresenceConnection);
+    disconnect(m_screenConnection);
+    disconnect(m_refreshRateConnection);
     cancelPlaybackFrame();
     // A rasterization still running stops at its next check, and none
     // delivers to this item from now on.
@@ -10084,11 +10087,18 @@ void SpectrogramItem::bindWindowFpsTracking(QQuickWindow *window) {
     m_frameSyncedConnection = QMetaObject::Connection{};
     disconnect(m_windowPresenceConnection);
     m_windowPresenceConnection = QMetaObject::Connection{};
+    disconnect(m_screenConnection);
+    m_screenConnection = QMetaObject::Connection{};
     m_windowPresence = WindowPresence::of(window);
     // The new window draws a frame of its own, which schedules the next
     // one with the new window's panes.
     cancelPlaybackFrame();
     m_frameScheduler = nullptr;
+    updateRefreshRate();
+    if (window != nullptr) {
+        m_screenConnection = connect(
+            window, &QWindow::screenChanged, this, &SpectrogramItem::updateRefreshRate);
+    }
     {
         QMutexLocker lock(&m_stateMutex);
         m_sceneGraphGeneration += 1;
@@ -10533,9 +10543,21 @@ std::pair<double, double> SpectrogramItem::nextFrameRangeLocked(
 void SpectrogramItem::prepareFrame() {
     // Read once, for the band and for the paint.
     const auto now = m_now();
+    qint64 refreshNs = 0;
     {
         QMutexLocker lock(&m_stateMutex);
         m_frameNow = now;
+        refreshNs = PlaybackFrameScheduler::refreshIntervalNs(m_refreshRateHz);
+    }
+    // A frame asked for right after a swap starts with the next refresh's
+    // frame callback, within a refresh or so: its start is on the window's
+    // refresh grid, which wakes the frames due later (see
+    // PlaybackFrameScheduler).
+    const qint64 frameNs = monotonicNs(now);
+    const qint64 requestedNs = std::exchange(m_frameRequestedWithRefreshNs, -1);
+    if (refreshNs > 0) {
+        frameScheduler()->frameStarted(frameNs, refreshNs,
+            requestedNs >= 0 && frameNs - requestedNs <= 2 * refreshNs);
     }
     publishVisibleRange(now);
 }
@@ -10643,7 +10665,7 @@ void SpectrogramItem::handleWindowAfterAnimating() {
     if (changed) {
         update();
     } else if (precomputedActive && playing) {
-        schedulePlaybackFrame();
+        schedulePlaybackFrame(true);
     }
 }
 
@@ -10660,7 +10682,7 @@ qint64 SpectrogramItem::playbackFrameDelayNsLocked(qint64 nowNs) const {
     return *changesAt > nowNs ? *changesAt - nowNs : 0;
 }
 
-void SpectrogramItem::schedulePlaybackFrame() {
+void SpectrogramItem::schedulePlaybackFrame(bool swapped) {
     if (!showsPlaybackFrames()) {
         // Showing it asks for its frame.
         cancelPlaybackFrame();
@@ -10668,6 +10690,8 @@ void SpectrogramItem::schedulePlaybackFrame() {
     }
     qint64 delayNs = 0;
     qint64 nowNs = 0;
+    qint64 refreshNs = 0;
+    bool keepRefreshes = false;
     {
         QMutexLocker lock(&m_stateMutex);
         if (!m_precomputedReady || !m_playing) {
@@ -10677,15 +10701,62 @@ void SpectrogramItem::schedulePlaybackFrame() {
         }
         nowNs = monotonicNs(m_now());
         delayNs = playbackFrameDelayNsLocked(nowNs);
+        refreshNs = PlaybackFrameScheduler::refreshIntervalNs(m_refreshRateHz);
+        keepRefreshes = PlaybackFrameScheduler::movesWithMostRefreshes(
+            currentPixelsPerSecondLocked() * m_canvasScale, refreshNs);
     }
-    if (delayNs == 0) {
+    // Right after a swap, the window's next frame starts with the frame
+    // callback of the next refresh, with a request made now in time for it.
+    const qint64 frames = swapped && delayNs > 0
+        ? frameScheduler()->framesUntilShown(nowNs + delayNs, nowNs, refreshNs, keepRefreshes)
+        : 0;
+    if (delayNs == 0 || frames == 1) {
         cancelPlaybackFrame();
         requestPlaybackFrame();
+        if (swapped) {
+            m_frameRequestedWithRefreshNs = nowNs;
+        }
+    } else if ((frames == 2 && keepRefreshes)
+        || (frames > 1 && window() != nullptr
+            && !frameScheduler()->gridKnown(nowNs, refreshNs))) {
+        // The window's frame after the next, while the pane moves on with
+        // most refreshes: the next frame keeps the window's frames going,
+        // and its swap asks for it. A frame due later is woken on the
+        // window's refresh grid, which the next frame shows, starting with
+        // a callback.
+        cancelPlaybackFrame();
+        requestWindowFrame();
+        m_frameRequestedWithRefreshNs = nowNs;
     } else if (delayNs < 0) {
         // Nothing moves until the clock changes course, which reschedules.
         cancelPlaybackFrame();
     } else {
-        frameScheduler()->schedule(this, nowNs + delayNs, nowNs);
+        frameScheduler()->schedule(this, nowNs + delayNs, nowNs, refreshNs);
+    }
+}
+
+double SpectrogramItem::screenRefreshRate(const QScreen &screen) {
+    return screen.refreshRate();
+}
+
+void SpectrogramItem::updateRefreshRate() {
+    QQuickWindow *view = window();
+    QScreen *screen = view != nullptr ? view->screen() : nullptr;
+    disconnect(m_refreshRateConnection);
+    m_refreshRateConnection = {};
+    if (screen != nullptr) {
+        m_refreshRateConnection = connect(
+            screen, &QScreen::refreshRateChanged, this, &SpectrogramItem::updateRefreshRate);
+    }
+    const double rate = screen != nullptr ? m_screenRefreshRate(*screen) : 0.0;
+    QMutexLocker lock(&m_stateMutex);
+    m_refreshRateHz = rate;
+}
+
+void SpectrogramItem::requestWindowFrame() {
+    ++m_windowFrameRequests;
+    if (QQuickWindow *view = window()) {
+        view->update();
     }
 }
 

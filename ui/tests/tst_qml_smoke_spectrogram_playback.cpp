@@ -93,6 +93,7 @@ private slots:
     void spectrogramDataAheadOfTheShownFrameAsksForNoFrame();
     void spectrogramFrameSchedulerWakesDueFramesTogether();
     void spectrogramFrameSchedulerWakesEveryFrameDueByALateTimer();
+    void spectrogramFrameSchedulerKeepsToTheRefreshGrid();
     void spectrogramDecodedEndMovesTheCenteredViewAtOnce();
     void spectrogramPaintedCenteredViewFollowsASmallEndCorrection_data();
     void spectrogramPaintedCenteredViewFollowsASmallEndCorrection();
@@ -100,6 +101,8 @@ private slots:
     void spectrogramPaneNoOneSeesAsksForNoPlaybackFrames();
     void spectrogramClockCourseCorrectionWaitsButJumpsShowAtOnce();
     void spectrogramIdleViewDrawsOnlyFramesThatDiffer();
+    void spectrogramFramesKeepToTheWindowsRefreshes_data();
+    void spectrogramFramesKeepToTheWindowsRefreshes();
     void spectrogramPlaybackBenchmark();
     void spectrogramSampleRateSyncsFromPrecomputedChunks();
     void spectrogramPreservesNativeRateAcrossModesAndTrackTransitions();
@@ -3572,6 +3575,10 @@ void SpectrogramPlaybackSmokeTest::spectrogramIdleCenteredViewWaitsForThePlayhea
     TestTime time;
     time.drive(item);
     // The window does not draw it; the test does.
+    // Frames as they are woken when the view changes: with the refresh
+    // unknown, none is asked for a refresh ahead.
+    item.m_screenRefreshRate = [](const QScreen &) { return 0.0; };
+    item.updateRefreshRate();
     prepareWholeTrackPlayback(item, 50.0);
     QSGNode *node = paintSettled(item, nullptr);
     {
@@ -3660,6 +3667,11 @@ void SpectrogramPlaybackSmokeTest::spectrogramScrollingViewWaitsForTheNextPixel(
     TestTime time;
     // The window does not draw it; the test does.
     SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
+    // Frames as they are woken when the view changes: with the refresh
+    // unknown, none is asked for a refresh ahead, as one a refresh away is
+    // (see spectrogramFramesKeepToTheWindowsRefreshes).
+    item.m_screenRefreshRate = [](const QScreen &) { return 0.0; };
+    item.updateRefreshRate();
     prepareScrollingPlayback(item, time, mode);
     QSGNode *node = paintSettled(item, nullptr);
     node = item.updatePaintNode(node, nullptr);
@@ -3753,6 +3765,9 @@ void SpectrogramPlaybackSmokeTest::spectrogramScrollingFramesMoveAPixelAtATime()
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     TestTime time;
     SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
+    // As above: frames as they are woken when the view changes.
+    item.m_screenRefreshRate = [](const QScreen &) { return 0.0; };
+    item.updateRefreshRate();
     prepareScrollingPlayback(item, time, mode);
     const auto grab = [&]() {
         item.update();
@@ -3966,7 +3981,7 @@ void SpectrogramPlaybackSmokeTest::spectrogramFrameSchedulerWakesDueFramesTogeth
     QCOMPARE(scheduler.dueNs(&second), (baseMs + 1) * 1'000'000);
     QCOMPARE(scheduler.dueNs(&third), (baseMs + 2) * 1'000'000);
     QVERIFY(scheduler.timerActive());
-    QCOMPARE(scheduler.m_armedMs, baseMs + 1);
+    QCOMPARE(scheduler.m_armedNs, (baseMs + 1) * 1'000'000);
     schedulerNowNs = (baseMs + 1) * 1'000'000 + 100'000;
     scheduler.fire();
     QCOMPARE(first.m_playbackFrameRequests, quint64(1));
@@ -3974,7 +3989,7 @@ void SpectrogramPlaybackSmokeTest::spectrogramFrameSchedulerWakesDueFramesTogeth
     QCOMPARE(third.m_playbackFrameRequests, quint64(0));
     QCOMPARE(scheduler.dueNs(&first), qint64(-1));
     QVERIFY(scheduler.timerActive());
-    QCOMPARE(scheduler.m_armedMs, baseMs + 2);
+    QCOMPARE(scheduler.m_armedNs, (baseMs + 2) * 1'000'000);
     // Cancelled, nothing is left to wake.
     scheduler.cancel(&third);
     QVERIFY(!scheduler.timerActive());
@@ -3985,7 +4000,7 @@ void SpectrogramPlaybackSmokeTest::spectrogramFrameSchedulerWakesDueFramesTogeth
         scheduler.schedule(&gone, nowNs + 5'000'000, nowNs);
         QVERIFY(scheduler.dueNs(&gone) >= 0);
     }
-    QVERIFY(scheduler.m_dueMs.isEmpty());
+    QVERIFY(scheduler.m_wakeNs.isEmpty());
     QVERIFY(!scheduler.timerActive());
 }
 
@@ -4003,16 +4018,131 @@ void SpectrogramPlaybackSmokeTest::spectrogramFrameSchedulerWakesEveryFrameDueBy
     scheduler.schedule(&first, startNs + 100'000'000, nowNs);
     scheduler.schedule(&second, startNs + 110'000'000, nowNs);
     scheduler.schedule(&third, startNs + 140'000'000, nowNs);
-    QCOMPARE(scheduler.m_armedMs, startNs / 1'000'000 + 100);
+    QCOMPARE(scheduler.m_armedNs, startNs + 100'000'000);
     nowNs = startNs + 125'000'000;
     scheduler.fire();
     QCOMPARE(first.m_playbackFrameRequests, quint64(1));
     QCOMPARE(second.m_playbackFrameRequests, quint64(1));
     QCOMPARE(third.m_playbackFrameRequests, quint64(0));
-    QCOMPARE(scheduler.m_armedMs, startNs / 1'000'000 + 140);
+    QCOMPARE(scheduler.m_armedNs, startNs + 140'000'000);
     QVERIFY(scheduler.timerActive());
-    QVERIFY(scheduler.m_timer.remainingTime() <= 15);
+    QVERIFY(scheduler.m_timer.remainingTime() <= std::chrono::milliseconds(15));
     scheduler.cancel(&third);
+}
+
+void SpectrogramPlaybackSmokeTest::spectrogramFrameSchedulerKeepsToTheRefreshGrid() {
+    // #799: right after a swap, the window's next frame starts with the
+    // next refresh, and each frame after it with one more. A frame due
+    // later than the frame after the next is woken with the refresh whose
+    // frame shows it, on the grid of the frames that started with a
+    // refresh: a frame the window starts at once then is shown with those.
+    // Without the grid, it is woken at its millisecond.
+    PlaybackFrameScheduler scheduler;
+    const qint64 refresh = PlaybackFrameScheduler::refreshIntervalNs(360.0);
+    QCOMPARE(refresh, 2'777'778);
+    QCOMPARE(PlaybackFrameScheduler::refreshIntervalNs(0.0), 0);
+    // A view moving on by two device pixels of three refreshes or more
+    // moves on with most refreshes.
+    QVERIFY(PlaybackFrameScheduler::movesWithMostRefreshes(307.9, refresh));
+    QVERIFY(PlaybackFrameScheduler::movesWithMostRefreshes(240.0, refresh));
+    QVERIFY(!PlaybackFrameScheduler::movesWithMostRefreshes(239.0, refresh));
+    QVERIFY(!PlaybackFrameScheduler::movesWithMostRefreshes(172.3, refresh));
+    QVERIFY(!PlaybackFrameScheduler::movesWithMostRefreshes(1000.0, 0));
+    const qint64 startNs = monotonicNowNs() / 1'000'000 * 1'000'000;
+    qint64 nowNs = startNs;
+    scheduler.m_nowNs = [&nowNs]() { return nowNs; };
+    SpectrogramItem first;
+    SpectrogramItem second;
+    // No grid yet: the next frame comes within a refresh; none is known
+    // with the refresh unknown.
+    QCOMPARE(scheduler.framesUntilShown(nowNs + refresh, nowNs, refresh), 1);
+    QCOMPARE(scheduler.framesUntilShown(nowNs + refresh + 1, nowNs, refresh), 2);
+    QCOMPARE(scheduler.framesUntilShown(nowNs + 1, nowNs, 0), 0);
+    scheduler.schedule(&first, nowNs + 3 * refresh + 1, nowNs, refresh);
+    QCOMPARE(scheduler.dueNs(&first), (nowNs + 3 * refresh + 1 + 999'999) / 1'000'000 * 1'000'000);
+
+    // A frame that started at once is no point of the grid; one that
+    // started with a refresh is.
+    scheduler.frameStarted(startNs + 100'000, refresh, false);
+    QVERIFY(!scheduler.gridKnown(startNs + 100'000, refresh));
+    const qint64 gridNs = startNs + 300'000;
+    scheduler.frameStarted(gridNs, refresh, true);
+    QVERIFY(scheduler.gridKnown(gridNs, refresh));
+    // Its swap: the next frame starts with the next refresh, a refresh
+    // after it started at most.
+    nowNs = gridNs + 200'000;
+    QCOMPARE(scheduler.framesUntilShown(gridNs + 1, nowNs, refresh), 1);
+    QCOMPARE(scheduler.framesUntilShown(gridNs + refresh, nowNs, refresh), 1);
+    QCOMPARE(scheduler.framesUntilShown(gridNs + refresh + 1, nowNs, refresh), 2);
+    QCOMPARE(scheduler.framesUntilShown(gridNs + 2 * refresh, nowNs, refresh), 2);
+    QCOMPARE(scheduler.framesUntilShown(gridNs + 2 * refresh + 1, nowNs, refresh), 3);
+    // After a frame the window started at once, as the timer wakes one a
+    // little after its refresh, with the next refresh on the grid, but for
+    // the GUI thread's slack; in a view that keeps every refresh, whose
+    // frames start with callbacks, a refresh after it.
+    scheduler.frameStarted(gridNs + refresh + 400'000, refresh, false);
+    nowNs = gridNs + refresh + 700'000;
+    QCOMPARE(scheduler.framesUntilShown(gridNs + 2 * refresh + refresh / 16, nowNs, refresh), 1);
+    QCOMPARE(scheduler.framesUntilShown(gridNs + 2 * refresh + refresh / 16 + 1, nowNs, refresh), 2);
+    QCOMPARE(scheduler.framesUntilShown(gridNs + 2 * refresh + 400'000, nowNs, refresh, true), 1);
+    QCOMPARE(scheduler.framesUntilShown(gridNs + 2 * refresh + 400'001, nowNs, refresh, true), 2);
+    // With no frame started in the last refresh, as late as a refresh
+    // from now.
+    nowNs = gridNs + 2 * refresh + 500'000;
+    QCOMPARE(scheduler.framesUntilShown(nowNs + refresh, nowNs, refresh), 1);
+    QCOMPARE(scheduler.framesUntilShown(nowNs + refresh + 1, nowNs, refresh), 2);
+    nowNs = gridNs + 200'000;
+    // Frames due later are woken with their refreshes, together if the
+    // same.
+    scheduler.schedule(&first, gridNs + 2 * refresh + 1, nowNs, refresh);
+    scheduler.schedule(&second, gridNs + 3 * refresh, nowNs, refresh);
+    QCOMPARE(scheduler.dueNs(&first), gridNs + 3 * refresh);
+    QCOMPARE(scheduler.dueNs(&second), gridNs + 3 * refresh);
+    QCOMPARE(scheduler.m_armedNs, gridNs + 3 * refresh);
+    QCOMPARE(scheduler.m_timer.remainingTime() > std::chrono::nanoseconds(0), true);
+    // A timer the event loop delivers late wakes both.
+    nowNs = gridNs + 3 * refresh + 700'000;
+    scheduler.fire();
+    QCOMPARE(first.m_playbackFrameRequests, quint64(1));
+    QCOMPARE(second.m_playbackFrameRequests, quint64(1));
+    QVERIFY(!scheduler.timerActive());
+
+    // A frame the GUI thread started late leaves the grid where it was,
+    // and one a little late too. One a very little late, or a little
+    // early, moves it. Another frame a little off it, such as one the
+    // timer woke, keeps it as it is.
+    scheduler.frameStarted(gridNs + 4 * refresh + refresh / 4, refresh, true);
+    nowNs = gridNs + 4 * refresh + refresh / 2;
+    scheduler.schedule(&first, gridNs + 5 * refresh + 1, nowNs, refresh);
+    QCOMPARE(scheduler.dueNs(&first), gridNs + 6 * refresh);
+    scheduler.frameStarted(gridNs + 5 * refresh + 50'000, refresh, false);
+    scheduler.schedule(&first, gridNs + 5 * refresh + 100'000, nowNs, refresh);
+    QCOMPARE(scheduler.dueNs(&first), gridNs + 6 * refresh);
+    scheduler.frameStarted(gridNs + 5 * refresh + 50'000, refresh, true);
+    scheduler.schedule(&first, gridNs + 5 * refresh + 100'000, nowNs, refresh);
+    QCOMPARE(scheduler.dueNs(&first), gridNs + 6 * refresh);
+    scheduler.frameStarted(gridNs + 5 * refresh + 20'000, refresh, true);
+    scheduler.schedule(&first, gridNs + 5 * refresh + 100'000, nowNs, refresh);
+    QCOMPARE(scheduler.dueNs(&first), gridNs + 6 * refresh + 20'000);
+    scheduler.frameStarted(gridNs + 6 * refresh - 30'000, refresh, true);
+    scheduler.schedule(&first, gridNs + 5 * refresh + 100'000, nowNs, refresh);
+    QCOMPARE(scheduler.dueNs(&first), gridNs + 6 * refresh - 30'000);
+    // Frames on the grid keep it known; it goes after a second without.
+    scheduler.frameStarted(gridNs + 300 * refresh + 100'000, refresh, false);
+    QVERIFY(scheduler.gridKnown(gridNs + 300 * refresh + 1'000'000'000, refresh));
+    QVERIFY(!scheduler.gridKnown(gridNs + 300 * refresh + 100'000 + 1'000'000'001, refresh));
+
+    // On another display's refresh, or once no frame has started on the
+    // grid for a second, the frames are woken at their milliseconds.
+    const qint64 other = PlaybackFrameScheduler::refreshIntervalNs(144.0);
+    scheduler.schedule(&first, nowNs + 3 * other + 1, nowNs, other);
+    QCOMPARE(scheduler.dueNs(&first), (nowNs + 3 * other + 1 + 999'999) / 1'000'000 * 1'000'000);
+    nowNs = gridNs + 300 * refresh + 100'000 + 1'000'000'001;
+    QCOMPARE(scheduler.framesUntilShown(nowNs + refresh, nowNs, refresh), 1);
+    scheduler.schedule(&first, nowNs + 3 * refresh + 1, nowNs, refresh);
+    QCOMPARE(scheduler.dueNs(&first), (nowNs + 3 * refresh + 1 + 999'999) / 1'000'000 * 1'000'000);
+    scheduler.cancel(&first);
+    QVERIFY(!scheduler.timerActive());
 }
 
 void SpectrogramPlaybackSmokeTest::spectrogramDecodedEndMovesTheCenteredViewAtOnce() {
@@ -4160,6 +4290,10 @@ void SpectrogramPlaybackSmokeTest::spectrogramPanesShareTheirWindowsFrameSchedul
     std::array<SpectrogramItem *, 2> panes{};
     for (int i = 0; i < 2; ++i) {
         panes[i] = new SpectrogramItem(window.contentItem());
+        // Frames as they are woken when the view changes: with the refresh
+        // unknown, none is asked for a refresh ahead.
+        panes[i]->m_screenRefreshRate = [](const QScreen &) { return 0.0; };
+        panes[i]->updateRefreshRate();
         panes[i]->setY(50.0 * i);
         prepareScrollingPlayback(*panes[i], time, 1, 50.0);
     }
@@ -4213,6 +4347,10 @@ void SpectrogramPlaybackSmokeTest::spectrogramPaneNoOneSeesAsksForNoPlaybackFram
     TestTime time;
     // The window does not draw it; the test does.
     SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
+    // Frames as they are woken when the view changes: with the refresh
+    // unknown, none is asked for a refresh ahead.
+    item.m_screenRefreshRate = [](const QScreen &) { return 0.0; };
+    item.updateRefreshRate();
     prepareScrollingPlayback(item, time, 1);
     QSGNode *node = paintSettled(item, nullptr);
     node = item.updatePaintNode(node, nullptr);
@@ -4331,6 +4469,69 @@ void SpectrogramPlaybackSmokeTest::spectrogramClockCourseCorrectionWaitsButJumps
     delete node;
 }
 
+void SpectrogramPlaybackSmokeTest::spectrogramFramesKeepToTheWindowsRefreshes_data() {
+    QTest::addColumn<int>("hop");
+    QTest::addColumn<int>("phaseUs");
+    // On a 360 Hz display, a centered pane scrolling a column a pixel:
+    // 6,000 columns a second, 16.7 pixels a refresh, 307.7, 0.855 pixels a
+    // refresh, and 128, 0.36; with the display's refreshes at several
+    // offsets from the clock's milliseconds.
+    for (const int phase : {0, 900, 1700, 2500}) {
+        QTest::addRow("every refresh, at %d us", phase) << 64 << phase;
+        QTest::addRow("under a pixel a refresh, at %d us", phase) << 1248 << phase;
+        QTest::addRow("under half a pixel a refresh, at %d us", phase) << 3000 << phase;
+    }
+}
+
+void SpectrogramPlaybackSmokeTest::spectrogramFramesKeepToTheWindowsRefreshes() {
+    // As waveformEditorPlaybackFramesKeepToTheWindowsRefreshes (#799): no
+    // refresh whose frame would show the pane moved on is skipped, and few
+    // whose frame would show nothing new draw the pane.
+    QFETCH(int, hop);
+    QFETCH(int, phaseUs);
+    constexpr double kRate = 360.0;
+    TestTime time;
+    SpectrogramItem item;
+    time.drive(item);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.m_refreshRateHz = kRate;
+    }
+    prepareHighRatePlayback(item, 400, 100, 64, false, hop);
+    QSGNode *node = paintSettled(item, nullptr);
+    PlaybackFrameScheduler *scheduler = item.frameScheduler();
+    scheduler->m_nowNs = [&time]() { return time.nowNs; };
+    WaylandFrameCadence window(time, PlaybackFrameScheduler::refreshIntervalNs(kRate),
+        time.nowNs + phaseUs * 1000LL);
+    // The window has drawn frames before, which give its refresh grid.
+    scheduler->frameStarted(window.firstVblankNs - window.refreshNs + WaylandFrameCadence::kSyncNs,
+        window.refreshNs, true);
+    window.requests = [&item]() { return item.m_playbackFrameRequests; };
+    window.windowRequests = [&item]() { return item.m_windowFrameRequests; };
+    window.sync = [&item, &node](bool paints) {
+        item.prepareFrame();
+        if (paints) {
+            node = item.updatePaintNode(node, nullptr);
+        }
+    };
+    window.swapped = [&item]() { item.handleWindowAfterAnimating(); };
+    window.wakeNs = [&item, scheduler]() { return scheduler->dueNs(&item); };
+    window.wake = [scheduler]() { scheduler->fire(); };
+    PlaybackClock &clock = testClock(item);
+    const double columnsPerSecond = 384'000.0 / hop;
+    const QString error = checkFramesKeepToRefreshes(window,
+        [&item](qint64 sampleNs) {
+            QMutexLocker lock(&item.m_stateMutex);
+            return item.playbackFrameDelayNsLocked(sampleNs) == 0;
+        },
+        [&]() {
+            return static_cast<qint64>(std::floor(clock.positionAt(time.nowNs) * columnsPerSecond));
+        },
+        columnsPerSecond / kRate);
+    delete node;
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+}
+
 void SpectrogramPlaybackSmokeTest::spectrogramIdleViewDrawsOnlyFramesThatDiffer() {
     // In a window: the whole track in view moves its playhead a pixel
     // 2.34 times a second, and the window draws about that often. A view
@@ -4341,9 +4542,14 @@ void SpectrogramPlaybackSmokeTest::spectrogramIdleViewDrawsOnlyFramesThatDiffer(
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     int frames = 0;
     const FrameSampler counting(&window, [&frames]() { ++frames; });
+    const auto keepToTheWindowsFrames = [](SpectrogramItem &item) {
+        item.m_screenRefreshRate = [](const QScreen &) { return kOffscreenUpdateRateHz; };
+        item.updateRefreshRate();
+    };
     // Over half a second, where the window could draw 30 frames: the idle
     // view's playhead moves a pixel once or twice.
     auto *idle = new SpectrogramItem(window.contentItem());
+    keepToTheWindowsFrames(*idle);
     prepareWholeTrackPlayback(*idle, 50.0);
     QTest::qWait(200);
     frames = 0;
@@ -4353,6 +4559,7 @@ void SpectrogramPlaybackSmokeTest::spectrogramIdleViewDrawsOnlyFramesThatDiffer(
     delete idle;
 
     auto *scrolling = new SpectrogramItem(window.contentItem());
+    keepToTheWindowsFrames(*scrolling);
     scrolling->setWidth(400);
     scrolling->setHeight(100);
     scrolling->setDisplayMode(1);

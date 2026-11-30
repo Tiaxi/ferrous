@@ -36,6 +36,7 @@
 #include "WindowPresence.h"
 
 class QQuickWindow;
+class QScreen;
 class QSGNode;
 class QSGTexture;
 class QWheelEvent;
@@ -1278,9 +1279,16 @@ private:
     void bindWindowFpsTracking(QQuickWindow *window);
     void handleWindowAfterAnimating();
     // Asks for the next frame of playback, now or once it would differ
-    // from the last one.
-    void schedulePlaybackFrame();
+    // from the last one. `swapped` as a frame of the window has just been
+    // swapped: then a frame due by the window's next one is asked for now
+    // (see PlaybackFrameScheduler::framesUntilShown).
+    void schedulePlaybackFrame(bool swapped = false);
+    // Takes the refresh rate of the window's screen, as the window moves
+    // to another screen or the screen's rate changes.
+    void updateRefreshRate();
     void requestPlaybackFrame() override;
+    // Asks the window for its next frame, without drawing the pane again.
+    void requestWindowFrame();
     void cancelPlaybackFrame();
     // Whether anyone would see a frame of playback: the item is visible,
     // and its window, if it has one, is on screen (see WindowPresence).
@@ -1723,6 +1731,19 @@ private:
     QPointer<PlaybackFrameScheduler> m_frameScheduler;
     // How many playback frames the item has asked for, for tests.
     quint64 m_playbackFrameRequests{0};
+    // How many frames of the window the item has asked for without
+    // drawing the pane, for tests.
+    quint64 m_windowFrameRequests{0};
+    // When a frame was last asked for right after a swap, which then
+    // starts with the next refresh; -1 once it has started.
+    qint64 m_frameRequestedWithRefreshNs{-1};
+    // The refresh rate of the window's screen; 0 if unknown.
+    double m_refreshRateHz{0.0};
+    // A screen's refresh rate; tests set their own.
+    std::function<double(const QScreen &)> m_screenRefreshRate{screenRefreshRate};
+    static double screenRefreshRate(const QScreen &screen);
+    QMetaObject::Connection m_screenConnection;
+    QMetaObject::Connection m_refreshRateConnection;
     // How many frames steady data chunks have asked for, for tests.
     quint64 m_dataFrameRequests{0};
     double m_zoomPreviewAnchorSeconds{0.0};
