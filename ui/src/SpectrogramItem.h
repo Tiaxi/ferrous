@@ -666,8 +666,10 @@ signals:
     // The view the user moved follows the playhead again in the same track
     // (see SpectrogramViewFollow::followingAgain), where it showed
     // `fromStartSeconds` to `fromEndSeconds`: told after visibleRangeChanged
-    // tells where it is now, before detachedChanged, in the order
-    // WaveformEditorItem tells them.
+    // tells where it is now, before the frame that shows it. That is before
+    // detachedChanged, in the order WaveformEditorItem tells them, unless a
+    // jump keeps the frame before until the new view's canvas lands; not at
+    // all if the view moved again before then, or never moved.
     void followedAgain(double fromStartSeconds, double fromEndSeconds);
     void detachedChanged();
     void panningChanged();
@@ -1041,22 +1043,56 @@ private:
         double columnsPerSecond) const;
     int maxSyncAppendPixelsLocked(
         int canvasWidth, double canvasZoom, std::chrono::steady_clock::time_point now) const;
+    // What a frame does to the canvas, in updatePaintNode, and what
+    // nextFrameRangeLocked foresees of it: nothing, move it on in place
+    // (advancePrecomputedCanvasLocked), or ask for its rasterization.
+    enum class CanvasStep { None, Advance, Rasterize };
+    // With `onlyCheck`, it only asks whether the canvas would move on;
+    // without, it moves it on.
+    CanvasStep canvasStepLocked(int width, int height, qint64 displayLeft, qint64 displayRight,
+        bool rollingMode, double canvasOffset, std::chrono::steady_clock::time_point now,
+        bool onlyCheck);
+    // A rolling view's display columns, up to the playhead's `nowColumn`.
+    std::pair<qint64, qint64> rollingDisplayRangeLocked(
+        int nowColumn, int canvasWidth, double canvasZoom) const;
+    // The track's column a rolling view at `positionSeconds` starts at.
+    double rollingLeftColumnLocked(
+        double positionSeconds, double columnsPerSecond, int canvasWidth, double canvasZoom) const;
+    // Whether a zoom fill keeps the canvas on screen as it is.
+    bool canvasFrozenLocked() const;
+    // Whether the canvas is the view's, with a rasterization pending or not.
+    bool canvasIsViewLocked(bool rasterPending, int width, int height, bool rollingMode,
+        double canvasZoom, double columnsPerSecond) const;
+    // How a frame shows its canvas, drawn at `canvasDrawX`: as the zoom's
+    // preview (`zoomPreviewShown`), aligned to a view it is not of, or at
+    // the frame's scale; not active if as it is.
+    SpectrogramZoomPreview canvasPreviewLocked(bool zoomPreviewWanted, bool canvasIsView,
+        double canvasDrawX, int drawCols, int width, double drawX, qint64 displayLeft,
+        bool rollingMode, double canvasZoom, double columnsPerSecond, double positionSeconds,
+        double scale, bool *zoomPreviewShown) const;
+    // Whether a centered frame keeps the one before it (m_shownFrame): a
+    // jump its canvas cannot follow, until the new view's canvas lands.
+    bool holdsShownFrameLocked(bool hasCanvas, bool canvasIsView, bool previewActive,
+        bool rollingMode, int width, int height, double canvasZoom, qint64 displayLeft) const;
     // The canvas moved on to a view, its column displayLeft
     // `subpixelOffset` into its first pixel, where that keeps its pixels
-    // on whole pixels: the pixels it uncovers drawn, the rest kept.
+    // on whole pixels: the pixels it uncovers drawn, the rest kept. With
+    // `onlyCheck`, only whether it would be, the canvas left as it is.
     bool advancePrecomputedCanvasLocked(
         qint64 displayLeft,
         qint64 displayRight,
         bool rollingMode,
         std::chrono::steady_clock::time_point now,
-        double subpixelOffset);
+        double subpixelOffset,
+        bool onlyCheck = false);
     // A centered canvas moved back to a view that starts left of it, as a
     // pan back moves it: the pixels it uncovers drawn, the rest kept.
     bool retreatPrecomputedCanvasLocked(
         qint64 displayLeft,
         qint64 displayRight,
         std::chrono::steady_clock::time_point now,
-        double subpixelOffset);
+        double subpixelOffset,
+        bool onlyCheck = false);
     void drawPrecomputedColumnAtLocked(
         int x,
         qint64 displayIndex,
@@ -1252,12 +1288,25 @@ private:
     bool showsPlaybackFrames() const;
     // Its window came on screen or left it.
     void windowPresenceChanged();
-    // The view at `now`, as visibleStartSeconds and visibleEndSeconds give
-    // it, from the view a frame draws: the zoom preview while it shows,
-    // centeredViewLocked in centered mode, and the playhead at the right
-    // edge in rolling mode.
-    std::pair<double, double> visibleRangeLocked(std::chrono::steady_clock::time_point now) const;
-    // Follows visibleStartSeconds and visibleEndSeconds on the GUI thread.
+    // The part of the track a frame at `now` shows, as visibleStartSeconds
+    // and visibleEndSeconds give it: where updatePaintNode, through the
+    // same functions, would place it, before the frame draws it. The zoom's
+    // preview while it shows, the frame before while a jump holds it until
+    // its canvas lands, centeredViewLocked in centered mode, and the
+    // playhead at the right edge in rolling mode; `holdsFrame` tells
+    // whether it is the frame before. It only asks whether the canvas would
+    // move on in place, and changes nothing.
+    std::pair<double, double> nextFrameRangeLocked(
+        std::chrono::steady_clock::time_point now, bool *holdsFrame = nullptr);
+    // The part of the track from `leftColumn`, the track's column the view
+    // starts at, a canvas wide; and the zoom preview's, which places
+    // `anchorSeconds` at `anchorX` logical pixels, at `pixelsPerSecond`.
+    std::pair<double, double> columnsRangeLocked(
+        double leftColumn, int canvasWidth, double canvasZoom, double columnsPerSecond) const;
+    std::pair<double, double> previewRangeLocked(
+        double anchorSeconds, double anchorX, double pixelsPerSecond) const;
+    // Follows visibleStartSeconds and visibleEndSeconds on the GUI thread,
+    // before each frame of the window and as the view follows again.
     void publishVisibleRange();
     void releaseStorageLocked();
     // What a data chunk could change of a frame besides its columns.
@@ -1450,6 +1499,7 @@ private:
     double m_profilePaintMs{0.0};
     quint64 m_sceneGraphGeneration{0};
     QMetaObject::Connection m_animationTickConnection;
+    QMetaObject::Connection m_frameRangeConnection;
     QMetaObject::Connection m_windowVisibilityConnection;
     QPointer<WindowPresence> m_windowPresence;
     QMetaObject::Connection m_windowPresenceConnection;
@@ -1667,6 +1717,17 @@ private:
     // The view publishVisibleRange last published, on the GUI thread.
     double m_visibleStartSeconds{std::numeric_limits<double>::quiet_NaN()};
     double m_visibleEndSeconds{std::numeric_limits<double>::quiet_NaN()};
+    // Where a view that follows again showed, until it shows the view that
+    // follows (followedAgain), in the clock's track then.
+    struct FollowedAgainFrom {
+        double startSeconds{0.0};
+        double endSeconds{0.0};
+        quint64 trackToken{0};
+    };
+    std::optional<FollowedAgainFrom> m_followedAgainFrom;
+    // The part of the track the last frame showed, for tests.
+    std::pair<double, double> m_drawnRange{std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::quiet_NaN()};
 
     // Where the centered view is: m_ownViewFollow, or one shared with the
     // plot's other lanes.

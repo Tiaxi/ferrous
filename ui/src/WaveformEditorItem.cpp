@@ -233,6 +233,7 @@ WaveformEditorItem::~WaveformEditorItem() {
     // rebinds the window connections and reads the state, must not run then.
     disconnect(this, nullptr, this, nullptr);
     disconnect(m_frameSwappedConnection);
+    disconnect(m_frameRangeConnection);
     disconnect(m_windowVisibilityConnection);
     disconnect(m_windowPresenceConnection);
     disconnect(m_screenConnection);
@@ -1495,7 +1496,7 @@ void WaveformEditorItem::publishVisibleRange() {
     double end = start;
     {
         QMutexLocker lock(&m_stateMutex);
-        if (m_durationSeconds > 0.0) std::tie(start, end) = visibleRangeLocked();
+        if (m_durationSeconds > 0.0) std::tie(start, end) = nextFrameRangeLocked(m_nowNs());
     }
     const auto same = [](double a, double b) {
         return a == b || (std::isnan(a) && std::isnan(b));
@@ -1924,9 +1925,11 @@ void WaveformEditorItem::updateFpsEstimateLocked() {
 void WaveformEditorItem::bindWindowFrameLoop(QQuickWindow *window) {
     if (m_frameSwappedConnection) disconnect(m_frameSwappedConnection);
     if (m_windowVisibilityConnection) disconnect(m_windowVisibilityConnection);
+    disconnect(m_frameRangeConnection);
     disconnect(m_windowPresenceConnection);
     disconnect(m_screenConnection);
     m_frameSwappedConnection = {};
+    m_frameRangeConnection = {};
     m_windowVisibilityConnection = {};
     m_windowPresenceConnection = {};
     m_screenConnection = {};
@@ -1945,6 +1948,13 @@ void WaveformEditorItem::bindWindowFrameLoop(QQuickWindow *window) {
         this,
         &WaveformEditorItem::handleWindowFrameSwapped,
         Qt::QueuedConnection);
+    // On the GUI thread, after what changed since the last frame and before
+    // the render thread synchronizes this one: the range the frame will
+    // show, which whatever shows it, such as the seek bar's band, then
+    // shows in the same frame.
+    m_frameRangeConnection = connect(window, &QQuickWindow::afterAnimating, this, [this]() {
+        if (isVisible()) publishVisibleRange();
+    });
     m_windowVisibilityConnection = connect(
         window,
         &QWindow::visibleChanged,
@@ -2072,7 +2082,8 @@ bool WaveformEditorItem::standbyFetchWantedLocked() const {
 
 void WaveformEditorItem::handleWindowFrameSwapped() {
     if (!isVisible()) return;
-    // The view the frame showed, paused or playing.
+    // The view the next frame shows, paused or playing, as it is published
+    // again before that frame (afterAnimating).
     publishVisibleRange();
     bool request = false;
     bool followChanges = false;
@@ -2481,8 +2492,7 @@ bool WaveformEditorItem::advanceStagedCacheLocked(qint64 nowNs) {
         ? visibleRangeForZoomLocked(m_zoomLevel, nowNs)
         : visibleRangeLocked(nowNs);
     bool presentationCommitted = false;
-    if (rasterCoversRange(m_stagedCacheStartSeconds, m_stagedCacheEndSeconds,
-            visibleStart, visibleEnd)) {
+    if (stagedCacheCoversLocked(nowNs)) {
         m_cache = std::move(m_stagedCache);
         m_cacheStartSeconds = m_stagedCacheStartSeconds;
         m_cacheEndSeconds = m_stagedCacheEndSeconds;
@@ -2523,6 +2533,29 @@ bool WaveformEditorItem::advanceStagedCacheLocked(qint64 nowNs) {
 
 bool WaveformEditorItem::advanceStagedCacheLocked() {
     return advanceStagedCacheLocked(m_nowNs());
+}
+
+bool WaveformEditorItem::stagedCacheCoversLocked(qint64 nowNs) const {
+    const auto [visibleStart, visibleEnd] = m_stagedCacheCommitsDeferredZoom
+        ? visibleRangeForZoomLocked(m_zoomLevel, nowNs)
+        : visibleRangeLocked(nowNs);
+    return rasterCoversRange(
+        m_stagedCacheStartSeconds, m_stagedCacheEndSeconds, visibleStart, visibleEnd);
+}
+
+std::pair<double, double> WaveformEditorItem::nextFrameRangeLocked(qint64 nowNs) const {
+    // A zoom out a staged cache waits for shows from the frame whose paint
+    // draws the cache's last columns, or at once once playback would draw
+    // it (advanceStagedCacheLocked).
+    if (!m_stagedCache.isNull() && m_stagedCacheCommitsDeferredZoom) {
+        const bool drawnThisPaint =
+            m_stagedCacheNextX + kStagedCacheColumnsPerPaint >= m_stagedCache.width();
+        if (deferredZoomDrawnByPlaybackLocked(nowNs)
+            || (drawnThisPaint && stagedCacheCoversLocked(nowNs))) {
+            return visibleRangeForZoomLocked(m_zoomLevel, nowNs);
+        }
+    }
+    return visibleRangeLocked(nowNs);
 }
 
 void WaveformEditorItem::queueGuiContinuationFromPaint(
@@ -2774,6 +2807,7 @@ void WaveformEditorItem::paint(QPainter *painter) {
         playheadVisible = m_playheadVisible;
         presentationCommitted = advanceStagedCacheLocked(frameNs);
         std::tie(visibleStart, visibleEnd) = visibleRangeLocked(frameNs);
+        m_drawnRange = {visibleStart, visibleEnd};
         directDetail = renderDetailDirectlyLocked(visibleStart, visibleEnd);
 #if defined(FERROUS_ENABLE_PROFILE_LOGS) && FERROUS_ENABLE_PROFILE_LOGS
         profileEnabled = m_profile.enabled;

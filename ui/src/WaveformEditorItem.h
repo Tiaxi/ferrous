@@ -616,8 +616,16 @@ private:
     // the playhead in its track, which followedAgain tells.
     void publishDetached(bool sameTrack = false);
     // Follows visibleStartSeconds and visibleEndSeconds on the GUI thread:
-    // at each frame, and as the view is moved.
+    // before each frame of the window, and as the view is moved.
     void publishVisibleRange();
+    // The part of the track a frame at `nowNs` shows, as visibleStartSeconds
+    // and visibleEndSeconds give it, before the frame draws it: the zoom a
+    // zoom out deferred to its staged cache from the frame whose paint
+    // commits it, and else the view's.
+    std::pair<double, double> nextFrameRangeLocked(qint64 nowNs) const;
+    // Whether the staged cache covers the view it is drawn for: the zoom's
+    // where it commits a deferred zoom out.
+    bool stagedCacheCoversLocked(qint64 nowNs) const;
     // Asks for what a view that moved by the user's hand needs: its detail,
     // a cache for it and a frame.
     void viewMoved(bool sameTrack = false);
@@ -1063,6 +1071,7 @@ private:
     double m_fpsAccumSeconds{0.0};
     std::chrono::steady_clock::time_point m_lastFrameTime;
     QMetaObject::Connection m_frameSwappedConnection;
+    QMetaObject::Connection m_frameRangeConnection;
     QMetaObject::Connection m_windowVisibilityConnection;
     QPointer<WindowPresence> m_windowPresence;
     QMetaObject::Connection m_windowPresenceConnection;
@@ -1083,6 +1092,9 @@ private:
     // The view publishVisibleRange last published, on the GUI thread.
     double m_visibleStartSeconds{std::numeric_limits<double>::quiet_NaN()};
     double m_visibleEndSeconds{std::numeric_limits<double>::quiet_NaN()};
+    // The part of the track the last frame showed, for tests.
+    std::pair<double, double> m_drawnRange{std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::quiet_NaN()};
     std::atomic_bool m_guiContinuationQueued{false};
     std::atomic_bool m_guiRepaintPending{false};
     std::atomic_bool m_samplePointsNotificationPending{false};
