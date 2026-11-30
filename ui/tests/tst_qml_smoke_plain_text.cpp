@@ -1134,8 +1134,9 @@ void PlainTextSmokeTest::theClosedEngineStillReadsWhatIsLocal() {
     QVERIFY2(refusals.all().isEmpty(), qPrintable(refusals.all().join(QLatin1Char('\n'))));
 }
 
-// The tests' main window has the app's network access, as the app's has:
-// a remote image in it is refused.
+// The tests' main windows have the app's network access (TestMainWindow.h),
+// so every smoke test of them runs with the engine closed, as the app's is
+// (main.cpp): a remote image in one is refused.
 void PlainTextSmokeTest::theAppsWindowLoadsNothingFromTheNetwork() {
     const auto proxy = withoutProxy();
     LocalHttpServer server;

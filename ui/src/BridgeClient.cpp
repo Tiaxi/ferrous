@@ -1097,13 +1097,20 @@ void BridgeClient::fetchItunesArtworkPreview(quint64 generation, int index) {
     m_itunesArtworkPreviewsFetched.insert(index);
     QNetworkRequest request{QUrl(url)};
     request.setTransferTimeout(kItunesArtworkPreviewTimeoutMs);
+    // Checked as Apple's thumbnail URL: a redirect stays on its host.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     auto *reply = m_itunesArtworkNetwork->get(request);
     m_itunesArtworkReplies.insert(reply);
-    connect(reply, &QNetworkReply::downloadProgress, this, [reply](qint64 received, qint64 total) {
+    // As the bytes come, also without a length, so no more than the cap
+    // and a read's worth is buffered.
+    const auto abortWhenTooLarge = [reply](qint64 received, qint64 total) {
         if (received > kItunesArtworkPreviewMaxBytes || total > kItunesArtworkPreviewMaxBytes) {
             reply->abort();
         }
-    });
+    };
+    connect(reply, &QNetworkReply::downloadProgress, this, abortWhenTooLarge);
+    connect(reply, &QNetworkReply::readyRead, this,
+            [reply, abortWhenTooLarge]() { abortWhenTooLarge(reply->bytesAvailable(), -1); });
     connect(reply, &QNetworkReply::finished, this, [this, reply, generation, index]() {
         reply->deleteLater();
         // Not when it was cancelled with its search.

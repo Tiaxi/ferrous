@@ -8239,9 +8239,29 @@ public:
         }
     }
 
-    void finishNow() {
+    // With `chunk`, the data comes in reads of that size, without a
+    // length, as a chunked answer's does, until it is all there or aborted.
+    void finishNow(qint64 chunk = 0) {
         if (isFinished()) {
             return;
+        }
+        if (error() == NoError && chunk > 0) {
+            const QByteArray data = std::exchange(m_data, {});
+            for (qint64 at = 0; at < data.size() && !isFinished(); at += chunk) {
+                m_data += data.mid(at, chunk);
+                m_received = std::min(at + chunk, qint64(data.size()));
+                // Qt chokes downloadProgress to one in 100 ms, so a fast
+                // answer may say it only for its first read.
+                if (at == 0) {
+                    emit downloadProgress(m_received, -1);
+                }
+                if (!isFinished()) {
+                    emit readyRead();
+                }
+            }
+            if (isFinished()) {
+                return;
+            }
         }
         setFinished(true);
         if (error() != NoError) {
@@ -8252,6 +8272,10 @@ public:
         }
         emit finished();
     }
+
+    // What the reply had received when it finished, in reads.
+    qint64 delivered() const { return m_received; }
+    bool aborted() const { return error() == OperationCanceledError; }
 
     void abort() override {
         if (isFinished()) {
@@ -8281,6 +8305,7 @@ protected:
 private:
     QByteArray m_data;
     qint64 m_read{0};
+    qint64 m_received{0};
 };
 
 // iTunes, answered in the process: the search finds three albums with
@@ -8304,6 +8329,11 @@ public:
     QList<QPointer<FakeNetworkReply>> heldPreviews;
     bool holdPreviews{false};
     QByteArray oversizedPreview;
+    // The size of a preview's reads; 0: all at once, with its length.
+    qint64 previewChunk{0};
+    // Each finished preview's reply: whether it was aborted, and what it
+    // had received in reads.
+    QList<std::pair<bool, qint64>> finishedPreviews;
 
     QStringList previewRequests() const {
         QStringList found;
@@ -8350,7 +8380,14 @@ protected:
         if (previewReply && holdPreviews) {
             heldPreviews << reply;
         } else {
-            QMetaObject::invokeMethod(reply, &FakeNetworkReply::finishNow, Qt::QueuedConnection);
+            const qint64 chunk = previewReply ? previewChunk : 0;
+            QMetaObject::invokeMethod(reply, [reply, chunk]() { reply->finishNow(chunk); }, Qt::QueuedConnection);
+        }
+        if (previewReply) {
+            // Before the client's own, which deletes the reply.
+            connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+                finishedPreviews << std::make_pair(reply->aborted(), reply->delivered());
+            });
         }
         return reply;
     }
@@ -8623,6 +8660,9 @@ void BridgeClientTest::aStaleOrOversizedItunesPreviewShowsNothing() {
     const QString pending = client.itunesArtworkResultAt(0).value(QStringLiteral("previewSource")).toString();
     image->setProperty("source", QUrl(pending));
     QTRY_COMPARE(network->heldPreviews.size(), 1);
+    // Its redirects stay on Apple's host.
+    QCOMPARE(network->heldPreviews.first()->request().attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
+             int(QNetworkRequest::SameOriginRedirectPolicy));
     QCOMPARE(image->property("status").toInt(), 2);
     client.clearItunesArtworkSuggestions();
     // Cancelled with its search, and the engine's image is answered.
@@ -8637,6 +8677,18 @@ void BridgeClientTest::aStaleOrOversizedItunesPreviewShowsNothing() {
     QTRY_VERIFY_WITH_TIMEOUT(!client.itunesArtworkLoading(), 10000);
     const QString source = client.itunesArtworkResultAt(0).value(QStringLiteral("previewSource")).toString();
     QCOMPARE(loadedStatus(image.get(), source), 3);
+    QCOMPARE(client.itunesArtworkPreviews()->heldCount(), 0);
+    // Also one that comes without a length, in reads: it is dropped as it
+    // passes the cap, not once it has all come.
+    network->previewChunk = 256 * 1024;
+    client.searchCurrentTrackArtworkSuggestions();
+    QTRY_VERIFY_WITH_TIMEOUT(!client.itunesArtworkLoading(), 10000);
+    network->finishedPreviews.clear();
+    const QString chunked = client.itunesArtworkResultAt(0).value(QStringLiteral("previewSource")).toString();
+    QCOMPARE(loadedStatus(image.get(), chunked), 3);
+    QCOMPARE(network->finishedPreviews.size(), 1);
+    QVERIFY(network->finishedPreviews.first().first);
+    QVERIFY(network->finishedPreviews.first().second <= 1024 * 1024 + network->previewChunk);
     QCOMPARE(client.itunesArtworkPreviews()->heldCount(), 0);
     // A preview that is no JPEG or PNG image shows nothing either.
     QString error;
