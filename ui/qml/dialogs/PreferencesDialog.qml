@@ -414,10 +414,14 @@ Components.DialogWindow {
             color: root.uiPalette.seam
         }
 
-        // The pages are made when the dialog first opens, rather than with
-        // the window, which then shows sooner. Every page is as large as
-        // the room for them, the pages out of view too, so each has its
-        // height for the room's width.
+        // The pages' places, made when the dialog first opens, rather than
+        // with the window, which then shows sooner. Every page is as large
+        // as the room for them, the pages out of view too, so each has its
+        // height for the room's width. A page is made as it first shows,
+        // and Library and Last.fm, whose rows follow the library's folders
+        // and the account, from the start; the others are measured until
+        // then (PageMeasure), so the window opens as large as the largest
+        // page without making them all before its first frame (#734).
         Loader {
             id: pagesLoader
             objectName: "preferencesPagesLoader"
@@ -430,6 +434,9 @@ Components.DialogWindow {
                     objectName: "preferencesPages"
                     // The page in view.
                     property int currentIndex: root.pageIndex
+                    // The pages' places, in the page list's order.
+                    readonly property var pageSlots: [librarySlot, visualizationSlot, generalSlot,
+                        playbackSlot, lastFmSlot]
                     // The width that fits every page, and the width for
                     // every page's wide layout.
                     readonly property real minimumWidth: pagesStack.widest("minimumWidth")
@@ -442,65 +449,130 @@ Components.DialogWindow {
                     // column of its own.
                     readonly property real labelWidth: Math.min(pagesStack.widest("labelWidth"),
                         root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 14))
+                    // A page that has been made, for what every page has
+                    // around its form, which the measures take.
+                    readonly property Item madePage: librarySlot.item
 
                     function widest(property) {
                         let widest = 0
-                        for (let i = 0; i < pagesStack.children.length; ++i) {
-                            widest = Math.max(widest, pagesStack.children[i][property] || 0)
+                        for (let i = 0; i < pagesStack.pageSlots.length; ++i) {
+                            widest = Math.max(widest, pagesStack.pageSlots[i][property] || 0)
                         }
                         return widest
                     }
 
-                    Preferences.LibraryPage {
+                    Preferences.PreferencesPageSlot {
+                        id: librarySlot
                         anchors.fill: parent
-                        visible: pagesStack.currentIndex === 0
-                        sharedLabelWidth: pagesStack.labelWidth
-                        objectName: "preferencesLibraryPage"
-                        uiBridge: root.uiBridge
-                        uiPalette: root.uiPalette
-                        settings: settingsState
-                        windowRoot: root
-                        promptAddLibraryRoot: root.promptAddLibraryRoot
-                        openLibraryRootNameDialog: root.openLibraryRootNameDialog
+                        current: pagesStack.currentIndex === 0
+                        page: Component {
+                            Preferences.LibraryPage {
+                                sharedLabelWidth: pagesStack.labelWidth
+                                objectName: "preferencesLibraryPage"
+                                uiBridge: root.uiBridge
+                                uiPalette: root.uiPalette
+                                settings: settingsState
+                                windowRoot: root
+                                promptAddLibraryRoot: root.promptAddLibraryRoot
+                                openLibraryRootNameDialog: root.openLibraryRootNameDialog
+                            }
+                        }
                     }
 
-                    Preferences.VisualizationPage {
+                    Preferences.PreferencesPageSlot {
+                        id: visualizationSlot
                         anchors.fill: parent
-                        visible: pagesStack.currentIndex === 1
-                        sharedLabelWidth: pagesStack.labelWidth
-                        objectName: "preferencesVisualizationPage"
-                        uiPalette: root.uiPalette
-                        settings: settingsState
-                        spectrogramFftChoices: root.spectrogramFftChoices
-                        resetZoomShortcut: root.resetZoomShortcut
+                        current: pagesStack.currentIndex === 1
+                        page: Component {
+                            Preferences.VisualizationPage {
+                                sharedLabelWidth: pagesStack.labelWidth
+                                objectName: "preferencesVisualizationPage"
+                                uiPalette: root.uiPalette
+                                settings: settingsState
+                                spectrogramFftChoices: root.spectrogramFftChoices
+                                resetZoomShortcut: root.resetZoomShortcut
+                            }
+                        }
+                        measure: Component {
+                            Preferences.VisualizationMeasure {
+                                chrome: pagesStack.madePage
+                                probes: measureProbes.item
+                                sharedLabelWidth: pagesStack.labelWidth
+                                uiPalette: root.uiPalette
+                                settings: settingsState
+                                spectrogramFftChoices: root.spectrogramFftChoices
+                                resetZoomShortcut: root.resetZoomShortcut
+                            }
+                        }
                     }
 
-                    Preferences.GeneralPage {
+                    Preferences.PreferencesPageSlot {
+                        id: generalSlot
                         anchors.fill: parent
-                        visible: pagesStack.currentIndex === 2
-                        sharedLabelWidth: pagesStack.labelWidth
-                        objectName: "preferencesGeneralPage"
-                        uiPalette: root.uiPalette
-                        settings: settingsState
+                        current: pagesStack.currentIndex === 2
+                        page: Component {
+                            Preferences.GeneralPage {
+                                sharedLabelWidth: pagesStack.labelWidth
+                                objectName: "preferencesGeneralPage"
+                                uiPalette: root.uiPalette
+                                settings: settingsState
+                            }
+                        }
+                        measure: Component {
+                            Preferences.GeneralMeasure {
+                                chrome: pagesStack.madePage
+                                probes: measureProbes.item
+                                sharedLabelWidth: pagesStack.labelWidth
+                                uiPalette: root.uiPalette
+                                settings: settingsState
+                            }
+                        }
                     }
 
-                    Preferences.PlaybackPage {
+                    Preferences.PreferencesPageSlot {
+                        id: playbackSlot
                         anchors.fill: parent
-                        visible: pagesStack.currentIndex === 3
-                        sharedLabelWidth: pagesStack.labelWidth
-                        objectName: "preferencesPlaybackPage"
-                        uiPalette: root.uiPalette
-                        settings: settingsState
+                        current: pagesStack.currentIndex === 3
+                        page: Component {
+                            Preferences.PlaybackPage {
+                                sharedLabelWidth: pagesStack.labelWidth
+                                objectName: "preferencesPlaybackPage"
+                                uiPalette: root.uiPalette
+                                settings: settingsState
+                            }
+                        }
+                        measure: Component {
+                            Preferences.PlaybackMeasure {
+                                chrome: pagesStack.madePage
+                                probes: measureProbes.item
+                                sharedLabelWidth: pagesStack.labelWidth
+                                uiPalette: root.uiPalette
+                                settings: settingsState
+                            }
+                        }
                     }
 
-                    Preferences.LastFmPage {
+                    Preferences.PreferencesPageSlot {
+                        id: lastFmSlot
                         anchors.fill: parent
-                        visible: pagesStack.currentIndex === 4
-                        sharedLabelWidth: pagesStack.labelWidth
-                        objectName: "preferencesLastFmPage"
-                        uiBridge: root.uiBridge
-                        uiPalette: root.uiPalette
-                        settings: settingsState
+                        current: pagesStack.currentIndex === 4
+                        page: Component {
+                            Preferences.LastFmPage {
+                                sharedLabelWidth: pagesStack.labelWidth
+                                objectName: "preferencesLastFmPage"
+                                uiBridge: root.uiBridge
+                                uiPalette: root.uiPalette
+                                settings: settingsState
+                            }
+                        }
+                    }
+
+                    // What the measures take their controls' sizes from,
+                    // while a page is still to be made.
+                    Loader {
+                        id: measureProbes
+                        active: !visualizationSlot.made || !generalSlot.made || !playbackSlot.made
+                        sourceComponent: Preferences.MeasureProbes {}
                     }
                 }
             }

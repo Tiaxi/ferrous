@@ -768,8 +768,9 @@ void WaveformSmokeTest::levelMeterKeepsVisualizationHeightAndFollowsModes() {
     // Stopped, the column is an empty trough, and reads nothing.
     QVERIFY(!meter->active());
     QVERIFY(meter->sourcePath().isEmpty());
-    // The preference pages are made when the dialog opens.
-    QVERIFY(QMetaObject::invokeMethod(root->findChild<QObject *>(QStringLiteral("preferencesDialog")), "open"));
+    // The Visualization page is made as it first shows.
+    QVERIFY(QMetaObject::invokeMethod(root->findChild<QObject *>(QStringLiteral("preferencesDialog")), "openPage",
+                                      Q_ARG(QVariant, 1)));
     QObject *checkBox = nullptr;
     QTRY_VERIFY((checkBox = root->findChild<QObject *>(QStringLiteral("showLevelMeterCheckBox"))) != nullptr);
     QVERIFY(checkBox->property("checked").toBool());

@@ -29,73 +29,52 @@ ScrollView {
     readonly property real pageSideInset: Kirigami.Units.gridUnit + Kirigami.Units.smallSpacing + 2
     readonly property real pageTopInset: Kirigami.Units.gridUnit - 2
     // The form's width: the page's, less its insets.
-    readonly property real formWidth: Math.max(0, root.availableWidth - 2 * root.pageSideInset)
+    readonly property real formWidth: root.measures.formWidth
     // The widest label of this page's form, in the font its labels are
     // drawn in. A row's own label counts, not whether it shows.
-    readonly property real labelWidth: {
-        let labels = 0
-        const rows = form.rows
-        for (let i = 0; i < rows.length; ++i) {
-            const label = rows[i].Kirigami.FormData.label
-            if (label && label.trim().length > 0) {
-                labels = Math.max(labels, labelMetrics.advanceWidth(label))
-            }
-        }
-        return labels
-    }
+    readonly property real labelWidth: root.measures.labelWidth
     // The widest label of every page, which Configure gives each page.
     property real sharedLabelWidth: 0
     // The labels' column: as wide as on the other pages, or wider for a
     // label of this page's own, so the labels end where the other pages' do.
-    readonly property real labelColumnWidth: Math.max(root.labelWidth, root.sharedLabelWidth)
-    // What the form's rows need across. The labels' column, and the
-    // fields': the widest field as it would be laid out, and at its
-    // narrowest; a help text wraps, from about 20 characters. A row's own
-    // layout counts, not whether it shows.
-    readonly property var formNeeds: {
-        let fields = 0
-        let narrowest = 0
-        const rows = form.rows
-        for (let i = 0; i < rows.length; ++i) {
-            const item = rows[i]
-            if (item.formHelpText === true) {
-                fields = Math.max(fields, item.indent + item.minimumTextWidth)
-                continue
-            }
-            const preferred = item.Layout.preferredWidth > 0 ? item.Layout.preferredWidth : item.implicitWidth
-            fields = Math.max(fields, item.Layout.minimumWidth,
-                item.Layout.maximumWidth > 0 ? Math.min(preferred, item.Layout.maximumWidth) : preferred)
-            narrowest = Math.max(narrowest, item.Layout.minimumWidth,
-                item.Layout.fillWidth ? 0 : preferred)
-        }
-        return {
-            wide: Math.ceil(root.labelColumnWidth) + Kirigami.Units.largeSpacing + Math.ceil(fields),
-            narrow: Math.ceil(narrowest)
-        }
-    }
+    readonly property real labelColumnWidth: root.measures.labelColumnWidth
+    // What the form's rows need across, in its wide layout and its narrow.
+    readonly property var formNeeds: root.measures.formNeeds
     // What a page's fields need to be read in their column beside the
     // labels, such as Library's paths, where that is more than they are
     // laid out at: in less, the labels go above them. It widens no window.
     property real fieldsReadingWidth: 0
     // That column's width. Not from the form's, which a scroll bar that
     // comes and goes with the layout narrows.
-    readonly property real fieldsColumnWidth: root.width - 2 * root.pageSideInset
-        - Math.ceil(root.labelColumnWidth) - Kirigami.Units.largeSpacing
+    readonly property real fieldsColumnWidth: root.measures.fieldsColumnWidth
     // The page's room besides the form: its insets, and a scroll bar.
     readonly property real chromeWidth: 2 * root.pageSideInset + root.ScrollBar.vertical.width
     // The page's width for the form's wide layout, and its narrowest: the
     // labels go above the fields, and only the widest field counts.
-    readonly property real wideWidth: Math.ceil(root.chromeWidth + root.formNeeds.wide)
-    readonly property real minimumWidth: Math.ceil(root.chromeWidth + root.formNeeds.narrow)
+    readonly property real wideWidth: root.measures.wideWidth
+    readonly property real minimumWidth: root.measures.minimumWidth
     // The page's height with every row in view, whether or not it is.
     readonly property real wholeHeight: Math.ceil(pageContent.implicitHeight + root.topPadding + root.bottomPadding)
     // Where the room under the title starts, unscrolled: for what a page
     // shows in that room instead of a form.
     readonly property real bodyTop: root.topPadding + pageTitle.y + pageTitle.height + pageTitle.Layout.bottomMargin
+    // The page's height besides its form's: its title, insets and padding,
+    // the same on every page. Configure measures a page it has yet to make
+    // from it (PageMeasure).
+    readonly property real formChromeHeight: pageContent.implicitHeight - form.implicitHeight
+        + root.topPadding + root.bottomPadding
+    // The form's rows, which the page's measure stands for (PageMeasure).
+    readonly property alias rows: form.rows
 
-    FontMetrics {
-        id: labelMetrics
-        font: Kirigami.Theme.defaultFont
+    // Its measures, as the form's rows give them.
+    readonly property Preferences.FormMeasures measures: Preferences.FormMeasures {
+        rows: form.rows
+        pageWidth: root.width
+        availableWidth: root.availableWidth
+        chromeWidth: root.chromeWidth
+        pageSideInset: root.pageSideInset
+        sharedLabelWidth: root.sharedLabelWidth
+        fieldsReadingWidth: root.fieldsReadingWidth
     }
 
     clip: true
@@ -134,8 +113,7 @@ ScrollView {
             // column to the page's edge, for the help texts to wrap in.
             // It has that layout while the labels and the fields fit side
             // by side, whatever the font, and the fields can be read there.
-            wideMode: root.formWidth >= root.formNeeds.wide
-                && root.fieldsColumnWidth >= root.fieldsReadingWidth
+            wideMode: root.measures.wideMode
             labelColumnWidth: root.labelColumnWidth
             Layout.fillWidth: false
             Layout.preferredWidth: root.formWidth

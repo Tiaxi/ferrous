@@ -19,7 +19,9 @@
 #include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QHash>
 #include <QJSValue>
+#include <QPointer>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -164,6 +166,13 @@ bool layoutPendingUnder(QQuickItem *root) {
     }
     const QList<QQuickItem *> children = root->childItems();
     return std::any_of(children.cbegin(), children.cend(), layoutPendingUnder);
+}
+
+// Page `index` of Configure's pages, `stack`, once made: a page is made as
+// it first shows, Library and Last.fm as Configure first opens (#734).
+QQuickItem *configurePage(QQuickItem *stack, int index) {
+    QQuickItem *slot = stack != nullptr ? stack->childItems().value(index) : nullptr;
+    return slot != nullptr ? qvariant_cast<QQuickItem *>(slot->property("item")) : nullptr;
 }
 
 QObject *bridgeOf(QQuickWindow *window) {
@@ -720,6 +729,8 @@ private slots:
     void configureOpensTallEnoughForItsTallestPage_data();
     void configureOpensTallEnoughForItsTallestPage();
     void configureMeasuresAPageThatGrowsOutOfView();
+    void configureMakesAPageAsItFirstShows_data();
+    void configureMakesAPageAsItFirstShows();
     void configureHelpStartsAtItsBoxsText_data();
     void configureHelpStartsAtItsBoxsText();
     void configureWidthsFollowTheFont();
@@ -1618,7 +1629,7 @@ void UiDialogsTest::checkConfigurePageList(QQuickWindow *window) {
         click(prefs, row);
         QTRY_COMPARE(stack->property("currentIndex").toInt(), i);
         // The page's title, 17 px semibold, on the content edge.
-        QQuickItem *page = stack->childItems().at(i);
+        QQuickItem *page = configurePage(stack, i);
         QQuickItem *title = itemsNamed(page, QStringLiteral("preferencesPageTitle")).value(0);
         QVERIFY(title != nullptr);
         QCOMPARE(title->property("text").toString(), pages[i]);
@@ -2520,10 +2531,12 @@ namespace {
 qreal checkEveryConfigurePageIsWhole(QObject *dialog, QQuickWindow *prefs, QQuickItem *stack, const QString &at) {
     qreal tallest = 0;
     for (int index = 0; index < 5; ++index) {
-        QQuickItem *page = stack->childItems().at(index);
-        const qreal measured = page->property("wholeHeight").toReal();
+        // As measured out of view: by the page, or before it was made, by
+        // its measure.
+        const qreal measured = stack->childItems().at(index)->property("wholeHeight").toReal();
         dialog->setProperty("pageIndex", index);
-        [&] { QTRY_VERIFY(page->isVisible() && !layoutPendingUnder(page)); }();
+        QQuickItem *page = configurePage(stack, index);
+        [&] { QTRY_VERIFY(page != nullptr && page->isVisible() && !layoutPendingUnder(page)); }();
         if (QTest::currentTestFailed()) {
             return 0;
         }
@@ -2598,6 +2611,174 @@ void UiDialogsTest::configureOpensTallEnoughForItsTallestPage() {
     QVERIFY(reject(dialog));
 }
 
+namespace {
+
+// What each row of a Configure form, or of a page's measure, gives the
+// form, as text: its label, its text, its size and its Layout properties.
+// A width the form takes from Layout.preferredWidth leaves out the row's
+// own.
+QStringList formRowsOf(QObject *owner) {
+    QStringList rows;
+    const QJSValue list = owner->property("rows").value<QJSValue>();
+    const int count = list.property(QStringLiteral("length")).toInt();
+    const auto number = [](qreal value) { return QString::number(value, 'f', 3); };
+    for (int i = 0; i < count; ++i) {
+        auto *row = qobject_cast<QQuickItem *>(list.property(i).toQObject());
+        if (row == nullptr) {
+            rows << QStringLiteral("(none)");
+            continue;
+        }
+        const qreal preferredWidth = evaluate(row, QStringLiteral("Layout.preferredWidth")).toReal();
+        QStringList fields{evaluate(row, QStringLiteral("Kirigami.FormData.label")).toString(),
+                           row->property("text").toString(),
+                           number(preferredWidth > 0 ? preferredWidth : row->implicitWidth()),
+                           number(row->implicitHeight()),
+                           number(evaluate(row, QStringLiteral("Layout.preferredHeight")).toReal()),
+                           number(evaluate(row, QStringLiteral("Layout.minimumWidth")).toReal()),
+                           number(evaluate(row, QStringLiteral("Layout.maximumWidth")).toReal()),
+                           evaluate(row, QStringLiteral("Layout.fillWidth")).toString(),
+                           number(evaluate(row, QStringLiteral("Layout.topMargin")).toReal()),
+                           number(evaluate(row, QStringLiteral("Layout.bottomMargin")).toReal())};
+        if (row->property("formHelpText").toBool()) {
+            fields << QStringLiteral("help") << number(row->property("indent").toReal())
+                   << number(row->property("minimumTextWidth").toReal());
+        }
+        // A measure has every row of its page, which shows them all.
+        fields << (row->isVisible() || !row->parentItem()->isVisible() ? QStringLiteral("shown")
+                                                                       : QStringLiteral("hidden"));
+        rows << fields.join(QStringLiteral(" | "));
+    }
+    return rows;
+}
+
+// A page's sizes as Configure reads them: its own, or its measure's.
+QList<qreal> configurePageSizes(QQuickItem *slotOrPage) {
+    return {slotOrPage->property("wholeHeight").toReal(), slotOrPage->property("wideWidth").toReal(),
+            slotOrPage->property("minimumWidth").toReal(), slotOrPage->property("labelWidth").toReal()};
+}
+
+// Shows every page of Configure, `dialog` in `prefs`, in turn, and checks
+// that each page made as it shows has the sizes and rows its measure gave
+// while it was not made, and that the window keeps its size.
+void checkConfigureMakesPagesAsMeasured(QObject *dialog, QQuickWindow *prefs, QQuickItem *stack, const QString &at) {
+    QTRY_VERIFY(!layoutPendingUnder(prefs->contentItem()));
+    const QSize opened = prefs->size();
+    const qreal openedHeight = stack->implicitHeight();
+    const qreal openedLabels = stack->property("labelWidth").toReal();
+    QHash<int, QList<qreal>> measured;
+    QHash<int, QStringList> measuredRows;
+    for (int index = 0; index < 5; ++index) {
+        QQuickItem *slot = stack->childItems().at(index);
+        if (slot->property("made").toBool()) {
+            continue;
+        }
+        auto *measure = qvariant_cast<QQuickItem *>(slot->property("measureItem"));
+        QVERIFY2(measure != nullptr, qPrintable(QStringLiteral("%1, page %2").arg(at).arg(index)));
+        measured.insert(index, configurePageSizes(slot));
+        measuredRows.insert(index, formRowsOf(measure));
+    }
+    QVERIFY2(!measured.isEmpty(), qPrintable(at));
+    qreal tallest = 0;
+    for (int index = 0; index < 5; ++index) {
+        const QString where = QStringLiteral("%1, page %2").arg(at).arg(index);
+        QVERIFY(dialog->setProperty("pageIndex", index));
+        QQuickItem *page = configurePage(stack, index);
+        QVERIFY2(page != nullptr, qPrintable(where));
+        QTRY_VERIFY2(page->isVisible() && !layoutPendingUnder(prefs->contentItem()), qPrintable(where));
+        QCOMPARE(prefs->size(), opened);
+        if (measured.contains(index)) {
+            QCOMPARE(configurePageSizes(page), measured.value(index));
+            const QStringList rows = formRowsOf(page);
+            const QStringList expected = measuredRows.value(index);
+            QCOMPARE(rows.size(), expected.size());
+            for (int row = 0; row < rows.size(); ++row) {
+                QVERIFY2(rows[row] == expected[row],
+                         qPrintable(QStringLiteral("%1, row %2:\n page    %3\n measure %4")
+                                        .arg(where).arg(row).arg(rows[row], expected[row])));
+            }
+        }
+        tallest = std::max(tallest, page->property("wholeHeight").toReal());
+    }
+    // Made, every page is as large as measured: the window opened as tall
+    // as the tallest, and the labels' column is where it was.
+    QCOMPARE(stack->implicitHeight(), openedHeight);
+    QCOMPARE(stack->implicitHeight(), tallest);
+    QCOMPARE(stack->property("labelWidth").toReal(), openedLabels);
+    QCOMPARE(prefs->size(), opened);
+}
+
+} // namespace
+
+void UiDialogsTest::configureMakesAPageAsItFirstShows_data() {
+    QTest::addColumn<int>("pointSize");
+    QTest::addRow("10 pt") << 10;
+    QTest::addRow("24 pt") << 24;
+}
+
+// Configure makes a page as it first shows, and Library and Last.fm, whose
+// rows follow the folders and the account, as it opens: making all five
+// before its first frame took about two thirds of the time it took to open
+// (#734). It still opens as large as its largest page (#585), from the
+// measures of the pages it has yet to make, which give the sizes and rows
+// the pages have once made, at the width it opens at and at its narrowest:
+// no page changes the window's size or the labels' column as it shows.
+void UiDialogsTest::configureMakesAPageAsItFirstShows() {
+    QFETCH(int, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    DialogsWindow main;
+    QQuickWindow *window = main.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QVERIFY(bridgeOf(window)->setProperty("lastFmBuildConfigured", true));
+    QObject *dialog = openPreferences(window, 0);
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *prefs = windowOf(dialog);
+    QQuickItem *stack = nullptr;
+    QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
+    const QList<bool> madeAsItOpens{true, false, false, false, true};
+    for (int index = 0; index < 5; ++index) {
+        QCOMPARE(stack->childItems().at(index)->property("made").toBool(), madeAsItOpens[index]);
+        QCOMPARE(configurePage(stack, index) != nullptr, madeAsItOpens[index]);
+    }
+    for (const QString &name : {QStringLiteral("spectrogramZoomCheckBox"), QStringLiteral("systemMediaControlsCheckBox"),
+                                QStringLiteral("replayGainModeComboBox")}) {
+        QVERIFY2(object(prefs, name) == nullptr, qPrintable(name));
+    }
+    checkConfigureMakesPagesAsMeasured(dialog, prefs, stack, QStringLiteral("%1 pt").arg(pointSize));
+    QVERIFY(!QTest::currentTestFailed());
+    // Made once, a page stays.
+    QVERIFY(dialog->setProperty("pageIndex", 0));
+    QPointer<QQuickItem> visualization = configurePage(stack, 1);
+    QVERIFY(reject(dialog));
+    QVERIFY(QMetaObject::invokeMethod(dialog, "openPage", Q_ARG(QVariant, 2)));
+    QVERIFY(waitForDialogWindow(dialog));
+    QVERIFY(!visualization.isNull());
+    QCOMPARE(configurePage(stack, 1), visualization.data());
+    QVERIFY(reject(dialog));
+
+    // At its narrowest, with the labels above the fields on some pages,
+    // before those pages show.
+    DialogsWindow second;
+    QVERIFY2(second.window != nullptr, "Main.qml failed to show");
+    QObject *narrow = openPreferences(second.window, 0);
+    QVERIFY(narrow != nullptr);
+    QQuickWindow *narrowWindow = windowOf(narrow);
+    QQuickItem *narrowStack = nullptr;
+    QTRY_VERIFY((narrowStack = visibleNamed(narrowWindow, QStringLiteral("preferencesPages"))) != nullptr);
+    narrowWindow->resize(narrowWindow->minimumWidth(), narrowWindow->height());
+    QTRY_COMPARE(narrowWindow->contentItem()->width(), qreal(narrowWindow->minimumWidth()));
+    QTRY_VERIFY(!layoutPendingUnder(narrowWindow->contentItem()));
+    bool someNarrow = false;
+    for (int index = 1; index < 4; ++index) {
+        auto *measure = qvariant_cast<QQuickItem *>(narrowStack->childItems().at(index)->property("measureItem"));
+        QVERIFY(measure != nullptr);
+        someNarrow = someNarrow || !measure->property("wideMode").toBool();
+    }
+    QVERIFY(someNarrow);
+    checkConfigureMakesPagesAsMeasured(narrow, narrowWindow, narrowStack, QStringLiteral("%1 pt, narrowest").arg(pointSize));
+    QVERIFY(!QTest::currentTestFailed());
+    QVERIFY(reject(narrow));
+}
+
 // A page out of view keeps its height as its rows change: the Last.fm page,
 // given a long status while Configure shows Library, says it needs the room
 // it takes once in view, and Configure's pages take the tallest page's
@@ -2614,7 +2795,7 @@ void UiDialogsTest::configureMeasuresAPageThatGrowsOutOfView() {
     QQuickWindow *prefs = windowOf(dialog);
     QQuickItem *stack = nullptr;
     QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
-    QQuickItem *lastFm = stack->childItems().at(4);
+    QQuickItem *lastFm = configurePage(stack, 4);
     QVERIFY(!lastFm->isVisible());
     const qreal before = lastFm->property("wholeHeight").toReal();
     QVERIFY2(before > 0, qPrintable(QString::number(before)));
@@ -2654,7 +2835,7 @@ void UiDialogsTest::configureMeasuresAPageThatGrowsOutOfView() {
     QQuickItem *secondStack = nullptr;
     QTRY_VERIFY((secondStack = visibleNamed(secondPrefs, QStringLiteral("preferencesPages"))) != nullptr);
     // Last.fm is the tallest page.
-    QCOMPARE(secondStack->implicitHeight(), secondStack->childItems().at(4)->property("wholeHeight").toReal());
+    QCOMPARE(secondStack->implicitHeight(), configurePage(secondStack, 4)->property("wholeHeight").toReal());
     checkEveryConfigurePageIsWhole(secondDialog, secondPrefs, secondStack, QStringLiteral("long status"));
     QVERIFY(!QTest::currentTestFailed());
     QVERIFY(reject(secondDialog));
@@ -2732,9 +2913,11 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
     const QStringList pageNames{QStringLiteral("preferencesLibraryPage"), QStringLiteral("preferencesVisualizationPage"),
                                 QStringLiteral("preferencesGeneralPage"), QStringLiteral("preferencesPlaybackPage"),
                                 QStringLiteral("preferencesLastFmPage")};
-    QCOMPARE(stack->childItems().size(), pageNames.size());
     for (int page = 0; page < pageNames.size(); ++page) {
-        QCOMPARE(stack->childItems().at(page)->objectName(), pageNames[page]);
+        dialog->setProperty("pageIndex", page);
+        QQuickItem *made = configurePage(stack, page);
+        QVERIFY2(made != nullptr, qPrintable(pageNames[page]));
+        QCOMPARE(made->objectName(), pageNames[page]);
     }
 
     // Each setting on its page, in the order the page shows them.
@@ -2758,7 +2941,7 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
     };
     for (const auto &[page, controls] : placement) {
         dialog->setProperty("pageIndex", page);
-        QQuickItem *pageItem = stack->childItems().at(page);
+        QQuickItem *pageItem = configurePage(stack, page);
         QTRY_VERIFY(pageItem->isVisible() && !layoutPendingUnder(pageItem));
         qreal lastTop = -1;
         for (const QString &name : controls) {
@@ -2817,10 +3000,10 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
     // its subheading, 16 px below the group above and 8 px above its rows.
     dialog->setProperty("pageIndex", 1);
     QTRY_VERIFY(named("spectrogramZoomCheckBox") != nullptr);
-    QTRY_VERIFY(!layoutPendingUnder(stack->childItems().at(1)));
+    QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 1)));
     // The tallest page, whole in the window as it opens: the pages are laid
     // out only once it shows, so its size cannot follow them.
-    QQuickItem *visualization = stack->childItems().at(1);
+    QQuickItem *visualization = configurePage(stack, 1);
     QVERIFY2(visualization->property("contentHeight").toReal() <= visualization->height() + 0.5,
              qPrintable(QStringLiteral("%1 of %2").arg(visualization->property("contentHeight").toReal())
                             .arg(visualization->height())));
@@ -2843,7 +3026,7 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
         QCOMPARE(heading->property("font").value<QFont>().weight(), QFont::DemiBold);
     }
     // The first starts the form, under the page's title.
-    QQuickItem *visualizationTitle = itemsNamed(stack->childItems().at(1), QStringLiteral("preferencesPageTitle")).value(0);
+    QQuickItem *visualizationTitle = itemsNamed(configurePage(stack, 1), QStringLiteral("preferencesPageTitle")).value(0);
     QVERIFY(visualizationTitle != nullptr);
     QVERIFY(visualizationTitle->property("font").value<QFont>().pointSizeF()
             >= analysis->property("font").value<QFont>().pointSizeF() * 1.25);
@@ -2881,8 +3064,8 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
     dialog->setProperty("pageIndex", 2);
     QQuickItem *media = nullptr;
     QTRY_VERIFY((media = named("systemMediaControlsCheckBox")) != nullptr);
-    QTRY_VERIFY(!layoutPendingUnder(stack->childItems().at(2)));
-    QQuickItem *generalPage = stack->childItems().at(2);
+    QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 2)));
+    QQuickItem *generalPage = configurePage(stack, 2);
     QVERIFY(named("desktopIntegrationGap") != nullptr);
     for (QQuickItem *subheading : itemsNamed(generalPage, QStringLiteral("formSubheading"))) {
         QVERIFY2(!subheading->isVisible(), qPrintable(describeItem(subheading)));
@@ -2912,7 +3095,7 @@ void UiDialogsTest::checkConfigureLabelsEndAtOnePlaceOnEveryPage(QQuickWindow *w
     // The x of each labelled field, on page `page`.
     const auto fieldsOf = [&](int page) {
         QList<qreal> xs;
-        QQuickItem *form = itemsNamed(stack->childItems().at(page), QStringLiteral("preferencesForm")).value(0);
+        QQuickItem *form = itemsNamed(configurePage(stack, page), QStringLiteral("preferencesForm")).value(0);
         if (form == nullptr || !form->isVisible() || layoutPending(form)) {
             return xs;
         }
@@ -3509,7 +3692,7 @@ void UiDialogsTest::configureStacksLibraryWherePathsDoNotFit() {
     QQuickWindow *prefs = windowOf(dialog);
     QQuickItem *stack = nullptr;
     QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
-    QQuickItem *page = stack->childItems().at(0);
+    QQuickItem *page = configurePage(stack, 0);
     QQuickItem *form = itemsNamed(page, QStringLiteral("preferencesForm")).value(0);
     QQuickItem *frame = visibleNamed(prefs, QStringLiteral("libraryRootListFrame"));
     QVERIFY(form != nullptr && frame != nullptr);
@@ -3889,7 +4072,7 @@ void UiDialogsTest::checkLastFmStatusCountsDroppedScrobbles(QQuickWindow *window
     QQuickItem *stack = visibleNamed(prefs, QStringLiteral("preferencesPages"));
     QQuickItem *buttons = visibleNamed(prefs, QStringLiteral("lastFmAccountButtons"));
     QVERIFY(stack != nullptr && buttons != nullptr);
-    QTRY_VERIFY(!layoutPendingUnder(stack->childItems().at(4)));
+    QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 4)));
     const qreal buttonsTop = sceneRect(buttons).top();
     QTRY_VERIFY(sceneRect(pending).top() >= sceneRect(buttons).bottom());
     for (const QString &status : {QString(), QStringLiteral("Now playing: The Quiet Meridian – A Remarkably "
@@ -3897,7 +4080,7 @@ void UiDialogsTest::checkLastFmStatusCountsDroppedScrobbles(QQuickWindow *window
                                   QStringLiteral("All scrobbles have been sent.")}) {
         QVERIFY(bridge->setProperty("lastFmStatusText", status));
         QCoreApplication::processEvents();
-        QTRY_VERIFY(!layoutPendingUnder(stack->childItems().at(4)));
+        QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 4)));
         QCOMPARE(sceneRect(buttons).top(), buttonsTop);
     }
 
@@ -3984,7 +4167,7 @@ void UiDialogsTest::checkLastFmScrobblingNeedsABuildWithLastFm(QQuickWindow *win
     QTRY_VERIFY((reason = visibleNamed(prefs, QStringLiteral("lastFmUnavailableLabel"))) != nullptr);
     QCOMPARE(reason->property("text").toString(), QStringLiteral("Last.fm isn\u2019t available in this build."));
     QCOMPARE(hex(reason->property("color").value<QColor>()), hex(tokenOf(window, "text")));
-    QQuickItem *page = visibleNamed(prefs, QStringLiteral("preferencesPages"))->childItems().at(4);
+    QQuickItem *page = configurePage(visibleNamed(prefs, QStringLiteral("preferencesPages")), 4);
     QTRY_VERIFY(!layoutPendingUnder(page));
     QQuickItem *glyph = visibleNamed(prefs, QStringLiteral("lastFmUnavailableIcon"));
     QVERIFY(glyph != nullptr);
@@ -4066,7 +4249,7 @@ void UiDialogsTest::checkLastFmAccountIsAGroupApart(QQuickWindow *window, bool c
     };
     // General's room between its groups: from the viewers' last row to the
     // media controls' check box.
-    QTRY_VERIFY(!layoutPendingUnder(stack->childItems().at(2)));
+    QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 2)));
     QQuickItem *sleep = visibleNamed(prefs, QStringLiteral("preventDisplaySleepInFullscreenCheckBox"));
     QQuickItem *media = visibleNamed(prefs, QStringLiteral("systemMediaControlsCheckBox"));
     QVERIFY(sleep != nullptr && media != nullptr);
@@ -4076,7 +4259,7 @@ void UiDialogsTest::checkLastFmAccountIsAGroupApart(QQuickWindow *window, bool c
     dialog->setProperty("pageIndex", 4);
     QQuickItem *account = nullptr;
     QTRY_VERIFY((account = visibleNamed(prefs, QStringLiteral("lastFmAccountLabel"))) != nullptr);
-    QTRY_VERIFY(!layoutPendingUnder(stack->childItems().at(4)));
+    QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 4)));
     QQuickItem *box = visibleNamed(prefs, QStringLiteral("lastFmScrobblingCheckBox"));
     QQuickItem *helpRow = visibleNamed(prefs, QStringLiteral("lastFmScrobblingHelp"));
     QVERIFY(box != nullptr && helpRow != nullptr);
@@ -9231,7 +9414,7 @@ void checkPreferencesPages(QObject *preferences, QQuickWindow *prefs, QQuickItem
         const QString at = QStringLiteral("%1, page %2").arg(size).arg(page);
         preferences->setProperty("pageIndex", page);
         QTRY_COMPARE(stack->property("currentIndex").toInt(), page);
-        QQuickItem *pageItem = stack->childItems().at(page);
+        QQuickItem *pageItem = configurePage(stack, page);
         // Laid out for the window's width: the form places its rows on a
         // timer of no delay, then its layouts on their polish.
         QCoreApplication::processEvents();
@@ -9286,7 +9469,7 @@ QList<bool> formModes(QObject *preferences, QQuickItem *stack) {
     QList<bool> modes;
     for (int page = 0; page < 5; ++page) {
         preferences->setProperty("pageIndex", page);
-        QQuickItem *pageItem = stack->childItems().at(page);
+        QQuickItem *pageItem = configurePage(stack, page);
         for (QQuickItem *form : itemsNamed(pageItem, QStringLiteral("preferencesForm"))) {
             modes.push_back(form->property("wideMode").toBool());
         }
@@ -10323,7 +10506,7 @@ void UiDialogsTest::configureWidthsFollowTheFont() {
         QQuickWindow *prefs = windowOf(dialog);
         QQuickItem *stack = nullptr;
         QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
-        QTRY_VERIFY(!layoutPendingUnder(stack->childItems().at(1)));
+        QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 1)));
         QList<QQuickItem *> combos;
         qreal widest = 9 * 18;
         for (const char *name : {"spectrogramViewComboBox", "spectrogramFftComboBox", "spectrogramDisplayComboBox",
@@ -10359,7 +10542,7 @@ void UiDialogsTest::configureWidthsFollowTheFont() {
             const QString line = configured ? QStringLiteral("lastFmAccountLabel")
                                             : QStringLiteral("lastFmUnavailableLabel");
             QTRY_VERIFY((account = visibleNamed(prefs, line)) != nullptr);
-            QTRY_VERIFY(!layoutPendingUnder(stack->childItems().at(4)));
+            QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 4)));
             if (pointSize <= 10) {
                 QVERIFY2(account->width() <= 24.0 * 18, qPrintable(describeItem(account)));
             }
@@ -10404,7 +10587,7 @@ void UiDialogsTest::configureVisualizationFitsTheReviewScreenAt24pt() {
     QCOMPARE(prefs->screen(), review);
     QQuickItem *stack = nullptr;
     QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
-    QQuickItem *page = stack->childItems().at(1);
+    QQuickItem *page = configurePage(stack, 1);
     QTRY_VERIFY(page->isVisible() && !layoutPendingUnder(page));
     // Its size rules: as wide as the room the screen leaves, a grid unit
     // at each edge, and as tall as its tallest page wants within it.
@@ -10672,9 +10855,9 @@ void UiDialogsTest::configureHelpStartsAtItsBoxsText() {
     const QString sample = QStringLiteral("HHHH");
     int underBoxes = 0;
     for (int index = 0; index < 5; ++index) {
-        QQuickItem *page = stack->childItems().at(index);
         QVERIFY(dialog->setProperty("pageIndex", index));
-        QTRY_VERIFY(page->isVisible() && !layoutPendingUnder(page));
+        QQuickItem *page = configurePage(stack, index);
+        QTRY_VERIFY(page != nullptr && page->isVisible() && !layoutPendingUnder(page));
         QQuickItem *form = itemsNamed(page, QStringLiteral("preferencesForm")).value(0);
         QVERIFY(form != nullptr);
         QQuickItem *above = nullptr;
@@ -10891,11 +11074,13 @@ void UiDialogsTest::configureMakesListsAndMenusAsTheyFirstOpen() {
         }
         return rows;
     };
-    const QList<const char *> combos{"librarySortComboBox",          "spectrogramViewComboBox",
-                                     "spectrogramFftComboBox",       "spectrogramDisplayComboBox",
-                                     "channelButtonsComboBox",       "viewerFullscreenComboBox",
-                                     "replayGainModeComboBox",       "replayGainShowComboBox"};
-    for (const char *name : combos) {
+    // Each on its page, which is made as it first shows.
+    const QList<QPair<int, const char *>> combos{
+        {0, "librarySortComboBox"},        {1, "spectrogramViewComboBox"}, {1, "spectrogramFftComboBox"},
+        {1, "spectrogramDisplayComboBox"}, {1, "channelButtonsComboBox"},  {2, "viewerFullscreenComboBox"},
+        {3, "replayGainModeComboBox"},     {3, "replayGainShowComboBox"}};
+    for (const auto &[page, name] : combos) {
+        QVERIFY(dialog->setProperty("pageIndex", page));
         QObject *combo = object(prefs, QString::fromLatin1(name));
         QVERIFY2(combo != nullptr, name);
         const QList<QQuickItem *> rows = rowsOf(combo);
