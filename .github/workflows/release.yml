@@ -13,6 +13,8 @@ jobs:
     name: Check release version
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -22,7 +24,10 @@ jobs:
       # Fails unless the tag is vX.Y.Z and matches Cargo.toml, the RPM spec
       # and the newest AppStream release, before anything is built.
       - name: Check tag against the version in the tree
-        run: ./scripts/check-release-version.sh "$GITHUB_REF_NAME"
+        id: check
+        run: |
+          ./scripts/check-release-version.sh "$GITHUB_REF_NAME"
+          echo "version=${GITHUB_REF_NAME#v}" >>"$GITHUB_OUTPUT"
 
   # The full CI suite on the tagged commit: formatting, Clippy, cargo audit,
   # and the Rust and UI tests. A tag need not point at a commit CI has tested.
@@ -175,9 +180,20 @@ jobs:
           fi
           ./scripts/check-rpm-install.sh "${rpms[0]}"
 
+  # The Flatpak, for the distributions the RPM is not for. The Flatpak
+  # workflow builds the tagged tree on KDE's runtime, lints it, installs the
+  # bundle and starts it headless, and uploads the bundle as the
+  # flatpak-bundle artifact only when all of that passed.
+  flatpak:
+    name: Flatpak
+    needs: [version]
+    uses: ./.github/workflows/flatpak.yml
+    with:
+      bundle: ferrous-${{ needs.version.outputs.version }}.flatpak
+
   create-release:
     name: Create GitHub Release
-    needs: [ci, build-rpm, install-rpm]
+    needs: [ci, build-rpm, install-rpm, flatpak]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -192,12 +208,18 @@ jobs:
         uses: actions/download-artifact@v5
         with:
           name: rpm-package
-          path: packages
+          path: packages/rpm-package
 
-      # The release lists assets by file name, so collect the package and
-      # checksum it by name; `sha256sum -c SHA256SUMS` then works in a
-      # directory of downloaded assets. The script fails unless there is
-      # exactly one package.
+      - name: Download Flatpak artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: flatpak-bundle
+          path: packages/flatpak-bundle
+
+      # The release lists assets by file name, so collect the RPM and the
+      # Flatpak and checksum them by name; `sha256sum -c SHA256SUMS` then
+      # works in a directory of downloaded assets. The script fails unless
+      # there is exactly one of each.
       - name: Collect assets and write SHA256SUMS
         run: ./scripts/collect-release-assets.sh packages release-assets
 
@@ -208,4 +230,5 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             release-assets/*.rpm
+            release-assets/*.flatpak
             release-assets/SHA256SUMS

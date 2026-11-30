@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Ferrous as a Flatpak, built as Flathub builds apps, from the checkout it is
-# in: for this repository's CI and local builds. packaging/flatpak/README.md
-# says what a submission to Flathub takes.
+# Ferrous as a Flatpak on KDE's runtime, built from the checkout it is in:
+# for local builds, CI and the bundle that each release attaches
+# (packaging/flatpak/README.md).
 id: io.github.tiaxi.ferrous
 # KDE's runtime: Qt 6.11, KDE Frameworks, the Breeze style and GStreamer 1.26
 # with the base, good and bad plugins. Its codecs-extra extension, which
@@ -14,8 +14,8 @@ sdk: org.kde.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 command: ferrous
-# Flathub names the desktop entry and the icon by the app ID; Ferrous looks
-# for its desktop entry under either name.
+# Flatpak exports only a desktop entry and icons named by the app ID; Ferrous
+# looks for its desktop entry under either name.
 rename-desktop-file: ferrous.desktop
 rename-icon: ferrous
 finish-args:
@@ -56,9 +56,9 @@ modules:
       - -DFERROUS_WARNINGS_AS_ERRORS=OFF
       - -DFERROUS_CARGO_ARGS=--frozen
     post-install:
-      # Flathub takes PNG icons in the fixed-size folders and SVG only in
-      # scalable: each size's own drawing, rendered at its size in pixels
-      # (twice it in the @2 folders).
+      # PNG icons in the fixed-size folders and SVG only in scalable, as
+      # flatpak-builder-lint wants: each size's own drawing, rendered at its
+      # size in pixels (twice it in the @2 folders).
       - |
         set -e
         for svg in "${FLATPAK_DEST}"/share/icons/hicolor/*x*/apps/ferrous.svg; do

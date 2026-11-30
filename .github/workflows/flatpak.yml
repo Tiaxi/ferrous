@@ -1,7 +1,8 @@
 name: Flatpak
 
-# Builds the Flatpak as Flathub would, lints it with Flathub's linter and
-# starts it headless (packaging/flatpak/smoke-test.sh). A build takes about
+# Builds the Flatpak, lints it with flatpak-builder-lint and starts it
+# headless (packaging/flatpak/smoke-test.sh). The release workflow calls this
+# workflow to build the bundle each release attaches. A build takes about
 # as long as the UI job, so pull requests run it only when they change what
 # the Flatpak build reads besides the sources: the packaging, the crates and
 # the build files. Every push to main builds it, which catches a source
@@ -26,13 +27,22 @@ on:
   schedule:
     - cron: '17 4 * * 1'
   workflow_dispatch:
+  # The release workflow, which attaches the bundle to the release.
+  workflow_call:
+    inputs:
+      bundle:
+        description: The bundle's file name
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 # A new push to a pull request or to main cancels the build of the one before.
+# The workflow's name, which is the caller's when the release workflow calls
+# it, keeps a run dispatched on a tag from cancelling that tag's release.
 concurrency:
-  group: flatpak-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  group: flatpak-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -45,33 +55,51 @@ jobs:
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11
       options: --privileged
+    env:
+      BUNDLE: ${{ inputs.bundle || 'ferrous.flatpak' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
           persist-credentials: false
 
-      # Builds into the repository `repo` and the bundle, which the run keeps
-      # as an artifact for trying the Flatpak on other distributions.
-      # Screenshots are mirrored as Flathub does, which the repository lint
-      # checks.
+      # Builds into the repository `repo` and the bundle, whose runtime
+      # comes from Flathub's repository. Screenshots are not mirrored, as
+      # Flathub mirrors them: the app is not on Flathub, so its metadata
+      # keeps the screenshots' own URLs.
       - name: Build
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: packaging/flatpak/io.github.tiaxi.ferrous.yml
-          bundle: ferrous.flatpak
+          bundle: ${{ env.BUNDLE }}
           cache-key: flatpak-builder-${{ hashFiles('packaging/flatpak/**', 'Cargo.lock') }}
-          mirror-screenshots-url: https://dl.flathub.org/media/
-          upload-artifact: true
+          upload-artifact: false
 
+      # Flathub's linter, for what matters to any Flatpak: the metadata,
+      # desktop entry and icons that software centers show, and permissions.
+      # lint-exceptions.json skips only its checks that the screenshots are
+      # mirrored to Flathub.
       - name: Lint the manifest
-        run: flatpak-builder-lint manifest packaging/flatpak/io.github.tiaxi.ferrous.yml
+        run: >-
+          flatpak-builder-lint --exceptions --user-exceptions packaging/flatpak/lint-exceptions.json
+          manifest packaging/flatpak/io.github.tiaxi.ferrous.yml
 
       - name: Lint the build
-        run: flatpak-builder-lint repo repo
+        run: >-
+          flatpak-builder-lint --exceptions --user-exceptions packaging/flatpak/lint-exceptions.json
+          repo repo
 
       - name: Install
-        run: flatpak install --user -y --noninteractive ferrous.flatpak
+        run: flatpak install --user -y --noninteractive "$BUNDLE"
 
       - name: Smoke test
         run: bash packaging/flatpak/smoke-test.sh
+
+      # Only a bundle that passed the lint and the smoke test, for trying the
+      # Flatpak on other distributions and for the release.
+      - name: Upload bundle
+        uses: actions/upload-artifact@v5
+        with:
+          name: flatpak-bundle
+          if-no-files-found: error
+          path: ${{ env.BUNDLE }}

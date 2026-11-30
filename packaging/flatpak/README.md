@@ -1,17 +1,22 @@
 # Flatpak
 
-`io.github.tiaxi.ferrous.yml` builds Ferrous as a Flatpak on KDE's runtime, as Flathub would, for this repository's
-CI and local builds. Ferrous is not on Flathub yet; [submitting it](#submitting-to-flathub) is below.
+`io.github.tiaxi.ferrous.yml` builds Ferrous as a Flatpak on KDE's runtime, from the checkout it is in. The
+[Flatpak workflow](../../.github/workflows/flatpak.yml) builds, lints and smoke-tests it, and the
+[release workflow](../../.github/workflows/release.yml) runs that workflow on the tagged commit and attaches its
+bundle, `ferrous-X.Y.Z.flatpak`, to the release. [INSTALL.md](../../docs/INSTALL.md#flatpak) says how to install it.
 
 | File | What it is |
 | --- | --- |
-| `io.github.tiaxi.ferrous.yml` | The manifest. It builds the checkout it is in, for local builds and CI. |
+| `io.github.tiaxi.ferrous.yml` | The manifest. It builds the checkout it is in. |
 | `cargo-sources.json` | The crates that `Cargo.lock` lists, which the build vendors offline. Generated. |
 | `update-cargo-sources.sh` | Regenerates `cargo-sources.json`. |
+| `lint-exceptions.json` | The `flatpak-builder-lint` checks that do not apply outside Flathub. |
+| `smoke-test.sh` | Starts the installed Flatpak headless on a private bus and checks that it plays, exports MPRIS and quits. |
 
 ## Building
 
-As your user, add the `flathub` remote and install the Flatpak builder, which brings `flatpak-builder-lint`:
+As your user, add the `flathub` remote, which has KDE's runtime and SDK, and install the Flatpak builder, which
+brings `flatpak-builder-lint`:
 
 ```bash
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -31,19 +36,31 @@ The builder runs in a sandbox of its own that sees your home folder but not `/tm
 folders under your home folder. Leave them outside the checkout: the manifest copies the checkout into the build,
 apart from `.git`, `target`, `ui/build`, `dist`, `build.env` and the build folders of the Flatpak workflow.
 
-To check the manifest and the built app as Flathub does, build into a repository with Flathub's screenshot
-mirror and full media URLs, then lint both:
+To lint the manifest and the built app as the workflow does, build into a repository and lint both:
 
 ```bash
 flatpak run org.flatpak.Builder --force-clean \
-    --mirror-screenshots-url=https://dl.flathub.org/media/ --compose-url-policy=full \
     --state-dir="$HOME/.cache/ferrous-flatpak/state" --repo="$HOME/.cache/ferrous-flatpak/repo" \
     "$HOME/.cache/ferrous-flatpak/build" packaging/flatpak/io.github.tiaxi.ferrous.yml
-flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest packaging/flatpak/io.github.tiaxi.ferrous.yml
-flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo "$HOME/.cache/ferrous-flatpak/repo"
+lint() {
+    flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+        --exceptions --user-exceptions packaging/flatpak/lint-exceptions.json "$@"
+}
+lint manifest packaging/flatpak/io.github.tiaxi.ferrous.yml
+lint repo "$HOME/.cache/ferrous-flatpak/repo"
 ```
 
-The [Flatpak workflow](../../.github/workflows/flatpak.yml) builds and lints the same way.
+`flatpak-builder-lint` is Flathub's linter, but most of what it checks matters for any Flatpak: the AppStream
+metadata and desktop entry that software centers show, the exported icons, and permissions broader than the app
+needs. `lint-exceptions.json` skips the two checks that want the screenshots mirrored to Flathub's media server,
+which Flathub's builds do. Ferrous is not on Flathub, so its metadata keeps the screenshots' own URLs. A bundle of that repository, which installs like a release's:
+
+```bash
+flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+    "$HOME/.cache/ferrous-flatpak/repo" ferrous.flatpak io.github.tiaxi.ferrous
+```
+
+## Maintenance
 
 ### After a change to Cargo.lock
 
@@ -56,7 +73,25 @@ packaging/flatpak/update-cargo-sources.sh
 The script downloads a pinned commit of `flatpak-cargo-generator` from
 [flatpak-builder-tools](https://github.com/flatpak/flatpak-builder-tools), checks it against its SHA-256 and runs it
 under [uv](https://docs.astral.sh/uv/), or under `python3` with `aiohttp`, `tomlkit` and `PyYAML` installed. A
-build with a stale list fails: Cargo builds offline and finds a crate missing.
+build with a stale list fails: Cargo builds offline and finds a crate missing. To move the generator to a newer
+commit, change `GENERATOR_COMMIT` and `GENERATOR_SHA256` in the script together.
+
+### Moving to a newer KDE runtime
+
+KDE's runtime has a branch per Qt minor version, `6.11` now. When Flathub has a newer one:
+
+1. Change `runtime-version` in the manifest and the builder image's tag, `flatpak-github-actions:kde-6.11`, in the
+   [Flatpak workflow](../../.github/workflows/flatpak.yml) together.
+2. Build, lint and run the smoke test, locally or in the workflow. The Rust SDK extension and the codecs extension
+   follow the runtime's freedesktop base by themselves.
+3. Check that the codecs are still there, with the app installed:
+
+   ```bash
+   flatpak run --command=gst-inspect-1.0 io.github.tiaxi.ferrous avdec_ac3
+   ```
+
+The weekly run of the workflow catches an update within the runtime's branch that breaks the build. The build
+also fails when the metainfo's Last.fm wording changes under the manifest's edit of it; change both together.
 
 ## What the Flatpak can do
 
@@ -76,11 +111,11 @@ The manifest says why it grants each permission. Beyond them:
 
   The folder dialogs can also open a folder Ferrous has no access to, through the desktop's document portal, but
   Ferrous then sees it at a path under `/run/user/`, and does not see the changes other programs make there.
-- **Last.fm.** Flathub builds the app in public, so the Last.fm API key and shared secret, which Ferrous takes at
-  compile time from the build's environment, are not in the manifest. The Flatpak shows Last.fm as not available
-  in this build, and has no keyring permission. Turning it on would take the credentials in the manifest,
-  `--talk-name=org.freedesktop.secrets` for the Secret Service, and a change to how Ferrous stores the session key:
-  its keyring store caches keys in the kernel keyring, whose calls Flatpak's sandbox refuses.
+- **Last.fm.** The Flatpak is built without the Last.fm API credentials, shows Last.fm as not available in this
+  build, and has no keyring permission. Ferrous stores the Last.fm session key with a keyring store that caches it
+  in the kernel keyring, whose calls Flatpak's sandbox refuses. Turning Last.fm on would take a store that does
+  not use the kernel keyring, `--talk-name=org.freedesktop.secrets` for the Secret Service, and the credentials
+  passed into the release's build, as the RPM's build has them.
 - **Global Menu.** The runtime already lets apps reach the Global Menu's registrar
   (`com.canonical.AppMenu.Registrar`).
 - **Opening the file manager.** Show in File Manager goes through the desktop's portal, which needs no permission.
@@ -90,37 +125,10 @@ The manifest says why it grants each permission. Beyond them:
   under `config`, `data` and `cache`, not where the RPM keeps them. The Flatpak starts with no library, queue or
   settings.
 
-## Submitting to Flathub
+## Why it is not on Flathub
 
-**Read Flathub's [generative AI policy](https://docs.flathub.org/docs/for-app-authors/requirements#generative-ai-policy)
-first.** It decides how, and whether, Ferrous can be submitted:
-
-- A Flathub manifest must not contain AI-generated or AI-assisted content, and disclosing it does not exempt it. The
-  manifest and the scripts in this folder were written with an AI agent, so they serve this repository's CI and
-  local builds; the submitted manifest has to be one you write yourself.
-- The submission must disclose AI-generated code, documentation and other material in the app, naming the parts and
-  their rough extent. Ferrous's history credits an AI co-author on much of its code, and reviewers may reject a
-  submission for the extent or role of generated material.
-- AI tools must not open the submission pull request or write its description, commit messages or replies.
-
-Within that policy, Flathub's [submission guide](https://docs.flathub.org/docs/for-app-authors/submission) is the
-procedure. The steps it takes for Ferrous:
-
-1. Tag a release whose metainfo lists it (`scripts/bump-version.sh`): the submitted manifest builds a tag.
-2. Fork [flathub/flathub](https://github.com/flathub/flathub) with all its branches (untick "Copy the master branch
-   only"), clone the `new-pr` branch and branch from it.
-3. Write `io.github.tiaxi.ferrous.yml` at the fork's root, building the release with a `git` source that names its
-   `tag` and full `commit`, and generate `cargo-sources.json` beside it with `flatpak-cargo-generator` from that
-   release's `Cargo.lock`. From the fork's root, build and lint it as in [Building](#building), with
-   `io.github.tiaxi.ferrous.yml` in place of `packaging/flatpak/io.github.tiaxi.ferrous.yml`.
-4. Open the pull request against `new-pr`, titled `Add io.github.tiaxi.ferrous`, with its template filled in and the
-   AI disclosure.
-5. Reviewers build it with `bot, build`. Once it is merged, Flathub creates `flathub/io.github.tiaxi.ferrous`, where
-   later releases go as pull requests that update the tag, the commit and `cargo-sources.json`.
-6. Verify the app ID: sign in to [flathub.org](https://flathub.org) with the GitHub account that owns
-   `github.com/Tiaxi` and verify the app in its developer settings. An `io.github.<user>` ID is verified by that
-   login, with no file to host.
-
-Until then, [INSTALL.md](../../docs/INSTALL.md#flathub) says Flathub is coming; change it when the app is listed. The
-[Flatpak workflow](../../.github/workflows/flatpak.yml) keeps each build's bundle, `ferrous.flatpak`, as an artifact,
-which installs with `flatpak install --user ferrous.flatpak` on a system with the `flathub` remote.
+Flathub's [generative AI policy](https://docs.flathub.org/docs/for-app-authors/requirements#generative-ai-policy)
+does not accept manifests written with AI assistance, as this one was, nor submissions opened by AI tools, and lets
+reviewers reject an app for the extent of its AI-generated code, which in Ferrous is large. So each release
+attaches its own bundle instead. A Flatpak repository of Ferrous's own, which `flatpak update` would follow, can
+come later.

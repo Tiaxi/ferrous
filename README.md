@@ -40,7 +40,7 @@ Ferrous is developed by one person, for Fedora with KDE Plasma first, and its di
 
 ## Installation
 
-Fedora RPM packages are on the [releases page](https://github.com/Tiaxi/ferrous/releases). A Flatpak for every distribution is planned for [Flathub](docs/INSTALL.md#flathub).
+Each release on the [releases page](https://github.com/Tiaxi/ferrous/releases) has a Fedora RPM. Releases after 0.4.0 also have a Flatpak bundle for other distributions with Flatpak, such as Debian, Kubuntu, KDE neon and openSUSE. The [installation guide](docs/INSTALL.md#prebuilt-packages) says how to install either.
 
 To build from source, install the prerequisites in the [installation guide](docs/INSTALL.md), then:
 
