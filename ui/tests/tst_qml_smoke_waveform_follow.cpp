@@ -2,6 +2,7 @@
 
 #include "QmlSmokeTest.h"
 
+#include <Kirigami/Platform/Units>
 #include <QShortcut>
 
 #include <gst/gst.h>
@@ -55,6 +56,8 @@ private slots:
     void grabbedTimeHoldsFromThePress_data();
     void grabbedTimeHoldsFromThePress();
     void panShowsAClosedHand();
+    void panFadesTheCrosshairsLevel_data();
+    void panFadesTheCrosshairsLevel();
     void pausedPanMovesTheCrosshair_data();
     void pausedPanMovesTheCrosshair();
 };
@@ -1812,10 +1815,10 @@ void WaveformFollowSmokeTest::autoscrollInAWindow() {
 // A closed hand from the pan's drag distance to its release, as the album
 // art viewer's pan has. The viewer's hidden pointer stays hidden, and a
 // click's autoscroll keeps the resize cursor alone.
-void WaveformFollowSmokeTest::panShowsAClosedHand() {
-    QQmlApplicationEngine engine;
-    QString errorText;
-    QScopedPointer<QObject> root(createQmlObjectFromSource(engine, QByteArrayLiteral(R"QML(
+namespace {
+
+// A waveform surface in a window, paused, of a stereo track per channel.
+constexpr const char *kHandSurface = R"QML(
 import QtQuick 2.15
 import QtQuick.Window 2.15
 import "components" as Components
@@ -1852,7 +1855,14 @@ Window {
         uiPalette: Components.UiPalette { windowRoot: paletteRoot }
     }
 }
-)QML"), QUrl::fromLocalFile(
+)QML";
+
+} // namespace
+
+void WaveformFollowSmokeTest::panShowsAClosedHand() {
+    QQmlApplicationEngine engine;
+    QString errorText;
+    QScopedPointer<QObject> root(createQmlObjectFromSource(engine, QByteArray(kHandSurface), QUrl::fromLocalFile(
         QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/QmlSmokeHarness.qml")), &errorText));
     auto *window = qobject_cast<QQuickWindow *>(root.data());
     QVERIFY2(window != nullptr, qPrintable(errorText));
@@ -1897,6 +1907,87 @@ Window {
     QTest::keyClick(window, Qt::Key_Escape);
     QVERIFY(!item->m_autoscroll.active());
     QVERIFY(QGuiApplication::overrideCursor() == nullptr);
+}
+
+void WaveformFollowSmokeTest::panFadesTheCrosshairsLevel_data() {
+    QTest::addColumn<bool>("animated");
+    QTest::newRow("animated") << true;
+    QTest::newRow("animations off") << false;
+}
+
+// While a middle-drag pans the view, the crosshair's horizontal line and its
+// level, which churn under the still pointer, fade out over shortDuration,
+// OutCubic, as the crosshair does, and come back at the release; at once
+// with animations off. The rest of the crosshair stays, and so does the
+// level through a press held short of the drag distance (#766).
+void WaveformFollowSmokeTest::panFadesTheCrosshairsLevel() {
+    QFETCH(bool, animated);
+    QQmlApplicationEngine engine;
+    QString errorText;
+    QScopedPointer<QObject> root(createQmlObjectFromSource(engine, QByteArray(kHandSurface),
+        QUrl::fromLocalFile(
+            QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/QmlSmokeHarness.qml")),
+        &errorText));
+    auto *window = qobject_cast<QQuickWindow *>(root.data());
+    QVERIFY2(window != nullptr, qPrintable(errorText));
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto *item = window->findChild<WaveformEditorItem *>(QStringLiteral("waveformEditorItem"));
+    auto *surface = window->findChild<QQuickItem *>(QStringLiteral("handSurface"));
+    QVERIFY(item != nullptr && surface != nullptr);
+    // Animations off as Plasma turns them off: Kirigami's shortDuration,
+    // which QML cannot write, at 0. Read where the surface imports it.
+    auto *units = qobject_cast<Kirigami::Platform::Units *>(
+        evaluateOn(item, QStringLiteral("Kirigami.Units")).value<QObject *>());
+    QVERIFY(units != nullptr);
+    const int shortDuration = units->shortDuration();
+    QVERIFY(shortDuration > 0);
+    const auto restoreUnits = qScopeGuard([units, shortDuration]() {
+        units->setShortDuration(shortDuration);
+    });
+    if (!animated) {
+        units->setShortDuration(0);
+    }
+    SteppedAnimationDriver animations;
+    setTestPosition(*item, 30.0, 1);
+    item->setZoomLevel(8.0);
+    const QPoint start(400, 60);
+    QTest::mouseMove(window, start);
+    QTRY_VERIFY(item->pointerOn());
+    QCOMPARE(item->crosshairValueOpacity(), 1.0);
+
+    // Through a fade of shortDuration: on its way part way through, front
+    // loaded as OutCubic is, and at its end by the end of it. With
+    // animations off, at once.
+    const auto fadesTo = [&](double target) {
+        if (animated) {
+            (void)animations.step(shortDuration / 2);
+            const double midway = item->crosshairValueOpacity();
+            QVERIFY2(std::abs(midway - target) > 0.0 && std::abs(midway - target) < 0.5,
+                     qPrintable(QStringLiteral("%1 midway to %2").arg(midway).arg(target)));
+            (void)animations.step(shortDuration);
+        }
+        QCOMPARE(item->crosshairValueOpacity(), target);
+        // The rest of the crosshair shows throughout.
+        QCOMPARE(item->crosshairOpacity(), 1.0);
+        QVERIFY(item->crosshairEnabled());
+    };
+
+    QTest::mousePress(window, Qt::MiddleButton, Qt::NoModifier, start);
+    QTest::mouseMove(window, QPoint(397, 60));
+    QVERIFY(!item->panning());
+    (void)animations.step(2 * shortDuration);
+    QCOMPARE(item->crosshairValueOpacity(), 1.0);
+    QTest::mouseMove(window, QPoint(340, 60));
+    QVERIFY(item->panning());
+    fadesTo(0.0);
+    // The pan goes on, and the level stays out.
+    QTest::mouseMove(window, QPoint(300, 60));
+    (void)animations.step(2 * shortDuration);
+    QCOMPARE(item->crosshairValueOpacity(), 0.0);
+
+    QTest::mouseRelease(window, Qt::MiddleButton, Qt::NoModifier, QPoint(300, 60));
+    QVERIFY(!item->panning());
+    fadesTo(1.0);
 }
 
 void WaveformFollowSmokeTest::pausedPanMovesTheCrosshair_data() {

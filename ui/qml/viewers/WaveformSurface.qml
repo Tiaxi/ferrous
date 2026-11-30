@@ -23,6 +23,20 @@ Item {
     // How much of the crosshair shows besides that: none while the pointer
     // is on a plate of the plot (PlotLayer's crosshairLevel).
     property real crosshairLevel: 1
+    // How much of it its horizontal line and level show (the item's
+    // crosshairValueOpacity): none while a middle-drag pans, whose still
+    // pointer has the levels churn through them; the time's line and
+    // plate stay (#766). Fading over shortDuration, OutCubic, as the
+    // crosshair does (PlotLayer's crosshairLevel); at once with animations
+    // off.
+    property real crosshairValueLevel: root.panning ? 0 : 1
+    Behavior on crosshairValueLevel {
+        enabled: Kirigami.Units.shortDuration > 0
+        NumberAnimation {
+            duration: Kirigami.Units.shortDuration
+            easing.type: Easing.OutCubic
+        }
+    }
     // Whether the plot draws the playhead; see Main.qml's mode switch.
     property bool playheadVisible: true
     // Whether a viewer shows it, where its lanes' seam is the viewer's.
@@ -135,6 +149,7 @@ Item {
         crosshairEnabled: root.uiBridge.showSpectrogramCrosshair
             && (root.interactiveOverlaysVisible || root.interactiveOverlaysLevel > 0)
         crosshairOpacity: root.interactiveOverlaysLevel * root.crosshairLevel
+        crosshairValueOpacity: root.crosshairValueLevel
         showFpsOverlay: root.uiBridge.showFps
         reservedCorner: root.reservedCorner
         laneHeadBounds: root.laneHeadBounds

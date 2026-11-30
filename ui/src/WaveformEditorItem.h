@@ -65,6 +65,11 @@ class WaveformEditorItem : public QQuickItem, public PlaybackFrameScheduler::Cli
     // How much the crosshair, its lines and its readout, shows, from 0 to 1:
     // a viewer's controls fade it out and in with them.
     Q_PROPERTY(double crosshairOpacity READ crosshairOpacity WRITE setCrosshairOpacity NOTIFY crosshairOpacityChanged)
+    // How much of that its horizontal line and the level's plate at it show,
+    // from 0 to 1: a pan fades them out, as the levels under the still
+    // pointer churn through it, and keeps the time's line and plate, which
+    // hold what the drag holds (#766). They keep their places at any value.
+    Q_PROPERTY(double crosshairValueOpacity READ crosshairValueOpacity WRITE setCrosshairValueOpacity NOTIFY crosshairValueOpacityChanged)
     Q_PROPERTY(bool showFpsOverlay READ showFpsOverlay WRITE setShowFpsOverlay NOTIFY showFpsOverlayChanged)
     // What the controls over the top right corner take of it; see ViewCorner.
     Q_PROPERTY(QSizeF reservedCorner READ reservedCorner WRITE setReservedCorner NOTIFY reservedCornerChanged)
@@ -190,6 +195,8 @@ public:
     void setCrosshairEnabled(bool value);
     double crosshairOpacity() const;
     void setCrosshairOpacity(double value);
+    double crosshairValueOpacity() const;
+    void setCrosshairValueOpacity(double value);
     bool showFpsOverlay() const;
     void setShowFpsOverlay(bool value);
     QSizeF reservedCorner() const;
@@ -274,6 +281,7 @@ signals:
     void gridEnabledChanged();
     void crosshairEnabledChanged();
     void crosshairOpacityChanged();
+    void crosshairValueOpacityChanged();
     void showFpsOverlayChanged();
     void reservedCornerChanged();
     void laneHeadBoundsChanged();
@@ -838,6 +846,8 @@ private:
     LaneStyle laneStyleLocked() const;
     // With the playhead drawn at `playheadX`, the crosshair's vertical line
     // gives way to it within 2 px of it (see CrosshairReadout::kYieldsWithin).
+    // Its horizontal line and the level's plate are drawn at
+    // crosshairValueOpacity of the painter's opacity, the rest at it.
     void drawCrosshair(QPainter &painter, int width, int height,
                        double visibleStart, double visibleEnd,
                        double playheadX = std::numeric_limits<double>::quiet_NaN());
@@ -921,6 +931,7 @@ private:
     bool m_gridEnabled{false};
     bool m_crosshairEnabled{false};
     double m_crosshairOpacity{1.0};
+    double m_crosshairValueOpacity{1.0};
     bool m_showFpsOverlay{false};
     QSizeF m_reservedCorner;
     QRectF m_laneHeadBounds;

@@ -222,10 +222,18 @@ const QRgb kSpectrogramNoColumn = qRgba(0, 0, 0, 0);
 
 // The children of a spectrogram's scene node: the background, the canvas
 // tiles, the newest columns, the playhead's casing and the playhead, the
-// frequency scale, the time scale, the crosshair and the FPS counter.
+// frequency scale, the time scale, the crosshair's three layers (its
+// vertical line, its value's line and plate, and its time's plate) and the
+// FPS counter.
 constexpr int kPlayheadChild = 4;
+constexpr int kCrosshairChild = 7;
+constexpr int kCrosshairValueChild = 8;
+constexpr int kCrosshairTimeChild = 9;
 
 OverlayOnScreen overlayOnScreen(QSGNode *node, int layer);
+// The crosshair's layers' together, in the order they are drawn: its
+// vertical line, its horizontal line, the value's plate and the time's.
+OverlayOnScreen crosshairOnScreen(QSGNode *node);
 
 // Ends the item's zoom debounce, which sends its request to the backend.
 bool sendPendingBackendZoom(SpectrogramItem &item);

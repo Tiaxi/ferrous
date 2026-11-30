@@ -300,6 +300,7 @@ struct SpectrogramPlacedOverlayImage {
     QString key;
     QRectF rect;
     QImage image;
+    SpectrogramOverlayImage::Part part{SpectrogramOverlayImage::Own};
 };
 
 // What an overlay draws in a frame, in logical pixels.
@@ -308,6 +309,19 @@ struct SpectrogramOverlayFrame {
     // The lines' casings, in plotOutline under them.
     QVector<QRectF> casings;
     QVector<SpectrogramPlacedOverlayImage> images;
+
+    // Takes its images of `part` out of it, in their order, into a frame
+    // of their own.
+    SpectrogramOverlayFrame takePart(SpectrogramOverlayImage::Part part) {
+        SpectrogramOverlayFrame taken;
+        QVector<SpectrogramPlacedOverlayImage> kept;
+        kept.reserve(images.size());
+        for (SpectrogramPlacedOverlayImage &image : images) {
+            (image.part == part ? taken.images : kept).push_back(std::move(image));
+        }
+        images = std::move(kept);
+        return taken;
+    }
 };
 
 // An overlay's nodes: its images, then rectangles for its lines' casings
@@ -539,6 +553,8 @@ struct SpectrogramSceneNode final : public SceneGraphParentNode {
         appendChildNode(freqGridLayer.root);
         appendChildNode(timeGridLayer.root);
         appendChildNode(crosshairLayer.root);
+        appendChildNode(crosshairValueLayer.root);
+        appendChildNode(crosshairTimeLayer.root);
         appendChildNode(overlay);
         ensureTileFragments(kInitialTileFragments);
     }
@@ -784,8 +800,13 @@ struct SpectrogramSceneNode final : public SceneGraphParentNode {
     SpectrogramOverlayLayer restGridLayer;
     SpectrogramOverlayLayer freqGridLayer;
     SpectrogramOverlayLayer timeGridLayer;
-    // The crosshair fades as a whole, its lines and plates alike.
+    // The crosshair fades as a whole, its lines and plates alike, and its
+    // value, the horizontal line and its plate, on its own too: its
+    // vertical line, its value's line and plate over it, and its time's
+    // plate over both (SpectrogramOverlayImage::Part).
     SpectrogramOverlayLayer crosshairLayer{true};
+    SpectrogramOverlayLayer crosshairValueLayer{true};
+    SpectrogramOverlayLayer crosshairTimeLayer{true};
     QSGSimpleTextureNode *overlay{nullptr};
     QVector<QSGSimpleTextureNode *> tileFragments;
     // How the canvas reaches the GPU: with the OpenGL renderer, in textures
@@ -3198,6 +3219,23 @@ void SpectrogramItem::setCrosshairOpacity(double value) {
         m_crosshairOpacity = value;
     }
     emit crosshairOpacityChanged();
+    update();
+}
+
+double SpectrogramItem::crosshairValueOpacity() const {
+    return m_crosshairValueOpacity;
+}
+
+void SpectrogramItem::setCrosshairValueOpacity(double value) {
+    value = std::clamp(value, 0.0, 1.0);
+    if (qFuzzyCompare(m_crosshairValueOpacity + 1.0, value + 1.0)) {
+        return;
+    }
+    {
+        QMutexLocker lock(&m_stateMutex);
+        m_crosshairValueOpacity = value;
+    }
+    emit crosshairValueOpacityChanged();
     update();
 }
 
@@ -5878,6 +5916,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
     double markerX = std::numeric_limits<double>::quiet_NaN();
     SpectrogramOverlayFrame crosshairFrame;
     double crosshairOpacity = 1.0;
+    double crosshairValueOpacity = 1.0;
 #if defined(FERROUS_ENABLE_PROFILE_LOGS) && FERROUS_ENABLE_PROFILE_LOGS
     size_t profilePendingColumns = 0;
     size_t profileColumnCount = 0;
@@ -6010,7 +6049,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                     && std::abs(rect.left() - yieldX) <= CrosshairReadout::kYieldsWithin + 1e-9) {
                     continue;
                 }
-                SpectrogramPlacedOverlayImage placed{image.key, rect, QImage()};
+                SpectrogramPlacedOverlayImage placed{image.key, rect, QImage(), image.part};
                 if (!node->overlayTextures.contains(placed.key)) {
                     placed.image = renderOverlayImage(image, scale, m_readoutColors, m_floorColor, m_textScale);
                 }
@@ -6785,6 +6824,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
         }
 
         crosshairOpacity = m_crosshairOpacity;
+        crosshairValueOpacity = m_crosshairValueOpacity;
         showOverlay = m_showFpsOverlay && m_fpsValue > 0;
         reservedCorner = m_reservedCorner;
         if (showOverlay) {
@@ -6981,10 +7021,23 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
     node->showOverlay(node->restGridLayer, restGridFrame, kRestGridLineColor, currentWindow);
     node->showOverlay(node->freqGridLayer, freqGridFrame, kScaleTickColor, currentWindow, kScaleOutlineColor);
     node->showOverlay(node->timeGridLayer, timeGridFrame, kScaleTickColor, currentWindow, kScaleOutlineColor);
-    node->showOverlay(node->crosshairLayer, crosshairFrame, QColor(), currentWindow);
-    if (node->crosshairLayer.opacity->opacity() != crosshairOpacity) {
-        node->crosshairLayer.opacity->setOpacity(crosshairOpacity);
-    }
+    // The crosshair in its layers, laid out as one: its value's fades on
+    // its own as well.
+    const SpectrogramOverlayFrame crosshairValueFrame =
+        crosshairFrame.takePart(SpectrogramOverlayImage::CrosshairValue);
+    const SpectrogramOverlayFrame crosshairTimeFrame =
+        crosshairFrame.takePart(SpectrogramOverlayImage::CrosshairTime);
+    const auto showCrosshair = [&](SpectrogramOverlayLayer &layer,
+                                   const SpectrogramOverlayFrame &frame, double opacity) {
+        node->showOverlay(layer, frame, QColor(), currentWindow);
+        if (layer.opacity->opacity() != opacity) {
+            layer.opacity->setOpacity(opacity);
+        }
+    };
+    showCrosshair(node->crosshairLayer, crosshairFrame, crosshairOpacity);
+    showCrosshair(node->crosshairValueLayer, crosshairValueFrame,
+        crosshairOpacity * crosshairValueOpacity);
+    showCrosshair(node->crosshairTimeLayer, crosshairTimeFrame, crosshairOpacity);
     const QVector<QSGTexture *> unusedOverlayTextures = node->takeUnusedOverlayTextures();
     if (!std::isnan(markerX) && markerX < static_cast<double>(w)) {
         const double left = std::max(0.0, markerX);
@@ -7804,7 +7857,8 @@ void SpectrogramItem::updateCrosshairOverlayLocked(
     // full width on the hovered pane.
     m_crosshairVerticalLineRect = QRect(deviceX, 0, lineWidth, height);
     m_crosshair.images.push_back({SpectrogramOverlayImage::DashedColumn, QString(), height,
-        QRectF(deviceX / scale, 0.0, lineWidth / scale, height / scale), QString()});
+        QRectF(deviceX / scale, 0.0, lineWidth / scale, height / scale), QString(),
+        SpectrogramOverlayImage::Own});
     const double lineX = static_cast<double>(deviceX) / scale;
     const double lineY = static_cast<double>(deviceY) / scale;
     // The time at the line, in the columns' time, as the preview shows it.
@@ -7819,7 +7873,8 @@ void SpectrogramItem::updateCrosshairOverlayLocked(
     if (localHover) {
         m_crosshairHorizontalLineRect = QRect(0, deviceY, width, lineWidth);
         m_crosshair.images.push_back({SpectrogramOverlayImage::DashedRow, QString(), width,
-            QRectF(0.0, lineY, width / scale, lineWidth / scale), QString()});
+            QRectF(0.0, lineY, width / scale, lineWidth / scale), QString(),
+            SpectrogramOverlayImage::CrosshairValue});
         const double freqHz = pixelToFrequencyHzLocked(deviceY, height);
         if (freqHz >= 0.0) {
             // The level of the column at the line: in a preview, the one it
@@ -7926,12 +7981,12 @@ void SpectrogramItem::updateCrosshairOverlayLocked(
     QStringList readout;
     if (valueRect.isValid()) {
         m_crosshair.images.push_back({SpectrogramOverlayImage::ReadoutPlate, valueText, 0,
-            QRectF(valueRect), QString()});
+            QRectF(valueRect), QString(), SpectrogramOverlayImage::CrosshairValue});
         readout.push_back(valueText);
     }
     if (timeRect.isValid()) {
         m_crosshair.images.push_back({SpectrogramOverlayImage::ReadoutPlate, timeText, 0,
-            QRectF(timeRect), QString()});
+            QRectF(timeRect), QString(), SpectrogramOverlayImage::CrosshairTime});
         readout.push_back(timeText);
     }
     publishCrosshairReadoutLocked(readout.join(QLatin1Char('\n')));

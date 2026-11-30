@@ -603,6 +603,26 @@ void WaveformEditorItem::setCrosshairOpacity(double value) {
         update();
     }
 }
+double WaveformEditorItem::crosshairValueOpacity() const {
+    QMutexLocker lock(&m_stateMutex);
+    return m_crosshairValueOpacity;
+}
+void WaveformEditorItem::setCrosshairValueOpacity(double value) {
+    value = std::clamp(value, 0.0, 1.0);
+    bool shown = false;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        if (qFuzzyCompare(m_crosshairValueOpacity + 1.0, value + 1.0)) {
+            return;
+        }
+        m_crosshairValueOpacity = value;
+        shown = m_crosshairEnabled && pointerOnLocked();
+    }
+    emit crosshairValueOpacityChanged();
+    if (shown) {
+        update();
+    }
+}
 void WaveformEditorItem::setShowFpsOverlay(bool value) {
     {
         QMutexLocker lock(&m_stateMutex);
@@ -4236,12 +4256,21 @@ void WaveformEditorItem::drawCrosshair(QPainter &painter, int width, int height,
     // it under the pointer, the dashes over it read as the hover line, and
     // the landing didn't show. The time stays on the axis.
     const bool lineYields = std::abs(lineX - playheadX) <= CrosshairReadout::kYieldsWithin;
+    // The time's half at the painter's opacity, the level's at its part of
+    // it, each left out where it shows nothing.
+    const double wholeOpacity = painter.opacity();
+    const double valueOpacity = wholeOpacity * m_crosshairValueOpacity;
+    const bool valueShown = valueOpacity > 0.0;
     for (const QPen &pen : {gaps, dashes}) {
         painter.setPen(pen);
         if (!lineYields) {
+            painter.setOpacity(wholeOpacity);
             painter.drawLine(QLineF(lineX, 0.0, lineX, height - 1.0));
         }
-        painter.drawLine(0, y, width - 1, y);
+        if (valueShown) {
+            painter.setOpacity(valueOpacity);
+            painter.drawLine(0, y, width - 1, y);
+        }
     }
     const double time = axis.timeAt(column);
     const int channels = displayedChannelCountLocked();
@@ -4263,7 +4292,13 @@ void WaveformEditorItem::drawCrosshair(QPainter &painter, int width, int height,
         timeWidth, metrics.height(), m_reservedCorner,
         lowestLaneHeadLocked(height, channels), crosshairWidestLevelWidthLocked(),
         timeWidth, colors, m_textScale);
-    CrosshairReadout::drawPlate(painter, dbRect, dbText, font, colors);
+    // Laid out whether it shows or not, so that the time's plate keeps its
+    // place as the level's fades.
+    if (valueShown) {
+        painter.setOpacity(valueOpacity);
+        CrosshairReadout::drawPlate(painter, dbRect, dbText, font, colors);
+    }
+    painter.setOpacity(wholeOpacity);
     CrosshairReadout::drawPlate(painter, timeRect, timeText, font, colors);
 }
 

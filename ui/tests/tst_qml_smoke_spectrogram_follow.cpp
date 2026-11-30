@@ -2,6 +2,7 @@
 
 #include "QmlSmokeTest.h"
 
+#include <Kirigami/Platform/Units>
 #include <QShortcut>
 
 #include <gst/gst.h>
@@ -62,6 +63,8 @@ private slots:
     void autoscrollStopsAsTheViewComesBack();
     void autoscrollInAWindow();
     void panShowsAClosedHand();
+    void panFadesTheCrosshairsValue_data();
+    void panFadesTheCrosshairsValue();
     void crosshairStaysWholeThroughAMiddleDrag_data();
     void crosshairStaysWholeThroughAMiddleDrag();
     void crosshairTimeHoldsThroughAPan();
@@ -3209,6 +3212,116 @@ void SpectrogramFollowSmokeTest::panShowsAClosedHand() {
     QTest::mousePress(window, Qt::MiddleButton, Qt::NoModifier, QPoint(340, 60));
     moveTo(QPoint(280, 60));
     QCOMPARE(window->cursor().shape(), Qt::ArrowCursor);
+    QTest::mouseRelease(window, Qt::MiddleButton, Qt::NoModifier, QPoint(280, 60));
+}
+
+void SpectrogramFollowSmokeTest::panFadesTheCrosshairsValue_data() {
+    QTest::addColumn<bool>("animated");
+    QTest::newRow("animated") << true;
+    QTest::newRow("animations off") << false;
+}
+
+// While a middle-drag pans the view, on any lane, every lane's crosshair
+// fades its horizontal line and the frequency and level at it, which churn
+// under the still pointer, over shortDuration, OutCubic, as the crosshair
+// does, and brings them back at the release; at once with animations off.
+// The vertical line and the time stay, and the value stays laid out under
+// its fade. A press held short of the drag distance, and a rolling view's
+// drag, which pans nothing, keep it (#766).
+void SpectrogramFollowSmokeTest::panFadesTheCrosshairsValue() {
+    QFETCH(bool, animated);
+    SurfaceInAWindow plot;
+    const QString error = plot.load(2, 1);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QQuickWindow *window = plot.window;
+    // Animations off as Plasma turns them off: Kirigami's shortDuration,
+    // which QML cannot write, at 0. Read where the surface imports it.
+    auto *units = qobject_cast<Kirigami::Platform::Units *>(
+        evaluateOn(plot.lanes.first(), QStringLiteral("Kirigami.Units")).value<QObject *>());
+    QVERIFY(units != nullptr);
+    const int shortDuration = units->shortDuration();
+    QVERIFY(shortDuration > 0);
+    const auto restoreUnits = qScopeGuard([units, shortDuration]() {
+        units->setShortDuration(shortDuration);
+    });
+    if (!animated) {
+        units->setShortDuration(0);
+    }
+    SteppedAnimationDriver animations;
+    // Every lane's value at `opacity`, its crosshair whole, and the
+    // hovered lane's value laid out; empty where so, else what is not.
+    const auto valueNotAt = [&plot](double opacity) -> QString {
+        for (int index = 0; index < plot.lanes.size(); ++index) {
+            SpectrogramItem &lane = *plot.lanes[index];
+            if (lane.crosshairValueOpacity() != opacity || lane.crosshairOpacity() != 1.0) {
+                return QStringLiteral("lane %1's value at %2 of %3")
+                    .arg(index).arg(lane.crosshairValueOpacity()).arg(lane.crosshairOpacity());
+            }
+            QMutexLocker lock(&lane.m_stateMutex);
+            if (!lane.pointerOnLocked()) continue;
+            qsizetype values = 0;
+            for (const SpectrogramOverlayImage &image : std::as_const(lane.m_crosshair.images)) {
+                values += image.part == SpectrogramOverlayImage::CrosshairValue ? 1 : 0;
+            }
+            if (values != 2) {
+                return QStringLiteral("lane %1 lays %2 of its value out").arg(index).arg(values);
+            }
+        }
+        return QString();
+    };
+    // Through a fade of shortDuration: on its way part way through, front
+    // loaded as OutCubic is, and at its end by the end of it. With
+    // animations off, at once.
+    const auto fadesTo = [&](double target) {
+        if (animated) {
+            (void)animations.step(shortDuration / 2);
+            for (SpectrogramItem *lane : std::as_const(plot.lanes)) {
+                const double midway = lane->crosshairValueOpacity();
+                QVERIFY2(std::abs(midway - target) > 0.0 && std::abs(midway - target) < 0.5,
+                         qPrintable(QStringLiteral("%1 midway to %2").arg(midway).arg(target)));
+            }
+            (void)animations.step(shortDuration);
+        }
+        QCOMPARE(valueNotAt(target), QString());
+    };
+    const QPoint start(400, 60);
+    QTest::mouseMove(window, start);
+    QTRY_COMPARE(crosshairNotAt(plot, 400), QString());
+    QCOMPARE(valueNotAt(1.0), QString());
+
+    QTest::mousePress(window, Qt::MiddleButton, Qt::NoModifier, start);
+    QTest::mouseMove(window, QPoint(397, 60));
+    QVERIFY(!plot.surface->property("panning").toBool());
+    (void)animations.step(2 * shortDuration);
+    QCOMPARE(valueNotAt(1.0), QString());
+    QTest::mouseMove(window, QPoint(340, 60));
+    QVERIFY(plot.surface->property("panning").toBool());
+    fadesTo(0.0);
+    // Over the other lane, the drag pans on, the value out on both, and the
+    // line and time stay at the pointer.
+    QTest::mouseMove(window, QPoint(300, 180));
+    (void)animations.step(2 * shortDuration);
+    QCOMPARE(valueNotAt(0.0), QString());
+    QTRY_COMPARE(crosshairNotAt(plot, 300), QString());
+
+    QTest::mouseRelease(window, Qt::MiddleButton, Qt::NoModifier, QPoint(300, 180));
+    QVERIFY(!plot.surface->property("panning").toBool());
+    fadesTo(1.0);
+
+    // A rolling view's drag pans nothing.
+    QObject *bridge = window->findChild<QObject *>(QStringLiteral("surfaceBridge"));
+    QVERIFY(bridge != nullptr);
+    for (SpectrogramItem *lane : std::as_const(plot.lanes)) {
+        feedTrack(*lane, 2, 2);
+        setTestPosition(*lane, 60.0, 2);
+    }
+    bridge->setProperty("spectrogramDisplayMode", 0);
+    QTest::mouseMove(window, start);
+    QTest::mousePress(window, Qt::MiddleButton, Qt::NoModifier, start);
+    QTest::mouseMove(window, QPoint(280, 60));
+    QVERIFY(!plot.surface->property("panning").toBool());
+    (void)animations.step(2 * shortDuration);
+    QCOMPARE(valueNotAt(1.0), QString());
     QTest::mouseRelease(window, Qt::MiddleButton, Qt::NoModifier, QPoint(280, 60));
 }
 
