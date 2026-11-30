@@ -321,7 +321,7 @@ pack like a path left in a shot (exit 3; a focus-only run then publishes nothing
 | `build_probes.sh` | builds `shotprobe.so` and `iconprobe` into `$SHOT_PROBE_DIR` (default `$SHOT_WORK/probe`), where `driver.py` loads both from |
 | `neutral_ns.sh` | runs a command with the work folder at `/mnt/ferrous` |
 | `driver.py` | starts one isolated app (KWin, D-Bus, XDG folders, settings, theme) and talks to the probe |
-| `kwin_input.py` | sends real input through the session's KWin (its fake-input protocol), with no Wayland library |
+| `kwin_input.py` | sends real input through the session's KWin (its fake-input protocol), with no Wayland library; `ui/tests/KWinFakeInput.h` does the same for the UI tests' checks of the menus' windows on KWin |
 | `shotlib.py` | a session: grabs, recordings, KWin window captures, the shot index |
 | `runner.py` | runs the state table in parallel workers; its docstring lists the step syntax |
 | `states.py` | the state table, sessions, macros, sheets, the core set and the checks a state must pass |
