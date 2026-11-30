@@ -43,6 +43,7 @@ public:
     static constexpr quint32 RightButton = 0x111; // BTN_RIGHT
     static constexpr quint32 KeyEscape = 1;       // KEY_ESC
     static constexpr quint32 KeyLeftShift = 42;   // KEY_LEFTSHIFT
+    static constexpr quint32 KeyDown = 108;       // KEY_DOWN
 
     KWinFakeInput() = default;
     ~KWinFakeInput() {

@@ -309,6 +309,20 @@ QQuickItem *menuItemAt(QObject *menu, int index) {
 }
 
 // The window a menu's items are in.
+// The rows of `menu` that are highlighted, by index.
+QList<int> highlightedRows(QObject *menu) {
+    QList<int> rows;
+    for (int i = 0;; ++i) {
+        QQuickItem *item = menuItemAt(menu, i);
+        if (item == nullptr) {
+            return rows;
+        }
+        if (item->property("highlighted").toBool()) {
+            rows << i;
+        }
+    }
+}
+
 QQuickWindow *menuWindowOf(QObject *menu) {
     auto *content = qvariant_cast<QQuickItem *>(menu->property("contentItem"));
     return content != nullptr ? content->window() : nullptr;
@@ -450,6 +464,7 @@ private slots:
     void contextMenuOpensAtThePointerWhileTheLastOneCloses();
     void queueMenuOpensAtThePointerEachTime();
     void submenusOpenBesideTheirItemAndSwitch();
+    void pointerOpensMenusWithNoRowHighlighted();
 
 private:
     // The point of the screen where the window's (0, 0) is, from where
@@ -563,10 +578,8 @@ void MenuWindowsTest::verifyShownAt(QQuickWindow *window, QPointF origin, const 
     QString error;
     Match match;
     // KWin maps a popup after Qt has shown it, and fades it in. The menu
-    // can change what it draws once it has opened, too: KWin gives its
-    // window the keyboard after Qt has shown it, after the menu has opened
-    // on a busy machine, and the menu then highlights the item with the
-    // keyboard's focus. So each image of KWin's screen is compared with
+    // can change what it draws once it has opened, too, as a row lights
+    // under the pointer. So each image of KWin's screen is compared with
     // what the window draws as it is taken.
     const bool shown = QTest::qWaitFor(
         [&]() {
@@ -877,6 +890,95 @@ void MenuWindowsTest::submenusOpenBesideTheirItemAndSwitch() {
     QTRY_VERIFY(window->isActive());
     QTest::qWait(200);
     QCOMPARE(root->property("picked").toInt(), 1);
+}
+
+
+// A menu opened with the pointer highlights no row until the pointer moves
+// onto one (#900), and the first arrow key then highlights the first row.
+// Qt learns where KWin put a menu's window only after it has shown, and
+// had it where it last showed, or at the screen's top left the first time:
+// the click that opened the menu bar's first menu, or a context menu near
+// the window's top left or inside the last one's place, was taken as the
+// pointer over the menu's first rows, which stayed highlighted.
+void MenuWindowsTest::pointerOpensMenusWithNoRowHighlighted() {
+    if (!m_connected) {
+        QSKIP(qPrintable(m_skipReason));
+    }
+    QQmlEngine engine;
+    std::unique_ptr<QObject> root = loadMenusWindow(engine);
+    QVERIFY(root != nullptr);
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    const std::optional<QPointF> origin = originOf(window);
+    QVERIFY2(origin.has_value(), "KWin's pointer never reached the window");
+    QObject *menuBar = qvariant_cast<QObject *>(root->property("menuBar"));
+    auto *left = qvariant_cast<QQuickItem *>(root->property("left"));
+    QObject *leftMenu = qvariant_cast<QObject *>(root->property("leftMenu"));
+    QVERIFY(menuBar != nullptr && left != nullptr && leftMenu != nullptr);
+
+    // Shown where KWin put it, drawn, and with the keyboard: what is under
+    // the pointer has been hovered.
+    const auto verifyNoRowHighlighted = [&](QObject *menu, QPointF at, const char *what) {
+        QTRY_VERIFY2(menu->property("opened").toBool(), what);
+        QQuickWindow *menuWindow = menuWindowOf(menu);
+        verifyShownAt(menuWindow, at, what);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY2(QGuiApplication::focusWindow() == menuWindow, what);
+        // The render loop may swap frames on a thread of its own, so they
+        // are counted on this one.
+        QObject receiver;
+        int frames = 0;
+        QObject::connect(menuWindow, &QQuickWindow::frameSwapped, &receiver, [&frames]() { ++frames; },
+                         Qt::QueuedConnection);
+        menuWindow->update();
+        QTRY_VERIFY2(frames >= 1, what);
+        QVERIFY2(highlightedRows(menu).isEmpty(),
+                 qPrintable(QStringLiteral("%1 opened with row %2 highlighted")
+                                .arg(QLatin1String(what)).arg(highlightedRows(menu).value(0))));
+        QCOMPARE(menu->property("currentIndex").toInt(), -1);
+    };
+
+    // The menu bar's first menu, opened the first time, then the pointer
+    // on its second row.
+    for (int index : {0, 1}) {
+        QQuickItem *title = menuBarItemAt(menuBar, index);
+        QObject *menu = menuBarMenuAt(menuBar, index);
+        QVERIFY(title != nullptr && menu != nullptr);
+        QVERIFY(pointTo(*origin + sceneRect(title).center()));
+        QVERIFY(m_input.click(KWinFakeInput::LeftButton));
+        const QPointF at = *origin + sceneRect(title).bottomLeft();
+        verifyNoRowHighlighted(menu, at, index == 0 ? "the first menu of the menu bar" : "its second menu");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem *second = menuItemAt(menu, 1);
+        QVERIFY(second != nullptr);
+        QVERIFY(pointTo(at + sceneRect(second).center()));
+        QTRY_COMPARE(highlightedRows(menu), QList<int>{1});
+        verifyClosedAndBackInWindow(menu, window);
+    }
+
+    // A context menu near the window's top left, opened the first time;
+    // then one inside the last one's place, and the first arrow key.
+    const QPointF first = *origin + left->mapToScene(QPointF(40, 20));
+    QVERIFY(pointTo(first));
+    QVERIFY(m_input.click(KWinFakeInput::RightButton));
+    verifyNoRowHighlighted(leftMenu, first + QPointF(0, 1), "the first context menu");
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    verifyClosedAndBackInWindow(leftMenu, window);
+    const QPointF next = first + QPointF(30, 20);
+    QVERIFY(pointTo(next));
+    QVERIFY(m_input.click(KWinFakeInput::RightButton));
+    verifyNoRowHighlighted(leftMenu, next + QPointF(0, 1), "the next context menu");
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QVERIFY(m_input.key(KWinFakeInput::KeyDown));
+    QTRY_COMPARE(highlightedRows(leftMenu), QList<int>{0});
+    verifyClosedAndBackInWindow(leftMenu, window);
 }
 
 int main(int argc, char **argv) {

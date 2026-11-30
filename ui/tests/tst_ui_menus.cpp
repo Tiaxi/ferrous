@@ -478,6 +478,57 @@ ApplicationWindow {
              QLatin1String(scheme.inactiveText), QLatin1String(scheme.highlight))
         .toUtf8();
 }
+// A menu bar of two menus of three items, and an area whose context menu
+// opens where the right button presses.
+QByteArray pointerAndKeyboardMenusQml() {
+    return QByteArrayLiteral(R"QML(
+import QtQuick
+import QtQuick.Controls
+import "components" as Components
+
+ApplicationWindow {
+    id: window
+    width: 600
+    height: 400
+    visible: true
+    property alias area: area
+    property alias contextMenu: contextMenu
+
+    menuBar: MenuBar {
+        objectName: "harnessMenuBar"
+        Components.AppMenu {
+            objectName: "harnessFileMenu"
+            title: "&File"
+            MenuItem { text: "&Open" }
+            MenuItem { text: "&Save" }
+            MenuItem { text: "&Quit" }
+        }
+        Components.AppMenu {
+            objectName: "harnessEditMenu"
+            title: "&Edit"
+            MenuItem { text: "&Undo" }
+            MenuItem { text: "&Redo" }
+            MenuItem { text: "&Copy" }
+        }
+    }
+
+    MouseArea {
+        id: area
+        anchors.fill: parent
+        acceptedButtons: Qt.RightButton
+        onPressed: mouse => contextMenu.popupAt(area, mouse.x, mouse.y)
+    }
+
+    Components.AppMenu {
+        id: contextMenu
+        objectName: "harnessContextMenu"
+        MenuItem { text: "&Play" }
+        MenuItem { text: "&Queue" }
+        MenuItem { text: "&Remove" }
+    }
+}
+)QML");
+}
 // A window smaller than its menus: a File menu of twelve items with a
 // submenu, a field that has the keyboard, and an area whose context menu
 // opens where it is pressed.
@@ -750,6 +801,7 @@ private slots:
     void viewMenuFollowsThePlot();
     void queueAndPlaybackItemsActOnTheBackend();
     void menusAreWindowsThatReachPastASmallWindow();
+    void menusHighlightARowOnlyForThePointerOrTheKeyboard();
     void menuWindowsShowAtTheirFinalSize();
     void standardKeyActionTakesEveryBindingUnderAModalPopup();
     void changedShortcutHasOneOwnerInTheWindow();
@@ -1005,6 +1057,130 @@ void UiMenusTest::menusAreWindowsThatReachPastASmallWindow() {
     QTest::keyClick(contextWindow, Qt::Key_Escape);
     QTRY_VERIFY(!contextMenu->property("visible").toBool());
     QTRY_VERIFY(field->hasActiveFocus());
+}
+
+namespace {
+// The rows of `menu` that are highlighted, by index.
+QList<int> highlightedRows(QObject *menu) {
+    QList<int> rows;
+    const QList<QQuickItem *> items = menuItems(menu);
+    for (int i = 0; i < items.size(); ++i) {
+        if (items.at(i)->property("highlighted").toBool()) {
+            rows << i;
+        }
+    }
+    return rows;
+}
+
+// Waits for `window` to draw two more frames: the hover of what is under
+// the pointer is delivered as a frame is drawn. The render loop may swap
+// frames on a thread of its own, so they are counted on this one.
+bool waitForFrames(QQuickWindow *window) {
+    QObject receiver;
+    int frames = 0;
+    QObject::connect(window, &QQuickWindow::frameSwapped, &receiver, [&frames]() { ++frames; },
+                     Qt::QueuedConnection);
+    window->update();
+    return QTest::qWaitFor([&]() {
+        if (frames < 2) {
+            window->update();
+        }
+        return frames >= 2;
+    });
+}
+} // namespace
+
+// A menu opened with the pointer highlights no row until the pointer is on
+// one, and the first arrow key highlights the first row; a menu of the
+// menu bar opened from the keyboard highlights its first row at once, as
+// KDE's menus do (#900). The menu bar's menus and a context menu alike.
+//
+// Offscreen, Qt places the menus' windows itself, before they show. On
+// Wayland the compositor does, and the pointer that opened a menu was
+// taken as over its rows; that is checked under KWin, with real input
+// (tst_menu_windows.cpp).
+void UiMenusTest::menusHighlightARowOnlyForThePointerOrTheKeyboard() {
+    movePointerOffTheWindows();
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    component.setData(pointerAndKeyboardMenusQml(),
+                      QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR "/qml/PointerAndKeyboardMenus.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root != nullptr, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window != nullptr && QTest::qWaitForWindowExposed(window));
+    window->requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(window));
+    QObject *menuBar = qvariant_cast<QObject *>(root->property("menuBar"));
+    QObject *fileMenu = root->findChild<QObject *>(QStringLiteral("harnessFileMenu"));
+    QObject *contextMenu = qvariant_cast<QObject *>(root->property("contextMenu"));
+    QQuickItem *file = menuBarItemAt(menuBar, 0);
+    QVERIFY(menuBar != nullptr && fileMenu != nullptr && contextMenu != nullptr && file != nullptr);
+
+    // Opened with the pointer, the pointer still on the title or the point
+    // it opened at: no row, until the pointer is on one. Opened again, the
+    // first arrow key: the first row.
+    const auto openedByThePointer = [&](QObject *menu, const std::function<void()> &open) {
+        open();
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QQuickWindow *menuWindow = menuWindowOf(menu);
+        QVERIFY(menuWindow != nullptr && menuWindow != window);
+        QTRY_VERIFY(QGuiApplication::focusWindow() == menuWindow);
+        QVERIFY(waitForFrames(menuWindow));
+        QCOMPARE(menu->property("currentIndex").toInt(), -1);
+        QCOMPARE(highlightedRows(menu), QList<int>());
+
+        QQuickItem *second = menuItems(menu).value(1);
+        QVERIFY(second != nullptr);
+        QTest::mouseMove(menuWindow, sceneRect(second).center().toPoint());
+        QTRY_COMPARE(menu->property("currentIndex").toInt(), 1);
+        QCOMPARE(highlightedRows(menu), QList<int>{1});
+        QTest::keyClick(menuWindow, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QTRY_VERIFY(window->isActive());
+
+        open();
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTRY_VERIFY(QGuiApplication::focusWindow() == menuWindow);
+        QVERIFY(waitForFrames(menuWindow));
+        QCOMPARE(highlightedRows(menu), QList<int>());
+        QTest::keyClick(menuWindow, Qt::Key_Down);
+        QTRY_COMPARE(menu->property("currentIndex").toInt(), 0);
+        QCOMPARE(highlightedRows(menu), QList<int>{0});
+        QTest::keyClick(menuWindow, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QTRY_VERIFY(window->isActive());
+    };
+    openedByThePointer(fileMenu, [&]() {
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, sceneRect(file).center().toPoint());
+    });
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    openedByThePointer(contextMenu, [&]() {
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, QPoint(200, 200));
+    });
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    // From the keyboard, on the menu bar: Down opens the title's menu at
+    // its first row.
+    QMetaObject::invokeMethod(menuBar, "forceActiveFocus");
+    QTRY_VERIFY(menuBar->property("activeFocus").toBool());
+    if (!file->property("highlighted").toBool()) {
+        QTest::keyClick(window, Qt::Key_Right);
+    }
+    QTRY_VERIFY(file->property("highlighted").toBool());
+    QTest::keyClick(window, Qt::Key_Down);
+    QTRY_VERIFY(fileMenu->property("opened").toBool());
+    QQuickWindow *fileWindow = menuWindowOf(fileMenu);
+    QTRY_VERIFY(QGuiApplication::focusWindow() == fileWindow);
+    QVERIFY(waitForFrames(fileWindow));
+    QCOMPARE(fileMenu->property("currentIndex").toInt(), 0);
+    QCOMPARE(highlightedRows(fileMenu), QList<int>{0});
+    QTest::keyClick(fileWindow, Qt::Key_Escape);
+    QTRY_VERIFY(!fileMenu->property("visible").toBool());
 }
 
 // Each menu's window shows at the size the menu ends at, its items whole in
