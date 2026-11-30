@@ -707,6 +707,11 @@ private:
         qint64 left{0};
         qint64 right{-1};
         bool decodedTailLooksFinal{false};
+        // A view the user moved, on the whole pixels of the canvases' grid
+        // its anchor puts it on rather than held at an end of the track,
+        // and where its column `left` starts, 0 or left of it.
+        bool placed{false};
+        double drawX{0.0};
     };
     static CenteredDisplayRange centeredDisplayRange(
         qint64 nowCol,
@@ -792,6 +797,9 @@ private:
         // Where column `left` starts, in canvas pixels: left of 0 in a view
         // the user moved (CenteredView::drawX), or else 0.
         double drawX{0.0};
+        // The furthest left it goes, as the view is held at the track's
+        // end: its estimate, or the decoded end once that looks final.
+        qint64 lastLeft{0};
     };
     RequestedView requestedViewLocked(double positionSeconds) const;
     // Tells the view's follow of the view's width, the track's length and
@@ -1204,6 +1212,8 @@ private:
         // The columns of the track, and a second, at the requested zoom.
         qint64 estimateCount{0};
         double columnsPerSecond{0.0};
+        // As RequestedView::lastLeft.
+        qint64 lastLeft{0};
     };
     // The time a zoom preview scales the canvas about: the playhead, or the
     // anchor of a view the user moved.

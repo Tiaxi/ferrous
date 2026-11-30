@@ -194,6 +194,19 @@ bool centeredDecodedTailLooksFinal(
     return decodedColumnCount + eofSlackColumns >= estimatedColumnCount;
 }
 
+// The furthest left a centered view of `windowColumns` goes, as
+// SpectrogramItem::centeredDisplayRange holds it at the track's end: the
+// estimate's, or the decoded end's once that looks final.
+qint64 centeredLastLeft(qint64 decodedColumnCount, qint64 estimatedColumnCount,
+    double columnsPerSecond, qint64 windowColumns) {
+    const qint64 total = std::max(decodedColumnCount, estimatedColumnCount);
+    const qint64 end =
+        centeredDecodedTailLooksFinal(decodedColumnCount, estimatedColumnCount, columnsPerSecond)
+        ? std::min(total, decodedColumnCount)
+        : total;
+    return std::max<qint64>(0, end - windowColumns);
+}
+
 // Centered mode shows the whole track once its window covers this many
 // percent of it: see SpectrogramItem::centeredDisplayRange.
 constexpr qint64 kCenteredWholeTrackPercent = 90;
@@ -1388,26 +1401,35 @@ void rasterInterpolated(
     }
 }
 
-// Where the pixel that starts `pixelStart` pixels after a display column
-// starts and ends, in columns after it: the column it starts in, how far
-// into it, and the column it ends in. A hair short of a column's start is
-// on it: the pixel of one grid from column 0 then takes the same columns
-// from every view's left, which reckons it with different rounding
-// (SpectrogramItem::gridSubpixelOffset).
+// Where the pixel that starts `pixelStart` pixels after display column
+// `column` starts and ends, in columns after it: the column it starts in,
+// how far into it, and the column it ends in. A pixel of the one grid from
+// column 0 (SpectrogramItem::gridSubpixelOffset) is reckoned from its place
+// on the grid, and a hair short of a column's start is on it: reckoned from
+// each view's left, rounded otherwise, a pixel took another column, or
+// blended two otherwise, in one view than in the next (#863).
 struct PixelColumns {
     qint64 first{0};
     double into{0.0};
     qint64 last{0};
 };
 
-PixelColumns pixelColumns(double pixelStart, double canvasZoom) {
+PixelColumns pixelColumns(double pixelStart, qint64 column, double canvasZoom) {
     constexpr double kOnColumn = 1e-6;
     const double columnsPerPixel = 1.0 / canvasZoom;
-    const double rangeStart = pixelStart * columnsPerPixel;
-    const double rangeEnd = (pixelStart + 1.0) * columnsPerPixel;
+    const double gridPixel = static_cast<double>(column) * canvasZoom + pixelStart;
+    const double wholePixel = std::round(gridPixel);
+    const bool onGrid = std::abs(gridPixel - wholePixel) < 1e-6;
+    const double rangeStart = onGrid
+        ? wholePixel * columnsPerPixel
+        : pixelStart * columnsPerPixel;
+    const double rangeEnd = onGrid
+        ? (wholePixel + 1.0) * columnsPerPixel
+        : (pixelStart + 1.0) * columnsPerPixel;
     const double first = std::floor(rangeStart + kOnColumn);
-    return {static_cast<qint64>(first), std::max(0.0, rangeStart - first),
-        static_cast<qint64>(std::ceil(rangeEnd - 1.0 - kOnColumn))};
+    const qint64 origin = onGrid ? column : 0;
+    return {static_cast<qint64>(first) - origin, std::max(0.0, rangeStart - first),
+        static_cast<qint64>(std::ceil(rangeEnd - 1.0 - kOnColumn)) - origin};
 }
 
 // The canvas pixel that starts `pixelStart` pixels after display column
@@ -1425,7 +1447,7 @@ void rasterPixel(
     if (canvasZoom <= 0.0 || displayRight < displayLeft) {
         return;
     }
-    const PixelColumns columns = pixelColumns(pixelStart, canvasZoom);
+    const PixelColumns columns = pixelColumns(pixelStart, displayLeft, canvasZoom);
     const qint64 colFirst = std::min(displayLeft + columns.first, displayRight);
     const qint64 colLast = std::min(displayLeft + columns.last, displayRight);
 
@@ -1451,7 +1473,7 @@ void rasterPixel(
 // rasterPixel works them out.
 std::pair<qint64, qint64> rasterPixelColumns(
     double pixelStart, qint64 displayLeft, qint64 displayRight, double canvasZoom) {
-    const PixelColumns columns = pixelColumns(pixelStart, canvasZoom);
+    const PixelColumns columns = pixelColumns(pixelStart, displayLeft, canvasZoom);
     const qint64 colFirst = std::min(displayLeft + columns.first, displayRight);
     if (canvasZoom > 1.001) {
         return {colFirst, columns.into > 0.001 ? std::min(colFirst + 1, displayRight) : colFirst};
@@ -2063,21 +2085,13 @@ SpectrogramItem::CenteredView SpectrogramItem::centeredViewLocked(
     // right edge. Drawn from its first column, a canvas that a pan had
     // moved by part of a pixel was drawn between device pixels. Held at an
     // end of the track, it stays still from its first column.
-    if (followMode == ViewFollow::Mode::Detached) {
-        const DetachedPlacement placement = detachedPlacement(
-            follow.anchorSeconds * columnsPerSecond
-                - follow.anchorFraction * static_cast<double>(visibleWindowCols),
-            canvasZoom, std::max(maxColCount, estimateCount) - visibleWindowCols);
-        if (!placement.held && placement.left == view.left) {
-            view.drawX = placement.drawX;
-            view.canvasOffset = placement.drawX;
-            // Its last pixel can start in the column after its window's,
-            // and blend it with the next.
-            const qint64 end = view.decodedTailLooksFinal && maxColCount > 0
-                ? std::min(maxColCount, estimateCount)
-                : estimateCount;
-            view.right = std::max(view.right, std::min(view.right + 2, end - 1));
-        }
+    if (range.placed) {
+        view.drawX = range.drawX;
+        view.canvasOffset = range.drawX;
+        // Its last pixel can start in the column after its window's, and
+        // blend it with the next.
+        const qint64 end = centeredLastLeft(maxColCount, estimateCount, columnsPerSecond, 0);
+        view.right = std::max(view.right, std::min(view.right + 2, end - 1));
     }
     return view;
 }
@@ -2095,15 +2109,17 @@ SpectrogramItem::CenteredDisplayRange SpectrogramItem::followedDisplayRange(
     const auto window = static_cast<double>(visibleWindowCols);
     // The column the view is centred on, as centeredDisplayRange takes it.
     qint64 centre = nowCol;
+    DetachedPlacement placement;
     const ViewFollow::State state = SpectrogramViewFollow::stateAt(follow, positionSeconds);
     switch (state.mode) {
     case ViewFollow::Mode::Detached: {
         // The anchor stays at its fraction of the view's width, to the
         // canvas pixel.
-        const qint64 left = detachedPlacement(
+        placement = detachedPlacement(
             follow.anchorSeconds * columnsPerSecond - follow.anchorFraction * window,
-            canvasZoom, std::max(maxColCount, estimateCount) - visibleWindowCols).left;
-        centre = left + static_cast<qint64>(visibleWindowCols / 2);
+            canvasZoom,
+            centeredLastLeft(maxColCount, estimateCount, columnsPerSecond, visibleWindowCols));
+        centre = placement.left + static_cast<qint64>(visibleWindowCols / 2);
         break;
     }
     case ViewFollow::Mode::Gliding:
@@ -2116,8 +2132,14 @@ SpectrogramItem::CenteredDisplayRange SpectrogramItem::followedDisplayRange(
     case ViewFollow::Mode::Playhead:
         break;
     }
-    return centeredDisplayRange(
+    CenteredDisplayRange range = centeredDisplayRange(
         centre, visibleWindowCols, maxColCount, estimateCount, columnsPerSecond);
+    if (state.mode == ViewFollow::Mode::Detached && !placement.held
+        && range.left == placement.left) {
+        range.placed = true;
+        range.drawX = placement.drawX;
+    }
+    return range;
 }
 
 SpectrogramViewFollow::Snapshot SpectrogramItem::followSnapshotLocked() const {
@@ -2148,6 +2170,8 @@ SpectrogramItem::RequestedView SpectrogramItem::requestedViewLocked(
             return view;
         }
         view.left = target.range.left;
+        view.drawX = target.range.drawX;
+        view.lastLeft = target.lastLeft;
         view.windowColumns = target.windowColumns;
         view.columnsPerSecond = target.columnsPerSecond;
         view.canvasZoom = target.canvasZoom;
@@ -2161,7 +2185,10 @@ SpectrogramItem::RequestedView SpectrogramItem::requestedViewLocked(
         view.windowColumns = static_cast<qint64>(
             std::ceil(static_cast<double>(width) / view.canvasZoom));
         view.columnsPerSecond = columnsPerSecond;
-        view.estimateCount = centeredColumnsLocked().end;
+        const CenteredColumns columns = centeredColumnsLocked();
+        view.estimateCount = columns.end;
+        view.lastLeft = centeredLastLeft(columns.maxColCount, std::max<qint64>(columns.end, 1),
+            columnsPerSecond, view.windowColumns);
     }
     view.valid = view.estimateCount > 0 && view.windowColumns > 0
         && view.columnsPerSecond > 0.0 && view.canvasZoom > 0.0;
@@ -3852,7 +3879,8 @@ SpectrogramZoomPreview SpectrogramItem::zoomPreviewLocked(
         // The pivot's column, a whole one, as the canvas places it.
         const qint64 pivotColumn = static_cast<qint64>(
             std::floor(pivotSeconds * target.columnsPerSecond));
-        preview.toX = static_cast<double>(pivotColumn - target.range.left) * target.canvasZoom;
+        preview.toX = static_cast<double>(pivotColumn - target.range.left) * target.canvasZoom
+            + target.range.drawX;
     }
     preview.scale = scale;
     preview.active = true;
@@ -3927,6 +3955,8 @@ SpectrogramItem::ZoomTargetView SpectrogramItem::centeredZoomTargetLocked(
         target.canvasZoom);
     target.estimateCount = std::max<qint64>(1, targetEstimateCount);
     target.columnsPerSecond = targetColumnsPerSecond;
+    target.lastLeft = centeredLastLeft(targetMaxColCount, target.estimateCount,
+        targetColumnsPerSecond, target.windowColumns);
     target.valid = true;
     return target;
 }
@@ -6286,9 +6316,10 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                 || displayLeft != m_precomputedCanvasDisplayLeft
                 // A view the user moved by a pixel within its first column.
                 || std::abs(canvasOffset - m_precomputedCanvasSubpixelOffset) > 1e-6
-                || (visibleCols > 0
-                    ? displayLeft + static_cast<qint64>(visibleCols) - 1
-                    : displayLeft - 1) != m_precomputedCanvasDisplayRight
+                // The view's right, not the canvas's last whole column: at
+                // a fractional zoom they differ, and each frame of a view
+                // that stayed where it was moved its canvas.
+                || displayRight != m_precomputedCanvasViewRight
                 || rollingMode != m_precomputedCanvasRolling;
             const bool needsFullRebuild =
                 visibleCols > 0
@@ -7612,8 +7643,7 @@ void SpectrogramItem::mouseMoveEvent(QMouseEvent *event) {
         const double pointerPixel = devicePixelAt(pointer.x());
         double grabbed = m_panOriginLeft + devicePixelAt(m_panOriginX) / view.canvasZoom;
         const double desired = grabbed - pointerPixel / view.canvasZoom;
-        const auto maxLeft =
-            static_cast<double>(std::max<qint64>(0, view.estimateCount - view.windowColumns));
+        const auto maxLeft = static_cast<double>(view.lastLeft);
         const double left = std::clamp(desired, 0.0, maxLeft);
         const bool held = desired <= 0.0 || desired >= maxLeft;
         if (left != desired) {
@@ -7769,7 +7799,7 @@ bool SpectrogramItem::autoscrollBy(double viewsPerSecond, double seconds) {
         // From the view as it shows, held within the track, so that a view
         // held at an end moves back from there at once.
         const double lastLeft =
-            static_cast<double>(std::max<qint64>(0, view.estimateCount - view.windowColumns))
+            static_cast<double>(view.lastLeft)
             / view.columnsPerSecond;
         const double left = std::clamp(
             anchored.anchorSeconds - anchored.anchorFraction * spanSeconds, 0.0, lastLeft);
@@ -7890,7 +7920,7 @@ void SpectrogramItem::wheelEvent(QWheelEvent *event) {
         const bool atAnchor = view.valid
             && view.left == detachedPlacement(anchored.anchorSeconds * view.columnsPerSecond
                 - anchored.anchorFraction * static_cast<double>(view.windowColumns),
-                view.canvasZoom, view.estimateCount - view.windowColumns).left;
+                view.canvasZoom, view.lastLeft).left;
         pointerSeconds = atAnchor
             ? anchored.anchorSeconds + (pointerFraction - anchored.anchorFraction)
                 * static_cast<double>(view.windowColumns) / view.columnsPerSecond

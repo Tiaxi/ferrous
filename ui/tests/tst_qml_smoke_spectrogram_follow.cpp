@@ -3187,6 +3187,9 @@ void SpectrogramFollowSmokeTest::panDrawsEachColumnWhereARasterizationOfTheViewD
     // view's first column or another's.
     QTest::addRow("0.8x") << 0.8 << 1.0;
     QTest::addRow("0.4x") << 0.4 << 1.0;
+    // Pixels halfway between two columns, which a hair either way blended
+    // otherwise.
+    QTest::addRow("1.28x at a scale of 1.25") << 1.28 << 1.25;
 }
 
 // Through a pan at a zoom of part of a device pixel to a column, the canvas
@@ -3445,8 +3448,12 @@ void SpectrogramFollowSmokeTest::panReadsTheLevelOfTheColumnGrabbed() {
 
 void SpectrogramFollowSmokeTest::panHeldAtAnEndOfTheTrackStaysThere_data() {
     QTest::addColumn<bool>("end");
-    QTest::addRow("start") << false;
-    QTest::addRow("end") << true;
+    // The track's length estimated past its decoded end, which the view
+    // ends at, before the session's end is known.
+    QTest::addColumn<int>("estimatedPast");
+    QTest::addRow("start") << false << 0;
+    QTest::addRow("end") << true << 0;
+    QTest::addRow("decoded end short of the estimate") << true << 50;
 }
 
 // A pan held at an end of the track at a fractional zoom stays there, from
@@ -3455,9 +3462,18 @@ void SpectrogramFollowSmokeTest::panHeldAtAnEndOfTheTrackStaysThere_data() {
 // and left the track's last column out (#863).
 void SpectrogramFollowSmokeTest::panHeldAtAnEndOfTheTrackStaysThere() {
     QFETCH(bool, end);
+    QFETCH(int, estimatedPast);
     SpectrogramItem item;
     TestTime time;
     prepare(item, time, 60.0);
+    if (estimatedPast > 0) {
+        item.feedPrecomputedChunk(QByteArray(kBins * kColumns, '\x50'), kBins, 0, kColumns, 0,
+            kColumns + estimatedPast, kRate, kHop, true, true, 1, true, 2, 0, 2'048,
+            quint64(120) * kRate);
+        setTestPosition(item, 60.0, 1);
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.centeredColumnsLocked().end, kColumns + estimatedPast);
+    }
     {
         QMutexLocker lock(&item.m_stateMutex);
         item.applyCanvasScaleLocked(1.25);
@@ -3481,6 +3497,18 @@ void SpectrogramFollowSmokeTest::panHeldAtAnEndOfTheTrackStaysThere() {
     }
     QVERIFY(item.detached());
     sendMouse(item, QEvent::MouseButtonRelease, 200.0 + far, Qt::MiddleButton, Qt::NoButton);
+    if (end) {
+        // Anchored within a column past where the view ends: held there,
+        // and not a pixel left of it, at the decoded end too.
+        item.viewFollow()->detach(
+            (static_cast<double>(kColumns - window) + 0.4 + 0.5 * static_cast<double>(window))
+                / kColumnsPerSecond,
+            0.5);
+        frame(item);
+        const SpectrogramItem::CenteredView view = viewOf(item);
+        QCOMPARE(view.left, kColumns - window);
+        QCOMPARE(view.drawX, 0.0);
+    }
 }
 
 // A closed hand from the pan's drag distance to its release, over any lane,
