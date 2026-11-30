@@ -8,6 +8,8 @@
 #                  [--focus SCOPES | --focus-only SCOPES | --census]   (<round>/focus/<scope>/: the small pack of each
 #                  scope of focus.py in the comma-separated list, "census" for the census scopes; --focus-only shoots
 #                  just what their packs read, each state once; --census is --focus-only census)
+#                  [--compare-chrome ROUND]   (flag the chrome's heights that changed by over a few px since that
+#                  earlier round: its name under the output folder, or its folder)
 #
 # <source-dir>: the tree under test (default: the checkout that holds this script). --out DIR: where rounds go
 # (default $SHOT_OUT_ROOT, else $SHOT_WORK/rounds). $SHOT_WORK: the work folder (default
@@ -46,6 +48,7 @@ WORK=$(realpath -m "${SHOT_WORK:-${XDG_CACHE_HOME:-$HOME/.cache}/ferrous-ui-capt
 OUTROOT=${SHOT_OUT_ROOT:-$WORK/rounds}
 ONLY=""
 PARTIAL=""
+CHROME_COMPARE=""
 FOCUS_ONLY=""
 # The sessions wait far more than they compute, though as they start 8 fill every CPU for a second or two. More than
 # 8 show in the recordings' timing: at 12, more frame gaps and latency outliers.
@@ -71,10 +74,15 @@ while [ $# -gt 0 ]; do
         # the focus packs (focus.py) after the whole pack; --focus-only also shoots only the scopes' sessions
         --focus) export SHOT_FOCUS=$2; shift 2 ;;
         --focus-only) export SHOT_FOCUS=$2 SHOT_FOCUS_ONLY=1; FOCUS_ONLY=1; shift 2 ;;
+        --compare-chrome) CHROME_COMPARE=$2; shift 2 ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
     esac
 done
 OUTROOT=$(realpath -m "$OUTROOT")
+if [ -n "$CHROME_COMPARE" ]; then  # a round's name, or its folder (chrome.py also reads <round>-focus/)
+    case $CHROME_COMPARE in */*|.|..) CHROME_COMPARE=$(realpath -m "$CHROME_COMPARE") ;; *) CHROME_COMPARE=$OUTROOT/$CHROME_COMPARE ;; esac
+    [ -d "$CHROME_COMPARE" ] || [ -d "$CHROME_COMPARE-focus" ] || { echo "!!! no round to compare the chrome with: $CHROME_COMPARE" >&2; exit 2; }
+fi
 
 if [ -n "${SHOT_FOCUS:-}" ]; then  # every scope must exist (loudly, before building)
     # focus.py SPEC prints the scopes (in order, each once; "census" expanded) and the union of their sessions
@@ -243,7 +251,7 @@ if [ -z "$PARTIAL" ] || [ -n "$FOCUS_ONLY" ]; then  # (a focus-only run starts i
     rm -rf "$OUT/focus-build"  # (not <round>/focus/: the published packs stay until new ones pass)
     rm -rf "$OUT/shots" "$OUT/index" "$OUT/strips-raw" "$OUT/strips" "$OUT/sheets" "$OUT/icons-raw" \
         "$OUT/failures.txt" "$OUT"/focus_owners_*.txt "$OUT"/worker*.log "$OUT/contrast" "$OUT/CONTRAST.md" "$OUT/layout" "$OUT/LAYOUT.md" "$OUT/layout.json" \
-        "$OUT/facts.jsonl" "$OUT/floors.jsonl" "$OUT/closeup-raw" "$OUT"/a11y*.jsonl \
+        "$OUT/facts.jsonl" "$OUT/chrome.txt" "$OUT/floors.jsonl" "$OUT/closeup-raw" "$OUT"/a11y*.jsonl \
         "$OUT"/popups_*.txt "$OUT"/rolling_*.txt "$OUT"/treekeys_*.txt  # (appended by states; a cut run left them)
 fi
 mkdir -p "$OUT/shots"
@@ -261,6 +269,9 @@ python3 "$H/contrast.py" "$OUT" || CONTRAST_STATUS=$?
 phase contrast
 nice -n 10 python3 "$H/layout.py" "$OUT"
 phase layout
+# the chrome's heights (chrome.py), into facts.jsonl for the packs and chrome.txt for the summary below
+python3 "$H/chrome.py" "$OUT" ${CHROME_COMPARE:+--compare "$CHROME_COMPARE"}
+phase chrome
 PACK_STATUS=0
 SHOT_PARTIAL="$PARTIAL" nice -n 10 python3 "$H/pack.py" "$OUT" "$SRC" "${PACK_ARGS[@]}" || PACK_STATUS=$?
 phase pack
@@ -301,6 +312,7 @@ print("renderer check:", "all OpenGL (3)" if not bad else f"NOT OpenGL: {bad}")
 EOF
 echo "shots: $(ls "$OUT/shots" | wc -l), sheets: $(ls "$OUT/sheets" | wc -l), strips: $(ls "$OUT/strips"/*.png 2>/dev/null | wc -l)"
 echo "failures: $(wc -l < "$OUT/failures.txt" 2>/dev/null || echo 0)"
+cat "$OUT/chrome.txt" 2>/dev/null || true
 printf 'total\t%.1f\n' "$(echo "$(date +%s.%N) - $START" | bc)" | tee -a "$PHASES"
 echo "=== done: $OUT/INDEX.md"
 if [ "$PACK_STATUS" -ne 0 ]; then  # e.g. 3: a dialog shot is not of the dialog its state names

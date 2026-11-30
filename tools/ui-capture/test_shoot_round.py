@@ -72,7 +72,9 @@ class ShootRoundBase(unittest.TestCase):
         self.h = os.path.join(self.tmp, "harness")
         os.makedirs(self.h)
         shutil.copy2(SCRIPT, self.h)
-        shutil.copy2(os.path.join(HERE, "focus.py"), self.h)  # (the real scopes: it needs nothing else)
+        # (the real scopes, and chrome.py: the sessions they add, and the chrome's heights of the round, none shot)
+        for name in ("focus.py", "chrome.py"):
+            shutil.copy2(os.path.join(HERE, name), self.h)
         for name in NOOP_PY:
             write(os.path.join(self.h, name), "")
         write(os.path.join(self.h, "make_fixtures.py"), MAKE_DIR_PY)

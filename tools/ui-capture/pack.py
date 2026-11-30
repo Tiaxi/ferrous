@@ -38,6 +38,7 @@ os.environ.setdefault("SHOT_APP", "x")
 if len(sys.argv) > 2 and os.path.isdir(sys.argv[2]):  # the round's source: states read Configure's pages from it
     os.environ.setdefault("SHOT_SRC", sys.argv[2])
 import states as st  # noqa: E402
+import chrome  # noqa: E402
 from colours import unique_colours  # noqa: E402
 from focus_select import packs_apart, tile_matches  # noqa: E402
 from framestore import FrameStore  # noqa: E402
@@ -2394,6 +2395,9 @@ def write_core_facts(rd, core, strips, geo_samples, entries=(), out="CORE-FACTS.
     lay = _layout_by_shot(rd)
     # (a partial run appends again: the last line per fact and variant wins)
     facts = list({(f_["key"], f_["suffix"]): f_ for f_ in _jsonl(os.path.join(rd, "facts.jsonl"))}.values())
+    # (the chrome's heights: one line of their own in every document, so not among the other facts)
+    chrome_line = chrome.facts_line(facts)
+    facts = [f_ for f_ in facts if not f_["key"].startswith(chrome.KEY)]
     floors = list({(f_["label"], f_["suffix"]): f_ for f_ in _jsonl(os.path.join(rd, "floors.jsonl"))}.values())
     by_name = {(x["name"], x["theme"]): x for x in strips}
     pairs = {f"pair:{nm}": (a_, b_) for nm, a_, b_, *_ in getattr(st, "STRIP_PAIRS", [])}
@@ -2410,6 +2414,7 @@ def write_core_facts(rd, core, strips, geo_samples, entries=(), out="CORE-FACTS.
          "(MOTION-METRICS.md). Colours are sampled from the rendered pixels.\n"]
     if lead:  # a table first: e.g. the installed icon per size
         L += lead + [""]
+    L += ["## The chrome's heights\n", f"- {chrome_line}", ""]
     i_s = i_m = 0
     for n_, (kind, x) in enumerate(core):
         id_ = ids[n_] if ids else None
