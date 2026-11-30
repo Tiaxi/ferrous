@@ -253,6 +253,27 @@ QString lcPath(const QQuickItem *it) {
 QJsonArray lcRect(const QRectF &r) {
     return QJsonArray{qRound(r.x()), qRound(r.y()), qRound(r.width()), qRound(r.height())};
 }
+// The main window's chrome, whose heights chrome.py reads from each walk (CHROME_ITEMS there): every named item's
+// scene rect and whether it shows. The in-window menu bar is hidden while Plasma's Global Menu has the menus, and
+// an item may be missing altogether: both are recorded as they are, never guessed.
+const QStringList kChromeItems{"mainMenuBar", "transportBar", "transportSeam", "mainSplit", "statusBar"};
+QJsonObject lcChrome(QQuickItem *root) {
+    QJsonObject out;
+    int shown = 0;
+    QList<QQuickItem *> todo{root};
+    while (!todo.isEmpty() && shown < kChromeItems.size()) {
+        QQuickItem *it = todo.takeFirst();
+        const QString n = it->objectName();
+        // the first shown item of each name (a hidden one only until a shown one is found)
+        if (kChromeItems.contains(n) && (!out.contains(n) || !out[n].toObject()["visible"].toBool())) {
+            out[n] = QJsonObject{{"rect", lcRect(it->mapRectToScene(QRectF(0, 0, it->width(), it->height())))},
+                                 {"visible", it->isVisible()}};
+            if (it->isVisible()) ++shown;
+        }
+        todo += it->childItems();
+    }
+    return out;
+}
 struct LcState {
     double opacity = 1.0;
     QRectF clip;          // scene rect of the nearest clipping ancestor (empty: none)
@@ -1220,6 +1241,7 @@ private:
             wo["name"] = ww->objectName();
             wo["size"] = QJsonArray{ww->width(), ww->height()};
             wo["main"] = ww == mainWindow();
+            if (ww == mainWindow()) wo["chrome"] = lcChrome(ww->contentItem());
             if (inMain.contains(ww)) {  // a menu of the main window: in a main-window grab at this offset
                 wo["main_popup_offset"] = QJsonArray{inMain[ww].x(), inMain[ww].y()};
             }

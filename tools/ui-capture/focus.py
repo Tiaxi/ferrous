@@ -16,6 +16,8 @@ image right after it.
 """
 import os
 
+import chrome
+
 # the first icon variant compared (states.ICON_VARIANTS; its mark sheet is made only with SHOT_ICON_VARIANTS=1)
 _VAR = (os.environ.get("SHOT_ICON_VARIANT_NAMES") or "variant").split(",")[0]
 
@@ -1071,11 +1073,12 @@ def resolve(spec):
 
 
 def sessions_of(names):
-    """The sessions the scopes need, each once, in the order the scopes list them."""
+    """The sessions the scopes need, each once, in the order the scopes list them, then those of the chrome's
+    heights (chrome.SESSIONS), which every capture measures."""
     out = []
     for nm in names:
         out += [s for s in SCOPES[nm]["sessions"] if s not in out]
-    return out
+    return out + [s for s, *_ in chrome.SESSIONS if s not in out]
 
 
 if __name__ == "__main__":  # focus.py SPEC: the scopes (line 1) and the sessions they need (line 2), comma-separated

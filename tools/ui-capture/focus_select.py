@@ -13,6 +13,8 @@ are looked up in all the run's sessions. What the pack reads of a scope (pack.wr
 - the floor regions and accessibility events it names, and every contrast measure (CONTRAST.md stays whole);
 - with system_facts (pack.system_lead): the focus walk, every contrast row and, as each layout finding quotes its
   worst value in the round, every shot: so each line that grabs.
+- whatever the scopes, the rest shot of each session the chrome's heights are measured in (chrome.py), in the dark
+  theme: every pack has their line. A session that none of the scopes lists runs just for that shot.
 
 What each line makes is read from the state table and, for macros, from states.py's source: every writer of those is
 one of a few helpers (_fact, _save_shot, index.append, floors.jsonl, a11y-events, a11y_, pending_measures), and a
@@ -23,6 +25,8 @@ whole sessions.
 """
 import ast
 import os
+
+import chrome
 
 ANY = ("", False)  # a key known only as the macro runs: (prefix, exact)
 # the helpers whose calls say what a macro makes; their own bodies only write what they are given
@@ -224,6 +228,10 @@ class Needs:
             self.a11y.update(scope.get("a11y_labels") or [])
         self.facts = tuple(facts)
         self.recordings |= self.traced
+        # every pack's line of the chrome's heights (chrome.py): each session's rest shot, whatever the scopes
+        self.chrome = {(*chrome.REST, chrome.THEME, variant, 1) for *_, variant in chrome.SESSIONS}
+        # the sessions the scopes run of their own; one only the chrome's heights add runs just for them
+        self.own = {s for scope in scopes for s in scope.get("sessions", ())}
 
 
 def steps_of(text):
@@ -274,8 +282,10 @@ def prefixes(scopes, jobs, states_mod, suffix_of, source=None):
         scale, suffix = kw.get("scale", 1), suffix_of(theme, kw)
         base = dict(theme=theme, scale=scale, size=f"{w}x{h}")
 
-        def shot(area_key, state_key):
-            for area, state, th, variant, sc in need.tiles:
+        chrome_only = bool(need.own) and session not in need.own
+
+        def shot(area_key, state_key, tiles=need.tiles | need.chrome):
+            for area, state, th, variant, sc in tiles:
                 if may_be(area_key, area) and may_be(state_key, state):
                     e = dict(base, area=area, state=state, file=f"{area}_{state}_{suffix}.png")
                     if tile_matches(e, area, state, th, variant, sc):
@@ -304,6 +314,10 @@ def prefixes(scopes, jobs, states_mod, suffix_of, source=None):
         last = 0
         for n, (_session, area, state, steps, _desc) in enumerate([x for x in states_mod.STATES if x[0] == session], 1):
             grabs = not state.startswith("_") and area != "motion"
+            if chrome_only:  # (its rest shot, and nothing else of it that the packs would read)
+                if grabs and shot((area, True), (state, True), need.chrome):
+                    last = n
+                continue
             needed = grabs and (need.system or shot((area, True), (state, True)))
             for verb, rest in steps_of(steps):
                 if verb == "strip" and recorded(area, state, theme, states_mod):

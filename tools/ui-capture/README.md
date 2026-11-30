@@ -109,6 +109,10 @@ reads (`focus_select.py`), and none of a session they read nothing of. A state's
 looks as it does in a full capture. `whole-app` reads every shot of its run (the worst value in the round of each
 layout finding), so a census, or any list with that scope, is cut only after a session's last shot.
 
+Whatever the scopes, a focus capture also shoots the first line of the `main`, `narrow`, `bigfont` and
+`narrow-bigfont` sessions in the dark theme, for the chrome's heights (below): a session that none of its scopes
+lists runs that line alone.
+
 What a line makes is read from the state table and from the few helpers in `states.py` that write facts, shots,
 floors, accessibility events and contrast measures (`_fact`, `_save_shot`, ...): write through those, with the key's
 start as a literal where it can be. A key known only at run time counts as needed by every scope; a write the
@@ -120,9 +124,14 @@ When a round needs both the census packs and the full capture's checks, `--focus
 publishes the packs only when the full capture's own checks pass too; while one of those fails, use `--census`.
 
 While fixing one area: `--only AREA[,AREA]`, `--sessions S1,S2` or `--themes dark` re-shoot just those states
-into an existing round (wiping nothing) and rebuild its sheets and `INDEX.md`. `--workers N` sets the parallel
+into an existing round (wiping nothing) and rebuild its sheets and `INDEX.md`. `--only` also shoots the chrome's
+rest shots, and the heights of a session or theme the run did not shoot are said to be from an earlier run.
+`--workers N` sets the parallel
 sessions (at most 8; default: half the CPU threads, from 4 to 8). They mostly wait, but as they start and analyse
 their first tracks 8 fill every CPU for a second or two; 12 already cost the recordings' timing fidelity.
+
+`--compare-chrome ROUND` (a round's name under the output folder, or its folder) compares the chrome's heights
+with that earlier round's and flags each that changed by more than 3 px (`chrome.TOLERANCE`).
 
 `--pack-jobs N` sets the worker processes of `pack.py` (default: half the CPU threads, from 2 to 8). Memory grows
 with them: each holds one recording's frames, as tiles, up to 256 MB of them (`framestore.py`). Beside a build, use
@@ -145,7 +154,8 @@ privacy check cannot verify: 3), or `CONTRAST.md` is incomplete (5).
    shader cache, kept from round to round (`run/gst-registry-w*`, `run/mesa-cache-w*`). They share one queue, the
    longest sessions first (by the work folder's history of their times, `run/session-times.json`); a session that a
    worker did not finish fails the run.
-4. Writes `MOTION.md`, `CONTRAST.md` and `LAYOUT.md`, then `pack.py` builds the sheets, strips and `INDEX.md`.
+4. Writes `MOTION.md`, `CONTRAST.md` and `LAYOUT.md`, measures the chrome's heights (`chrome.py`), then `pack.py`
+   builds the sheets, strips and `INDEX.md`.
 
 ## Fixtures
 
@@ -176,6 +186,13 @@ documents), then everything else as reference.
   WCAG contrast (4.5:1, 3:1 for large text), and groups one line per component and issue with its states, worst
   value and shots. Findings in QML that is not the app's own (Breeze, Qt Quick Controls, Kirigami) go to a
   reference section.
+- **The chrome's heights** (`chrome.py`, `chrome.txt`): the probe's layout walk records the main window's chrome
+  items (menu bar, transport band, the seam under it, the panes' split view, status bar: rect and whether shown).
+  From the walk of `main/library-idle`, the first line of the default (1600×1000, 10 pt), narrow (1000×720), 24 pt
+  and least window (1000×720 at 24 pt) sessions, `chrome.py` records each one's height in logical px and the
+  height left for the panes, the menu bar as 0 (hidden) while it is not shown (Plasma's Global Menu has the menus):
+  a `chrome-<session>` fact per theme in `facts.jsonl`, a line in `CORE-FACTS.md` and in every `FOCUS-FACTS.md`, and
+  the run's summary (`chrome.txt`). With `--compare-chrome`, the changes since that round are in all three.
 - **`CONTRAST.md`**: the `contrast` session's `measure` steps record each item's rect, declared colour and palette
   role; `contrast.py` samples the grab (background: the most frequent colour; foreground: the pixel of highest
   contrast, a glyph stem's core; focus rings: the band along the rect's edge) and reports WCAG ratios per theme
@@ -313,6 +330,7 @@ pack like a path left in a shot (exit 3; a focus-only run then publishes nothing
 | `colours.py`, `framestore.py` | exact colour counts, and a recording's frames decoded once, for the analysers |
 | `popup_frames.py` | draws a main-window strip's menus into its frames |
 | `layout.py`, `contrast.py`, `motion_strip.py`, `motion_inventory.py` | the analysers |
+| `chrome.py` | the chrome's heights from the rest shots' layout walks, compared with an earlier round |
 | `pack.py` | sheets, strips, privacy painting, `INDEX.md`, `CORE-FACTS.md`, the focus packs |
 | `setup_db_round.py` | scans the fixture library into the template DB |
 | `make_*.py` | the fixture generators |

@@ -6,7 +6,8 @@ Usage: runner.py [--only AREA[,AREA...]] [--sessions S1,S2] [--themes dark,light
 Each STATES line is (session, area, state, steps, description). Steps are separated by
 " | "; the line ends with a grab named <area>_<state>_<theme>_<scale>x_<W>x<H>.png unless
 the state starts with "_" (setup) or the area is "motion" (a frame strip, see `strip`).
-With --only, a session runs its setup lines and the lines of the given areas only.
+With --only, a session runs its setup lines and the lines of the given areas only (and the rest shot of the
+chrome's heights, chrome.REST).
 With --focus, a session runs its lines up to the last one any of the scopes' packs reads (focus_select.py).
 Step verbs: see Runner.step_* below.
 """
@@ -21,6 +22,7 @@ import time
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import chrome  # noqa: E402
 from shotlib import Session, session_suffix, KEY, SHIFT, CTRL, ALT, FIND  # noqa: E402
 import states  # noqa: E402
 
@@ -448,6 +450,12 @@ class Runner:
                    for p in self.s.popups(self.win if win is None else win))
 
 
+def in_only(session, area, state, only):
+    """Whether --only's areas take a line that is not setup: one of theirs, or the rest shot the chrome's heights
+    are measured in (chrome.py), so that a partial run measures them too."""
+    return area in only or ((area, state) == chrome.REST and session in {s for s, *_ in chrome.SESSIONS})
+
+
 def run_session(name, tag, lines, only, cut=None):
     kw = dict(states.SESSIONS[name])
     kw.pop("themes", None)
@@ -461,7 +469,7 @@ def run_session(name, tag, lines, only, cut=None):
     try:
         for (_, area, state, steps, desc) in lines:
             setup = state.startswith("_")
-            if only and not setup and area not in only:
+            if only and not setup and not in_only(name, area, state, only):
                 continue
             # Strips are exported dark only, except where colour matters: in light, a strip's
             # action still runs (later states may depend on it), without recording.
@@ -719,7 +727,7 @@ def main():
             if want and name not in want:
                 continue
             lines = [l for l in states.STATES if l[0] == name]
-            if only and not any(l[1] in only for l in lines):
+            if only and not any(in_only(name, l[1], l[2], only) for l in lines):
                 continue
             themes = states.SESSIONS[name].get("themes", ("dark", "light"))
             if o.themes:
