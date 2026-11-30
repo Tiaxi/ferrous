@@ -462,6 +462,9 @@ private:
     // KWin's own image of the screen there is what the window draws.
     void verifyShownAt(QQuickWindow *window, QPointF origin, const char *what);
     void verifyClosedAndBackInWindow(QObject *menu, QQuickWindow *window);
+    // Closes `menu` with a left click at `point` of the screen, outside
+    // it, and checks that `window` has the keyboard back.
+    void verifyClosedByClickAt(QObject *menu, QQuickWindow *window, QPointF point);
     std::unique_ptr<QObject> loadMenusWindow(QQmlEngine &engine);
 
     KWinFakeInput m_input;
@@ -550,20 +553,30 @@ std::optional<QPointF> MenuWindowsTest::originOf(QQuickWindow *window) {
 void MenuWindowsTest::verifyShownAt(QQuickWindow *window, QPointF origin, const char *what) {
     QVERIFY2(window != nullptr, what);
     QTRY_VERIFY2(window->isExposed(), what);
-    // What the menu's window draws, and where KWin's screen shows it, near
-    // where it should be.
+    // Where KWin's screen shows what the menu's window draws, near where it
+    // should be.
     constexpr int margin = 16;
-    const QImage drawn = window->grabWindow().convertToFormat(QImage::Format_RGB32);
-    QVERIFY2(!drawn.isNull(), what);
-    QCOMPARE(drawn.size(), window->size());
+    const QSize size = window->size();
     // (KWin's capture of an area partly off its screen is black.)
-    const QRect area = QRect(origin.toPoint() - QPoint(margin, margin), drawn.size() + QSize(2 * margin, 2 * margin))
+    const QRect area = QRect(origin.toPoint() - QPoint(margin, margin), size + QSize(2 * margin, 2 * margin))
                            .intersected(window->screen()->geometry());
     QString error;
     Match match;
-    // KWin fades a popup in, and maps it after Qt has shown it.
+    // KWin maps a popup after Qt has shown it, and fades it in. The menu
+    // can change what it draws once it has opened, too: KWin gives its
+    // window the keyboard after Qt has shown it, after the menu has opened
+    // on a busy machine, and the menu then highlights the item with the
+    // keyboard's focus. So each image of KWin's screen is compared with
+    // what the window draws as it is taken.
     const bool shown = QTest::qWaitFor(
         [&]() {
+            const QImage drawn = window->grabWindow().convertToFormat(QImage::Format_RGB32);
+            if (drawn.size() != size) {
+                error = QStringLiteral("%1: its window drew %2x%3, not %4x%5")
+                            .arg(QLatin1String(what)).arg(drawn.width()).arg(drawn.height())
+                            .arg(size.width()).arg(size.height());
+                return true;
+            }
             const QImage screen = captureScreenArea(area, m_captures.path(), &error);
             if (screen.isNull()) {
                 return true;
@@ -586,7 +599,18 @@ void MenuWindowsTest::verifyShownAt(QQuickWindow *window, QPointF origin, const 
 void MenuWindowsTest::verifyClosedAndBackInWindow(QObject *menu, QQuickWindow *window) {
     QVERIFY(m_input.key(KWinFakeInput::KeyEscape));
     QTRY_VERIFY(!menu->property("visible").toBool());
-    QTRY_VERIFY(window->isActive());
+    QTRY_VERIFY(QGuiApplication::focusWindow() == window);
+}
+
+// Unlike Escape, a click needs no keyboard in the menu's window. A menu
+// that opens as the last one closes can show without it on a busy machine:
+// Qt's Wayland plugin then leaves the keyboard with the window under the
+// menu (#898), and Escape never reaches the menu.
+void MenuWindowsTest::verifyClosedByClickAt(QObject *menu, QQuickWindow *window, QPointF point) {
+    QVERIFY(pointTo(point));
+    QVERIFY(m_input.click(KWinFakeInput::LeftButton));
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    QTRY_VERIFY(QGuiApplication::focusWindow() == window);
 }
 
 std::unique_ptr<QObject> MenuWindowsTest::loadMenusWindow(QQmlEngine &engine) {
@@ -684,7 +708,10 @@ void MenuWindowsTest::hoverMovesBetweenTheMenuBarsMenus() {
         verifyShownAt(menuWindowOf(menu), *origin + sceneRect(title).bottomLeft(), qPrintable(name));
         open = i;
     }
-    verifyClosedAndBackInWindow(menuBarMenuAt(menuBar, open), window);
+    // On the menu bar, past its last title.
+    const QRectF lastTitle = sceneRect(menuBarItemAt(menuBar, count - 1));
+    verifyClosedByClickAt(menuBarMenuAt(menuBar, open), window,
+                          *origin + QPointF(lastTitle.right() + 40, lastTitle.center().y()));
 }
 
 // A context menu opens where the right button clicked, and a right click
@@ -726,17 +753,20 @@ void MenuWindowsTest::contextMenuOpensAtThePointerWhileTheLastOneCloses() {
         const QPointF point = *origin + click.area->mapToScene(click.at);
         const QString what = click.menu->objectName() + QStringLiteral(" at ") + describePoint(click.at);
         QVERIFY(pointTo(point));
+        // The menu opened again, not the last one still open.
+        QSignalSpy opened(click.menu, SIGNAL(opened()));
         QVERIFY(m_input.click(KWinFakeInput::RightButton));
         if (last != nullptr && last != click.menu) {
             QTRY_VERIFY2(!last->property("visible").toBool(), qPrintable(what));
         }
-        QTRY_VERIFY2(click.menu->property("opened").toBool(), qPrintable(what));
+        QTRY_VERIFY2(opened.count() == 1, qPrintable(what));
         QTest::qWait(400);
         QVERIFY2(click.menu->property("opened").toBool(), qPrintable(what + QStringLiteral(" closed by itself")));
         verifyShownAt(menuWindowOf(click.menu), point, qPrintable(what));
         last = click.menu;
     }
-    verifyClosedAndBackInWindow(last, window);
+    // Left of the last menu, which opens down and right of its point.
+    verifyClosedByClickAt(last, window, *origin + left->mapToScene(QPointF(20, 280)));
 }
 
 // The queue's menu, at each row the right button clicks, twice in a row.
@@ -763,13 +793,19 @@ void MenuWindowsTest::queueMenuOpensAtThePointerEachTime() {
     for (const auto &[row, x] : {std::pair{lower, 160.0}, std::pair{upper, 60.0}, std::pair{lower, 20.0}}) {
         const QPointF at = sceneRect(row).topLeft() + QPointF(x, row->height() / 2);
         QVERIFY(pointTo(*origin + at));
+        // The last one closes, and the menu opens again.
+        QSignalSpy opened(menu, SIGNAL(opened()));
         QVERIFY(m_input.click(KWinFakeInput::RightButton));
-        // (The last one closes, and the menu opens again.)
+        QTRY_VERIFY2(opened.count() == 1, "the queue's menu did not open");
         QTest::qWait(400);
-        QVERIFY2(menu->property("opened").toBool(), "the queue's menu is not open");
+        QVERIFY2(menu->property("opened").toBool(), "the queue's menu closed by itself");
         verifyShownAt(menuWindowOf(menu), *origin + at, "the queue's menu");
     }
-    verifyClosedAndBackInWindow(menu, window);
+    // On the menu bar, past its last title.
+    QObject *menuBar = menuBarOf(window);
+    QVERIFY(menuBar != nullptr);
+    const QRectF lastTitle = sceneRect(menuBarItemAt(menuBar, menuBar->property("count").toInt() - 1));
+    verifyClosedByClickAt(menu, window, *origin + QPointF(lastTitle.right() + 40, lastTitle.center().y()));
 }
 
 // A submenu opens beside its item as the pointer rests on it, the next
