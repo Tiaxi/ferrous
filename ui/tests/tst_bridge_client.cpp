@@ -8660,9 +8660,11 @@ void BridgeClientTest::aStaleOrOversizedItunesPreviewShowsNothing() {
     const QString pending = client.itunesArtworkResultAt(0).value(QStringLiteral("previewSource")).toString();
     image->setProperty("source", QUrl(pending));
     QTRY_COMPARE(network->heldPreviews.size(), 1);
-    // Its redirects stay on Apple's host.
+    // Its redirects stay on Apple's host, and Qt buffers no more of it than
+    // the cap and a byte.
     QCOMPARE(network->heldPreviews.first()->request().attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
              int(QNetworkRequest::SameOriginRedirectPolicy));
+    QCOMPARE(network->heldPreviews.first()->readBufferSize(), qint64(1024 * 1024 + 1));
     QCOMPARE(image->property("status").toInt(), 2);
     client.clearItunesArtworkSuggestions();
     // Cancelled with its search, and the engine's image is answered.

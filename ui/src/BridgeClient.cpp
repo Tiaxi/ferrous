@@ -1101,8 +1101,10 @@ void BridgeClient::fetchItunesArtworkPreview(quint64 generation, int index) {
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     auto *reply = m_itunesArtworkNetwork->get(request);
     m_itunesArtworkReplies.insert(reply);
-    // As the bytes come, also without a length, so no more than the cap
-    // and a read's worth is buffered.
+    // Qt reads no more than one byte past the cap, however fast the bytes
+    // come, and the reply is dropped once they pass it, also without a
+    // length.
+    reply->setReadBufferSize(kItunesArtworkPreviewMaxBytes + 1);
     const auto abortWhenTooLarge = [reply](qint64 received, qint64 total) {
         if (received > kItunesArtworkPreviewMaxBytes || total > kItunesArtworkPreviewMaxBytes) {
             reply->abort();
