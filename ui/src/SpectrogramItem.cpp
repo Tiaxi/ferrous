@@ -2511,6 +2511,7 @@ SpectrogramItem::~SpectrogramItem() {
     disconnect(this, nullptr, this, nullptr);
     disconnect(m_animationTickConnection);
     disconnect(m_frameRangeConnection);
+    disconnect(m_frameSyncedConnection);
     disconnect(m_windowVisibilityConnection);
     disconnect(m_windowPresenceConnection);
     cancelPlaybackFrame();
@@ -5945,6 +5946,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
 #if defined(FERROUS_ENABLE_PROFILE_LOGS) && FERROUS_ENABLE_PROFILE_LOGS
     const auto paintStart = std::chrono::steady_clock::now();
 #endif
+    std::chrono::steady_clock::time_point renderNow;
     {
         QMutexLocker lock(&m_stateMutex);
         if (m_storageReleased) {
@@ -5952,8 +5954,12 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
             delete oldNode;
             return nullptr;
         }
+        // The frame's time, which its range was published for
+        // (prepareFrame): the clock read again here could decide otherwise
+        // whether a jump moves the canvas on or holds the frame before, and
+        // show the plot a frame from the band (#896).
+        renderNow = std::exchange(m_frameNow, std::nullopt).value_or(m_now());
     }
-    const auto renderNow = m_now();
     auto *node = static_cast<SpectrogramSceneNode *>(oldNode);
     QQuickWindow *currentWindow = window();
     const quintptr windowId = reinterpret_cast<quintptr>(currentWindow);
@@ -10073,6 +10079,8 @@ void SpectrogramItem::bindWindowFpsTracking(QQuickWindow *window) {
     }
     disconnect(m_frameRangeConnection);
     m_frameRangeConnection = QMetaObject::Connection{};
+    disconnect(m_frameSyncedConnection);
+    m_frameSyncedConnection = QMetaObject::Connection{};
     disconnect(m_windowPresenceConnection);
     m_windowPresenceConnection = QMetaObject::Connection{};
     m_windowPresence = WindowPresence::of(window);
@@ -10083,6 +10091,7 @@ void SpectrogramItem::bindWindowFpsTracking(QQuickWindow *window) {
     {
         QMutexLocker lock(&m_stateMutex);
         m_sceneGraphGeneration += 1;
+        m_frameNow.reset();
         markCanvasDirtyLocked();
         resetFpsEstimateLocked();
         m_animationTickInitialized = false;
@@ -10104,9 +10113,16 @@ void SpectrogramItem::bindWindowFpsTracking(QQuickWindow *window) {
     // shows in the same frame.
     m_frameRangeConnection = connect(window, &QQuickWindow::afterAnimating, this, [this]() {
         if (isVisible()) {
-            publishVisibleRange();
+            prepareFrame();
         }
     });
+    // On the render thread, while the GUI thread waits: the frame's time is
+    // the frame's only, and a paint without it, such as a grab's, reads the
+    // clock.
+    m_frameSyncedConnection = connect(window, &QQuickWindow::afterSynchronizing, this, [this]() {
+        QMutexLocker lock(&m_stateMutex);
+        m_frameNow.reset();
+    }, Qt::DirectConnection);
     // When the item is reparented into a window that is currently hidden
     // (e.g. the fullscreen viewer window before it is made visible),
     // frameSwapped is never emitted for the hidden window, so the
@@ -10513,12 +10529,22 @@ std::pair<double, double> SpectrogramItem::nextFrameRangeLocked(
         canvasWidth, canvasZoom, columnsPerSecond);
 }
 
-void SpectrogramItem::publishVisibleRange() {
+void SpectrogramItem::prepareFrame() {
+    // Read once, for the band and for the paint.
+    const auto now = m_now();
+    {
+        QMutexLocker lock(&m_stateMutex);
+        m_frameNow = now;
+    }
+    publishVisibleRange(now);
+}
+
+void SpectrogramItem::publishVisibleRange(std::chrono::steady_clock::time_point now) {
     std::pair<double, double> range;
     bool holdsFrame = false;
     {
         QMutexLocker lock(&m_stateMutex);
-        range = nextFrameRangeLocked(m_now(), &holdsFrame);
+        range = nextFrameRangeLocked(now, &holdsFrame);
         // Another track since, the view moved for it, not back to the
         // playhead.
         if (m_followedAgainFrom && m_followedAgainFrom->trackToken != m_clockState.trackToken) {
