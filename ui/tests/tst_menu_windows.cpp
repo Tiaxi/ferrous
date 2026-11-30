@@ -149,6 +149,12 @@ QImage captureScreenAreaHere(const QRect &area, QString *error) {
 
 constexpr char kCaptureOption[] = "--capture-screen-area";
 
+// Whether this program runs in run_under_kwin.sh's own KWin and session
+// bus, which set FERROUS_KWIN_RUN.
+bool underPrivateKWin() {
+    return !qEnvironmentVariableIsEmpty("FERROUS_KWIN_RUN");
+}
+
 // captureScreenAreaHere() in a process of its own, this program with
 // kCaptureOption, which writes the image to a file.
 QImage captureScreenArea(const QRect &area, const QString &folder, QString *error) {
@@ -175,6 +181,10 @@ QImage captureScreenArea(const QRect &area, const QString &folder, QString *erro
 // The process captureScreenArea() starts: kCaptureOption x y width height
 // path.
 int captureMain(int argc, char **argv) {
+    if (!underPrivateKWin()) {
+        fprintf(stderr, "%s runs only under run_under_kwin.sh\n", kCaptureOption);
+        return 2;
+    }
     QCoreApplication app(argc, argv);
     const QStringList args = app.arguments();
     if (args.size() != 7) {
@@ -442,7 +452,6 @@ private slots:
     void submenusOpenBesideTheirItemAndSwitch();
 
 private:
-    void requireKWin();
     // The point of the screen where the window's (0, 0) is, from where
     // KWin's pointer moves in it. Only for a window with no popup open: Qt
     // gives an open popup the pointer's events of its other windows.
@@ -477,10 +486,12 @@ void MenuWindowsTest::initTestCase() {
     GlobalMenu::registerQmlTypes();
     StandardKeys::registerQmlTypes();
     m_pointer = std::make_unique<PointerLog>();
-    if (QGuiApplication::platformName() != QLatin1String("wayland")) {
+    // Only in run_under_kwin.sh's KWin: never the desktop's compositor.
+    if (QGuiApplication::platformName() != QLatin1String("wayland") || !underPrivateKWin()) {
         m_skipReason = QStringLiteral("needs KWin: run under tests/run_under_kwin.sh");
         return;
     }
+    QVERIFY(m_captures.isValid());
     if (!m_input.connectToCompositor()) {
         // Under KWin, input that cannot be sent is a failure, not a skip.
         QFAIL(qPrintable(m_input.error()));
@@ -504,12 +515,6 @@ void MenuWindowsTest::cleanupTestCase() {
 
 void MenuWindowsTest::drawsOffscreenUnlessAPlatformIsChosen() {
     verifyOffscreenPlatformByDefault();
-}
-
-void MenuWindowsTest::requireKWin() {
-    if (!m_connected) {
-        QSKIP(qPrintable(m_skipReason));
-    }
 }
 
 bool MenuWindowsTest::pointTo(QPointF point) {
@@ -608,7 +613,9 @@ std::unique_ptr<QObject> MenuWindowsTest::loadMenusWindow(QQmlEngine &engine) {
 // under its title, and Escape closes it and gives the window back the
 // keyboard.
 void MenuWindowsTest::menuBarMenusOpenUnderTheirTitles() {
-    requireKWin();
+    if (!m_connected) {
+        QSKIP(qPrintable(m_skipReason));
+    }
     MainWindowFixture main;
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
@@ -637,7 +644,9 @@ void MenuWindowsTest::menuBarMenusOpenUnderTheirTitles() {
 // that one, and it stays: a menu window opened while another still showed
 // was made its child, and closed with it (#642).
 void MenuWindowsTest::hoverMovesBetweenTheMenuBarsMenus() {
-    requireKWin();
+    if (!m_connected) {
+        QSKIP(qPrintable(m_skipReason));
+    }
     MainWindowFixture main;
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
@@ -683,7 +692,9 @@ void MenuWindowsTest::hoverMovesBetweenTheMenuBarsMenus() {
 // or another. On Wayland the next was made the closing one's child, and
 // never showed (#642).
 void MenuWindowsTest::contextMenuOpensAtThePointerWhileTheLastOneCloses() {
-    requireKWin();
+    if (!m_connected) {
+        QSKIP(qPrintable(m_skipReason));
+    }
     QQmlEngine engine;
     std::unique_ptr<QObject> root = loadMenusWindow(engine);
     QVERIFY(root != nullptr);
@@ -730,7 +741,9 @@ void MenuWindowsTest::contextMenuOpensAtThePointerWhileTheLastOneCloses() {
 
 // The queue's menu, at each row the right button clicks, twice in a row.
 void MenuWindowsTest::queueMenuOpensAtThePointerEachTime() {
-    requireKWin();
+    if (!m_connected) {
+        QSKIP(qPrintable(m_skipReason));
+    }
     MainWindowFixture main;
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
@@ -763,7 +776,9 @@ void MenuWindowsTest::queueMenuOpensAtThePointerEachTime() {
 // submenu's item closes it and opens that one, and a click on a submenu's
 // item picks it once and closes every menu.
 void MenuWindowsTest::submenusOpenBesideTheirItemAndSwitch() {
-    requireKWin();
+    if (!m_connected) {
+        QSKIP(qPrintable(m_skipReason));
+    }
     QQmlEngine engine;
     std::unique_ptr<QObject> root = loadMenusWindow(engine);
     QVERIFY(root != nullptr);
@@ -851,7 +866,7 @@ int main(int argc, char **argv) {
     // Under run_under_kwin.sh, the run's own session bus, with KWin's
     // screenshots; otherwise a session bus that is not there. Neither has
     // an AppMenu registrar, so the menus stay in the window.
-    if (qEnvironmentVariableIsEmpty("FERROUS_KWIN_RUN")) {
+    if (!underPrivateKWin()) {
         qputenv("DBUS_SESSION_BUS_ADDRESS",
                 "unix:path=" + QFile::encodeName(fixtures.filePath(QStringLiteral("no-session-bus"))));
     }

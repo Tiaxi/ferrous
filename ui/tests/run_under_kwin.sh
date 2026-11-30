@@ -91,10 +91,12 @@ chmod 755 "${run}/launch.sh"
 # KWin itself runs offscreen as a Qt program, and KWin and the program
 # render with Mesa's software OpenGL: with a GPU's driver (radv), KWin's
 # screenshots of its virtual screen, which the tests read, were black.
-env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u SESSION_MANAGER \
+env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DBUS_SESSION_BUS_ADDRESS -u SESSION_MANAGER \
     -u XDG_ACTIVATION_TOKEN -u DESKTOP_STARTUP_ID -u XDG_SESSION_TYPE -u QT_SCALE_FACTOR \
     -u QT_SCREEN_SCALE_FACTORS -u QT_QPA_PLATFORMTHEME -u XDG_CURRENT_DESKTOP \
     HOME="${run}/home" \
+    XDG_CONFIG_DIRS=/etc/xdg \
+    XDG_DATA_DIRS=/usr/local/share:/usr/share \
     XDG_CONFIG_HOME="${run}/config" \
     XDG_DATA_HOME="${run}/data" \
     XDG_CACHE_HOME="${run}/cache" \
