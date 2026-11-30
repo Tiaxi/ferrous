@@ -7073,8 +7073,6 @@ NOT_CAPTURED = [
     ("Tag editor saving / quit wait (real)", "Saving writes files; the quit-wait dialog is opened directly instead."),
     ("Tag editor status details with content", "Only reachable after a save error; opened directly (empty)."),
     ("Quit save failed (real)", "Needs a failing save at quit; opened directly with a sample message."),
-    ("Menus in strips", "Menus are windows of their own (#642), which the still shots draw in, but a strip's images "
-                        "are of the main window: the File menu strip shows the menu bar, not the menu."),
     ("Context menus at the pointer", "Context menus are opened from the keyboard (the Menu key, or Shift+F10) wherever "
                                      "the view takes it: library, queue, the scrobble indicator and the fullscreen "
                                      "album art viewer; they open on the selected row or control. The windowed album "

@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -460,6 +461,23 @@ class Captions(unittest.TestCase):
     def test_the_windowed_viewers_caption_says_both_keys_open_its_menu(self):
         desc = next(d for _se, _a, st, _s, d in states.STATES if st == "context-albumart-viewer-windowed")
         self.assertIn("the Menu key and Shift+F10 open it too", desc)
+
+    def test_a_shot_captioned_with_the_info_pane_has_it_open(self):
+        # (#739: the 24 pt fullscreen shot said it had the pane and never opened it.) Opening the viewer closes the
+        # pane (ViewerController.openAlbumArtViewer) and each toggle flips it; a session's steps run in table order.
+        verb = re.compile(r"openAlbumArtViewer\(|toggleAlbumArtInfoVisible\(")
+        shown, captioned = {}, []
+        for se, _a, st, steps, desc in states.STATES:
+            for m in verb.finditer(steps):
+                shown[se] = not shown.get(se) if m.group().startswith("toggle") else False
+            if "info pane" in desc:
+                captioned.append(st)
+                self.assertTrue(shown.get(se), f"{se}/{st}: {desc}")
+        self.assertIn("albumart-fullscreen", captioned)
+
+    def test_no_note_says_the_strips_leave_out_menus(self):
+        # (#739: since #692 a main-window strip draws its menus in, as a still shot does)
+        self.assertFalse([n for n, why in states.NOT_CAPTURED if "menu" in n.lower() and "strip" in n.lower()])
 
 
 class SystemFacts(unittest.TestCase):
