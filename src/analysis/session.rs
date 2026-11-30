@@ -2663,15 +2663,23 @@ fn view_columns_reachable(session: &SpectrogramSessionState, view_seconds: f64) 
 /// columns the UI's ring held at its reset, and would reach the end of
 /// them, past which the view centred on `view_seconds` lacks columns, only
 /// after them: as after a restart whose ring held the view before it moved
-/// on (#873). A seek decodes from where the ring's columns end instead.
+/// on (#873). A seek to the view, which starts in what the ring holds,
+/// decodes from where the ring's columns end instead.
 fn decodes_held_columns_first(session: &SpectrogramSessionState, view_seconds: f64) -> bool {
     let view = session_view(session);
+    let (seek_column, _) = stft_seek_grid(
+        session_seek_start_seconds(session, view_seconds).max(file_start_seconds(session)),
+        session.effective_rate,
+        session.hop_size,
+        session.effective_hop,
+    );
     session.view_anchor.is_some()
         && session.backfill.is_none()
         && session.ring_end_at_reset.is_some_and(|end| {
             session.columns_produced < end
                 && end < view.left_column(view_seconds) + view.window_columns()
         })
+        && ring_end_column(session, seek_column).is_some()
 }
 
 /// Whether a centered session decodes on into the view centred on
@@ -5742,6 +5750,15 @@ mod tests {
             apply_view_move(&mut session),
             SessionAction::Continue
         ));
+        // So it does before it, into a view whose seek would start before
+        // the columns the ring holds, and decode them in order.
+        session.columns_produced = 12_112;
+        session.chunk_start_index = 12_112;
+        session.session_start_column = 11_950;
+        assert!(matches!(
+            apply_view_move(&mut session),
+            SessionAction::Continue
+        ));
     }
 
     /// A ring that holds a moved view up to its right edge, or past it,
@@ -7349,7 +7366,10 @@ mod tests {
         let cols_per_second = 8_000.0 / 171.0;
         let generation = Arc::new(AtomicU64::new(1));
         let (commands, command_rx) = unbounded();
-        let (events, event_rx) = unbounded();
+        // The worker waits at each chunk until it is taken, so that the
+        // first session cannot end before the commands behind the restart
+        // are queued.
+        let (events, event_rx) = crossbeam_channel::bounded(0);
         let (reports, _report_rx) = unbounded();
         let worker_generation = Arc::clone(&generation);
         let worker = std::thread::spawn(move || {
