@@ -839,7 +839,29 @@ Components.DialogWindow {
         } else {
             root.selectOnlyRow(target)
         }
-        tagEditorTable.positionViewAtIndex(target, ListView.Contain)
+        root.showTableRow(target)
+    }
+
+    // Scrolls the table so the row shows whole under the header. Qt's
+    // ListView limits a jump by where it estimates the rows end, from the
+    // heights of the rows it had made before the jump, and only then makes
+    // the rows it jumps to; rows that wrap are taller than that average, so
+    // End stopped short of the last row's foot (#751). Once the row is made,
+    // a second jump measures from the real rows.
+    function showTableRow(row) {
+        const table = tagEditorTable
+        table.positionViewAtIndex(row, ListView.Contain)
+        const item = table.itemAtIndex(row)
+        if (item && !root.tableRowInView(item)) {
+            table.positionViewAtIndex(row, ListView.Contain)
+        }
+    }
+
+    function tableRowInView(item) {
+        const table = tagEditorTable
+        const top = table.contentY + (table.headerItem ? table.headerItem.height : 0)
+        const bottom = table.contentY + table.height
+        return item.y >= top - 0.5 && item.y + item.height <= bottom + 0.5
     }
 
     // A page of the table: the rows in view under its header, as many as

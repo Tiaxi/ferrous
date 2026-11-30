@@ -800,6 +800,8 @@ private slots:
     void editTagsFileNameKeepsItsEndAtLargeFonts();
     void editTagsDownBarStartsUnderTheHeader_data();
     void editTagsDownBarStartsUnderTheHeader();
+    void editTagsKeysShowTheLastRowWhole_data();
+    void editTagsKeysShowTheLastRowWhole();
     void editTagsSetsChangedValuesInDemiBold_data();
     void editTagsSetsChangedValuesInDemiBold();
     void editTagsSetsTypedValuesInDemiBold_data();
@@ -7428,15 +7430,137 @@ void UiDialogsTest::editTagsDownBarStartsUnderTheHeader() {
         QVERIFY2(sceneRect(down).bottom() <= sceneRect(across).top() + 0.5,
                  qPrintable(at + QStringLiteral(" over ") + describeItem(across)));
     }
-    // Its thumb reaches the foot when the rows do. Qt's ListView places
-    // the first jump to the end on an estimate of the rows not yet loaded
-    // (#751), so the bar's reach is checked after a second jump, with the
-    // end rows loaded.
-    evaluate(table, QStringLiteral("positionViewAtEnd()"));
-    QTRY_VERIFY(!layoutPendingUnder(table));
-    evaluate(table, QStringLiteral("positionViewAtEnd()"));
+    // Its thumb reaches the foot when End takes the rows there.
+    table->forceActiveFocus();
+    QTest::keyClick(tags, Qt::Key_End);
     QTRY_VERIFY(!layoutPendingUnder(table));
     QTRY_VERIFY(std::abs(down->property("position").toReal() + down->property("size").toReal() - 1.0) < 0.01);
+    QVERIFY(closeTagEditor(main));
+}
+
+void UiDialogsTest::editTagsKeysShowTheLastRowWhole_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// End, Ctrl+End, Page Down and Down show the row they reach whole, under
+// the header, when the rows near the end wrap taller than the ones at the
+// top: Qt's ListView stopped End short of the last row's foot, by an
+// estimate made from the rows it had loaded (#751).
+void UiDialogsTest::editTagsKeysShowTheLastRowWhole() {
+    QFETCH(qreal, pointSize);
+    const int width = 1000;
+    const ScopedNotoSans font(pointSize);
+    DialogsWindow main(width, 1000);
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    // Short one-line rows at the top, more than the view and its cache hold,
+    // and then the batch twice, retitled, with long names: the rows near the
+    // end wrap taller than the first ones.
+    const int shortRows = 48;
+    QList<std::pair<QString, QString>> batch;
+    for (int i = 0; i < shortRows; ++i) {
+        batch.push_back({QStringLiteral("%1.flac").arg(i + 1, 2, 10, QLatin1Char('0')), QString()});
+    }
+    for (int i = 0; i < 2; ++i) {
+        for (const auto &[fileName, title] : retitledBatch()) {
+            batch.push_back({QStringLiteral("%1 - %2").arg(batch.size() + 1).arg(fileName), title});
+        }
+    }
+    QList<QStringList> files;
+    for (const auto &file : batch) {
+        files.push_back({file.first, QStringLiteral("Brief Signal"), QStringLiteral("Orchid Static"),
+                         QStringLiteral("Loose Ends")});
+    }
+    QQuickWindow *tags = openTagEditor(main, tagRowsWith(files));
+    QVERIFY(tags != nullptr);
+    tags->resize(width, tags->height());
+    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
+    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
+    QVERIFY(table != nullptr);
+    const int count = int(batch.size());
+    for (int i = shortRows; i < count; ++i) {
+        main.editor.setCell(i, QStringLiteral("title"), batch.at(i).second);
+    }
+    main.editor.notifyRowMutation();
+    QTRY_VERIFY(!layoutPendingUnder(table));
+    QQuickItem *header = visibleNamed(tags, QStringLiteral("tagEditorTableHeader"));
+    QVERIFY(header != nullptr);
+    const auto rowAt = [&](int index) -> QQuickItem * {
+        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
+            if (row->isVisible() && row->property("index").toInt() == index) {
+                return row;
+            }
+        }
+        return nullptr;
+    };
+    // The row is whole between the header's foot and the table's.
+    const auto whole = [&](int index) {
+        QQuickItem *row = rowAt(index);
+        return row != nullptr && sceneRect(row).top() >= sceneRect(header).bottom() - 0.5
+            && sceneRect(row).bottom() <= sceneRect(table).bottom() + 0.5;
+    };
+    const auto describeRow = [&](int index) {
+        QQuickItem *row = rowAt(index);
+        return QStringLiteral("row %1 of %2: ").arg(index).arg(count)
+            + (row != nullptr ? describeItem(row) : QStringLiteral("not made")) + QStringLiteral(" in ")
+            + describeItem(table) + QStringLiteral(" under ") + describeItem(header);
+    };
+    // The first rows, which Qt estimates the rest from.
+    QQuickItem *first = rowAt(0);
+    QVERIFY(first != nullptr);
+    const qreal firstHeight = first->height();
+
+    // From the top each time, before Qt has made the rows near the end.
+    const auto fromTheTop = [&]() {
+        table->forceActiveFocus();
+        QTest::keyClick(tags, Qt::Key_Home);
+        QTRY_VERIFY(whole(0) && !layoutPendingUnder(table));
+        QVERIFY2(rowAt(count - 1) == nullptr, qPrintable(describeRow(count - 1)));
+    };
+    for (const Qt::KeyboardModifiers modifiers : {Qt::KeyboardModifiers(Qt::NoModifier),
+                                                  Qt::KeyboardModifiers(Qt::ControlModifier)}) {
+        fromTheTop();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTest::keyClick(tags, Qt::Key_End, modifiers);
+        QCOMPARE(table->property("currentIndex").toInt(), count - 1);
+        QTRY_VERIFY(!layoutPendingUnder(table));
+        QVERIFY2(whole(count - 1), qPrintable(describeRow(count - 1)));
+        // At 24 pt the changes wrap; at 10 pt every row is one line.
+        if (pointSize >= 24) {
+            QVERIFY2(rowAt(count - 1)->height() > firstHeight, qPrintable(describeRow(count - 1)));
+        }
+    }
+
+    fromTheTop();
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    for (int presses = 0; table->property("currentIndex").toInt() < count - 1 && presses < count; ++presses) {
+        QTest::keyClick(tags, Qt::Key_PageDown);
+        const int current = table->property("currentIndex").toInt();
+        QTRY_VERIFY(!layoutPendingUnder(table));
+        QVERIFY2(whole(current), qPrintable(describeRow(current)));
+    }
+    QCOMPARE(table->property("currentIndex").toInt(), count - 1);
+
+    fromTheTop();
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    for (int index = 1; index < count; ++index) {
+        QTest::keyClick(tags, Qt::Key_Down);
+        QCOMPARE(table->property("currentIndex").toInt(), index);
+        QTRY_VERIFY(!layoutPendingUnder(table));
+        QVERIFY2(whole(index), qPrintable(describeRow(index)));
+    }
+
+    // Home, from the end, shows the first row whole again.
+    QTest::keyClick(tags, Qt::Key_Home);
+    QTRY_VERIFY(!layoutPendingUnder(table));
+    QVERIFY2(whole(0), qPrintable(describeRow(0)));
     QVERIFY(closeTagEditor(main));
 }
 
