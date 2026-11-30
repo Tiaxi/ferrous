@@ -220,7 +220,7 @@ class Round(unittest.TestCase):
             for f_ in self.run_round(r1)[0]:
                 f.write(json.dumps(f_) + "\n")
         self.shoot(r2, "main")
-        self.shoot(r2, "main", "light")  # (both 48 px now: the light theme's band shrank, the dark one's did not)
+        self.shoot(r2, "main", "light")  # (80 px in both now; the light band was 56)
         facts, lines = self.run_round(r2, r1)
         self.assertEqual(facts[0]["heights"], facts[1]["heights"])
         self.assertTrue(lines[2].startswith("!!! default (1600x1000, 10 pt, light)"), lines)
