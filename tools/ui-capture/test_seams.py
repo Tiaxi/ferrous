@@ -229,6 +229,23 @@ class Seams(unittest.TestCase):
         self.assertEqual([(s["axis"], s["first"], s["frames"]) for s in got], [("x", 2, 1)])
         self.assertLessEqual(abs(got[0]["at"] - (AT[0] + PANE[0] + 400)), 2)
 
+    def test_a_weak_edge_between_a_plot_edge_and_a_seam_hands_the_seam_no_ownership(self):
+        # (the plot's edge at 400 in the settled frames; between them a weak edge, 62 % of the bands, 7 px off, then
+        # for three frames a step 14 px off: a seam, though each is within SEAM_MOVE of the one before)
+        h, w = PANE[3], PANE[2] + 2 * MARGIN
+        base = np.linspace(40.0, 80.0, h)[:, None] + np.random.default_rng(13).normal(0, 10, (h, w))
+        for x in (40, 120, 200, 280, 520, 600):  # (transients that stay put: the plot is not scrolling)
+            base[:, MARGIN + x:MARGIN + x + 2] += 60.0
+
+        def step(x, share=1.0):
+            c = base.copy()
+            c[:int(share * h), MARGIN + x:] += 30.0
+            return frame(c)
+        ims = [step(400)] * 2 + [step(407, 0.62)] + [step(414)] * 3 + [step(400)] * 3
+        got = seams(ims)["found"]
+        self.assertEqual([(s["axis"], s["first"], s["frames"]) for s in got], [("x", 3, 3)])
+        self.assertLessEqual(abs(got[0]["at"] - (AT[0] + PANE[0] + 414)), 2)
+
     def test_a_cross_fade_between_two_plots_is_none(self):
         a, b = content(0, edge=330), content(5, edge=150)
         fa, fb = (np.asarray(frame(v), dtype=np.float32) for v in (a, b))
