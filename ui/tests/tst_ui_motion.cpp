@@ -6118,7 +6118,7 @@ void UiMotionTest::visualizationPaneFloorFollowsTheMode_data() {
 
 // The empty pane's floor follows the mode: before any audio and while the
 // first track is analysed, the spectrogram's pane is the plot's floor, its
-// indigo (not black, which silence within a track still is), also where a
+// indigo, as silence within a track is drawn, also where a
 // rolling view is not yet filled, and the waveform's the view colour, in both
 // themes. Switching modes on the empty pane switches the floor with the
 // mode's cross-fade, and the first data never changes it. What is drawn

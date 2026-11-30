@@ -455,10 +455,12 @@ QtObject {
         required property color plotFocusRing
     }
 
-    // The plot's floor: the deep indigo of the spectrogram colour map's
-    // quiet end, fixed, the same in both themes. It is what the spectrogram
-    // shows where it has no column to draw: never played, while a track is
-    // analysed, and the part of a rolling view not yet filled (black there
+    // The plot's floor: a deep indigo, fixed, the same in both themes, and
+    // the spectrogram colour map's lowest colour, silence
+    // (SpectrogramColorMap::kFloor, which a test keeps equal to it). It is
+    // also what the spectrogram shows where it has no column to draw: never
+    // played, while a track is analysed, and the part of a rolling view not
+    // yet filled (black there
     // read as a hole in the window, most of all in a light theme, and
     // unlike the pane once it plays). The now-playing panel's
     // stand-in for a track without a cover is of the same colour, as the
@@ -510,9 +512,9 @@ QtObject {
     readonly property color waveformRestSeam: root._drawnAt(root.text, root.view, 2)
 
     // The spectrogram is the same dark colour map in both themes, so its
-    // set is fixed, on the plot's floor. Silence within a track is still
-    // the colour map's lowest entry, black (SpectrogramItem::
-    // rebuildPalette). What is drawn on it is neutral.
+    // set is fixed, on the plot's floor, which is also the colour map's
+    // lowest entry, silence within a track. What is drawn on it is
+    // neutral.
     readonly property PlotColors spectrogramPlot: PlotColors {
         id: spectrogramColors
         plotBg: root.plotFloor

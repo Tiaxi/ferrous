@@ -212,9 +212,9 @@ struct OverlayOnScreen {
     QVector<QPair<QRectF, QSize>> images;
 };
 
-// The spectrogram's floor, plotBg, where it has no column to draw: the
-// colour map's floor, black.
-const QRgb kSpectrogramFloor = qRgb(0, 0, 0);
+// The spectrogram's floor, plotBg, where it has no column to draw, and
+// the item's own until QML sets it: the colour map's floor, its indigo.
+const QRgb kSpectrogramFloor = SpectrogramColorMap::kFloor;
 
 // A canvas pixel without a column: transparent, so that older data drawn
 // under the canvas shows there, and else the floor.

@@ -775,8 +775,8 @@ struct SpectrogramSceneNode final : public SceneGraphParentNode {
     QSGSimpleTextureNode *latest{nullptr};
     // Over the canvas, from where the file is cut off (markerSeconds) to
     // the view's end: the floor, as the time after a track's end is not
-    // the track's (the analysis's columns there, silence to the length the
-    // file claims, drew black).
+    // the track's (the analysis's columns there are silence to the length
+    // the file claims).
     QSGSimpleRectNode *pastEnd{nullptr};
     QSGSimpleRectNode *playheadCasing{nullptr};
     QSGSimpleRectNode *playhead{nullptr};
