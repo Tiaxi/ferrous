@@ -2355,8 +2355,14 @@ void LibraryQueueSmokeTest::checkDeleteRemovesQueueTracksOnlyWhileTheQueueHasFoc
     // shows it beside Remove from Queue without taking it.
     for (QObject *object : window->findChildren<QObject *>()) {
         if (object->inherits("QQuickAction")) {
-            QVERIFY2(object->property("shortcut").value<QKeySequence>() != QKeySequence(QKeySequence::Delete),
-                     qPrintable(object->property("text").toString()));
+            // A ShortcutAction's keys are its bindings, which the window
+            // takes.
+            QStringList keys = object->property("keyBindings").toStringList();
+            keys << object->property("shortcut").value<QKeySequence>().toString();
+            for (const QString &key : std::as_const(keys)) {
+                QVERIFY2(QKeySequence(key) != QKeySequence(QKeySequence::Delete),
+                         qPrintable(object->property("text").toString()));
+            }
         }
     }
     QObject *remove = window->findChild<QObject *>(QStringLiteral("queueRemoveItem"));

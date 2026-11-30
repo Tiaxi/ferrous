@@ -255,7 +255,6 @@ qt_add_qml_module(ferrous_ui_qml
         qml/Main.qml
         qml/components/ActionShortcuts.qml
         qml/components/AlbumArtTile.qml
-        qml/components/AlternateShortcuts.qml
         qml/components/AppMenu.qml
         qml/components/AppMenuBarItem.qml
         qml/components/AppMenuItem.qml
@@ -306,6 +305,7 @@ qt_add_qml_module(ferrous_ui_qml
         qml/components/ViewerCornerControls.qml
         qml/components/ViewerStrip.qml
         qml/components/ViewerToolButton.qml
+        qml/components/WindowShortcuts.qml
         qml/components/ZoomReadout.qml
         qml/controllers/ErrorController.qml
         qml/controllers/GlobalSearchController.qml

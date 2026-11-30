@@ -387,7 +387,7 @@ void TransportInputSmokeTest::spaceTogglesPlaybackWhenTheLibraryHasFocus() {
     QTRY_COMPARE(libraryModel.rowCount(), 3);
     QObject *playPause = window->findChild<QObject *>(QStringLiteral("playPauseAction"));
     QVERIFY(playPause != nullptr);
-    QCOMPARE(playPause->property("shortcut").value<QKeySequence>(), QKeySequence(Qt::Key_Space));
+    QCOMPARE(playPause->property("primaryKeyBinding").value<QKeySequence>(), QKeySequence(Qt::Key_Space));
     QSignalSpy toggled(playPause, SIGNAL(triggered(QObject*)));
     auto *libraryView = qvariant_cast<QQuickItem *>(window->property("libraryViewRef"));
     QVERIFY(libraryView != nullptr);
@@ -459,11 +459,15 @@ void TransportInputSmokeTest::playbackShortcutsWorkInTheViewers() {
     QSignalSpy stopped(stop, SIGNAL(triggered(QObject*)));
     // No action takes Ctrl+Space, which switches input methods in Fcitx
     // and IBus, or Ctrl+M, which shows the menu bar in KDE applications.
+    // A ShortcutAction's keys are its bindings, which the window takes.
     for (QObject *object : window->findChildren<QObject *>()) {
-        const QKeySequence shortcut = object->property("shortcut").value<QKeySequence>();
-        QVERIFY2(shortcut != QKeySequence(QStringLiteral("Ctrl+Space"))
-                     && shortcut != QKeySequence(QStringLiteral("Ctrl+M")),
-                 qPrintable(object->property("text").toString()));
+        QStringList keys = object->property("keyBindings").toStringList();
+        keys << object->property("shortcut").value<QKeySequence>().toString();
+        for (const QString &key : std::as_const(keys)) {
+            QVERIFY2(QKeySequence(key) != QKeySequence(QStringLiteral("Ctrl+Space"))
+                         && QKeySequence(key) != QKeySequence(QStringLiteral("Ctrl+M")),
+                     qPrintable(object->property("text").toString()));
+        }
     }
     bridge->setProperty("playbackState", QStringLiteral("Playing"));
     bridge->setProperty("durationSeconds", 100.0);
@@ -508,7 +512,7 @@ void TransportInputSmokeTest::playbackShortcutsWorkInTheViewers() {
 
 // The shortcuts the settings keep for an action replace its defaults at
 // once: its own, which its menu item shows, the second one, which the
-// window's AlternateShortcuts take, and both in a viewer, which repeats the
+// window's WindowShortcuts take, and both in a viewer, which repeats the
 // window's (#458). An action cleared has none; one left out keeps its
 // defaults, a standard key's following the platform's.
 void TransportInputSmokeTest::changedShortcutsApplyToTheWindowAndTheViewers() {
@@ -530,7 +534,7 @@ void TransportInputSmokeTest::changedShortcutsApplyToTheWindowAndTheViewers() {
         return action->property("keyBindings").toStringList();
     };
     const auto shortcutOf = [](QObject *action) {
-        return action->property("shortcut").value<QKeySequence>();
+        return action->property("primaryKeyBinding").value<QKeySequence>();
     };
     const auto portable = [](QKeySequence::StandardKey key) {
         QStringList texts;
@@ -3262,7 +3266,7 @@ void TransportInputSmokeTest::resetZoomResetsOnlyTheShownPlotsZoom() {
         waveformSurface->property("waveformItem").value<QObject *>());
     QVERIFY(waveform != nullptr);
     setPlayingTrack(bridge);
-    QCOMPARE(resetAction->property("shortcut").value<QKeySequence>(),
+    QCOMPARE(resetAction->property("primaryKeyBinding").value<QKeySequence>(),
              QKeySequence(QStringLiteral("Ctrl+0")));
 
     // The spectrogram with two channels: the old Reset Visualization View
@@ -4261,7 +4265,7 @@ void TransportInputSmokeTest::menuMnemonicsOpenTheMenusAndShowShortcuts() {
         if (action != nullptr
                 && action->objectName() == QStringLiteral("playPauseAction")
                 && object->property("visible").toBool()) {
-            shown = action->property("shortcut").value<QKeySequence>()
+            shown = action->property("primaryKeyBinding").value<QKeySequence>()
                 == QKeySequence(Qt::Key_Space);
         }
     }
@@ -6217,7 +6221,7 @@ void TransportInputSmokeTest::followPlayheadBringsTheShownPlotBack() {
         waveformSurface->property("waveformItem").value<QObject *>());
     QVERIFY(waveform != nullptr);
     setPlayingTrack(bridge);
-    QCOMPARE(follow->property("shortcut").value<QKeySequence>(), QKeySequence(Qt::Key_F));
+    QCOMPARE(follow->property("primaryKeyBinding").value<QKeySequence>(), QKeySequence(Qt::Key_F));
     QCOMPARE(follow->property("text").toString(), QStringLiteral("Follow &Playhead"));
     QSignalSpy triggered(follow, SIGNAL(triggered(QObject *)));
     const auto enabled = [follow]() { return follow->property("enabled").toBool(); };
@@ -6580,7 +6584,7 @@ void TransportInputSmokeTest::ctrlEnterQueuesInTheLibraryOverAStoredShortcut() {
             && queueView != nullptr);
     setPlayingTrack(bridge);
     bridge->setProperty("keyboardShortcuts", QVariantMap{{QStringLiteral("stop"), QStringLiteral("Ctrl+Return")}});
-    QCOMPARE(stop->property("shortcut").value<QKeySequence>(), QKeySequence(QStringLiteral("Ctrl+Return")));
+    QCOMPARE(stop->property("primaryKeyBinding").value<QKeySequence>(), QKeySequence(QStringLiteral("Ctrl+Return")));
     QTRY_VERIFY(stop->property("enabled").toBool());
     QSignalSpy stopped(stop, SIGNAL(triggered(QObject *)));
 

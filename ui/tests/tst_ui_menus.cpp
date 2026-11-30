@@ -30,6 +30,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QShortcutEvent>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -146,6 +147,13 @@ QString shortcutText(const QVariant &shortcut) {
     return QKeySequence(shortcut.toString()).toString();
 }
 
+// The shortcut `action`'s menu items show: a ShortcutAction's first
+// binding, which the window takes for it, or a plain action's own.
+QVariant shownShortcut(QObject *action) {
+    const QVariant primary = action->property("primaryKeyBinding");
+    return primary.isValid() ? primary : action->property("shortcut");
+}
+
 QString standardKey(QKeySequence::StandardKey key) {
     return QKeySequence(key).toString();
 }
@@ -183,7 +191,7 @@ QStringList rowsOf(QObject *menu) {
         QString shortcut;
         auto *action = qvariant_cast<QObject *>(item->property("action"));
         if (action != nullptr) {
-            shortcut = shortcutText(action->property("shortcut"));
+            shortcut = shortcutText(shownShortcut(action));
         }
         if (item->property("keyHint").isValid()) {
             kind = QStringLiteral("hint");
@@ -493,7 +501,7 @@ ApplicationWindow {
         id: action
         standardKey: StandardKey.Open
     }
-    Components.AlternateShortcuts {
+    Components.WindowShortcuts {
         actions: [action]
     }
     Popup {
@@ -603,6 +611,101 @@ void verifyMenuShownWhole(QObject *menu, QQuickWindow *window, const PopupShowSi
              qPrintable(QStringLiteral("%1: items %2 high in a window %3 high").arg(name).arg(itemsHeight).arg(now.height())));
     QVERIFY2(!list->property("interactive").toBool(), qPrintable(name));
 }
+
+// The shortcut events the application sends, and how many of them went to
+// a key that had more than one owner, from its making to its end.
+class ShortcutDeliveries : public QObject {
+public:
+    ShortcutDeliveries() { QCoreApplication::instance()->installEventFilter(this); }
+    ~ShortcutDeliveries() override { QCoreApplication::instance()->removeEventFilter(this); }
+    ShortcutDeliveries(const ShortcutDeliveries &) = delete;
+    ShortcutDeliveries &operator=(const ShortcutDeliveries &) = delete;
+
+    int sent{0};
+    int ambiguous{0};
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (event->type() == QEvent::Shortcut) {
+            ++sent;
+            ambiguous += static_cast<QShortcutEvent *>(event)->isAmbiguous() ? 1 : 0;
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
+
+// An action whose shortcut the user changed before its items were made,
+// shown by a button and by the items of a menu that is closed.
+QByteArray changedShortcutActionQml() {
+    return QByteArrayLiteral(R"QML(
+import QtQuick
+import QtQuick.Controls
+import "components" as Components
+
+ApplicationWindow {
+    id: window
+    width: 240
+    height: 160
+    visible: true
+    property alias action: action
+    property alias menu: menu
+    property var overrides: ({"stop": "Ctrl+Alt+P"})
+
+    Components.ShortcutAction {
+        id: action
+        shortcutId: "stop"
+        overrides: window.overrides
+        text: "&Stop"
+        defaultKeyBindings: ["Ctrl+Shift+Space"]
+    }
+    Components.WindowShortcuts {
+        actions: [action]
+    }
+    Button {
+        action: action
+    }
+    Components.AppMenu {
+        id: menu
+        Components.AppMenuItem { action: action }
+        Components.AppMenuItem { action: action }
+    }
+}
+)QML");
+}
+
+// Presses `key` `times` times in `window`; how many presses triggered
+// `action`.
+int pressesThatTrigger(QQuickWindow *window, QObject *action, const QKeySequence &key, int times) {
+    QSignalSpy triggered(action, SIGNAL(triggered(QObject *)));
+    for (int press = 0; press < times; ++press) {
+        QTest::keySequence(window, key);
+    }
+    QCoreApplication::processEvents();
+    return int(triggered.count());
+}
+
+// The text `label`, an item's shortcut, shows with `menu` open, where
+// `key` must trigger the item's `action` once a press; the menu closed
+// again, and `window` active, after.
+QString shownKeyOpen(QQuickWindow *window, QObject *menu, QQuickItem *label, QObject *action, const QKeySequence &key) {
+    QMetaObject::invokeMethod(menu, "open");
+    if (!QTest::qWaitFor([menu] { return menu->property("opened").toBool(); })) {
+        return QStringLiteral("(the menu did not open)");
+    }
+    const QString shown = label->isVisible() ? label->property("text").toString() : QString();
+    // The menu's window has the keyboard.
+    const int triggered = pressesThatTrigger(label->window(), action, key, 2);
+    if (triggered != 2) {
+        return QStringLiteral("(%1 of 2 presses triggered with the menu open)").arg(triggered);
+    }
+    QMetaObject::invokeMethod(menu, "close");
+    window->requestActivate();
+    if (!QTest::qWaitFor([menu, window] { return !menu->property("visible").toBool() && window->isActive(); })) {
+        return QStringLiteral("(the menu did not close)");
+    }
+    window->contentItem()->forceActiveFocus();
+    return shown;
+}
 } // namespace
 
 // Takes the URLs Qt.openUrlExternally would open, so no browser starts.
@@ -649,6 +752,8 @@ private slots:
     void menusAreWindowsThatReachPastASmallWindow();
     void menuWindowsShowAtTheirFinalSize();
     void standardKeyActionTakesEveryBindingUnderAModalPopup();
+    void changedShortcutHasOneOwnerInTheWindow();
+    void shortcutChangedBeforeItsItemsHasOneOwner();
     void standardKeysReadAndWriteTheListsTheSettingsKeep();
     void openFolderNamesWhereItGoes();
     void playbackItemsAreOffWhereTheyCannotAct();
@@ -1030,6 +1135,98 @@ void UiMenusTest::standardKeyActionTakesEveryBindingUnderAModalPopup() {
     QCOMPARE(triggered.count(), 2 * bindings.size());
     // QTest's, as it gives the Open key no text.
     dropCapturedMessagesMatching(QRegularExpression(QStringLiteral("^keyToAscii Unhandled key code Qt::Key_\\w+$")));
+}
+
+// A shortcut the user changed belongs to its action alone, as the default
+// did: each press of the new key triggers it once, the old key nothing,
+// and the action's menu item shows the new key. Qt's Action, given a new
+// shortcut, took the key again for every item that shows the action, the
+// transport's button and the hidden menu items too, so the key had three
+// owners and each press went to the next (#870). The app's saved
+// shortcuts reach the window this way too, from the backend's first
+// snapshot after the window is made.
+void UiMenusTest::changedShortcutHasOneOwnerInTheWindow() {
+    MainWindowFixture main(wideWindow());
+    QQuickWindow *window = main.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    auto *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    QObject *stop = child(window, "stopAction");
+    QObject *playback = menuNamed(window, "playbackMenu");
+    QVERIFY(bridge != nullptr && stop != nullptr && playback != nullptr);
+    QQuickItem *stopItem = nullptr;
+    for (QQuickItem *item : menuItems(playback)) {
+        if (qvariant_cast<QObject *>(item->property("action")) == stop) {
+            stopItem = item;
+        }
+    }
+    QVERIFY(stopItem != nullptr);
+    QQuickItem *shownKey = childNamed(stopItem, "appMenuItemShortcut");
+    QVERIFY(shownKey != nullptr);
+    const QKeySequence defaultKey(QStringLiteral("Ctrl+Shift+Space"));
+    const QKeySequence changedKey(QStringLiteral("Ctrl+Alt+P"));
+    window->contentItem()->forceActiveFocus();
+
+    ShortcutDeliveries deliveries;
+    QCOMPARE(pressesThatTrigger(window, stop, defaultKey, 3), 3);
+    QCOMPARE(deliveries.sent, 3);
+    QCOMPARE(deliveries.ambiguous, 0);
+
+    bridge->setProperty("keyboardShortcuts", QVariantMap{{QStringLiteral("stop"), changedKey.toString()}});
+    QCOMPARE(pressesThatTrigger(window, stop, changedKey, 4), 4);
+    QCOMPARE(pressesThatTrigger(window, stop, defaultKey, 2), 0);
+    QCOMPARE(deliveries.sent, 7);
+    QCOMPARE(deliveries.ambiguous, 0);
+
+    // The menu shows the new key, which its item takes while it is open,
+    // as a widget menu's does; and once the menu has hidden the item
+    // again, the window has the key back, still with one owner.
+    QCOMPARE(shownKeyOpen(window, playback, shownKey, stop, changedKey), changedKey.toString(QKeySequence::NativeText));
+    QCOMPARE(pressesThatTrigger(window, stop, changedKey, 3), 3);
+    QCOMPARE(deliveries.sent, 12);
+    QCOMPARE(deliveries.ambiguous, 0);
+
+    // Back to the default, which has one owner again.
+    bridge->setProperty("keyboardShortcuts", QVariantMap{});
+    QCOMPARE(pressesThatTrigger(window, stop, defaultKey, 3), 3);
+    QCOMPARE(pressesThatTrigger(window, stop, changedKey, 2), 0);
+    QCOMPARE(shownKeyOpen(window, playback, shownKey, stop, defaultKey), defaultKey.toString(QKeySequence::NativeText));
+    QCOMPARE(pressesThatTrigger(window, stop, defaultKey, 3), 3);
+    QCOMPARE(deliveries.ambiguous, 0);
+}
+
+// The same with the user's shortcut in place before the action's button
+// and menu items are made, and changed while they are.
+void UiMenusTest::shortcutChangedBeforeItsItemsHasOneOwner() {
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    component.setData(changedShortcutActionQml(),
+                      QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR "/qml/ShortcutAction.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root != nullptr, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window != nullptr && QTest::qWaitForWindowExposed(window));
+    window->requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(window));
+    QObject *action = qvariant_cast<QObject *>(root->property("action"));
+    QObject *menu = qvariant_cast<QObject *>(root->property("menu"));
+    QVERIFY(action != nullptr && menu != nullptr);
+    QQuickItem *shownKey = childNamed(menuItems(menu).constFirst(), "appMenuItemShortcut");
+    QVERIFY(shownKey != nullptr);
+    const QKeySequence saved(QStringLiteral("Ctrl+Alt+P"));
+    const QKeySequence changed(QStringLiteral("Ctrl+Alt+J"));
+
+    ShortcutDeliveries deliveries;
+    QCOMPARE(pressesThatTrigger(window, action, saved, 3), 3);
+    QCOMPARE(pressesThatTrigger(window, action, QKeySequence(QStringLiteral("Ctrl+Shift+Space")), 2), 0);
+    QCOMPARE(shownKeyOpen(window, menu, shownKey, action, saved), saved.toString(QKeySequence::NativeText));
+
+    root->setProperty("overrides", QVariantMap{{QStringLiteral("stop"), changed.toString()}});
+    QCOMPARE(pressesThatTrigger(window, action, changed, 3), 3);
+    QCOMPARE(pressesThatTrigger(window, action, saved, 2), 0);
+    QCOMPARE(shownKeyOpen(window, menu, shownKey, action, changed), changed.toString(QKeySequence::NativeText));
+    QCOMPARE(pressesThatTrigger(window, action, changed, 3), 3);
+    QCOMPARE(deliveries.sent, 13);
+    QCOMPARE(deliveries.ambiguous, 0);
 }
 
 // Each of the window's menus is a window of its own but the album art
@@ -2713,7 +2910,7 @@ void UiMenusTest::checkStandardKeysTriggerTheirActionsByEveryBinding(QQuickWindo
                 return;
             }
         }
-        QCOMPARE(action->property("shortcut").toString(), bindings.first().toString());
+        QCOMPARE(action->property("primaryKeyBinding").toString(), bindings.first().toString(QKeySequence::PortableText));
     }
     // QTest's, as it gives the Open, Undo and Find keys no text.
     dropCapturedMessagesMatching(QRegularExpression(QStringLiteral("^keyToAscii Unhandled key code Qt::Key_\\w+$")));
@@ -2727,7 +2924,10 @@ void UiMenusTest::checkShortcutsAreTakenOnceEach(QQuickWindow *window) {
         const QVariant keyBindings = action->property("keyBindings");
         QList<QKeySequence> sequences;
         if (keyBindings.isValid()) {
-            // A ShortcutAction's: all its bindings.
+            // A ShortcutAction's: all its bindings, which the window takes
+            // for it. Qt's Action would take its own for every item that
+            // shows it as well (#870).
+            QVERIFY2(shortcut.toString().isEmpty(), qPrintable(action->objectName()));
             for (const QString &binding : keyBindings.toStringList()) {
                 sequences << QKeySequence(binding);
             }

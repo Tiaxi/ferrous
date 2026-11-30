@@ -414,7 +414,7 @@ void KeyboardShortcutsSmokeTest::capturedKeysApplyToTheWindowAndTheViewers() {
 
     QVERIFY(fixture.click("keyboardShortcutsApplyButton"));
     QCOMPARE(fixture.stored(), (QVariantMap{{QStringLiteral("stop"), QStringLiteral("Ctrl+Alt+P")}}));
-    QCOMPARE(stop->property("shortcut").value<QKeySequence>(), QKeySequence(QStringLiteral("Ctrl+Alt+P")));
+    QCOMPARE(stop->property("primaryKeyBinding").value<QKeySequence>(), QKeySequence(QStringLiteral("Ctrl+Alt+P")));
     QVERIFY(!fixture.dialog->property("modified").toBool());
     QVERIFY(fixture.dialog->isVisible());
 
