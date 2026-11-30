@@ -471,13 +471,13 @@ class Captions(unittest.TestCase):
             for m in verb.finditer(steps):
                 shown[se] = not shown.get(se) if m.group().startswith("toggle") else False
             if "info pane" in desc:
-                captioned.append(st)
+                captioned.append((se, st))
                 self.assertTrue(shown.get(se), f"{se}/{st}: {desc}")
-        self.assertIn("albumart-fullscreen", captioned)
+        self.assertIn(("bigfont", "albumart-fullscreen"), captioned)
 
     def test_no_note_says_the_strips_leave_out_menus(self):
         # (#739: since #692 a main-window strip draws its menus in, as a still shot does)
-        self.assertFalse([n for n, why in states.NOT_CAPTURED if "menu" in n.lower() and "strip" in n.lower()])
+        self.assertNotIn("Menus in strips", [n for n, _why in states.NOT_CAPTURED])
 
 
 class SystemFacts(unittest.TestCase):

@@ -7060,18 +7060,20 @@ NOT_CAPTURED = [
     ("Last.fm real states", "No network and no Secret Service in the isolated session; the scrobble indicator is fed a "
                             "stand-in bridge with the Last.fm fields set (the real component draws them). Sign-in flow "
                             "(Preferences > Last.fm authorizing) not shown."),
-    ("iTunes real search", "Would send fixture names to Apple; results are injected stand-ins using fixture covers."),
+    ("iTunes real results", "Would send fixture names to Apple; results are injected stand-ins using fixture covers. "
+                            "A real failed search is shown: the app's request is refused by the local proxy."),
     ("Offline / backend stopped (real)", "Needs the Rust backend to die. The status bar's disconnected and stopped "
                                          "looks are shown with injected bridge fields; the main window's "
                                          "backend-stopped message above the transport is not shown."),
     ("Library scan progress (real)", "The fixture library scans in well under a second and a rescan of unchanged "
                                      "files reports no progress; the scan indicator states are injected."),
-    ("Queue drag and drop", "Needs a platform drag (QDrag) the probe cannot synthesize; the drop indicator and "
-                            "displaced-row slide are not shown."),
+    ("Queue drag and drop", "Needs a platform drag (QDrag) the probe cannot synthesize; the drag and the "
+                            "displaced-row slide are not shown, and the drop indicator is made visible directly."),
     ("Column resize drag in the queue header", "Not driven (pointer drag on the handle); handles only seen at rest."),
     ("Native file/folder dialogs", "Platform (KDE portal) dialogs, not Ferrous UI."),
-    ("Tag editor saving / quit wait (real)", "Saving writes files; the quit-wait dialog is opened directly instead."),
-    ("Tag editor status details with content", "Only reachable after a save error; opened directly (empty)."),
+    ("Tag editor saving / quit wait (real)", "A save of the fixture copies takes milliseconds, so its progress and a "
+                                             "real quit wait cannot be caught; the quit-wait dialog is given a "
+                                             "stand-in file list."),
     ("Quit save failed (real)", "Needs a failing save at quit; opened directly with a sample message."),
     ("Context menus at the pointer", "Context menus are opened from the keyboard (the Menu key, or Shift+F10) wherever "
                                      "the view takes it: library, queue, the scrobble indicator and the fullscreen "
