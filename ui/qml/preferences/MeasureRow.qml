@@ -6,8 +6,6 @@ import QtQuick 2.15
 // as large as the control, with its label (Kirigami.FormData.label) and its
 // Layout properties as the page gives them.
 Item {
-    // Whether the page's control shows: a hidden row takes no room.
-    property bool shown: true
     // The measures' probes, from the page measure this row is in.
     readonly property var probes: parent ? parent.probes : null
 

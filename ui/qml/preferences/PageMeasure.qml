@@ -49,7 +49,7 @@ Item {
     // The form's layout: labels beside the fields, or above them. A help
     // text reads it (FormHelpText.inWideForm).
     readonly property bool wideMode: measures.wideMode
-    // The form's height: each shown row as tall as its label or its field,
+    // The form's height: each row as tall as its label or its field,
     // with the form's spacing between, as the form's grid lays them out,
     // and its last row, which is empty.
     readonly property real formHeight: {
@@ -62,9 +62,6 @@ Item {
             const row = rows[i]
             const label = row.Kirigami.FormData.label || ""
             const labelled = label.trim().length > 0
-            if (row.shown === false) {
-                continue
-            }
             const field = row.Layout.preferredHeight > 0 ? row.Layout.preferredHeight : row.implicitHeight
             const cell = field + row.Layout.topMargin + row.Layout.bottomMargin
             if (wide) {

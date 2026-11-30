@@ -36,8 +36,9 @@ Item {
     // loop).
     function make() {
         if (!pageLoader.active) {
-            measureLoader.active = false
+            // The page first: its sizes replace the measure's at once.
             pageLoader.active = true
+            measureLoader.active = false
         }
     }
 

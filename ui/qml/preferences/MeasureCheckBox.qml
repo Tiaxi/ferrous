@@ -10,6 +10,15 @@ Preferences.MeasureRow {
 
     property string text: ""
 
-    implicitWidth: root.probes ? root.probes.checkBoxWidth(root.text) : 0
+    implicitWidth: root.probes ? root.probes.checkBoxPadding + label.implicitWidth : 0
     implicitHeight: root.probes ? root.probes.checkBox.implicitHeight : 0
+
+    // The text, laid out as the check box lays it out.
+    Text {
+        id: label
+        visible: false
+        font: root.probes ? root.probes.checkBox.font : Qt.application.font
+        textFormat: Text.PlainText
+        text: root.text
+    }
 }

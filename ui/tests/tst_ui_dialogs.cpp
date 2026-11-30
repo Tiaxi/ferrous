@@ -2614,22 +2614,24 @@ void UiDialogsTest::configureOpensTallEnoughForItsTallestPage() {
 namespace {
 
 // What each row of a Configure form, or of a page's measure, gives the
-// form: as text, its label, its text, its height and its Layout
-// properties, and apart, its width (Layout.preferredWidth, or its own).
-QList<QPair<QString, qreal>> formRowsOf(QObject *owner) {
-    QList<QPair<QString, qreal>> rows;
+// form, as text: its label, its text, its size and its Layout properties.
+// A width the form takes from Layout.preferredWidth leaves out the row's
+// own.
+QStringList formRowsOf(QObject *owner) {
+    QStringList rows;
     const QJSValue list = owner->property("rows").value<QJSValue>();
     const int count = list.property(QStringLiteral("length")).toInt();
     const auto number = [](qreal value) { return QString::number(value, 'f', 3); };
     for (int i = 0; i < count; ++i) {
         auto *row = qobject_cast<QQuickItem *>(list.property(i).toQObject());
         if (row == nullptr) {
-            rows.append({QStringLiteral("(none)"), 0});
+            rows << QStringLiteral("(none)");
             continue;
         }
         const qreal preferredWidth = evaluate(row, QStringLiteral("Layout.preferredWidth")).toReal();
         QStringList fields{evaluate(row, QStringLiteral("Kirigami.FormData.label")).toString(),
                            row->property("text").toString(),
+                           number(preferredWidth > 0 ? preferredWidth : row->implicitWidth()),
                            number(row->implicitHeight()),
                            number(evaluate(row, QStringLiteral("Layout.preferredHeight")).toReal()),
                            number(evaluate(row, QStringLiteral("Layout.minimumWidth")).toReal()),
@@ -2641,13 +2643,10 @@ QList<QPair<QString, qreal>> formRowsOf(QObject *owner) {
             fields << QStringLiteral("help") << number(row->property("indent").toReal())
                    << number(row->property("minimumTextWidth").toReal());
         }
-        // A measure's row says whether it shows; a page's row shows unless
-        // hidden itself, which, with its page in view, it then is.
-        const QVariant shownProperty = row->property("shown");
-        const bool shown = shownProperty.isValid() ? shownProperty.toBool()
-                                                   : row->isVisible() || !row->parentItem()->isVisible();
-        fields << (shown ? QStringLiteral("shown") : QStringLiteral("hidden"));
-        rows.append({fields.join(QStringLiteral(" | ")), preferredWidth > 0 ? preferredWidth : row->implicitWidth()});
+        // A measure has every row of its page, which shows them all.
+        fields << (row->isVisible() || !row->parentItem()->isVisible() ? QStringLiteral("shown")
+                                                                       : QStringLiteral("hidden"));
+        rows << fields.join(QStringLiteral(" | "));
     }
     return rows;
 }
@@ -2667,7 +2666,7 @@ void checkConfigureMakesPagesAsMeasured(QObject *dialog, QQuickWindow *prefs, QQ
     const qreal openedHeight = stack->implicitHeight();
     const qreal openedLabels = stack->property("labelWidth").toReal();
     QHash<int, QList<qreal>> measured;
-    QHash<int, QList<QPair<QString, qreal>>> measuredRows;
+    QHash<int, QStringList> measuredRows;
     for (int index = 0; index < 5; ++index) {
         QQuickItem *slot = stack->childItems().at(index);
         if (slot->property("made").toBool()) {
@@ -2687,28 +2686,15 @@ void checkConfigureMakesPagesAsMeasured(QObject *dialog, QQuickWindow *prefs, QQ
         QVERIFY2(page != nullptr, qPrintable(where));
         QTRY_VERIFY2(page->isVisible() && !layoutPendingUnder(prefs->contentItem()), qPrintable(where));
         QCOMPARE(prefs->size(), opened);
-        // As measured. A width may be 1 px more: a check box of a page in
-        // view underlines its mnemonic in rich text, which takes a pixel
-        // more for some texts.
         if (measured.contains(index)) {
-            const QList<qreal> sizes = configurePageSizes(page);
-            const QList<qreal> expectedSizes = measured.value(index);
-            QCOMPARE(sizes[0], expectedSizes[0]);
-            QCOMPARE(sizes[3], expectedSizes[3]);
-            for (int size = 1; size < 3; ++size) {
-                QVERIFY2(sizes[size] >= expectedSizes[size] && sizes[size] <= expectedSizes[size] + 1,
-                         qPrintable(QStringLiteral("%1: %2 of %3").arg(where).arg(sizes[size]).arg(expectedSizes[size])));
-            }
-            const QList<QPair<QString, qreal>> rows = formRowsOf(page);
-            const QList<QPair<QString, qreal>> expected = measuredRows.value(index);
+            QCOMPARE(configurePageSizes(page), measured.value(index));
+            const QStringList rows = formRowsOf(page);
+            const QStringList expected = measuredRows.value(index);
             QCOMPARE(rows.size(), expected.size());
             for (int row = 0; row < rows.size(); ++row) {
-                QVERIFY2(rows[row].first == expected[row].first
-                             && rows[row].second >= expected[row].second - 1e-3
-                             && rows[row].second <= expected[row].second + 1 + 1e-3,
-                         qPrintable(QStringLiteral("%1, row %2:\n page    %3 | %4\n measure %5 | %6")
-                                        .arg(where).arg(row).arg(rows[row].first).arg(rows[row].second)
-                                        .arg(expected[row].first).arg(expected[row].second)));
+                QVERIFY2(rows[row] == expected[row],
+                         qPrintable(QStringLiteral("%1, row %2:\n page    %3\n measure %4")
+                                        .arg(where).arg(row).arg(rows[row], expected[row])));
             }
         }
         tallest = std::max(tallest, page->property("wholeHeight").toReal());
