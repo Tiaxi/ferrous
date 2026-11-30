@@ -166,13 +166,19 @@ void rebuildCanvasNow(
     SpectrogramItem &item, int width, int height,
     qint64 displayLeft, qint64 displayRight, bool rollingMode) {
     const auto job = item.makeRasterJobLocked(
-        width, height, displayLeft, displayRight, rollingMode);
+        width, height, displayLeft, displayRight, rollingMode, 0.0);
     const auto result = job ? SpectrogramItem::rasterize(*job) : nullptr;
     if (!result || !item.installRasterResultLocked(*result)) {
         item.invalidateCanvas();
         return;
     }
     item.m_precomputedCanvasDirty = false;
+}
+
+bool advanceCanvasLocked(
+    SpectrogramItem &item, qint64 displayLeft, qint64 displayRight, bool rollingMode) {
+    return item.advancePrecomputedCanvasLocked(displayLeft, displayRight, rollingMode,
+        item.m_now(), SpectrogramItem::gridSubpixelOffset(displayLeft, item.canvasZoomLocked()));
 }
 
 QImage canvasInViewOrder(const SpectrogramItem &item) {

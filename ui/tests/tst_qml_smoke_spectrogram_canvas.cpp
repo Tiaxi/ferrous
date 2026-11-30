@@ -92,6 +92,7 @@ private slots:
     void spectrogramRollingCanvasHandsOffToSteadyScrollIncrementally();
     void spectrogramRollingCanvasAdvancesIncrementallyAtFractionalZoom();
     void spectrogramCenteredLateFillUsesCircularCanvasOffset();
+    void spectrogramLateFillDrawsTheColumnBeforeTheViewInItsFirstPixel();
     void spectrogramPeakHoldRebuildUsesMaxNotNearest();
     void spectrogramZoomFillClearsWhenDecoderReachesTail();
     void spectrogramSyntheticClearPreservesCanvasDuringSeek();
@@ -202,7 +203,7 @@ QImage freshCanvas(
     SpectrogramItem &item, int width, int height,
     qint64 displayLeft, qint64 displayRight, bool rollingMode) {
     const auto job = item.makeRasterJobLocked(
-        width, height, displayLeft, displayRight, rollingMode);
+        width, height, displayLeft, displayRight, rollingMode, 0.0);
     const auto result = job ? SpectrogramItem::rasterize(*job) : nullptr;
     return result ? result->canvas.copy(0, 0, result->drawPixels, height) : QImage();
 }
@@ -1193,7 +1194,7 @@ void SpectrogramCanvasSmokeTest::spectrogramRebuildBenchmark() {
 
                 // The rasterization itself, which runs on a worker.
                 const auto job = item.makeRasterJobLocked(
-                    deviceWidth, deviceHeight, 0, width - 1, false);
+                    deviceWidth, deviceHeight, 0, width - 1, false, 0.0);
                 QVERIFY(job);
                 auto result = SpectrogramItem::rasterize(*job);
                 QVERIFY(result);
@@ -1219,7 +1220,7 @@ void SpectrogramCanvasSmokeTest::spectrogramRebuildBenchmark() {
                     {
                         QMutexLocker lock(&item.m_stateMutex);
                         item.requestPrecomputedRasterLocked(
-                            deviceWidth, deviceHeight, 0, width - 1, false);
+                            deviceWidth, deviceHeight, 0, width - 1, false, 0.0);
                     }
                     requestNs += static_cast<double>(elapsed.nsecsElapsed());
                     QVERIFY(QTest::qWaitFor(
@@ -2025,7 +2026,7 @@ void SpectrogramCanvasSmokeTest::spectrogramStaleRasterIsDiscarded() {
     {
         QMutexLocker lock(&item.m_stateMutex);
         const auto job = item.makeRasterJobLocked(
-            200, 100, item.m_rasterTarget.displayLeft, item.m_rasterTarget.displayRight, false);
+            200, 100, item.m_rasterTarget.displayLeft, item.m_rasterTarget.displayRight, false, 0.0);
         QVERIFY(job);
         job->serial = item.m_rasterSerial;
         older = SpectrogramItem::rasterize(*job);
@@ -3333,7 +3334,7 @@ void SpectrogramCanvasSmokeTest::spectrogramRollingCanvasGrowsIncrementallyDurin
 
     {
         QMutexLocker lock(&item.m_stateMutex);
-        QVERIFY(item.advancePrecomputedCanvasLocked(0, 4, true, item.m_now()));
+        QVERIFY(advanceCanvasLocked(item, 0, 4, true));
         QCOMPARE(item.m_canvasFilledCols, 10);
         QCOMPARE(item.m_canvasWriteX, 10);
         QCOMPARE(item.m_precomputedCanvasDisplayLeft, static_cast<qint64>(0));
@@ -3391,7 +3392,7 @@ void SpectrogramCanvasSmokeTest::spectrogramRollingCanvasHandsOffToSteadyScrollI
 
     {
         QMutexLocker lock(&item.m_stateMutex);
-        QVERIFY(item.advancePrecomputedCanvasLocked(1, 6, true, item.m_now()));
+        QVERIFY(advanceCanvasLocked(item, 1, 6, true));
         QCOMPARE(item.m_canvasFilledCols, 12);
         QCOMPARE(item.m_canvasWriteX, 2);
         QCOMPARE(item.m_precomputedCanvasDisplayLeft, static_cast<qint64>(1));
@@ -3456,7 +3457,7 @@ void SpectrogramCanvasSmokeTest::spectrogramRollingCanvasAdvancesIncrementallyAt
 
     {
         QMutexLocker lock(&item.m_stateMutex);
-        QVERIFY(item.advancePrecomputedCanvasLocked(1, 4, true, item.m_now()));
+        QVERIFY(advanceCanvasLocked(item, 1, 4, true));
         QCOMPARE(item.m_canvasFilledCols, 7);
         QCOMPARE(item.m_canvasWriteX, 1);
         QVERIFY(item.m_precomputedCanvasSubpixelOffset > 0.70);
@@ -3633,7 +3634,7 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredLateFillUsesCircularCanvasOf
         item.m_binsPerColumn = bins;
         item.ensureMapping(10);
         rebuildCanvasNow(item, 100, 10, 50, 149, false);
-        QVERIFY(item.advancePrecomputedCanvasLocked(60, 159, false, item.m_now()));
+        QVERIFY(advanceCanvasLocked(item, 60, 159, false));
     }
 
     // Column 151 is not decoded yet, so its physical circular slot is black.
@@ -3648,6 +3649,50 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredLateFillUsesCircularCanvasOf
     // Logical x=91 maps to physical x=(canvasStart 10 + 91) % 100 = 1.
     // Painting x=91 directly leaves the visible gap permanently black.
     QVERIFY(item.m_canvas.pixel(1, 5) != kSpectrogramNoColumn);
+}
+
+// A column that arrives late is drawn into the canvas's first pixel too,
+// which starts in the column before the view's first when the canvas has
+// moved by part of a pixel, as a rasterization of the view draws it. Only
+// the view's own columns were drawn in, and the first pixel kept a column
+// missing (#863).
+void SpectrogramCanvasSmokeTest::spectrogramLateFillDrawsTheColumnBeforeTheViewInItsFirstPixel() {
+    SpectrogramItem item;
+    item.setWidth(100);
+    item.setHeight(10);
+    item.setDisplayMode(1);
+    constexpr int bins = 4;
+    constexpr quint64 token = 1;
+    // Columns 101 on; column 100 comes late, brighter.
+    item.feedPrecomputedChunk(QByteArray(300 * bins, '\x60'), bins, 0, 300, 101, 1000,
+        48000, 1024, false, true, token);
+    qint64 right = 0;
+    double offset = 0.0;
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.m_canvasScale = 1.25;
+        item.m_binsPerColumn = bins;
+        const int width = item.canvasWidthLocked();
+        item.ensureMapping(10);
+        const double zoom = item.canvasZoomLocked();
+        QCOMPARE(zoom, 1.25);
+        // Its first pixel starts a quarter of a pixel into column 100.
+        offset = SpectrogramItem::gridSubpixelOffset(101, zoom);
+        QCOMPARE(offset, 0.25);
+        right = 101 + static_cast<qint64>(std::ceil(width / zoom)) - 1;
+        const auto job = item.makeRasterJobLocked(width, 10, 101, right, false, offset);
+        QVERIFY(job);
+        QVERIFY(item.installRasterResultLocked(*SpectrogramItem::rasterize(*job)));
+    }
+    const QRgb before = canvasInViewOrder(item).pixel(0, 5);
+    item.feedPrecomputedChunk(QByteArray(bins, '\x90'), bins, 0, 1, 100, 1000,
+        48000, 1024, false, false, token);
+    QMutexLocker lock(&item.m_stateMutex);
+    const auto job = item.makeRasterJobLocked(item.m_canvas.width(), 10, 101, right, false, offset);
+    QVERIFY(job);
+    const QImage fresh = SpectrogramItem::rasterize(*job)->canvas;
+    QVERIFY(fresh.pixel(0, 5) != before);
+    QCOMPARE(canvasInViewOrder(item).pixel(0, 5), fresh.pixel(0, 5));
 }
 
 void SpectrogramCanvasSmokeTest::spectrogramPeakHoldRebuildUsesMaxNotNearest() {
@@ -5719,7 +5764,7 @@ void SpectrogramCanvasSmokeTest::spectrogramScaleChangeRebuildsOnceAndDropsStale
     {
         QMutexLocker lock(&item.m_stateMutex);
         const auto job = item.makeRasterJobLocked(200, 100, item.m_rasterTarget.displayLeft,
-            item.m_rasterTarget.displayRight, rolling);
+            item.m_rasterTarget.displayRight, rolling, 0.0);
         QVERIFY(job);
         job->serial = item.m_rasterSerial;
         stale = SpectrogramItem::rasterize(*job);
@@ -5833,7 +5878,7 @@ void SpectrogramCanvasSmokeTest::spectrogramDevicePixelCanvasAdvancesAsItsRaster
     // Scrolled by part of a pixel, the canvas's pixel q starts where a
     // rasterization from `back` columns earlier puts its pixel q + shift.
     for (qint64 left = 100 + step; left <= 100 + 4 * step; left += step) {
-        QVERIFY(item.advancePrecomputedCanvasLocked(left, left + span, rolling, item.m_now()));
+        QVERIFY(advanceCanvasLocked(item, left, left + span, rolling));
         const double offset = item.m_precomputedCanvasSubpixelOffset;
         int back = 0;
         while (std::abs(back * scale - offset - std::round(back * scale - offset)) > 1e-6) {
@@ -5924,7 +5969,7 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredCanvasMovesBackAsItsRasteriz
     // Moved back by part of a pixel, the canvas's pixel q starts where a
     // rasterization from `back` columns earlier puts its pixel q + shift.
     for (qint64 left = start - step; left >= start - 6 * step; left -= step) {
-        QVERIFY(item.advancePrecomputedCanvasLocked(left, left + span, false, item.m_now()));
+        QVERIFY(advanceCanvasLocked(item, left, left + span, false));
         QVERIFY(!item.m_rasterPending);
         QCOMPARE(item.m_precomputedCanvasDisplayLeft, left);
         const double offset = item.m_precomputedCanvasSubpixelOffset;
@@ -5953,14 +5998,14 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredCanvasMovesBackAsItsRasteriz
     // A move back by the canvas's width or more is a rasterization's.
     const qint64 left = item.m_precomputedCanvasDisplayLeft;
     const qint64 far = left - static_cast<qint64>(std::ceil(width / scale));
-    QVERIFY(!item.advancePrecomputedCanvasLocked(far, far + span, false, item.m_now()));
+    QVERIFY(!advanceCanvasLocked(item, far, far + span, false));
     QCOMPARE(item.m_precomputedCanvasDisplayLeft, left);
 
     // Moved on again to where it started, as a pan that turns back moves
     // it, its pixels are where they were: the canvas it was, unless it
     // drew them a pixel to a column rather than at its zoom.
     for (qint64 on = left + step; on <= start; on += step) {
-        QVERIFY(item.advancePrecomputedCanvasLocked(on, on + span, false, item.m_now()));
+        QVERIFY(advanceCanvasLocked(item, on, on + span, false));
     }
     QCOMPARE(item.m_precomputedCanvasDisplayLeft, start);
     QCOMPARE(item.m_precomputedCanvasSubpixelOffset, 0.0);

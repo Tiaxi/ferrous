@@ -88,6 +88,8 @@ private slots:
     void spectrogramScrollingViewWaitsForTheNextPixel();
     void spectrogramScrollingFramesMoveAPixelAtATime_data();
     void spectrogramScrollingFramesMoveAPixelAtATime();
+    void spectrogramPlaybackMovesTheCanvasWithoutRasterizingIt_data();
+    void spectrogramPlaybackMovesTheCanvasWithoutRasterizingIt();
     void spectrogramDataAheadOfTheShownFrameAsksForNoFrame();
     void spectrogramFrameSchedulerWakesDueFramesTogether();
     void spectrogramFrameSchedulerWakesEveryFrameDueByALateTimer();
@@ -1463,7 +1465,7 @@ void SpectrogramPlaybackSmokeTest::spectrogramSmoothnessProfileTracksAdvanceFall
         item.m_precomputedCanvasDisplayRight = 0;
         item.m_precomputedCanvasRolling = false;
         // A jump past the whole canvas goes to a worker.
-        QVERIFY(!item.advancePrecomputedCanvasLocked(400, 410, false, item.m_now()));
+        QVERIFY(!advanceCanvasLocked(item, 400, 410, false));
         state = item.debugSmoothnessProfileStateLocked();
     }
 
@@ -3814,6 +3816,93 @@ void SpectrogramPlaybackSmokeTest::spectrogramScrollingFramesMoveAPixelAtATime()
     const double travelled = (clock.positionAt(time.nowNs) - start) * kStripeColumnsPerSecond * scale;
     QVERIFY2(std::abs(shifts - travelled) <= 1.0,
         qPrintable(QStringLiteral("%1 steps for %2 pixels").arg(shifts).arg(travelled)));
+}
+
+void SpectrogramPlaybackSmokeTest::spectrogramPlaybackMovesTheCanvasWithoutRasterizingIt_data() {
+    QTest::addColumn<int>("mode");
+    QTest::addColumn<double>("zoom");
+    QTest::addColumn<double>("scale");
+    for (const int mode : {0, 1}) {
+        const char *name = mode == 0 ? "rolling" : "centered";
+        // Several columns to a device pixel, which data at the zoom's own
+        // hop never draws but a zoom at the reference hop could.
+        QTest::addRow("%s 0.25x", name) << mode << 0.25 << 1.0;
+        QTest::addRow("%s 0.5x", name) << mode << 0.5 << 1.0;
+        QTest::addRow("%s 0.5x at 125%%", name) << mode << 0.5 << 1.25;
+        // A fractional number of device pixels to a column, and two.
+        QTest::addRow("%s 1x at 125%%", name) << mode << 1.0 << 1.25;
+        QTest::addRow("%s 1.6x at 125%%", name) << mode << 1.6 << 1.25;
+        QTest::addRow("%s 2.5x", name) << mode << 2.5 << 1.0;
+    }
+}
+
+// A view that plays moves its canvas with it: by whole device pixels on the
+// canvases' grid (SpectrogramItem::gridSubpixelOffset), drawing only the
+// pixels it uncovers and the last ones, which take the new columns. It asks
+// for no rasterization as it goes, at any zoom: zoomed out, where a column
+// moves the canvas by no pixel or by one, as where a column is a fraction of
+// a pixel more than a whole number of them (#863).
+void SpectrogramPlaybackSmokeTest::spectrogramPlaybackMovesTheCanvasWithoutRasterizingIt() {
+    QFETCH(int, mode);
+    QFETCH(double, zoom);
+    QFETCH(double, scale);
+    QQuickWindow window;
+    window.resize(400, 100);
+    presentWithoutDrawing(window);
+    if (scale != 1.0) {
+        QScreen *screen = hiDpiTestScreen(scale);
+        if (screen == nullptr) {
+            QSKIP("Needs the offscreen platform's HiDPI test screen at that scale");
+        }
+        QVERIFY(moveWindowToScreen(window, screen));
+    }
+    TestTime time;
+    // The window does not draw it; the test does.
+    SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
+    prepareScrollingPlayback(item, time, mode);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        // A track's data resets the zoom.
+        item.m_renderZoomLevel = zoom;
+    }
+    QSGNode *node = paintSettled(item, nullptr);
+    // The playhead's column, which the view's left follows.
+    const auto playheadColumn = [&item]() {
+        return static_cast<qint64>(std::floor(
+            item.currentRenderPositionSecondsLocked(item.m_now()) * kStripeColumnsPerSecond));
+    };
+    quint64 serial = 0;
+    qint64 startLeft = 0;
+    qint64 startColumn = 0;
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        // Its window's device pixel ratio, which it takes as it paints.
+        QVERIFY(std::abs(item.canvasZoomLocked() - zoom * scale) < 1e-9);
+        QVERIFY(!item.m_rasterPending);
+        QVERIFY(!item.m_canvas.isNull());
+        serial = item.m_rasterSerial;
+        startLeft = item.m_precomputedCanvasDisplayLeft;
+        startColumn = playheadColumn();
+    }
+    // Two seconds of frames at 60 Hz, in which the canvas moves on with
+    // each column played, in its frame.
+    constexpr int kFrames = 120;
+    qint64 played = 0;
+    for (int frame = 0; frame < kFrames; ++frame) {
+        time.advance(1.0 / 60.0);
+        node = item.updatePaintNode(node, nullptr);
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY2(!item.m_rasterPending && item.m_rasterSerial == serial,
+            qPrintable(QStringLiteral("frame %1 asked for a rasterization").arg(frame)));
+        played = playheadColumn() - startColumn;
+        QVERIFY2(item.m_precomputedCanvasDisplayLeft - startLeft == played,
+            qPrintable(QStringLiteral("frame %1: the canvas moved %2 columns of %3")
+                .arg(frame).arg(item.m_precomputedCanvasDisplayLeft - startLeft).arg(played)));
+    }
+    // About 94 of them.
+    QVERIFY2(std::abs(static_cast<double>(played) - 2.0 * kStripeColumnsPerSecond) <= 1.0,
+        qPrintable(QStringLiteral("%1 columns played").arg(played)));
+    delete node;
 }
 
 void SpectrogramPlaybackSmokeTest::spectrogramDataAheadOfTheShownFrameAsksForNoFrame() {

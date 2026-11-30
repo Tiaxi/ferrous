@@ -74,6 +74,12 @@ private slots:
     void panHoldsTheTimeShownAtASubpixelPress();
     void panHoldsTheGrabbedColumnAtFractionalPositions_data();
     void panHoldsTheGrabbedColumnAtFractionalPositions();
+    void panDrawsEachColumnWhereARasterizationOfTheViewDoes_data();
+    void panDrawsEachColumnWhereARasterizationOfTheViewDoes();
+    void panReadsTheLevelOfTheColumnGrabbed_data();
+    void panReadsTheLevelOfTheColumnGrabbed();
+    void panHeldAtAnEndOfTheTrackStaysThere_data();
+    void panHeldAtAnEndOfTheTrackStaysThere();
 };
 
 namespace {
@@ -3095,13 +3101,14 @@ void SpectrogramFollowSmokeTest::panHoldsTheGrabbedColumnAtFractionalPositions()
     SpectrogramItem item;
     TestTime time;
     prepare(item, time, 60.0);
-    double columnsPerPixel = 0.0;
+    double canvasZoom = 0.0;
     {
         QMutexLocker lock(&item.m_stateMutex);
         item.applyCanvasScaleLocked(scale);
         item.m_renderZoomLevel = zoom;
-        columnsPerPixel = 1.0 / item.canvasZoomLocked();
+        canvasZoom = item.canvasZoomLocked();
     }
+    const double columnsPerPixel = 1.0 / canvasZoom;
     frame(item);
     const qint64 pressedLeft = viewOf(item).left;
     const double pressX = 200.4;
@@ -3120,23 +3127,35 @@ void SpectrogramFollowSmokeTest::panHoldsTheGrabbedColumnAtFractionalPositions()
         if (std::abs(shown - grabbed) > 1e-9) {
             return QStringLiteral("%1 s shown at %2, %3 s grabbed").arg(shown).arg(x).arg(grabbed);
         }
-        // A view the user moved is drawn from its left column, on whole
-        // device pixels; the line is on the pixel under the pointer.
+        // A view the user moved is drawn on whole device pixels of its
+        // canvas, whose pixels start where those of one from the track's
+        // first column would (#863); the line is on the pixel under the
+        // pointer.
         const SpectrogramItem::CenteredView view = viewOf(item);
-        if (view.drawX != 0.0) {
-            return QStringLiteral("drawn %1 px off its columns").arg(view.drawX);
+        const double gridZoom = std::abs(canvasZoom - 1.0) <= 0.001 ? 1.0 : canvasZoom;
+        const double first = static_cast<double>(view.left) * gridZoom;
+        const double canvasX = view.drawX - (first - std::floor(first + 1e-9));
+        if (view.drawX > 0.0 || view.drawX <= -canvasZoom
+            || std::abs(canvasX - std::round(canvasX)) > 1e-6) {
+            return QStringLiteral("column %1 drawn at %2 px, its canvas at %3 px")
+                .arg(view.left).arg(view.drawX).arg(canvasX);
         }
         int line = 0;
         {
             QMutexLocker lock(&item.m_stateMutex);
             line = item.crosshairDeviceColumnLocked(x, item.canvasWidthLocked());
         }
-        const qint64 under = view.left
-            + static_cast<qint64>(std::floor(line * columnsPerPixel + 1e-9));
+        // The column the line's pixel starts in, and zoomed out, the others
+        // that it shows too, of which the crosshair reads the one grabbed.
+        const double from = (line - view.drawX) * columnsPerPixel;
+        const qint64 under = view.left + static_cast<qint64>(std::floor(from + 1e-9));
+        const qint64 last = columnsPerPixel > 1.0
+            ? view.left + static_cast<qint64>(std::ceil(from + columnsPerPixel - 1.0 - 1e-9))
+            : under;
         const qint64 held = static_cast<qint64>(std::floor(grabbed * kColumnsPerSecond + 1e-6));
-        if (under != held) {
-            return QStringLiteral("column %1 under the line at %2, %3 grabbed")
-                .arg(under).arg(x).arg(held);
+        if (held < under || held > last) {
+            return QStringLiteral("columns %1 to %2 under the line at %3, %4 grabbed")
+                .arg(under).arg(last).arg(x).arg(held);
         }
         return QString();
     };
@@ -3151,6 +3170,345 @@ void SpectrogramFollowSmokeTest::panHoldsTheGrabbedColumnAtFractionalPositions()
     QVERIFY(viewOf(item).left < pressedLeft);
     QVERIFY(item.detached());
     sendMouse(item, QEvent::MouseButtonRelease, pressX + 150.0, Qt::MiddleButton, Qt::NoButton);
+}
+
+void SpectrogramFollowSmokeTest::panDrawsEachColumnWhereARasterizationOfTheViewDoes_data() {
+    QTest::addColumn<double>("zoom");
+    QTest::addColumn<double>("scale");
+    // Two device pixels to a column, as a whole number always drew right.
+    QTest::addRow("1.6x at a scale of 1.25") << 1.6 << 1.25;
+    QTest::addRow("1.3x") << 1.3 << 1.0;
+    QTest::addRow("2.5x at a scale of 1.25") << 2.5 << 1.25;
+    QTest::addRow("1x at a scale of 1.25") << 1.0 << 1.25;
+    QTest::addRow("1x at a scale of 1.5") << 1.0 << 1.5;
+    QTest::addRow("1.7x at a scale of 1.5") << 1.7 << 1.5;
+    QTest::addRow("0.7x at a scale of 1.25") << 0.7 << 1.25;
+    // Pixels that start a hair from a column's start, reckoned from one
+    // view's first column or another's.
+    QTest::addRow("0.8x") << 0.8 << 1.0;
+    QTest::addRow("0.4x") << 0.4 << 1.0;
+    // Pixels halfway between two columns, which a hair either way blended
+    // otherwise.
+    QTest::addRow("1.28x at a scale of 1.25") << 1.28 << 1.25;
+}
+
+// Through a pan at a zoom of part of a device pixel to a column, the canvas
+// that moves with it shows on every device pixel what a rasterization of
+// the view shows there, on whole device pixels, and its columns move by
+// whole device pixels, unchanged, to the view's right edge. A canvas moved
+// by part of a pixel was
+// drawn that part of a pixel off its device pixels, and a rasterization
+// drew from the view's first column: nearly every device pixel showed
+// another column, or another blend of two, than either did (#863).
+void SpectrogramFollowSmokeTest::panDrawsEachColumnWhereARasterizationOfTheViewDoes() {
+    QFETCH(double, zoom);
+    QFETCH(double, scale);
+    QQuickWindow window;
+    if (window.rendererInterface()->graphicsApi() == QSGRendererInterface::Null) {
+        QSKIP("The null renderer draws no pixels");
+    }
+    if (scale != 1.0) {
+        if (!showOnScreen(window, scale)) {
+            QSKIP("Needs the offscreen platform's HiDPI test screen at that scale");
+        }
+    } else {
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+    }
+    window.resize(420, 160);
+    TestTime time;
+    // The item that pans, and one rasterized anew for each of its views.
+    SpectrogramItem &panned = *new SpectrogramItem(window.contentItem());
+    SpectrogramItem &fresh = *new SpectrogramItem(window.contentItem());
+    // Every column unlike the next.
+    QByteArray data(kBins * kColumns, '\0');
+    for (int column = 0; column < kColumns; ++column) {
+        for (int bin = 0; bin < kBins; ++bin) {
+            data[column * kBins + bin] = static_cast<char>(1 + (column * 37 + bin * 11) % 250);
+        }
+    }
+    for (SpectrogramItem *item : {&panned, &fresh}) {
+        time.drive(*item);
+        item->setWidth(kWidth);
+        item->setHeight(100.0);
+        item->setDisplayMode(1);
+        item->setZoomEnabled(true);
+        item->feedPrecomputedChunk(data, kBins, 0, kColumns, 0, kColumns, kRate, kHop, true, true,
+            1, true, 1, 0, 2'048, quint64(120) * kRate, kColumns);
+        setTestPosition(*item, 60.0, 1);
+        QMutexLocker lock(&item->m_stateMutex);
+        item->m_renderZoomLevel = zoom;
+    }
+    QSGNode *pannedNode = paintSettled(panned, nullptr);
+    QSGNode *freshNode = paintSettled(fresh, nullptr);
+    const auto guard = qScopeGuard([&]() {
+        delete pannedNode;
+        delete freshNode;
+    });
+    int devicePixels = 0;
+    double canvasZoom = 0.0;
+    {
+        QMutexLocker lock(&panned.m_stateMutex);
+        QCOMPARE(panned.m_canvasScale, scale);
+        devicePixels = panned.canvasWidthLocked();
+        canvasZoom = panned.canvasZoomLocked();
+    }
+    // What each device pixel shows of the canvas, at its middle as the
+    // window samples it; empty if a span of it is not on whole pixels.
+    const auto shown = [devicePixels, scale](SpectrogramItem &item, QSGNode *node) {
+        QHash<QSGTexture *, int> bandX;
+        for (const auto &[x, texture] : SpectrogramItem::canvasTextures(node)) {
+            bandX.insert(texture, x);
+        }
+        // The canvas's spans, and the newest column's past its end.
+        QVector<const QSGSimpleTextureNode *> spans;
+        QSGNode *tiles = node->childAtIndex(1);
+        for (int i = 0; i < tiles->childCount(); ++i) {
+            spans.push_back(static_cast<const QSGSimpleTextureNode *>(tiles->childAtIndex(i)));
+        }
+        spans.push_back(static_cast<const QSGSimpleTextureNode *>(node->childAtIndex(2)));
+        for (const QSGSimpleTextureNode *span : std::as_const(spans)) {
+            const double left = span->rect().left() * scale;
+            if (!span->rect().isEmpty() && std::abs(left - std::round(left)) > 1e-6) {
+                return QVector<QRgb>();
+            }
+        }
+        QMutexLocker lock(&item.m_stateMutex);
+        QVector<QRgb> colors(devicePixels, 0);
+        for (int px = 0; px < devicePixels; ++px) {
+            const double at = (px + 0.5) / scale;
+            for (int i = 0; i < spans.size() && colors[px] == 0; ++i) {
+                const QSGSimpleTextureNode *span = spans[i];
+                const QRectF rect = span->rect();
+                if (!bandX.contains(span->texture()) || rect.isEmpty()
+                    || at < rect.left() || at >= rect.right()) {
+                    continue;
+                }
+                const QRectF source = span->sourceRect();
+                const int sx = bandX.value(span->texture()) + static_cast<int>(std::floor(
+                    source.left() + (at - rect.left()) * source.width() / rect.width()));
+                if (sx >= 0 && sx < item.m_canvas.width()) {
+                    colors[px] = item.m_canvas.pixel(sx, item.m_canvas.height() / 2);
+                }
+            }
+        }
+        return colors;
+    };
+    // The pixel of the view's first device pixel, of the canvases' grid
+    // from the track's first column.
+    const auto firstPixel = [&panned, canvasZoom]() {
+        const SpectrogramItem::CenteredView view = viewOf(panned);
+        return std::llround(static_cast<double>(view.left) * canvasZoom - view.drawX);
+    };
+    QVector<QRgb> before;
+    qint64 beforePixel = 0;
+    sendMouse(panned, QEvent::MouseButtonPress, 200.0, Qt::MiddleButton, Qt::MiddleButton);
+    const auto step = [&](double x) {
+        sendMouse(panned, QEvent::MouseMove, x, Qt::NoButton, Qt::MiddleButton);
+        frame(panned);
+        pannedNode = panned.updatePaintNode(pannedNode, nullptr);
+        if (spectrogramRasterPending(panned)) {
+            return QStringLiteral("at %1 the canvas did not move with the view").arg(x);
+        }
+        const SpectrogramViewFollow::Snapshot snapshot = panned.viewFollow()->snapshot();
+        fresh.viewFollow()->detach(snapshot.anchorSeconds, snapshot.anchorFraction,
+            snapshot.panPointerSeconds);
+        fresh.followChanged();
+        frame(fresh);
+        {
+            QMutexLocker lock(&fresh.m_stateMutex);
+            fresh.m_precomputedCanvasDirty = true;
+        }
+        freshNode = paintSettled(fresh, freshNode);
+        if (viewOf(fresh).left != viewOf(panned).left
+            || viewOf(fresh).drawX != viewOf(panned).drawX) {
+            return QStringLiteral("at %1 the views differ").arg(x);
+        }
+        const QVector<QRgb> moved = shown(panned, pannedNode);
+        const QVector<QRgb> rasterized = shown(fresh, freshNode);
+        if (moved.isEmpty() || rasterized.isEmpty()) {
+            return QStringLiteral("at %1 a canvas is between device pixels").arg(x);
+        }
+        for (int px = 0; px < devicePixels; ++px) {
+            if (moved[px] != rasterized[px]) {
+                return QStringLiteral("at %1 device pixel %2 shows %3, a rasterization %4")
+                    .arg(x).arg(px).arg(moved[px], 0, 16).arg(rasterized[px], 0, 16);
+            }
+        }
+        // Every column moved by the same whole device pixels.
+        const qint64 pixel = firstPixel();
+        const auto by = static_cast<int>(pixel - beforePixel);
+        for (int px = 0; px < devicePixels && !before.isEmpty(); ++px) {
+            const int was = px + by;
+            if (was >= 0 && was < devicePixels && moved[px] != before[was]) {
+                return QStringLiteral("at %1 device pixel %2 shows %3, %4 before it moved by %5")
+                    .arg(x).arg(px).arg(moved[px], 0, 16).arg(before[was], 0, 16).arg(by);
+            }
+        }
+        before = moved;
+        beforePixel = pixel;
+        return QString();
+    };
+    // Back and on, by fractions of a pixel.
+    for (double x = 190.0; x > 60.0; x -= 3.3) {
+        QCOMPARE(step(x), QString());
+    }
+    for (double x = 60.0; x < 340.0; x += 2.7) {
+        QCOMPARE(step(x), QString());
+    }
+    QVERIFY(panned.detached());
+    sendMouse(panned, QEvent::MouseButtonRelease, 340.0, Qt::MiddleButton, Qt::NoButton);
+}
+
+void SpectrogramFollowSmokeTest::panReadsTheLevelOfTheColumnGrabbed_data() {
+    QTest::addColumn<double>("zoom");
+    QTest::addColumn<double>("scale");
+    QTest::addRow("zoomed out") << 0.4 << 1.0;
+    QTest::addRow("zoomed out at a scale of 1.25") << 0.4 << 1.25;
+    QTest::addRow("zoomed in at a scale of 1.25") << 2.5 << 1.25;
+}
+
+// Through a pan, the crosshair reads the level of the column grabbed, which
+// the pixel under it shows. Zoomed out, a pixel shows several columns, and
+// on the pixels a pan moves the canvas by, the column grabbed is not
+// always the first of them, which the crosshair read otherwise (#863).
+void SpectrogramFollowSmokeTest::panReadsTheLevelOfTheColumnGrabbed() {
+    QFETCH(double, zoom);
+    QFETCH(double, scale);
+    SpectrogramItem item;
+    TestTime time;
+    time.drive(item);
+    item.setWidth(kWidth);
+    item.setHeight(100.0);
+    item.setDisplayMode(1);
+    item.setZoomEnabled(true);
+    item.setCrosshairEnabled(true);
+    // -75, -32 and -3 dB in turn: 1..255 span -150..0 dB.
+    constexpr unsigned char levels[] = {128, 200, 250};
+    const QString shown[] = {
+        QStringLiteral("−75 dB"), QStringLiteral("−32 dB"), QStringLiteral("−3 dB")};
+    QByteArray data(kBins * kColumns, '\0');
+    for (int column = 0; column < kColumns; ++column) {
+        std::fill_n(data.data() + column * kBins, kBins,
+                    static_cast<char>(levels[column % std::size(levels)]));
+    }
+    item.feedPrecomputedChunk(data, kBins, 0, kColumns, 0, kColumns, kRate, kHop, true, true, 1,
+        true, 1, 0, 2'048, quint64(120) * kRate, kColumns);
+    setTestPosition(item, 60.0, 1);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.applyCanvasScaleLocked(scale);
+        item.m_renderZoomLevel = zoom;
+        item.m_binsPerColumn = kBins;
+    }
+    frame(item);
+    const double pressX = 200.4;
+    sendMouse(item, QEvent::MouseButtonPress, pressX, Qt::MiddleButton, Qt::MiddleButton);
+    double grabbed = std::numeric_limits<double>::quiet_NaN();
+    const auto reads = [&](double x) {
+        sendMouse(item, QEvent::MouseMove, x, Qt::NoButton, Qt::MiddleButton);
+        frame(item);
+        const double pointerSeconds = item.viewFollow()->snapshot().panPointerSeconds;
+        if (!std::isfinite(grabbed)) {
+            grabbed = pointerSeconds;
+        }
+        const SpectrogramItem::CenteredView view = viewOf(item);
+        QString readout;
+        {
+            QMutexLocker lock(&item.m_stateMutex);
+            item.m_hoverActive = true;
+            item.m_hoverPosition = QPointF(x, 40.0);
+            const int width = item.canvasWidthLocked();
+            const int height = item.canvasHeightLocked();
+            item.ensureMapping(height);
+            item.updateCrosshairOverlayLocked(
+                width, height, view.left, false, kColumnsPerSecond, view.drawX);
+            for (const SpectrogramOverlayImage &image : std::as_const(item.m_crosshair.images)) {
+                if (image.kind == SpectrogramOverlayImage::ReadoutPlate) {
+                    readout = image.text;
+                    break;
+                }
+            }
+        }
+        const auto held = static_cast<int>(std::floor(grabbed * kColumnsPerSecond + 1e-6));
+        if (!readout.endsWith(shown[held % 3])) {
+            return QStringLiteral("%1 at %2, column %3 grabbed").arg(readout).arg(x).arg(held);
+        }
+        return QString();
+    };
+    for (double x = pressX - 11.3; x > pressX - 150.0; x -= 0.37) {
+        QCOMPARE(reads(x), QString());
+    }
+    for (double x = pressX - 150.0; x < pressX + 150.0; x += 0.29) {
+        QCOMPARE(reads(x), QString());
+    }
+    QVERIFY(item.detached());
+    sendMouse(item, QEvent::MouseButtonRelease, pressX + 150.0, Qt::MiddleButton, Qt::NoButton);
+}
+
+void SpectrogramFollowSmokeTest::panHeldAtAnEndOfTheTrackStaysThere_data() {
+    QTest::addColumn<bool>("end");
+    // The track's length estimated past its decoded end, which the view
+    // ends at, before the session's end is known.
+    QTest::addColumn<int>("estimatedPast");
+    QTest::addRow("start") << false << 0;
+    QTest::addRow("end") << true << 0;
+    QTest::addRow("decoded end short of the estimate") << true << 50;
+}
+
+// A pan held at an end of the track at a fractional zoom stays there, from
+// the end's whole column, as the pointer moves on past it: on the pixels of
+// the canvases' grid, it moved by a column back and forth with the pointer,
+// and left the track's last column out (#863).
+void SpectrogramFollowSmokeTest::panHeldAtAnEndOfTheTrackStaysThere() {
+    QFETCH(bool, end);
+    QFETCH(int, estimatedPast);
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0);
+    if (estimatedPast > 0) {
+        item.feedPrecomputedChunk(QByteArray(kBins * kColumns, '\x50'), kBins, 0, kColumns, 0,
+            kColumns + estimatedPast, kRate, kHop, true, true, 1, true, 2, 0, 2'048,
+            quint64(120) * kRate);
+        setTestPosition(item, 60.0, 1);
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.centeredColumnsLocked().end, kColumns + estimatedPast);
+    }
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.applyCanvasScaleLocked(1.25);
+        item.m_renderZoomLevel = 2.5;
+    }
+    frame(item);
+    const SpectrogramItem::CenteredView first = viewOf(item);
+    const qint64 window = first.right - first.left + 1;
+    // Further than the track either way.
+    const double far = end ? -20'000.0 : 20'000.0;
+    sendMouse(item, QEvent::MouseButtonPress, 200.0, Qt::MiddleButton, Qt::MiddleButton);
+    sendMouse(item, QEvent::MouseMove, 200.0 + far, Qt::NoButton, Qt::MiddleButton);
+    for (double x = 200.0 + far; std::abs(x - 200.0 - far) < 20.0; x += end ? -0.37 : 0.37) {
+        sendMouse(item, QEvent::MouseMove, x, Qt::NoButton, Qt::MiddleButton);
+        frame(item);
+        const SpectrogramItem::CenteredView view = viewOf(item);
+        QCOMPARE(view.left, end ? kColumns - window : 0);
+        QCOMPARE(view.right, end ? kColumns - 1 : window - 1);
+        QCOMPARE(view.drawX, 0.0);
+        QCOMPARE(view.canvasOffset, 0.0);
+    }
+    QVERIFY(item.detached());
+    sendMouse(item, QEvent::MouseButtonRelease, 200.0 + far, Qt::MiddleButton, Qt::NoButton);
+    if (end) {
+        // Anchored within a column past where the view ends: held there,
+        // and not a pixel left of it, at the decoded end too.
+        item.viewFollow()->detach(
+            (static_cast<double>(kColumns - window) + 0.4 + 0.5 * static_cast<double>(window))
+                / kColumnsPerSecond,
+            0.5);
+        frame(item);
+        const SpectrogramItem::CenteredView view = viewOf(item);
+        QCOMPARE(view.left, kColumns - window);
+        QCOMPARE(view.drawX, 0.0);
+    }
 }
 
 // A closed hand from the pan's drag distance to its release, over any lane,

@@ -238,10 +238,16 @@ OverlayOnScreen crosshairOnScreen(QSGNode *node);
 // Ends the item's zoom debounce, which sends its request to the backend.
 bool sendPendingBackendZoom(SpectrogramItem &item);
 
-// Rasterizes an item's canvas at once, as its worker would.
+// Rasterizes an item's canvas at once, as its worker would, from the
+// view's first column.
 void rebuildCanvasNow(
     SpectrogramItem &item, int width, int height,
     qint64 displayLeft, qint64 displayRight, bool rollingMode);
+
+// Moves the item's canvas to the view of a pan or of playback, which moves
+// by part of a pixel (SpectrogramItem::gridSubpixelOffset).
+bool advanceCanvasLocked(
+    SpectrogramItem &item, qint64 displayLeft, qint64 displayRight, bool rollingMode);
 
 // The item's canvas pixels from the view's start, unwrapped.
 QImage canvasInViewOrder(const SpectrogramItem &item);

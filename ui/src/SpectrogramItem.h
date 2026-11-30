@@ -149,6 +149,11 @@ struct SpectrogramRasterTarget {
     // Canvas pixels per display column: the zoom's logical pixels, times
     // the scale.
     double effectiveZoom{1.0};
+    // How far into its first pixel display column displayLeft starts, or
+    // where less than 0, how far left of it: a canvas that moves by part of
+    // a pixel has its pixels on one grid from column 0
+    // (SpectrogramItem::CenteredView::canvasOffset).
+    double subpixelOffset{0.0};
     double columnsPerSecond{0.0};
     qint64 epoch{0};
     quint64 trackToken{0};
@@ -213,7 +218,10 @@ struct SpectrogramRasterJob {
     quint64 serial{0};
     SpectrogramRasterTarget target;
     SpectrogramRingStorage ring;
-    // The slot of display column target.displayLeft + i, or -1 without it.
+    // The slot of display column firstSlotColumn + i, or -1 without it:
+    // from the column the first pixel starts in, which is left of
+    // target.displayLeft when that column starts into the pixel.
+    qint64 firstSlotColumn{0};
     std::vector<int> columnSlots;
     // The columns of each copy of the canvas to make for upload: the scene
     // graph's texture tiles, or 0 for one copy of all of it.
@@ -283,6 +291,7 @@ struct SpectrogramRasterResult {
     int tileWidth{0};
     int drawPixels{0};
     // The job's slots, which tell the columns it had to draw without.
+    qint64 firstSlotColumn{0};
     std::vector<int> columnSlots;
     // Of a reserve: its longest run of pixels that have data.
     int coveredFirst{0};
@@ -698,6 +707,11 @@ private:
         qint64 left{0};
         qint64 right{-1};
         bool decodedTailLooksFinal{false};
+        // A view the user moved, on the whole pixels of the canvases' grid
+        // its anchor puts it on rather than held at an end of the track,
+        // and where its column `left` starts, 0 or left of it.
+        bool placed{false};
+        double drawX{0.0};
     };
     static CenteredDisplayRange centeredDisplayRange(
         qint64 nowCol,
@@ -717,6 +731,14 @@ private:
         bool scrolls{false};
         // Where display column `left` starts, in canvas pixels.
         double drawX{0.0};
+        // How far into its canvas's first pixel column `left` starts, on
+        // the canvases' grid (gridSubpixelOffset) in a view that moves by
+        // part of a pixel, so that its canvas moves with it by whole pixels:
+        // in one that scrolls, from the pixel the column starts in, and in
+        // one the user moved, from its first pixel on screen, which it
+        // starts left of (drawX, 0 or less). 0 in one that stays still from
+        // its first column, as at an end of the track.
+        double canvasOffset{0.0};
     };
     // The track's columns as a centered view reckons them: the session's
     // end once it is known, where the decoder's views end too, and else
@@ -732,14 +754,16 @@ private:
     CenteredColumns centeredColumnsLocked() const;
     // centeredDisplayRange of a view placed as `follow` places it with the
     // playhead at `positionSeconds`: around the playhead, where the user
-    // moved it, or gliding back from there; see SpectrogramViewFollow.
+    // moved it, or gliding back from there; see SpectrogramViewFollow. A
+    // view the user moved is on whole pixels of `canvasZoom`.
     static CenteredDisplayRange followedDisplayRange(
         const SpectrogramViewFollow::Snapshot &follow,
         double positionSeconds,
         int visibleWindowCols,
         qint64 maxColCount,
         qint64 estimateCount,
-        double columnsPerSecond);
+        double columnsPerSecond,
+        double canvasZoom);
     SpectrogramViewFollow::Snapshot followSnapshotLocked() const;
     // How a centered view is placed with the playhead at positionSeconds;
     // a rolling one follows the playhead.
@@ -770,6 +794,12 @@ private:
         double columnsPerSecond{0.0};
         double canvasZoom{1.0};
         qint64 estimateCount{0};
+        // Where column `left` starts, in canvas pixels: left of 0 in a view
+        // the user moved (CenteredView::drawX), or else 0.
+        double drawX{0.0};
+        // The furthest left it goes, as the view is held at the track's
+        // end: its estimate, or the decoded end once that looks final.
+        qint64 lastLeft{0};
     };
     RequestedView requestedViewLocked(double positionSeconds) const;
     // Tells the view's follow of the view's width, the track's length and
@@ -928,14 +958,24 @@ private:
     // Forgets the successor's columns kept, as a clear of the columns would
     // have removed them.
     void dropCenteredSuccessorLocked();
+    // How far into its first pixel column displayLeft starts on the one
+    // grid of pixels from display column 0 that a canvas at canvasZoom has
+    // when it moves by part of a pixel: such a canvas moves by whole
+    // pixels, and one rasterized for its view has its pixels there too.
+    // From the view's first column, a rasterization drew every column of a
+    // fractional zoom up to a device pixel off the canvas it replaced
+    // (#863).
+    static double gridSubpixelOffset(qint64 displayLeft, double canvasZoom);
     // At canvasZoom pixels a column, or else the canvas's zoom, of the
     // ring's columns from heldLeft to heldRight; any others are missing.
+    // Column displayLeft starts `subpixelOffset` into the first pixel.
     std::shared_ptr<SpectrogramRasterJob> makeRasterJobLocked(
         int width,
         int height,
         qint64 displayLeft,
         qint64 displayRight,
         bool rollingMode,
+        double subpixelOffset,
         double canvasZoom = 0.0,
         qint64 heldLeft = std::numeric_limits<qint64>::min(),
         qint64 heldRight = std::numeric_limits<qint64>::max());
@@ -947,7 +987,8 @@ private:
         int height,
         qint64 displayLeft,
         qint64 displayRight,
-        bool rollingMode);
+        bool rollingMode,
+        double subpixelOffset);
     bool pendingRasterOutdatedLocked(
         int width,
         int height,
@@ -1000,17 +1041,22 @@ private:
         double columnsPerSecond) const;
     int maxSyncAppendPixelsLocked(
         int canvasWidth, double canvasZoom, std::chrono::steady_clock::time_point now) const;
+    // The canvas moved on to a view, its column displayLeft
+    // `subpixelOffset` into its first pixel, where that keeps its pixels
+    // on whole pixels: the pixels it uncovers drawn, the rest kept.
     bool advancePrecomputedCanvasLocked(
         qint64 displayLeft,
         qint64 displayRight,
         bool rollingMode,
-        std::chrono::steady_clock::time_point now);
+        std::chrono::steady_clock::time_point now,
+        double subpixelOffset);
     // A centered canvas moved back to a view that starts left of it, as a
     // pan back moves it: the pixels it uncovers drawn, the rest kept.
     bool retreatPrecomputedCanvasLocked(
         qint64 displayLeft,
         qint64 displayRight,
-        std::chrono::steady_clock::time_point now);
+        std::chrono::steady_clock::time_point now,
+        double subpixelOffset);
     void drawPrecomputedColumnAtLocked(
         int x,
         qint64 displayIndex,
@@ -1166,6 +1212,8 @@ private:
         // The columns of the track, and a second, at the requested zoom.
         qint64 estimateCount{0};
         double columnsPerSecond{0.0};
+        // As RequestedView::lastLeft.
+        qint64 lastLeft{0};
     };
     // The time a zoom preview scales the canvas about: the playhead, or the
     // anchor of a view the user moved.
@@ -1528,8 +1576,9 @@ private:
     qint64 m_precomputedCanvasDisplayRight{-1};
     bool m_precomputedCanvasRolling{false};
     bool m_precomputedCanvasDirty{true};
-    // How far the canvas has scrolled past its first display column, in
-    // part of a canvas pixel: its pixel x starts at x minus this.
+    // How far into its first pixel the canvas's first display column
+    // starts, or where less than 0, how far left of it: its pixel x starts
+    // at x minus this.
     double m_precomputedCanvasSubpixelOffset{0.0};
     // The display range's right end the canvas was drawn for, which its
     // last pixels may not reach.
