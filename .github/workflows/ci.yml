@@ -335,7 +335,8 @@ jobs:
             echo "CCACHE_DIR=$HOME/.cache/ccache"
             echo "CCACHE_MAXSIZE=1G"
           } >> "$GITHUB_ENV"
-          cmake -S ui -B ui/build -G Ninja \
+          # Fails on a CMake warning, as the build fails on a compiler's.
+          ./scripts/cmake-configure.sh -S ui -B ui/build -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
             -DFERROUS_ENABLE_PROFILE_LOGS=${{ matrix.profile_logs }} \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache

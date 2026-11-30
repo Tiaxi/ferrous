@@ -555,7 +555,7 @@ if(BUILD_TESTING)
     # The other repository scripts, run on scratch copies and stand-in
     # commands.
     foreach(_script_test IN ITEMS
-            build-slot bump-version collect-release-assets extract-messages
+            build-slot bump-version cmake-configure collect-release-assets extract-messages
             install-rpm run-ui-cleanup stress-tests)
         add_test(NAME ferrous_script_${_script_test}
             COMMAND "${FERROUS_BASH}" "${FERROUS_ROOT_DIR}/scripts/tests/${_script_test}-test.sh"
@@ -1022,6 +1022,9 @@ if(BUILD_TESTING)
         Qt6::Test
     )
     ferrous_enable_strict_warnings(ferrous_global_menu_tests)
+    # As the other tests: KF6's QML modules are shared, so the import scan
+    # finds no static plugin targets to link, and warns for each.
+    set_target_properties(ferrous_global_menu_tests PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
     add_test(NAME ferrous_global_menu_tests COMMAND ferrous_global_menu_tests)
     set_tests_properties(ferrous_global_menu_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
