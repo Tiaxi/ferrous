@@ -3745,7 +3745,7 @@ void UiMenusTest::checkGlobalMenuHasTheWindowsMenus(QQuickWindow *window) {
                              == (heading ? QUrl() : QQmlProperty::read(item, QStringLiteral("icon.source")).toUrl()),
                          where.constData());
                 auto *action = qvariant_cast<QObject *>(item->property("action"));
-                const QString shortcut = action != nullptr ? shortcutText(action->property("shortcut")) : QString();
+                const QString shortcut = action != nullptr ? shortcutText(shownShortcut(action)) : QString();
                 QVERIFY2(shortcutText(native->property("shortcut")) == shortcut, where.constData());
                 // The window's radios are radios: one exclusive group a menu.
                 auto *indicator = qvariant_cast<QQuickItem *>(item->property("indicator"));

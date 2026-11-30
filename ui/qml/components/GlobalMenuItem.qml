@@ -35,8 +35,11 @@ Platform.MenuItem {
     enabled: root.sourceIsItem && !root.sourceIsHeading && root.source.enabled
     checkable: root.sourceIsItem && root.source.checkable
     checked: root.sourceCheck()
-    shortcut: root.sourceAction !== null && root.sourceAction.shortcut !== undefined
-        ? root.sourceAction.shortcut
+    // A ShortcutAction's first binding, as its window item shows it, or a
+    // plain action's own.
+    shortcut: root.sourceAction === null ? ""
+        : root.sourceAction.primaryKeyBinding !== undefined ? root.sourceAction.primaryKeyBinding
+        : root.sourceAction.shortcut !== undefined ? root.sourceAction.shortcut
         : ""
 
     function sourceCheck() {

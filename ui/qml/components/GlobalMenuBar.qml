@@ -16,10 +16,10 @@ import Qt.labs.platform as Platform
 // one takes the menus (Main.qml).
 //
 // Its items show their shortcuts in the native menu, but must not take the
-// keys: the window's actions do. A native item takes its shortcut in the
-// window that its QObject parents lead to; the main window makes this menu
-// bar with no parent, so the items' shortcuts are in no window and never
-// match. Under the window, each key would have two owners, and Qt would
+// keys: the window's shortcuts do (WindowShortcuts). A native item takes
+// its shortcut in the window that its QObject parents lead to; the main
+// window makes this menu bar with no parent, so the items' shortcuts are
+// in no window and never match. Under the window, each key would have two owners, and Qt would
 // trigger neither.
 Platform.MenuBar {
     id: root
