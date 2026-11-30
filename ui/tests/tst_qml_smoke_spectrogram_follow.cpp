@@ -78,6 +78,8 @@ private slots:
     void panDrawsEachColumnWhereARasterizationOfTheViewDoes();
     void panReadsTheLevelOfTheColumnGrabbed_data();
     void panReadsTheLevelOfTheColumnGrabbed();
+    void panHeldAtAnEndOfTheTrackStaysThere_data();
+    void panHeldAtAnEndOfTheTrackStaysThere();
 };
 
 namespace {
@@ -3181,12 +3183,17 @@ void SpectrogramFollowSmokeTest::panDrawsEachColumnWhereARasterizationOfTheViewD
     QTest::addRow("1x at a scale of 1.5") << 1.0 << 1.5;
     QTest::addRow("1.7x at a scale of 1.5") << 1.7 << 1.5;
     QTest::addRow("0.7x at a scale of 1.25") << 0.7 << 1.25;
+    // Pixels that start a hair from a column's start, reckoned from one
+    // view's first column or another's.
+    QTest::addRow("0.8x") << 0.8 << 1.0;
+    QTest::addRow("0.4x") << 0.4 << 1.0;
 }
 
 // Through a pan at a zoom of part of a device pixel to a column, the canvas
 // that moves with it shows on every device pixel what a rasterization of
 // the view shows there, on whole device pixels, and its columns move by
-// whole device pixels, unchanged. A canvas moved by part of a pixel was
+// whole device pixels, unchanged, to the view's right edge. A canvas moved
+// by part of a pixel was
 // drawn that part of a pixel off its device pixels, and a rasterization
 // drew from the view's first column: nearly every device pixel showed
 // another column, or another blend of two, than either did (#863).
@@ -3250,12 +3257,16 @@ void SpectrogramFollowSmokeTest::panDrawsEachColumnWhereARasterizationOfTheViewD
         for (const auto &[x, texture] : SpectrogramItem::canvasTextures(node)) {
             bandX.insert(texture, x);
         }
+        // The canvas's spans, and the newest column's past its end.
+        QVector<const QSGSimpleTextureNode *> spans;
         QSGNode *tiles = node->childAtIndex(1);
         for (int i = 0; i < tiles->childCount(); ++i) {
-            const double left =
-                static_cast<const QSGSimpleTextureNode *>(tiles->childAtIndex(i))->rect().left()
-                * scale;
-            if (std::abs(left - std::round(left)) > 1e-6) {
+            spans.push_back(static_cast<const QSGSimpleTextureNode *>(tiles->childAtIndex(i)));
+        }
+        spans.push_back(static_cast<const QSGSimpleTextureNode *>(node->childAtIndex(2)));
+        for (const QSGSimpleTextureNode *span : std::as_const(spans)) {
+            const double left = span->rect().left() * scale;
+            if (!span->rect().isEmpty() && std::abs(left - std::round(left)) > 1e-6) {
                 return QVector<QRgb>();
             }
         }
@@ -3263,8 +3274,8 @@ void SpectrogramFollowSmokeTest::panDrawsEachColumnWhereARasterizationOfTheViewD
         QVector<QRgb> colors(devicePixels, 0);
         for (int px = 0; px < devicePixels; ++px) {
             const double at = (px + 0.5) / scale;
-            for (int i = 0; i < tiles->childCount() && colors[px] == 0; ++i) {
-                const auto *span = static_cast<const QSGSimpleTextureNode *>(tiles->childAtIndex(i));
+            for (int i = 0; i < spans.size() && colors[px] == 0; ++i) {
+                const QSGSimpleTextureNode *span = spans[i];
                 const QRectF rect = span->rect();
                 if (!bandX.contains(span->texture()) || rect.isEmpty()
                     || at < rect.left() || at >= rect.right()) {
@@ -3280,21 +3291,14 @@ void SpectrogramFollowSmokeTest::panDrawsEachColumnWhereARasterizationOfTheViewD
         }
         return colors;
     };
-    // The canvas pixel of the view's first device pixel, counted from the
-    // track's first column: a view that scrolls is on the pixel it reached.
+    // The pixel of the view's first device pixel, of the canvases' grid
+    // from the track's first column.
     const auto firstPixel = [&panned, canvasZoom]() {
         const SpectrogramItem::CenteredView view = viewOf(panned);
-        const double first = std::floor(static_cast<double>(view.left) * canvasZoom + 1e-9);
-        const double canvasX = view.drawX - view.canvasOffset;
-        return static_cast<qint64>(first)
-            - static_cast<qint64>(view.scrolls ? std::ceil(canvasX - 1e-6) : std::round(canvasX));
+        return std::llround(static_cast<double>(view.left) * canvasZoom - view.drawX);
     };
-    QVector<QRgb> before = shown(panned, pannedNode);
-    qint64 beforePixel = firstPixel();
-    QVERIFY(!before.isEmpty());
-    // The pixels of the newest column, at the right edge, and the one left
-    // of the view's first column are not those of any one canvas pixel.
-    const int margin = static_cast<int>(std::ceil(canvasZoom)) + 2;
+    QVector<QRgb> before;
+    qint64 beforePixel = 0;
     sendMouse(panned, QEvent::MouseButtonPress, 200.0, Qt::MiddleButton, Qt::MiddleButton);
     const auto step = [&](double x) {
         sendMouse(panned, QEvent::MouseMove, x, Qt::NoButton, Qt::MiddleButton);
@@ -3331,9 +3335,9 @@ void SpectrogramFollowSmokeTest::panDrawsEachColumnWhereARasterizationOfTheViewD
         // Every column moved by the same whole device pixels.
         const qint64 pixel = firstPixel();
         const auto by = static_cast<int>(pixel - beforePixel);
-        for (int px = margin; px < devicePixels - margin; ++px) {
+        for (int px = 0; px < devicePixels && !before.isEmpty(); ++px) {
             const int was = px + by;
-            if (was >= margin && was < devicePixels - margin && moved[px] != before[was]) {
+            if (was >= 0 && was < devicePixels && moved[px] != before[was]) {
                 return QStringLiteral("at %1 device pixel %2 shows %3, %4 before it moved by %5")
                     .arg(x).arg(px).arg(moved[px], 0, 16).arg(before[was], 0, 16).arg(by);
             }
@@ -3437,6 +3441,46 @@ void SpectrogramFollowSmokeTest::panReadsTheLevelOfTheColumnGrabbed() {
     }
     QVERIFY(item.detached());
     sendMouse(item, QEvent::MouseButtonRelease, pressX + 150.0, Qt::MiddleButton, Qt::NoButton);
+}
+
+void SpectrogramFollowSmokeTest::panHeldAtAnEndOfTheTrackStaysThere_data() {
+    QTest::addColumn<bool>("end");
+    QTest::addRow("start") << false;
+    QTest::addRow("end") << true;
+}
+
+// A pan held at an end of the track at a fractional zoom stays there, from
+// the end's whole column, as the pointer moves on past it: on the pixels of
+// the canvases' grid, it moved by a column back and forth with the pointer,
+// and left the track's last column out (#863).
+void SpectrogramFollowSmokeTest::panHeldAtAnEndOfTheTrackStaysThere() {
+    QFETCH(bool, end);
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.applyCanvasScaleLocked(1.25);
+        item.m_renderZoomLevel = 2.5;
+    }
+    frame(item);
+    const SpectrogramItem::CenteredView first = viewOf(item);
+    const qint64 window = first.right - first.left + 1;
+    // Further than the track either way.
+    const double far = end ? -20'000.0 : 20'000.0;
+    sendMouse(item, QEvent::MouseButtonPress, 200.0, Qt::MiddleButton, Qt::MiddleButton);
+    sendMouse(item, QEvent::MouseMove, 200.0 + far, Qt::NoButton, Qt::MiddleButton);
+    for (double x = 200.0 + far; std::abs(x - 200.0 - far) < 20.0; x += end ? -0.37 : 0.37) {
+        sendMouse(item, QEvent::MouseMove, x, Qt::NoButton, Qt::MiddleButton);
+        frame(item);
+        const SpectrogramItem::CenteredView view = viewOf(item);
+        QCOMPARE(view.left, end ? kColumns - window : 0);
+        QCOMPARE(view.right, end ? kColumns - 1 : window - 1);
+        QCOMPARE(view.drawX, 0.0);
+        QCOMPARE(view.canvasOffset, 0.0);
+    }
+    QVERIFY(item.detached());
+    sendMouse(item, QEvent::MouseButtonRelease, 200.0 + far, Qt::MiddleButton, Qt::NoButton);
 }
 
 // A closed hand from the pan's drag distance to its release, over any lane,

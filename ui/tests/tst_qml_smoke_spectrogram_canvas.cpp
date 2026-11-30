@@ -92,6 +92,7 @@ private slots:
     void spectrogramRollingCanvasHandsOffToSteadyScrollIncrementally();
     void spectrogramRollingCanvasAdvancesIncrementallyAtFractionalZoom();
     void spectrogramCenteredLateFillUsesCircularCanvasOffset();
+    void spectrogramLateFillDrawsTheColumnBeforeTheViewInItsFirstPixel();
     void spectrogramPeakHoldRebuildUsesMaxNotNearest();
     void spectrogramZoomFillClearsWhenDecoderReachesTail();
     void spectrogramSyntheticClearPreservesCanvasDuringSeek();
@@ -3648,6 +3649,50 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredLateFillUsesCircularCanvasOf
     // Logical x=91 maps to physical x=(canvasStart 10 + 91) % 100 = 1.
     // Painting x=91 directly leaves the visible gap permanently black.
     QVERIFY(item.m_canvas.pixel(1, 5) != kSpectrogramNoColumn);
+}
+
+// A column that arrives late is drawn into the canvas's first pixel too,
+// which starts in the column before the view's first when the canvas has
+// moved by part of a pixel, as a rasterization of the view draws it. Only
+// the view's own columns were drawn in, and the first pixel kept a column
+// missing (#863).
+void SpectrogramCanvasSmokeTest::spectrogramLateFillDrawsTheColumnBeforeTheViewInItsFirstPixel() {
+    SpectrogramItem item;
+    item.setWidth(100);
+    item.setHeight(10);
+    item.setDisplayMode(1);
+    constexpr int bins = 4;
+    constexpr quint64 token = 1;
+    // Columns 101 on; column 100 comes late, brighter.
+    item.feedPrecomputedChunk(QByteArray(300 * bins, '\x60'), bins, 0, 300, 101, 1000,
+        48000, 1024, false, true, token);
+    qint64 right = 0;
+    double offset = 0.0;
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.m_canvasScale = 1.25;
+        item.m_binsPerColumn = bins;
+        const int width = item.canvasWidthLocked();
+        item.ensureMapping(10);
+        const double zoom = item.canvasZoomLocked();
+        QCOMPARE(zoom, 1.25);
+        // Its first pixel starts a quarter of a pixel into column 100.
+        offset = SpectrogramItem::gridSubpixelOffset(101, zoom);
+        QCOMPARE(offset, 0.25);
+        right = 101 + static_cast<qint64>(std::ceil(width / zoom)) - 1;
+        const auto job = item.makeRasterJobLocked(width, 10, 101, right, false, offset);
+        QVERIFY(job);
+        QVERIFY(item.installRasterResultLocked(*SpectrogramItem::rasterize(*job)));
+    }
+    const QRgb before = canvasInViewOrder(item).pixel(0, 5);
+    item.feedPrecomputedChunk(QByteArray(bins, '\x90'), bins, 0, 1, 100, 1000,
+        48000, 1024, false, false, token);
+    QMutexLocker lock(&item.m_stateMutex);
+    const auto job = item.makeRasterJobLocked(item.m_canvas.width(), 10, 101, right, false, offset);
+    QVERIFY(job);
+    const QImage fresh = SpectrogramItem::rasterize(*job)->canvas;
+    QVERIFY(fresh.pixel(0, 5) != before);
+    QCOMPARE(canvasInViewOrder(item).pixel(0, 5), fresh.pixel(0, 5));
 }
 
 void SpectrogramCanvasSmokeTest::spectrogramPeakHoldRebuildUsesMaxNotNearest() {

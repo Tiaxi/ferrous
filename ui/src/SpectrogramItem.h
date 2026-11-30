@@ -149,9 +149,10 @@ struct SpectrogramRasterTarget {
     // Canvas pixels per display column: the zoom's logical pixels, times
     // the scale.
     double effectiveZoom{1.0};
-    // How far into its first pixel display column displayLeft starts: a
-    // canvas that moves by part of a pixel has its pixels on one grid
-    // from column 0 (SpectrogramItem::gridSubpixelOffset).
+    // How far into its first pixel display column displayLeft starts, or
+    // where less than 0, how far left of it: a canvas that moves by part of
+    // a pixel has its pixels on one grid from column 0
+    // (SpectrogramItem::CenteredView::canvasOffset).
     double subpixelOffset{0.0};
     double columnsPerSecond{0.0};
     qint64 epoch{0};
@@ -725,11 +726,13 @@ private:
         bool scrolls{false};
         // Where display column `left` starts, in canvas pixels.
         double drawX{0.0};
-        // How far into its canvas's first pixel column `left` starts: on the
-        // canvases' grid (gridSubpixelOffset) in a view that moves by part
-        // of a pixel, as one that scrolls or that the user moved does, so
-        // that its canvas moves with it by whole pixels, and 0 in one that
-        // stays still from its first column, as at an end of the track.
+        // How far into its canvas's first pixel column `left` starts, on
+        // the canvases' grid (gridSubpixelOffset) in a view that moves by
+        // part of a pixel, so that its canvas moves with it by whole pixels:
+        // in one that scrolls, from the pixel the column starts in, and in
+        // one the user moved, from its first pixel on screen, which it
+        // starts left of (drawX, 0 or less). 0 in one that stays still from
+        // its first column, as at an end of the track.
         double canvasOffset{0.0};
     };
     // The track's columns as a centered view reckons them: the session's
@@ -1563,8 +1566,9 @@ private:
     qint64 m_precomputedCanvasDisplayRight{-1};
     bool m_precomputedCanvasRolling{false};
     bool m_precomputedCanvasDirty{true};
-    // How far the canvas has scrolled past its first display column, in
-    // part of a canvas pixel: its pixel x starts at x minus this.
+    // How far into its first pixel the canvas's first display column
+    // starts, or where less than 0, how far left of it: its pixel x starts
+    // at x minus this.
     double m_precomputedCanvasSubpixelOffset{0.0};
     // The display range's right end the canvas was drawn for, which its
     // last pixels may not reach.
