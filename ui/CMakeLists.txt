@@ -341,12 +341,23 @@ qt_add_qml_module(ferrous_ui_qml
         qml/panes/SpectrogramPane.qml
         qml/panes/StatusBar.qml
         qml/panes/TransportBar.qml
+        qml/preferences/DbRangeRow.qml
+        qml/preferences/FormMeasures.qml
+        qml/preferences/GainSpinBox.qml
+        qml/preferences/GeneralMeasure.qml
         qml/preferences/GeneralPage.qml
         qml/preferences/LastFmPage.qml
         qml/preferences/LibraryPage.qml
+        qml/preferences/MeasureCheckBox.qml
+        qml/preferences/MeasureProbes.qml
+        qml/preferences/MeasureRow.qml
+        qml/preferences/PageMeasure.qml
+        qml/preferences/PlaybackMeasure.qml
         qml/preferences/PlaybackPage.qml
         qml/preferences/PreferencesForm.qml
         qml/preferences/PreferencesPage.qml
+        qml/preferences/PreferencesPageSlot.qml
+        qml/preferences/VisualizationMeasure.qml
         qml/preferences/VisualizationPage.qml
         qml/viewers/AlbumArtSurface.qml
         qml/viewers/AlbumArtViewerShell.qml

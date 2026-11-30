@@ -91,11 +91,11 @@ void WindowSmokeTest::loadsMainQmlWithFallbackBridge() {
              "Application content must start below the menu bar");
 
     // The preference pages are made when the dialog first opens, not with
-    // the window, and stay once made.
+    // the window, each as it first shows, and stay once made.
     QObject *preferencesDialog = root->findChild<QObject *>(QStringLiteral("preferencesDialog"));
     QVERIFY(preferencesDialog != nullptr);
     QVERIFY(root->findChild<QObject *>(QStringLiteral("preferencesPages")) == nullptr);
-    QVERIFY(QMetaObject::invokeMethod(preferencesDialog, "open"));
+    QVERIFY(QMetaObject::invokeMethod(preferencesDialog, "openPage", Q_ARG(QVariant, 2)));
     QObject *preventDisplaySleepCheckBox = root->findChild<QObject *>(
         QStringLiteral("preventDisplaySleepInFullscreenCheckBox"));
     QVERIFY(preventDisplaySleepCheckBox != nullptr);
