@@ -80,10 +80,23 @@ Components.DialogWindow {
     // size of their own, which it keeps from then on.
     sizesOnEachOpen: !root._userSized
 
+    // The form's spacing: between a section's rows, and between a label
+    // and its value. With a larger font, more, up to twice the default
+    // font's (4 and 8 px kept 24 pt rows and columns too close to read
+    // apart, and the default font's stay as they were).
+    readonly property real rowSpacing: Math.min(2 * Kirigami.Units.smallSpacing,
+        root.uiPalette.scaledSize(Kirigami.Units.smallSpacing))
+    readonly property real labelSpacing: Math.min(2 * Kirigami.Units.largeSpacing,
+        root.uiPalette.scaledSize(Kirigami.Units.largeSpacing))
+
     // The size it last opened at, and whether it had another as it opened
     // again: the user's.
     property size _givenSize: Qt.size(0, 0)
     property bool _userSized: false
+    // Whether it has the size it opened at, its kind's, which the user has
+    // not changed.
+    readonly property bool atOpeningSize: root.visible && !root._userSized
+        && root.width === root._givenSize.width && root.height === root._givenSize.height
 
     onClosed: root.propertiesApi.close()
     onVisibleChanged: {
@@ -320,21 +333,22 @@ Components.DialogWindow {
                     : { id: "noEmbeddedArt", note: true, value: I18n.i18nc("@info", "The file has no pictures.") }]
             })
         }
-        let libraryText
-        if (d.inLibrary === true) {
-            libraryText = I18n.i18nc("@info %1 is a library folder", "In the library folder %1", d.libraryFolder || "")
-        } else if (d.inLibrary === false) {
-            libraryText = I18n.i18nc("@info", "Not in the library")
-        } else {
-            libraryText = I18n.i18nc("@info %1 is why the library could not be read",
-                "Not known: %1", d.libraryError || "")
-        }
+        // In the library: the folder it is in, a path as Location's is,
+        // under a label that says what it is ("Library: In the library
+        // folder /…" said "library" twice before the one fact).
+        const libraryRow = d.inLibrary === true
+            ? { id: "inLibrary", label: I18n.i18nc("@label", "Library folder:"),
+                path: String(d.libraryFolder || ""), value: String(d.libraryFolder || "") }
+            : { id: "inLibrary", label: I18n.i18nc("@label", "Library:"),
+                value: d.inLibrary === false ? I18n.i18nc("@info", "Not in the library")
+                    : I18n.i18nc("@info %1 is why the library could not be read", "Not known: %1",
+                        d.libraryError || "") }
         const rowNumbers = queueRows.map(function(row) { return root.formatCount(row) })
         out.push({
             id: "library",
             title: I18n.i18nc("@title:group", "Library and Queue"),
             rows: [
-                { id: "inLibrary", label: I18n.i18nc("@label", "Library:"), value: libraryText },
+                libraryRow,
                 { id: "queueRows", label: I18n.i18nc("@label", "In the queue:"),
                   value: rowNumbers.length > 0
                     ? I18n.i18ncp("@info %2 is a list of row numbers", "Row %2", "Rows %2",
@@ -407,28 +421,41 @@ Components.DialogWindow {
             const formatRows = []
             for (let i = 0; i < d.formats.length; ++i) {
                 const format = d.formats[i]
+                // A list, with one separator: "FLAC, 24-bit, 48 kHz".
                 const parts = [String(format.format || I18n.i18nc("@info", "Unknown format"))]
-                const resolution = FormatUtils.formatBitDepthSampleRateText(format.bitDepth, format.sampleRateHz)
-                if (resolution.length > 0) {
-                    parts.push(resolution)
+                const bitDepth = Number(format.bitDepth)
+                if (isFinite(bitDepth) && bitDepth > 0) {
+                    parts.push(I18n.i18nc("@info bit depth", "%1-bit", Math.round(bitDepth)))
                 }
+                const sampleRate = FormatUtils.formatSampleRateText(format.sampleRateHz)
+                if (sampleRate.length > 0) {
+                    parts.push(sampleRate)
+                }
+                const formatText = parts.join(I18n.i18nc("@info list separator", ", "))
+                // Its tracks only beside another format's: one format's are
+                // the album's, which Tracks counts.
                 formatRows.push({ id: "format",
                     label: i === 0 ? I18n.i18ncp("@label the formats of the files", "Format:", "Formats:", d.formats.length) : "",
-                    value: I18n.i18ncp("@info %2 is a format, %1 its tracks", "%2: %1 track", "%2: %1 tracks",
-                        format.tracks, parts.join(" · ")) })
+                    value: d.formats.length > 1
+                        ? I18n.i18ncp("@info %2 is a format, %1 its tracks", "%2 (%1 track)", "%2 (%1 tracks)",
+                            format.tracks, formatText)
+                        : formatText })
             }
             const gained = Number(d.tracksWithAlbumGain) || 0
             const read = d.formats.reduce(function(sum, format) { return sum + (Number(format.tracks) || 0) }, 0)
-            // Of the files that could be read: one that could not may
-            // have a gain or not.
+            // How many tracks have one, as a count under its label. Of the
+            // files that could be read: one that could not may have a gain
+            // or not.
             const someUnread = (Number(d.unreadableCount) || 0) > 0
             formatRows.push({ id: "albumGain", label: I18n.i18nc("@label", "Album gain:"),
                 value: read === 0 ? ""
-                    : someUnread ? I18n.i18ncp("@info", "%1 of %2 readable tracks has one",
-                        "%1 of %2 readable tracks have one", gained, read)
-                    : gained === read ? I18n.i18nc("@info", "Every track has one")
-                    : gained === 0 ? I18n.i18nc("@info", "No track has one")
-                    : I18n.i18ncp("@info", "%1 of %2 tracks has one", "%1 of %2 tracks have one", gained, read) })
+                    : someUnread ? I18n.i18ncp("@info how many of the readable tracks have an album gain, %2 of %1",
+                        "%2 of %1 readable track", "%2 of %1 readable tracks", read, gained)
+                    : gained === read && read > 1
+                        ? I18n.i18ncp("@info every one of the tracks has an album gain", "All %1 track",
+                            "All %1 tracks", read)
+                    : I18n.i18ncp("@info how many of the tracks have an album gain, %2 of %1",
+                        "%2 of %1 track", "%2 of %1 tracks", read, gained) })
             out.push({ id: "formats", title: I18n.i18nc("@title:group", "Files"), rows: root.rows(formatRows) })
         }
 
@@ -501,6 +528,11 @@ Components.DialogWindow {
         rightPadding: 0
         topPadding: propertiesButtons.inset
         bottomPadding: 0
+        // The arrow, Page, Home and End keys scroll the content from the
+        // buttons too.
+        Keys.onPressed: function(event) {
+            propertiesScroll.scrollForKey(event)
+        }
         background: Item {
             Rectangle {
                 objectName: "propertiesFoldLine"
@@ -548,18 +580,72 @@ Components.DialogWindow {
         }
     }
 
-    ScrollView {
+    // Tab reaches it, and the arrow, Page, Home and End keys scroll what
+    // runs on below the buttons, as a mouse's wheel does.
+    Components.KeyScrollView {
         id: propertiesScroll
         objectName: "propertiesScroll"
+        // The frame it shows while it has the keyboard stands this far
+        // out from the content, which keeps its inset from the window's
+        // edges: on the text's edge, the frame ran into it.
+        readonly property real frameGap: Kirigami.Units.largeSpacing
         anchors.fill: parent
-        anchors.topMargin: root.contentPadding
-        anchors.leftMargin: root.contentPadding
+        anchors.topMargin: root.contentPadding - propertiesScroll.frameGap
+        anchors.leftMargin: root.contentPadding - propertiesScroll.frameGap
+        // The room for it, down to the rule over the buttons.
+        readonly property real room: Math.max(0, propertiesScroll.parent.height - propertiesScroll.anchors.topMargin)
         // Whether the content is taller than the room it has.
-        readonly property bool overflows: propertiesScroll.contentHeight > propertiesScroll.availableHeight
-        contentWidth: availableWidth
+        readonly property bool overflows: propertiesScroll.contentHeight > propertiesScroll.room
+        // The window's height is its kind's, chosen before the details are
+        // read, so the room may end inside a heading or a row: at 24 pt a
+        // track opened on ReplayGain's heading cut through under the
+        // sections over it, or on a tag's row cut through its letters.
+        // While the window has that height, the view ends instead over the
+        // first row the room would cut, or the heading over it with its
+        // first row, so it opens on whole rows; a size the user gives it,
+        // the view fills.
+        anchors.bottomMargin: root.atOpeningSize && propertiesScroll.overflows
+            ? propertiesScroll.room - propertiesScroll.wholeRowsHeight(propertiesScroll.room) : 0
+
+        // The height down to the first row that `room` would cut, or the
+        // heading over it with its first row, from the content's top.
+        function wholeRowsHeight(room) {
+            const items = propertiesContent.children
+            for (let i = 0; i < items.length; ++i) {
+                const item = items[i]
+                if (!item.visible || item.height <= 0) {
+                    continue
+                }
+                const top = propertiesContent.y + item.y
+                if (item.objectName.indexOf("propertiesSection_") !== 0) {
+                    if (top + item.height > room) {
+                        return top > propertiesContent.y ? Math.min(top, room) : room
+                    }
+                    continue
+                }
+                // A section: its heading goes with its first row.
+                let start = top
+                const rows = item.children
+                for (let r = 0; r < rows.length; ++r) {
+                    const row = rows[r]
+                    if (!row.visible || row.objectName.indexOf("propertiesRow_") !== 0) {
+                        continue
+                    }
+                    if (start === null) {
+                        start = top + row.y
+                    }
+                    if (top + row.y + row.height > room) {
+                        return start > propertiesContent.y ? Math.min(start, room) : room
+                    }
+                    start = null
+                }
+            }
+            return room
+        }
         // Room under the last row, so at the content's end it stands clear
         // of the rule over the buttons.
-        contentHeight: propertiesContent.implicitHeight + root.uiPalette.scaledSize(Kirigami.Units.largeSpacing)
+        contentHeight: propertiesContent.y + propertiesContent.implicitHeight
+            + root.uiPalette.scaledSize(Kirigami.Units.largeSpacing)
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         // The text keeps clear of the scroll bar, which shows at the
         // window's edge.
@@ -567,7 +653,9 @@ Components.DialogWindow {
 
         ColumnLayout {
             id: propertiesContent
-            width: propertiesScroll.availableWidth
+            x: propertiesScroll.frameGap
+            y: propertiesScroll.frameGap
+            width: propertiesScroll.availableWidth - propertiesScroll.frameGap
             // With the section headings' margin, 12 px between sections
             // with the default font, and more with a larger one: 12 px
             // between 44 px lines ran them together at 24 pt.
@@ -678,7 +766,7 @@ Components.DialogWindow {
                     required property var modelData
                     objectName: "propertiesSection_" + section.modelData.id
                     Layout.fillWidth: true
-                    spacing: Kirigami.Units.smallSpacing
+                    spacing: root.rowSpacing
 
                     Label {
                         objectName: "propertiesSectionTitle"
@@ -707,7 +795,7 @@ Components.DialogWindow {
                             // left empty before it.
                             readonly property bool note: !!propertyRow.modelData.note
                             Layout.fillWidth: true
-                            spacing: Kirigami.Units.largeSpacing
+                            spacing: root.labelSpacing
 
                             Label {
                                 objectName: "propertiesRowLabel"
@@ -786,19 +874,20 @@ Components.DialogWindow {
         }
     }
 
-    // The labels' column: as wide as the widest label of the sections.
+    // The labels' column: as wide as the widest label of the sections,
+    // between bounds that grow with the font as the labels do.
     Item {
         id: labelColumn
         visible: false
         width: {
-            let widest = Kirigami.Units.gridUnit * 5
+            let widest = root.uiPalette.gridUnit * 5
             for (let s = 0; s < root.sections.length; ++s) {
                 const rows = root.sections[s].rows
                 for (let r = 0; r < rows.length; ++r) {
                     widest = Math.max(widest, labelMetrics.advanceWidth(String(rows[r].label || "")))
                 }
             }
-            return Math.ceil(Math.min(widest, Kirigami.Units.gridUnit * 12))
+            return Math.ceil(Math.min(widest, root.uiPalette.gridUnit * 12))
         }
         FontMetrics {
             id: labelMetrics

@@ -719,8 +719,13 @@ private slots:
     void propertiesBreaksAPathOnlyBetweenNames();
     void propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons();
     void propertiesOpensAtTheHeightOfItsKind();
+    void propertiesScrollsFromTheKeyboard();
+    void propertiesOpensOnWholeRows_data();
+    void propertiesOpensOnWholeRows();
     void propertiesSetsItsHeaderApartAndItsSectionsByTheFont_data();
     void propertiesSetsItsHeaderApartAndItsSectionsByTheFont();
+    void propertiesSpacesItsRowsAndColumnsByTheFont_data();
+    void propertiesSpacesItsRowsAndColumnsByTheFont();
     void configureAndAboutAreWindowsOfTheirOwn();
     void configureLaysOutItsPages();
     void libraryFolderListLaysOutItsFolders();
@@ -1086,14 +1091,19 @@ void UiDialogsTest::propertiesShowsATracksFileAudioTagsAndPlace() {
     QVERIFY(rowValues(dialog, QStringLiteral("replayGain"), QStringLiteral("albumGain")).isEmpty());
     QCOMPARE(rowValue(dialog, QStringLiteral("art"), QStringLiteral("embeddedArt")), QStringLiteral("1"));
     QCOMPARE(rowLabel(dialog, QStringLiteral("art"), QStringLiteral("embeddedArt")), QStringLiteral("Pictures:"));
-    QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")),
-             QStringLiteral("In the library folder /fixture/music"));
+    // The library folder it is in, as a path under its own label.
+    QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")), QStringLiteral("/fixture/music"));
+    QCOMPARE(rowLabel(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")), QStringLiteral("Library folder:"));
     QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Rows 3, 17"));
 
     // The rows show, the sections' titles are headings, and Open Containing
     // Folder shows; no error shows.
     QQuickWindow *dialogWindow = windowOf(dialog);
     QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_replayGain")) != nullptr);
+    QQuickItem *libraryRow = visibleNamed(dialogWindow, QStringLiteral("propertiesRow_inLibrary"));
+    QVERIFY(libraryRow != nullptr);
+    QQuickItem *libraryPath = itemsNamed(libraryRow, QStringLiteral("propertiesPath")).value(0);
+    QVERIFY2(libraryPath != nullptr && libraryPath->isVisible(), "the library folder shows as a path, as Location");
     QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesOpenFolderButton")) != nullptr);
     QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesFailure")) == nullptr);
     QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesLoading")) == nullptr);
@@ -1140,6 +1150,7 @@ void UiDialogsTest::propertiesSaysWhyAFileCouldNotBeRead() {
     QCOMPARE(sectionIds(dialog), (QStringList{QStringLiteral("file"), QStringLiteral("library")}));
     QCOMPARE(rowValue(dialog, QStringLiteral("file"), QStringLiteral("path")), QStringLiteral("/fixture/music/gone.flac"));
     QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")), QStringLiteral("Not in the library"));
+    QCOMPARE(rowLabel(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")), QStringLiteral("Library:"));
     QQuickItem *failure = nullptr;
     QTRY_VERIFY((failure = visibleNamed(windowOf(dialog), QStringLiteral("propertiesFailure"))) != nullptr);
     QCOMPARE(failure->property("message").toString(),
@@ -1257,15 +1268,39 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
              QStringLiteral("2:30 (1 track of unknown length)"));
     QCOMPARE(rowValue(dialog, QStringLiteral("totals"), QStringLiteral("size")),
              QLocale().formattedDataSize(6000, 1, QLocale::DataSizeIecFormat));
+    // Each format a list with one separator, and its tracks beside the
+    // other format's.
     QCOMPARE(rowValues(dialog, QStringLiteral("formats"), QStringLiteral("format")),
-             (QStringList{QStringLiteral("FLAC · 16-bit / 44.1 kHz: 2 tracks"),
-                          QStringLiteral("WAV · 16-bit / 1 kHz: 1 track")}));
+             (QStringList{QStringLiteral("FLAC, 16-bit, 44.1 kHz (2 tracks)"),
+                          QStringLiteral("WAV, 16-bit, 1 kHz (1 track)")}));
     QCOMPARE(rowLabel(dialog, QStringLiteral("formats"), QStringLiteral("format")), QStringLiteral("Formats:"));
-    // Of the tracks read: the one that could not be read may have one.
+    // A count, of the tracks read: the one that could not be read may have one.
     QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")),
-             QStringLiteral("2 of 3 readable tracks have one"));
+             QStringLiteral("2 of 3 readable tracks"));
     QCOMPARE(rowValue(dialog, QStringLiteral("unreadable"), QStringLiteral("unreadable")),
              QStringLiteral("/fixture/music/A/One/x.flac"));
+    QVERIFY(closeProperties(main));
+
+    // One format, whose tracks are the album's, which Tracks counts; and
+    // the album gain's count, of none, of all and of some.
+    for (const auto &[gained, expected] : {std::pair{0, QStringLiteral("0 of 3 tracks")},
+                                           std::pair{3, QStringLiteral("All 3 tracks")},
+                                           std::pair{1, QStringLiteral("1 of 3 tracks")}}) {
+        answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals + QByteArrayLiteral(
+            R"j(,"formats":[{"format":"FLAC","sampleRateHz":48000,"bitDepth":24,"tracks":3}],"roots":[],)j"
+            R"j("tracksWithAlbumGain":)j") + QByteArray::number(gained) + QByteArrayLiteral("}"));
+        QVERIFY((dialog = openProperties(main, request(QStringLiteral("album"), QStringLiteral("One"), 1))) != nullptr);
+        QCOMPARE(rowValues(dialog, QStringLiteral("formats"), QStringLiteral("format")),
+                 QStringList{QStringLiteral("FLAC, 24-bit, 48 kHz")});
+        QCOMPARE(rowLabel(dialog, QStringLiteral("formats"), QStringLiteral("format")), QStringLiteral("Format:"));
+        QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")), expected);
+        QVERIFY(closeProperties(main));
+    }
+    answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals + QByteArrayLiteral(
+        R"j(,"formats":[{"format":"FLAC","sampleRateHz":48000,"bitDepth":24,"tracks":1}],"roots":[],)j"
+        R"j("tracksWithAlbumGain":1})j"));
+    QVERIFY((dialog = openProperties(main, request(QStringLiteral("album"), QStringLiteral("One"), 1))) != nullptr);
+    QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")), QStringLiteral("1 of 1 track"));
     QVERIFY(closeProperties(main));
 
     answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals
@@ -1845,6 +1880,191 @@ void UiDialogsTest::propertiesOpensAtTheHeightOfItsKind() {
     QVERIFY(closeProperties(main));
 }
 
+// What runs on below the buttons scrolls from the keyboard: Tab reaches
+// the view, which shows it has the keyboard, and the arrow, Page, Home and
+// End keys scroll it, from the view and from the buttons (a plain
+// ScrollView took no key, so only a mouse could scroll it).
+void UiDialogsTest::propertiesScrollsFromTheKeyboard() {
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    answerProperties(main, trackPropertiesJson());
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    QVERIFY(QTest::qWaitForWindowActive(dialogWindow));
+    dialogWindow->resize(dialogWindow->width(), dialogWindow->minimumHeight());
+    QTRY_COMPARE(dialogWindow->height(), dialogWindow->minimumHeight());
+    QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
+    QVERIFY(scroll != nullptr);
+    auto *view = qvariant_cast<QQuickItem *>(scroll->property("contentItem"));
+    QVERIFY(view != nullptr);
+    QTRY_VERIFY(!layoutPendingUnder(scroll) && view->property("contentHeight").toReal() > view->height() + 100);
+    const auto contentY = [view]() { return view->property("contentY").toReal(); };
+    const auto end = [view]() { return view->property("contentHeight").toReal() - view->height(); };
+
+    // Tab reaches the view, which shows it has the keyboard.
+    QQuickItem *frame = itemsNamed(scroll, QStringLiteral("keyScrollViewFrame")).value(0);
+    QVERIFY(frame != nullptr);
+    for (int tab = 0; tab < 4 && !scroll->hasActiveFocus(); ++tab) {
+        QTest::keyClick(dialogWindow, Qt::Key_Tab);
+    }
+    QTRY_VERIFY2(scroll->hasActiveFocus(), qPrintable(describe(dialogWindow->activeFocusItem())));
+    QVERIFY(scroll->property("framed").toBool());
+    QCOMPARE(contentY(), 0.0);
+    QTest::keyClick(dialogWindow, Qt::Key_Down);
+    QTRY_VERIFY(contentY() > 0);
+    QTest::keyClick(dialogWindow, Qt::Key_End);
+    QTRY_COMPARE(contentY(), end());
+    QTest::keyClick(dialogWindow, Qt::Key_Home);
+    QTRY_COMPARE(contentY(), 0.0);
+    QTest::keyClick(dialogWindow, Qt::Key_PageDown);
+    QTRY_VERIFY(contentY() > view->height() / 2);
+    QTest::keyClick(dialogWindow, Qt::Key_PageUp);
+    QTRY_COMPARE(contentY(), 0.0);
+
+    // From the buttons too, which keep the keyboard.
+    for (const QString &name : {QStringLiteral("propertiesCloseButton"), QStringLiteral("propertiesOpenFolderButton")}) {
+        QQuickItem *button = visibleNamed(dialogWindow, name);
+        QVERIFY2(button != nullptr, qPrintable(name));
+        button->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY2(button->hasActiveFocus(), qPrintable(name));
+        QTest::keyClick(dialogWindow, Qt::Key_End);
+        QTRY_COMPARE(contentY(), end());
+        QTest::keyClick(dialogWindow, Qt::Key_Up);
+        QTRY_VERIFY2(contentY() < end(), qPrintable(name));
+        QTest::keyClick(dialogWindow, Qt::Key_Home);
+        QTRY_COMPARE(contentY(), 0.0);
+        QVERIFY2(button->hasActiveFocus(), qPrintable(name));
+        QVERIFY(!scroll->property("framed").toBool());
+    }
+    QVERIFY(closeProperties(main));
+}
+
+void UiDialogsTest::propertiesOpensOnWholeRows_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("default font") << qreal(0);
+    QTest::newRow("24 pt") << qreal(24);
+}
+
+namespace {
+
+// What of Properties' content its view cuts at its bottom as it shows: a
+// heading or a row the bottom runs through, or a heading that shows with
+// none of its rows; empty if none.
+QString propertiesFoldFault(QQuickItem *scroll) {
+    const qreal bottom = sceneRect(scroll).bottom();
+    const auto cut = [bottom](QQuickItem *item) {
+        const QRectF rect = sceneRect(item);
+        return rect.top() < bottom - 0.5 && rect.bottom() > bottom + 0.5;
+    };
+    QString fault;
+    QList<QQuickItem *> sections;
+    std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+        if (item->isVisible() && item->objectName().startsWith(QStringLiteral("propertiesSection_"))) {
+            sections << item;
+            return;
+        }
+        for (QQuickItem *child : item->childItems()) {
+            walk(child);
+        }
+    };
+    walk(scroll);
+    for (QQuickItem *section : std::as_const(sections)) {
+        QQuickItem *heading = itemsNamed(section, QStringLiteral("propertiesSectionTitle")).value(0);
+        QList<QQuickItem *> rows;
+        for (QQuickItem *child : section->childItems()) {
+            if (child->isVisible() && child->objectName().startsWith(QStringLiteral("propertiesRow_"))) {
+                rows << child;
+            }
+        }
+        std::sort(rows.begin(), rows.end(), [](QQuickItem *a, QQuickItem *b) { return a->y() < b->y(); });
+        if (heading == nullptr || rows.isEmpty()) {
+            return QStringLiteral("%1 has no heading or no rows").arg(section->objectName());
+        }
+        const QString title = heading->property("text").toString();
+        if (cut(heading)) {
+            fault += QStringLiteral("%1's heading is cut; ").arg(title);
+        }
+        if (sceneRect(heading).top() < bottom - 0.5 && sceneRect(rows.first()).bottom() > bottom + 0.5) {
+            fault += QStringLiteral("%1's heading shows without its first row; ").arg(title);
+        }
+        for (QQuickItem *row : std::as_const(rows)) {
+            if (cut(row)) {
+                fault += QStringLiteral("%1's %2 is cut; ").arg(title, row->objectName());
+            }
+        }
+    }
+    return fault;
+}
+
+} // namespace
+
+// Properties opens on whole rows. The window opens at its kind's height,
+// before the details are read, and keeps it as they show; where that
+// height ends inside a heading or a row, the view ends over it, and over a
+// heading whose first row it would leave out (at 24 pt a track opened on
+// ReplayGain's heading cut through its letters, alone over the rule, or on
+// a tag's row cut through). A height the user gives it, the view fills.
+// The track's path takes from one line to many, each a folder's name too
+// long to share a line, so the rows under it meet the window's bottom at
+// every height a row or a heading can.
+void UiDialogsTest::propertiesOpensOnWholeRows() {
+    QFETCH(qreal, pointSize);
+    std::optional<ScopedNotoSans> font;
+    if (pointSize > 0) {
+        font.emplace(pointSize);
+    }
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QByteArray track = trackPropertiesJson();
+    track.replace(R"("albumGain":null,"albumPeak":null)", R"("albumGain":-7.25,"albumPeak":0.999)");
+    int trimmed = 0;
+    for (int folders = 0; folders <= (pointSize > 0 ? 8 : 24); ++folders) {
+        QByteArray path = "/fixture/music";
+        for (int i = 0; i < folders; ++i) {
+            path += "/Folder " + QByteArray::number(i) + " With a Name Too Long to Share Its Line";
+        }
+        QByteArray json = track;
+        json.replace(R"("path":"/fixture/music/Song.flac")", R"("path":")" + path + R"(/Song.flac")");
+        answerProperties(main, json);
+        QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
+        QVERIFY(dialog != nullptr);
+        QQuickWindow *dialogWindow = windowOf(dialog);
+        QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
+        QQuickItem *line = nullptr;
+        QVERIFY(scroll != nullptr);
+        QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_library")) != nullptr
+                    && !layoutPendingUnder(scroll));
+        const qreal room = scroll->property("room").toReal();
+        const QString where = QStringLiteral("%1 folders: the window %2 tall, the view %3 of %4: ")
+                                  .arg(folders).arg(dialogWindow->height()).arg(scroll->height()).arg(room);
+        QVERIFY2(propertiesFoldFault(scroll).isEmpty(), qPrintable(where + propertiesFoldFault(scroll)));
+        // Never further down than the rule over the buttons.
+        QVERIFY2(scroll->height() <= room + 0.5, qPrintable(where));
+        // What it leaves out is less than a heading with its row and the
+        // sections' gap.
+        QVERIFY2(room - scroll->height() < 4 * qMax<qreal>(dialog->property("rowSpacing").toReal() * 6, 22),
+                 qPrintable(where));
+        if (scroll->height() < room - 0.5) {
+            ++trimmed;
+            // The rule still shows over the buttons, the content running on.
+            QVERIFY2((line = visibleNamed(dialogWindow, QStringLiteral("propertiesFoldLine"))) != nullptr,
+                     qPrintable(where));
+            // A height of the user's: the view fills it. Given back the
+            // height it opened at, it ends over the cut row again.
+            const QSize opening = dialogWindow->size();
+            const qreal opened = scroll->height();
+            dialogWindow->resize(opening.width(), opening.height() - 1);
+            QTRY_VERIFY2(qAbs(scroll->height() - scroll->property("room").toReal()) <= 0.5, qPrintable(where));
+            dialogWindow->resize(opening);
+            QTRY_COMPARE(scroll->height(), opened);
+        }
+        QVERIFY(closeProperties(main));
+    }
+    // Some heights fell inside a row or a heading.
+    QVERIFY2(trimmed > 0, "no opening height ended inside a row");
+}
+
 void UiDialogsTest::propertiesSetsItsHeaderApartAndItsSectionsByTheFont_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::newRow("default font") << qreal(0);
@@ -1888,6 +2108,58 @@ void UiDialogsTest::propertiesSetsItsHeaderApartAndItsSectionsByTheFont() {
     }
     QVERIFY2(qAbs(sectionGap - qRound(8 * fontScale) - qRound(4 * fontScale)) <= 0.5, qPrintable(gaps));
     QVERIFY2(headerGap > sectionGap && headerGap <= sectionGap * 1.75, qPrintable(gaps));
+    QVERIFY(closeProperties(main));
+}
+
+void UiDialogsTest::propertiesSpacesItsRowsAndColumnsByTheFont_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<qreal>("rowGap");
+    QTest::addColumn<qreal>("labelGap");
+    QTest::newRow("default font") << qreal(0) << qreal(4) << qreal(8);
+    QTest::newRow("24 pt") << qreal(24) << qreal(8) << qreal(16);
+}
+
+// A section's rows and a row's label and value stand further apart with a
+// larger font, up to twice the default font's 4 and 8 px, which stay as
+// they were (at 24 pt, 4 px between 44 px lines ran a wrapped path into
+// the next row, and 8 px ran each label into its value); and the labels'
+// column grows within bounds that grow with the font.
+void UiDialogsTest::propertiesSpacesItsRowsAndColumnsByTheFont() {
+    QFETCH(qreal, pointSize);
+    QFETCH(qreal, rowGap);
+    QFETCH(qreal, labelGap);
+    std::optional<ScopedNotoSans> font;
+    if (pointSize > 0) {
+        font.emplace(pointSize);
+    }
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    answerProperties(main, trackPropertiesJson());
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    QQuickItem *format = nullptr;
+    QQuickItem *length = nullptr;
+    QTRY_VERIFY((format = visibleNamed(dialogWindow, QStringLiteral("propertiesRow_format"))) != nullptr
+                && (length = visibleNamed(dialogWindow, QStringLiteral("propertiesRow_length"))) != nullptr
+                && !layoutPendingUnder(format->parentItem()));
+    QQuickItem *label = itemsNamed(format, QStringLiteral("propertiesRowLabel")).value(0);
+    QQuickItem *value = itemsNamed(format, QStringLiteral("propertiesRowValue")).value(0);
+    QVERIFY(label != nullptr && value != nullptr);
+    const qreal fontScale = paletteOf(main.window)->property("fontScale").toReal();
+    const QString gaps = QStringLiteral("%1 px between rows, %2 px from a label to its value, at %3 times the font")
+                             .arg(sceneRect(length).top() - sceneRect(format).bottom())
+                             .arg(sceneRect(value).left() - sceneRect(label).right()).arg(fontScale);
+    if (pointSize > 0) {
+        QVERIFY2(fontScale > 2, qPrintable(gaps));
+    }
+    QVERIFY2(qAbs(sceneRect(length).top() - sceneRect(format).bottom() - rowGap) <= 0.5, qPrintable(gaps));
+    QVERIFY2(qAbs(sceneRect(value).left() - sceneRect(label).right() - labelGap) <= 0.5, qPrintable(gaps));
+    // Grid units of the window's font, as tall as a line of it.
+    const qreal gridUnit = paletteOf(main.window)->property("gridUnit").toReal();
+    QVERIFY2(label->width() >= 5 * gridUnit - 0.5 && label->width() <= 12 * gridUnit + 0.5,
+             qPrintable(QStringLiteral("the labels' column is %1 px wide, the grid unit %2 px")
+                            .arg(label->width()).arg(gridUnit)));
     QVERIFY(closeProperties(main));
 }
 
