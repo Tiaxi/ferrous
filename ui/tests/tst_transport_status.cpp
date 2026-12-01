@@ -3736,14 +3736,15 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
         QStringLiteral("Applied gain: +6.0 dB\nTrack gain: +6.0 dB\nPreamp: +3.0 dB\nLowered so the peak doesn’t clip"));
 
     // Only in the tooltip: the bar shows the format alone, and the tooltip
-    // the gain the track plays at, also where it is the tag's.
+    // the tag's gain once, where the track plays at it (it said
+    // "Applied gain: +6.0 dB" over "Track gain: +6.0 dB").
     QVERIFY(bridge->setProperty("replayGainAppliedPreampDb", 0.0));
     QVERIFY(bridge->setProperty("replayGainAppliedDb", 6.0));
     QVERIFY(bridge->setProperty("replayGainPeakLimited", false));
     QTRY_COMPARE(tip->property("message").toString(), QStringLiteral("Track gain: +6.0 dB"));
     QVERIFY(bridge->setProperty("showReplayGainInStatusBar", false));
     QTRY_COMPARE(format->property("text").toString(), trackFormat);
-    QTRY_COMPARE(tip->property("message").toString(), QStringLiteral("Applied gain: +6.0 dB\nTrack gain: +6.0 dB"));
+    QTRY_COMPARE(tip->property("message").toString(), QStringLiteral("Track gain: +6.0 dB"));
     QTRY_VERIFY(tip->property("visible").toBool());
     QTRY_VERIFY2(std::abs(tipCentre() - sceneRect(format).center().x()) <= 1,
                  qPrintable(QStringLiteral("%1 for %2").arg(tipCentre()).arg(sceneRect(format).center().x())));
@@ -3757,7 +3758,14 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
         QCoreApplication::processEvents();
     }
     QTRY_COMPARE(format->property("text").toString(), trackFormat);
-    QTRY_COMPARE(tip->property("message").toString(), QStringLiteral("Applied gain: +6.0 dB\nTrack gain: +6.0 dB"));
+    QTRY_COMPARE(tip->property("message").toString(), QStringLiteral("Track gain: +6.0 dB"));
+    // The applied gain where the preamp makes it other than the tag's.
+    QVERIFY(bridge->setProperty("replayGainAppliedPreampDb", 1.0));
+    QVERIFY(bridge->setProperty("replayGainAppliedDb", 7.0));
+    QTRY_COMPARE(tip->property("message").toString(),
+                 QStringLiteral("Applied gain: +7.0 dB\nTrack gain: +6.0 dB\nPreamp: +1.0 dB"));
+    QVERIFY(bridge->setProperty("replayGainAppliedPreampDb", 0.0));
+    QVERIFY(bridge->setProperty("replayGainAppliedDb", 6.0));
     harness.window->setWidth(wide);
     QTRY_COMPARE(format->property("text").toString(), trackFormat + QStringLiteral(" · ReplayGain +6.0 dB"));
 

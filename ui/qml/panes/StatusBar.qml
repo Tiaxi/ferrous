@@ -109,11 +109,11 @@ ToolBar {
     // The format's tooltip: how the gain was reached, a fact a line, each
     // "Label: value" short enough for the style's tooltip width (it broke
     // "…shuffle picked the / track" and the preamp onto lines of their
-    // own). The applied gain, what the track plays at, only where the bar
-    // doesn't show it or where the preamp or the peak made it other than
-    // the file's (the tooltip said the bar's number again under it); the
-    // preamp only when it adds something. Nothing while ReplayGain applies
-    // none.
+    // own). The applied gain, what the track plays at, only where the
+    // preamp or the peak made it other than the gain's line under it: the
+    // tooltip said the same number twice, under the bar's, or, where the
+    // bar doesn't show it, as "Applied gain" over the tag's. The preamp
+    // only when it adds something. Nothing while ReplayGain applies none.
     readonly property string replayGainToolTipText: {
         if (root.replayGainSource <= 0) {
             return ""
@@ -124,7 +124,7 @@ ToolBar {
         const hasPreamp = Math.round((isFinite(preampDb) ? preampDb : 0) * 10) !== 0
         const limited = root.uiBridge.replayGainPeakLimited === true
         const lines = []
-        if (!formatGroup.gainShown || hasPreamp || limited || applied !== gain) {
+        if (hasPreamp || limited || applied !== gain) {
             lines.push(I18n.i18nc("@info:tooltip ReplayGain: the gain the track plays at; %1 is a gain "
                 + "such as −6.4 dB", "Applied gain: %1", applied))
         }
