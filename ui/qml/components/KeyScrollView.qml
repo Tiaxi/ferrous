@@ -12,6 +12,12 @@ ScrollView {
 
     // How far the arrow keys scroll.
     property real lineStep: Kirigami.Units.gridUnit
+    // How much of its height shows the content, a page of it: less for a
+    // view that leaves out some of its bottom; and the least it shows at
+    // any scroll, a page up, so that from anywhere it lands on, the page
+    // reaches the one it left.
+    property real shownHeight: root.contentItem.height
+    property real leastShownHeight: root.shownHeight
 
     contentWidth: availableWidth
     clip: true
@@ -24,12 +30,26 @@ ScrollView {
     readonly property bool framed: root.activeFocus
         && (root.Window.activeFocusItem === root || root.Window.activeFocusItem === root.contentItem)
 
-    background: Rectangle {
-        objectName: "keyScrollViewFrame"
-        color: "transparent"
-        radius: Kirigami.Units.cornerRadius
-        border.width: 2
-        border.color: root.framed ? Kirigami.Theme.focusColor : "transparent"
+    // How far in from the view's edges the frame stands, on each side:
+    // clear of a view's own inset, or of its scroll bar.
+    property real frameLeftMargin: 0
+    property real frameTopMargin: 0
+    property real frameRightMargin: 0
+    property real frameBottomMargin: 0
+
+    background: Item {
+        Rectangle {
+            objectName: "keyScrollViewFrame"
+            anchors.fill: parent
+            anchors.leftMargin: root.frameLeftMargin
+            anchors.topMargin: root.frameTopMargin
+            anchors.rightMargin: root.frameRightMargin
+            anchors.bottomMargin: root.frameBottomMargin
+            color: "transparent"
+            radius: Kirigami.Units.cornerRadius
+            border.width: 2
+            border.color: root.framed ? Kirigami.Theme.focusColor : "transparent"
+        }
     }
 
     function scrollBy(pixels) {
@@ -56,12 +76,13 @@ ScrollView {
     // Scrolls for an arrow, Page, Home or End key, and accepts it; leaves
     // any other key. Also for the keys of controls outside the view.
     function scrollForKey(event) {
-        const page = Math.max(root.lineStep, root.height - root.lineStep)
+        const page = Math.max(root.lineStep, root.shownHeight - root.lineStep)
+        const pageUp = Math.max(root.lineStep, Math.min(root.leastShownHeight, root.shownHeight) - root.lineStep)
         const all = root.contentItem.contentHeight
         switch (event.key) {
         case Qt.Key_Up: root.scrollBy(-root.lineStep); break
         case Qt.Key_Down: root.scrollBy(root.lineStep); break
-        case Qt.Key_PageUp: root.scrollBy(-page); break
+        case Qt.Key_PageUp: root.scrollBy(-pageUp); break
         case Qt.Key_PageDown: root.scrollBy(page); break
         case Qt.Key_Home: root.scrollBy(-all); break
         case Qt.Key_End: root.scrollBy(all); break

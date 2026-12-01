@@ -586,34 +586,62 @@ Components.DialogWindow {
     Components.KeyScrollView {
         id: propertiesScroll
         objectName: "propertiesScroll"
-        // The frame it shows while it has the keyboard stands this far
-        // out from the content, which keeps its inset from the window's
-        // edges: on the text's edge, the frame ran into it.
-        readonly property real frameGap: Kirigami.Units.largeSpacing
         // An arrow key scrolls about a row, a line of the window's font:
         // the platform's grid unit, 18 px, moved under half a row at 24 pt.
         lineStep: root.uiPalette.gridUnit
+        // From the window's top and sides down to the rule over the
+        // buttons, with the content's inset inside it: the scroll bar runs
+        // from the title bar to the rule, and what scrolls up is cut at
+        // the window's edge. Inset from the edges, the view started its
+        // scroll bar, and cut a heading, in the bare window under the
+        // title bar.
         anchors.fill: parent
-        anchors.topMargin: root.contentPadding - propertiesScroll.frameGap
-        anchors.leftMargin: root.contentPadding - propertiesScroll.frameGap
         // The room for it, down to the rule over the buttons.
-        readonly property real room: Math.max(0, propertiesScroll.parent.height - propertiesScroll.anchors.topMargin)
-        // Whether the content is taller than the room it has.
-        readonly property bool overflows: propertiesScroll.contentHeight > propertiesScroll.room
+        readonly property real room: propertiesScroll.height
+        // The content's room at its end, from the rule, and the least room
+        // between the rule and the last row the view opens on: the inset
+        // the buttons have under the rule.
+        readonly property real endRoom: root.contentPadding
+        // Whether the rows run on below the rule, as laid out (a layout's
+        // implicit height, read here, laid it out again within this).
+        readonly property bool overflows: propertiesContent.y + propertiesContent.height > propertiesScroll.room
         // The window's height is its kind's, chosen before the details are
         // read, so the room may end inside a heading or a row: at 24 pt a
         // track opened on ReplayGain's heading cut through under the
-        // sections over it, or on a tag's row cut through its letters.
-        // While the window has that height, the view ends instead over the
-        // first row the room would cut, or the heading over it with its
-        // first row, so it opens on whole rows; a size the user gives it,
-        // the view fills.
-        anchors.bottomMargin: root.atOpeningSize && propertiesScroll.overflows
-            ? propertiesScroll.room - propertiesScroll.wholeRowsHeight(propertiesScroll.room) : 0
+        // sections over it, or on a tag's row cut through its letters, or
+        // on a row whole but on the rule. While the window has that
+        // height, the view opens instead ending over the first row that
+        // would come nearer the rule than its end's room, or the heading
+        // over it with its first row, so it opens on whole rows clear of
+        // the rule; this much shorter.
+        readonly property real openingCut: root.atOpeningSize && propertiesScroll.overflows
+            ? propertiesScroll.room - propertiesScroll.wholeRowsHeight(propertiesScroll.room - propertiesScroll.endRoom)
+            : 0
+        // How much of the view's height shows the content: as it scrolls
+        // down, it ends as much lower, or faster where the content runs on
+        // less than the cut, down to the rule at the content's end, where
+        // the last row stands its end's room over the rule, as with a size
+        // the user gives it, which the view fills. The view itself and its
+        // scroll bar run down to the rule throughout.
+        shownHeight: {
+            const cut = propertiesScroll.openingCut
+            const end = propertiesScroll.contentHeight - propertiesScroll.room
+            const scrolled = propertiesScroll.contentItem.contentY
+            return propertiesScroll.room
+                - (end > 0 ? Math.max(0, cut - scrolled * Math.max(1, cut / end)) : cut)
+        }
+        leastShownHeight: propertiesScroll.room - propertiesScroll.openingCut
+        // The scroll bar's room, while it shows, on its side, whether it is
+        // the style's to give or an overlay's, so the content's inset stays
+        // clear of it (the text ran 3 px under it).
+        readonly property real barRoom: propertiesScroll.ScrollBar.vertical.visible
+            ? propertiesScroll.ScrollBar.vertical.width : 0
+        leftPadding: propertiesScroll.mirrored ? propertiesScroll.barRoom : 0
+        rightPadding: propertiesScroll.mirrored ? 0 : propertiesScroll.barRoom
 
-        // The height down to the first row that `room` would cut, or the
+        // The height down to the first row that ends below `limit`, or the
         // heading over it with its first row, from the content's top.
-        function wholeRowsHeight(room) {
+        function wholeRowsHeight(limit) {
             const items = propertiesContent.children
             for (let i = 0; i < items.length; ++i) {
                 const item = items[i]
@@ -622,8 +650,8 @@ Components.DialogWindow {
                 }
                 const top = propertiesContent.y + item.y
                 if (item.objectName.indexOf("propertiesSection_") !== 0) {
-                    if (top + item.height > room) {
-                        return top > propertiesContent.y ? Math.min(top, room) : room
+                    if (top + item.height > limit) {
+                        return top > propertiesContent.y ? Math.min(top, limit) : limit
                     }
                     continue
                 }
@@ -638,239 +666,256 @@ Components.DialogWindow {
                     if (start === null) {
                         start = top + row.y
                     }
-                    if (top + row.y + row.height > room) {
-                        return start > propertiesContent.y ? Math.min(start, room) : room
+                    if (top + row.y + row.height > limit) {
+                        return start > propertiesContent.y ? Math.min(start, limit) : limit
                     }
                     start = null
                 }
             }
-            return room
+            return limit
         }
-        // Room under the last row, so at the content's end it stands clear
-        // of the rule over the buttons.
-        contentHeight: propertiesContent.y + propertiesContent.implicitHeight
-            + root.uiPalette.scaledSize(Kirigami.Units.largeSpacing)
+        // While it runs on, room under the last row, so at the content's
+        // end it stands as far over the rule as the buttons under it.
+        contentHeight: propertiesContent.y + propertiesContent.height
+            + (propertiesScroll.overflows ? propertiesScroll.endRoom : 0)
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-        // The text keeps clear of the scroll bar, which shows at the
-        // window's edge.
-        rightPadding: root.contentPadding
+        // The frame it shows while it has the keyboard: around the view, a
+        // little in from the window's edges, left of the scroll bar, clear
+        // of the content's inset (on the text's edge, it ran into it).
+        readonly property real frameInset: Kirigami.Units.smallSpacing
+        frameLeftMargin: propertiesScroll.leftPadding + propertiesScroll.frameInset
+        frameTopMargin: propertiesScroll.frameInset
+        frameRightMargin: propertiesScroll.rightPadding + propertiesScroll.frameInset
+        frameBottomMargin: propertiesScroll.room - propertiesScroll.shownHeight + propertiesScroll.frameInset
 
-        ColumnLayout {
-            id: propertiesContent
-            x: propertiesScroll.frameGap
-            y: propertiesScroll.frameGap
-            width: propertiesScroll.availableWidth - propertiesScroll.frameGap
-            // With the section headings' margin, 12 px between sections
-            // with the default font, and more with a larger one: 12 px
-            // between 44 px lines ran them together at 24 pt.
-            spacing: root.uiPalette.scaledSize(Kirigami.Units.largeSpacing)
+        // What the view leaves out over the rule, as it opens.
+        Item {
+            objectName: "propertiesShown"
+            width: propertiesScroll.availableWidth
+            height: propertiesScroll.contentItem.contentY + propertiesScroll.shownHeight
+            clip: true
 
-            // What the properties are of: its name, and what it is, a
-            // step further from the sections than they are from each
-            // other, as the window's subject rather than one of them.
             ColumnLayout {
-                objectName: "propertiesHeader"
-                Layout.fillWidth: true
-                Layout.bottomMargin: root.uiPalette.scaledSize(Kirigami.Units.smallSpacing + 2)
-                spacing: 0
+                id: propertiesContent
+                objectName: "propertiesContent"
+                // The dialogs' inset, inside the view: the scroll bar, at the
+                // view's edge, has the inset on its left too, so the text never
+                // runs under it.
+                x: root.contentPadding
+                y: root.contentPadding
+                width: propertiesScroll.availableWidth - 2 * root.contentPadding
+                // With the section headings' margin, 12 px between sections
+                // with the default font, and more with a larger one: 12 px
+                // between 44 px lines ran them together at 24 pt.
+                spacing: root.uiPalette.scaledSize(Kirigami.Units.largeSpacing)
 
-                Label {
-                    objectName: "propertiesItemName"
-                    Layout.fillWidth: true
-                    text: root.subject === "selection" ? root.subjectText() : root.itemName
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    font.weight: Font.DemiBold
-                    font.pointSize: root.uiPalette.baseFont.pointSize * 1.2
-                    color: root.uiPalette.text
-                }
-                Label {
-                    objectName: "propertiesItemKind"
-                    Layout.fillWidth: true
-                    visible: root.subject !== "selection" && text.length > 0
-                    text: root.subjectText()
-                    textFormat: Text.PlainText
-                    color: root.uiPalette.textSecondary
-                }
-            }
-
-            RowLayout {
-                objectName: "propertiesLoading"
-                visible: root.loading
-                spacing: Kirigami.Units.largeSpacing
-                BusyIndicator {
-                    running: root.loading && root.visible
-                    Layout.preferredWidth: Kirigami.Units.iconSizes.medium
-                    Layout.preferredHeight: Kirigami.Units.iconSizes.medium
-                }
-                Label {
-                    text: I18n.i18nc("@info:status", "Reading the details…")
-                    textFormat: Text.PlainText
-                    color: root.uiPalette.textSecondary
-                }
-            }
-
-            // A file that could not be read, or a library that could not:
-            // what went wrong, then the system's or the backend's words for
-            // it in the small font and secondary ink, as Ferrous's other
-            // failures show them.
-            RowLayout {
-                id: failureRow
-                objectName: "propertiesFailure"
-                readonly property string causeText: root.kind === "error"
-                    ? I18n.i18nc("@info", "The details couldn’t be read.")
-                    : root.failureText
-                readonly property string detailText: root.kind === "error"
-                    ? String(root.propertiesApi.errorText || "")
-                    : root.failureDetail
-                // The whole message, as assistive technology reads it.
-                readonly property string message: [failureRow.causeText, failureRow.detailText]
-                    .filter(function(part) { return part.length > 0 }).join("\n")
-                Layout.fillWidth: true
-                visible: !root.loading && failureRow.causeText.length > 0
-                spacing: Kirigami.Units.largeSpacing
-                Accessible.role: Accessible.AlertMessage
-                Accessible.name: failureRow.message
-
-                Kirigami.Icon {
-                    Layout.alignment: Qt.AlignTop
-                    Layout.preferredWidth: Kirigami.Units.iconSizes.medium
-                    Layout.preferredHeight: Kirigami.Units.iconSizes.medium
-                    source: "dialog-error"
-                    Accessible.ignored: true
-                }
-
+                // What the properties are of: its name, and what it is, a
+                // step further from the sections than they are from each
+                // other, as the window's subject rather than one of them.
                 ColumnLayout {
+                    objectName: "propertiesHeader"
                     Layout.fillWidth: true
-                    spacing: root.uiPalette.scaledSize(4)
+                    Layout.bottomMargin: root.uiPalette.scaledSize(Kirigami.Units.smallSpacing + 2)
+                    spacing: 0
 
                     Label {
+                        objectName: "propertiesItemName"
                         Layout.fillWidth: true
-                        text: failureRow.causeText
+                        text: root.subject === "selection" ? root.subjectText() : root.itemName
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
+                        font.weight: Font.DemiBold
+                        font.pointSize: root.uiPalette.baseFont.pointSize * 1.2
                         color: root.uiPalette.text
                     }
-
-                    Components.MessageLabel {
+                    Label {
+                        objectName: "propertiesItemKind"
                         Layout.fillWidth: true
-                        visible: failureRow.detailText.length > 0
-                        message: failureRow.detailText
-                        font.pointSize: root.uiPalette.smallPointSize
+                        visible: root.subject !== "selection" && text.length > 0
+                        text: root.subjectText()
+                        textFormat: Text.PlainText
                         color: root.uiPalette.textSecondary
                     }
                 }
-            }
 
-            Repeater {
-                model: root.sections
-
-                delegate: ColumnLayout {
-                    id: section
-                    required property var modelData
-                    objectName: "propertiesSection_" + section.modelData.id
-                    Layout.fillWidth: true
-                    spacing: root.rowSpacing
-
+                RowLayout {
+                    objectName: "propertiesLoading"
+                    visible: root.loading
+                    spacing: Kirigami.Units.largeSpacing
+                    BusyIndicator {
+                        running: root.loading && root.visible
+                        Layout.preferredWidth: Kirigami.Units.iconSizes.medium
+                        Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                    }
                     Label {
-                        objectName: "propertiesSectionTitle"
-                        Layout.fillWidth: true
-                        Layout.topMargin: root.uiPalette.scaledSize(Kirigami.Units.smallSpacing)
-                        text: section.modelData.title
+                        text: I18n.i18nc("@info:status", "Reading the details…")
                         textFormat: Text.PlainText
-                        font.weight: Font.DemiBold
-                        color: root.uiPalette.text
-                        Accessible.role: Accessible.Heading
+                        color: root.uiPalette.textSecondary
+                    }
+                }
+
+                // A file that could not be read, or a library that could not:
+                // what went wrong, then the system's or the backend's words for
+                // it in the small font and secondary ink, as Ferrous's other
+                // failures show them.
+                RowLayout {
+                    id: failureRow
+                    objectName: "propertiesFailure"
+                    readonly property string causeText: root.kind === "error"
+                        ? I18n.i18nc("@info", "The details couldn’t be read.")
+                        : root.failureText
+                    readonly property string detailText: root.kind === "error"
+                        ? String(root.propertiesApi.errorText || "")
+                        : root.failureDetail
+                    // The whole message, as assistive technology reads it.
+                    readonly property string message: [failureRow.causeText, failureRow.detailText]
+                        .filter(function(part) { return part.length > 0 }).join("\n")
+                    Layout.fillWidth: true
+                    visible: !root.loading && failureRow.causeText.length > 0
+                    spacing: Kirigami.Units.largeSpacing
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: failureRow.message
+
+                    Kirigami.Icon {
+                        Layout.alignment: Qt.AlignTop
+                        Layout.preferredWidth: Kirigami.Units.iconSizes.medium
+                        Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                        source: "dialog-error"
+                        Accessible.ignored: true
                     }
 
-                    // Each row: its label, right-aligned in a column as wide
-                    // as the widest of every section, and its value.
-                    Repeater {
-                        model: section.modelData.rows
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: root.uiPalette.scaledSize(4)
 
-                        delegate: RowLayout {
-                            id: propertyRow
-                            required property var modelData
-                            objectName: "propertiesRow_" + propertyRow.modelData.id
-                            readonly property string valueText: String(propertyRow.modelData.value || "")
-                            // A sentence of what the section does not have:
-                            // under the heading, from its edge, in the
-                            // labels' quieter ink, with no label's column
-                            // left empty before it.
-                            readonly property bool note: !!propertyRow.modelData.note
+                        Label {
                             Layout.fillWidth: true
-                            spacing: root.labelSpacing
+                            text: failureRow.causeText
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            color: root.uiPalette.text
+                        }
 
-                            Label {
-                                objectName: "propertiesRowLabel"
-                                visible: !propertyRow.note
-                                Layout.preferredWidth: labelColumn.width
-                                // At the first line of a value that wraps.
-                                Layout.alignment: Qt.AlignTop
-                                horizontalAlignment: Text.AlignRight
-                                text: propertyRow.modelData.label || ""
-                                textFormat: Text.PlainText
-                                elide: Text.ElideRight
-                                color: root.uiPalette.textSecondary
-                                Accessible.ignored: text.length === 0
-                            }
+                        Components.MessageLabel {
+                            Layout.fillWidth: true
+                            visible: failureRow.detailText.length > 0
+                            message: failureRow.detailText
+                            font.pointSize: root.uiPalette.smallPointSize
+                            color: root.uiPalette.textSecondary
+                        }
+                    }
+                }
 
-                            // A path, whole: where it is too long for a
-                            // line it wraps, as Dolphin's Properties shows a
-                            // location, so none of it waits for a hover
-                            // (PathLabel's one line cut it in the middle).
-                            // A path that wraps shows where its names start
-                            // (BreakableText.structuredPath): lines of whole
-                            // folders, a folder wider than a line on lines of
-                            // its own, and the file's name on a line of its
-                            // own at the values' edge. Qt's line breaking
-                            // alone broke inside a file's name ("…/01 -"
-                            // then "Moth Copper.flac"), and ran one folder's
-                            // tail and the next onto a line. The
-                            // value is not selectable, so the characters
-                            // that shape its lines are copied nowhere; the
-                            // accessible name is the path as it is. Under
-                            // it, what the dialog says of it, if anything.
-                            ColumnLayout {
-                                visible: propertyRow.modelData.path !== undefined
+                Repeater {
+                    model: root.sections
+
+                    delegate: ColumnLayout {
+                        id: section
+                        required property var modelData
+                        objectName: "propertiesSection_" + section.modelData.id
+                        Layout.fillWidth: true
+                        spacing: root.rowSpacing
+
+                        Label {
+                            objectName: "propertiesSectionTitle"
+                            Layout.fillWidth: true
+                            Layout.topMargin: root.uiPalette.scaledSize(Kirigami.Units.smallSpacing)
+                            text: section.modelData.title
+                            textFormat: Text.PlainText
+                            font.weight: Font.DemiBold
+                            color: root.uiPalette.text
+                            Accessible.role: Accessible.Heading
+                        }
+
+                        // Each row: its label, right-aligned in a column as wide
+                        // as the widest of every section, and its value.
+                        Repeater {
+                            model: section.modelData.rows
+
+                            delegate: RowLayout {
+                                id: propertyRow
+                                required property var modelData
+                                objectName: "propertiesRow_" + propertyRow.modelData.id
+                                readonly property string valueText: String(propertyRow.modelData.value || "")
+                                // A sentence of what the section does not have:
+                                // under the heading, from its edge, in the
+                                // labels' quieter ink, with no label's column
+                                // left empty before it.
+                                readonly property bool note: !!propertyRow.modelData.note
                                 Layout.fillWidth: true
-                                spacing: 0
-                                Label {
-                                    id: propertiesPath
-                                    objectName: "propertiesPath"
-                                    readonly property string path: propertyRow.modelData.path !== undefined
-                                        ? propertyRow.valueText : ""
-                                    Layout.fillWidth: true
-                                    text: BreakableText.structuredPath(propertiesPath.path, propertiesPath.width,
-                                        function(text) { return pathMetrics.advanceWidth(text) })
-                                    textFormat: Text.PlainText
-                                    wrapMode: Text.Wrap
-                                    color: root.uiPalette.text
-                                    Accessible.name: propertiesPath.path
+                                spacing: root.labelSpacing
 
-                                    FontMetrics {
-                                        id: pathMetrics
-                                        font: propertiesPath.font
+                                Label {
+                                    objectName: "propertiesRowLabel"
+                                    visible: !propertyRow.note
+                                    Layout.preferredWidth: labelColumn.width
+                                    // At the first line of a value that wraps.
+                                    Layout.alignment: Qt.AlignTop
+                                    horizontalAlignment: Text.AlignRight
+                                    text: propertyRow.modelData.label || ""
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    color: root.uiPalette.textSecondary
+                                    Accessible.ignored: text.length === 0
+                                }
+
+                                // A path, whole: where it is too long for a
+                                // line it wraps, as Dolphin's Properties shows a
+                                // location, so none of it waits for a hover
+                                // (PathLabel's one line cut it in the middle).
+                                // A path that wraps shows where its names start
+                                // (BreakableText.structuredPath): lines of whole
+                                // folders, a folder wider than a line on lines of
+                                // its own, and the file's name on a line of its
+                                // own at the values' edge. Qt's line breaking
+                                // alone broke inside a file's name ("…/01 -"
+                                // then "Moth Copper.flac"), and ran one folder's
+                                // tail and the next onto a line. The
+                                // value is not selectable, so the characters
+                                // that shape its lines are copied nowhere; the
+                                // accessible name is the path as it is. Under
+                                // it, what the dialog says of it, if anything.
+                                ColumnLayout {
+                                    visible: propertyRow.modelData.path !== undefined
+                                    Layout.fillWidth: true
+                                    spacing: 0
+                                    Label {
+                                        id: propertiesPath
+                                        objectName: "propertiesPath"
+                                        readonly property string path: propertyRow.modelData.path !== undefined
+                                            ? propertyRow.valueText : ""
+                                        Layout.fillWidth: true
+                                        text: BreakableText.structuredPath(propertiesPath.path, propertiesPath.width,
+                                            function(text) { return pathMetrics.advanceWidth(text) })
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        color: root.uiPalette.text
+                                        Accessible.name: propertiesPath.path
+
+                                        FontMetrics {
+                                            id: pathMetrics
+                                            font: propertiesPath.font
+                                        }
+                                    }
+                                    Label {
+                                        visible: !!propertyRow.modelData.detail
+                                        Layout.fillWidth: true
+                                        text: propertyRow.modelData.detail || ""
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        color: root.uiPalette.textSecondary
                                     }
                                 }
+
                                 Label {
-                                    visible: !!propertyRow.modelData.detail
+                                    objectName: "propertiesRowValue"
+                                    visible: propertyRow.modelData.path === undefined
                                     Layout.fillWidth: true
-                                    text: propertyRow.modelData.detail || ""
+                                    text: propertyRow.valueText
                                     textFormat: Text.PlainText
                                     wrapMode: Text.Wrap
-                                    color: root.uiPalette.textSecondary
+                                    color: propertyRow.note ? root.uiPalette.textSecondary : root.uiPalette.text
                                 }
-                            }
-
-                            Label {
-                                objectName: "propertiesRowValue"
-                                visible: propertyRow.modelData.path === undefined
-                                Layout.fillWidth: true
-                                text: propertyRow.valueText
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                color: propertyRow.note ? root.uiPalette.textSecondary : root.uiPalette.text
                             }
                         }
                     }

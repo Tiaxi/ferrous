@@ -1867,11 +1867,12 @@ void UiDialogsTest::propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons() {
     QVERIFY2(qAbs(sceneRect(close).top() - sceneRect(line).top() - inset) <= 1.0, qPrintable(where));
     QCOMPARE(line->property("color").value<QColor>().rgba(), tokenOf(main.window, "seam").rgba());
 
-    // At its end, the last row stands clear of the rule.
+    // At its end, the last row stands as far over the rule as the buttons
+    // under it.
     auto *view = qvariant_cast<QQuickItem *>(scroll->property("contentItem"));
     QVERIFY(view != nullptr);
     view->setProperty("contentY", view->property("contentHeight").toReal() - view->height());
-    QTRY_VERIFY2(sceneRect(line).top() - sceneRect(last).bottom() >= 8.0 - 0.5,
+    QTRY_VERIFY2(qAbs(sceneRect(line).top() - sceneRect(last).bottom() - inset) <= 0.5,
                  qPrintable(QStringLiteral("the last row ends at %1, the rule at %2")
                                 .arg(sceneRect(last).bottom()).arg(sceneRect(line).top())));
 
@@ -2048,6 +2049,20 @@ void UiDialogsTest::propertiesScrollsFromTheKeyboard() {
     QTRY_VERIFY2(scroll->hasActiveFocus(), qPrintable(describe(dialogWindow->activeFocusItem())));
     QVERIFY(scroll->property("framed").toBool());
     QCOMPARE(contentY(), 0.0);
+    // The frame stands clear of the text, left of the scroll bar.
+    QQuickItem *content = itemsNamed(view, QStringLiteral("propertiesContent")).value(0);
+    auto *bar = qvariant_cast<QQuickItem *>(evaluate(scroll, QStringLiteral("ScrollBar.vertical")));
+    QVERIFY(content != nullptr && bar != nullptr && bar->isVisible());
+    const qreal border = frame->property("border").value<QObject *>()->property("width").toReal();
+    const QRectF inner = sceneRect(frame).adjusted(border, border, -border, -border);
+    const QString frameAt = QStringLiteral("the frame's inside %1,%2 to %3,%4; the content %5,%6 to %7; the scroll bar from %8")
+                                .arg(inner.left()).arg(inner.top()).arg(inner.right()).arg(inner.bottom())
+                                .arg(sceneRect(content).left()).arg(sceneRect(content).top()).arg(sceneRect(content).right())
+                                .arg(sceneRect(bar).left());
+    const qreal clear = 8;
+    QVERIFY2(sceneRect(content).left() - inner.left() >= clear && sceneRect(content).top() - inner.top() >= clear
+                 && inner.right() - sceneRect(content).right() >= clear && sceneRect(frame).right() <= sceneRect(bar).left(),
+             qPrintable(frameAt));
     QTest::keyClick(dialogWindow, Qt::Key_Down);
     QTRY_VERIFY(contentY() > 0);
     const qreal line = paletteOf(main.window)->property("gridUnit").toReal();
@@ -2096,7 +2111,8 @@ namespace {
 // heading or a row the bottom runs through, or a heading that shows with
 // none of its rows; empty if none.
 QString propertiesFoldFault(QQuickItem *scroll) {
-    const qreal bottom = sceneRect(scroll).bottom();
+    const qreal bottom = sceneRect(qvariant_cast<QQuickItem *>(scroll->property("contentItem"))).top()
+        + scroll->property("shownHeight").toReal();
     const auto cut = [bottom](QQuickItem *item) {
         const QRectF rect = sceneRect(item);
         return rect.top() < bottom - 0.5 && rect.bottom() > bottom + 0.5;
@@ -2145,10 +2161,16 @@ QString propertiesFoldFault(QQuickItem *scroll) {
 
 // Properties opens on whole rows. The window opens at its kind's height,
 // before the details are read, and keeps it as they show; where that
-// height ends inside a heading or a row, the view ends over it, and over a
+// height ends inside a heading or a row, or nearer the rule over the
+// buttons than the inset under it, the view ends over it, and over a
 // heading whose first row it would leave out (at 24 pt a track opened on
-// ReplayGain's heading cut through its letters, alone over the rule, or on
-// a tag's row cut through). A height the user gives it, the view fills.
+// ReplayGain's heading cut through its letters, alone over the rule, on a
+// tag's row cut through, or on a whole row 1 px over the rule). A height
+// the user gives it, the view fills. Whatever the view shows, it spans the
+// window from its top to the rule, and so does its scroll bar, with the
+// content inset inside it and clear of the scroll bar (the view inset from
+// the window's top cut a heading in mid-air, its scroll bar started and
+// stopped short in the bare window, and the text ran 3 px under it).
 // The track's path takes from one line to many, each a folder's name too
 // long to share a line, so the rows under it meet the window's bottom at
 // every height a row or a heading can.
@@ -2179,29 +2201,84 @@ void UiDialogsTest::propertiesOpensOnWholeRows() {
         QVERIFY(scroll != nullptr);
         QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_library")) != nullptr
                     && !layoutPendingUnder(scroll));
+        auto *view = qvariant_cast<QQuickItem *>(scroll->property("contentItem"));
+        auto *bar = qvariant_cast<QQuickItem *>(evaluate(scroll, QStringLiteral("ScrollBar.vertical")));
+        QQuickItem *content = itemsNamed(view, QStringLiteral("propertiesContent")).value(0);
+        QVERIFY(view != nullptr && bar != nullptr && content != nullptr);
+        // The scroll bar shows a frame after the content runs on, and the
+        // content takes its room.
+        line = visibleNamed(dialogWindow, QStringLiteral("propertiesFoldLine"));
+        QTRY_VERIFY(bar->isVisible() == (line != nullptr) && !layoutPendingUnder(scroll));
         const qreal room = scroll->property("room").toReal();
-        const QString where = QStringLiteral("%1 folders: the window %2 tall, the view %3 of %4: ")
-                                  .arg(folders).arg(dialogWindow->height()).arg(scroll->height()).arg(room);
+        const qreal inset = dialog->property("contentPadding").toReal();
+        // How much of the view shows the content.
+        const auto shown = [scroll] { return scroll->property("shownHeight").toReal(); };
+        const QString where = QStringLiteral("%1 folders: the window %2 tall, the view %3 of %4 shown: ")
+                                  .arg(folders).arg(dialogWindow->height()).arg(shown()).arg(room);
         QVERIFY2(propertiesFoldFault(scroll).isEmpty(), qPrintable(where + propertiesFoldFault(scroll)));
         // Never further down than the rule over the buttons.
-        QVERIFY2(scroll->height() <= room + 0.5, qPrintable(where));
-        // What it leaves out is less than a heading with its row and the
-        // sections' gap.
-        QVERIFY2(room - scroll->height() < 4 * qMax<qreal>(dialog->property("rowSpacing").toReal() * 6, 22),
+        QVERIFY2(qAbs(view->height() - room) <= 0.5 && shown() <= room + 0.5, qPrintable(where));
+        // What it leaves out, over the inset it keeps from the rule, is
+        // less than a heading with its row and the sections' gap.
+        QVERIFY2(room - shown() < inset + 4 * qMax<qreal>(dialog->property("rowSpacing").toReal() * 6, 22),
                  qPrintable(where));
-        if (scroll->height() < room - 0.5) {
+        if (line != nullptr) {
+            // From the window's top to the rule, the view and its scroll
+            // bar, which the content keeps the inset from.
+            const QString edges = QStringLiteral("the view from %1, its scroll bar %2 to %3, the rule at %4, "
+                                                 "the content's right at %5, the scroll bar's left at %6")
+                                      .arg(sceneRect(view).top()).arg(sceneRect(bar).top()).arg(sceneRect(bar).bottom())
+                                      .arg(sceneRect(line).top()).arg(sceneRect(content).right()).arg(sceneRect(bar).left());
+            QVERIFY2(sceneRect(view).top() == 0.0 && sceneRect(scroll).top() == 0.0 && sceneRect(bar).top() == 0.0
+                         && qAbs(sceneRect(bar).bottom() - sceneRect(line).top()) <= 0.5,
+                     qPrintable(where + edges));
+            QVERIFY2(sceneRect(bar).left() - sceneRect(content).right() >= inset - 0.5, qPrintable(where + edges));
+            // The rows it opens on keep the inset from the rule.
+            QVERIFY2(sceneRect(view).top() + shown() <= sceneRect(line).top() - inset + 0.5, qPrintable(where + edges));
+        }
+        if (shown() < room - 0.5) {
             ++trimmed;
             // The rule still shows over the buttons, the content running on.
-            QVERIFY2((line = visibleNamed(dialogWindow, QStringLiteral("propertiesFoldLine"))) != nullptr,
-                     qPrintable(where));
+            QVERIFY2(line != nullptr, qPrintable(where));
+            // Page Down shows next what the view left out, and at the end
+            // the last row stands the inset over the rule, as at any size
+            // (the view cut short at the opening size ended it that much
+            // higher, and Page Down skipped the rows under the cut).
+            scroll->forceActiveFocus(Qt::TabFocusReason);
+            QTRY_VERIFY(scroll->hasActiveFocus());
+            const qreal opened = shown();
+            QTest::keyClick(dialogWindow, Qt::Key_PageDown);
+            QTRY_VERIFY2(view->property("contentY").toReal() > 0, qPrintable(where));
+            QVERIFY2(view->property("contentY").toReal() <= opened + 0.5,
+                     qPrintable(where + QStringLiteral("a page down to %1 of %2 shown")
+                                            .arg(view->property("contentY").toReal()).arg(opened)));
+            QTest::keyClick(dialogWindow, Qt::Key_End);
+            QQuickItem *end = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_library"));
+            QVERIFY(end != nullptr);
+            QTRY_VERIFY2(qAbs(sceneRect(line).top() - inset - sceneRect(end).bottom()) <= 0.5
+                             && qAbs(shown() - room) <= 0.5,
+                         qPrintable(where + QStringLiteral("at the end, the last row ends at %1, %2 shown")
+                                                .arg(sceneRect(end).bottom()).arg(shown())));
+            // Page Up, page by page, shows each next to the last, down to
+            // the top, which shows less.
+            const qreal step = scroll->property("lineStep").toReal();
+            for (int page = 0; page < 100 && view->property("contentY").toReal() > 0; ++page) {
+                const qreal from = view->property("contentY").toReal();
+                QTest::keyClick(dialogWindow, Qt::Key_PageUp);
+                QTRY_VERIFY2(view->property("contentY").toReal() < from, qPrintable(where));
+                const qreal to = view->property("contentY").toReal();
+                QVERIFY2(to + shown() >= from + step - 0.5,
+                         qPrintable(where + QStringLiteral("a page up from %1 to %2, %3 shown there")
+                                                .arg(from).arg(to).arg(shown())));
+            }
+            QTRY_COMPARE(shown(), opened);
             // A height of the user's: the view fills it. Given back the
             // height it opened at, it ends over the cut row again.
             const QSize opening = dialogWindow->size();
-            const qreal opened = scroll->height();
             dialogWindow->resize(opening.width(), opening.height() - 1);
-            QTRY_VERIFY2(qAbs(scroll->height() - scroll->property("room").toReal()) <= 0.5, qPrintable(where));
+            QTRY_VERIFY2(qAbs(shown() - scroll->property("room").toReal()) <= 0.5, qPrintable(where));
             dialogWindow->resize(opening);
-            QTRY_COMPARE(scroll->height(), opened);
+            QTRY_COMPARE(shown(), opened);
         }
         QVERIFY(closeProperties(main));
     }
