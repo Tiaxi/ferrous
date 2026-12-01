@@ -3107,6 +3107,9 @@ void SearchPaletteTest::textMeetsItsContrastAsDrawn() {
         check(QStringLiteral("key hint"), colorOf(text), view, 4.5);
     }
     check(QStringLiteral("query"), colorOf(harness.field()), view, 4.5);
+    // The app's fields' placeholder colour, lighter than the secondary
+    // text, which read on light almost as dark as a typed query.
+    QCOMPARE(hex(harness.field()->property("placeholderTextColor").value<QColor>()), hex(harness.token("placeholderText")));
     check(QStringLiteral("placeholder"), harness.field()->property("placeholderTextColor").value<QColor>(), view, 4.5);
     check(QStringLiteral("field glyph"), colorOf(harness.item(QStringLiteral("globalSearchFieldIcon"))), view, 3.0);
     // The messages and the suggestion row.

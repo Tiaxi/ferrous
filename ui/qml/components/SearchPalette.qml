@@ -430,7 +430,9 @@ Dialog {
                 font.family: root.uiPalette.baseFont.family
                 font.pointSize: root.uiPalette.basePointSize
                 color: root.uiPalette.text
-                placeholderTextColor: root.uiPalette.textSecondary
+                // The app's fields' placeholder colour: the secondary text's
+                // read on light almost as dark as a query typed.
+                placeholderTextColor: root.uiPalette.placeholderText
                 placeholderText: root.fieldPlaceholderText
                 Accessible.name: root.fieldAccessibleName
                 onTextChanged: root.queryEdited()
