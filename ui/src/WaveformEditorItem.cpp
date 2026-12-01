@@ -1874,7 +1874,13 @@ bool WaveformEditorItem::detailResultRequiresImmediateCacheRefreshLocked(
     bool firstDetail, bool channelsChanged, bool zoomChanged,
     bool replaceOverviewFallback, quint32 previousFramesPerPoint,
     bool detailReady) const {
+    // A cache drawn without the view's detail, which the detail replaces.
+    // Once invalidated it holds nothing: it is drawn again from what there
+    // is when it is next shown. Playback tiles draw a playing zoomed view
+    // and leave it so (#908); a landing then is more of the same detail
+    // for them, not one that replaces a raster, and keeps them.
     const bool preciseDetailReplacesOverview = detailReady
+        && !m_cacheDirty
         && m_cacheFramesPerPoint == 0;
     return firstDetail
         || channelsChanged
