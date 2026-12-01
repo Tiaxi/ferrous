@@ -1829,7 +1829,9 @@ void SpectrogramFollowSmokeTest::panOnWhilePlayingDrawsEachColumnOnceUnderItsTim
         }
         QCoreApplication::processEvents();
         frame(item);
-        node = paintSettled(item, node);
+        // The frame itself: its canvas moves on with the view, with no
+        // rasterization to wait for.
+        node = item.updatePaintNode(node, nullptr);
         QCOMPARE(wrong(step), QString());
     }
     QVERIFY(item.detached());
