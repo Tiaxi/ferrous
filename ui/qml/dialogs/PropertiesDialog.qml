@@ -443,19 +443,20 @@ Components.DialogWindow {
             }
             const gained = Number(d.tracksWithAlbumGain) || 0
             const read = d.formats.reduce(function(sum, format) { return sum + (Number(format.tracks) || 0) }, 0)
-            // How many tracks have one, as a count under its label. Of the
-            // files that could be read: one that could not may have a gain
-            // or not.
+            // How many tracks have one in their tags, which the value says:
+            // a bare "0 of 4 tracks" under "Album gain:" read as a gain of
+            // 0. Of the files that could be read: one that could not may
+            // have a gain or not.
             const someUnread = (Number(d.unreadableCount) || 0) > 0
             formatRows.push({ id: "albumGain", label: I18n.i18nc("@label", "Album gain:"),
                 value: read === 0 ? ""
-                    : someUnread ? I18n.i18ncp("@info how many of the readable tracks have an album gain, %2 of %1",
-                        "%2 of %1 readable track", "%2 of %1 readable tracks", read, gained)
+                    : someUnread ? I18n.i18ncp("@info how many of the readable tracks have an album gain tag, %2 of %1",
+                        "Tagged on %2 of %1 readable track", "Tagged on %2 of %1 readable tracks", read, gained)
                     : gained === read && read > 1
-                        ? I18n.i18ncp("@info every one of the tracks has an album gain", "All %1 track",
-                            "All %1 tracks", read)
-                    : I18n.i18ncp("@info how many of the tracks have an album gain, %2 of %1",
-                        "%2 of %1 track", "%2 of %1 tracks", read, gained) })
+                        ? I18n.i18ncp("@info every one of the tracks has an album gain tag", "Tagged on all %1 track",
+                            "Tagged on all %1 tracks", read)
+                    : I18n.i18ncp("@info how many of the tracks have an album gain tag, %2 of %1",
+                        "Tagged on %2 of %1 track", "Tagged on %2 of %1 tracks", read, gained) })
             out.push({ id: "formats", title: I18n.i18nc("@title:group", "Files"), rows: root.rows(formatRows) })
         }
 

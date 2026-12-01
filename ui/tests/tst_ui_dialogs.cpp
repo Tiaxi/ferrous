@@ -1274,18 +1274,20 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
              (QStringList{QStringLiteral("FLAC, 16-bit, 44.1 kHz (2 tracks)"),
                           QStringLiteral("WAV, 16-bit, 1 kHz (1 track)")}));
     QCOMPARE(rowLabel(dialog, QStringLiteral("formats"), QStringLiteral("format")), QStringLiteral("Formats:"));
-    // A count, of the tracks read: the one that could not be read may have one.
+    // A count of the tracks read that have one in their tags, which it
+    // says ("0 of 3 tracks" under "Album gain:" read as a gain of 0): the
+    // one that could not be read may have one.
     QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")),
-             QStringLiteral("2 of 3 readable tracks"));
+             QStringLiteral("Tagged on 2 of 3 readable tracks"));
     QCOMPARE(rowValue(dialog, QStringLiteral("unreadable"), QStringLiteral("unreadable")),
              QStringLiteral("/fixture/music/A/One/x.flac"));
     QVERIFY(closeProperties(main));
 
     // One format, whose tracks are the album's, which Tracks counts; and
     // the album gain's count, of none, of all and of some.
-    for (const auto &[gained, expected] : {std::pair{0, QStringLiteral("0 of 3 tracks")},
-                                           std::pair{3, QStringLiteral("All 3 tracks")},
-                                           std::pair{1, QStringLiteral("1 of 3 tracks")}}) {
+    for (const auto &[gained, expected] : {std::pair{0, QStringLiteral("Tagged on 0 of 3 tracks")},
+                                           std::pair{3, QStringLiteral("Tagged on all 3 tracks")},
+                                           std::pair{1, QStringLiteral("Tagged on 1 of 3 tracks")}}) {
         answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals + QByteArrayLiteral(
             R"j(,"formats":[{"format":"FLAC","sampleRateHz":48000,"bitDepth":24,"tracks":3}],"roots":[],)j"
             R"j("tracksWithAlbumGain":)j") + QByteArray::number(gained) + QByteArrayLiteral("}"));
@@ -1300,7 +1302,7 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
         R"j(,"formats":[{"format":"FLAC","sampleRateHz":48000,"bitDepth":24,"tracks":1}],"roots":[],)j"
         R"j("tracksWithAlbumGain":1})j"));
     QVERIFY((dialog = openProperties(main, request(QStringLiteral("album"), QStringLiteral("One"), 1))) != nullptr);
-    QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")), QStringLiteral("1 of 1 track"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")), QStringLiteral("Tagged on 1 of 1 track"));
     QVERIFY(closeProperties(main));
 
     answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals
