@@ -51,6 +51,8 @@ private slots:
     void secondRefillKeepsTheColumnsTheFirstDrew();
     void panBackDrawsTheColumnsItUncoversWhileHeld();
     void panOnDrawsTheColumnsItUncoversWhileHeld();
+    void panOnWhilePlayingDrawsEachColumnOnceUnderItsTime_data();
+    void panOnWhilePlayingDrawsEachColumnOnceUnderItsTime();
     void panBackOfAFullScreenViewFollowsItInEveryFrame();
     void panBackLeavesTheRasterizationUnderWayToFinish();
     void refillForAWiderViewKeepsTheColumnsOfTheViewBefore();
@@ -1718,6 +1720,128 @@ void SpectrogramFollowSmokeTest::panOnDrawsTheColumnsItUncoversWhileHeld() {
     delete node;
 }
 
+void SpectrogramFollowSmokeTest::panOnWhilePlayingDrawsEachColumnOnceUnderItsTime_data() {
+    QTest::addColumn<bool>("autoscroll");
+    QTest::addRow("dragged") << false;
+    QTest::addRow("autoscrolled") << true;
+}
+
+// A view moved on, later in the track, while it plays, a frame at a time:
+// at a pixel to a column, its canvas moved on by the columns it uncovered,
+// and two more, which a view the user moved takes past its window to blend
+// its last pixel. Each frame showed its columns two pixels further left
+// than the view put them, and the columns it drew on the right twice: the
+// playhead ran on through them, several times faster than playback, and
+// the columns right of it looked coarse (#905). Every pixel shows the
+// column a rasterization of the view shows there, and the playhead is on
+// the clock's column.
+void SpectrogramFollowSmokeTest::panOnWhilePlayingDrawsEachColumnOnceUnderItsTime() {
+    QFETCH(bool, autoscroll);
+    QQuickWindow window;
+    window.resize(400, 100);
+    presentWithoutDrawing(window);
+    SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
+    TestTime time;
+    time.drive(item);
+    item.setWidth(kWidth);
+    item.setHeight(100.0);
+    item.setDisplayMode(1);
+    item.setZoomEnabled(true);
+    // Every column unlike the next.
+    QByteArray data(kBins * kColumns, '\0');
+    for (int column = 0; column < kColumns; ++column) {
+        for (int bin = 0; bin < kBins; ++bin) {
+            data[column * kBins + bin] = static_cast<char>(1 + (column * 37 + bin * 11) % 250);
+        }
+    }
+    item.feedPrecomputedChunk(data, kBins, 0, kColumns, 0, kColumns, kRate, kHop, true, true, 1,
+        true, 1, 0, 2'048, quint64(120) * kRate, kColumns);
+    setTestPosition(item, 60.0, 1);
+    item.setPlaying(true);
+    setTestPosition(item, 60.0, 1);
+    frame(item);
+    QSGNode *node = paintSettled(item, nullptr);
+    const auto guard = qScopeGuard([&node]() { delete node; });
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.canvasZoomLocked(), 1.0);
+    }
+
+    // What a frame shows wrong, if anything: a pixel of the canvas that is
+    // not the column a rasterization of the view draws there, or the
+    // playhead off the column playing.
+    const auto wrong = [&item, &node](int step) -> QString {
+        const SpectrogramItem::CenteredView view = viewOf(item);
+        const qint64 playing = columnAt(positionOf(item));
+        QMutexLocker lock(&item.m_stateMutex);
+        if (item.m_rasterPending || item.m_precomputedCanvasDisplayLeft != view.left) {
+            return QStringLiteral("step %1: the canvas did not move with the view").arg(step);
+        }
+        const auto job = item.makeRasterJobLocked(item.m_canvas.width(), item.m_canvas.height(),
+            view.left, view.right, false, view.canvasOffset);
+        const auto rasterized = job ? SpectrogramItem::rasterize(*job) : nullptr;
+        if (!rasterized) {
+            return QStringLiteral("step %1: no rasterization").arg(step);
+        }
+        const QImage shown = canvasInViewOrder(item);
+        const int y = shown.height() / 2;
+        for (int x = 0; x < shown.width(); ++x) {
+            if (shown.pixel(x, y) != rasterized->canvas.pixel(x, y)) {
+                return QStringLiteral("step %1: pixel %2 of the view from column %3 shows %4, "
+                                      "a rasterization %5")
+                    .arg(step).arg(x).arg(view.left).arg(shown.pixel(x, y), 0, 16)
+                    .arg(rasterized->canvas.pixel(x, y), 0, 16);
+            }
+        }
+        const QRectF playhead =
+            static_cast<QSGSimpleRectNode *>(node->childAtIndex(kPlayheadChild))->rect();
+        // At its column's left, which a view the user moved draws from left
+        // of its first pixel, and one that scrolls at its pixel.
+        const double at = std::round(
+            static_cast<double>(playing - view.left) + (view.scrolls ? 0.0 : view.drawX));
+        if (at >= 0.0 && at < kWidth && playhead.left() != at) {
+            return QStringLiteral("step %1: the playhead at %2, column %3 playing at %4")
+                .arg(step).arg(playhead.left()).arg(playing).arg(at);
+        }
+        return QString();
+    };
+
+    const qint64 following = viewOf(item).left;
+    double x = 300.0;
+    if (autoscroll) {
+        middleClick(item, 200.0);
+        QVERIFY(item.m_autoscroll.active());
+        // A view a second on, half way to the plot's edge: the playhead
+        // leaves it in about half a second.
+        pointerAt(item, 200.0 + ViewAutoscroll::kDeadZonePixels
+            + (kWidth / 2.0 - ViewAutoscroll::kDeadZonePixels) / 2.0);
+    } else {
+        sendMouse(item, QEvent::MouseButtonPress, x, Qt::MiddleButton, Qt::MiddleButton);
+    }
+    // A second and a half of frames, 60 a second, playing on.
+    for (int step = 0; step < 90; ++step) {
+        time.advance(1.0 / 60.0);
+        if (autoscroll) {
+            item.m_autoscroll.frameShown();
+        } else {
+            x -= 3.0;
+            sendMouse(item, QEvent::MouseMove, x, Qt::NoButton, Qt::MiddleButton);
+        }
+        QCoreApplication::processEvents();
+        frame(item);
+        node = paintSettled(item, node);
+        QCOMPARE(wrong(step), QString());
+    }
+    QVERIFY(item.detached());
+    // Moved on by more than half a view.
+    QVERIFY(viewOf(item).left > following + kWindow / 2);
+    if (autoscroll) {
+        item.m_autoscroll.stop();
+    } else {
+        sendMouse(item, QEvent::MouseButtonRelease, x, Qt::MiddleButton, Qt::NoButton);
+    }
+}
+
 // Two refills in quick succession, as two quick pans make: the columns the
 // first session drew, which the second session's window covers, stay shown
 // until the second session's columns replace them, rather than going
@@ -3277,6 +3401,8 @@ void SpectrogramFollowSmokeTest::panDrawsEachColumnWhereARasterizationOfTheViewD
     // Two device pixels to a column, as a whole number always drew right.
     QTest::addRow("1.6x at a scale of 1.25") << 1.6 << 1.25;
     QTest::addRow("1.3x") << 1.3 << 1.0;
+    // A pixel to a column, whose canvas moves on by whole columns.
+    QTest::addRow("1x") << 1.0 << 1.0;
     QTest::addRow("2.5x at a scale of 1.25") << 2.5 << 1.25;
     QTest::addRow("1x at a scale of 1.25") << 1.0 << 1.25;
     QTest::addRow("1x at a scale of 1.5") << 1.0 << 1.5;
