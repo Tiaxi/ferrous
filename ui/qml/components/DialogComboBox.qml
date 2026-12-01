@@ -2,7 +2,6 @@
 
 import QtQuick 2.15
 import QtQuick.Controls 2.15
-import QtQuick.Layouts 1.15
 import Qt.labs.qmlmodels 1.0
 import org.kde.kirigami 2.20 as Kirigami
 import "../logic/KeyUtils.js" as KeyUtils
@@ -46,51 +45,25 @@ ComboBox {
             root.width + root.popup.leftPadding + root.popup.rightPadding)
     }
 
-    // A row of the style's menu item, with the box's words at the box's
-    // padding, and the choice's description, if it has one, under them.
+    // A row as the style's own combo box makes it, of the app's menu item,
+    // which lays a row of words out as the style's does: its words at the
+    // box's padding, and the choice's description, if it has one, under
+    // them.
     Component {
         id: listRow
 
-        MenuItem {
+        AppMenuItem {
             id: row
 
             required property var model
             required property int index
-            readonly property string description: root.descriptions
-                ? String(root.descriptions[row.index] || "") : ""
             text: model[root.textRole]
             highlighted: root.highlightedIndex === index
-            leftPadding: root.leftPadding
-            rightPadding: root.rightPadding
+            description: root.descriptions ? String(root.descriptions[row.index] || "") : ""
+            descriptionColor: root.uiPalette ? root.uiPalette.textSecondary : Kirigami.Theme.disabledTextColor
+            leftPadding: root.leftPadding - row.wordsX
             verticalPadding: row.description.length > 0
                 ? Kirigami.Units.mediumSpacing : Kirigami.Units.smallSpacing
-
-            contentItem: ColumnLayout {
-                spacing: 0
-
-                Label {
-                    objectName: "dialogComboBoxRowText"
-                    Layout.fillWidth: true
-                    textFormat: Text.PlainText
-                    text: row.text
-                    font: row.font
-                    color: row.pressed ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
-                    elide: Text.ElideRight
-                    horizontalAlignment: Text.AlignLeft
-                }
-                Label {
-                    objectName: "dialogComboBoxRowDescription"
-                    Layout.fillWidth: true
-                    visible: row.description.length > 0
-                    textFormat: Text.PlainText
-                    text: row.description
-                    font: row.font
-                    color: row.pressed ? Kirigami.Theme.highlightedTextColor
-                        : root.uiPalette ? root.uiPalette.textSecondary : Kirigami.Theme.disabledTextColor
-                    elide: Text.ElideRight
-                    horizontalAlignment: Text.AlignLeft
-                }
-            }
         }
     }
 

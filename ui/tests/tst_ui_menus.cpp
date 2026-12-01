@@ -1831,7 +1831,8 @@ void UiMenusTest::menuItemGlyphsGrowWithTheFont() {
             QVERIFY2(icon->isVisible(), qPrintable(name));
             QCOMPARE(icon->width(), qreal(glyph));
             QCOMPARE(icon->height(), qreal(glyph));
-            const qreal drawnGap = label->x() - icon->mapToItem(row, QPointF(icon->width(), 0)).x();
+            const qreal drawnGap = label->mapToItem(row, QPointF(0, 0)).x()
+                - icon->mapToItem(row, QPointF(icon->width(), 0)).x();
             QVERIFY2(qFuzzyCompare(drawnGap, qreal(gap)), qPrintable(QStringLiteral("%1: %2").arg(name).arg(drawnGap)));
             // The row holds the glyph.
             QVERIFY2(item->height() >= glyph + item->property("topPadding").toReal()

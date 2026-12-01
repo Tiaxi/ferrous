@@ -43,6 +43,16 @@ MenuItem {
         && !(root.menu !== null && root.menu.hasMarkedGlyphs === true)
     readonly property real markWidth: root.indicator !== null ? root.indicator.width : 0
 
+    // A line under the words that says what the item does, as a combo
+    // box's list gives its choices (DialogComboBox), in a quieter colour.
+    property string description: ""
+    property color descriptionColor: Kirigami.Theme.disabledTextColor
+    // Where the words start in the item's content, for a list that lines
+    // them up with its box's: from what the row lays out, not from its
+    // layout, which the item's padding sizes.
+    readonly property real wordsX: markColumn.Layout.preferredWidth + row.spacing
+        + (glyphColumn.visible ? glyphColumn.Layout.preferredWidth + row.spacing + words.Layout.leftMargin : 0)
+
     // The action's shortcut, as the item shows it: a ShortcutAction's
     // first binding, which the window takes for it, or a plain action's
     // own; undefined for an action without one.
@@ -104,6 +114,7 @@ MenuItem {
         // The check mark's own column, in every item of a menu that has
         // marks that do not share the glyphs' column.
         Item {
+            id: markColumn
             Layout.preferredWidth: root.menuHasMarks && !root.marksShareGlyphColumn
                 ? root.markWidth
                 : Kirigami.Units.smallSpacing
@@ -130,23 +141,43 @@ MenuItem {
                 selected: root.pressed
             }
         }
-        Label {
-            id: label
-            objectName: "appMenuItemLabel"
+        // The words, and the description under them, if any.
+        ColumnLayout {
+            id: words
             Layout.alignment: Qt.AlignVCenter
             Layout.fillWidth: true
             Layout.leftMargin: glyphColumn.visible ? root.glyphGap - row.spacing : 0
-            // The words, with the mnemonic underlined while Alt is held,
-            // as Breeze shows them; the words' own markup shows as text.
-            textFormat: Text.StyledText
-            text: root.styledLabel(root.Kirigami.MnemonicData.mnemonicLabel,
-                                   root.Kirigami.MnemonicData.active)
-            font: root.font
-            color: root.pressed ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
-            elide: Text.ElideRight
-            visible: root.text.length > 0
-            horizontalAlignment: Text.AlignLeft
-            verticalAlignment: Text.AlignVCenter
+            spacing: 0
+            visible: root.text.length > 0 || root.description.length > 0
+
+            Label {
+                id: label
+                objectName: "appMenuItemLabel"
+                Layout.fillWidth: true
+                // The words, with the mnemonic underlined while Alt is held,
+                // as Breeze shows them; the words' own markup shows as text.
+                textFormat: Text.StyledText
+                text: root.styledLabel(root.Kirigami.MnemonicData.mnemonicLabel,
+                                       root.Kirigami.MnemonicData.active)
+                font: root.font
+                color: root.pressed ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
+                elide: Text.ElideRight
+                visible: root.text.length > 0
+                horizontalAlignment: Text.AlignLeft
+                verticalAlignment: Text.AlignVCenter
+            }
+            Label {
+                objectName: "appMenuItemDescription"
+                Layout.fillWidth: true
+                visible: root.description.length > 0
+                textFormat: Text.PlainText
+                text: root.description
+                font: root.font
+                color: root.pressed ? Kirigami.Theme.highlightedTextColor : root.descriptionColor
+                elide: Text.ElideRight
+                horizontalAlignment: Text.AlignLeft
+                verticalAlignment: Text.AlignVCenter
+            }
         }
         // The action's shortcut, in the platform's words.
         Label {

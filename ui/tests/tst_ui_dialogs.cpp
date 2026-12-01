@@ -11692,8 +11692,8 @@ void UiDialogsTest::configureListsAreAsWideAsTheirBoxes() {
                                       .arg(QString::fromLatin1(name)).arg(i).arg(describeItem(row)).arg(box.width());
             QVERIFY2(std::abs(rowRect.left() - box.left()) <= 1.0, qPrintable(where));
             QVERIFY2(rowRect.width() >= box.width() - 1.0, qPrintable(where));
-            QQuickItem *words = itemsNamed(row, QStringLiteral("dialogComboBoxRowText")).value(0);
-            QQuickItem *description = itemsNamed(row, QStringLiteral("dialogComboBoxRowDescription")).value(0);
+            QQuickItem *words = itemsNamed(row, QStringLiteral("appMenuItemLabel")).value(0);
+            QQuickItem *description = itemsNamed(row, QStringLiteral("appMenuItemDescription")).value(0);
             QVERIFY2(words != nullptr && description != nullptr, qPrintable(where));
             QVERIFY2(std::abs(sceneRect(words).left() - wordsX) <= 1.0,
                      qPrintable(QStringLiteral("%1 at %2").arg(where).arg(sceneRect(words).left() - wordsX)));
