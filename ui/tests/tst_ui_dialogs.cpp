@@ -30,6 +30,7 @@
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QQmlProperty>
+#include <QValidator>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
@@ -2793,6 +2794,16 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     const QJSValue fromText = preamp->property("valueFromText").value<QJSValue>();
     QCOMPARE(fromText.call({QJSValue(QStringLiteral("\u22124,5 dB"))}).toInt(), -9);
     QCOMPARE(fromText.call({QJSValue(QStringLiteral("6.3"))}).toInt(), 13);
+    // Its unit in any case (it took "dB" alone, and refused "-3 db").
+    auto *validator = qvariant_cast<QValidator *>(preamp->property("validator"));
+    QVERIFY(validator != nullptr);
+    for (const QString &typed : {QStringLiteral("-3 db"), QStringLiteral("\u22124,5 DB"), QStringLiteral("+6 Db"),
+                                 QStringLiteral("2.5dB"), QStringLiteral("-3 dB")}) {
+        QString text = typed;
+        int position = int(text.size());
+        QVERIFY2(validator->validate(text, position) == QValidator::Acceptable, qPrintable(typed));
+    }
+    QCOMPARE(fromText.call({QJSValue(QStringLiteral("-3 db"))}).toInt(), -6);
     const QJSValue toText = preamp->property("textFromValue").value<QJSValue>();
     QCOMPARE(toText.call({QJSValue(-9)}).toString(), QStringLiteral("\u22124.5 dB"));
 

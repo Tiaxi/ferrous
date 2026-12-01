@@ -33,6 +33,7 @@ SpinBox {
         return isFinite(db) ? Math.round(db * 2) : spinBox.value
     }
     validator: RegularExpressionValidator {
-        regularExpression: /\s*[-+−]?\d{0,2}([.,]\d?)?\s*(dB)?\s*/
+        // The unit in any case: "-3 db" as well as "-3 dB".
+        regularExpression: /\s*[-+−]?\d{0,2}([.,]\d?)?\s*([dD][bB])?\s*/
     }
 }
