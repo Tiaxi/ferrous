@@ -99,6 +99,9 @@ Components.DialogWindow {
                     && (root.width !== root._givenSize.width || root.height !== root._givenSize.height)) {
                 root._userSized = true
             }
+            // From its top, whatever the last item's was scrolled to as
+            // it closed.
+            propertiesScroll.contentItem.contentY = 0
         }
     }
 

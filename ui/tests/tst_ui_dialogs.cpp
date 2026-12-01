@@ -1815,10 +1815,16 @@ void UiDialogsTest::propertiesOpensAtTheHeightOfItsKind() {
     QVERIFY((dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")))) != nullptr);
     QCOMPARE(dialogWindow->size(), opening);
 
-    // The user's size it keeps, for every kind.
+    // The user's size it keeps, for every kind, and it opens at its top
+    // whatever it was scrolled to as it closed.
     const QSize users(opening.width() + 40, dialogWindow->minimumHeight() + 20);
     dialogWindow->resize(users);
     QTRY_COMPARE(dialogWindow->size(), users);
+    auto *view = qvariant_cast<QQuickItem *>(scroll->property("contentItem"));
+    QVERIFY(view != nullptr);
+    QTRY_VERIFY(view->property("contentHeight").toReal() > view->height());
+    view->setProperty("contentY", view->property("contentHeight").toReal() - view->height());
+    QTRY_VERIFY(view->property("contentY").toReal() > 0);
     QVERIFY(closeProperties(main));
     answerProperties(main, set);
     QVERIFY((dialog = openProperties(main, {{QStringLiteral("subject"), QStringLiteral("artist")},
@@ -1828,6 +1834,8 @@ void UiDialogsTest::propertiesOpensAtTheHeightOfItsKind() {
                                                  {QStringLiteral("key"), QStringLiteral("0")}}}}}))
             != nullptr);
     QCOMPARE(dialogWindow->size(), users);
+    QTRY_VERIFY(!layoutPendingUnder(scroll));
+    QCOMPARE(view->property("contentY").toReal(), 0.0);
     QVERIFY(closeProperties(main));
     answerProperties(main, track);
     QVERIFY((dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")))) != nullptr);
