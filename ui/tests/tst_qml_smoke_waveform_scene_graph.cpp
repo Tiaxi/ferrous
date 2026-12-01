@@ -4193,15 +4193,20 @@ void WaveformSceneGraphSmokeTest::waveformEditorPlaybackFramesKeepToTheWindowsRe
     QFETCH(double, zoom);
     QFETCH(int, phaseUs);
     constexpr double kRate = 360.0;
+    // In a window the test draws, which learns its refresh grid from the
+    // frames it asks for.
+    QQuickWindow shown;
+    shown.resize(1000, 100);
+    presentWithoutDrawing(shown);
     FastScrollView view(kRate);
+    view.item.m_screenRefreshRate = [](const QScreen &) { return kRate; };
+    view.item.setParentItem(shown.contentItem());
+    QCOMPARE(view.item.m_refreshRateHz, kRate);
     view.item.setZoomLevel(zoom);
     PlaybackFrameScheduler *scheduler = view.item.frameScheduler();
     scheduler->m_nowNs = [&view]() { return view.time.nowNs; };
     WaylandFrameCadence window(view.time, PlaybackFrameScheduler::refreshIntervalNs(kRate),
         view.time.nowNs + phaseUs * 1000LL);
-    // The window has drawn frames before, which give its refresh grid.
-    scheduler->frameStarted(window.firstVblankNs - window.refreshNs + WaylandFrameCadence::kSyncNs,
-        window.refreshNs, true);
     window.requests = [&view]() { return view.item.m_playbackFrameRequests; };
     window.windowRequests = [&view]() { return view.item.m_windowFrameRequests; };
     window.sync = [&view](bool paints) {
@@ -4338,7 +4343,11 @@ void WaveformSceneGraphSmokeTest::waveformEditorIdleViewDrawsOnlyFramesThatDiffe
     int frames = 0;
     const FrameSampler counting(&window, [&frames]() { ++frames; });
     WaveformEditorItem item;
-    item.m_screenRefreshRate = [](const QScreen &) { return kOffscreenUpdateRateHz; };
+    // Frames as they are woken when the view changes: the offscreen
+    // platform delivers a request on a timer of its own rather than with a
+    // display's refresh, so the refresh is left unknown (see
+    // waveformEditorPlaybackFramesKeepToTheWindowsRefreshes for its frames).
+    item.m_screenRefreshRate = [](const QScreen &) { return 0.0; };
     item.setParentItem(window.contentItem());
     item.setWidth(1001);
     item.setHeight(100);

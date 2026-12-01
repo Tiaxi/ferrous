@@ -4109,8 +4109,8 @@ void SpectrogramPlaybackSmokeTest::spectrogramFrameSchedulerKeepsToTheRefreshGri
 
     // A frame the GUI thread started late leaves the grid where it was,
     // and one a little late too. One a very little late, or a little
-    // early, moves it. Another frame a little off it, such as one the
-    // timer woke, keeps it as it is.
+    // early, moves it. Another frame, such as one the timer woke, tells
+    // nothing of it.
     scheduler.frameStarted(gridNs + 4 * refresh + refresh / 4, refresh, true);
     nowNs = gridNs + 4 * refresh + refresh / 2;
     scheduler.schedule(&first, gridNs + 5 * refresh + 1, nowNs, refresh);
@@ -4127,8 +4127,10 @@ void SpectrogramPlaybackSmokeTest::spectrogramFrameSchedulerKeepsToTheRefreshGri
     scheduler.frameStarted(gridNs + 6 * refresh - 30'000, refresh, true);
     scheduler.schedule(&first, gridNs + 5 * refresh + 100'000, nowNs, refresh);
     QCOMPARE(scheduler.dueNs(&first), gridNs + 6 * refresh - 30'000);
-    // Frames on the grid keep it known; it goes after a second without.
-    scheduler.frameStarted(gridNs + 300 * refresh + 100'000, refresh, false);
+    // Frames that start with refreshes on the grid keep it known; it goes
+    // after a second without, however many others start on it.
+    scheduler.frameStarted(gridNs + 300 * refresh + 100'000, refresh, true);
+    scheduler.frameStarted(gridNs + 600 * refresh, refresh, false);
     QVERIFY(scheduler.gridKnown(gridNs + 300 * refresh + 1'000'000'000, refresh));
     QVERIFY(!scheduler.gridKnown(gridNs + 300 * refresh + 100'000 + 1'000'000'001, refresh));
 
@@ -4143,6 +4145,19 @@ void SpectrogramPlaybackSmokeTest::spectrogramFrameSchedulerKeepsToTheRefreshGri
     QCOMPARE(scheduler.dueNs(&first), (nowNs + 3 * refresh + 1 + 999'999) / 1'000'000 * 1'000'000);
     scheduler.cancel(&first);
     QVERIFY(!scheduler.timerActive());
+
+    // The items of a window each tell of its frames, reading the clock a
+    // little apart: a frame one of them asked for right after a swap
+    // started with a refresh, whatever the others say.
+    nowNs += 10'000'000;
+    scheduler.frameStarted(nowNs, refresh, true);
+    scheduler.frameStarted(nowNs + 5'000, refresh, false);
+    QVERIFY(scheduler.gridKnown(nowNs, refresh));
+    QCOMPARE(scheduler.framesUntilShown(nowNs + refresh, nowNs + 200'000, refresh), 1);
+    QCOMPARE(scheduler.framesUntilShown(nowNs + refresh + 1, nowNs + 200'000, refresh), 2);
+    // Moved to another screen, the window learns the grid again.
+    scheduler.forgetGrid();
+    QVERIFY(!scheduler.gridKnown(nowNs, refresh));
 }
 
 void SpectrogramPlaybackSmokeTest::spectrogramDecodedEndMovesTheCenteredViewAtOnce() {
@@ -4490,22 +4505,23 @@ void SpectrogramPlaybackSmokeTest::spectrogramFramesKeepToTheWindowsRefreshes() 
     QFETCH(int, hop);
     QFETCH(int, phaseUs);
     constexpr double kRate = 360.0;
+    // In a window the test draws, which learns its refresh grid from the
+    // frames it asks for.
+    QQuickWindow view;
+    view.resize(400, 100);
+    presentWithoutDrawing(view);
     TestTime time;
     SpectrogramItem item;
     time.drive(item);
-    {
-        QMutexLocker lock(&item.m_stateMutex);
-        item.m_refreshRateHz = kRate;
-    }
+    item.m_screenRefreshRate = [](const QScreen &) { return kRate; };
+    item.setParentItem(view.contentItem());
+    QCOMPARE(item.m_refreshRateHz, kRate);
     prepareHighRatePlayback(item, 400, 100, 64, false, hop);
     QSGNode *node = paintSettled(item, nullptr);
     PlaybackFrameScheduler *scheduler = item.frameScheduler();
     scheduler->m_nowNs = [&time]() { return time.nowNs; };
     WaylandFrameCadence window(time, PlaybackFrameScheduler::refreshIntervalNs(kRate),
         time.nowNs + phaseUs * 1000LL);
-    // The window has drawn frames before, which give its refresh grid.
-    scheduler->frameStarted(window.firstVblankNs - window.refreshNs + WaylandFrameCadence::kSyncNs,
-        window.refreshNs, true);
     window.requests = [&item]() { return item.m_playbackFrameRequests; };
     window.windowRequests = [&item]() { return item.m_windowFrameRequests; };
     window.sync = [&item, &node](bool paints) {
@@ -4542,14 +4558,18 @@ void SpectrogramPlaybackSmokeTest::spectrogramIdleViewDrawsOnlyFramesThatDiffer(
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     int frames = 0;
     const FrameSampler counting(&window, [&frames]() { ++frames; });
-    const auto keepToTheWindowsFrames = [](SpectrogramItem &item) {
-        item.m_screenRefreshRate = [](const QScreen &) { return kOffscreenUpdateRateHz; };
+    // Frames as they are woken when the view changes: the offscreen
+    // platform delivers a request on a timer of its own rather than with a
+    // display's refresh, so the refresh is left unknown (see
+    // spectrogramFramesKeepToTheWindowsRefreshes for its frames).
+    const auto wakeOnlyWhenItChanges = [](SpectrogramItem &item) {
+        item.m_screenRefreshRate = [](const QScreen &) { return 0.0; };
         item.updateRefreshRate();
     };
     // Over half a second, where the window could draw 30 frames: the idle
     // view's playhead moves a pixel once or twice.
     auto *idle = new SpectrogramItem(window.contentItem());
-    keepToTheWindowsFrames(*idle);
+    wakeOnlyWhenItChanges(*idle);
     prepareWholeTrackPlayback(*idle, 50.0);
     QTest::qWait(200);
     frames = 0;
@@ -4559,7 +4579,7 @@ void SpectrogramPlaybackSmokeTest::spectrogramIdleViewDrawsOnlyFramesThatDiffer(
     delete idle;
 
     auto *scrolling = new SpectrogramItem(window.contentItem());
-    keepToTheWindowsFrames(*scrolling);
+    wakeOnlyWhenItChanges(*scrolling);
     scrolling->setWidth(400);
     scrolling->setHeight(100);
     scrolling->setDisplayMode(1);

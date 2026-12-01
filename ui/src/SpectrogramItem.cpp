@@ -10094,6 +10094,8 @@ void SpectrogramItem::bindWindowFpsTracking(QQuickWindow *window) {
     // one with the new window's panes.
     cancelPlaybackFrame();
     m_frameScheduler = nullptr;
+    // A frame asked for in the old window does not start in the new one.
+    m_frameRequestedWithRefreshNs = -1;
     updateRefreshRate();
     if (window != nullptr) {
         m_screenConnection = connect(
@@ -10749,6 +10751,10 @@ void SpectrogramItem::updateRefreshRate() {
             screen, &QScreen::refreshRateChanged, this, &SpectrogramItem::updateRefreshRate);
     }
     const double rate = screen != nullptr ? m_screenRefreshRate(*screen) : 0.0;
+    // Another screen's refreshes, or another rate, keep to another grid.
+    if (view != nullptr) {
+        frameScheduler()->forgetGrid();
+    }
     QMutexLocker lock(&m_stateMutex);
     m_refreshRateHz = rate;
 }

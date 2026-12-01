@@ -78,10 +78,13 @@ public:
 
     // A frame of the window started at startNs, on a display refreshing
     // every refreshNs: `withRefresh` as one asked for right after a swap,
-    // which starts with a frame callback. Its start is a point of the
-    // refresh grid, as is that of any other frame that starts on the grid
-    // known.
+    // which starts with a frame callback, and whose start is a point of
+    // the refresh grid. Others, such as those the timer wakes, which start
+    // a little after their refreshes, tell nothing of the grid.
     void frameStarted(qint64 startNs, qint64 refreshNs, bool withRefresh);
+    // The window moved to another screen, or its refresh rate changed: the
+    // grid is learned again.
+    void forgetGrid();
     // Whether the refresh grid is known for refreshNs and recent at nowNs:
     // until it is, a frame due later than the window's frame after the
     // next is not woken on it.
@@ -121,11 +124,11 @@ private:
     QHash<Client *, qint64> m_wakeNs;
     // The time the timer fires for.
     qint64 m_armedNs{0};
-    // The start of the last frame that started with a refresh, and the
-    // display's refresh then; 0 for none.
+    // The start of the frame the grid was taken from, and the display's
+    // refresh then; 0 for none.
     qint64 m_gridNs{0};
     qint64 m_gridRefreshNs{0};
-    // The start of the last frame on the grid.
+    // The start of the last frame that started with a refresh on the grid.
     qint64 m_gridSeenNs{0};
     // The start of the window's latest frame, and whether it started with
     // a refresh.

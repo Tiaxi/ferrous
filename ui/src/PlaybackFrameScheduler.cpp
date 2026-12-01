@@ -47,11 +47,16 @@ qint64 PlaybackFrameScheduler::refreshIntervalNs(double refreshRateHz) {
 }
 
 void PlaybackFrameScheduler::frameStarted(qint64 startNs, qint64 refreshNs, bool withRefresh) {
-    if (startNs >= m_latestStartNs) {
+    // Each item of the window tells of its frames, reading the clock a
+    // little apart: the same frame started with a refresh if any of them
+    // asked for it so.
+    if (startNs >= m_latestStartNs + refreshNs / kGridSlackParts) {
         m_latestStartNs = startNs;
         m_latestStartedWithRefresh = withRefresh;
+    } else if (startNs >= m_latestStartNs - refreshNs / kGridSlackParts) {
+        m_latestStartedWithRefresh = m_latestStartedWithRefresh || withRefresh;
     }
-    if (refreshNs <= 0) return;
+    if (refreshNs <= 0 || !withRefresh) return;
     if (gridKnown(startNs, refreshNs)) {
         // A frame the GUI thread started late, being busy, or one the
         // window started at once, is off the grid the frames before it kept
@@ -60,12 +65,6 @@ void PlaybackFrameScheduler::frameStarted(qint64 startNs, qint64 refreshNs, bool
         const qint64 slack = refreshNs / kGridSlackParts;
         const qint64 phase = offset < 0 ? offset + refreshNs : offset;
         if (phase > slack && phase < refreshNs - slack) return;
-        // Another frame on it, which may have started a little after its
-        // refresh, as one woken by the timer does: the grid holds.
-        if (!withRefresh) {
-            m_gridSeenNs = startNs;
-            return;
-        }
         // The GUI thread starts a frame only after its callback, a little
         // later at times: the grid follows the frames that start earliest,
         // and later ones only by as little as the display's refresh may
@@ -74,12 +73,16 @@ void PlaybackFrameScheduler::frameStarted(qint64 startNs, qint64 refreshNs, bool
             m_gridSeenNs = startNs;
             return;
         }
-    } else if (!withRefresh) {
-        return;
     }
     m_gridNs = startNs;
     m_gridSeenNs = startNs;
     m_gridRefreshNs = refreshNs;
+}
+
+void PlaybackFrameScheduler::forgetGrid() {
+    m_gridNs = 0;
+    m_gridSeenNs = 0;
+    m_gridRefreshNs = 0;
 }
 
 bool PlaybackFrameScheduler::gridKnown(qint64 nowNs, qint64 refreshNs) const {

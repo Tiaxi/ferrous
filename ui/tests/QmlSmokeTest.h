@@ -515,12 +515,6 @@ void prepareWholeTrackPlayback(SpectrogramItem &item, double position);
 // Whether the item waits for its next playback frame.
 bool playbackFrameScheduled(const SpectrogramItem &item);
 
-// The offscreen platform delivers an update request some 5 ms after it is
-// made (QPlatformWindow::requestUpdate, QT_QPA_UPDATE_IDLE_TIME), not with
-// a display's refresh: a test that counts a window's frames gives its items
-// this refresh rate, which their frames then keep to.
-inline constexpr double kOffscreenUpdateRateHz = 200.0;
-
 // 4000 columns at 48 kHz and a hop of 1024, 46.875 columns a second, each
 // column of another colour than its neighbours.
 constexpr int kStripeBins = 64;
