@@ -9794,10 +9794,17 @@ bool SpectrogramItem::advancePrecomputedCanvasLocked(
     }
 
     if (std::abs(canvasZoom - 1.0) <= 0.001) {
+        // A pixel to a column: pixel i of the view is column displayLeft + i,
+        // up to the canvas's width. A view the user moved reaches past it,
+        // for a last pixel that blends the next column at other zooms
+        // (centeredViewLocked); appending those columns too moved the canvas
+        // on by more than the view, and showed each column that much further
+        // left than the view put it, more with every frame of a pan (#905).
+        const qint64 lastColumn = displayLeft + static_cast<qint64>(nextVisibleCols) - 1;
         const qint64 appendStart =
             std::max(m_precomputedCanvasDisplayRight + 1, displayLeft);
         const qint64 appendCount =
-            std::max<qint64>(0, displayRight - appendStart + 1);
+            std::max<qint64>(0, lastColumn - appendStart + 1);
         if (appendCount > maxSyncAppendPixelsLocked(width, canvasZoom, now)) {
             return false;
         }
@@ -9806,13 +9813,11 @@ bool SpectrogramItem::advancePrecomputedCanvasLocked(
         }
 
         if (appendCount > 0) {
-            // A pixel to a column: pixel i of the view is column
-            // displayLeft + i.
             const auto projectionOwner = precomputedProjectionLocked();
             drawPrecomputedPixelsLocked(
                 m_canvasWriteX,
                 static_cast<int>(appendStart - displayLeft),
-                static_cast<int>(displayRight - displayLeft + 1),
+                nextVisibleCols,
                 0.0, displayLeft, displayRight, rollingMode, 1.0, *projectionOwner);
             m_canvasWriteX = static_cast<int>((m_canvasWriteX + appendCount) % width);
         }
