@@ -229,8 +229,8 @@ private slots:
     void pressedQueueRowIntensifiesItsSelection();
     void unreadableMarkReadsOnEveryRowBackground_data();
     void unreadableMarkReadsOnEveryRowBackground();
-    void playNextPlaceReadsOnEveryRowBackground_data();
-    void playNextPlaceReadsOnEveryRowBackground();
+    void playNextPlaceReadsBesideTheRowNumber_data();
+    void playNextPlaceReadsBesideTheRowNumber();
     void rowBackgroundShowsEachState_data();
     void rowBackgroundShowsEachState();
     void rowBackgroundDrawsTheRingAndTintAsOneRectangle();
@@ -1369,16 +1369,29 @@ void UiFoundationsTest::unreadableMarkReadsOnEveryRowBackground() {
     }
 }
 
-void UiFoundationsTest::playNextPlaceReadsOnEveryRowBackground_data() {
+void UiFoundationsTest::playNextPlaceReadsBesideTheRowNumber_data() {
     QTest::addColumn<bool>("dark");
-    QTest::newRow("breeze dark") << true;
-    QTest::newRow("breeze light") << false;
+    QTest::addColumn<QString>("plain");
+    QTest::addColumn<QString>("hovered");
+    QTest::addColumn<QString>("selected");
+    QTest::newRow("breeze dark") << true << QStringLiteral("#3daee9") << QStringLiteral("#46b2ea")
+                                 << QStringLiteral("#b0def6");
+    QTest::newRow("breeze light") << false << QStringLiteral("#196790") << QStringLiteral("#165a7e")
+                                  << QStringLiteral("#134e6d");
 }
 
-// The place a queue row marked to play next shows, a number, reads as text,
-// at 4.5:1 or more, on every background a queue row can have.
-void UiFoundationsTest::playNextPlaceReadsOnEveryRowBackground() {
+// A queue row's place to play next is a figure as small as the row's
+// number beside it, in the link's accent: on every state of the row it is
+// the figures' rowFigureContrast, which subpixel antialiasing cannot take
+// under 4.5:1, and never weaker than that number there (at 4.5:1 the light
+// hovered row drew its "1" at 3.86:1, and dark selected and hovered rows'
+// places read under their numbers). It steps up on a hovered row as the
+// number does, and keeps the accent's hue.
+void UiFoundationsTest::playNextPlaceReadsBesideTheRowNumber() {
     QFETCH(bool, dark);
+    QFETCH(QString, plain);
+    QFETCH(QString, hovered);
+    QFETCH(QString, selected);
     QQmlEngine engine;
     QString errorText;
     const std::unique_ptr<QObject> root =
@@ -1386,14 +1399,51 @@ void UiFoundationsTest::playNextPlaceReadsOnEveryRowBackground() {
     QVERIFY2(root != nullptr, qPrintable(errorText));
     QObject *tokens = root->property("tokens").value<QObject *>();
     QVERIFY(tokens != nullptr);
-    const QColor place = colorOf(tokens, "playNext");
-    const QColor placeSelected = colorOf(tokens, "playNextSelected");
-    for (const char *background : {"view", "hoveredRow", "selection", "selectionInactive", "selectionHovered",
-                                   "selectionInactiveHovered", "selectionPressed"}) {
-        const QColor under = colorOf(tokens, background);
-        const QColor mark = QByteArray(background).startsWith("selection") ? placeSelected : place;
-        QVERIFY2(contrastRatio(mark, under) >= 4.5,
-                 qPrintable(describeContrast(QLatin1String(background), mark, under)));
+
+    const auto on = [tokens](const char *function, bool isSelected, bool isHovered) {
+        QVariant color;
+        QMetaObject::invokeMethod(tokens, function, Q_RETURN_ARG(QVariant, color),
+                                  Q_ARG(QVariant, QVariant(isSelected)), Q_ARG(QVariant, QVariant(isHovered)));
+        return color.value<QColor>();
+    };
+    const QColor view = colorOf(tokens, "view");
+    const QColor hoveredRow = colorOf(tokens, "hoveredRow");
+    const QColor dialogHovered = drawnOver(colorOf(tokens, "hover"), view);
+    struct State {
+        QString name;
+        bool selected;
+        bool hovered;
+        QColor background;
+    };
+    QList<State> states{{QStringLiteral("plain"), false, false, view},
+                        {QStringLiteral("hovered"), false, true, hoveredRow},
+                        {QStringLiteral("hovered in a dialog"), false, true, dialogHovered}};
+    for (const char *selection : {"selection", "selectionInactive", "selectionHovered", "selectionInactiveHovered",
+                                  "selectionPressed"}) {
+        states.append({QLatin1String(selection), true, false, colorOf(tokens, selection)});
+        states.append({QLatin1String(selection) + QStringLiteral(" hovered"), true, true, colorOf(tokens, selection)});
+    }
+    const double figureContrast = tokens->property("rowFigureContrast").toDouble();
+    const QColor link = colorOf(tokens, "link");
+    for (const State &state : states) {
+        const QColor place = on("playNextOn", state.selected, state.hovered);
+        const QColor number = on("textTertiaryOn", state.selected, state.hovered);
+        const double placeContrast = contrastRatio(place, state.background);
+        const double numberContrast = contrastRatio(number, state.background);
+        QVERIFY2(placeContrast >= figureContrast && placeContrast >= numberContrast,
+                 qPrintable(state.name + QStringLiteral(": ") + describeContrast(QStringLiteral("place"), place, state.background)
+                            + QStringLiteral(", ") + describeContrast(QStringLiteral("number"), number, state.background)));
+        // The accent's hue, moved in lightness only.
+        QVERIFY2(std::abs(place.hslHueF() - link.hslHueF()) <= 0.02,
+                 qPrintable(state.name + QStringLiteral(": ") + place.name() + QStringLiteral(" from ") + link.name()));
+    }
+    // The tokens as Breeze draws them.
+    QCOMPARE(colorOf(tokens, "playNext").name(), plain);
+    QCOMPARE(colorOf(tokens, "playNextHovered").name(), hovered);
+    QCOMPARE(colorOf(tokens, "playNextSelected").name(), selected);
+    // On dark, the view keeps the accent itself.
+    if (dark) {
+        QVERIFY(sameColor(colorOf(tokens, "playNext"), link));
     }
 }
 

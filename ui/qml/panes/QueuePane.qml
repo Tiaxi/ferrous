@@ -75,15 +75,40 @@ Rectangle {
     // clear of the pane's seam, and after it the row's place among the
     // tracks marked to play next, right-aligned on one axis in every row
     // (in a shared cell, marking the playing row moved its play mark 7 px
-    // toward the seam and set its place off the others' line). The compact
-    // column has no room for both lanes, which would cost the names 16 px
-    // at 24 pt: there the places keep their axis, and only a glyph with a
-    // place beside it moves to the column's start to make room.
+    // toward the seam and set its place off the others' line). The place's
+    // lane holds a digit at its size (Main sizes the column for it); a
+    // longer place reaches back into the glyph's lane, which is empty on
+    // all but the playing row and an unreadable one, so it keeps its size
+    // without widening the column. The compact column has no room for
+    // both lanes, which would cost the names 16 px at 24 pt: there the
+    // places keep their axis, and only a glyph with a place beside it moves
+    // to the column's start to make room.
     readonly property real stateGlyphLaneStart: root.compactColumns ? 2 : Math.round(4 * root.sizeScale)
     readonly property real stateGlyphLaneCentre: root.stateGlyphLaneStart + root.errorGlyphSize / 2
-    readonly property real playNextLaneStart: root.stateGlyphLaneStart + root.errorGlyphSize
     readonly property real playNextAxis: root.indicatorColumnWidth
         - (root.compactColumns ? 2 : Math.round(4 * root.sizeScale))
+    // The state glyphs' middle, above the baseline of the figures beside
+    // them: halfway between the middles of the row's number and its place,
+    // which share that baseline. Centred on the row, the play mark sat
+    // 5 px above a 24 pt place's middle.
+    readonly property real figureMiddle: (numberDigitMetrics.tightBoundingRect.height
+        + placeDigitMetrics.tightBoundingRect.height) / 4
+
+    TextMetrics {
+        id: numberDigitMetrics
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.basePointSize
+        font.features: root.uiPalette.tabularFigures
+        text: "0"
+    }
+    TextMetrics {
+        id: placeDigitMetrics
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.smallPointSize
+        font.weight: Font.DemiBold
+        font.features: root.uiPalette.tabularFigures
+        text: "0"
+    }
     readonly property real indicatorColumnWidth: root.compactColumns
         ? root.compactIndicatorColumnWidth : root.playlistIndicatorColumnWidth
     readonly property real orderColumnWidth: root.compactColumns
@@ -598,30 +623,33 @@ Rectangle {
                     // places of the tracks marked to play next.
                     Accessible.name: I18n.i18nc("@title:column", "Playing and Play Next")
 
-                    // While any track is marked, the places' label, on
-                    // their axis and in their accent: two columns of
-                    // numbers sit side by side then, and this one says
-                    // which order it is. A queue with no marks has no label
-                    // here, as before.
+                    // While any track is marked, the places' label: two
+                    // columns of numbers sit side by side then, and this
+                    // one says which order it is. A label like Artist's,
+                    // in the secondary colour (in the accent it read as a
+                    // link, a clickable "Next"), from the play mark's left
+                    // edge, clear of the pane's seam. Right-aligned on the
+                    // places' axis where the word fits before it; a longer
+                    // one, as at 24 pt, keeps its size and runs on into the
+                    // number column's empty header, eliding at its end. A
+                    // queue with no marks has no label here, as before.
                     Text {
                         id: playNextHeaderLabel
                         objectName: "queueHeader_playNext"
                         visible: root.uiBridge.playNextCount > 0
-                        x: 0
-                        width: root.playNextAxis
+                        x: Math.round(root.stateGlyphLaneCentre - root.uiPalette.scaledSize(12) / 2)
+                        width: Math.min(Math.max(root.playNextAxis - x, implicitWidth),
+                                        root.indicatorColumnWidth + root.orderColumnWidth - x)
                         height: parent.height
                         horizontalAlignment: Text.AlignRight
                         verticalAlignment: Text.AlignVCenter
                         textFormat: Text.PlainText
                         text: I18n.i18nc("@title:column the places of the queue's tracks marked to play next",
                                          "Next")
+                        elide: Text.ElideRight
                         font.family: root.uiPalette.baseFont.family
                         font.pointSize: root.uiPalette.smallPointSize
-                        // A longer word in a translation shrinks to the
-                        // column rather than running into the seam.
-                        fontSizeMode: Text.HorizontalFit
-                        minimumPointSize: root.uiPalette.basePointSize * 0.6
-                        color: root.uiPalette.playNext
+                        color: root.uiPalette.textSecondary
                         Accessible.ignored: true
                     }
                 }
@@ -982,10 +1010,14 @@ Rectangle {
                     playlistView.positionViewAtIndex(index, ListView.Contain)
                     const row = playlistView.itemAtIndex(index)
                     playlistContextMenu.rowIndex = index
+                    // Under the row, at its title's left edge, as a
+                    // pointer on the row would open it: at the row's start
+                    // it lay against the pane's seam.
+                    const titleX = queueHeaderRow.x + titleHeader.x
                     if (row) {
-                        playlistContextMenu.popupAt(row, 0, row.height)
+                        playlistContextMenu.popupAt(row, titleX, row.height)
                     } else {
-                        playlistContextMenu.popupAt(playlistView, 0, 0)
+                        playlistContextMenu.popupAt(playlistView, titleX, 0)
                     }
                 }
 
@@ -1210,7 +1242,8 @@ Rectangle {
                             x: root.compactColumns && playlistRow.playNextPlace > 0
                                 ? root.stateGlyphLaneStart
                                 : Math.round(root.stateGlyphLaneCentre - width / 2)
-                            anchors.verticalCenter: parent.verticalCenter
+                            // On the figures' middle, on a whole pixel.
+                            y: Math.round(orderCell.y + orderCell.baselineOffset - root.figureMiddle - height / 2)
                             // The error mark at the status bar's size, the
                             // transport's marks smaller, and the stop
                             // square smaller again, so that its solid ink
@@ -1245,10 +1278,13 @@ Rectangle {
                             place: playlistRow.playNextPlace
                             count: root.uiBridge.playNextCount || 0
                             selected: playlistRow.rowSelected
+                            hovered: playlistRowMouseArea.containsMouse
                             visible: playlistRow.playNextPlace > 0 && playlistRow.amberLeft <= 0
-                            x: !root.compactColumns ? root.playNextLaneStart
-                                : rowStateGlyph.visible ? rowStateGlyph.x + rowStateGlyph.width
-                                : 0
+                            // After the row's glyph, or from the column's
+                            // inset where it has none.
+                            x: rowStateGlyph.visible ? rowStateGlyph.x + rowStateGlyph.width
+                                : root.compactColumns ? 0
+                                : root.stateGlyphLaneStart
                             width: root.playNextAxis - x
                             y: orderCell.y + orderCell.baselineOffset - baselineOffset
                             height: implicitHeight
@@ -1256,9 +1292,11 @@ Rectangle {
                             // the hover: its pointer over the place's lane.
                             // An unreadable row's reason, shown for the
                             // pointer anywhere on the row, comes first.
+                            // Over the number itself, not the glyph lane's
+                            // room before a short one.
                             pointerOver: playlistRowMouseArea.containsMouse
                                 && !playlistRow.reasonShown
-                                && playlistRowMouseArea.mouseX >= parent.x + x
+                                && playlistRowMouseArea.mouseX >= parent.x + x + width - paintedWidth
                                 && playlistRowMouseArea.mouseX < parent.x + x + width
                         }
 
@@ -1268,7 +1306,7 @@ Rectangle {
                             objectName: "queueRowFadingState"
                             visible: playlistRow.amberLeft > 0
                             x: Math.round(root.stateGlyphLaneCentre - width / 2)
-                            anchors.verticalCenter: parent.verticalCenter
+                            y: Math.round(orderCell.y + orderCell.baselineOffset - root.figureMiddle - height / 2)
                             width: root.uiPalette.scaledSize(12)
                             height: root.uiPalette.scaledSize(12)
                             roundToIconSize: false
@@ -1534,23 +1572,29 @@ Rectangle {
                             && root.uiBridge.playNextCount > 0
                             && root.controller.allPlayNextOf(playlistContextMenu.rowIndex)
                         // Names how many rows it marks, as Move and
-                        // Remove do.
+                        // Remove do. Unmarking takes the rows out of Play
+                        // Next, in the feature's own name, as Edit's Clear
+                        // Play Next does for all: "Don’t Play Next" read
+                        // as a promise that the track would not play next,
+                        // which the queue's own order can still make it.
                         text: playlistContextMenu.actsOnSelection
                             ? (unmarks
-                                ? I18n.i18ncp("@action:inmenu", "Don’t Play %1 Track Next",
-                                              "Don’t Play %1 Tracks Next",
+                                ? I18n.i18ncp("@action:inmenu", "Remove %1 Track from Play Next",
+                                              "Remove %1 Tracks from Play Next",
                                               root.controller.selectedIndices.length)
                                 : I18n.i18ncp("@action:inmenu", "Play %1 Track Next",
                                               "Play %1 Tracks Next",
                                               root.controller.selectedIndices.length))
                             : unmarks
-                            ? I18n.i18nc("@action:inmenu", "Don’t Play Next")
+                            ? I18n.i18nc("@action:inmenu", "Remove from Play Next")
                             : I18n.i18nc("@action:inmenu", "Play Next")
-                        // Forward for marking; Breeze's line glyph for
-                        // "none" for unmarking, which the forward chevron
-                        // contradicted (and not Remove's red cross, which
-                        // takes the track away).
-                        icon.name: unmarks ? "dialog-cancel" : "go-next"
+                        // Breeze's "add next" to a list for marking, the
+                        // pair of Add to Queue's "add at the end" (a bare
+                        // forward chevron, it echoed Move Up and Move Down
+                        // below); its line glyph for "none" for unmarking
+                        // (not Remove's red cross, which takes the track
+                        // away).
+                        icon.name: unmarks ? "dialog-cancel" : "media-playlist-append-next"
                         keyHint: I18n.i18nc("@info:shortcut key name", "Q")
                         enabled: playlistContextMenu.rowIndex >= 0
                         onTriggered: root.controller.togglePlayNextOf(playlistContextMenu.rowIndex)

@@ -719,17 +719,32 @@ ApplicationWindow {
     }
 
     // The queue's state column, for the state glyph and the place to play
-    // next side by side: 34 px at the default font.
-    readonly property int playlistIndicatorColumnWidth: Math.round(uiPalette.rowHeight * 34 / 26)
+    // next side by side: 34 px at the default font, and never less than its
+    // two insets, the error mark's lane and a digit of the place at its
+    // size (PlayNextMark's font): 71 px at 24 pt, where 68 px shrank the
+    // place to 71 % of the row's number. A longer place reaches into the
+    // glyph's lane on a row without a glyph.
+    readonly property int playlistIndicatorColumnWidth: Math.max(Math.round(uiPalette.rowHeight * 34 / 26),
+        2 * Math.round(4 * uiPalette.rowHeight / 26) + uiPalette.scaledSize(16)
+        + Math.ceil(playNextDigitMetrics.advanceWidth))
     // The queue's number column: what the two columns had before the state
     // column held both marks, less the state column (20 px at the default
-    // font, room for three digits), or as the widest number. They had
-    // 54 px: the number's 26 px, as wide as a row is tall and most of it
-    // empty before its right-aligned digits, and the state column's 28 px,
-    // where a marked playing row crowded its play mark against the seam.
+    // font, 37 px at 24 pt), or as the widest number. They had 54 px: the
+    // number's 26 px, as wide as a row is tall and most of it empty before
+    // its right-aligned digits, and the state column's 28 px, where a
+    // marked playing row crowded its play mark against the seam.
     readonly property int playlistOrderColumnWidth: Math.ceil(Math.max(
         uiPalette.rowHeight + Math.round(uiPalette.rowHeight * 28 / 26) - playlistIndicatorColumnWidth,
         playlistOrderTextMetrics.advanceWidth))
+
+    TextMetrics {
+        id: playNextDigitMetrics
+        font.family: uiPalette.baseFont.family
+        font.pointSize: uiPalette.smallPointSize
+        font.weight: Font.DemiBold
+        font.features: uiPalette.tabularFigures
+        text: "8"
+    }
 
     TextMetrics {
         id: playlistOrderTextMetrics
@@ -1042,11 +1057,11 @@ ApplicationWindow {
         objectName: "clearPlayNextAction"
         shortcutId: "clear_play_next"
         overrides: root.keyboardShortcutOverrides
-        // Names what it clears: under Clear Queue, "Clear Play Next" read
-        // as if it could take the marked tracks away too.
-        text: I18n.i18nc("@action:inmenu", "Clear Play &Next Marks")
-        // Breeze's line glyph for "none", as the queue's Don't Play Next
-        // has: it unmarks every row as that does a few. Not edit-clear's
+        // The feature's name, as the queue's Remove from Play Next has it:
+        // "Marks" was a word no other place used.
+        text: I18n.i18nc("@action:inmenu", "Clear Play &Next")
+        // Breeze's line glyph for "none", as the queue's Remove from Play
+        // Next has: it unmarks every row as that does a few. Not edit-clear's
         // filled badge, the one solid shape in the menu, nor a second
         // broom beside Clear Queue's (edit-clear-history is the same
         // drawing), which would make the two Clear items look alike.

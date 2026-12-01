@@ -20,8 +20,10 @@ Text {
     property int place: 0
     // How many tracks are marked.
     property int count: 0
-    // On a selected row, where the accent lightens to stay readable.
+    // On a selected or a hovered row, where it steps up with the row's
+    // number beside it.
     property bool selected: false
+    property bool hovered: false
     // Whether the pointer is over it, which shows the tooltip. A list whose
     // row takes the hover in a pointer area over the mark says so here.
     property bool pointerOver: hover.hovered
@@ -36,13 +38,18 @@ Text {
     textFormat: Text.PlainText
     text: String(root.place)
     font.family: root.uiPalette.baseFont.family
-    font.pointSize: root.uiPalette.basePointSize * 0.85
+    // The design's small text, beside the row's number at the base size:
+    // at 0.85 of it, and shrunk to its lane, a 24 pt place was 71 % of the
+    // number. Main's playNextDigitMetrics, which sizes the queue's lane for
+    // a digit of it, has the same font.
+    font.pointSize: root.uiPalette.smallPointSize
     font.weight: Font.DemiBold
     font.features: root.uiPalette.tabularFigures
-    // A long list's larger numbers shrink to fit.
+    // A larger number shrinks only where the room it is given is short of
+    // it, as beside the glyph of a playing row marked from place 10 on.
     fontSizeMode: Text.HorizontalFit
     minimumPointSize: root.uiPalette.basePointSize * 0.6
-    color: root.selected ? root.uiPalette.playNextSelected : root.uiPalette.playNext
+    color: root.uiPalette.playNextOn(root.selected, root.hovered)
 
     HoverHandler {
         id: hover
