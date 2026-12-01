@@ -712,10 +712,15 @@ private slots:
     void drawsOffscreenUnlessAPlatformIsChosen();
     void propertiesShowsATracksFileAudioTagsAndPlace();
     void propertiesSaysWhyAFileCouldNotBeRead();
+    void propertiesSaysWhatAFileLacksUnderItsHeading();
     void propertiesSumsUpEachKindOfSet();
     void propertiesDropsTheAnswerToAnOlderRequest();
     void propertiesShowsWholePathsAndOpensTheFolderFromTheFooter();
     void propertiesBreaksAPathOnlyBetweenNames();
+    void propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons();
+    void propertiesOpensAtTheHeightOfItsKind();
+    void propertiesSetsItsHeaderApartAndItsSectionsByTheFont_data();
+    void propertiesSetsItsHeaderApartAndItsSectionsByTheFont();
     void configureAndAboutAreWindowsOfTheirOwn();
     void configureLaysOutItsPages();
     void libraryFolderListLaysOutItsFolders();
@@ -1079,7 +1084,8 @@ void UiDialogsTest::propertiesShowsATracksFileAudioTagsAndPlace() {
     QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackGain")), QStringLiteral("−6.5 dB"));
     QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackPeak")), locale.toString(0.988, 'f', 6));
     QVERIFY(rowValues(dialog, QStringLiteral("replayGain"), QStringLiteral("albumGain")).isEmpty());
-    QCOMPARE(rowValue(dialog, QStringLiteral("art"), QStringLiteral("embeddedArt")), QStringLiteral("The file holds 1 picture."));
+    QCOMPARE(rowValue(dialog, QStringLiteral("art"), QStringLiteral("embeddedArt")), QStringLiteral("1"));
+    QCOMPARE(rowLabel(dialog, QStringLiteral("art"), QStringLiteral("embeddedArt")), QStringLiteral("Pictures:"));
     QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")),
              QStringLiteral("In the library folder /fixture/music"));
     QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Rows 3, 17"));
@@ -1161,6 +1167,55 @@ void UiDialogsTest::propertiesSaysWhyAFileCouldNotBeRead() {
     QVERIFY(closeProperties(main));
 }
 
+// What a file lacks, its tags, its ReplayGain tags or pictures, is said in
+// one way, in a sentence under its section's heading, from the heading's
+// edge, in the labels' quieter ink: not in the values' column behind an
+// empty label, in the values' ink.
+void UiDialogsTest::propertiesSaysWhatAFileLacksUnderItsHeading() {
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    answerProperties(main, QByteArrayLiteral(
+        R"j({"kind":"track","path":"/fixture/music/bare.flac","fileName":"bare.flac","folder":"/fixture/music",)j"
+        R"j("failure":null,"sizeBytes":1000,"modifiedSecs":1700000000,"format":"FLAC","durationSecs":10,)j"
+        R"j("sampleRateHz":44100,"bitDepth":16,"channels":2,"bitrateKbps":900,"tags":{},)j"
+        R"j("replayGain":{"trackGain":null,"trackPeak":null,"albumGain":null,"albumPeak":null},)j"
+        R"j("embeddedPictures":0,"inLibrary":false,"libraryFolder":null,"libraryError":null})j"));
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/bare.flac")));
+    QVERIFY(dialog != nullptr);
+    QCOMPARE(rowValue(dialog, QStringLiteral("tags"), QStringLiteral("noTags")), QStringLiteral("The file has no tags."));
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("noReplayGain")),
+             QStringLiteral("The file has no ReplayGain tags."));
+    QCOMPARE(rowValue(dialog, QStringLiteral("art"), QStringLiteral("noEmbeddedArt")),
+             QStringLiteral("The file has no pictures."));
+
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    const QColor quiet = tokenOf(main.window, "textSecondary");
+    for (const QString &id : {QStringLiteral("tags"), QStringLiteral("replayGain"), QStringLiteral("art")}) {
+        QQuickItem *section = nullptr;
+        QTRY_VERIFY2((section = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_") + id)) != nullptr
+                         && !layoutPendingUnder(section),
+                     qPrintable(id));
+        QQuickItem *heading = itemsNamed(section, QStringLiteral("propertiesSectionTitle")).value(0);
+        QList<QQuickItem *> values;
+        for (QQuickItem *value : itemsNamed(section, QStringLiteral("propertiesRowValue"))) {
+            if (value->isVisible()) {
+                values << value;
+            }
+        }
+        QVERIFY2(heading != nullptr && values.size() == 1, qPrintable(id));
+        QQuickItem *note = values.constFirst();
+        const QString where = QStringLiteral("%1: the sentence at %2, the heading at %3")
+                                  .arg(id).arg(sceneRect(note).left()).arg(sceneRect(heading).left());
+        QVERIFY2(qAbs(sceneRect(note).left() - sceneRect(heading).left()) <= 0.5, qPrintable(where));
+        QVERIFY2(sceneRect(note).top() >= sceneRect(heading).bottom(), qPrintable(where));
+        QCOMPARE(note->property("color").value<QColor>().rgba(), quiet.rgba());
+        for (QQuickItem *label : itemsNamed(section, QStringLiteral("propertiesRowLabel"))) {
+            QVERIFY2(!label->isVisible(), qPrintable(id));
+        }
+    }
+    QVERIFY(closeProperties(main));
+}
+
 // The summaries of an album, an artist, a library folder, the whole library
 // and several selected items: their contents and totals; an album's
 // formats, its album gains and the files that could not be read; a
@@ -1196,6 +1251,8 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
     // An album's artists and albums go without saying.
     QVERIFY(rowValues(dialog, QStringLiteral("contents"), QStringLiteral("artists")).isEmpty());
     QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("years")), QStringLiteral("1999–2001"));
+    // A span is of years.
+    QCOMPARE(rowLabel(dialog, QStringLiteral("contents"), QStringLiteral("years")), QStringLiteral("Years:"));
     QCOMPARE(rowValue(dialog, QStringLiteral("totals"), QStringLiteral("length")),
              QStringLiteral("2:30 (1 track of unknown length)"));
     QCOMPARE(rowValue(dialog, QStringLiteral("totals"), QStringLiteral("size")),
@@ -1217,6 +1274,19 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
     QCOMPARE(sectionIds(dialog), (QStringList{QStringLiteral("contents"), QStringLiteral("totals")}));
     QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("artists")), QStringLiteral("2"));
     QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("albums")), QStringLiteral("2"));
+    QVERIFY(closeProperties(main));
+
+    // An artist's one artist goes without saying ("Artists: 1"), and one
+    // year is a year.
+    QByteArray oneArtist = totals;
+    oneArtist.replace("\"artistCount\":2", "\"artistCount\":1").replace("\"firstYear\":1999", "\"firstYear\":2001");
+    answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + oneArtist
+                               + QByteArrayLiteral(R"j(,"formats":null,"tracksWithAlbumGain":null,"roots":[]})j"));
+    QVERIFY((dialog = openProperties(main, request(QStringLiteral("artist"), QStringLiteral("A"), 1))) != nullptr);
+    QVERIFY(rowValues(dialog, QStringLiteral("contents"), QStringLiteral("artists")).isEmpty());
+    QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("albums")), QStringLiteral("2"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("years")), QStringLiteral("2001"));
+    QCOMPARE(rowLabel(dialog, QStringLiteral("contents"), QStringLiteral("years")), QStringLiteral("Year:"));
     QVERIFY(closeProperties(main));
 
     answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals + QByteArrayLiteral(
@@ -1350,6 +1420,23 @@ QStringList laidOutLines(QQuickItem *label) {
     return lines;
 }
 
+// `text` without the characters that only shape its lines (see
+// BreakableText.js): zero-width spaces, word joiners, and no-break spaces
+// for spaces.
+QString withoutLineShaping(QString text) {
+    return text.remove(QChar(0x200b)).remove(QChar(0x2060)).replace(QChar(0x00a0), QLatin1Char(' '));
+}
+
+// The lines of `label`, as laidOutLines(), without the characters that only
+// shape them.
+QStringList plainLines(QQuickItem *label) {
+    QStringList lines = laidOutLines(label);
+    for (QString &line : lines) {
+        line = withoutLineShaping(line);
+    }
+    return lines;
+}
+
 // A path too long for one line of the dialog at its narrowest.
 QString longFixturePath(const QString &name = QStringLiteral("01 A Track Title Long Enough To Need A Line Of Its Own.flac")) {
     return QStringLiteral("/fixture/music/A Very Long Artist Name For Wrapping/"
@@ -1380,15 +1467,19 @@ QList<QQuickItem *> shownPaths(QQuickWindow *window) {
 // slash, as Qt lays it out, not inside a name: "…/Even Keel/" and
 // "Outtakes Kept…", never "…/Even Keel/O" and "uttakes Kept…".
 bool breaksBetweenNames(QQuickItem *path) {
-    const QStringList lines = laidOutLines(path);
+    const QStringList lines = plainLines(path);
     return lines.size() == path->property("lineCount").toInt()
         && std::all_of(lines.cbegin(), std::prev(lines.cend()), [](const QString &line) {
                return line.endsWith(QLatin1Char(' ')) || line.endsWith(QLatin1Char('/'));
            });
 }
 
+// Whether `path` shows `text` whole, on lines that break between names,
+// and gives it as it is to assistive technology.
 bool showsWholeOnLines(QQuickItem *path, const QString &text) {
-    return path->property("text").toString() == text && !path->property("truncated").toBool()
+    QAccessibleInterface *accessible = QAccessible::queryAccessibleInterface(path);
+    return withoutLineShaping(path->property("text").toString()) == text && accessible != nullptr
+        && accessible->text(QAccessible::Name) == text && !path->property("truncated").toBool()
         && path->property("elide").toInt() == Qt::ElideNone
         && path->property("wrapMode").toInt() == QTextOption::WrapAtWordBoundaryOrAnywhere
         && path->property("lineCount").toInt() > 1 && path->implicitHeight() <= path->height() + 0.5
@@ -1400,7 +1491,7 @@ QString shownLines(QQuickItem *path) {
     return QStringLiteral("%1 on %2 lines (%3), %4 tall of %5")
         .arg(path->property("text").toString())
         .arg(path->property("lineCount").toInt())
-        .arg(laidOutLines(path).join(QLatin1Char('|')))
+        .arg(plainLines(path).join(QLatin1Char('|')))
         .arg(path->height())
         .arg(path->implicitHeight());
 }
@@ -1444,6 +1535,9 @@ void UiDialogsTest::propertiesShowsWholePathsAndOpensTheFolderFromTheFooter() {
     QVERIFY(footer->isAncestorOf(openFolder));
     QVERIFY(sceneRect(openFolder).right() < sceneRect(close).left());
     QCOMPARE(openFolder->property("text").toString(), QStringLiteral("Open Containing Folder"));
+    // The action's glyph, as Diagnostics' Open Folder, monochrome at every
+    // size as Close's: "folder-open" is a place's, in full colour at 24 pt.
+    QCOMPARE(evaluate(openFolder, QStringLiteral("icon.name")).toString(), QStringLiteral("document-open-folder"));
     QAccessibleInterface *openFolderInterface = QAccessible::queryAccessibleInterface(openFolder);
     QVERIFY(openFolderInterface != nullptr);
     QCOMPARE(openFolderInterface->role(), QAccessible::Button);
@@ -1507,7 +1601,7 @@ QtObject {
     paths = shownPaths(dialogWindow);
     QCOMPARE(paths.size(), 2);
     QTRY_VERIFY(showsWholeOnLines(paths[0], folder));
-    QCOMPARE(paths[1]->property("text").toString(), QStringLiteral("/fixture/more"));
+    QCOMPARE(withoutLineShaping(paths[1]->property("text").toString()), QStringLiteral("/fixture/more"));
     QCOMPARE(paths[1]->property("lineCount").toInt(), 1);
     QVERIFY(closeProperties(main));
 
@@ -1557,12 +1651,243 @@ void UiDialogsTest::propertiesBreaksAPathOnlyBetweenNames() {
     // shows whole, within the label's width.
     const QString overlong = QStringLiteral("/fixture/music/") + QString(160, QLatin1Char('x')) + QStringLiteral(".flac");
     QVERIFY((location = showPath(overlong)) != nullptr);
-    QTRY_VERIFY2(location->property("lineCount").toInt() > 2 && laidOutLines(location).join(QString()) == overlong,
+    QTRY_VERIFY2(location->property("lineCount").toInt() > 2 && plainLines(location).join(QString()) == overlong,
                  qPrintable(shownLines(location)));
     QCOMPARE(laidOutLines(location).size(), location->property("lineCount").toInt());
     QVERIFY(!location->property("truncated").toBool());
     QVERIFY2(location->property("contentWidth").toReal() <= location->width() + 0.5, qPrintable(shownLines(location)));
     QVERIFY(location->implicitHeight() <= location->height() + 0.5);
+    QVERIFY(closeProperties(main));
+
+    // A file's name that fits on a line keeps to one, after its folder's
+    // slash, which Qt alone does not break after before a digit: not
+    // "…/Afterimage/01 -" then "Moth Copper.flac". So does each folder's.
+    const QString numbered = QStringLiteral("/fixture/music/Lumen Drift/2006 - Afterimage/01 - Moth Copper.flac");
+    QVERIFY((location = showPath(numbered)) != nullptr);
+    QTRY_VERIFY2(showsWholeOnLines(location, numbered), qPrintable(shownLines(location)));
+    const QStringList lines = plainLines(location);
+    QVERIFY2(lines.constLast() == QStringLiteral("01 - Moth Copper.flac"), qPrintable(shownLines(location)));
+    QVERIFY2(std::all_of(lines.cbegin(), std::prev(lines.cend()),
+                         [](const QString &line) { return line.endsWith(QLatin1Char('/')); }),
+             qPrintable(shownLines(location)));
+    QVERIFY(closeProperties(main));
+}
+
+// While a track's Properties runs on below the window's bottom, a rule as
+// wide as the window marks where the content stops, over the buttons, at
+// the dialogs' inset above them, and the last row stands clear of it at the
+// content's end: a heading cut off over the buttons read as theirs, or as
+// a section with nothing in it. Content that fits has no rule.
+void UiDialogsTest::propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons() {
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    answerProperties(main, trackPropertiesJson());
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    const qreal inset = dialog->property("contentPadding").toReal();
+    const qreal tallest = dialogWindow->height();
+    dialogWindow->resize(dialogWindow->width(), dialogWindow->minimumHeight());
+    QTRY_COMPARE(dialogWindow->height(), dialogWindow->minimumHeight());
+
+    QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
+    QQuickItem *close = visibleNamed(dialogWindow, QStringLiteral("propertiesCloseButton"));
+    QQuickItem *last = nullptr;
+    QQuickItem *line = nullptr;
+    QVERIFY(scroll != nullptr && close != nullptr);
+    QTRY_VERIFY((last = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_library"))) != nullptr
+                && (line = visibleNamed(dialogWindow, QStringLiteral("propertiesFoldLine"))) != nullptr
+                && !layoutPendingUnder(scroll));
+    const QString where = QStringLiteral("the rule at %1, %2 wide; the content's bottom at %3; Close at %4")
+                              .arg(sceneRect(line).top()).arg(sceneRect(line).width())
+                              .arg(sceneRect(scroll).bottom()).arg(sceneRect(close).top());
+    QVERIFY2(qAbs(sceneRect(line).top() - sceneRect(scroll).bottom()) <= 0.5, qPrintable(where));
+    QCOMPARE(sceneRect(line).left(), 0.0);
+    QCOMPARE(sceneRect(line).width(), qreal(dialogWindow->width()));
+    QCOMPARE(line->height(), 1.0);
+    QVERIFY2(qAbs(sceneRect(close).top() - sceneRect(line).top() - inset) <= 1.0, qPrintable(where));
+    QCOMPARE(line->property("color").value<QColor>().rgba(), tokenOf(main.window, "seam").rgba());
+
+    // At its end, the last row stands clear of the rule.
+    auto *view = qvariant_cast<QQuickItem *>(scroll->property("contentItem"));
+    QVERIFY(view != nullptr);
+    view->setProperty("contentY", view->property("contentHeight").toReal() - view->height());
+    QTRY_VERIFY2(sceneRect(line).top() - sceneRect(last).bottom() >= 8.0 - 0.5,
+                 qPrintable(QStringLiteral("the last row ends at %1, the rule at %2")
+                                .arg(sceneRect(last).bottom()).arg(sceneRect(line).top())));
+
+    // Room for the whole content: no rule.
+    dialogWindow->resize(dialogWindow->width(), qMax<int>(tallest, 1400));
+    QTRY_VERIFY(!line->isVisible());
+    QVERIFY(closeProperties(main));
+}
+
+// Properties opens as tall as its kind of item usually is, known before
+// its details are read, so the window keeps its height as they show: a
+// track down to its ReplayGain rows and the sections under them, and a
+// summary short, with Close under its last row (one height for all cut a
+// track off under its ReplayGain heading and left a summary's window half
+// empty). A size the user gives it, it keeps.
+void UiDialogsTest::propertiesOpensAtTheHeightOfItsKind() {
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QByteArray track = trackPropertiesJson();
+    track.replace(R"("albumGain":null,"albumPeak":null)", R"("albumGain":-7.25,"albumPeak":0.999)");
+    auto release = std::make_shared<QSemaphore>();
+    auto started = std::make_shared<QSemaphore>();
+    // A check that fails while the read is held lets it go, before the
+    // window and its controller go.
+    const auto unblock = qScopeGuard([release] { release->release(); });
+    main.properties.m_execute = [=](const QByteArray &, const PropertiesController::CancelFlag &) {
+        started->release();
+        release->acquire();
+        return track;
+    };
+    QObject *dialog = object(main.window, QStringLiteral("propertiesDialog"));
+    QVERIFY(dialog != nullptr);
+    QVERIFY(QMetaObject::invokeMethod(main.window, "openProperties",
+                                      Q_ARG(QVariant, QVariant(trackRequest(QStringLiteral("/fixture/music/Song.flac"))))));
+    QVERIFY(waitForDialogWindow(dialog));
+    QVERIFY(started->tryAcquire(1, 5000));
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesLoading")) != nullptr);
+    const QSize opening = dialogWindow->size();
+    release->release();
+    QTRY_VERIFY(!main.properties.loading());
+
+    // The details show in the window as it opened, every section of them.
+    QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
+    QQuickItem *last = nullptr;
+    QVERIFY(scroll != nullptr);
+    QTRY_VERIFY((last = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_library"))) != nullptr
+                && !layoutPendingUnder(scroll));
+    QCOMPARE(dialogWindow->size(), opening);
+    QVERIFY2(visibleNamed(dialogWindow, QStringLiteral("propertiesRow_albumPeak")) != nullptr, "ReplayGain's rows show");
+    QVERIFY2(sceneRect(last).bottom() <= sceneRect(scroll).bottom(),
+             qPrintable(QStringLiteral("the content ends at %1, below the window's room for it at %2")
+                            .arg(sceneRect(last).bottom()).arg(sceneRect(scroll).bottom())));
+    QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesFoldLine")) == nullptr);
+    QVERIFY(closeProperties(main));
+
+    // A summary opens short, with Close a little under its last row, and a
+    // track tall again.
+    // What the backend sends of each: an album's formats, and a library
+    // folder's scan, or the whole library's folders', which list it in
+    // place of its folders.
+    const auto setOf = [](const QString &subject) {
+        const bool albumLike = subject == QStringLiteral("album");
+        const bool roots = subject == QStringLiteral("root") || subject == QStringLiteral("library");
+        return QByteArrayLiteral(
+                   R"j({"kind":"set","trackCount":3,"artistCount":2,"albumCount":2,"durationSecs":150,)j"
+                   R"j("tracksWithoutDuration":0,"sizeBytes":6000,"outsideLibrary":0,"firstYear":1999,"lastYear":2001,)j"
+                   R"j("unreadable":[],"unreadableCount":0,"folders":["/fixture/music/A"],"folderCount":1,)j")
+            + (albumLike ? QByteArrayLiteral(R"j("tracksWithAlbumGain":2,)j"
+                                             R"j("formats":[{"format":"FLAC","sampleRateHz":44100,"bitDepth":16,"tracks":3}],)j")
+                         : QByteArrayLiteral(R"j("tracksWithAlbumGain":null,"formats":null,)j"))
+            + (roots ? QByteArrayLiteral(R"j("roots":[{"path":"/fixture/music","name":"Music","lastScannedAt":1700000000},)j"
+                                         R"j({"path":"/fixture/more","name":"More","lastScannedAt":1700000000}]})j")
+                     : QByteArrayLiteral(R"j("roots":[]})j"));
+    };
+    const QByteArray set = setOf(QStringLiteral("artist"));
+    const qreal gridUnit = evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
+    for (const QString &subject : {QStringLiteral("artist"), QStringLiteral("album"), QStringLiteral("root"),
+                                   QStringLiteral("library"), QStringLiteral("selection")}) {
+        answerProperties(main, setOf(subject));
+        QVERIFY((dialog = openProperties(main, {{QStringLiteral("subject"), subject},
+                                                {QStringLiteral("title"), QStringLiteral("One")},
+                                                {QStringLiteral("items"), QVariantList{QVariantMap{
+                                                     {QStringLiteral("kind"), QStringLiteral("row")},
+                                                     {QStringLiteral("key"), QStringLiteral("0")}}}}}))
+                != nullptr);
+        QQuickItem *close = visibleNamed(dialogWindow, QStringLiteral("propertiesCloseButton"));
+        QVERIFY(close != nullptr);
+        QTRY_VERIFY2((last = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_")
+                                              + sectionIds(dialog).constLast())) != nullptr
+                         && !layoutPendingUnder(scroll),
+                     qPrintable(subject));
+        const QString where = QStringLiteral("%1: %2 tall, the content ends at %3, Close at %4")
+                                  .arg(subject).arg(dialogWindow->height()).arg(sceneRect(last).bottom())
+                                  .arg(sceneRect(close).top());
+        QVERIFY2(dialogWindow->height() < opening.height(), qPrintable(where));
+        QVERIFY2(visibleNamed(dialogWindow, QStringLiteral("propertiesFoldLine")) == nullptr, qPrintable(where));
+        QVERIFY2(sceneRect(close).top() - sceneRect(last).bottom() <= 4 * gridUnit, qPrintable(where));
+        QVERIFY(closeProperties(main));
+    }
+    answerProperties(main, track);
+    QVERIFY((dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")))) != nullptr);
+    QCOMPARE(dialogWindow->size(), opening);
+
+    // The user's size it keeps, for every kind, and it opens at its top
+    // whatever it was scrolled to as it closed.
+    const QSize users(opening.width() + 40, dialogWindow->minimumHeight() + 20);
+    dialogWindow->resize(users);
+    QTRY_COMPARE(dialogWindow->size(), users);
+    auto *view = qvariant_cast<QQuickItem *>(scroll->property("contentItem"));
+    QVERIFY(view != nullptr);
+    QTRY_VERIFY(view->property("contentHeight").toReal() > view->height());
+    view->setProperty("contentY", view->property("contentHeight").toReal() - view->height());
+    QTRY_VERIFY(view->property("contentY").toReal() > 0);
+    QVERIFY(closeProperties(main));
+    answerProperties(main, set);
+    QVERIFY((dialog = openProperties(main, {{QStringLiteral("subject"), QStringLiteral("artist")},
+                                            {QStringLiteral("title"), QStringLiteral("One")},
+                                            {QStringLiteral("items"), QVariantList{QVariantMap{
+                                                 {QStringLiteral("kind"), QStringLiteral("row")},
+                                                 {QStringLiteral("key"), QStringLiteral("0")}}}}}))
+            != nullptr);
+    QCOMPARE(dialogWindow->size(), users);
+    QTRY_VERIFY(!layoutPendingUnder(scroll));
+    QCOMPARE(view->property("contentY").toReal(), 0.0);
+    QVERIFY(closeProperties(main));
+    answerProperties(main, track);
+    QVERIFY((dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")))) != nullptr);
+    QCOMPARE(dialogWindow->size(), users);
+    QVERIFY(closeProperties(main));
+}
+
+void UiDialogsTest::propertiesSetsItsHeaderApartAndItsSectionsByTheFont_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("default font") << qreal(0);
+    QTest::newRow("24 pt") << qreal(24);
+}
+
+// The item's name and kind stand a step further from the first section
+// than the sections from each other, as the window's subject rather than a
+// section of it; the sections are 12 px apart with the default font, and
+// further apart with a larger one (12 px between 44 px lines ran them
+// together at 24 pt).
+void UiDialogsTest::propertiesSetsItsHeaderApartAndItsSectionsByTheFont() {
+    QFETCH(qreal, pointSize);
+    std::optional<ScopedNotoSans> font;
+    if (pointSize > 0) {
+        font.emplace(pointSize);
+    }
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    answerProperties(main, trackPropertiesJson());
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    QQuickItem *header = nullptr;
+    QQuickItem *file = nullptr;
+    QQuickItem *audio = nullptr;
+    QTRY_VERIFY((header = visibleNamed(dialogWindow, QStringLiteral("propertiesHeader"))) != nullptr
+                && (file = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_file"))) != nullptr
+                && (audio = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_audio"))) != nullptr
+                && !layoutPendingUnder(header->parentItem()));
+    QQuickItem *fileTitle = itemsNamed(file, QStringLiteral("propertiesSectionTitle")).value(0);
+    QQuickItem *audioTitle = itemsNamed(audio, QStringLiteral("propertiesSectionTitle")).value(0);
+    QVERIFY(fileTitle != nullptr && audioTitle != nullptr);
+    const qreal headerGap = sceneRect(fileTitle).top() - sceneRect(header).bottom();
+    const qreal sectionGap = sceneRect(audioTitle).top() - sceneRect(file).bottom();
+    const qreal fontScale = paletteOf(main.window)->property("fontScale").toReal();
+    const QString gaps = QStringLiteral("%1 px under the header, %2 px between sections, at %3 times the font")
+                             .arg(headerGap).arg(sectionGap).arg(fontScale);
+    if (pointSize > 0) {
+        QVERIFY2(fontScale > 2, qPrintable(gaps));
+    }
+    QVERIFY2(qAbs(sectionGap - qRound(8 * fontScale) - qRound(4 * fontScale)) <= 0.5, qPrintable(gaps));
+    QVERIFY2(headerGap > sectionGap && headerGap <= sectionGap * 1.75, qPrintable(gaps));
     QVERIFY(closeProperties(main));
 }
 

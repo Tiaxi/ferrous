@@ -7,6 +7,7 @@ import QtQuick.Window 2.15
 import org.kde.kirigami 2.20 as Kirigami
 import FerrousUi 1.0
 import "../components" as Components
+import "../logic/BreakableText.js" as BreakableText
 import "../logic/FormatUtils.js" as FormatUtils
 
 // Properties: what is known of a track, an album, an artist, a library
@@ -47,7 +48,8 @@ Components.DialogWindow {
     readonly property string trackPath: !root.loading && root.kind === "track" ? String(root.details.path || "") : ""
     // The sections as they show, each a map of its `id`, its `title` and
     // its `rows`, each a map of its `id`, `label` and `value`, and a path's
-    // `path`.
+    // `path`; or, for what a section does not have, its `id`, its `value`
+    // and `note`, a sentence that stands on its own.
     readonly property var sections: root.loading ? []
         : root.kind === "track" ? root.trackSections(root.details, root.queueRows)
         : root.kind === "set" ? root.setSections(root.details)
@@ -69,9 +71,61 @@ Components.DialogWindow {
     minimumWidth: Kirigami.Units.gridUnit * 24
     minimumHeight: Kirigami.Units.gridUnit * 16
     defaultWidth: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 30)
-    defaultHeight: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 34)
+    // As tall as what its kind of item usually holds, as it opens: the
+    // kind is known before the details are read, so the window keeps its
+    // height as they show. One height for every kind cut a track off under
+    // its ReplayGain heading and left a summary's window half empty.
+    defaultHeight: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * root.gridUnitsTall(root.subject))
+    // It opens at its kind's height each time, until the user gives it a
+    // size of their own, which it keeps from then on.
+    sizesOnEachOpen: !root._userSized
+
+    // The size it last opened at, and whether it had another as it opened
+    // again: the user's.
+    property size _givenSize: Qt.size(0, 0)
+    property bool _userSized: false
 
     onClosed: root.propertiesApi.close()
+    onVisibleChanged: {
+        if (root.visible) {
+            root._givenSize = Qt.size(root.width, root.height)
+        }
+    }
+
+    Connections {
+        target: root
+        function onAboutToShow() {
+            if (root._givenSize.width > 0
+                    && (root.width !== root._givenSize.width || root.height !== root._givenSize.height)) {
+                root._userSized = true
+            }
+            // From its top, whatever the last item's was scrolled to as
+            // it closed.
+            propertiesScroll.contentItem.contentY = 0
+        }
+    }
+
+    // The window's height for `subject`, in grid units at the default font:
+    // a track's every section, with ReplayGain's four rows and the library
+    // and queue's under them, and a summary's few rows, with Close under
+    // the last. What a longer one holds scrolls.
+    function gridUnitsTall(subject) {
+        switch (subject) {
+        case "track":
+            return 45
+        case "artist":
+        case "selection":
+            return 19
+        case "album":
+        case "section":
+            return 22
+        case "root":
+        case "library":
+            return 24
+        default:
+            return 34
+        }
+    }
 
     // What the header says the item is.
     function subjectText() {
@@ -236,7 +290,7 @@ Components.DialogWindow {
                 id: "tags",
                 title: I18n.i18nc("@title:group", "Tags"),
                 rows: tagRows.length > 0 ? tagRows
-                    : [{ id: "noTags", label: "", value: I18n.i18nc("@info", "The file has no tags.") }]
+                    : [{ id: "noTags", note: true, value: I18n.i18nc("@info", "The file has no tags.") }]
             })
             const g = d.replayGain || {}
             const gainRows = root.rows([
@@ -253,16 +307,17 @@ Components.DialogWindow {
                 id: "replayGain",
                 title: I18n.i18nc("@title:group", "ReplayGain"),
                 rows: gainRows.length > 0 ? gainRows
-                    : [{ id: "noReplayGain", label: "", value: I18n.i18nc("@info", "The file has no ReplayGain tags.") }]
+                    : [{ id: "noReplayGain", note: true,
+                         value: I18n.i18nc("@info", "The file has no ReplayGain tags.") }]
             })
             const pictures = Number(d.embeddedPictures) || 0
             out.push({
                 id: "art",
                 title: I18n.i18nc("@title:group", "Embedded Art"),
-                rows: [{ id: "embeddedArt", label: "",
-                         value: pictures > 0
-                            ? I18n.i18ncp("@info", "The file holds %1 picture.", "The file holds %1 pictures.", pictures)
-                            : I18n.i18nc("@info", "The file holds no pictures.") }]
+                rows: [pictures > 0
+                    ? { id: "embeddedArt", label: I18n.i18nc("@label embedded pictures", "Pictures:"),
+                        value: root.formatCount(pictures) }
+                    : { id: "noEmbeddedArt", note: true, value: I18n.i18nc("@info", "The file has no pictures.") }]
             })
         }
         let libraryText
@@ -318,11 +373,16 @@ Components.DialogWindow {
                     "%2 (%3 not in the library)", "%2 (%3 not in the library)", outside,
                     root.formatCount(trackCount), root.formatCount(outside))
                 : root.formatCount(trackCount) },
+            // An album's artists go without saying, and so does an
+            // artist's one.
             { id: "artists", label: I18n.i18nc("@label", "Artists:"),
-              value: albumLike ? "" : root.formatCount(d.artistCount || 0) },
+              value: albumLike || (root.subject === "artist" && (Number(d.artistCount) || 0) <= 1)
+                ? "" : root.formatCount(d.artistCount || 0) },
             { id: "albums", label: I18n.i18nc("@label", "Albums:"),
               value: albumLike ? "" : root.formatCount(d.albumCount || 0) },
-            { id: "years", label: I18n.i18nc("@label", "Year:"),
+            { id: "years",
+              label: firstYear > 0 && firstYear !== lastYear ? I18n.i18nc("@label a range of years", "Years:")
+                  : I18n.i18nc("@label", "Year:"),
               value: firstYear <= 0 ? ""
                 : firstYear === lastYear ? String(firstYear)
                 : I18n.i18nc("@info a range of years", "%1–%2", String(firstYear), String(lastYear)) }
@@ -432,33 +492,58 @@ Components.DialogWindow {
     // Open Containing Folder on the left, apart from Close, as About's
     // Copy Version Information: beside the path it took half the Location
     // row, which cut the path short. Only a track has one file to show.
-    footer: RowLayout {
-        spacing: 0
-
-        Button {
-            objectName: "propertiesOpenFolderButton"
-            visible: root.trackPath.length > 0
-            Layout.leftMargin: propertiesButtons.inset
-            Layout.bottomMargin: propertiesButtons.bottomPadding
-            icon.width: propertiesButtons.glyphSize
-            icon.height: propertiesButtons.glyphSize
-            icon.name: "folder-open"
-            text: I18n.i18nc("@action:button", "Open Containing Folder")
-            onClicked: root.uiBridge.openContainingFolder(root.trackPath)
+    // While the content runs on below it, a rule over the buttons, as
+    // Configure's, where the content stops: a heading cut off above the
+    // buttons read as theirs, or as a section with nothing in it. The
+    // buttons are the dialogs' inset below it.
+    footer: Control {
+        leftPadding: 0
+        rightPadding: 0
+        topPadding: propertiesButtons.inset
+        bottomPadding: 0
+        background: Item {
+            Rectangle {
+                objectName: "propertiesFoldLine"
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 1
+                visible: propertiesScroll.overflows
+                color: root.uiPalette.seam
+            }
         }
 
-        Components.DialogButtons {
-            id: propertiesButtons
-            primary: propertiesCloseButton
-            Layout.fillWidth: true
+        contentItem: RowLayout {
+            spacing: 0
 
             Button {
-                id: propertiesCloseButton
-                objectName: "propertiesCloseButton"
-                text: I18n.i18nc("@action:button", "Close")
-                icon.name: "window-close"
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-                onClicked: root.reject()
+                objectName: "propertiesOpenFolderButton"
+                visible: root.trackPath.length > 0
+                Layout.leftMargin: propertiesButtons.inset
+                Layout.bottomMargin: propertiesButtons.bottomPadding
+                icon.width: propertiesButtons.glyphSize
+                icon.height: propertiesButtons.glyphSize
+                // The action's glyph, monochrome at every size as Close's is,
+                // as Diagnostics' Open Folder: "folder-open" is a place's,
+                // which Breeze draws in full colour from 32 px, at 24 pt.
+                icon.name: "document-open-folder"
+                text: I18n.i18nc("@action:button", "Open Containing Folder")
+                onClicked: root.uiBridge.openContainingFolder(root.trackPath)
+            }
+
+            Components.DialogButtons {
+                id: propertiesButtons
+                primary: propertiesCloseButton
+                Layout.fillWidth: true
+
+                Button {
+                    id: propertiesCloseButton
+                    objectName: "propertiesCloseButton"
+                    text: I18n.i18nc("@action:button", "Close")
+                    icon.name: "window-close"
+                    DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                    onClicked: root.reject()
+                }
             }
         }
     }
@@ -469,8 +554,12 @@ Components.DialogWindow {
         anchors.fill: parent
         anchors.topMargin: root.contentPadding
         anchors.leftMargin: root.contentPadding
-        anchors.bottomMargin: Kirigami.Units.largeSpacing
+        // Whether the content is taller than the room it has.
+        readonly property bool overflows: propertiesScroll.contentHeight > propertiesScroll.availableHeight
         contentWidth: availableWidth
+        // Room under the last row, so at the content's end it stands clear
+        // of the rule over the buttons.
+        contentHeight: propertiesContent.implicitHeight + root.uiPalette.scaledSize(Kirigami.Units.largeSpacing)
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         // The text keeps clear of the scroll bar, which shows at the
         // window's edge.
@@ -479,11 +568,18 @@ Components.DialogWindow {
         ColumnLayout {
             id: propertiesContent
             width: propertiesScroll.availableWidth
-            spacing: Kirigami.Units.largeSpacing
+            // With the section headings' margin, 12 px between sections
+            // with the default font, and more with a larger one: 12 px
+            // between 44 px lines ran them together at 24 pt.
+            spacing: root.uiPalette.scaledSize(Kirigami.Units.largeSpacing)
 
-            // What the properties are of: its name, and what it is.
+            // What the properties are of: its name, and what it is, a
+            // step further from the sections than they are from each
+            // other, as the window's subject rather than one of them.
             ColumnLayout {
+                objectName: "propertiesHeader"
                 Layout.fillWidth: true
+                Layout.bottomMargin: root.uiPalette.scaledSize(Kirigami.Units.smallSpacing + 2)
                 spacing: 0
 
                 Label {
@@ -587,7 +683,7 @@ Components.DialogWindow {
                     Label {
                         objectName: "propertiesSectionTitle"
                         Layout.fillWidth: true
-                        Layout.topMargin: Kirigami.Units.smallSpacing
+                        Layout.topMargin: root.uiPalette.scaledSize(Kirigami.Units.smallSpacing)
                         text: section.modelData.title
                         textFormat: Text.PlainText
                         font.weight: Font.DemiBold
@@ -605,11 +701,17 @@ Components.DialogWindow {
                             required property var modelData
                             objectName: "propertiesRow_" + propertyRow.modelData.id
                             readonly property string valueText: String(propertyRow.modelData.value || "")
+                            // A sentence of what the section does not have:
+                            // under the heading, from its edge, in the
+                            // labels' quieter ink, with no label's column
+                            // left empty before it.
+                            readonly property bool note: !!propertyRow.modelData.note
                             Layout.fillWidth: true
                             spacing: Kirigami.Units.largeSpacing
 
                             Label {
                                 objectName: "propertiesRowLabel"
+                                visible: !propertyRow.note
                                 Layout.preferredWidth: labelColumn.width
                                 // At the first line of a value that wraps.
                                 Layout.alignment: Qt.AlignTop
@@ -625,23 +727,38 @@ Components.DialogWindow {
                             // line it wraps, as Dolphin's Properties shows a
                             // location, so none of it waits for a hover
                             // (PathLabel's one line cut it in the middle).
-                            // Lines end where Qt's line breaking allows, at a
-                            // space or after a slash (not after one before a
-                            // digit, as in "Disc_Two/01"), and break inside
-                            // a run only when the run is wider than a whole
-                            // line. Under it, what the dialog says of it, if
-                            // anything.
+                            // Lines break only between names, after a slash
+                            // (Qt's line breaking alone broke inside a file's
+                            // name, "…/Afterimage/01 -" then "Moth
+                            // Copper.flac", as it breaks at a space but not
+                            // after a slash before a digit), and inside a
+                            // name only when it is wider than a whole line.
+                            // The value is not selectable, so the characters
+                            // that shape its lines are copied nowhere; the
+                            // accessible name is the path as it is. Under
+                            // it, what the dialog says of it, if anything.
                             ColumnLayout {
                                 visible: propertyRow.modelData.path !== undefined
                                 Layout.fillWidth: true
                                 spacing: 0
                                 Label {
+                                    id: propertiesPath
                                     objectName: "propertiesPath"
+                                    readonly property string path: propertyRow.modelData.path !== undefined
+                                        ? propertyRow.valueText : ""
                                     Layout.fillWidth: true
-                                    text: propertyRow.modelData.path !== undefined ? propertyRow.valueText : ""
+                                    text: BreakableText.breakablePath(propertiesPath.path, function(name) {
+                                        return pathMetrics.advanceWidth(name) <= propertiesPath.width
+                                    })
                                     textFormat: Text.PlainText
                                     wrapMode: Text.Wrap
                                     color: root.uiPalette.text
+                                    Accessible.name: propertiesPath.path
+
+                                    FontMetrics {
+                                        id: pathMetrics
+                                        font: propertiesPath.font
+                                    }
                                 }
                                 Label {
                                     visible: !!propertyRow.modelData.detail
@@ -660,7 +777,7 @@ Components.DialogWindow {
                                 text: propertyRow.valueText
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
-                                color: root.uiPalette.text
+                                color: propertyRow.note ? root.uiPalette.textSecondary : root.uiPalette.text
                             }
                         }
                     }
