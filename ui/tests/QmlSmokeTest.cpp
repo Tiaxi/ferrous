@@ -65,13 +65,13 @@ int drawnCanvasFragments(QSGNode *node) {
     return fragments;
 }
 
-void prepareHighRatePlayback(SpectrogramItem &item, int width, int height, int bins, bool rolling) {
+void prepareHighRatePlayback(
+    SpectrogramItem &item, int width, int height, int bins, bool rolling, int hop) {
     item.setWidth(width);
     item.setHeight(height);
     item.setDisplayMode(rolling ? 0 : 1);
     item.setPlaying(true);
     constexpr int columns = 12'000;
-    constexpr int hop = 64;
     item.feedPrecomputedChunk(
         QByteArray(bins * columns, '\x50'), bins, 0, columns,
         0, 200'000, 384'000, hop, false, true, 1, true, 1);
@@ -80,6 +80,168 @@ void prepareHighRatePlayback(SpectrogramItem &item, int width, int height, int b
         item.m_renderZoomLevel = item.referenceHopLocked() / hop;
     }
     setTestPosition(item, 0.5);
+}
+
+void WaylandFrameCadence::noteRequests(qint64 atNs) {
+    const quint64 made = requests();
+    const quint64 madeWindow = windowRequests();
+    if (made == m_seen && madeWindow == m_seenWindow) {
+        return;
+    }
+    m_paintRequested = m_paintRequested || made != m_seen;
+    m_seen = made;
+    m_seenWindow = madeWindow;
+    m_requested = true;
+    if (m_callbackNs < 0 && m_immediateNs < 0) {
+        m_immediateNs = atNs + 10'000;
+    }
+}
+
+void WaylandFrameCadence::commit(qint64 ns) {
+    // Its callback comes with the next refresh.
+    const qint64 since = ns - firstVblankNs;
+    m_callbackNs = firstVblankNs + (since < 0 ? 0 : (since / refreshNs + 1) * refreshNs);
+    m_slotNs = ns + kSlotNs;
+}
+
+void WaylandFrameCadence::startFrame(qint64 startNs, bool atCallback) {
+    frames.push_back({startNs, atCallback, m_paintRequested});
+    m_requested = false;
+    m_paintRequested = false;
+    time.nowNs = startNs + kSyncNs;
+    sync(frames.back().paints);
+    // The render thread commits the frame with the callback outstanding,
+    // or at once.
+    if (m_callbackNs >= 0) {
+        m_commitWaits = true;
+    } else {
+        commit(startNs + kRenderNs);
+    }
+    noteRequests(time.nowNs);
+}
+
+void WaylandFrameCadence::run(qint64 endNs, const std::function<void(qint64)> &refresh) {
+    // A frame asked for to begin with, as playback starting asks for one.
+    m_seen = requests();
+    m_seenWindow = windowRequests();
+    m_requested = true;
+    m_paintRequested = true;
+    m_immediateNs = time.nowNs;
+    const qint64 since = time.nowNs - firstVblankNs;
+    m_nextVblankNs = firstVblankNs + (since <= 0 ? 0 : (since / refreshNs + 1) * refreshNs);
+    while (true) {
+        const qint64 wakeAt = wakeNs();
+        qint64 next = std::min(endNs, m_nextVblankNs);
+        for (const qint64 at : {m_immediateNs, m_slotNs, wakeAt}) {
+            if (at >= 0 && at < next) {
+                next = at;
+            }
+        }
+        if (next >= endNs) {
+            time.nowNs = endNs;
+            return;
+        }
+        if (next == m_nextVblankNs) {
+            m_nextVblankNs += refreshNs;
+            const bool callback = m_callbackNs == next;
+            if (callback) {
+                m_callbackNs = -1;
+                if (m_commitWaits) {
+                    m_commitWaits = false;
+                    commit(next);
+                }
+            }
+            time.nowNs = next;
+            refresh(next);
+            if (callback && m_requested) {
+                startFrame(next, true);
+            }
+        } else if (next == m_immediateNs) {
+            m_immediateNs = -1;
+            startFrame(next, false);
+        } else if (next == m_slotNs) {
+            m_slotNs = -1;
+            time.nowNs = next;
+            swapped();
+            noteRequests(next);
+        } else {
+            time.nowNs = next;
+            wakes.push_back(next);
+            wake();
+            noteRequests(next);
+        }
+    }
+}
+
+const WaylandFrameCadence::Frame *WaylandFrameCadence::paintStartedAfter(
+    qint64 vblankNs, qint64 withinNs) const {
+    for (const Frame &frame : frames) {
+        if (frame.paints && frame.startNs >= vblankNs && frame.startNs < vblankNs + withinNs) {
+            return &frame;
+        }
+    }
+    return nullptr;
+}
+
+QString checkFramesKeepToRefreshes(WaylandFrameCadence &window,
+    const std::function<bool(qint64)> &stale, const std::function<qint64()> &steps,
+    double stepsPerRefresh) {
+    const qint64 refresh = window.refreshNs;
+    const qint64 startNs = window.time.nowNs;
+    // After the first frames, which settle the view.
+    const qint64 checkedFromNs = startNs + 20 * refresh;
+    std::vector<qint64> staleRefreshes;
+    qint64 firstStep = -1;
+    window.run(startNs + 360 * refresh, [&](qint64 vblankNs) {
+        if (vblankNs < checkedFromNs) {
+            return;
+        }
+        if (firstStep < 0) {
+            firstStep = steps();
+        }
+        // What a frame starting with this refresh would show: something
+        // other than the frame on screen?
+        if (stale(vblankNs + WaylandFrameCadence::kSyncNs)) {
+            staleRefreshes.push_back(vblankNs);
+        }
+    });
+    const auto at = [startNs](qint64 ns) {
+        return QStringLiteral("%1 ms").arg((ns - startNs) / 1e6, 0, 'f', 3);
+    };
+    QStringList skipped;
+    for (const qint64 vblankNs : staleRefreshes) {
+        if (window.paintStartedAfter(vblankNs, refresh / 4) == nullptr && skipped.size() < 5) {
+            skipped << at(vblankNs);
+        }
+    }
+    if (!skipped.isEmpty()) {
+        return QStringLiteral("refreshes skipped at %1").arg(skipped.join(QStringLiteral(", ")));
+    }
+    const bool steady = stepsPerRefresh >= 0.75;
+    int drawn = 0;
+    for (const WaylandFrameCadence::Frame &frame : window.frames) {
+        if (frame.startNs < checkedFromNs) {
+            continue;
+        }
+        drawn += frame.paints ? 1 : 0;
+        const qint64 sinceVblank = ((frame.startNs - window.firstVblankNs) % refresh + refresh) % refresh;
+        if (sinceVblank >= refresh / 4 || (steady && !frame.atCallback)) {
+            return QStringLiteral("a frame at %1 started %2 ms after its refresh%3")
+                .arg(at(frame.startNs))
+                .arg(sinceVblank / 1e6, 0, 'f', 3)
+                .arg(frame.atCallback ? QString() : QStringLiteral(", woken"));
+        }
+    }
+    const auto woken = std::count_if(window.wakes.cbegin(), window.wakes.cend(),
+        [checkedFromNs](qint64 ns) { return ns >= checkedFromNs; });
+    if (steady && woken > 0) {
+        return QStringLiteral("%1 frames woken by the timer").arg(woken);
+    }
+    const qint64 moved = steps() - firstStep;
+    if (stepsPerRefresh >= 1.0 ? drawn < 339 : drawn < moved - 1 || drawn > moved + moved / 20 + 2) {
+        return QStringLiteral("%1 frames for %2 steps").arg(drawn).arg(moved);
+    }
+    return QString();
 }
 
 QScreen *hiDpiTestScreen(double scale) {

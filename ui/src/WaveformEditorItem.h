@@ -692,8 +692,11 @@ private:
     double frameChangeSecondsLocked(
         double visibleStart, double visibleEnd, double position, int width) const;
     // Asks for the next frame of playback, now or once it would differ,
-    // delayNs from nowNs; see playbackFrameDelayNsLocked.
-    void schedulePlaybackFrame(qint64 delayNs, qint64 nowNs);
+    // delayNs from nowNs; see playbackFrameDelayNsLocked. `swapped` as a
+    // frame of the window has just been swapped: then a frame due by the
+    // window's next one is asked for now (see
+    // PlaybackFrameScheduler::framesUntilShown).
+    void schedulePlaybackFrame(qint64 delayNs, qint64 nowNs, bool swapped = false);
     // The logical pixels a second a view `width` wide at the presented
     // zoom scrolls by while playing: its pixels a sample times the
     // track's sample rate.
@@ -721,6 +724,8 @@ private:
     // kSampleChunkWholeViewFraction.
     bool clipSampleChunksLocked(double column) const;
     void requestPlaybackFrame() override;
+    // Asks the window for its next frame, without drawing the view again.
+    void requestWindowFrame();
     void cancelPlaybackFrame();
     // Whether anyone would see the view: the item is visible, and its
     // window, if it has one, is on screen (see WindowPresence). Playback
@@ -1058,6 +1063,10 @@ private:
     // in the same frame. Without it, as outside a window, or once the
     // staged cache it was decided for has gone, the paint decides itself.
     std::optional<DeferredZoomStep> m_frameDeferredZoomStep;
+    // The time the GUI thread started the frame at and published its range
+    // for (prepareFrame), which its paint draws playback at; none outside a
+    // frame of the window.
+    std::optional<qint64> m_frameNs;
     std::map<qint64, PlaybackTile> m_playbackTiles;
     double m_playbackTileSecondsPerPixel{0.0};
     int m_playbackTileHeight{0};
@@ -1093,6 +1102,7 @@ private:
     std::chrono::steady_clock::time_point m_lastFrameTime;
     QMetaObject::Connection m_frameSwappedConnection;
     QMetaObject::Connection m_frameRangeConnection;
+    QMetaObject::Connection m_frameSyncedConnection;
     QMetaObject::Connection m_windowVisibilityConnection;
     QPointer<WindowPresence> m_windowPresence;
     QMetaObject::Connection m_windowPresenceConnection;
@@ -1107,6 +1117,12 @@ private:
     QPointer<PlaybackFrameScheduler> m_frameScheduler;
     // How many playback frames the item has asked for, for tests.
     quint64 m_playbackFrameRequests{0};
+    // How many frames of the window the item has asked for without
+    // drawing the view, for tests.
+    quint64 m_windowFrameRequests{0};
+    // When a frame was last asked for right after a swap, which then
+    // starts with the next refresh; -1 once it has started.
+    qint64 m_frameRequestedWithRefreshNs{-1};
     // frameChangeSecondsLocked of the frame painted last; NaN, due at
     // once, until the first and while playback tiles are still drawn.
     double m_paintedFrameChangeSeconds{std::numeric_limits<double>::quiet_NaN()};

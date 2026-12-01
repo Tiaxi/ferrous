@@ -75,6 +75,8 @@ private slots:
     void waveformEditorFastScrollRedrawsChangesAtOnce();
     void waveformEditorFastScrollShowsArrivalsWithItsNextFrame();
     void waveformEditorFastScrollFollowsTheScreensRefreshRate();
+    void waveformEditorPlaybackFramesKeepToTheWindowsRefreshes_data();
+    void waveformEditorPlaybackFramesKeepToTheWindowsRefreshes();
     void waveformEditorIdleViewDrawsOnlyFramesThatDiffer();
     void waveformEditorFollowingViewDrawsOnlyAtPixelSteps_data();
     void waveformEditorFollowingViewDrawsOnlyAtPixelSteps();
@@ -3419,6 +3421,10 @@ void WaveformSceneGraphSmokeTest::waveformEditorNoOneSeesAsksForNoPlaybackFrames
     presentWithoutDrawing(window);
     TestTime time;
     auto *item = new WaveformEditorItem(window.contentItem());
+    // Frames as they are woken when the view changes: with the refresh
+    // unknown, none is asked for a refresh ahead.
+    item->m_screenRefreshRate = [](const QScreen &) { return 0.0; };
+    item->updateRefreshRate();
     time.drive(*item);
     item->setWidth(1000);
     item->setHeight(100);
@@ -4159,6 +4165,75 @@ void WaveformSceneGraphSmokeTest::waveformEditorFastScrollShowsArrivalsWithItsNe
     QCOMPARE(scheduler->dueNs(&item), -1);
 }
 
+void WaveformSceneGraphSmokeTest::waveformEditorPlaybackFramesKeepToTheWindowsRefreshes_data() {
+    QTest::addColumn<double>("zoom");
+    QTest::addColumn<int>("phaseUs");
+    // On a 360 Hz display, the view moving on by 4.27 device columns a
+    // refresh, as #799's 2 s view did, by 0.855, as its 10 s view did, by
+    // 0.48, as the spectrogram at zoom 4 does, which leaves out one or two
+    // refreshes at a time, and by 0.42; with the display's refreshes at
+    // several offsets from the clock's milliseconds.
+    for (const int phase : {0, 400, 900, 1300, 1700, 2100, 2500}) {
+        QTest::addRow("every refresh, at %d us", phase) << 15.39 << phase;
+        QTest::addRow("under a column a refresh, at %d us", phase) << 3.078 << phase;
+        QTest::addRow("about half a column a refresh, at %d us", phase) << 1.72 << phase;
+        QTest::addRow("under half a column a refresh, at %d us", phase) << 1.5 << phase;
+    }
+}
+
+void WaveformSceneGraphSmokeTest::waveformEditorPlaybackFramesKeepToTheWindowsRefreshes() {
+    // #799: once a frame is swapped, a request waits for the compositor's
+    // next frame callback, so a frame asked for a little after the
+    // callback it was due with starts a refresh late, and the view then
+    // jumps by two steps. A frame due by the window's next one is asked for
+    // right after the swap; for one due with the frame after it, the
+    // window's frames keep going; one due later is woken with the refresh
+    // that shows it. No refresh whose frame would show the view moved on is
+    // skipped, and few whose frame would show nothing new draw the view.
+    QFETCH(double, zoom);
+    QFETCH(int, phaseUs);
+    constexpr double kRate = 360.0;
+    // In a window the test draws, which learns its refresh grid from the
+    // frames it asks for.
+    QQuickWindow shown;
+    shown.resize(1000, 100);
+    presentWithoutDrawing(shown);
+    FastScrollView view(kRate);
+    view.item.m_screenRefreshRate = [](const QScreen &) { return kRate; };
+    view.item.setParentItem(shown.contentItem());
+    QCOMPARE(view.item.m_refreshRateHz, kRate);
+    view.item.setZoomLevel(zoom);
+    PlaybackFrameScheduler *scheduler = view.item.frameScheduler();
+    scheduler->m_nowNs = [&view]() { return view.time.nowNs; };
+    WaylandFrameCadence window(view.time, PlaybackFrameScheduler::refreshIntervalNs(kRate),
+        view.time.nowNs + phaseUs * 1000LL);
+    window.requests = [&view]() { return view.item.m_playbackFrameRequests; };
+    window.windowRequests = [&view]() { return view.item.m_windowFrameRequests; };
+    window.sync = [&view](bool paints) {
+        view.item.prepareFrame();
+        if (paints) {
+            QPainter painter(&view.canvas);
+            view.item.paint(&painter);
+        }
+    };
+    window.swapped = [&view]() { view.item.handleWindowFrameSwapped(); };
+    window.wakeNs = [&view, scheduler]() { return scheduler->dueNs(&view.item); };
+    window.wake = [scheduler]() { scheduler->fire(); };
+    PlaybackClock &clock = testClock(view.item);
+    const double column = 10.0 / zoom / 1000.0;
+    const QString error = checkFramesKeepToRefreshes(window,
+        [&view](qint64 sampleNs) {
+            QMutexLocker lock(&view.item.m_stateMutex);
+            return view.item.playbackFrameDelayNsLocked(sampleNs) == 0;
+        },
+        [&]() {
+            return static_cast<qint64>(std::floor(clock.positionAt(view.time.nowNs) / column));
+        },
+        zoom * 100.0 / kRate);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(!view.capped());
+}
+
 void WaveformSceneGraphSmokeTest::waveformEditorFastScrollFollowsTheScreensRefreshRate() {
     // The cap counts refreshes of the screen the window is on: moved to
     // another screen, or the screen's rate changing, it follows.
@@ -4268,6 +4343,11 @@ void WaveformSceneGraphSmokeTest::waveformEditorIdleViewDrawsOnlyFramesThatDiffe
     int frames = 0;
     const FrameSampler counting(&window, [&frames]() { ++frames; });
     WaveformEditorItem item;
+    // Frames as they are woken when the view changes: the offscreen
+    // platform delivers a request on a timer of its own rather than with a
+    // display's refresh, so the refresh is left unknown (see
+    // waveformEditorPlaybackFramesKeepToTheWindowsRefreshes for its frames).
+    item.m_screenRefreshRate = [](const QScreen &) { return 0.0; };
     item.setParentItem(window.contentItem());
     item.setWidth(1001);
     item.setHeight(100);
@@ -4312,6 +4392,11 @@ struct WaveformFrameLoop {
     WaveformFrameLoop(WaveformEditorItem &editor, TestTime &testTime)
         : item(editor), time(testTime) {
         scale = editor.window() != nullptr ? editor.window()->effectiveDevicePixelRatio() : 1.0;
+        // Frames as they are woken when the view changes, drawn at once:
+        // with the refresh unknown, none is asked for a refresh ahead (see
+        // waveformEditorPlaybackFramesKeepToTheWindowsRefreshes).
+        item.m_screenRefreshRate = [](const QScreen &) { return 0.0; };
+        item.updateRefreshRate();
         item.frameScheduler()->m_nowNs = [&testTime]() { return testTime.nowNs; };
         seen = item.m_playbackFrameRequests - 1;
     }
