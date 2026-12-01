@@ -3054,7 +3054,12 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     // it stood bright between their disabled rows.
     QQuickItem *help = visibleNamed(prefs, QStringLiteral("replayGainHelp"));
     QVERIFY(help != nullptr);
-    QVERIFY(help->property("text").toString().contains(QStringLiteral("rsgain")));
+    // Without "files" and "tags" twice ("The gains come from tags in the
+    // files; Ferrous doesn’t measure files. A tagger such as rsgain adds
+    // the tags.").
+    const QString helpText = help->property("text").toString();
+    QCOMPARE(helpText, QStringLiteral("Ferrous applies the gains tagged in the files and doesn’t measure them. "
+                                      "A tagger such as rsgain adds them."));
     QQuickItem *helpLabel = help->findChild<QQuickItem *>(QStringLiteral("formHelpTextLabel"));
     QVERIFY(helpLabel != nullptr);
     QTRY_VERIFY(helpLabel->width() > 0);
