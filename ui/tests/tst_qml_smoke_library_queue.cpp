@@ -56,6 +56,8 @@ private slots:
     void aRevealDuringTheSavedViewRestoreKeepsSavingTheView();
     void escapeCancelsAQueueRowDrag();
     void aClickBelowTheQueueRowsOrEscapeClearsTheSelection();
+    void shiftDownFillsEveryRowItSelects_data();
+    void shiftDownFillsEveryRowItSelects();
     void aRevealBeforeTheFirstTreeWinsOverTheSavedViewRestore();
     void openingOrClosingARowEndsTheSavedViewRestore();
     void trackIdentityChangedSignalTriggersQmlHandler();
@@ -4721,6 +4723,109 @@ void LibraryQueueSmokeTest::aClickBelowTheQueueRowsOrEscapeClearsTheSelection() 
     // Nothing played, and the playing track stays.
     QCOMPARE(pane.takeCommands(), QString());
     QCOMPARE(pane.bridge->property("playingQueueIndex").toInt(), 0);
+}
+
+void LibraryQueueSmokeTest::shiftDownFillsEveryRowItSelects_data() {
+    QTest::addColumn<int>("length");
+    // The short queue fits the view, with room under its rows; the long
+    // one fills it.
+    QTest::newRow("short") << 8;
+    QTest::newRow("long") << 50;
+}
+
+// A row Shift+Down adds to the selection is drawn with the selection's fill
+// under the focus ring, as the row it started from is, in a short queue as
+// in a long one, just after the queue was replaced (#919).
+void LibraryQueueSmokeTest::shiftDownFillsEveryRowItSelects() {
+    QFETCH(int, length);
+    QueueRowsModel rows;
+    loadQueueRows(rows, 14);
+    QueuePane pane;
+    QString errorText;
+    QVERIFY2(pane.load(rows, asApplicationWindow(kQueuePaneHarness), &errorText), qPrintable(errorText));
+    QQuickWindow *window = pane.window;
+    QObject *controller = pane.controller;
+    QQuickItem *view = pane.view;
+    QObject *palette = nullptr;
+    for (QObject *object : pane.root->findChildren<QObject *>()) {
+        if (object->property("uiSelectionColor").isValid() && object->property("boldFont").isValid()) {
+            palette = object;
+        }
+    }
+    QVERIFY(palette != nullptr);
+    window->requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(window));
+    QTRY_VERIFY(!queueRowPoint(view, 5, 0.5).isNull());
+
+    // The queue is replaced as a whole, as the harness's capture did.
+    QVERIFY(rows.setRows(queueRows(100, 100 + length)));
+    pane.bridge->setProperty("queueLength", length);
+    QTRY_VERIFY(!queueRowPoint(view, 5, 0.5).isNull());
+
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, queueRowPoint(view, 2, 0.5));
+    QTRY_VERIFY(view->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Down, Qt::ShiftModifier);
+    QCOMPARE(queueSelection(controller), (QList<int>{2, 3}));
+    QCOMPARE(controller->property("currentRowIndex").toInt(), 3);
+    // The pointer rests on a row that is not selected, so that neither
+    // selected row is hovered.
+    QTest::mouseMove(window, queueRowPoint(view, 5, 0.5));
+
+    const auto tintOf = [view](int index) -> QQuickItem * {
+        QQuickItem *row = nullptr;
+        QMetaObject::invokeMethod(view, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+        return row != nullptr ? row->findChild<QQuickItem *>(QStringLiteral("rowBackgroundTint")) : nullptr;
+    };
+    const auto tint = [&tintOf](int index) {
+        QQuickItem *item = tintOf(index);
+        return item != nullptr && item->isVisible() ? item->property("color").value<QColor>().name(QColor::HexArgb)
+                                                    : QStringLiteral("#00000000");
+    };
+    const auto ring = [&tintOf](int index) {
+        QQuickItem *item = tintOf(index);
+        return item != nullptr && item->isVisible()
+            && QQmlProperty(item, QStringLiteral("border.width")).read().toReal() > 0;
+    };
+    const QString selection = palette->property("selection").value<QColor>().name(QColor::HexArgb);
+    // Row 2's hover, from the click, fades out.
+    QTRY_COMPARE(tint(2), selection);
+    QTRY_COMPARE(tint(3), selection);
+    QCOMPARE(tint(4), QStringLiteral("#00000000"));
+    QTRY_VERIFY(ring(3));
+    QVERIFY(!ring(2));
+
+    // As drawn: the colour most of a row's inside has, clear of its ring
+    // and of the text in its middle.
+    const auto drawn = [window, view](int index) {
+        const QImage image = window->grabWindow();
+        const qreal scale = static_cast<qreal>(image.width()) / window->width();
+        QQuickItem *row = nullptr;
+        QMetaObject::invokeMethod(view, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+        if (row == nullptr) {
+            return QColor();
+        }
+        const QRectF rect(row->mapToScene(QPointF(0, 0)), row->size());
+        QHash<QRgb, int> counts;
+        for (qreal y : {rect.top() + 3, rect.bottom() - 3}) {
+            for (qreal x = rect.left() + 3; x < rect.right() - 3; x += 1) {
+                ++counts[image.pixel(int(x * scale), int(y * scale))];
+            }
+        }
+        QRgb most = 0;
+        int mostCount = -1;
+        for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+            if (it.value() > mostCount) {
+                most = it.key();
+                mostCount = it.value();
+            }
+        }
+        return QColor::fromRgb(most);
+    };
+    const QColor fill = drawn(2);
+    QVERIFY(fill.isValid());
+    QCOMPARE(drawn(3).name(), fill.name());
+    QVERIFY2(drawn(4) != fill, qPrintable(drawn(4).name()));
+    QVERIFY2(drawn(1) != fill, qPrintable(drawn(1).name()));
 }
 
 void LibraryQueueSmokeTest::aRevealBeforeTheFirstTreeWinsOverTheSavedViewRestore() {
