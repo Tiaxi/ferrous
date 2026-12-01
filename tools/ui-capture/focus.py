@@ -1052,6 +1052,356 @@ SCOPES.update({
     ),
 })
 
+# The surfaces added since 0.4.0, one scope each (NEW_SURFACES below): their states are in states.py's sessions
+# palettes, properties, replaygain, marks, surfaces-24 and surfaces-narrow. Each pack has the whole window at rest
+# (1600x1000 at 10 pt, fitted; 24 pt, fitted; 1000x720 at 1:1) in both themes, and its surface at 1:1.
+_WIN = dict(fit=(1240, 775), lh=16, gap=6)  # a 1600x1000 window, whole, fitted to 1 MP
+_WIN_HALF = dict(fit=(620, 388), lh=16, gap=6)  # two side by side
+_N11 = dict(variant="1000x720", lh=16, gap=6)  # the narrow window at 1:1
+_T24 = dict(variant="1600x1000_font24", lh=16, gap=6)
+_STATUS_TIP = (0, 0.88, 0.3, 0.12)  # the status bar's left 480 px and the tooltip over it (1600x1000)
+_QHEAD = dict(part=(0, 0, 0.5, 0.47), lh=16, gap=6)  # the queue's state column, titles and artists, the top rows
+_CROSS = (0.45, 0.544, 0.55, 0.22)  # the pane's top lane right of the middle: the crosshair (at 60 % of the plot's
+# width), its readouts and the plates at the right
+_SEAMS = (0.15, 0.06, 0.15, 0.5)  # the seam between the sidebar and the queue
+SCOPES.update({
+    "search-palettes": dict(
+        title="The search palettes: Find in Queue and global search in their shared frame",
+        sessions=["palettes", "surfaces-24", "surfaces-narrow", "menus"],
+        sheets=[
+            ("sp-window-dark", "Find in Queue over the main window, 1600x1000, 10 pt, dark: “signal” typed, "
+             "whole, fitted", "dark", [[("search", "queue-results", None, "Find in Queue, “signal”, dark", _WIN)]]),
+            ("sp-window-light", "Find in Queue over the main window, 1600x1000, 10 pt, light: two results marked to play "
+             "next, whole, fitted", "light",
+             [[("search", "queue-play-next-two", None, "Two results marked, light", _WIN)]]),
+            ("sp-window-24", "Find in Queue at 24 pt, 1600x1000, dark: “signal”, whole, fitted", "dark",
+             [[("search", "queue-results", None, "24 pt, dark", dict(_T24, fit=(1240, 775)))]]),
+            ("sp-window-narrow", "Find in Queue in the narrow window, 1000x720, light: the second result marked, whole "
+             "at 1:1", "light", [[("search", "queue-play-next", None, "1000x720, light, 1:1", _N11)]]),
+            ("sp-transient", "Find in Queue's transient states in the whole window, fitted, dark: the help button's "
+             "tooltip; a marked result's context menu", "dark",
+             [[("search", "queue-help-hover", None, "Help hovered", _WIN_HALF),
+               ("menu", "context-queue-search-result", None, "A result's context menu (right click)", _WIN_HALF)]]),
+            ("sp-queue-states", "Find in Queue at 1:1, dark: empty, “signal” (the first result selected), no "
+             "results", "dark",
+             [[("search", st, "popup", lb, dict(margin=4, lh=16, gap=6))] for st, lb in (
+                 ("queue-empty", "Empty (its footer keys)"), ("queue-results", "“signal”: four results"),
+                 ("queue-no-results", "“zzqx”: no results"))]),
+            ("sp-queue-marks", "Find in Queue at 1:1: the third result selected; Shift+Enter marking it to play next; "
+             "a second marked; dark, then the last in light", "dark",
+             [[("search", st, "popup", lb, dict(margin=4, lh=16, gap=6))] for st, lb in (
+                 ("queue-selected", "The third result selected (Down, Down)"),
+                 ("queue-play-next", "Shift+Enter: marked to play next (1)"),
+                 ("queue-play-next-two", "The result above marked too (2)"))]
+             + [[("search", "queue-play-next-two", "popup", "The same, light", dict(theme="light", margin=4, lh=16, gap=6))]]),
+            ("sp-queue-pointer", "Find in Queue at 1:1, dark: a result hovered; a marked result's context menu; the help "
+             "button's tooltip", "dark",
+             [[("search", "queue-result-hover", "popup", "The fourth result hovered (the second selected)",
+                dict(margin=4, lh=16, gap=6))],
+              [("menu", "context-queue-search-result", "popup", "A marked result's menu: Don’t Play Next",
+                dict(popup=1, margin=24, lh=16, gap=6)),
+               ("search", "queue-help-hover", (0.24, 0.076, 0.56, 0.12), "Help hovered: its tooltip", dict(lh=16, gap=6))]]),
+            ("sp-shared-frame", "Global search (Ctrl+F) and Find in Queue (Ctrl+J), one frame, 1:1, light: each empty, "
+             "then each with no results", "light",
+             [[("search", st, "popup", lb, dict(margin=4, lh=16, gap=6))] for st, lb in (
+                 ("empty", "Global search, empty"), ("queue-empty", "Find in Queue, empty"),
+                 ("no-results", "Global search, no results"), ("queue-no-results", "Find in Queue, no results"))]),
+            ("sp-global-results", "Global search and Find in Queue with results, 1:1, dark: “mer” in the "
+             "library; “signal” in the queue", "dark",
+             [[("search", "results", "popup", "Global search, “mer”", dict(margin=4, lh=16, gap=6))],
+              [("search", "queue-results", "popup", "Find in Queue, “signal”", dict(margin=4, lh=16, gap=6))]]),
+            ("sp-24pt", "Find in Queue at 24 pt (1600x1000), 1:1, dark: “signal” (the palette's left 55 %); "
+             "the second result marked (its right 55 %)", "dark",
+             [[("search", "queue-results", "popup", "“signal”: the places, leads and titles",
+                dict(_T24, margin=4, part=(0, 0, 0.55, 1)))],
+              [("search", "queue-play-next", "popup", "The second result marked: its mark, the length, the footer",
+                dict(_T24, margin=4, part=(0.45, 0, 0.55, 1)))]]),
+            ("sp-queue-behind", "The queue after Find in Queue closed, 1:1, dark: the two rows marked from it (21 and "
+             "24, scrolled to)", "dark",
+             [[("main", "queue-marked-from-search", (0.2256, 0.075, 0.6, 0.468), "The queue around rows 21 and 24",
+                dict(lh=16, gap=6))]]),
+        ],
+        images=[
+            ("sheet", "sp-window-dark", "dark", "Find in Queue over the whole window, dark (fitted)",
+             "where the palette sits over the queue it searches; what stays readable behind it"),
+            ("sheet", "sp-window-light", "light", "Two results marked to play next, the whole window, light (fitted)",
+             "the marks in the palette and in the queue behind it"),
+            ("sheet", "sp-window-24", "dark", "Find in Queue at 24 pt, the whole window (fitted)",
+             "the palette's width and rows at a large font"),
+            ("sheet", "sp-window-narrow", "light", "Find in Queue in the narrow window, 1:1, light",
+             "the palette's width against the window's"),
+            ("sheet", "sp-transient", "dark", "The help tooltip and a result's menu, each in the whole window (fitted)",
+             "where each opens against the palette"),
+            ("sheet", "sp-queue-states", "dark", "Empty, results, no results, 1:1",
+             "the queue's places before the results; the footer's keys; the empty message"),
+            ("sheet", "sp-queue-marks", "dark", "Selecting and marking results to play next, 1:1, dark and light",
+             "the place among the marks beside the length; the footer's Shift+Enter wording as it changes"),
+            ("sheet", "sp-queue-pointer", "dark", "A hovered result, a result's menu, the help tooltip, 1:1",
+             "hover beside the keyboard selection; the menu's items for a marked result"),
+            ("sheet", "sp-shared-frame", "light", "Global search and Find in Queue empty and with no results, 1:1, light",
+             "the shared frame: field, placeholder, footer, message"),
+            ("sheet", "sp-global-results", "dark", "Global search's results and Find in Queue's, 1:1",
+             "the two palettes' rows: leads, columns, the selection"),
+            ("sheet", "sp-24pt", "dark", "Find in Queue at 24 pt, 1:1", "the place column, the mark and the length at 24 pt"),
+            ("sheet", "sp-queue-behind", "dark", "The queue's rows marked from Find in Queue, 1:1",
+             "the marks in the queue's state column"),
+        ],
+        facts=[],
+        notes=["Find in Queue (Edit › Find in Queue…, Ctrl+J) searches the queue alone. Enter plays a result "
+               "without replacing the queue; Shift+Enter (or Ctrl+Enter) marks it to play next, or unmarks it, and the "
+               "palette stays open; Alt+Enter shows it in the queue. Global search and Find in Queue share the palette's "
+               "frame (components/SearchPalette.qml).",
+               "The queue holds 50 rows of the fixture library, row 1 playing; “signal” matches four of them."],
+        floors=[],
+        a11y_labels=[],
+        contrast={},  # (CONTRAST.md measures none of these screens: its rows would be of other shots)
+    ),
+    "properties": dict(
+        title="Properties: a track's, an album's, an artist's and a library folder's",
+        sessions=["properties", "surfaces-24"],
+        sheets=[
+            ("pr-window", "The main window Properties opens from (the library opened to the track, its row selected), "
+             "1600x1000, 10 pt, fitted; dark beside light", "dark",
+             [[("main", "library-to-track", None, f"1600x1000, {th}", dict(_WIN_HALF, theme=th))
+               for th in ("dark", "light")]]),
+            ("pr-track", "Properties of a library track, the whole window at 1:1: dark, light", "dark",
+             [[("dialog", "properties-track", None, f"Moth Copper, {th}", dict(theme=th, lh=16, gap=6))
+               for th in ("dark", "light")]]),
+            ("pr-album-artist", "Properties of an album and an artist, whole at 1:1, dark", "dark",
+             [[("dialog", "properties-album", None, "An album: Afterimage", dict(lh=16, gap=6)),
+               ("dialog", "properties-artist", None, "An artist: Lumen Drift", dict(lh=16, gap=6))]]),
+            ("pr-folder-long", "Properties of a library folder (light) and of a track outside the library at a long "
+             "path (dark), whole at 1:1", "light",
+             [[("dialog", "properties-library-folder", None, "A library folder: Fixtures, light", dict(lh=16, gap=6)),
+               ("dialog", "properties-long-path", None, "A track at a long path, dark", dict(theme="dark", lh=16, gap=6))]]),
+            ("pr-footer", "The footer of a track's Properties, 1:1: at rest and Open Containing Folder hovered, dark "
+             "and light", "dark",
+             [[("dialog", st, None, f"{lb}, {th}", dict(theme=th, part=(0, 0.88, 1, 0.12), lh=16, gap=6))]
+              for th in ("dark", "light")
+              for st, lb in (("properties-track", "At rest"), ("properties-track-folder-hover", "Open Containing Folder hovered"))]),
+            ("pr-long-end", "Properties of the track at a long path scrolled to its end, 1:1: ReplayGain, Embedded Art, "
+             "Library and Queue; dark beside light", "dark",
+             [[("dialog", "properties-long-path-end", None, f"Scrolled to the end, {th}", dict(theme=th, lh=16, gap=6))
+               for th in ("dark", "light")]]),
+            ("pr-24-track", "Properties of a library track at 24 pt, whole, fitted; dark", "dark",
+             [[("dialog", "properties-track", None, "24 pt, dark", dict(_T24, fit=(880, 945)))]]),
+            ("pr-24-long", "Properties at 24 pt, 1:1, light: the long path's File section (the window's top 42 %)", "light",
+             [[("dialog", "properties-long-path", None, "24 pt, a long path, light",
+                dict(_T24, theme="light", part=(0, 0, 1, 0.42)))]]),
+            ("pr-24-footer", "Properties at 24 pt, 1:1, dark: the footer (the window's bottom 13 %)", "dark",
+             [[("dialog", "properties-track", None, "24 pt, the footer", dict(_T24, part=(0, 0.87, 1, 0.13)))]]),
+        ],
+        images=[
+            ("sheet", "pr-window", "dark", "The main window Properties opens from, dark and light (fitted)",
+             "the library row Properties is of"),
+            ("sheet", "pr-track", "dark", "A track's Properties, whole, dark and light, 1:1",
+             "the sections and their labels' column; the window's size against what it holds"),
+            ("sheet", "pr-album-artist", "dark", "An album's and an artist's Properties, 1:1",
+             "what each kind shows; the empty room under the last section"),
+            ("sheet", "pr-folder-long", "light", "A library folder's Properties; a track at a long path, 1:1",
+             "the Location row's wrap; the scan line"),
+            ("sheet", "pr-long-end", "dark", "A track's Properties scrolled to its end: its ReplayGain tags, dark and light, 1:1",
+             "the gains and peaks; the last sections against the footer"),
+            ("sheet", "pr-footer", "dark", "The footer at rest and with Open Containing Folder hovered, 1:1",
+             "Open Containing Folder apart from Close"),
+            ("sheet", "pr-24-track", "dark", "A track's Properties at 24 pt, whole (fitted)", "the window at a large font"),
+            ("sheet", "pr-24-long", "light", "The long path at 24 pt, 1:1", "the Location row's wrap at a large font"),
+            ("sheet", "pr-24-footer", "dark", "The footer at 24 pt, 1:1", "the buttons at a large font"),
+        ],
+        facts=[],
+        notes=["Properties opens from the Properties item of the library's and the queue's context menus, and of the "
+               "search palettes' result menus. It is a window of its own, read only; the backend reads what it shows off "
+               "the UI thread. The shots open it through the same controller call as the menu items.",
+               "Open Containing Folder (in the footer, apart from Close) shows only for a track. It was moved there from "
+               "beside the Location row, where it cut the path short (#840).",
+               "The track at a long path is a generated fixture outside the library, with ReplayGain tags; its "
+               "Properties are opened from the queue."],
+        floors=[],
+        a11y_labels=[],
+        contrast={},  # (CONTRAST.md measures none of these screens: its rows would be of other shots)
+    ),
+    "configure-playback": dict(
+        title="ReplayGain: Configure › Playback and the status bar's readout",
+        sessions=["replaygain", "surfaces-24", "surfaces-narrow"],
+        sheets=[
+            ("cp-window-dark", "The main window playing with ReplayGain Album gain, 1600x1000, 10 pt, dark, whole, "
+             "fitted", "dark", [[("statusbar", "replaygain-album", None, "Album gain, dark", _WIN)]]),
+            ("cp-window-light", "The main window, light: ReplayGain Auto with shuffle on, the status bar's format "
+             "hovered (its tooltip), whole, fitted", "light",
+             [[("statusbar", "replaygain-auto-shuffle-tooltip", None, "Auto, shuffle on, the tooltip, light", _WIN)]]),
+            ("cp-window-24", "The main window at 24 pt, 1600x1000, Album gain, dark, whole, fitted", "dark",
+             [[("statusbar", "replaygain-album", None, "24 pt, dark", dict(_T24, fit=(1240, 775)))]]),
+            ("cp-window-narrow", "The narrow window, 1000x720, Album gain, light, whole at 1:1", "light",
+             [[("statusbar", "replaygain-album", None, "1000x720, light, 1:1", _N11)]]),
+            ("cp-page", "Configure › Playback at 1:1: ReplayGain Off, the whole window (dark); Album gain, the "
+             "window's top 45 % (light)", "dark",
+             [[("dialog", "preferences-playback-off", None, "Off, dark", dict(lh=16, gap=6))],
+              [("dialog", "preferences-playback-album", None, "Album gain, light",
+                dict(theme="light", part=(0, 0, 1, 0.45), lh=16, gap=6))]]),
+            ("cp-mode-list", "Configure › Playback, 1:1: the ReplayGain list open, dark and light (the window's top "
+             "half)", "dark",
+             [[("dialog", "preferences-playback-mode-list", None, f"The list open, {th}",
+                dict(theme=th, part=(0, 0, 1, 0.5), lh=16, gap=6))] for th in ("dark", "light")]),
+            ("cp-page-24", "Configure › Playback at 24 pt, Album gain, dark: the whole window (1964x1392), fitted",
+             "dark", [[("dialog", "preferences-playback-album", None, "24 pt, Album gain", dict(_T24, fit=(1100, 780)))]]),
+            ("cp-form-24", "Configure › Playback at 24 pt, 1:1, dark: the form (right of the page list, the window's top "
+             "36 %)", "dark",
+             [[("dialog", "preferences-playback-album", None, "24 pt, Album gain: the form",
+                dict(_T24, part=(0.13, 0.03, 0.79, 0.36)))]]),
+            ("cp-readout", "The status bar's left 560 px at 1:1 in each mode, playing a track with gain tags: Off, Track "
+             "gain, Album gain; dark, then light", "dark",
+             [[("statusbar", st, (0, 0.95, 0.35, 0.05), f"{lb}, {th}", dict(theme=th, lh=16, gap=6))]
+              for th in ("dark", "light")
+              for st, lb in (("replaygain-off", "Off"), ("replaygain-track", "Track gain"), ("replaygain-album", "Album gain"))]),
+            ("cp-readout-tips", "The readout's tooltip at 1:1, dark: Track gain; Album gain; Album gain on a track with a "
+             "track gain alone; a track without gain tags; Auto (shuffle off; shuffle on); a gain limited by the peak; "
+             "the gain shown only in the tooltip", "dark",
+             [[("statusbar", st, _STATUS_TIP, lb, dict(lh=16, gap=6)) for st, lb in row] for row in (
+                 (("replaygain-track-tooltip", "Track gain"), ("replaygain-album-tooltip", "Album gain")),
+                 (("replaygain-album-fallback-tooltip", "Album gain, no album gain in the file"),
+                  ("replaygain-untagged-tooltip", "No gain tags")),
+                 (("replaygain-auto-album-tooltip", "Auto, shuffle off"), ("replaygain-auto-shuffle-tooltip", "Auto, shuffle on")),
+                 (("replaygain-limited-tooltip", "Limited by the peak"), ("replaygain-tooltip-only", "Shown only in the tooltip")))]),
+            ("cp-readout-sizes", "The readout where the status bar has less room, 1:1, dark: 24 pt (1600x1000); the "
+             "narrow window (1000x720)", "dark",
+             [[("statusbar", "replaygain-album", "subject", "24 pt", dict(_T24, part=(0, 0, 0.75, 1)))],
+              [("statusbar", "replaygain-album", "subject", "1000x720", dict(variant="1000x720", lh=16, gap=6))]]),
+        ],
+        images=[
+            ("sheet", "cp-window-dark", "dark", "The window playing with Album gain, dark (fitted)", "the readout in the status bar"),
+            ("sheet", "cp-window-light", "light", "Auto with shuffle on, the readout's tooltip, light (fitted)",
+             "the tooltip against the window"),
+            ("sheet", "cp-window-24", "dark", "24 pt, the whole window (fitted)", "the status bar at a large font"),
+            ("sheet", "cp-window-narrow", "light", "The narrow window, 1:1, light", "what of the format and the gain fits"),
+            ("sheet", "cp-page", "dark", "Configure › Playback: Off (dark), Album gain (light), 1:1",
+             "the controls disabled while it is off; the help text's length and place"),
+            ("sheet", "cp-mode-list", "dark", "The ReplayGain list open, dark and light, 1:1", "the four modes' names"),
+            ("sheet", "cp-page-24", "dark", "Configure › Playback at 24 pt, the whole window (fitted)",
+             "the window's size against the page"),
+            ("sheet", "cp-form-24", "dark", "Configure › Playback's form at 24 pt, 1:1", "the form at a large font"),
+            ("sheet", "cp-readout", "dark", "The readout in each mode, dark and light, 1:1", "“ReplayGain −4.8 dB” after the format"),
+            ("sheet", "cp-readout-tips", "dark", "The readout's tooltip in each case, 1:1",
+             "the wording of each case: how the gain was chosen, Auto's choice, the peak"),
+            ("sheet", "cp-readout-sizes", "dark", "The readout at 24 pt and in the narrow window, 1:1",
+             "which parts the status bar drops when it has less room"),
+        ],
+        facts=[],
+        notes=["ReplayGain modes: Off (the default), Track gain, Album gain, Auto (album gain, and track gain for a "
+               "track that shuffle picks). Ferrous reads the gain tags in the files and measures nothing. The status "
+               "bar shows the applied gain after the format while a track plays, unless Configure says to show it only "
+               "in the tooltip; the format's tooltip says how the gain was chosen.",
+               "The tracks are generated fixtures outside the library with invented gain tags (track −6.2 dB, album "
+               "−4.8 dB; a track with a track gain alone; one without tags; one at +5 dB with a high peak). The modes "
+               "are set as Configure applies them, and the track started again.",
+               "Configure's pages are made as they first show (#893); each Configure shot waits until its page is made "
+               "and laid out at a size that holds still."],
+        floors=[],
+        a11y_labels=[],
+        contrast={},  # (CONTRAST.md measures none of these screens: its rows would be of other shots)
+    ),
+    "queue-marks": dict(
+        title="The queue's play-next marks, its menus, selection and undo; Lock Panes; the crosshair in a pan; silence",
+        sessions=["marks", "surfaces-24", "surfaces-narrow"],
+        sheets=[
+            ("qm-window-dark", "The main window, 1600x1000, 10 pt, dark: three rows marked to play next, shuffle off, "
+             "whole, fitted", "dark", [[("queue", "marks", None, "Three rows marked, dark", _WIN)]]),
+            ("qm-window-light", "The main window, light: the same marks with shuffle on, whole, fitted", "light",
+             [[("main", "marks-shuffle", None, "Shuffle on, light", _WIN)]]),
+            ("qm-window-24", "The main window at 24 pt, 1600x1000: two rows and the playing row marked, dark, whole, "
+             "fitted", "dark", [[("queue", "marks", None, "24 pt, dark", dict(_T24, fit=(1240, 775)))]]),
+            ("qm-window-narrow", "The narrow window, 1000x720: two rows and the playing row marked, light, whole at 1:1",
+             "light", [[("queue", "marks", None, "1000x720, light, 1:1", _N11)]]),
+            ("qm-transient", "The queue's transient states in the whole window, fitted, dark: a marked row hovered; "
+             "the queue menu on a marked row", "dark",
+             [[("queue", "marks-hover", None, "A marked row hovered", _WIN_HALF),
+               ("menu", "context-queue-marked", None, "The menu on a marked row", _WIN_HALF)]]),
+            *[(f"qm-marks{'' if th == 'dark' else '-light'}", f"The queue's top rows at 1:1, {th}: marks with shuffle off "
+               "and on; the playing row marked; a marked row selected; one hovered", th,
+               [[("queue", st, "subject", lb, dict(_QHEAD, theme=th)) for st, lb in row] for row in (
+                   (("marks", "Rows 5, 3, 7 marked (1, 2, 3), shuffle off"), ("marks-playing-row", "The playing row marked too (4)")),
+                   (("marks-selected", "Row 3 (2) selected"), ("marks-hover", "Row 5 (1) hovered, row 3 selected")))]
+               + [[("main", "marks-shuffle", (0.2256, 0.075, 0.3872, 0.22), "Shuffle on (the same marks)",
+                    dict(theme=th, lh=16, gap=6))]])
+              for th in ("dark", "light")],
+            ("qm-menus", "The queue menu at 1:1, dark: on a marked row; on one row; on three selected rows; on the last "
+             "row; the Edit menu with rows marked", "dark",
+             [[("menu", st, "popup", lb, dict(margin=12, lh=16, gap=6)) for st, lb in row] for row in (
+                 (("context-queue-marked", "A marked row"), ("context-queue-move-one", "One row (5)"),
+                  ("context-queue-move-three", "Three rows (5-7)")),
+                 (("context-queue-move-last", "The last row (End)"), ("edit-marks", "Edit, rows marked")))]),
+            ("qm-undo", "The Edit menu at 1:1, light, after a replace, a removal, a move and an add: then after two "
+             "undos; then one redo", "light",
+             [[("menu", st, "popup", lb, dict(margin=12, lh=16, gap=6)) for st, lb in (
+                 ("edit-undo-add", "After the four changes"), ("edit-undo-twice", "After two undos"),
+                 ("edit-redo-once", "After one redo"))]]),
+            ("qm-selection", "The short queue's selection at 1:1, dark: two rows selected; cleared by a click on the "
+             "empty space under the rows; cleared by Esc", "dark",
+             [[("queue", st, "subject", lb, dict(part=(0, 0, 0.55, 0.55), lh=16, gap=6)) for st, lb in (
+                 ("selection-before-clear", "Rows 3-4 selected"), ("selection-cleared-click", "After a click under the rows"))],
+              [("queue", "selection-cleared-esc", "subject", "After Esc", dict(part=(0, 0, 0.55, 0.55), lh=16, gap=6))]]),
+            ("qm-lock", "View › Lock Panes at 1:1, dark: the View menu with it off and on; the seam left of the "
+             "queue held down with it off (focus colour) and on (no handle)", "dark",
+             [[("menu", st, "popup", lb, dict(margin=8, lh=16, gap=6)) for st, lb in (
+                 ("view-lock-panes-off", "Lock Panes off"), ("view-lock-panes-on", "Lock Panes on"))]
+              + [("main", st, _SEAMS, lb, dict(lh=16, gap=6)) for st, lb in (
+                  ("seam-pressed-unlocked", "Off: the seam held"), ("seam-pressed-locked", "On: the same press"))]]),
+            ("qm-crosshair", "The crosshair in a middle-drag pan, 1:1, dark, the top lane's right part: the zoomed "
+             "waveform with the pointer resting; held mid-pan; after the release; the zoomed spectrogram held mid-pan",
+             "dark",
+             [[("plot", st, _CROSS, lb, dict(lh=16, gap=6))] for st, lb in (
+                 ("crosshair-waveform", "Waveform, the pointer resting"), ("crosshair-waveform-mid-pan", "Waveform, mid-pan"),
+                 ("crosshair-waveform-after-pan", "Waveform, released"),
+                 ("crosshair-spectrogram-mid-pan", "Spectrogram, mid-pan"))]),
+            ("qm-silence", "The spectrogram of 4 s of tone, 4 s of digital silence and 4 s of tone, paused near its "
+             "end, 1:1, dark: the pane", "dark",
+             [[("plot", "silence-floor", "subject", "Tone, silence, tone", dict(lh=16, gap=6))]]),
+        ],
+        images=[
+            ("sheet", "qm-window-dark", "dark", "Three rows marked to play next, the whole window, dark (fitted)",
+             "the marks among the queue's rows"),
+            ("sheet", "qm-window-light", "light", "The marks with shuffle on, the whole window, light (fitted)",
+             "the marks with shuffle on"),
+            ("sheet", "qm-window-24", "dark", "Marks at 24 pt, the whole window (fitted)", "the state column at a large font"),
+            ("sheet", "qm-window-narrow", "light", "Marks in the narrow window, 1:1, light", "the state column in a small window"),
+            ("sheet", "qm-transient", "dark", "A hovered marked row and the menu on a marked row, whole windows (fitted)",
+             "where the menu opens against its row"),
+            ("sheet", "qm-marks", "dark", "The marks at 1:1, dark: shuffle off and on, the playing row, selected, hovered",
+             "the number's place and colour on each row state; the play mark beside it"),
+            ("sheet", "qm-marks-light", "light", "The same, light", "the accent on each row state in light"),
+            ("sheet", "qm-menus", "dark", "The queue menu on a marked row, one row, three rows, the last row; Edit with marks",
+             "Don’t Play Next; Move Up and Move Down and how many rows they name; what is disabled"),
+            ("sheet", "qm-undo", "light", "Edit after several changes, two undos, one redo, 1:1",
+             "the Undo and Redo items' wording at each step"),
+            ("sheet", "qm-selection", "dark", "The selection, then cleared by a click under the rows and by Esc, 1:1",
+             "the queue after each"),
+            ("sheet", "qm-lock", "dark", "Lock Panes in the View menu, off and on; the seam held, off and on",
+             "the item's place in View; the seam's look when held"),
+            ("sheet", "qm-crosshair", "dark", "The crosshair at rest, mid-pan and after, waveform and spectrogram, 1:1",
+             "the level or frequency hair and its readout gone mid-pan, the time line and plate kept"),
+            ("sheet", "qm-silence", "dark", "Silence inside a track in the spectrogram, 1:1",
+             "the silent stretch against the floor around the tones"),
+        ],
+        facts=[],
+        notes=["A queue row marked to play next shows its place among the marks (1, 2, …) in the accent in the "
+               "queue's state column; the playing row marked to play again shows it after its play mark. Marked rows play "
+               "first, in their order, with shuffle on or off, and the rows do not move (#816). Q in the queue and Play "
+               "Next in its menu mark or unmark; Edit › Clear Play Next unmarks all.",
+               "Undo and Redo in the Edit menu name the change they undo or redo, several steps back (#827).",
+               "View › Lock Panes (off by default) keeps the seams between the panes from being dragged: while it is "
+               "on, the pointer finds no handle on a seam (no drag, no resize cursor; KWin's cursor is not in the shots) "
+               "(#878).",
+               "In a middle-drag pan the crosshair's level hair (waveform) or frequency hair (spectrogram) and its readout "
+               "fade out, and come back at the release; the vertical line and the time stay (#885).",
+               "Silence inside a track is drawn in the pane's floor colour (#872)."],
+        floors=[],
+        a11y_labels=[],
+        contrast={},  # (CONTRAST.md measures none of these screens: its rows would be of other shots)
+    ),
+})
+
+# The scopes of the surfaces added since 0.4.0, for one council round: `--focus-only new-surfaces`.
+NEW_SURFACES = ["search-palettes", "properties", "configure-playback", "queue-marks"]
+
 # The census: the whole app graded surface by surface, one small pack per reviewer task, all from one run
 # (`shoot_round.sh <round> --census`, or "census" in a --focus/--focus-only list).
 CENSUS = ["nowplaying-plot", "viz-interaction", "chrome", "library-search", "dialogs", "viewers", "whole-app"]
@@ -1059,10 +1409,11 @@ CENSUS = ["nowplaying-plot", "viz-interaction", "chrome", "library-search", "dia
 
 def resolve(spec):
     """The scopes a --focus/--focus-only value names, in its order, each once: a comma-separated list of scope
-    names, where "census" stands for the census scopes. Raises KeyError naming an unknown scope."""
+    names, where "census" stands for the census scopes and "new-surfaces" for NEW_SURFACES. Raises KeyError naming an
+    unknown scope."""
     names = []
     for part in (p.strip() for p in (spec or "").split(",")):
-        for nm in (CENSUS if part == "census" else [part] if part else []):
+        for nm in (CENSUS if part == "census" else NEW_SURFACES if part == "new-surfaces" else [part] if part else []):
             if nm not in SCOPES:
                 raise KeyError(nm)
             if nm not in names:
