@@ -1292,9 +1292,11 @@ Rectangle {
                             // the hover: its pointer over the place's lane.
                             // An unreadable row's reason, shown for the
                             // pointer anywhere on the row, comes first.
+                            // Over the number itself, not the glyph lane's
+                            // room before a short one.
                             pointerOver: playlistRowMouseArea.containsMouse
                                 && !playlistRow.reasonShown
-                                && playlistRowMouseArea.mouseX >= parent.x + x
+                                && playlistRowMouseArea.mouseX >= parent.x + x + width - paintedWidth
                                 && playlistRowMouseArea.mouseX < parent.x + x + width
                         }
 

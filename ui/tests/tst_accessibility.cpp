@@ -620,6 +620,14 @@ void AccessibilityTest::checkLibraryAndQueueRowsHaveAccessibleNames(MainWindowFi
     QCOMPARE(place->property("text").toString(), QStringLiteral("1"));
     // It says what it counts on hover, over the row's own pointer area.
     QCOMPARE(place->property("toolTipText").toString(), QStringLiteral("Marked to play next: 1 of 1"));
+    // Not over the glyph lane's room before the number, which the place
+    // may extend into.
+    QVERIFY(place->width() - place->property("paintedWidth").toReal() >= 4);
+    QTest::mouseMove(window, place->mapToScene(QPointF(1, place->height() / 2)).toPoint());
+    QObject *rowPointer = queueRows[0]->findChild<QObject *>(QStringLiteral("queueRowPointerArea"));
+    QVERIFY(rowPointer != nullptr);
+    QTRY_VERIFY(rowPointer->property("containsMouse").toBool());
+    QVERIFY(!place->property("pointerOver").toBool());
     QTest::mouseMove(window, place->mapToScene(QPointF(place->width() - 2, place->height() / 2)).toPoint());
     QObject *placeTip = nullptr;
     QTRY_VERIFY((placeTip = place->findChild<QObject *>(QStringLiteral("playNextMarkToolTip"))) != nullptr);
