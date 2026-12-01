@@ -872,6 +872,7 @@ Components.DialogWindow {
                                 spacing: root.labelSpacing
 
                                 Label {
+                                    id: rowLabel
                                     objectName: "propertiesRowLabel"
                                     visible: !propertyRow.note
                                     Layout.preferredWidth: labelColumn.width
@@ -892,35 +893,70 @@ Components.DialogWindow {
                                 // A path that wraps shows where its names start
                                 // (BreakableText.structuredPath): lines of whole
                                 // folders, a folder wider than a line on lines of
-                                // its own, and the file's name on a line of its
-                                // own at the values' edge. Qt's line breaking
-                                // alone broke inside a file's name ("…/01 -"
-                                // then "Moth Copper.flac"), and ran one folder's
-                                // tail and the next onto a line. The
-                                // value is not selectable, so the characters
-                                // that shape its lines are copied nowhere; the
-                                // accessible name is the path as it is. Under
-                                // it, what the dialog says of it, if anything.
+                                // its own, its further lines a little in, and the
+                                // file's name on a line of its own at the values'
+                                // edge. Qt's line breaking alone broke inside a
+                                // file's name ("…/01 -" then "Moth Copper.flac"),
+                                // and ran one folder's tail and the next onto a
+                                // line; a wrapped folder's tail at the values'
+                                // edge read as a folder of its own. The value is
+                                // not selectable, so the characters that shape
+                                // its lines are copied nowhere; the accessible
+                                // name is the path as it is. Under it, what the
+                                // dialog says of it, if anything.
                                 ColumnLayout {
                                     visible: propertyRow.modelData.path !== undefined
                                     Layout.fillWidth: true
                                     spacing: 0
-                                    Label {
+                                    ColumnLayout {
                                         id: propertiesPath
                                         objectName: "propertiesPath"
                                         readonly property string path: propertyRow.modelData.path !== undefined
                                             ? propertyRow.valueText : ""
+                                        // How far in a wrapped name's further
+                                        // lines start: two of the font's
+                                        // characters.
+                                        readonly property real indent: Math.round(2 * pathMetrics.averageCharacterWidth)
                                         Layout.fillWidth: true
-                                        text: BreakableText.structuredPath(propertiesPath.path, propertiesPath.width,
-                                            function(text) { return pathMetrics.advanceWidth(text) })
-                                        textFormat: Text.PlainText
-                                        wrapMode: Text.Wrap
-                                        color: root.uiPalette.text
+                                        spacing: 0
+                                        Accessible.role: Accessible.StaticText
                                         Accessible.name: propertiesPath.path
 
                                         FontMetrics {
                                             id: pathMetrics
-                                            font: propertiesPath.font
+                                            font: rowLabel.font
+                                        }
+
+                                        Repeater {
+                                            model: propertyRow.modelData.path === undefined ? []
+                                                : BreakableText.structuredPath(propertiesPath.path, propertiesPath.width,
+                                                    function(text) { return pathMetrics.advanceWidth(text) },
+                                                    propertiesPath.indent)
+
+                                            delegate: Label {
+                                                id: pathLine
+                                                required property var modelData
+                                                objectName: "propertiesPathLine"
+                                                // On the side the line starts.
+                                                readonly property real indent: pathLine.modelData.continuation
+                                                    ? propertiesPath.indent : 0
+                                                readonly property bool fromRight:
+                                                    pathLine.effectiveHorizontalAlignment === Text.AlignRight
+                                                Layout.fillWidth: true
+                                                // Every line from the values'
+                                                // edge, whatever the style: by
+                                                // its own text, a line of a
+                                                // right-to-left name would
+                                                // stand at the far edge.
+                                                horizontalAlignment: Text.AlignLeft
+                                                leftPadding: pathLine.fromRight ? 0 : pathLine.indent
+                                                rightPadding: pathLine.fromRight ? pathLine.indent : 0
+                                                text: pathLine.modelData.text
+                                                textFormat: Text.PlainText
+                                                wrapMode: Text.Wrap
+                                                color: root.uiPalette.text
+                                                Accessible.ignored: true
+                                            }
                                         }
                                     }
                                     Label {
