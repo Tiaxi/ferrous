@@ -440,36 +440,59 @@ Components.DialogWindow {
     // Open Containing Folder on the left, apart from Close, as About's
     // Copy Version Information: beside the path it took half the Location
     // row, which cut the path short. Only a track has one file to show.
-    footer: RowLayout {
-        spacing: 0
-
-        Button {
-            objectName: "propertiesOpenFolderButton"
-            visible: root.trackPath.length > 0
-            Layout.leftMargin: propertiesButtons.inset
-            Layout.bottomMargin: propertiesButtons.bottomPadding
-            icon.width: propertiesButtons.glyphSize
-            icon.height: propertiesButtons.glyphSize
-            // The action's glyph, monochrome at every size as Close's is,
-            // as Diagnostics' Open Folder: "folder-open" is a place's,
-            // which Breeze draws in full colour from 32 px, at 24 pt.
-            icon.name: "document-open-folder"
-            text: I18n.i18nc("@action:button", "Open Containing Folder")
-            onClicked: root.uiBridge.openContainingFolder(root.trackPath)
+    // While the content runs on below it, a rule over the buttons, as
+    // Configure's, where the content stops: a heading cut off above the
+    // buttons read as theirs, or as a section with nothing in it. The
+    // buttons are the dialogs' inset below it.
+    footer: Control {
+        id: propertiesFooter
+        leftPadding: 0
+        rightPadding: 0
+        topPadding: propertiesButtons.inset
+        bottomPadding: 0
+        background: Item {
+            Rectangle {
+                objectName: "propertiesFoldLine"
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 1
+                visible: propertiesScroll.overflows
+                color: root.uiPalette.seam
+            }
         }
 
-        Components.DialogButtons {
-            id: propertiesButtons
-            primary: propertiesCloseButton
-            Layout.fillWidth: true
+        contentItem: RowLayout {
+            spacing: 0
 
             Button {
-                id: propertiesCloseButton
-                objectName: "propertiesCloseButton"
-                text: I18n.i18nc("@action:button", "Close")
-                icon.name: "window-close"
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-                onClicked: root.reject()
+                objectName: "propertiesOpenFolderButton"
+                visible: root.trackPath.length > 0
+                Layout.leftMargin: propertiesButtons.inset
+                Layout.bottomMargin: propertiesButtons.bottomPadding
+                icon.width: propertiesButtons.glyphSize
+                icon.height: propertiesButtons.glyphSize
+                // The action's glyph, monochrome at every size as Close's is,
+                // as Diagnostics' Open Folder: "folder-open" is a place's,
+                // which Breeze draws in full colour from 32 px, at 24 pt.
+                icon.name: "document-open-folder"
+                text: I18n.i18nc("@action:button", "Open Containing Folder")
+                onClicked: root.uiBridge.openContainingFolder(root.trackPath)
+            }
+
+            Components.DialogButtons {
+                id: propertiesButtons
+                primary: propertiesCloseButton
+                Layout.fillWidth: true
+
+                Button {
+                    id: propertiesCloseButton
+                    objectName: "propertiesCloseButton"
+                    text: I18n.i18nc("@action:button", "Close")
+                    icon.name: "window-close"
+                    DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                    onClicked: root.reject()
+                }
             }
         }
     }
@@ -480,8 +503,12 @@ Components.DialogWindow {
         anchors.fill: parent
         anchors.topMargin: root.contentPadding
         anchors.leftMargin: root.contentPadding
-        anchors.bottomMargin: Kirigami.Units.largeSpacing
+        // Whether the content is taller than the room it has.
+        readonly property bool overflows: propertiesScroll.contentHeight > propertiesScroll.availableHeight
         contentWidth: availableWidth
+        // Room under the last row, so at the content's end it stands clear
+        // of the rule over the buttons.
+        contentHeight: propertiesContent.implicitHeight + root.uiPalette.scaledSize(Kirigami.Units.largeSpacing)
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         // The text keeps clear of the scroll bar, which shows at the
         // window's edge.

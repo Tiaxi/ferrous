@@ -717,6 +717,7 @@ private slots:
     void propertiesDropsTheAnswerToAnOlderRequest();
     void propertiesShowsWholePathsAndOpensTheFolderFromTheFooter();
     void propertiesBreaksAPathOnlyBetweenNames();
+    void propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons();
     void configureAndAboutAreWindowsOfTheirOwn();
     void configureLaysOutItsPages();
     void libraryFolderListLaysOutItsFolders();
@@ -1666,6 +1667,55 @@ void UiDialogsTest::propertiesBreaksAPathOnlyBetweenNames() {
     QVERIFY2(std::all_of(lines.cbegin(), std::prev(lines.cend()),
                          [](const QString &line) { return line.endsWith(QLatin1Char('/')); }),
              qPrintable(shownLines(location)));
+    QVERIFY(closeProperties(main));
+}
+
+// While a track's Properties runs on below the window's bottom, a rule as
+// wide as the window marks where the content stops, over the buttons, at
+// the dialogs' inset above them, and the last row stands clear of it at the
+// content's end: a heading cut off over the buttons read as theirs, or as
+// a section with nothing in it. Content that fits has no rule.
+void UiDialogsTest::propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons() {
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    answerProperties(main, trackPropertiesJson());
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    const qreal inset = dialog->property("contentPadding").toReal();
+    const qreal tallest = dialogWindow->height();
+    dialogWindow->resize(dialogWindow->width(), dialogWindow->minimumHeight());
+    QTRY_COMPARE(dialogWindow->height(), dialogWindow->minimumHeight());
+
+    QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
+    QQuickItem *close = visibleNamed(dialogWindow, QStringLiteral("propertiesCloseButton"));
+    QQuickItem *last = nullptr;
+    QQuickItem *line = nullptr;
+    QVERIFY(scroll != nullptr && close != nullptr);
+    QTRY_VERIFY((last = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_library"))) != nullptr
+                && (line = visibleNamed(dialogWindow, QStringLiteral("propertiesFoldLine"))) != nullptr
+                && !layoutPendingUnder(scroll));
+    const QString where = QStringLiteral("the rule at %1, %2 wide; the content's bottom at %3; Close at %4")
+                              .arg(sceneRect(line).top()).arg(sceneRect(line).width())
+                              .arg(sceneRect(scroll).bottom()).arg(sceneRect(close).top());
+    QVERIFY2(qAbs(sceneRect(line).top() - sceneRect(scroll).bottom()) <= 0.5, qPrintable(where));
+    QCOMPARE(sceneRect(line).left(), 0.0);
+    QCOMPARE(sceneRect(line).width(), qreal(dialogWindow->width()));
+    QCOMPARE(line->height(), 1.0);
+    QVERIFY2(qAbs(sceneRect(close).top() - sceneRect(line).top() - inset) <= 1.0, qPrintable(where));
+    QCOMPARE(line->property("color").value<QColor>().rgba(), tokenOf(main.window, "seam").rgba());
+
+    // At its end, the last row stands clear of the rule.
+    auto *view = qvariant_cast<QQuickItem *>(scroll->property("contentItem"));
+    QVERIFY(view != nullptr);
+    view->setProperty("contentY", view->property("contentHeight").toReal() - view->height());
+    QTRY_VERIFY2(sceneRect(line).top() - sceneRect(last).bottom() >= 8.0 - 0.5,
+                 qPrintable(QStringLiteral("the last row ends at %1, the rule at %2")
+                                .arg(sceneRect(last).bottom()).arg(sceneRect(line).top())));
+
+    // Room for the whole content: no rule.
+    dialogWindow->resize(dialogWindow->width(), qMax<int>(tallest, 1400));
+    QTRY_VERIFY(!line->isVisible());
     QVERIFY(closeProperties(main));
 }
 
