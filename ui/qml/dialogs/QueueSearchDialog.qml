@@ -93,13 +93,13 @@ Components.SearchPalette {
     property string pendingAction: ""
     // Counts the rows' changes, for what reads the selected row's data.
     property int rowsRevision: 0
-    // As many whole rows as fit, and 6 px under the last where they all
-    // fit; the rows are alike in height.
+    // The heading over the results, then as many whole rows as fit, and
+    // 6 px under the last where they all fit; the rows are alike in height.
     readonly property real resultsHeight: {
-        const room = root.bodyRoom
+        const room = root.bodyRoom - root.headingHeight
         const all = root.rowCount * root.resultHeight
-        if (all + resultsView.bottomMargin <= room) return all + resultsView.bottomMargin
-        return Math.max(0, Math.floor(room / root.resultHeight) * root.resultHeight)
+        if (all + resultsView.bottomMargin <= room) return root.headingHeight + all + resultsView.bottomMargin
+        return root.headingHeight + Math.max(0, Math.floor(room / root.resultHeight) * root.resultHeight)
     }
 
     // Opens the palette with the query field focused, or, while it is open,
@@ -356,9 +356,58 @@ Components.SearchPalette {
         ])
     }
 
+    // The results' heading, global search's: "Tracks", and "Next" over the
+    // marks while any result is marked, as the queue's header has it, so
+    // the mark and the place read apart. It stays as the rows scroll, and
+    // its line over the first row matches the 6 px under the last.
+    Item {
+        id: resultsHeading
+        objectName: "queueSearchResultsHeading"
+        visible: root.resultsShown
+        width: parent.width
+        height: root.headingHeight
+        Text {
+            objectName: "queueSearchResultsHeadingNext"
+            visible: !!root.resultsModel && !!root.resultsModel.anyPlayNext
+            // Centred over a mark of one figure, no further left than the
+            // marks' inset; it runs on over the places, which have no
+            // heading, as the queue's does over its numbers.
+            x: Math.max(root.prefixInset,
+                        Math.round(root.playNextRight - (markDigitMetrics.advanceWidth + implicitWidth) / 2))
+            width: Math.max(0, Math.min(implicitWidth, root.titleX - root.columnGap - x))
+            height: parent.height
+            bottomPadding: root.headingBottomPadding
+            verticalAlignment: Text.AlignBottom
+            textFormat: Text.PlainText
+            text: I18n.i18nc("@title:column the places of the queue's tracks marked to play next", "Next")
+            elide: Text.ElideRight
+            font.family: root.uiPalette.baseFont.family
+            font.pointSize: root.uiPalette.smallPointSize
+            font.weight: Font.DemiBold
+            color: root.uiPalette.textSecondary
+        }
+        Text {
+            objectName: "queueSearchResultsHeadingTitle"
+            x: root.titleX
+            width: parent.width - x - root.sideInset
+            height: parent.height
+            bottomPadding: root.headingBottomPadding
+            verticalAlignment: Text.AlignBottom
+            textFormat: Text.PlainText
+            text: I18n.i18nc("@title:group search results", "Tracks")
+            elide: Text.ElideRight
+            font.family: root.uiPalette.baseFont.family
+            font.pointSize: root.uiPalette.smallPointSize
+            font.weight: Font.DemiBold
+            color: root.uiPalette.textSecondary
+        }
+    }
+
     Components.SearchPaletteResultsView {
         id: resultsView
         searchPalette: root
+        y: resultsHeading.height
+        height: parent.height - y
         model: root.resultsModel || []
         currentIndex: root.selectedIndex
         Keys.onPressed: function(event) {

@@ -81,6 +81,10 @@ Dialog {
     // lines as the hints wrap to and 4 px above and below them.
     readonly property real footerLineHeight: Math.round(root.smallMetrics.height) + 4
     readonly property real footerHeight: root.footerHeightFor(root.keyHints)
+    // A group's heading over its results, as "Tracks": a line of the small
+    // text, set on the heading's bottom 4 px over the first result.
+    readonly property real headingHeight: Math.max(28, Math.round(root.smallMetrics.height) + 8)
+    readonly property int headingBottomPadding: 4
     // The line under the no-results title.
     readonly property real hintHeight: Math.max(20, Math.round(root.smallMetrics.height) + 4)
     // Over the no-results message, and under it or the recent searches:

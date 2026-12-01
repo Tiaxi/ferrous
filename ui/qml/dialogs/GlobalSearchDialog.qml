@@ -75,12 +75,10 @@ Components.SearchPalette {
     readonly property var selectedAuxRow: root.auxIndex >= 0 && root.auxIndex < root.auxRows.length
         ? root.auxRows[root.auxIndex] : null
 
-    readonly property real headingHeight: Math.max(28, Math.round(root.smallMetrics.height) + 8)
     // Over a heading that follows a section, 8 px more, scaled: some twice
     // the space above it as under it, so it starts its section (30 px both
     // ways, less than two results' 32, the sections ran on as one list).
     readonly property real sectionGap: root.uiPalette.scaledSize(8)
-    readonly property int headingBottomPadding: 4
     // A result row's height: the list's height adds up the same ones.
     function rowHeightAt(kind, index) {
         if (kind === "item") return root.resultHeight

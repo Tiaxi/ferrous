@@ -266,8 +266,10 @@ private slots:
     void contextShowsWhyARowWasFoundAsGlobalSearchDoes();
     void rowTintsStayInsideThePalettesBorder();
     void propertiesShowsTheFoundRowsTrack();
+    void modelSaysWhetherAResultIsMarked();
     void coversStartOnTheFrameAxis_data();
     void coversStartOnTheFrameAxis();
+    void headingNamesTheMarksOverTheResults();
     void scopeStandsBesideTheQuery();
 };
 
@@ -935,6 +937,34 @@ void QueueSearchTest::propertiesShowsTheFoundRowsTrack() {
     QVERIFY(harness.takeCommands().isEmpty());
 }
 
+// Whether any result is marked to play next, for the heading's "Next":
+// marks on rows that are no results don't count, and the flag follows
+// marking, a new search and a marked result's removal.
+void QueueSearchTest::modelSaysWhetherAResultIsMarked() {
+    QueueRowsModel queue;
+    queue.setRows(queueOf({QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma"),
+                           QStringLiteral("Delta")}));
+    QueueSearchResultsModel model(&queue);
+    QSignalSpy changed(&model, &QueueSearchResultsModel::anyPlayNextChanged);
+    QVERIFY(!model.property("anyPlayNext").toBool());
+    model.setRows({1, 3});
+    QVERIFY(!model.anyPlayNext());
+    queue.setPlayNext({0, 2});
+    QVERIFY(!model.anyPlayNext());
+    QCOMPARE(changed.count(), 0);
+    queue.setPlayNext({2, 3});
+    QVERIFY(model.anyPlayNext());
+    QCOMPARE(changed.count(), 1);
+    model.setRows({0});
+    QVERIFY(!model.anyPlayNext());
+    model.setRows({2, 3});
+    QVERIFY(model.anyPlayNext());
+    // The marked results leave with their rows.
+    queue.removeRowsAt(2, 2);
+    QCOMPARE(model.rowCount(), 0);
+    QVERIFY(!model.anyPlayNext());
+}
+
 void QueueSearchTest::coversStartOnTheFrameAxis_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::addColumn<int>("queueLength");
@@ -1018,6 +1048,65 @@ void QueueSearchTest::coversStartOnTheFrameAxis() {
              qPrintable(QStringLiteral("%1 in %2 px").arg(QString::number(marked)).arg(markItem->width())));
     QCOMPARE(markItem->property("font").value<QFont>().pointSizeF(),
              harness.dialog->property("uiPalette").value<QObject *>()->property("smallPointSize").toReal());
+}
+
+// Over the results, global search's heading, "Tracks", over the titles,
+// and "Next" over the marks while a result is marked, as the queue's
+// header has it, so the two numbers before a title read apart. The rows
+// start under it, the 6 px under the last row matching its space over
+// "Tracks", and it counts in the palette's height.
+void QueueSearchTest::headingNamesTheMarksOverTheResults() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    harness.queue.setRows(queueOf({QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma"),
+                                   QStringLiteral("Delta")}));
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("a"), {0, 1, 2});
+    QTRY_COMPARE(harness.rows().size(), 3);
+    QQuickItem *heading = harness.item(QStringLiteral("queueSearchResultsHeading"));
+    QVERIFY(heading != nullptr);
+    QQuickItem *title = harness.item(QStringLiteral("queueSearchResultsHeadingTitle"));
+    QVERIFY(title != nullptr);
+    QCOMPARE(title->property("text").toString(), QStringLiteral("Tracks"));
+    QCOMPARE(title->property("font").value<QFont>().weight(), QFont::DemiBold);
+    const QRectF titleRun = sceneRect(visibleNamed(harness.rows().first(), QStringLiteral("queueSearchResultTitle")).first());
+    QCOMPARE(sceneRect(title).left(), titleRun.left());
+    QObject *tokens = harness.dialog->property("uiPalette").value<QObject *>();
+    QCOMPARE(title->property("color").value<QColor>().name(), tokens->property("textSecondary").value<QColor>().name());
+    QCOMPARE(heading->height(), harness.dialog->property("headingHeight").toReal());
+    const QRectF seam = sceneRect(harness.item(QStringLiteral("queueSearchFieldSeam")));
+    QCOMPARE(sceneRect(heading).top(), seam.bottom());
+    QCOMPARE(sceneRect(harness.rows().first()).top(), sceneRect(heading).bottom());
+    const QRectF hairline = sceneRect(harness.item(QStringLiteral("queueSearchFooterHairline")));
+    QCOMPARE(hairline.top() - sceneRect(harness.rows().last()).bottom(), 6.0);
+    // No result marked, though the queue has a mark: no "Next".
+    harness.queue.setPlayNext({3});
+    harness.bridge->setProperty("playNextCount", 1);
+    QVERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingNext")) == nullptr);
+    harness.queue.setPlayNext({3, 1});
+    harness.bridge->setProperty("playNextCount", 2);
+    QQuickItem *next = nullptr;
+    QTRY_VERIFY((next = harness.item(QStringLiteral("queueSearchResultsHeadingNext"))) != nullptr);
+    QCOMPARE(next->property("text").toString(), QStringLiteral("Next"));
+    QCOMPARE(next->property("truncated").toBool(), false);
+    const QRectF mark = sceneRect(visibleNamed(harness.rows().value(1), QStringLiteral("queueSearchResultPlayNext")).first());
+    const QFontMetricsF digit(visibleNamed(harness.rows().value(1), QStringLiteral("queueSearchResultPlayNext"))
+                                  .first()->property("font").value<QFont>());
+    const qreal digitCentre = mark.right() - digit.horizontalAdvance(QLatin1Char('0')) / 2;
+    const qreal nextCentre = sceneRect(next).left() + next->property("implicitWidth").toReal() / 2;
+    QVERIFY2(std::abs(nextCentre - digitCentre) <= 1.0,
+             qPrintable(QStringLiteral("Next centred at %1, the mark at %2").arg(nextCentre).arg(digitCentre)));
+    QVERIFY(sceneRect(next).left() >= sceneRect(harness.item(QStringLiteral("queueSearchBackground"))).left() + 1 + 4);
+    QVERIFY(sceneRect(next).left() + next->property("implicitWidth").toReal() < titleRun.left());
+    // Unmarked again, it goes; the rows stay where they are.
+    const qreal firstRowTop = sceneRect(harness.rows().first()).top();
+    harness.queue.setPlayNext({3});
+    QTRY_VERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingNext")) == nullptr);
+    QCOMPARE(sceneRect(harness.rows().first()).top(), firstRowTop);
+    // No heading without results.
+    harness.search(QStringLiteral("zzqx"), {});
+    QTRY_VERIFY(harness.item(QStringLiteral("queueSearchResultsHeading")) == nullptr);
 }
 
 // "Queue" beside the query, in the small secondary text on the query's

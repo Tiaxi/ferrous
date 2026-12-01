@@ -19,6 +19,9 @@ class QueueSearchResultsModel final : public QAbstractListModel {
     // The rows, notified as soon as they are inserted or removed, as
     // GlobalSearchResultsModel's.
     Q_PROPERTY(int count READ count NOTIFY countChanged)
+    // Whether any result is marked to play next, for the label over the
+    // results' marks.
+    Q_PROPERTY(bool anyPlayNext READ anyPlayNext NOTIFY anyPlayNextChanged)
 
 public:
     enum Role {
@@ -48,6 +51,7 @@ public:
     void setRows(QVector<int> rows);
     void clear();
     int count() const { return static_cast<int>(m_rows.size()); }
+    bool anyPlayNext() const { return m_anyPlayNext; }
 
     // The queue row of the result at `index`, or -1.
     Q_INVOKABLE int queueRowAt(int index) const;
@@ -61,6 +65,7 @@ public:
 
 signals:
     void countChanged();
+    void anyPlayNextChanged();
 
 private:
     void queueRowsInserted(const QModelIndex &parent, int first, int last);
@@ -71,8 +76,11 @@ private:
                           const QList<int> &roles);
     // The results from `first` on, whose queue rows changed, are told.
     void notifyQueueRows(int first);
+    // Finds anyPlayNext again, from the few rows the queue has marked.
+    void updateAnyPlayNext();
 
     QPointer<QueueRowsModel> m_queue;
     // The queue row of each result, ascending.
     QVector<int> m_rows;
+    bool m_anyPlayNext = false;
 };
