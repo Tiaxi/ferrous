@@ -79,6 +79,10 @@ ComboBox {
                     ? root.uiPalette.readableOn(root.uiPalette.textSecondary, [row.highlightFill],
                                                 root.uiPalette.rowSecondaryContrast)
                     : root.uiPalette.textSecondary
+            // A step smaller than the words, 2 px under them, so that the
+            // choice's name leads.
+            descriptionPointSize: root.uiPalette ? root.uiPalette.smallPointSize : row.font.pointSize
+            descriptionSpacing: Math.round(Kirigami.Units.smallSpacing / 2)
             // On the leading side, where the words start: the right where
             // the row is mirrored.
             leftPadding: row.mirrored ? row.padding : root.leftPadding - row.wordsX

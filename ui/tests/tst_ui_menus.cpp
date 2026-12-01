@@ -1907,7 +1907,8 @@ void UiMenusTest::comboDescriptionReadsOnTheHighlight_data() {
 // A choice's description in a combo box's open list is the secondary
 // colour, and on the highlighted row lightened or darkened to read on the
 // highlight as drawn, over 5.5:1 in both themes, still a step under the
-// choice's words: in Breeze Dark it was 4.4:1 there.
+// choice's words: in Breeze Dark it was 4.4:1 there. It is a size smaller
+// than the words, a little under them.
 void UiMenusTest::comboDescriptionReadsOnTheHighlight() {
     QFETCH(bool, dark);
     const Scheme &scheme = dark ? kBreezeDark : kBreezeLight;
@@ -1955,6 +1956,17 @@ void UiMenusTest::comboDescriptionReadsOnTheHighlight() {
         QQuickItem *words = childNamed(row, "appMenuItemLabel");
         QQuickItem *description = childNamed(row, "appMenuItemDescription");
         QVERIFY(words != nullptr && description != nullptr && description->isVisible());
+        // A step smaller than the words, 2 px under them: at their size,
+        // right under them, it read as a second name.
+        const QFont wordsFont = words->property("font").value<QFont>();
+        const QFont descriptionFont = description->property("font").value<QFont>();
+        QCOMPARE(descriptionFont.pointSizeF(), tokens->property("smallPointSize").toReal());
+        QVERIFY2(descriptionFont.pointSizeF() < wordsFont.pointSizeF(),
+                 qPrintable(QStringLiteral("%1 pt under %2 pt").arg(descriptionFont.pointSizeF())
+                                .arg(wordsFont.pointSizeF())));
+        QCOMPARE(descriptionFont.family(), wordsFont.family());
+        const qreal gap = sceneRect(description).top() - sceneRect(words).bottom();
+        QVERIFY2(std::abs(gap - 2.0) <= 0.5, qPrintable(QStringLiteral("%1 px").arg(gap)));
         const QColor color = description->property("color").value<QColor>();
         if (i != 2) {
             QCOMPARE(color.name(), secondary.name());
