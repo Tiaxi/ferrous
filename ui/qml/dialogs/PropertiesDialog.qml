@@ -625,10 +625,12 @@ Components.DialogWindow {
                             // line it wraps, as Dolphin's Properties shows a
                             // location, so none of it waits for a hover
                             // (PathLabel's one line cut it in the middle).
-                            // Lines end at a space or after a separator, as
-                            // Qt's line breaking allows, and split a name
-                            // only when it is wider than a whole line. Under
-                            // it, what the dialog says of it, if anything.
+                            // Lines end where Qt's line breaking allows, at a
+                            // space or after a slash (not after one before a
+                            // digit, as in "Disc_Two/01"), and break inside
+                            // a run only when the run is wider than a whole
+                            // line. Under it, what the dialog says of it, if
+                            // anything.
                             ColumnLayout {
                                 visible: propertyRow.modelData.path !== undefined
                                 Layout.fillWidth: true
