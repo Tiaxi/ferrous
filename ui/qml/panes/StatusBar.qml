@@ -518,10 +518,25 @@ ToolBar {
                     return ends.length
                 }
                 readonly property var shownParts: root.formatParts.slice(0, formatGroup.shownCount)
+                // Whether the ReplayGain shows as the last of the parts, and
+                // where it starts, after its separator, and ends: as the
+                // parts are drawn, with the bitrate as it is, not with the
+                // room it keeps.
+                readonly property bool gainShown: root.formatParts.length > root.trackFormatParts.length
+                    && formatGroup.shownCount === root.formatParts.length
+                readonly property real gainStart: formatGroup.gainShown && root.trackFormatParts.length > 0
+                    ? formatGroup.widthOf(root.trackFormatParts.join(FormatUtils.fieldSeparator)
+                        + FormatUtils.fieldSeparator)
+                    : 0
+                readonly property real gainEnd: formatGroup.gainShown
+                    ? formatGroup.gainStart + formatGroup.widthOf(root.replayGainText) : 0
                 readonly property string text: formatGroup.shownParts.join(FormatUtils.fieldSeparator)
 
                 // The ReplayGain over the format, also when the bar has no
-                // room for it or shows it only here.
+                // room for it or shows it only here. Over the gain where it
+                // shows, which it explains (over the whole format it stood
+                // left of the gain, over the sample rate), and over the
+                // format where it doesn't.
                 HoverHandler {
                     id: formatHover
                 }
@@ -530,6 +545,9 @@ ToolBar {
                     owner: formatGroup
                     message: root.replayGainToolTipText
                     visible: formatHover.hovered && root.replayGainToolTipText.length > 0
+                    x: Math.round((formatGroup.gainShown
+                        ? formatGroup.gainStart + formatGroup.gainEnd
+                        : formatGroup.width) / 2 - width / 2)
                 }
 
                 // The status bar's 12 px label font, with its tabular figures.

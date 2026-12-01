@@ -3655,6 +3655,39 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
     }
     QTest::mouseMove(harness.window, sceneCentre(format) + QPoint(1, 0));
     QTRY_VERIFY(tip->property("visible").toBool());
+    // Over the gain it explains, where the bar shows it (over the whole
+    // format it stood left of the gain, over the sample rate), and over
+    // the format where it doesn't.
+    const auto tipCentre = [&] {
+        return format->mapToScene(QPointF(tip->property("x").toReal() + tip->property("width").toReal() / 2, 0)).x();
+    };
+    // The delegates are the format row's items, not its children.
+    const std::function<QQuickItem *(QQuickItem *, const QString &)> shownLabelUnder =
+        [&](QQuickItem *item, const QString &text) -> QQuickItem * {
+        for (QQuickItem *child : item->childItems()) {
+            if (child->isVisible() && child->property("text").toString() == text) {
+                return child;
+            }
+            if (QQuickItem *found = shownLabelUnder(child, text)) {
+                return found;
+            }
+        }
+        return nullptr;
+    };
+    const auto shownLabel = [&](const QString &text) { return shownLabelUnder(format, text); };
+    QQuickItem *gainLabel = shownLabel(QStringLiteral("ReplayGain +6.0 dB"));
+    QVERIFY(gainLabel != nullptr);
+    QVERIFY2(std::abs(tipCentre() - sceneCentre(gainLabel).x()) <= 2,
+             qPrintable(QStringLiteral("%1 for %2").arg(tipCentre()).arg(sceneCentre(gainLabel).x())));
+    // Also where the bitrate has fewer digits than the room it keeps for
+    // the track, which moves the gain left.
+    for (const int kbps : {1411, 557}) {
+        QVERIFY(bridge->setProperty("currentTrackCurrentBitrateKbps", kbps));
+        QTRY_VERIFY((gainLabel = shownLabel(QStringLiteral("ReplayGain +6.0 dB"))) != nullptr);
+        QTRY_VERIFY2(std::abs(tipCentre() - sceneCentre(gainLabel).x()) <= 2,
+                     qPrintable(QStringLiteral("%1 for %2 at %3 kbps")
+                                    .arg(tipCentre()).arg(sceneCentre(gainLabel).x()).arg(kbps)));
+    }
 
     // Auto names the gain it chose under the gain's line, also where the
     // album gain it chose falls back to the track gain.
@@ -3700,6 +3733,8 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
     QTRY_COMPARE(format->property("text").toString(), trackFormat);
     QVERIFY(tip->property("message").toString().startsWith(QStringLiteral("ReplayGain +6.0 dB\n")));
     QTRY_VERIFY(tip->property("visible").toBool());
+    QTRY_VERIFY2(std::abs(tipCentre() - sceneRect(format).center().x()) <= 1,
+                 qPrintable(QStringLiteral("%1 for %2").arg(tipCentre()).arg(sceneRect(format).center().x())));
 
     // Stopped, or off again: nothing anywhere.
     QVERIFY(bridge->setProperty("showReplayGainInStatusBar", true));
