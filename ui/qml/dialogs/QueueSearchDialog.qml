@@ -523,7 +523,9 @@ Components.SearchPalette {
             objectName: "queueSearchPlayNextItem"
             text: root.selectedPlaysNext ? I18n.i18nc("@action:inmenu", "Don’t Play Next")
                                          : I18n.i18nc("@action:inmenu", "Play Next")
-            icon.name: "go-next"
+            // As the queue's: forward for marking, Breeze's glyph for
+            // "none" for unmarking, which the forward chevron contradicted.
+            icon.name: root.selectedPlaysNext ? "dialog-cancel" : "go-next"
             keyHint: I18n.i18nc("@info:shortcut key name", "Shift+Enter")
             onTriggered: root.togglePlayNextOfSelection()
         }

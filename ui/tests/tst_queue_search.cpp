@@ -513,6 +513,10 @@ void QueueSearchTest::shiftEnterMarksTheRowToPlayNextAsInTheLibrary() {
     QVERIFY(playNextItem != nullptr);
     QCOMPARE(playNextItem->property("keyHint").toString(), QStringLiteral("Shift+Enter"));
     QCOMPARE(playNextItem->property("text").toString(), QStringLiteral("Don’t Play Next"));
+    // With the queue's glyph for unmarking, not the forward chevron.
+    QCOMPARE(QQmlProperty::read(playNextItem, QStringLiteral("icon.name")).toString(), QStringLiteral("dialog-cancel"));
+    harness.queue.setPlayNext({});
+    QTRY_COMPARE(QQmlProperty::read(playNextItem, QStringLiteral("icon.name")).toString(), QStringLiteral("go-next"));
     const QString help = harness.dialog->property("helpText").toString();
     QVERIFY2(help.contains(QStringLiteral("Shift+Enter: play next")), qPrintable(help));
     QVERIFY2(!help.contains(QStringLiteral("Ctrl+Enter")), qPrintable(help));
