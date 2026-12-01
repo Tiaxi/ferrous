@@ -20,7 +20,12 @@ SpinBox {
     to: 30
     stepSize: 1
     editable: true
-    Layout.preferredWidth: Math.max(Kirigami.Units.gridUnit * 7, implicitWidth)
+    // Seven grid units, or what its widest value, "−15.0 dB", needs with a
+    // character's room before the arrows, as at a large font: the style's
+    // width left it some 3 px there at 24 pt.
+    Layout.preferredWidth: Math.ceil(Math.max(Kirigami.Units.gridUnit * 7, implicitWidth,
+        widestGain.advanceWidth + gainMetrics.averageCharacterWidth
+            + spinBox.leftPadding + spinBox.rightPadding))
     value: Math.round((Number(spinBox.formSettings.value(spinBox.settingKey)) || 0) * 2)
     onValueModified: spinBox.formSettings.setValue(spinBox.settingKey, spinBox.value / 2)
     textFromValue: function(value) {
@@ -32,7 +37,18 @@ SpinBox {
         const db = parseFloat(number)
         return isFinite(db) ? Math.round(db * 2) : spinBox.value
     }
+    TextMetrics {
+        id: widestGain
+        font: spinBox.font
+        text: spinBox.textFromValue(spinBox.from)
+    }
+    FontMetrics {
+        id: gainMetrics
+        font: spinBox.font
+    }
+
     validator: RegularExpressionValidator {
-        regularExpression: /\s*[-+−]?\d{0,2}([.,]\d?)?\s*(dB)?\s*/
+        // The unit in any case: "-3 db" as well as "-3 dB".
+        regularExpression: /\s*[-+−]?\d{0,2}([.,]\d?)?\s*([dD][bB])?\s*/
     }
 }

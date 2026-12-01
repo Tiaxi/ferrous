@@ -48,10 +48,10 @@ Preferences.PageMeasure {
 
     Components.FormHelpText {
         uiPalette: root.uiPalette
-        text: I18n.i18nc("@info ReplayGain modes",
-            "Track gain plays each track at a similar loudness. Album gain does so for each album, "
-            + "keeping the differences between its tracks. Auto uses album gain, and track gain "
-            + "when shuffle picks the track.")
+        endsGroup: true
+        text: I18n.i18nc("@info ReplayGain",
+            "The gains come from tags in the files; Ferrous doesn’t measure files. "
+            + "A tagger such as rsgain adds the tags.")
     }
 
     Preferences.GainSpinBox {
@@ -61,6 +61,11 @@ Preferences.PageMeasure {
         Kirigami.FormData.label: I18n.i18nc("@label:spinbox", "Preamp:")
     }
 
+    Components.FormHelpText {
+        uiPalette: root.uiPalette
+        text: I18n.i18nc("@info ReplayGain preamp", "Added to every gain, tagged or not.")
+    }
+
     Preferences.MeasureRow {
         Kirigami.FormData.label: I18n.i18nc("@label:spinbox", "Files without gain tags:")
         Layout.preferredWidth: gainSpinBox.Layout.preferredWidth
@@ -68,12 +73,8 @@ Preferences.PageMeasure {
         implicitHeight: gainSpinBox.implicitHeight
     }
 
-    Components.FormHelpText {
+    Components.FormGroupGap {
         uiPalette: root.uiPalette
-        endsGroup: true
-        text: I18n.i18nc("@info ReplayGain",
-            "The gains come from tags in the files; Ferrous doesn’t measure files. "
-            + "A tagger such as rsgain adds the tags.")
     }
 
     Preferences.MeasureRow {

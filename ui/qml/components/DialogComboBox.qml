@@ -3,6 +3,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import Qt.labs.qmlmodels 1.0
+import org.kde.kirigami 2.20 as Kirigami
 import "../logic/KeyUtils.js" as KeyUtils
 
 // A combo box of a dialog. Closed and not editable, it leaves Enter to the
@@ -21,17 +22,53 @@ ComboBox {
 
     // Whether the list has opened, so that its rows are the style's.
     property bool _listUsed: false
+    // What each choice does, a short line under its words in the open
+    // list, by the choice's index: for a choice the box's help would
+    // otherwise explain, which the open list covers. None by default.
+    property var descriptions: []
+    // The palette, for the descriptions' secondary colour.
+    property var uiPalette: null
+
+    // The open list under the box, its rows as wide as the box and their
+    // words where the box's are: its frame's padding stands out either
+    // side (it was some 50 px narrower than a wide box, with its words
+    // 10 px right of the box's).
+    Binding {
+        target: root.popup
+        property: "x"
+        // From the box's leading edge: its right where it is mirrored.
+        value: root.mirrored ? root.width - root.popup.width + root.popup.rightPadding
+                             : -root.popup.leftPadding
+    }
+    Binding {
+        target: root.popup
+        property: "width"
+        value: Math.max(root.popup.implicitWidth,
+            root.width + root.popup.leftPadding + root.popup.rightPadding)
+    }
 
     // A row as the style's own combo box makes it, of the app's menu item,
-    // which lays a row of words out as the style's does.
+    // which lays a row of words out as the style's does: its words at the
+    // box's padding, and the choice's description, if it has one, under
+    // them.
     Component {
         id: listRow
 
         AppMenuItem {
+            id: row
+
             required property var model
             required property int index
             text: model[root.textRole]
             highlighted: root.highlightedIndex === index
+            description: root.descriptions ? String(root.descriptions[row.index] || "") : ""
+            descriptionColor: root.uiPalette ? root.uiPalette.textSecondary : Kirigami.Theme.disabledTextColor
+            // On the leading side, where the words start: the right where
+            // the row is mirrored.
+            leftPadding: row.mirrored ? row.padding : root.leftPadding - row.wordsX
+            rightPadding: row.mirrored ? root.rightPadding - row.wordsX : row.padding
+            verticalPadding: row.description.length > 0
+                ? Kirigami.Units.mediumSpacing : Kirigami.Units.smallSpacing
         }
     }
 

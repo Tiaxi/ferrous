@@ -17,7 +17,7 @@ import org.kde.kirigami 2.20 as Kirigami
 // rows itself, so the indent is inside. It is 4 px under its control, the
 // form's row spacing,
 // and leaves 12 px to the next row, or 16 px when it ends a group of rows
-// (see FormGroupGap).
+// (see FormGroupGap). Disabled, it dims as the form's disabled labels do.
 Item {
     id: root
 
@@ -87,7 +87,11 @@ Item {
         // Set, so that it follows a mirrored layout, as the box's text does.
         horizontalAlignment: Text.AlignLeft
         wrapMode: Text.Wrap
-        color: root.uiPalette.textSecondary
+        // Disabled with the control it explains, as dim as the form's
+        // disabled labels: the theme's text of its disabled colours (in
+        // the secondary colour it read brighter than the disabled rows
+        // around it).
+        color: root.enabled ? root.uiPalette.textSecondary : Kirigami.Theme.textColor
     }
 
     FontMetrics {

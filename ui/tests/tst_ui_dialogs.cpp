@@ -30,6 +30,7 @@
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QQmlProperty>
+#include <QValidator>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
@@ -777,6 +778,8 @@ private slots:
     void recentIssuesDiagnosticsCaptionIsOnTheTextColumn();
     void libraryFolderMenuGivesEachItemItsOwnGlyph();
     void configureMakesListsAndMenusAsTheyFirstOpen();
+    void configureListsAreAsWideAsTheirBoxes_data();
+    void configureListsAreAsWideAsTheirBoxes();
     void visualizationStretchSaysWhatItFills();
     void diagnosticsCopiesAreNamedByTheirPaths();
     void recentIssuesActionsShowTheFileOrOpenTheSettings();
@@ -3036,26 +3039,39 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     }
     QCOMPARE(modes, (QStringList{QStringLiteral("Off"), QStringLiteral("Track gain"),
                         QStringLiteral("Album gain"), QStringLiteral("Auto")}));
-    // The help under the modes says what each of the three does, Album
-    // gain as keeping an album's own differences (it read as if it made an
-    // album's tracks as loud as each other, which is Track gain), in at
-    // most three lines; where the gains come from is a help of its own,
-    // under the gains.
+    // Each mode says what it does in the open list, where the help under
+    // the box, which said it, was covered while choosing; Album gain as
+    // levelling albums and keeping an album's own differences (it read as
+    // if it made an album's tracks as loud as each other, which is Track
+    // gain).
+    QCOMPARE(mode->property("descriptions").toStringList(),
+        (QStringList{QStringLiteral("Plays the files as they are"),
+                     QStringLiteral("Plays each track at a similar loudness"),
+                     QStringLiteral("Levels each album and keeps its tracks’ differences"),
+                     QStringLiteral("Album gain, or track gain when shuffle picks the track")}));
+    // The help under the modes says where the gains come from, in two
+    // lines, and stays readable while ReplayGain is off; under the gains,
+    // it stood bright between their disabled rows.
     QQuickItem *help = visibleNamed(prefs, QStringLiteral("replayGainHelp"));
     QVERIFY(help != nullptr);
-    QCOMPARE(help->property("text").toString(),
-        QStringLiteral("Track gain plays each track at a similar loudness. Album gain does so for each album, "
-                       "keeping the differences between its tracks. Auto uses album gain, and track gain "
-                       "when shuffle picks the track."));
+    QVERIFY(help->property("text").toString().contains(QStringLiteral("rsgain")));
     QQuickItem *helpLabel = help->findChild<QQuickItem *>(QStringLiteral("formHelpTextLabel"));
     QVERIFY(helpLabel != nullptr);
     QTRY_VERIFY(helpLabel->width() > 0);
-    QVERIFY2(helpLabel->property("lineCount").toInt() <= 3,
+    QVERIFY2(helpLabel->property("lineCount").toInt() <= 2,
         qPrintable(QStringLiteral("%1 lines").arg(helpLabel->property("lineCount").toInt())));
-    QQuickItem *tagsHelp = visibleNamed(prefs, QStringLiteral("replayGainTagsHelp"));
-    QVERIFY(tagsHelp != nullptr);
-    QVERIFY(tagsHelp->property("text").toString().contains(QStringLiteral("rsgain")));
-    QVERIFY(!help->property("text").toString().contains(QStringLiteral("rsgain")));
+    // The preamp says what it adds to, in a line, and dims with it.
+    QQuickItem *preampHelp = visibleNamed(prefs, QStringLiteral("replayGainPreampHelp"));
+    QVERIFY(preampHelp != nullptr);
+    QCOMPARE(preampHelp->property("text").toString(), QStringLiteral("Added to every gain, tagged or not."));
+    QQuickItem *preampHelpLabel = preampHelp->findChild<QQuickItem *>(QStringLiteral("formHelpTextLabel"));
+    QVERIFY(preampHelpLabel != nullptr);
+    QCOMPARE(preampHelpLabel->property("lineCount").toInt(), 1);
+    const QColor secondary = helpLabel->property("color").value<QColor>();
+    QVERIFY(help->isEnabled());
+    QVERIFY(!preampHelp->isEnabled());
+    QVERIFY2(preampHelpLabel->property("color").value<QColor>() != secondary,
+             qPrintable(preampHelpLabel->property("color").value<QColor>().name()));
     QCOMPARE(preamp->property("displayText").toString(), QStringLiteral("\u22122.5 dB"));
     QCOMPARE(untagged->property("displayText").toString(), QStringLiteral("+3.0 dB"));
     QCOMPARE(show->property("displayText").toString(), QStringLiteral("In the status bar"));
@@ -3065,12 +3081,24 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     const QJSValue fromText = preamp->property("valueFromText").value<QJSValue>();
     QCOMPARE(fromText.call({QJSValue(QStringLiteral("\u22124,5 dB"))}).toInt(), -9);
     QCOMPARE(fromText.call({QJSValue(QStringLiteral("6.3"))}).toInt(), 13);
+    // Its unit in any case (it took "dB" alone, and refused "-3 db").
+    auto *validator = qvariant_cast<QValidator *>(preamp->property("validator"));
+    QVERIFY(validator != nullptr);
+    for (const QString &typed : {QStringLiteral("-3 db"), QStringLiteral("\u22124,5 DB"), QStringLiteral("+6 Db"),
+                                 QStringLiteral("2.5dB"), QStringLiteral("-3 dB")}) {
+        QString text = typed;
+        int position = int(text.size());
+        QVERIFY2(validator->validate(text, position) == QValidator::Acceptable, qPrintable(typed));
+    }
+    QCOMPARE(fromText.call({QJSValue(QStringLiteral("-3 db"))}).toInt(), -6);
     const QJSValue toText = preamp->property("textFromValue").value<QJSValue>();
     QCOMPARE(toText.call({QJSValue(-9)}).toString(), QStringLiteral("\u22124.5 dB"));
 
     QVERIFY(mode->setProperty("currentIndex", 2));
     QVERIFY(QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 2)));
     QTRY_VERIFY(preamp->isEnabled() && untagged->isEnabled() && show->isEnabled());
+    QVERIFY(preampHelp->isEnabled());
+    QCOMPARE(preampHelpLabel->property("color").value<QColor>(), secondary);
     // From the keyboard, in 0.5 dB steps.
     preamp->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(prefs, Qt::Key_Up);
@@ -3633,8 +3661,8 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
              QStringLiteral("preventDisplaySleepInFullscreenCheckBox"),
              QStringLiteral("systemMediaControlsCheckBox")}},
         {3, {QStringLiteral("replayGainModeComboBox"), QStringLiteral("replayGainHelp"),
-             QStringLiteral("replayGainPreampSpinBox"), QStringLiteral("replayGainUntaggedSpinBox"),
-             QStringLiteral("replayGainTagsHelp"), QStringLiteral("replayGainShowComboBox")}},
+             QStringLiteral("replayGainPreampSpinBox"), QStringLiteral("replayGainPreampHelp"),
+             QStringLiteral("replayGainUntaggedSpinBox"), QStringLiteral("replayGainShowComboBox")}},
         {4, {QStringLiteral("lastFmScrobblingCheckBox")}},
     };
     for (const auto &[page, controls] : placement) {
@@ -3773,6 +3801,22 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
     QVERIFY(mediaHelp != nullptr);
     QVERIFY(gapIs(media, mediaHelp, 4));
     QVERIFY2(mediaHelp->width() <= 440.5, qPrintable(describeItem(mediaHelp)));
+
+    // Playback: the mode with where the gains come from, the gains, and
+    // where the applied gain shows, 16 px apart (the last stood 4 px under
+    // the gains, which read as one list with it).
+    dialog->setProperty("pageIndex", 3);
+    QQuickItem *showGain = nullptr;
+    QTRY_VERIFY((showGain = named("replayGainShowComboBox")) != nullptr);
+    QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 3)));
+    QQuickItem *gainsHelp = helpLabel("replayGainHelp");
+    QQuickItem *preampHelp = helpLabel("replayGainPreampHelp");
+    QVERIFY(gainsHelp != nullptr && preampHelp != nullptr);
+    QVERIFY(gapIs(named("replayGainModeComboBox"), gainsHelp, 4));
+    QVERIFY(gapIs(gainsHelp, named("replayGainPreampSpinBox"), 16));
+    QVERIFY(gapIs(named("replayGainPreampSpinBox"), preampHelp, 4));
+    QVERIFY(gapIs(preampHelp, named("replayGainUntaggedSpinBox"), 12));
+    QVERIFY(gapIs(named("replayGainUntaggedSpinBox"), showGain, 16));
     QVERIFY(reject(dialog));
 }
 
@@ -11222,7 +11266,7 @@ void UiDialogsTest::configureWidthsFollowTheFont() {
 
         // Playback's two combo boxes keep one width too (at 24 pt they were
         // some 206 and 302 px), and its help under the modes stays within
-        // three lines.
+        // two lines.
         QVERIFY(dialog->setProperty("pageIndex", 3));
         QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 3)));
         QQuickItem *mode = nullptr;
@@ -11238,11 +11282,40 @@ void UiDialogsTest::configureWidthsFollowTheFont() {
         } else {
             QVERIFY2(show->implicitWidth() > 11.0 * 18, qPrintable(describeItem(show)));
         }
+        // Its gain fields hold their widest value, "−15.0 dB", with a
+        // character's room before the arrows, also where the style's arrows
+        // take more of the field than the tests' style's, as Breeze's do (at
+        // 24 pt Breeze's width left some 3 px).
+        for (const char *name : {"replayGainPreampSpinBox", "replayGainUntaggedSpinBox"}) {
+            QQuickItem *gain = visibleNamed(prefs, QString::fromLatin1(name));
+            QVERIFY2(gain != nullptr, name);
+            QQuickItem *field = gain->property("contentItem").value<QQuickItem *>();
+            QVERIFY2(field != nullptr, name);
+            const QFontMetricsF gainMetrics(field->property("font").value<QFont>());
+            const auto holdsTheWidest = [&] {
+                const qreal room = field->width() - field->property("leftPadding").toReal()
+                    - field->property("rightPadding").toReal();
+                for (const QString &value : {QStringLiteral("\u221215.0 dB"), QStringLiteral("+15.0 dB")}) {
+                    if (gainMetrics.horizontalAdvance(value) + gainMetrics.averageCharWidth() > room + 0.5) {
+                        qWarning().noquote() << QStringLiteral("%1: %2 px for \"%3\" in %4 at %5 pt")
+                                                    .arg(QString::fromLatin1(name))
+                                                    .arg(gainMetrics.horizontalAdvance(value))
+                                                    .arg(value).arg(room).arg(pointSize);
+                        return false;
+                    }
+                }
+                return true;
+            };
+            QVERIFY(holdsTheWidest());
+            QVERIFY(gain->setProperty("rightPadding", gain->property("rightPadding").toReal() + 16));
+            QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 3)));
+            QTRY_VERIFY(holdsTheWidest());
+        }
         QQuickItem *modeHelp = visibleNamed(prefs, QStringLiteral("replayGainHelp"));
         QVERIFY(modeHelp != nullptr);
         QQuickItem *modeHelpLabel = itemsNamed(modeHelp, QStringLiteral("formHelpTextLabel")).value(0);
         QVERIFY(modeHelpLabel != nullptr);
-        QVERIFY2(modeHelpLabel->property("lineCount").toInt() <= 3, qPrintable(describeItem(modeHelpLabel)));
+        QVERIFY2(modeHelpLabel->property("lineCount").toInt() <= 2, qPrintable(describeItem(modeHelpLabel)));
 
         QObject *bridge = bridgeOf(main.window);
         QVERIFY(dialog->setProperty("pageIndex", 4));
@@ -11834,6 +11907,107 @@ void UiDialogsTest::configureMakesListsAndMenusAsTheyFirstOpen() {
     QVERIFY(closeMenu(menu));
     QCOMPARE(openLibraryFolderMenu(prefs, window), menu);
     QVERIFY(closeMenu(menu));
+    QVERIFY(reject(dialog));
+}
+
+void UiDialogsTest::configureListsAreAsWideAsTheirBoxes_data() {
+    QTest::addColumn<int>("pointSize");
+    QTest::addColumn<bool>("mirrored");
+    QTest::addRow("10 pt") << 10 << false;
+    QTest::addRow("24 pt") << 24 << false;
+    QTest::addRow("10 pt, mirrored") << 10 << true;
+}
+
+// The open list of each of Configure's combo boxes is at least as wide as
+// its box, its rows' words where the box's are (ReplayGain's list was some
+// 50 px narrower than its box, with its words 10 px right of the box's),
+// and ReplayGain's modes each say what they do under their names, a line
+// each in the secondary colour, where the help under the box, which the
+// list covers, said it.
+void UiDialogsTest::configureListsAreAsWideAsTheirBoxes() {
+    QFETCH(int, pointSize);
+    QFETCH(bool, mirrored);
+    const ScopedApplicationFont font(pointSize);
+    DialogsWindow main;
+    QQuickWindow *window = main.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QVERIFY(bridgeOf(window)->setProperty("libraryRootEntries", QVariantList{oneLibraryFolder()}));
+    QObject *dialog = openPreferences(window, 0);
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *prefs = windowOf(dialog);
+    if (mirrored) {
+        QQuickItem *stack = nullptr;
+        QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
+        evaluate(stack, QStringLiteral("LayoutMirroring.childrenInherit = true"));
+        evaluate(stack, QStringLiteral("LayoutMirroring.enabled = true"));
+    }
+    const QColor secondary = tokenOf(window, "textSecondary");
+    const QList<QPair<int, const char *>> combos{
+        {0, "librarySortComboBox"},        {1, "spectrogramViewComboBox"}, {1, "spectrogramFftComboBox"},
+        {1, "spectrogramDisplayComboBox"}, {1, "channelButtonsComboBox"},  {2, "viewerFullscreenComboBox"},
+        {3, "replayGainModeComboBox"},     {3, "replayGainShowComboBox"}};
+    for (const auto &[page, name] : combos) {
+        QVERIFY(dialog->setProperty("pageIndex", page));
+        QQuickItem *combo = nullptr;
+        QTRY_VERIFY2((combo = visibleNamed(prefs, QString::fromLatin1(name))) != nullptr, name);
+        QTRY_VERIFY(!layoutPendingUnder(combo->parentItem()));
+        if (!combo->isEnabled()) {
+            QVERIFY(combo->setProperty("enabled", true));
+        }
+        QObject *list = qvariant_cast<QObject *>(combo->property("popup"));
+        QVERIFY(list != nullptr);
+        if (mirrored) {
+            // As in a right-to-left session, where the list, in the window's
+            // overlay, is mirrored as well as the page.
+            auto *rows = list->property("contentItem").value<QQuickItem *>();
+            QVERIFY(rows != nullptr);
+            evaluate(rows, QStringLiteral("LayoutMirroring.childrenInherit = true"));
+            evaluate(rows, QStringLiteral("LayoutMirroring.enabled = true"));
+        }
+        combo->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(prefs, Qt::Key_Space);
+        QTRY_VERIFY2(list->property("opened").toBool(), name);
+        const QRectF box = sceneRect(combo);
+        // Where the box's words start: its leading padding in, on the right
+        // where it is mirrored.
+        const qreal wordsX = mirrored ? box.right() - combo->property("rightPadding").toReal()
+                                      : box.left() + combo->property("leftPadding").toReal();
+        const bool described = qstrcmp(name, "replayGainModeComboBox") == 0;
+        const int count = combo->property("count").toInt();
+        for (int i = 0; i < count; ++i) {
+            QQuickItem *row = nullptr;
+            QVERIFY(QMetaObject::invokeMethod(list, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i)));
+            QVERIFY2(row != nullptr, name);
+            QTRY_VERIFY2(row->width() > 0, name);
+            const QRectF rowRect = sceneRect(row);
+            const QString where = QStringLiteral("%1 row %2: %3 for the box's %4")
+                                      .arg(QString::fromLatin1(name)).arg(i).arg(describeItem(row)).arg(box.width());
+            // From the box's leading edge.
+            QVERIFY2(mirrored ? std::abs(rowRect.right() - box.right()) <= 1.0
+                              : std::abs(rowRect.left() - box.left()) <= 1.0,
+                     qPrintable(where));
+            QVERIFY2(rowRect.width() >= box.width() - 1.0, qPrintable(where));
+            QQuickItem *words = itemsNamed(row, QStringLiteral("appMenuItemLabel")).value(0);
+            QQuickItem *description = itemsNamed(row, QStringLiteral("appMenuItemDescription")).value(0);
+            QVERIFY2(words != nullptr && description != nullptr, qPrintable(where));
+            QVERIFY2(row->property("mirrored").toBool() == mirrored, qPrintable(where));
+            // The words' leading edge, as drawn: a mirrored label fills its
+            // column and draws its words on the right.
+            const qreal wordsEdge = mirrored ? sceneRect(words).right() : sceneRect(words).left();
+            QVERIFY2(std::abs(wordsEdge - wordsX) <= 1.0,
+                     qPrintable(QStringLiteral("%1 at %2").arg(where).arg(wordsEdge - wordsX)));
+            QCOMPARE(description->isVisible(), described);
+            if (described) {
+                QCOMPARE(description->property("lineCount").toInt(), 1);
+                QVERIFY2(description->property("implicitWidth").toReal() <= description->width() + 0.5,
+                         qPrintable(describeItem(description)));
+                QCOMPARE(description->property("color").value<QColor>().name(), secondary.name());
+                QVERIFY(sceneRect(description).top() >= sceneRect(words).bottom() - 0.5);
+            }
+        }
+        QTest::keyClick(prefs, Qt::Key_Escape);
+        QTRY_VERIFY2(!list->property("visible").toBool(), name);
+    }
     QVERIFY(reject(dialog));
 }
 
