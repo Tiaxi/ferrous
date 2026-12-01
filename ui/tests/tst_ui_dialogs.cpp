@@ -713,6 +713,7 @@ private slots:
     void drawsOffscreenUnlessAPlatformIsChosen();
     void propertiesShowsATracksFileAudioTagsAndPlace();
     void propertiesSaysWhyAFileCouldNotBeRead();
+    void propertiesWritesEveryFigureWithTheLocalesSeparator();
     void propertiesSaysWhatAFileLacksUnderItsHeading();
     void propertiesSumsUpEachKindOfSet();
     void propertiesDropsTheAnswerToAnOlderRequest();
@@ -1086,7 +1087,8 @@ void UiDialogsTest::propertiesShowsATracksFileAudioTagsAndPlace() {
     QVERIFY(!rowValue(dialog, QStringLiteral("file"), QStringLiteral("modified")).isEmpty());
     QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("format")), QStringLiteral("FLAC"));
     QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("length")), QStringLiteral("3:25"));
-    QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("sampleRate")), QStringLiteral("44.1 kHz"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("sampleRate")),
+             QStringLiteral("%1 kHz").arg(locale.toString(44.1, 'f', 1)));
     QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("bitDepth")), QStringLiteral("16-bit"));
     QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("channels")), QStringLiteral("Stereo"));
     QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("bitrate")), QStringLiteral("900 kbps"));
@@ -1094,7 +1096,8 @@ void UiDialogsTest::propertiesShowsATracksFileAudioTagsAndPlace() {
     QCOMPARE(rowValue(dialog, QStringLiteral("tags"), QStringLiteral("trackNumber")), QStringLiteral("3 of 9"));
     // Tags the file lacks are left out.
     QVERIFY(rowValues(dialog, QStringLiteral("tags"), QStringLiteral("composer")).isEmpty());
-    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackGain")), QStringLiteral("−6.5 dB"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackGain")),
+             QStringLiteral("−%1 dB").arg(locale.toString(6.5, 'f', 1)));
     QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackPeak")), locale.toString(0.988, 'f', 6));
     QVERIFY(rowValues(dialog, QStringLiteral("replayGain"), QStringLiteral("albumGain")).isEmpty());
     QCOMPARE(rowValue(dialog, QStringLiteral("art"), QStringLiteral("embeddedArt")), QStringLiteral("1"));
@@ -1184,6 +1187,57 @@ void UiDialogsTest::propertiesSaysWhyAFileCouldNotBeRead() {
     QTRY_VERIFY((failure = visibleNamed(windowOf(dialog), QStringLiteral("propertiesFailure"))) != nullptr);
     QCOMPARE(failure->property("message").toString(), QStringLiteral("The details couldn\u2019t be read."));
     QVERIFY(closeProperties(main));
+}
+
+// Properties writes every figure with the locale's decimal separator: in
+// a decimal-comma locale a peak showed "0,988000" under a gain's "−6.5 dB"
+// and beside a sample rate's "44.1 kHz". The main window's readouts, the
+// status bar's among them, keep the dot of the meters' and the waveform's.
+void UiDialogsTest::propertiesWritesEveryFigureWithTheLocalesSeparator() {
+    const QLocale given;
+    QLocale::setDefault(QLocale(QLocale::Finnish, QLocale::Finland));
+    const auto restore = qScopeGuard([given] { QLocale::setDefault(given); });
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QByteArray track = trackPropertiesJson();
+    track.replace(R"("albumGain":null,"albumPeak":null)", R"("albumGain":5,"albumPeak":0.5)");
+    answerProperties(main, track);
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
+    QVERIFY(dialog != nullptr);
+    QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("sampleRate")), QStringLiteral("44,1 kHz"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackGain")), QStringLiteral("−6,5 dB"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackPeak")), QStringLiteral("0,988000"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("albumGain")), QStringLiteral("+5,0 dB"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("albumPeak")), QStringLiteral("0,500000"));
+    QVERIFY(closeProperties(main));
+
+    // An album's formats too.
+    answerProperties(main, QByteArrayLiteral(
+        R"j({"kind":"set","trackCount":2,"artistCount":1,"albumCount":1,"durationSecs":150,"tracksWithoutDuration":0,)j"
+        R"j("sizeBytes":6000,"outsideLibrary":0,"folders":["/fixture/music/A/One"],"folderCount":1,)j"
+        R"j("firstYear":null,"lastYear":null,"unreadable":[],"unreadableCount":0,"roots":[],"tracksWithAlbumGain":2,)j"
+        R"j("formats":[{"format":"FLAC","sampleRateHz":44100,"bitDepth":16,"tracks":2}]})j"));
+    QVariantMap album{{QStringLiteral("subject"), QStringLiteral("album")}, {QStringLiteral("title"), QStringLiteral("One")},
+                      {QStringLiteral("items"),
+                       QVariantList{QVariantMap{{QStringLiteral("kind"), QStringLiteral("row")}, {QStringLiteral("key"), QStringLiteral("0")}}}}};
+    QVERIFY((dialog = openProperties(main, album)) != nullptr);
+    QCOMPARE(rowValues(dialog, QStringLiteral("formats"), QStringLiteral("format")),
+             QStringList{QStringLiteral("FLAC, 16-bit, 44,1 kHz")});
+    QVERIFY(closeProperties(main));
+
+    // Without a locale, as the status bar and Configure ask, the dot.
+    QQmlComponent component(&main.engine);
+    component.setData(QByteArrayLiteral(
+        "import QtQml\n"
+        "import \"FormatUtils.js\" as FormatUtils\n"
+        "QtObject {\n"
+        "    property string gain: FormatUtils.formatGainDb(-6.5)\n"
+        "    property string rate: FormatUtils.formatSampleRateText(44100)\n"
+        "}\n"), QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/logic/FormatUtilsTest.qml")));
+    std::unique_ptr<QObject> helper(component.create());
+    QVERIFY2(helper != nullptr, qPrintable(component.errorString()));
+    QCOMPARE(helper->property("gain").toString(), QStringLiteral("−6.5 dB"));
+    QCOMPARE(helper->property("rate").toString(), QStringLiteral("44.1 kHz"));
 }
 
 // What a file lacks, its tags, its ReplayGain tags or pictures, is said in
@@ -1279,7 +1333,7 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
     // Each format a list with one separator, and its tracks beside the
     // other format's.
     QCOMPARE(rowValues(dialog, QStringLiteral("formats"), QStringLiteral("format")),
-             (QStringList{QStringLiteral("FLAC, 16-bit, 44.1 kHz (2 tracks)"),
+             (QStringList{QStringLiteral("FLAC, 16-bit, %1 kHz (2 tracks)").arg(QLocale().toString(44.1, 'f', 1)),
                           QStringLiteral("WAV, 16-bit, 1 kHz (1 track)")}));
     QCOMPARE(rowLabel(dialog, QStringLiteral("formats"), QStringLiteral("format")), QStringLiteral("Formats:"));
     // A count of the tracks read that have one in their tags, which it

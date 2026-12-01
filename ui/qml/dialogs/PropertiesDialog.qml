@@ -261,6 +261,9 @@ Components.DialogWindow {
         return t > 0 ? I18n.i18nc("@info track or disc number of the album's", "%1 of %2", n, t) : String(n)
     }
 
+    // A peak, in the locale's figures as every number here, gains and
+    // sample rates too (FormatUtils with Qt.locale()): in a decimal-comma
+    // locale, "0,966797" stood under "+5.0 dB".
     function peakText(peak) {
         const value = Number(peak)
         return isFinite(value) ? value.toLocaleString(Qt.locale(), "f", 6) : ""
@@ -293,7 +296,7 @@ Components.DialogWindow {
                     { id: "length", label: I18n.i18nc("@label", "Length:"),
                       value: d.durationSecs ? root.formatDuration(d.durationSecs) : "" },
                     { id: "sampleRate", label: I18n.i18nc("@label", "Sample rate:"),
-                      value: FormatUtils.formatSampleRateText(d.sampleRateHz) },
+                      value: FormatUtils.formatSampleRateText(d.sampleRateHz, Qt.locale()) },
                     { id: "bitDepth", label: I18n.i18nc("@label", "Bit depth:"),
                       value: d.bitDepth ? I18n.i18nc("@info bit depth", "%1-bit", d.bitDepth) : "" },
                     { id: "channels", label: I18n.i18nc("@label", "Channels:"), value: root.channelsText(d.channels) },
@@ -325,11 +328,11 @@ Components.DialogWindow {
             const g = d.replayGain || {}
             const gainRows = root.rows([
                 { id: "trackGain", label: I18n.i18nc("@label", "Track gain:"),
-                  value: g.trackGain !== undefined && g.trackGain !== null ? FormatUtils.formatGainDb(g.trackGain) : "" },
+                  value: g.trackGain !== undefined && g.trackGain !== null ? FormatUtils.formatGainDb(g.trackGain, Qt.locale()) : "" },
                 { id: "trackPeak", label: I18n.i18nc("@label", "Track peak:"),
                   value: g.trackPeak !== undefined && g.trackPeak !== null ? root.peakText(g.trackPeak) : "" },
                 { id: "albumGain", label: I18n.i18nc("@label", "Album gain:"),
-                  value: g.albumGain !== undefined && g.albumGain !== null ? FormatUtils.formatGainDb(g.albumGain) : "" },
+                  value: g.albumGain !== undefined && g.albumGain !== null ? FormatUtils.formatGainDb(g.albumGain, Qt.locale()) : "" },
                 { id: "albumPeak", label: I18n.i18nc("@label", "Album peak:"),
                   value: g.albumPeak !== undefined && g.albumPeak !== null ? root.peakText(g.albumPeak) : "" }
             ])
@@ -444,7 +447,7 @@ Components.DialogWindow {
                 if (isFinite(bitDepth) && bitDepth > 0) {
                     parts.push(I18n.i18nc("@info bit depth", "%1-bit", Math.round(bitDepth)))
                 }
-                const sampleRate = FormatUtils.formatSampleRateText(format.sampleRateHz)
+                const sampleRate = FormatUtils.formatSampleRateText(format.sampleRateHz, Qt.locale())
                 if (sampleRate.length > 0) {
                     parts.push(sampleRate)
                 }

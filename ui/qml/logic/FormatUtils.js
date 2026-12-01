@@ -66,26 +66,34 @@ function playlistOrderText(index) {
     return String(index + 1)
 }
 
-function formatSampleRateText(sampleRateHz) {
+// `value` to `decimals` places: with `locale`'s decimal separator where
+// one is given (a Qt.locale()), as Properties writes every figure, and with
+// a dot otherwise, as the main window's other readouts do.
+function decimalText(value, decimals, locale) {
+    return locale ? Number(value).toLocaleString(locale, "f", decimals) : Number(value).toFixed(decimals)
+}
+
+function formatSampleRateText(sampleRateHz, locale) {
     const value = Number(sampleRateHz)
     if (!isFinite(value) || value <= 0) {
         return ""
     }
     if (value >= 1000) {
         return FerrousUi.I18n.i18nc("@info sample rate", "%1 kHz",
-            (value / 1000).toFixed(value % 1000 === 0 ? 0 : 1))
+            decimalText(value / 1000, value % 1000 === 0 ? 0 : 1, locale))
     }
     return FerrousUi.I18n.i18nc("@info sample rate", "%1 Hz", Math.round(value).toString())
 }
 
 // A gain in dB to one decimal, with a true minus sign for a cut and a plus
-// for a boost: "−6.4 dB", "+2.0 dB", "0.0 dB".
-function formatGainDb(db) {
+// for a boost: "−6.4 dB", "+2.0 dB", "0.0 dB"; with `locale`'s decimal
+// separator where one is given.
+function formatGainDb(db, locale) {
     const tenths = Math.round(Number(db) * 10)
     if (!isFinite(tenths)) {
         return ""
     }
-    const magnitude = (Math.abs(tenths) / 10).toFixed(1)
+    const magnitude = decimalText(Math.abs(tenths) / 10, 1, locale)
     const signed = tenths < 0 ? "\u2212" + magnitude : tenths > 0 ? "+" + magnitude : magnitude
     return FerrousUi.I18n.i18nc("@info gain in decibels", "%1 dB", signed)
 }
