@@ -39,10 +39,10 @@ Preferences.PreferencesPage {
     Components.FormHelpText {
         objectName: "replayGainHelp"
         uiPalette: root.uiPalette
-        text: I18n.i18nc("@info", "Plays tracks at a similar loudness, using the gain tags in their files. "
-            + "Album gain keeps the tracks of an album as loud as each other, as they were mastered. "
-            + "Auto uses album gain, and track gain for tracks that shuffle picks. "
-            + "Ferrous doesn’t measure files; a tagger such as rsgain adds the tags.")
+        text: I18n.i18nc("@info ReplayGain modes",
+            "Track gain plays each track at a similar loudness. Album gain does so for each album, "
+            + "keeping the differences between its tracks. Auto uses album gain, and track gain "
+            + "when shuffle picks the track.")
     }
 
     Preferences.GainSpinBox {
@@ -61,6 +61,17 @@ Preferences.PreferencesPage {
         enabled: root.replayGainOn
         Kirigami.FormData.label: I18n.i18nc("@label:spinbox", "Files without gain tags:")
         Accessible.name: I18n.i18nc("@label:spinbox", "Files without gain tags")
+    }
+
+    // Where the gains come from, under the gains, as the next row starts
+    // another group: what the status bar shows.
+    Components.FormHelpText {
+        objectName: "replayGainTagsHelp"
+        uiPalette: root.uiPalette
+        endsGroup: true
+        text: I18n.i18nc("@info ReplayGain",
+            "The gains come from tags in the files; Ferrous doesn’t measure files. "
+            + "A tagger such as rsgain adds the tags.")
     }
 
     Components.DialogComboBox {

@@ -2439,11 +2439,26 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     }
     QCOMPARE(modes, (QStringList{QStringLiteral("Off"), QStringLiteral("Track gain"),
                         QStringLiteral("Album gain"), QStringLiteral("Auto")}));
+    // The help under the modes says what each of the three does, Album
+    // gain as keeping an album's own differences (it read as if it made an
+    // album's tracks as loud as each other, which is Track gain), in at
+    // most three lines; where the gains come from is a help of its own,
+    // under the gains.
     QQuickItem *help = visibleNamed(prefs, QStringLiteral("replayGainHelp"));
     QVERIFY(help != nullptr);
-    QVERIFY2(help->property("text").toString().contains(
-                 QStringLiteral("Auto uses album gain, and track gain for tracks that shuffle picks.")),
-        qPrintable(help->property("text").toString()));
+    QCOMPARE(help->property("text").toString(),
+        QStringLiteral("Track gain plays each track at a similar loudness. Album gain does so for each album, "
+                       "keeping the differences between its tracks. Auto uses album gain, and track gain "
+                       "when shuffle picks the track."));
+    QQuickItem *helpLabel = help->findChild<QQuickItem *>(QStringLiteral("formHelpTextLabel"));
+    QVERIFY(helpLabel != nullptr);
+    QTRY_VERIFY(helpLabel->width() > 0);
+    QVERIFY2(helpLabel->property("lineCount").toInt() <= 3,
+        qPrintable(QStringLiteral("%1 lines").arg(helpLabel->property("lineCount").toInt())));
+    QQuickItem *tagsHelp = visibleNamed(prefs, QStringLiteral("replayGainTagsHelp"));
+    QVERIFY(tagsHelp != nullptr);
+    QVERIFY(tagsHelp->property("text").toString().contains(QStringLiteral("rsgain")));
+    QVERIFY(!help->property("text").toString().contains(QStringLiteral("rsgain")));
     QCOMPARE(preamp->property("displayText").toString(), QStringLiteral("\u22122.5 dB"));
     QCOMPARE(untagged->property("displayText").toString(), QStringLiteral("+3.0 dB"));
     QCOMPARE(show->property("displayText").toString(), QStringLiteral("In the status bar"));
@@ -3021,7 +3036,7 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
              QStringLiteral("systemMediaControlsCheckBox")}},
         {3, {QStringLiteral("replayGainModeComboBox"), QStringLiteral("replayGainHelp"),
              QStringLiteral("replayGainPreampSpinBox"), QStringLiteral("replayGainUntaggedSpinBox"),
-             QStringLiteral("replayGainShowComboBox")}},
+             QStringLiteral("replayGainTagsHelp"), QStringLiteral("replayGainShowComboBox")}},
         {4, {QStringLiteral("lastFmScrobblingCheckBox")}},
     };
     for (const auto &[page, controls] : placement) {
