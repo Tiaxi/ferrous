@@ -15,7 +15,8 @@
 # (/dev/dri/renderD*): KWin 6.8 cannot composite without one, so it never
 # draws, and Qt never shows a popup window. GitHub's hosted runners have
 # none, so CI skips these tests. FERROUS_TEST_REQUIRE_KWIN=1 makes a skip a
-# failure.
+# failure. FERROUS_KWIN_RENDER_NODES, a glob, names the render nodes to look
+# for instead, for tests/run_under_kwin-test.sh.
 
 set -euo pipefail
 
@@ -39,15 +40,22 @@ for tool in kwin_wayland dbus-run-session; do
         skip "${tool} is missing (install kwin and dbus-daemon to run this test)"
     fi
 done
-if ! compgen -G '/dev/dri/renderD*' >/dev/null; then
+if ! compgen -G "${FERROUS_KWIN_RENDER_NODES:-/dev/dri/renderD*}" >/dev/null; then
     skip "there is no DRM render node, which KWin needs to draw"
 fi
 
-run="$(mktemp -d "${TMPDIR:-/tmp}/ferrous-kwin-test.XXXXXX")"
-cleanup() { rm -rf "${run}"; }
+run=""
+runtime=""
+cleanup() { rm -rf ${run:+"${run}"} ${runtime:+"${runtime}"}; }
 trap cleanup EXIT
-mkdir -p "${run}/home" "${run}/config" "${run}/data/applications" "${run}/cache" "${run}/runtime" "${run}/tmp"
-chmod 700 "${run}/runtime"
+run="$(mktemp -d "${TMPDIR:-/tmp}/ferrous-kwin-test.XXXXXX")"
+mkdir -p "${run}/home" "${run}/config" "${run}/data/applications" "${run}/cache" "${run}/tmp"
+# KWin's Wayland socket goes in XDG_RUNTIME_DIR, and a Unix socket's path
+# has room for 107 bytes. Under TMPDIR, which scripts/run-tests.sh nests in
+# a folder of its own, the path can be longer, and KWin then fails to start
+# (#913). So the runtime folder is a short one in /tmp, private (mktemp -d
+# makes it 700), and removed with the rest.
+runtime="$(mktemp -d /tmp/ferrous-kwin.XXXXXX)"
 
 # KWin offers its fake-input protocol and its screenshots to the
 # executables that a .desktop file declares them for.
@@ -100,7 +108,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DBUS_SESSION_BUS_ADDRESS 
     XDG_CONFIG_HOME="${run}/config" \
     XDG_DATA_HOME="${run}/data" \
     XDG_CACHE_HOME="${run}/cache" \
-    XDG_RUNTIME_DIR="${run}/runtime" \
+    XDG_RUNTIME_DIR="${runtime}" \
     TMPDIR="${run}/tmp" \
     QT_QPA_PLATFORM=offscreen \
     LIBGL_ALWAYS_SOFTWARE=1 \

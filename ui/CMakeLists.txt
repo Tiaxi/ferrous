@@ -992,6 +992,14 @@ if(BUILD_TESTING)
         TIMEOUT 180
     )
     ferrous_add_default_platform_test(ferrous_menu_window_tests drawsOffscreenUnlessAPlatformIsChosen)
+    # run_under_kwin.sh's session under a long TMPDIR (#913), with stand-ins
+    # for KWin, so that it runs on CI's runners too.
+    add_test(NAME ferrous_run_under_kwin_long_tmpdir
+        COMMAND "${FERROUS_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_under_kwin-test.sh"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_under_kwin.sh"
+            "${CMAKE_CURRENT_BINARY_DIR}/script-tests/run-under-kwin"
+    )
+    set_tests_properties(ferrous_run_under_kwin_long_tmpdir PROPERTIES TIMEOUT 60)
 
     qt_add_executable(ferrous_app_instance_tests
         tests/tst_app_instance_controller.cpp
