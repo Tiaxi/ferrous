@@ -8285,7 +8285,8 @@ void UiMainWindowTest::queuePlayNextPlaceStepsUpWithItsRow() {
     QCOMPARE(colorOf(place), tokenHex(window, "playNextSelectedHovered"));
 
     // Selected, the pointer gone: the selected row's own blue, not the
-    // near-white step it takes under the pointer.
+    // near-white step it takes under the pointer (its hover fade is
+    // queuePlayNextPlaceKeepsItsHoverStepWhileTheHoverFades's).
     QTest::mouseMove(window, sceneRect(itemNamed(window->contentItem(), QStringLiteral("queueHeader"))).center().toPoint());
     QTRY_COMPARE(colorOf(place), tokenHex(window, "playNextSelected"));
     QVERIFY(tokenHex(window, "playNextSelected") != tokenHex(window, "playNextSelectedHovered"));

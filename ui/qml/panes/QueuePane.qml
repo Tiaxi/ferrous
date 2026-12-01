@@ -1196,6 +1196,7 @@ Rectangle {
                     Accessible.selected: rowSelected
 
                     Components.RowBackground {
+                        id: playlistRowBackground
                         uiPalette: root.uiPalette
                         opaque: true
                         hovered: playlistRowMouseArea.containsMouse
@@ -1285,7 +1286,12 @@ Rectangle {
                             place: playlistRow.playNextPlace
                             count: root.uiBridge.playNextCount || 0
                             selected: playlistRow.rowSelected
-                            hovered: playlistRowMouseArea.containsMouse
+                            // Under the pointer, and on the row's hover or
+                            // press tint as long as it shows: its resting
+                            // colour is short of the figures' contrast
+                            // there.
+                            hovered: playlistRowMouseArea.containsMouse || playlistRowBackground.hoverShown
+                                || playlistRowBackground.pressed
                             visible: playlistRow.playNextPlace > 0 && playlistRow.amberLeft <= 0
                             // After the row's glyph, or from the column's
                             // inset where it has none.

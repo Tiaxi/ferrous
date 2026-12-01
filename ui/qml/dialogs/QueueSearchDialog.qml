@@ -378,6 +378,7 @@ Components.SearchPalette {
             Accessible.selected: selected
 
             Components.RowBackground {
+                id: resultRowBackground
                 uiPalette: root.uiPalette
                 hovered: resultRow.hovered
                 selected: resultRow.selected
@@ -393,9 +394,9 @@ Components.SearchPalette {
                 place: resultRow.playNext
                 count: root.uiBridge.playNextCount || 0
                 selected: resultRow.selected
-                // On the hover tint, which a selected row's tint covers
-                // here.
-                hovered: resultRow.hovered && !resultRow.selected
+                // Under the pointer, and on the hover tint as long as it
+                // shows, which a selected row's tint covers here.
+                hovered: (resultRow.hovered || resultRowBackground.hoverShown) && !resultRow.selected
                 x: root.sideInset
                 width: root.playNextLaneWidth
                 y: resultPlace.y + resultPlace.baselineOffset - baselineOffset

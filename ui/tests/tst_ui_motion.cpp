@@ -1100,6 +1100,7 @@ private slots:
     void queueTrackChangeHandsTheAmberOver();
     void queueTrackChangeHandsTheAmberOver_data();
     void queueRepeatOneKeepsTheRowAmber();
+    void queuePlayNextPlaceKeepsItsHoverStepWhileTheHoverFades();
     void queueEditsMovingThePlayingRowFadeNothing();
     void treeTrackChangeHandsTheAmberOver();
     void treeMarksATrackTheLibraryHoldsThroughALink();
@@ -1484,6 +1485,58 @@ void UiMotionTest::queueRepeatOneKeepsTheRowAmber() {
     QVERIFY(row.glyph->isVisible());
     QVERIFY(!row.fadingGlyph->isVisible());
     QVERIFY(!animationOf(fade)->property("running").toBool());
+}
+
+// A selected row's place to play next keeps the step it takes under the
+// pointer while the row's hover tint fades out after the pointer leaves:
+// the resting blue, at once, stood at 4.35:1 on the fading tint on dark.
+// Once the tint is gone, it is the selected row's blue.
+void UiMotionTest::queuePlayNextPlaceKeepsItsHoverStepWhileTheHoverFades() {
+    Motion ui;
+    QVERIFY(ui.loaded());
+    const auto [window, bridge, panel, handover, units] = ui.parts();
+    QVERIFY(units->shortDuration() > 0);
+    QVariantList rows = queueRows();
+    QVariantMap marked = rows.at(1).toMap();
+    marked.insert(QStringLiteral("playNext"), 1);
+    rows[1] = marked;
+    bridge->setProperty("queueRows", rows);
+    bridge->setProperty("queueLength", 5);
+    bridge->setProperty("playNextCount", 1);
+    QQuickItem *view = named(window, "playlistView");
+    QVERIFY(QTest::qWaitFor([&]() { return itemAtIndex(view, 1) != nullptr; }));
+    QQuickItem *row = itemAtIndex(view, 1);
+    QQuickItem *place = nullptr;
+    QQuickItem *hoverTint = nullptr;
+    QVERIFY(QTest::qWaitFor([&]() {
+        place = itemNamed(row, QStringLiteral("queueRowPlayNext"));
+        hoverTint = itemNamed(row, QStringLiteral("rowBackgroundHover"));
+        return place != nullptr && place->isVisible() && hoverTint != nullptr;
+    }));
+    auto *palette = qvariant_cast<QObject *>(window->property("uiPalette"));
+    const auto token = [palette](const char *name) { return hex(palette->property(name).value<QColor>()); };
+    QObject *controller = window->findChild<QObject *>(QStringLiteral("queueController"));
+    QVERIFY(controller != nullptr);
+    QVERIFY(QMetaObject::invokeMethod(controller, "setSelectedIndices", Q_ARG(QVariant, QVariant(QVariantList{1}))));
+
+    const QPointF rowMiddle = row->mapToScene(QPointF(row->width() / 2, row->height() / 2));
+    QTest::mouseMove(window, rowMiddle.toPoint());
+    QVERIFY(QTest::qWaitFor([&]() { return hoverTint->opacity() == 1.0; }));
+    QCOMPARE(colorOf(place), token("playNextSelectedHovered"));
+
+    QTest::mouseMove(window, QPoint(window->width() / 2, 4));
+    QVERIFY(hoverTint->isVisible() && hoverTint->opacity() > 0);
+    int fadingFrames = 0;
+    QVERIFY(QTest::qWaitFor([&]() {
+        if (!hoverTint->isVisible()) {
+            return true;
+        }
+        ++fadingFrames;
+        return colorOf(place) != token("playNextSelectedHovered");
+    }, 2000));
+    QVERIFY(!hoverTint->isVisible());
+    QVERIFY(fadingFrames > 0);
+    QCOMPARE(colorOf(place), token("playNextSelected"));
 }
 
 // A queue edit that moves the playing row changes its index but not the
