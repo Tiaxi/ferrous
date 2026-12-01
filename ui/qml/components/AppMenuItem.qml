@@ -47,6 +47,9 @@ MenuItem {
     // box's list gives its choices (DialogComboBox), in a quieter colour.
     property string description: ""
     property color descriptionColor: Kirigami.Theme.disabledTextColor
+    // The description's size, and its gap under the words.
+    property real descriptionPointSize: root.font.pointSize
+    property real descriptionSpacing: 0
     // Where the words start in the item's content, for a list that lines
     // them up with its box's: from what the row lays out, not from its
     // layout, which the item's padding sizes.
@@ -147,7 +150,7 @@ MenuItem {
             Layout.alignment: Qt.AlignVCenter
             Layout.fillWidth: true
             Layout.leftMargin: glyphColumn.visible ? root.glyphGap - row.spacing : 0
-            spacing: 0
+            spacing: root.descriptionSpacing
             visible: root.text.length > 0 || root.description.length > 0
 
             Label {
@@ -172,7 +175,8 @@ MenuItem {
                 visible: root.description.length > 0
                 textFormat: Text.PlainText
                 text: root.description
-                font: root.font
+                font.family: root.font.family
+                font.pointSize: root.descriptionPointSize
                 color: root.pressed ? Kirigami.Theme.highlightedTextColor : root.descriptionColor
                 elide: Text.ElideRight
                 horizontalAlignment: Text.AlignLeft

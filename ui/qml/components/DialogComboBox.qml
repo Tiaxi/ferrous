@@ -4,6 +4,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import Qt.labs.qmlmodels 1.0
 import org.kde.kirigami 2.20 as Kirigami
+import "../logic/ColorUtils.js" as ColorUtils
 import "../logic/KeyUtils.js" as KeyUtils
 
 // A combo box of a dialog. Closed and not editable, it leaves Enter to the
@@ -62,7 +63,26 @@ ComboBox {
             text: model[root.textRole]
             highlighted: root.highlightedIndex === index
             description: root.descriptions ? String(root.descriptions[row.index] || "") : ""
-            descriptionColor: root.uiPalette ? root.uiPalette.textSecondary : Kirigami.Theme.disabledTextColor
+            // The highlighted row's fill as the style draws it: its
+            // translucent background over the list's.
+            readonly property color highlightFill: ColorUtils.drawnOver(
+                row.background && row.background.color !== undefined
+                    ? row.background.color : ColorUtils.withAlpha(Kirigami.Theme.highlightColor, 0.3),
+                root.popup.background && root.popup.background.color !== undefined
+                    ? root.popup.background.color : Kirigami.Theme.backgroundColor)
+            // The secondary colour, and on the highlighted row lightened or
+            // darkened to read as a selected row's secondary text does
+            // (on Breeze Dark's highlight it was 4.4:1), still a step under
+            // the words.
+            descriptionColor: !root.uiPalette ? Kirigami.Theme.disabledTextColor
+                : row.highlighted
+                    ? root.uiPalette.readableOn(root.uiPalette.textSecondary, [row.highlightFill],
+                                                root.uiPalette.rowSecondaryContrast)
+                    : root.uiPalette.textSecondary
+            // A step smaller than the words, 2 px under them, so that the
+            // choice's name leads.
+            descriptionPointSize: root.uiPalette ? root.uiPalette.smallPointSize : row.font.pointSize
+            descriptionSpacing: Math.round(Kirigami.Units.smallSpacing / 2)
             // On the leading side, where the words start: the right where
             // the row is mirrored.
             leftPadding: row.mirrored ? row.padding : root.leftPadding - row.wordsX

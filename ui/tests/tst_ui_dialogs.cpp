@@ -3503,7 +3503,12 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     // it stood bright between their disabled rows.
     QQuickItem *help = visibleNamed(prefs, QStringLiteral("replayGainHelp"));
     QVERIFY(help != nullptr);
-    QVERIFY(help->property("text").toString().contains(QStringLiteral("rsgain")));
+    // Without "files" and "tags" twice ("The gains come from tags in the
+    // files; Ferrous doesn’t measure files. A tagger such as rsgain adds
+    // the tags.").
+    const QString helpText = help->property("text").toString();
+    QCOMPARE(helpText, QStringLiteral("Ferrous applies the gains tagged in the files and doesn’t measure them. "
+                                      "A tagger such as rsgain adds them."));
     QQuickItem *helpLabel = help->findChild<QQuickItem *>(QStringLiteral("formHelpTextLabel"));
     QVERIFY(helpLabel != nullptr);
     QTRY_VERIFY(helpLabel->width() > 0);
@@ -12471,7 +12476,11 @@ void UiDialogsTest::configureListsAreAsWideAsTheirBoxes() {
                 QCOMPARE(description->property("lineCount").toInt(), 1);
                 QVERIFY2(description->property("implicitWidth").toReal() <= description->width() + 0.5,
                          qPrintable(describeItem(description)));
-                QCOMPARE(description->property("color").value<QColor>().name(), secondary.name());
+                // The secondary colour, but on the highlighted row (see
+                // UiMenusTest::comboDescriptionReadsOnTheHighlight).
+                if (!row->property("highlighted").toBool()) {
+                    QCOMPARE(description->property("color").value<QColor>().name(), secondary.name());
+                }
                 QVERIFY(sceneRect(description).top() >= sceneRect(words).bottom() - 0.5);
             }
         }

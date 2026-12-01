@@ -62,8 +62,8 @@ Preferences.PreferencesPage {
         uiPalette: root.uiPalette
         endsGroup: true
         text: I18n.i18nc("@info ReplayGain",
-            "The gains come from tags in the files; Ferrous doesn’t measure files. "
-            + "A tagger such as rsgain adds the tags.")
+            "Ferrous applies the gains tagged in the files and doesn’t measure them. "
+            + "A tagger such as rsgain adds them.")
     }
 
     Preferences.GainSpinBox {
