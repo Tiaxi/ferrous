@@ -5428,10 +5428,13 @@ void SpectrogramCanvasSmokeTest::spectrogramSceneGraphDrawsTheCanvas() {
         item.update();
         return shownIn->grabWindow().convertToFormat(QImage::Format_RGB32);
     };
-    // A window shown again, whose scene graph the threaded render loop
-    // makes anew, draws nothing to grab until its first frame.
-    const auto firstFrame = [](QQuickWindow &shown) {
-        return QTest::qWaitFor([&shown]() { return !shown.grabWindow().isNull(); }, 5000);
+    // A hidden window is exposed, to Qt, until the platform says it is not:
+    // shown again before that, it counts as exposed at once, though its
+    // render loop has not drawn it, and a grab draws it offscreen instead,
+    // with a scene graph of its own that the grab releases (#912). So it
+    // is shown again once it is hidden, and is then exposed when it is.
+    const auto hidden = [](QQuickWindow &shown) {
+        return QTest::qWaitFor([&shown]() { return !shown.isExposed(); }, 5000);
     };
     const auto settle = [&]() {
         grab();
@@ -5462,6 +5465,12 @@ void SpectrogramCanvasSmokeTest::spectrogramSceneGraphDrawsTheCanvas() {
         }
         if (shown.isNull()) {
             qWarning("%s: the window drew no frame", qPrintable(when));
+            return false;
+        }
+        // The test's own node makes its textures with the window's scene
+        // graph, which a grab of a window not yet exposed leaves it without.
+        if (!shownIn->isSceneGraphInitialized()) {
+            qWarning("%s: the window has no scene graph", qPrintable(when));
             return false;
         }
         if (spectrogramRasterPending(item)) {
@@ -5613,9 +5622,9 @@ void SpectrogramCanvasSmokeTest::spectrogramSceneGraphDrawsTheCanvas() {
     window.setPersistentGraphics(false);
     window.setPersistentSceneGraph(false);
     window.hide();
+    QVERIFY(hidden(window));
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
-    QVERIFY(firstFrame(window));
     QVERIFY(settle());
     QVERIFY(play(10, 1.0 / 30.0, QStringLiteral("new scene graph"), true));
 
@@ -5623,7 +5632,6 @@ void SpectrogramCanvasSmokeTest::spectrogramSceneGraphDrawsTheCanvas() {
     // fullscreen viewer does; the old window lets its textures go.
     other.show();
     QVERIFY(QTest::qWaitForWindowExposed(&other));
-    QVERIFY(firstFrame(other));
     item.setParentItem(other.contentItem());
     shownIn = &other;
     QVERIFY(settle());
@@ -5632,9 +5640,9 @@ void SpectrogramCanvasSmokeTest::spectrogramSceneGraphDrawsTheCanvas() {
     QVERIFY(play(5, 1.0 / 30.0, QStringLiteral("the old window hidden"), true));
 
     // And back, as when the fullscreen viewer closes.
+    QVERIFY(hidden(window));
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
-    QVERIFY(firstFrame(window));
     item.setParentItem(window.contentItem());
     shownIn = &window;
     QVERIFY(settle());
@@ -5655,11 +5663,11 @@ void SpectrogramCanvasSmokeTest::spectrogramSceneGraphDrawsTheCanvas() {
     shownIn = &window;
     QVERIFY(settle());
     QVERIFY(play(5, 1.0 / 30.0, QStringLiteral("the viewer closed"), true));
+    QVERIFY(hidden(other));
     other.show();
     item.setParentItem(other.contentItem());
     shownIn = &other;
     QVERIFY(QTest::qWaitForWindowExposed(&other));
-    QVERIFY(firstFrame(other));
     QVERIFY(settle());
     QVERIFY(play(10, 1.0 / 30.0, QStringLiteral("the viewer opened again"), true));
 }
