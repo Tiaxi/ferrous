@@ -4065,7 +4065,7 @@ void SpectrogramPlaybackSmokeTest::spectrogramFrameSchedulerKeepsToTheRefreshGri
     // started with a refresh is.
     scheduler.frameStarted(startNs + 100'000, refresh, false);
     QVERIFY(!scheduler.gridKnown(startNs + 100'000, refresh));
-    const qint64 gridNs = startNs + 300'000;
+    const qint64 gridNs = startNs + 2'000'000;
     scheduler.frameStarted(gridNs, refresh, true);
     QVERIFY(scheduler.gridKnown(gridNs, refresh));
     // Its swap: the next frame starts with the next refresh, a refresh
@@ -4152,9 +4152,10 @@ void SpectrogramPlaybackSmokeTest::spectrogramFrameSchedulerKeepsToTheRefreshGri
     nowNs += 10'000'000;
     scheduler.frameStarted(nowNs, refresh, true);
     scheduler.frameStarted(nowNs + 5'000, refresh, false);
+    scheduler.frameStarted(nowNs + 1'000'000, refresh, false);
     QVERIFY(scheduler.gridKnown(nowNs, refresh));
-    QCOMPARE(scheduler.framesUntilShown(nowNs + refresh, nowNs + 200'000, refresh), 1);
-    QCOMPARE(scheduler.framesUntilShown(nowNs + refresh + 1, nowNs + 200'000, refresh), 2);
+    QCOMPARE(scheduler.framesUntilShown(nowNs + refresh, nowNs + 1'200'000, refresh), 1);
+    QCOMPARE(scheduler.framesUntilShown(nowNs + refresh + 1, nowNs + 1'200'000, refresh), 2);
     // Moved to another screen, the window learns the grid again.
     scheduler.forgetGrid();
     QVERIFY(!scheduler.gridKnown(nowNs, refresh));

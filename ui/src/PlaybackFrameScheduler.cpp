@@ -47,13 +47,15 @@ qint64 PlaybackFrameScheduler::refreshIntervalNs(double refreshRateHz) {
 }
 
 void PlaybackFrameScheduler::frameStarted(qint64 startNs, qint64 refreshNs, bool withRefresh) {
-    // Each item of the window tells of its frames, reading the clock a
-    // little apart: the same frame started with a refresh if any of them
-    // asked for it so.
-    if (startNs >= m_latestStartNs + refreshNs / kGridSlackParts) {
+    // Each item of the window tells of its frames, reading the clock apart
+    // by the work the items before it do: the same frame started with a
+    // refresh if any of them asked for it so. A frame the window starts at
+    // once less than half a refresh after another leaves the next callback
+    // where it was.
+    if (startNs >= m_latestStartNs + refreshNs / 2) {
         m_latestStartNs = startNs;
         m_latestStartedWithRefresh = withRefresh;
-    } else if (startNs >= m_latestStartNs - refreshNs / kGridSlackParts) {
+    } else if (startNs >= m_latestStartNs - refreshNs / 2) {
         m_latestStartedWithRefresh = m_latestStartedWithRefresh || withRefresh;
     }
     if (refreshNs <= 0 || !withRefresh) return;
