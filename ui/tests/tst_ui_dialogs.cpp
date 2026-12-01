@@ -11640,8 +11640,10 @@ void UiDialogsTest::configureMakesListsAndMenusAsTheyFirstOpen() {
 
 void UiDialogsTest::configureListsAreAsWideAsTheirBoxes_data() {
     QTest::addColumn<int>("pointSize");
-    QTest::addRow("10 pt") << 10;
-    QTest::addRow("24 pt") << 24;
+    QTest::addColumn<bool>("mirrored");
+    QTest::addRow("10 pt") << 10 << false;
+    QTest::addRow("24 pt") << 24 << false;
+    QTest::addRow("10 pt, mirrored") << 10 << true;
 }
 
 // The open list of each of Configure's combo boxes is at least as wide as
@@ -11652,6 +11654,7 @@ void UiDialogsTest::configureListsAreAsWideAsTheirBoxes_data() {
 // list covers, said it.
 void UiDialogsTest::configureListsAreAsWideAsTheirBoxes() {
     QFETCH(int, pointSize);
+    QFETCH(bool, mirrored);
     const ScopedApplicationFont font(pointSize);
     DialogsWindow main;
     QQuickWindow *window = main.window;
@@ -11660,6 +11663,12 @@ void UiDialogsTest::configureListsAreAsWideAsTheirBoxes() {
     QObject *dialog = openPreferences(window, 0);
     QVERIFY(dialog != nullptr);
     QQuickWindow *prefs = windowOf(dialog);
+    if (mirrored) {
+        QQuickItem *stack = nullptr;
+        QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
+        evaluate(stack, QStringLiteral("LayoutMirroring.childrenInherit = true"));
+        evaluate(stack, QStringLiteral("LayoutMirroring.enabled = true"));
+    }
     const QColor secondary = tokenOf(window, "textSecondary");
     const QList<QPair<int, const char *>> combos{
         {0, "librarySortComboBox"},        {1, "spectrogramViewComboBox"}, {1, "spectrogramFftComboBox"},
@@ -11675,11 +11684,22 @@ void UiDialogsTest::configureListsAreAsWideAsTheirBoxes() {
         }
         QObject *list = qvariant_cast<QObject *>(combo->property("popup"));
         QVERIFY(list != nullptr);
+        if (mirrored) {
+            // As in a right-to-left session, where the list, in the window's
+            // overlay, is mirrored as well as the page.
+            auto *rows = list->property("contentItem").value<QQuickItem *>();
+            QVERIFY(rows != nullptr);
+            evaluate(rows, QStringLiteral("LayoutMirroring.childrenInherit = true"));
+            evaluate(rows, QStringLiteral("LayoutMirroring.enabled = true"));
+        }
         combo->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(prefs, Qt::Key_Space);
         QTRY_VERIFY2(list->property("opened").toBool(), name);
         const QRectF box = sceneRect(combo);
-        const qreal wordsX = box.left() + combo->property("leftPadding").toReal();
+        // Where the box's words start: its leading padding in, on the right
+        // where it is mirrored.
+        const qreal wordsX = mirrored ? box.right() - combo->property("rightPadding").toReal()
+                                      : box.left() + combo->property("leftPadding").toReal();
         const bool described = qstrcmp(name, "replayGainModeComboBox") == 0;
         const int count = combo->property("count").toInt();
         for (int i = 0; i < count; ++i) {
@@ -11690,13 +11710,20 @@ void UiDialogsTest::configureListsAreAsWideAsTheirBoxes() {
             const QRectF rowRect = sceneRect(row);
             const QString where = QStringLiteral("%1 row %2: %3 for the box's %4")
                                       .arg(QString::fromLatin1(name)).arg(i).arg(describeItem(row)).arg(box.width());
-            QVERIFY2(std::abs(rowRect.left() - box.left()) <= 1.0, qPrintable(where));
+            // From the box's leading edge.
+            QVERIFY2(mirrored ? std::abs(rowRect.right() - box.right()) <= 1.0
+                              : std::abs(rowRect.left() - box.left()) <= 1.0,
+                     qPrintable(where));
             QVERIFY2(rowRect.width() >= box.width() - 1.0, qPrintable(where));
             QQuickItem *words = itemsNamed(row, QStringLiteral("appMenuItemLabel")).value(0);
             QQuickItem *description = itemsNamed(row, QStringLiteral("appMenuItemDescription")).value(0);
             QVERIFY2(words != nullptr && description != nullptr, qPrintable(where));
-            QVERIFY2(std::abs(sceneRect(words).left() - wordsX) <= 1.0,
-                     qPrintable(QStringLiteral("%1 at %2").arg(where).arg(sceneRect(words).left() - wordsX)));
+            QVERIFY2(row->property("mirrored").toBool() == mirrored, qPrintable(where));
+            // The words' leading edge, as drawn: a mirrored label fills its
+            // column and draws its words on the right.
+            const qreal wordsEdge = mirrored ? sceneRect(words).right() : sceneRect(words).left();
+            QVERIFY2(std::abs(wordsEdge - wordsX) <= 1.0,
+                     qPrintable(QStringLiteral("%1 at %2").arg(where).arg(wordsEdge - wordsX)));
             QCOMPARE(description->isVisible(), described);
             if (described) {
                 QCOMPARE(description->property("lineCount").toInt(), 1);

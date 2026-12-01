@@ -36,7 +36,9 @@ ComboBox {
     Binding {
         target: root.popup
         property: "x"
-        value: -root.popup.leftPadding
+        // From the box's leading edge: its right where it is mirrored.
+        value: root.mirrored ? root.width - root.popup.width + root.popup.rightPadding
+                             : -root.popup.leftPadding
     }
     Binding {
         target: root.popup
@@ -61,7 +63,10 @@ ComboBox {
             highlighted: root.highlightedIndex === index
             description: root.descriptions ? String(root.descriptions[row.index] || "") : ""
             descriptionColor: root.uiPalette ? root.uiPalette.textSecondary : Kirigami.Theme.disabledTextColor
-            leftPadding: root.leftPadding - row.wordsX
+            // On the leading side, where the words start: the right where
+            // the row is mirrored.
+            leftPadding: row.mirrored ? row.padding : root.leftPadding - row.wordsX
+            rightPadding: row.mirrored ? root.rightPadding - row.wordsX : row.padding
             verticalPadding: row.description.length > 0
                 ? Kirigami.Units.mediumSpacing : Kirigami.Units.smallSpacing
         }
