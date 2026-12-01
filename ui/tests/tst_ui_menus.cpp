@@ -2532,9 +2532,9 @@ void UiMenusTest::checkMenusListTheirItemsInOrder(QQuickWindow *window) {
                  QStringLiteral("item|Reset Zoom|Ctrl+0|zoom-original"),
                  QStringLiteral("item|Follow Playhead|F|"),
                  QStringLiteral("sep"),
+                 // The panes' own, last, in one section rather than two of
+                 // one item each.
                  QStringLiteral("check|Follow Current Track in Queue||"),
-                 // The window's own, last.
-                 QStringLiteral("sep"),
                  QStringLiteral("check|Lock Panes||"),
              }));
     QCOMPARE(rowsOf(menuNamed(window, "playbackMenu")),

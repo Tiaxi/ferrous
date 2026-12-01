@@ -1633,9 +1633,10 @@ ApplicationWindow {
             Components.AppMenuItem { action: resetZoomAction }
             Components.AppMenuItem { action: followPlayheadAction }
             MenuSeparator {}
+            // The panes' own, last: what the queue's pane scrolls to, and
+            // whether the seams between the panes move. One section, not
+            // two of one item each.
             Components.AppMenuItem { action: autoCenterSelectionAction }
-            // The window's own, last.
-            MenuSeparator {}
             Components.AppMenuItem { action: lockPanesAction }
         }
         Components.AppMenu {
