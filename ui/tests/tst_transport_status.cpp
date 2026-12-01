@@ -3612,13 +3612,35 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
         const char *toolTip;
     };
     const QList<Case> cases{
-        {1, -6.4, 0.0, -6.4, false, "ReplayGain −6.4 dB", "Track gain −6.4 dB, preamp 0.0 dB"},
-        {2, -6.44, 0.0, -6.44, false, "ReplayGain −6.4 dB", "Album gain −6.4 dB, preamp 0.0 dB"},
+        {1, -6.4, 0.0, -6.4, false, "ReplayGain −6.4 dB", "Track gain −6.4 dB"},
+        {2, -6.44, 0.04, -6.4, false, "ReplayGain −6.4 dB", "Album gain −6.4 dB"},
         {3, -6.4, 1.5, -4.9, false, "ReplayGain −4.9 dB",
-         "Track gain −6.4 dB (no album gain), preamp +1.5 dB"},
-        {4, 0.0, 0.0, 0.0, false, "ReplayGain 0.0 dB", "No gain tags: untagged gain 0.0 dB, preamp 0.0 dB"},
+         "Track gain −6.4 dB\nThe file has no album gain\nPreamp +1.5 dB"},
+        {4, 0.0, 0.0, 0.0, false, "ReplayGain 0.0 dB", "Files without gain tags: 0.0 dB"},
+        {4, -12.5, -12.5, -25.0, false, "ReplayGain −25.0 dB", "Files without gain tags: −12.5 dB\nPreamp −12.5 dB"},
         {1, 6.0, 3.0, 6.02, true, "ReplayGain +6.0 dB",
-         "Track gain +6.0 dB, preamp +3.0 dB\nLimited by the peak to avoid clipping"},
+         "Track gain +6.0 dB\nPreamp +3.0 dB\nLimited by the peak to avoid clipping"},
+    };
+    // Each of its facts on a line of its own in the style's tooltip width,
+    // which broke "…shuffle picked the / track" and the preamp onto lines
+    // of their own.
+    const auto checkLinesFit = [&] {
+        QQuickItem *content = tip->property("contentItem").value<QQuickItem *>();
+        QQuickItem *label = content != nullptr ? content->findChild<QQuickItem *>() : nullptr;
+        if (label == nullptr || !label->property("lineCount").isValid()) {
+            return false;
+        }
+        const QString message = tip->property("message").toString();
+        if (label->property("text").toString() != message) {
+            qWarning().noquote() << "the tooltip's label shows" << label->property("text").toString();
+            return false;
+        }
+        const int lines = int(message.count(QLatin1Char('\n'))) + 1;
+        if (label->property("lineCount").toInt() != lines) {
+            qWarning().noquote() << message << "takes" << label->property("lineCount").toInt() << "lines";
+            return false;
+        }
+        return true;
     };
     for (const Case &c : cases) {
         QVERIFY(bridge->setProperty("replayGainSource", c.source));
@@ -3629,6 +3651,7 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
         const QString status = QString::fromUtf8(c.status);
         QTRY_COMPARE(format->property("text").toString(), trackFormat + QStringLiteral(" · ") + status);
         QCOMPARE(tip->property("message").toString(), status + QLatin1Char('\n') + QString::fromUtf8(c.toolTip));
+        QVERIFY(checkLinesFit());
     }
     QTest::mouseMove(harness.window, sceneCentre(format) + QPoint(1, 0));
     QTRY_VERIFY(tip->property("visible").toBool());
@@ -3641,13 +3664,10 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
         const char *toolTip;
     };
     const QList<AutoCase> autoCases{
-        {1, 1, "Track gain −6.4 dB, preamp 0.0 dB\nAuto chose track gain: shuffle picked the track"},
-        {2, 2, "Album gain −6.4 dB, preamp 0.0 dB\nAuto chose album gain: shuffle did not pick the track"},
-        {3, 2,
-         "Track gain −6.4 dB (no album gain), preamp 0.0 dB\n"
-         "Auto chose album gain: shuffle did not pick the track"},
-        {4, 1, "No gain tags: untagged gain −6.4 dB, preamp 0.0 dB\n"
-               "Auto chose track gain: shuffle picked the track"},
+        {1, 1, "Track gain −6.4 dB\nAuto: track gain for a shuffle pick"},
+        {2, 2, "Album gain −6.4 dB\nAuto: album gain, its default"},
+        {3, 2, "Track gain −6.4 dB\nThe file has no album gain\nAuto: album gain, its default"},
+        {4, 1, "Files without gain tags: −6.4 dB\nAuto: track gain for a shuffle pick"},
     };
     QVERIFY(bridge->setProperty("replayGainSourceDb", -6.4));
     QVERIFY(bridge->setProperty("replayGainAppliedPreampDb", 0.0));
@@ -3660,18 +3680,20 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
             QStringLiteral("ReplayGain −6.4 dB\n") + QString::fromUtf8(c.toolTip));
         // The status text is the same as in the other modes.
         QCOMPARE(format->property("text").toString(), trackFormat + QStringLiteral(" · ReplayGain −6.4 dB"));
+        QVERIFY(checkLinesFit());
     }
     // Then the peak's limit.
     QVERIFY(bridge->setProperty("replayGainPeakLimited", true));
     QTRY_VERIFY(tip->property("message").toString().endsWith(
-        QStringLiteral("Auto chose track gain: shuffle picked the track\nLimited by the peak to avoid clipping")));
+        QStringLiteral("Auto: track gain for a shuffle pick\nLimited by the peak to avoid clipping")));
+    QVERIFY(checkLinesFit());
     QVERIFY(bridge->setProperty("replayGainAuto", 0));
     QVERIFY(bridge->setProperty("replayGainSource", 1));
     QVERIFY(bridge->setProperty("replayGainSourceDb", 6.0));
     QVERIFY(bridge->setProperty("replayGainAppliedPreampDb", 3.0));
     QVERIFY(bridge->setProperty("replayGainAppliedDb", 6.02));
     QTRY_COMPARE(tip->property("message").toString(),
-        QStringLiteral("ReplayGain +6.0 dB\nTrack gain +6.0 dB, preamp +3.0 dB\nLimited by the peak to avoid clipping"));
+        QStringLiteral("ReplayGain +6.0 dB\nTrack gain +6.0 dB\nPreamp +3.0 dB\nLimited by the peak to avoid clipping"));
 
     // Only in the tooltip: the bar shows the format alone.
     QVERIFY(bridge->setProperty("showReplayGainInStatusBar", false));

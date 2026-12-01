@@ -107,45 +107,50 @@ ToolBar {
             FormatUtils.formatGainDb(root.uiBridge.replayGainAppliedDb))
         : ""
     // The format's tooltip: the gain, how it was chosen, which gain Auto
-    // chose, and whether the peak lowered it. Nothing while ReplayGain
-    // applies none.
+    // chose, and whether the peak lowered it, a fact a line, each short
+    // enough for the style's tooltip width (it broke "…shuffle picked the /
+    // track" and the preamp onto lines of their own). The preamp only when
+    // it adds something. Nothing while ReplayGain applies none.
     readonly property string replayGainToolTipText: {
         if (root.replayGainSource <= 0) {
             return ""
         }
         const gain = FormatUtils.formatGainDb(root.uiBridge.replayGainSourceDb)
-        const preamp = FormatUtils.formatGainDb(root.uiBridge.replayGainAppliedPreampDb)
-        let chosen
+        const lines = [root.replayGainText]
         switch (root.replayGainSource) {
         case 1:
-            chosen = I18n.i18nc("@info:tooltip ReplayGain; %1 and %2 are gains such as −6.4 dB",
-                "Track gain %1, preamp %2", gain, preamp)
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain; %1 is a gain such as −6.4 dB", "Track gain %1", gain))
             break
         case 2:
-            chosen = I18n.i18nc("@info:tooltip ReplayGain; %1 and %2 are gains such as −6.4 dB",
-                "Album gain %1, preamp %2", gain, preamp)
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain; %1 is a gain such as −6.4 dB", "Album gain %1", gain))
             break
         case 3:
-            chosen = I18n.i18nc("@info:tooltip ReplayGain with album gain chosen, for a file without "
-                + "an album gain; %1 and %2 are gains such as −6.4 dB",
-                "Track gain %1 (no album gain), preamp %2", gain, preamp)
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain; %1 is a gain such as −6.4 dB", "Track gain %1", gain))
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain with album gain chosen, for a file without "
+                + "an album gain", "The file has no album gain"))
             break
         default:
-            chosen = I18n.i18nc("@info:tooltip ReplayGain for a file without gain tags; %1 and %2 are "
-                + "gains such as −6.4 dB",
-                "No gain tags: untagged gain %1, preamp %2", gain, preamp)
+            // The gain set for files without the gain the mode takes, by
+            // the name of its setting on Configure's Playback page: also a
+            // file with an album gain alone in Track gain mode.
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain for a file without the gain tag the mode takes; "
+                + "the setting \"Files without gain tags\"; %1 is a gain such as −6.4 dB",
+                "Files without gain tags: %1", gain))
         }
-        const lines = [root.replayGainText, chosen]
+        const preampDb = Number(root.uiBridge.replayGainAppliedPreampDb)
+        if (Math.round((isFinite(preampDb) ? preampDb : 0) * 10) !== 0) {
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain; %1 is a gain such as −6.4 dB", "Preamp %1",
+                FormatUtils.formatGainDb(preampDb)))
+        }
         // A BinaryBridgeCodec::ReplayGainChoice: 0 in the modes other than
-        // Auto.
+        // Auto. Auto takes the album gain unless shuffle picked the track.
         switch (Number(root.uiBridge.replayGainAuto || 0)) {
         case 1:
-            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode",
-                "Auto chose track gain: shuffle picked the track"))
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode", "Auto: track gain for a shuffle pick"))
             break
         case 2:
-            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode",
-                "Auto chose album gain: shuffle did not pick the track"))
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode; album gain is what it takes unless "
+                + "shuffle picked the track", "Auto: album gain, its default"))
             break
         }
         if (root.uiBridge.replayGainPeakLimited === true) {
