@@ -721,6 +721,8 @@ private slots:
     void propertiesShowsWhereAPathsNamesStart();
     void propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons();
     void propertiesOpensAtTheHeightOfItsKind();
+    void propertiesOpensASummaryWithCloseNearItsLastRow_data();
+    void propertiesOpensASummaryWithCloseNearItsLastRow();
     void propertiesScrollsFromTheKeyboard_data();
     void propertiesScrollsFromTheKeyboard();
     void propertiesOpensOnWholeRows_data();
@@ -1937,8 +1939,10 @@ void UiDialogsTest::propertiesOpensAtTheHeightOfItsKind() {
     const auto setOf = [](const QString &subject) {
         const bool albumLike = subject == QStringLiteral("album");
         const bool roots = subject == QStringLiteral("root") || subject == QStringLiteral("library");
-        return QByteArrayLiteral(
-                   R"j({"kind":"set","trackCount":3,"artistCount":2,"albumCount":2,"durationSecs":150,)j"
+        // An artist is one artist, which goes without saying.
+        const QByteArray artists = subject == QStringLiteral("artist") ? "1" : "2";
+        return QByteArrayLiteral(R"j({"kind":"set","trackCount":3,"artistCount":)j") + artists
+            + QByteArrayLiteral(R"j(,"albumCount":2,"durationSecs":150,)j"
                    R"j("tracksWithoutDuration":0,"sizeBytes":6000,"outsideLibrary":0,"firstYear":1999,"lastYear":2001,)j"
                    R"j("unreadable":[],"unreadableCount":0,"folders":["/fixture/music/A"],"folderCount":1,)j")
             + (albumLike ? QByteArrayLiteral(R"j("tracksWithAlbumGain":2,)j"
@@ -2003,6 +2007,62 @@ void UiDialogsTest::propertiesOpensAtTheHeightOfItsKind() {
     QVERIFY((dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")))) != nullptr);
     QCOMPARE(dialogWindow->size(), users);
     QVERIFY(closeProperties(main));
+}
+
+void UiDialogsTest::propertiesOpensASummaryWithCloseNearItsLastRow_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << qreal(10);
+    QTest::newRow("24 pt") << qreal(24);
+}
+
+// An album's, an artist's and a library folder's Properties open with
+// Close a little under their last row, about a line and a half of the
+// window's font, 20 to 28 px with the default font, and as many lines with
+// a larger one (36 to 52 px of bare window stood over Close, and at 24 pt
+// 105 to 112 px, as the insets and the buttons grow less than the font).
+void UiDialogsTest::propertiesOpensASummaryWithCloseNearItsLastRow() {
+    QFETCH(qreal, pointSize);
+    // KDE's default font, as the heights are measured in it.
+    const ScopedNotoSans font(pointSize);
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    const QByteArray contents = QByteArrayLiteral(
+        R"j({"kind":"set","trackCount":4,"artistCount":1,"albumCount":2,"durationSecs":900,)j"
+        R"j("tracksWithoutDuration":0,"sizeBytes":60000000,"outsideLibrary":0,"firstYear":1999,"lastYear":2006,)j"
+        R"j("unreadable":[],"unreadableCount":0,"folders":["/fixture/music/Artist"],"folderCount":1,)j");
+    const QMap<QString, QByteArray> sets{
+        {QStringLiteral("album"), contents + QByteArrayLiteral(
+             R"j("tracksWithAlbumGain":0,"formats":[{"format":"FLAC","sampleRateHz":44100,"bitDepth":16,"tracks":4}],)j"
+             R"j("roots":[]})j")},
+        {QStringLiteral("artist"), contents + QByteArrayLiteral(R"j("tracksWithAlbumGain":null,"formats":null,"roots":[]})j")},
+        {QStringLiteral("root"), contents + QByteArrayLiteral(
+             R"j("tracksWithAlbumGain":null,"formats":null,)j"
+             R"j("roots":[{"path":"/fixture/music","name":"Music","lastScannedAt":1700000000}]})j")}};
+    const qreal line = paletteOf(main.window)->property("gridUnit").toReal();
+    for (auto set = sets.cbegin(); set != sets.cend(); ++set) {
+        answerProperties(main, set.value());
+        QObject *dialog = openProperties(main, {{QStringLiteral("subject"), set.key()},
+                                                {QStringLiteral("title"), QStringLiteral("One")},
+                                                {QStringLiteral("items"), QVariantList{QVariantMap{
+                                                     {QStringLiteral("kind"), QStringLiteral("row")},
+                                                     {QStringLiteral("key"), QStringLiteral("0")}}}}});
+        QVERIFY(dialog != nullptr);
+        QQuickWindow *dialogWindow = windowOf(dialog);
+        QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
+        QQuickItem *close = visibleNamed(dialogWindow, QStringLiteral("propertiesCloseButton"));
+        QQuickItem *last = nullptr;
+        QVERIFY(scroll != nullptr && close != nullptr);
+        QTRY_VERIFY2((last = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_")
+                                              + sectionIds(dialog).constLast())) != nullptr
+                         && !layoutPendingUnder(scroll),
+                     qPrintable(set.key()));
+        const qreal gap = sceneRect(close).top() - sceneRect(last).bottom();
+        const QString where = QStringLiteral("%1: %2 tall, Close %3 px under the last row, a line %4 px")
+                                  .arg(set.key()).arg(dialogWindow->height()).arg(gap).arg(line);
+        QVERIFY2(visibleNamed(dialogWindow, QStringLiteral("propertiesFoldLine")) == nullptr, qPrintable(where));
+        QVERIFY2(gap >= 1.1 * line - 0.5 && gap <= 1.6 * line + 0.5, qPrintable(where));
+        QVERIFY(closeProperties(main));
+    }
 }
 
 void UiDialogsTest::propertiesScrollsFromTheKeyboard_data() {

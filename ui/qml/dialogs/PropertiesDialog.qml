@@ -75,7 +75,9 @@ Components.DialogWindow {
     // kind is known before the details are read, so the window keeps its
     // height as they show. One height for every kind cut a track off under
     // its ReplayGain heading and left a summary's window half empty.
-    defaultHeight: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * root.gridUnitsTall(root.subject))
+    defaultHeight: root.summaryLines(root.subject) > 0
+        ? root.summaryLines(root.subject) * root.uiPalette.gridUnit + root.contentPadding + root.footer.implicitHeight
+        : root.uiPalette.scaledSize(Kirigami.Units.gridUnit * root.gridUnitsTall(root.subject))
     // It opens at its kind's height each time, until the user gives it a
     // size of their own, which it keeps from then on.
     sizesOnEachOpen: !root._userSized
@@ -120,23 +122,38 @@ Components.DialogWindow {
 
     // The window's height for `subject`, in grid units at the default font:
     // a track's every section, with ReplayGain's four rows and the library
-    // and queue's under them, and a summary's few rows, with Close under
-    // the last. What a longer one holds scrolls.
+    // and queue's under them. What a longer one holds scrolls.
     function gridUnitsTall(subject) {
         switch (subject) {
         case "track":
             return 45
-        case "artist":
         case "selection":
             return 19
-        case "album":
-        case "section":
-            return 22
-        case "root":
         case "library":
             return 24
         default:
             return 34
+        }
+    }
+
+    // A summary's height, for an album, an artist or a library folder: its
+    // few rows, in lines of the window's font, with Close a little under
+    // the last, 20 to 28 px with the default font (36 to 52 px of bare
+    // window stood over it), and the dialogs' inset over them and the
+    // buttons under them, which grow less than the font. Grid units
+    // scaled with the font left 105 to 112 px over Close at 24 pt. 0 for
+    // another kind.
+    function summaryLines(subject) {
+        switch (subject) {
+        case "artist":
+            return 13.5
+        case "album":
+        case "section":
+            return 16.5
+        case "root":
+            return 17.5
+        default:
+            return 0
         }
     }
 
