@@ -2323,7 +2323,8 @@ void SearchPaletteTest::menuKeyOpensTheSelectedResultsMenu() {
 
 // The result's menu is one of the app's context menus: it names what it
 // acts on as the footer does, with the footer's keys, has the library's
-// icons, and groups Show in Library with the folder as the queue's does.
+// icons (Play Next its "add next", not the forward chevron), and groups
+// Show in Library with the folder as the queue's does.
 void SearchPaletteTest::resultMenuNamesWhatItActsOn() {
     Harness harness;
     QString errorText;
@@ -2377,7 +2378,7 @@ void SearchPaletteTest::resultMenuNamesWhatItActsOn() {
                  (QStringList{
                      kind.play + QStringLiteral("|Enter|media-playback-start"),
                      kind.add + QStringLiteral("|Ctrl+Enter|media-playlist-append"),
-                     QStringLiteral("Play Next|Shift+Enter|go-next"),
+                     QStringLiteral("Play Next|Shift+Enter|media-playlist-append-next"),
                      QStringLiteral("sep"),
                      QStringLiteral("Show in Library|Alt+Enter|view-list-tree"),
                      kind.type == QStringLiteral("track") ? QStringLiteral("Open Containing Folder||folder-open")

@@ -816,7 +816,9 @@ Components.SearchPalette {
         Components.KeyHintMenuItem {
             objectName: "globalSearchPlayNextItem"
             text: I18n.i18nc("@action:inmenu", "Play Next")
-            icon.name: "go-next"
+            // As the library's and the queue's: Breeze's "add next" to a
+            // list, the pair of Add to Queue's "add at the end".
+            icon.name: "media-playlist-append-next"
             keyHint: I18n.i18nc("@info:shortcut key name", "Shift+Enter")
             onTriggered: root.controller.playNextRow(root.contextRowData)
         }

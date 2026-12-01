@@ -1098,7 +1098,7 @@ SCOPES.update({
              "button's tooltip", "dark",
              [[("search", "queue-result-hover", "popup", "The fourth result hovered (the second selected)",
                 dict(margin=4, lh=16, gap=6))],
-              [("menu", "context-queue-search-result", "popup", "A marked result's menu: Don’t Play Next",
+              [("menu", "context-queue-search-result", "popup", "A marked result's menu: Remove from Play Next",
                 dict(popup=1, margin=24, lh=16, gap=6)),
                ("search", "queue-help-hover", (0.24, 0.076, 0.56, 0.12), "Help hovered: its tooltip", dict(lh=16, gap=6))]]),
             ("sp-shared-frame", "Global search (Ctrl+F) and Find in Queue (Ctrl+J), one frame, 1:1, light: each empty, "

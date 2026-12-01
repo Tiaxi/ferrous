@@ -410,7 +410,7 @@ Dialog {
     }
     // A pair's action: as wide as its text, or as `actions`, the widest of
     // the texts it takes, given. A pair whose action changes with the
-    // selected row (Play Next or Don't Play Next) holds its widest, so
+    // selected row (Play Next or Remove from Play Next) holds its widest, so
     // the pairs after it stay put as the selection moves.
     function hintActionWidth(hint) {
         // The bindings that measure the hints follow the font:
