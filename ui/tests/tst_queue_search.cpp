@@ -1091,13 +1091,20 @@ void QueueSearchTest::headingNamesTheMarksOverTheResults() {
     QTRY_VERIFY((next = harness.item(QStringLiteral("queueSearchResultsHeadingNext"))) != nullptr);
     QCOMPARE(next->property("text").toString(), QStringLiteral("Next"));
     QCOMPARE(next->property("truncated").toBool(), false);
-    const QRectF mark = sceneRect(visibleNamed(harness.rows().value(1), QStringLiteral("queueSearchResultPlayNext")).first());
-    const QFontMetricsF digit(visibleNamed(harness.rows().value(1), QStringLiteral("queueSearchResultPlayNext"))
-                                  .first()->property("font").value<QFont>());
-    const qreal digitCentre = mark.right() - digit.horizontalAdvance(QLatin1Char('0')) / 2;
-    const qreal nextCentre = sceneRect(next).left() + next->property("implicitWidth").toReal() / 2;
-    QVERIFY2(std::abs(nextCentre - digitCentre) <= 1.0,
-             qPrintable(QStringLiteral("Next centred at %1, the mark at %2").arg(nextCentre).arg(digitCentre)));
+    // Centred over the marks' lane, as wide as the largest mark: one
+    // figure, then two from the 10th mark on.
+    const auto checkCentred = [&]() {
+        const QRectF lane = sceneRect(visibleNamed(harness.rows().value(1), QStringLiteral("queueSearchResultPlayNext")).first());
+        const qreal nextCentre = sceneRect(next).left() + next->property("implicitWidth").toReal() / 2;
+        QVERIFY2(std::abs(nextCentre - lane.center().x()) <= 1.0,
+                 qPrintable(QStringLiteral("Next centred at %1, the marks at %2").arg(nextCentre).arg(lane.center().x())));
+    };
+    checkCentred();
+    harness.bridge->setProperty("playNextCount", 12);
+    QTRY_VERIFY(sceneRect(visibleNamed(harness.rows().value(1), QStringLiteral("queueSearchResultPlayNext")).first()).width()
+                > 1.5 * QFontMetricsF(next->property("font").value<QFont>()).horizontalAdvance(QLatin1Char('0')));
+    checkCentred();
+    harness.bridge->setProperty("playNextCount", 2);
     QVERIFY(sceneRect(next).left() >= sceneRect(harness.item(QStringLiteral("queueSearchBackground"))).left() + 1 + 4);
     QVERIFY(sceneRect(next).left() + next->property("implicitWidth").toReal() < titleRun.left());
     // Unmarked again, it goes; the rows stay where they are.

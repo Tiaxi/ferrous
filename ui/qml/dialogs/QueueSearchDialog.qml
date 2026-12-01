@@ -320,11 +320,6 @@ Components.SearchPalette {
         font.weight: Font.DemiBold
         font.features: root.uiPalette.tabularFigures
     }
-    TextMetrics {
-        id: markDigitMetrics
-        text: "0"
-        font: markMetrics.font
-    }
     // As wide as the queue's last place, at least two figures.
     TextMetrics {
         id: placeMetrics
@@ -371,11 +366,12 @@ Components.SearchPalette {
         Text {
             objectName: "queueSearchResultsHeadingNext"
             visible: !!root.resultsModel && !!root.resultsModel.anyPlayNext
-            // Centred over a mark of one figure, no further left than the
-            // marks' inset; it runs on over the places, which have no
-            // heading, as the queue's does over its numbers.
+            // Centred over the marks' lane, as wide as the largest mark, no
+            // further left than the marks' inset; it runs on over the
+            // places, which have no heading, as the queue's does over its
+            // numbers.
             x: Math.max(root.prefixInset,
-                        Math.round(root.playNextRight - (markDigitMetrics.advanceWidth + implicitWidth) / 2))
+                        Math.round(root.playNextRight - (root.playNextLaneWidth + implicitWidth) / 2))
             width: Math.max(0, Math.min(implicitWidth, root.titleX - root.columnGap - x))
             height: parent.height
             bottomPadding: root.headingBottomPadding
