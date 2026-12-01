@@ -1482,7 +1482,11 @@ Rectangle {
                         text: unmarks
                             ? I18n.i18nc("@action:inmenu", "Don’t Play Next")
                             : I18n.i18nc("@action:inmenu", "Play Next")
-                        icon.name: "go-next"
+                        // Forward for marking; Breeze's line glyph for
+                        // "none" for unmarking, which the forward chevron
+                        // contradicted (and not Remove's red cross, which
+                        // takes the track away).
+                        icon.name: unmarks ? "dialog-cancel" : "go-next"
                         keyHint: I18n.i18nc("@info:shortcut key name", "Q")
                         enabled: playlistContextMenu.rowIndex >= 0
                         onTriggered: root.controller.togglePlayNextOf(playlistContextMenu.rowIndex)
