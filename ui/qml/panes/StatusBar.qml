@@ -147,18 +147,35 @@ ToolBar {
                 "Files without gain tags: %1", gain))
         }
         // A BinaryBridgeCodec::ReplayGainChoice: 0 in the modes other than
-        // Auto. Auto takes the album gain unless shuffle picked the track.
-        switch (Number(root.uiBridge.replayGainAuto || 0)) {
+        // Auto. Auto takes the album gain unless shuffle picked the track,
+        // each with its reason (the album's said only "Auto chose album
+        // gain", under "Album gain: …").
+        const auto = Number(root.uiBridge.replayGainAuto || 0)
+        switch (auto) {
         case 1:
             lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode", "Auto chose track gain for a shuffled track"))
             break
         case 2:
-            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode", "Auto chose album gain"))
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode: why it chose the album gain",
+                "Auto chose album gain, no shuffle pick"))
             break
         }
+        // Why the file takes another gain than the tag the mode chose, a
+        // fact of the file's: the gain for files without gain tags said
+        // only the setting's name. Where the track gain was chosen, by
+        // Auto or by the mode (a BinaryBridgeCodec::ReplayGainMode, 1 for
+        // Track and 2 for Album), the file has none, and perhaps an album
+        // gain; where the album gain was, it has neither.
+        const choice = auto !== 0 ? auto : Number(root.uiBridge.replayGainMode || 0)
         if (root.replayGainSource === 3) {
             lines.push(I18n.i18nc("@info:tooltip ReplayGain with album gain chosen, for a file without "
                 + "an album gain", "The file has no album gain"))
+        } else if (root.replayGainSource === 4 && choice === 1) {
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain with track gain chosen, for a file without "
+                + "a track gain", "The file has no track gain"))
+        } else if (root.replayGainSource === 4 && choice === 2) {
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain with album gain chosen, for a file without "
+                + "a track or an album gain", "The file has no gain tags"))
         }
         if (hasPreamp) {
             lines.push(I18n.i18nc("@info:tooltip ReplayGain; %1 is a gain such as −6.4 dB", "Preamp: %1",

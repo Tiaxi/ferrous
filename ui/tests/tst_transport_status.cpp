@@ -169,6 +169,7 @@ ApplicationWindow {
         property real replayGainAppliedDb: 0
         property bool replayGainPeakLimited: false
         property int replayGainAuto: 0
+        property int replayGainMode: 0
         function setLastFmScrobblingPaused(paused) { lastFmScrobblingPaused = paused }
         signal trackIdentityChanged()
     }
@@ -3603,6 +3604,7 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
     QVERIFY(!tip->property("visible").toBool());
 
     struct Case {
+        int mode;
         int source;
         double gain;
         double preamp;
@@ -3611,17 +3613,21 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
         const char *status;
         const char *toolTip;
     };
+    // A file without the gain tag the mode takes says so, as one without
+    // the album gain does: its gain's line named only the setting. With
+    // the track gain chosen, the file may still have an album gain.
     const QList<Case> cases{
-        {1, -6.4, 0.0, -6.4, false, "ReplayGain −6.4 dB", "Track gain: −6.4 dB"},
-        {2, -6.44, 0.04, -6.4, false, "ReplayGain −6.4 dB", "Album gain: −6.4 dB"},
-        {3, -6.4, 1.5, -4.9, false, "ReplayGain −4.9 dB",
+        {1, 1, -6.4, 0.0, -6.4, false, "ReplayGain −6.4 dB", "Track gain: −6.4 dB"},
+        {2, 2, -6.44, 0.04, -6.4, false, "ReplayGain −6.4 dB", "Album gain: −6.4 dB"},
+        {2, 3, -6.4, 1.5, -4.9, false, "ReplayGain −4.9 dB",
          "Applied gain: −4.9 dB\nTrack gain: −6.4 dB\nThe file has no album gain\nPreamp: +1.5 dB"},
-        {4, 0.0, 0.0, 0.0, false, "ReplayGain 0.0 dB", "Files without gain tags: 0.0 dB"},
-        {4, -12.5, -12.5, -25.0, false, "ReplayGain −25.0 dB",
-         "Applied gain: −25.0 dB\nFiles without gain tags: −12.5 dB\nPreamp: −12.5 dB"},
-        {1, 5.0, 0.0, 0.3, true, "ReplayGain +0.3 dB",
+        {2, 4, 0.0, 0.0, 0.0, false, "ReplayGain 0.0 dB", "Files without gain tags: 0.0 dB\nThe file has no gain tags"},
+        {1, 4, 0.0, 0.0, 0.0, false, "ReplayGain 0.0 dB", "Files without gain tags: 0.0 dB\nThe file has no track gain"},
+        {2, 4, -12.5, -12.5, -25.0, false, "ReplayGain −25.0 dB",
+         "Applied gain: −25.0 dB\nFiles without gain tags: −12.5 dB\nThe file has no gain tags\nPreamp: −12.5 dB"},
+        {1, 1, 5.0, 0.0, 0.3, true, "ReplayGain +0.3 dB",
          "Applied gain: +0.3 dB\nTrack gain: +5.0 dB\nLowered so the peak doesn’t clip"},
-        {1, 6.0, 3.0, 6.02, true, "ReplayGain +6.0 dB",
+        {1, 1, 6.0, 3.0, 6.02, true, "ReplayGain +6.0 dB",
          "Applied gain: +6.0 dB\nTrack gain: +6.0 dB\nPreamp: +3.0 dB\nLowered so the peak doesn’t clip"},
     };
     // Each of its facts on a line of its own in the style's tooltip width,
@@ -3646,6 +3652,7 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
         return true;
     };
     for (const Case &c : cases) {
+        QVERIFY(bridge->setProperty("replayGainMode", c.mode));
         QVERIFY(bridge->setProperty("replayGainSource", c.source));
         QVERIFY(bridge->setProperty("replayGainSourceDb", c.gain));
         QVERIFY(bridge->setProperty("replayGainAppliedPreampDb", c.preamp));
@@ -3695,9 +3702,10 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
                                     .arg(tipCentre()).arg(sceneCentre(gainLabel).x()).arg(kbps)));
     }
 
-    // Auto names the gain it chose under the gain's line, also where the
-    // album gain it chose falls back to the track gain, in plain words (it
-    // said "album gain, its default").
+    // Auto names the gain it chose under the gain's line, and why, also
+    // where the album gain it chose falls back to the track gain, in plain
+    // words (it said "album gain, its default", then "Auto chose album
+    // gain" with no reason).
     struct AutoCase {
         int source;
         int choice;
@@ -3705,10 +3713,15 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
     };
     const QList<AutoCase> autoCases{
         {1, 1, "Track gain: −6.4 dB\nAuto chose track gain for a shuffled track"},
-        {2, 2, "Album gain: −6.4 dB\nAuto chose album gain"},
-        {3, 2, "Track gain: −6.4 dB\nAuto chose album gain\nThe file has no album gain"},
-        {4, 1, "Files without gain tags: −6.4 dB\nAuto chose track gain for a shuffled track"},
+        {2, 2, "Album gain: −6.4 dB\nAuto chose album gain, no shuffle pick"},
+        {3, 2, "Track gain: −6.4 dB\nAuto chose album gain, no shuffle pick\n"
+               "The file has no album gain"},
+        {4, 2, "Files without gain tags: −6.4 dB\nAuto chose album gain, no shuffle pick\n"
+               "The file has no gain tags"},
+        {4, 1, "Files without gain tags: −6.4 dB\nAuto chose track gain for a shuffled track\n"
+               "The file has no track gain"},
     };
+    QVERIFY(bridge->setProperty("replayGainMode", 3));
     QVERIFY(bridge->setProperty("replayGainSourceDb", -6.4));
     QVERIFY(bridge->setProperty("replayGainAppliedPreampDb", 0.0));
     QVERIFY(bridge->setProperty("replayGainAppliedDb", -6.4));
@@ -3725,7 +3738,8 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
     QVERIFY(bridge->setProperty("replayGainPeakLimited", true));
     QTRY_COMPARE(tip->property("message").toString(),
         QStringLiteral("Applied gain: −6.4 dB\nFiles without gain tags: −6.4 dB\n"
-                       "Auto chose track gain for a shuffled track\nLowered so the peak doesn’t clip"));
+                       "Auto chose track gain for a shuffled track\nThe file has no track gain\n"
+                       "Lowered so the peak doesn’t clip"));
     QVERIFY(checkLinesFit());
     QVERIFY(bridge->setProperty("replayGainAuto", 0));
     QVERIFY(bridge->setProperty("replayGainSource", 1));
