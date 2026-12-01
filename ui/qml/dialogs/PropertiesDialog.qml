@@ -80,6 +80,15 @@ Components.DialogWindow {
     // size of their own, which it keeps from then on.
     sizesOnEachOpen: !root._userSized
 
+    // The form's spacing: between a section's rows, and between a label
+    // and its value. With a larger font, more, up to twice the default
+    // font's (4 and 8 px kept 24 pt rows and columns too close to read
+    // apart, and the default font's stay as they were).
+    readonly property real rowSpacing: Math.min(2 * Kirigami.Units.smallSpacing,
+        root.uiPalette.scaledSize(Kirigami.Units.smallSpacing))
+    readonly property real labelSpacing: Math.min(2 * Kirigami.Units.largeSpacing,
+        root.uiPalette.scaledSize(Kirigami.Units.largeSpacing))
+
     // The size it last opened at, and whether it had another as it opened
     // again: the user's.
     property size _givenSize: Qt.size(0, 0)
@@ -691,7 +700,7 @@ Components.DialogWindow {
                     required property var modelData
                     objectName: "propertiesSection_" + section.modelData.id
                     Layout.fillWidth: true
-                    spacing: Kirigami.Units.smallSpacing
+                    spacing: root.rowSpacing
 
                     Label {
                         objectName: "propertiesSectionTitle"
@@ -720,7 +729,7 @@ Components.DialogWindow {
                             // left empty before it.
                             readonly property bool note: !!propertyRow.modelData.note
                             Layout.fillWidth: true
-                            spacing: Kirigami.Units.largeSpacing
+                            spacing: root.labelSpacing
 
                             Label {
                                 objectName: "propertiesRowLabel"
@@ -799,19 +808,20 @@ Components.DialogWindow {
         }
     }
 
-    // The labels' column: as wide as the widest label of the sections.
+    // The labels' column: as wide as the widest label of the sections,
+    // between bounds that grow with the font as the labels do.
     Item {
         id: labelColumn
         visible: false
         width: {
-            let widest = Kirigami.Units.gridUnit * 5
+            let widest = root.uiPalette.gridUnit * 5
             for (let s = 0; s < root.sections.length; ++s) {
                 const rows = root.sections[s].rows
                 for (let r = 0; r < rows.length; ++r) {
                     widest = Math.max(widest, labelMetrics.advanceWidth(String(rows[r].label || "")))
                 }
             }
-            return Math.ceil(Math.min(widest, Kirigami.Units.gridUnit * 12))
+            return Math.ceil(Math.min(widest, root.uiPalette.gridUnit * 12))
         }
         FontMetrics {
             id: labelMetrics

@@ -722,6 +722,8 @@ private slots:
     void propertiesScrollsFromTheKeyboard();
     void propertiesSetsItsHeaderApartAndItsSectionsByTheFont_data();
     void propertiesSetsItsHeaderApartAndItsSectionsByTheFont();
+    void propertiesSpacesItsRowsAndColumnsByTheFont_data();
+    void propertiesSpacesItsRowsAndColumnsByTheFont();
     void configureAndAboutAreWindowsOfTheirOwn();
     void configureLaysOutItsPages();
     void libraryFolderListLaysOutItsFolders();
@@ -1949,6 +1951,58 @@ void UiDialogsTest::propertiesSetsItsHeaderApartAndItsSectionsByTheFont() {
     }
     QVERIFY2(qAbs(sectionGap - qRound(8 * fontScale) - qRound(4 * fontScale)) <= 0.5, qPrintable(gaps));
     QVERIFY2(headerGap > sectionGap && headerGap <= sectionGap * 1.75, qPrintable(gaps));
+    QVERIFY(closeProperties(main));
+}
+
+void UiDialogsTest::propertiesSpacesItsRowsAndColumnsByTheFont_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<qreal>("rowGap");
+    QTest::addColumn<qreal>("labelGap");
+    QTest::newRow("default font") << qreal(0) << qreal(4) << qreal(8);
+    QTest::newRow("24 pt") << qreal(24) << qreal(8) << qreal(16);
+}
+
+// A section's rows and a row's label and value stand further apart with a
+// larger font, up to twice the default font's 4 and 8 px, which stay as
+// they were (at 24 pt, 4 px between 44 px lines ran a wrapped path into
+// the next row, and 8 px ran each label into its value); and the labels'
+// column grows within bounds that grow with the font.
+void UiDialogsTest::propertiesSpacesItsRowsAndColumnsByTheFont() {
+    QFETCH(qreal, pointSize);
+    QFETCH(qreal, rowGap);
+    QFETCH(qreal, labelGap);
+    std::optional<ScopedNotoSans> font;
+    if (pointSize > 0) {
+        font.emplace(pointSize);
+    }
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    answerProperties(main, trackPropertiesJson());
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    QQuickItem *format = nullptr;
+    QQuickItem *length = nullptr;
+    QTRY_VERIFY((format = visibleNamed(dialogWindow, QStringLiteral("propertiesRow_format"))) != nullptr
+                && (length = visibleNamed(dialogWindow, QStringLiteral("propertiesRow_length"))) != nullptr
+                && !layoutPendingUnder(format->parentItem()));
+    QQuickItem *label = itemsNamed(format, QStringLiteral("propertiesRowLabel")).value(0);
+    QQuickItem *value = itemsNamed(format, QStringLiteral("propertiesRowValue")).value(0);
+    QVERIFY(label != nullptr && value != nullptr);
+    const qreal fontScale = paletteOf(main.window)->property("fontScale").toReal();
+    const QString gaps = QStringLiteral("%1 px between rows, %2 px from a label to its value, at %3 times the font")
+                             .arg(sceneRect(length).top() - sceneRect(format).bottom())
+                             .arg(sceneRect(value).left() - sceneRect(label).right()).arg(fontScale);
+    if (pointSize > 0) {
+        QVERIFY2(fontScale > 2, qPrintable(gaps));
+    }
+    QVERIFY2(qAbs(sceneRect(length).top() - sceneRect(format).bottom() - rowGap) <= 0.5, qPrintable(gaps));
+    QVERIFY2(qAbs(sceneRect(value).left() - sceneRect(label).right() - labelGap) <= 0.5, qPrintable(gaps));
+    // Grid units of the window's font, as tall as a line of it.
+    const qreal gridUnit = paletteOf(main.window)->property("gridUnit").toReal();
+    QVERIFY2(label->width() >= 5 * gridUnit - 0.5 && label->width() <= 12 * gridUnit + 0.5,
+             qPrintable(QStringLiteral("the labels' column is %1 px wide, the grid unit %2 px")
+                            .arg(label->width()).arg(gridUnit)));
     QVERIFY(closeProperties(main));
 }
 
