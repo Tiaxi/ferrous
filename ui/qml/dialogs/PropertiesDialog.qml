@@ -7,6 +7,7 @@ import QtQuick.Window 2.15
 import org.kde.kirigami 2.20 as Kirigami
 import FerrousUi 1.0
 import "../components" as Components
+import "../logic/BreakableText.js" as BreakableText
 import "../logic/FormatUtils.js" as FormatUtils
 
 // Properties: what is known of a track, an album, an artist, a library
@@ -641,23 +642,38 @@ Components.DialogWindow {
                             // line it wraps, as Dolphin's Properties shows a
                             // location, so none of it waits for a hover
                             // (PathLabel's one line cut it in the middle).
-                            // Lines end where Qt's line breaking allows, at a
-                            // space or after a slash (not after one before a
-                            // digit, as in "Disc_Two/01"), and break inside
-                            // a run only when the run is wider than a whole
-                            // line. Under it, what the dialog says of it, if
-                            // anything.
+                            // Lines break only between names, after a slash
+                            // (Qt's line breaking alone broke inside a file's
+                            // name, "…/Afterimage/01 -" then "Moth
+                            // Copper.flac", as it breaks at a space but not
+                            // after a slash before a digit), and inside a
+                            // name only when it is wider than a whole line.
+                            // The value is not selectable, so the characters
+                            // that shape its lines are copied nowhere; the
+                            // accessible name is the path as it is. Under
+                            // it, what the dialog says of it, if anything.
                             ColumnLayout {
                                 visible: propertyRow.modelData.path !== undefined
                                 Layout.fillWidth: true
                                 spacing: 0
                                 Label {
+                                    id: propertiesPath
                                     objectName: "propertiesPath"
+                                    readonly property string path: propertyRow.modelData.path !== undefined
+                                        ? propertyRow.valueText : ""
                                     Layout.fillWidth: true
-                                    text: propertyRow.modelData.path !== undefined ? propertyRow.valueText : ""
+                                    text: BreakableText.breakablePath(propertiesPath.path, function(name) {
+                                        return pathMetrics.advanceWidth(name) <= propertiesPath.width
+                                    })
                                     textFormat: Text.PlainText
                                     wrapMode: Text.Wrap
                                     color: root.uiPalette.text
+                                    Accessible.name: propertiesPath.path
+
+                                    FontMetrics {
+                                        id: pathMetrics
+                                        font: propertiesPath.font
+                                    }
                                 }
                                 Label {
                                     visible: !!propertyRow.modelData.detail

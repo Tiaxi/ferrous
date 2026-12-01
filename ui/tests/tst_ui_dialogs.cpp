@@ -1416,6 +1416,23 @@ QStringList laidOutLines(QQuickItem *label) {
     return lines;
 }
 
+// `text` without the characters that only shape its lines (see
+// BreakableText.js): zero-width spaces, word joiners, and no-break spaces
+// for spaces.
+QString withoutLineShaping(QString text) {
+    return text.remove(QChar(0x200b)).remove(QChar(0x2060)).replace(QChar(0x00a0), QLatin1Char(' '));
+}
+
+// The lines of `label`, as laidOutLines(), without the characters that only
+// shape them.
+QStringList plainLines(QQuickItem *label) {
+    QStringList lines = laidOutLines(label);
+    for (QString &line : lines) {
+        line = withoutLineShaping(line);
+    }
+    return lines;
+}
+
 // A path too long for one line of the dialog at its narrowest.
 QString longFixturePath(const QString &name = QStringLiteral("01 A Track Title Long Enough To Need A Line Of Its Own.flac")) {
     return QStringLiteral("/fixture/music/A Very Long Artist Name For Wrapping/"
@@ -1446,15 +1463,19 @@ QList<QQuickItem *> shownPaths(QQuickWindow *window) {
 // slash, as Qt lays it out, not inside a name: "…/Even Keel/" and
 // "Outtakes Kept…", never "…/Even Keel/O" and "uttakes Kept…".
 bool breaksBetweenNames(QQuickItem *path) {
-    const QStringList lines = laidOutLines(path);
+    const QStringList lines = plainLines(path);
     return lines.size() == path->property("lineCount").toInt()
         && std::all_of(lines.cbegin(), std::prev(lines.cend()), [](const QString &line) {
                return line.endsWith(QLatin1Char(' ')) || line.endsWith(QLatin1Char('/'));
            });
 }
 
+// Whether `path` shows `text` whole, on lines that break between names,
+// and gives it as it is to assistive technology.
 bool showsWholeOnLines(QQuickItem *path, const QString &text) {
-    return path->property("text").toString() == text && !path->property("truncated").toBool()
+    QAccessibleInterface *accessible = QAccessible::queryAccessibleInterface(path);
+    return withoutLineShaping(path->property("text").toString()) == text && accessible != nullptr
+        && accessible->text(QAccessible::Name) == text && !path->property("truncated").toBool()
         && path->property("elide").toInt() == Qt::ElideNone
         && path->property("wrapMode").toInt() == QTextOption::WrapAtWordBoundaryOrAnywhere
         && path->property("lineCount").toInt() > 1 && path->implicitHeight() <= path->height() + 0.5
@@ -1466,7 +1487,7 @@ QString shownLines(QQuickItem *path) {
     return QStringLiteral("%1 on %2 lines (%3), %4 tall of %5")
         .arg(path->property("text").toString())
         .arg(path->property("lineCount").toInt())
-        .arg(laidOutLines(path).join(QLatin1Char('|')))
+        .arg(plainLines(path).join(QLatin1Char('|')))
         .arg(path->height())
         .arg(path->implicitHeight());
 }
@@ -1576,7 +1597,7 @@ QtObject {
     paths = shownPaths(dialogWindow);
     QCOMPARE(paths.size(), 2);
     QTRY_VERIFY(showsWholeOnLines(paths[0], folder));
-    QCOMPARE(paths[1]->property("text").toString(), QStringLiteral("/fixture/more"));
+    QCOMPARE(withoutLineShaping(paths[1]->property("text").toString()), QStringLiteral("/fixture/more"));
     QCOMPARE(paths[1]->property("lineCount").toInt(), 1);
     QVERIFY(closeProperties(main));
 
@@ -1626,12 +1647,25 @@ void UiDialogsTest::propertiesBreaksAPathOnlyBetweenNames() {
     // shows whole, within the label's width.
     const QString overlong = QStringLiteral("/fixture/music/") + QString(160, QLatin1Char('x')) + QStringLiteral(".flac");
     QVERIFY((location = showPath(overlong)) != nullptr);
-    QTRY_VERIFY2(location->property("lineCount").toInt() > 2 && laidOutLines(location).join(QString()) == overlong,
+    QTRY_VERIFY2(location->property("lineCount").toInt() > 2 && plainLines(location).join(QString()) == overlong,
                  qPrintable(shownLines(location)));
     QCOMPARE(laidOutLines(location).size(), location->property("lineCount").toInt());
     QVERIFY(!location->property("truncated").toBool());
     QVERIFY2(location->property("contentWidth").toReal() <= location->width() + 0.5, qPrintable(shownLines(location)));
     QVERIFY(location->implicitHeight() <= location->height() + 0.5);
+    QVERIFY(closeProperties(main));
+
+    // A file's name that fits on a line keeps to one, after its folder's
+    // slash, which Qt alone does not break after before a digit: not
+    // "…/Afterimage/01 -" then "Moth Copper.flac". So does each folder's.
+    const QString numbered = QStringLiteral("/fixture/music/Lumen Drift/2006 - Afterimage/01 - Moth Copper.flac");
+    QVERIFY((location = showPath(numbered)) != nullptr);
+    QTRY_VERIFY2(showsWholeOnLines(location, numbered), qPrintable(shownLines(location)));
+    const QStringList lines = plainLines(location);
+    QVERIFY2(lines.constLast() == QStringLiteral("01 - Moth Copper.flac"), qPrintable(shownLines(location)));
+    QVERIFY2(std::all_of(lines.cbegin(), std::prev(lines.cend()),
+                         [](const QString &line) { return line.endsWith(QLatin1Char('/')); }),
+             qPrintable(shownLines(location)));
     QVERIFY(closeProperties(main));
 }
 
