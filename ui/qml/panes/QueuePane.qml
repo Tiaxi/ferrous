@@ -1245,6 +1245,7 @@ Rectangle {
                             place: playlistRow.playNextPlace
                             count: root.uiBridge.playNextCount || 0
                             selected: playlistRow.rowSelected
+                            hovered: playlistRowMouseArea.containsMouse
                             visible: playlistRow.playNextPlace > 0 && playlistRow.amberLeft <= 0
                             x: !root.compactColumns ? root.playNextLaneStart
                                 : rowStateGlyph.visible ? rowStateGlyph.x + rowStateGlyph.width

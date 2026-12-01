@@ -1307,6 +1307,7 @@ private slots:
     void queueStopMarkWeighsNoMoreThanPause_data();
     void queueStopMarkWeighsNoMoreThanPause();
     void queueHeaderLabelsOnlyArtistAlbumAndLength();
+    void queuePlayNextPlaceStepsUpWithItsRow();
     void queueRightPaddingIsTheLaneAndAnInset_data();
     void queueRightPaddingIsTheLaneAndAnInset();
     void pressedQueueRowHasItsOwnColour();
@@ -8230,6 +8231,49 @@ void UiMainWindowTest::queueRightPaddingIsTheLaneAndAnInset() {
     QQuickItem *cell = itemNamed(row, QStringLiteral("queueCell_length"));
     QVERIFY(shown(cell));
     QCOMPARE(sceneRect(scrollBar).left() - sceneRect(cell).right(), inset);
+}
+
+// A queue row's place to play next steps up with the number beside it: the
+// hovered row's token under the pointer (the plain one drew a light hovered
+// "1" at 3.86:1) and the selected row's on the selection.
+void UiMainWindowTest::queuePlayNextPlaceStepsUpWithItsRow() {
+    MainWindowFixture fixture(sized());
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    QVariantList rows = sampleQueueRows(3);
+    QVariantMap second = rows.at(1).toMap();
+    second.insert(QStringLiteral("playNext"), 1);
+    rows[1] = second;
+    setQueue(bridge, rows);
+    QQuickItem *queueRow = nullptr;
+    QTRY_VERIFY(([&]() {
+        for (QQuickItem *row : itemsNamed(named(window, "playlistView"), QStringLiteral("queueRow"))) {
+            if (row->property("queueRowIndex").toInt() == 1) {
+                queueRow = row;
+            }
+        }
+        return queueRow != nullptr;
+    })());
+    QQuickItem *place = itemNamed(queueRow, QStringLiteral("queueRowPlayNext"));
+    QQuickItem *number = itemNamed(queueRow, QStringLiteral("queueCell_order"));
+    QTRY_VERIFY(shown(place));
+    QCOMPARE(colorOf(place), tokenHex(window, "playNext"));
+
+    QTest::mouseMove(window, sceneRect(queueRow).center().toPoint());
+    QTRY_COMPARE(colorOf(number), tokenHex(window, "textTertiaryHovered"));
+    QCOMPARE(colorOf(place), tokenHex(window, "playNextHovered"));
+    QVERIFY(tokenHex(window, "playNextHovered") != tokenHex(window, "playNext"));
+
+    QObject *controller = window->findChild<QObject *>(QStringLiteral("queueController"));
+    QVERIFY(controller != nullptr);
+    QVERIFY(QMetaObject::invokeMethod(controller, "setSelectedIndices", Q_ARG(QVariant, QVariant(QVariantList{1}))));
+    QTRY_COMPARE(colorOf(number), tokenHex(window, "textTertiarySelected"));
+    QCOMPARE(colorOf(place), tokenHex(window, "playNextSelected"));
+
+    QTest::mouseMove(window, sceneRect(itemNamed(window->contentItem(), QStringLiteral("queueHeader"))).center().toPoint());
+    QVERIFY(QMetaObject::invokeMethod(controller, "setSelectedIndices", Q_ARG(QVariant, QVariant(QVariantList{}))));
+    QTRY_COMPARE(colorOf(place), tokenHex(window, "playNext"));
 }
 
 void UiMainWindowTest::queueHeaderLabelsOnlyArtistAlbumAndLength() {
