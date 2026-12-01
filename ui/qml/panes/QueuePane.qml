@@ -954,10 +954,16 @@ Rectangle {
                 // The row under the pointer, if any: while it shows why it
                 // is unreadable, the keyboard's row does not, so the list
                 // gives one reason at a time.
-                readonly property Item pointedRow: playlistPointerPosition.hovered
-                    ? playlistView.itemAt(playlistPointerPosition.position.x + playlistView.contentX,
-                                          playlistPointerPosition.position.y + playlistView.contentY)
-                    : null
+                readonly property Item pointedRow: {
+                    // Rows that move under a resting pointer, as an edit of
+                    // the queue moves them, take or lose its hover.
+                    playlistView.rowHoverChanges
+                    return playlistPointerPosition.hovered
+                        ? playlistView.itemAt(playlistPointerPosition.position.x + playlistView.contentX,
+                                              playlistPointerPosition.position.y + playlistView.contentY)
+                        : null
+                }
+                property int rowHoverChanges: 0
 
                 HoverHandler {
                     id: playlistPointer
@@ -1343,6 +1349,7 @@ Rectangle {
                         id: playlistRowMouseArea
                         anchors.fill: parent
                         hoverEnabled: true
+                        onContainsMouseChanged: playlistView.rowHoverChanges++
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         drag.target: (pressedButtons & Qt.LeftButton) ? playlistDragProxy : null
                         drag.smoothed: false

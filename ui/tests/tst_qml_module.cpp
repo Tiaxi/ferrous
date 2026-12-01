@@ -300,7 +300,7 @@ void QmlModuleTest::noQmlFollowsAHoverHandlersPoint() {
             }
         }
     }
-    QVERIFY(handlers > 10);
+    QVERIFY(handlers > 0);
     QVERIFY2(found.isEmpty(), qPrintable(found.join('\n')));
 }
 

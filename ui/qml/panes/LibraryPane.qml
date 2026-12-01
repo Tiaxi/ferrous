@@ -394,10 +394,16 @@ Rectangle {
                 // The row under the pointer, if any: while it shows why it
                 // is unreadable, the keyboard's row does not, so the list
                 // gives one reason at a time.
-                readonly property Item pointedRow: libraryPointerPosition.hovered
-                    ? libraryAlbumView.itemAt(libraryPointerPosition.position.x + libraryAlbumView.contentX,
-                                              libraryPointerPosition.position.y + libraryAlbumView.contentY)
-                    : null
+                readonly property Item pointedRow: {
+                    // Rows that move under a resting pointer, as a change of
+                    // the tree moves them, take or lose its hover.
+                    libraryAlbumView.rowHoverChanges
+                    return libraryPointerPosition.hovered
+                        ? libraryAlbumView.itemAt(libraryPointerPosition.position.x + libraryAlbumView.contentX,
+                                                  libraryPointerPosition.position.y + libraryAlbumView.contentY)
+                        : null
+                }
+                property int rowHoverChanges: 0
 
                 // The row whose whole title shows to the pointer, or showed
                 // last: its tooltip stays made, so that it fades out as the
@@ -963,6 +969,7 @@ Rectangle {
                         id: libraryRowMouseArea
                         anchors.fill: parent
                         hoverEnabled: true
+                        onContainsMouseChanged: libraryAlbumView.rowHoverChanges++
                         preventStealing: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         drag.target: draggableLibraryItem ? libraryDragProxy : null
