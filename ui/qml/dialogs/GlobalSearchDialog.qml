@@ -32,6 +32,8 @@ Components.SearchPalette {
     title: I18n.i18nc("@title:window", "Search Library")
     fieldPlaceholderText: I18n.i18nc("@info:placeholder", "Search artists, albums, tracks, tags or file names")
     scopeText: I18n.i18nc("@label where the search palette searches", "Library")
+    // The trailing keys end where the rows' lengths do.
+    footerRightInset: root.sideInset + resultsView.reservedLane
     fieldAccessibleName: I18n.i18nc("@label accessible name of the search field", "Search")
     // The filter names are search syntax, the same in every language.
     helpText: I18n.i18nc("@info search help", "Use \"quotes\" for phrases. Combine words and filters to narrow results.")
@@ -246,17 +248,24 @@ Components.SearchPalette {
     function hintsFor(kind) {
         return root.keyHintsWith(root.actionHintsFor(kind))
     }
-    // The pairs for a row of `kind`, without Esc.
+    // The pairs for a row of `kind`, without Esc. Enter's holds the widest
+    // of its three texts, so the pairs after it in its group stay put as
+    // the selection crosses from the artists to the albums or the tracks;
+    // Alt+Enter, which leaves the palette, trails with Esc.
     function actionHintsFor(kind) {
         const enter = I18n.i18nc("@info:shortcut key name", "Enter")
         if (kind === "artist" || kind === "album" || kind === "track") {
+            const plays = {
+                artist: I18n.i18nc("@info:shortcut action", "Play Artist"),
+                album: I18n.i18nc("@info:shortcut action", "Play Album"),
+                track: I18n.i18nc("@info:shortcut action", "Play Track")
+            }
             return [
-                { key: enter, action: kind === "artist" ? I18n.i18nc("@info:shortcut action", "Play Artist")
-                    : (kind === "album" ? I18n.i18nc("@info:shortcut action", "Play Album")
-                                        : I18n.i18nc("@info:shortcut action", "Play Track")) },
+                { key: enter, action: plays[kind], actions: [plays.artist, plays.album, plays.track] },
                 { key: I18n.i18nc("@info:shortcut key name", "Ctrl+Enter"), action: I18n.i18nc("@info:shortcut action", "Add to Queue") },
                 { key: I18n.i18nc("@info:shortcut key name", "Shift+Enter"), action: I18n.i18nc("@info:shortcut action", "Play Next") },
-                { key: I18n.i18nc("@info:shortcut key name", "Alt+Enter"), action: I18n.i18nc("@info:shortcut action", "Show in Library") }
+                { key: I18n.i18nc("@info:shortcut key name", "Alt+Enter"), action: I18n.i18nc("@info:shortcut action", "Show in Library"),
+                  trailing: true }
             ]
         }
         if (kind === "more") return [{ key: enter, action: I18n.i18nc("@info:shortcut action", "Show All") }]

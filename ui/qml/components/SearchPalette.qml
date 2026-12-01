@@ -80,7 +80,7 @@ Dialog {
     // The footer's line of key hints, and the footer: 28 px, or as many
     // lines as the hints wrap to and 4 px above and below them.
     readonly property real footerLineHeight: Math.round(root.smallMetrics.height) + 4
-    readonly property real footerHeight: Math.max(28, footerHints.implicitHeight + 8)
+    readonly property real footerHeight: root.footerHeightFor(root.keyHints)
     // The line under the no-results title.
     readonly property real hintHeight: Math.max(20, Math.round(root.smallMetrics.height) + 4)
     // Over the no-results message, and under it or the recent searches:
@@ -400,13 +400,18 @@ Dialog {
         font.features: root.uiPalette.tabularFigures
     }
 
-    // The footer's pairs: `pairs`, what Enter, Ctrl+Enter and Alt+Enter do
-    // for the selected row ({key, action}, and the action's other texts in
-    // `actions` where it has more than one), with Esc last. Esc is left out where the pairs
-    // would wrap with it and fit one line without it: the line it took at
-    // a large font was a result's room, and Esc closes every dialog.
+    // The footer's pairs: `pairs`, what Enter, Ctrl+Enter, Shift+Enter and
+    // Alt+Enter do for the selected row ({key, action}, and the action's
+    // other texts in `actions` where it has more than one), with Esc last.
+    // On one line they are two groups: what acts on the row where the
+    // footer starts, and the pairs marked `trailing`, Alt+Enter, which
+    // leaves the palette, and Esc, at its end. Esc is left out where the
+    // pairs would wrap with it and fit one line without it: the line it
+    // took at a large font was a result's room, and Esc closes every
+    // dialog.
     function keyHintsWith(pairs) {
-        const close = { key: I18n.i18nc("@info:shortcut key name", "Esc"), action: I18n.i18nc("@info:shortcut action", "Close") }
+        const close = { key: I18n.i18nc("@info:shortcut key name", "Esc"), action: I18n.i18nc("@info:shortcut action", "Close"),
+                        trailing: true }
         const all = pairs.concat([close])
         return pairs.length > 0 && root.hintLines(all) > 1 && root.hintLines(pairs) === 1 ? pairs : all
     }
@@ -418,8 +423,11 @@ Dialog {
     }
     // A pair's action: as wide as its text, or as `actions`, the widest of
     // the texts it takes, given. A pair whose action changes with the
-    // selected row (Play Next or Remove from Play Next) holds its widest, so
-    // the pairs after it stay put as the selection moves.
+    // selected row (Play Track or Play Album) holds its widest, so the pairs
+    // after it stay put as the selection moves; the last of the row's group
+    // on one line has its own width, as nothing after it moves (Play Next
+    // or Remove from Play Next: holding the wider left a gap as wide as a
+    // pair in the footer of every unmarked row).
     function hintActionWidth(hint) {
         // The bindings that measure the hints follow the font:
         // advanceWidth() is a function, which they cannot follow.
@@ -429,8 +437,13 @@ Dialog {
             return Math.ceil(root.smallMetrics.advanceWidth(text))
         }))
     }
-    // How many lines `hints` wrap to in the footer, as its Flow wraps them.
-    readonly property real footerHintsWidth: root.availableWidth - root.frameTextX - root.sideInset
+    // Where the footer's trailing group ends: at the side inset, or where a
+    // palette's rows end their text, as before a scrollbar's lane.
+    property real footerRightInset: root.sideInset
+    // How many lines `hints` wrap to in the footer, as its Flow wraps them;
+    // on one line they fit as two groups, with at least a pair's gap
+    // between them.
+    readonly property real footerHintsWidth: root.availableWidth - root.frameTextX - root.footerRightInset
     function hintLines(hints) {
         let lines = hints.length > 0 ? 1 : 0
         let x = 0
@@ -447,6 +460,9 @@ Dialog {
     function footerHeightFor(hints) {
         return Math.max(28, root.hintLines(hints) * root.footerLineHeight + 8)
     }
+    readonly property bool footerOneLine: root.hintLines(root.keyHints) <= 1
+    readonly property var leadingHints: root.keyHints.filter(function(hint) { return !hint.trailing })
+    readonly property var trailingHints: root.keyHints.filter(function(hint) { return !!hint.trailing })
 
     contentItem: Item {
         id: contentColumn
@@ -605,51 +621,48 @@ Dialog {
             y: parent.height - height
             width: parent.width
             height: root.footerHeight
-            // The pairs wrap inside the palette when they don't fit on one
-            // line, as with a large font.
-            Flow {
-                id: footerHints
+            // On one line, two groups: the row's actions from the frame's
+            // axis, and the trailing pairs ending where the rows' text
+            // does. A pair's action whose text changes moves only its own
+            // group's end, and the trailing pairs never move.
+            Row {
+                objectName: root.namePrefix + "FooterLeading"
+                visible: root.footerOneLine
                 x: root.frameTextX
                 y: Math.round((parent.height - height) / 2)
-                width: parent.width - x - root.sideInset
                 Repeater {
-                    model: root.keyHints
-                    delegate: Row {
-                        required property var modelData
-                        required property int index
-                        objectName: root.namePrefix + "KeyHint"
-                        readonly property string keyText: modelData.key
-                        readonly property string actionText: modelData.action
-                        height: root.footerLineHeight
-                        spacing: root.hintKeyGap
-                        Text {
-                            objectName: root.namePrefix + "KeyHintKey"
-                            height: parent.height
-                            verticalAlignment: Text.AlignVCenter
-                            textFormat: Text.PlainText
-                            text: modelData.key
-                            font.family: root.uiPalette.baseFont.family
-                            font.pointSize: root.uiPalette.smallPointSize
-                            color: root.uiPalette.text
-                        }
-                        Text {
-                            objectName: root.namePrefix + "KeyHintAction"
-                            width: root.hintActionWidth(modelData)
-                            height: parent.height
-                            verticalAlignment: Text.AlignVCenter
-                            textFormat: Text.PlainText
-                            text: modelData.action
-                            font.family: root.uiPalette.baseFont.family
-                            font.pointSize: root.uiPalette.smallPointSize
-                            color: root.uiPalette.textSecondary
-                        }
-                        // The gap to the next pair; a Flow's spacing
-                        // would put it between the lines too.
-                        Item {
-                            visible: index < root.keyHints.length - 1
-                            width: root.hintPairGap - parent.spacing
-                            height: 1
-                        }
+                    model: root.footerOneLine ? root.leadingHints : []
+                    delegate: KeyHintPair {
+                        ownWidth: index === root.leadingHints.length - 1
+                        gapAfter: index < root.leadingHints.length - 1
+                    }
+                }
+            }
+            Row {
+                objectName: root.namePrefix + "FooterTrailing"
+                visible: root.footerOneLine
+                x: parent.width - root.footerRightInset - width
+                y: Math.round((parent.height - height) / 2)
+                Repeater {
+                    model: root.footerOneLine ? root.trailingHints : []
+                    delegate: KeyHintPair {
+                        ownWidth: index === 0
+                        gapAfter: index < root.trailingHints.length - 1
+                    }
+                }
+            }
+            // The pairs wrap inside the palette when the two groups don't
+            // fit on one line, as with a large font.
+            Flow {
+                id: footerHints
+                visible: !root.footerOneLine
+                x: root.frameTextX
+                y: Math.round((parent.height - height) / 2)
+                width: parent.width - x - root.footerRightInset
+                Repeater {
+                    model: root.footerOneLine ? [] : root.keyHints
+                    delegate: KeyHintPair {
+                        gapAfter: index < root.keyHints.length - 1
                     }
                 }
             }
@@ -668,6 +681,51 @@ Dialog {
                 text: root.helpText
                 wrapMode: Text.Wrap
             }
+        }
+    }
+
+    // A pair of the footer: its key, and what it does in the secondary
+    // text.
+    component KeyHintPair: Row {
+        required property var modelData
+        required property int index
+        // Whether the action takes its own text's width rather than the
+        // widest of its texts (hintActionWidth).
+        property bool ownWidth: false
+        // Whether a pair follows it in its line.
+        property bool gapAfter: false
+        objectName: root.namePrefix + "KeyHint"
+        readonly property string keyText: modelData.key
+        readonly property string actionText: modelData.action
+        height: root.footerLineHeight
+        spacing: root.hintKeyGap
+        Text {
+            objectName: root.namePrefix + "KeyHintKey"
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
+            textFormat: Text.PlainText
+            text: parent.keyText
+            font.family: root.uiPalette.baseFont.family
+            font.pointSize: root.uiPalette.smallPointSize
+            color: root.uiPalette.text
+        }
+        Text {
+            objectName: root.namePrefix + "KeyHintAction"
+            width: root.hintActionWidth(parent.ownWidth ? { action: parent.actionText } : parent.modelData)
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
+            textFormat: Text.PlainText
+            text: parent.actionText
+            font.family: root.uiPalette.baseFont.family
+            font.pointSize: root.uiPalette.smallPointSize
+            color: root.uiPalette.textSecondary
+        }
+        // The gap to the next pair; a Flow's spacing would put it between
+        // the lines too.
+        Item {
+            visible: parent.gapAfter
+            width: root.hintPairGap - parent.spacing
+            height: 1
         }
     }
 }

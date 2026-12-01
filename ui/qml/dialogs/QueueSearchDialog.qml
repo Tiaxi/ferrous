@@ -42,6 +42,8 @@ Components.SearchPalette {
     // The scope beside the query says where.
     fieldPlaceholderText: I18n.i18nc("@info:placeholder", "Find by title, artist, album, tag or file name")
     scopeText: I18n.i18nc("@label where the search palette searches", "Queue")
+    // The trailing keys end where the rows' lengths do.
+    footerRightInset: root.sideInset + resultsView.reservedLane
     fieldAccessibleName: I18n.i18nc("@label accessible name of the search field", "Find in Queue")
     // The filter names are search syntax, the same in every language.
     helpText: I18n.i18nc("@info search help", "Finds tracks in the queue as global search finds them. Use \"quotes\" for phrases. Combine words and filters to narrow results.")
@@ -310,13 +312,15 @@ Components.SearchPalette {
         if (!withResult) return root.keyHintsWith([])
         return root.keyHintsWith([
             { key: I18n.i18nc("@info:shortcut key name", "Enter"), action: I18n.i18nc("@info:shortcut action", "Play") },
-            // As wide as the wider of its actions, so the pairs after it
-            // stay put as the selection moves between marked and unmarked
-            // rows.
+            // The last of the row's actions: on one line it has its own
+            // width, and only its group's end moves as the selection moves
+            // between marked and unmarked rows. Its widest keeps where the
+            // pairs wrap from changing with it.
             { key: I18n.i18nc("@info:shortcut key name", "Shift+Enter"),
               action: root.selectedPlaysNext ? root.removeFromPlayNextAction : root.playNextAction,
               actions: [root.playNextAction, root.removeFromPlayNextAction] },
-            { key: I18n.i18nc("@info:shortcut key name", "Alt+Enter"), action: I18n.i18nc("@info:shortcut action", "Show in Queue") }
+            { key: I18n.i18nc("@info:shortcut key name", "Alt+Enter"), action: I18n.i18nc("@info:shortcut action", "Show in Queue"),
+              trailing: true }
         ])
     }
 

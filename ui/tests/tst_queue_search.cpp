@@ -7,17 +7,21 @@
 // Esc closes.
 
 #include <QApplication>
+#include <QFontMetricsF>
+#include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <cmath>
 #include <functional>
 #include <memory>
 
@@ -750,9 +754,13 @@ void QueueSearchTest::theMarkStepsUpWithItsRowAsInTheQueue() {
     QCOMPARE(colorOfMark(), token("playNextSelected"));
 }
 
-// Shift+Enter's action is as wide as the wider of Play Next and Remove
-// from Play Next, so the pairs after it stay put while the selection moves
-// between marked and unmarked rows (they moved 33 px at each step).
+// The footer in two groups: the row's actions from the frame's axis, and
+// Alt+Enter and Esc ending where the rows' lengths do. Shift+Enter's
+// action, the last of its group, is as wide as its text, so no gap stands
+// after Play Next (it held Remove from Play Next's width, a gap as wide as
+// a pair), and as the selection moves between marked and unmarked rows,
+// only its group's end moves: no key moves. Where the two groups don't fit
+// on one line, the pairs wrap as one run from the axis.
 void QueueSearchTest::footerPairsStayPutAsTheSelectionMoves() {
     Harness harness;
     QString error;
@@ -771,16 +779,64 @@ void QueueSearchTest::footerPairsStayPutAsTheSelectionMoves() {
         std::sort(lefts.begin(), lefts.end());
         return lefts;
     };
+    const auto action = [&harness](const QString &text) -> QQuickItem * {
+        for (QQuickItem *item : visibleNamed(harness.item(QStringLiteral("queueSearchFooter")),
+                                             QStringLiteral("queueSearchKeyHintAction"))) {
+            if (item->property("text").toString() == text) return item;
+        }
+        return nullptr;
+    };
+    const QRectF frame = sceneRect(harness.item(QStringLiteral("queueSearchBackground")));
+    const QRectF length = sceneRect(visibleNamed(harness.rows().first(), QStringLiteral("queueSearchResultLength")).first());
+    const auto checkGroups = [&](const QString &shiftAction) {
+        QQuickItem *shift = action(shiftAction);
+        QVERIFY(shift != nullptr);
+        QVERIFY2(std::abs(shift->width() - shift->implicitWidth()) < 1.0,
+                 qPrintable(QStringLiteral("%1 px for %2 px of text").arg(shift->width()).arg(shift->implicitWidth())));
+        QQuickItem *close = action(QStringLiteral("Close"));
+        QVERIFY(close != nullptr);
+        QCOMPARE(sceneRect(close).right(), length.right());
+        QCOMPARE(keyLefts().first() - frame.left(), 52.0);
+        // Open space between the groups, more than a pair's gap.
+        QVERIFY(keyLefts()[2] - sceneRect(shift).right() > 18.0);
+    };
     QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Play Next")));
     QTRY_VERIFY(keyLefts().size() == 4 && keyLefts().first() < keyLefts().last());
+    checkGroups(QStringLiteral("Play Next"));
     const QList<qreal> unmarked = keyLefts();
     QTest::keyClick(harness.window, Qt::Key_Down);
     QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Remove from Play Next")));
-    // The Flow lays the new pairs out when it is next polished.
+    // The rows lay the new pairs out when they are next polished.
     QTRY_COMPARE(keyLefts(), unmarked);
+    checkGroups(QStringLiteral("Remove from Play Next"));
     QTest::keyClick(harness.window, Qt::Key_Down);
     QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Play Next")));
     QTRY_COMPARE(keyLefts(), unmarked);
+
+    // Too narrow for both groups on a line: they wrap from the axis, as
+    // one run, and keep Esc.
+    harness.window->setWidth(440);
+    QTRY_COMPARE(harness.window->width(), 440);
+    QTRY_VERIFY2(!harness.dialog->property("footerOneLine").toBool(),
+                 qPrintable(QStringLiteral("%1 px wide, %2 px for the hints: %3")
+                                .arg(harness.dialog->property("width").toReal())
+                                .arg(harness.dialog->property("footerHintsWidth").toReal())
+                                .arg(harness.hints().join(QStringLiteral(", ")))));
+    QTRY_COMPARE(harness.hints().size(), 4);
+    QList<qreal> lineLefts;
+    QList<qreal> lineTops;
+    for (QQuickItem *key : visibleNamed(harness.item(QStringLiteral("queueSearchFooter")),
+                                        QStringLiteral("queueSearchKeyHintKey"))) {
+        if (!lineTops.contains(sceneRect(key).top())) {
+            lineTops << sceneRect(key).top();
+            lineLefts << sceneRect(key).left();
+        }
+    }
+    QVERIFY2(lineTops.size() >= 2, qPrintable(QString::number(lineTops.size())));
+    const qreal paletteLeft = sceneRect(harness.item(QStringLiteral("queueSearchBackground"))).left();
+    for (qreal left : lineLefts) {
+        QCOMPARE(left - paletteLeft, 52.0);
+    }
 }
 
 // One rule in both palettes: a row whose title has a match shows its
@@ -968,7 +1024,9 @@ void QueueSearchTest::thePaletteHasGlobalSearchsFrame() {
     QQuickItem *noResults = nullptr;
     QTRY_VERIFY((noResults = harness.item(QStringLiteral("queueSearchNoResultsTitle"))) != nullptr);
     QCOMPARE(sceneRect(noResults).left() - frame.left(), 52.0);
-    QTRY_COMPARE(sceneRect(harness.item(QStringLiteral("queueSearchKeyHintKey"))).left() - frame.left(), 52.0);
+    // Esc alone, where it always ends the footer: where the rows' lengths
+    // end, 16 px in from the palette's edge and the scrollbar's 8 px lane.
+    QTRY_COMPARE(sceneRect(harness.item(QStringLiteral("queueSearchKeyHintAction"))).right(), frame.right() - 16.0 - 8.0);
 
     QQuickItem *clear = harness.item(QStringLiteral("queueSearchClearButton"));
     QVERIFY(clear != nullptr);
