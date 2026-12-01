@@ -3318,8 +3318,16 @@ void SearchPaletteTest::shortWindowPaletteShowsFiveResults() {
     QQuickItem *menuBar = harness.item(QStringLiteral("harnessMenuBar"));
     QVERIFY(menuBar != nullptr);
     const qreal menuBarBottom = sceneRect(menuBar).bottom();
-    const qreal underTransport = sceneRect(harness.root->property("transport").value<QQuickItem *>()).bottom() + 1 + 32;
-    QCOMPARE(underTransport, menuBarBottom + transportHeight + 33);
+    // 32 px under the transport and its seam, and clear of the panes'
+    // headers, a row tall, at a large font.
+    const qreal underHeaders = std::max(32.0, harness.tokens->property("rowHeight").toReal()
+                                                   + (pointSize > 0 ? std::round(6 * pointSize / 10) : 6.0));
+    const qreal underTransport = sceneRect(harness.root->property("transport").value<QQuickItem *>()).bottom() + 1
+        + underHeaders;
+    QCOMPARE(underTransport, menuBarBottom + transportHeight + 1 + underHeaders);
+    if (pointSize > 0) {
+        QVERIFY2(underHeaders > 32.0, qPrintable(QString::number(underHeaders)));
+    }
     const qreal top = sceneRect(harness.palette()).top();
     if (place == QStringLiteral("transport")) {
         QCOMPARE(top, underTransport);

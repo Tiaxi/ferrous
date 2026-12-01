@@ -7,18 +7,20 @@ import FerrousUi 1.0
 import "../logic/ColorUtils.js" as ColorUtils
 
 // The search palette's frame (#373), shared by global search and Find in
-// Queue (#822): an 800 px palette 32 px under the transport, over a dim
-// that covers the whole window; wider with a larger font, as its text is
-// (UiPalette.scaledSize). The field, then the palette's own rows in the
-// body, then the keys for the selected row. A palette puts its results,
-// rows and menus in the body (its children go there), and sets what the
-// frame shows from them: searching, the rows, keyHints, bodyHeight.
+// Queue (#822): an 800 px palette under the transport and the panes'
+// headers, over a dim that covers the whole window; wider with a larger
+// font, as its text is (UiPalette.scaledSize). The field, then the
+// palette's own rows in the body, then the keys for the selected row. A
+// palette puts its results, rows and menus in the body (its children go
+// there), and sets what the frame shows from them: searching, the rows,
+// keyHints, bodyHeight.
 Dialog {
     id: root
     required property var uiPalette
     required property var windowRoot
-    // The transport: the palette opens 32 px under it (and the seam after
-    // it). Without one, 32 px under the top of the window.
+    // The transport: the palette opens under it, the seam after it and
+    // the panes' headers below that. Without one, 32 px under the top of
+    // the window.
     property Item anchorItem: null
     required property real snappyScrollFlickDeceleration
     required property real snappyScrollMaxFlickVelocity
@@ -137,7 +139,9 @@ Dialog {
     }
     readonly property real contextX: root.titleX + root.titleWidth + root.columnGap
     // Where the palette's top is: set when it opens, and kept while it is
-    // open, so typing never moves the field. 32 px under the transport;
+    // open, so typing never moves the field. 32 px under the transport,
+    // and clear of the panes' headers under it, which are a row tall, as
+    // they grow with a larger font (32 px cut through them at 24 pt);
     // higher where the window is too short to show five results there
     // (at a large font in a small window it showed three), as far as the
     // field, five results with what else the palette shows over them
@@ -154,8 +158,9 @@ Dialog {
             root.paletteTop = 32
             return
         }
+        const underHeaders = Math.max(32, root.uiPalette.rowHeight + root.uiPalette.scaledSize(6))
         const underTransport = root.anchorItem
-            ? Math.round(root.anchorItem.mapToItem(windowItem, 0, root.anchorItem.height).y) + 1 + 32
+            ? Math.round(root.anchorItem.mapToItem(windowItem, 0, root.anchorItem.height).y) + 1 + underHeaders
             : 32
         const leastHeight = root.fieldHeight + 1 + root.leastBodyHeight + 1 + root.leastFooterHeight
             + 2 * root.frameBorder
