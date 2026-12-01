@@ -8079,8 +8079,12 @@ STATES += [
      "Find in Queue: the pointer over the fourth result (the selection stays on the second)"),
     ("palettes", "search", "queue-no-results", "away | " + " | ".join(["key Backspace"] * 6) + " | type zzqx | "
      "until queueSearchDialog.noResults | wait 0.4 | expect qsearch-none", "Find in Queue: “zzqx”: no results"),
-    # (in setup: `--only menu` gets the results it opens the menu on, and `--only search` the palette open to the end)
-    ("palettes", "_", "_requery", " | ".join(["key Backspace"] * 4) + f" | {_QS_TYPE}", ""),
+    # (in setup, whichever shots ran before: `--only menu` and `--only main` get the palette open with the results
+    # and the two marks the search shots make. Opened again, it selects its query, which typing replaces; rows 24
+    # and 21 (indices 23 and 20) are what Shift+Enter marked, in that order.)
+    ("palettes", "_", "_requery", f"{_QS_OPEN} | {_QS_TYPE} | "
+     "js (function(){var b=root.uiBridge;if(b.playNextCount===0){b.togglePlayNext([23]);b.togglePlayNext([20])}"
+     "return b.playNextCount})() | until root.uiBridge.playNextCount === 2", ""),
     ("palettes", "menu", "context-queue-search-result", "away | rclick queueSearchResultTitle#2",
      "Find in Queue: a marked result's context menu (right click): Play, Don’t Play Next, Show in Queue, "
      "Properties"),

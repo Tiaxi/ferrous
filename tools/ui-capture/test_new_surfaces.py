@@ -145,6 +145,13 @@ class OnlyRuns(unittest.TestCase):
         before = self.steps_before("palettes", "search", "queue-no-results")
         self.assertNotIn("esc", before.rpartition(states._QS_OPEN)[2])
 
+    def test_only_menu_or_main_still_open_find_in_queue_and_mark_two_results(self):
+        for only, state in (("menu", "context-queue-search-result"), ("main", "queue-marked-from-search")):
+            with self.subTest(only=only):
+                before = self.steps_before("palettes", only, state)
+                self.assertIn("queueSearchDialog.openPalette()", before)
+                self.assertIn("togglePlayNext([23])", before)
+
     def test_only_one_area_still_sets_up_the_marks_shuffle_and_lock(self):
         self.assertIn("togglePlayNext", self.steps_before("marks", "main", "marks-shuffle"))
         self.assertIn("setShuffleEnabled(true)", self.steps_before("marks", "queue", "marks-playing-row"))
