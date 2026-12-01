@@ -796,6 +796,7 @@ private slots:
     void showInLibraryShowsTheLibraryTree();
     void clearQueueShowsALineGlyph();
     void unmarkingShowsTheNoneGlyph();
+    void playNextShowsTheAddNextGlyph();
     void menusReadInKdesWordsAndOrder();
     void libraryFolderMenuNamesTheFolder();
     void menusAnswerThePointerAndTheKeyboard();
@@ -2384,7 +2385,7 @@ void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
         QObject *item = menu->findChild<QObject *>(QStringLiteral("queuePlayNextItem"));
         return item != nullptr ? item->property("text").toString() : QString();
     };
-    // Forward to mark, and Breeze's "none" to unmark, never forward for both.
+    // Breeze's "add next" to mark, and its "none" to unmark.
     const auto playNextIcon = [](QObject *menu) {
         QObject *item = menu->findChild<QObject *>(QStringLiteral("queuePlayNextItem"));
         return item != nullptr ? QQmlProperty::read(item, QStringLiteral("icon.name")).toString() : QString();
@@ -2406,7 +2407,7 @@ void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
     QObject *menu = openOn(1);
     QVERIFY(menu != nullptr);
     QCOMPARE(playNextText(menu), QStringLiteral("Play Next"));
-    QCOMPARE(playNextIcon(menu), QStringLiteral("go-next"));
+    QCOMPARE(playNextIcon(menu), QStringLiteral("media-playlist-append-next"));
     QVERIFY(trigger(menu));
     QCOMPARE(bridge->property("queueCommands").toStringList(), QStringList{QStringLiteral("play next 1")});
 
@@ -2424,7 +2425,7 @@ void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
     menu = openOn(1);
     QVERIFY(menu != nullptr);
     QCOMPARE(playNextText(menu), QStringLiteral("Play 2 Tracks Next"));
-    QCOMPARE(playNextIcon(menu), QStringLiteral("go-next"));
+    QCOMPARE(playNextIcon(menu), QStringLiteral("media-playlist-append-next"));
     QVERIFY(trigger(menu));
     QCOMPARE(bridge->property("queueCommands").toStringList(), QStringList{QStringLiteral("play next 0,1")});
 
@@ -2438,7 +2439,7 @@ void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
     // The marks change while the menu is open, as when a marked row starts.
     bridge->setProperty("playNextPlaces", QVariantMap{{QStringLiteral("1"), 1}});
     QTRY_COMPARE(playNextText(menu), QStringLiteral("Play 2 Tracks Next"));
-    QCOMPARE(playNextIcon(menu), QStringLiteral("go-next"));
+    QCOMPARE(playNextIcon(menu), QStringLiteral("media-playlist-append-next"));
     bridge->setProperty("playNextPlaces",
                         QVariantMap{{QStringLiteral("1"), 1}, {QStringLiteral("0"), 2}});
     QTRY_COMPARE(playNextText(menu), QStringLiteral("Remove 2 Tracks from Play Next"));
@@ -2519,6 +2520,17 @@ void UiMenusTest::clearQueueShowsALineGlyph() {
 void UiMenusTest::unmarkingShowsTheNoneGlyph() {
     for (const QString &theme : {QStringLiteral("breeze"), QStringLiteral("breeze-dark")}) {
         const QString file = QStringLiteral("icons/%1/actions/16/dialog-cancel.svg").arg(theme);
+        QVERIFY2(!QStandardPaths::locate(QStandardPaths::GenericDataLocation, file).isEmpty(), qPrintable(file));
+    }
+}
+
+// Play Next shows Breeze's "add next" to a list, which Breeze and Breeze
+// Dark both have at 16 px: the pair of Add to Queue's "add at the end",
+// not a bare forward chevron, which echoed the queue menu's Move Up and
+// Move Down.
+void UiMenusTest::playNextShowsTheAddNextGlyph() {
+    for (const QString &theme : {QStringLiteral("breeze"), QStringLiteral("breeze-dark")}) {
+        const QString file = QStringLiteral("icons/%1/actions/16/media-playlist-append-next.svg").arg(theme);
         QVERIFY2(!QStandardPaths::locate(QStandardPaths::GenericDataLocation, file).isEmpty(), qPrintable(file));
     }
 }
@@ -3255,7 +3267,7 @@ void UiMenusTest::checkQueueContextMenuShowsKeysItDoesNotTake(QQuickWindow *wind
     QCOMPARE(rowsOf(menu),
              (QStringList{
                  QStringLiteral("hint|Play|Enter|media-playback-start"),
-                 QStringLiteral("hint|Play Next|Q|go-next"),
+                 QStringLiteral("hint|Play Next|Q|media-playlist-append-next"),
                  QStringLiteral("sep"),
                  QStringLiteral("item|Show in Library||view-list-tree"),
                  QStringLiteral("item|Open Containing Folder||folder-open"),
@@ -3355,7 +3367,7 @@ void UiMenusTest::checkLibraryContextMenuNamesWhatItActsOn(MainWindowFixture &ma
              (QStringList{
                  QStringLiteral("hint|Play Album|Enter|media-playback-start"),
                  QStringLiteral("hint|Add Album to Queue|Ctrl+Enter|media-playlist-append"),
-                 QStringLiteral("hint|Play Next|Shift+Enter|go-next"),
+                 QStringLiteral("hint|Play Next|Shift+Enter|media-playlist-append-next"),
                  QStringLiteral("sep"),
                  QStringLiteral("item|Open Folder||folder-open"),
                  QStringLiteral("item|Edit Tags…||document-edit"),
@@ -3371,7 +3383,7 @@ void UiMenusTest::checkLibraryContextMenuNamesWhatItActsOn(MainWindowFixture &ma
     QCOMPARE(rowsOf(menu).mid(0, 3),
              (QStringList{QStringLiteral("hint|Play Track|Enter|media-playback-start"),
                           QStringLiteral("hint|Add Track to Queue|Ctrl+Enter|media-playlist-append"),
-                          QStringLiteral("hint|Play Next|Shift+Enter|go-next")}));
+                          QStringLiteral("hint|Play Next|Shift+Enter|media-playlist-append-next")}));
     QVERIFY(close(menu));
 
     // The artist has no tags of its own to edit.
@@ -3381,7 +3393,7 @@ void UiMenusTest::checkLibraryContextMenuNamesWhatItActsOn(MainWindowFixture &ma
     QCOMPARE(artistRows.mid(0, 3),
              (QStringList{QStringLiteral("hint|Play Artist|Enter|media-playback-start"),
                           QStringLiteral("hint|Add Artist to Queue|Ctrl+Enter|media-playlist-append"),
-                          QStringLiteral("hint|Play Next|Shift+Enter|go-next")}));
+                          QStringLiteral("hint|Play Next|Shift+Enter|media-playlist-append-next")}));
     QVERIFY(!artistRows.contains(QStringLiteral("item|Edit Tags…||document-edit")));
     QVERIFY(close(menu));
 
@@ -3396,7 +3408,7 @@ void UiMenusTest::checkLibraryContextMenuNamesWhatItActsOn(MainWindowFixture &ma
     QCOMPARE(rowsOf(menu).mid(0, 3),
              (QStringList{QStringLiteral("hint|Play Selection|Enter|media-playback-start"),
                           QStringLiteral("hint|Add Selection to Queue|Ctrl+Enter|media-playlist-append"),
-                          QStringLiteral("hint|Play Next|Shift+Enter|go-next")}));
+                          QStringLiteral("hint|Play Next|Shift+Enter|media-playlist-append-next")}));
     // Play Next adds them all, marked to play next, as one change.
     QQuickItem *playNext = nullptr;
     for (QQuickItem *item : menuItems(menu)) {

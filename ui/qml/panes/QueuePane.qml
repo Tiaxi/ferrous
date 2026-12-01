@@ -1582,11 +1582,13 @@ Rectangle {
                             : unmarks
                             ? I18n.i18nc("@action:inmenu", "Remove from Play Next")
                             : I18n.i18nc("@action:inmenu", "Play Next")
-                        // Forward for marking; Breeze's line glyph for
-                        // "none" for unmarking, which the forward chevron
-                        // contradicted (and not Remove's red cross, which
-                        // takes the track away).
-                        icon.name: unmarks ? "dialog-cancel" : "go-next"
+                        // Breeze's "add next" to a list for marking, the
+                        // pair of Add to Queue's "add at the end" (a bare
+                        // forward chevron, it echoed Move Up and Move Down
+                        // below); its line glyph for "none" for unmarking
+                        // (not Remove's red cross, which takes the track
+                        // away).
+                        icon.name: unmarks ? "dialog-cancel" : "media-playlist-append-next"
                         keyHint: I18n.i18nc("@info:shortcut key name", "Q")
                         enabled: playlistContextMenu.rowIndex >= 0
                         onTriggered: root.controller.togglePlayNextOf(playlistContextMenu.rowIndex)

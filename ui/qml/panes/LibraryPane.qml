@@ -1086,7 +1086,9 @@ Rectangle {
                     Components.KeyHintMenuItem {
                         objectName: "libraryPlayNextItem"
                         text: I18n.i18nc("@action:inmenu", "Play Next")
-                        icon.name: "go-next"
+                        // Breeze's "add next" to a list, the pair of Add to
+                        // Queue's "add at the end", as in the queue's menu.
+                        icon.name: "media-playlist-append-next"
                         // What Shift+Enter does in the library.
                         keyHint: I18n.i18nc("@info:shortcut key name", "Shift+Enter")
                         enabled: root.controller.isActionableRow(libraryContextMenu.rowMap)
