@@ -670,7 +670,8 @@ Components.SearchPalette {
                     source: auxRow.modelData.kind === "recent" ? "view-history" : "search"
                     isMask: true
                     roundToIconSize: false
-                    color: root.uiPalette.textSecondary
+                    // As an artist's glyph: a step up on the selection.
+                    color: auxRow.selected ? root.uiPalette.textSecondarySelected : root.uiPalette.textSecondary
                 }
                 Text {
                     id: auxTitle

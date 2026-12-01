@@ -1731,9 +1731,18 @@ void SearchPaletteTest::recentSearchesShowBeforeTyping() {
     const auto rows = visibleNamed(harness.palette(), QStringLiteral("globalSearchRecentRow"));
     QCOMPARE(rows.size(), 2);
     QVERIFY(visibleChildNamed(rows[0], QStringLiteral("rowBackgroundTint")) != nullptr);
+    // The selected row's glyph steps up on the selection, as an artist's
+    // does; the other's stays the secondary colour.
+    const auto glyphColor = [](QQuickItem *row) {
+        return colorOf(visibleChildNamed(row, QStringLiteral("globalSearchAuxGlyph"))).name();
+    };
+    QCOMPARE(glyphColor(rows[0]), harness.token("textSecondarySelected").name());
+    QCOMPARE(glyphColor(rows[1]), harness.token("textSecondary").name());
     QCOMPARE(harness.hints(), (QStringList{QStringLiteral("Enter Search"), QStringLiteral("Esc Close")}));
     QTest::keyClick(harness.window, Qt::Key_Down);
     QVERIFY(visibleChildNamed(rows[1], QStringLiteral("rowBackgroundTint")) != nullptr);
+    QCOMPARE(glyphColor(rows[1]), harness.token("textSecondarySelected").name());
+    QCOMPARE(glyphColor(rows[0]), harness.token("textSecondary").name());
     QTest::keyClick(harness.window, Qt::Key_Down); // Wraps.
     QVERIFY(visibleChildNamed(rows[0], QStringLiteral("rowBackgroundTint")) != nullptr);
     QTest::keyClick(harness.window, Qt::Key_Up);
