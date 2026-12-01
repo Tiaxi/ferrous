@@ -68,6 +68,22 @@ Rectangle {
     readonly property real standardColumnGap: Math.round(16 * root.sizeScale)
     // The state glyph's and the number's columns, which the header and the
     // rows share.
+    //
+    // The state column holds two marks at fixed places, so that neither
+    // moves when the other comes or goes: the state glyph (play, pause,
+    // stop or the error mark) centred in a lane as wide as the error mark,
+    // clear of the pane's seam, and after it the row's place among the
+    // tracks marked to play next, right-aligned on one axis in every row
+    // (in a shared cell, marking the playing row moved its play mark 7 px
+    // toward the seam and set its place off the others' line). The compact
+    // column has no room for both lanes, which would cost the names 16 px
+    // at 24 pt: there the places keep their axis, and only a glyph with a
+    // place beside it moves to the column's start to make room.
+    readonly property real stateGlyphLaneStart: root.compactColumns ? 2 : Math.round(4 * root.sizeScale)
+    readonly property real stateGlyphLaneCentre: root.stateGlyphLaneStart + root.errorGlyphSize / 2
+    readonly property real playNextLaneStart: root.stateGlyphLaneStart + root.errorGlyphSize
+    readonly property real playNextAxis: root.indicatorColumnWidth
+        - (root.compactColumns ? 2 : Math.round(4 * root.sizeScale))
     readonly property real indicatorColumnWidth: root.compactColumns
         ? root.compactIndicatorColumnWidth : root.playlistIndicatorColumnWidth
     readonly property real orderColumnWidth: root.compactColumns
@@ -91,7 +107,11 @@ Rectangle {
     readonly property real compactGap: Math.min(12, root.standardColumnGap)
     readonly property real compactIndicatorColumnWidth: Math.min(root.playlistIndicatorColumnWidth,
         root.errorGlyphSize + 4)
-    readonly property real compactOrderColumnWidth: Math.min(root.playlistOrderColumnWidth,
+    // No wider, with the state column, than the two columns are at rest:
+    // the number's alone is narrower there now that the state column holds
+    // the places to play next.
+    readonly property real compactOrderColumnWidth: Math.min(root.playlistOrderColumnWidth
+        + root.playlistIndicatorColumnWidth - root.compactIndicatorColumnWidth,
         Math.ceil(widestOrderMetrics.advanceWidth) + 6)
     readonly property real compactMinimumArtistColumnWidth: Math.max(120, root.minimumShownTextColumnWidth,
         Math.ceil(columnFontMetrics.averageCharacterWidth * 10))
@@ -533,7 +553,8 @@ Rectangle {
         // The region header: "Queue" and its totals where the Title label
         // would be, then the labels of Artist, Album and Length, with their
         // resize handles between the columns. The glyph and number columns
-        // have no label.
+        // have no label, but for "Next" over the places to play next while
+        // any track is marked.
         Item {
             id: queueHeader
             objectName: "queueHeader"
@@ -573,7 +594,36 @@ Rectangle {
                     Layout.preferredWidth: root.indicatorColumnWidth
                     Layout.fillHeight: true
                     Accessible.role: Accessible.ColumnHeader
-                    Accessible.name: I18n.i18nc("@title:column", "Playing")
+                    // Both of the column's marks: what plays, and the
+                    // places of the tracks marked to play next.
+                    Accessible.name: I18n.i18nc("@title:column", "Playing and Play Next")
+
+                    // While any track is marked, the places' label, on
+                    // their axis and in their accent: two columns of
+                    // numbers sit side by side then, and this one says
+                    // which order it is. A queue with no marks has no label
+                    // here, as before.
+                    Text {
+                        id: playNextHeaderLabel
+                        objectName: "queueHeader_playNext"
+                        visible: root.uiBridge.playNextCount > 0
+                        x: 0
+                        width: root.playNextAxis
+                        height: parent.height
+                        horizontalAlignment: Text.AlignRight
+                        verticalAlignment: Text.AlignVCenter
+                        textFormat: Text.PlainText
+                        text: I18n.i18nc("@title:column the places of the queue's tracks marked to play next",
+                                         "Next")
+                        font.family: root.uiPalette.baseFont.family
+                        font.pointSize: root.uiPalette.smallPointSize
+                        // A longer word in a translation shrinks to the
+                        // column rather than running into the seam.
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPointSize: root.uiPalette.basePointSize * 0.6
+                        color: root.uiPalette.playNext
+                        Accessible.ignored: true
+                    }
                 }
 
                 Item {
@@ -1154,11 +1204,12 @@ Rectangle {
                             objectName: "queueRowState"
                             readonly property string glyph: playlistRow.stateGlyph
                             visible: glyph.length > 0
-                            // At the column's start when the row's place
-                            // to play next shows beside it.
-                            x: playlistRow.playNextPlace > 0
-                                ? root.uiPalette.scaledSize(2)
-                                : Math.round((parent.width - width) / 2)
+                            // Centred in its lane, whether or not the row
+                            // is marked to play next, but in the compact
+                            // column, where it makes room for the place.
+                            x: root.compactColumns && playlistRow.playNextPlace > 0
+                                ? root.stateGlyphLaneStart
+                                : Math.round(root.stateGlyphLaneCentre - width / 2)
                             anchors.verticalCenter: parent.verticalCenter
                             // The error mark at the status bar's size, the
                             // transport's marks smaller, and the stop
@@ -1186,29 +1237,29 @@ Rectangle {
                         }
 
                         // The row's place among the rows marked to play
-                        // next, in the accent read as text: in the column,
-                        // or after the state glyph of a row that has one,
-                        // such as the playing row marked to play again.
-                        Text {
+                        // next, in its own lane after the state glyph's,
+                        // on the line of the number beside it.
+                        Components.PlayNextMark {
                             objectName: "queueRowPlayNext"
+                            uiPalette: root.uiPalette
+                            place: playlistRow.playNextPlace
+                            count: root.uiBridge.playNextCount || 0
+                            selected: playlistRow.rowSelected
                             visible: playlistRow.playNextPlace > 0 && playlistRow.amberLeft <= 0
-                            x: rowStateGlyph.visible ? rowStateGlyph.x + rowStateGlyph.width : 0
-                            width: parent.width - x
-                            height: parent.height
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            textFormat: Text.PlainText
-                            text: String(playlistRow.playNextPlace)
-                            font.family: root.uiPalette.baseFont.family
-                            font.pointSize: root.uiPalette.basePointSize * 0.85
-                            font.weight: Font.DemiBold
-                            font.features: root.uiPalette.tabularFigures
-                            // A long list's larger numbers shrink to fit.
-                            fontSizeMode: Text.HorizontalFit
-                            minimumPointSize: root.uiPalette.basePointSize * 0.6
-                            color: playlistRow.rowSelected
-                                ? root.uiPalette.playNextSelected
-                                : root.uiPalette.playNext
+                            x: !root.compactColumns ? root.playNextLaneStart
+                                : rowStateGlyph.visible ? rowStateGlyph.x + rowStateGlyph.width
+                                : 0
+                            width: root.playNextAxis - x
+                            y: orderCell.y + orderCell.baselineOffset - baselineOffset
+                            height: implicitHeight
+                            // The row's pointer area, over the cell, takes
+                            // the hover: its pointer over the place's lane.
+                            // An unreadable row's reason, shown for the
+                            // pointer anywhere on the row, comes first.
+                            pointerOver: playlistRowMouseArea.containsMouse
+                                && !playlistRow.reasonShown
+                                && playlistRowMouseArea.mouseX >= parent.x + x
+                                && playlistRowMouseArea.mouseX < parent.x + x + width
                         }
 
                         // The glyph the row had while it was now, fading
@@ -1216,7 +1267,8 @@ Rectangle {
                         Kirigami.Icon {
                             objectName: "queueRowFadingState"
                             visible: playlistRow.amberLeft > 0
-                            anchors.centerIn: parent
+                            x: Math.round(root.stateGlyphLaneCentre - width / 2)
+                            anchors.verticalCenter: parent.verticalCenter
                             width: root.uiPalette.scaledSize(12)
                             height: root.uiPalette.scaledSize(12)
                             roundToIconSize: false
@@ -1259,6 +1311,7 @@ Rectangle {
                     }
 
                     Text {
+                        id: orderCell
                         objectName: "queueCell_order"
                         x: queueHeaderRow.x + orderHeader.x
                         y: playlistRow.cellY
@@ -1347,6 +1400,7 @@ Rectangle {
 
                     MouseArea {
                         id: playlistRowMouseArea
+                        objectName: "queueRowPointerArea"
                         anchors.fill: parent
                         hoverEnabled: true
                         onContainsMouseChanged: playlistView.rowHoverChanges++

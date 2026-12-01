@@ -718,12 +718,18 @@ ApplicationWindow {
         function autoNumber(startingTrack, startingDisc, writeDiscNumbers, writeTotals, resetOnFolder, resetOnDiscChange) {}
     }
 
-    // The queue's number column: 26 px at the default font, as wide as a
-    // row is tall, or as the widest number.
+    // The queue's state column, for the state glyph and the place to play
+    // next side by side: 34 px at the default font.
+    readonly property int playlistIndicatorColumnWidth: Math.round(uiPalette.rowHeight * 34 / 26)
+    // The queue's number column: what the two columns had before the state
+    // column held both marks, less the state column (20 px at the default
+    // font, room for three digits), or as the widest number. They had
+    // 54 px: the number's 26 px, as wide as a row is tall and most of it
+    // empty before its right-aligned digits, and the state column's 28 px,
+    // where a marked playing row crowded its play mark against the seam.
     readonly property int playlistOrderColumnWidth: Math.ceil(Math.max(
-        uiPalette.rowHeight, playlistOrderTextMetrics.advanceWidth))
-    // The queue's state glyph column: 28 px at the default font.
-    readonly property int playlistIndicatorColumnWidth: Math.round(uiPalette.rowHeight * 28 / 26)
+        uiPalette.rowHeight + Math.round(uiPalette.rowHeight * 28 / 26) - playlistIndicatorColumnWidth,
+        playlistOrderTextMetrics.advanceWidth))
 
     TextMetrics {
         id: playlistOrderTextMetrics

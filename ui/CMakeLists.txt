@@ -286,6 +286,7 @@ qt_add_qml_module(ferrous_ui_qml
         qml/components/PathLabel.qml
         qml/components/PlainInlineMessage.qml
         qml/components/PlainToolTip.qml
+        qml/components/PlayNextMark.qml
         qml/components/PlotLaneHead.qml
         qml/components/PlotModeSwitch.qml
         qml/components/PlotPlate.qml

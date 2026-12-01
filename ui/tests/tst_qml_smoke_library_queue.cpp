@@ -4198,7 +4198,12 @@ void LibraryQueueSmokeTest::queueRowsShowTheirStatesInThePaletteColours() {
     QCOMPARE(glyph(3)->height(), warningSize.toReal());
     QQuickItem *indicatorCell = cell(3, "indicator");
     const QPointF warningCentre = glyph(3)->mapToItem(row(3), QPointF(glyph(3)->width() / 2, glyph(3)->height() / 2));
-    QVERIFY(std::abs(warningCentre.x() - (indicatorCell->x() + indicatorCell->width() / 2)) <= 0.5);
+    // Centred in the state glyph's lane, clear of the pane's seam.
+    QQuickItem *queuePane = window->findChild<QQuickItem *>(QStringLiteral("queuePane"));
+    QVERIFY(queuePane != nullptr);
+    QVERIFY(std::abs(warningCentre.x() - (indicatorCell->x() + queuePane->property("stateGlyphLaneCentre").toReal()))
+            <= 0.5);
+    QVERIFY(glyph(3)->mapToItem(row(3), QPointF()).x() >= indicatorCell->x() + 4);
     QVERIFY(std::abs(warningCentre.y() - row(3)->height() / 2) <= 0.5);
     QVERIFY(glyph(3)->mapToItem(row(3), QPointF(glyph(3)->width(), 0)).x() <= cell(3, "order")->x());
     QCOMPARE(color(cell(3, "title")), paletteColor("textSecondary"));
