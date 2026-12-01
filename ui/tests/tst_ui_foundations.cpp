@@ -1374,24 +1374,30 @@ void UiFoundationsTest::playNextPlaceReadsBesideTheRowNumber_data() {
     QTest::addColumn<QString>("plain");
     QTest::addColumn<QString>("hovered");
     QTest::addColumn<QString>("selected");
+    QTest::addColumn<QString>("selectedHovered");
     QTest::newRow("breeze dark") << true << QStringLiteral("#3daee9") << QStringLiteral("#46b2ea")
-                                 << QStringLiteral("#b0def6");
-    QTest::newRow("breeze light") << false << QStringLiteral("#196790") << QStringLiteral("#165a7e")
-                                  << QStringLiteral("#134e6d");
+                                 << QStringLiteral("#7dc9f0") << QStringLiteral("#b0def6");
+    QTest::newRow("breeze light") << false << QStringLiteral("#126e9f") << QStringLiteral("#0f5b83")
+                                  << QStringLiteral("#0e557a") << QStringLiteral("#0c4b6c");
 }
 
 // A queue row's place to play next is a figure as small as the row's
-// number beside it, in the link's accent: on every state of the row it is
-// the figures' rowFigureContrast, which subpixel antialiasing cannot take
-// under 4.5:1, and never weaker than that number there (at 4.5:1 the light
-// hovered row drew its "1" at 3.86:1, and dark selected and hovered rows'
-// places read under their numbers). It steps up on a hovered row as the
-// number does, and keeps the accent's hue.
+// number beside it, in the accent: on every state of the row it is the
+// figures' rowFigureContrast, which subpixel antialiasing cannot take
+// under 4.5:1 (at 4.5:1 the light hovered row drew its "1" at 3.86:1). At
+// rest and on a selected row it keeps the accent's saturation, so it reads
+// blue beside the grey number: held to the number's contrast there, the
+// light place took the number's luminance, and a dark selected row's
+// turned near white (#b0def6 beside #d1d6d3) on the row just marked. Under
+// the pointer it steps up as the number does and is never the weaker of
+// the two, on any selection tint the hover fades through. It keeps the
+// accent's hue throughout.
 void UiFoundationsTest::playNextPlaceReadsBesideTheRowNumber() {
     QFETCH(bool, dark);
     QFETCH(QString, plain);
     QFETCH(QString, hovered);
     QFETCH(QString, selected);
+    QFETCH(QString, selectedHovered);
     QQmlEngine engine;
     QString errorText;
     const std::unique_ptr<QObject> root =
@@ -1418,33 +1424,54 @@ void UiFoundationsTest::playNextPlaceReadsBesideTheRowNumber() {
     QList<State> states{{QStringLiteral("plain"), false, false, view},
                         {QStringLiteral("hovered"), false, true, hoveredRow},
                         {QStringLiteral("hovered in a dialog"), false, true, dialogHovered}};
+    // A selected row at rest, focused or not; under the pointer, on every
+    // tint its hover fades between, and held down.
+    for (const char *selection : {"selection", "selectionInactive"}) {
+        states.append({QLatin1String(selection), true, false, colorOf(tokens, selection)});
+    }
     for (const char *selection : {"selection", "selectionInactive", "selectionHovered", "selectionInactiveHovered",
                                   "selectionPressed"}) {
-        states.append({QLatin1String(selection), true, false, colorOf(tokens, selection)});
         states.append({QLatin1String(selection) + QStringLiteral(" hovered"), true, true, colorOf(tokens, selection)});
     }
     const double figureContrast = tokens->property("rowFigureContrast").toDouble();
-    const QColor link = colorOf(tokens, "link");
+    const QColor accent = colorOf(tokens, "accent");
     for (const State &state : states) {
         const QColor place = on("playNextOn", state.selected, state.hovered);
         const QColor number = on("textTertiaryOn", state.selected, state.hovered);
         const double placeContrast = contrastRatio(place, state.background);
         const double numberContrast = contrastRatio(number, state.background);
-        QVERIFY2(placeContrast >= figureContrast && placeContrast >= numberContrast,
-                 qPrintable(state.name + QStringLiteral(": ") + describeContrast(QStringLiteral("place"), place, state.background)
-                            + QStringLiteral(", ") + describeContrast(QStringLiteral("number"), number, state.background)));
-        // The accent's hue, moved in lightness only.
-        QVERIFY2(std::abs(place.hslHueF() - link.hslHueF()) <= 0.02,
-                 qPrintable(state.name + QStringLiteral(": ") + place.name() + QStringLiteral(" from ") + link.name()));
+        const QString described = state.name + QStringLiteral(": ")
+            + describeContrast(QStringLiteral("place"), place, state.background) + QStringLiteral(", ")
+            + describeContrast(QStringLiteral("number"), number, state.background);
+        QVERIFY2(placeContrast >= figureContrast, qPrintable(described));
+        if (state.hovered) {
+            QVERIFY2(placeContrast >= numberContrast, qPrintable(described));
+        } else {
+            // The accent's saturation, moved in lightness only.
+            QVERIFY2(std::abs(place.hslSaturationF() - accent.hslSaturationF()) <= 0.02,
+                     qPrintable(state.name + QStringLiteral(": ") + place.name() + QStringLiteral(" from ")
+                                + accent.name()));
+        }
+        // The accent's hue.
+        QVERIFY2(std::abs(place.hslHueF() - accent.hslHueF()) <= 0.02,
+                 qPrintable(state.name + QStringLiteral(": ") + place.name() + QStringLiteral(" from ") + accent.name()));
     }
     // The tokens as Breeze draws them.
     QCOMPARE(colorOf(tokens, "playNext").name(), plain);
     QCOMPARE(colorOf(tokens, "playNextHovered").name(), hovered);
     QCOMPARE(colorOf(tokens, "playNextSelected").name(), selected);
+    QCOMPARE(colorOf(tokens, "playNextSelectedHovered").name(), selectedHovered);
     // On dark, the view keeps the accent itself.
     if (dark) {
-        QVERIFY(sameColor(colorOf(tokens, "playNext"), link));
+        QVERIFY(sameColor(colorOf(tokens, "playNext"), accent));
     }
+    // A selected row's place reads blue, not as a second near-white or
+    // near-navy number: it keeps the accent's saturation, which the number
+    // beside it has little of.
+    const QColor selectedNumber = on("textTertiaryOn", true, false);
+    QVERIFY2(colorOf(tokens, "playNextSelected").hslSaturationF() - selectedNumber.hslSaturationF() >= 0.5,
+             qPrintable(colorOf(tokens, "playNextSelected").name() + QStringLiteral(" beside ")
+                        + selectedNumber.name()));
 }
 
 void UiFoundationsTest::rowBackgroundShowsEachState_data() {

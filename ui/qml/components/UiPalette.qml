@@ -208,23 +208,32 @@ QtObject {
     // lightness moved away from them until it reaches that.
     readonly property color link: root.readableOn(root.themeIsDark ? root.accent : root.focusRing,
                                                   [root.chrome, root.view], 4.5)
-    // The place of a queue row marked to play next: the link's accent, on
-    // the row's figures' ladder. It sits beside the row's number, a figure
-    // as small, so each state holds it to the figures' rowFigureContrast
-    // and to at least the number's own contrast there: at 4.5:1 the light
-    // hovered row drew its "1" at 3.86:1, and on dark a selected or
-    // hovered row's place read under the number beside it. Use
-    // playNextOn(selected, hovered). #3daee9 / #196790 on the view.
-    readonly property color playNext: root.readableBeside(root.link, root.textTertiary, [root.view],
-                                                          root.rowFigureContrast)
-    // On a hovered row, and on a dialog's hovered list row. #46b2ea /
-    // #165a7e.
+    // The place of a queue row marked to play next: the accent, at its own
+    // saturation, on the row's figures' ladder. It sits beside the row's
+    // number, a figure as small, so each state holds it to the figures'
+    // rowFigureContrast (at 4.5:1 the light hovered row drew its "1" at
+    // 3.86:1). At rest and on a selected row it keeps the accent's hue
+    // and saturation and no more than that contrast, so it reads blue
+    // beside the grey number: held to the number's own contrast as well,
+    // the light place took the number's luminance (#196790 beside
+    // #5b6475), and a dark selected row's turned near white (#b0def6
+    // beside #d1d6d3), on the row just marked. Use playNextOn(selected,
+    // hovered). #3daee9 / #126e9f on the view.
+    readonly property color playNext: root.readableOn(root.accent, [root.view], root.rowFigureContrast)
+    // On a hovered row, and on a dialog's hovered list row: no weaker
+    // than the number beside it, which steps up there too. #46b2ea /
+    // #0f5b83.
     readonly property color playNextHovered: root.readableBeside(root.playNext, root.textTertiaryHovered,
         [root.hoveredRow, ColorUtils.drawnOver(root.hover, root.view)], root.rowFigureContrast)
-    // On a selected row, the pointer over it or not, the list focused or
-    // not. #b0def6 / #134e6d.
-    readonly property color playNextSelected: root.readableBeside(root.link, root.textTertiarySelected,
-                                                                  root._selectedRows, root.rowFigureContrast)
+    // On a selected row, the list focused or not. #7dc9f0 / #0e557a.
+    readonly property color playNextSelected: root.readableOn(root.accent,
+        [root.selection, root.selectionInactive], root.rowFigureContrast)
+    // On a selected row under the pointer or held down: a step past the
+    // selected one, as the row's tint steps up, and no weaker than the
+    // number beside it on any selection tint, as the tint fades between
+    // them. #b0def6 / #0c4b6c.
+    readonly property color playNextSelectedHovered: root.readableBeside(root.accent, root.textTertiarySelected,
+        root._selectedRows, root.rowFigureContrast)
     // #ed5a6a / #c4293b: the theme's negative text, lightened on dark and
     // darkened on light for text contrast.
     readonly property color negative: root.themeIsDark
@@ -403,7 +412,8 @@ QtObject {
 
     // A place to play next steps up with the row's number beside it.
     function playNextOn(selected, hovered) {
-        return selected ? root.playNextSelected : (hovered ? root.playNextHovered : root.playNext)
+        return selected ? (hovered ? root.playNextSelectedHovered : root.playNextSelected)
+                        : (hovered ? root.playNextHovered : root.playNext)
     }
 
     // `base` with its saturation scaled by `saturationScale` and its HSL

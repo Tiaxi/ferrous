@@ -392,6 +392,9 @@ Components.SearchPalette {
                 place: resultRow.playNext
                 count: root.uiBridge.playNextCount || 0
                 selected: resultRow.selected
+                // On the hover tint, which a selected row's tint covers
+                // here.
+                hovered: resultRow.hovered && !resultRow.selected
                 x: root.sideInset
                 width: root.playNextLaneWidth
                 y: resultPlace.y + resultPlace.baselineOffset - baselineOffset

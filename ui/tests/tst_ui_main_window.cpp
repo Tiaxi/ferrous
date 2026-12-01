@@ -8246,7 +8246,9 @@ void UiMainWindowTest::queueRightPaddingIsTheLaneAndAnInset() {
 
 // A queue row's place to play next steps up with the number beside it: the
 // hovered row's token under the pointer (the plain one drew a light hovered
-// "1" at 3.86:1) and the selected row's on the selection.
+// "1" at 3.86:1), the selected row's on the selection, and a step past it
+// on a selected row under the pointer (one token for both, the selected
+// place turned near white on dark on the row just marked).
 void UiMainWindowTest::queuePlayNextPlaceStepsUpWithItsRow() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
@@ -8280,9 +8282,13 @@ void UiMainWindowTest::queuePlayNextPlaceStepsUpWithItsRow() {
     QVERIFY(controller != nullptr);
     QVERIFY(QMetaObject::invokeMethod(controller, "setSelectedIndices", Q_ARG(QVariant, QVariant(QVariantList{1}))));
     QTRY_COMPARE(colorOf(number), tokenHex(window, "textTertiarySelected"));
-    QCOMPARE(colorOf(place), tokenHex(window, "playNextSelected"));
+    QCOMPARE(colorOf(place), tokenHex(window, "playNextSelectedHovered"));
 
+    // Selected, the pointer gone: the selected row's own blue, not the
+    // near-white step it takes under the pointer.
     QTest::mouseMove(window, sceneRect(itemNamed(window->contentItem(), QStringLiteral("queueHeader"))).center().toPoint());
+    QTRY_COMPARE(colorOf(place), tokenHex(window, "playNextSelected"));
+    QVERIFY(tokenHex(window, "playNextSelected") != tokenHex(window, "playNextSelectedHovered"));
     QVERIFY(QMetaObject::invokeMethod(controller, "setSelectedIndices", Q_ARG(QVariant, QVariant(QVariantList{}))));
     QTRY_COMPARE(colorOf(place), tokenHex(window, "playNext"));
 }
