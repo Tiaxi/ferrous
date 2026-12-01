@@ -115,7 +115,7 @@ Dialog {
     readonly property real columnGap: 12
     // The lead column, where the rows' covers and glyphs are; the title
     // 12 px after it. A palette whose rows have a column before the lead,
-    // as Find in Queue's places, moves it right.
+    // as Find in Queue's places, may move it right.
     property real leadX: root.sideInset
     readonly property real titleX: root.leadX + root.leadSize + root.columnGap
     // The frame's own lead and text axis, the same in every palette

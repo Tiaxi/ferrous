@@ -266,6 +266,8 @@ private slots:
     void contextShowsWhyARowWasFoundAsGlobalSearchDoes();
     void rowTintsStayInsideThePalettesBorder();
     void propertiesShowsTheFoundRowsTrack();
+    void coversStartOnTheFrameAxis_data();
+    void coversStartOnTheFrameAxis();
     void scopeStandsBesideTheQuery();
 };
 
@@ -702,8 +704,11 @@ void QueueSearchTest::rowsReadAsTheQueuesWithTheMarkInFront() {
     QCOMPARE(mark->property("font").value<QFont>().weight(), QFont::DemiBold);
     QCOMPARE(mark->property("horizontalAlignment").toInt(), int(Qt::AlignRight));
     const QRectF palette = sceneRect(harness.dialog->property("contentItem").value<QQuickItem *>());
-    QCOMPARE(sceneRect(mark).left() - palette.left(), harness.dialog->property("sideInset").toReal());
+    // Before the place, inside the palette, and the cover on the frame's
+    // axis, under the query.
+    QVERIFY(sceneRect(mark).left() >= palette.left() + 4);
     QVERIFY(sceneRect(mark).right() < place.left());
+    QCOMPARE(tile.left(), sceneRect(harness.field()).left());
     // Nothing else in the row moved for the mark.
     QCOMPARE(rectOf(QStringLiteral("queueSearchResultPlace")), place);
     QCOMPARE(rectOf(QStringLiteral("queueSearchCoverPlaceholder")), tile);
@@ -930,6 +935,91 @@ void QueueSearchTest::propertiesShowsTheFoundRowsTrack() {
     QVERIFY(harness.takeCommands().isEmpty());
 }
 
+void QueueSearchTest::coversStartOnTheFrameAxis_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<int>("queueLength");
+    QTest::addColumn<int>("marked");
+    QTest::addColumn<bool>("onAxis");
+    QTest::newRow("10 pt, 3 tracks") << 0.0 << 3 << 1 << true;
+    QTest::newRow("10 pt, 150 tracks, 12 marked") << 0.0 << 150 << 12 << true;
+    QTest::newRow("10 pt, 1500 tracks") << 0.0 << 1500 << 2 << true;
+    QTest::newRow("10 pt, 15000 tracks") << 0.0 << 15000 << 2 << false;
+    QTest::newRow("24 pt, 50 tracks") << 24.0 << 50 << 2 << true;
+    QTest::newRow("24 pt, 500 tracks") << 24.0 << 500 << 2 << false;
+}
+
+// The covers start on the frame's axis, under the query, the no-results
+// message and the footer's first key, as global search's do, with the
+// mark and the place before them inside the palette (the covers stood
+// 4 px past the query at 10 pt, and the query over the places at 24 pt).
+// Their gaps narrow where the place is long, and only a place too long for
+// that moves the covers past the axis. The marks' lane holds the largest
+// mark, so a mark from the 10th on keeps its size.
+void QueueSearchTest::coversStartOnTheFrameAxis() {
+    QFETCH(qreal, pointSize);
+    QFETCH(int, queueLength);
+    QFETCH(int, marked);
+    QFETCH(bool, onAxis);
+    const QFont applicationFont = QGuiApplication::font();
+    const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
+    if (pointSize > 0) {
+        QFont large = applicationFont;
+        large.setPointSizeF(pointSize);
+        QGuiApplication::setFont(large);
+    }
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    QStringList titles;
+    for (int i = 0; i < queueLength; ++i) {
+        titles << QStringLiteral("Track %1").arg(i);
+    }
+    harness.queue.setRows(queueOf(titles));
+    harness.bridge->setProperty("queueLength", queueLength);
+    QVector<int> marks;
+    for (int i = 0; i < marked; ++i) {
+        marks << queueLength - 1 - i;
+    }
+    harness.queue.setPlayNext(marks);
+    harness.bridge->setProperty("playNextCount", marked);
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("track"), {0, queueLength - marked});
+    QTRY_COMPARE(harness.rows().size(), 2);
+    QQuickItem *row = harness.rows().last();
+    const auto rectOf = [row](const QString &name) {
+        const auto items = visibleNamed(row, name);
+        return items.isEmpty() ? QRectF() : sceneRect(items.first());
+    };
+    const QRectF frame = sceneRect(harness.item(QStringLiteral("queueSearchBackground")));
+    const QRectF inside = frame.adjusted(1, 1, -1, -1);
+    QQuickItem *markItem = visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).value(0);
+    QVERIFY(markItem != nullptr);
+    const QRectF mark = sceneRect(markItem);
+    const QRectF place = rectOf(QStringLiteral("queueSearchResultPlace"));
+    const QRectF tile = rectOf(QStringLiteral("queueSearchCoverPlaceholder"));
+    QVERIFY(!place.isNull() && !tile.isNull());
+    const qreal axis = sceneRect(harness.field()).left();
+    if (onAxis) {
+        QCOMPARE(tile.left(), axis);
+    } else {
+        QVERIFY2(tile.left() > axis, qPrintable(QStringLiteral("%1 vs %2").arg(tile.left()).arg(axis)));
+    }
+    // Inside the palette, in order, apart.
+    QVERIFY2(mark.left() >= inside.left() + 4, qPrintable(QString::number(mark.left() - inside.left())));
+    QVERIFY(mark.right() + 3 <= place.left());
+    QVERIFY(place.right() + 4 <= tile.left());
+    // The place whole in its column, and the mark whole in its lane, at
+    // its own size.
+    QQuickItem *placeItem = visibleNamed(row, QStringLiteral("queueSearchResultPlace")).first();
+    QVERIFY(placeItem->implicitWidth() <= placeItem->width() + 0.5);
+    const QFontMetricsF markMetrics(markItem->property("font").value<QFont>());
+    QCOMPARE(markItem->property("text").toString(), QString::number(marked));
+    QVERIFY2(markMetrics.horizontalAdvance(QString::number(marked)) <= markItem->width() + 0.5,
+             qPrintable(QStringLiteral("%1 in %2 px").arg(QString::number(marked)).arg(markItem->width())));
+    QCOMPARE(markItem->property("font").value<QFont>().pointSizeF(),
+             harness.dialog->property("uiPalette").value<QObject *>()->property("smallPointSize").toReal());
+}
+
 // "Queue" beside the query, in the small secondary text on the query's
 // baseline, says where the palette searches once the placeholder is gone.
 // It and the field's end keep their places as the clear button comes.
@@ -1019,6 +1109,8 @@ void QueueSearchTest::thePaletteHasGlobalSearchsFrame() {
     QVERIFY(!keys.isEmpty());
     QCOMPARE(sceneRect(keys.first()).left() - frame.left(), 52.0);
     QVERIFY(sceneRect(tiles.first()).left() > sceneRect(places.first()).right());
+    // The covers start under the query.
+    QCOMPARE(sceneRect(tiles.first()).left() - frame.left(), 52.0);
     QVERIFY(sceneRect(titles.first()).left() > sceneRect(harness.field()).left());
     harness.search(QStringLiteral("zzqx"), {});
     QQuickItem *noResults = nullptr;
