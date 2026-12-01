@@ -84,6 +84,7 @@ images. The round's packs of other scopes stay.
 tools/ui-capture/shoot_round.sh r1 --census                      # the seven census packs, one run: 4 min
 tools/ui-capture/shoot_round.sh r1 --focus-only dialogs          # one pack: 15 s (app-icon) to 2 min (whole-app)
 tools/ui-capture/shoot_round.sh r1 --focus-only viewers,dialogs  # several, one run
+tools/ui-capture/shoot_round.sh r1 --focus-only new-surfaces     # the four packs of the screens added since 0.4.0: 45 s
 tools/ui-capture/shoot_round.sh r1 --focus census                # the full capture and the census packs: 4.5 min
 ```
 
@@ -99,6 +100,16 @@ grades the whole app surface by surface:
 | `dialogs` | dialogs |
 | `viewers` | album art and visualization viewers |
 | `whole-app` | the app as one system: spacing, type, colour, states, motion, consistency, identity, KDE fit, accessibility |
+
+`new-surfaces` stands for the four scopes of the screens added since 0.4.0 (`focus.NEW_SURFACES`), each its own
+reviewer task:
+
+| Scope | Screens |
+| --- | --- |
+| `search-palettes` | Find in Queue; global search and Find in Queue in their shared frame |
+| `properties` | Properties of a track, an album, an artist and a library folder |
+| `configure-playback` | Configure › Playback (ReplayGain) and the status bar's ReplayGain readout |
+| `queue-marks` | the queue's play-next marks, its menus, selection and undo; View › Lock Panes; the crosshair in a pan; silence in the spectrogram |
 
 `app-icon` and `showcase` are scopes outside the census. `showcase` shoots the README's and AppStream's
 screenshots (`docs/assets/screenshots`): whole windows in both themes, from the showcase library (below). Its pack
@@ -163,7 +174,9 @@ Generated, never copied: `make_fixtures.py` (the main library: invented artists,
 tones and noise in FLAC, MP3 and Opus, mono to 7.1, up to 192 kHz, plain covers), `make_extra_fixtures.py` (a short
 track, a truncated FLAC, an untagged file), `make_cover_art.py` (generated landscape covers), `make_library2.py`
 (a second root), `make_broadband_fixtures.py` (bright, level-moving signals for the plot and meter),
-`make_standin_fixtures.py` (tracks without any art), `make_large_library.py` (320 invented artists for the
+`make_standin_fixtures.py` (tracks without any art), `make_replaygain_fixtures.py` (an invented album with ReplayGain
+tags, outside the library: track and album gains, a track gain alone, none, a gain the peak limits, and a track at a
+long nested path for Properties), `make_large_library.py` (320 invented artists for the
 density shots) and `make_showcase_fixtures.py` (the showcase library: hard links to the main library and one
 album of synthesized music with rich spectral content, chords, bass, drums and sweeps, for the showcase shots). `shoot_round.sh` runs each when its output is missing; delete `$SHOT_WORK/fixtures` to regenerate.
 

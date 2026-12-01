@@ -18,8 +18,9 @@ import os
 import time
 
 from driver import ICONPROBE
-from shotlib import FIND, KEY, LIB, LIB2, album_paths
+from shotlib import FIND, KEY, LIB, LIB2, QUEUE_ALBUMS, album_paths
 from colours import unique_colours
+import make_replaygain_fixtures as rg_fixtures
 from make_showcase_fixtures import ALBUM as SC_ALBUM, ALBUM_DIR as SC_ALBUM_DIR, ARTIST as SC_ARTIST, \
     ITUNES as SC_ITUNES, TRACKS as SC_TRACKS
 
@@ -60,6 +61,14 @@ SESSIONS = {
     "showcase": dict(db=False),
     # the fullscreen viewer at 1600x1000: KWin's output is the main window's size plus 400 px (kwin_output_size)
     "showcase-fs": dict(db=False, size=(1200, 600)),
+    # the surfaces added since 0.4.0 (the NEW_SURFACES scopes): Find in Queue, Properties, ReplayGain (Configure ›
+    # Playback and the status bar's readout), the queue's play-next marks; at 24 pt and in the narrow window
+    "palettes": dict(),
+    "properties": dict(),
+    "replaygain": dict(),
+    "marks": dict(),
+    "surfaces-24": dict(font_pt=24, suffix_extra="_font24"),
+    "surfaces-narrow": dict(size=(1000, 720)),
 }
 
 
@@ -2345,6 +2354,27 @@ EXPECT = {
     "viewer-spectrogram": "(function(){return viewerController.spectrogramViewerOpen===true||'the spectrogram viewer is not open'})()",
     "viewer-albumart": "(function(){return viewerController.albumArtViewerOpen===true||'the album art viewer is not open'})()",
     "playing": f"(function(){{{_ST}return st==='Playing'||'not playing: '+st}})()",
+    # the surfaces added since 0.4.0 (the NEW_SURFACES scopes)
+    "qsearch-open": "(function(){var d=queueSearchDialog;if(!d.visible)return 'Find in Queue is not open';"
+                    "return d.queryField.text===''||'the query is not empty: '+d.queryField.text})()",
+    "qsearch-results": "(function(){var d=queueSearchDialog;if(!d.visible)return 'Find in Queue is not open';"
+                       "if(d.searching)return 'still searching';return d.rowCount>0||'no result rows'})()",
+    "qsearch-none": "(function(){var d=queueSearchDialog;if(!d.visible)return 'Find in Queue is not open';"
+                    "return d.noResults===true||'not its no-results state (rows: '+d.rowCount+')'})()",
+    # the selected result is the one marked to play next as number ARG
+    "qsearch-marked": "(function(){var r=queueSearchDialog.selectedRow;if(!r)return 'no result selected';"
+                      "return (r.playNext||0)==={arg}||'the selected result plays next as '+(r.playNext||0)})()",
+    "marks": "(function(){var n=root.uiBridge.playNextCount;return n==={arg}||'rows marked to play next: '+n})()",
+    "shuffle": "(function(){return root.uiBridge.shuffleEnabled==={arg}||'shuffle is '+root.uiBridge.shuffleEnabled})()",
+    "no-queue-selection": "(function(){var n=queueController.selectedIndices.length;return n===0||n+' rows selected'})()",
+    "queue-selection": "(function(){var n=queueController.selectedIndices.length;return n==={arg}||n+' rows selected'})()",
+    "undo": "(function(){var b=root.uiBridge;return (b.queueUndoKind+'/'+b.queueRedoKind)==='{arg}'||"
+            "'undo/redo kinds: '+b.queueUndoKind+'/'+b.queueRedoKind})()",
+    # the gain ReplayGain applies to the playing track (a BinaryBridgeCodec::ReplayGainSource), and Auto's choice
+    "rg-source": f"(function(){{{_ST}if(st!=='Playing')return 'not playing: '+st;var v=Number(root.uiBridge.replayGainSource||0);"
+                 "return v==={arg}||'the gain source is '+v})()",
+    "rg-auto": "(function(){var v=Number(root.uiBridge.replayGainAuto||0);return v==={arg}||'Auto chose '+v})()",
+    "panes-locked": "(function(){return windowLayoutController.panesLocked==={arg}||'panes locked: '+windowLayoutController.panesLocked})()",
 }
 
 
@@ -2692,6 +2722,80 @@ def m_openprefs(r, arg):
     got = r.s.ev("preferencesDialog.pageIndex")
     if got is None or int(got) != idx:
         raise RuntimeError(f"openprefs: Configure shows page {got}, not {idx} ({titles[idx]})")
+    wait_pref_page(r, idx)
+
+
+# Configure's page `idx` as it shows: made (a page is made the first time it shows, measured until then: #893), and
+# its form laid out at the window's size, which stays the same over three polls (the window takes the made page's
+# sizes in place of its measure's). 'ok', or what is not yet so.
+PREF_PAGE_JS = ("(function(i){var s=[preferencesDialog.contentItem];while(s.length){var it=s.shift();if(!it)continue;"
+                "if(it.objectName==='preferencesPages'){var sl=it.pageSlots[i];if(!sl)return 'no page slot '+i;"
+                "if(!sl.made)return 'page '+i+' not made';var p=sl.item;if(!p)return 'page '+i+' has no item';"
+                "if(!p.visible||p.width<1||p.height<1||p.implicitHeight<1)return 'page '+i+' not laid out';"
+                "return 'ok '+Math.round(preferencesDialog.width)+'x'+Math.round(preferencesDialog.height)+' '"
+                "+Math.round(p.width)+'x'+Math.round(p.implicitHeight)}"
+                "var c=it.children;for(var k=0;k<c.length;k++)s.push(c[k])}return 'no pages'})")
+
+
+def _lib_row_js(spec, then):
+    """JS that finds the library row drawn in the view whose type and title are `spec` ("TYPE|TITLE": the row's
+    type, as rowType, and its title, name or artist) and evaluates `then` with it as `it`, or returns what rows
+    there are."""
+    kind, _, title = spec.partition("|")
+    return (f"(function(t,n){{{_ROWS}var m=rows.filter(function(r){{return r.rowTypeResolved===t&&"
+            "(r.rowTitle===n||r.nameResolved===n||r.artistResolved===n)});if(!m.length)return 'no '+t+' row '+n+' (rows: '+"
+            "rows.map(function(r){return r.rowTypeResolved+' '+r.rowTitle}).join(', ')+')';var it=m[0];"
+            f"{then}}})({json.dumps(kind)},{json.dumps(title)})")
+
+
+def m_librow(r, arg):
+    """librow TYPE|TITLE: a click on that library row (as drawn in the view: expand its parents first), which
+    selects it and gives the library the keyboard."""
+    got = r.s.ev(_lib_row_js(arg.strip(), "var p=it.mapToItem(null,0,0);return p.x+' '+p.y+' '+it.width+' '+it.height"))
+    try:
+        x, y, w, h = map(float, str(got).split())
+    except ValueError:
+        raise LookupError(f"librow {arg}: {got}") from None
+    r.s.click(x + w * 0.3, y + h / 2)
+    time.sleep(0.3)
+
+
+def m_props(r, arg):
+    """props lib TYPE|TITLE, props queue ROW (a row, or "last"): Properties for that library row or queue row, as
+    their menus' Properties item opens it (the controllers' showPropertiesForRow), and until it has read what it
+    shows and its window is up. Properties is a window of its own (DialogWindow), grabbed as the dialog."""
+    where, _, what = arg.strip().partition(" ")
+    if where == "lib":
+        got = r.s.ev(_lib_row_js(what, "libraryController.showPropertiesForRow(it.actionRowMap());return 'ok'"))
+    elif where == "queue":
+        row = "root.uiBridge.queueLength-1" if what == "last" else str(int(what))
+        got = r.s.ev(f"(function(){{queueController.showPropertiesForRow({row});return 'ok'}})()")
+    else:
+        raise ValueError(f"props: no source {where}")
+    if got != "ok":
+        raise LookupError(f"props {arg}: {got}")
+    if not r.s.a.wait_for("propertiesDialog.visible && !root.propertiesApi.loading && root.propertiesApi.kind !== ''",
+                          timeout=10):
+        raise RuntimeError(f"props {arg}: Properties did not open with what it shows")
+    if not r.s.dialog_window(timeout=3):
+        raise RuntimeError(f"props {arg}: no Properties window shown")
+    time.sleep(0.3)  # (mapped, activated and drawn by KWin)
+
+
+def wait_pref_page(r, idx, timeout=4.0):
+    """Until Configure's page `idx` is made and laid out (PREF_PAGE_JS) at sizes that hold still, or the state
+    fails: a grab before that showed a page half made, or the window at its measure's size."""
+    end, last, same = time.time() + timeout, None, 0
+    while True:
+        got = str(r.s.ev(f"{PREF_PAGE_JS}({idx})"))
+        same = same + 1 if got.startswith("ok") and got == last else 0
+        if same >= 2:
+            time.sleep(0.15)  # (the frame with those sizes drawn)
+            return
+        if time.time() > end:
+            raise RuntimeError(f"openprefs: Configure's page {idx} is not settled: {got}")
+        last = got
+        time.sleep(0.1)
 
 
 # Icon comparisons against icon trees outside the source (all optional; none by default):
@@ -5702,7 +5806,7 @@ def m_ring_progression(r, arg):
                                "right end at 1x, the indicator (glyph and bar) at 6x (states injected)"))
 
 
-MACROS = dict(dialogmenu=m_dialogmenu, onetoone=m_onetoone, edge4x=m_edge4x, crop11=m_crop11, artqueue=m_artqueue, platehover=m_platehover, kwinprobe=m_kwinprobe, treekeys=m_treekeys, glyphline=m_glyphline, searchfield=m_searchfield, largelib=m_largelib, inwindow=m_inwindow, rollprobe=m_rollprobe, floorprobe=m_floorprobe, appicon5=m_appicon5, appicon6=m_appicon6, appicon7=m_appicon7, appicon8=m_appicon8, appicon9=m_appicon9, appicon10=m_appicon10, appicon11=m_appicon11, appicon4=m_appicon4, appicon3=m_appicon3, appicon2=m_appicon2, appicon=m_appicon, motif=m_motif, firstrunview=m_firstrunview, lanesrest=m_lanesrest, platesizes=m_platesizes, meterprobe=m_meterprobe, cardgeom=m_cardgeom, titlelines=m_titlelines, statusjumps=m_statusjumps, queuefocus=m_queuefocus, queuenow=m_queuenow, queuegeom=m_queuegeom, unreadable=m_unreadable, fsitem=m_fsitem, screenfacts=m_screenfacts, itunesfail=m_itunesfail, notefact=m_notefact, platefact=m_platefact, fillfact=m_fillfact, lastfmaccount=m_lastfmaccount, tagsavefail=m_tagsavefail, renamebatch=m_renamebatch, quitwait=m_quitwait, dlgtab=m_dlgtab, dlgfacts=m_dlgfacts, itunesapply=m_itunesapply, infoedge=m_infoedge, markprobe=m_markprobe, restprobe=m_restprobe, switchstates=m_switchstates, rowdetail=m_rowdetail, dialogwalk=m_dialogwalk, checkann=m_checkann, launch_focus=m_launch_focus, closeups=m_closeups, ring_progression=m_ring_progression, opendialog=m_opendialog, openprefs=m_openprefs, icons_ab=m_icons_ab, measure=m_measure, measure_na=m_measure_na, fakebridge=m_fakebridge, lastfm=m_lastfm, itunes=m_itunes, open_child=m_open_child, open_named=m_open_named,
+MACROS = dict(dialogmenu=m_dialogmenu, onetoone=m_onetoone, edge4x=m_edge4x, crop11=m_crop11, artqueue=m_artqueue, platehover=m_platehover, kwinprobe=m_kwinprobe, treekeys=m_treekeys, glyphline=m_glyphline, searchfield=m_searchfield, largelib=m_largelib, inwindow=m_inwindow, rollprobe=m_rollprobe, floorprobe=m_floorprobe, appicon5=m_appicon5, appicon6=m_appicon6, appicon7=m_appicon7, appicon8=m_appicon8, appicon9=m_appicon9, appicon10=m_appicon10, appicon11=m_appicon11, appicon4=m_appicon4, appicon3=m_appicon3, appicon2=m_appicon2, appicon=m_appicon, motif=m_motif, firstrunview=m_firstrunview, lanesrest=m_lanesrest, platesizes=m_platesizes, meterprobe=m_meterprobe, cardgeom=m_cardgeom, titlelines=m_titlelines, statusjumps=m_statusjumps, queuefocus=m_queuefocus, queuenow=m_queuenow, queuegeom=m_queuegeom, unreadable=m_unreadable, fsitem=m_fsitem, screenfacts=m_screenfacts, itunesfail=m_itunesfail, notefact=m_notefact, platefact=m_platefact, fillfact=m_fillfact, lastfmaccount=m_lastfmaccount, tagsavefail=m_tagsavefail, renamebatch=m_renamebatch, quitwait=m_quitwait, dlgtab=m_dlgtab, dlgfacts=m_dlgfacts, itunesapply=m_itunesapply, infoedge=m_infoedge, markprobe=m_markprobe, restprobe=m_restprobe, switchstates=m_switchstates, rowdetail=m_rowdetail, dialogwalk=m_dialogwalk, checkann=m_checkann, launch_focus=m_launch_focus, closeups=m_closeups, ring_progression=m_ring_progression, opendialog=m_opendialog, openprefs=m_openprefs, icons_ab=m_icons_ab, measure=m_measure, measure_na=m_measure_na, fakebridge=m_fakebridge, lastfm=m_lastfm, itunes=m_itunes, open_child=m_open_child, open_named=m_open_named, librow=m_librow, props=m_props,
               tagedit=m_tagedit, tab=m_tab, icons=m_icons)
 
 # The input-latency baseline: its rectangle's name (the strips' crop) and its scripts.
@@ -5804,10 +5908,11 @@ def _pref_pages():
     reorganised dialog (Library, Visualization, General, Last.fm). Without a source (pack.py), a fixed list."""
     src = os.environ.get("SHOT_SRC", "")
     if not src:
-        titles = ["Library", "Visualization", "General", "Last.fm"]
+        titles = ["Library", "Visualization", "General", "Playback", "Last.fm"]
     else:
         q = os.path.join(src, "ui/qml/dialogs/PreferencesDialog.qml")
-        txt = open(q, encoding="utf-8").read()
+        with open(q, encoding="utf-8") as f:
+            txt = f.read()
         titles = re.findall(r'title:\s*I18n\.i18nc\("@title:tab preferences page",\s*"([^"]+)"\)', txt)
         if not titles:  # loudly: never states for pages the dialog does not have
             raise RuntimeError(f"no Configure pages found in {q}")
@@ -7219,6 +7324,18 @@ _DIALOG_EXPECT = {
     "itunes-error": ("Replace", "search iTunes"),  # (the app's failed state, "Couldn’t search iTunes")
     "showcase-edit-tags": ("Edit Tags", "files selected"),
     "showcase-itunes": ("Replace from iTunes", SC_ALBUM + " (Deluxe Edition)"),
+    # the surfaces added since 0.4.0
+    # (the kind of item under its name: the rest of a long one is scrolled out of view)
+    "properties-track": ("Properties for Moth Copper", "Track"),
+    "properties-track-folder-hover": ("Properties for Moth Copper", "Track"),
+    "properties-album": ("Properties for Afterimage", "Album"),
+    "properties-artist": ("Properties for Lumen Drift", "Artist"),
+    "properties-library-folder": ("Properties for Fixtures", "Library folder"),
+    "properties-long-path": ("Properties for Far Shore (Alternate Mix)", "Track"),
+    "properties-long-path-end": ("Properties for Far Shore (Alternate Mix)", "Track gain:"),
+    "preferences-playback-off": ("Configure", "Plays tracks at a similar loudness"),
+    "preferences-playback-album": ("Configure", "Plays tracks at a similar loudness"),
+    "preferences-playback-mode-list": ("Configure", "Plays tracks at a similar loudness"),
 }
 DIALOG_EXPECT = dict(_DIALOG_EXPECT, **{k + "-default-focus": v for k, v in _DIALOG_EXPECT.items()})
 # The core set, in order: about 20 images every reviewer views (their context holds no more). ("sheet", group,
@@ -7906,6 +8023,266 @@ STATES += [
      "js root.uiBridge.setViewerFullscreenMode(1) | js root.uiBridge.setShowFullscreenTitleStrip(true) | "
      "js viewerController.openSpectrogramViewer() | settle 1 | ready 3 | window spectrogramFullscreenWindow | wait 0.6",
      "Showcase: the spectrogram's fullscreen viewer (1600x1000) with its title strip"),
+]
+
+# The surfaces added since 0.4.0 (focus.NEW_SURFACES): Find in Queue (#821, #831) in the search palette's shared frame
+# (#826), Properties (#838, #840), ReplayGain in Configure › Playback and the status bar (#807, #811), the queue's
+# play-next marks (#816), the queue menu's Move wording (#845), clearing the queue's selection (#843), several steps
+# of undo and redo (#827), View › Lock Panes (#878), the crosshair's level hair in a pan (#885) and the spectrogram's
+# silence (#872). Whole-window grabs (a dialog: its window); the focus sheets crop them.
+RG_DIR = os.path.join(os.path.dirname(LIB), "replaygain")
+RG = [rg_fixtures.path_of(RG_DIR, i) for i in range(len(rg_fixtures.TRACKS))]
+_QS_OPEN = "js queueSearchDialog.openPalette() | settle 0.9"
+# "signal": four results in the 50-row queue (titles in four albums), the first selected
+_QS_TYPE = "type signal | until queueSearchDialog.rowCount > 0 && !queueSearchDialog.searching | wait 0.5 | expect qsearch-results"
+_SMALL_HOURS = album_paths("The Quiet Meridian/*Small Hours")
+_AFTERIMAGE = album_paths("Lumen Drift/*Afterimage")
+# the library opened to a track of Afterimage (in the queue: its Properties name the queue's row)
+_LIB_TO_TRACK = "macro librow artist|Lumen Drift | key Right | wait 0.4 | macro librow album|Afterimage | key Right | wait 0.4"
+_SEAM = "seamHandle"
+# Properties scrolled to its end (its ScrollView's flickable)
+_PROPS_END = ("(function(){var s=[propertiesDialog.contentItem];while(s.length){var it=s.shift();if(!it)continue;"
+              "if(it.objectName==='propertiesScroll'){var f=it.contentItem;f.contentY=Math.max(0,f.contentHeight-f.height);"
+              "return f.contentY>0}var c=it.children;for(var i=0;i<c.length;i++)s.push(c[i])}return false})()")
+_QLEN = len(album_paths(*QUEUE_ALBUMS))  # (the `queue` step's 50 rows)
+
+
+def _rg_mode(mode, source, row=0, extra=""):
+    """ReplayGain set to `mode` (0 Off, 1 Track, 2 Album, 3 Auto) as Configure applies it, and queue row `row`
+    started again (the gain of a stream is taken at its start), until the status bar's readout has gain source
+    `source`."""
+    return (f"js root.uiBridge.setReplayGainMode({mode}) | {extra}js root.uiBridge.playAt({row}) | "
+            f"until root.uiBridge.playbackState === 'Playing' && Number(root.uiBridge.replayGainSource || 0) === {source} | "
+            f"ready 4 | unfocus | wait 0.4 | away | expect rg-source:{source}")
+
+
+STATES += [
+    # ---- Find in Queue (Edit › Find in Queue, Ctrl+J), the 50-row queue, row 1 playing
+    ("palettes", "_", "_play", "queue | play Small_Hours 30 2 | unfocus | away", ""),
+    ("palettes", "search", "queue-empty", f"away | {_QS_OPEN} | expect qsearch-open",
+     "Find in Queue (Ctrl+J) open over the 50-row queue, empty query: the field, its placeholder, the footer's keys"),
+    ("palettes", "search", "queue-help-hover", "hover queueSearchHelpButton 1.3",
+     "Find in Queue: the help button hovered, its tooltip"),
+    ("palettes", "search", "queue-results", f"away | {_QS_TYPE}",
+     "Find in Queue: “signal” typed: the queue's rows that match, in queue order, each with its place in the "
+     "queue; the first selected; the footer's keys for it"),
+    ("palettes", "search", "queue-selected", "key Down | key Down | wait 0.4",
+     "Find in Queue: the third result selected with Down"),
+    ("palettes", "search", "queue-play-next", "key Return shift | until root.uiBridge.playNextCount === 1 | wait 0.5 | "
+     "expect qsearch-marked:1",
+     "Find in Queue: Shift+Enter on the selected result: marked to play next (its place among the marks, 1, in the "
+     "accent); the footer now offers Don’t Play Next; the palette stays open"),
+    ("palettes", "search", "queue-play-next-two", "key Up | key Return shift | until root.uiBridge.playNextCount === 2 | "
+     "wait 0.5 | expect qsearch-marked:2",
+     "Find in Queue: the result above marked too: 1 and 2 in the order they were marked"),
+    ("palettes", "search", "queue-result-hover", "hover queueSearchResultRow#3@0.3,0.5 0.8",
+     "Find in Queue: the pointer over the fourth result (the selection stays on the second)"),
+    ("palettes", "menu", "context-queue-search-result", "away | rclick queueSearchResultTitle#2",
+     "Find in Queue: a marked result's context menu (right click): Play, Don’t Play Next, Show in Queue, "
+     "Properties"),
+    ("palettes", "search", "queue-no-results", "esc 1 | away | " + " | ".join(["key Backspace"] * 6) + " | type zzqx | "
+     "until queueSearchDialog.noResults | wait 0.4 | expect qsearch-none", "Find in Queue: “zzqx”: no results"),
+    ("palettes", "_", "_close", "esc | away", ""),
+    # the queue behind it after the palette closed: the two rows marked from it (rows 14 and 24: scrolled to them)
+    ("palettes", "main", "queue-marked-from-search", f"js {FIND}('playlistView').positionViewAtIndex(22, 1) | "
+     "wait 0.4 | away | expect marks:2", "The queue after Find in Queue closed: the two rows marked from it, 1 and 2"),
+
+    # ---- Properties (a track's, an album's, an artist's, a library folder's; from their menus), paused
+    ("properties", "_", "_play", "queue | play Small_Hours 30 2 | js root.uiBridge.pause() | unfocus | away", ""),
+    ("properties", "main", "library-to-track", f"{_LIB_TO_TRACK} | macro librow track|Moth Copper | away",
+     "The main window Properties opens from: the library opened to Moth Copper, its row selected"),
+    ("properties", "dialog", "properties-track", "macro props lib track|Moth Copper | away",
+     "Properties of a library track (Moth Copper, also row 9 of the queue): file, audio, tags, ReplayGain, art, "
+     "library and queue; Open Containing Folder in the footer"),
+    ("properties", "dialog", "properties-track-folder-hover", "hover propertiesOpenFolderButton 0.8",
+     "Properties of a track: the footer's Open Containing Folder hovered"),
+    ("properties", "dialog", "properties-album", "esc | away | macro props lib album|Afterimage | away",
+     "Properties of an album (Afterimage): its folder, tracks, year, totals, files and album gain"),
+    ("properties", "dialog", "properties-artist", "esc | away | macro props lib artist|Lumen Drift | away",
+     "Properties of an artist (Lumen Drift)"),
+    ("properties", "_", "_roots", f"esc | away | js root.uiBridge.addLibraryRoot('{LIB2}', 'Second Shelf') | "
+     "until (root.uiBridge.libraryRootEntries || []).length === 2 && !root.uiBridge.libraryScanInProgress | wait 0.6", ""),
+    ("properties", "dialog", "properties-library-folder", f"away | js libraryController.collapseAll() | "
+     f"js {FIND}('libraryView').positionViewAtBeginning() | wait 0.4 | macro props lib root|Fixtures | away",
+     "Properties of a library folder (Fixtures, one of two): its contents, totals, files and last scan"),
+    ("properties", "_", "_long", "esc | away | js root.uiBridge.appendPaths(" + json.dumps([RG[4]]) + ") | "
+     f"until root.uiBridge.queueLength === {_QLEN + 1}", ""),
+    ("properties", "dialog", "properties-long-path", "macro props queue last | away",
+     "Properties of a track outside the library at a long path (two nested folders with long names), with "
+     "ReplayGain tags, from the queue's last row: the Location row wraps"),
+    ("properties", "dialog", "properties-long-path-end", f"js {_PROPS_END} | wait 0.5",
+     "The same scrolled to its end: ReplayGain (its track and album gains and peaks), Embedded Art, Library and Queue"),
+    ("properties", "_", "_close", "esc | away", ""),
+
+    # ---- ReplayGain: Configure › Playback in its modes, and the status bar's readout of the applied gain
+    ("replaygain", "_", "_load", "js root.uiBridge.setShuffleEnabled(false) | js root.uiBridge.replaceWithPaths("
+     + json.dumps(RG[:4]) + ") | until root.uiBridge.queueLength === 4 | " + _rg_mode(0, 0), ""),
+    ("replaygain", "statusbar", "replaygain-off", "away",
+     "Status bar with ReplayGain Off (the default), playing a track with gain tags: the format alone"),
+    ("replaygain", "dialog", "preferences-playback-off", "macro openprefs Playback | away",
+     "Configure › Playback with ReplayGain Off: the preamp, untagged gain and where the gain shows disabled"),
+    ("replaygain", "statusbar", "replaygain-track", "esc | " + _rg_mode(1, 1),
+     "Status bar, ReplayGain Track gain: the applied gain after the format (Low Tide: track gain −6.2 dB)"),
+    ("replaygain", "statusbar", "replaygain-track-tooltip", "hover statusBarFormat 1.4",
+     "Status bar, Track gain: the format hovered, its tooltip (the gain, how it was chosen)"),
+    ("replaygain", "statusbar", "replaygain-album", "away | " + _rg_mode(2, 2),
+     "Status bar, ReplayGain Album gain: Low Tide at the album's gain (−4.8 dB)"),
+    ("replaygain", "statusbar", "replaygain-album-tooltip", "hover statusBarFormat 1.4",
+     "Status bar, Album gain: the format's tooltip"),
+    ("replaygain", "dialog", "preferences-playback-album", "away | macro openprefs Playback | away",
+     "Configure › Playback with ReplayGain Album gain: the controls under it enabled"),
+    ("replaygain", "dialog", "preferences-playback-mode-list", "click replayGainModeComboBox | wait 0.8",
+     "Configure › Playback: the ReplayGain list open (Off, Track gain, Album gain, Auto)"),
+    ("replaygain", "_", "_prefs-close", "esc 2 | away", ""),
+    ("replaygain", "statusbar", "replaygain-album-fallback-tooltip", "away | " + _rg_mode(2, 3, row=2) + " | hover statusBarFormat 1.4",
+     "Status bar, Album gain, a track with a track gain alone (Slack Water): its tooltip says it fell back"),
+    ("replaygain", "statusbar", "replaygain-untagged-tooltip", "away | " + _rg_mode(2, 4, row=3) + " | hover statusBarFormat 1.4",
+     "Status bar, Album gain, a track without gain tags (Untagged Swell): the untagged gain, its tooltip"),
+    # Auto: album gain for a track played from the queue, track gain for one shuffle picks (the queue of two tracks
+    # of the album, so that shuffle's pick has both gains)
+    ("replaygain", "_", "_auto-queue", "away | js root.uiBridge.replaceWithPaths(" + json.dumps(RG[:2]) + ") | "
+     "until root.uiBridge.queueLength === 2", ""),
+    ("replaygain", "statusbar", "replaygain-auto-album-tooltip", _rg_mode(3, 2) + " | expect rg-auto:2 | hover statusBarFormat 1.4",
+     "Status bar, ReplayGain Auto, shuffle off: album gain, its tooltip says why"),
+    ("replaygain", "statusbar", "replaygain-auto-shuffle-tooltip", "away | js root.uiBridge.setShuffleEnabled(true) | "
+     "until root.uiBridge.shuffleEnabled | js root.uiBridge.next() | "
+     "until root.uiBridge.playbackState === 'Playing' && Number(root.uiBridge.replayGainAuto || 0) === 1 | wait 0.6 | "
+     "expect rg-source:1 | hover statusBarFormat 1.4",
+     "Status bar, ReplayGain Auto, shuffle on: the track shuffle picked plays at its track gain; its tooltip"),
+    # a positive gain held down by the track's peak
+    ("replaygain", "_", "_limited", "away | js root.uiBridge.setShuffleEnabled(false) | js root.uiBridge.replaceWithPaths("
+     + json.dumps([RG[4]]) + ") | until root.uiBridge.queueLength === 1", ""),
+    ("replaygain", "statusbar", "replaygain-limited-tooltip", _rg_mode(1, 1) + " | hover statusBarFormat 1.4",
+     "Status bar, Track gain +5 dB on a track whose peak allows less: the tooltip says the peak limited it"),
+    ("replaygain", "statusbar", "replaygain-tooltip-only", "away | js root.uiBridge.setShowReplayGainInStatusBar(false) | "
+     "wait 0.5 | hover statusBarFormat 1.4",
+     "Status bar with the applied gain shown only in the tooltip (Configure: Show the applied gain): the format alone, "
+     "the gain in its tooltip"),
+    ("replaygain", "_", "_rg-reset", "away | js root.uiBridge.setShowReplayGainInStatusBar(true) | js root.uiBridge.setReplayGainMode(0)", ""),
+
+    # ---- the queue's play-next marks, its menu, its selection, undo and redo; View › Lock Panes; the plot
+    ("marks", "_", "_play", "js root.uiBridge.setShuffleEnabled(false) | queue | play Small_Hours 30 2 | unfocus | away", ""),
+    ("marks", "queue", "marks", "js root.uiBridge.togglePlayNext([4]) | js root.uiBridge.togglePlayNext([2]) | "
+     "js root.uiBridge.togglePlayNext([6]) | until root.uiBridge.playNextCount === 3 | wait 0.5 | away | "
+     "expect shuffle:false | expect marks:3",
+     "Queue, shuffle off: rows 5, 3 and 7 marked to play next, in that order: 1, 2 and 3 in the accent in the state "
+     "column; row 1 plays"),
+    ("marks", "main", "marks-shuffle", "js root.uiBridge.setShuffleEnabled(true) | until root.uiBridge.shuffleEnabled | "
+     "wait 0.6 | away | expect marks:3",
+     "The whole window, shuffle on: the marks stay, in their order (marked rows play first, in it)"),
+    ("marks", "queue", "marks-playing-row", "js root.uiBridge.togglePlayNext([0]) | until root.uiBridge.playNextCount === 4 | "
+     "wait 0.5 | away", "Queue, shuffle on: the playing row marked to play again: its play mark, then its place (4)"),
+    ("marks", "queue", "marks-selected", f"click {QRow}@0.3,2.5 | wait 0.4 | away",
+     "Queue: a marked row selected (row 3, number 2)"),
+    ("marks", "queue", "marks-hover", f"hover {QRow}@0.3,4.5 0.6",
+     "Queue: a marked row hovered (row 5, number 1), row 3 still selected"),
+    ("marks", "menu", "context-queue-marked", "away | key Menu | settle 0.8",
+     "Queue menu on a marked row (Menu key): Don’t Play Next"),
+    ("marks", "menu", "edit-marks", "esc | away | menu 1", "Edit menu with rows marked: Clear Play Next"),
+    ("marks", "_", "_marks-off", "esc | js root.uiBridge.clearPlayNext() | js root.uiBridge.setShuffleEnabled(false) | "
+     "js queueController.clearSelection() | until root.uiBridge.playNextCount === 0 | away", ""),
+    # the queue menu's Move items name what they move, and are enabled only when they can (#845)
+    ("marks", "menu", "context-queue-move-one", f"click {QRow}@0.3,4.5 | away | key Menu | settle 0.8",
+     "Queue menu on one row (row 5): Move Up, Move Down"),
+    ("marks", "menu", "context-queue-move-three", f"esc | click {QRow}@0.3,4.5 | key Down shift | key Down shift | "
+     "wait 0.3 | away | key Menu | settle 0.8", "Queue menu on three selected rows (5-7): Move 3 Tracks Up, Move 3 Tracks Down"),
+    ("marks", "menu", "context-queue-move-last", f"esc | js {FIND}('playlistView').positionViewAtEnd() | wait 0.4 | "
+     f"js queueController.clearSelection() | click {QRow}#0@0.3,0.5 | key End | wait 0.4 | away | key Menu | settle 0.8",
+     "Queue menu on the last row (End): Move Down disabled"),
+    # several steps of undo and redo (#827): a short queue replaced in, a row removed, a row moved, an album added
+    ("marks", "_", "_undo-steps", "esc | js queueController.clearSelection() | js root.uiBridge.replaceWithPaths("
+     + json.dumps(_SMALL_HOURS) + f") | until root.uiBridge.queueLength === {len(_SMALL_HOURS)} | wait 0.4 | "
+     f"js {FIND}('playlistView').positionViewAtBeginning() | click {QRow}@0.3,3.5 | key Delete | "
+     f"until root.uiBridge.queueLength === {len(_SMALL_HOURS) - 1} | click {QRow}@0.3,1.5 | "
+     "js moveTrackDownAction.trigger() | wait 0.4 | js root.uiBridge.appendPaths(" + json.dumps(_AFTERIMAGE) + ") | "
+     f"until root.uiBridge.queueLength === {len(_SMALL_HOURS) - 1 + len(_AFTERIMAGE)} | wait 0.4 | "
+     "js queueController.clearSelection() | away | expect undo:5/0", ""),
+    ("marks", "menu", "edit-undo-add", "menu 1", "Edit menu after a replace, a removal, a move and an add: Undo Add to Queue"),
+    ("marks", "menu", "edit-undo-twice", "esc | js undoQueueChangeAction.trigger() | wait 0.4 | "
+     "js undoQueueChangeAction.trigger() | wait 0.4 | away | expect undo:2/4 | menu 1",
+     "Edit menu after two undos: Undo Remove from Queue, Redo Move in Queue"),
+    ("marks", "menu", "edit-redo-once", "esc | js redoQueueChangeAction.trigger() | wait 0.4 | away | expect undo:4/5 | menu 1",
+     "Edit menu after one redo: Undo Move in Queue, Redo Add to Queue"),
+    # the selection cleared with a click on the queue's empty space, and with Esc (#843): the short queue
+    ("marks", "queue", "selection-before-clear", f"esc | js root.uiBridge.replaceWithPaths({json.dumps(_SMALL_HOURS)}) | "
+     f"until root.uiBridge.queueLength === {len(_SMALL_HOURS)} | wait 0.4 | click {QRow}@0.3,2.5 | key Down shift | "
+     "wait 0.3 | away | expect queue-selection:2", "The short queue (8 rows), rows 3-4 selected"),
+    ("marks", "queue", "selection-cleared-click", "click playlistView@0.5,0.92 | wait 0.4 | away | expect no-queue-selection",
+     "The same after a click on the queue's empty space under its rows: nothing selected"),
+    ("marks", "_", "_reselect", f"click {QRow}@0.3,2.5 | key Down shift | wait 0.3 | away | expect queue-selection:2", ""),
+    ("marks", "queue", "selection-cleared-esc", "esc | wait 0.4 | away | expect no-queue-selection",
+     "The same after Esc in the queue: nothing selected"),
+    # View › Lock Panes (#878): off, a seam held down (it takes the focus colour); on, the same press finds no seam
+    ("marks", "menu", "view-lock-panes-off", "away | menu 2", "View menu: Lock Panes off (the default)"),
+    ("marks", "main", "seam-pressed-unlocked", f"esc | away | press {_SEAM}#0 | wait 0.4",
+     "Lock Panes off: the seam left of the queue held down with the pointer: drawn in the focus colour"),
+    ("marks", "_", "_seam-release", f"release {_SEAM}#0 | wait 0.3 | away", ""),
+    ("marks", "menu", "view-lock-panes-on", "js lockPanesAction.trigger() | until windowLayoutController.panesLocked | "
+     "away | menu 2 | expect panes-locked:true", "View menu: Lock Panes on"),
+    ("marks", "main", "seam-pressed-locked", f"esc | away | press {_SEAM}#0 | wait 0.4 | expect panes-locked:true",
+     "Lock Panes on: the same press on the seam: no handle there, the seam stays as it is"),
+    ("marks", "_", "_unlock", f"release {_SEAM}#0 | wait 0.3 | js lockPanesAction.trigger() | "
+     "until !windowLayoutController.panesLocked | away", ""),
+    # the crosshair during a middle-drag pan (#885): its level hair and readout fade out, the time stays
+    ("marks", "_", "_pan-setup", f"play Small_Hours 60 2 | js viewerController.setVisualizationMode(1) | ready 3 | "
+     f"wheel {_VW}@0.5,0.4 120 6 | wait 1.0", ""),
+    ("marks", "plot", "crosshair-waveform", f"hover {_VW}@0.6,0.35 0.8",
+     "The zoomed waveform, the pointer resting on it: the crosshair's time line, level hair and readouts"),
+    ("marks", "plot", "crosshair-waveform-mid-pan", f"mpress {_VW}@0.6,0.35 | wait 0.12 | "
+     + " | ".join(f"mdmove {_VW}@{0.6 - 0.02 * k:.2f},0.35 0.05" for k in range(1, 6)) + " | wait 0.5",
+     "The same in a middle-drag pan, the button still held: the level hair and its readout faded out, the time stays"),
+    ("marks", "plot", "crosshair-waveform-after-pan", f"mrelease {_VW}@0.5,0.35 | wait 0.6",
+     "The same after the release: the level hair and readout back"),
+    ("marks", "_", "_pan-spectrogram", "key F | js resetZoomAction.trigger() | js viewerController.setVisualizationMode(0) | "
+     f"ready 3 | wheel {_VS}@0.5,0.4 120 6 | wait 1.2 | hover {_VS}@0.6,0.35 0.8", ""),
+    ("marks", "plot", "crosshair-spectrogram-mid-pan", f"mpress {_VS}@0.6,0.35 | wait 0.12 | "
+     + " | ".join(f"mdmove {_VS}@{0.6 - 0.02 * k:.2f},0.35 0.05" for k in range(1, 6)) + " | wait 0.5",
+     "The zoomed spectrogram in a middle-drag pan, the button held: the frequency hair and readout faded out, the "
+     "time stays"),
+    ("marks", "_", "_pan-end", f"mrelease {_VS}@0.5,0.35 | wait 0.4 | key F | js resetZoomAction.trigger() | away", ""),
+    # the spectrogram's silence (#872): digital silence inside a track drawn in the pane's floor colour
+    ("marks", "plot", "silence-floor", "js root.uiBridge.replaceWithPaths(" + json.dumps([BB_TST]) + ") | "
+     "until root.uiBridge.queueLength === 1 | js root.uiBridge.setSpectrogramDisplayMode(1) | js root.uiBridge.playAt(0) | "
+     "until root.uiBridge.playbackState === 'Playing' | js root.uiBridge.seek(9) | ready 4 | wait 1.0 | "
+     "js root.uiBridge.pause() | wait 0.6 | away",
+     "The spectrogram of a 12 s track (4 s of tone, 4 s of digital silence, 4 s of tone), paused near its end: the "
+     "silence between the tone's two ends drawn in the pane's floor colour"),
+
+    # ---- 24 pt (1600x1000): Find in Queue, the marks, Properties, Configure › Playback, the readout
+    ("surfaces-24", "_", "_play", "js root.uiBridge.setShuffleEnabled(false) | queue | play Small_Hours 30 2 | unfocus | away", ""),
+    ("surfaces-24", "search", "queue-results", f"{_QS_OPEN} | {_QS_TYPE}", "24 pt: Find in Queue, “signal”"),
+    ("surfaces-24", "search", "queue-play-next", "key Down | key Return shift | until root.uiBridge.playNextCount === 1 | "
+     "wait 0.5 | expect qsearch-marked:1", "24 pt: Find in Queue, the second result marked to play next"),
+    ("surfaces-24", "_", "_close", "esc | js root.uiBridge.clearPlayNext() | away", ""),
+    ("surfaces-24", "queue", "marks", "js root.uiBridge.togglePlayNext([4]) | js root.uiBridge.togglePlayNext([2]) | "
+     "js root.uiBridge.togglePlayNext([0]) | until root.uiBridge.playNextCount === 3 | wait 0.5 | away",
+     "24 pt: rows 5 and 3 marked (1, 2), and the playing row (its play mark, then 3)"),
+    ("surfaces-24", "_", "_marks-off", "js root.uiBridge.clearPlayNext() | js root.uiBridge.pause() | away", ""),
+    ("surfaces-24", "dialog", "properties-track", f"{_LIB_TO_TRACK} | macro props lib track|Moth Copper | away",
+     "24 pt: Properties of a library track"),
+    ("surfaces-24", "_", "_long", "esc | away | js root.uiBridge.appendPaths(" + json.dumps([RG[4]]) + ") | "
+     f"until root.uiBridge.queueLength === {_QLEN + 1}", ""),
+    ("surfaces-24", "dialog", "properties-long-path", "macro props queue last | away",
+     "24 pt: Properties of the track at a long path, with ReplayGain tags"),
+    ("surfaces-24", "statusbar", "replaygain-album", "esc | away | js root.uiBridge.replaceWithPaths(" + json.dumps(RG[:2])
+     + ") | until root.uiBridge.queueLength === 2 | " + _rg_mode(2, 2),
+     "24 pt: the status bar with ReplayGain Album gain"),
+    ("surfaces-24", "dialog", "preferences-playback-album", "macro openprefs Playback | away",
+     "24 pt: Configure › Playback, ReplayGain Album gain"),
+    ("surfaces-24", "_", "_close-prefs", "esc | away", ""),
+
+    # ---- the narrow window (1000x720): Find in Queue's width, the readout where the status bar has less room
+    ("surfaces-narrow", "_", "_play", "js root.uiBridge.setShuffleEnabled(false) | queue | play Small_Hours 30 2 | unfocus | away", ""),
+    ("surfaces-narrow", "search", "queue-results", f"{_QS_OPEN} | {_QS_TYPE}", "Narrow window: Find in Queue, “signal”"),
+    ("surfaces-narrow", "search", "queue-play-next", "key Down | key Return shift | until root.uiBridge.playNextCount === 1 | "
+     "wait 0.5 | expect qsearch-marked:1", "Narrow window: Find in Queue, the second result marked to play next"),
+    ("surfaces-narrow", "_", "_close", "esc | js root.uiBridge.clearPlayNext() | away", ""),
+    ("surfaces-narrow", "queue", "marks", "js root.uiBridge.togglePlayNext([4]) | js root.uiBridge.togglePlayNext([2]) | "
+     "js root.uiBridge.togglePlayNext([0]) | until root.uiBridge.playNextCount === 3 | wait 0.5 | away",
+     "Narrow window: rows 5 and 3 marked (1, 2), and the playing row (its play mark, then 3)"),
+    ("surfaces-narrow", "statusbar", "replaygain-album", "js root.uiBridge.clearPlayNext() | js root.uiBridge.replaceWithPaths("
+     + json.dumps(RG[:2]) + ") | until root.uiBridge.queueLength === 2 | " + _rg_mode(2, 2),
+     "Narrow window: the status bar with ReplayGain Album gain"),
 ]
 
 DLG_FACTS = {("dialogs", st) for st in (
