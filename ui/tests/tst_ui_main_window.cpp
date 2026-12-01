@@ -1310,6 +1310,8 @@ private slots:
     void queuePlayNextPlaceStepsUpWithItsRow();
     void queuePlayNextPlaceKeepsItsSize_data();
     void queuePlayNextPlaceKeepsItsSize();
+    void queuePlayNextHeaderReadsAsALabel_data();
+    void queuePlayNextHeaderReadsAsALabel();
     void queueRightPaddingIsTheLaneAndAnInset_data();
     void queueRightPaddingIsTheLaneAndAnInset();
     void pressedQueueRowHasItsOwnColour();
@@ -8399,6 +8401,71 @@ void UiMainWindowTest::queuePlayNextPlaceKeepsItsSize() {
     QVERIFY(glyphMiddle > 0 && placeMiddle > 0);
     QVERIFY2(std::abs(glyphMiddle - placeMiddle) <= 1.0,
              qPrintable(QStringLiteral("glyph %1, place %2").arg(glyphMiddle).arg(placeMiddle)));
+}
+
+void UiMainWindowTest::queuePlayNextHeaderReadsAsALabel_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// The queue's "Next" over the places to play next reads as a column label,
+// as Artist does: in its secondary colour (in the accent it read as a
+// clickable "Next"), at its size at any font (at 24 pt it shrank to fit
+// the state column), from the play mark's left edge, clear of the pane's
+// seam (it began 4 px from it), and before the title's column.
+void UiMainWindowTest::queuePlayNextHeaderReadsAsALabel() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    QFont noto = QGuiApplication::font();
+    noto.setFamilies({QStringLiteral("Noto Sans")});
+    QGuiApplication::setFont(noto);
+    QVERIFY2(QFontInfo(noto).family() == QStringLiteral("Noto Sans"),
+             "Noto Sans is missing: install google-noto-sans-vf-fonts (docs/INSTALL.md)");
+    MainWindowFixture fixture(sized());
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QTRY_COMPARE(paletteOf(window)->property("basePointSize").toReal(), pointSize);
+    QObject *bridge = bridgeOf(window);
+    QVariantList rows = sampleQueueRows(20);
+    QVariantMap marked = rows.at(0).toMap();
+    marked.insert(QStringLiteral("playNext"), 1);
+    rows[0] = marked;
+    setQueue(bridge, rows);
+    bridge->setProperty("playNextPlaces", QVariantMap{{QStringLiteral("0"), 1}});
+    bridge->setProperty("playingQueueIndex", 0);
+    bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    QQuickItem *header = named(window, "queueHeader");
+    QQuickItem *label = itemNamed(header, QStringLiteral("queueHeader_playNext"));
+    QQuickItem *artist = itemNamed(header, QStringLiteral("queueHeader_artist"));
+    QQuickItem *stateColumn = itemNamed(header, QStringLiteral("queueHeader_indicator"));
+    QQuickItem *title = itemNamed(header, QStringLiteral("queueHeader_title"));
+    QTRY_VERIFY(shown(label));
+    QCOMPARE(label->property("text").toString(), QStringLiteral("Next"));
+    QCOMPARE(colorOf(label), colorOf(artist));
+    QCOMPARE(colorOf(label), tokenHex(window, "textSecondary"));
+    QCOMPARE(label->property("fontInfo").toMap().value(QStringLiteral("pixelSize")).toInt(),
+             artist->property("fontInfo").toMap().value(QStringLiteral("pixelSize")).toInt());
+    QVERIFY(!label->property("truncated").toBool());
+    QVERIFY(label->property("paintedWidth").toReal() <= label->width());
+
+    // From the playing row's glyph's left edge.
+    QQuickItem *glyph = nullptr;
+    QTRY_VERIFY(([&]() {
+        for (QQuickItem *row : itemsNamed(named(window, "playlistView"), QStringLiteral("queueRow"))) {
+            if (row->property("queueRowIndex").toInt() == 0) {
+                glyph = itemNamed(row, QStringLiteral("queueRowState"));
+            }
+        }
+        return shown(glyph);
+    })());
+    const qreal seam = sceneRect(stateColumn).left();
+    const qreal left = sceneRect(label).right() - label->property("paintedWidth").toReal();
+    QCOMPARE(sceneRect(label).left(), sceneRect(glyph).left());
+    const qreal sizeScale = named(window, "mainQueuePane")->property("sizeScale").toReal();
+    QVERIFY2(left - seam >= 6.0 * sizeScale - 0.5, qPrintable(QString::number(left - seam)));
+    // Before the title's column, where "Queue" is.
+    QVERIFY(sceneRect(label).right() <= sceneRect(title).left() - 8);
 }
 
 void UiMainWindowTest::queueHeaderLabelsOnlyArtistAlbumAndLength() {

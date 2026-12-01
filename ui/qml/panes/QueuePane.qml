@@ -623,30 +623,33 @@ Rectangle {
                     // places of the tracks marked to play next.
                     Accessible.name: I18n.i18nc("@title:column", "Playing and Play Next")
 
-                    // While any track is marked, the places' label, on
-                    // their axis and in their accent: two columns of
-                    // numbers sit side by side then, and this one says
-                    // which order it is. A queue with no marks has no label
-                    // here, as before.
+                    // While any track is marked, the places' label: two
+                    // columns of numbers sit side by side then, and this
+                    // one says which order it is. A label like Artist's,
+                    // in the secondary colour (in the accent it read as a
+                    // link, a clickable "Next"), from the play mark's left
+                    // edge, clear of the pane's seam. Right-aligned on the
+                    // places' axis where the word fits before it; a longer
+                    // one, as at 24 pt, keeps its size and runs on into the
+                    // number column's empty header, eliding at its end. A
+                    // queue with no marks has no label here, as before.
                     Text {
                         id: playNextHeaderLabel
                         objectName: "queueHeader_playNext"
                         visible: root.uiBridge.playNextCount > 0
-                        x: 0
-                        width: root.playNextAxis
+                        x: Math.round(root.stateGlyphLaneCentre - root.uiPalette.scaledSize(12) / 2)
+                        width: Math.min(Math.max(root.playNextAxis - x, implicitWidth),
+                                        root.indicatorColumnWidth + root.orderColumnWidth - x)
                         height: parent.height
                         horizontalAlignment: Text.AlignRight
                         verticalAlignment: Text.AlignVCenter
                         textFormat: Text.PlainText
                         text: I18n.i18nc("@title:column the places of the queue's tracks marked to play next",
                                          "Next")
+                        elide: Text.ElideRight
                         font.family: root.uiPalette.baseFont.family
                         font.pointSize: root.uiPalette.smallPointSize
-                        // A longer word in a translation shrinks to the
-                        // column rather than running into the seam.
-                        fontSizeMode: Text.HorizontalFit
-                        minimumPointSize: root.uiPalette.basePointSize * 0.6
-                        color: root.uiPalette.playNext
+                        color: root.uiPalette.textSecondary
                         Accessible.ignored: true
                     }
                 }
