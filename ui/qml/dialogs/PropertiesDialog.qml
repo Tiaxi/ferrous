@@ -501,6 +501,11 @@ Components.DialogWindow {
         rightPadding: 0
         topPadding: propertiesButtons.inset
         bottomPadding: 0
+        // The arrow, Page, Home and End keys scroll the content from the
+        // buttons too.
+        Keys.onPressed: function(event) {
+            propertiesScroll.scrollForKey(event)
+        }
         background: Item {
             Rectangle {
                 objectName: "propertiesFoldLine"
@@ -548,18 +553,24 @@ Components.DialogWindow {
         }
     }
 
-    ScrollView {
+    // Tab reaches it, and the arrow, Page, Home and End keys scroll what
+    // runs on below the buttons, as a mouse's wheel does.
+    Components.KeyScrollView {
         id: propertiesScroll
         objectName: "propertiesScroll"
+        // The frame it shows while it has the keyboard stands this far
+        // out from the content, which keeps its inset from the window's
+        // edges: on the text's edge, the frame ran into it.
+        readonly property real frameGap: Kirigami.Units.largeSpacing
         anchors.fill: parent
-        anchors.topMargin: root.contentPadding
-        anchors.leftMargin: root.contentPadding
+        anchors.topMargin: root.contentPadding - propertiesScroll.frameGap
+        anchors.leftMargin: root.contentPadding - propertiesScroll.frameGap
         // Whether the content is taller than the room it has.
         readonly property bool overflows: propertiesScroll.contentHeight > propertiesScroll.availableHeight
-        contentWidth: availableWidth
         // Room under the last row, so at the content's end it stands clear
         // of the rule over the buttons.
-        contentHeight: propertiesContent.implicitHeight + root.uiPalette.scaledSize(Kirigami.Units.largeSpacing)
+        contentHeight: propertiesContent.y + propertiesContent.implicitHeight
+            + root.uiPalette.scaledSize(Kirigami.Units.largeSpacing)
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         // The text keeps clear of the scroll bar, which shows at the
         // window's edge.
@@ -567,7 +578,9 @@ Components.DialogWindow {
 
         ColumnLayout {
             id: propertiesContent
-            width: propertiesScroll.availableWidth
+            x: propertiesScroll.frameGap
+            y: propertiesScroll.frameGap
+            width: propertiesScroll.availableWidth - propertiesScroll.frameGap
             // With the section headings' margin, 12 px between sections
             // with the default font, and more with a larger one: 12 px
             // between 44 px lines ran them together at 24 pt.

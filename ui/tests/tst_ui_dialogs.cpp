@@ -719,6 +719,7 @@ private slots:
     void propertiesBreaksAPathOnlyBetweenNames();
     void propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons();
     void propertiesOpensAtTheHeightOfItsKind();
+    void propertiesScrollsFromTheKeyboard();
     void propertiesSetsItsHeaderApartAndItsSectionsByTheFont_data();
     void propertiesSetsItsHeaderApartAndItsSectionsByTheFont();
     void configureAndAboutAreWindowsOfTheirOwn();
@@ -1842,6 +1843,66 @@ void UiDialogsTest::propertiesOpensAtTheHeightOfItsKind() {
     answerProperties(main, track);
     QVERIFY((dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")))) != nullptr);
     QCOMPARE(dialogWindow->size(), users);
+    QVERIFY(closeProperties(main));
+}
+
+// What runs on below the buttons scrolls from the keyboard: Tab reaches
+// the view, which shows it has the keyboard, and the arrow, Page, Home and
+// End keys scroll it, from the view and from the buttons (a plain
+// ScrollView took no key, so only a mouse could scroll it).
+void UiDialogsTest::propertiesScrollsFromTheKeyboard() {
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    answerProperties(main, trackPropertiesJson());
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    QVERIFY(QTest::qWaitForWindowActive(dialogWindow));
+    dialogWindow->resize(dialogWindow->width(), dialogWindow->minimumHeight());
+    QTRY_COMPARE(dialogWindow->height(), dialogWindow->minimumHeight());
+    QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
+    QVERIFY(scroll != nullptr);
+    auto *view = qvariant_cast<QQuickItem *>(scroll->property("contentItem"));
+    QVERIFY(view != nullptr);
+    QTRY_VERIFY(!layoutPendingUnder(scroll) && view->property("contentHeight").toReal() > view->height() + 100);
+    const auto contentY = [view]() { return view->property("contentY").toReal(); };
+    const auto end = [view]() { return view->property("contentHeight").toReal() - view->height(); };
+
+    // Tab reaches the view, which shows it has the keyboard.
+    QQuickItem *frame = itemsNamed(scroll, QStringLiteral("keyScrollViewFrame")).value(0);
+    QVERIFY(frame != nullptr);
+    for (int tab = 0; tab < 4 && !scroll->hasActiveFocus(); ++tab) {
+        QTest::keyClick(dialogWindow, Qt::Key_Tab);
+    }
+    QTRY_VERIFY2(scroll->hasActiveFocus(), qPrintable(describe(dialogWindow->activeFocusItem())));
+    QVERIFY(scroll->property("framed").toBool());
+    QCOMPARE(contentY(), 0.0);
+    QTest::keyClick(dialogWindow, Qt::Key_Down);
+    QTRY_VERIFY(contentY() > 0);
+    QTest::keyClick(dialogWindow, Qt::Key_End);
+    QTRY_COMPARE(contentY(), end());
+    QTest::keyClick(dialogWindow, Qt::Key_Home);
+    QTRY_COMPARE(contentY(), 0.0);
+    QTest::keyClick(dialogWindow, Qt::Key_PageDown);
+    QTRY_VERIFY(contentY() > view->height() / 2);
+    QTest::keyClick(dialogWindow, Qt::Key_PageUp);
+    QTRY_COMPARE(contentY(), 0.0);
+
+    // From the buttons too, which keep the keyboard.
+    for (const QString &name : {QStringLiteral("propertiesCloseButton"), QStringLiteral("propertiesOpenFolderButton")}) {
+        QQuickItem *button = visibleNamed(dialogWindow, name);
+        QVERIFY2(button != nullptr, qPrintable(name));
+        button->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY2(button->hasActiveFocus(), qPrintable(name));
+        QTest::keyClick(dialogWindow, Qt::Key_End);
+        QTRY_COMPARE(contentY(), end());
+        QTest::keyClick(dialogWindow, Qt::Key_Up);
+        QTRY_VERIFY2(contentY() < end(), qPrintable(name));
+        QTest::keyClick(dialogWindow, Qt::Key_Home);
+        QTRY_COMPARE(contentY(), 0.0);
+        QVERIFY2(button->hasActiveFocus(), qPrintable(name));
+        QVERIFY(!scroll->property("framed").toBool());
+    }
     QVERIFY(closeProperties(main));
 }
 
