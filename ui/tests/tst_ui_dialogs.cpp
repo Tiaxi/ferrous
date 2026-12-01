@@ -773,6 +773,8 @@ private slots:
     void recentIssuesDiagnosticsCaptionIsOnTheTextColumn();
     void libraryFolderMenuGivesEachItemItsOwnGlyph();
     void configureMakesListsAndMenusAsTheyFirstOpen();
+    void configureListsAreAsWideAsTheirBoxes_data();
+    void configureListsAreAsWideAsTheirBoxes();
     void visualizationStretchSaysWhatItFills();
     void diagnosticsCopiesAreNamedByTheirPaths();
     void recentIssuesActionsShowTheFileOrOpenTheSettings();
@@ -11602,6 +11604,80 @@ void UiDialogsTest::configureMakesListsAndMenusAsTheyFirstOpen() {
     QVERIFY(closeMenu(menu));
     QCOMPARE(openLibraryFolderMenu(prefs, window), menu);
     QVERIFY(closeMenu(menu));
+    QVERIFY(reject(dialog));
+}
+
+void UiDialogsTest::configureListsAreAsWideAsTheirBoxes_data() {
+    QTest::addColumn<int>("pointSize");
+    QTest::addRow("10 pt") << 10;
+    QTest::addRow("24 pt") << 24;
+}
+
+// The open list of each of Configure's combo boxes is at least as wide as
+// its box, its rows' words where the box's are (ReplayGain's list was some
+// 50 px narrower than its box, with its words 10 px right of the box's),
+// and ReplayGain's modes each say what they do under their names, a line
+// each in the secondary colour, where the help under the box, which the
+// list covers, said it.
+void UiDialogsTest::configureListsAreAsWideAsTheirBoxes() {
+    QFETCH(int, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    DialogsWindow main;
+    QQuickWindow *window = main.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QVERIFY(bridgeOf(window)->setProperty("libraryRootEntries", QVariantList{oneLibraryFolder()}));
+    QObject *dialog = openPreferences(window, 0);
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *prefs = windowOf(dialog);
+    const QColor secondary = tokenOf(window, "textSecondary");
+    const QList<QPair<int, const char *>> combos{
+        {0, "librarySortComboBox"},        {1, "spectrogramViewComboBox"}, {1, "spectrogramFftComboBox"},
+        {1, "spectrogramDisplayComboBox"}, {1, "channelButtonsComboBox"},  {2, "viewerFullscreenComboBox"},
+        {3, "replayGainModeComboBox"},     {3, "replayGainShowComboBox"}};
+    for (const auto &[page, name] : combos) {
+        QVERIFY(dialog->setProperty("pageIndex", page));
+        QQuickItem *combo = nullptr;
+        QTRY_VERIFY2((combo = visibleNamed(prefs, QString::fromLatin1(name))) != nullptr, name);
+        QTRY_VERIFY(!layoutPendingUnder(combo->parentItem()));
+        if (!combo->isEnabled()) {
+            QVERIFY(combo->setProperty("enabled", true));
+        }
+        QObject *list = qvariant_cast<QObject *>(combo->property("popup"));
+        QVERIFY(list != nullptr);
+        combo->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(prefs, Qt::Key_Space);
+        QTRY_VERIFY2(list->property("opened").toBool(), name);
+        const QRectF box = sceneRect(combo);
+        const qreal wordsX = box.left() + combo->property("leftPadding").toReal();
+        const bool described = qstrcmp(name, "replayGainModeComboBox") == 0;
+        const int count = combo->property("count").toInt();
+        for (int i = 0; i < count; ++i) {
+            QQuickItem *row = nullptr;
+            QVERIFY(QMetaObject::invokeMethod(list, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i)));
+            QVERIFY2(row != nullptr, name);
+            QTRY_VERIFY2(row->width() > 0, name);
+            const QRectF rowRect = sceneRect(row);
+            const QString where = QStringLiteral("%1 row %2: %3 for the box's %4")
+                                      .arg(QString::fromLatin1(name)).arg(i).arg(describeItem(row)).arg(box.width());
+            QVERIFY2(std::abs(rowRect.left() - box.left()) <= 1.0, qPrintable(where));
+            QVERIFY2(rowRect.width() >= box.width() - 1.0, qPrintable(where));
+            QQuickItem *words = itemsNamed(row, QStringLiteral("dialogComboBoxRowText")).value(0);
+            QQuickItem *description = itemsNamed(row, QStringLiteral("dialogComboBoxRowDescription")).value(0);
+            QVERIFY2(words != nullptr && description != nullptr, qPrintable(where));
+            QVERIFY2(std::abs(sceneRect(words).left() - wordsX) <= 1.0,
+                     qPrintable(QStringLiteral("%1 at %2").arg(where).arg(sceneRect(words).left() - wordsX)));
+            QCOMPARE(description->isVisible(), described);
+            if (described) {
+                QCOMPARE(description->property("lineCount").toInt(), 1);
+                QVERIFY2(description->property("implicitWidth").toReal() <= description->width() + 0.5,
+                         qPrintable(describeItem(description)));
+                QCOMPARE(description->property("color").value<QColor>().name(), secondary.name());
+                QVERIFY(sceneRect(description).top() >= sceneRect(words).bottom() - 0.5);
+            }
+        }
+        QTest::keyClick(prefs, Qt::Key_Escape);
+        QTRY_VERIFY2(!list->property("visible").toBool(), name);
+    }
     QVERIFY(reject(dialog));
 }
 
