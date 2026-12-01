@@ -719,6 +719,8 @@ private slots:
     void propertiesBreaksAPathOnlyBetweenNames();
     void propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons();
     void propertiesOpensAtTheHeightOfItsKind();
+    void propertiesSetsItsHeaderApartAndItsSectionsByTheFont_data();
+    void propertiesSetsItsHeaderApartAndItsSectionsByTheFont();
     void configureAndAboutAreWindowsOfTheirOwn();
     void configureLaysOutItsPages();
     void libraryFolderListLaysOutItsFolders();
@@ -1840,6 +1842,52 @@ void UiDialogsTest::propertiesOpensAtTheHeightOfItsKind() {
     answerProperties(main, track);
     QVERIFY((dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")))) != nullptr);
     QCOMPARE(dialogWindow->size(), users);
+    QVERIFY(closeProperties(main));
+}
+
+void UiDialogsTest::propertiesSetsItsHeaderApartAndItsSectionsByTheFont_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("default font") << qreal(0);
+    QTest::newRow("24 pt") << qreal(24);
+}
+
+// The item's name and kind stand a step further from the first section
+// than the sections from each other, as the window's subject rather than a
+// section of it; the sections are 12 px apart with the default font, and
+// further apart with a larger one (12 px between 44 px lines ran them
+// together at 24 pt).
+void UiDialogsTest::propertiesSetsItsHeaderApartAndItsSectionsByTheFont() {
+    QFETCH(qreal, pointSize);
+    std::optional<ScopedNotoSans> font;
+    if (pointSize > 0) {
+        font.emplace(pointSize);
+    }
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    answerProperties(main, trackPropertiesJson());
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    QQuickItem *header = nullptr;
+    QQuickItem *file = nullptr;
+    QQuickItem *audio = nullptr;
+    QTRY_VERIFY((header = visibleNamed(dialogWindow, QStringLiteral("propertiesHeader"))) != nullptr
+                && (file = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_file"))) != nullptr
+                && (audio = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_audio"))) != nullptr
+                && !layoutPendingUnder(header->parentItem()));
+    QQuickItem *fileTitle = itemsNamed(file, QStringLiteral("propertiesSectionTitle")).value(0);
+    QQuickItem *audioTitle = itemsNamed(audio, QStringLiteral("propertiesSectionTitle")).value(0);
+    QVERIFY(fileTitle != nullptr && audioTitle != nullptr);
+    const qreal headerGap = sceneRect(fileTitle).top() - sceneRect(header).bottom();
+    const qreal sectionGap = sceneRect(audioTitle).top() - sceneRect(file).bottom();
+    const qreal fontScale = paletteOf(main.window)->property("fontScale").toReal();
+    const QString gaps = QStringLiteral("%1 px under the header, %2 px between sections, at %3 times the font")
+                             .arg(headerGap).arg(sectionGap).arg(fontScale);
+    if (pointSize > 0) {
+        QVERIFY2(fontScale > 2, qPrintable(gaps));
+    }
+    QVERIFY2(qAbs(sectionGap - qRound(8 * fontScale) - qRound(4 * fontScale)) <= 0.5, qPrintable(gaps));
+    QVERIFY2(headerGap > sectionGap && headerGap <= sectionGap * 1.75, qPrintable(gaps));
     QVERIFY(closeProperties(main));
 }
 

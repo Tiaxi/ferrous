@@ -112,7 +112,7 @@ Components.DialogWindow {
     function gridUnitsTall(subject) {
         switch (subject) {
         case "track":
-            return 44
+            return 45
         case "artist":
         case "selection":
             return 19
@@ -568,11 +568,18 @@ Components.DialogWindow {
         ColumnLayout {
             id: propertiesContent
             width: propertiesScroll.availableWidth
-            spacing: Kirigami.Units.largeSpacing
+            // With the section headings' margin, 12 px between sections
+            // with the default font, and more with a larger one: 12 px
+            // between 44 px lines ran them together at 24 pt.
+            spacing: root.uiPalette.scaledSize(Kirigami.Units.largeSpacing)
 
-            // What the properties are of: its name, and what it is.
+            // What the properties are of: its name, and what it is, a
+            // step further from the sections than they are from each
+            // other, as the window's subject rather than one of them.
             ColumnLayout {
+                objectName: "propertiesHeader"
                 Layout.fillWidth: true
+                Layout.bottomMargin: root.uiPalette.scaledSize(Kirigami.Units.smallSpacing + 2)
                 spacing: 0
 
                 Label {
@@ -676,7 +683,7 @@ Components.DialogWindow {
                     Label {
                         objectName: "propertiesSectionTitle"
                         Layout.fillWidth: true
-                        Layout.topMargin: Kirigami.Units.smallSpacing
+                        Layout.topMargin: root.uiPalette.scaledSize(Kirigami.Units.smallSpacing)
                         text: section.modelData.title
                         textFormat: Text.PlainText
                         font.weight: Font.DemiBold
