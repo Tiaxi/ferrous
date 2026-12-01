@@ -1445,9 +1445,15 @@ ToolBar {
                 objectName: "seekHover"
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 enabled: !seekPointer.touch
+            }
+            // The handler's point changes at every frame of playback, with
+            // the pointer at rest (#907).
+            HoverPosition {
+                id: seekHoverPosition
+                handler: seekHover
                 // The hover has caught up with the pointer.
                 onHoveredChanged: seekSlider.handedToHover = false
-                onPointChanged: seekSlider.handedToHover = false
+                onPositionChanged: seekSlider.handedToHover = false
             }
             WindowPointer {
                 id: seekPointer
@@ -1461,9 +1467,9 @@ ToolBar {
             // release's.
             property bool handedToHover: false
             property bool releasedOnBar: false
-            readonly property bool pointerOnBar: handedToHover ? releasedOnBar : seekHover.hovered
+            readonly property bool pointerOnBar: handedToHover ? releasedOnBar : seekHoverPosition.hovered
             readonly property real pointerX: handedToHover
-                ? heldPointerPosition.x : seekHover.point.position.x
+                ? heldPointerPosition.x : seekHoverPosition.position.x
             // The pointer has a time to show, which a gesture's goes before.
             // It doesn't follow `adjusting`: as that ended at a release, what
             // read both saw neither for a moment, and the box went out and

@@ -394,10 +394,16 @@ Rectangle {
                 // The row under the pointer, if any: while it shows why it
                 // is unreadable, the keyboard's row does not, so the list
                 // gives one reason at a time.
-                readonly property Item pointedRow: libraryPointer.hovered
-                    ? libraryAlbumView.itemAt(libraryPointer.point.position.x + libraryAlbumView.contentX,
-                                              libraryPointer.point.position.y + libraryAlbumView.contentY)
-                    : null
+                readonly property Item pointedRow: {
+                    // Rows that move under a resting pointer, as a change of
+                    // the tree moves them, take or lose its hover.
+                    libraryAlbumView.rowHoverChanges
+                    return libraryPointerPosition.hovered
+                        ? libraryAlbumView.itemAt(libraryPointerPosition.position.x + libraryAlbumView.contentX,
+                                                  libraryPointerPosition.position.y + libraryAlbumView.contentY)
+                        : null
+                }
+                property int rowHoverChanges: 0
 
                 // The row whose whole title shows to the pointer, or showed
                 // last: its tooltip stays made, so that it fades out as the
@@ -406,6 +412,12 @@ Rectangle {
 
                 HoverHandler {
                     id: libraryPointer
+                }
+                // The handler's point changes at every frame of playback,
+                // with the pointer at rest (#907).
+                HoverPosition {
+                    id: libraryPointerPosition
+                    handler: libraryPointer
                 }
 
                 // A click below the last row clears the selection, and so
@@ -957,6 +969,7 @@ Rectangle {
                         id: libraryRowMouseArea
                         anchors.fill: parent
                         hoverEnabled: true
+                        onContainsMouseChanged: libraryAlbumView.rowHoverChanges++
                         preventStealing: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         drag.target: draggableLibraryItem ? libraryDragProxy : null

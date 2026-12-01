@@ -2,7 +2,10 @@
 
 #pragma once
 
+#include <QMetaObject>
+#include <QMetaProperty>
 #include <QObject>
+#include <QPointF>
 #include <QPointer>
 #include <QWindow>
 
@@ -27,8 +30,8 @@ public:
 
     bool keyboard() const { return m_keyboard; }
 
-    // Registers the singleton, one per engine, and WindowPointer with the
-    // FerrousUi module.
+    // Registers the singleton, one per engine, and WindowPointer and
+    // HoverPosition with the FerrousUi module.
     static void registerQmlTypes();
 
 signals:
@@ -86,4 +89,55 @@ private:
 
     QPointer<QWindow> m_window;
     bool m_touch = false;
+};
+
+// Where a HoverHandler's pointer is, told only when it changes; QML has it
+// as FerrousUi's HoverPosition, with the handler as `handler`.
+//
+// Qt Quick hovers what is under a resting pointer again at every frame in
+// which an item changed, which is every frame while playback moves the
+// views, and a HoverHandler tells its `point` as changed at each of those
+// hovers. Bound to the point, QML ran at every frame and left garbage that
+// made the JavaScript engine collect it in the middle of a frame (#907).
+// This follows the handler in C++ and tells `hovered`, `position` (in the
+// handler's parent) and `scenePosition` only when they change. They change
+// together: when any of them is told, all three are already new.
+class HoverPosition : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QObject *handler READ handler WRITE setHandler NOTIFY handlerChanged)
+    Q_PROPERTY(bool hovered READ hovered NOTIFY hoveredChanged)
+    Q_PROPERTY(QPointF position READ position NOTIFY positionChanged)
+    Q_PROPERTY(QPointF scenePosition READ scenePosition NOTIFY scenePositionChanged)
+
+public:
+    explicit HoverPosition(QObject *parent = nullptr);
+
+    QObject *handler() const { return m_handler; }
+    void setHandler(QObject *handler);
+    bool hovered() const { return m_hovered; }
+    QPointF position() const { return m_position; }
+    QPointF scenePosition() const { return m_scenePosition; }
+
+signals:
+    void handlerChanged();
+    void hoveredChanged();
+    void positionChanged();
+    void scenePositionChanged();
+
+private slots:
+    void follow();
+
+private:
+    QPointer<QObject> m_handler;
+    QMetaObject::Connection m_hoveredConnection;
+    QMetaObject::Connection m_pointConnection;
+    // The handler's `point` and its value type's positions, by name: the
+    // handler's classes are Qt Quick's private API.
+    QMetaProperty m_pointProperty;
+    QMetaProperty m_hoveredProperty;
+    QMetaProperty m_positionProperty;
+    QMetaProperty m_scenePositionProperty;
+    bool m_hovered = false;
+    QPointF m_position;
+    QPointF m_scenePosition;
 };

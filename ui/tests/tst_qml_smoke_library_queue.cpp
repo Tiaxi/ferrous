@@ -62,6 +62,7 @@ private slots:
     void queueAutoCenterIsDeferredOffHandlerStack();
     void queueRemovalSendsOneBatch();
     void queueEditsKeepSelectionAndViewport();
+    void queuePointedRowFollowsRowsMovingUnderARestingPointer();
     void queueRemovalsKeepActionsOnHighlightedRows();
     void qMarksTheQueueSelectionToPlayNext();
     void jOpensFindInQueueFromTheQueue();
@@ -1212,6 +1213,30 @@ struct QueuePane {
 };
 
 } // namespace
+
+// The row under the pointer, whose tooltip the keyboard's row gives way to,
+// is the one there after an edit moves the rows under a resting pointer: the
+// pointer's position, which the list follows (#907), stays as it was.
+void LibraryQueueSmokeTest::queuePointedRowFollowsRowsMovingUnderARestingPointer() {
+    QueueRowsModel rows;
+    loadQueueRows(rows, 20);
+    QueuePane pane;
+    QString errorText;
+    QVERIFY2(pane.load(rows, kQueuePaneHarness, &errorText), qPrintable(errorText));
+    QQuickItem *view = pane.view;
+    QTRY_VERIFY(!queueRowPoint(view, 2, 0.5).isNull());
+    const auto pointedIndex = [view]() {
+        auto *row = view->property("pointedRow").value<QQuickItem *>();
+        return row != nullptr ? row->property("queueRowIndex").toInt() : -1;
+    };
+
+    QTest::mouseMove(pane.window, queueRowPoint(view, 2, 0.5));
+    QTRY_COMPARE(pointedIndex(), 2);
+    QVERIFY(rows.insertRowsAt(0, {queueRow(1000), queueRow(1001)}));
+    QTRY_COMPARE(pointedIndex(), 2);
+    QVERIFY(rows.removeRowsAt(0, 1));
+    QTRY_COMPARE(pointedIndex(), 2);
+}
 
 void LibraryQueueSmokeTest::queueEditsKeepSelectionAndViewport() {
     QueueRowsModel rows;

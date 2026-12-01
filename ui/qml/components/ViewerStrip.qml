@@ -146,9 +146,14 @@ Rectangle {
 
     HoverHandler {
         id: stripHover
-        onPointChanged: {
+    }
+    // The handler's point changes at every frame of playback, with the
+    // pointer at rest (#907).
+    HoverPosition {
+        handler: stripHover
+        onScenePositionChanged: {
             if (root.pointerActivity) {
-                root.pointerActivity(point.scenePosition.x, point.scenePosition.y)
+                root.pointerActivity(scenePosition.x, scenePosition.y)
             }
         }
     }
