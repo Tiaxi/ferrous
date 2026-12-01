@@ -46,7 +46,7 @@ Preferences.PreferencesPage {
             I18n.i18nc("@item:inlistbox what ReplayGain mode Track gain does",
                 "Plays each track at a similar loudness"),
             I18n.i18nc("@item:inlistbox what ReplayGain mode Album gain does",
-                "Keeps the differences between an album’s tracks"),
+                "Levels each album and keeps its tracks’ differences"),
             I18n.i18nc("@item:inlistbox what ReplayGain mode Auto does",
                 "Album gain, or track gain when shuffle picks the track")
         ]

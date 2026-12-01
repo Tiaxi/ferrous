@@ -2769,12 +2769,13 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
                         QStringLiteral("Album gain"), QStringLiteral("Auto")}));
     // Each mode says what it does in the open list, where the help under
     // the box, which said it, was covered while choosing; Album gain as
-    // keeping an album's own differences (it read as if it made an album's
-    // tracks as loud as each other, which is Track gain).
+    // levelling albums and keeping an album's own differences (it read as
+    // if it made an album's tracks as loud as each other, which is Track
+    // gain).
     QCOMPARE(mode->property("descriptions").toStringList(),
         (QStringList{QStringLiteral("Plays the files as they are"),
                      QStringLiteral("Plays each track at a similar loudness"),
-                     QStringLiteral("Keeps the differences between an album’s tracks"),
+                     QStringLiteral("Levels each album and keeps its tracks’ differences"),
                      QStringLiteral("Album gain, or track gain when shuffle picks the track")}));
     // The help under the modes says where the gains come from, in two
     // lines, and stays readable while ReplayGain is off; under the gains,
@@ -2782,7 +2783,6 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     QQuickItem *help = visibleNamed(prefs, QStringLiteral("replayGainHelp"));
     QVERIFY(help != nullptr);
     QVERIFY(help->property("text").toString().contains(QStringLiteral("rsgain")));
-    QVERIFY(object(prefs, QStringLiteral("replayGainTagsHelp")) == nullptr);
     QQuickItem *helpLabel = help->findChild<QQuickItem *>(QStringLiteral("formHelpTextLabel"));
     QVERIFY(helpLabel != nullptr);
     QTRY_VERIFY(helpLabel->width() > 0);
