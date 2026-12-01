@@ -31,6 +31,7 @@ Components.SearchPalette {
     keyHints: root.hintsFor(root.selectionKind)
     title: I18n.i18nc("@title:window", "Search Library")
     fieldPlaceholderText: I18n.i18nc("@info:placeholder", "Search artists, albums, tracks, tags or file names")
+    scopeText: I18n.i18nc("@label where the search palette searches", "Library")
     fieldAccessibleName: I18n.i18nc("@label accessible name of the search field", "Search")
     // The filter names are search syntax, the same in every language.
     helpText: I18n.i18nc("@info search help", "Use \"quotes\" for phrases. Combine words and filters to narrow results.")

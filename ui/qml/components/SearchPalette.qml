@@ -31,6 +31,9 @@ Dialog {
     // "globalSearchQueryField".
     property string namePrefix: ""
     property string fieldPlaceholderText: ""
+    // Where the palette searches, as "Library", in the field's row: the
+    // placeholder that said so goes as the query is typed.
+    property string scopeText: ""
     property string fieldAccessibleName: ""
     // What the help button's popup says.
     property string helpText: ""
@@ -470,11 +473,14 @@ Dialog {
                 roundToIconSize: false
                 color: root.uiPalette.textSecondary
             }
+            // Up to the scope, or the clear button's place, which it keeps
+            // while the field is empty, so the field and the scope never
+            // move as the button comes and goes.
             TextField {
                 id: field
                 objectName: root.namePrefix + "QueryField"
                 x: root.frameTextX
-                width: Math.max(0, (clearButton.visible ? clearButton.x : helpButton.x) - x - 4)
+                width: Math.max(0, (scopeLabel.visible ? scopeLabel.x - root.columnGap : clearButton.x - 4) - x)
                 height: parent.height
                 leftPadding: 0
                 rightPadding: 0
@@ -492,6 +498,22 @@ Dialog {
                 Accessible.name: root.fieldAccessibleName
                 onTextChanged: root.queryEdited()
                 Keys.onPressed: function(event) { root.fieldKeyPressed(event) }
+            }
+            // Where the palette searches, quiet beside the query, on its
+            // baseline.
+            Text {
+                id: scopeLabel
+                objectName: root.namePrefix + "Scope"
+                visible: text.length > 0
+                x: clearButton.x - root.uiPalette.scaledSize(6) - width
+                y: Math.round(field.y + field.baselineOffset - baselineOffset)
+                textFormat: Text.PlainText
+                text: root.scopeText
+                font.family: root.uiPalette.baseFont.family
+                font.pointSize: root.uiPalette.smallPointSize
+                color: root.uiPalette.textSecondary
+                // The field's accessible name says what it searches.
+                Accessible.ignored: true
             }
             ToolButton {
                 id: clearButton

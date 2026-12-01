@@ -262,6 +262,7 @@ private slots:
     void contextShowsWhyARowWasFoundAsGlobalSearchDoes();
     void rowTintsStayInsideThePalettesBorder();
     void propertiesShowsTheFoundRowsTrack();
+    void scopeStandsBesideTheQuery();
 };
 
 void QueueSearchTest::initTestCase() {
@@ -871,6 +872,37 @@ void QueueSearchTest::propertiesShowsTheFoundRowsTrack() {
              (QVariantList{QVariantMap{{QStringLiteral("kind"), QStringLiteral("track")},
                                        {QStringLiteral("path"), QStringLiteral("/fixture/queue/1.flac")}}}));
     QVERIFY(harness.takeCommands().isEmpty());
+}
+
+// "Queue" beside the query, in the small secondary text on the query's
+// baseline, says where the palette searches once the placeholder is gone.
+// It and the field's end keep their places as the clear button comes.
+void QueueSearchTest::scopeStandsBesideTheQuery() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    harness.queue.setRows(queueOf({QStringLiteral("Alpha"), QStringLiteral("Beta")}));
+    QVERIFY(harness.open());
+    QQuickItem *scope = harness.item(QStringLiteral("queueSearchScope"));
+    QVERIFY(scope != nullptr);
+    QCOMPARE(scope->property("text").toString(), QStringLiteral("Queue"));
+    QObject *tokens = harness.dialog->property("uiPalette").value<QObject *>();
+    QCOMPARE(scope->property("color").value<QColor>().name(), tokens->property("textSecondary").value<QColor>().name());
+    QCOMPARE(scope->property("font").value<QFont>().pointSizeF(), tokens->property("smallPointSize").toReal());
+    QVERIFY(std::abs(sceneRect(scope).top() + scope->baselineOffset()
+                     - (sceneRect(harness.field()).top() + harness.field()->baselineOffset())) < 1.0);
+    QCOMPARE(harness.field()->property("placeholderText").toString(),
+             QStringLiteral("Find by title, artist, album, tag or file name"));
+    const QRectF scopeRect = sceneRect(scope);
+    const QRectF fieldRect = sceneRect(harness.field());
+    QVERIFY(fieldRect.right() <= scopeRect.left() - 12);
+    QVERIFY(harness.item(QStringLiteral("queueSearchClearButton")) == nullptr);
+    harness.search(QStringLiteral("beta"), {1});
+    QQuickItem *clear = nullptr;
+    QTRY_VERIFY((clear = harness.item(QStringLiteral("queueSearchClearButton"))) != nullptr);
+    QCOMPARE(sceneRect(scope), scopeRect);
+    QCOMPARE(sceneRect(harness.field()), fieldRect);
+    QVERIFY(scopeRect.right() <= sceneRect(clear).left());
 }
 
 int main(int argc, char **argv) {

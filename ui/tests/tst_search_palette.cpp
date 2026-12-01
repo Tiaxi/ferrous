@@ -579,6 +579,7 @@ private slots:
     void tintsEndAtTheScrollbarsLaneAndTheTextStaysPut();
     void noCoverTileIsTheLibrarys_data();
     void noCoverTileIsTheLibrarys();
+    void scopeNamesTheLibraryBesideTheQuery();
 };
 
 void SearchPaletteTest::initTestCase() {
@@ -4177,6 +4178,38 @@ void SearchPaletteTest::thumbnailsHaveTheLoadingTintUntilTheirCoversLoad() {
     }
     // The image's own warnings, one for each row.
     dropCapturedMessagesMatching(QRegularExpression(QStringLiteral("Cannot open: .*gone\\.png")));
+}
+
+// "Library" beside the query, in the small secondary text, says where the
+// palette searches once a query replaces the placeholder, and in the
+// no-results message's state; it keeps its place, and the field its end,
+// as the clear button comes and goes.
+void SearchPaletteTest::scopeNamesTheLibraryBesideTheQuery() {
+    Harness harness;
+    QString errorText;
+    QVERIFY2(harness.load(kBreezeLight, &errorText), qPrintable(errorText));
+    QVERIFY(harness.open());
+    QQuickItem *scope = harness.item(QStringLiteral("globalSearchScope"));
+    QVERIFY(scope != nullptr);
+    QVERIFY(scope->isVisible());
+    QCOMPARE(scope->property("text").toString(), QStringLiteral("Library"));
+    QCOMPARE(colorOf(scope).name(), harness.token("textSecondary").name());
+    QCOMPARE(scope->property("font").value<QFont>().pointSizeF(), harness.tokens->property("smallPointSize").toReal());
+    QVERIFY2(contrastRatio(colorOf(scope), harness.token("view")) >= 4.5,
+             qPrintable(describeContrast(QStringLiteral("scope"), colorOf(scope), harness.token("view"))));
+    const QRectF scopeRect = sceneRect(scope);
+    const QRectF fieldRect = sceneRect(harness.field());
+    QVERIFY(fieldRect.right() <= scopeRect.left() - 12);
+    QQuickItem *help = harness.item(QStringLiteral("globalSearchHelpButton"));
+    QVERIFY(scopeRect.right() < sceneRect(help).left());
+    harness.search(QStringLiteral("zzzz"), {});
+    QTRY_VERIFY(harness.item(QStringLiteral("globalSearchNoResultsTitle"))->isVisible());
+    QQuickItem *clear = harness.item(QStringLiteral("globalSearchClearButton"));
+    QVERIFY(clear != nullptr && clear->isVisible());
+    QVERIFY(scope->isVisible());
+    QCOMPARE(sceneRect(scope), scopeRect);
+    QCOMPARE(sceneRect(harness.field()), fieldRect);
+    QVERIFY(scopeRect.right() <= sceneRect(clear).left());
 }
 
 #include "tst_search_palette.moc"

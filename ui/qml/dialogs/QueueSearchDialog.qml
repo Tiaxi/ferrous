@@ -39,7 +39,9 @@ Components.SearchPalette {
     resultMenu: resultMenu
     keyHints: root.hintsFor(root.resultsShown && !!root.selectedRow)
     title: I18n.i18nc("@title:window", "Find in Queue")
-    fieldPlaceholderText: I18n.i18nc("@info:placeholder", "Find in the queue by title, artist, album, tags or file name")
+    // The scope beside the query says where.
+    fieldPlaceholderText: I18n.i18nc("@info:placeholder", "Find by title, artist, album, tag or file name")
+    scopeText: I18n.i18nc("@label where the search palette searches", "Queue")
     fieldAccessibleName: I18n.i18nc("@label accessible name of the search field", "Find in Queue")
     // The filter names are search syntax, the same in every language.
     helpText: I18n.i18nc("@info search help", "Finds tracks in the queue as global search finds them. Use \"quotes\" for phrases. Combine words and filters to narrow results.")
