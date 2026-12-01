@@ -677,7 +677,7 @@ void SpectrogramCanvasSmokeTest::spectrogramCrosshairStaysThroughZoomPreviews() 
         const auto checkCrosshair = [&](const char *step) {
             const QString where = QStringLiteral("%1, %2").arg(QString::fromLatin1(label),
                 QString::fromLatin1(step));
-            item.handleWindowAfterAnimating();
+            windowFrame(item);
             const qsizetype placed = crosshairOnScreen(node).images.size();
             QVERIFY2(placed == 4, qPrintable(QStringLiteral("%1: %2 placed").arg(where).arg(placed)));
             // The value's line and plate in their layer, at its opacity, the
@@ -810,7 +810,7 @@ void SpectrogramCanvasSmokeTest::spectrogramTimeScaleStaysThroughZoomPreviews() 
         const auto checkTimeScale = [&](const char *step) {
             const QString where = QStringLiteral("%1, %2").arg(QString::fromLatin1(label),
                 QString::fromLatin1(step));
-            item.handleWindowAfterAnimating();
+            windowFrame(item);
             const OverlayOnScreen shown = overlayOnScreen(node, 6);
             QVERIFY2(!shown.lines.isEmpty() && shown.images.size() == shown.lines.size(),
                      qPrintable(QStringLiteral("%1: %2 ticks, %3 labels")
@@ -1009,7 +1009,7 @@ void SpectrogramCanvasSmokeTest::spectrogramVisibleRangeIsTheViewAFrameShows() {
         item.setWidth(400);
         item.setHeight(120);
         QSignalSpy changes(&item, &SpectrogramItem::visibleRangeChanged);
-        item.handleWindowAfterAnimating();
+        windowFrame(item);
         QVERIFY(std::isnan(item.visibleStartSeconds()) && std::isnan(item.visibleEndSeconds()));
         QCOMPARE(changes.count(), 0);
     }
@@ -1037,7 +1037,7 @@ void SpectrogramCanvasSmokeTest::spectrogramVisibleRangeIsTheViewAFrameShows() {
             span = 400.0 / item.effectiveZoomLocked() * columnSeconds;
         }
         QSGNode *node = paintSettled(item, nullptr);
-        item.handleWindowAfterAnimating();
+        windowFrame(item);
         QCOMPARE(changes.count(), 1);
         double start = item.visibleStartSeconds();
         double end = item.visibleEndSeconds();
@@ -1055,12 +1055,12 @@ void SpectrogramCanvasSmokeTest::spectrogramVisibleRangeIsTheViewAFrameShows() {
         time.advance(1.0);
         QCOMPARE(item.visibleStartSeconds(), start);
         node = item.updatePaintNode(node, nullptr);
-        item.handleWindowAfterAnimating();
+        windowFrame(item);
         QCOMPARE(changes.count(), 2);
         QVERIFY2(std::abs(item.visibleStartSeconds() - (start + 1.0)) <= columnSeconds, label.constData());
         QVERIFY2(std::abs(item.visibleEndSeconds() - item.visibleStartSeconds() - span) < 1e-9,
                  label.constData());
-        item.handleWindowAfterAnimating();
+        windowFrame(item);
         QCOMPARE(changes.count(), 2);
 
         // Zoomed in, before the columns for the zoom come: the canvas
@@ -1071,7 +1071,7 @@ void SpectrogramCanvasSmokeTest::spectrogramVisibleRangeIsTheViewAFrameShows() {
             QMutexLocker lock(&item.m_stateMutex);
             QVERIFY2(item.m_zoomPreviewShown, label.constData());
         }
-        item.handleWindowAfterAnimating();
+        windowFrame(item);
         start = item.visibleStartSeconds();
         end = item.visibleEndSeconds();
         QVERIFY2(std::abs((end - start) / span - 0.5) < 0.05,
@@ -1092,7 +1092,7 @@ void SpectrogramCanvasSmokeTest::spectrogramVisibleRangeIsTheViewAFrameShows() {
     // The clock plays the columns' track.
     setTestPosition(item, 40.0, 1);
     QSGNode *node = paintSettled(item, nullptr);
-    item.handleWindowAfterAnimating();
+    windowFrame(item);
     QVERIFY(std::isfinite(item.visibleStartSeconds()));
 
     // A seek in the track whose columns come before the clock catches up:
@@ -1105,10 +1105,10 @@ void SpectrogramCanvasSmokeTest::spectrogramVisibleRangeIsTheViewAFrameShows() {
         QMutexLocker lock(&item.m_stateMutex);
         QVERIFY(item.m_positionJumpHoldActive);
     }
-    item.handleWindowAfterAnimating();
+    windowFrame(item);
     QVERIFY2(std::abs(item.visibleEndSeconds() - 20.0) < 0.1, qPrintable(QString::number(item.visibleEndSeconds())));
     item.setPlaying(false);
-    item.handleWindowAfterAnimating();
+    windowFrame(item);
     QVERIFY2(std::abs(item.visibleEndSeconds() - 20.0) < 0.1, qPrintable(QString::number(item.visibleEndSeconds())));
     item.setPlaying(true);
     setTestPosition(item, 20.0);
@@ -1120,7 +1120,7 @@ void SpectrogramCanvasSmokeTest::spectrogramVisibleRangeIsTheViewAFrameShows() {
         QMutexLocker lock(&item.m_stateMutex);
         QVERIFY(item.m_positionJumpHoldActive);
     }
-    item.handleWindowAfterAnimating();
+    windowFrame(item);
     QVERIFY(std::isnan(item.visibleStartSeconds()) && std::isnan(item.visibleEndSeconds()));
 
     // Paused once that hold has run out, before a frame ends it: the
@@ -1130,7 +1130,7 @@ void SpectrogramCanvasSmokeTest::spectrogramVisibleRangeIsTheViewAFrameShows() {
         item.m_positionJumpHoldUntilNs = time.nowNs - 1;
     }
     item.setPlaying(false);
-    item.handleWindowAfterAnimating();
+    windowFrame(item);
     QVERIFY(std::isfinite(item.visibleStartSeconds()) && std::isfinite(item.visibleEndSeconds()));
     delete node;
 }

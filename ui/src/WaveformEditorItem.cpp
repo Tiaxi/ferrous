@@ -453,7 +453,14 @@ void WaveformEditorItem::clockStateChanged() {
         if (courseCorrection) frameDelayNs = playbackFrameDelayNsLocked(nowNs);
     }
     emit positionSecondsChanged();
-    publishDetached(sameTrack);
+    // A course correction moves the view only as the playback frames do,
+    // the next of which publishes the range it draws; told here, the band
+    // would move to a view no frame draws, between frames.
+    if (courseCorrection) {
+        publishFollow();
+    } else {
+        publishDetached(sameTrack);
+    }
     if (request) scheduleDetailRequest();
     if (courseCorrection) {
         schedulePlaybackFrame(frameDelayNs, nowNs);
@@ -1454,15 +1461,7 @@ void WaveformEditorItem::reattachLocked() {
 }
 
 void WaveformEditorItem::publishDetached(bool sameTrack) {
-    bool detached = false;
-    bool autoscrolling = false;
-    {
-        QMutexLocker lock(&m_stateMutex);
-        settleFollowLocked(m_nowNs());
-        detached = detachedLocked(m_nowNs());
-        autoscrolling = m_autoscrolling;
-    }
-    m_detachedShown.store(detached, std::memory_order_release);
+    const auto [detached, autoscrolling] = settleFollow();
     // What moved the view, such as a zoom or a pan, moves the range in the
     // same frame; a moved view that follows again says where it was after
     // where it is.
@@ -1472,6 +1471,28 @@ void WaveformEditorItem::publishDetached(bool sameTrack) {
     if (sameTrack && m_detached && !detached) {
         emit followedAgain(fromStart, fromEnd);
     }
+    tellFollow(detached, autoscrolling);
+}
+
+void WaveformEditorItem::publishFollow() {
+    const auto [detached, autoscrolling] = settleFollow();
+    tellFollow(detached, autoscrolling);
+}
+
+std::pair<bool, bool> WaveformEditorItem::settleFollow() {
+    bool detached = false;
+    bool autoscrolling = false;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        settleFollowLocked(m_nowNs());
+        detached = detachedLocked(m_nowNs());
+        autoscrolling = m_autoscrolling;
+    }
+    m_detachedShown.store(detached, std::memory_order_release);
+    return {detached, autoscrolling};
+}
+
+void WaveformEditorItem::tellFollow(bool detached, bool autoscrolling) {
     // Either side of detached, so that a view autoscroll moves is never
     // told to be moved without it.
     if (autoscrolling && !m_autoscrollingShown) {
@@ -2147,9 +2168,9 @@ bool WaveformEditorItem::standbyFetchWantedLocked() const {
 
 void WaveformEditorItem::handleWindowFrameSwapped() {
     if (!isVisible()) return;
-    // The view the next frame shows, paused or playing, as it is published
-    // again before that frame (afterAnimating).
-    publishVisibleRange();
+    // The view's range is published before each frame (prepareFrame), not
+    // here too: at a swap it would move the seek bar's band to a view no
+    // frame draws, and tell its bindings a second time in the frame.
     bool request = false;
     bool followChanges = false;
     qint64 frameDelayNs = 0;
@@ -2218,7 +2239,8 @@ void WaveformEditorItem::handleWindowFrameSwapped() {
             request ? 1 : 0);
     }
 #endif
-    if (followChanges) publishDetached();
+    // The next frame publishes the range it draws (prepareFrame).
+    if (followChanges) publishFollow();
     // At the first raw-sample zoom, the point cap can leave less than 40 ms
     // of headroom when prefetch becomes due. Do not spend it on zoom debounce.
     if (request) scheduleDetailRequest(true);
@@ -2720,8 +2742,10 @@ void WaveformEditorItem::queueGuiContinuationFromPaint(
             if (m_pictureCheckPending.exchange(false, std::memory_order_acq_rel)) {
                 updatePictureReady();
             }
+            // A glide that a paint saw begin or end: the next frame
+            // publishes the range it draws (prepareFrame).
             if (m_detachedCheckPending.exchange(false, std::memory_order_acq_rel)) {
-                publishDetached();
+                publishFollow();
             }
         },
         Qt::QueuedConnection);

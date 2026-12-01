@@ -181,8 +181,16 @@ void engineLands(WaveformEditorItem &item, double seconds) {
     clock.applySample(sample, true);
 }
 
-// A frame of the window: the item looks at its view again.
+// A frame of the window, as the window runs one: its start, which
+// publishes the range the frame shows (afterAnimating), the end of its
+// synchronization, then its swap, after which the item looks at its view
+// again.
 void frame(WaveformEditorItem &item) {
+    item.prepareFrame();
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.m_frameNs.reset();
+    }
     item.handleWindowFrameSwapped();
 }
 

@@ -361,6 +361,15 @@ bool spectrogramRasterPending(SpectrogramItem &item) {
     return item.m_rasterPending;
 }
 
+void windowFrame(SpectrogramItem &item) {
+    item.prepareFrame();
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.m_frameNow.reset();
+    }
+    item.handleWindowAfterAnimating();
+}
+
 QSGNode *paintSettled(SpectrogramItem &item, QSGNode *node) {
     node = item.updatePaintNode(node, nullptr);
     for (int round = 0; round < 8 && spectrogramRasterPending(item); ++round) {

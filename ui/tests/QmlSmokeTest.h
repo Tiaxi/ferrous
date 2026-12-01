@@ -343,6 +343,12 @@ bool spectrogramRasterPending(SpectrogramItem &item);
 // has arrived.
 QSGNode *paintSettled(SpectrogramItem &item, QSGNode *node);
 
+// A frame of the item's window, as the window runs one: its start, which
+// publishes the range the frame shows (afterAnimating), the end of its
+// synchronization, then its swap, after which the item looks at its view
+// again.
+void windowFrame(SpectrogramItem &item);
+
 struct BinaryTreeRow {
     quint8 rowType{0};
     quint16 depth{0};

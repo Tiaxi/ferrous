@@ -10603,9 +10603,9 @@ void SpectrogramItem::handleWindowAfterAnimating() {
     if (!isVisible()) return;
     // A successor the view waited for starts in the frame of its start.
     startCenteredSuccessorIfDue();
-    // The view the next frame shows, paused or playing, as it is published
-    // again before that frame (afterAnimating).
-    publishVisibleRange();
+    // The view's range is published before each frame (prepareFrame), not
+    // here too: at a swap it would move the seek bar's band to a view no
+    // frame draws, and tell its bindings a second time in the frame.
     const auto now = m_now();
 #if defined(FERROUS_ENABLE_PROFILE_LOGS) && FERROUS_ENABLE_PROFILE_LOGS
     const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();

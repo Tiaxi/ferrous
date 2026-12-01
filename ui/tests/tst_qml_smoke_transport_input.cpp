@@ -79,6 +79,8 @@ private slots:
     void seekBarBandLandsWithThePlot();
     void seekBarBandMovesInTheFrameThePlotDraws_data();
     void seekBarBandMovesInTheFrameThePlotDraws();
+    void seekBarBandIsToldOnceAFrame_data();
+    void seekBarBandIsToldOnceAFrame();
     void waveformZoomOutPaintsInTheFrameItIsPublishedFor();
     void zoomPlateSpacesItsDividerEvenly();
     void zoomPlateKeepsToWholePixels_data();
@@ -4916,8 +4918,10 @@ void TransportInputSmokeTest::plotsTellFollowingAgainInOneOrder() {
     const QString error = loadPlotCorner(engine, libraryModel, mode, corner);
     QVERIFY2(error.isEmpty(), qPrintable(error));
     QVERIFY(shareClock(corner.window, clock, 100.0));
-    QObject *plot = mode == 0 ? static_cast<QObject *>(corner.spectrogramSurface)
+    // The spectrogram's first lane, whose view is the surface's.
+    QObject *plot = mode == 0 ? corner.spectrogramSurface->property("viewPlot").value<QObject *>()
                               : static_cast<QObject *>(corner.waveform);
+    QVERIFY(plot != nullptr);
     QVERIFY(zoomWithColumns(corner, 4.0));
     // What the plot tells, in its order, and where its view was each time.
     QStringList told;
@@ -5051,8 +5055,10 @@ void TransportInputSmokeTest::seekBarBandLandsWithThePlot() {
     auto *seek = window->findChild<QQuickItem *>(QStringLiteral("seekSlider"));
     auto *band = window->findChild<QQuickItem *>(QStringLiteral("seekViewBand"));
     QVERIFY(seek && band && band->parentItem());
-    QObject *plot = mode == 0 ? static_cast<QObject *>(corner.spectrogramSurface)
+    // The spectrogram's first lane, whose view is the surface's.
+    QObject *plot = mode == 0 ? corner.spectrogramSurface->property("viewPlot").value<QObject *>()
                               : static_cast<QObject *>(corner.waveform);
+    QVERIFY(plot != nullptr);
     QTest::mouseMove(window, corner.away());
     QVERIFY(zoomWithColumns(corner, 4.0));
     QTRY_VERIFY(band->isVisible());
@@ -5390,6 +5396,128 @@ void TransportInputSmokeTest::seekBarBandMovesInTheFrameThePlotDraws() {
         QVERIFY2(std::abs(frames.last().right - pixel(130.0)) <= 2.0 / ratio + 1e-6,
                  qPrintable(log.join(QLatin1Char('\n'))));
     }
+}
+
+void TransportInputSmokeTest::seekBarBandIsToldOnceAFrame_data() {
+    QTest::addColumn<int>("mode");
+    QTest::addColumn<int>("display");
+    QTest::newRow("spectrogram centered") << 0 << 1;
+    QTest::newRow("spectrogram rolling") << 0 << 0;
+    QTest::newRow("waveform") << 1 << 1;
+}
+
+// While playback moves a zoomed plot's view, the seek bar's band is told
+// where the view is once a frame, both of its ends together, so that its
+// bindings run once a frame: in either plot, and either mode of the
+// spectrogram. The plots published their range after each swap as well as
+// before each frame, the waveform also at each of the engine's samples of
+// the position, and the band had each end of it on its own, so its
+// bindings ran three or four times a frame (#914).
+void TransportInputSmokeTest::seekBarBandIsToldOnceAFrame() {
+    QFETCH(int, mode);
+    QFETCH(int, display);
+    PlaybackClock clock;
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    PlotCorner corner;
+    const QString error = loadPlotCorner(engine, libraryModel, mode, corner);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QQuickWindow *window = corner.window;
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    // Playing, a rolling view holds a seek until its columns come.
+    if (display == 0) bridge->setProperty("playbackState", QStringLiteral("Paused"));
+    QVERIFY(shareClock(window, clock, 100.0));
+    auto *transport = window->findChild<QQuickItem *>(QStringLiteral("transportBar"));
+    auto *band = window->findChild<QQuickItem *>(QStringLiteral("seekViewBand"));
+    auto *lane = qobject_cast<SpectrogramItem *>(
+        itemNamed(corner.spectrogramSurface, QStringLiteral("spectrogramPaneItem")));
+    QVERIFY(transport && band && lane);
+    QTest::mouseMove(window, corner.away());
+    // The waveform's view moves by its whole pixels: at a view of 2 s, by
+    // one or more at every frame, as the spectrogram's does at 4x.
+    QVERIFY(zoomWithColumns(corner, mode == 0 ? 4.0 : 229.0 / 2.0));
+    if (display == 0) {
+        // The rolling view, with columns from 70 s to 130 s as its history,
+        // as seekBarBandMovesInTheFrameThePlotDraws has them.
+        bridge->setProperty("spectrogramDisplayMode", 0);
+        int hop = 0;
+        {
+            QMutexLocker lock(&lane->m_stateMutex);
+            hop = lane->m_precomputedHopSize;
+        }
+        QVERIFY(hop > 0);
+        const int total = static_cast<int>(229.0 * 48'000 / hop) + 1;
+        const int first = static_cast<int>(70.0 * 48'000 / hop);
+        const int columns = static_cast<int>(130.0 * 48'000 / hop) - first;
+        lane->feedPrecomputedChunk(QByteArray(16 * columns, '\x50'), 16, 0, columns, first, total, 48'000, hop,
+                                   false, true, 1, true);
+        QTRY_VERIFY([lane]() {
+            QMutexLocker lock(&lane->m_stateMutex);
+            return !lane->m_rasterPending && !lane->m_canvas.isNull() && lane->m_canvasFilledCols > 0;
+        }());
+        bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    }
+    QTRY_VERIFY(band->isVisible());
+
+    // What the band reads: the shown plot, whose one signal tells both ends
+    // of its view.
+    QObject *plot = transport->property("viewPlot").value<QObject *>();
+    QCOMPARE(plot, mode == 0 ? static_cast<QObject *>(lane) : static_cast<QObject *>(corner.waveform));
+    const QMetaObject *plotMeta = plot->metaObject();
+    const QMetaProperty start = plotMeta->property(plotMeta->indexOfProperty("visibleStartSeconds"));
+    const QMetaProperty end = plotMeta->property(plotMeta->indexOfProperty("visibleEndSeconds"));
+    QVERIFY(start.hasNotifySignal() && end.hasNotifySignal());
+    QCOMPARE(start.notifySignalIndex(), end.notifySignalIndex());
+    const QMetaProperty viewPlot =
+        transport->metaObject()->property(transport->metaObject()->indexOfProperty("viewPlot"));
+    QVERIFY(viewPlot.hasNotifySignal());
+
+    // How often either is told in each frame: between one frame's start on
+    // the GUI thread (afterAnimating, after the plot has published the
+    // frame's range there) and the next's.
+    QSignalSpy rangeTold(plot, start.notifySignal());
+    QSignalSpy plotTold(transport, viewPlot.notifySignal());
+    QVERIFY(rangeTold.isValid() && plotTold.isValid());
+    QList<qsizetype> frames;
+    bool recording = false;
+    const QMetaObject::Connection started = QObject::connect(window, &QQuickWindow::afterAnimating, window, [&]() {
+        if (recording) frames << rangeTold.size() + plotTold.size();
+        rangeTold.clear();
+        plotTold.clear();
+    });
+    // Playing: the view moves with the playhead at every frame.
+    PlaybackSample sample;
+    sample.positionSeconds = 100.0;
+    sample.sampledAtNs = clock.nowNs();
+    sample.advancing = true;
+    sample.durationSeconds = 229.0;
+    sample.trackToken = 1;
+    clock.applySample(sample, false);
+    // And the engine's samples of the position, which correct the clock's
+    // course, come between the frames: one after each.
+    const QMetaObject::Connection sampled = QObject::connect(window, &QQuickWindow::frameSwapped, window, [&]() {
+        if (!recording) return;
+        sample.sampledAtNs = clock.nowNs();
+        sample.positionSeconds = clock.positionAt(sample.sampledAtNs);
+        clock.applySample(sample, false);
+    });
+    recording = true;
+    QTRY_VERIFY_WITH_TIMEOUT(frames.size() >= 40, 20'000);
+    recording = false;
+    QObject::disconnect(started);
+    QObject::disconnect(sampled);
+
+    // The first count is from before the first frame recorded.
+    QString log;
+    qsizetype moving = 0;
+    qsizetype most = 0;
+    for (qsizetype index = 1; index < frames.size(); ++index) {
+        log += QStringLiteral(" %1").arg(frames[index]);
+        moving += frames[index] > 0 ? 1 : 0;
+        most = std::max<qsizetype>(most, frames[index]);
+    }
+    QVERIFY2(most <= 1, qPrintable(QStringLiteral("told per frame:") + log));
+    QVERIFY2(moving >= 10, qPrintable(QStringLiteral("the view stayed:") + log));
 }
 
 // A waveform zoom out that waits for its detail shows in the frame whose
@@ -6756,9 +6884,10 @@ void TransportInputSmokeTest::seekBarMarksTheZoomedViewOfTheShownPlot() {
     };
     const QVariantList seekBefore = seekState();
     const auto bandIs = [transport, band](double start, double end) {
-        return band->isVisible()
-            && std::abs(transport->property("viewStartSeconds").toDouble() - start) < 1e-9
-            && std::abs(transport->property("viewEndSeconds").toDouble() - end) < 1e-9;
+        const QObject *plot = transport->property("viewPlot").value<QObject *>();
+        return band->isVisible() && plot != nullptr
+            && std::abs(plot->property("visibleStartSeconds").toDouble() - start) < 1e-9
+            && std::abs(plot->property("visibleEndSeconds").toDouble() - end) < 1e-9;
     };
     const auto bandIsWaveforms = [&]() {
         return bandIs(waveform->visibleStartSeconds(), waveform->visibleEndSeconds());

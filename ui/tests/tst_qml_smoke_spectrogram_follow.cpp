@@ -204,9 +204,10 @@ void engineLands(SpectrogramItem &item, double seconds) {
     clock.applySample(sample, true);
 }
 
-// A frame of the window: the item looks at its view again.
+// A frame of the window, which publishes the view it shows, after which
+// the item looks at its view again.
 void frame(SpectrogramItem &item) {
-    item.handleWindowAfterAnimating();
+    windowFrame(item);
 }
 
 // The track's columns, all of them, for track `token` of a session of
@@ -2296,7 +2297,7 @@ void SpectrogramFollowSmokeTest::gstreamerMovedViewIsDecodedAndSeeksBringItBack(
     const auto engineDone = [&bridge]() { return bridge.playbackClock()->advancing(); };
     // A frame now and then, as the window shows them.
     QTimer frames;
-    QObject::connect(&frames, &QTimer::timeout, item, [item]() { item->handleWindowAfterAnimating(); });
+    QObject::connect(&frames, &QTimer::timeout, item, [item]() { windowFrame(*item); });
     frames.start(16);
 
     // Zoomed in 8 times, 375 columns a second: the session decodes about

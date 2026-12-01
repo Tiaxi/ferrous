@@ -62,11 +62,13 @@ ToolBar {
     required property var setAppVolume
     required property var normalizedVolumeValue
     required property var seekCommitted
-    // The part of the track the visualization's view shows while it is
-    // zoomed, in seconds, or NaN: the seek bar marks it with a band behind
-    // its waveform.
-    property real viewStartSeconds: NaN
-    property real viewEndSeconds: NaN
+    // The visualization's plot while it is zoomed, or null: the seek bar
+    // marks the part of the track its view shows with a band behind its
+    // waveform. The plot gives that part as visibleStartSeconds and
+    // visibleEndSeconds, in seconds, which its one visibleRangeChanged tells
+    // together once a frame as the view moves; the band reads both from it,
+    // so its bindings run once a frame rather than once for each end.
+    property QtObject viewPlot: null
     readonly property alias seekPressed: seekSlider.pressed
     // The time of one device pixel of the seek bar's playhead: the smallest
     // move of the position it shows, so the position needs to change no more
@@ -989,37 +991,50 @@ ToolBar {
             // The band of the visualization's view, from its left edge to
             // its right on whole device pixels, within the bar: while a
             // track of known length is loaded and the view's range is given.
-            readonly property bool viewBandShown: seekAllowed
-                && isFinite(root.viewStartSeconds) && isFinite(root.viewEndSeconds)
-                && root.viewEndSeconds > root.viewStartSeconds
-                && root.viewEndSeconds > from && root.viewStartSeconds < to
+            // Each of the three reads the view's range from the plot itself,
+            // with nothing between that is told one end at a time.
+            readonly property bool viewBandShown: seekAllowed && root.viewPlot !== null
+                && viewRangeShown(root.viewPlot.visibleStartSeconds, root.viewPlot.visibleEndSeconds)
+            readonly property real viewBandLeft: !seekAllowed || root.viewPlot === null ? 0
+                : viewBandEdgeDevicePixel(root.viewPlot.visibleStartSeconds,
+                    root.viewPlot.visibleEndSeconds, false) / windowDevicePixelRatio
+            readonly property real viewBandRight: !seekAllowed || root.viewPlot === null ? 0
+                : viewBandEdgeDevicePixel(root.viewPlot.visibleStartSeconds,
+                    root.viewPlot.visibleEndSeconds, true) / windowDevicePixelRatio
+            function viewRangeShown(start, end) {
+                return isFinite(start) && isFinite(end) && end > start && end > from && start < to
+            }
             // Where `seconds` is on the bar, in device pixels from its left.
             function barPixelOf(seconds) {
                 const fraction = Math.max(0, Math.min(1, (seconds - from) / (to - from)))
                 return (mirrored ? 1 - fraction : fraction) * barDevicePixels
             }
-            readonly property real viewRangeLeftPixel: !viewBandShown ? 0
-                : Math.min(barPixelOf(root.viewStartSeconds), barPixelOf(root.viewEndSeconds))
-            readonly property real viewRangeRightPixel: !viewBandShown ? 0
-                : Math.max(barPixelOf(root.viewStartSeconds), barPixelOf(root.viewEndSeconds))
             // However deep the zoom, the band stays wide enough to find,
             // and to show either side of the playhead on it: narrower, it
             // is drawn this wide about the middle of its range, on the bar.
             readonly property int viewBandMinimumWidth: 6
             readonly property int viewBandMinimumDevicePixels:
                 Math.round(viewBandMinimumWidth * windowDevicePixelRatio)
-            readonly property bool viewBandWidened: viewBandShown
-                && Math.round(viewRangeRightPixel) - Math.round(viewRangeLeftPixel) < viewBandMinimumDevicePixels
+            // The band's left edge, or its right, in whole device pixels from
+            // the bar's left, for the view from `start` to `end`; 0 for none.
             // The band moves with the view, in the frame the plot shows it
             // in, however it moved: a glide as a moved view followed again
             // left the band behind a plot that had already landed (H16).
-            readonly property real viewBandLeft: (!viewBandWidened ? Math.round(viewRangeLeftPixel)
-                : Math.max(0, Math.min(barDevicePixels - viewBandMinimumDevicePixels,
-                    Math.round((viewRangeLeftPixel + viewRangeRightPixel - viewBandMinimumDevicePixels) / 2))))
-                / windowDevicePixelRatio
-            readonly property real viewBandRight: !viewBandWidened
-                ? Math.round(viewRangeRightPixel) / windowDevicePixelRatio
-                : viewBandLeft + viewBandMinimumDevicePixels / windowDevicePixelRatio
+            function viewBandEdgeDevicePixel(start, end, rightEdge) {
+                if (!viewRangeShown(start, end)) {
+                    return 0
+                }
+                const startPixel = barPixelOf(start)
+                const endPixel = barPixelOf(end)
+                const left = Math.min(startPixel, endPixel)
+                const right = Math.max(startPixel, endPixel)
+                if (Math.round(right) - Math.round(left) >= viewBandMinimumDevicePixels) {
+                    return Math.round(rightEdge ? right : left)
+                }
+                const widenedLeft = Math.max(0, Math.min(barDevicePixels - viewBandMinimumDevicePixels,
+                    Math.round((left + right - viewBandMinimumDevicePixels) / 2)))
+                return rightEdge ? widenedLeft + viewBandMinimumDevicePixels : widenedLeft
+            }
             // The handle is a grab target wider than the line and not drawn.
             // Padding of half their difference outside the bar puts the
             // handle's centre, which a press or drag moves under the

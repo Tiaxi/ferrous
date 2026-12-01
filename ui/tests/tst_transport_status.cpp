@@ -119,6 +119,11 @@ ApplicationWindow {
     // A mute as the playback controller's: the volume put aside, and 0.
     property bool muted: false
     property real mutedVolume: 1.0
+    // A zoomed plot's view, for the seek bar's band.
+    readonly property QtObject viewPlot: QtObject {
+        property real visibleStartSeconds: NaN
+        property real visibleEndSeconds: NaN
+    }
 
     QtObject {
         id: bridge
@@ -229,6 +234,7 @@ ApplicationWindow {
                 keyboardSeekStepSeconds: 5
                 displayedPositionSeconds: window.positionSeconds
                 positionText: window.positionText
+                viewPlot: window.viewPlot
                 toggleMutedVolume: function() {
                     if (window.muted) {
                         window.muted = false
@@ -1393,14 +1399,15 @@ void TransportStatusTest::seekViewBandMarksTheViewBehindTheWaveform() {
     QQuickItem *bandUnplayed = harness.item(QStringLiteral("seekViewBandUnplayed"));
     QQuickItem *bandPlayed = harness.item(QStringLiteral("seekViewBandPlayed"));
     QQuickItem *line = harness.item(QStringLiteral("seekPlayheadLine"));
-    QVERIFY(transport && seek && waveform && band && bandUnplayed && bandPlayed && line);
+    QObject *viewPlot = harness.root->property("viewPlot").value<QObject *>();
+    QVERIFY(viewPlot && transport && seek && waveform && band && bandUnplayed && bandPlayed && line);
     QVERIFY(!band->isVisible());
     QVERIFY(!bandUnplayed->isVisible());
     QVERIFY(!bandPlayed->isVisible());
 
     // A view from 80 s to 120 s of the 229 s track.
-    transport->setProperty("viewStartSeconds", 80.0);
-    transport->setProperty("viewEndSeconds", 120.0);
+    viewPlot->setProperty("visibleStartSeconds", 80.0);
+    viewPlot->setProperty("visibleEndSeconds", 120.0);
     QVERIFY(band->isVisible());
     const qreal ratio = harness.window->effectiveDevicePixelRatio();
     const QRectF bar = sceneRect(seek);
@@ -1504,28 +1511,28 @@ void TransportStatusTest::seekViewBandMarksTheViewBehindTheWaveform() {
 
     // A view all before the playhead: the cover is the band's, edge to
     // edge, with nothing unplayed on it.
-    transport->setProperty("viewStartSeconds", 40.0);
-    transport->setProperty("viewEndSeconds", 60.0);
+    viewPlot->setProperty("visibleStartSeconds", 40.0);
+    viewPlot->setProperty("visibleEndSeconds", 60.0);
     QVERIFY(bandPlayed->isVisible());
     QVERIFY(!bandUnplayed->isVisible());
     QCOMPARE(sceneRect(bandPlayed).left(), sceneRect(band).left());
     QCOMPARE(sceneRect(bandPlayed).right(), sceneRect(band).right());
     // And all after it: none.
-    transport->setProperty("viewStartSeconds", 140.0);
-    transport->setProperty("viewEndSeconds", 160.0);
+    viewPlot->setProperty("visibleStartSeconds", 140.0);
+    viewPlot->setProperty("visibleEndSeconds", 160.0);
     QVERIFY(!bandPlayed->isVisible());
     QVERIFY(bandUnplayed->isVisible());
 
     // A view past the track's end stops at the bar's end.
-    transport->setProperty("viewStartSeconds", 200.0);
-    transport->setProperty("viewEndSeconds", 260.0);
+    viewPlot->setProperty("visibleStartSeconds", 200.0);
+    viewPlot->setProperty("visibleEndSeconds", 260.0);
     QCOMPARE(sceneRect(band).right(), bar.left() + barPixels / ratio);
 
     // None without a range, a length or a track.
-    transport->setProperty("viewStartSeconds", std::numeric_limits<double>::quiet_NaN());
+    viewPlot->setProperty("visibleStartSeconds", std::numeric_limits<double>::quiet_NaN());
     QVERIFY(!band->isVisible());
-    transport->setProperty("viewStartSeconds", 80.0);
-    transport->setProperty("viewEndSeconds", 120.0);
+    viewPlot->setProperty("visibleStartSeconds", 80.0);
+    viewPlot->setProperty("visibleEndSeconds", 120.0);
     QVERIFY(band->isVisible());
     harness.bridge->setProperty("durationSeconds", std::numeric_limits<double>::quiet_NaN());
     QVERIFY(!band->isVisible());
@@ -1553,14 +1560,15 @@ void TransportStatusTest::seekViewBandStaysFindableAtDeepZoom() {
     QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));
     QQuickItem *band = harness.item(QStringLiteral("seekViewBand"));
     QQuickItem *bandUnplayed = harness.item(QStringLiteral("seekViewBandUnplayed"));
-    QVERIFY(transport && seek && band && bandUnplayed);
+    QObject *viewPlot = harness.root->property("viewPlot").value<QObject *>();
+    QVERIFY(viewPlot && transport && seek && band && bandUnplayed);
     const qreal ratio = harness.window->effectiveDevicePixelRatio();
     const QRectF bar = sceneRect(seek);
     const double barPixels = std::floor(bar.width() * ratio + 1e-6);
     const double least = std::round(6.0 * ratio);
     const auto showView = [&](double start, double end) {
-        transport->setProperty("viewStartSeconds", start);
-        transport->setProperty("viewEndSeconds", end);
+        viewPlot->setProperty("visibleStartSeconds", start);
+        viewPlot->setProperty("visibleEndSeconds", end);
     };
     // The band's left edge and width, in device pixels from the bar's left.
     const auto drawn = [&]() {
@@ -1608,7 +1616,8 @@ void TransportStatusTest::seekViewBandIsDecorationOnly() {
     QQuickItem *transport = harness.item(QStringLiteral("transportBar"));
     QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));
     QQuickItem *band = harness.item(QStringLiteral("seekViewBand"));
-    QVERIFY(transport && seek && band);
+    QObject *viewPlot = harness.root->property("viewPlot").value<QObject *>();
+    QVERIFY(viewPlot && transport && seek && band);
     QAccessibleInterface *accessible = QAccessible::queryAccessibleInterface(seek);
     QVERIFY(accessible != nullptr && accessible->valueInterface() != nullptr);
     const auto state = [&]() {
@@ -1618,8 +1627,8 @@ void TransportStatusTest::seekViewBandIsDecorationOnly() {
                             accessible->text(QAccessible::Value), accessible->childCount()};
     };
     const QVariantList before = state();
-    transport->setProperty("viewStartSeconds", 60.0);
-    transport->setProperty("viewEndSeconds", 90.0);
+    viewPlot->setProperty("visibleStartSeconds", 60.0);
+    viewPlot->setProperty("visibleEndSeconds", 90.0);
     QVERIFY(band->isVisible());
     QCOMPARE(state(), before);
     QVERIFY(harness.root->property("seeks").value<QJSValue>().toVariant().toList().isEmpty());
