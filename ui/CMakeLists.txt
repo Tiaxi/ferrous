@@ -298,6 +298,7 @@ qt_add_qml_module(ferrous_ui_qml
         qml/components/RowReasonToolTip.qml
         qml/components/ScrobbleIndicator.qml
         qml/components/SearchPalette.qml
+        qml/components/SearchPaletteContextRun.qml
         qml/components/SearchPaletteCoverLead.qml
         qml/components/SearchPaletteNoResults.qml
         qml/components/SearchPaletteResultsView.qml

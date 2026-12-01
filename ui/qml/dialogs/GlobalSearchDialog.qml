@@ -189,49 +189,13 @@ Components.SearchPalette {
         const oneFolder = (root.controller.uiBridge.libraryRootCount || 0) <= 1
         return root.rowContextParts(row, true, oneFolder).join(root.contextSeparator)
     }
-    // Why a row whose title has no match was found: its context in runs
-    // (root.maxContextRuns of them), the matches semibold in the row's own
-    // secondary colour, so weight alone marks them and the titles stay the
-    // brightest column. [] for any other row, whose context is one text,
-    // and for the playing track, whose title is all semibold. An artist's
-    // count of albums is counted, not searched, so it is no match. The last
-    // run drawn takes the rest of the room, so the context's column ends
-    // where a whole context's does.
-    readonly property int maxContextRuns: 5
+    // A result's context in runs, its matches semibold, where its title
+    // has no match (SearchPalette.contextRuns); [] for any other row. An
+    // artist's count of albums is counted, not searched, so it is no match.
     function contextRuns(row, room, isNow) {
         if (isNow || root.queryMatches(row.label)) return []
-        const parts = root.rowContextParts(row, false)
         const counted = row.rowType === "artist" && (row.count || 0) > 0 ? 1 : 0
-        let segments = []
-        let matched = false
-        // Text next to text joins one run.
-        const add = function(text, match) {
-            if (text.length === 0) return
-            const last = segments.length > 0 ? segments[segments.length - 1] : null
-            if (last && !last.match && !match) {
-                last.text += text
-            } else {
-                segments.push({ text: text, match: match })
-            }
-            matched = matched || match
-        }
-        parts.forEach(function(part, index) {
-            if (index > 0) add(root.contextSeparator, false)
-            if (index < counted) {
-                add(part, false)
-                return
-            }
-            root.querySegments(part).forEach(function(segment) { add(String(segment.text), !!segment.match) })
-        })
-        if (!matched) return []
-        const runs = root.layOutRuns(segments, root.maxContextRuns, room, root.smallMetrics, smallSemiboldMetrics)
-        for (let i = runs.length - 1; i >= 0; --i) {
-            if (runs[i].width > 0) {
-                runs[i].width = Math.max(0, room - runs[i].x)
-                break
-            }
-        }
-        return runs
+        return root.contextMatchRuns(root.rowContextParts(row, false), counted, room)
     }
     // Translated once rather than in every row.
     readonly property var typeLabels: ({
@@ -265,12 +229,6 @@ Components.SearchPalette {
         if (rowType === "album") return I18n.i18ncp("@info:status", "Showing %2 of %1 album. Add words to narrow the search.", "Showing %2 of %1 albums. Add words to narrow the search.", total, shownText)
         return I18n.i18ncp("@info:status", "Showing %2 of %1 track. Add words to narrow the search.", "Showing %2 of %1 tracks. Add words to narrow the search.", total, shownText)
     }
-
-    // A result's semibold matches are in its title: its context, such as
-    // the artist an album was found by, stays whole and regular. Without a
-    // match in the title, the match in the context is semibold
-    // (contextRuns).
-    FontMetrics { id: smallSemiboldMetrics; font.family: root.uiPalette.baseFont.family; font.pointSize: root.uiPalette.smallPointSize; font.weight: Font.DemiBold }
 
     // What the keys act on: the selected result's type, "more", "recent",
     // "suggestion", or "none".
@@ -572,53 +530,33 @@ Components.SearchPalette {
             // The context, whole and regular; where the title has
             // no match, in runs, its matches semibold
             // (root.contextRuns). The first run, or the whole.
-            Text {
+            Components.SearchPaletteContextRun {
                 id: resultContext
-                readonly property var run: resultRow.contextRuns.length > 0 ? resultRow.contextRuns[0] : null
-                objectName: "globalSearchResultContext"
+                searchPalette: root
                 visible: resultRow.isResult && (!run || run.width > 0)
-                x: root.contextX + (run ? run.x : 0)
-                width: run ? run.width : resultRow.contextWidth
-                height: parent.height
-                verticalAlignment: Text.AlignVCenter
-                text: run ? run.text : resultRow.context
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                font.family: root.uiPalette.baseFont.family
-                font.pointSize: root.uiPalette.smallPointSize
-                font.weight: run && run.match ? Font.DemiBold : Font.Normal
+                run: resultRow.contextRuns.length > 0 ? resultRow.contextRuns[0] : null
+                wholeText: resultRow.context
+                wholeWidth: resultRow.contextWidth
                 color: resultRow.secondaryColor
             }
-            ContextRun {
+            Components.SearchPaletteContextRun {
+                searchPalette: root
                 run: resultRow.contextRuns.length > 1 ? resultRow.contextRuns[1] : null
-                x: root.contextX + (run ? run.x : 0)
-                height: parent.height
-                font.family: root.uiPalette.baseFont.family
-                font.pointSize: root.uiPalette.smallPointSize
                 color: resultRow.secondaryColor
             }
-            ContextRun {
+            Components.SearchPaletteContextRun {
+                searchPalette: root
                 run: resultRow.contextRuns.length > 2 ? resultRow.contextRuns[2] : null
-                x: root.contextX + (run ? run.x : 0)
-                height: parent.height
-                font.family: root.uiPalette.baseFont.family
-                font.pointSize: root.uiPalette.smallPointSize
                 color: resultRow.secondaryColor
             }
-            ContextRun {
+            Components.SearchPaletteContextRun {
+                searchPalette: root
                 run: resultRow.contextRuns.length > 3 ? resultRow.contextRuns[3] : null
-                x: root.contextX + (run ? run.x : 0)
-                height: parent.height
-                font.family: root.uiPalette.baseFont.family
-                font.pointSize: root.uiPalette.smallPointSize
                 color: resultRow.secondaryColor
             }
-            ContextRun {
+            Components.SearchPaletteContextRun {
+                searchPalette: root
                 run: resultRow.contextRuns.length > 4 ? resultRow.contextRuns[4] : null
-                x: root.contextX + (run ? run.x : 0)
-                height: parent.height
-                font.family: root.uiPalette.baseFont.family
-                font.pointSize: root.uiPalette.smallPointSize
                 color: resultRow.secondaryColor
             }
             Text {
@@ -916,17 +854,6 @@ Components.SearchPalette {
     onToolTipTargetChanged: if (root.toolTipTarget) root.toolTipRow = root.toolTipTarget
     onToolTipTargetTextChanged: if (root.toolTipTargetText.length > 0) root.toolTipText = root.toolTipTargetText
     // A run of a result's context after its first.
-    component ContextRun: Text {
-        property var run: null
-        objectName: "globalSearchResultContext"
-        visible: !!run && run.width > 0
-        width: run ? run.width : 0
-        verticalAlignment: Text.AlignVCenter
-        text: run ? run.text : ""
-        textFormat: Text.PlainText
-        elide: Text.ElideRight
-        font.weight: run && run.match ? Font.DemiBold : Font.Normal
-    }
     // The leads of artists, which have no cover: Breeze's glyph for an
     // artist. (For an album or a track without one, the library's tile,
     // so the app has one way to say "no cover": Breeze's album and track

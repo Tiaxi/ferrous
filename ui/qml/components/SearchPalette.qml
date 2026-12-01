@@ -297,6 +297,51 @@ Dialog {
         const segments = allEmphasized ? [{ text: text, match: true }] : root.querySegments(text)
         return root.layOutRuns(segments, root.maxTitleRuns, root.titleWidth, root.regularMetrics, root.semiboldMetrics)
     }
+    // Why a row was found when its title has no match, the rule of both
+    // palettes: a result's semibold matches are in its title, and its
+    // context, such as the artist an album was found by, stays whole and
+    // regular; without a match in the title (nor a playing track's, whose
+    // title is all semibold), the matches in its context are semibold.
+    // `parts`, the context's parts, in runs (maxContextRuns of them), in
+    // the row's own secondary colour, so weight alone marks them and the
+    // titles stay the brightest column; the first `counted` parts are
+    // counted, not searched, so they are no match. [] where nothing in
+    // them matches: the context is then one text. The last run drawn takes
+    // the rest of `room`, so the context's column ends where a whole
+    // context's does.
+    readonly property int maxContextRuns: 5
+    function contextMatchRuns(parts, counted, room) {
+        let segments = []
+        let matched = false
+        // Text next to text joins one run.
+        const add = function(text, match) {
+            if (text.length === 0) return
+            const last = segments.length > 0 ? segments[segments.length - 1] : null
+            if (last && !last.match && !match) {
+                last.text += text
+            } else {
+                segments.push({ text: text, match: match })
+            }
+            matched = matched || match
+        }
+        parts.forEach(function(part, index) {
+            if (index > 0) add(root.contextSeparator, false)
+            if (index < counted) {
+                add(part, false)
+                return
+            }
+            root.querySegments(part).forEach(function(segment) { add(String(segment.text), !!segment.match) })
+        })
+        if (!matched) return []
+        const runs = root.layOutRuns(segments, root.maxContextRuns, room, root.smallMetrics, root.smallSemiboldMetrics)
+        for (let i = runs.length - 1; i >= 0; --i) {
+            if (runs[i].width > 0) {
+                runs[i].width = Math.max(0, room - runs[i].x)
+                break
+            }
+        }
+        return runs
+    }
     // `segments` as at most `maxRuns` runs side by side in `room`: matches
     // past the last run but one stay regular in the last.
     function layOutRuns(segments, maxRuns, room, regular, semibold) {
@@ -327,6 +372,11 @@ Dialog {
     readonly property FontMetrics smallMetrics: FontMetrics {
         font.family: root.uiPalette.baseFont.family
         font.pointSize: root.uiPalette.smallPointSize
+    }
+    readonly property FontMetrics smallSemiboldMetrics: FontMetrics {
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.smallPointSize
+        font.weight: Font.DemiBold
     }
     // A word space in the footer's font, for its gaps: a binding sees the
     // font change through this width, not through a FontMetrics call.

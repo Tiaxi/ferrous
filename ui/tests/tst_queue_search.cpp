@@ -258,6 +258,7 @@ private slots:
     void thePaletteHasGlobalSearchsFrame();
     void rowsReadAsTheQueuesWithTheMarkInFront();
     void footerPairsStayPutAsTheSelectionMoves();
+    void contextShowsWhyARowWasFoundAsGlobalSearchDoes();
     void rowTintsStayInsideThePalettesBorder();
     void propertiesShowsTheFoundRowsTrack();
 };
@@ -740,6 +741,37 @@ void QueueSearchTest::footerPairsStayPutAsTheSelectionMoves() {
     QTest::keyClick(harness.window, Qt::Key_Down);
     QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Play Next")));
     QTRY_COMPARE(keyLefts(), unmarked);
+}
+
+// One rule in both palettes: a row whose title has a match shows its
+// context whole and regular, and a row found by its artist or album shows
+// that match semibold in its context, which says why it is there.
+void QueueSearchTest::contextShowsWhyARowWasFoundAsGlobalSearchDoes() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    auto rows = queueOf({QStringLiteral("Lumen"), QStringLiteral("Harbour")});
+    rows[0].artist = QStringLiteral("Fixture Lumen Trio");
+    rows[1].artist = QStringLiteral("Fixture Lumen Trio");
+    harness.queue.setRows(rows);
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("lumen"), {0, 1});
+    QTRY_COMPARE(harness.rows().size(), 2);
+    QTRY_VERIFY(harness.dialog->property("resultsQuery").toString() == QStringLiteral("lumen"));
+    const auto runsOf = [](QQuickItem *row) {
+        QStringList runs;
+        for (QQuickItem *run : visibleNamed(row, QStringLiteral("queueSearchResultContext"))) {
+            const bool semibold = run->property("font").value<QFont>().weight() == QFont::DemiBold;
+            runs << (semibold ? QStringLiteral("*%1*") : QStringLiteral("%1")).arg(run->property("text").toString());
+        }
+        return runs;
+    };
+    // The title has the match: the context is one regular text.
+    QTRY_COMPARE(runsOf(harness.rows().value(0)), QStringList{QStringLiteral("Fixture Lumen Trio — Fixture Album")});
+    // Found by its artist: the match in the context is semibold.
+    QTRY_COMPARE(runsOf(harness.rows().value(1)),
+                 (QStringList{QStringLiteral("Fixture "), QStringLiteral("*Lumen*"),
+                              QStringLiteral(" Trio — Fixture Album")}));
 }
 
 // The rows' tints end inside the palette's 1 px border, as do the field's

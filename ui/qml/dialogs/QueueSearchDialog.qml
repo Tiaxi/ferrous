@@ -270,12 +270,22 @@ Components.SearchPalette {
     function placeText(queueRow) {
         return Number(queueRow + 1).toLocaleString(Qt.locale(), "f", 0)
     }
-    // A result's details after its title: who and where it is from, and
-    // its genre where the query matched it.
-    function rowContext(row) {
+    // A result's details after its title, in parts: who and where it is
+    // from, and its genre where the query matched it.
+    function rowContextParts(row) {
         const parts = [[row.artist || "", row.album || ""].filter(function(value) { return value.length > 0 }).join(" — ")]
         if (row.genre && root.queryMatches(row.genre)) parts.push(row.genre)
-        return parts.filter(function(value) { return value.length > 0 }).join(root.contextSeparator)
+        return parts.filter(function(value) { return value.length > 0 })
+    }
+    function rowContext(row) {
+        return root.rowContextParts(row).join(root.contextSeparator)
+    }
+    // Its context in runs, the matches semibold, where its title has no
+    // match, as global search's (SearchPalette.contextMatchRuns); [] for
+    // any other row.
+    function contextRuns(row, room, isNow) {
+        if (isNow || root.queryMatches(row.title)) return []
+        return root.contextMatchRuns(root.rowContextParts(row), 0, room)
     }
     // As wide as the queue's last place, at least two figures.
     TextMetrics {
@@ -341,6 +351,9 @@ Components.SearchPalette {
             readonly property color secondaryColor: selected
                 ? root.uiPalette.textSecondarySelected : root.uiPalette.textSecondary
             readonly property string context: root.rowContext(model)
+            // The context's room: up to the length's column.
+            readonly property real contextWidth: Math.max(0, lengthText.x - root.columnGap - root.contextX)
+            readonly property var contextRuns: root.contextRuns(model, contextWidth, isNow)
             readonly property string playNextText: playNext > 0
                 ? I18n.i18nc("@info accessible state of a queue row marked to play next, %1 is its place in their order",
                              "plays next, number %1", playNext)
@@ -434,18 +447,35 @@ Components.SearchPalette {
                 run: resultRow.titleRuns.length > 4 ? resultRow.titleRuns[4] : null
                 color: resultRow.titleColor
             }
-            Text {
-                id: resultContext
-                objectName: "queueSearchResultContext"
-                x: root.contextX
-                width: Math.max(0, lengthText.x - root.columnGap - x)
-                height: parent.height
-                verticalAlignment: Text.AlignVCenter
-                textFormat: Text.PlainText
-                text: resultRow.context
-                elide: Text.ElideRight
-                font.family: root.uiPalette.baseFont.family
-                font.pointSize: root.uiPalette.smallPointSize
+            // The context, whole and regular; where the title has
+            // no match, in runs, its matches semibold
+            // (root.contextRuns). The first run, or the whole.
+            Components.SearchPaletteContextRun {
+                searchPalette: root
+                first: true
+                run: resultRow.contextRuns.length > 0 ? resultRow.contextRuns[0] : null
+                wholeText: resultRow.context
+                wholeWidth: resultRow.contextWidth
+                color: resultRow.secondaryColor
+            }
+            Components.SearchPaletteContextRun {
+                searchPalette: root
+                run: resultRow.contextRuns.length > 1 ? resultRow.contextRuns[1] : null
+                color: resultRow.secondaryColor
+            }
+            Components.SearchPaletteContextRun {
+                searchPalette: root
+                run: resultRow.contextRuns.length > 2 ? resultRow.contextRuns[2] : null
+                color: resultRow.secondaryColor
+            }
+            Components.SearchPaletteContextRun {
+                searchPalette: root
+                run: resultRow.contextRuns.length > 3 ? resultRow.contextRuns[3] : null
+                color: resultRow.secondaryColor
+            }
+            Components.SearchPaletteContextRun {
+                searchPalette: root
+                run: resultRow.contextRuns.length > 4 ? resultRow.contextRuns[4] : null
                 color: resultRow.secondaryColor
             }
             Text {
