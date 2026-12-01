@@ -719,6 +719,7 @@ private slots:
     void propertiesBreaksAPathOnlyBetweenNames();
     void propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons();
     void propertiesOpensAtTheHeightOfItsKind();
+    void propertiesScrollsFromTheKeyboard_data();
     void propertiesScrollsFromTheKeyboard();
     void propertiesOpensOnWholeRows_data();
     void propertiesOpensOnWholeRows();
@@ -1882,11 +1883,24 @@ void UiDialogsTest::propertiesOpensAtTheHeightOfItsKind() {
     QVERIFY(closeProperties(main));
 }
 
+void UiDialogsTest::propertiesScrollsFromTheKeyboard_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("default font") << qreal(0);
+    QTest::newRow("24 pt") << qreal(24);
+}
+
 // What runs on below the buttons scrolls from the keyboard: Tab reaches
 // the view, which shows it has the keyboard, and the arrow, Page, Home and
 // End keys scroll it, from the view and from the buttons (a plain
-// ScrollView took no key, so only a mouse could scroll it).
+// ScrollView took no key, so only a mouse could scroll it). An arrow key
+// moves it about a row, a line of the window's font, whatever its size
+// (the platform's 18 px moved under half a row at 24 pt).
 void UiDialogsTest::propertiesScrollsFromTheKeyboard() {
+    QFETCH(qreal, pointSize);
+    std::optional<ScopedNotoSans> font;
+    if (pointSize > 0) {
+        font.emplace(pointSize);
+    }
     DialogsWindow main;
     QVERIFY2(main.window != nullptr, "Main.qml failed to show");
     answerProperties(main, trackPropertiesJson());
@@ -1915,6 +1929,13 @@ void UiDialogsTest::propertiesScrollsFromTheKeyboard() {
     QCOMPARE(contentY(), 0.0);
     QTest::keyClick(dialogWindow, Qt::Key_Down);
     QTRY_VERIFY(contentY() > 0);
+    const qreal line = paletteOf(main.window)->property("gridUnit").toReal();
+    QQuickItem *row = visibleNamed(dialogWindow, QStringLiteral("propertiesRow_size"));
+    QVERIFY(row != nullptr);
+    QVERIFY2(qAbs(contentY() - line) <= 0.5 && contentY() >= row->height() - 0.5
+                 && contentY() <= row->height() + dialog->property("rowSpacing").toReal() + 0.5,
+             qPrintable(QStringLiteral("a step of %1 px, a line %2 px, a row %3 px tall")
+                            .arg(contentY()).arg(line).arg(row->height())));
     QTest::keyClick(dialogWindow, Qt::Key_End);
     QTRY_COMPARE(contentY(), end());
     QTest::keyClick(dialogWindow, Qt::Key_Home);

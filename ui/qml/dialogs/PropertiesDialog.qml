@@ -590,6 +590,9 @@ Components.DialogWindow {
         // out from the content, which keeps its inset from the window's
         // edges: on the text's edge, the frame ran into it.
         readonly property real frameGap: Kirigami.Units.largeSpacing
+        // An arrow key scrolls about a row, a line of the window's font:
+        // the platform's grid unit, 18 px, moved under half a row at 24 pt.
+        lineStep: root.uiPalette.gridUnit
         anchors.fill: parent
         anchors.topMargin: root.contentPadding - propertiesScroll.frameGap
         anchors.leftMargin: root.contentPadding - propertiesScroll.frameGap
