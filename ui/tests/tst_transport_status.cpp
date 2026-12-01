@@ -3612,13 +3612,35 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
         const char *toolTip;
     };
     const QList<Case> cases{
-        {1, -6.4, 0.0, -6.4, false, "ReplayGain −6.4 dB", "Track gain −6.4 dB, preamp 0.0 dB"},
-        {2, -6.44, 0.0, -6.44, false, "ReplayGain −6.4 dB", "Album gain −6.4 dB, preamp 0.0 dB"},
+        {1, -6.4, 0.0, -6.4, false, "ReplayGain −6.4 dB", "Track gain −6.4 dB"},
+        {2, -6.44, 0.04, -6.4, false, "ReplayGain −6.4 dB", "Album gain −6.4 dB"},
         {3, -6.4, 1.5, -4.9, false, "ReplayGain −4.9 dB",
-         "Track gain −6.4 dB (no album gain), preamp +1.5 dB"},
-        {4, 0.0, 0.0, 0.0, false, "ReplayGain 0.0 dB", "No gain tags: untagged gain 0.0 dB, preamp 0.0 dB"},
+         "Track gain −6.4 dB\nThe file has no album gain\nPreamp +1.5 dB"},
+        {4, 0.0, 0.0, 0.0, false, "ReplayGain 0.0 dB", "Files without gain tags: 0.0 dB"},
+        {4, -12.5, -12.5, -25.0, false, "ReplayGain −25.0 dB", "Files without gain tags: −12.5 dB\nPreamp −12.5 dB"},
         {1, 6.0, 3.0, 6.02, true, "ReplayGain +6.0 dB",
-         "Track gain +6.0 dB, preamp +3.0 dB\nLimited by the peak to avoid clipping"},
+         "Track gain +6.0 dB\nPreamp +3.0 dB\nLimited by the peak to avoid clipping"},
+    };
+    // Each of its facts on a line of its own in the style's tooltip width,
+    // which broke "…shuffle picked the / track" and the preamp onto lines
+    // of their own.
+    const auto checkLinesFit = [&] {
+        QQuickItem *content = tip->property("contentItem").value<QQuickItem *>();
+        QQuickItem *label = content != nullptr ? content->findChild<QQuickItem *>() : nullptr;
+        if (label == nullptr || !label->property("lineCount").isValid()) {
+            return false;
+        }
+        const QString message = tip->property("message").toString();
+        if (label->property("text").toString() != message) {
+            qWarning().noquote() << "the tooltip's label shows" << label->property("text").toString();
+            return false;
+        }
+        const int lines = int(message.count(QLatin1Char('\n'))) + 1;
+        if (label->property("lineCount").toInt() != lines) {
+            qWarning().noquote() << message << "takes" << label->property("lineCount").toInt() << "lines";
+            return false;
+        }
+        return true;
     };
     for (const Case &c : cases) {
         QVERIFY(bridge->setProperty("replayGainSource", c.source));
@@ -3629,9 +3651,43 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
         const QString status = QString::fromUtf8(c.status);
         QTRY_COMPARE(format->property("text").toString(), trackFormat + QStringLiteral(" · ") + status);
         QCOMPARE(tip->property("message").toString(), status + QLatin1Char('\n') + QString::fromUtf8(c.toolTip));
+        QVERIFY(checkLinesFit());
     }
     QTest::mouseMove(harness.window, sceneCentre(format) + QPoint(1, 0));
     QTRY_VERIFY(tip->property("visible").toBool());
+    // Over the gain it explains, where the bar shows it (over the whole
+    // format it stood left of the gain, over the sample rate), and over
+    // the format where it doesn't.
+    const auto tipCentre = [&] {
+        return format->mapToScene(QPointF(tip->property("x").toReal() + tip->property("width").toReal() / 2, 0)).x();
+    };
+    // The delegates are the format row's items, not its children.
+    const std::function<QQuickItem *(QQuickItem *, const QString &)> shownLabelUnder =
+        [&](QQuickItem *item, const QString &text) -> QQuickItem * {
+        for (QQuickItem *child : item->childItems()) {
+            if (child->isVisible() && child->property("text").toString() == text) {
+                return child;
+            }
+            if (QQuickItem *found = shownLabelUnder(child, text)) {
+                return found;
+            }
+        }
+        return nullptr;
+    };
+    const auto shownLabel = [&](const QString &text) { return shownLabelUnder(format, text); };
+    QQuickItem *gainLabel = shownLabel(QStringLiteral("ReplayGain +6.0 dB"));
+    QVERIFY(gainLabel != nullptr);
+    QVERIFY2(std::abs(tipCentre() - sceneCentre(gainLabel).x()) <= 2,
+             qPrintable(QStringLiteral("%1 for %2").arg(tipCentre()).arg(sceneCentre(gainLabel).x())));
+    // Also where the bitrate has fewer digits than the room it keeps for
+    // the track, which moves the gain left.
+    for (const int kbps : {1411, 557}) {
+        QVERIFY(bridge->setProperty("currentTrackCurrentBitrateKbps", kbps));
+        QTRY_VERIFY((gainLabel = shownLabel(QStringLiteral("ReplayGain +6.0 dB"))) != nullptr);
+        QTRY_VERIFY2(std::abs(tipCentre() - sceneCentre(gainLabel).x()) <= 2,
+                     qPrintable(QStringLiteral("%1 for %2 at %3 kbps")
+                                    .arg(tipCentre()).arg(sceneCentre(gainLabel).x()).arg(kbps)));
+    }
 
     // Auto names the gain it chose under the gain's line, also where the
     // album gain it chose falls back to the track gain.
@@ -3641,13 +3697,10 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
         const char *toolTip;
     };
     const QList<AutoCase> autoCases{
-        {1, 1, "Track gain −6.4 dB, preamp 0.0 dB\nAuto chose track gain: shuffle picked the track"},
-        {2, 2, "Album gain −6.4 dB, preamp 0.0 dB\nAuto chose album gain: shuffle did not pick the track"},
-        {3, 2,
-         "Track gain −6.4 dB (no album gain), preamp 0.0 dB\n"
-         "Auto chose album gain: shuffle did not pick the track"},
-        {4, 1, "No gain tags: untagged gain −6.4 dB, preamp 0.0 dB\n"
-               "Auto chose track gain: shuffle picked the track"},
+        {1, 1, "Track gain −6.4 dB\nAuto: track gain for a shuffle pick"},
+        {2, 2, "Album gain −6.4 dB\nAuto: album gain, its default"},
+        {3, 2, "Track gain −6.4 dB\nThe file has no album gain\nAuto: album gain, its default"},
+        {4, 1, "Files without gain tags: −6.4 dB\nAuto: track gain for a shuffle pick"},
     };
     QVERIFY(bridge->setProperty("replayGainSourceDb", -6.4));
     QVERIFY(bridge->setProperty("replayGainAppliedPreampDb", 0.0));
@@ -3660,24 +3713,28 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
             QStringLiteral("ReplayGain −6.4 dB\n") + QString::fromUtf8(c.toolTip));
         // The status text is the same as in the other modes.
         QCOMPARE(format->property("text").toString(), trackFormat + QStringLiteral(" · ReplayGain −6.4 dB"));
+        QVERIFY(checkLinesFit());
     }
     // Then the peak's limit.
     QVERIFY(bridge->setProperty("replayGainPeakLimited", true));
     QTRY_VERIFY(tip->property("message").toString().endsWith(
-        QStringLiteral("Auto chose track gain: shuffle picked the track\nLimited by the peak to avoid clipping")));
+        QStringLiteral("Auto: track gain for a shuffle pick\nLimited by the peak to avoid clipping")));
+    QVERIFY(checkLinesFit());
     QVERIFY(bridge->setProperty("replayGainAuto", 0));
     QVERIFY(bridge->setProperty("replayGainSource", 1));
     QVERIFY(bridge->setProperty("replayGainSourceDb", 6.0));
     QVERIFY(bridge->setProperty("replayGainAppliedPreampDb", 3.0));
     QVERIFY(bridge->setProperty("replayGainAppliedDb", 6.02));
     QTRY_COMPARE(tip->property("message").toString(),
-        QStringLiteral("ReplayGain +6.0 dB\nTrack gain +6.0 dB, preamp +3.0 dB\nLimited by the peak to avoid clipping"));
+        QStringLiteral("ReplayGain +6.0 dB\nTrack gain +6.0 dB\nPreamp +3.0 dB\nLimited by the peak to avoid clipping"));
 
     // Only in the tooltip: the bar shows the format alone.
     QVERIFY(bridge->setProperty("showReplayGainInStatusBar", false));
     QTRY_COMPARE(format->property("text").toString(), trackFormat);
     QVERIFY(tip->property("message").toString().startsWith(QStringLiteral("ReplayGain +6.0 dB\n")));
     QTRY_VERIFY(tip->property("visible").toBool());
+    QTRY_VERIFY2(std::abs(tipCentre() - sceneRect(format).center().x()) <= 1,
+                 qPrintable(QStringLiteral("%1 for %2").arg(tipCentre()).arg(sceneRect(format).center().x())));
 
     // Stopped, or off again: nothing anywhere.
     QVERIFY(bridge->setProperty("showReplayGainInStatusBar", true));
@@ -3800,8 +3857,10 @@ void TransportStatusTest::statusBarFormatKeepsItsPlace() {
     qreal scale = 1;
     const auto laidOut = [&]() { grabbed(harness.window, &scale); };
     laidOut();
+    // The groups' gap, which grows with the font.
+    const qreal groupGap = std::round(16.0 * std::max(1.0, pointSize / 10.0));
     const qreal formatLeft = sceneRect(row).left();
-    QCOMPARE(formatLeft, sceneRect(state).right() + 16.0);
+    QCOMPARE(formatLeft, sceneRect(state).right() + groupGap);
     for (const auto &[repeat, shuffle] :
          {std::pair{1, false}, std::pair{2, true}, std::pair{0, true}, std::pair{1, true}, std::pair{0, false}}) {
         bridge->setProperty("repeatMode", repeat);
@@ -3809,7 +3868,7 @@ void TransportStatusTest::statusBarFormatKeepsItsPlace() {
         laidOut();
         QCOMPARE(sceneRect(row).left(), formatLeft);
         if (modes->isVisible()) {
-            QVERIFY2(sceneRect(modes).left() >= sceneRect(row).right() + 15.5,
+            QVERIFY2(sceneRect(modes).left() >= sceneRect(row).right() + groupGap - 0.5,
                      qPrintable(describeRect(sceneRect(modes))));
         }
     }
@@ -3817,7 +3876,7 @@ void TransportStatusTest::statusBarFormatKeepsItsPlace() {
     laidOut();
     const qreal modesLeft = sceneRect(modes).left();
     // It follows the format, and is not at the bar's other end.
-    QVERIFY(modesLeft - sceneRect(row).right() < 16.0 + 2 * pointSize * 2);
+    QVERIFY(modesLeft - sceneRect(row).right() < groupGap + 2 * pointSize * 2);
     for (const int kbps : {64, 320, 999}) {
         bridge->setProperty("currentTrackCurrentBitrateKbps", kbps);
         laidOut();
@@ -3845,7 +3904,7 @@ void TransportStatusTest::statusBarFormatKeepsItsPlace() {
     bridge->setProperty("currentTrackCurrentBitrateKbps", 1000);
 
     // With less room than both take, the modes stay whole and in the bar.
-    const int narrow = int(std::ceil(sceneRect(state).right() + 16 + modes->width() + 40));
+    const int narrow = int(std::ceil(sceneRect(state).right() + groupGap + modes->width() + 40));
     harness.window->setWidth(narrow);
     QTRY_COMPARE(status->width(), qreal(narrow));
     laidOut();
@@ -3866,8 +3925,8 @@ void TransportStatusTest::statusBarFormatKeepsItsPlace() {
             continue;
         }
         shown.insert(text.size());
-        QVERIFY2(sceneRect(modes).left() - sceneRect(row).right() >= 12.0
-                     && sceneRect(modes).left() - sceneRect(row).right() <= 20.0,
+        QVERIFY2(sceneRect(modes).left() - sceneRect(row).right() >= groupGap - 4
+                     && sceneRect(modes).left() - sceneRect(row).right() <= groupGap + 4,
                  qPrintable(QStringLiteral("%1 px after \"%2\" at %3")
                                 .arg(sceneRect(modes).left() - sceneRect(row).right()).arg(text).arg(width)));
     }
@@ -3901,7 +3960,7 @@ void TransportStatusTest::statusBarGroupsAreEvenlySpacedAfterTheBitrate_data() {
 
 // The bitrate keeps the room of its own digits, and the format is
 // measured whole, so the groups after it stand as far from it as the
-// format from the playback state, 16 px: with the room of four digits for
+// format from the playback state, 16 px at the default font: with the room of four digits for
 // every bitrate and each part in whole pixels, "514 kbps" had some 15 px
 // of empty room after it, and the groups stood 20, 33 and 20 px apart.
 void TransportStatusTest::statusBarGroupsAreEvenlySpacedAfterTheBitrate() {
@@ -3917,6 +3976,8 @@ void TransportStatusTest::statusBarGroupsAreEvenlySpacedAfterTheBitrate() {
     QObject *bridge = harness.bridge;
     bridge->setProperty("repeatMode", 2);
     bridge->setProperty("shuffleEnabled", true);
+    // 16 px, and more with a larger font, as the text grows.
+    const qreal groupGap = std::round(16.0 * std::max(1.0, pointSize / 10.0));
     qreal scale = 1;
     for (const int kbps : {514, 128, 999}) {
         bridge->setProperty("currentTrackPath", QStringLiteral("/music/%1.flac").arg(kbps));
@@ -3928,9 +3989,25 @@ void TransportStatusTest::statusBarGroupsAreEvenlySpacedAfterTheBitrate() {
         const qreal afterFormat = sceneRect(modes).left() - sceneRect(row).left() - row->implicitWidth();
         const QString gaps = QStringLiteral("%1 kbps: %2 px after the state, %3 px after the format")
                                  .arg(kbps).arg(leading).arg(afterFormat);
-        QCOMPARE(leading, 16.0);
+        QCOMPARE(leading, groupGap);
         // The format in whole pixels: less than one more.
-        QVERIFY2(afterFormat >= 16.0 && afterFormat < 17.0, qPrintable(gaps));
+        QVERIFY2(afterFormat >= groupGap && afterFormat < groupGap + 1, qPrintable(gaps));
+        // Wider than a middle dot between two parts of the format, with
+        // its spaces, at any font: a fixed 16 px at 24 pt was narrower.
+        // The delegates are the row's items, not its children.
+        QQuickItem *separator = nullptr;
+        const std::function<void(QQuickItem *)> find = [&](QQuickItem *item) {
+            for (QQuickItem *child : item->childItems()) {
+                if (child->objectName() == QStringLiteral("statusBarFormatSeparator") && child->isVisible()) {
+                    separator = child;
+                }
+                find(child);
+            }
+        };
+        find(row);
+        QVERIFY(separator != nullptr);
+        QVERIFY2(groupGap > separator->width() * 1.25,
+                 qPrintable(QStringLiteral("%1 px between groups, %2 px a separator").arg(groupGap).arg(separator->width())));
     }
 }
 

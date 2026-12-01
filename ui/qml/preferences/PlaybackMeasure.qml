@@ -12,6 +12,10 @@ import "." as Preferences
 Preferences.PageMeasure {
     id: root
 
+    // As the page's.
+    readonly property real comboWidth: Math.ceil(Math.max(Kirigami.Units.gridUnit * 11,
+        modeComboBox.implicitWidth, showComboBox.implicitWidth))
+
     Item {
         readonly property bool formRow: false
 
@@ -29,24 +33,25 @@ Preferences.PageMeasure {
             id: showComboBox
             model: [
                 I18n.i18nc("@item:inlistbox where the applied ReplayGain shows", "In the status bar"),
-                I18n.i18nc("@item:inlistbox where the applied ReplayGain shows", "Only in the tooltip")
+                I18n.i18nc("@item:inlistbox where the applied ReplayGain shows: in the tooltip of "
+                    + "the audio format in the status bar", "Only in the format’s tooltip")
             ]
         }
     }
 
     Preferences.MeasureRow {
         Kirigami.FormData.label: I18n.i18nc("@label:listbox", "ReplayGain:")
-        Layout.preferredWidth: Math.max(Kirigami.Units.gridUnit * 11, implicitWidth)
+        Layout.preferredWidth: root.comboWidth
         implicitWidth: modeComboBox.implicitWidth
         implicitHeight: modeComboBox.implicitHeight
     }
 
     Components.FormHelpText {
         uiPalette: root.uiPalette
-        text: I18n.i18nc("@info", "Plays tracks at a similar loudness, using the gain tags in their files. "
-            + "Album gain keeps the tracks of an album as loud as each other, as they were mastered. "
-            + "Auto uses album gain, and track gain for tracks that shuffle picks. "
-            + "Ferrous doesn’t measure files; a tagger such as rsgain adds the tags.")
+        text: I18n.i18nc("@info ReplayGain modes",
+            "Track gain plays each track at a similar loudness. Album gain does so for each album, "
+            + "keeping the differences between its tracks. Auto uses album gain, and track gain "
+            + "when shuffle picks the track.")
     }
 
     Preferences.GainSpinBox {
@@ -63,9 +68,17 @@ Preferences.PageMeasure {
         implicitHeight: gainSpinBox.implicitHeight
     }
 
+    Components.FormHelpText {
+        uiPalette: root.uiPalette
+        endsGroup: true
+        text: I18n.i18nc("@info ReplayGain",
+            "The gains come from tags in the files; Ferrous doesn’t measure files. "
+            + "A tagger such as rsgain adds the tags.")
+    }
+
     Preferences.MeasureRow {
         Kirigami.FormData.label: I18n.i18nc("@label:listbox", "Show the applied gain:")
-        Layout.preferredWidth: Math.max(Kirigami.Units.gridUnit * 11, implicitWidth)
+        Layout.preferredWidth: root.comboWidth
         implicitWidth: showComboBox.implicitWidth
         implicitHeight: showComboBox.implicitHeight
     }

@@ -2764,11 +2764,26 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     }
     QCOMPARE(modes, (QStringList{QStringLiteral("Off"), QStringLiteral("Track gain"),
                         QStringLiteral("Album gain"), QStringLiteral("Auto")}));
+    // The help under the modes says what each of the three does, Album
+    // gain as keeping an album's own differences (it read as if it made an
+    // album's tracks as loud as each other, which is Track gain), in at
+    // most three lines; where the gains come from is a help of its own,
+    // under the gains.
     QQuickItem *help = visibleNamed(prefs, QStringLiteral("replayGainHelp"));
     QVERIFY(help != nullptr);
-    QVERIFY2(help->property("text").toString().contains(
-                 QStringLiteral("Auto uses album gain, and track gain for tracks that shuffle picks.")),
-        qPrintable(help->property("text").toString()));
+    QCOMPARE(help->property("text").toString(),
+        QStringLiteral("Track gain plays each track at a similar loudness. Album gain does so for each album, "
+                       "keeping the differences between its tracks. Auto uses album gain, and track gain "
+                       "when shuffle picks the track."));
+    QQuickItem *helpLabel = help->findChild<QQuickItem *>(QStringLiteral("formHelpTextLabel"));
+    QVERIFY(helpLabel != nullptr);
+    QTRY_VERIFY(helpLabel->width() > 0);
+    QVERIFY2(helpLabel->property("lineCount").toInt() <= 3,
+        qPrintable(QStringLiteral("%1 lines").arg(helpLabel->property("lineCount").toInt())));
+    QQuickItem *tagsHelp = visibleNamed(prefs, QStringLiteral("replayGainTagsHelp"));
+    QVERIFY(tagsHelp != nullptr);
+    QVERIFY(tagsHelp->property("text").toString().contains(QStringLiteral("rsgain")));
+    QVERIFY(!help->property("text").toString().contains(QStringLiteral("rsgain")));
     QCOMPARE(preamp->property("displayText").toString(), QStringLiteral("\u22122.5 dB"));
     QCOMPARE(untagged->property("displayText").toString(), QStringLiteral("+3.0 dB"));
     QCOMPARE(show->property("displayText").toString(), QStringLiteral("In the status bar"));
@@ -2809,7 +2824,8 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     QVERIFY(QMetaObject::invokeMethod(dialog, "openPage", Q_ARG(QVariant, 3)));
     QTRY_VERIFY(dialog->property("visible").toBool());
     QTRY_COMPARE(mode->property("displayText").toString(), QStringLiteral("Album gain"));
-    QCOMPARE(show->property("displayText").toString(), QStringLiteral("Only in the tooltip"));
+    // It names the tooltip: the audio format's, in the status bar.
+    QCOMPARE(show->property("displayText").toString(), QStringLiteral("Only in the format’s tooltip"));
     QVERIFY(QMetaObject::invokeMethod(dialog->property("settings").value<QObject *>(), "restoreDefaults"));
     QTRY_COMPARE(mode->property("displayText").toString(), QStringLiteral("Off"));
     QCOMPARE(preamp->property("displayText").toString(), QStringLiteral("0.0 dB"));
@@ -3346,7 +3362,7 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
              QStringLiteral("systemMediaControlsCheckBox")}},
         {3, {QStringLiteral("replayGainModeComboBox"), QStringLiteral("replayGainHelp"),
              QStringLiteral("replayGainPreampSpinBox"), QStringLiteral("replayGainUntaggedSpinBox"),
-             QStringLiteral("replayGainShowComboBox")}},
+             QStringLiteral("replayGainTagsHelp"), QStringLiteral("replayGainShowComboBox")}},
         {4, {QStringLiteral("lastFmScrobblingCheckBox")}},
     };
     for (const auto &[page, controls] : placement) {
@@ -10888,8 +10904,8 @@ void UiDialogsTest::editTagsFileNameElidesWithinANarrowView() {
     QVERIFY(closeTagEditor(main));
 }
 
-// Configure's widths follow a larger font: the Visualization combo boxes
-// keep one width, the widest's need and 9 grid units at least (at 24 pt they were
+// Configure's widths follow a larger font: the Visualization combo boxes,
+// and Playback's, keep one width, the widest's need and 9 grid units at least (at 24 pt they were
 // 208, 158, 170 and 173 px), the slider gets no narrower as its value's
 // text grows (270 px became 208), and the Last.fm account's line wraps only
 // for want of room (it wrapped at 432 px beside twice that free). With the
@@ -10931,6 +10947,30 @@ void UiDialogsTest::configureWidthsFollowTheFont() {
             QVERIFY2(slider->width() >= sliderAtDefault,
                      qPrintable(QStringLiteral("%1 of %2").arg(slider->width()).arg(sliderAtDefault)));
         }
+
+        // Playback's two combo boxes keep one width too (at 24 pt they were
+        // some 206 and 302 px), and its help under the modes stays within
+        // three lines.
+        QVERIFY(dialog->setProperty("pageIndex", 3));
+        QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 3)));
+        QQuickItem *mode = nullptr;
+        QTRY_VERIFY((mode = visibleNamed(prefs, QStringLiteral("replayGainModeComboBox"))) != nullptr);
+        QQuickItem *show = visibleNamed(prefs, QStringLiteral("replayGainShowComboBox"));
+        QVERIFY(show != nullptr);
+        const qreal playbackWidest = std::max({11.0 * 18, mode->implicitWidth(), show->implicitWidth()});
+        for (QQuickItem *combo : {mode, show}) {
+            QVERIFY2(std::abs(combo->width() - playbackWidest) <= 1.0, qPrintable(describeItem(combo)));
+        }
+        if (pointSize <= 10) {
+            QCOMPARE(mode->width(), 11.0 * 18);
+        } else {
+            QVERIFY2(show->implicitWidth() > 11.0 * 18, qPrintable(describeItem(show)));
+        }
+        QQuickItem *modeHelp = visibleNamed(prefs, QStringLiteral("replayGainHelp"));
+        QVERIFY(modeHelp != nullptr);
+        QQuickItem *modeHelpLabel = itemsNamed(modeHelp, QStringLiteral("formHelpTextLabel")).value(0);
+        QVERIFY(modeHelpLabel != nullptr);
+        QVERIFY2(modeHelpLabel->property("lineCount").toInt() <= 3, qPrintable(describeItem(modeHelpLabel)));
 
         QObject *bridge = bridgeOf(main.window);
         QVERIFY(dialog->setProperty("pageIndex", 4));

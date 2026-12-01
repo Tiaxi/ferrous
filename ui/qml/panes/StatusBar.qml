@@ -14,8 +14,8 @@ import "../components" as Components
 // The status bar (#373): 24 px of chrome with 12 px text, taller with a
 // larger font. On the left the playback state, repeat and shuffle, and the
 // track's format; on the right the library scan, the Last.fm slot and the
-// issues. Groups are 16 px apart, with middle dots only inside a group and
-// no dividers.
+// issues. Groups are 16 px apart, more with a larger font, with middle
+// dots only inside a group and no dividers.
 // An error has one treatment here (it had three: red semibold words for a
 // stopped engine, plain words for one not running, and a glyph with words
 // for the issues and a failed scrobble): its words in the text colour
@@ -107,45 +107,50 @@ ToolBar {
             FormatUtils.formatGainDb(root.uiBridge.replayGainAppliedDb))
         : ""
     // The format's tooltip: the gain, how it was chosen, which gain Auto
-    // chose, and whether the peak lowered it. Nothing while ReplayGain
-    // applies none.
+    // chose, and whether the peak lowered it, a fact a line, each short
+    // enough for the style's tooltip width (it broke "…shuffle picked the /
+    // track" and the preamp onto lines of their own). The preamp only when
+    // it adds something. Nothing while ReplayGain applies none.
     readonly property string replayGainToolTipText: {
         if (root.replayGainSource <= 0) {
             return ""
         }
         const gain = FormatUtils.formatGainDb(root.uiBridge.replayGainSourceDb)
-        const preamp = FormatUtils.formatGainDb(root.uiBridge.replayGainAppliedPreampDb)
-        let chosen
+        const lines = [root.replayGainText]
         switch (root.replayGainSource) {
         case 1:
-            chosen = I18n.i18nc("@info:tooltip ReplayGain; %1 and %2 are gains such as −6.4 dB",
-                "Track gain %1, preamp %2", gain, preamp)
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain; %1 is a gain such as −6.4 dB", "Track gain %1", gain))
             break
         case 2:
-            chosen = I18n.i18nc("@info:tooltip ReplayGain; %1 and %2 are gains such as −6.4 dB",
-                "Album gain %1, preamp %2", gain, preamp)
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain; %1 is a gain such as −6.4 dB", "Album gain %1", gain))
             break
         case 3:
-            chosen = I18n.i18nc("@info:tooltip ReplayGain with album gain chosen, for a file without "
-                + "an album gain; %1 and %2 are gains such as −6.4 dB",
-                "Track gain %1 (no album gain), preamp %2", gain, preamp)
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain; %1 is a gain such as −6.4 dB", "Track gain %1", gain))
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain with album gain chosen, for a file without "
+                + "an album gain", "The file has no album gain"))
             break
         default:
-            chosen = I18n.i18nc("@info:tooltip ReplayGain for a file without gain tags; %1 and %2 are "
-                + "gains such as −6.4 dB",
-                "No gain tags: untagged gain %1, preamp %2", gain, preamp)
+            // The gain set for files without the gain the mode takes, by
+            // the name of its setting on Configure's Playback page: also a
+            // file with an album gain alone in Track gain mode.
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain for a file without the gain tag the mode takes; "
+                + "the setting \"Files without gain tags\"; %1 is a gain such as −6.4 dB",
+                "Files without gain tags: %1", gain))
         }
-        const lines = [root.replayGainText, chosen]
+        const preampDb = Number(root.uiBridge.replayGainAppliedPreampDb)
+        if (Math.round((isFinite(preampDb) ? preampDb : 0) * 10) !== 0) {
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain; %1 is a gain such as −6.4 dB", "Preamp %1",
+                FormatUtils.formatGainDb(preampDb)))
+        }
         // A BinaryBridgeCodec::ReplayGainChoice: 0 in the modes other than
-        // Auto.
+        // Auto. Auto takes the album gain unless shuffle picked the track.
         switch (Number(root.uiBridge.replayGainAuto || 0)) {
         case 1:
-            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode",
-                "Auto chose track gain: shuffle picked the track"))
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode", "Auto: track gain for a shuffle pick"))
             break
         case 2:
-            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode",
-                "Auto chose album gain: shuffle did not pick the track"))
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode; album gain is what it takes unless "
+                + "shuffle picked the track", "Auto: album gain, its default"))
             break
         }
         if (root.uiBridge.replayGainPeakLimited === true) {
@@ -312,6 +317,12 @@ ToolBar {
     // tooltip floated over it, the others sat on it).
     readonly property int toolTipClearance: Kirigami.Units.smallSpacing + 2
 
+    // The room between two groups: 16 px, growing with the font as the
+    // text does, so that it stays wider than a middle dot between two
+    // parts of a group (a fixed 16 px at 24 pt was narrower than that, and
+    // "Playing" read as the format's first part).
+    readonly property int groupGap: root.uiPalette.scaledSize(16)
+
     // A tooltip of one of the bar's items, `owner`, a child of its row: its
     // text as it is, never as markup (a folder's name or Last.fm's words
     // are in some), centred over the item and clear of the bar.
@@ -331,7 +342,7 @@ ToolBar {
     }
 
     contentItem: RowLayout {
-        spacing: 16
+        spacing: root.groupGap
 
         // The playback engine, the app's backend, has stopped with a
         // failure, or has not started or has stopped without one to report:
@@ -459,7 +470,7 @@ ToolBar {
             // The modes whole, at the format's x once none of it fits: no
             // gap before them then.
             Layout.minimumWidth: modesRow.visible ? Math.ceil(modesRow.width) : 0
-            readonly property real modesGap: root.formatParts.length > 0 ? 16 : 0
+            readonly property real modesGap: root.formatParts.length > 0 ? root.groupGap : 0
             readonly property real modesRoom: modesRow.visible
                 ? Math.ceil(modesRow.width) + leadingGroups.modesGap : 0
 
@@ -481,8 +492,8 @@ ToolBar {
                 readonly property real room: Math.max(0, Math.floor(leadingGroups.width - leadingGroups.modesRoom))
                 // Where each part ends, after the first with the separator
                 // before it, and the bitrate with its room: the parts up to
-                // it measured as one, so the gap after them is the 16 px
-                // the modes keep (each part in whole pixels left up to 7 px
+                // it measured as one, so the gap after them is the group
+                // gap the modes keep (each part in whole pixels left up to 7 px
                 // more).
                 readonly property var partEnds: {
                     const bitrateAt = root.bitrateKbps > 0 ? root.trackFormatParts.length - 1 : -1
@@ -513,10 +524,25 @@ ToolBar {
                     return ends.length
                 }
                 readonly property var shownParts: root.formatParts.slice(0, formatGroup.shownCount)
+                // Whether the ReplayGain shows as the last of the parts, and
+                // where it starts, after its separator, and ends: as the
+                // parts are drawn, with the bitrate as it is, not with the
+                // room it keeps.
+                readonly property bool gainShown: root.formatParts.length > root.trackFormatParts.length
+                    && formatGroup.shownCount === root.formatParts.length
+                readonly property real gainStart: formatGroup.gainShown && root.trackFormatParts.length > 0
+                    ? formatGroup.widthOf(root.trackFormatParts.join(FormatUtils.fieldSeparator)
+                        + FormatUtils.fieldSeparator)
+                    : 0
+                readonly property real gainEnd: formatGroup.gainShown
+                    ? formatGroup.gainStart + formatGroup.widthOf(root.replayGainText) : 0
                 readonly property string text: formatGroup.shownParts.join(FormatUtils.fieldSeparator)
 
                 // The ReplayGain over the format, also when the bar has no
-                // room for it or shows it only here.
+                // room for it or shows it only here. Over the gain where it
+                // shows, which it explains (over the whole format it stood
+                // left of the gain, over the sample rate), and over the
+                // format where it doesn't.
                 HoverHandler {
                     id: formatHover
                 }
@@ -525,6 +551,9 @@ ToolBar {
                     owner: formatGroup
                     message: root.replayGainToolTipText
                     visible: formatHover.hovered && root.replayGainToolTipText.length > 0
+                    x: Math.round((formatGroup.gainShown
+                        ? formatGroup.gainStart + formatGroup.gainEnd
+                        : formatGroup.width) / 2 - width / 2)
                 }
 
                 // The status bar's 12 px label font, with its tabular figures.
@@ -571,14 +600,14 @@ ToolBar {
                 }
             }
 
-            // Repeat and shuffle, each a glyph and its menu item's words, 16 px
-            // after the format; nothing when both are off.
+            // Repeat and shuffle, each a glyph and its menu item's words, a
+            // group gap after the format and apart; nothing when both are off.
             Row {
                 id: modesRow
                 objectName: "statusBarRepeatShuffle"
                 visible: root.showTrackSections && (root.uiBridge.repeatMode === 1
                     || root.uiBridge.repeatMode === 2 || root.uiBridge.shuffleEnabled === true)
-                spacing: 16
+                spacing: root.groupGap
                 x: formatGroup.width > 0 ? formatGroup.width + leadingGroups.modesGap : 0
                 y: Math.round((parent.height - height) / 2)
 
