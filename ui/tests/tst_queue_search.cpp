@@ -271,6 +271,7 @@ private slots:
     void coversStartOnTheFrameAxis();
     void headingNamesTheMarksOverTheResults();
     void scopeStandsBesideTheQuery();
+    void shortWindowShowsFiveResultsUnderTheHeading();
 };
 
 void QueueSearchTest::initTestCase() {
@@ -1138,6 +1139,43 @@ void QueueSearchTest::scopeStandsBesideTheQuery() {
     QCOMPARE(sceneRect(scope), scopeRect);
     QCOMPARE(sceneRect(harness.field()), fieldRect);
     QVERIFY(scopeRect.right() <= sceneRect(clear).left());
+}
+
+// In a short window the palette rises as far as the field, its heading,
+// five results and the footer need: the heading counts, or it took one of
+// the five rows.
+void QueueSearchTest::shortWindowShowsFiveResultsUnderTheHeading() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    harness.window->setHeight(320);
+    // The overlay the palette is placed in follows the window.
+    QQuickItem *overlay = harness.dialog->property("parent").value<QQuickItem *>();
+    QVERIFY(overlay != nullptr);
+    QTRY_COMPARE(overlay->height(), 320.0);
+    QStringList titles;
+    for (int i = 0; i < 12; ++i) {
+        titles << QStringLiteral("Track %1").arg(i);
+    }
+    harness.queue.setRows(queueOf(titles));
+    QVERIFY(harness.open());
+    QVector<int> all;
+    for (int i = 0; i < 12; ++i) {
+        all << i;
+    }
+    harness.search(QStringLiteral("track"), all);
+    QTRY_VERIFY(harness.rows().size() >= 5);
+    const QRectF view = sceneRect(harness.item(QStringLiteral("queueSearchResultsView")));
+    int whole = 0;
+    for (QQuickItem *row : harness.rows()) {
+        const QRectF rect = sceneRect(row);
+        if (rect.top() >= view.top() - 0.5 && rect.bottom() <= view.bottom() + 0.5) {
+            ++whole;
+        }
+    }
+    QVERIFY2(whole >= 5, qPrintable(QStringLiteral("%1 whole results under a palette top of %2").arg(whole)
+                                        .arg(harness.dialog->property("paletteTop").toReal())));
+    QVERIFY(sceneRect(harness.item(QStringLiteral("queueSearchBackground"))).bottom() <= 320 - 32);
 }
 
 int main(int argc, char **argv) {

@@ -80,6 +80,8 @@ Components.SearchPalette {
     readonly property real placeX: root.leadX - root.placeGap - root.placeWidth
     // Where the marks end, right-aligned in their lane.
     readonly property real playNextRight: root.placeX - (root.prefixGaps - root.placeGap)
+    // The palette opens where five results fit under their heading.
+    leastBodyHeight: root.headingHeight + root.leastResultRows * root.resultHeight
     leastFooterHeight: root.footerHeightFor(root.hintsFor(true))
     bodyHeight: root.resultsShown
         ? root.resultsHeight
