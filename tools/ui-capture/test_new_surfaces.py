@@ -150,7 +150,7 @@ class OnlyRuns(unittest.TestCase):
             with self.subTest(only=only):
                 before = self.steps_before("palettes", only, state)
                 self.assertIn("queueSearchDialog.openPalette()", before)
-                self.assertIn("togglePlayNext([23])", before)
+                self.assertIn("togglePlayNext([23]);b.togglePlayNext([20])", before)  # (both, in their order)
 
     def test_only_one_area_still_sets_up_the_marks_shuffle_and_lock(self):
         self.assertIn("togglePlayNext", self.steps_before("marks", "main", "marks-shuffle"))
