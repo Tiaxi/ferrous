@@ -75,15 +75,40 @@ Rectangle {
     // clear of the pane's seam, and after it the row's place among the
     // tracks marked to play next, right-aligned on one axis in every row
     // (in a shared cell, marking the playing row moved its play mark 7 px
-    // toward the seam and set its place off the others' line). The compact
-    // column has no room for both lanes, which would cost the names 16 px
-    // at 24 pt: there the places keep their axis, and only a glyph with a
-    // place beside it moves to the column's start to make room.
+    // toward the seam and set its place off the others' line). The place's
+    // lane holds a digit at its size (Main sizes the column for it); a
+    // longer place reaches back into the glyph's lane, which is empty on
+    // all but the playing row and an unreadable one, so it keeps its size
+    // without widening the column. The compact column has no room for
+    // both lanes, which would cost the names 16 px at 24 pt: there the
+    // places keep their axis, and only a glyph with a place beside it moves
+    // to the column's start to make room.
     readonly property real stateGlyphLaneStart: root.compactColumns ? 2 : Math.round(4 * root.sizeScale)
     readonly property real stateGlyphLaneCentre: root.stateGlyphLaneStart + root.errorGlyphSize / 2
-    readonly property real playNextLaneStart: root.stateGlyphLaneStart + root.errorGlyphSize
     readonly property real playNextAxis: root.indicatorColumnWidth
         - (root.compactColumns ? 2 : Math.round(4 * root.sizeScale))
+    // The state glyphs' middle, above the baseline of the figures beside
+    // them: halfway between the middles of the row's number and its place,
+    // which share that baseline. Centred on the row, the play mark sat
+    // 5 px above a 24 pt place's middle.
+    readonly property real figureMiddle: (numberDigitMetrics.tightBoundingRect.height
+        + placeDigitMetrics.tightBoundingRect.height) / 4
+
+    TextMetrics {
+        id: numberDigitMetrics
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.basePointSize
+        font.features: root.uiPalette.tabularFigures
+        text: "0"
+    }
+    TextMetrics {
+        id: placeDigitMetrics
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.smallPointSize
+        font.weight: Font.DemiBold
+        font.features: root.uiPalette.tabularFigures
+        text: "0"
+    }
     readonly property real indicatorColumnWidth: root.compactColumns
         ? root.compactIndicatorColumnWidth : root.playlistIndicatorColumnWidth
     readonly property real orderColumnWidth: root.compactColumns
@@ -1210,7 +1235,8 @@ Rectangle {
                             x: root.compactColumns && playlistRow.playNextPlace > 0
                                 ? root.stateGlyphLaneStart
                                 : Math.round(root.stateGlyphLaneCentre - width / 2)
-                            anchors.verticalCenter: parent.verticalCenter
+                            // On the figures' middle, on a whole pixel.
+                            y: Math.round(orderCell.y + orderCell.baselineOffset - root.figureMiddle - height / 2)
                             // The error mark at the status bar's size, the
                             // transport's marks smaller, and the stop
                             // square smaller again, so that its solid ink
@@ -1247,9 +1273,11 @@ Rectangle {
                             selected: playlistRow.rowSelected
                             hovered: playlistRowMouseArea.containsMouse
                             visible: playlistRow.playNextPlace > 0 && playlistRow.amberLeft <= 0
-                            x: !root.compactColumns ? root.playNextLaneStart
-                                : rowStateGlyph.visible ? rowStateGlyph.x + rowStateGlyph.width
-                                : 0
+                            // After the row's glyph, or from the column's
+                            // inset where it has none.
+                            x: rowStateGlyph.visible ? rowStateGlyph.x + rowStateGlyph.width
+                                : root.compactColumns ? 0
+                                : root.stateGlyphLaneStart
                             width: root.playNextAxis - x
                             y: orderCell.y + orderCell.baselineOffset - baselineOffset
                             height: implicitHeight
@@ -1269,7 +1297,7 @@ Rectangle {
                             objectName: "queueRowFadingState"
                             visible: playlistRow.amberLeft > 0
                             x: Math.round(root.stateGlyphLaneCentre - width / 2)
-                            anchors.verticalCenter: parent.verticalCenter
+                            y: Math.round(orderCell.y + orderCell.baselineOffset - root.figureMiddle - height / 2)
                             width: root.uiPalette.scaledSize(12)
                             height: root.uiPalette.scaledSize(12)
                             roundToIconSize: false

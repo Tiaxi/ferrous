@@ -4204,7 +4204,11 @@ void LibraryQueueSmokeTest::queueRowsShowTheirStatesInThePaletteColours() {
     QVERIFY(std::abs(warningCentre.x() - (indicatorCell->x() + queuePane->property("stateGlyphLaneCentre").toReal()))
             <= 0.5);
     QVERIFY(glyph(3)->mapToItem(row(3), QPointF()).x() >= indicatorCell->x() + 4);
-    QVERIFY(std::abs(warningCentre.y() - row(3)->height() / 2) <= 0.5);
+    // On the middle of the figures beside it.
+    const qreal figuresMiddle = cell(3, "order")->y() + cell(3, "order")->property("baselineOffset").toReal()
+        - queuePane->property("figureMiddle").toReal();
+    QVERIFY2(std::abs(warningCentre.y() - figuresMiddle) <= 0.5,
+             qPrintable(QStringLiteral("%1 vs %2").arg(warningCentre.y()).arg(figuresMiddle)));
     QVERIFY(glyph(3)->mapToItem(row(3), QPointF(glyph(3)->width(), 0)).x() <= cell(3, "order")->x());
     QCOMPARE(color(cell(3, "title")), paletteColor("textSecondary"));
     QCOMPARE(row(3)->property("unreadableReason").toString(), QStringLiteral("Cannot read the file"));

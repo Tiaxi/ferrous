@@ -1308,6 +1308,8 @@ private slots:
     void queueStopMarkWeighsNoMoreThanPause();
     void queueHeaderLabelsOnlyArtistAlbumAndLength();
     void queuePlayNextPlaceStepsUpWithItsRow();
+    void queuePlayNextPlaceKeepsItsSize_data();
+    void queuePlayNextPlaceKeepsItsSize();
     void queueRightPaddingIsTheLaneAndAnInset_data();
     void queueRightPaddingIsTheLaneAndAnInset();
     void pressedQueueRowHasItsOwnColour();
@@ -7416,14 +7418,21 @@ void UiMainWindowTest::unreadableTracksAreMarkedFromTheIssueHistory() {
     QVERIFY(queueGlyph->property("isMask").toBool());
     QCOMPARE(queueGlyph->width(), qreal(markSize));
     QCOMPARE(queueGlyph->height(), qreal(markSize));
-    // Centred in its lane of the state column and in the row, on whole
-    // pixels, clear of the number column.
+    // Centred in its lane of the state column, and on the middle of the
+    // figures beside it, on whole pixels, clear of the number column.
     QQuickItem *indicatorCell = itemNamed(queueRow, QStringLiteral("queueCell_indicator"));
     QVERIFY(indicatorCell != nullptr);
-    const qreal laneCentre = named(window, "mainQueuePane")->property("stateGlyphLaneCentre").toReal();
+    QQuickItem *queuePane = named(window, "mainQueuePane");
+    const qreal laneCentre = queuePane->property("stateGlyphLaneCentre").toReal();
     const QPointF glyphCentre = queueGlyph->mapToItem(queueRow, QPointF(markSize / 2.0, markSize / 2.0));
     QVERIFY(std::abs(glyphCentre.x() - (indicatorCell->x() + laneCentre)) <= 0.5);
-    QVERIFY(std::abs(glyphCentre.y() - queueRow->height() / 2) <= 0.5);
+    QQuickItem *numberCell = itemNamed(queueRow, QStringLiteral("queueCell_order"));
+    const qreal figuresMiddle = numberCell->y() + numberCell->property("baselineOffset").toReal()
+        - queuePane->property("figureMiddle").toReal();
+    QVERIFY2(std::abs(glyphCentre.y() - figuresMiddle) <= 0.5,
+             qPrintable(QStringLiteral("%1 vs %2").arg(glyphCentre.y()).arg(figuresMiddle)));
+    QVERIFY(queueGlyph->mapToItem(queueRow, QPointF()).y() >= 0
+            && queueGlyph->mapToItem(queueRow, QPointF(0, markSize)).y() <= queueRow->height());
     QCOMPARE(queueGlyph->x(), std::round(queueGlyph->x()));
     QCOMPARE(queueGlyph->y(), std::round(queueGlyph->y()));
     QVERIFY(queueGlyph->mapToItem(queueRow, QPointF(markSize, 0)).x()
@@ -8274,6 +8283,122 @@ void UiMainWindowTest::queuePlayNextPlaceStepsUpWithItsRow() {
     QTest::mouseMove(window, sceneRect(itemNamed(window->contentItem(), QStringLiteral("queueHeader"))).center().toPoint());
     QVERIFY(QMetaObject::invokeMethod(controller, "setSelectedIndices", Q_ARG(QVariant, QVariant(QVariantList{}))));
     QTRY_COMPARE(colorOf(place), tokenHex(window, "playNext"));
+}
+
+void UiMainWindowTest::queuePlayNextPlaceKeepsItsSize_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<qreal>("stateWidth");
+    QTest::addColumn<qreal>("numberWidth");
+    // The two columns keep the 54 px and 108 px they had: at 24 pt the
+    // state column takes 3 px from the number's, which still holds two
+    // digits.
+    QTest::newRow("10 pt") << 10.0 << 34.0 << 20.0;
+    QTest::newRow("24 pt") << 24.0 << 71.0 << 37.0;
+}
+
+// A queue row's place to play next is the design's small text, unshrunk
+// beside the row's number at any font, and so is a place of two digits
+// (at 24 pt the place shrank to its 14 px lane, 71 % of the number, and a
+// place from 10 on shrank towards 6 pt at 10 pt). The playing row's glyph
+// sits on the middle of the figures beside it (centred on the row, it
+// was 5 px above a 24 pt place's middle).
+void UiMainWindowTest::queuePlayNextPlaceKeepsItsSize() {
+    QFETCH(qreal, pointSize);
+    QFETCH(qreal, stateWidth);
+    QFETCH(qreal, numberWidth);
+    const ScopedApplicationFont font(pointSize);
+    QFont noto = QGuiApplication::font();
+    noto.setFamilies({QStringLiteral("Noto Sans")});
+    QGuiApplication::setFont(noto);
+    QVERIFY2(QFontInfo(noto).family() == QStringLiteral("Noto Sans"),
+             "Noto Sans is missing: install google-noto-sans-vf-fonts (docs/INSTALL.md)");
+    MainWindowFixture fixture(sized());
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *palette = paletteOf(window);
+    QTRY_COMPARE(palette->property("basePointSize").toReal(), pointSize);
+    QObject *bridge = bridgeOf(window);
+    // The playing row third, a row with a place of two digits fifth.
+    QVariantList rows = sampleQueueRows(20);
+    const QList<std::pair<int, int>> places{{0, 3}, {2, 12}, {4, 1}};
+    for (const auto &[row, place] : places) {
+        QVariantMap marked = rows.at(row).toMap();
+        marked.insert(QStringLiteral("playNext"), place);
+        rows[row] = marked;
+    }
+    setQueue(bridge, rows);
+    bridge->setProperty("playingQueueIndex", 0);
+    bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    QQuickItem *queue = named(window, "mainQueuePane");
+    QVERIFY(queue != nullptr);
+    QVERIFY(!queue->property("compactColumns").toBool());
+    QQuickItem *header = named(window, "queueHeader");
+    QTRY_COMPARE(itemNamed(header, QStringLiteral("queueHeader_indicator"))->width(), stateWidth);
+    QCOMPARE(itemNamed(header, QStringLiteral("queueHeader_order"))->width(), numberWidth);
+
+    const auto rowAt = [window](int index) {
+        for (QQuickItem *row : itemsNamed(named(window, "playlistView"), QStringLiteral("queueRow"))) {
+            if (row->property("queueRowIndex").toInt() == index) {
+                return row;
+            }
+        }
+        return static_cast<QQuickItem *>(nullptr);
+    };
+    QTRY_VERIFY(rowAt(4) != nullptr);
+    QFont small = noto;
+    small.setPointSizeF(palette->property("smallPointSize").toReal());
+    small.setWeight(QFont::DemiBold);
+    const int smallPixels = QFontInfo(small).pixelSize();
+    const qreal axis = queue->property("playNextAxis").toReal();
+    for (const auto &[index, place] : places) {
+        QQuickItem *mark = itemNamed(rowAt(index), QStringLiteral("queueRowPlayNext"));
+        QTRY_VERIFY2(shown(mark), qPrintable(QString::number(place)));
+        QCOMPARE(mark->property("text").toString(), QString::number(place));
+        const QVariantMap info = mark->property("fontInfo").toMap();
+        QVERIFY2(info.value(QStringLiteral("pixelSize")).toInt() == smallPixels,
+                 qPrintable(QStringLiteral("%1 at %2 px, not %3 px")
+                                .arg(place)
+                                .arg(info.value(QStringLiteral("pixelSize")).toInt())
+                                .arg(smallPixels)));
+        // On the places' axis, inside the state column, clear of the seam.
+        QCOMPARE(mark->x() + mark->width(), axis);
+        QVERIFY(mark->x() + mark->width() - mark->property("paintedWidth").toReal()
+                >= queue->property("stateGlyphLaneStart").toReal());
+    }
+
+    // The ink of the playing row's glyph and of its place: their middles
+    // within a pixel.
+    QQuickItem *playing = rowAt(0);
+    QQuickItem *glyph = itemNamed(playing, QStringLiteral("queueRowState"));
+    QQuickItem *mark = itemNamed(playing, QStringLiteral("queueRowPlayNext"));
+    QTRY_VERIFY(shown(glyph) && glyph->opacity() == 1.0);
+    const QImage image = window->grabWindow().convertToFormat(QImage::Format_RGB32);
+    const qreal scale = qreal(image.width()) / window->width();
+    const auto inkMiddle = [&](QQuickItem *item, qreal left, qreal width) {
+        const QRectF rect(item->mapToScene(QPointF(left, 0)), QSizeF(width, item->height()));
+        const QRect device = QRectF(rect.topLeft() * scale, rect.size() * scale).toAlignedRect();
+        const QColor background = image.pixelColor(sceneRect(playing).topLeft().toPoint() * scale + QPoint(1, 1));
+        int top = -1;
+        int bottom = -1;
+        for (int y = device.top(); y <= device.bottom(); ++y) {
+            for (int x = device.left(); x <= device.right(); ++x) {
+                const QColor pixel = image.pixelColor(x, y);
+                if (std::max({std::abs(pixel.red() - background.red()), std::abs(pixel.green() - background.green()),
+                              std::abs(pixel.blue() - background.blue())}) > 80) {
+                    top = top < 0 ? y : top;
+                    bottom = y;
+                    break;
+                }
+            }
+        }
+        return top < 0 ? -1.0 : (top + bottom + 1) / 2.0 / scale;
+    };
+    const qreal glyphMiddle = inkMiddle(glyph, 0, glyph->width());
+    const qreal placeMiddle =
+        inkMiddle(mark, mark->width() - mark->property("paintedWidth").toReal(), mark->property("paintedWidth").toReal());
+    QVERIFY(glyphMiddle > 0 && placeMiddle > 0);
+    QVERIFY2(std::abs(glyphMiddle - placeMiddle) <= 1.0,
+             qPrintable(QStringLiteral("glyph %1, place %2").arg(glyphMiddle).arg(placeMiddle)));
 }
 
 void UiMainWindowTest::queueHeaderLabelsOnlyArtistAlbumAndLength() {

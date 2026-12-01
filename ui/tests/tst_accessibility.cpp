@@ -632,19 +632,20 @@ void AccessibilityTest::checkLibraryAndQueueRowsHaveAccessibleNames(MainWindowFi
     QTest::mouseMove(window, queueRows[0]->mapToScene(QPointF(queueRows[0]->width() / 2, queueRows[0]->height() / 2))
                                  .toPoint());
     QTRY_VERIFY(place->findChild<QObject *>(QStringLiteral("playNextMarkToolTip")) == nullptr);
-    const qreal placeLeft = place->x();
     const qreal placeRight = place->x() + place->width();
+    const qreal placeInk = place->property("paintedWidth").toReal();
     // The playing row, marked to play again, shows its place after its
     // state glyph. Neither moves: the glyph stays where it was unmarked,
     // clear of the pane's seam, and the place stays on the axis of the
-    // other rows' places.
+    // other rows' places, at its size (its room starts after the glyph
+    // rather than in the glyph's empty lane).
     bridge->setProperty("playingQueueIndex", 0);
     bridge->setProperty("playbackState", QStringLiteral("Playing"));
     QTRY_VERIFY(glyph->isVisible());
     QVERIFY(place->isVisible());
     QCOMPARE(QRectF(glyph->x(), glyph->y(), glyph->width(), glyph->height()), unmarkedGlyph);
     QVERIFY2(glyph->x() >= 4, qPrintable(QString::number(glyph->x())));
-    QCOMPARE(place->x(), placeLeft);
+    QCOMPARE(place->property("paintedWidth").toReal(), placeInk);
     QCOMPARE(place->x() + place->width(), placeRight);
     QVERIFY(place->x() >= glyph->x() + glyph->width());
     QVERIFY(place->x() + place->width() <= place->parentItem()->width());
