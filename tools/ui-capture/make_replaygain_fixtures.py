@@ -9,12 +9,13 @@ section. Synthesized tones in FLAC (Vorbis comments, which GStreamer passes on w
 - a track with a positive gain and a high peak (the gain limited by the peak), at a long nested path, for
   Properties' Location row.
 
-Invented names. Made aside and renamed in, so an interrupted run leaves nothing half made; `.done` marks a whole
-set. Usage: make_replaygain_fixtures.py <dir>"""
+Invented names. Made in a staging folder of its own and renamed in, so an interrupted run leaves nothing half made;
+`.done` marks a whole set, and a folder without it is never replaced. Usage: make_replaygain_fixtures.py <dir>"""
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ARTIST = "Level Ground"
 ALBUM = "Even Keel"
@@ -61,18 +62,27 @@ def command(out, i, duration=30):
 
 
 def make(root, duration=30):
+    """Writes the set into a staging folder of its own beside `root`, then renames it to `root`. A `root` without
+    `.done` is not this generator's (a set is renamed in whole), so it is left alone and the call fails."""
+    root = root.rstrip("/")
     if os.path.exists(os.path.join(root, ".done")):
         return
-    part = root.rstrip("/") + ".partial"
-    shutil.rmtree(part, ignore_errors=True)
-    for i in range(len(TRACKS)):
-        p = path_of(part, i)
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        subprocess.run(command(p, i, duration), check=True)
-    with open(os.path.join(part, ".done"), "w"):
-        pass
-    shutil.rmtree(root, ignore_errors=True)
-    os.rename(part, root)
+    if os.path.exists(root):
+        raise SystemExit(f"make_replaygain_fixtures: {root} exists and is not a generated set; not replacing it")
+    parent = os.path.dirname(os.path.abspath(root))
+    os.makedirs(parent, exist_ok=True)
+    part = tempfile.mkdtemp(prefix=f".{os.path.basename(root)}.", dir=parent)
+    try:
+        for i in range(len(TRACKS)):
+            p = path_of(part, i)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            subprocess.run(command(p, i, duration), check=True)
+        with open(os.path.join(part, ".done"), "w"):
+            pass
+        os.rename(part, root)
+    except BaseException:
+        shutil.rmtree(part, ignore_errors=True)  # (made here, by this call)
+        raise
 
 
 if __name__ == "__main__":

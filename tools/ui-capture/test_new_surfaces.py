@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import focus  # noqa: E402
 import make_replaygain_fixtures as rg  # noqa: E402
 import pack  # noqa: E402
+import runner  # noqa: E402
 import states  # noqa: E402
 
 
@@ -115,6 +116,41 @@ class NewSurfacePacks(unittest.TestCase):
                     self.assertIn(st, states.DIALOG_EXPECT)
 
 
+class OnlyRuns(unittest.TestCase):
+    """`--only AREA` runs a session's setup lines and that area's lines alone (runner.in_only), so what a shot needs
+    from before it is done in setup lines or in lines of its own area."""
+
+    @staticmethod
+    def steps_before(session, only, state):
+        out = []
+        for sess, area, st, steps, _d in states.STATES:
+            if sess != session:
+                continue
+            if st == state:
+                return " | ".join(out)
+            if st.startswith("_") or runner.in_only(sess, area, st, {only}):
+                out.append(steps)
+        raise LookupError(state)
+
+    def test_only_dialog_opens_the_library_before_a_tracks_properties(self):
+        self.assertIn("macro librow album|Afterimage", self.steps_before("properties", "dialog", "properties-track"))
+
+    def test_only_dialog_sets_album_gain_before_configure_shows_it(self):
+        for sess in ("replaygain", "surfaces-24"):
+            with self.subTest(session=sess):
+                before = self.steps_before(sess, "dialog", "preferences-playback-album")
+                self.assertEqual(before.rsplit("setReplayGainMode(", 1)[1][:2], "2)")  # (the last mode set)
+
+    def test_only_search_keeps_find_in_queue_open_to_its_no_results(self):
+        before = self.steps_before("palettes", "search", "queue-no-results")
+        self.assertNotIn("esc", before.rpartition(states._QS_OPEN)[2])
+
+    def test_only_one_area_still_sets_up_the_marks_shuffle_and_lock(self):
+        self.assertIn("togglePlayNext", self.steps_before("marks", "main", "marks-shuffle"))
+        self.assertIn("setShuffleEnabled(true)", self.steps_before("marks", "queue", "marks-playing-row"))
+        self.assertIn("lockPanesAction.trigger()", self.steps_before("marks", "main", "seam-pressed-locked"))
+
+
 class FakeSession:
     """A session whose evaluations answer from a list, the last one again once it runs out."""
 
@@ -200,6 +236,25 @@ class ReplayGainFixtures(unittest.TestCase):
         self.assertIn({}, gains)  # no tags
         self.assertTrue(any(g.get("REPLAYGAIN_TRACK_GAIN", "").startswith("+") for g in gains))  # one to limit
         self.assertGreater(len(rg.path_of("/r", 4)), 150)  # the long path
+
+    def test_a_folder_it_did_not_make_is_left_alone(self):
+        root = os.path.join(_TMP, "not-generated")
+        os.makedirs(root)
+        with open(os.path.join(root, "keep.txt"), "w") as f:
+            f.write("kept")
+        with mock.patch.object(subprocess, "run") as run, self.assertRaises(SystemExit):
+            rg.make(root, duration=1)
+        run.assert_not_called()
+        self.assertEqual(os.listdir(root), ["keep.txt"])
+        self.assertEqual([n for n in os.listdir(_TMP) if n.startswith(".not-generated")], [])
+
+    def test_a_failed_run_leaves_no_staging_folder_and_no_set(self):
+        root = os.path.join(_TMP, "failing")
+        with mock.patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, "ffmpeg")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                rg.make(root, duration=1)
+        self.assertFalse(os.path.exists(root))
+        self.assertEqual([n for n in os.listdir(_TMP) if n.startswith(".failing")], [])
 
     def test_the_states_play_the_generated_files(self):
         self.assertEqual(states.RG, [rg.path_of(states.RG_DIR, i) for i in range(len(rg.TRACKS))])

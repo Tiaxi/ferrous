@@ -8077,19 +8077,22 @@ STATES += [
      "Find in Queue: the result above marked too: 1 and 2 in the order they were marked"),
     ("palettes", "search", "queue-result-hover", "hover queueSearchResultRow#3@0.3,0.5 0.8",
      "Find in Queue: the pointer over the fourth result (the selection stays on the second)"),
+    ("palettes", "search", "queue-no-results", "away | " + " | ".join(["key Backspace"] * 6) + " | type zzqx | "
+     "until queueSearchDialog.noResults | wait 0.4 | expect qsearch-none", "Find in Queue: “zzqx”: no results"),
+    # (in setup: `--only menu` gets the results it opens the menu on, and `--only search` the palette open to the end)
+    ("palettes", "_", "_requery", " | ".join(["key Backspace"] * 4) + f" | {_QS_TYPE}", ""),
     ("palettes", "menu", "context-queue-search-result", "away | rclick queueSearchResultTitle#2",
      "Find in Queue: a marked result's context menu (right click): Play, Don’t Play Next, Show in Queue, "
      "Properties"),
-    ("palettes", "search", "queue-no-results", "esc 1 | away | " + " | ".join(["key Backspace"] * 6) + " | type zzqx | "
-     "until queueSearchDialog.noResults | wait 0.4 | expect qsearch-none", "Find in Queue: “zzqx”: no results"),
-    ("palettes", "_", "_close", "esc | away", ""),
+    ("palettes", "_", "_close", "esc 2 | away", ""),
     # the queue behind it after the palette closed: the two rows marked from it (rows 14 and 24: scrolled to them)
     ("palettes", "main", "queue-marked-from-search", f"js {FIND}('playlistView').positionViewAtIndex(22, 1) | "
      "wait 0.4 | away | expect marks:2", "The queue after Find in Queue closed: the two rows marked from it, 1 and 2"),
 
     # ---- Properties (a track's, an album's, an artist's, a library folder's; from their menus), paused
     ("properties", "_", "_play", "queue | play Small_Hours 30 2 | js root.uiBridge.pause() | unfocus | away", ""),
-    ("properties", "main", "library-to-track", f"{_LIB_TO_TRACK} | macro librow track|Moth Copper | away",
+    ("properties", "_", "_to-track", _LIB_TO_TRACK, ""),
+    ("properties", "main", "library-to-track", "macro librow track|Moth Copper | away",
      "The main window Properties opens from: the library opened to Moth Copper, its row selected"),
     ("properties", "dialog", "properties-track", "macro props lib track|Moth Copper | away",
      "Properties of a library track (Moth Copper, also row 9 of the queue): file, audio, tags, ReplayGain, art, "
@@ -8121,11 +8124,13 @@ STATES += [
      "Status bar with ReplayGain Off (the default), playing a track with gain tags: the format alone"),
     ("replaygain", "dialog", "preferences-playback-off", "macro openprefs Playback | away",
      "Configure › Playback with ReplayGain Off: the preamp, untagged gain and where the gain shows disabled"),
-    ("replaygain", "statusbar", "replaygain-track", "esc | " + _rg_mode(1, 1),
+    ("replaygain", "_", "_track", "esc | " + _rg_mode(1, 1), ""),
+    ("replaygain", "statusbar", "replaygain-track", "away",
      "Status bar, ReplayGain Track gain: the applied gain after the format (Low Tide: track gain −6.2 dB)"),
     ("replaygain", "statusbar", "replaygain-track-tooltip", "hover statusBarFormat 1.4",
      "Status bar, Track gain: the format hovered, its tooltip (the gain, how it was chosen)"),
-    ("replaygain", "statusbar", "replaygain-album", "away | " + _rg_mode(2, 2),
+    ("replaygain", "_", "_album", "away | " + _rg_mode(2, 2), ""),
+    ("replaygain", "statusbar", "replaygain-album", "away",
      "Status bar, ReplayGain Album gain: Low Tide at the album's gain (−4.8 dB)"),
     ("replaygain", "statusbar", "replaygain-album-tooltip", "hover statusBarFormat 1.4",
      "Status bar, Album gain: the format's tooltip"),
@@ -8141,8 +8146,8 @@ STATES += [
     # Auto: album gain for a track played from the queue, track gain for one shuffle picks (the queue of two tracks
     # of the album, so that shuffle's pick has both gains)
     ("replaygain", "_", "_auto-queue", "away | js root.uiBridge.replaceWithPaths(" + json.dumps(RG[:2]) + ") | "
-     "until root.uiBridge.queueLength === 2", ""),
-    ("replaygain", "statusbar", "replaygain-auto-album-tooltip", _rg_mode(3, 2) + " | expect rg-auto:2 | hover statusBarFormat 1.4",
+     "until root.uiBridge.queueLength === 2 | " + _rg_mode(3, 2) + " | expect rg-auto:2", ""),
+    ("replaygain", "statusbar", "replaygain-auto-album-tooltip", "hover statusBarFormat 1.4",
      "Status bar, ReplayGain Auto, shuffle off: album gain, its tooltip says why"),
     ("replaygain", "statusbar", "replaygain-auto-shuffle-tooltip", "away | js root.uiBridge.setShuffleEnabled(true) | "
      "until root.uiBridge.shuffleEnabled | js root.uiBridge.next() | "
@@ -8151,8 +8156,8 @@ STATES += [
      "Status bar, ReplayGain Auto, shuffle on: the track shuffle picked plays at its track gain; its tooltip"),
     # a positive gain held down by the track's peak
     ("replaygain", "_", "_limited", "away | js root.uiBridge.setShuffleEnabled(false) | js root.uiBridge.replaceWithPaths("
-     + json.dumps([RG[4]]) + ") | until root.uiBridge.queueLength === 1", ""),
-    ("replaygain", "statusbar", "replaygain-limited-tooltip", _rg_mode(1, 1) + " | hover statusBarFormat 1.4",
+     + json.dumps([RG[4]]) + ") | until root.uiBridge.queueLength === 1 | " + _rg_mode(1, 1), ""),
+    ("replaygain", "statusbar", "replaygain-limited-tooltip", "hover statusBarFormat 1.4",
      "Status bar, Track gain +5 dB on a track whose peak allows less: the tooltip says the peak limited it"),
     ("replaygain", "statusbar", "replaygain-tooltip-only", "away | js root.uiBridge.setShowReplayGainInStatusBar(false) | "
      "wait 0.5 | hover statusBarFormat 1.4",
@@ -8162,21 +8167,22 @@ STATES += [
 
     # ---- the queue's play-next marks, its menu, its selection, undo and redo; View › Lock Panes; the plot
     ("marks", "_", "_play", "js root.uiBridge.setShuffleEnabled(false) | queue | play Small_Hours 30 2 | unfocus | away", ""),
-    ("marks", "queue", "marks", "js root.uiBridge.togglePlayNext([4]) | js root.uiBridge.togglePlayNext([2]) | "
-     "js root.uiBridge.togglePlayNext([6]) | until root.uiBridge.playNextCount === 3 | wait 0.5 | away | "
-     "expect shuffle:false | expect marks:3",
+    ("marks", "_", "_marks", "js root.uiBridge.togglePlayNext([4]) | js root.uiBridge.togglePlayNext([2]) | "
+     "js root.uiBridge.togglePlayNext([6]) | until root.uiBridge.playNextCount === 3 | wait 0.5", ""),
+    ("marks", "queue", "marks", "away | expect shuffle:false | expect marks:3",
      "Queue, shuffle off: rows 5, 3 and 7 marked to play next, in that order: 1, 2 and 3 in the accent in the state "
      "column; row 1 plays"),
-    ("marks", "main", "marks-shuffle", "js root.uiBridge.setShuffleEnabled(true) | until root.uiBridge.shuffleEnabled | "
-     "wait 0.6 | away | expect marks:3",
+    ("marks", "_", "_shuffle", "js root.uiBridge.setShuffleEnabled(true) | until root.uiBridge.shuffleEnabled | wait 0.6", ""),
+    ("marks", "main", "marks-shuffle", "away | expect marks:3",
      "The whole window, shuffle on: the marks stay, in their order (marked rows play first, in it)"),
-    ("marks", "queue", "marks-playing-row", "js root.uiBridge.togglePlayNext([0]) | until root.uiBridge.playNextCount === 4 | "
-     "wait 0.5 | away", "Queue, shuffle on: the playing row marked to play again: its play mark, then its place (4)"),
+    ("marks", "_", "_mark-playing", "js root.uiBridge.togglePlayNext([0]) | until root.uiBridge.playNextCount === 4 | "
+     "wait 0.5", ""),
+    ("marks", "queue", "marks-playing-row", "away", "Queue, shuffle on: the playing row marked to play again: its play mark, then its place (4)"),
     ("marks", "queue", "marks-selected", f"click {QRow}@0.3,2.5 | wait 0.4 | away",
      "Queue: a marked row selected (row 3, number 2)"),
     ("marks", "queue", "marks-hover", f"hover {QRow}@0.3,4.5 0.6",
      "Queue: a marked row hovered (row 5, number 1), row 3 still selected"),
-    ("marks", "menu", "context-queue-marked", "away | key Menu | settle 0.8",
+    ("marks", "menu", "context-queue-marked", f"click {QRow}@0.3,2.5 | wait 0.3 | away | key Menu | settle 0.8",
      "Queue menu on a marked row (Menu key): Don’t Play Next"),
     ("marks", "menu", "edit-marks", "esc | away | menu 1", "Edit menu with rows marked: Clear Play Next"),
     ("marks", "_", "_marks-off", "esc | js root.uiBridge.clearPlayNext() | js root.uiBridge.setShuffleEnabled(false) | "
@@ -8217,8 +8223,8 @@ STATES += [
     ("marks", "main", "seam-pressed-unlocked", f"esc | away | press {_SEAM}#0 | wait 0.4",
      "Lock Panes off: the seam left of the queue held down with the pointer: drawn in the focus colour"),
     ("marks", "_", "_seam-release", f"release {_SEAM}#0 | wait 0.3 | away", ""),
-    ("marks", "menu", "view-lock-panes-on", "js lockPanesAction.trigger() | until windowLayoutController.panesLocked | "
-     "away | menu 2 | expect panes-locked:true", "View menu: Lock Panes on"),
+    ("marks", "_", "_lock", "js lockPanesAction.trigger() | until windowLayoutController.panesLocked", ""),
+    ("marks", "menu", "view-lock-panes-on", "away | menu 2 | expect panes-locked:true", "View menu: Lock Panes on"),
     ("marks", "main", "seam-pressed-locked", f"esc | away | press {_SEAM}#0 | wait 0.4 | expect panes-locked:true",
      "Lock Panes on: the same press on the seam: no handle there, the seam stays as it is"),
     ("marks", "_", "_unlock", f"release {_SEAM}#0 | wait 0.3 | js lockPanesAction.trigger() | "
@@ -8264,9 +8270,9 @@ STATES += [
      f"until root.uiBridge.queueLength === {_QLEN + 1}", ""),
     ("surfaces-24", "dialog", "properties-long-path", "macro props queue last | away",
      "24 pt: Properties of the track at a long path, with ReplayGain tags"),
-    ("surfaces-24", "statusbar", "replaygain-album", "esc | away | js root.uiBridge.replaceWithPaths(" + json.dumps(RG[:2])
-     + ") | until root.uiBridge.queueLength === 2 | " + _rg_mode(2, 2),
-     "24 pt: the status bar with ReplayGain Album gain"),
+    ("surfaces-24", "_", "_album", "esc | away | js root.uiBridge.replaceWithPaths(" + json.dumps(RG[:2])
+     + ") | until root.uiBridge.queueLength === 2 | " + _rg_mode(2, 2), ""),
+    ("surfaces-24", "statusbar", "replaygain-album", "away", "24 pt: the status bar with ReplayGain Album gain"),
     ("surfaces-24", "dialog", "preferences-playback-album", "macro openprefs Playback | away",
      "24 pt: Configure › Playback, ReplayGain Album gain"),
     ("surfaces-24", "_", "_close-prefs", "esc | away", ""),

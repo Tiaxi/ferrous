@@ -1154,7 +1154,7 @@ SCOPES.update({
                "The queue holds 50 rows of the fixture library, row 1 playing; “signal” matches four of them."],
         floors=[],
         a11y_labels=[],
-        contrast={"sp-queue-states": ["search"], "sp-queue-marks": ["search"], "sp-shared-frame": ["search"]},
+        contrast={},  # (CONTRAST.md measures none of these screens: its rows would be of other shots)
     ),
     "properties": dict(
         title="Properties: a track's, an album's, an artist's and a library folder's",
@@ -1218,7 +1218,7 @@ SCOPES.update({
                "Properties are opened from the queue."],
         floors=[],
         a11y_labels=[],
-        contrast={"pr-track": ["properties"], "pr-album-artist": ["properties"]},
+        contrast={},  # (CONTRAST.md measures none of these screens: its rows would be of other shots)
     ),
     "configure-playback": dict(
         title="ReplayGain: Configure › Playback and the status bar's readout",
@@ -1297,7 +1297,7 @@ SCOPES.update({
                "and laid out at a size that holds still."],
         floors=[],
         a11y_labels=[],
-        contrast={"cp-page": ["preferences", "configure"], "cp-readout": ["status"]},
+        contrast={},  # (CONTRAST.md measures none of these screens: its rows would be of other shots)
     ),
     "queue-marks": dict(
         title="The queue's play-next marks, its menus, selection and undo; Lock Panes; the crosshair in a pan; silence",
@@ -1395,7 +1395,7 @@ SCOPES.update({
                "Silence inside a track is drawn in the pane's floor colour (#872)."],
         floors=[],
         a11y_labels=[],
-        contrast={"qm-marks": ["queue"], "qm-marks-light": ["queue"], "qm-menus": ["menu"]},
+        contrast={},  # (CONTRAST.md measures none of these screens: its rows would be of other shots)
     ),
 })
 
