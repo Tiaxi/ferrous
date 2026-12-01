@@ -3269,8 +3269,8 @@ void SearchPaletteTest::largeFontRowsAndFooterHoldTheirText() {
     // footer is as tall as its lines.
     // Each line starts where the results' titles do. Esc is left out
     // where it alone would wrap the pairs.
-    QTRY_VERIFY(harness.hints().size() >= 4);
-    QCOMPARE(harness.hints().size() == 5, footerWraps || harness.hints().contains(QStringLiteral("Esc Close")));
+    // (At 1600 px the four pairs fit one line that Esc would wrap.)
+    QTRY_COMPARE(harness.hints().size(), footerWraps ? 5 : 4);
     QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
     const QRectF footerRect = sceneRect(footer);
     QCOMPARE(footerRect.bottom(), frame.bottom() - 1);
