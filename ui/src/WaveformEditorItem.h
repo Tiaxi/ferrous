@@ -615,6 +615,15 @@ private:
     // after the state has changed; `sameTrack` for a view brought back to
     // the playhead in its track, which followedAgain tells.
     void publishDetached(bool sameTrack = false);
+    // Follows detached as time has moved the playhead, without the range:
+    // between playback frames, whose next publishes the range it draws
+    // (prepareFrame).
+    void publishFollow();
+    // The follow settled at now, for publishDetached and publishFollow:
+    // whether the view is detached, and autoscrolling.
+    std::pair<bool, bool> settleFollow();
+    // Tells detached and autoscrolling, as settleFollow gave them.
+    void tellFollow(bool detached, bool autoscrolling);
     // Follows visibleStartSeconds and visibleEndSeconds on the GUI thread
     // as the view is moved: the range the next frame shows, as
     // nextFrameRangeLocked foresees it.

@@ -29,20 +29,18 @@ Item {
         const first = spectrogramRepeater.count > 0 ? spectrogramRepeater.itemAt(0) : null
         return first && first.spectrogramItem ? first.spectrogramItem.markerX : NaN
     }
-    // The part of the track the view shows, in seconds; every lane shows
-    // the same. NaN while it is unknown.
-    readonly property real visibleStartSeconds: {
+    // The first lane's plot, or null: the part of the track the view shows
+    // is its visibleStartSeconds and visibleEndSeconds, in seconds, NaN
+    // while unknown; every lane shows the same.
+    readonly property QtObject viewPlot: {
         const first = spectrogramRepeater.count > 0 ? spectrogramRepeater.itemAt(0) : null
-        return first && first.spectrogramItem ? first.spectrogramItem.visibleStartSeconds : NaN
-    }
-    readonly property real visibleEndSeconds: {
-        const first = spectrogramRepeater.count > 0 ? spectrogramRepeater.itemAt(0) : null
-        return first && first.spectrogramItem ? first.spectrogramItem.visibleEndSeconds : NaN
+        return first && first.spectrogramItem ? first.spectrogramItem : null
     }
     // The view the user moved follows the playhead again in its track,
     // where it showed `fromStartSeconds` to `fromEndSeconds`: told after
-    // visibleStartSeconds and visibleEndSeconds give where it is now, before
-    // detached, as the waveform tells them (SpectrogramItem's followedAgain).
+    // viewPlot's visibleStartSeconds and visibleEndSeconds give where it is
+    // now, before detached, as the waveform tells them (SpectrogramItem's
+    // followedAgain).
     signal followedAgain(real fromStartSeconds, real fromEndSeconds)
     // The lanes, each one's label ("" for none) and the one under the pointer.
     readonly property int laneCount: Math.max(1, root.channelDescriptors.length)
@@ -568,7 +566,7 @@ Item {
                     }
                     zoomEnabled: root.uiBridge.spectrogramZoomEnabled
                     viewFollow: sharedViewFollow
-                    // The first lane's view is the plot's (visibleStartSeconds).
+                    // The first lane's view is the plot's (viewPlot).
                     onFollowedAgain: (fromStartSeconds, fromEndSeconds) => {
                         if (index === 0) {
                             root.followedAgain(fromStartSeconds, fromEndSeconds)

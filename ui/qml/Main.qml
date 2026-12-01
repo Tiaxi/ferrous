@@ -1932,8 +1932,7 @@ ApplicationWindow {
             setAppVolume: playbackController.setAppVolume
             normalizedVolumeValue: playbackController.normalizedVolumeValue
             seekCommitted: playbackController.seekCommitted
-            viewStartSeconds: visualizationSurface.viewStartSeconds
-            viewEndSeconds: visualizationSurface.viewEndSeconds
+            viewPlot: visualizationSurface.viewBandPlot
         }
 
         // The first of the four seams: between the transport's chrome and
@@ -2232,9 +2231,8 @@ ApplicationWindow {
             ? spectrogramSurface.pointerCursorShape
             : waveformSurface.pointerCursorShape
 
-        // The part of the track the shown plot's view covers, in seconds,
-        // while it is zoomed, for the seek bar's band; NaN otherwise. The
-        // plot is the one whose playhead shows: through a mode switch, the
+        // The shown plot while it is zoomed, whose view the seek bar's band
+        // marks; null otherwise. The plot is the one whose playhead shows: through a mode switch, the
         // one before until the chosen one has come in at all. The waveform
         // is zoomed while its view shows less than the whole track, which a
         // zoom out keeps showing until it has its detail.
@@ -2246,14 +2244,10 @@ ApplicationWindow {
             : waveformSurface.waveformItem.visibleEndSeconds
                 - waveformSurface.waveformItem.visibleStartSeconds
                 < waveformSurface.waveformItem.durationSeconds
-        readonly property real viewStartSeconds: !visualizationSurface.viewZoomed ? NaN
+        readonly property QtObject viewBandPlot: !visualizationSurface.viewZoomed ? null
             : visualizationSurface.viewBandMode === 0
-                ? spectrogramSurface.visibleStartSeconds
-                : waveformSurface.waveformItem.visibleStartSeconds
-        readonly property real viewEndSeconds: !visualizationSurface.viewZoomed ? NaN
-            : visualizationSurface.viewBandMode === 0
-                ? spectrogramSurface.visibleEndSeconds
-                : waveformSurface.waveformItem.visibleEndSeconds
+                ? spectrogramSurface.viewPlot
+                : waveformSurface.waveformItem
         // View › Reset Zoom, and the viewer's Reset: the shown plot at its
         // default zoom, following the playhead. Nothing else changes; the
         // spectrogram keeps what it has drawn.
