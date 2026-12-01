@@ -10977,6 +10977,35 @@ void UiDialogsTest::configureWidthsFollowTheFont() {
         } else {
             QVERIFY2(show->implicitWidth() > 11.0 * 18, qPrintable(describeItem(show)));
         }
+        // Its gain fields hold their widest value, "−15.0 dB", with a
+        // character's room before the arrows, also where the style's arrows
+        // take more of the field than the tests' style's, as Breeze's do (at
+        // 24 pt Breeze's width left some 3 px).
+        for (const char *name : {"replayGainPreampSpinBox", "replayGainUntaggedSpinBox"}) {
+            QQuickItem *gain = visibleNamed(prefs, QString::fromLatin1(name));
+            QVERIFY2(gain != nullptr, name);
+            QQuickItem *field = gain->property("contentItem").value<QQuickItem *>();
+            QVERIFY2(field != nullptr, name);
+            const QFontMetricsF gainMetrics(field->property("font").value<QFont>());
+            const auto holdsTheWidest = [&] {
+                const qreal room = field->width() - field->property("leftPadding").toReal()
+                    - field->property("rightPadding").toReal();
+                for (const QString &value : {QStringLiteral("\u221215.0 dB"), QStringLiteral("+15.0 dB")}) {
+                    if (gainMetrics.horizontalAdvance(value) + gainMetrics.averageCharWidth() > room + 0.5) {
+                        qWarning().noquote() << QStringLiteral("%1: %2 px for \"%3\" in %4 at %5 pt")
+                                                    .arg(QString::fromLatin1(name))
+                                                    .arg(gainMetrics.horizontalAdvance(value))
+                                                    .arg(value).arg(room).arg(pointSize);
+                        return false;
+                    }
+                }
+                return true;
+            };
+            QVERIFY(holdsTheWidest());
+            QVERIFY(gain->setProperty("rightPadding", gain->property("rightPadding").toReal() + 16));
+            QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 3)));
+            QTRY_VERIFY(holdsTheWidest());
+        }
         QQuickItem *modeHelp = visibleNamed(prefs, QStringLiteral("replayGainHelp"));
         QVERIFY(modeHelp != nullptr);
         QQuickItem *modeHelpLabel = itemsNamed(modeHelp, QStringLiteral("formHelpTextLabel")).value(0);
