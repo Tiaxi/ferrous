@@ -627,21 +627,28 @@ Rectangle {
                     // columns of numbers sit side by side then, and this
                     // one says which order it is. A label like Artist's,
                     // in the secondary colour (in the accent it read as a
-                    // link, a clickable "Next"), from the play mark's left
-                    // edge, clear of the pane's seam. Right-aligned on the
-                    // places' axis where the word fits before it; a longer
-                    // one, as at 24 pt, keeps its size and runs on into the
-                    // number column's empty header, eliding at its end. A
-                    // queue with no marks has no label here, as before.
+                    // link, a clickable "Next"). Centred over the places'
+                    // digits, which it names (from the play mark's left
+                    // edge, at 24 pt it sat over the play mark and ran on
+                    // past the digits). A longer word keeps its size: it
+                    // moves left, no further than the play mark's edge,
+                    // clear of the pane's seam, and runs on into the
+                    // number column's empty header, eliding at the gap
+                    // before the queue's title. A queue with no marks has
+                    // no label here, as before.
                     Text {
                         id: playNextHeaderLabel
                         objectName: "queueHeader_playNext"
+                        readonly property real leftLimit: Math.round(root.stateGlyphLaneCentre
+                                                                     - root.uiPalette.scaledSize(12) / 2)
+                        readonly property real rightLimit: titleHeader.x - indicatorHeader.x
+                            - Math.round(4 * root.sizeScale)
+                        readonly property real centredX: Math.round(root.playNextAxis
+                            - (placeDigitMetrics.advanceWidth + implicitWidth) / 2)
                         visible: root.uiBridge.playNextCount > 0
-                        x: Math.round(root.stateGlyphLaneCentre - root.uiPalette.scaledSize(12) / 2)
-                        width: Math.min(Math.max(root.playNextAxis - x, implicitWidth),
-                                        root.indicatorColumnWidth + root.orderColumnWidth - x)
+                        x: Math.max(leftLimit, Math.min(centredX, rightLimit - implicitWidth))
+                        width: Math.max(0, Math.min(implicitWidth, rightLimit - x))
                         height: parent.height
-                        horizontalAlignment: Text.AlignRight
                         verticalAlignment: Text.AlignVCenter
                         textFormat: Text.PlainText
                         text: I18n.i18nc("@title:column the places of the queue's tracks marked to play next",

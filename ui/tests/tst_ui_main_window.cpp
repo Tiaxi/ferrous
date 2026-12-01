@@ -8418,7 +8418,7 @@ void UiMainWindowTest::queuePlayNextHeaderReadsAsALabel_data() {
 // The queue's "Next" over the places to play next reads as a column label,
 // as Artist does: in its secondary colour (in the accent it read as a
 // clickable "Next"), at its size at any font (at 24 pt it shrank to fit
-// the state column), from the play mark's left edge, clear of the pane's
+// the state column), centred over the places' digits, clear of the pane's
 // seam (it began 4 px from it), and before the title's column.
 void UiMainWindowTest::queuePlayNextHeaderReadsAsALabel() {
     QFETCH(qreal, pointSize);
@@ -8455,23 +8455,42 @@ void UiMainWindowTest::queuePlayNextHeaderReadsAsALabel() {
     QVERIFY(!label->property("truncated").toBool());
     QVERIFY(label->property("paintedWidth").toReal() <= label->width());
 
-    // From the playing row's glyph's left edge.
+    // Centred over the places' digits, not from the play mark (at 24 pt it
+    // sat over the play mark and ran on past the digits).
     QQuickItem *glyph = nullptr;
+    QQuickItem *place = nullptr;
     QTRY_VERIFY(([&]() {
         for (QQuickItem *row : itemsNamed(named(window, "playlistView"), QStringLiteral("queueRow"))) {
             if (row->property("queueRowIndex").toInt() == 0) {
                 glyph = itemNamed(row, QStringLiteral("queueRowState"));
+                place = itemNamed(row, QStringLiteral("queueRowPlayNext"));
             }
         }
-        return shown(glyph);
+        return shown(glyph) && shown(place);
     })());
-    const qreal seam = sceneRect(stateColumn).left();
-    const qreal left = sceneRect(label).right() - label->property("paintedWidth").toReal();
-    QCOMPARE(sceneRect(label).left(), sceneRect(glyph).left());
+    const qreal digitsMiddle = sceneRect(place).right() - place->property("paintedWidth").toReal() / 2;
+    QVERIFY2(std::abs(sceneRect(label).center().x() - digitsMiddle) <= 1.0,
+             qPrintable(QStringLiteral("label middle %1, digits' %2")
+                            .arg(sceneRect(label).center().x())
+                            .arg(digitsMiddle)));
     const qreal sizeScale = named(window, "mainQueuePane")->property("sizeScale").toReal();
-    QVERIFY2(left - seam >= 6.0 * sizeScale - 0.5, qPrintable(QString::number(left - seam)));
-    // Before the title's column, where "Queue" is.
-    QVERIFY(sceneRect(label).right() <= sceneRect(title).left() - 8);
+    // Clear of the pane's seam and of the play mark's edge, and 4 px
+    // (scaled) before the title's column, where "Queue" is.
+    const qreal seam = sceneRect(stateColumn).left();
+    QVERIFY(sceneRect(label).left() >= sceneRect(glyph).left());
+    QVERIFY2(sceneRect(label).left() - seam >= 6.0 * sizeScale - 0.5,
+             qPrintable(QString::number(sceneRect(label).left() - seam)));
+    const qreal titleGap = std::round(4 * sizeScale);
+    QVERIFY(sceneRect(label).right() <= sceneRect(title).left() - titleGap);
+
+    // A longer word keeps its size: it moves back to the play mark's edge
+    // and elides at the gap before the title.
+    label->setProperty("text", QStringLiteral("Seuraavaksi soitettavat kappaleet"));
+    QTRY_VERIFY(label->property("truncated").toBool());
+    QCOMPARE(sceneRect(label).left(), sceneRect(glyph).left());
+    QCOMPARE(sceneRect(label).right(), sceneRect(title).left() - titleGap);
+    QCOMPARE(label->property("fontInfo").toMap().value(QStringLiteral("pixelSize")).toInt(),
+             artist->property("fontInfo").toMap().value(QStringLiteral("pixelSize")).toInt());
 }
 
 void UiMainWindowTest::queueHeaderLabelsOnlyArtistAlbumAndLength() {
