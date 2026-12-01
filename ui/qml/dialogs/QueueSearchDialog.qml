@@ -48,11 +48,19 @@ Components.SearchPalette {
         + 'root: · path: · track: · disc:\n\n'
         + I18n.i18nc("@info search help",
             "Up/Down: select · Page Up/Down: move by page\nEnter: play · Shift+Enter: play next · Alt+Enter: show in the queue\nCtrl+F: edit the query · Esc: close")
-    // The place in the queue before the lead, right-aligned in a column as
-    // wide as the queue's largest place, in tabular figures, as the
-    // queue's own column; the lead and the title after it.
+    // A row as the queue's reads, from the front: the row's place among
+    // the tracks marked to play next, in a lane of its own that every row
+    // keeps, so marking a row moves nothing; then its place in the queue,
+    // right-aligned in a column as wide as the queue's largest place, in
+    // tabular figures, as the queue's own column; then the lead and the
+    // title. (The mark sat at the row's far end, beside the length, where
+    // the queue has nothing, and a bare number there read as one more
+    // figure of the length.) The field, the no-results message and the
+    // footer stay on the frame's axis, where global search has them.
+    readonly property real playNextLaneWidth: root.uiPalette.scaledSize(10)
+    readonly property real placeX: root.sideInset + root.playNextLaneWidth + root.uiPalette.scaledSize(8)
     readonly property real placeWidth: Math.ceil(placeMetrics.advanceWidth)
-    leadX: root.sideInset + root.placeWidth + Kirigami.Units.largeSpacing
+    leadX: root.placeX + root.placeWidth + root.uiPalette.scaledSize(8)
     leastFooterHeight: root.footerHeightFor(root.hintsFor(true))
     bodyHeight: root.resultsShown
         ? root.resultsHeight
@@ -269,10 +277,10 @@ Components.SearchPalette {
         if (row.genre && root.queryMatches(row.genre)) parts.push(row.genre)
         return parts.filter(function(value) { return value.length > 0 }).join(root.contextSeparator)
     }
-    // As wide as the queue's last place, at least three figures.
+    // As wide as the queue's last place, at least two figures.
     TextMetrics {
         id: placeMetrics
-        text: root.placeText(Math.max(99, (root.uiBridge.queueLength || 0) - 1))
+        text: root.placeText(Math.max(9, (root.uiBridge.queueLength || 0) - 1))
         font.family: root.uiPalette.baseFont.family
         font.pointSize: root.uiPalette.smallPointSize
         font.features: root.uiPalette.tabularFigures
@@ -358,11 +366,28 @@ Components.SearchPalette {
                 focused: false
                 scrollbarLane: resultsView.scrollbarLane
             }
+            // The row's place among the rows marked to play next, in
+            // its lane, as the queue's row shows it.
+            Components.PlayNextMark {
+                objectName: "queueSearchResultPlayNext"
+                uiPalette: root.uiPalette
+                place: resultRow.playNext
+                count: root.uiBridge.playNextCount || 0
+                selected: resultRow.selected
+                x: root.sideInset
+                width: root.playNextLaneWidth
+                y: resultPlace.y + resultPlace.baselineOffset - baselineOffset
+                height: implicitHeight
+                // The row's pointer area takes the hover: its pointer
+                // over the lane.
+                pointerOver: rowMouse.containsMouse && rowMouse.mouseX >= x && rowMouse.mouseX < x + width
+            }
             // The row's place in the queue, in the queue's tertiary
             // ink and tabular figures.
             Text {
+                id: resultPlace
                 objectName: "queueSearchResultPlace"
-                x: root.sideInset
+                x: root.placeX
                 width: root.placeWidth
                 height: parent.height
                 verticalAlignment: Text.AlignVCenter
@@ -408,7 +433,7 @@ Components.SearchPalette {
                 id: resultContext
                 objectName: "queueSearchResultContext"
                 x: root.contextX
-                width: Math.max(0, (playNextPlace.visible ? playNextPlace.x : lengthText.x) - root.columnGap - x)
+                width: Math.max(0, lengthText.x - root.columnGap - x)
                 height: parent.height
                 verticalAlignment: Text.AlignVCenter
                 textFormat: Text.PlainText
@@ -417,23 +442,6 @@ Components.SearchPalette {
                 font.family: root.uiPalette.baseFont.family
                 font.pointSize: root.uiPalette.smallPointSize
                 color: resultRow.secondaryColor
-            }
-            // The row's place among the rows marked to play next, in
-            // the accent, as the queue's row shows it.
-            Text {
-                id: playNextPlace
-                objectName: "queueSearchResultPlayNext"
-                visible: resultRow.playNext > 0
-                x: lengthText.x - root.columnGap - width
-                height: parent.height
-                verticalAlignment: Text.AlignVCenter
-                textFormat: Text.PlainText
-                text: String(resultRow.playNext)
-                font.family: root.uiPalette.baseFont.family
-                font.pointSize: root.uiPalette.smallPointSize
-                font.weight: Font.DemiBold
-                font.features: root.uiPalette.tabularFigures
-                color: resultRow.selected ? root.uiPalette.playNextSelected : root.uiPalette.playNext
             }
             Text {
                 id: lengthText

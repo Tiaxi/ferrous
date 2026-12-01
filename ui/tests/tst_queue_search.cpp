@@ -97,6 +97,7 @@ ApplicationWindow {
         property bool queueSearchBusy: false
         property int queueLength: queueModel.rowCount()
         property int playingQueueIndex: -1
+        property int playNextCount: 0
         property string playbackState: "Stopped"
         property var queries: []
         property var commands: []
@@ -255,6 +256,7 @@ private slots:
     void thePlayingRowIsMarkedNotOtherRowsOfItsFile();
     void theSelectionStaysOnItsRowThroughTheQueuesEdits();
     void thePaletteHasGlobalSearchsFrame();
+    void rowsReadAsTheQueuesWithTheMarkInFront();
     void rowTintsStayInsideThePalettesBorder();
     void propertiesShowsTheFoundRowsTrack();
 };
@@ -648,6 +650,58 @@ void QueueSearchTest::theSelectionStaysOnItsRowThroughTheQueuesEdits() {
     QCOMPARE(harness.results.rowCount(), 1);
     QCOMPARE(harness.selected(), 0);
     QVERIFY(harness.takeCommands().isEmpty());
+}
+
+// A row reads as the queue's does, from the front: the place among the
+// rows marked to play next, in a lane every row keeps, then the place in
+// the queue, the cover and the title. The mark is the queue's, with its
+// tooltip, and marking a row moves nothing in it. (It sat at the row's far
+// end, beside the length, where a bare number read as part of it.)
+void QueueSearchTest::rowsReadAsTheQueuesWithTheMarkInFront() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    harness.queue.setRows(queueOf({QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma")}));
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("a"), {0, 1, 2});
+    QTRY_COMPARE(harness.rows().size(), 3);
+    QQuickItem *row = harness.rows().value(1);
+    const auto rectOf = [row](const QString &name) {
+        const auto items = visibleNamed(row, name);
+        return items.isEmpty() ? QRectF() : sceneRect(items.first());
+    };
+    const QRectF place = rectOf(QStringLiteral("queueSearchResultPlace"));
+    const QRectF tile = rectOf(QStringLiteral("queueSearchCoverPlaceholder"));
+    const QRectF title = rectOf(QStringLiteral("queueSearchResultTitle"));
+    QVERIFY(!place.isNull() && !tile.isNull() && !title.isNull());
+    QVERIFY(visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).isEmpty());
+
+    harness.bridge->setProperty("playNextCount", 2);
+    harness.queue.setPlayNext({2, 1});
+    QTRY_VERIFY(!visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).isEmpty());
+    QQuickItem *mark = visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).first();
+    QCOMPARE(mark->property("text").toString(), QStringLiteral("2"));
+    QCOMPARE(mark->property("toolTipText").toString(), QStringLiteral("Marked to play next: 2 of 2"));
+    QCOMPARE(mark->property("font").value<QFont>().weight(), QFont::DemiBold);
+    QCOMPARE(mark->property("horizontalAlignment").toInt(), int(Qt::AlignRight));
+    const QRectF palette = sceneRect(harness.dialog->property("contentItem").value<QQuickItem *>());
+    QCOMPARE(sceneRect(mark).left() - palette.left(), harness.dialog->property("sideInset").toReal());
+    QVERIFY(sceneRect(mark).right() < place.left());
+    // Nothing else in the row moved for the mark.
+    QCOMPARE(rectOf(QStringLiteral("queueSearchResultPlace")), place);
+    QCOMPARE(rectOf(QStringLiteral("queueSearchCoverPlaceholder")), tile);
+    QCOMPARE(rectOf(QStringLiteral("queueSearchResultTitle")), title);
+    // Nothing at the far end but the length.
+    const QRectF length = rectOf(QStringLiteral("queueSearchResultLength"));
+    for (QQuickItem *context : visibleNamed(row, QStringLiteral("queueSearchResultContext"))) {
+        QVERIFY(sceneRect(context).right() <= length.left() - 12);
+    }
+    // Every row's marks on one axis.
+    const auto other = visibleNamed(harness.rows().value(2), QStringLiteral("queueSearchResultPlayNext"));
+    QCOMPARE(other.size(), 1);
+    QCOMPARE(sceneRect(other.first()).right(), sceneRect(mark).right());
+    // Its tooltip counts every mark, not just up to its own.
+    QCOMPARE(other.first()->property("toolTipText").toString(), QStringLiteral("Marked to play next: 1 of 2"));
 }
 
 // The rows' tints end inside the palette's 1 px border, as do the field's
