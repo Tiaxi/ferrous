@@ -1988,6 +1988,19 @@ void LibraryQueueSmokeTest::checkQueueKeysReachBothEndsAndOpenTheContextMenu(QQu
     QTest::keyClick(window, Qt::Key_Menu);
     settle();
     QTRY_VERIFY(menuVisible());
+    // Under the selected row, at its title's left edge, clear of the
+    // pane's seam (at the row's start it lay against it).
+    QObject *menu = window->findChild<QObject *>(QStringLiteral("playlistContextMenu"));
+    QVERIFY(menu != nullptr);
+    auto *anchor = menu->property("pointAnchor").value<QQuickItem *>();
+    QVERIFY(anchor != nullptr);
+    QQuickItem *row = nullptr;
+    QVERIFY(QMetaObject::invokeMethod(view, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 0)));
+    QVERIFY(row != nullptr);
+    QCOMPARE(anchor->parentItem(), row);
+    auto *title = row->findChild<QQuickItem *>(QStringLiteral("queueCell_title"));
+    QVERIFY(title != nullptr);
+    QCOMPARE(anchor->mapToScene(QPointF()), title->mapToScene(QPointF(0, row->height() - title->y())));
     QTest::keyClick(window, Qt::Key_Escape);
     settle();
     QTRY_VERIFY(!menuVisible());

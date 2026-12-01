@@ -1010,10 +1010,14 @@ Rectangle {
                     playlistView.positionViewAtIndex(index, ListView.Contain)
                     const row = playlistView.itemAtIndex(index)
                     playlistContextMenu.rowIndex = index
+                    // Under the row, at its title's left edge, as a
+                    // pointer on the row would open it: at the row's start
+                    // it lay against the pane's seam.
+                    const titleX = queueHeaderRow.x + titleHeader.x
                     if (row) {
-                        playlistContextMenu.popupAt(row, 0, row.height)
+                        playlistContextMenu.popupAt(row, titleX, row.height)
                     } else {
-                        playlistContextMenu.popupAt(playlistView, 0, 0)
+                        playlistContextMenu.popupAt(playlistView, titleX, 0)
                     }
                 }
 
