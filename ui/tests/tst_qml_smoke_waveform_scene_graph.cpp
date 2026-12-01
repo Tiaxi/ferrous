@@ -53,6 +53,8 @@ private slots:
     void waveformEditorDetailStaysAheadOfSamplePlayback();
     void waveformEditorDeferredZoomOutLandsWhilePlaying();
     void waveformEditorZoomOutWhilePlayingHoldsTheTiledView();
+    void waveformEditorDetailLandingsKeepThePlaybackTiles_data();
+    void waveformEditorDetailLandingsKeepThePlaybackTiles();
     void waveformEditorLateDetailDrawsNoRasterEachFrame_data();
     void waveformEditorLateDetailDrawsNoRasterEachFrame();
     void waveformEditorPauseRedrawsTheRasterPlaybackLeft_data();
@@ -438,6 +440,11 @@ void WaveformSceneGraphSmokeTest::waveformEditorPausedDetailReplacesOverviewCach
     item.m_detail.extrema.assign(5'000, 0.25F);
 
     QVERIFY(item.detailResultRequiresImmediateCacheRefreshLocked(
+        false, false, false, false, 4, true));
+    // Once dropped, as playback tiles leave it, there is no raster for the
+    // detail to replace (#908): it is drawn from the detail when next shown.
+    item.invalidateCacheLocked();
+    QVERIFY(!item.detailResultRequiresImmediateCacheRefreshLocked(
         false, false, false, false, 4, true));
 }
 
@@ -2846,6 +2853,129 @@ void WaveformSceneGraphSmokeTest::waveformEditorZoomOutWhilePlayingHoldsTheTiled
     }
     item.setSourcePath(QString());
     gate->release(4);
+    QVERIFY(soon([&]() { return !item.m_decodeActive; }));
+}
+
+void WaveformSceneGraphSmokeTest::waveformEditorDetailLandingsKeepThePlaybackTiles_data() {
+    QTest::addColumn<QList<double>>("zooms");
+    QTest::addColumn<int>("viewMode");
+    // The 2 s view of a 240 s track while playing, zoomed in to from the
+    // whole track, and from the 10 s view, as #799's session went: from
+    // the whole track to the 2 s view, out to the 10 s view and in again.
+    // In a lane each and mixed into one.
+    for (const int viewMode : {0, 1}) {
+        const char *mode = viewMode == 1 ? "split" : "mixed";
+        QTest::addRow("from-whole-track-%s", mode) << QList<double>{120.0} << viewMode;
+        QTest::addRow("from-10s-view-%s", mode) << QList<double>{120.0, 24.0, 120.0} << viewMode;
+    }
+}
+
+void WaveformSceneGraphSmokeTest::waveformEditorDetailLandingsKeepThePlaybackTiles() {
+    // #908: zoomed in to while playing, the view drew a raster of itself
+    // until its detail came, from the wider view's detail. Each detail
+    // window playback asked for after that, as the view moved on, was
+    // taken to replace that raster, though playback tiles drew the view:
+    // every landing dropped all the tiles, which were made and uploaded
+    // again. A landing keeps the tiles, whichever zoom the view came from.
+    QFETCH(QList<double>, zooms);
+    QFETCH(int, viewMode);
+    constexpr int kRate = 44'100;
+    constexpr int kChannels = 2;
+    constexpr int kWidth = 1000;
+    constexpr int kHeight = 200;
+    TestTime time;
+    WaveformEditorItem item;
+    time.drive(item);
+    item.m_playbackTilesInline = true;
+    item.setWidth(kWidth);
+    item.setHeight(kHeight);
+    item.setDurationSeconds(240.0);
+    item.setViewMode(viewMode);
+    item.setChannelCountHint(kChannels);
+    item.setOverviewComplete(true);
+    item.setOverviewData(QByteArray(8192, static_cast<char>(160)));
+    item.m_decodeWindow = [](const QString &, double start, double end, int points,
+                             const std::shared_ptr<std::atomic_bool> &) {
+        return sampleDetailWindow(kRate, kChannels, start, end, points);
+    };
+    setTestPosition(item, 60.0);
+    item.setSourcePath(QStringLiteral("/fixture/stereo.flac"));
+    QVERIFY(soon([&]() { return item.sampleRateHz() == kRate; }));
+    QImage canvas(kWidth, kHeight, QImage::Format_RGB32);
+    const auto paint = [&item, &canvas]() {
+        QPainter painter(&canvas);
+        item.paint(&painter);
+    };
+    // A frame at 120 Hz, with the detail it asked for landed before it is
+    // drawn.
+    const auto frame = [&]() {
+        time.advance(1.0 / 120.0);
+        item.handleWindowFrameSwapped();
+        const bool landed = soon([&]() {
+            return !item.m_requestTimer.isActive() && !item.m_decodeActive;
+        });
+        paint();
+        return landed;
+    };
+    item.setPlaying(true);
+    setTestPosition(item, 60.0);
+    for (int i = 0; i < 60; ++i) QVERIFY(frame());
+    for (const double zoom : zooms) {
+        // Each zoom shows at once, before its detail comes, and stays for
+        // a second.
+        item.setZoomLevel(zoom);
+        paint();
+        for (int i = 0; i < 120; ++i) QVERIFY(frame());
+    }
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        const auto [start, end] = item.visibleRangeLocked();
+        QCOMPARE(item.m_presentedZoomLevel, 120.0);
+        QVERIFY(item.playbackTilesEligibleLocked(start, end));
+        QVERIFY(item.playbackTilesCoverLocked(start, end));
+    }
+    // Five seconds of playback: windows land as the view moves on.
+    const quint64 arrivals = item.m_detailArrivals;
+    quint64 generation = 0;
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        generation = item.m_playbackTileGeneration;
+    }
+    QStringList remade;
+    for (int i = 0; i < 600; ++i) {
+        std::map<qint64, qint64> before;
+        {
+            QMutexLocker lock(&item.m_stateMutex);
+            for (const auto &[index, tile] : item.m_playbackTiles) {
+                before.emplace(index, tile.strips.front().cacheKey());
+            }
+        }
+        const quint64 landedBefore = item.m_detailArrivals;
+        QVERIFY(frame());
+        QMutexLocker lock(&item.m_stateMutex);
+        // The tiles the frame still has are the ones made before it.
+        int changed = 0;
+        for (const auto &[index, key] : before) {
+            const auto now = item.m_playbackTiles.find(index);
+            if (now != item.m_playbackTiles.end() && now->second.strips.front().cacheKey() != key) {
+                ++changed;
+            }
+        }
+        if (changed > 0) {
+            remade << QStringLiteral("%1 of %2 at %3 s%4").arg(changed).arg(before.size())
+                .arg(item.displayedPositionSecondsLocked(), 0, 'f', 3)
+                .arg(item.m_detailArrivals != landedBefore ? QStringLiteral(" (landing)") : QString());
+        }
+    }
+    QVERIFY2(item.m_detailArrivals >= arrivals + 3,
+        qPrintable(QStringLiteral("%1 windows landed").arg(item.m_detailArrivals - arrivals)));
+    QVERIFY2(remade.isEmpty(),
+        qPrintable(QStringLiteral("tiles made again: ") + remade.join(QStringLiteral(", "))));
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.m_playbackTileGeneration, generation);
+    }
+    item.setSourcePath(QString());
     QVERIFY(soon([&]() { return !item.m_decodeActive; }));
 }
 
