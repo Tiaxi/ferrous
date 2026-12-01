@@ -1089,14 +1089,19 @@ void UiDialogsTest::propertiesShowsATracksFileAudioTagsAndPlace() {
     QVERIFY(rowValues(dialog, QStringLiteral("replayGain"), QStringLiteral("albumGain")).isEmpty());
     QCOMPARE(rowValue(dialog, QStringLiteral("art"), QStringLiteral("embeddedArt")), QStringLiteral("1"));
     QCOMPARE(rowLabel(dialog, QStringLiteral("art"), QStringLiteral("embeddedArt")), QStringLiteral("Pictures:"));
-    QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")),
-             QStringLiteral("In the library folder /fixture/music"));
+    // The library folder it is in, as a path under its own label.
+    QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")), QStringLiteral("/fixture/music"));
+    QCOMPARE(rowLabel(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")), QStringLiteral("Library folder:"));
     QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Rows 3, 17"));
 
     // The rows show, the sections' titles are headings, and Open Containing
     // Folder shows; no error shows.
     QQuickWindow *dialogWindow = windowOf(dialog);
     QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_replayGain")) != nullptr);
+    QQuickItem *libraryRow = visibleNamed(dialogWindow, QStringLiteral("propertiesRow_inLibrary"));
+    QVERIFY(libraryRow != nullptr);
+    QQuickItem *libraryPath = itemsNamed(libraryRow, QStringLiteral("propertiesPath")).value(0);
+    QVERIFY2(libraryPath != nullptr && libraryPath->isVisible(), "the library folder shows as a path, as Location");
     QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesOpenFolderButton")) != nullptr);
     QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesFailure")) == nullptr);
     QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesLoading")) == nullptr);
@@ -1143,6 +1148,7 @@ void UiDialogsTest::propertiesSaysWhyAFileCouldNotBeRead() {
     QCOMPARE(sectionIds(dialog), (QStringList{QStringLiteral("file"), QStringLiteral("library")}));
     QCOMPARE(rowValue(dialog, QStringLiteral("file"), QStringLiteral("path")), QStringLiteral("/fixture/music/gone.flac"));
     QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")), QStringLiteral("Not in the library"));
+    QCOMPARE(rowLabel(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")), QStringLiteral("Library:"));
     QQuickItem *failure = nullptr;
     QTRY_VERIFY((failure = visibleNamed(windowOf(dialog), QStringLiteral("propertiesFailure"))) != nullptr);
     QCOMPARE(failure->property("message").toString(),
@@ -1260,15 +1266,39 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
              QStringLiteral("2:30 (1 track of unknown length)"));
     QCOMPARE(rowValue(dialog, QStringLiteral("totals"), QStringLiteral("size")),
              QLocale().formattedDataSize(6000, 1, QLocale::DataSizeIecFormat));
+    // Each format a list with one separator, and its tracks beside the
+    // other format's.
     QCOMPARE(rowValues(dialog, QStringLiteral("formats"), QStringLiteral("format")),
-             (QStringList{QStringLiteral("FLAC · 16-bit / 44.1 kHz: 2 tracks"),
-                          QStringLiteral("WAV · 16-bit / 1 kHz: 1 track")}));
+             (QStringList{QStringLiteral("FLAC, 16-bit, 44.1 kHz (2 tracks)"),
+                          QStringLiteral("WAV, 16-bit, 1 kHz (1 track)")}));
     QCOMPARE(rowLabel(dialog, QStringLiteral("formats"), QStringLiteral("format")), QStringLiteral("Formats:"));
-    // Of the tracks read: the one that could not be read may have one.
+    // A count, of the tracks read: the one that could not be read may have one.
     QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")),
-             QStringLiteral("2 of 3 readable tracks have one"));
+             QStringLiteral("2 of 3 readable tracks"));
     QCOMPARE(rowValue(dialog, QStringLiteral("unreadable"), QStringLiteral("unreadable")),
              QStringLiteral("/fixture/music/A/One/x.flac"));
+    QVERIFY(closeProperties(main));
+
+    // One format, whose tracks are the album's, which Tracks counts; and
+    // the album gain's count, of none, of all and of some.
+    for (const auto &[gained, expected] : {std::pair{0, QStringLiteral("0 of 3 tracks")},
+                                           std::pair{3, QStringLiteral("All 3 tracks")},
+                                           std::pair{1, QStringLiteral("1 of 3 tracks")}}) {
+        answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals + QByteArrayLiteral(
+            R"j(,"formats":[{"format":"FLAC","sampleRateHz":48000,"bitDepth":24,"tracks":3}],"roots":[],)j"
+            R"j("tracksWithAlbumGain":)j") + QByteArray::number(gained) + QByteArrayLiteral("}"));
+        QVERIFY((dialog = openProperties(main, request(QStringLiteral("album"), QStringLiteral("One"), 1))) != nullptr);
+        QCOMPARE(rowValues(dialog, QStringLiteral("formats"), QStringLiteral("format")),
+                 QStringList{QStringLiteral("FLAC, 24-bit, 48 kHz")});
+        QCOMPARE(rowLabel(dialog, QStringLiteral("formats"), QStringLiteral("format")), QStringLiteral("Format:"));
+        QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")), expected);
+        QVERIFY(closeProperties(main));
+    }
+    answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals + QByteArrayLiteral(
+        R"j(,"formats":[{"format":"FLAC","sampleRateHz":48000,"bitDepth":24,"tracks":1}],"roots":[],)j"
+        R"j("tracksWithAlbumGain":1})j"));
+    QVERIFY((dialog = openProperties(main, request(QStringLiteral("album"), QStringLiteral("One"), 1))) != nullptr);
+    QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")), QStringLiteral("1 of 1 track"));
     QVERIFY(closeProperties(main));
 
     answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals

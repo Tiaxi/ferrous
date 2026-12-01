@@ -329,21 +329,22 @@ Components.DialogWindow {
                     : { id: "noEmbeddedArt", note: true, value: I18n.i18nc("@info", "The file has no pictures.") }]
             })
         }
-        let libraryText
-        if (d.inLibrary === true) {
-            libraryText = I18n.i18nc("@info %1 is a library folder", "In the library folder %1", d.libraryFolder || "")
-        } else if (d.inLibrary === false) {
-            libraryText = I18n.i18nc("@info", "Not in the library")
-        } else {
-            libraryText = I18n.i18nc("@info %1 is why the library could not be read",
-                "Not known: %1", d.libraryError || "")
-        }
+        // In the library: the folder it is in, a path as Location's is,
+        // under a label that says what it is ("Library: In the library
+        // folder /…" said "library" twice before the one fact).
+        const libraryRow = d.inLibrary === true
+            ? { id: "inLibrary", label: I18n.i18nc("@label", "Library folder:"),
+                path: String(d.libraryFolder || ""), value: String(d.libraryFolder || "") }
+            : { id: "inLibrary", label: I18n.i18nc("@label", "Library:"),
+                value: d.inLibrary === false ? I18n.i18nc("@info", "Not in the library")
+                    : I18n.i18nc("@info %1 is why the library could not be read", "Not known: %1",
+                        d.libraryError || "") }
         const rowNumbers = queueRows.map(function(row) { return root.formatCount(row) })
         out.push({
             id: "library",
             title: I18n.i18nc("@title:group", "Library and Queue"),
             rows: [
-                { id: "inLibrary", label: I18n.i18nc("@label", "Library:"), value: libraryText },
+                libraryRow,
                 { id: "queueRows", label: I18n.i18nc("@label", "In the queue:"),
                   value: rowNumbers.length > 0
                     ? I18n.i18ncp("@info %2 is a list of row numbers", "Row %2", "Rows %2",
@@ -416,28 +417,41 @@ Components.DialogWindow {
             const formatRows = []
             for (let i = 0; i < d.formats.length; ++i) {
                 const format = d.formats[i]
+                // A list, with one separator: "FLAC, 24-bit, 48 kHz".
                 const parts = [String(format.format || I18n.i18nc("@info", "Unknown format"))]
-                const resolution = FormatUtils.formatBitDepthSampleRateText(format.bitDepth, format.sampleRateHz)
-                if (resolution.length > 0) {
-                    parts.push(resolution)
+                const bitDepth = Number(format.bitDepth)
+                if (isFinite(bitDepth) && bitDepth > 0) {
+                    parts.push(I18n.i18nc("@info bit depth", "%1-bit", Math.round(bitDepth)))
                 }
+                const sampleRate = FormatUtils.formatSampleRateText(format.sampleRateHz)
+                if (sampleRate.length > 0) {
+                    parts.push(sampleRate)
+                }
+                const formatText = parts.join(I18n.i18nc("@info list separator", ", "))
+                // Its tracks only beside another format's: one format's are
+                // the album's, which Tracks counts.
                 formatRows.push({ id: "format",
                     label: i === 0 ? I18n.i18ncp("@label the formats of the files", "Format:", "Formats:", d.formats.length) : "",
-                    value: I18n.i18ncp("@info %2 is a format, %1 its tracks", "%2: %1 track", "%2: %1 tracks",
-                        format.tracks, parts.join(" · ")) })
+                    value: d.formats.length > 1
+                        ? I18n.i18ncp("@info %2 is a format, %1 its tracks", "%2 (%1 track)", "%2 (%1 tracks)",
+                            format.tracks, formatText)
+                        : formatText })
             }
             const gained = Number(d.tracksWithAlbumGain) || 0
             const read = d.formats.reduce(function(sum, format) { return sum + (Number(format.tracks) || 0) }, 0)
-            // Of the files that could be read: one that could not may
-            // have a gain or not.
+            // How many tracks have one, as a count under its label. Of the
+            // files that could be read: one that could not may have a gain
+            // or not.
             const someUnread = (Number(d.unreadableCount) || 0) > 0
             formatRows.push({ id: "albumGain", label: I18n.i18nc("@label", "Album gain:"),
                 value: read === 0 ? ""
-                    : someUnread ? I18n.i18ncp("@info", "%1 of %2 readable tracks has one",
-                        "%1 of %2 readable tracks have one", gained, read)
-                    : gained === read ? I18n.i18nc("@info", "Every track has one")
-                    : gained === 0 ? I18n.i18nc("@info", "No track has one")
-                    : I18n.i18ncp("@info", "%1 of %2 tracks has one", "%1 of %2 tracks have one", gained, read) })
+                    : someUnread ? I18n.i18ncp("@info how many of the readable tracks have an album gain, %2 of %1",
+                        "%2 of %1 readable track", "%2 of %1 readable tracks", read, gained)
+                    : gained === read && read > 1
+                        ? I18n.i18ncp("@info every one of the tracks has an album gain", "All %1 track",
+                            "All %1 tracks", read)
+                    : I18n.i18ncp("@info how many of the tracks have an album gain, %2 of %1",
+                        "%2 of %1 track", "%2 of %1 tracks", read, gained) })
             out.push({ id: "formats", title: I18n.i18nc("@title:group", "Files"), rows: root.rows(formatRows) })
         }
 
