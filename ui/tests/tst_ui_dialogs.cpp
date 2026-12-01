@@ -1196,6 +1196,8 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
     // An album's artists and albums go without saying.
     QVERIFY(rowValues(dialog, QStringLiteral("contents"), QStringLiteral("artists")).isEmpty());
     QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("years")), QStringLiteral("1999–2001"));
+    // A span is of years.
+    QCOMPARE(rowLabel(dialog, QStringLiteral("contents"), QStringLiteral("years")), QStringLiteral("Years:"));
     QCOMPARE(rowValue(dialog, QStringLiteral("totals"), QStringLiteral("length")),
              QStringLiteral("2:30 (1 track of unknown length)"));
     QCOMPARE(rowValue(dialog, QStringLiteral("totals"), QStringLiteral("size")),
@@ -1217,6 +1219,19 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
     QCOMPARE(sectionIds(dialog), (QStringList{QStringLiteral("contents"), QStringLiteral("totals")}));
     QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("artists")), QStringLiteral("2"));
     QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("albums")), QStringLiteral("2"));
+    QVERIFY(closeProperties(main));
+
+    // An artist's one artist goes without saying ("Artists: 1"), and one
+    // year is a year.
+    QByteArray oneArtist = totals;
+    oneArtist.replace("\"artistCount\":2", "\"artistCount\":1").replace("\"firstYear\":1999", "\"firstYear\":2001");
+    answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + oneArtist
+                               + QByteArrayLiteral(R"j(,"formats":null,"tracksWithAlbumGain":null,"roots":[]})j"));
+    QVERIFY((dialog = openProperties(main, request(QStringLiteral("artist"), QStringLiteral("A"), 1))) != nullptr);
+    QVERIFY(rowValues(dialog, QStringLiteral("contents"), QStringLiteral("artists")).isEmpty());
+    QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("albums")), QStringLiteral("2"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("contents"), QStringLiteral("years")), QStringLiteral("2001"));
+    QCOMPARE(rowLabel(dialog, QStringLiteral("contents"), QStringLiteral("years")), QStringLiteral("Year:"));
     QVERIFY(closeProperties(main));
 
     answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals + QByteArrayLiteral(

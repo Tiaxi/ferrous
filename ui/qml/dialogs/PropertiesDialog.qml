@@ -318,11 +318,16 @@ Components.DialogWindow {
                     "%2 (%3 not in the library)", "%2 (%3 not in the library)", outside,
                     root.formatCount(trackCount), root.formatCount(outside))
                 : root.formatCount(trackCount) },
+            // An album's artists go without saying, and so does an
+            // artist's one.
             { id: "artists", label: I18n.i18nc("@label", "Artists:"),
-              value: albumLike ? "" : root.formatCount(d.artistCount || 0) },
+              value: albumLike || (root.subject === "artist" && (Number(d.artistCount) || 0) <= 1)
+                ? "" : root.formatCount(d.artistCount || 0) },
             { id: "albums", label: I18n.i18nc("@label", "Albums:"),
               value: albumLike ? "" : root.formatCount(d.albumCount || 0) },
-            { id: "years", label: I18n.i18nc("@label", "Year:"),
+            { id: "years",
+              label: firstYear > 0 && firstYear !== lastYear ? I18n.i18nc("@label a range of years", "Years:")
+                  : I18n.i18nc("@label", "Year:"),
               value: firstYear <= 0 ? ""
                 : firstYear === lastYear ? String(firstYear)
                 : I18n.i18nc("@info a range of years", "%1–%2", String(firstYear), String(lastYear)) }
