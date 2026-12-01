@@ -1444,6 +1444,9 @@ void UiDialogsTest::propertiesShowsWholePathsAndOpensTheFolderFromTheFooter() {
     QVERIFY(footer->isAncestorOf(openFolder));
     QVERIFY(sceneRect(openFolder).right() < sceneRect(close).left());
     QCOMPARE(openFolder->property("text").toString(), QStringLiteral("Open Containing Folder"));
+    // The action's glyph, as Diagnostics' Open Folder, monochrome at every
+    // size as Close's: "folder-open" is a place's, in full colour at 24 pt.
+    QCOMPARE(evaluate(openFolder, QStringLiteral("icon.name")).toString(), QStringLiteral("document-open-folder"));
     QAccessibleInterface *openFolderInterface = QAccessible::queryAccessibleInterface(openFolder);
     QVERIFY(openFolderInterface != nullptr);
     QCOMPARE(openFolderInterface->role(), QAccessible::Button);

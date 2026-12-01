@@ -442,7 +442,10 @@ Components.DialogWindow {
             Layout.bottomMargin: propertiesButtons.bottomPadding
             icon.width: propertiesButtons.glyphSize
             icon.height: propertiesButtons.glyphSize
-            icon.name: "folder-open"
+            // The action's glyph, monochrome at every size as Close's is,
+            // as Diagnostics' Open Folder: "folder-open" is a place's,
+            // which Breeze draws in full colour from 32 px, at 24 pt.
+            icon.name: "document-open-folder"
             text: I18n.i18nc("@action:button", "Open Containing Folder")
             onClicked: root.uiBridge.openContainingFolder(root.trackPath)
         }
