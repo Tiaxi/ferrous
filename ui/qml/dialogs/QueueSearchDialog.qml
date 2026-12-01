@@ -39,7 +39,11 @@ Components.SearchPalette {
     resultMenu: resultMenu
     keyHints: root.hintsFor(root.resultsShown && !!root.selectedRow)
     title: I18n.i18nc("@title:window", "Find in Queue")
-    fieldPlaceholderText: I18n.i18nc("@info:placeholder", "Find in the queue by title, artist, album, tags or file name")
+    // The scope beside the query says where.
+    fieldPlaceholderText: I18n.i18nc("@info:placeholder", "Find by title, artist, album, tag or file name")
+    scopeText: I18n.i18nc("@label where the search palette searches", "Queue")
+    // The trailing keys end where the rows' lengths do.
+    footerRightInset: root.sideInset + resultsView.reservedLane
     fieldAccessibleName: I18n.i18nc("@label accessible name of the search field", "Find in Queue")
     // The filter names are search syntax, the same in every language.
     helpText: I18n.i18nc("@info search help", "Finds tracks in the queue as global search finds them. Use \"quotes\" for phrases. Combine words and filters to narrow results.")
@@ -55,12 +59,29 @@ Components.SearchPalette {
     // tabular figures, as the queue's own column; then the lead and the
     // title. (The mark sat at the row's far end, beside the length, where
     // the queue has nothing, and a bare number there read as one more
-    // figure of the length.) The field, the no-results message and the
-    // footer stay on the frame's axis, where global search has them.
-    readonly property real playNextLaneWidth: root.uiPalette.scaledSize(10)
-    readonly property real placeX: root.sideInset + root.playNextLaneWidth + root.uiPalette.scaledSize(8)
+    // figure of the length.)
+    // The covers start on the frame's axis, with the query, the
+    // no-results message and the footer, as global search's do, and the
+    // mark and the place stand before them, 6 and 8 px apart, scaled
+    // (from the palette's edge, the covers stood 4 px past the query at
+    // 10 pt and the query over the places at 24 pt). Where the two don't
+    // fit there, their gaps narrow, to half, and only then the covers move
+    // right, past the axis, as for a place of five figures.
+    readonly property real playNextLaneWidth: Math.ceil(markMetrics.advanceWidth)
     readonly property real placeWidth: Math.ceil(placeMetrics.advanceWidth)
-    leadX: root.placeX + root.placeWidth + root.uiPalette.scaledSize(8)
+    readonly property real prefixInset: Kirigami.Units.smallSpacing
+    readonly property real prefixGapsWanted: root.uiPalette.scaledSize(6) + root.uiPalette.scaledSize(8)
+    readonly property real prefixGapsLeast: root.uiPalette.scaledSize(3) + root.uiPalette.scaledSize(4)
+    leadX: Math.max(root.frameTextX,
+                    root.prefixInset + root.playNextLaneWidth + root.placeWidth + root.prefixGapsLeast)
+    readonly property real prefixGaps: Math.min(root.prefixGapsWanted,
+                                                root.leadX - root.prefixInset - root.playNextLaneWidth - root.placeWidth)
+    readonly property real placeGap: Math.round(root.prefixGaps * 8 / 14)
+    readonly property real placeX: root.leadX - root.placeGap - root.placeWidth
+    // Where the marks end, right-aligned in their lane.
+    readonly property real playNextRight: root.placeX - (root.prefixGaps - root.placeGap)
+    // The palette opens where five results fit under their heading.
+    leastBodyHeight: root.headingHeight + root.leastResultRows * root.resultHeight
     leastFooterHeight: root.footerHeightFor(root.hintsFor(true))
     bodyHeight: root.resultsShown
         ? root.resultsHeight
@@ -74,13 +95,13 @@ Components.SearchPalette {
     property string pendingAction: ""
     // Counts the rows' changes, for what reads the selected row's data.
     property int rowsRevision: 0
-    // As many whole rows as fit, and 6 px under the last where they all
-    // fit; the rows are alike in height.
+    // The heading over the results, then as many whole rows as fit, and
+    // 6 px under the last where they all fit; the rows are alike in height.
     readonly property real resultsHeight: {
-        const room = root.bodyRoom
+        const room = root.bodyRoom - root.headingHeight
         const all = root.rowCount * root.resultHeight
-        if (all + resultsView.bottomMargin <= room) return all + resultsView.bottomMargin
-        return Math.max(0, Math.floor(room / root.resultHeight) * root.resultHeight)
+        if (all + resultsView.bottomMargin <= room) return root.headingHeight + all + resultsView.bottomMargin
+        return root.headingHeight + Math.max(0, Math.floor(room / root.resultHeight) * root.resultHeight)
     }
 
     // Opens the palette with the query field focused, or, while it is open,
@@ -287,6 +308,18 @@ Components.SearchPalette {
         if (isNow || root.queryMatches(row.title)) return []
         return root.contextMatchRuns(root.rowContextParts(row), 0, room)
     }
+    // As wide as the last place among the marked tracks, at least one
+    // figure, in the marks' font: a mark from the 10th on keeps the size of
+    // the first nine (shrunk to a lane of one figure, it was drawn
+    // smaller).
+    TextMetrics {
+        id: markMetrics
+        text: String(Math.max(1, root.uiBridge.playNextCount || 0))
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.smallPointSize
+        font.weight: Font.DemiBold
+        font.features: root.uiPalette.tabularFigures
+    }
     // As wide as the queue's last place, at least two figures.
     TextMetrics {
         id: placeMetrics
@@ -308,19 +341,71 @@ Components.SearchPalette {
         if (!withResult) return root.keyHintsWith([])
         return root.keyHintsWith([
             { key: I18n.i18nc("@info:shortcut key name", "Enter"), action: I18n.i18nc("@info:shortcut action", "Play") },
-            // As wide as the wider of its actions, so the pairs after it
-            // stay put as the selection moves between marked and unmarked
-            // rows.
+            // The last of the row's actions: on one line it has its own
+            // width, and only its group's end moves as the selection moves
+            // between marked and unmarked rows. Its widest keeps where the
+            // pairs wrap from changing with it.
             { key: I18n.i18nc("@info:shortcut key name", "Shift+Enter"),
               action: root.selectedPlaysNext ? root.removeFromPlayNextAction : root.playNextAction,
               actions: [root.playNextAction, root.removeFromPlayNextAction] },
-            { key: I18n.i18nc("@info:shortcut key name", "Alt+Enter"), action: I18n.i18nc("@info:shortcut action", "Show in Queue") }
+            { key: I18n.i18nc("@info:shortcut key name", "Alt+Enter"), action: I18n.i18nc("@info:shortcut action", "Show in Queue"),
+              trailing: true }
         ])
+    }
+
+    // The results' heading, global search's: "Tracks", and "Next" over the
+    // marks while any result is marked, as the queue's header has it, so
+    // the mark and the place read apart. It stays as the rows scroll, and
+    // its line over the first row matches the 6 px under the last.
+    Item {
+        id: resultsHeading
+        objectName: "queueSearchResultsHeading"
+        visible: root.resultsShown
+        width: parent.width
+        height: root.headingHeight
+        Text {
+            objectName: "queueSearchResultsHeadingNext"
+            visible: !!root.resultsModel && !!root.resultsModel.anyPlayNext
+            // Centred over the marks' lane, as wide as the largest mark, no
+            // further left than the marks' inset; it runs on over the
+            // places, which have no heading, as the queue's does over its
+            // numbers.
+            x: Math.max(root.prefixInset,
+                        Math.round(root.playNextRight - (root.playNextLaneWidth + implicitWidth) / 2))
+            width: Math.max(0, Math.min(implicitWidth, root.titleX - root.columnGap - x))
+            height: parent.height
+            bottomPadding: root.headingBottomPadding
+            verticalAlignment: Text.AlignBottom
+            textFormat: Text.PlainText
+            text: I18n.i18nc("@title:column the places of the queue's tracks marked to play next", "Next")
+            elide: Text.ElideRight
+            font.family: root.uiPalette.baseFont.family
+            font.pointSize: root.uiPalette.smallPointSize
+            font.weight: Font.DemiBold
+            color: root.uiPalette.textSecondary
+        }
+        Text {
+            objectName: "queueSearchResultsHeadingTitle"
+            x: root.titleX
+            width: parent.width - x - root.sideInset
+            height: parent.height
+            bottomPadding: root.headingBottomPadding
+            verticalAlignment: Text.AlignBottom
+            textFormat: Text.PlainText
+            text: I18n.i18nc("@title:group search results", "Tracks")
+            elide: Text.ElideRight
+            font.family: root.uiPalette.baseFont.family
+            font.pointSize: root.uiPalette.smallPointSize
+            font.weight: Font.DemiBold
+            color: root.uiPalette.textSecondary
+        }
     }
 
     Components.SearchPaletteResultsView {
         id: resultsView
         searchPalette: root
+        y: resultsHeading.height
+        height: parent.height - y
         model: root.resultsModel || []
         currentIndex: root.selectedIndex
         Keys.onPressed: function(event) {
@@ -397,7 +482,7 @@ Components.SearchPalette {
                 // Under the pointer, and on the hover tint as long as it
                 // shows, which a selected row's tint covers here.
                 hovered: (resultRow.hovered || resultRowBackground.hoverShown) && !resultRow.selected
-                x: root.sideInset
+                x: root.playNextRight - width
                 width: root.playNextLaneWidth
                 y: resultPlace.y + resultPlace.baselineOffset - baselineOffset
                 height: implicitHeight

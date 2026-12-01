@@ -92,6 +92,7 @@ void QueueSearchResultsModel::setRows(QVector<int> rows) {
     if (countChanges) {
         emit countChanged();
     }
+    updateAnyPlayNext();
 }
 
 void QueueSearchResultsModel::clear() {
@@ -132,6 +133,21 @@ void QueueSearchResultsModel::notifyQueueRows(int first) {
     if (first < m_rows.size()) {
         emit dataChanged(index(first, 0), index(static_cast<int>(m_rows.size()) - 1, 0),
                          {QueueRowRole, PlayNextRole});
+    }
+    updateAnyPlayNext();
+}
+
+void QueueSearchResultsModel::updateAnyPlayNext() {
+    bool any = false;
+    if (m_queue != nullptr && !m_rows.isEmpty()) {
+        const QVector<int> marked = m_queue->playNextRows();
+        any = std::any_of(marked.cbegin(), marked.cend(), [this](int queueRow) {
+            return std::binary_search(m_rows.cbegin(), m_rows.cend(), queueRow);
+        });
+    }
+    if (any != m_anyPlayNext) {
+        m_anyPlayNext = any;
+        emit anyPlayNextChanged();
     }
 }
 
@@ -222,6 +238,9 @@ void QueueSearchResultsModel::queueDataChanged(const QModelIndex &topLeft, const
     const auto from = std::lower_bound(m_rows.cbegin(), m_rows.cend(), topLeft.row());
     const auto to = std::upper_bound(from, m_rows.cend(), bottomRight.row());
     if (from == to) {
+        // The marks of the queue's other rows changed with the results'
+        // ones, as a removed row's mark went.
+        updateAnyPlayNext();
         return;
     }
     QList<int> shown;
@@ -235,4 +254,5 @@ void QueueSearchResultsModel::queueDataChanged(const QModelIndex &topLeft, const
     emit dataChanged(index(static_cast<int>(from - m_rows.cbegin()), 0),
                      index(static_cast<int>(to - m_rows.cbegin()) - 1, 0),
                      onlyPlayNext ? shown : QList<int>{});
+    updateAnyPlayNext();
 }

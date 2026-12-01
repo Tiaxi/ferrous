@@ -7,18 +7,20 @@ import FerrousUi 1.0
 import "../logic/ColorUtils.js" as ColorUtils
 
 // The search palette's frame (#373), shared by global search and Find in
-// Queue (#822): an 800 px palette 32 px under the transport, over a dim
-// that covers the whole window; wider with a larger font, as its text is
-// (UiPalette.scaledSize). The field, then the palette's own rows in the
-// body, then the keys for the selected row. A palette puts its results,
-// rows and menus in the body (its children go there), and sets what the
-// frame shows from them: searching, the rows, keyHints, bodyHeight.
+// Queue (#822): an 800 px palette under the transport and the panes'
+// headers, over a dim that covers the whole window; wider with a larger
+// font, as its text is (UiPalette.scaledSize). The field, then the
+// palette's own rows in the body, then the keys for the selected row. A
+// palette puts its results, rows and menus in the body (its children go
+// there), and sets what the frame shows from them: searching, the rows,
+// keyHints, bodyHeight.
 Dialog {
     id: root
     required property var uiPalette
     required property var windowRoot
-    // The transport: the palette opens 32 px under it (and the seam after
-    // it). Without one, 32 px under the top of the window.
+    // The transport: the palette opens under it, the seam after it and
+    // the panes' headers below that. Without one, 32 px under the top of
+    // the window.
     property Item anchorItem: null
     required property real snappyScrollFlickDeceleration
     required property real snappyScrollMaxFlickVelocity
@@ -29,6 +31,9 @@ Dialog {
     // "globalSearchQueryField".
     property string namePrefix: ""
     property string fieldPlaceholderText: ""
+    // Where the palette searches, as "Library", in the field's row: the
+    // placeholder that said so goes as the query is typed.
+    property string scopeText: ""
     property string fieldAccessibleName: ""
     // What the help button's popup says.
     property string helpText: ""
@@ -75,7 +80,11 @@ Dialog {
     // The footer's line of key hints, and the footer: 28 px, or as many
     // lines as the hints wrap to and 4 px above and below them.
     readonly property real footerLineHeight: Math.round(root.smallMetrics.height) + 4
-    readonly property real footerHeight: Math.max(28, footerHints.implicitHeight + 8)
+    readonly property real footerHeight: root.footerHeightFor(root.keyHints)
+    // A group's heading over its results, as "Tracks": a line of the small
+    // text, set on the heading's bottom 4 px over the first result.
+    readonly property real headingHeight: Math.max(28, Math.round(root.smallMetrics.height) + 8)
+    readonly property int headingBottomPadding: 4
     // The line under the no-results title.
     readonly property real hintHeight: Math.max(20, Math.round(root.smallMetrics.height) + 4)
     // Over the no-results message, and under it or the recent searches:
@@ -110,7 +119,7 @@ Dialog {
     readonly property real columnGap: 12
     // The lead column, where the rows' covers and glyphs are; the title
     // 12 px after it. A palette whose rows have a column before the lead,
-    // as Find in Queue's places, moves it right.
+    // as Find in Queue's places, may move it right.
     property real leadX: root.sideInset
     readonly property real titleX: root.leadX + root.leadSize + root.columnGap
     // The frame's own lead and text axis, the same in every palette
@@ -137,7 +146,9 @@ Dialog {
     }
     readonly property real contextX: root.titleX + root.titleWidth + root.columnGap
     // Where the palette's top is: set when it opens, and kept while it is
-    // open, so typing never moves the field. 32 px under the transport;
+    // open, so typing never moves the field. 32 px under the transport,
+    // and clear of the panes' headers under it, which are a row tall, as
+    // they grow with a larger font (32 px cut through them at 24 pt);
     // higher where the window is too short to show five results there
     // (at a large font in a small window it showed three), as far as the
     // field, five results with what else the palette shows over them
@@ -154,8 +165,9 @@ Dialog {
             root.paletteTop = 32
             return
         }
+        const underHeaders = Math.max(32, root.uiPalette.rowHeight + root.uiPalette.scaledSize(6))
         const underTransport = root.anchorItem
-            ? Math.round(root.anchorItem.mapToItem(windowItem, 0, root.anchorItem.height).y) + 1 + 32
+            ? Math.round(root.anchorItem.mapToItem(windowItem, 0, root.anchorItem.height).y) + 1 + underHeaders
             : 32
         const leastHeight = root.fieldHeight + 1 + root.leastBodyHeight + 1 + root.leastFooterHeight
             + 2 * root.frameBorder
@@ -392,13 +404,18 @@ Dialog {
         font.features: root.uiPalette.tabularFigures
     }
 
-    // The footer's pairs: `pairs`, what Enter, Ctrl+Enter and Alt+Enter do
-    // for the selected row ({key, action}, and the action's other texts in
-    // `actions` where it has more than one), with Esc last. Esc is left out where the pairs
-    // would wrap with it and fit one line without it: the line it took at
-    // a large font was a result's room, and Esc closes every dialog.
+    // The footer's pairs: `pairs`, what Enter, Ctrl+Enter, Shift+Enter and
+    // Alt+Enter do for the selected row ({key, action}, and the action's
+    // other texts in `actions` where it has more than one), with Esc last.
+    // On one line they are two groups: what acts on the row where the
+    // footer starts, and the pairs marked `trailing`, Alt+Enter, which
+    // leaves the palette, and Esc, at its end. Esc is left out where the
+    // pairs would wrap with it and fit one line without it: the line it
+    // took at a large font was a result's room, and Esc closes every
+    // dialog.
     function keyHintsWith(pairs) {
-        const close = { key: I18n.i18nc("@info:shortcut key name", "Esc"), action: I18n.i18nc("@info:shortcut action", "Close") }
+        const close = { key: I18n.i18nc("@info:shortcut key name", "Esc"), action: I18n.i18nc("@info:shortcut action", "Close"),
+                        trailing: true }
         const all = pairs.concat([close])
         return pairs.length > 0 && root.hintLines(all) > 1 && root.hintLines(pairs) === 1 ? pairs : all
     }
@@ -410,8 +427,11 @@ Dialog {
     }
     // A pair's action: as wide as its text, or as `actions`, the widest of
     // the texts it takes, given. A pair whose action changes with the
-    // selected row (Play Next or Remove from Play Next) holds its widest, so
-    // the pairs after it stay put as the selection moves.
+    // selected row (Play Track or Play Album) holds its widest, so the pairs
+    // after it stay put as the selection moves; the last of the row's group
+    // on one line has its own width, as nothing after it moves (Play Next
+    // or Remove from Play Next: holding the wider left a gap as wide as a
+    // pair in the footer of every unmarked row).
     function hintActionWidth(hint) {
         // The bindings that measure the hints follow the font:
         // advanceWidth() is a function, which they cannot follow.
@@ -421,8 +441,13 @@ Dialog {
             return Math.ceil(root.smallMetrics.advanceWidth(text))
         }))
     }
-    // How many lines `hints` wrap to in the footer, as its Flow wraps them.
-    readonly property real footerHintsWidth: root.availableWidth - root.frameTextX - root.sideInset
+    // Where the footer's trailing group ends: at the side inset, or where a
+    // palette's rows end their text, as before a scrollbar's lane.
+    property real footerRightInset: root.sideInset
+    // How many lines `hints` wrap to in the footer, as its Flow wraps them;
+    // on one line they fit as two groups, with at least a pair's gap
+    // between them.
+    readonly property real footerHintsWidth: root.availableWidth - root.frameTextX - root.footerRightInset
     function hintLines(hints) {
         let lines = hints.length > 0 ? 1 : 0
         let x = 0
@@ -439,6 +464,9 @@ Dialog {
     function footerHeightFor(hints) {
         return Math.max(28, root.hintLines(hints) * root.footerLineHeight + 8)
     }
+    readonly property bool footerOneLine: root.hintLines(root.keyHints) <= 1
+    readonly property var leadingHints: root.keyHints.filter(function(hint) { return !hint.trailing })
+    readonly property var trailingHints: root.keyHints.filter(function(hint) { return !!hint.trailing })
 
     contentItem: Item {
         id: contentColumn
@@ -465,11 +493,14 @@ Dialog {
                 roundToIconSize: false
                 color: root.uiPalette.textSecondary
             }
+            // Up to the scope, or the clear button's place, which it keeps
+            // while the field is empty, so the field and the scope never
+            // move as the button comes and goes.
             TextField {
                 id: field
                 objectName: root.namePrefix + "QueryField"
                 x: root.frameTextX
-                width: Math.max(0, (clearButton.visible ? clearButton.x : helpButton.x) - x - 4)
+                width: Math.max(0, (scopeLabel.visible ? scopeLabel.x - root.columnGap : clearButton.x - 4) - x)
                 height: parent.height
                 leftPadding: 0
                 rightPadding: 0
@@ -487,6 +518,22 @@ Dialog {
                 Accessible.name: root.fieldAccessibleName
                 onTextChanged: root.queryEdited()
                 Keys.onPressed: function(event) { root.fieldKeyPressed(event) }
+            }
+            // Where the palette searches, quiet beside the query, on its
+            // baseline.
+            Text {
+                id: scopeLabel
+                objectName: root.namePrefix + "Scope"
+                visible: text.length > 0
+                x: clearButton.x - root.uiPalette.scaledSize(6) - width
+                y: Math.round(field.y + field.baselineOffset - baselineOffset)
+                textFormat: Text.PlainText
+                text: root.scopeText
+                font.family: root.uiPalette.baseFont.family
+                font.pointSize: root.uiPalette.smallPointSize
+                color: root.uiPalette.textSecondary
+                // The field's accessible name says what it searches.
+                Accessible.ignored: true
             }
             ToolButton {
                 id: clearButton
@@ -578,51 +625,48 @@ Dialog {
             y: parent.height - height
             width: parent.width
             height: root.footerHeight
-            // The pairs wrap inside the palette when they don't fit on one
-            // line, as with a large font.
-            Flow {
-                id: footerHints
+            // On one line, two groups: the row's actions from the frame's
+            // axis, and the trailing pairs ending where the rows' text
+            // does. A pair's action whose text changes moves only its own
+            // group's end, and the trailing pairs never move.
+            Row {
+                objectName: root.namePrefix + "FooterLeading"
+                visible: root.footerOneLine
                 x: root.frameTextX
                 y: Math.round((parent.height - height) / 2)
-                width: parent.width - x - root.sideInset
                 Repeater {
-                    model: root.keyHints
-                    delegate: Row {
-                        required property var modelData
-                        required property int index
-                        objectName: root.namePrefix + "KeyHint"
-                        readonly property string keyText: modelData.key
-                        readonly property string actionText: modelData.action
-                        height: root.footerLineHeight
-                        spacing: root.hintKeyGap
-                        Text {
-                            objectName: root.namePrefix + "KeyHintKey"
-                            height: parent.height
-                            verticalAlignment: Text.AlignVCenter
-                            textFormat: Text.PlainText
-                            text: modelData.key
-                            font.family: root.uiPalette.baseFont.family
-                            font.pointSize: root.uiPalette.smallPointSize
-                            color: root.uiPalette.text
-                        }
-                        Text {
-                            objectName: root.namePrefix + "KeyHintAction"
-                            width: root.hintActionWidth(modelData)
-                            height: parent.height
-                            verticalAlignment: Text.AlignVCenter
-                            textFormat: Text.PlainText
-                            text: modelData.action
-                            font.family: root.uiPalette.baseFont.family
-                            font.pointSize: root.uiPalette.smallPointSize
-                            color: root.uiPalette.textSecondary
-                        }
-                        // The gap to the next pair; a Flow's spacing
-                        // would put it between the lines too.
-                        Item {
-                            visible: index < root.keyHints.length - 1
-                            width: root.hintPairGap - parent.spacing
-                            height: 1
-                        }
+                    model: root.footerOneLine ? root.leadingHints : []
+                    delegate: KeyHintPair {
+                        ownWidth: index === root.leadingHints.length - 1
+                        gapAfter: index < root.leadingHints.length - 1
+                    }
+                }
+            }
+            Row {
+                objectName: root.namePrefix + "FooterTrailing"
+                visible: root.footerOneLine
+                x: parent.width - root.footerRightInset - width
+                y: Math.round((parent.height - height) / 2)
+                Repeater {
+                    model: root.footerOneLine ? root.trailingHints : []
+                    delegate: KeyHintPair {
+                        ownWidth: index === 0
+                        gapAfter: index < root.trailingHints.length - 1
+                    }
+                }
+            }
+            // The pairs wrap inside the palette when the two groups don't
+            // fit on one line, as with a large font.
+            Flow {
+                id: footerHints
+                visible: !root.footerOneLine
+                x: root.frameTextX
+                y: Math.round((parent.height - height) / 2)
+                width: parent.width - x - root.footerRightInset
+                Repeater {
+                    model: root.footerOneLine ? [] : root.keyHints
+                    delegate: KeyHintPair {
+                        gapAfter: index < root.keyHints.length - 1
                     }
                 }
             }
@@ -641,6 +685,51 @@ Dialog {
                 text: root.helpText
                 wrapMode: Text.Wrap
             }
+        }
+    }
+
+    // A pair of the footer: its key, and what it does in the secondary
+    // text.
+    component KeyHintPair: Row {
+        required property var modelData
+        required property int index
+        // Whether the action takes its own text's width rather than the
+        // widest of its texts (hintActionWidth).
+        property bool ownWidth: false
+        // Whether a pair follows it in its line.
+        property bool gapAfter: false
+        objectName: root.namePrefix + "KeyHint"
+        readonly property string keyText: modelData.key
+        readonly property string actionText: modelData.action
+        height: root.footerLineHeight
+        spacing: root.hintKeyGap
+        Text {
+            objectName: root.namePrefix + "KeyHintKey"
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
+            textFormat: Text.PlainText
+            text: parent.keyText
+            font.family: root.uiPalette.baseFont.family
+            font.pointSize: root.uiPalette.smallPointSize
+            color: root.uiPalette.text
+        }
+        Text {
+            objectName: root.namePrefix + "KeyHintAction"
+            width: root.hintActionWidth(parent.ownWidth ? { action: parent.actionText } : parent.modelData)
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
+            textFormat: Text.PlainText
+            text: parent.actionText
+            font.family: root.uiPalette.baseFont.family
+            font.pointSize: root.uiPalette.smallPointSize
+            color: root.uiPalette.textSecondary
+        }
+        // The gap to the next pair; a Flow's spacing would put it between
+        // the lines too.
+        Item {
+            visible: parent.gapAfter
+            width: root.hintPairGap - parent.spacing
+            height: 1
         }
     }
 }
