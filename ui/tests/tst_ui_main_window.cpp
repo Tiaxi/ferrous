@@ -7354,6 +7354,8 @@ void UiMainWindowTest::unreadableTracksAreMarkedFromTheIssueHistory() {
     QVariantList rows = sampleQueueRows(2);
     QVariantMap second = rows.at(1).toMap();
     second.insert(QStringLiteral("path"), kTrackPath);
+    // Marked to play next too (its place's tooltip yields to the reason).
+    second.insert(QStringLiteral("playNext"), 1);
     rows[1] = second;
     setQueue(bridge, rows);
     QQuickItem *track = nullptr;
@@ -7413,12 +7415,13 @@ void UiMainWindowTest::unreadableTracksAreMarkedFromTheIssueHistory() {
     QVERIFY(queueGlyph->property("isMask").toBool());
     QCOMPARE(queueGlyph->width(), qreal(markSize));
     QCOMPARE(queueGlyph->height(), qreal(markSize));
-    // Centred in its column and the row, on whole pixels, clear of the
-    // number column.
+    // Centred in its lane of the state column and in the row, on whole
+    // pixels, clear of the number column.
     QQuickItem *indicatorCell = itemNamed(queueRow, QStringLiteral("queueCell_indicator"));
     QVERIFY(indicatorCell != nullptr);
+    const qreal laneCentre = named(window, "mainQueuePane")->property("stateGlyphLaneCentre").toReal();
     const QPointF glyphCentre = queueGlyph->mapToItem(queueRow, QPointF(markSize / 2.0, markSize / 2.0));
-    QVERIFY(std::abs(glyphCentre.x() - (indicatorCell->x() + indicatorCell->width() / 2)) <= 0.5);
+    QVERIFY(std::abs(glyphCentre.x() - (indicatorCell->x() + laneCentre)) <= 0.5);
     QVERIFY(std::abs(glyphCentre.y() - queueRow->height() / 2) <= 0.5);
     QCOMPARE(queueGlyph->x(), std::round(queueGlyph->x()));
     QCOMPARE(queueGlyph->y(), std::round(queueGlyph->y()));
@@ -7429,6 +7432,14 @@ void UiMainWindowTest::unreadableTracksAreMarkedFromTheIssueHistory() {
     QObject *reason = nullptr;
     QTRY_VERIFY((reason = queueRow->findChild<QObject *>(QStringLiteral("queueRowReason"))) != nullptr);
     QCOMPARE(reason->property("message").toString(), QStringLiteral("The file cannot be read."));
+    // Marked to play next, the pointer on its place still shows the reason
+    // alone, not the place's tooltip beside it.
+    QQuickItem *place = itemNamed(queueRow, QStringLiteral("queueRowPlayNext"));
+    QTRY_VERIFY(shown(place));
+    QTest::mouseMove(window, place->mapToScene(QPointF(place->width() - 2, place->height() / 2)).toPoint());
+    QTRY_VERIFY(queueRow->property("reasonShown").toBool());
+    QTRY_VERIFY(queueRow->findChild<QObject *>(QStringLiteral("queueRowReason")) != nullptr);
+    QCOMPARE(place->findChild<QObject *>(QStringLiteral("playNextMarkToolTip")), nullptr);
     QCOMPARE(colorOf(itemNamed(queueRow, QStringLiteral("queueCell_title"))), tokenHex(window, "textSecondary"));
     QCOMPARE(colorOf(itemNamed(queueRow, QStringLiteral("queueCell_artist"))), tokenHex(window, "textSecondary"));
     QVERIFY(QQmlProperty(queueRow, QStringLiteral("Accessible.name"), qmlContext(queueRow))
@@ -8237,12 +8248,16 @@ void UiMainWindowTest::queueHeaderLabelsOnlyArtistAlbumAndLength() {
     QQuickItem *name = itemNamed(queueHeader, QStringLiteral("regionHeaderTitle"));
     QVERIFY(title && name);
     QTRY_COMPARE(name->mapToScene(QPointF()).x(), title->mapToScene(QPointF()).x());
-    // The glyph and number columns have no label.
+    // The glyph and number columns have no label: the state column's
+    // "Next" shows only while a track is marked to play next.
     for (const char *column : {"queueHeader_indicator", "queueHeader_order", "queueHeader_title"}) {
         QQuickItem *header = itemNamed(queueHeader, QString::fromLatin1(column));
         QVERIFY(header != nullptr);
         QVERIFY2(!header->property("text").isValid(), column);
-        QVERIFY2(header->childItems().isEmpty(), column);
+        for (QQuickItem *child : header->childItems()) {
+            QCOMPARE(child->objectName(), QStringLiteral("queueHeader_playNext"));
+            QVERIFY2(!child->isVisible(), column);
+        }
     }
     // Artist, Album and Length: small labels in the secondary colour, Length
     // right-aligned 24 px (at 10 pt) from the queue's right edge.

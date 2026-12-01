@@ -592,24 +592,60 @@ void AccessibilityTest::checkLibraryAndQueueRowsHaveAccessibleNames(MainWindowFi
     QTRY_COMPARE((queueRows = visibleRows(queue, QStringLiteral("queueRow"))).size(), 1);
     QCOMPARE(accessibleText(queueRows[0], QAccessible::Name),
              QStringLiteral("1., Role Title, Role Artist, Role Album, 2:00"));
+    // The state column's header names both of its marks.
+    auto *stateHeader = window->findChild<QQuickItem *>(QStringLiteral("queueHeader_indicator"));
+    QVERIFY(stateHeader != nullptr);
+    QCOMPARE(accessibleRole(stateHeader), QAccessible::ColumnHeader);
+    QCOMPARE(accessibleText(stateHeader, QAccessible::Name), QStringLiteral("Playing and Play Next"));
     // A row marked to play next tells its place among the marked rows, and
     // shows it where the row has no state glyph.
     auto *place = queueRows[0]->findChild<QQuickItem *>(QStringLiteral("queueRowPlayNext"));
     QVERIFY(place != nullptr);
     QVERIFY(!place->isVisible());
-    model.setPlayNext({0});
-    QTRY_COMPARE(accessibleText(queueRows[0], QAccessible::Name),
-                 QStringLiteral("1., Role Title, Role Artist, Role Album, 2:00, plays next, number 1"));
-    QVERIFY(place->isVisible());
-    QCOMPARE(place->property("text").toString(), QStringLiteral("1"));
-    // The playing row, marked to play again, shows its place after its
-    // state glyph.
+    // The playing row's glyph, before any mark.
     bridge->setProperty("playingQueueIndex", 0);
     bridge->setProperty("playbackState", QStringLiteral("Playing"));
     auto *glyph = queueRows[0]->findChild<QQuickItem *>(QStringLiteral("queueRowState"));
     QVERIFY(glyph != nullptr);
     QTRY_VERIFY(glyph->isVisible());
+    const QRectF unmarkedGlyph(glyph->x(), glyph->y(), glyph->width(), glyph->height());
+    bridge->setProperty("playingQueueIndex", -1);
+    bridge->setProperty("playbackState", QStringLiteral("Stopped"));
+    QTRY_VERIFY(!glyph->isVisible());
+    model.setPlayNext({0});
+    QTRY_COMPARE(accessibleText(queueRows[0], QAccessible::Name),
+                 QStringLiteral("1., Role Title, Role Artist, Role Album, 2:00, plays next, number 1"));
+    // Once the play mark the row had has faded out.
+    QTRY_VERIFY(place->isVisible());
+    QCOMPARE(place->property("text").toString(), QStringLiteral("1"));
+    // It says what it counts on hover, over the row's own pointer area.
+    QCOMPARE(place->property("toolTipText").toString(), QStringLiteral("Marked to play next: 1 of 1"));
+    QTest::mouseMove(window, place->mapToScene(QPointF(place->width() - 2, place->height() / 2)).toPoint());
+    QObject *placeTip = nullptr;
+    QTRY_VERIFY((placeTip = place->findChild<QObject *>(QStringLiteral("playNextMarkToolTip"))) != nullptr);
+    QTRY_VERIFY(placeTip->property("opened").toBool());
+    QCOMPARE(placeTip->property("text").toString(), QStringLiteral("Marked to play next: 1 of 1"));
+    // The row still sees the pointer over its mark.
+    QObject *pointerArea = queueRows[0]->findChild<QObject *>(QStringLiteral("queueRowPointerArea"));
+    QVERIFY(pointerArea != nullptr);
+    QVERIFY(pointerArea->property("containsMouse").toBool());
+    QTest::mouseMove(window, queueRows[0]->mapToScene(QPointF(queueRows[0]->width() / 2, queueRows[0]->height() / 2))
+                                 .toPoint());
+    QTRY_VERIFY(place->findChild<QObject *>(QStringLiteral("playNextMarkToolTip")) == nullptr);
+    const qreal placeLeft = place->x();
+    const qreal placeRight = place->x() + place->width();
+    // The playing row, marked to play again, shows its place after its
+    // state glyph. Neither moves: the glyph stays where it was unmarked,
+    // clear of the pane's seam, and the place stays on the axis of the
+    // other rows' places.
+    bridge->setProperty("playingQueueIndex", 0);
+    bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    QTRY_VERIFY(glyph->isVisible());
     QVERIFY(place->isVisible());
+    QCOMPARE(QRectF(glyph->x(), glyph->y(), glyph->width(), glyph->height()), unmarkedGlyph);
+    QVERIFY2(glyph->x() >= 4, qPrintable(QString::number(glyph->x())));
+    QCOMPARE(place->x(), placeLeft);
+    QCOMPARE(place->x() + place->width(), placeRight);
     QVERIFY(place->x() >= glyph->x() + glyph->width());
     QVERIFY(place->x() + place->width() <= place->parentItem()->width());
     QVERIFY(accessibleText(queueRows[0], QAccessible::Name).endsWith(QStringLiteral("playing, plays next, number 1")));

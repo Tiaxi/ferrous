@@ -718,12 +718,18 @@ ApplicationWindow {
         function autoNumber(startingTrack, startingDisc, writeDiscNumbers, writeTotals, resetOnFolder, resetOnDiscChange) {}
     }
 
-    // The queue's number column: 26 px at the default font, as wide as a
-    // row is tall, or as the widest number.
+    // The queue's state column, for the state glyph and the place to play
+    // next side by side: 34 px at the default font.
+    readonly property int playlistIndicatorColumnWidth: Math.round(uiPalette.rowHeight * 34 / 26)
+    // The queue's number column: what the two columns had before the state
+    // column held both marks, less the state column (20 px at the default
+    // font, room for three digits), or as the widest number. They had
+    // 54 px: the number's 26 px, as wide as a row is tall and most of it
+    // empty before its right-aligned digits, and the state column's 28 px,
+    // where a marked playing row crowded its play mark against the seam.
     readonly property int playlistOrderColumnWidth: Math.ceil(Math.max(
-        uiPalette.rowHeight, playlistOrderTextMetrics.advanceWidth))
-    // The queue's state glyph column: 28 px at the default font.
-    readonly property int playlistIndicatorColumnWidth: Math.round(uiPalette.rowHeight * 28 / 26)
+        uiPalette.rowHeight + Math.round(uiPalette.rowHeight * 28 / 26) - playlistIndicatorColumnWidth,
+        playlistOrderTextMetrics.advanceWidth))
 
     TextMetrics {
         id: playlistOrderTextMetrics
@@ -1036,8 +1042,15 @@ ApplicationWindow {
         objectName: "clearPlayNextAction"
         shortcutId: "clear_play_next"
         overrides: root.keyboardShortcutOverrides
-        text: I18n.i18nc("@action:inmenu", "Clear Play &Next")
-        icon.name: "edit-clear"
+        // Names what it clears: under Clear Queue, "Clear Play Next" read
+        // as if it could take the marked tracks away too.
+        text: I18n.i18nc("@action:inmenu", "Clear Play &Next Marks")
+        // Breeze's line glyph for "none", as the queue's Don't Play Next
+        // has: it unmarks every row as that does a few. Not edit-clear's
+        // filled badge, the one solid shape in the menu, nor a second
+        // broom beside Clear Queue's (edit-clear-history is the same
+        // drawing), which would make the two Clear items look alike.
+        icon.name: "dialog-cancel"
         enabled: uiBridge.playNextCount > 0 && !root.viewerOpen
         onTriggered: uiBridge.clearPlayNext()
     }
@@ -1633,9 +1646,10 @@ ApplicationWindow {
             Components.AppMenuItem { action: resetZoomAction }
             Components.AppMenuItem { action: followPlayheadAction }
             MenuSeparator {}
+            // The panes' own, last: what the queue's pane scrolls to, and
+            // whether the seams between the panes move. One section, not
+            // two of one item each.
             Components.AppMenuItem { action: autoCenterSelectionAction }
-            // The window's own, last.
-            MenuSeparator {}
             Components.AppMenuItem { action: lockPanesAction }
         }
         Components.AppMenu {
