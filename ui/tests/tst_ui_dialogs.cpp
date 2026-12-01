@@ -717,6 +717,8 @@ private slots:
     void propertiesDropsTheAnswerToAnOlderRequest();
     void propertiesShowsWholePathsAndOpensTheFolderFromTheFooter();
     void propertiesBreaksAPathOnlyBetweenNames();
+    void propertiesShowsWhereAPathsNamesStart_data();
+    void propertiesShowsWhereAPathsNamesStart();
     void propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons();
     void propertiesOpensAtTheHeightOfItsKind();
     void propertiesScrollsFromTheKeyboard_data();
@@ -1459,10 +1461,11 @@ QStringList laidOutLines(QQuickItem *label) {
 }
 
 // `text` without the characters that only shape its lines (see
-// BreakableText.js): zero-width spaces, word joiners, and no-break spaces
-// for spaces.
+// BreakableText.js): zero-width spaces, word joiners, line separators, and
+// no-break spaces for spaces.
 QString withoutLineShaping(QString text) {
-    return text.remove(QChar(0x200b)).remove(QChar(0x2060)).replace(QChar(0x00a0), QLatin1Char(' '));
+    return text.remove(QChar(0x200b)).remove(QChar(0x2060)).remove(QChar::LineSeparator)
+        .replace(QChar(0x00a0), QLatin1Char(' '));
 }
 
 // The lines of `label`, as laidOutLines(), without the characters that only
@@ -1709,6 +1712,124 @@ void UiDialogsTest::propertiesBreaksAPathOnlyBetweenNames() {
                          [](const QString &line) { return line.endsWith(QLatin1Char('/')); }),
              qPrintable(shownLines(location)));
     QVERIFY(closeProperties(main));
+}
+
+void UiDialogsTest::propertiesShowsWhereAPathsNamesStart_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("default font") << qreal(0);
+    QTest::newRow("24 pt") << qreal(24);
+}
+
+namespace {
+
+// How `label` shows `path` against where its names start, empty if as it
+// should: a path that fits on a line on one; otherwise every line starts
+// where a name does, or inside a name wider than the label, after which the
+// next name starts a line, and the file's name, the last, starts a line.
+QString pathStructureFault(QQuickItem *label, const QString &path) {
+    const QStringList lines = plainLines(label);
+    if (lines.join(QString()) != path) {
+        return QStringLiteral("shows %1").arg(lines.join(QLatin1Char('|')));
+    }
+    const QFontMetricsF metrics(qvariant_cast<QFont>(label->property("font")));
+    const qreal width = label->width();
+    if (metrics.horizontalAdvance(path) <= width - 1) {
+        return lines.size() == 1 ? QString() : QStringLiteral("fits on a line, but shows %1").arg(lines.join(QLatin1Char('|')));
+    }
+    QList<qsizetype> lineStarts;
+    qsizetype at = 0;
+    for (const QString &line : lines) {
+        lineStarts << at;
+        at += line.size();
+    }
+    struct Name {
+        qsizetype start;
+        qsizetype end;
+        bool overlong;
+    };
+    QList<Name> names;
+    qsizetype start = 0;
+    const QStringList parts = path.split(QLatin1Char('/'));
+    for (qsizetype i = 0; i < parts.size(); ++i) {
+        const bool last = i == parts.size() - 1;
+        const QString shown = last ? parts[i] : parts[i] + QLatin1Char('/');
+        names << Name{start, start + shown.size(), metrics.horizontalAdvance(shown) > width + 1};
+        start += shown.size();
+    }
+    QString fault;
+    for (const qsizetype lineStart : std::as_const(lineStarts)) {
+        for (const Name &name : std::as_const(names)) {
+            if (lineStart > name.start && lineStart < name.end && !name.overlong) {
+                fault += QStringLiteral("a line starts inside %1; ").arg(path.mid(name.start, name.end - name.start));
+            }
+        }
+    }
+    for (qsizetype i = 1; i < names.size(); ++i) {
+        if ((names[i - 1].overlong || i == names.size() - 1) && !lineStarts.contains(names[i].start)) {
+            fault += QStringLiteral("%1 does not start a line; ").arg(path.mid(names[i].start, names[i].end - names[i].start));
+        }
+    }
+    return fault.isEmpty() ? QString() : fault + QStringLiteral("shows %1").arg(lines.join(QLatin1Char('|')));
+}
+
+} // namespace
+
+// Where a path wraps, its lines show where its names start: whole folders
+// on each line, a folder wider than a line on lines of its own with the
+// next folder on a fresh line, and the file's name on a line of its own at
+// the values' edge (Qt's wrapping ran a folder's tail and the next folder
+// onto a line, and started the file's name halfway along the last). A path
+// that fits stays on one line. The library folder's path shows the same,
+// and assistive technology reads each as it is.
+void UiDialogsTest::propertiesShowsWhereAPathsNamesStart() {
+    QFETCH(qreal, pointSize);
+    std::optional<ScopedNotoSans> font;
+    if (pointSize > 0) {
+        font.emplace(pointSize);
+    }
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    const QString folder = QStringLiteral("/fixture/music/Level Ground/2021 - Even Keel/"
+                                          "Outtakes Kept From the Sessions in a Folder With a Considerably Long Name/"
+                                          "Second Thoughts and Alternate Mixes, Sorted by the Day They Were Recorded");
+    const QString longPath = folder + QStringLiteral("/05 - Far Shore (Alternate Mix).flac");
+    const QString numbered = QStringLiteral("/fixture/music/Lumen Drift/2006 - Afterimage/01 - Moth Copper.flac");
+    int wrapped = 0;
+    int single = 0;
+    const QString fitting = QStringLiteral("/fixture/music/Song.flac");
+    for (const QString &path : {longPath, numbered, fitting}) {
+        for (const bool narrow : {false, true}) {
+            QByteArray json = trackPropertiesJson(path);
+            json.replace(R"("libraryFolder":"/fixture/music")", R"("libraryFolder":")" + folder.toUtf8() + '"');
+            answerProperties(main, json);
+            QObject *dialog = openProperties(main, trackRequest(path));
+            QVERIFY(dialog != nullptr);
+            QQuickWindow *dialogWindow = windowOf(dialog);
+            // At its narrowest, and wide, 60 lines of the font.
+            const int width = narrow ? dialogWindow->minimumWidth()
+                                     : qRound(60 * paletteOf(main.window)->property("gridUnit").toReal());
+            dialogWindow->resize(width, dialogWindow->height());
+            QTRY_COMPARE(dialogWindow->width(), width);
+            QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
+            QVERIFY(scroll != nullptr);
+            QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_library")) != nullptr
+                        && !layoutPendingUnder(scroll));
+            const QList<QQuickItem *> paths = shownPaths(dialogWindow);
+            QCOMPARE(paths.size(), 2);
+            for (const auto &[label, text] : {std::pair{paths[0], path}, std::pair{paths[1], folder}}) {
+                const QString where = QStringLiteral("%1 at %2 px: ").arg(text).arg(label->width());
+                QTRY_VERIFY2(pathStructureFault(label, text).isEmpty(),
+                             qPrintable(where + pathStructureFault(label, text)));
+                QCOMPARE(QAccessible::queryAccessibleInterface(label)->text(QAccessible::Name), text);
+                QVERIFY2(!label->property("truncated").toBool() && label->implicitHeight() <= label->height() + 0.5,
+                         qPrintable(where + shownLines(label)));
+                (label->property("lineCount").toInt() > 1 ? wrapped : single) += 1;
+            }
+            QVERIFY(closeProperties(main));
+        }
+    }
+    // Both kinds of path showed.
+    QVERIFY2(wrapped > 0 && single > 0, qPrintable(QStringLiteral("%1 wrapped, %2 on one line").arg(wrapped).arg(single)));
 }
 
 // While a track's Properties runs on below the window's bottom, a rule as
@@ -4656,6 +4777,7 @@ void UiDialogsTest::breakableTextKeepsNamesAndErrorCodesWhole() {
         "    function message(text, room) { return BreakableText.breakableMessage(text, n => n.length <= room) }\n"
         "    function path(text, room) { return BreakableText.breakablePath(text, n => n.length <= room) }\n"
         "    function plain(text) { return BreakableText.plainText(text) }\n"
+        "    function structured(text, room) { return BreakableText.structuredPath(text, room, t => t.length) }\n"
         "}\n"), QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/logic/BreakableTextTest.qml")));
     std::unique_ptr<QObject> helper(component.create());
     QVERIFY2(helper != nullptr, qPrintable(component.errorString()));
@@ -4677,6 +4799,18 @@ void UiDialogsTest::breakableTextKeepsNamesAndErrorCodesWhole() {
              QStringLiteral("/%1music/%1The%2Quiet%2Meridian/%1").arg(zwsp).arg(nbsp)
                  + QStringLiteral("2005 - Small Hours Deluxe"));
     QCOMPARE(call("path", QStringLiteral("/a/read-only"), 20), QStringLiteral("/%1a/%1read-%2only").arg(zwsp).arg(joiner));
+    // Properties' path: on one line where it fits; where it does not, lines
+    // of whole folders, a folder wider than a line on lines of its own, and
+    // the file's name on a line of its own.
+    const QChar separator(QChar::LineSeparator);
+    QCOMPARE(call("structured", QStringLiteral("/a/b c.flac"), 20), QStringLiteral("/%1a/%1b%2c.flac").arg(zwsp).arg(nbsp));
+    const QString wrapped = QStringLiteral("/music/Artist/Album Name/01 - Song.flac");
+    const QString lines = QStringLiteral("/%1music/%1Artist/%2Album%3Name/%2").arg(zwsp).arg(separator).arg(nbsp)
+        + QStringLiteral("01%1-%2%1Song.flac").arg(nbsp).arg(joiner);
+    QCOMPARE(call("structured", wrapped, 16), lines);
+    QCOMPARE(call("structured", QStringLiteral("/m/An Overlong Folder Name/x/y.flac"), 10),
+             QStringLiteral("/%1m/%2An Overlong Folder Name/%2x/%2y.flac").arg(zwsp).arg(separator));
+    QCOMPARE(call("structured", QStringLiteral("/m/Folder/"), 5), QStringLiteral("/%1m/%2Folder/").arg(zwsp).arg(separator));
     // In a message: no break after the path's first slash, where the space
     // before it is one; the path ends at ": ".
     const QString message = QStringLiteral("failed to create temporary file in /tmp/tag-save/read-only: "

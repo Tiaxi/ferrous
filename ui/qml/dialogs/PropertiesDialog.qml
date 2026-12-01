@@ -819,13 +819,15 @@ Components.DialogWindow {
                             // line it wraps, as Dolphin's Properties shows a
                             // location, so none of it waits for a hover
                             // (PathLabel's one line cut it in the middle).
-                            // Lines break only between names, after a slash
-                            // (Qt's line breaking alone broke inside a file's
-                            // name, "…/Afterimage/01 -" then "Moth
-                            // Copper.flac", as it breaks at a space but not
-                            // after a slash before a digit), and inside a
-                            // name only when it is wider than a whole line.
-                            // The value is not selectable, so the characters
+                            // A path that wraps shows where its names start
+                            // (BreakableText.structuredPath): lines of whole
+                            // folders, a folder wider than a line on lines of
+                            // its own, and the file's name on a line of its
+                            // own at the values' edge. Qt's line breaking
+                            // alone broke inside a file's name ("…/01 -"
+                            // then "Moth Copper.flac"), and ran one folder's
+                            // tail and the next onto a line. The
+                            // value is not selectable, so the characters
                             // that shape its lines are copied nowhere; the
                             // accessible name is the path as it is. Under
                             // it, what the dialog says of it, if anything.
@@ -839,9 +841,8 @@ Components.DialogWindow {
                                     readonly property string path: propertyRow.modelData.path !== undefined
                                         ? propertyRow.valueText : ""
                                     Layout.fillWidth: true
-                                    text: BreakableText.breakablePath(propertiesPath.path, function(name) {
-                                        return pathMetrics.advanceWidth(name) <= propertiesPath.width
-                                    })
+                                    text: BreakableText.structuredPath(propertiesPath.path, propertiesPath.width,
+                                        function(text) { return pathMetrics.advanceWidth(text) })
                                     textFormat: Text.PlainText
                                     wrapMode: Text.Wrap
                                     color: root.uiPalette.text
