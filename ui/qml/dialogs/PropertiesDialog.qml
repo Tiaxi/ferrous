@@ -462,18 +462,19 @@ Components.DialogWindow {
             const read = d.formats.reduce(function(sum, format) { return sum + (Number(format.tracks) || 0) }, 0)
             // How many tracks have one in their tags, which the value says:
             // a bare "0 of 4 tracks" under "Album gain:" read as a gain of
-            // 0. Of the files that could be read: one that could not may
-            // have a gain or not.
+            // 0, and "Tagged on 0 of 4 tracks" as tags put on a track. Of
+            // the files that could be read: one that could not may have a
+            // gain or not.
             const someUnread = (Number(d.unreadableCount) || 0) > 0
             formatRows.push({ id: "albumGain", label: I18n.i18nc("@label", "Album gain:"),
                 value: read === 0 ? ""
                     : someUnread ? I18n.i18ncp("@info how many of the readable tracks have an album gain tag, %2 of %1",
-                        "Tagged on %2 of %1 readable track", "Tagged on %2 of %1 readable tracks", read, gained)
+                        "%2 of %1 readable track tagged", "%2 of %1 readable tracks tagged", read, gained)
                     : gained === read && read > 1
-                        ? I18n.i18ncp("@info every one of the tracks has an album gain tag", "Tagged on all %1 track",
-                            "Tagged on all %1 tracks", read)
+                        ? I18n.i18ncp("@info every one of the tracks has an album gain tag", "All %1 track tagged",
+                            "All %1 tracks tagged", read)
                     : I18n.i18ncp("@info how many of the tracks have an album gain tag, %2 of %1",
-                        "Tagged on %2 of %1 track", "Tagged on %2 of %1 tracks", read, gained) })
+                        "%2 of %1 track tagged", "%2 of %1 tracks tagged", read, gained) })
             out.push({ id: "formats", title: I18n.i18nc("@title:group", "Files"), rows: root.rows(formatRows) })
         }
 
