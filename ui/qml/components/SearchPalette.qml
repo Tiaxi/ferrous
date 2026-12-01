@@ -108,10 +108,18 @@ Dialog {
     readonly property int leadSize: 2 * Math.floor(Math.min(root.uiPalette.scaledSize(24), root.resultHeight - 8) / 2)
     readonly property int fieldButtonSize: 2 * Math.floor(Math.min(root.uiPalette.scaledSize(28), root.fieldHeight - 16) / 2)
     readonly property real columnGap: 12
-    // The lead column, where the rows' covers and glyphs and the field's
-    // search glyph are; the title 12 px after it.
+    // The lead column, where the rows' covers and glyphs are; the title
+    // 12 px after it. A palette whose rows have a column before the lead,
+    // as Find in Queue's places, moves it right.
     property real leadX: root.sideInset
     readonly property real titleX: root.leadX + root.leadSize + root.columnGap
+    // The frame's own lead and text axis, the same in every palette
+    // whatever its rows put before their lead: the field's search glyph,
+    // the query, the no-results message and the footer's keys. Find in
+    // Queue's started 29 px right of global search's, after the rows'
+    // places, also with no rows to explain the indent.
+    readonly property real frameLeadX: root.sideInset
+    readonly property real frameTextX: root.frameLeadX + root.leadSize + root.columnGap
     // A track's length at the right: 44 px, or as wide as "00:00" in its
     // font, and 12 px clear of the context. Of the room left beside it the
     // title takes up to 380 px and the context the rest: in the 800 px
@@ -353,7 +361,7 @@ Dialog {
             + Math.ceil(root.smallMetrics.advanceWidth(hint.action)) + (last ? 0 : root.hintPairGap)
     }
     // How many lines `hints` wrap to in the footer, as its Flow wraps them.
-    readonly property real footerHintsWidth: root.availableWidth - root.titleX - root.sideInset
+    readonly property real footerHintsWidth: root.availableWidth - root.frameTextX - root.sideInset
     function hintLines(hints) {
         let lines = hints.length > 0 ? 1 : 0
         let x = 0
@@ -383,11 +391,11 @@ Dialog {
             width: parent.width
             height: root.fieldHeight
 
-            // Centred on the results' lead column, on one axis with the
-            // rows' glyphs and the covers.
+            // Centred on the frame's lead column, on one axis with global
+            // search's covers and glyphs.
             Kirigami.Icon {
                 objectName: root.namePrefix + "FieldIcon"
-                x: root.leadX + (root.leadSize - width) / 2
+                x: root.frameLeadX + (root.leadSize - width) / 2
                 y: Math.round((parent.height - height) / 2)
                 width: root.glyphSize
                 height: root.glyphSize
@@ -399,7 +407,7 @@ Dialog {
             TextField {
                 id: field
                 objectName: root.namePrefix + "QueryField"
-                x: root.titleX
+                x: root.frameTextX
                 width: Math.max(0, (clearButton.visible ? clearButton.x : helpButton.x) - x - 4)
                 height: parent.height
                 leftPadding: 0
@@ -511,7 +519,7 @@ Dialog {
             // line, as with a large font.
             Flow {
                 id: footerHints
-                x: root.titleX
+                x: root.frameTextX
                 y: Math.round((parent.height - height) / 2)
                 width: parent.width - x - root.sideInset
                 Repeater {

@@ -756,9 +756,24 @@ void QueueSearchTest::thePaletteHasGlobalSearchsFrame() {
     QCOMPARE(tiles.size(), 1);
     QCOMPARE(places.size(), 1);
     QVERIFY(!titles.isEmpty());
-    QCOMPARE(sceneRect(glyph).center().x(), sceneRect(tiles.first()).center().x());
+    // The field, the no-results message and the footer's keys on the
+    // frame's axis, where global search has them, 20 px and 52 px from the
+    // palette's edge (they were 29 px further right, after the rows'
+    // places): only the rows have the place column before their lead.
+    const QRectF frame = sceneRect(harness.item(QStringLiteral("queueSearchBackground")));
+    QCOMPARE(sceneRect(glyph).left() - frame.left(), 20.0);
+    QCOMPARE(sceneRect(harness.field()).left() - frame.left(), 52.0);
+    const auto keys = visibleNamed(harness.item(QStringLiteral("queueSearchFooter")),
+                                   QStringLiteral("queueSearchKeyHintKey"));
+    QVERIFY(!keys.isEmpty());
+    QCOMPARE(sceneRect(keys.first()).left() - frame.left(), 52.0);
     QVERIFY(sceneRect(tiles.first()).left() > sceneRect(places.first()).right());
-    QCOMPARE(sceneRect(titles.first()).left(), sceneRect(harness.field()).left());
+    QVERIFY(sceneRect(titles.first()).left() > sceneRect(harness.field()).left());
+    harness.search(QStringLiteral("zzqx"), {});
+    QQuickItem *noResults = nullptr;
+    QTRY_VERIFY((noResults = harness.item(QStringLiteral("queueSearchNoResultsTitle"))) != nullptr);
+    QCOMPARE(sceneRect(noResults).left() - frame.left(), 52.0);
+    QTRY_COMPARE(sceneRect(harness.item(QStringLiteral("queueSearchKeyHintKey"))).left() - frame.left(), 52.0);
 
     QQuickItem *clear = harness.item(QStringLiteral("queueSearchClearButton"));
     QVERIFY(clear != nullptr);
