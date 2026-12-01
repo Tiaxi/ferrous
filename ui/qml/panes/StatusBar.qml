@@ -14,8 +14,8 @@ import "../components" as Components
 // The status bar (#373): 24 px of chrome with 12 px text, taller with a
 // larger font. On the left the playback state, repeat and shuffle, and the
 // track's format; on the right the library scan, the Last.fm slot and the
-// issues. Groups are 16 px apart, with middle dots only inside a group and
-// no dividers.
+// issues. Groups are 16 px apart, more with a larger font, with middle
+// dots only inside a group and no dividers.
 // An error has one treatment here (it had three: red semibold words for a
 // stopped engine, plain words for one not running, and a glyph with words
 // for the issues and a failed scrobble): its words in the text colour
@@ -317,6 +317,12 @@ ToolBar {
     // tooltip floated over it, the others sat on it).
     readonly property int toolTipClearance: Kirigami.Units.smallSpacing + 2
 
+    // The room between two groups: 16 px, growing with the font as the
+    // text does, so that it stays wider than a middle dot between two
+    // parts of a group (a fixed 16 px at 24 pt was narrower than that, and
+    // "Playing" read as the format's first part).
+    readonly property int groupGap: root.uiPalette.scaledSize(16)
+
     // A tooltip of one of the bar's items, `owner`, a child of its row: its
     // text as it is, never as markup (a folder's name or Last.fm's words
     // are in some), centred over the item and clear of the bar.
@@ -336,7 +342,7 @@ ToolBar {
     }
 
     contentItem: RowLayout {
-        spacing: 16
+        spacing: root.groupGap
 
         // The playback engine, the app's backend, has stopped with a
         // failure, or has not started or has stopped without one to report:
@@ -464,7 +470,7 @@ ToolBar {
             // The modes whole, at the format's x once none of it fits: no
             // gap before them then.
             Layout.minimumWidth: modesRow.visible ? Math.ceil(modesRow.width) : 0
-            readonly property real modesGap: root.formatParts.length > 0 ? 16 : 0
+            readonly property real modesGap: root.formatParts.length > 0 ? root.groupGap : 0
             readonly property real modesRoom: modesRow.visible
                 ? Math.ceil(modesRow.width) + leadingGroups.modesGap : 0
 
@@ -486,8 +492,8 @@ ToolBar {
                 readonly property real room: Math.max(0, Math.floor(leadingGroups.width - leadingGroups.modesRoom))
                 // Where each part ends, after the first with the separator
                 // before it, and the bitrate with its room: the parts up to
-                // it measured as one, so the gap after them is the 16 px
-                // the modes keep (each part in whole pixels left up to 7 px
+                // it measured as one, so the gap after them is the group
+                // gap the modes keep (each part in whole pixels left up to 7 px
                 // more).
                 readonly property var partEnds: {
                     const bitrateAt = root.bitrateKbps > 0 ? root.trackFormatParts.length - 1 : -1
@@ -594,14 +600,14 @@ ToolBar {
                 }
             }
 
-            // Repeat and shuffle, each a glyph and its menu item's words, 16 px
-            // after the format; nothing when both are off.
+            // Repeat and shuffle, each a glyph and its menu item's words, a
+            // group gap after the format and apart; nothing when both are off.
             Row {
                 id: modesRow
                 objectName: "statusBarRepeatShuffle"
                 visible: root.showTrackSections && (root.uiBridge.repeatMode === 1
                     || root.uiBridge.repeatMode === 2 || root.uiBridge.shuffleEnabled === true)
-                spacing: 16
+                spacing: root.groupGap
                 x: formatGroup.width > 0 ? formatGroup.width + leadingGroups.modesGap : 0
                 y: Math.round((parent.height - height) / 2)
 

@@ -3857,8 +3857,10 @@ void TransportStatusTest::statusBarFormatKeepsItsPlace() {
     qreal scale = 1;
     const auto laidOut = [&]() { grabbed(harness.window, &scale); };
     laidOut();
+    // The groups' gap, which grows with the font.
+    const qreal groupGap = std::round(16.0 * std::max(1.0, pointSize / 10.0));
     const qreal formatLeft = sceneRect(row).left();
-    QCOMPARE(formatLeft, sceneRect(state).right() + 16.0);
+    QCOMPARE(formatLeft, sceneRect(state).right() + groupGap);
     for (const auto &[repeat, shuffle] :
          {std::pair{1, false}, std::pair{2, true}, std::pair{0, true}, std::pair{1, true}, std::pair{0, false}}) {
         bridge->setProperty("repeatMode", repeat);
@@ -3866,7 +3868,7 @@ void TransportStatusTest::statusBarFormatKeepsItsPlace() {
         laidOut();
         QCOMPARE(sceneRect(row).left(), formatLeft);
         if (modes->isVisible()) {
-            QVERIFY2(sceneRect(modes).left() >= sceneRect(row).right() + 15.5,
+            QVERIFY2(sceneRect(modes).left() >= sceneRect(row).right() + groupGap - 0.5,
                      qPrintable(describeRect(sceneRect(modes))));
         }
     }
@@ -3874,7 +3876,7 @@ void TransportStatusTest::statusBarFormatKeepsItsPlace() {
     laidOut();
     const qreal modesLeft = sceneRect(modes).left();
     // It follows the format, and is not at the bar's other end.
-    QVERIFY(modesLeft - sceneRect(row).right() < 16.0 + 2 * pointSize * 2);
+    QVERIFY(modesLeft - sceneRect(row).right() < groupGap + 2 * pointSize * 2);
     for (const int kbps : {64, 320, 999}) {
         bridge->setProperty("currentTrackCurrentBitrateKbps", kbps);
         laidOut();
@@ -3902,7 +3904,7 @@ void TransportStatusTest::statusBarFormatKeepsItsPlace() {
     bridge->setProperty("currentTrackCurrentBitrateKbps", 1000);
 
     // With less room than both take, the modes stay whole and in the bar.
-    const int narrow = int(std::ceil(sceneRect(state).right() + 16 + modes->width() + 40));
+    const int narrow = int(std::ceil(sceneRect(state).right() + groupGap + modes->width() + 40));
     harness.window->setWidth(narrow);
     QTRY_COMPARE(status->width(), qreal(narrow));
     laidOut();
@@ -3923,8 +3925,8 @@ void TransportStatusTest::statusBarFormatKeepsItsPlace() {
             continue;
         }
         shown.insert(text.size());
-        QVERIFY2(sceneRect(modes).left() - sceneRect(row).right() >= 12.0
-                     && sceneRect(modes).left() - sceneRect(row).right() <= 20.0,
+        QVERIFY2(sceneRect(modes).left() - sceneRect(row).right() >= groupGap - 4
+                     && sceneRect(modes).left() - sceneRect(row).right() <= groupGap + 4,
                  qPrintable(QStringLiteral("%1 px after \"%2\" at %3")
                                 .arg(sceneRect(modes).left() - sceneRect(row).right()).arg(text).arg(width)));
     }
@@ -3958,7 +3960,7 @@ void TransportStatusTest::statusBarGroupsAreEvenlySpacedAfterTheBitrate_data() {
 
 // The bitrate keeps the room of its own digits, and the format is
 // measured whole, so the groups after it stand as far from it as the
-// format from the playback state, 16 px: with the room of four digits for
+// format from the playback state, 16 px at the default font: with the room of four digits for
 // every bitrate and each part in whole pixels, "514 kbps" had some 15 px
 // of empty room after it, and the groups stood 20, 33 and 20 px apart.
 void TransportStatusTest::statusBarGroupsAreEvenlySpacedAfterTheBitrate() {
@@ -3974,6 +3976,8 @@ void TransportStatusTest::statusBarGroupsAreEvenlySpacedAfterTheBitrate() {
     QObject *bridge = harness.bridge;
     bridge->setProperty("repeatMode", 2);
     bridge->setProperty("shuffleEnabled", true);
+    // 16 px, and more with a larger font, as the text grows.
+    const qreal groupGap = std::round(16.0 * std::max(1.0, pointSize / 10.0));
     qreal scale = 1;
     for (const int kbps : {514, 128, 999}) {
         bridge->setProperty("currentTrackPath", QStringLiteral("/music/%1.flac").arg(kbps));
@@ -3985,9 +3989,25 @@ void TransportStatusTest::statusBarGroupsAreEvenlySpacedAfterTheBitrate() {
         const qreal afterFormat = sceneRect(modes).left() - sceneRect(row).left() - row->implicitWidth();
         const QString gaps = QStringLiteral("%1 kbps: %2 px after the state, %3 px after the format")
                                  .arg(kbps).arg(leading).arg(afterFormat);
-        QCOMPARE(leading, 16.0);
+        QCOMPARE(leading, groupGap);
         // The format in whole pixels: less than one more.
-        QVERIFY2(afterFormat >= 16.0 && afterFormat < 17.0, qPrintable(gaps));
+        QVERIFY2(afterFormat >= groupGap && afterFormat < groupGap + 1, qPrintable(gaps));
+        // Wider than a middle dot between two parts of the format, with
+        // its spaces, at any font: a fixed 16 px at 24 pt was narrower.
+        // The delegates are the row's items, not its children.
+        QQuickItem *separator = nullptr;
+        const std::function<void(QQuickItem *)> find = [&](QQuickItem *item) {
+            for (QQuickItem *child : item->childItems()) {
+                if (child->objectName() == QStringLiteral("statusBarFormatSeparator") && child->isVisible()) {
+                    separator = child;
+                }
+                find(child);
+            }
+        };
+        find(row);
+        QVERIFY(separator != nullptr);
+        QVERIFY2(groupGap > separator->width() * 1.25,
+                 qPrintable(QStringLiteral("%1 px between groups, %2 px a separator").arg(groupGap).arg(separator->width())));
     }
 }
 
