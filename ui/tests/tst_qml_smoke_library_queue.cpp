@@ -4794,15 +4794,18 @@ void LibraryQueueSmokeTest::shiftDownFillsEveryRowItSelects() {
     QTRY_VERIFY(ring(3));
     QVERIFY(!ring(2));
 
-    // As drawn: the colour most of a row's inside has, clear of its ring
-    // and of the text in its middle.
-    const auto drawn = [window, view](int index) {
-        const QImage image = window->grabWindow();
-        const qreal scale = static_cast<qreal>(image.width()) / window->width();
+    // As drawn, in one frame: the colour most of a row's inside has, clear
+    // of its ring and of the text in its middle. The tint is opaque, so the
+    // selected rows show it as it is.
+    QCOMPARE(QColor(selection).alpha(), 255);
+    const QImage image = window->grabWindow();
+    QVERIFY(!image.isNull());
+    const qreal scale = static_cast<qreal>(image.width()) / window->width();
+    const auto drawn = [&image, scale, view](int index) {
         QQuickItem *row = nullptr;
         QMetaObject::invokeMethod(view, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
         if (row == nullptr) {
-            return QColor();
+            return QString();
         }
         const QRectF rect(row->mapToScene(QPointF(0, 0)), row->size());
         QHash<QRgb, int> counts;
@@ -4819,13 +4822,13 @@ void LibraryQueueSmokeTest::shiftDownFillsEveryRowItSelects() {
                 mostCount = it.value();
             }
         }
-        return QColor::fromRgb(most);
+        return QColor::fromRgb(most).name();
     };
-    const QColor fill = drawn(2);
-    QVERIFY(fill.isValid());
-    QCOMPARE(drawn(3).name(), fill.name());
-    QVERIFY2(drawn(4) != fill, qPrintable(drawn(4).name()));
-    QVERIFY2(drawn(1) != fill, qPrintable(drawn(1).name()));
+    const QString fill = QColor(selection).name();
+    QCOMPARE(drawn(2), fill);
+    QCOMPARE(drawn(3), fill);
+    QVERIFY2(drawn(4) != fill, qPrintable(drawn(4)));
+    QVERIFY2(drawn(1) != fill, qPrintable(drawn(1)));
 }
 
 void LibraryQueueSmokeTest::aRevealBeforeTheFirstTreeWinsOverTheSavedViewRestore() {
