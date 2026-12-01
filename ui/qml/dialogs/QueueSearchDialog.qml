@@ -48,11 +48,19 @@ Components.SearchPalette {
         + 'root: · path: · track: · disc:\n\n'
         + I18n.i18nc("@info search help",
             "Up/Down: select · Page Up/Down: move by page\nEnter: play · Shift+Enter: play next · Alt+Enter: show in the queue\nCtrl+F: edit the query · Esc: close")
-    // The place in the queue before the lead, right-aligned in a column as
-    // wide as the queue's largest place, in tabular figures, as the
-    // queue's own column; the lead and the title after it.
+    // A row as the queue's reads, from the front: the row's place among
+    // the tracks marked to play next, in a lane of its own that every row
+    // keeps, so marking a row moves nothing; then its place in the queue,
+    // right-aligned in a column as wide as the queue's largest place, in
+    // tabular figures, as the queue's own column; then the lead and the
+    // title. (The mark sat at the row's far end, beside the length, where
+    // the queue has nothing, and a bare number there read as one more
+    // figure of the length.) The field, the no-results message and the
+    // footer stay on the frame's axis, where global search has them.
+    readonly property real playNextLaneWidth: root.uiPalette.scaledSize(10)
+    readonly property real placeX: root.sideInset + root.playNextLaneWidth + root.uiPalette.scaledSize(8)
     readonly property real placeWidth: Math.ceil(placeMetrics.advanceWidth)
-    leadX: root.sideInset + root.placeWidth + Kirigami.Units.largeSpacing
+    leadX: root.placeX + root.placeWidth + root.uiPalette.scaledSize(8)
     leastFooterHeight: root.footerHeightFor(root.hintsFor(true))
     bodyHeight: root.resultsShown
         ? root.resultsHeight
@@ -262,17 +270,27 @@ Components.SearchPalette {
     function placeText(queueRow) {
         return Number(queueRow + 1).toLocaleString(Qt.locale(), "f", 0)
     }
-    // A result's details after its title: who and where it is from, and
-    // its genre where the query matched it.
-    function rowContext(row) {
+    // A result's details after its title, in parts: who and where it is
+    // from, and its genre where the query matched it.
+    function rowContextParts(row) {
         const parts = [[row.artist || "", row.album || ""].filter(function(value) { return value.length > 0 }).join(" — ")]
         if (row.genre && root.queryMatches(row.genre)) parts.push(row.genre)
-        return parts.filter(function(value) { return value.length > 0 }).join(root.contextSeparator)
+        return parts.filter(function(value) { return value.length > 0 })
     }
-    // As wide as the queue's last place, at least three figures.
+    function rowContext(row) {
+        return root.rowContextParts(row).join(root.contextSeparator)
+    }
+    // Its context in runs, the matches semibold, where its title has no
+    // match, as global search's (SearchPalette.contextMatchRuns); [] for
+    // any other row.
+    function contextRuns(row, room, isNow) {
+        if (isNow || root.queryMatches(row.title)) return []
+        return root.contextMatchRuns(root.rowContextParts(row), 0, room)
+    }
+    // As wide as the queue's last place, at least two figures.
     TextMetrics {
         id: placeMetrics
-        text: root.placeText(Math.max(99, (root.uiBridge.queueLength || 0) - 1))
+        text: root.placeText(Math.max(9, (root.uiBridge.queueLength || 0) - 1))
         font.family: root.uiPalette.baseFont.family
         font.pointSize: root.uiPalette.smallPointSize
         font.features: root.uiPalette.tabularFigures
@@ -283,13 +301,18 @@ Components.SearchPalette {
         && root.selectedIndex < root.rowCount ? root.resultsModel.rowDataAt(root.selectedIndex) : null
     // Whether Shift+Enter unmarks the selected row rather than marking it.
     readonly property bool selectedPlaysNext: !!root.selectedRow && (root.selectedRow.playNext || 0) > 0
+    readonly property string playNextAction: I18n.i18nc("@info:shortcut action", "Play Next")
+    readonly property string dontPlayNextAction: I18n.i18nc("@info:shortcut action", "Don’t Play Next")
     function hintsFor(withResult) {
         if (!withResult) return root.keyHintsWith([])
         return root.keyHintsWith([
             { key: I18n.i18nc("@info:shortcut key name", "Enter"), action: I18n.i18nc("@info:shortcut action", "Play") },
+            // As wide as the wider of its actions, so the pairs after it
+            // stay put as the selection moves between marked and unmarked
+            // rows.
             { key: I18n.i18nc("@info:shortcut key name", "Shift+Enter"),
-              action: root.selectedPlaysNext ? I18n.i18nc("@info:shortcut action", "Don’t Play Next")
-                                             : I18n.i18nc("@info:shortcut action", "Play Next") },
+              action: root.selectedPlaysNext ? root.dontPlayNextAction : root.playNextAction,
+              actions: [root.playNextAction, root.dontPlayNextAction] },
             { key: I18n.i18nc("@info:shortcut key name", "Alt+Enter"), action: I18n.i18nc("@info:shortcut action", "Show in Queue") }
         ])
     }
@@ -328,6 +351,9 @@ Components.SearchPalette {
             readonly property color secondaryColor: selected
                 ? root.uiPalette.textSecondarySelected : root.uiPalette.textSecondary
             readonly property string context: root.rowContext(model)
+            // The context's room: up to the length's column.
+            readonly property real contextWidth: Math.max(0, lengthText.x - root.columnGap - root.contextX)
+            readonly property var contextRuns: root.contextRuns(model, contextWidth, isNow)
             readonly property string playNextText: playNext > 0
                 ? I18n.i18nc("@info accessible state of a queue row marked to play next, %1 is its place in their order",
                              "plays next, number %1", playNext)
@@ -358,11 +384,28 @@ Components.SearchPalette {
                 focused: false
                 scrollbarLane: resultsView.scrollbarLane
             }
+            // The row's place among the rows marked to play next, in
+            // its lane, as the queue's row shows it.
+            Components.PlayNextMark {
+                objectName: "queueSearchResultPlayNext"
+                uiPalette: root.uiPalette
+                place: resultRow.playNext
+                count: root.uiBridge.playNextCount || 0
+                selected: resultRow.selected
+                x: root.sideInset
+                width: root.playNextLaneWidth
+                y: resultPlace.y + resultPlace.baselineOffset - baselineOffset
+                height: implicitHeight
+                // The row's pointer area takes the hover: its pointer
+                // over the lane.
+                pointerOver: rowMouse.containsMouse && rowMouse.mouseX >= x && rowMouse.mouseX < x + width
+            }
             // The row's place in the queue, in the queue's tertiary
             // ink and tabular figures.
             Text {
+                id: resultPlace
                 objectName: "queueSearchResultPlace"
-                x: root.sideInset
+                x: root.placeX
                 width: root.placeWidth
                 height: parent.height
                 verticalAlignment: Text.AlignVCenter
@@ -404,36 +447,36 @@ Components.SearchPalette {
                 run: resultRow.titleRuns.length > 4 ? resultRow.titleRuns[4] : null
                 color: resultRow.titleColor
             }
-            Text {
-                id: resultContext
-                objectName: "queueSearchResultContext"
-                x: root.contextX
-                width: Math.max(0, (playNextPlace.visible ? playNextPlace.x : lengthText.x) - root.columnGap - x)
-                height: parent.height
-                verticalAlignment: Text.AlignVCenter
-                textFormat: Text.PlainText
-                text: resultRow.context
-                elide: Text.ElideRight
-                font.family: root.uiPalette.baseFont.family
-                font.pointSize: root.uiPalette.smallPointSize
+            // The context, whole and regular; where the title has
+            // no match, in runs, its matches semibold
+            // (root.contextRuns). The first run, or the whole.
+            Components.SearchPaletteContextRun {
+                searchPalette: root
+                first: true
+                run: resultRow.contextRuns.length > 0 ? resultRow.contextRuns[0] : null
+                wholeText: resultRow.context
+                wholeWidth: resultRow.contextWidth
                 color: resultRow.secondaryColor
             }
-            // The row's place among the rows marked to play next, in
-            // the accent, as the queue's row shows it.
-            Text {
-                id: playNextPlace
-                objectName: "queueSearchResultPlayNext"
-                visible: resultRow.playNext > 0
-                x: lengthText.x - root.columnGap - width
-                height: parent.height
-                verticalAlignment: Text.AlignVCenter
-                textFormat: Text.PlainText
-                text: String(resultRow.playNext)
-                font.family: root.uiPalette.baseFont.family
-                font.pointSize: root.uiPalette.smallPointSize
-                font.weight: Font.DemiBold
-                font.features: root.uiPalette.tabularFigures
-                color: resultRow.selected ? root.uiPalette.playNextSelected : root.uiPalette.playNext
+            Components.SearchPaletteContextRun {
+                searchPalette: root
+                run: resultRow.contextRuns.length > 1 ? resultRow.contextRuns[1] : null
+                color: resultRow.secondaryColor
+            }
+            Components.SearchPaletteContextRun {
+                searchPalette: root
+                run: resultRow.contextRuns.length > 2 ? resultRow.contextRuns[2] : null
+                color: resultRow.secondaryColor
+            }
+            Components.SearchPaletteContextRun {
+                searchPalette: root
+                run: resultRow.contextRuns.length > 3 ? resultRow.contextRuns[3] : null
+                color: resultRow.secondaryColor
+            }
+            Components.SearchPaletteContextRun {
+                searchPalette: root
+                run: resultRow.contextRuns.length > 4 ? resultRow.contextRuns[4] : null
+                color: resultRow.secondaryColor
             }
             Text {
                 id: lengthText
@@ -510,7 +553,9 @@ Components.SearchPalette {
             objectName: "queueSearchPlayNextItem"
             text: root.selectedPlaysNext ? I18n.i18nc("@action:inmenu", "Don’t Play Next")
                                          : I18n.i18nc("@action:inmenu", "Play Next")
-            icon.name: "go-next"
+            // As the queue's: forward for marking, Breeze's glyph for
+            // "none" for unmarking, which the forward chevron contradicted.
+            icon.name: root.selectedPlaysNext ? "dialog-cancel" : "go-next"
             keyHint: I18n.i18nc("@info:shortcut key name", "Shift+Enter")
             onTriggered: root.togglePlayNextOfSelection()
         }

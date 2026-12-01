@@ -89,7 +89,13 @@ Dialog {
     readonly property real hintKeyGap: Math.max(Kirigami.Units.mediumSpacing,
                                                 Math.round(1.5 * root.smallSpaceMetrics.advanceWidth))
     readonly property real hintPairGap: 3 * root.hintKeyGap
-    readonly property real sideInset: 16
+    // The palette's 1 px border, all round. Its content lies inside it, so
+    // the rows' tints and the seams end at the border rather than paint
+    // over it (they bit notches out of the outline at either side).
+    readonly property int frameBorder: 1
+    // 16 px from the palette's edge, the border's pixel among them: the
+    // content's own coordinates start inside the border.
+    readonly property real sideInset: 16 - root.frameBorder
     // The glyphs, the lead and the field's buttons are sized for the
     // default font and grow with a larger one, as the transport's do
     // (UiPalette.scaledSize): the glyphs 16 px, the playing glyph 12 px,
@@ -102,10 +108,18 @@ Dialog {
     readonly property int leadSize: 2 * Math.floor(Math.min(root.uiPalette.scaledSize(24), root.resultHeight - 8) / 2)
     readonly property int fieldButtonSize: 2 * Math.floor(Math.min(root.uiPalette.scaledSize(28), root.fieldHeight - 16) / 2)
     readonly property real columnGap: 12
-    // The lead column, where the rows' covers and glyphs and the field's
-    // search glyph are; the title 12 px after it.
+    // The lead column, where the rows' covers and glyphs are; the title
+    // 12 px after it. A palette whose rows have a column before the lead,
+    // as Find in Queue's places, moves it right.
     property real leadX: root.sideInset
     readonly property real titleX: root.leadX + root.leadSize + root.columnGap
+    // The frame's own lead and text axis, the same in every palette
+    // whatever its rows put before their lead: the field's search glyph,
+    // the query, the no-results message and the footer's keys. Find in
+    // Queue's started 29 px right of global search's, after the rows'
+    // places, also with no rows to explain the indent.
+    readonly property real frameLeadX: root.sideInset
+    readonly property real frameTextX: root.frameLeadX + root.leadSize + root.columnGap
     // A track's length at the right: 44 px, or as wide as "00:00" in its
     // font, and 12 px clear of the context. Of the room left beside it the
     // title takes up to 380 px and the context the rest: in the 800 px
@@ -115,7 +129,7 @@ Dialog {
     // and the three never meet.
     readonly property real lengthWidth: Math.max(44, Math.ceil(root.lengthMetrics.advanceWidth))
     readonly property real titleWidth: {
-        const lengthLeft = root.width - root.sideInset - Kirigami.Units.largeSpacing - root.lengthWidth - root.columnGap
+        const lengthLeft = root.availableWidth - root.sideInset - Kirigami.Units.largeSpacing - root.lengthWidth - root.columnGap
         const room = lengthLeft - root.columnGap - root.titleX
         const least = Math.min(root.uiPalette.scaledSize(300), Math.round(room * 0.6))
         const spared = room - root.uiPalette.scaledSize(276)
@@ -144,6 +158,7 @@ Dialog {
             ? Math.round(root.anchorItem.mapToItem(windowItem, 0, root.anchorItem.height).y) + 1 + 32
             : 32
         const leastHeight = root.fieldHeight + 1 + root.leastBodyHeight + 1 + root.leastFooterHeight
+            + 2 * root.frameBorder
         const menuBar = root.windowRoot && root.windowRoot.menuBar && root.windowRoot.menuBar.visible
             ? root.windowRoot.menuBar : null
         const highest = (menuBar ? Math.ceil(menuBar.mapToItem(windowItem, 0, menuBar.height).y) : 0) + 8
@@ -170,25 +185,26 @@ Dialog {
     // inside the window.
     anchors.centerIn: undefined
     margins: 0
-    padding: 0
-    topPadding: 0
-    bottomPadding: 0
-    leftPadding: 0
-    rightPadding: 0
+    // The content inside the border.
+    padding: root.frameBorder
+    topPadding: root.frameBorder
+    bottomPadding: root.frameBorder
+    leftPadding: root.frameBorder
+    rightPadding: root.frameBorder
     // 800 px with the default font, wider with a larger one so its columns
     // keep their measure, and 16 px clear of the window's sides.
     readonly property int designWidth: root.uiPalette.scaledSize(800)
-    width: Math.min(root.designWidth, (root.parent ? root.parent.width : root.designWidth) - 2 * root.sideInset)
-    height: Math.min(contentColumn.implicitHeight, root.maximumHeight)
+    width: Math.min(root.designWidth, (root.parent ? root.parent.width : root.designWidth) - 2 * 16)
+    height: Math.min(contentColumn.implicitHeight + 2 * root.frameBorder, root.maximumHeight)
     // At most 16 result rows tall, as a palette rather than a page (and
     // as many rows as a query has to bind as it changes), and 32 px clear
     // of the window's bottom.
     readonly property real maximumBodyHeight: 16 * root.resultHeight
-    readonly property real maximumHeight: Math.max(root.fieldHeight + root.footerHeight + 2,
-        Math.min(root.fieldHeight + 1 + root.maximumBodyHeight + 1 + root.footerHeight,
+    readonly property real maximumHeight: Math.max(root.fieldHeight + root.footerHeight + 2 + 2 * root.frameBorder,
+        Math.min(root.fieldHeight + 1 + root.maximumBodyHeight + 1 + root.footerHeight + 2 * root.frameBorder,
                  (root.parent ? root.parent.height : 600) - root.paletteTop - 32))
     // The room the body has for whole rows.
-    readonly property real bodyRoom: root.maximumHeight - root.fieldHeight - 2 - root.footerHeight
+    readonly property real bodyRoom: root.maximumHeight - 2 * root.frameBorder - root.fieldHeight - 2 - root.footerHeight
     x: Math.round(((root.parent ? root.parent.width : root.width) - root.width) / 2)
     y: Math.round(root.paletteTop)
     header: null
@@ -281,6 +297,51 @@ Dialog {
         const segments = allEmphasized ? [{ text: text, match: true }] : root.querySegments(text)
         return root.layOutRuns(segments, root.maxTitleRuns, root.titleWidth, root.regularMetrics, root.semiboldMetrics)
     }
+    // Why a row was found when its title has no match, the rule of both
+    // palettes: a result's semibold matches are in its title, and its
+    // context, such as the artist an album was found by, stays whole and
+    // regular; without a match in the title (nor a playing track's, whose
+    // title is all semibold), the matches in its context are semibold.
+    // `parts`, the context's parts, in runs (maxContextRuns of them), in
+    // the row's own secondary colour, so weight alone marks them and the
+    // titles stay the brightest column; the first `counted` parts are
+    // counted, not searched, so they are no match. [] where nothing in
+    // them matches: the context is then one text. The last run drawn takes
+    // the rest of `room`, so the context's column ends where a whole
+    // context's does.
+    readonly property int maxContextRuns: 5
+    function contextMatchRuns(parts, counted, room) {
+        let segments = []
+        let matched = false
+        // Text next to text joins one run.
+        const add = function(text, match) {
+            if (text.length === 0) return
+            const last = segments.length > 0 ? segments[segments.length - 1] : null
+            if (last && !last.match && !match) {
+                last.text += text
+            } else {
+                segments.push({ text: text, match: match })
+            }
+            matched = matched || match
+        }
+        parts.forEach(function(part, index) {
+            if (index > 0) add(root.contextSeparator, false)
+            if (index < counted) {
+                add(part, false)
+                return
+            }
+            root.querySegments(part).forEach(function(segment) { add(String(segment.text), !!segment.match) })
+        })
+        if (!matched) return []
+        const runs = root.layOutRuns(segments, root.maxContextRuns, room, root.smallMetrics, root.smallSemiboldMetrics)
+        for (let i = runs.length - 1; i >= 0; --i) {
+            if (runs[i].width > 0) {
+                runs[i].width = Math.max(0, room - runs[i].x)
+                break
+            }
+        }
+        return runs
+    }
     // `segments` as at most `maxRuns` runs side by side in `room`: matches
     // past the last run but one stay regular in the last.
     function layOutRuns(segments, maxRuns, room, regular, semibold) {
@@ -312,6 +373,11 @@ Dialog {
         font.family: root.uiPalette.baseFont.family
         font.pointSize: root.uiPalette.smallPointSize
     }
+    readonly property FontMetrics smallSemiboldMetrics: FontMetrics {
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.smallPointSize
+        font.weight: Font.DemiBold
+    }
     // A word space in the footer's font, for its gaps: a binding sees the
     // font change through this width, not through a FontMetrics call.
     readonly property TextMetrics smallSpaceMetrics: TextMetrics {
@@ -327,7 +393,8 @@ Dialog {
     }
 
     // The footer's pairs: `pairs`, what Enter, Ctrl+Enter and Alt+Enter do
-    // for the selected row, with Esc last. Esc is left out where the pairs
+    // for the selected row ({key, action}, and the action's other texts in
+    // `actions` where it has more than one), with Esc last. Esc is left out where the pairs
     // would wrap with it and fit one line without it: the line it took at
     // a large font was a result's room, and Esc closes every dialog.
     function keyHintsWith(pairs) {
@@ -338,14 +405,24 @@ Dialog {
     // The width of a pair in the footer's line, with the gap after it
     // unless it is the last, as its Row is laid out.
     function hintPairWidth(hint, last) {
+        return Math.ceil(root.smallMetrics.advanceWidth(hint.key)) + root.hintKeyGap
+            + root.hintActionWidth(hint) + (last ? 0 : root.hintPairGap)
+    }
+    // A pair's action: as wide as its text, or as `actions`, the widest of
+    // the texts it takes, given. A pair whose action changes with the
+    // selected row (Play Next or Don't Play Next) holds its widest, so
+    // the pairs after it stay put as the selection moves.
+    function hintActionWidth(hint) {
         // The bindings that measure the hints follow the font:
         // advanceWidth() is a function, which they cannot follow.
         root.smallMetrics.font
-        return Math.ceil(root.smallMetrics.advanceWidth(hint.key)) + root.hintKeyGap
-            + Math.ceil(root.smallMetrics.advanceWidth(hint.action)) + (last ? 0 : root.hintPairGap)
+        const texts = (hint.actions || []).concat([hint.action])
+        return Math.max.apply(null, texts.map(function(text) {
+            return Math.ceil(root.smallMetrics.advanceWidth(text))
+        }))
     }
     // How many lines `hints` wrap to in the footer, as its Flow wraps them.
-    readonly property real footerHintsWidth: root.width - root.titleX - root.sideInset
+    readonly property real footerHintsWidth: root.availableWidth - root.frameTextX - root.sideInset
     function hintLines(hints) {
         let lines = hints.length > 0 ? 1 : 0
         let x = 0
@@ -375,11 +452,11 @@ Dialog {
             width: parent.width
             height: root.fieldHeight
 
-            // Centred on the results' lead column, on one axis with the
-            // rows' glyphs and the covers.
+            // Centred on the frame's lead column, on one axis with global
+            // search's covers and glyphs.
             Kirigami.Icon {
                 objectName: root.namePrefix + "FieldIcon"
-                x: root.leadX + (root.leadSize - width) / 2
+                x: root.frameLeadX + (root.leadSize - width) / 2
                 y: Math.round((parent.height - height) / 2)
                 width: root.glyphSize
                 height: root.glyphSize
@@ -391,7 +468,7 @@ Dialog {
             TextField {
                 id: field
                 objectName: root.namePrefix + "QueryField"
-                x: root.titleX
+                x: root.frameTextX
                 width: Math.max(0, (clearButton.visible ? clearButton.x : helpButton.x) - x - 4)
                 height: parent.height
                 leftPadding: 0
@@ -403,7 +480,9 @@ Dialog {
                 font.family: root.uiPalette.baseFont.family
                 font.pointSize: root.uiPalette.basePointSize
                 color: root.uiPalette.text
-                placeholderTextColor: root.uiPalette.textSecondary
+                // The app's fields' placeholder colour: the secondary text's
+                // read on light almost as dark as a query typed.
+                placeholderTextColor: root.uiPalette.placeholderText
                 placeholderText: root.fieldPlaceholderText
                 Accessible.name: root.fieldAccessibleName
                 onTextChanged: root.queryEdited()
@@ -446,7 +525,8 @@ Dialog {
             ToolButton {
                 id: helpButton
                 objectName: root.namePrefix + "HelpButton"
-                x: parent.width - 8 - width
+                // 8 px from the palette's edge.
+                x: parent.width - (8 - root.frameBorder) - width
                 y: Math.round((parent.height - height) / 2)
                 width: root.fieldButtonSize
                 height: root.fieldButtonSize
@@ -502,7 +582,7 @@ Dialog {
             // line, as with a large font.
             Flow {
                 id: footerHints
-                x: root.titleX
+                x: root.frameTextX
                 y: Math.round((parent.height - height) / 2)
                 width: parent.width - x - root.sideInset
                 Repeater {
@@ -527,6 +607,7 @@ Dialog {
                         }
                         Text {
                             objectName: root.namePrefix + "KeyHintAction"
+                            width: root.hintActionWidth(modelData)
                             height: parent.height
                             verticalAlignment: Text.AlignVCenter
                             textFormat: Text.PlainText
@@ -551,8 +632,8 @@ Dialog {
             id: searchHelp
             objectName: root.namePrefix + "Help"
             focus: true
-            width: Math.min(root.uiPalette.scaledSize(480), root.width - 2 * root.sideInset)
-            x: root.width - width - 8
+            width: Math.min(root.uiPalette.scaledSize(480), root.availableWidth - 2 * root.sideInset)
+            x: root.availableWidth - width - (8 - root.frameBorder)
             y: root.fieldHeight
             padding: 12
             contentItem: Label {

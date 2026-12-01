@@ -97,6 +97,7 @@ ApplicationWindow {
         property bool queueSearchBusy: false
         property int queueLength: queueModel.rowCount()
         property int playingQueueIndex: -1
+        property int playNextCount: 0
         property string playbackState: "Stopped"
         property var queries: []
         property var commands: []
@@ -255,6 +256,10 @@ private slots:
     void thePlayingRowIsMarkedNotOtherRowsOfItsFile();
     void theSelectionStaysOnItsRowThroughTheQueuesEdits();
     void thePaletteHasGlobalSearchsFrame();
+    void rowsReadAsTheQueuesWithTheMarkInFront();
+    void footerPairsStayPutAsTheSelectionMoves();
+    void contextShowsWhyARowWasFoundAsGlobalSearchDoes();
+    void rowTintsStayInsideThePalettesBorder();
     void propertiesShowsTheFoundRowsTrack();
 };
 
@@ -509,6 +514,10 @@ void QueueSearchTest::shiftEnterMarksTheRowToPlayNextAsInTheLibrary() {
     QVERIFY(playNextItem != nullptr);
     QCOMPARE(playNextItem->property("keyHint").toString(), QStringLiteral("Shift+Enter"));
     QCOMPARE(playNextItem->property("text").toString(), QStringLiteral("Don’t Play Next"));
+    // With the queue's glyph for unmarking, not the forward chevron.
+    QCOMPARE(QQmlProperty::read(playNextItem, QStringLiteral("icon.name")).toString(), QStringLiteral("dialog-cancel"));
+    harness.queue.setPlayNext({});
+    QTRY_COMPARE(QQmlProperty::read(playNextItem, QStringLiteral("icon.name")).toString(), QStringLiteral("go-next"));
     const QString help = harness.dialog->property("helpText").toString();
     QVERIFY2(help.contains(QStringLiteral("Shift+Enter: play next")), qPrintable(help));
     QVERIFY2(!help.contains(QStringLiteral("Ctrl+Enter")), qPrintable(help));
@@ -649,6 +658,150 @@ void QueueSearchTest::theSelectionStaysOnItsRowThroughTheQueuesEdits() {
     QVERIFY(harness.takeCommands().isEmpty());
 }
 
+// A row reads as the queue's does, from the front: the place among the
+// rows marked to play next, in a lane every row keeps, then the place in
+// the queue, the cover and the title. The mark is the queue's, with its
+// tooltip, and marking a row moves nothing in it. (It sat at the row's far
+// end, beside the length, where a bare number read as part of it.)
+void QueueSearchTest::rowsReadAsTheQueuesWithTheMarkInFront() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    harness.queue.setRows(queueOf({QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma")}));
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("a"), {0, 1, 2});
+    QTRY_COMPARE(harness.rows().size(), 3);
+    QQuickItem *row = harness.rows().value(1);
+    const auto rectOf = [row](const QString &name) {
+        const auto items = visibleNamed(row, name);
+        return items.isEmpty() ? QRectF() : sceneRect(items.first());
+    };
+    const QRectF place = rectOf(QStringLiteral("queueSearchResultPlace"));
+    const QRectF tile = rectOf(QStringLiteral("queueSearchCoverPlaceholder"));
+    const QRectF title = rectOf(QStringLiteral("queueSearchResultTitle"));
+    QVERIFY(!place.isNull() && !tile.isNull() && !title.isNull());
+    QVERIFY(visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).isEmpty());
+
+    harness.bridge->setProperty("playNextCount", 2);
+    harness.queue.setPlayNext({2, 1});
+    QTRY_VERIFY(!visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).isEmpty());
+    QQuickItem *mark = visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).first();
+    QCOMPARE(mark->property("text").toString(), QStringLiteral("2"));
+    QCOMPARE(mark->property("toolTipText").toString(), QStringLiteral("Marked to play next: 2 of 2"));
+    QCOMPARE(mark->property("font").value<QFont>().weight(), QFont::DemiBold);
+    QCOMPARE(mark->property("horizontalAlignment").toInt(), int(Qt::AlignRight));
+    const QRectF palette = sceneRect(harness.dialog->property("contentItem").value<QQuickItem *>());
+    QCOMPARE(sceneRect(mark).left() - palette.left(), harness.dialog->property("sideInset").toReal());
+    QVERIFY(sceneRect(mark).right() < place.left());
+    // Nothing else in the row moved for the mark.
+    QCOMPARE(rectOf(QStringLiteral("queueSearchResultPlace")), place);
+    QCOMPARE(rectOf(QStringLiteral("queueSearchCoverPlaceholder")), tile);
+    QCOMPARE(rectOf(QStringLiteral("queueSearchResultTitle")), title);
+    // Nothing at the far end but the length.
+    const QRectF length = rectOf(QStringLiteral("queueSearchResultLength"));
+    for (QQuickItem *context : visibleNamed(row, QStringLiteral("queueSearchResultContext"))) {
+        QVERIFY(sceneRect(context).right() <= length.left() - 12);
+    }
+    // Every row's marks on one axis.
+    const auto other = visibleNamed(harness.rows().value(2), QStringLiteral("queueSearchResultPlayNext"));
+    QCOMPARE(other.size(), 1);
+    QCOMPARE(sceneRect(other.first()).right(), sceneRect(mark).right());
+    // Its tooltip counts every mark, not just up to its own.
+    QCOMPARE(other.first()->property("toolTipText").toString(), QStringLiteral("Marked to play next: 1 of 2"));
+}
+
+// Shift+Enter's action is as wide as the wider of Play Next and Don't Play
+// Next, so the pairs after it stay put while the selection moves between
+// marked and unmarked rows (they moved 33 px at each step).
+void QueueSearchTest::footerPairsStayPutAsTheSelectionMoves() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    harness.queue.setRows(queueOf({QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma")}));
+    harness.queue.setPlayNext({1});
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("a"), {0, 1, 2});
+    QTRY_COMPARE(harness.rows().size(), 3);
+    const auto keyLefts = [&harness]() {
+        QList<qreal> lefts;
+        for (QQuickItem *key : visibleNamed(harness.item(QStringLiteral("queueSearchFooter")),
+                                            QStringLiteral("queueSearchKeyHintKey"))) {
+            lefts << sceneRect(key).left();
+        }
+        std::sort(lefts.begin(), lefts.end());
+        return lefts;
+    };
+    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Play Next")));
+    QTRY_VERIFY(keyLefts().size() == 4 && keyLefts().first() < keyLefts().last());
+    const QList<qreal> unmarked = keyLefts();
+    QTest::keyClick(harness.window, Qt::Key_Down);
+    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Don’t Play Next")));
+    // The Flow lays the new pairs out when it is next polished.
+    QTRY_COMPARE(keyLefts(), unmarked);
+    QTest::keyClick(harness.window, Qt::Key_Down);
+    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Play Next")));
+    QTRY_COMPARE(keyLefts(), unmarked);
+}
+
+// One rule in both palettes: a row whose title has a match shows its
+// context whole and regular, and a row found by its artist or album shows
+// that match semibold in its context, which says why it is there.
+void QueueSearchTest::contextShowsWhyARowWasFoundAsGlobalSearchDoes() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    auto rows = queueOf({QStringLiteral("Lumen"), QStringLiteral("Harbour")});
+    rows[0].artist = QStringLiteral("Fixture Lumen Trio");
+    rows[1].artist = QStringLiteral("Fixture Lumen Trio");
+    harness.queue.setRows(rows);
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("lumen"), {0, 1});
+    QTRY_COMPARE(harness.rows().size(), 2);
+    QTRY_VERIFY(harness.dialog->property("resultsQuery").toString() == QStringLiteral("lumen"));
+    const auto runsOf = [](QQuickItem *row) {
+        QStringList runs;
+        for (QQuickItem *run : visibleNamed(row, QStringLiteral("queueSearchResultContext"))) {
+            const bool semibold = run->property("font").value<QFont>().weight() == QFont::DemiBold;
+            runs << (semibold ? QStringLiteral("*%1*") : QStringLiteral("%1")).arg(run->property("text").toString());
+        }
+        return runs;
+    };
+    // The title has the match: the context is one regular text.
+    QTRY_COMPARE(runsOf(harness.rows().value(0)), QStringList{QStringLiteral("Fixture Lumen Trio — Fixture Album")});
+    // Found by its artist: the match in the context is semibold.
+    QTRY_COMPARE(runsOf(harness.rows().value(1)),
+                 (QStringList{QStringLiteral("Fixture "), QStringLiteral("*Lumen*"),
+                              QStringLiteral(" Trio — Fixture Album")}));
+}
+
+// The rows' tints end inside the palette's 1 px border, as do the field's
+// seam and the footer's hairline: they painted over it at either side.
+void QueueSearchTest::rowTintsStayInsideThePalettesBorder() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    harness.queue.setRows(queueOf({QStringLiteral("Alpha"), QStringLiteral("Beta")}));
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("a"), {0, 1});
+    QTRY_COMPARE(harness.rows().size(), 2);
+    QQuickItem *background = harness.item(QStringLiteral("queueSearchBackground"));
+    QVERIFY(background != nullptr);
+    const QRectF frame = sceneRect(background);
+    const QRectF inside = frame.adjusted(1, 1, -1, -1);
+    const auto tints = visibleNamed(harness.rows().first(), QStringLiteral("rowBackgroundTint"));
+    QCOMPARE(tints.size(), 1);
+    QCOMPARE(sceneRect(tints.first()).left(), inside.left());
+    QVERIFY(sceneRect(tints.first()).right() <= inside.right());
+    for (const QString &name : {QStringLiteral("queueSearchFieldSeam"), QStringLiteral("queueSearchFooterHairline")}) {
+        QQuickItem *line = harness.item(name);
+        QVERIFY2(line != nullptr, qPrintable(name));
+        QCOMPARE(sceneRect(line).left(), inside.left());
+        QCOMPARE(sceneRect(line).right(), inside.right());
+    }
+    QCOMPARE(sceneRect(harness.item(QStringLiteral("queueSearchFooter"))).bottom(), inside.bottom());
+    QCOMPARE(sceneRect(harness.item(QStringLiteral("queueSearchFieldSeam"))).top(), inside.top() + 44);
+}
+
 // The result's menu ends with Properties, as the queue's does, which
 // shows the found row's track.
 void QueueSearchTest::propertiesShowsTheFoundRowsTrack() {
@@ -727,9 +880,24 @@ void QueueSearchTest::thePaletteHasGlobalSearchsFrame() {
     QCOMPARE(tiles.size(), 1);
     QCOMPARE(places.size(), 1);
     QVERIFY(!titles.isEmpty());
-    QCOMPARE(sceneRect(glyph).center().x(), sceneRect(tiles.first()).center().x());
+    // The field, the no-results message and the footer's keys on the
+    // frame's axis, where global search has them, 20 px and 52 px from the
+    // palette's edge (they were 29 px further right, after the rows'
+    // places): only the rows have the place column before their lead.
+    const QRectF frame = sceneRect(harness.item(QStringLiteral("queueSearchBackground")));
+    QCOMPARE(sceneRect(glyph).left() - frame.left(), 20.0);
+    QCOMPARE(sceneRect(harness.field()).left() - frame.left(), 52.0);
+    const auto keys = visibleNamed(harness.item(QStringLiteral("queueSearchFooter")),
+                                   QStringLiteral("queueSearchKeyHintKey"));
+    QVERIFY(!keys.isEmpty());
+    QCOMPARE(sceneRect(keys.first()).left() - frame.left(), 52.0);
     QVERIFY(sceneRect(tiles.first()).left() > sceneRect(places.first()).right());
-    QCOMPARE(sceneRect(titles.first()).left(), sceneRect(harness.field()).left());
+    QVERIFY(sceneRect(titles.first()).left() > sceneRect(harness.field()).left());
+    harness.search(QStringLiteral("zzqx"), {});
+    QQuickItem *noResults = nullptr;
+    QTRY_VERIFY((noResults = harness.item(QStringLiteral("queueSearchNoResultsTitle"))) != nullptr);
+    QCOMPARE(sceneRect(noResults).left() - frame.left(), 52.0);
+    QTRY_COMPARE(sceneRect(harness.item(QStringLiteral("queueSearchKeyHintKey"))).left() - frame.left(), 52.0);
 
     QQuickItem *clear = harness.item(QStringLiteral("queueSearchClearButton"));
     QVERIFY(clear != nullptr);
