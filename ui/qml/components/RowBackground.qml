@@ -58,6 +58,10 @@ Item {
     property bool selectedHover: false
     property bool pressed: false
     property bool topRule: false
+    // Whether the hover tint shows, while it fades out too: what the row's
+    // text stands on, which a mark readable only off the hover would fall
+    // short on until the fade ends.
+    readonly property bool hoverShown: hoverTint.visible
 
     readonly property color selectionColor: root.active ? root.uiPalette.selection : root.uiPalette.selectionInactive
     // How far the selection has stepped toward its hovered colour: the

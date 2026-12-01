@@ -257,6 +257,7 @@ private slots:
     void theSelectionStaysOnItsRowThroughTheQueuesEdits();
     void thePaletteHasGlobalSearchsFrame();
     void rowsReadAsTheQueuesWithTheMarkInFront();
+    void theMarkStepsUpWithItsRowAsInTheQueue();
     void footerPairsStayPutAsTheSelectionMoves();
     void contextShowsWhyARowWasFoundAsGlobalSearchDoes();
     void rowTintsStayInsideThePalettesBorder();
@@ -470,7 +471,7 @@ void QueueSearchTest::ctrlEnterMarksTheRowToPlayNextAndStaysOpen() {
     harness.queue.setPlayNext({1});
     QTRY_COMPARE(textOf(harness.rows().value(1), QStringLiteral("queueSearchResultPlayNext")), QStringLiteral("1"));
     QCOMPARE(harness.rows().value(1)->property("playNextText").toString(), QStringLiteral("plays next, number 1"));
-    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Don’t Play Next")));
+    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Remove from Play Next")));
     QTest::keyClick(harness.window, Qt::Key_Return, Qt::ControlModifier);
     QCOMPARE(harness.takeCommands(), QStringLiteral("play next 1"));
     // The keypad's Enter too.
@@ -497,7 +498,7 @@ void QueueSearchTest::shiftEnterMarksTheRowToPlayNextAsInTheLibrary() {
 
     // Marked, the hints offer to unmark it, and Shift+Enter does.
     harness.queue.setPlayNext({1});
-    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Don’t Play Next")));
+    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Remove from Play Next")));
     QTest::keyClick(harness.window, Qt::Key_Return, Qt::ShiftModifier);
     QCOMPARE(harness.takeCommands(), QStringLiteral("play next 1"));
     // The keypad's Enter too.
@@ -513,11 +514,16 @@ void QueueSearchTest::shiftEnterMarksTheRowToPlayNextAsInTheLibrary() {
     QObject *playNextItem = harness.dialog->findChild<QObject *>(QStringLiteral("queueSearchPlayNextItem"));
     QVERIFY(playNextItem != nullptr);
     QCOMPARE(playNextItem->property("keyHint").toString(), QStringLiteral("Shift+Enter"));
-    QCOMPARE(playNextItem->property("text").toString(), QStringLiteral("Don’t Play Next"));
-    // With the queue's glyph for unmarking, not the forward chevron.
+    QCOMPARE(playNextItem->property("text").toString(), QStringLiteral("Remove from Play Next"));
+    // In the queue's words and glyphs: unmarking in the feature's name
+    // ("Don’t Play Next" read as a promise the queue's order could break),
+    // with the glyph for "none", and marking with "add next", not the
+    // forward chevron.
     QCOMPARE(QQmlProperty::read(playNextItem, QStringLiteral("icon.name")).toString(), QStringLiteral("dialog-cancel"));
     harness.queue.setPlayNext({});
-    QTRY_COMPARE(QQmlProperty::read(playNextItem, QStringLiteral("icon.name")).toString(), QStringLiteral("go-next"));
+    QTRY_COMPARE(playNextItem->property("text").toString(), QStringLiteral("Play Next"));
+    QCOMPARE(QQmlProperty::read(playNextItem, QStringLiteral("icon.name")).toString(),
+             QStringLiteral("media-playlist-append-next"));
     const QString help = harness.dialog->property("helpText").toString();
     QVERIFY2(help.contains(QStringLiteral("Shift+Enter: play next")), qPrintable(help));
     QVERIFY2(!help.contains(QStringLiteral("Ctrl+Enter")), qPrintable(help));
@@ -710,9 +716,42 @@ void QueueSearchTest::rowsReadAsTheQueuesWithTheMarkInFront() {
     QCOMPARE(other.first()->property("toolTipText").toString(), QStringLiteral("Marked to play next: 1 of 2"));
 }
 
-// Shift+Enter's action is as wide as the wider of Play Next and Don't Play
-// Next, so the pairs after it stay put while the selection moves between
-// marked and unmarked rows (they moved 33 px at each step).
+// A row's mark takes the queue's colour for each state of the row: the
+// hovered row's under the pointer, on the hover tint (the plain one is
+// under the figures' contrast there), and the selected row's on the
+// selection, whose tint covers the hover in the palette.
+void QueueSearchTest::theMarkStepsUpWithItsRowAsInTheQueue() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    harness.queue.setRows(queueOf({QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma")}));
+    harness.bridge->setProperty("playNextCount", 1);
+    harness.queue.setPlayNext({1});
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("a"), {0, 1, 2});
+    QTRY_COMPARE(harness.rows().size(), 3);
+    QCOMPARE(harness.selected(), 0);
+    QObject *tokens = harness.dialog->property("uiPalette").value<QObject *>();
+    QVERIFY(tokens != nullptr);
+    const auto token = [tokens](const char *name) { return tokens->property(name).value<QColor>().name(); };
+    QQuickItem *row = harness.rows().value(1);
+    QTRY_VERIFY(!visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).isEmpty());
+    QQuickItem *mark = visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).first();
+    const auto colorOfMark = [mark]() { return mark->property("color").value<QColor>().name(); };
+    QCOMPARE(colorOfMark(), token("playNext"));
+
+    QTest::mouseMove(harness.window, sceneRect(row).center().toPoint());
+    QTRY_VERIFY(row->property("hovered").toBool());
+    QCOMPARE(colorOfMark(), token("playNextHovered"));
+
+    QTest::keyClick(harness.window, Qt::Key_Down);
+    QTRY_COMPARE(harness.selected(), 1);
+    QCOMPARE(colorOfMark(), token("playNextSelected"));
+}
+
+// Shift+Enter's action is as wide as the wider of Play Next and Remove
+// from Play Next, so the pairs after it stay put while the selection moves
+// between marked and unmarked rows (they moved 33 px at each step).
 void QueueSearchTest::footerPairsStayPutAsTheSelectionMoves() {
     Harness harness;
     QString error;
@@ -735,7 +774,7 @@ void QueueSearchTest::footerPairsStayPutAsTheSelectionMoves() {
     QTRY_VERIFY(keyLefts().size() == 4 && keyLefts().first() < keyLefts().last());
     const QList<qreal> unmarked = keyLefts();
     QTest::keyClick(harness.window, Qt::Key_Down);
-    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Don’t Play Next")));
+    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Remove from Play Next")));
     // The Flow lays the new pairs out when it is next polished.
     QTRY_COMPARE(keyLefts(), unmarked);
     QTest::keyClick(harness.window, Qt::Key_Down);

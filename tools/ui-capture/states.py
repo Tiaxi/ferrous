@@ -8071,7 +8071,7 @@ STATES += [
     ("palettes", "search", "queue-play-next", "key Return shift | until root.uiBridge.playNextCount === 1 | wait 0.5 | "
      "expect qsearch-marked:1",
      "Find in Queue: Shift+Enter on the selected result: marked to play next (its place among the marks, 1, in the "
-     "accent); the footer now offers Don’t Play Next; the palette stays open"),
+     "accent); the footer now offers Remove from Play Next; the palette stays open"),
     ("palettes", "search", "queue-play-next-two", "key Up | key Return shift | until root.uiBridge.playNextCount === 2 | "
      "wait 0.5 | expect qsearch-marked:2",
      "Find in Queue: the result above marked too: 1 and 2 in the order they were marked"),
@@ -8086,7 +8086,7 @@ STATES += [
      "js (function(){var b=root.uiBridge;if(b.playNextCount===0){b.togglePlayNext([23]);b.togglePlayNext([20])}"
      "return b.playNextCount})() | until root.uiBridge.playNextCount === 2", ""),
     ("palettes", "menu", "context-queue-search-result", "away | rclick queueSearchResultTitle#2",
-     "Find in Queue: a marked result's context menu (right click): Play, Don’t Play Next, Show in Queue, "
+     "Find in Queue: a marked result's context menu (right click): Play, Remove from Play Next, Show in Queue, "
      "Properties"),
     ("palettes", "_", "_close", "esc 2 | away", ""),
     # the queue behind it after the palette closed: the two rows marked from it (rows 14 and 24: scrolled to them)

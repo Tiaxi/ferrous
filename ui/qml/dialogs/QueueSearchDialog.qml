@@ -302,7 +302,8 @@ Components.SearchPalette {
     // Whether Shift+Enter unmarks the selected row rather than marking it.
     readonly property bool selectedPlaysNext: !!root.selectedRow && (root.selectedRow.playNext || 0) > 0
     readonly property string playNextAction: I18n.i18nc("@info:shortcut action", "Play Next")
-    readonly property string dontPlayNextAction: I18n.i18nc("@info:shortcut action", "Don’t Play Next")
+    // Unmarking in the feature's own name, as the queue's menu has it.
+    readonly property string removeFromPlayNextAction: I18n.i18nc("@info:shortcut action", "Remove from Play Next")
     function hintsFor(withResult) {
         if (!withResult) return root.keyHintsWith([])
         return root.keyHintsWith([
@@ -311,8 +312,8 @@ Components.SearchPalette {
             // stay put as the selection moves between marked and unmarked
             // rows.
             { key: I18n.i18nc("@info:shortcut key name", "Shift+Enter"),
-              action: root.selectedPlaysNext ? root.dontPlayNextAction : root.playNextAction,
-              actions: [root.playNextAction, root.dontPlayNextAction] },
+              action: root.selectedPlaysNext ? root.removeFromPlayNextAction : root.playNextAction,
+              actions: [root.playNextAction, root.removeFromPlayNextAction] },
             { key: I18n.i18nc("@info:shortcut key name", "Alt+Enter"), action: I18n.i18nc("@info:shortcut action", "Show in Queue") }
         ])
     }
@@ -377,6 +378,7 @@ Components.SearchPalette {
             Accessible.selected: selected
 
             Components.RowBackground {
+                id: resultRowBackground
                 uiPalette: root.uiPalette
                 hovered: resultRow.hovered
                 selected: resultRow.selected
@@ -392,6 +394,9 @@ Components.SearchPalette {
                 place: resultRow.playNext
                 count: root.uiBridge.playNextCount || 0
                 selected: resultRow.selected
+                // Under the pointer, and on the hover tint as long as it
+                // shows, which a selected row's tint covers here.
+                hovered: (resultRow.hovered || resultRowBackground.hoverShown) && !resultRow.selected
                 x: root.sideInset
                 width: root.playNextLaneWidth
                 y: resultPlace.y + resultPlace.baselineOffset - baselineOffset
@@ -551,11 +556,11 @@ Components.SearchPalette {
         }
         Components.KeyHintMenuItem {
             objectName: "queueSearchPlayNextItem"
-            text: root.selectedPlaysNext ? I18n.i18nc("@action:inmenu", "Don’t Play Next")
+            text: root.selectedPlaysNext ? I18n.i18nc("@action:inmenu", "Remove from Play Next")
                                          : I18n.i18nc("@action:inmenu", "Play Next")
-            // As the queue's: forward for marking, Breeze's glyph for
-            // "none" for unmarking, which the forward chevron contradicted.
-            icon.name: root.selectedPlaysNext ? "dialog-cancel" : "go-next"
+            // As the queue's: Breeze's "add next" to a list for marking,
+            // its line glyph for "none" for unmarking.
+            icon.name: root.selectedPlaysNext ? "dialog-cancel" : "media-playlist-append-next"
             keyHint: I18n.i18nc("@info:shortcut key name", "Shift+Enter")
             onTriggered: root.togglePlayNextOfSelection()
         }
