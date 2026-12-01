@@ -712,6 +712,7 @@ private slots:
     void drawsOffscreenUnlessAPlatformIsChosen();
     void propertiesShowsATracksFileAudioTagsAndPlace();
     void propertiesSaysWhyAFileCouldNotBeRead();
+    void propertiesSaysWhatAFileLacksUnderItsHeading();
     void propertiesSumsUpEachKindOfSet();
     void propertiesDropsTheAnswerToAnOlderRequest();
     void propertiesShowsWholePathsAndOpensTheFolderFromTheFooter();
@@ -1079,7 +1080,8 @@ void UiDialogsTest::propertiesShowsATracksFileAudioTagsAndPlace() {
     QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackGain")), QStringLiteral("−6.5 dB"));
     QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackPeak")), locale.toString(0.988, 'f', 6));
     QVERIFY(rowValues(dialog, QStringLiteral("replayGain"), QStringLiteral("albumGain")).isEmpty());
-    QCOMPARE(rowValue(dialog, QStringLiteral("art"), QStringLiteral("embeddedArt")), QStringLiteral("The file holds 1 picture."));
+    QCOMPARE(rowValue(dialog, QStringLiteral("art"), QStringLiteral("embeddedArt")), QStringLiteral("1"));
+    QCOMPARE(rowLabel(dialog, QStringLiteral("art"), QStringLiteral("embeddedArt")), QStringLiteral("Pictures:"));
     QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("inLibrary")),
              QStringLiteral("In the library folder /fixture/music"));
     QCOMPARE(rowValue(dialog, QStringLiteral("library"), QStringLiteral("queueRows")), QStringLiteral("Rows 3, 17"));
@@ -1158,6 +1160,55 @@ void UiDialogsTest::propertiesSaysWhyAFileCouldNotBeRead() {
     QCOMPARE(main.properties.kind(), QStringLiteral("error"));
     QTRY_VERIFY((failure = visibleNamed(windowOf(dialog), QStringLiteral("propertiesFailure"))) != nullptr);
     QCOMPARE(failure->property("message").toString(), QStringLiteral("The details couldn\u2019t be read."));
+    QVERIFY(closeProperties(main));
+}
+
+// What a file lacks, its tags, its ReplayGain tags or pictures, is said in
+// one way, in a sentence under its section's heading, from the heading's
+// edge, in the labels' quieter ink: not in the values' column behind an
+// empty label, in the values' ink.
+void UiDialogsTest::propertiesSaysWhatAFileLacksUnderItsHeading() {
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    answerProperties(main, QByteArrayLiteral(
+        R"j({"kind":"track","path":"/fixture/music/bare.flac","fileName":"bare.flac","folder":"/fixture/music",)j"
+        R"j("failure":null,"sizeBytes":1000,"modifiedSecs":1700000000,"format":"FLAC","durationSecs":10,)j"
+        R"j("sampleRateHz":44100,"bitDepth":16,"channels":2,"bitrateKbps":900,"tags":{},)j"
+        R"j("replayGain":{"trackGain":null,"trackPeak":null,"albumGain":null,"albumPeak":null},)j"
+        R"j("embeddedPictures":0,"inLibrary":false,"libraryFolder":null,"libraryError":null})j"));
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/bare.flac")));
+    QVERIFY(dialog != nullptr);
+    QCOMPARE(rowValue(dialog, QStringLiteral("tags"), QStringLiteral("noTags")), QStringLiteral("The file has no tags."));
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("noReplayGain")),
+             QStringLiteral("The file has no ReplayGain tags."));
+    QCOMPARE(rowValue(dialog, QStringLiteral("art"), QStringLiteral("noEmbeddedArt")),
+             QStringLiteral("The file has no pictures."));
+
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    const QColor quiet = tokenOf(main.window, "textSecondary");
+    for (const QString &id : {QStringLiteral("tags"), QStringLiteral("replayGain"), QStringLiteral("art")}) {
+        QQuickItem *section = nullptr;
+        QTRY_VERIFY2((section = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_") + id)) != nullptr
+                         && !layoutPendingUnder(section),
+                     qPrintable(id));
+        QQuickItem *heading = itemsNamed(section, QStringLiteral("propertiesSectionTitle")).value(0);
+        QList<QQuickItem *> values;
+        for (QQuickItem *value : itemsNamed(section, QStringLiteral("propertiesRowValue"))) {
+            if (value->isVisible()) {
+                values << value;
+            }
+        }
+        QVERIFY2(heading != nullptr && values.size() == 1, qPrintable(id));
+        QQuickItem *note = values.constFirst();
+        const QString where = QStringLiteral("%1: the sentence at %2, the heading at %3")
+                                  .arg(id).arg(sceneRect(note).left()).arg(sceneRect(heading).left());
+        QVERIFY2(qAbs(sceneRect(note).left() - sceneRect(heading).left()) <= 0.5, qPrintable(where));
+        QVERIFY2(sceneRect(note).top() >= sceneRect(heading).bottom(), qPrintable(where));
+        QCOMPARE(note->property("color").value<QColor>().rgba(), quiet.rgba());
+        for (QQuickItem *label : itemsNamed(section, QStringLiteral("propertiesRowLabel"))) {
+            QVERIFY2(!label->isVisible(), qPrintable(id));
+        }
+    }
     QVERIFY(closeProperties(main));
 }
 

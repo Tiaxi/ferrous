@@ -47,7 +47,8 @@ Components.DialogWindow {
     readonly property string trackPath: !root.loading && root.kind === "track" ? String(root.details.path || "") : ""
     // The sections as they show, each a map of its `id`, its `title` and
     // its `rows`, each a map of its `id`, `label` and `value`, and a path's
-    // `path`.
+    // `path`; or, for what a section does not have, its `id`, its `value`
+    // and `note`, a sentence that stands on its own.
     readonly property var sections: root.loading ? []
         : root.kind === "track" ? root.trackSections(root.details, root.queueRows)
         : root.kind === "set" ? root.setSections(root.details)
@@ -236,7 +237,7 @@ Components.DialogWindow {
                 id: "tags",
                 title: I18n.i18nc("@title:group", "Tags"),
                 rows: tagRows.length > 0 ? tagRows
-                    : [{ id: "noTags", label: "", value: I18n.i18nc("@info", "The file has no tags.") }]
+                    : [{ id: "noTags", note: true, value: I18n.i18nc("@info", "The file has no tags.") }]
             })
             const g = d.replayGain || {}
             const gainRows = root.rows([
@@ -253,16 +254,17 @@ Components.DialogWindow {
                 id: "replayGain",
                 title: I18n.i18nc("@title:group", "ReplayGain"),
                 rows: gainRows.length > 0 ? gainRows
-                    : [{ id: "noReplayGain", label: "", value: I18n.i18nc("@info", "The file has no ReplayGain tags.") }]
+                    : [{ id: "noReplayGain", note: true,
+                         value: I18n.i18nc("@info", "The file has no ReplayGain tags.") }]
             })
             const pictures = Number(d.embeddedPictures) || 0
             out.push({
                 id: "art",
                 title: I18n.i18nc("@title:group", "Embedded Art"),
-                rows: [{ id: "embeddedArt", label: "",
-                         value: pictures > 0
-                            ? I18n.i18ncp("@info", "The file holds %1 picture.", "The file holds %1 pictures.", pictures)
-                            : I18n.i18nc("@info", "The file holds no pictures.") }]
+                rows: [pictures > 0
+                    ? { id: "embeddedArt", label: I18n.i18nc("@label embedded pictures", "Pictures:"),
+                        value: root.formatCount(pictures) }
+                    : { id: "noEmbeddedArt", note: true, value: I18n.i18nc("@info", "The file has no pictures.") }]
             })
         }
         let libraryText
@@ -613,11 +615,17 @@ Components.DialogWindow {
                             required property var modelData
                             objectName: "propertiesRow_" + propertyRow.modelData.id
                             readonly property string valueText: String(propertyRow.modelData.value || "")
+                            // A sentence of what the section does not have:
+                            // under the heading, from its edge, in the
+                            // labels' quieter ink, with no label's column
+                            // left empty before it.
+                            readonly property bool note: !!propertyRow.modelData.note
                             Layout.fillWidth: true
                             spacing: Kirigami.Units.largeSpacing
 
                             Label {
                                 objectName: "propertiesRowLabel"
+                                visible: !propertyRow.note
                                 Layout.preferredWidth: labelColumn.width
                                 // At the first line of a value that wraps.
                                 Layout.alignment: Qt.AlignTop
@@ -668,7 +676,7 @@ Components.DialogWindow {
                                 text: propertyRow.valueText
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
-                                color: root.uiPalette.text
+                                color: propertyRow.note ? root.uiPalette.textSecondary : root.uiPalette.text
                             }
                         }
                     }
