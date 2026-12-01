@@ -616,10 +616,15 @@ Components.DialogWindow {
         anchors.fill: parent
         // The room for it, down to the rule over the buttons.
         readonly property real room: propertiesScroll.height
-        // The content's room at its end, from the rule, and the least room
-        // between the rule and the last row the view opens on: the inset
-        // the buttons have under the rule.
+        // The content's room at its end, from the rule: the inset the
+        // buttons have under the rule.
         readonly property real endRoom: root.contentPadding
+        // The least room between the rule and the last row the view opens
+        // on: a row's spacing. The end's room hid a row that fitted over
+        // the rule (Album peak with the default font, Track at 24 pt) and
+        // left a band as tall as a row bare over it, ending a group there
+        // as if it were whole.
+        readonly property real openingRoom: root.rowSpacing
         // Whether the rows run on below the rule, as laid out (a layout's
         // implicit height, read here, laid it out again within this).
         readonly property bool overflows: propertiesContent.y + propertiesContent.height > propertiesScroll.room
@@ -629,11 +634,11 @@ Components.DialogWindow {
         // sections over it, or on a tag's row cut through its letters, or
         // on a row whole but on the rule. While the window has that
         // height, the view opens instead ending over the first row that
-        // would come nearer the rule than its end's room, or the heading
+        // would come nearer the rule than its opening room, or the heading
         // over it with its first row, so it opens on whole rows clear of
         // the rule; this much shorter.
         readonly property real openingCut: root.atOpeningSize && propertiesScroll.overflows
-            ? propertiesScroll.room - propertiesScroll.wholeRowsHeight(propertiesScroll.room - propertiesScroll.endRoom)
+            ? propertiesScroll.room - propertiesScroll.wholeRowsHeight(propertiesScroll.room - propertiesScroll.openingRoom)
             : 0
         // How much of the view's height shows the content: as it scrolls
         // down, it ends as much lower, or faster where the content runs on
