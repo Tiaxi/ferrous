@@ -2,13 +2,16 @@
 
 // Where wrapped text that holds a path or a system error may break: a path
 // between its folders, never inside a folder's name, and an error code such
-// as "(os error 13)" never at all. The text shown carries characters that
+// as "(os error 13)" never at all; or where a path's lines end, to show its
+// structure. The text shown carries characters that
 // only shape its lines; its accessible name, its tooltip and what is copied
 // keep the text as it is (plainText gives it back).
 
 const zeroWidthSpace = "\u200b"
 const wordJoiner = "\u2060"
 const noBreakSpace = "\u00a0"
+// A line's end, as a new line in plain text.
+const lineSeparator = "\u2028"
 
 // A name kept on one line: its spaces no-break spaces, and a word joiner
 // after each hyphen or dash, after which a line may otherwise break.
@@ -25,6 +28,58 @@ function breakablePath(path, fits) {
     return String(path || "").split("/").map(function(name) {
         return fits(name + "/") ? unbreakable(name) : name
     }).join("/" + zeroWidthSpace)
+}
+
+// A path on lines that show where its names start, for a label `width`
+// wide, with `advance` the width of a text in the label's font. A path
+// that fits stays on one line. Otherwise each line holds whole folders, as
+// many as fit; a folder wider than a line takes lines of its own, breaking
+// between its words, and the next folder starts a fresh line; and the
+// file's name, the last name, starts a line of its own at the label's
+// edge. Wrapping alone ran a folder's tail and the next folder onto one
+// line, and started the file's name halfway along the last ("…Recorded/05
+// - Far Shore.flac"), which left the reader to trace the slashes.
+function structuredPath(path, width, advance) {
+    const text = String(path || "")
+    const fits = function(part) { return advance(part) <= width }
+    if (text.length === 0 || !(width > 0) || fits(text)) {
+        return breakablePath(text, fits)
+    }
+    const names = text.split("/")
+    let last = names.pop()
+    if (last.length === 0 && names.length > 0) {
+        // A folder's path that ends in its slash.
+        last = names.pop() + "/"
+    }
+    const lines = []
+    let line = []
+    for (let i = 0; i < names.length; ++i) {
+        const folder = names[i] + "/"
+        if (fits(line.join("") + folder)) {
+            line.push(folder)
+            continue
+        }
+        if (line.length > 0) {
+            lines.push(line)
+            line = []
+        }
+        if (fits(folder)) {
+            line.push(folder)
+        } else {
+            lines.push([folder])
+        }
+    }
+    if (line.length > 0) {
+        lines.push(line)
+    }
+    lines.push([last])
+    // A name that fits is kept whole, and a line may still break after a
+    // slash, should Qt's layout measure a line wider than `advance` did.
+    return lines.map(function(names) {
+        return names.map(function(name) {
+            return fits(name) ? unbreakable(name) : name
+        }).join(zeroWidthSpace)
+    }).join(lineSeparator)
 }
 
 // A path in a message: from a slash, or "~/", at the start of a word or
@@ -50,7 +105,8 @@ function breakableMessage(text, fits) {
 }
 
 // Text as it was before breakablePath or breakableMessage, for the
-// clipboard.
+// clipboard. Not structuredPath's: its lines are a label's that is not
+// selectable, and a line separator may be the text's own.
 function plainText(text) {
     return String(text || "").split(zeroWidthSpace).join("").split(wordJoiner).join("")
         .replace(/\u00a0/g, " ")

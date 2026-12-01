@@ -107,7 +107,7 @@ QString hostileName(const QString &id) {
 // What a text holds without the invisible characters that only shape its
 // lines (BreakableText.js).
 QString withoutBreaks(QString text) {
-    static const QRegularExpression invisible(QStringLiteral("[\\x{200B}\\x{2060}]"));
+    static const QRegularExpression invisible(QStringLiteral("[\\x{200B}\\x{2060}\\x{2028}]"));
     return text.remove(invisible);
 }
 
