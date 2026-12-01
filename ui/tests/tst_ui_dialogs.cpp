@@ -2499,7 +2499,8 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     QVERIFY(QMetaObject::invokeMethod(dialog, "openPage", Q_ARG(QVariant, 3)));
     QTRY_VERIFY(dialog->property("visible").toBool());
     QTRY_COMPARE(mode->property("displayText").toString(), QStringLiteral("Album gain"));
-    QCOMPARE(show->property("displayText").toString(), QStringLiteral("Only in the tooltip"));
+    // It names the tooltip: the audio format's, in the status bar.
+    QCOMPARE(show->property("displayText").toString(), QStringLiteral("Only in the format’s tooltip"));
     QVERIFY(QMetaObject::invokeMethod(dialog->property("settings").value<QObject *>(), "restoreDefaults"));
     QTRY_COMPARE(mode->property("displayText").toString(), QStringLiteral("Off"));
     QCOMPARE(preamp->property("displayText").toString(), QStringLiteral("0.0 dB"));

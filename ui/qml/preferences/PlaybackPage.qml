@@ -87,7 +87,8 @@ Preferences.PreferencesPage {
         Layout.preferredWidth: root.comboWidth
         model: [
             I18n.i18nc("@item:inlistbox where the applied ReplayGain shows", "In the status bar"),
-            I18n.i18nc("@item:inlistbox where the applied ReplayGain shows", "Only in the tooltip")
+            I18n.i18nc("@item:inlistbox where the applied ReplayGain shows: in the tooltip of "
+                + "the audio format in the status bar", "Only in the format’s tooltip")
         ]
         currentIndex: root.settings.value("showReplayGainInStatusBar") === false ? 1 : 0
         onActivated: function(index) { root.settings.setValue("showReplayGainInStatusBar", index === 0) }
