@@ -251,8 +251,14 @@ Item {
 
             // The pointer anywhere in the viewer brings the controls back.
             HoverHandler {
-                onPointChanged: fullscreenControlsAutoHide.pointerMoved(
-                    point.scenePosition.x, point.scenePosition.y)
+                id: artPaneHover
+            }
+            // The handler's point changes at every frame of playback, with
+            // the pointer at rest (#907).
+            HoverPosition {
+                handler: artPaneHover
+                onScenePositionChanged: fullscreenControlsAutoHide.pointerMoved(
+                    scenePosition.x, scenePosition.y)
             }
 
             // Takes focus from the viewer's buttons when the art is pressed,
@@ -370,8 +376,14 @@ Item {
             visible: root.fullscreenControlsVisible || root.fullscreenControlsLevel > 0
 
             HoverHandler {
-                onPointChanged: fullscreenControlsAutoHide.pointerMoved(
-                    point.scenePosition.x, point.scenePosition.y)
+                id: popupControlsHover
+            }
+            // The handler's point changes at every frame of playback, with
+            // the pointer at rest (#907).
+            HoverPosition {
+                handler: popupControlsHover
+                onScenePositionChanged: fullscreenControlsAutoHide.pointerMoved(
+                    scenePosition.x, scenePosition.y)
             }
 
             // With the details' column under the whole of it, the plate is
@@ -482,8 +494,14 @@ Item {
                     // The pointer anywhere in the viewer brings the strip
                     // back; the art keeps its own hover.
                     HoverHandler {
-                        onPointChanged: fullscreenControlsAutoHide.pointerMoved(
-                            point.scenePosition.x, point.scenePosition.y)
+                        id: fullscreenViewerHover
+                    }
+                    // The handler's point changes at every frame of
+                    // playback, with the pointer at rest (#907).
+                    HoverPosition {
+                        handler: fullscreenViewerHover
+                        onScenePositionChanged: fullscreenControlsAutoHide.pointerMoved(
+                            scenePosition.x, scenePosition.y)
                     }
 
                     // Any key brings the strip back, so Tab reaches it.

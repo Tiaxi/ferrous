@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QFocusEvent>
 #include <QKeyEvent>
+#include <QMetaType>
 #include <QPointingDevice>
 #include <QPointerEvent>
 #include <qqml.h>
@@ -55,6 +56,7 @@ void InputModality::registerQmlTypes() {
         "FerrousUi", 1, 0, "InputModality",
         [](QQmlEngine *, QJSEngine *) -> QObject * { return new InputModality(); });
     qmlRegisterType<WindowPointer>("FerrousUi", 1, 0, "WindowPointer");
+    qmlRegisterType<HoverPosition>("FerrousUi", 1, 0, "HoverPosition");
 }
 
 bool InputModality::eventFilter(QObject *watched, QEvent *event) {
@@ -140,5 +142,73 @@ void WindowPointer::setTouch(bool touch) {
     if (m_touch != touch) {
         m_touch = touch;
         emit touchChanged();
+    }
+}
+
+HoverPosition::HoverPosition(QObject *parent) : QObject(parent) {}
+
+void HoverPosition::setHandler(QObject *handler) {
+    if (m_handler == handler) {
+        return;
+    }
+    disconnect(m_hoveredConnection);
+    disconnect(m_pointConnection);
+    m_handler = handler;
+    m_pointProperty = {};
+    m_hoveredProperty = {};
+    m_positionProperty = {};
+    m_scenePositionProperty = {};
+    if (handler != nullptr) {
+        const QMetaObject *meta = handler->metaObject();
+        m_hoveredProperty = meta->property(meta->indexOfProperty("hovered"));
+        m_pointProperty = meta->property(meta->indexOfProperty("point"));
+        if (const QMetaObject *point = m_pointProperty.metaType().metaObject()) {
+            m_positionProperty = point->property(point->indexOfProperty("position"));
+            m_scenePositionProperty = point->property(point->indexOfProperty("scenePosition"));
+        }
+        if (!m_hoveredProperty.hasNotifySignal() || !m_pointProperty.hasNotifySignal()
+            || !m_positionProperty.isValid() || !m_scenePositionProperty.isValid()) {
+            qWarning("HoverPosition: %s is not a hover handler", meta->className());
+        }
+        const QMetaMethod follow = staticMetaObject.method(staticMetaObject.indexOfSlot("follow()"));
+        if (m_hoveredProperty.hasNotifySignal()) {
+            m_hoveredConnection = connect(handler, m_hoveredProperty.notifySignal(), this, follow);
+        }
+        if (m_pointProperty.hasNotifySignal()) {
+            m_pointConnection = connect(handler, m_pointProperty.notifySignal(), this, follow);
+        }
+    }
+    follow();
+    emit handlerChanged();
+}
+
+void HoverPosition::follow() {
+    bool hovered = false;
+    QPointF position;
+    QPointF scenePosition;
+    if (m_handler) {
+        hovered = m_hoveredProperty.read(m_handler).toBool();
+        const QVariant point = m_pointProperty.read(m_handler);
+        if (point.isValid()) {
+            position = m_positionProperty.readOnGadget(point.constData()).toPointF();
+            scenePosition = m_scenePositionProperty.readOnGadget(point.constData()).toPointF();
+        }
+    }
+    // Exactly, as QML compares a point it is given: any move is told.
+    const auto moved = [](QPointF a, QPointF b) { return a.x() != b.x() || a.y() != b.y(); };
+    const bool hoveredChanged = hovered != m_hovered;
+    const bool positionChanged = moved(position, m_position);
+    const bool scenePositionChanged = moved(scenePosition, m_scenePosition);
+    m_hovered = hovered;
+    m_position = position;
+    m_scenePosition = scenePosition;
+    if (positionChanged) {
+        emit this->positionChanged();
+    }
+    if (scenePositionChanged) {
+        emit this->scenePositionChanged();
+    }
+    if (hoveredChanged) {
+        emit this->hoveredChanged();
     }
 }

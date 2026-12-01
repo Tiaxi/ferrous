@@ -954,13 +954,19 @@ Rectangle {
                 // The row under the pointer, if any: while it shows why it
                 // is unreadable, the keyboard's row does not, so the list
                 // gives one reason at a time.
-                readonly property Item pointedRow: playlistPointer.hovered
-                    ? playlistView.itemAt(playlistPointer.point.position.x + playlistView.contentX,
-                                          playlistPointer.point.position.y + playlistView.contentY)
+                readonly property Item pointedRow: playlistPointerPosition.hovered
+                    ? playlistView.itemAt(playlistPointerPosition.position.x + playlistView.contentX,
+                                          playlistPointerPosition.position.y + playlistView.contentY)
                     : null
 
                 HoverHandler {
                     id: playlistPointer
+                }
+                // The handler's point changes at every frame of playback,
+                // with the pointer at rest (#907).
+                HoverPosition {
+                    id: playlistPointerPosition
+                    handler: playlistPointer
                 }
 
                 // A click below the last row clears the selection, and so

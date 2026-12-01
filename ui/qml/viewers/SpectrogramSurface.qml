@@ -649,11 +649,22 @@ Item {
                                 root.hoveredLane = -1
                             }
                         }
-                        onPointChanged: {
-                            if (paneHover.hovered) {
-                                root.pointerScenePosition = point.scenePosition
+                    }
+                    // The handler's point changes at every frame of
+                    // playback, with the pointer at rest (#907).
+                    HoverPosition {
+                        id: paneHoverPosition
+                        handler: paneHover
+                        onHoveredChanged: {
+                            if (hovered) {
+                                root.pointerScenePosition = scenePosition
                             }
-                            root.notePointerActivity(point.scenePosition.x, point.scenePosition.y)
+                        }
+                        onScenePositionChanged: {
+                            if (hovered) {
+                                root.pointerScenePosition = scenePosition
+                            }
+                            root.notePointerActivity(scenePosition.x, scenePosition.y)
                         }
                     }
                 }

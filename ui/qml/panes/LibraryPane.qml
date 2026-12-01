@@ -394,9 +394,9 @@ Rectangle {
                 // The row under the pointer, if any: while it shows why it
                 // is unreadable, the keyboard's row does not, so the list
                 // gives one reason at a time.
-                readonly property Item pointedRow: libraryPointer.hovered
-                    ? libraryAlbumView.itemAt(libraryPointer.point.position.x + libraryAlbumView.contentX,
-                                              libraryPointer.point.position.y + libraryAlbumView.contentY)
+                readonly property Item pointedRow: libraryPointerPosition.hovered
+                    ? libraryAlbumView.itemAt(libraryPointerPosition.position.x + libraryAlbumView.contentX,
+                                              libraryPointerPosition.position.y + libraryAlbumView.contentY)
                     : null
 
                 // The row whose whole title shows to the pointer, or showed
@@ -406,6 +406,12 @@ Rectangle {
 
                 HoverHandler {
                     id: libraryPointer
+                }
+                // The handler's point changes at every frame of playback,
+                // with the pointer at rest (#907).
+                HoverPosition {
+                    id: libraryPointerPosition
+                    handler: libraryPointer
                 }
 
                 // A click below the last row clears the selection, and so

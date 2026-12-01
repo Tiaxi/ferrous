@@ -86,14 +86,14 @@ Item {
         return labels
     }
     // The lane the pointer is on, or -1.
-    readonly property int hoveredLane: waveformHover.hovered
-        ? PlotLanes.laneAt(waveformHover.point.position.y, root.laneCount, root.height)
+    readonly property int hoveredLane: waveformHoverPosition.hovered
+        ? PlotLanes.laneAt(waveformHoverPosition.position.y, root.laneCount, root.height)
         : -1
     // Kept for the tests and the per-channel lanes: the channel row the
     // pointer is on, or -1.
     readonly property int hoveredChannel: waveform.viewMode === 1 ? root.hoveredLane : -1
     // Where the pointer is on the plot, in the scene, while it is on it.
-    readonly property point pointerScenePosition: waveformHover.point.scenePosition
+    readonly property point pointerScenePosition: waveformHoverPosition.scenePosition
     // Whether the pointer is on the plot, the seams between its lanes too,
     // or holds a button pressed on it: while it does, the crosshair shows
     // (WaveformEditorItem's pointerOn).
@@ -206,9 +206,15 @@ Item {
                     waveform.setHoverPosition(0, 0, false)
                 }
             }
-            onPointChanged: {
+        }
+        // The handler's point changes at every frame of playback, with the
+        // pointer at rest (#907).
+        HoverPosition {
+            id: waveformHoverPosition
+            handler: waveformHover
+            onScenePositionChanged: {
                 if (root.pointerActivity) {
-                    root.pointerActivity(point.scenePosition.x, point.scenePosition.y)
+                    root.pointerActivity(scenePosition.x, scenePosition.y)
                 }
             }
         }
