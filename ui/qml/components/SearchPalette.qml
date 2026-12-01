@@ -89,7 +89,13 @@ Dialog {
     readonly property real hintKeyGap: Math.max(Kirigami.Units.mediumSpacing,
                                                 Math.round(1.5 * root.smallSpaceMetrics.advanceWidth))
     readonly property real hintPairGap: 3 * root.hintKeyGap
-    readonly property real sideInset: 16
+    // The palette's 1 px border, all round. Its content lies inside it, so
+    // the rows' tints and the seams end at the border rather than paint
+    // over it (they bit notches out of the outline at either side).
+    readonly property int frameBorder: 1
+    // 16 px from the palette's edge, the border's pixel among them: the
+    // content's own coordinates start inside the border.
+    readonly property real sideInset: 16 - root.frameBorder
     // The glyphs, the lead and the field's buttons are sized for the
     // default font and grow with a larger one, as the transport's do
     // (UiPalette.scaledSize): the glyphs 16 px, the playing glyph 12 px,
@@ -115,7 +121,7 @@ Dialog {
     // and the three never meet.
     readonly property real lengthWidth: Math.max(44, Math.ceil(root.lengthMetrics.advanceWidth))
     readonly property real titleWidth: {
-        const lengthLeft = root.width - root.sideInset - Kirigami.Units.largeSpacing - root.lengthWidth - root.columnGap
+        const lengthLeft = root.availableWidth - root.sideInset - Kirigami.Units.largeSpacing - root.lengthWidth - root.columnGap
         const room = lengthLeft - root.columnGap - root.titleX
         const least = Math.min(root.uiPalette.scaledSize(300), Math.round(room * 0.6))
         const spared = room - root.uiPalette.scaledSize(276)
@@ -144,6 +150,7 @@ Dialog {
             ? Math.round(root.anchorItem.mapToItem(windowItem, 0, root.anchorItem.height).y) + 1 + 32
             : 32
         const leastHeight = root.fieldHeight + 1 + root.leastBodyHeight + 1 + root.leastFooterHeight
+            + 2 * root.frameBorder
         const menuBar = root.windowRoot && root.windowRoot.menuBar && root.windowRoot.menuBar.visible
             ? root.windowRoot.menuBar : null
         const highest = (menuBar ? Math.ceil(menuBar.mapToItem(windowItem, 0, menuBar.height).y) : 0) + 8
@@ -170,25 +177,26 @@ Dialog {
     // inside the window.
     anchors.centerIn: undefined
     margins: 0
-    padding: 0
-    topPadding: 0
-    bottomPadding: 0
-    leftPadding: 0
-    rightPadding: 0
+    // The content inside the border.
+    padding: root.frameBorder
+    topPadding: root.frameBorder
+    bottomPadding: root.frameBorder
+    leftPadding: root.frameBorder
+    rightPadding: root.frameBorder
     // 800 px with the default font, wider with a larger one so its columns
     // keep their measure, and 16 px clear of the window's sides.
     readonly property int designWidth: root.uiPalette.scaledSize(800)
-    width: Math.min(root.designWidth, (root.parent ? root.parent.width : root.designWidth) - 2 * root.sideInset)
-    height: Math.min(contentColumn.implicitHeight, root.maximumHeight)
+    width: Math.min(root.designWidth, (root.parent ? root.parent.width : root.designWidth) - 2 * 16)
+    height: Math.min(contentColumn.implicitHeight + 2 * root.frameBorder, root.maximumHeight)
     // At most 16 result rows tall, as a palette rather than a page (and
     // as many rows as a query has to bind as it changes), and 32 px clear
     // of the window's bottom.
     readonly property real maximumBodyHeight: 16 * root.resultHeight
-    readonly property real maximumHeight: Math.max(root.fieldHeight + root.footerHeight + 2,
-        Math.min(root.fieldHeight + 1 + root.maximumBodyHeight + 1 + root.footerHeight,
+    readonly property real maximumHeight: Math.max(root.fieldHeight + root.footerHeight + 2 + 2 * root.frameBorder,
+        Math.min(root.fieldHeight + 1 + root.maximumBodyHeight + 1 + root.footerHeight + 2 * root.frameBorder,
                  (root.parent ? root.parent.height : 600) - root.paletteTop - 32))
     // The room the body has for whole rows.
-    readonly property real bodyRoom: root.maximumHeight - root.fieldHeight - 2 - root.footerHeight
+    readonly property real bodyRoom: root.maximumHeight - 2 * root.frameBorder - root.fieldHeight - 2 - root.footerHeight
     x: Math.round(((root.parent ? root.parent.width : root.width) - root.width) / 2)
     y: Math.round(root.paletteTop)
     header: null
@@ -345,7 +353,7 @@ Dialog {
             + Math.ceil(root.smallMetrics.advanceWidth(hint.action)) + (last ? 0 : root.hintPairGap)
     }
     // How many lines `hints` wrap to in the footer, as its Flow wraps them.
-    readonly property real footerHintsWidth: root.width - root.titleX - root.sideInset
+    readonly property real footerHintsWidth: root.availableWidth - root.titleX - root.sideInset
     function hintLines(hints) {
         let lines = hints.length > 0 ? 1 : 0
         let x = 0
@@ -446,7 +454,8 @@ Dialog {
             ToolButton {
                 id: helpButton
                 objectName: root.namePrefix + "HelpButton"
-                x: parent.width - 8 - width
+                // 8 px from the palette's edge.
+                x: parent.width - (8 - root.frameBorder) - width
                 y: Math.round((parent.height - height) / 2)
                 width: root.fieldButtonSize
                 height: root.fieldButtonSize
@@ -551,8 +560,8 @@ Dialog {
             id: searchHelp
             objectName: root.namePrefix + "Help"
             focus: true
-            width: Math.min(root.uiPalette.scaledSize(480), root.width - 2 * root.sideInset)
-            x: root.width - width - 8
+            width: Math.min(root.uiPalette.scaledSize(480), root.availableWidth - 2 * root.sideInset)
+            x: root.availableWidth - width - (8 - root.frameBorder)
             y: root.fieldHeight
             padding: 12
             contentItem: Label {

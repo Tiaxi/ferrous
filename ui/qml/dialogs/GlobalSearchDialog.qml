@@ -155,9 +155,9 @@ Components.SearchPalette {
             return Qt.point(centred, root.height + outsideGap)
         }
         const underRow = rowTop + rowHeight + rowGap
-        if (underRow + tipHeight <= root.height - root.footerHeight - 1) return Qt.point(centred, underRow)
+        if (underRow + tipHeight <= root.height - root.frameBorder - root.footerHeight - 1) return Qt.point(centred, underRow)
         const overRow = rowTop - rowGap - tipHeight
-        if (overRow >= root.fieldHeight + 1) return Qt.point(centred, overRow)
+        if (overRow >= root.frameBorder + root.fieldHeight + 1) return Qt.point(centred, overRow)
         if (root.y - outsideGap - tipHeight >= margin) return Qt.point(centred, -outsideGap - tipHeight)
         return null
     }
@@ -772,7 +772,8 @@ Components.SearchPalette {
         id: resultToolTip
         objectName: "globalSearchResultToolTip"
         readonly property var place: root.toolTipRow
-            ? root.toolTipPlace(root.body.y + root.toolTipRow.y - resultsView.contentY, root.toolTipRow.height,
+            ? root.toolTipPlace(root.topPadding + root.body.y + root.toolTipRow.y - resultsView.contentY,
+                                root.toolTipRow.height,
                                 resultToolTip.implicitWidth, resultToolTip.implicitHeight,
                                 Math.max(0, resultToolTip.margins))
             : null
@@ -786,7 +787,7 @@ Components.SearchPalette {
             const beside = (root.parent ? root.parent.width : root.width) - root.x - root.width
                 - Kirigami.Units.smallSpacing - Math.max(0, resultToolTip.margins) - sides
             const readable = root.uiPalette.scaledSize(160)
-            const room = beside >= readable ? beside : root.width - 2 * root.sideInset - sides
+            const room = beside >= readable ? beside : root.availableWidth - 2 * root.sideInset - sides
             return Math.floor(Math.min(root.uiPalette.scaledSize(320), room))
         }
         contentItem: Item {
@@ -814,16 +815,17 @@ Components.SearchPalette {
                 renderType: toolTipLabel.renderType
             }
         }
-        // In the palette's coordinates, over the body's clip.
+        // Over the body's clip, in the content's coordinates, which start
+        // inside the palette's border.
         parent: root.contentItem
         Binding on x {
             when: resultToolTip.placing
-            value: resultToolTip.place ? resultToolTip.place.x : 0
+            value: resultToolTip.place ? resultToolTip.place.x - root.leftPadding : 0
             restoreMode: Binding.RestoreNone
         }
         Binding on y {
             when: resultToolTip.placing
-            value: resultToolTip.place ? resultToolTip.place.y : 0
+            value: resultToolTip.place ? resultToolTip.place.y - root.topPadding : 0
             restoreMode: Binding.RestoreNone
         }
         visible: resultToolTip.placing

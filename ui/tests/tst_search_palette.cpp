@@ -611,7 +611,9 @@ void SearchPaletteTest::paletteSitsUnderTheTransportOverADim_data() {
 // transport and its seam, on the view colour with a 6 px radius; the field
 // 44 px with the glyph at 20 px, centred on the 24 px lead column, and the
 // text at 52; the footer 28 px under
-// a hairline; and the dim over the whole window.
+// a hairline; and the dim over the whole window. Everything in it lies
+// inside its 1 px border: the rows' tints, the field's seam and the
+// footer's hairline painted over the border at either side.
 void SearchPaletteTest::paletteSitsUnderTheTransportOverADim() {
     QFETCH(bool, dark);
     QFETCH(int, width);
@@ -652,10 +654,23 @@ void SearchPaletteTest::paletteSitsUnderTheTransportOverADim() {
 
     QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
     QCOMPARE(footer->height(), 28.0);
-    QCOMPARE(sceneRect(footer).bottom(), frame.bottom());
+    const QRectF inside = frame.adjusted(1, 1, -1, -1);
+    QCOMPARE(sceneRect(footer).bottom(), inside.bottom());
     QQuickItem *hairline = harness.item(QStringLiteral("globalSearchFooterHairline"));
     QCOMPARE(hex(colorOf(hairline)), hex(harness.token("hairline")));
     QCOMPARE(sceneRect(hairline).bottom(), sceneRect(footer).top());
+    QCOMPARE(sceneRect(harness.field()).top(), inside.top());
+    for (QQuickItem *line : {hairline, harness.item(QStringLiteral("globalSearchFieldSeam"))}) {
+        QCOMPARE(sceneRect(line).left(), inside.left());
+        QCOMPARE(sceneRect(line).right(), inside.right());
+    }
+    QTRY_VERIFY(harness.row(harness.selection()) != nullptr);
+    QQuickItem *selected = harness.row(harness.selection());
+    QVERIFY(selected != nullptr);
+    const auto tints = visibleNamed(selected, QStringLiteral("rowBackgroundTint"));
+    QCOMPARE(tints.size(), 1);
+    QCOMPARE(sceneRect(tints.first()).left(), inside.left());
+    QVERIFY(sceneRect(tints.first()).right() <= inside.right());
 
     // The dim covers the whole window, the visualization pane too.
     QQuickItem *dim = nullptr;
@@ -1038,9 +1053,11 @@ void SearchPaletteTest::rowsShareTheirColumnsAndThumbnails() {
         if (type == QStringLiteral("track")) {
             QQuickItem *length = visibleChildNamed(row, QStringLiteral("globalSearchResultLength"));
             QVERIFY(length != nullptr);
-            // 16 px in, and clear of the scrollbar's lane whether it shows
-            // or not.
-            QCOMPARE(sceneRect(length).right(), sceneRect(row).right() - 16 - 8);
+            // 16 px in from the palette's edge, and clear of the
+            // scrollbar's lane whether it shows or not. The row ends
+            // inside the palette's 1 px border.
+            QCOMPARE(sceneRect(row).right(), sceneRect(harness.palette()).right() - 1);
+            QCOMPARE(sceneRect(length).right(), sceneRect(harness.palette()).right() - 16 - 8);
         }
         if (type == QStringLiteral("album")) {
             QVERIFY(contextText(row).startsWith(QStringLiteral("The Quiet Meridian · ")));
@@ -1333,8 +1350,9 @@ void SearchPaletteTest::selectedHoveredAndPlayingRowsAreDrawn() {
     QVERIFY(tint != nullptr);
     QCOMPARE(hex(colorOf(tint)), hex(harness.token("selection")));
     QCOMPARE(tint->property("border").value<QObject *>()->property("width").toReal(), 0.0);
-    // The selected tint spans the palette when no scrollbar shows.
-    QCOMPARE(sceneRect(tint).width(), sceneRect(harness.palette()).width());
+    // The selected tint spans the palette inside its border when no
+    // scrollbar shows.
+    QCOMPARE(sceneRect(tint).width(), sceneRect(harness.palette()).width() - 2);
 
     QQuickItem *other = harness.row(harness.selection() + 1);
     QQuickItem *hover = nullptr;
@@ -1506,7 +1524,7 @@ void SearchPaletteTest::footerNamesTheKeysForEachState() {
     // with only the field's seam between them.
     QTRY_COMPARE(harness.hints(), QStringList{QStringLiteral("Esc Close")});
     QVERIFY(!harness.item(QStringLiteral("globalSearchFooterHairline"))->isVisible());
-    QCOMPARE(sceneRect(harness.palette()).height(), 44.0 + 1 + 1 + 28);
+    QCOMPARE(sceneRect(harness.palette()).height(), 1 + 44.0 + 1 + 1 + 28 + 1);
 
     harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl), {1, 2, 26});
     QTRY_COMPARE(harness.hints(), (QStringList{QStringLiteral("Enter Play Track"), QStringLiteral("Ctrl+Enter Add to Queue"),
@@ -1871,7 +1889,8 @@ void SearchPaletteTest::resultsListEndsOnAWholeRow() {
     QCOMPARE(sceneRect(selectedTint).right(), sceneRect(scrollBar).left());
     QQuickItem *length = visibleChildNamed(selectedRow, QStringLiteral("globalSearchResultLength"));
     if (length != nullptr) {
-        QVERIFY(sceneRect(length).right() <= sceneRect(scrollBar).left() - 16 + 0.5);
+        // 16 px from the palette's edge, the border's pixel among them.
+        QVERIFY(sceneRect(length).right() <= sceneRect(scrollBar).left() - 15 + 0.5);
     }
     // The footer's seam follows the last whole row.
     QTRY_COMPARE(sceneRect(footer).top() - 1, sceneRect(view).bottom());
@@ -1924,7 +1943,7 @@ void SearchPaletteTest::noHeadingEndsTheResults() {
         // The overlay the palette is in takes the window's height when it
         // is next laid out.
         QTRY_COMPARE(harness.palette()->parentItem()->height(), qreal(windowHeight));
-        const qreal room = windowHeight - paletteTop - 32 - 44 - 2 - footer->height();
+        const qreal room = windowHeight - paletteTop - 32 - 2 - 44 - 2 - footer->height();
         const auto [shown, whole] = wholeRowsIn(harness.model, room);
         if (shown == harness.model.rowCount()) continue;
         const QString next = harness.model.rowDataAt(shown).value(QStringLiteral("kind")).toString();
@@ -2073,7 +2092,7 @@ void SearchPaletteTest::keyboardSelectsAndActs() {
     // Many results: at most 16 result rows tall, and as tall as the rows
     // that fit that whole (resultsListEndsOnAWholeRow): here a heading and
     // 15 results.
-    QTRY_COMPARE(sceneRect(harness.palette()).height(), 44.0 + 1 + (28 + 15 * 32) + 1 + 28);
+    QTRY_COMPARE(sceneRect(harness.palette()).height(), 1 + 44.0 + 1 + (28 + 15 * 32) + 1 + 28 + 1);
     QCOMPARE(harness.selection(), 1);
     const int first = harness.selection();
     QTest::keyClick(harness.window, Qt::Key_Up); // Wraps to the last.
@@ -3206,7 +3225,7 @@ void SearchPaletteTest::largeFontRowsAndFooterHoldTheirText() {
     QTRY_COMPARE(harness.hints().size(), 5);
     QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
     const QRectF footerRect = sceneRect(footer);
-    QCOMPARE(footerRect.bottom(), frame.bottom());
+    QCOMPARE(footerRect.bottom(), frame.bottom() - 1);
     QList<qreal> lineTops;
     for (QQuickItem *hint : visibleNamed(footer, QStringLiteral("globalSearchKeyHint"))) {
         const QRectF rect = sceneRect(hint);
@@ -3562,8 +3581,9 @@ void SearchPaletteTest::rowColumnsNeverMeet() {
     // 300 px, all of that.
     const qreal scale = pointSize > 0 ? pointSize / 10.0 : 1.0;
     const qreal title = harness.dialog->property("titleWidth").toReal();
+    // The title's x is in the content's coordinates, inside the 1 px border.
     const qreal room = frame.width() - 16 - 8 - harness.dialog->property("lengthWidth").toReal() - 2 * gap
-        - harness.dialog->property("titleX").toReal();
+        - (1 + harness.dialog->property("titleX").toReal());
     const qreal before = std::min(std::round(300.0 * scale), std::round(room * 0.6));
     QVERIFY2(room - title >= std::min(room - before, std::round(276.0 * scale)) - 1,
              qPrintable(QStringLiteral("a title of %1 leaves the context %2").arg(title).arg(room - title)));

@@ -255,6 +255,7 @@ private slots:
     void thePlayingRowIsMarkedNotOtherRowsOfItsFile();
     void theSelectionStaysOnItsRowThroughTheQueuesEdits();
     void thePaletteHasGlobalSearchsFrame();
+    void rowTintsStayInsideThePalettesBorder();
     void propertiesShowsTheFoundRowsTrack();
 };
 
@@ -647,6 +648,34 @@ void QueueSearchTest::theSelectionStaysOnItsRowThroughTheQueuesEdits() {
     QCOMPARE(harness.results.rowCount(), 1);
     QCOMPARE(harness.selected(), 0);
     QVERIFY(harness.takeCommands().isEmpty());
+}
+
+// The rows' tints end inside the palette's 1 px border, as do the field's
+// seam and the footer's hairline: they painted over it at either side.
+void QueueSearchTest::rowTintsStayInsideThePalettesBorder() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    harness.queue.setRows(queueOf({QStringLiteral("Alpha"), QStringLiteral("Beta")}));
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("a"), {0, 1});
+    QTRY_COMPARE(harness.rows().size(), 2);
+    QQuickItem *background = harness.item(QStringLiteral("queueSearchBackground"));
+    QVERIFY(background != nullptr);
+    const QRectF frame = sceneRect(background);
+    const QRectF inside = frame.adjusted(1, 1, -1, -1);
+    const auto tints = visibleNamed(harness.rows().first(), QStringLiteral("rowBackgroundTint"));
+    QCOMPARE(tints.size(), 1);
+    QCOMPARE(sceneRect(tints.first()).left(), inside.left());
+    QVERIFY(sceneRect(tints.first()).right() <= inside.right());
+    for (const QString &name : {QStringLiteral("queueSearchFieldSeam"), QStringLiteral("queueSearchFooterHairline")}) {
+        QQuickItem *line = harness.item(name);
+        QVERIFY2(line != nullptr, qPrintable(name));
+        QCOMPARE(sceneRect(line).left(), inside.left());
+        QCOMPARE(sceneRect(line).right(), inside.right());
+    }
+    QCOMPARE(sceneRect(harness.item(QStringLiteral("queueSearchFooter"))).bottom(), inside.bottom());
+    QCOMPARE(sceneRect(harness.item(QStringLiteral("queueSearchFieldSeam"))).top(), inside.top() + 44);
 }
 
 // The result's menu ends with Properties, as the queue's does, which
