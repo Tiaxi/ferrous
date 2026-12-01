@@ -622,11 +622,15 @@ Components.DialogWindow {
                             }
 
                             // A path, whole: where it is too long for a
-                            // line it wraps at any character, as Dolphin's
-                            // Properties shows a location, so none of it
-                            // waits for a hover (PathLabel's one line cut
-                            // it in the middle). Under it, what the dialog
-                            // says of it, if anything.
+                            // line it wraps, as Dolphin's Properties shows a
+                            // location, so none of it waits for a hover
+                            // (PathLabel's one line cut it in the middle).
+                            // Lines end where Qt's line breaking allows, at a
+                            // space or after a slash (not after one before a
+                            // digit, as in "Disc_Two/01"), and break inside
+                            // a run only when the run is wider than a whole
+                            // line. Under it, what the dialog says of it, if
+                            // anything.
                             ColumnLayout {
                                 visible: propertyRow.modelData.path !== undefined
                                 Layout.fillWidth: true
@@ -636,7 +640,7 @@ Components.DialogWindow {
                                     Layout.fillWidth: true
                                     text: propertyRow.modelData.path !== undefined ? propertyRow.valueText : ""
                                     textFormat: Text.PlainText
-                                    wrapMode: Text.WrapAnywhere
+                                    wrapMode: Text.Wrap
                                     color: root.uiPalette.text
                                 }
                                 Label {

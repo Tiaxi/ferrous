@@ -715,6 +715,7 @@ private slots:
     void propertiesSumsUpEachKindOfSet();
     void propertiesDropsTheAnswerToAnOlderRequest();
     void propertiesShowsWholePathsAndOpensTheFolderFromTheFooter();
+    void propertiesBreaksAPathOnlyBetweenNames();
     void configureAndAboutAreWindowsOfTheirOwn();
     void configureLaysOutItsPages();
     void libraryFolderListLaysOutItsFolders();
@@ -1329,6 +1330,26 @@ void UiDialogsTest::propertiesDropsTheAnswerToAnOlderRequest() {
 
 namespace {
 
+// The lines of `label`'s text as Qt lays it out at the label's width, in
+// its font and wrap mode.
+QStringList laidOutLines(QQuickItem *label) {
+    const QString text = label->property("text").toString();
+    QTextLayout layout(text, qvariant_cast<QFont>(label->property("font")));
+    QTextOption option;
+    option.setWrapMode(static_cast<QTextOption::WrapMode>(label->property("wrapMode").toInt()));
+    layout.setTextOption(option);
+    const qreal width =
+        label->width() - label->property("leftPadding").toReal() - label->property("rightPadding").toReal();
+    QStringList lines;
+    layout.beginLayout();
+    for (QTextLine line = layout.createLine(); line.isValid(); line = layout.createLine()) {
+        line.setLineWidth(width);
+        lines << text.mid(line.textStart(), line.textLength());
+    }
+    layout.endLayout();
+    return lines;
+}
+
 // A path too long for one line of the dialog at its narrowest.
 QString longFixturePath(const QString &name = QStringLiteral("01 A Track Title Long Enough To Need A Line Of Its Own.flac")) {
     return QStringLiteral("/fixture/music/A Very Long Artist Name For Wrapping/"
@@ -1344,7 +1365,7 @@ QByteArray trackPropertiesJson(const QString &path) {
 }
 
 // The shown paths of the dialog in `window`: each, its whole text on as
-// many lines as it needs, broken at any character.
+// many lines as it needs.
 QList<QQuickItem *> shownPaths(QQuickWindow *window) {
     QList<QQuickItem *> shown;
     for (QQuickItem *item : itemsNamed(window->contentItem(), QStringLiteral("propertiesPath"))) {
@@ -1355,11 +1376,33 @@ QList<QQuickItem *> shownPaths(QQuickWindow *window) {
     return shown;
 }
 
+// Whether each line of `path` but its last ends at a space or after a
+// slash, as Qt lays it out, not inside a name: "…/Even Keel/" and
+// "Outtakes Kept…", never "…/Even Keel/O" and "uttakes Kept…".
+bool breaksBetweenNames(QQuickItem *path) {
+    const QStringList lines = laidOutLines(path);
+    return lines.size() == path->property("lineCount").toInt()
+        && std::all_of(lines.cbegin(), std::prev(lines.cend()), [](const QString &line) {
+               return line.endsWith(QLatin1Char(' ')) || line.endsWith(QLatin1Char('/'));
+           });
+}
+
 bool showsWholeOnLines(QQuickItem *path, const QString &text) {
     return path->property("text").toString() == text && !path->property("truncated").toBool()
         && path->property("elide").toInt() == Qt::ElideNone
-        && path->property("wrapMode").toInt() == QTextOption::WrapAnywhere && path->property("lineCount").toInt() > 1
-        && path->implicitHeight() <= path->height() + 0.5;
+        && path->property("wrapMode").toInt() == QTextOption::WrapAtWordBoundaryOrAnywhere
+        && path->property("lineCount").toInt() > 1 && path->implicitHeight() <= path->height() + 0.5
+        && breaksBetweenNames(path);
+}
+
+// What `path` shows, line by line, for a failure's message.
+QString shownLines(QQuickItem *path) {
+    return QStringLiteral("%1 on %2 lines (%3), %4 tall of %5")
+        .arg(path->property("text").toString())
+        .arg(path->property("lineCount").toInt())
+        .arg(laidOutLines(path).join(QLatin1Char('|')))
+        .arg(path->height())
+        .arg(path->implicitHeight());
 }
 
 } // namespace
@@ -1380,12 +1423,7 @@ void UiDialogsTest::propertiesShowsWholePathsAndOpensTheFolderFromTheFooter() {
 
     QQuickItem *location = nullptr;
     QTRY_VERIFY((location = visibleNamed(dialogWindow, QStringLiteral("propertiesPath"))) != nullptr);
-    QTRY_VERIFY2(showsWholeOnLines(location, path),
-                 qPrintable(QStringLiteral("%1 on %2 lines, %3 tall of %4")
-                                .arg(location->property("text").toString())
-                                .arg(location->property("lineCount").toInt())
-                                .arg(location->height())
-                                .arg(location->implicitHeight())));
+    QTRY_VERIFY2(showsWholeOnLines(location, path), qPrintable(shownLines(location)));
     // As wide as the values' column: no button beside it.
     QQuickItem *size = visibleNamed(dialogWindow, QStringLiteral("propertiesRowValue"));
     QVERIFY(size != nullptr);
@@ -1478,6 +1516,53 @@ QtObject {
     QVERIFY((dialog = openProperties(main, trackRequest(path))) != nullptr);
     QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesFailure")) != nullptr);
     QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesOpenFolderButton")) == nullptr);
+    QVERIFY(closeProperties(main));
+}
+
+// A long path breaks where a reader expects it to, after a slash where its
+// names have no spaces (#920), and splits a name only when the name is
+// wider than a whole line, still showing all of it.
+void UiDialogsTest::propertiesBreaksAPathOnlyBetweenNames() {
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    const auto showPath = [&main](const QString &path) -> QQuickItem * {
+        answerProperties(main, trackPropertiesJson(path));
+        QObject *dialog = openProperties(main, trackRequest(path));
+        if (dialog == nullptr) {
+            return nullptr;
+        }
+        QQuickWindow *dialogWindow = windowOf(dialog);
+        dialogWindow->resize(dialogWindow->minimumWidth(), dialogWindow->height());
+        if (!QTest::qWaitFor([dialogWindow] { return dialogWindow->width() == dialogWindow->minimumWidth(); })) {
+            return nullptr;
+        }
+        QQuickItem *location = nullptr;
+        const bool laidOut = QTest::qWaitFor([&location, dialogWindow] {
+            location = visibleNamed(dialogWindow, QStringLiteral("propertiesPath"));
+            return location != nullptr && !layoutPending(location);
+        });
+        return laidOut ? location : nullptr;
+    };
+
+    // Names without spaces: each line ends after a slash.
+    const QString unspaced = QStringLiteral("/fixture/music/Artist_Name_For_Wrapping/"
+                                            "Album_Title_That_Keeps_Going/Disc_Two_Of_Three/"
+                                            "01_Track_Title_Of_Its_Own.flac");
+    QQuickItem *location = showPath(unspaced);
+    QVERIFY(location != nullptr);
+    QTRY_VERIFY2(showsWholeOnLines(location, unspaced), qPrintable(shownLines(location)));
+    QVERIFY(closeProperties(main));
+
+    // A name wider than a line splits where it must, and the path still
+    // shows whole, within the label's width.
+    const QString overlong = QStringLiteral("/fixture/music/") + QString(160, QLatin1Char('x')) + QStringLiteral(".flac");
+    QVERIFY((location = showPath(overlong)) != nullptr);
+    QTRY_VERIFY2(location->property("lineCount").toInt() > 2 && laidOutLines(location).join(QString()) == overlong,
+                 qPrintable(shownLines(location)));
+    QCOMPARE(laidOutLines(location).size(), location->property("lineCount").toInt());
+    QVERIFY(!location->property("truncated").toBool());
+    QVERIFY2(location->property("contentWidth").toReal() <= location->width() + 0.5, qPrintable(shownLines(location)));
+    QVERIFY(location->implicitHeight() <= location->height() + 0.5);
     QVERIFY(closeProperties(main));
 }
 
@@ -3886,21 +3971,10 @@ void UiDialogsTest::checkQuitFailureBreaksItsPathOnlyBetweenFolders(QQuickWindow
     // The lines as Qt lays out the label's text at its width, without the
     // characters that only shape them.
     const auto linesOf = [label] {
-        const QString text = label->property("text").toString();
-        QTextLayout layout(text, qvariant_cast<QFont>(label->property("font")));
-        QTextOption option;
-        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-        layout.setTextOption(option);
-        QStringList lines;
-        layout.beginLayout();
-        for (QTextLine line = layout.createLine(); line.isValid(); line = layout.createLine()) {
-            line.setLineWidth(label->width());
-            lines << text.mid(line.textStart(), line.textLength())
-                         .remove(QChar(0x200b))
-                         .remove(QChar(0x2060))
-                         .replace(QChar(0x00a0), QLatin1Char(' '));
+        QStringList lines = laidOutLines(label);
+        for (QString &line : lines) {
+            line.remove(QChar(0x200b)).remove(QChar(0x2060)).replace(QChar(0x00a0), QLatin1Char(' '));
         }
-        layout.endLayout();
         return lines;
     };
     QStringList lines;
