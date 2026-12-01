@@ -20,6 +20,7 @@
 #include <QKeySequence>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QPalette>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -478,6 +479,121 @@ ApplicationWindow {
              QLatin1String(scheme.inactiveText), QLatin1String(scheme.highlight))
         .toUtf8();
 }
+// `scheme` as Plasma gives it to the application while it lasts, the
+// Kirigami theme's colour sets too: the desktop style's theme takes its
+// colours from the KDE colour scheme that KDE_COLOR_SCHEME_PATH names, not
+// from the palette, so a menu, a window of its own, has the scheme's
+// colours only so. From a scheme file of its own.
+class AppColorScheme {
+public:
+    explicit AppColorScheme(const Scheme &scheme)
+        : m_before(qApp->property(kSchemePath)), m_palette(QGuiApplication::palette()) {
+        const QString path = m_dir.filePath(QStringLiteral("Test.colors"));
+        QFile file(path);
+        if (!m_dir.isValid() || !file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            return;
+        }
+        const auto rgb = [](const char *name) {
+            const QColor color(QLatin1String{name});
+            return QStringLiteral("%1,%2,%3").arg(color.red()).arg(color.green()).arg(color.blue()).toUtf8();
+        };
+        const auto group = [&](const char *name, const char *background) {
+            file.write(QByteArrayLiteral("[Colors:") + name + QByteArrayLiteral("]\nBackgroundNormal=")
+                       + rgb(background) + QByteArrayLiteral("\nBackgroundAlternate=") + rgb(background)
+                       + QByteArrayLiteral("\nForegroundNormal=") + rgb(scheme.text)
+                       + QByteArrayLiteral("\nForegroundInactive=") + rgb(scheme.inactiveText)
+                       + QByteArrayLiteral("\nDecorationFocus=") + rgb(scheme.highlight)
+                       + QByteArrayLiteral("\nDecorationHover=") + rgb(scheme.highlight) + QByteArrayLiteral("\n\n"));
+        };
+        group("Window", scheme.window);
+        group("View", scheme.view);
+        group("Button", scheme.window);
+        group("Header", scheme.window);
+        group("Tooltip", scheme.window);
+        file.write(QByteArrayLiteral("[Colors:Selection]\nBackgroundNormal=") + rgb(scheme.highlight)
+                   + QByteArrayLiteral("\nForegroundNormal=252,252,252\n"));
+        file.close();
+        qApp->setProperty(kSchemePath, path);
+        // The theme follows the scheme at a change of the palette.
+        QPalette palette = m_palette;
+        palette.setColor(QPalette::Window, QColor(QLatin1String{scheme.window}));
+        palette.setColor(QPalette::Base, QColor(QLatin1String{scheme.view}));
+        palette.setColor(QPalette::Text, QColor(QLatin1String{scheme.text}));
+        palette.setColor(QPalette::WindowText, QColor(QLatin1String{scheme.text}));
+        QGuiApplication::setPalette(palette);
+        m_set = true;
+    }
+    ~AppColorScheme() {
+        qApp->setProperty(kSchemePath, m_before);
+        QGuiApplication::setPalette(m_palette);
+    }
+    Q_DISABLE_COPY_MOVE(AppColorScheme)
+    bool isSet() const { return m_set; }
+
+private:
+    static constexpr const char *kSchemePath = "KDE_COLOR_SCHEME_PATH";
+    QTemporaryDir m_dir;
+    QVariant m_before;
+    QPalette m_palette;
+    bool m_set = false;
+};
+
+// A window in `scheme` with a dialog's combo box whose choices have
+// descriptions, as Configure's ReplayGain modes do.
+QByteArray describedComboHarnessQml(const Scheme &scheme) {
+    return QStringLiteral(R"QML(
+import QtQuick 2.15
+import QtQuick.Controls 2.15
+import org.kde.kirigami 2.20 as Kirigami
+import "components" as Components
+
+ApplicationWindow {
+    id: window
+    width: 600
+    height: 400
+    visible: true
+    palette.window: "%1"
+    palette.base: "%2"
+    palette.text: "%3"
+    palette.windowText: "%3"
+    color: "%1"
+    property alias tokens: tokens
+    property alias combo: combo
+
+    Item {
+        anchors.fill: parent
+        Kirigami.Theme.inherit: false
+        Kirigami.Theme.backgroundColor: "%1"
+        Kirigami.Theme.textColor: "%3"
+        Kirigami.Theme.disabledTextColor: "%4"
+        Kirigami.Theme.highlightColor: "%5"
+        Kirigami.Theme.focusColor: "%5"
+
+        Components.UiPalette {
+            id: tokens
+            windowRoot: window
+        }
+
+        Components.DialogComboBox {
+            id: combo
+            objectName: "harnessDescribedComboBox"
+            x: 20
+            y: 20
+            width: 360
+            uiPalette: tokens
+            model: ["Off", "Track gain", "Album gain", "Auto"]
+            descriptions: ["Plays the files as they are", "Plays each track at a similar loudness",
+                           "Levels each album and keeps its tracks’ differences",
+                           "Album gain, or track gain when shuffle picks the track"]
+        }
+    }
+}
+)QML")
+        .arg(QLatin1String(scheme.window), QLatin1String(scheme.view), QLatin1String(scheme.text),
+             QLatin1String(scheme.inactiveText), QLatin1String(scheme.highlight))
+        .toUtf8();
+}
+
 // A menu bar of two menus of three items, and an area whose context menu
 // opens where the right button presses.
 QByteArray pointerAndKeyboardMenusQml() {
@@ -783,6 +899,8 @@ private slots:
     void menuBarTitleReadsWhenOpenOrHovered();
     void menuBarTellsHoverFromOpen_data();
     void menuBarTellsHoverFromOpen();
+    void comboDescriptionReadsOnTheHighlight_data();
+    void comboDescriptionReadsOnTheHighlight();
     void menuItemGlyphsGrowWithTheFont_data();
     void menuItemGlyphsGrowWithTheFont();
     void everyMenuItemIsAnAppMenuItem();
@@ -1778,6 +1896,89 @@ void UiMenusTest::menuBarTellsHoverFromOpen() {
     QTest::keyClick(window, Qt::Key_Escape);
     QTRY_VERIFY(!file->property("highlighted").toBool());
     QTRY_VERIFY(!background->isVisible());
+}
+
+void UiMenusTest::comboDescriptionReadsOnTheHighlight_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("dark") << true;
+    QTest::newRow("light") << false;
+}
+
+// A choice's description in a combo box's open list is the secondary
+// colour, and on the highlighted row lightened or darkened to read on the
+// highlight as drawn, over 5.5:1 in both themes, still a step under the
+// choice's words: in Breeze Dark it was 4.4:1 there.
+void UiMenusTest::comboDescriptionReadsOnTheHighlight() {
+    QFETCH(bool, dark);
+    const Scheme &scheme = dark ? kBreezeDark : kBreezeLight;
+    const AppColorScheme colorScheme(scheme);
+    QVERIFY(colorScheme.isSet());
+    movePointerOffTheWindows();
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    component.setData(describedComboHarnessQml(scheme),
+                      QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR "/qml/DescribedComboHarness.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root != nullptr, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window != nullptr && QTest::qWaitForWindowExposed(window));
+    window->requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(window));
+    auto *tokens = qvariant_cast<QObject *>(root->property("tokens"));
+    auto *combo = qvariant_cast<QQuickItem *>(root->property("combo"));
+    QVERIFY(tokens != nullptr && combo != nullptr);
+    const QColor secondary = tokens->property("textSecondary").value<QColor>();
+    QObject *list = qvariant_cast<QObject *>(combo->property("popup"));
+    QVERIFY(list != nullptr);
+
+    // The list open on the third choice, whose description is the
+    // longest, highlighted as the current one.
+    QVERIFY(combo->setProperty("currentIndex", 2));
+    combo->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window, Qt::Key_Space);
+    QTRY_VERIFY(list->property("opened").toBool());
+    QTRY_COMPARE(combo->property("highlightedIndex").toInt(), 2);
+
+    // The list, as drawn: in a window of its own where menus are windows.
+    QQuickItem *listContent = list->property("contentItem").value<QQuickItem *>();
+    QVERIFY(listContent != nullptr && listContent->window() != nullptr);
+    QQuickWindow *listWindow = listContent->window();
+    const QImage image = listWindow->grabWindow();
+    const qreal scale = static_cast<qreal>(image.width()) / listWindow->width();
+    const auto drawnAt = [&](const QPointF &at) {
+        return image.pixelColor(static_cast<int>(at.x() * scale), static_cast<int>(at.y() * scale));
+    };
+    for (int i = 0; i < combo->property("count").toInt(); ++i) {
+        QQuickItem *row = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(list, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i)));
+        QVERIFY(row != nullptr);
+        QQuickItem *words = childNamed(row, "appMenuItemLabel");
+        QQuickItem *description = childNamed(row, "appMenuItemDescription");
+        QVERIFY(words != nullptr && description != nullptr && description->isVisible());
+        const QColor color = description->property("color").value<QColor>();
+        if (i != 2) {
+            QCOMPARE(color.name(), secondary.name());
+            continue;
+        }
+        QVERIFY(row->property("highlighted").toBool());
+        // The highlight as drawn, between the row's top edge and its words.
+        const QRectF rowRect = sceneRect(row);
+        const QColor fill = drawnAt(QPointF(rowRect.center().x(), (rowRect.top() + sceneRect(words).top()) / 2));
+        // The highlight in the scheme's colours: dark on dark.
+        QVERIFY2((relativeLuminance(fill) < 0.18) == dark
+                     && contrastRatio(fill, QColor(QLatin1String{scheme.window})) > 1.1,
+                 qPrintable(QStringLiteral("the highlight drawn %1").arg(fill.name())));
+        const QColor ink = words->property("color").value<QColor>();
+        const double ratio = contrastRatio(color, fill);
+        const double inkRatio = contrastRatio(ink, fill);
+        const QString where = QStringLiteral("description %1 at %2:1, words %3 at %4:1, on %5")
+                                  .arg(color.name()).arg(ratio, 0, 'f', 2).arg(ink.name())
+                                  .arg(inkRatio, 0, 'f', 2).arg(fill.name());
+        QVERIFY2(ratio >= 5.5, qPrintable(where));
+        QVERIFY2(ratio <= inkRatio * 0.8, qPrintable(where));
+    }
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!list->property("visible").toBool());
 }
 
 void UiMenusTest::menuItemGlyphsGrowWithTheFont_data() {

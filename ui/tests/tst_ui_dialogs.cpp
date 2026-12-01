@@ -12001,7 +12001,11 @@ void UiDialogsTest::configureListsAreAsWideAsTheirBoxes() {
                 QCOMPARE(description->property("lineCount").toInt(), 1);
                 QVERIFY2(description->property("implicitWidth").toReal() <= description->width() + 0.5,
                          qPrintable(describeItem(description)));
-                QCOMPARE(description->property("color").value<QColor>().name(), secondary.name());
+                // The secondary colour, but on the highlighted row (see
+                // UiMenusTest::comboDescriptionReadsOnTheHighlight).
+                if (!row->property("highlighted").toBool()) {
+                    QCOMPARE(description->property("color").value<QColor>().name(), secondary.name());
+                }
                 QVERIFY(sceneRect(description).top() >= sceneRect(words).bottom() - 0.5);
             }
         }
