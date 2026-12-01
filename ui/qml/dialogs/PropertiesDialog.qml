@@ -93,6 +93,10 @@ Components.DialogWindow {
     // again: the user's.
     property size _givenSize: Qt.size(0, 0)
     property bool _userSized: false
+    // Whether it has the size it opened at, its kind's, which the user has
+    // not changed.
+    readonly property bool atOpeningSize: root.visible && !root._userSized
+        && root.width === root._givenSize.width && root.height === root._givenSize.height
 
     onClosed: root.propertiesApi.close()
     onVisibleChanged: {
@@ -588,8 +592,56 @@ Components.DialogWindow {
         anchors.fill: parent
         anchors.topMargin: root.contentPadding - propertiesScroll.frameGap
         anchors.leftMargin: root.contentPadding - propertiesScroll.frameGap
+        // The room for it, down to the rule over the buttons.
+        readonly property real room: Math.max(0, propertiesScroll.parent.height - propertiesScroll.anchors.topMargin)
         // Whether the content is taller than the room it has.
-        readonly property bool overflows: propertiesScroll.contentHeight > propertiesScroll.availableHeight
+        readonly property bool overflows: propertiesScroll.contentHeight > propertiesScroll.room
+        // The window's height is its kind's, chosen before the details are
+        // read, so the room may end inside a heading or a row: at 24 pt a
+        // track opened on ReplayGain's heading cut through under the
+        // sections over it, or on a tag's row cut through its letters.
+        // While the window has that height, the view ends instead over the
+        // first row the room would cut, or the heading over it with its
+        // first row, so it opens on whole rows; a size the user gives it,
+        // the view fills.
+        anchors.bottomMargin: root.atOpeningSize && propertiesScroll.overflows
+            ? propertiesScroll.room - propertiesScroll.wholeRowsHeight(propertiesScroll.room) : 0
+
+        // The height down to the first row that `room` would cut, or the
+        // heading over it with its first row, from the content's top.
+        function wholeRowsHeight(room) {
+            const items = propertiesContent.children
+            for (let i = 0; i < items.length; ++i) {
+                const item = items[i]
+                if (!item.visible || item.height <= 0) {
+                    continue
+                }
+                const top = propertiesContent.y + item.y
+                if (item.objectName.indexOf("propertiesSection_") !== 0) {
+                    if (top + item.height > room) {
+                        return top > propertiesContent.y ? Math.min(top, room) : room
+                    }
+                    continue
+                }
+                // A section: its heading goes with its first row.
+                let start = top
+                const rows = item.children
+                for (let r = 0; r < rows.length; ++r) {
+                    const row = rows[r]
+                    if (!row.visible || row.objectName.indexOf("propertiesRow_") !== 0) {
+                        continue
+                    }
+                    if (start === null) {
+                        start = top + row.y
+                    }
+                    if (top + row.y + row.height > room) {
+                        return start > propertiesContent.y ? Math.min(start, room) : room
+                    }
+                    start = null
+                }
+            }
+            return room
+        }
         // Room under the last row, so at the content's end it stands clear
         // of the rule over the buttons.
         contentHeight: propertiesContent.y + propertiesContent.implicitHeight

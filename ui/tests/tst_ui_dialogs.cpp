@@ -720,6 +720,8 @@ private slots:
     void propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons();
     void propertiesOpensAtTheHeightOfItsKind();
     void propertiesScrollsFromTheKeyboard();
+    void propertiesOpensOnWholeRows_data();
+    void propertiesOpensOnWholeRows();
     void propertiesSetsItsHeaderApartAndItsSectionsByTheFont_data();
     void propertiesSetsItsHeaderApartAndItsSectionsByTheFont();
     void propertiesSpacesItsRowsAndColumnsByTheFont_data();
@@ -1936,6 +1938,131 @@ void UiDialogsTest::propertiesScrollsFromTheKeyboard() {
         QVERIFY(!scroll->property("framed").toBool());
     }
     QVERIFY(closeProperties(main));
+}
+
+void UiDialogsTest::propertiesOpensOnWholeRows_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("default font") << qreal(0);
+    QTest::newRow("24 pt") << qreal(24);
+}
+
+namespace {
+
+// What of Properties' content its view cuts at its bottom as it shows: a
+// heading or a row the bottom runs through, or a heading that shows with
+// none of its rows; empty if none.
+QString propertiesFoldFault(QQuickItem *scroll) {
+    const qreal bottom = sceneRect(scroll).bottom();
+    const auto cut = [bottom](QQuickItem *item) {
+        const QRectF rect = sceneRect(item);
+        return rect.top() < bottom - 0.5 && rect.bottom() > bottom + 0.5;
+    };
+    QString fault;
+    QList<QQuickItem *> sections;
+    std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+        if (item->isVisible() && item->objectName().startsWith(QStringLiteral("propertiesSection_"))) {
+            sections << item;
+            return;
+        }
+        for (QQuickItem *child : item->childItems()) {
+            walk(child);
+        }
+    };
+    walk(scroll);
+    for (QQuickItem *section : std::as_const(sections)) {
+        QQuickItem *heading = itemsNamed(section, QStringLiteral("propertiesSectionTitle")).value(0);
+        QList<QQuickItem *> rows;
+        for (QQuickItem *child : section->childItems()) {
+            if (child->isVisible() && child->objectName().startsWith(QStringLiteral("propertiesRow_"))) {
+                rows << child;
+            }
+        }
+        std::sort(rows.begin(), rows.end(), [](QQuickItem *a, QQuickItem *b) { return a->y() < b->y(); });
+        if (heading == nullptr || rows.isEmpty()) {
+            return QStringLiteral("%1 has no heading or no rows").arg(section->objectName());
+        }
+        const QString title = heading->property("text").toString();
+        if (cut(heading)) {
+            fault += QStringLiteral("%1's heading is cut; ").arg(title);
+        }
+        if (sceneRect(heading).top() < bottom - 0.5 && sceneRect(rows.first()).bottom() > bottom + 0.5) {
+            fault += QStringLiteral("%1's heading shows without its first row; ").arg(title);
+        }
+        for (QQuickItem *row : std::as_const(rows)) {
+            if (cut(row)) {
+                fault += QStringLiteral("%1's %2 is cut; ").arg(title, row->objectName());
+            }
+        }
+    }
+    return fault;
+}
+
+} // namespace
+
+// Properties opens on whole rows. The window opens at its kind's height,
+// before the details are read, and keeps it as they show; where that
+// height ends inside a heading or a row, the view ends over it, and over a
+// heading whose first row it would leave out (at 24 pt a track opened on
+// ReplayGain's heading cut through its letters, alone over the rule, or on
+// a tag's row cut through). A height the user gives it, the view fills.
+// The track's path takes from one line to many, each a folder's name too
+// long to share a line, so the rows under it meet the window's bottom at
+// every height a row or a heading can.
+void UiDialogsTest::propertiesOpensOnWholeRows() {
+    QFETCH(qreal, pointSize);
+    std::optional<ScopedNotoSans> font;
+    if (pointSize > 0) {
+        font.emplace(pointSize);
+    }
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QByteArray track = trackPropertiesJson();
+    track.replace(R"("albumGain":null,"albumPeak":null)", R"("albumGain":-7.25,"albumPeak":0.999)");
+    int trimmed = 0;
+    for (int folders = 0; folders <= (pointSize > 0 ? 8 : 24); ++folders) {
+        QByteArray path = "/fixture/music";
+        for (int i = 0; i < folders; ++i) {
+            path += "/Folder " + QByteArray::number(i) + " With a Name Too Long to Share Its Line";
+        }
+        QByteArray json = track;
+        json.replace(R"("path":"/fixture/music/Song.flac")", R"("path":")" + path + R"(/Song.flac")");
+        answerProperties(main, json);
+        QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
+        QVERIFY(dialog != nullptr);
+        QQuickWindow *dialogWindow = windowOf(dialog);
+        QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
+        QQuickItem *line = nullptr;
+        QVERIFY(scroll != nullptr);
+        QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_library")) != nullptr
+                    && !layoutPendingUnder(scroll));
+        const qreal room = scroll->property("room").toReal();
+        const QString where = QStringLiteral("%1 folders: the window %2 tall, the view %3 of %4: ")
+                                  .arg(folders).arg(dialogWindow->height()).arg(scroll->height()).arg(room);
+        QVERIFY2(propertiesFoldFault(scroll).isEmpty(), qPrintable(where + propertiesFoldFault(scroll)));
+        // Never further down than the rule over the buttons.
+        QVERIFY2(scroll->height() <= room + 0.5, qPrintable(where));
+        // What it leaves out is less than a heading with its row and the
+        // sections' gap.
+        QVERIFY2(room - scroll->height() < 4 * qMax<qreal>(dialog->property("rowSpacing").toReal() * 6, 22),
+                 qPrintable(where));
+        if (scroll->height() < room - 0.5) {
+            ++trimmed;
+            // The rule still shows over the buttons, the content running on.
+            QVERIFY2((line = visibleNamed(dialogWindow, QStringLiteral("propertiesFoldLine"))) != nullptr,
+                     qPrintable(where));
+            // A height of the user's: the view fills it. Given back the
+            // height it opened at, it ends over the cut row again.
+            const QSize opening = dialogWindow->size();
+            const qreal opened = scroll->height();
+            dialogWindow->resize(opening.width(), opening.height() - 1);
+            QTRY_VERIFY2(qAbs(scroll->height() - scroll->property("room").toReal()) <= 0.5, qPrintable(where));
+            dialogWindow->resize(opening);
+            QTRY_COMPARE(scroll->height(), opened);
+        }
+        QVERIFY(closeProperties(main));
+    }
+    // Some heights fell inside a row or a heading.
+    QVERIFY2(trimmed > 0, "no opening height ended inside a row");
 }
 
 void UiDialogsTest::propertiesSetsItsHeaderApartAndItsSectionsByTheFont_data() {
