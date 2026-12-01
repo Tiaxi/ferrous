@@ -1369,7 +1369,7 @@ SCOPES.update({
              "the number's place and colour on each row state; the play mark beside it"),
             ("sheet", "qm-marks-light", "light", "The same, light", "the accent on each row state in light"),
             ("sheet", "qm-menus", "dark", "The queue menu on a marked row, one row, three rows, the last row; Edit with marks",
-             "Don’t Play Next; Move Up and Move Down and how many rows they name; what is disabled"),
+             "Remove from Play Next; Move Up and Move Down and how many rows they name; what is disabled"),
             ("sheet", "qm-undo", "light", "Edit after several changes, two undos, one redo, 1:1",
              "the Undo and Redo items' wording at each step"),
             ("sheet", "qm-selection", "dark", "The selection, then cleared by a click under the rows and by Esc, 1:1",

@@ -2358,8 +2358,9 @@ void UiMenusTest::queueMenuNamesHowManyRowsItMovesAndWhetherAnyCan() {
 
 // Play Next marks the rows the menu acts on, as Remove names them: the
 // selection on one of several selected rows, else its own row. It says
-// Don't Play Next when every one is marked, and the Edit menu's Clear Play
-// Next unmarks them all, while any is marked.
+// Remove from Play Next when every one is marked (Don't Play Next read as
+// a promise that the track would not play next), and the Edit menu's Clear
+// Play Next unmarks them all, while any is marked.
 void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
     MainWindowFixture main(wideWindow());
     QQuickWindow *window = main.window;
@@ -2432,7 +2433,7 @@ void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
                         QVariantMap{{QStringLiteral("1"), 1}, {QStringLiteral("0"), 2}});
     menu = openOn(0);
     QVERIFY(menu != nullptr);
-    QCOMPARE(playNextText(menu), QStringLiteral("Don’t Play 2 Tracks Next"));
+    QCOMPARE(playNextText(menu), QStringLiteral("Remove 2 Tracks from Play Next"));
     QCOMPARE(playNextIcon(menu), QStringLiteral("dialog-cancel"));
     // The marks change while the menu is open, as when a marked row starts.
     bridge->setProperty("playNextPlaces", QVariantMap{{QStringLiteral("1"), 1}});
@@ -2440,7 +2441,7 @@ void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
     QCOMPARE(playNextIcon(menu), QStringLiteral("go-next"));
     bridge->setProperty("playNextPlaces",
                         QVariantMap{{QStringLiteral("1"), 1}, {QStringLiteral("0"), 2}});
-    QTRY_COMPARE(playNextText(menu), QStringLiteral("Don’t Play 2 Tracks Next"));
+    QTRY_COMPARE(playNextText(menu), QStringLiteral("Remove 2 Tracks from Play Next"));
     QVERIFY(trigger(menu));
 
     // The row outside the selection, which is not marked.
@@ -2455,7 +2456,7 @@ void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
                       sceneRect(viewRow(window, "playlistView", 1)).center().toPoint());
     menu = openOn(1);
     QVERIFY(menu != nullptr);
-    QCOMPARE(playNextText(menu), QStringLiteral("Don’t Play Next"));
+    QCOMPARE(playNextText(menu), QStringLiteral("Remove from Play Next"));
     QCOMPARE(playNextIcon(menu), QStringLiteral("dialog-cancel"));
     QMetaObject::invokeMethod(menu, "close");
     QTRY_VERIFY(!menu->property("visible").toBool());
@@ -2512,7 +2513,7 @@ void UiMenusTest::clearQueueShowsALineGlyph() {
              QStringLiteral("icon.name: \"edit-clear-all\""));
 }
 
-// Don't Play Next and Clear Play Next Marks show Breeze's line glyph for
+// Remove from Play Next and Clear Play Next show Breeze's line glyph for
 // "none", which Breeze and Breeze Dark both have at 16 px: not a forward
 // chevron, a filled badge or Remove's red cross.
 void UiMenusTest::unmarkingShowsTheNoneGlyph() {
@@ -2552,9 +2553,10 @@ void UiMenusTest::checkMenusListTheirItemsInOrder(QQuickWindow *window) {
                  // A line glyph, as the others' (edit-clear-list's is a
                  // filled badge); Breeze and Breeze Dark both have it.
                  QStringLiteral("item|Clear Queue||edit-clear-all"),
-                 // Names what it clears, with the glyph of the queue's
-                 // Don't Play Next.
-                 QStringLiteral("item|Clear Play Next Marks||dialog-cancel"),
+                 // The feature's name, as the queue's Remove from Play
+                 // Next has it ("Marks" was a word no other place used),
+                 // with that item's glyph.
+                 QStringLiteral("item|Clear Play Next||dialog-cancel"),
              }));
     QCOMPARE(rowsOf(menuNamed(window, "viewMenu")),
              (QStringList{

@@ -8187,7 +8187,7 @@ STATES += [
     ("marks", "queue", "marks-hover", f"hover {QRow}@0.3,4.5 0.6",
      "Queue: a marked row hovered (row 5, number 1), row 3 still selected"),
     ("marks", "menu", "context-queue-marked", f"click {QRow}@0.3,2.5 | wait 0.3 | away | key Menu | settle 0.8",
-     "Queue menu on a marked row (Menu key): Don’t Play Next"),
+     "Queue menu on a marked row (Menu key): Remove from Play Next"),
     ("marks", "menu", "edit-marks", "esc | away | menu 1", "Edit menu with rows marked: Clear Play Next"),
     ("marks", "_", "_marks-off", "esc | js root.uiBridge.clearPlayNext() | js root.uiBridge.setShuffleEnabled(false) | "
      "js queueController.clearSelection() | until root.uiBridge.playNextCount === 0 | away", ""),

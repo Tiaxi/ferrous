@@ -1566,17 +1566,21 @@ Rectangle {
                             && root.uiBridge.playNextCount > 0
                             && root.controller.allPlayNextOf(playlistContextMenu.rowIndex)
                         // Names how many rows it marks, as Move and
-                        // Remove do.
+                        // Remove do. Unmarking takes the rows out of Play
+                        // Next, in the feature's own name, as Edit's Clear
+                        // Play Next does for all: "Don’t Play Next" read
+                        // as a promise that the track would not play next,
+                        // which the queue's own order can still make it.
                         text: playlistContextMenu.actsOnSelection
                             ? (unmarks
-                                ? I18n.i18ncp("@action:inmenu", "Don’t Play %1 Track Next",
-                                              "Don’t Play %1 Tracks Next",
+                                ? I18n.i18ncp("@action:inmenu", "Remove %1 Track from Play Next",
+                                              "Remove %1 Tracks from Play Next",
                                               root.controller.selectedIndices.length)
                                 : I18n.i18ncp("@action:inmenu", "Play %1 Track Next",
                                               "Play %1 Tracks Next",
                                               root.controller.selectedIndices.length))
                             : unmarks
-                            ? I18n.i18nc("@action:inmenu", "Don’t Play Next")
+                            ? I18n.i18nc("@action:inmenu", "Remove from Play Next")
                             : I18n.i18nc("@action:inmenu", "Play Next")
                         // Forward for marking; Breeze's line glyph for
                         // "none" for unmarking, which the forward chevron

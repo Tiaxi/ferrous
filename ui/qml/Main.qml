@@ -1057,11 +1057,11 @@ ApplicationWindow {
         objectName: "clearPlayNextAction"
         shortcutId: "clear_play_next"
         overrides: root.keyboardShortcutOverrides
-        // Names what it clears: under Clear Queue, "Clear Play Next" read
-        // as if it could take the marked tracks away too.
-        text: I18n.i18nc("@action:inmenu", "Clear Play &Next Marks")
-        // Breeze's line glyph for "none", as the queue's Don't Play Next
-        // has: it unmarks every row as that does a few. Not edit-clear's
+        // The feature's name, as the queue's Remove from Play Next has it:
+        // "Marks" was a word no other place used.
+        text: I18n.i18nc("@action:inmenu", "Clear Play &Next")
+        // Breeze's line glyph for "none", as the queue's Remove from Play
+        // Next has: it unmarks every row as that does a few. Not edit-clear's
         // filled badge, the one solid shape in the menu, nor a second
         // broom beside Clear Queue's (edit-clear-history is the same
         // drawing), which would make the two Clear items look alike.
