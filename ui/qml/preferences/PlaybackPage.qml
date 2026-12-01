@@ -11,7 +11,8 @@ import "." as Preferences
 // The Playback page: ReplayGain, which plays tracks at a similar loudness
 // from the gain tags in their files. Its other settings mean nothing while
 // it is off, so they are disabled then, as General's title strip is for a
-// viewer in the window.
+// viewer in the window: three groups, the mode with where the gains come
+// from, the gains, and where the applied gain shows.
 Preferences.PreferencesPage {
     id: root
 
@@ -53,13 +54,16 @@ Preferences.PreferencesPage {
         onActivated: function(index) { root.settings.setValue("replayGainMode", index) }
     }
 
+    // Where the gains come from, with the modes, so that it stays readable
+    // while ReplayGain is off and the gains under it are not (under them,
+    // it stood bright between their disabled rows).
     Components.FormHelpText {
         objectName: "replayGainHelp"
         uiPalette: root.uiPalette
-        text: I18n.i18nc("@info ReplayGain modes",
-            "Track gain plays each track at a similar loudness. Album gain does so for each album, "
-            + "keeping the differences between its tracks. Auto uses album gain, and track gain "
-            + "when shuffle picks the track.")
+        endsGroup: true
+        text: I18n.i18nc("@info ReplayGain",
+            "The gains come from tags in the files; Ferrous doesn’t measure files. "
+            + "A tagger such as rsgain adds the tags.")
     }
 
     Preferences.GainSpinBox {
@@ -71,6 +75,13 @@ Preferences.PreferencesPage {
         Accessible.name: I18n.i18nc("@label:spinbox", "Preamp")
     }
 
+    Components.FormHelpText {
+        objectName: "replayGainPreampHelp"
+        uiPalette: root.uiPalette
+        enabled: root.replayGainOn
+        text: I18n.i18nc("@info ReplayGain preamp", "Added to every gain, tagged or not.")
+    }
+
     Preferences.GainSpinBox {
         objectName: "replayGainUntaggedSpinBox"
         formSettings: root.settings
@@ -80,15 +91,9 @@ Preferences.PreferencesPage {
         Accessible.name: I18n.i18nc("@label:spinbox", "Files without gain tags")
     }
 
-    // Where the gains come from, under the gains, as the next row starts
-    // another group: what the status bar shows.
-    Components.FormHelpText {
-        objectName: "replayGainTagsHelp"
+    // Where the gain shows is a group of its own.
+    Components.FormGroupGap {
         uiPalette: root.uiPalette
-        endsGroup: true
-        text: I18n.i18nc("@info ReplayGain",
-            "The gains come from tags in the files; Ferrous doesn’t measure files. "
-            + "A tagger such as rsgain adds the tags.")
     }
 
     Components.DialogComboBox {

@@ -2767,26 +2767,39 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     }
     QCOMPARE(modes, (QStringList{QStringLiteral("Off"), QStringLiteral("Track gain"),
                         QStringLiteral("Album gain"), QStringLiteral("Auto")}));
-    // The help under the modes says what each of the three does, Album
-    // gain as keeping an album's own differences (it read as if it made an
-    // album's tracks as loud as each other, which is Track gain), in at
-    // most three lines; where the gains come from is a help of its own,
-    // under the gains.
+    // Each mode says what it does in the open list, where the help under
+    // the box, which said it, was covered while choosing; Album gain as
+    // keeping an album's own differences (it read as if it made an album's
+    // tracks as loud as each other, which is Track gain).
+    QCOMPARE(mode->property("descriptions").toStringList(),
+        (QStringList{QStringLiteral("Plays the files as they are"),
+                     QStringLiteral("Plays each track at a similar loudness"),
+                     QStringLiteral("Keeps the differences between an album’s tracks"),
+                     QStringLiteral("Album gain, or track gain when shuffle picks the track")}));
+    // The help under the modes says where the gains come from, in two
+    // lines, and stays readable while ReplayGain is off; under the gains,
+    // it stood bright between their disabled rows.
     QQuickItem *help = visibleNamed(prefs, QStringLiteral("replayGainHelp"));
     QVERIFY(help != nullptr);
-    QCOMPARE(help->property("text").toString(),
-        QStringLiteral("Track gain plays each track at a similar loudness. Album gain does so for each album, "
-                       "keeping the differences between its tracks. Auto uses album gain, and track gain "
-                       "when shuffle picks the track."));
+    QVERIFY(help->property("text").toString().contains(QStringLiteral("rsgain")));
+    QVERIFY(object(prefs, QStringLiteral("replayGainTagsHelp")) == nullptr);
     QQuickItem *helpLabel = help->findChild<QQuickItem *>(QStringLiteral("formHelpTextLabel"));
     QVERIFY(helpLabel != nullptr);
     QTRY_VERIFY(helpLabel->width() > 0);
-    QVERIFY2(helpLabel->property("lineCount").toInt() <= 3,
+    QVERIFY2(helpLabel->property("lineCount").toInt() <= 2,
         qPrintable(QStringLiteral("%1 lines").arg(helpLabel->property("lineCount").toInt())));
-    QQuickItem *tagsHelp = visibleNamed(prefs, QStringLiteral("replayGainTagsHelp"));
-    QVERIFY(tagsHelp != nullptr);
-    QVERIFY(tagsHelp->property("text").toString().contains(QStringLiteral("rsgain")));
-    QVERIFY(!help->property("text").toString().contains(QStringLiteral("rsgain")));
+    // The preamp says what it adds to, in a line, and dims with it.
+    QQuickItem *preampHelp = visibleNamed(prefs, QStringLiteral("replayGainPreampHelp"));
+    QVERIFY(preampHelp != nullptr);
+    QCOMPARE(preampHelp->property("text").toString(), QStringLiteral("Added to every gain, tagged or not."));
+    QQuickItem *preampHelpLabel = preampHelp->findChild<QQuickItem *>(QStringLiteral("formHelpTextLabel"));
+    QVERIFY(preampHelpLabel != nullptr);
+    QCOMPARE(preampHelpLabel->property("lineCount").toInt(), 1);
+    const QColor secondary = helpLabel->property("color").value<QColor>();
+    QVERIFY(help->isEnabled());
+    QVERIFY(!preampHelp->isEnabled());
+    QVERIFY2(preampHelpLabel->property("color").value<QColor>() != secondary,
+             qPrintable(preampHelpLabel->property("color").value<QColor>().name()));
     QCOMPARE(preamp->property("displayText").toString(), QStringLiteral("\u22122.5 dB"));
     QCOMPARE(untagged->property("displayText").toString(), QStringLiteral("+3.0 dB"));
     QCOMPARE(show->property("displayText").toString(), QStringLiteral("In the status bar"));
@@ -2812,6 +2825,8 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     QVERIFY(mode->setProperty("currentIndex", 2));
     QVERIFY(QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 2)));
     QTRY_VERIFY(preamp->isEnabled() && untagged->isEnabled() && show->isEnabled());
+    QVERIFY(preampHelp->isEnabled());
+    QCOMPARE(preampHelpLabel->property("color").value<QColor>(), secondary);
     // From the keyboard, in 0.5 dB steps.
     preamp->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(prefs, Qt::Key_Up);
@@ -3374,8 +3389,8 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
              QStringLiteral("preventDisplaySleepInFullscreenCheckBox"),
              QStringLiteral("systemMediaControlsCheckBox")}},
         {3, {QStringLiteral("replayGainModeComboBox"), QStringLiteral("replayGainHelp"),
-             QStringLiteral("replayGainPreampSpinBox"), QStringLiteral("replayGainUntaggedSpinBox"),
-             QStringLiteral("replayGainTagsHelp"), QStringLiteral("replayGainShowComboBox")}},
+             QStringLiteral("replayGainPreampSpinBox"), QStringLiteral("replayGainPreampHelp"),
+             QStringLiteral("replayGainUntaggedSpinBox"), QStringLiteral("replayGainShowComboBox")}},
         {4, {QStringLiteral("lastFmScrobblingCheckBox")}},
     };
     for (const auto &[page, controls] : placement) {
@@ -3514,6 +3529,22 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
     QVERIFY(mediaHelp != nullptr);
     QVERIFY(gapIs(media, mediaHelp, 4));
     QVERIFY2(mediaHelp->width() <= 440.5, qPrintable(describeItem(mediaHelp)));
+
+    // Playback: the mode with where the gains come from, the gains, and
+    // where the applied gain shows, 16 px apart (the last stood 4 px under
+    // the gains, which read as one list with it).
+    dialog->setProperty("pageIndex", 3);
+    QQuickItem *showGain = nullptr;
+    QTRY_VERIFY((showGain = named("replayGainShowComboBox")) != nullptr);
+    QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 3)));
+    QQuickItem *gainsHelp = helpLabel("replayGainHelp");
+    QQuickItem *preampHelp = helpLabel("replayGainPreampHelp");
+    QVERIFY(gainsHelp != nullptr && preampHelp != nullptr);
+    QVERIFY(gapIs(named("replayGainModeComboBox"), gainsHelp, 4));
+    QVERIFY(gapIs(gainsHelp, named("replayGainPreampSpinBox"), 16));
+    QVERIFY(gapIs(named("replayGainPreampSpinBox"), preampHelp, 4));
+    QVERIFY(gapIs(preampHelp, named("replayGainUntaggedSpinBox"), 12));
+    QVERIFY(gapIs(named("replayGainUntaggedSpinBox"), showGain, 16));
     QVERIFY(reject(dialog));
 }
 
@@ -10963,7 +10994,7 @@ void UiDialogsTest::configureWidthsFollowTheFont() {
 
         // Playback's two combo boxes keep one width too (at 24 pt they were
         // some 206 and 302 px), and its help under the modes stays within
-        // three lines.
+        // two lines.
         QVERIFY(dialog->setProperty("pageIndex", 3));
         QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 3)));
         QQuickItem *mode = nullptr;
@@ -11012,7 +11043,7 @@ void UiDialogsTest::configureWidthsFollowTheFont() {
         QVERIFY(modeHelp != nullptr);
         QQuickItem *modeHelpLabel = itemsNamed(modeHelp, QStringLiteral("formHelpTextLabel")).value(0);
         QVERIFY(modeHelpLabel != nullptr);
-        QVERIFY2(modeHelpLabel->property("lineCount").toInt() <= 3, qPrintable(describeItem(modeHelpLabel)));
+        QVERIFY2(modeHelpLabel->property("lineCount").toInt() <= 2, qPrintable(describeItem(modeHelpLabel)));
 
         QObject *bridge = bridgeOf(main.window);
         QVERIFY(dialog->setProperty("pageIndex", 4));

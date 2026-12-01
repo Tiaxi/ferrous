@@ -7333,9 +7333,9 @@ _DIALOG_EXPECT = {
     "properties-library-folder": ("Properties for Fixtures", "Library folder"),
     "properties-long-path": ("Properties for Far Shore (Alternate Mix)", "Track"),
     "properties-long-path-end": ("Properties for Far Shore (Alternate Mix)", "Track gain:"),
-    "preferences-playback-off": ("Configure", "Track gain plays each track at a similar loudness"),
-    "preferences-playback-album": ("Configure", "Track gain plays each track at a similar loudness"),
-    "preferences-playback-mode-list": ("Configure", "Track gain plays each track at a similar loudness"),
+    "preferences-playback-off": ("Configure", "The gains come from tags in the files"),
+    "preferences-playback-album": ("Configure", "The gains come from tags in the files"),
+    "preferences-playback-mode-list": ("Configure", "The gains come from tags in the files"),
 }
 DIALOG_EXPECT = dict(_DIALOG_EXPECT, **{k + "-default-focus": v for k, v in _DIALOG_EXPECT.items()})
 # The core set, in order: about 20 images every reviewer views (their context holds no more). ("sheet", group,
