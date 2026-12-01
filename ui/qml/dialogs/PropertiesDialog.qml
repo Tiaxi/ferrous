@@ -261,6 +261,9 @@ Components.DialogWindow {
         return t > 0 ? I18n.i18nc("@info track or disc number of the album's", "%1 of %2", n, t) : String(n)
     }
 
+    // A peak, in the locale's figures as every number here, gains and
+    // sample rates too (FormatUtils with Qt.locale()): in a decimal-comma
+    // locale, "0,966797" stood under "+5.0 dB".
     function peakText(peak) {
         const value = Number(peak)
         return isFinite(value) ? value.toLocaleString(Qt.locale(), "f", 6) : ""
@@ -293,7 +296,7 @@ Components.DialogWindow {
                     { id: "length", label: I18n.i18nc("@label", "Length:"),
                       value: d.durationSecs ? root.formatDuration(d.durationSecs) : "" },
                     { id: "sampleRate", label: I18n.i18nc("@label", "Sample rate:"),
-                      value: FormatUtils.formatSampleRateText(d.sampleRateHz) },
+                      value: FormatUtils.formatSampleRateText(d.sampleRateHz, Qt.locale()) },
                     { id: "bitDepth", label: I18n.i18nc("@label", "Bit depth:"),
                       value: d.bitDepth ? I18n.i18nc("@info bit depth", "%1-bit", d.bitDepth) : "" },
                     { id: "channels", label: I18n.i18nc("@label", "Channels:"), value: root.channelsText(d.channels) },
@@ -325,11 +328,11 @@ Components.DialogWindow {
             const g = d.replayGain || {}
             const gainRows = root.rows([
                 { id: "trackGain", label: I18n.i18nc("@label", "Track gain:"),
-                  value: g.trackGain !== undefined && g.trackGain !== null ? FormatUtils.formatGainDb(g.trackGain) : "" },
+                  value: g.trackGain !== undefined && g.trackGain !== null ? FormatUtils.formatGainDb(g.trackGain, Qt.locale()) : "" },
                 { id: "trackPeak", label: I18n.i18nc("@label", "Track peak:"),
                   value: g.trackPeak !== undefined && g.trackPeak !== null ? root.peakText(g.trackPeak) : "" },
                 { id: "albumGain", label: I18n.i18nc("@label", "Album gain:"),
-                  value: g.albumGain !== undefined && g.albumGain !== null ? FormatUtils.formatGainDb(g.albumGain) : "" },
+                  value: g.albumGain !== undefined && g.albumGain !== null ? FormatUtils.formatGainDb(g.albumGain, Qt.locale()) : "" },
                 { id: "albumPeak", label: I18n.i18nc("@label", "Album peak:"),
                   value: g.albumPeak !== undefined && g.albumPeak !== null ? root.peakText(g.albumPeak) : "" }
             ])
@@ -444,7 +447,7 @@ Components.DialogWindow {
                 if (isFinite(bitDepth) && bitDepth > 0) {
                     parts.push(I18n.i18nc("@info bit depth", "%1-bit", Math.round(bitDepth)))
                 }
-                const sampleRate = FormatUtils.formatSampleRateText(format.sampleRateHz)
+                const sampleRate = FormatUtils.formatSampleRateText(format.sampleRateHz, Qt.locale())
                 if (sampleRate.length > 0) {
                     parts.push(sampleRate)
                 }
@@ -462,18 +465,19 @@ Components.DialogWindow {
             const read = d.formats.reduce(function(sum, format) { return sum + (Number(format.tracks) || 0) }, 0)
             // How many tracks have one in their tags, which the value says:
             // a bare "0 of 4 tracks" under "Album gain:" read as a gain of
-            // 0. Of the files that could be read: one that could not may
-            // have a gain or not.
+            // 0, and "Tagged on 0 of 4 tracks" as tags put on a track. Of
+            // the files that could be read: one that could not may have a
+            // gain or not.
             const someUnread = (Number(d.unreadableCount) || 0) > 0
             formatRows.push({ id: "albumGain", label: I18n.i18nc("@label", "Album gain:"),
                 value: read === 0 ? ""
                     : someUnread ? I18n.i18ncp("@info how many of the readable tracks have an album gain tag, %2 of %1",
-                        "Tagged on %2 of %1 readable track", "Tagged on %2 of %1 readable tracks", read, gained)
+                        "%2 of %1 readable track tagged", "%2 of %1 readable tracks tagged", read, gained)
                     : gained === read && read > 1
-                        ? I18n.i18ncp("@info every one of the tracks has an album gain tag", "Tagged on all %1 track",
-                            "Tagged on all %1 tracks", read)
+                        ? I18n.i18ncp("@info every one of the tracks has an album gain tag", "All %1 track tagged",
+                            "All %1 tracks tagged", read)
                     : I18n.i18ncp("@info how many of the tracks have an album gain tag, %2 of %1",
-                        "Tagged on %2 of %1 track", "Tagged on %2 of %1 tracks", read, gained) })
+                        "%2 of %1 track tagged", "%2 of %1 tracks tagged", read, gained) })
             out.push({ id: "formats", title: I18n.i18nc("@title:group", "Files"), rows: root.rows(formatRows) })
         }
 
@@ -615,10 +619,15 @@ Components.DialogWindow {
         anchors.fill: parent
         // The room for it, down to the rule over the buttons.
         readonly property real room: propertiesScroll.height
-        // The content's room at its end, from the rule, and the least room
-        // between the rule and the last row the view opens on: the inset
-        // the buttons have under the rule.
+        // The content's room at its end, from the rule: the inset the
+        // buttons have under the rule.
         readonly property real endRoom: root.contentPadding
+        // The least room between the rule and the last row the view opens
+        // on: a row's spacing. The end's room hid a row that fitted over
+        // the rule (Album peak with the default font, Track at 24 pt) and
+        // left a band as tall as a row bare over it, ending a group there
+        // as if it were whole.
+        readonly property real openingRoom: root.rowSpacing
         // Whether the rows run on below the rule, as laid out (a layout's
         // implicit height, read here, laid it out again within this).
         readonly property bool overflows: propertiesContent.y + propertiesContent.height > propertiesScroll.room
@@ -628,11 +637,11 @@ Components.DialogWindow {
         // sections over it, or on a tag's row cut through its letters, or
         // on a row whole but on the rule. While the window has that
         // height, the view opens instead ending over the first row that
-        // would come nearer the rule than its end's room, or the heading
+        // would come nearer the rule than its opening room, or the heading
         // over it with its first row, so it opens on whole rows clear of
         // the rule; this much shorter.
         readonly property real openingCut: root.atOpeningSize && propertiesScroll.overflows
-            ? propertiesScroll.room - propertiesScroll.wholeRowsHeight(propertiesScroll.room - propertiesScroll.endRoom)
+            ? propertiesScroll.room - propertiesScroll.wholeRowsHeight(propertiesScroll.room - propertiesScroll.openingRoom)
             : 0
         // How much of the view's height shows the content: as it scrolls
         // down, it ends as much lower, or faster where the content runs on
@@ -863,6 +872,7 @@ Components.DialogWindow {
                                 spacing: root.labelSpacing
 
                                 Label {
+                                    id: rowLabel
                                     objectName: "propertiesRowLabel"
                                     visible: !propertyRow.note
                                     Layout.preferredWidth: labelColumn.width
@@ -883,35 +893,70 @@ Components.DialogWindow {
                                 // A path that wraps shows where its names start
                                 // (BreakableText.structuredPath): lines of whole
                                 // folders, a folder wider than a line on lines of
-                                // its own, and the file's name on a line of its
-                                // own at the values' edge. Qt's line breaking
-                                // alone broke inside a file's name ("…/01 -"
-                                // then "Moth Copper.flac"), and ran one folder's
-                                // tail and the next onto a line. The
-                                // value is not selectable, so the characters
-                                // that shape its lines are copied nowhere; the
-                                // accessible name is the path as it is. Under
-                                // it, what the dialog says of it, if anything.
+                                // its own, its further lines a little in, and the
+                                // file's name on a line of its own at the values'
+                                // edge. Qt's line breaking alone broke inside a
+                                // file's name ("…/01 -" then "Moth Copper.flac"),
+                                // and ran one folder's tail and the next onto a
+                                // line; a wrapped folder's tail at the values'
+                                // edge read as a folder of its own. The value is
+                                // not selectable, so the characters that shape
+                                // its lines are copied nowhere; the accessible
+                                // name is the path as it is. Under it, what the
+                                // dialog says of it, if anything.
                                 ColumnLayout {
                                     visible: propertyRow.modelData.path !== undefined
                                     Layout.fillWidth: true
                                     spacing: 0
-                                    Label {
+                                    ColumnLayout {
                                         id: propertiesPath
                                         objectName: "propertiesPath"
                                         readonly property string path: propertyRow.modelData.path !== undefined
                                             ? propertyRow.valueText : ""
+                                        // How far in a wrapped name's further
+                                        // lines start: two of the font's
+                                        // characters.
+                                        readonly property real indent: Math.round(2 * pathMetrics.averageCharacterWidth)
                                         Layout.fillWidth: true
-                                        text: BreakableText.structuredPath(propertiesPath.path, propertiesPath.width,
-                                            function(text) { return pathMetrics.advanceWidth(text) })
-                                        textFormat: Text.PlainText
-                                        wrapMode: Text.Wrap
-                                        color: root.uiPalette.text
+                                        spacing: 0
+                                        Accessible.role: Accessible.StaticText
                                         Accessible.name: propertiesPath.path
 
                                         FontMetrics {
                                             id: pathMetrics
-                                            font: propertiesPath.font
+                                            font: rowLabel.font
+                                        }
+
+                                        Repeater {
+                                            model: propertyRow.modelData.path === undefined ? []
+                                                : BreakableText.structuredPath(propertiesPath.path, propertiesPath.width,
+                                                    function(text) { return pathMetrics.advanceWidth(text) },
+                                                    propertiesPath.indent)
+
+                                            delegate: Label {
+                                                id: pathLine
+                                                required property var modelData
+                                                objectName: "propertiesPathLine"
+                                                // On the side the line starts.
+                                                readonly property real indent: pathLine.modelData.continuation
+                                                    ? propertiesPath.indent : 0
+                                                readonly property bool fromRight:
+                                                    pathLine.effectiveHorizontalAlignment === Text.AlignRight
+                                                Layout.fillWidth: true
+                                                // Every line from the values'
+                                                // edge, whatever the style: by
+                                                // its own text, a line of a
+                                                // right-to-left name would
+                                                // stand at the far edge.
+                                                horizontalAlignment: Text.AlignLeft
+                                                leftPadding: pathLine.fromRight ? 0 : pathLine.indent
+                                                rightPadding: pathLine.fromRight ? pathLine.indent : 0
+                                                text: pathLine.modelData.text
+                                                textFormat: Text.PlainText
+                                                wrapMode: Text.Wrap
+                                                color: root.uiPalette.text
+                                                Accessible.ignored: true
+                                            }
                                         }
                                     }
                                     Label {

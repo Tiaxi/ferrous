@@ -713,6 +713,7 @@ private slots:
     void drawsOffscreenUnlessAPlatformIsChosen();
     void propertiesShowsATracksFileAudioTagsAndPlace();
     void propertiesSaysWhyAFileCouldNotBeRead();
+    void propertiesWritesEveryFigureWithTheLocalesSeparator();
     void propertiesSaysWhatAFileLacksUnderItsHeading();
     void propertiesSumsUpEachKindOfSet();
     void propertiesDropsTheAnswerToAnOlderRequest();
@@ -1086,7 +1087,8 @@ void UiDialogsTest::propertiesShowsATracksFileAudioTagsAndPlace() {
     QVERIFY(!rowValue(dialog, QStringLiteral("file"), QStringLiteral("modified")).isEmpty());
     QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("format")), QStringLiteral("FLAC"));
     QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("length")), QStringLiteral("3:25"));
-    QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("sampleRate")), QStringLiteral("44.1 kHz"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("sampleRate")),
+             QStringLiteral("%1 kHz").arg(locale.toString(44.1, 'f', 1)));
     QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("bitDepth")), QStringLiteral("16-bit"));
     QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("channels")), QStringLiteral("Stereo"));
     QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("bitrate")), QStringLiteral("900 kbps"));
@@ -1094,7 +1096,8 @@ void UiDialogsTest::propertiesShowsATracksFileAudioTagsAndPlace() {
     QCOMPARE(rowValue(dialog, QStringLiteral("tags"), QStringLiteral("trackNumber")), QStringLiteral("3 of 9"));
     // Tags the file lacks are left out.
     QVERIFY(rowValues(dialog, QStringLiteral("tags"), QStringLiteral("composer")).isEmpty());
-    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackGain")), QStringLiteral("−6.5 dB"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackGain")),
+             QStringLiteral("−%1 dB").arg(locale.toString(6.5, 'f', 1)));
     QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackPeak")), locale.toString(0.988, 'f', 6));
     QVERIFY(rowValues(dialog, QStringLiteral("replayGain"), QStringLiteral("albumGain")).isEmpty());
     QCOMPARE(rowValue(dialog, QStringLiteral("art"), QStringLiteral("embeddedArt")), QStringLiteral("1"));
@@ -1184,6 +1187,57 @@ void UiDialogsTest::propertiesSaysWhyAFileCouldNotBeRead() {
     QTRY_VERIFY((failure = visibleNamed(windowOf(dialog), QStringLiteral("propertiesFailure"))) != nullptr);
     QCOMPARE(failure->property("message").toString(), QStringLiteral("The details couldn\u2019t be read."));
     QVERIFY(closeProperties(main));
+}
+
+// Properties writes every figure with the locale's decimal separator: in
+// a decimal-comma locale a peak showed "0,988000" under a gain's "−6.5 dB"
+// and beside a sample rate's "44.1 kHz". The main window's readouts, the
+// status bar's among them, keep the dot of the meters' and the waveform's.
+void UiDialogsTest::propertiesWritesEveryFigureWithTheLocalesSeparator() {
+    const QLocale given;
+    QLocale::setDefault(QLocale(QLocale::Finnish, QLocale::Finland));
+    const auto restore = qScopeGuard([given] { QLocale::setDefault(given); });
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QByteArray track = trackPropertiesJson();
+    track.replace(R"("albumGain":null,"albumPeak":null)", R"("albumGain":5,"albumPeak":0.5)");
+    answerProperties(main, track);
+    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
+    QVERIFY(dialog != nullptr);
+    QCOMPARE(rowValue(dialog, QStringLiteral("audio"), QStringLiteral("sampleRate")), QStringLiteral("44,1 kHz"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackGain")), QStringLiteral("−6,5 dB"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("trackPeak")), QStringLiteral("0,988000"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("albumGain")), QStringLiteral("+5,0 dB"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("replayGain"), QStringLiteral("albumPeak")), QStringLiteral("0,500000"));
+    QVERIFY(closeProperties(main));
+
+    // An album's formats too.
+    answerProperties(main, QByteArrayLiteral(
+        R"j({"kind":"set","trackCount":2,"artistCount":1,"albumCount":1,"durationSecs":150,"tracksWithoutDuration":0,)j"
+        R"j("sizeBytes":6000,"outsideLibrary":0,"folders":["/fixture/music/A/One"],"folderCount":1,)j"
+        R"j("firstYear":null,"lastYear":null,"unreadable":[],"unreadableCount":0,"roots":[],"tracksWithAlbumGain":2,)j"
+        R"j("formats":[{"format":"FLAC","sampleRateHz":44100,"bitDepth":16,"tracks":2}]})j"));
+    QVariantMap album{{QStringLiteral("subject"), QStringLiteral("album")}, {QStringLiteral("title"), QStringLiteral("One")},
+                      {QStringLiteral("items"),
+                       QVariantList{QVariantMap{{QStringLiteral("kind"), QStringLiteral("row")}, {QStringLiteral("key"), QStringLiteral("0")}}}}};
+    QVERIFY((dialog = openProperties(main, album)) != nullptr);
+    QCOMPARE(rowValues(dialog, QStringLiteral("formats"), QStringLiteral("format")),
+             QStringList{QStringLiteral("FLAC, 16-bit, 44,1 kHz")});
+    QVERIFY(closeProperties(main));
+
+    // Without a locale, as the status bar and Configure ask, the dot.
+    QQmlComponent component(&main.engine);
+    component.setData(QByteArrayLiteral(
+        "import QtQml\n"
+        "import \"FormatUtils.js\" as FormatUtils\n"
+        "QtObject {\n"
+        "    property string gain: FormatUtils.formatGainDb(-6.5)\n"
+        "    property string rate: FormatUtils.formatSampleRateText(44100)\n"
+        "}\n"), QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/logic/FormatUtilsTest.qml")));
+    std::unique_ptr<QObject> helper(component.create());
+    QVERIFY2(helper != nullptr, qPrintable(component.errorString()));
+    QCOMPARE(helper->property("gain").toString(), QStringLiteral("−6.5 dB"));
+    QCOMPARE(helper->property("rate").toString(), QStringLiteral("44.1 kHz"));
 }
 
 // What a file lacks, its tags, its ReplayGain tags or pictures, is said in
@@ -1279,23 +1333,23 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
     // Each format a list with one separator, and its tracks beside the
     // other format's.
     QCOMPARE(rowValues(dialog, QStringLiteral("formats"), QStringLiteral("format")),
-             (QStringList{QStringLiteral("FLAC, 16-bit, 44.1 kHz (2 tracks)"),
+             (QStringList{QStringLiteral("FLAC, 16-bit, %1 kHz (2 tracks)").arg(QLocale().toString(44.1, 'f', 1)),
                           QStringLiteral("WAV, 16-bit, 1 kHz (1 track)")}));
     QCOMPARE(rowLabel(dialog, QStringLiteral("formats"), QStringLiteral("format")), QStringLiteral("Formats:"));
     // A count of the tracks read that have one in their tags, which it
     // says ("0 of 3 tracks" under "Album gain:" read as a gain of 0): the
     // one that could not be read may have one.
     QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")),
-             QStringLiteral("Tagged on 2 of 3 readable tracks"));
+             QStringLiteral("2 of 3 readable tracks tagged"));
     QCOMPARE(rowValue(dialog, QStringLiteral("unreadable"), QStringLiteral("unreadable")),
              QStringLiteral("/fixture/music/A/One/x.flac"));
     QVERIFY(closeProperties(main));
 
     // One format, whose tracks are the album's, which Tracks counts; and
     // the album gain's count, of none, of all and of some.
-    for (const auto &[gained, expected] : {std::pair{0, QStringLiteral("Tagged on 0 of 3 tracks")},
-                                           std::pair{3, QStringLiteral("Tagged on all 3 tracks")},
-                                           std::pair{1, QStringLiteral("Tagged on 1 of 3 tracks")}}) {
+    for (const auto &[gained, expected] : {std::pair{0, QStringLiteral("0 of 3 tracks tagged")},
+                                           std::pair{3, QStringLiteral("All 3 tracks tagged")},
+                                           std::pair{1, QStringLiteral("1 of 3 tracks tagged")}}) {
         answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals + QByteArrayLiteral(
             R"j(,"formats":[{"format":"FLAC","sampleRateHz":48000,"bitDepth":24,"tracks":3}],"roots":[],)j"
             R"j("tracksWithAlbumGain":)j") + QByteArray::number(gained) + QByteArrayLiteral("}"));
@@ -1310,7 +1364,7 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
         R"j(,"formats":[{"format":"FLAC","sampleRateHz":48000,"bitDepth":24,"tracks":1}],"roots":[],)j"
         R"j("tracksWithAlbumGain":1})j"));
     QVERIFY((dialog = openProperties(main, request(QStringLiteral("album"), QStringLiteral("One"), 1))) != nullptr);
-    QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")), QStringLiteral("Tagged on 1 of 1 track"));
+    QCOMPARE(rowValue(dialog, QStringLiteral("formats"), QStringLiteral("albumGain")), QStringLiteral("1 of 1 track tagged"));
     QVERIFY(closeProperties(main));
 
     answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + totals
@@ -1473,14 +1527,66 @@ QString withoutLineShaping(QString text) {
         .replace(QChar(0x00a0), QLatin1Char(' '));
 }
 
-// The lines of `label`, as laidOutLines(), without the characters that only
-// shape them.
-QStringList plainLines(QQuickItem *label) {
-    QStringList lines = laidOutLines(label);
-    for (QString &line : lines) {
-        line = withoutLineShaping(line);
+// The labels of the lines of `path`, a path that Properties shows, from
+// the top: each line a label, which starts in from the values' edge where
+// it continues a name too wide for a line.
+QList<QQuickItem *> pathLineLabels(QQuickItem *path) {
+    QList<QQuickItem *> labels;
+    for (QQuickItem *child : path->childItems()) {
+        if (child->isVisible() && child->objectName() == QStringLiteral("propertiesPathLine")) {
+            labels << child;
+        }
+    }
+    std::sort(labels.begin(), labels.end(), [](QQuickItem *a, QQuickItem *b) { return a->y() < b->y(); });
+    return labels;
+}
+
+// A line of a path as Qt lays it out, without the characters that only
+// shape it, and how far in from the values' edge it starts.
+struct PathLine {
+    QString text;
+    qreal indent;
+};
+
+QList<PathLine> pathLines(QQuickItem *path) {
+    QList<PathLine> lines;
+    for (QQuickItem *label : pathLineLabels(path)) {
+        const qreal indent = label->property("leftPadding").toReal() + label->property("rightPadding").toReal();
+        for (const QString &line : laidOutLines(label)) {
+            lines << PathLine{withoutLineShaping(line), indent};
+        }
     }
     return lines;
+}
+
+// The lines of `path`, as pathLines(), without their indents.
+QStringList plainLines(QQuickItem *path) {
+    QStringList lines;
+    for (const PathLine &line : pathLines(path)) {
+        lines << line.text;
+    }
+    return lines;
+}
+
+// How many lines `path` shows, as its labels count them.
+int pathLineCount(QQuickItem *path) {
+    int count = 0;
+    for (QQuickItem *label : pathLineLabels(path)) {
+        count += label->property("lineCount").toInt();
+    }
+    return count;
+}
+
+// Whether `path` shows each of its lines whole, none cut or elided, and
+// has the room for them all.
+bool pathFitsWhole(QQuickItem *path) {
+    const QList<QQuickItem *> labels = pathLineLabels(path);
+    return !labels.isEmpty() && path->implicitHeight() <= path->height() + 0.5
+        && std::all_of(labels.cbegin(), labels.cend(), [](QQuickItem *label) {
+               return !label->property("truncated").toBool() && label->property("elide").toInt() == Qt::ElideNone
+                   && label->property("wrapMode").toInt() == QTextOption::WrapAtWordBoundaryOrAnywhere
+                   && label->implicitHeight() <= label->height() + 0.5;
+           });
 }
 
 // A path too long for one line of the dialog at its narrowest.
@@ -1514,7 +1620,7 @@ QList<QQuickItem *> shownPaths(QQuickWindow *window) {
 // "Outtakes Kept…", never "…/Even Keel/O" and "uttakes Kept…".
 bool breaksBetweenNames(QQuickItem *path) {
     const QStringList lines = plainLines(path);
-    return lines.size() == path->property("lineCount").toInt()
+    return lines.size() == pathLineCount(path)
         && std::all_of(lines.cbegin(), std::prev(lines.cend()), [](const QString &line) {
                return line.endsWith(QLatin1Char(' ')) || line.endsWith(QLatin1Char('/'));
            });
@@ -1524,20 +1630,21 @@ bool breaksBetweenNames(QQuickItem *path) {
 // and gives it as it is to assistive technology.
 bool showsWholeOnLines(QQuickItem *path, const QString &text) {
     QAccessibleInterface *accessible = QAccessible::queryAccessibleInterface(path);
-    return withoutLineShaping(path->property("text").toString()) == text && accessible != nullptr
-        && accessible->text(QAccessible::Name) == text && !path->property("truncated").toBool()
-        && path->property("elide").toInt() == Qt::ElideNone
-        && path->property("wrapMode").toInt() == QTextOption::WrapAtWordBoundaryOrAnywhere
-        && path->property("lineCount").toInt() > 1 && path->implicitHeight() <= path->height() + 0.5
+    return plainLines(path).join(QString()) == text && accessible != nullptr
+        && accessible->text(QAccessible::Name) == text && pathFitsWhole(path) && pathLineCount(path) > 1
         && breaksBetweenNames(path);
 }
 
-// What `path` shows, line by line, for a failure's message.
+// What `path` shows, line by line, each after how far in it starts, for a
+// failure's message.
 QString shownLines(QQuickItem *path) {
-    return QStringLiteral("%1 on %2 lines (%3), %4 tall of %5")
-        .arg(path->property("text").toString())
-        .arg(path->property("lineCount").toInt())
-        .arg(plainLines(path).join(QLatin1Char('|')))
+    QStringList lines;
+    for (const PathLine &line : pathLines(path)) {
+        lines << (line.indent > 0 ? QStringLiteral("[%1]").arg(line.indent) : QString()) + line.text;
+    }
+    return QStringLiteral("%1 lines (%2), %3 tall of %4")
+        .arg(pathLineCount(path))
+        .arg(lines.join(QLatin1Char('|')))
         .arg(path->height())
         .arg(path->implicitHeight());
 }
@@ -1647,8 +1754,8 @@ QtObject {
     paths = shownPaths(dialogWindow);
     QCOMPARE(paths.size(), 2);
     QTRY_VERIFY(showsWholeOnLines(paths[0], folder));
-    QCOMPARE(withoutLineShaping(paths[1]->property("text").toString()), QStringLiteral("/fixture/more"));
-    QCOMPARE(paths[1]->property("lineCount").toInt(), 1);
+    QCOMPARE(plainLines(paths[1]), QStringList{QStringLiteral("/fixture/more")});
+    QCOMPARE(pathLineCount(paths[1]), 1);
     QVERIFY(closeProperties(main));
 
     // Nor has an error.
@@ -1697,12 +1804,38 @@ void UiDialogsTest::propertiesBreaksAPathOnlyBetweenNames() {
     // shows whole, within the label's width.
     const QString overlong = QStringLiteral("/fixture/music/") + QString(160, QLatin1Char('x')) + QStringLiteral(".flac");
     QVERIFY((location = showPath(overlong)) != nullptr);
-    QTRY_VERIFY2(location->property("lineCount").toInt() > 2 && plainLines(location).join(QString()) == overlong,
+    QTRY_VERIFY2(pathLineCount(location) > 2 && plainLines(location).join(QString()) == overlong,
                  qPrintable(shownLines(location)));
-    QCOMPARE(laidOutLines(location).size(), location->property("lineCount").toInt());
-    QVERIFY(!location->property("truncated").toBool());
-    QVERIFY2(location->property("contentWidth").toReal() <= location->width() + 0.5, qPrintable(shownLines(location)));
-    QVERIFY(location->implicitHeight() <= location->height() + 0.5);
+    QVERIFY2(pathFitsWhole(location), qPrintable(shownLines(location)));
+    for (QQuickItem *line : pathLineLabels(location)) {
+        QCOMPARE(laidOutLines(line).size(), line->property("lineCount").toInt());
+        QVERIFY2(line->property("contentWidth").toReal()
+                     <= line->width() - line->property("leftPadding").toReal() - line->property("rightPadding").toReal() + 0.5,
+                 qPrintable(shownLines(location)));
+    }
+    QVERIFY(closeProperties(main));
+
+    // A name in a right-to-left script starts its lines at the values'
+    // edge too, its further lines indented from it, as every line of the
+    // path does, not at the far edge as its own text would put it.
+    const QString hebrew = QStringLiteral("\u05e9\u05d9\u05e8\u05d9\u05dd \u05d9\u05e9\u05e0\u05d9\u05dd ");
+    const QString mixed = QStringLiteral("/fixture/music/") + hebrew.repeated(8) + QStringLiteral("/01 Song.flac");
+    QVERIFY((location = showPath(mixed)) != nullptr);
+    QTRY_VERIFY2(pathLineCount(location) > 2 && plainLines(location).join(QString()) == mixed,
+                 qPrintable(shownLines(location)));
+    const QList<QQuickItem *> mixedLines = pathLineLabels(location);
+    for (qsizetype i = 0; i < mixedLines.size(); ++i) {
+        QQuickItem *line = mixedLines.at(i);
+        const QString at = QStringLiteral("line %1 of %2").arg(i + 1).arg(shownLines(location));
+        QVERIFY2(line->property("effectiveHorizontalAlignment").toInt() == Qt::AlignLeft, qPrintable(at));
+        QVERIFY2(qAbs(sceneRect(line).left() - sceneRect(location).left()) <= 0.5, qPrintable(at));
+        QVERIFY2(line->property("contentWidth").toReal()
+                     <= line->width() - line->property("leftPadding").toReal() + 0.5,
+                 qPrintable(at));
+    }
+    QVERIFY2(std::any_of(mixedLines.cbegin(), mixedLines.cend(),
+                         [](QQuickItem *line) { return line->property("leftPadding").toReal() > 0; }),
+             qPrintable(shownLines(location)));
     QVERIFY(closeProperties(main));
 
     // A file's name that fits on a line keeps to one, after its folder's
@@ -1727,20 +1860,27 @@ void UiDialogsTest::propertiesShowsWhereAPathsNamesStart_data() {
 
 namespace {
 
-// How `label` shows `path` against where its names start, empty if as it
-// should: a path that fits on a line on one; otherwise every line starts
-// where a name does, or inside a name wider than the label, after which the
-// next name starts a line, and the file's name, the last, starts a line.
+// How `label`, a shown path, shows `path` against where its names start,
+// empty if as it should: a path that fits on a line on one; otherwise every
+// line starts where a name does, at the values' edge, or inside a name
+// wider than the label, two of the font's average characters in, after
+// which the next name starts a line, and the file's name, the last, starts
+// a line.
 QString pathStructureFault(QQuickItem *label, const QString &path) {
+    const QList<PathLine> shown = pathLines(label);
     const QStringList lines = plainLines(label);
+    const QString described = shownLines(label);
     if (lines.join(QString()) != path) {
-        return QStringLiteral("shows %1").arg(lines.join(QLatin1Char('|')));
+        return QStringLiteral("shows %1").arg(described);
     }
-    const QFontMetricsF metrics(qvariant_cast<QFont>(label->property("font")));
+    const QList<QQuickItem *> lineLabels = pathLineLabels(label);
+    const QFontMetricsF metrics(qvariant_cast<QFont>(lineLabels.constFirst()->property("font")));
     const qreal width = label->width();
     if (metrics.horizontalAdvance(path) <= width - 1) {
-        return lines.size() == 1 ? QString() : QStringLiteral("fits on a line, but shows %1").arg(lines.join(QLatin1Char('|')));
+        return lines.size() == 1 && shown.constFirst().indent == 0
+            ? QString() : QStringLiteral("fits on a line, but shows %1").arg(described);
     }
+    const qreal indent = qRound(2 * metrics.averageCharWidth());
     QList<qsizetype> lineStarts;
     qsizetype at = 0;
     for (const QString &line : lines) {
@@ -1762,11 +1902,21 @@ QString pathStructureFault(QQuickItem *label, const QString &path) {
         start += shown.size();
     }
     QString fault;
-    for (const qsizetype lineStart : std::as_const(lineStarts)) {
+    for (qsizetype l = 0; l < lineStarts.size(); ++l) {
+        const qsizetype lineStart = lineStarts.at(l);
+        bool continues = false;
         for (const Name &name : std::as_const(names)) {
-            if (lineStart > name.start && lineStart < name.end && !name.overlong) {
-                fault += QStringLiteral("a line starts inside %1; ").arg(path.mid(name.start, name.end - name.start));
+            if (lineStart > name.start && lineStart < name.end) {
+                continues = true;
+                if (!name.overlong) {
+                    fault += QStringLiteral("a line starts inside %1; ").arg(path.mid(name.start, name.end - name.start));
+                }
             }
+        }
+        // A name's further line a little in, so it doesn't read as a
+        // folder of its own; a name's start at the values' edge.
+        if (qAbs(shown.at(l).indent - (continues ? indent : 0)) > 0.5) {
+            fault += QStringLiteral("%1 starts %2 px in; ").arg(lines.at(l)).arg(shown.at(l).indent);
         }
     }
     for (qsizetype i = 1; i < names.size(); ++i) {
@@ -1774,17 +1924,18 @@ QString pathStructureFault(QQuickItem *label, const QString &path) {
             fault += QStringLiteral("%1 does not start a line; ").arg(path.mid(names[i].start, names[i].end - names[i].start));
         }
     }
-    return fault.isEmpty() ? QString() : fault + QStringLiteral("shows %1").arg(lines.join(QLatin1Char('|')));
+    return fault.isEmpty() ? QString() : fault + QStringLiteral("shows %1").arg(described);
 }
 
 } // namespace
 
 // Where a path wraps, its lines show where its names start: whole folders
-// on each line, a folder wider than a line on lines of its own with the
-// next folder on a fresh line, and the file's name on a line of its own at
-// the values' edge (Qt's wrapping ran a folder's tail and the next folder
-// onto a line, and started the file's name halfway along the last). A path
-// that fits stays on one line. The library folder's path shows the same,
+// on each line, a folder wider than a line on lines of its own, its further
+// lines two characters in (at the values' edge, "Considerably Long Name/"
+// read as a folder of its own), with the next folder on a fresh line, and
+// the file's name on a line of its own at the values' edge (Qt's wrapping
+// ran a folder's tail and the next folder onto a line, and started the
+// file's name halfway along the last). A path that fits stays on one line. The library folder's path shows the same,
 // and assistive technology reads each as it is.
 void UiDialogsTest::propertiesShowsWhereAPathsNamesStart() {
     QFETCH(qreal, pointSize);
@@ -1801,6 +1952,7 @@ void UiDialogsTest::propertiesShowsWhereAPathsNamesStart() {
     const QString numbered = QStringLiteral("/fixture/music/Lumen Drift/2006 - Afterimage/01 - Moth Copper.flac");
     int wrapped = 0;
     int single = 0;
+    int continued = 0;
     const QString fitting = QStringLiteral("/fixture/music/Song.flac");
     for (const QString &path : {longPath, numbered, fitting}) {
         for (const bool narrow : {false, true}) {
@@ -1826,15 +1978,19 @@ void UiDialogsTest::propertiesShowsWhereAPathsNamesStart() {
                 QTRY_VERIFY2(pathStructureFault(label, text).isEmpty(),
                              qPrintable(where + pathStructureFault(label, text)));
                 QCOMPARE(QAccessible::queryAccessibleInterface(label)->text(QAccessible::Name), text);
-                QVERIFY2(!label->property("truncated").toBool() && label->implicitHeight() <= label->height() + 0.5,
-                         qPrintable(where + shownLines(label)));
-                (label->property("lineCount").toInt() > 1 ? wrapped : single) += 1;
+                QVERIFY2(pathFitsWhole(label), qPrintable(where + shownLines(label)));
+                (pathLineCount(label) > 1 ? wrapped : single) += 1;
+                for (const PathLine &line : pathLines(label)) {
+                    continued += line.indent > 0 ? 1 : 0;
+                }
             }
             QVERIFY(closeProperties(main));
         }
     }
-    // Both kinds of path showed.
-    QVERIFY2(wrapped > 0 && single > 0, qPrintable(QStringLiteral("%1 wrapped, %2 on one line").arg(wrapped).arg(single)));
+    // Both kinds of path showed, and a name too wide for a line.
+    QVERIFY2(wrapped > 0 && single > 0 && continued > 0,
+             qPrintable(QStringLiteral("%1 wrapped, %2 on one line, %3 lines continuing a name")
+                            .arg(wrapped).arg(single).arg(continued)));
 }
 
 // While a track's Properties runs on below the window's bottom, a rule as
@@ -2170,12 +2326,15 @@ void UiDialogsTest::propertiesOpensOnWholeRows_data() {
 
 namespace {
 
-// What of Properties' content its view cuts at its bottom as it shows: a
-// heading or a row the bottom runs through, or a heading that shows with
-// none of its rows; empty if none.
+// What of Properties' content its view cuts at its bottom as it opens: a
+// heading or a row the bottom runs through, a heading that shows with none
+// of its rows, or a row left out that would fit over the rule with the
+// opening's room, a row's spacing (Album peak, which fitted with 8 px to
+// spare, was left out for the end's 18); empty if none.
 QString propertiesFoldFault(QQuickItem *scroll) {
-    const qreal bottom = sceneRect(qvariant_cast<QQuickItem *>(scroll->property("contentItem"))).top()
-        + scroll->property("shownHeight").toReal();
+    const qreal top = sceneRect(qvariant_cast<QQuickItem *>(scroll->property("contentItem"))).top();
+    const qreal bottom = top + scroll->property("shownHeight").toReal();
+    const qreal fits = top + scroll->property("room").toReal() - scroll->property("openingRoom").toReal();
     const auto cut = [bottom](QQuickItem *item) {
         const QRectF rect = sceneRect(item);
         return rect.top() < bottom - 0.5 && rect.bottom() > bottom + 0.5;
@@ -2215,6 +2374,10 @@ QString propertiesFoldFault(QQuickItem *scroll) {
             if (cut(row)) {
                 fault += QStringLiteral("%1's %2 is cut; ").arg(title, row->objectName());
             }
+            if (sceneRect(row).top() >= bottom - 0.5 && sceneRect(row).bottom() <= fits - 0.5) {
+                fault += QStringLiteral("%1's %2 is left out, though it ends at %3, over %4; ")
+                             .arg(title, row->objectName()).arg(sceneRect(row).bottom()).arg(fits);
+            }
         }
     }
     return fault;
@@ -2225,10 +2388,12 @@ QString propertiesFoldFault(QQuickItem *scroll) {
 // Properties opens on whole rows. The window opens at its kind's height,
 // before the details are read, and keeps it as they show; where that
 // height ends inside a heading or a row, or nearer the rule over the
-// buttons than the inset under it, the view ends over it, and over a
+// buttons than a row's spacing, the view ends over it, and over a
 // heading whose first row it would leave out (at 24 pt a track opened on
 // ReplayGain's heading cut through its letters, alone over the rule, on a
-// tag's row cut through, or on a whole row 1 px over the rule). A height
+// tag's row cut through, or on a whole row 1 px over the rule); a row that
+// fits shows (one that fitted with 8 px to spare was left out for the
+// buttons' inset, a bare band as tall as a row over the rule). A height
 // the user gives it, the view fills. Whatever the view shows, it spans the
 // window from its top to the rule, and so does its scroll bar, with the
 // content inset inside it and clear of the scroll bar (the view inset from
@@ -2296,8 +2461,11 @@ void UiDialogsTest::propertiesOpensOnWholeRows() {
                          && qAbs(sceneRect(bar).bottom() - sceneRect(line).top()) <= 0.5,
                      qPrintable(where + edges));
             QVERIFY2(sceneRect(bar).left() - sceneRect(content).right() >= inset - 0.5, qPrintable(where + edges));
-            // The rows it opens on keep the inset from the rule.
-            QVERIFY2(sceneRect(view).top() + shown() <= sceneRect(line).top() - inset + 0.5, qPrintable(where + edges));
+            // The rows it opens on keep a row's spacing from the rule.
+            QCOMPARE(scroll->property("openingRoom").toReal(), dialog->property("rowSpacing").toReal());
+            QVERIFY2(sceneRect(view).top() + shown()
+                         <= sceneRect(line).top() - dialog->property("rowSpacing").toReal() + 0.5,
+                     qPrintable(where + edges));
         }
         if (shown() < room - 0.5) {
             ++trimmed;
@@ -4958,7 +5126,10 @@ void UiDialogsTest::breakableTextKeepsNamesAndErrorCodesWhole() {
         "    function message(text, room) { return BreakableText.breakableMessage(text, n => n.length <= room) }\n"
         "    function path(text, room) { return BreakableText.breakablePath(text, n => n.length <= room) }\n"
         "    function plain(text) { return BreakableText.plainText(text) }\n"
-        "    function structured(text, room) { return BreakableText.structuredPath(text, room, t => t.length) }\n"
+        "    function structured(text, room) {\n"
+        "        return BreakableText.structuredPath(text, room, t => t.length, 2)\n"
+        "            .map(line => (line.continuation ? '>' : '') + line.text).join('|')\n"
+        "    }\n"
         "}\n"), QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/logic/BreakableTextTest.qml")));
     std::unique_ptr<QObject> helper(component.create());
     QVERIFY2(helper != nullptr, qPrintable(component.errorString()));
@@ -4980,18 +5151,23 @@ void UiDialogsTest::breakableTextKeepsNamesAndErrorCodesWhole() {
              QStringLiteral("/%1music/%1The%2Quiet%2Meridian/%1").arg(zwsp).arg(nbsp)
                  + QStringLiteral("2005 - Small Hours Deluxe"));
     QCOMPARE(call("path", QStringLiteral("/a/read-only"), 20), QStringLiteral("/%1a/%1read-%2only").arg(zwsp).arg(joiner));
-    // Properties' path: on one line where it fits; where it does not, lines
-    // of whole folders, a folder wider than a line on lines of its own, and
-    // the file's name on a line of its own.
-    const QChar separator(QChar::LineSeparator);
+    // Properties' path, its lines split by "|", a name's further line
+    // marked ">": on one line where it fits; where it does not, lines of
+    // whole folders, a folder wider than a line on lines of its own, broken
+    // between its words, its further lines two narrower for their indent,
+    // a word wider than a line split where it must, and the file's name on
+    // a line of its own.
     QCOMPARE(call("structured", QStringLiteral("/a/b c.flac"), 20), QStringLiteral("/%1a/%1b%2c.flac").arg(zwsp).arg(nbsp));
     const QString wrapped = QStringLiteral("/music/Artist/Album Name/01 - Song.flac");
-    const QString lines = QStringLiteral("/%1music/%1Artist/%2Album%3Name/%2").arg(zwsp).arg(separator).arg(nbsp)
+    const QString lines = QStringLiteral("/%1music/%1Artist/|Album%2Name/|").arg(zwsp).arg(nbsp)
         + QStringLiteral("01%1-%2%1Song.flac").arg(nbsp).arg(joiner);
     QCOMPARE(call("structured", wrapped, 16), lines);
     QCOMPARE(call("structured", QStringLiteral("/m/An Overlong Folder Name/x/y.flac"), 10),
-             QStringLiteral("/%1m/%2An Overlong Folder Name/%2x/%2y.flac").arg(zwsp).arg(separator));
-    QCOMPARE(call("structured", QStringLiteral("/m/Folder/"), 5), QStringLiteral("/%1m/%2Folder/").arg(zwsp).arg(separator));
+             QStringLiteral("/%1m/|An |>Overlong |>Folder |>Name/|x/|y.flac").arg(zwsp));
+    QCOMPARE(call("structured", QStringLiteral("/m/Folder/"), 5), QStringLiteral("/%1m/|Folde|>r/").arg(zwsp));
+    // A hyphenated name breaks after a hyphen, as Qt breaks a line.
+    QCOMPARE(call("structured", QStringLiteral("/m/Long-Winded-Name/x"), 10),
+             QStringLiteral("/%1m/|Long-|>Winded-|>Name/|x").arg(zwsp));
     // In a message: no break after the path's first slash, where the space
     // before it is one; the path ends at ": ".
     const QString message = QStringLiteral("failed to create temporary file in /tmp/tag-save/read-only: "
