@@ -71,9 +71,58 @@ Components.DialogWindow {
     minimumWidth: Kirigami.Units.gridUnit * 24
     minimumHeight: Kirigami.Units.gridUnit * 16
     defaultWidth: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 30)
-    defaultHeight: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 34)
+    // As tall as what its kind of item usually holds, as it opens: the
+    // kind is known before the details are read, so the window keeps its
+    // height as they show. One height for every kind cut a track off under
+    // its ReplayGain heading and left a summary's window half empty.
+    defaultHeight: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * root.gridUnitsTall(root.subject))
+    // It opens at its kind's height each time, until the user gives it a
+    // size of their own, which it keeps from then on.
+    sizesOnEachOpen: !root._userSized
+
+    // The size it last opened at, and whether it had another as it opened
+    // again: the user's.
+    property size _givenSize: Qt.size(0, 0)
+    property bool _userSized: false
 
     onClosed: root.propertiesApi.close()
+    onVisibleChanged: {
+        if (root.visible) {
+            root._givenSize = Qt.size(root.width, root.height)
+        }
+    }
+
+    Connections {
+        target: root
+        function onAboutToShow() {
+            if (root._givenSize.width > 0
+                    && (root.width !== root._givenSize.width || root.height !== root._givenSize.height)) {
+                root._userSized = true
+            }
+        }
+    }
+
+    // The window's height for `subject`, in grid units at the default font:
+    // a track's every section, with ReplayGain's four rows and the library
+    // and queue's under them, and a summary's few rows, with Close under
+    // the last. What a longer one holds scrolls.
+    function gridUnitsTall(subject) {
+        switch (subject) {
+        case "track":
+            return 44
+        case "artist":
+        case "selection":
+            return 19
+        case "album":
+        case "section":
+            return 22
+        case "root":
+        case "library":
+            return 24
+        default:
+            return 34
+        }
+    }
 
     // What the header says the item is.
     function subjectText() {
@@ -445,7 +494,6 @@ Components.DialogWindow {
     // buttons read as theirs, or as a section with nothing in it. The
     // buttons are the dialogs' inset below it.
     footer: Control {
-        id: propertiesFooter
         leftPadding: 0
         rightPadding: 0
         topPadding: propertiesButtons.inset
