@@ -12,6 +12,10 @@ import "." as Preferences
 Preferences.PageMeasure {
     id: root
 
+    // As the page's.
+    readonly property real comboWidth: Math.ceil(Math.max(Kirigami.Units.gridUnit * 11,
+        modeComboBox.implicitWidth, showComboBox.implicitWidth))
+
     Item {
         readonly property bool formRow: false
 
@@ -36,7 +40,7 @@ Preferences.PageMeasure {
 
     Preferences.MeasureRow {
         Kirigami.FormData.label: I18n.i18nc("@label:listbox", "ReplayGain:")
-        Layout.preferredWidth: Math.max(Kirigami.Units.gridUnit * 11, implicitWidth)
+        Layout.preferredWidth: root.comboWidth
         implicitWidth: modeComboBox.implicitWidth
         implicitHeight: modeComboBox.implicitHeight
     }
@@ -73,7 +77,7 @@ Preferences.PageMeasure {
 
     Preferences.MeasureRow {
         Kirigami.FormData.label: I18n.i18nc("@label:listbox", "Show the applied gain:")
-        Layout.preferredWidth: Math.max(Kirigami.Units.gridUnit * 11, implicitWidth)
+        Layout.preferredWidth: root.comboWidth
         implicitWidth: showComboBox.implicitWidth
         implicitHeight: showComboBox.implicitHeight
     }

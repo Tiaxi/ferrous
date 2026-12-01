@@ -10578,8 +10578,8 @@ void UiDialogsTest::editTagsFileNameElidesWithinANarrowView() {
     QVERIFY(closeTagEditor(main));
 }
 
-// Configure's widths follow a larger font: the Visualization combo boxes
-// keep one width, the widest's need and 9 grid units at least (at 24 pt they were
+// Configure's widths follow a larger font: the Visualization combo boxes,
+// and Playback's, keep one width, the widest's need and 9 grid units at least (at 24 pt they were
 // 208, 158, 170 and 173 px), the slider gets no narrower as its value's
 // text grows (270 px became 208), and the Last.fm account's line wraps only
 // for want of room (it wrapped at 432 px beside twice that free). With the
@@ -10621,6 +10621,30 @@ void UiDialogsTest::configureWidthsFollowTheFont() {
             QVERIFY2(slider->width() >= sliderAtDefault,
                      qPrintable(QStringLiteral("%1 of %2").arg(slider->width()).arg(sliderAtDefault)));
         }
+
+        // Playback's two combo boxes keep one width too (at 24 pt they were
+        // some 206 and 302 px), and its help under the modes stays within
+        // three lines.
+        QVERIFY(dialog->setProperty("pageIndex", 3));
+        QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 3)));
+        QQuickItem *mode = nullptr;
+        QTRY_VERIFY((mode = visibleNamed(prefs, QStringLiteral("replayGainModeComboBox"))) != nullptr);
+        QQuickItem *show = visibleNamed(prefs, QStringLiteral("replayGainShowComboBox"));
+        QVERIFY(show != nullptr);
+        const qreal playbackWidest = std::max({11.0 * 18, mode->implicitWidth(), show->implicitWidth()});
+        for (QQuickItem *combo : {mode, show}) {
+            QVERIFY2(std::abs(combo->width() - playbackWidest) <= 1.0, qPrintable(describeItem(combo)));
+        }
+        if (pointSize <= 10) {
+            QCOMPARE(mode->width(), 11.0 * 18);
+        } else {
+            QVERIFY2(show->implicitWidth() > 11.0 * 18, qPrintable(describeItem(show)));
+        }
+        QQuickItem *modeHelp = visibleNamed(prefs, QStringLiteral("replayGainHelp"));
+        QVERIFY(modeHelp != nullptr);
+        QQuickItem *modeHelpLabel = itemsNamed(modeHelp, QStringLiteral("formHelpTextLabel")).value(0);
+        QVERIFY(modeHelpLabel != nullptr);
+        QVERIFY2(modeHelpLabel->property("lineCount").toInt() <= 3, qPrintable(describeItem(modeHelpLabel)));
 
         QObject *bridge = bridgeOf(main.window);
         QVERIFY(dialog->setProperty("pageIndex", 4));

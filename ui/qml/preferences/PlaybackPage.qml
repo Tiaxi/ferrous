@@ -20,12 +20,17 @@ Preferences.PreferencesPage {
     readonly property int replayGainMode: Math.max(0, Math.min(3,
         Number(root.settings.value("replayGainMode")) || 0))
     readonly property bool replayGainOn: root.replayGainMode > 0
+    // The combo boxes' one width in the form: 11 grid units, or what the
+    // wider of them needs for its options, as at a large font (each took
+    // its own there, two ragged widths in one column).
+    readonly property real comboWidth: Math.ceil(Math.max(Kirigami.Units.gridUnit * 11,
+        modeComboBox.implicitWidth, showComboBox.implicitWidth))
 
     Components.DialogComboBox {
         id: modeComboBox
         objectName: "replayGainModeComboBox"
         Kirigami.FormData.label: I18n.i18nc("@label:listbox", "ReplayGain:")
-        Layout.preferredWidth: Math.max(Kirigami.Units.gridUnit * 11, implicitWidth)
+        Layout.preferredWidth: root.comboWidth
         model: [
             I18n.i18nc("@item:inlistbox ReplayGain mode", "Off"),
             I18n.i18nc("@item:inlistbox ReplayGain mode", "Track gain"),
@@ -75,10 +80,11 @@ Preferences.PreferencesPage {
     }
 
     Components.DialogComboBox {
+        id: showComboBox
         objectName: "replayGainShowComboBox"
         enabled: root.replayGainOn
         Kirigami.FormData.label: I18n.i18nc("@label:listbox", "Show the applied gain:")
-        Layout.preferredWidth: Math.max(Kirigami.Units.gridUnit * 11, implicitWidth)
+        Layout.preferredWidth: root.comboWidth
         model: [
             I18n.i18nc("@item:inlistbox where the applied ReplayGain shows", "In the status bar"),
             I18n.i18nc("@item:inlistbox where the applied ReplayGain shows", "Only in the tooltip")
