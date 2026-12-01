@@ -257,6 +257,7 @@ private slots:
     void theSelectionStaysOnItsRowThroughTheQueuesEdits();
     void thePaletteHasGlobalSearchsFrame();
     void rowsReadAsTheQueuesWithTheMarkInFront();
+    void footerPairsStayPutAsTheSelectionMoves();
     void rowTintsStayInsideThePalettesBorder();
     void propertiesShowsTheFoundRowsTrack();
 };
@@ -702,6 +703,39 @@ void QueueSearchTest::rowsReadAsTheQueuesWithTheMarkInFront() {
     QCOMPARE(sceneRect(other.first()).right(), sceneRect(mark).right());
     // Its tooltip counts every mark, not just up to its own.
     QCOMPARE(other.first()->property("toolTipText").toString(), QStringLiteral("Marked to play next: 1 of 2"));
+}
+
+// Shift+Enter's action is as wide as the wider of Play Next and Don't Play
+// Next, so the pairs after it stay put while the selection moves between
+// marked and unmarked rows (they moved 33 px at each step).
+void QueueSearchTest::footerPairsStayPutAsTheSelectionMoves() {
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    harness.queue.setRows(queueOf({QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma")}));
+    harness.queue.setPlayNext({1});
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("a"), {0, 1, 2});
+    QTRY_COMPARE(harness.rows().size(), 3);
+    const auto keyLefts = [&harness]() {
+        QList<qreal> lefts;
+        for (QQuickItem *key : visibleNamed(harness.item(QStringLiteral("queueSearchFooter")),
+                                            QStringLiteral("queueSearchKeyHintKey"))) {
+            lefts << sceneRect(key).left();
+        }
+        std::sort(lefts.begin(), lefts.end());
+        return lefts;
+    };
+    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Play Next")));
+    QTRY_VERIFY(keyLefts().size() == 4 && keyLefts().first() < keyLefts().last());
+    const QList<qreal> unmarked = keyLefts();
+    QTest::keyClick(harness.window, Qt::Key_Down);
+    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Don’t Play Next")));
+    // The Flow lays the new pairs out when it is next polished.
+    QTRY_COMPARE(keyLefts(), unmarked);
+    QTest::keyClick(harness.window, Qt::Key_Down);
+    QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Play Next")));
+    QTRY_COMPARE(keyLefts(), unmarked);
 }
 
 // The rows' tints end inside the palette's 1 px border, as do the field's

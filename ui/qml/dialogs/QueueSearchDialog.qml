@@ -291,13 +291,18 @@ Components.SearchPalette {
         && root.selectedIndex < root.rowCount ? root.resultsModel.rowDataAt(root.selectedIndex) : null
     // Whether Shift+Enter unmarks the selected row rather than marking it.
     readonly property bool selectedPlaysNext: !!root.selectedRow && (root.selectedRow.playNext || 0) > 0
+    readonly property string playNextAction: I18n.i18nc("@info:shortcut action", "Play Next")
+    readonly property string dontPlayNextAction: I18n.i18nc("@info:shortcut action", "Don’t Play Next")
     function hintsFor(withResult) {
         if (!withResult) return root.keyHintsWith([])
         return root.keyHintsWith([
             { key: I18n.i18nc("@info:shortcut key name", "Enter"), action: I18n.i18nc("@info:shortcut action", "Play") },
+            // As wide as the wider of its actions, so the pairs after it
+            // stay put as the selection moves between marked and unmarked
+            // rows.
             { key: I18n.i18nc("@info:shortcut key name", "Shift+Enter"),
-              action: root.selectedPlaysNext ? I18n.i18nc("@info:shortcut action", "Don’t Play Next")
-                                             : I18n.i18nc("@info:shortcut action", "Play Next") },
+              action: root.selectedPlaysNext ? root.dontPlayNextAction : root.playNextAction,
+              actions: [root.playNextAction, root.dontPlayNextAction] },
             { key: I18n.i18nc("@info:shortcut key name", "Alt+Enter"), action: I18n.i18nc("@info:shortcut action", "Show in Queue") }
         ])
     }

@@ -343,7 +343,8 @@ Dialog {
     }
 
     // The footer's pairs: `pairs`, what Enter, Ctrl+Enter and Alt+Enter do
-    // for the selected row, with Esc last. Esc is left out where the pairs
+    // for the selected row ({key, action}, and the action's other texts in
+    // `actions` where it has more than one), with Esc last. Esc is left out where the pairs
     // would wrap with it and fit one line without it: the line it took at
     // a large font was a result's room, and Esc closes every dialog.
     function keyHintsWith(pairs) {
@@ -354,11 +355,21 @@ Dialog {
     // The width of a pair in the footer's line, with the gap after it
     // unless it is the last, as its Row is laid out.
     function hintPairWidth(hint, last) {
+        return Math.ceil(root.smallMetrics.advanceWidth(hint.key)) + root.hintKeyGap
+            + root.hintActionWidth(hint) + (last ? 0 : root.hintPairGap)
+    }
+    // A pair's action: as wide as its text, or as `actions`, the widest of
+    // the texts it takes, given. A pair whose action changes with the
+    // selected row (Play Next or Don't Play Next) holds its widest, so
+    // the pairs after it stay put as the selection moves.
+    function hintActionWidth(hint) {
         // The bindings that measure the hints follow the font:
         // advanceWidth() is a function, which they cannot follow.
         root.smallMetrics.font
-        return Math.ceil(root.smallMetrics.advanceWidth(hint.key)) + root.hintKeyGap
-            + Math.ceil(root.smallMetrics.advanceWidth(hint.action)) + (last ? 0 : root.hintPairGap)
+        const texts = (hint.actions || []).concat([hint.action])
+        return Math.max.apply(null, texts.map(function(text) {
+            return Math.ceil(root.smallMetrics.advanceWidth(text))
+        }))
     }
     // How many lines `hints` wrap to in the footer, as its Flow wraps them.
     readonly property real footerHintsWidth: root.availableWidth - root.frameTextX - root.sideInset
@@ -544,6 +555,7 @@ Dialog {
                         }
                         Text {
                             objectName: root.namePrefix + "KeyHintAction"
+                            width: root.hintActionWidth(modelData)
                             height: parent.height
                             verticalAlignment: Text.AlignVCenter
                             textFormat: Text.PlainText
