@@ -2404,7 +2404,8 @@ void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
     QVERIFY(trigger(menu));
     QCOMPARE(bridge->property("queueCommands").toStringList(), QStringList{QStringLiteral("play next 1")});
 
-    // Two of three selected, one of them marked: it marks them.
+    // Two of three selected, one of them marked: it marks them, and names
+    // how many, as Move and Remove do.
     bridge->setProperty("playNextPlaces", QVariantMap{{QStringLiteral("1"), 1}});
     QTRY_VERIFY(clear->property("enabled").toBool());
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
@@ -2414,7 +2415,7 @@ void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
     bridge->setProperty("queueCommands", QStringList());
     menu = openOn(1);
     QVERIFY(menu != nullptr);
-    QCOMPARE(playNextText(menu), QStringLiteral("Play Next"));
+    QCOMPARE(playNextText(menu), QStringLiteral("Play 2 Tracks Next"));
     QCOMPARE(playNextIcon(menu), QStringLiteral("go-next"));
     QVERIFY(trigger(menu));
     QCOMPARE(bridge->property("queueCommands").toStringList(), QStringList{QStringLiteral("play next 0,1")});
@@ -2424,15 +2425,15 @@ void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
                         QVariantMap{{QStringLiteral("1"), 1}, {QStringLiteral("0"), 2}});
     menu = openOn(0);
     QVERIFY(menu != nullptr);
-    QCOMPARE(playNextText(menu), QStringLiteral("Don’t Play Next"));
+    QCOMPARE(playNextText(menu), QStringLiteral("Don’t Play 2 Tracks Next"));
     QCOMPARE(playNextIcon(menu), QStringLiteral("dialog-cancel"));
     // The marks change while the menu is open, as when a marked row starts.
     bridge->setProperty("playNextPlaces", QVariantMap{{QStringLiteral("1"), 1}});
-    QTRY_COMPARE(playNextText(menu), QStringLiteral("Play Next"));
+    QTRY_COMPARE(playNextText(menu), QStringLiteral("Play 2 Tracks Next"));
     QCOMPARE(playNextIcon(menu), QStringLiteral("go-next"));
     bridge->setProperty("playNextPlaces",
                         QVariantMap{{QStringLiteral("1"), 1}, {QStringLiteral("0"), 2}});
-    QTRY_COMPARE(playNextText(menu), QStringLiteral("Don’t Play Next"));
+    QTRY_COMPARE(playNextText(menu), QStringLiteral("Don’t Play 2 Tracks Next"));
     QVERIFY(trigger(menu));
 
     // The row outside the selection, which is not marked.

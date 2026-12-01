@@ -1479,7 +1479,17 @@ Rectangle {
                         readonly property bool unmarks: playlistContextMenu.opened
                             && root.uiBridge.playNextCount > 0
                             && root.controller.allPlayNextOf(playlistContextMenu.rowIndex)
-                        text: unmarks
+                        // Names how many rows it marks, as Move and
+                        // Remove do.
+                        text: playlistContextMenu.actsOnSelection
+                            ? (unmarks
+                                ? I18n.i18ncp("@action:inmenu", "Don’t Play %1 Track Next",
+                                              "Don’t Play %1 Tracks Next",
+                                              root.controller.selectedIndices.length)
+                                : I18n.i18ncp("@action:inmenu", "Play %1 Track Next",
+                                              "Play %1 Tracks Next",
+                                              root.controller.selectedIndices.length))
+                            : unmarks
                             ? I18n.i18nc("@action:inmenu", "Don’t Play Next")
                             : I18n.i18nc("@action:inmenu", "Play Next")
                         // Forward for marking; Breeze's line glyph for
