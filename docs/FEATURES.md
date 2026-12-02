@@ -31,6 +31,8 @@ Find in Queue finds a track in the queue without scrolling through it, as Winamp
 - **Acting.** Enter, or a double-click, plays the row and closes the palette. The queue stays as it is, and so does shuffle: with shuffle on, the track counts as played for shuffle's round, which goes on after it, and Previous goes back to the track that played before. With shuffle off, the queue goes on from the track's row. Shift+Enter or Ctrl+Enter marks the row to [play next](#play-next), or unmarks it, and leaves the palette open for more. Alt+Enter selects the row in the queue, scrolls to it, gives the queue the keyboard and closes the palette; from there, every queue action works on that row. Esc closes the palette. Until you act, the queue's selection and scroll position stay as they were.
 - **A queue that changes.** If the queue changes while the palette is open, such as when files are added from another program, the results follow their rows: a row that moved keeps its result, at its new place, and a removed row leaves the results. The query is then searched again for the queue as it is. A key pressed while a search runs acts on its results once they arrive, as in global search.
 
+![Find in Queue with a found track marked to play next](assets/screenshots/find-in-queue-light.png)
+
 ## ReplayGain
 
 ReplayGain plays tracks at a similar loudness, from the gain tags in their files. Turn it on in the Playback page of Configure Ferrous; it is off by default, and off leaves the audio exactly as it was decoded.
@@ -85,6 +87,8 @@ The plot under the queue shows the playing track as a spectrogram or a waveform.
 - **Several selected items:** a summary of all their tracks, each counted once, with those outside the library.
 
 The details are read in the background, never on the interface's thread; a newer request, or closing the window, stops the one before.
+
+![Properties of a track](assets/screenshots/properties-dark.png)
 
 ## Album art
 

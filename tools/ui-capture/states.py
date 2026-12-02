@@ -7324,6 +7324,7 @@ _DIALOG_EXPECT = {
     "itunes-error": ("Replace", "search iTunes"),  # (the app's failed state, "Couldn’t search iTunes")
     "showcase-edit-tags": ("Edit Tags", "files selected"),
     "showcase-itunes": ("Replace from iTunes", SC_ALBUM + " (Deluxe Edition)"),
+    "showcase-properties": ("Properties for Paper Satellites", "Track"),
     # the surfaces added since 0.4.0
     # (the kind of item under its name: the rest of a long one is scrolled out of view)
     "properties-track": ("Properties for Moth Copper", "Track"),
@@ -8000,13 +8001,20 @@ STATES += [
 
 # The showcase: the README's and AppStream's screenshots (the `showcase` focus scope; docs/assets/screenshots). Whole
 # windows, both themes: a track of the synthesized album playing near a phrase's break (its riser, then the drop
-# in the plot's right half), the library open at it, no hover, focus ring, tooltip or notice.
-_SC_PLAY = ("macro showcase | play Paper_Satellites 111 8 | js libraryController.showTrackInLibrary(root.uiBridge.currentTrackPath) | "
+# in the plot's right half) at its album gain (the status bar's readout), the library open at it, no hover, focus
+# ring, tooltip or notice.
+_SC_PLAY = ("js root.uiBridge.setReplayGainMode(2) | macro showcase | play Paper_Satellites 111 8 | "
+            "until Number(root.uiBridge.replayGainSource || 0) === 2 | "
+            "js libraryController.showTrackInLibrary(root.uiBridge.currentTrackPath) | "
             "wait 0.6 | js queueController.clearSelection() | unfocus | away | ready 4")
 STATES += [
     ("showcase", "_", "_play", _SC_PLAY, ""),
-    ("showcase", "main", "showcase", "unfocus | away | wait 0.6",
-     "Showcase: the main window playing, the library open at the album, the queue, the cover, the spectrogram"),
+    # two tracks later in the album marked to play next (Weatherglass, then Long Exposure)
+    ("showcase", "_", "_marks", "js root.uiBridge.togglePlayNext([6]) | js root.uiBridge.togglePlayNext([8]) | "
+     "until root.uiBridge.playNextCount === 2 | wait 0.4", ""),
+    ("showcase", "main", "showcase", "unfocus | away | wait 0.6 | expect marks:2 | expect rg-source:2",
+     "Showcase: the main window playing at its album gain, the library open at the album, the queue with two tracks "
+     "marked to play next, the cover, the spectrogram"),
     ("showcase", "main", "showcase-waveform",
      "js viewerController.setVisualizationMode(1) | ready 3 | wheel mainWaveformSurface@0.5,0.5 120 5 | wait 1.2 | "
      "away | wait 0.6", "Showcase: the waveform, zoomed in 5 notches"),
@@ -8017,7 +8025,19 @@ STATES += [
      "esc | macro itunes showcase | js itunesArtworkDialog.open() | settle 1 | wait 0.6 | away",
      "Showcase: Replace from iTunes with five results (stand-ins; opened over them directly, so no search starts: "
      "openItunesArtworkDialog() would start one through the real bridge)"),
-    ("showcase", "_", "_close", "esc", ""),
+    ("showcase", "_", "_close", "esc | away", ""),
+    # Find in Queue (Ctrl+J) over the main window: "low" finds three of the album's tracks; the second, Low Orbit,
+    # marked with Shift+Enter after the two marked before (3)
+    ("showcase", "search", "showcase-find-in-queue",
+     "js queueSearchDialog.openPalette() | settle 0.9 | type low | "
+     "until queueSearchDialog.rowCount === 3 && !queueSearchDialog.searching | wait 0.5 | key Down | "
+     "key Return shift | until root.uiBridge.playNextCount === 3 | wait 0.5 | away | expect qsearch-marked:3",
+     "Showcase: Find in Queue over the main window, “low” typed: three results, the second marked to play next"),
+    ("showcase", "_", "_close-find", "esc | away", ""),
+    # Properties of the playing track, from its queue row: file, audio, tags, its ReplayGain gains, library and queue
+    ("showcase", "dialog", "showcase-properties", "macro props queue 3 | away",
+     "Showcase: Properties of the playing track (Paper Satellites): file, audio, tags, ReplayGain, library and queue"),
+    ("showcase", "_", "_close-properties", "esc", ""),
     ("showcase-fs", "_", "_play", _SC_PLAY, ""),
     ("showcase-fs", "viewer", "showcase-spectrogram-fullscreen",
      "js root.uiBridge.setViewerFullscreenMode(1) | js root.uiBridge.setShowFullscreenTitleStrip(true) | "

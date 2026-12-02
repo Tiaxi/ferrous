@@ -113,7 +113,8 @@ reviewer task:
 
 `app-icon` and `showcase` are scopes outside the census. `showcase` shoots the README's and AppStream's
 screenshots (`docs/assets/screenshots`): whole windows in both themes, from the showcase library (below). Its pack
-is fitted for a look; the images published are the full-size shots in `<round>-focus/shots/`.
+is fitted for a look; the images published are the full-size shots in `<round>-focus/shots/`, saved again losslessly
+with Pillow (`optimize=True`; an opaque shot as RGB).
 
 Of each session and theme, a focus capture runs the lines up to the last one that makes something any of the packs
 reads (`focus_select.py`), and none of a session they read nothing of. A state's lines before it always run, so it
@@ -178,7 +179,7 @@ track, a truncated FLAC, an untagged file), `make_cover_art.py` (generated lands
 tags, outside the library: track and album gains, a track gain alone, none, a gain the peak limits, and a track at a
 long nested path for Properties), `make_large_library.py` (320 invented artists for the
 density shots) and `make_showcase_fixtures.py` (the showcase library: hard links to the main library and one
-album of synthesized music with rich spectral content, chords, bass, drums and sweeps, for the showcase shots). `shoot_round.sh` runs each when its output is missing; delete `$SHOT_WORK/fixtures` to regenerate.
+album of synthesized music with rich spectral content, chords, bass, drums and sweeps, and ReplayGain tags, for the showcase shots). `shoot_round.sh` runs each when its output is missing; delete `$SHOT_WORK/fixtures` to regenerate.
 
 ## Output
 

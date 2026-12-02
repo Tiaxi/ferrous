@@ -223,7 +223,7 @@ fi
 [ -f "$(dirname "$LIB")/standin/03 - Same Name.flac" ] || python3 "$H/make_standin_fixtures.py" "$(dirname "$LIB")/standin"
 [ -f "$(dirname "$LIB")/library-large/.count" ] || python3 "$H/make_large_library.py" "$(dirname "$LIB")/library-large"
 [ -d "$WORK/fixtures/library2/Pale Harbor" ] || python3 "$H/make_library2.py" "$WORK/fixtures/library2"
-[ -f "$WORK/fixtures/showcase-library/.done" ] || python3 "$H/make_showcase_fixtures.py" "$WORK/fixtures"
+[ -f "$WORK/fixtures/showcase-library/.done-2" ] || python3 "$H/make_showcase_fixtures.py" "$WORK/fixtures"
 [ -f "$WORK/fixtures/replaygain/.done" ] || python3 "$H/make_replaygain_fixtures.py" "$WORK/fixtures/replaygain"
 phase probe+fixtures
 # The app runs in a private mount namespace where the work folder is at /mnt/ferrous (neutral_ns.sh), so the

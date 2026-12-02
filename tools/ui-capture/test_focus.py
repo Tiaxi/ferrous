@@ -342,7 +342,8 @@ class ShowcasePack(unittest.TestCase):
     """The README's and AppStream's screenshots: each a whole window of its own state, in both themes."""
     sc = focus.SCOPES["showcase"]
     WANT = {("main", "showcase"), ("viewer", "showcase-spectrogram-fullscreen"), ("main", "showcase-waveform"),
-            ("dialog", "showcase-edit-tags"), ("dialog", "showcase-itunes")}
+            ("dialog", "showcase-edit-tags"), ("dialog", "showcase-itunes"), ("search", "showcase-find-in-queue"),
+            ("dialog", "showcase-properties")}
 
     def test_each_image_is_a_whole_window_in_both_themes(self):
         tiles = [c for _nm, _t, _th, rows in self.sc["sheets"] for row in rows for c in cells(row)]
@@ -364,7 +365,7 @@ class ShowcasePack(unittest.TestCase):
         self.assertEqual(shotlib.kwin_output_size(states.SESSIONS["showcase-fs"]["size"]), (1600, 1000))
 
     def test_the_dialog_shots_are_checked_to_be_of_their_dialog(self):
-        for st in ("showcase-edit-tags", "showcase-itunes"):
+        for st in ("showcase-edit-tags", "showcase-itunes", "showcase-properties"):
             self.assertIn(st, states.DIALOG_EXPECT)
 
     def test_the_itunes_stand_ins_are_the_showcase_albums_and_all_ready(self):
