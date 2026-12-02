@@ -1134,6 +1134,19 @@ void QueueSearchTest::nextLaneOpensOnlyWithTheQueuesMarks() {
     QCOMPARE(rectOf(QStringLiteral("queueSearchCoverPlaceholder")).left() - openPlace.right(), columnGap);
     QCOMPARE(rectOf(QStringLiteral("queueSearchResultTitle")).left() - title.left(), openPlace.left() - place.left());
     QVERIFY(openPlace.left() > place.left());
+    // A result marked, then a query that leaves it out: the queue keeps its
+    // marks, so the lane, "Next" and the rows stay where they are.
+    harness.queue.setPlayNext({5, 20});
+    harness.bridge->setProperty("playNextCount", 2);
+    const QRectF openTitle = rectOf(QStringLiteral("queueSearchResultTitle"));
+    harness.search(QStringLiteral("track 3"), {0, 36});
+    QTRY_COMPARE(harness.rows().value(1)->property("queueRow").toInt(), 36);
+    QVERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingNext")) != nullptr);
+    QCOMPARE(sceneRect(harness.item(QStringLiteral("queueSearchResultsHeadingNext"))), next);
+    QCOMPARE(rectOf(QStringLiteral("queueSearchResultPlace")).left(), openPlace.left());
+    QCOMPARE(rectOf(QStringLiteral("queueSearchResultTitle")).left(), openTitle.left());
+    harness.search(QStringLiteral("track"), {0, 20, 36});
+    QTRY_COMPARE(harness.rows().value(1)->property("queueRow").toInt(), 20);
 
     // The queue unmarked: the lane closes again, and the rows are as
     // before.
@@ -1213,7 +1226,8 @@ void QueueSearchTest::headingNamesTheMarksOverTheResults() {
     }
     checkAligned();
     QVERIFY(sceneRect(next).left() >= sceneRect(harness.item(QStringLiteral("queueSearchBackground"))).left() + 16);
-    QVERIFY(sceneRect(number).right() < titleRun.left());
+    QVERIFY(sceneRect(number).right()
+            < sceneRect(visibleNamed(harness.rows().first(), QStringLiteral("queueSearchResultTitle")).first()).left());
     // The queue unmarked again, it goes; the rows stay where they are.
     const qreal firstRowTop = sceneRect(harness.rows().first()).top();
     harness.queue.setPlayNext({});
