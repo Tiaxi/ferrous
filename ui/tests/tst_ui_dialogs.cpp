@@ -2329,7 +2329,7 @@ namespace {
 // What of Properties' content its view cuts at its bottom as it opens: a
 // heading or a row the bottom runs through, a heading that shows with none
 // of its rows, or a row left out that would fit over the rule with the
-// opening's room, a row's spacing (Album peak, which fitted with 8 px to
+// opening's room, a pixel (Album peak, which fitted with 8 px to
 // spare, was left out for the end's 18); empty if none.
 QString propertiesFoldFault(QQuickItem *scroll) {
     const qreal top = sceneRect(qvariant_cast<QQuickItem *>(scroll->property("contentItem"))).top();
@@ -2461,10 +2461,11 @@ void UiDialogsTest::propertiesOpensOnWholeRows() {
                          && qAbs(sceneRect(bar).bottom() - sceneRect(line).top()) <= 0.5,
                      qPrintable(where + edges));
             QVERIFY2(sceneRect(bar).left() - sceneRect(content).right() >= inset - 0.5, qPrintable(where + edges));
-            // The rows it opens on keep a row's spacing from the rule.
-            QCOMPARE(scroll->property("openingRoom").toReal(), dialog->property("rowSpacing").toReal());
-            QVERIFY2(sceneRect(view).top() + shown()
-                         <= sceneRect(line).top() - dialog->property("rowSpacing").toReal() + 0.5,
+            // The rows it opens on end clear of the rule, a pixel over it at
+            // least; a row's spacing hid Track at 24 pt, whose box ended a
+            // pixel over the rule, under a bare band as tall as a row.
+            QCOMPARE(scroll->property("openingRoom").toReal(), 1.0);
+            QVERIFY2(sceneRect(view).top() + shown() <= sceneRect(line).top() - 1.0 + 0.5,
                      qPrintable(where + edges));
         }
         if (shown() < room - 0.5) {
