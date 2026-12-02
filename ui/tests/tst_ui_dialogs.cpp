@@ -3498,21 +3498,21 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
                      QStringLiteral("Plays each track at a similar loudness"),
                      QStringLiteral("Levels each album and keeps its tracks’ differences"),
                      QStringLiteral("Album gain, or track gain when shuffle picks the track")}));
-    // The help under the modes says where the gains come from, in two
-    // lines, and stays readable while ReplayGain is off; under the gains,
-    // it stood bright between their disabled rows.
+    // The help under the modes says what ReplayGain does, then where the
+    // gains come from, a sentence a line, and stays readable while
+    // ReplayGain is off; under the gains, it stood bright between their
+    // disabled rows. It started with the tags, and before that with "files"
+    // and "tags" twice; its second sentence wrapped with its "A" left at
+    // the end of the first line.
     QQuickItem *help = visibleNamed(prefs, QStringLiteral("replayGainHelp"));
     QVERIFY(help != nullptr);
-    // Without "files" and "tags" twice ("The gains come from tags in the
-    // files; Ferrous doesn’t measure files. A tagger such as rsgain adds
-    // the tags.").
     const QString helpText = help->property("text").toString();
-    QCOMPARE(helpText, QStringLiteral("Ferrous applies the gains tagged in the files and doesn’t measure them. "
-                                      "A tagger such as rsgain adds them."));
+    QCOMPARE(helpText, QStringLiteral("ReplayGain evens out playback loudness.\n"
+                                      "Ferrous uses gain tags from a tagger such as rsgain."));
     QQuickItem *helpLabel = help->findChild<QQuickItem *>(QStringLiteral("formHelpTextLabel"));
     QVERIFY(helpLabel != nullptr);
     QTRY_VERIFY(helpLabel->width() > 0);
-    QVERIFY2(helpLabel->property("lineCount").toInt() <= 2,
+    QVERIFY2(helpLabel->property("lineCount").toInt() == 2,
         qPrintable(QStringLiteral("%1 lines").arg(helpLabel->property("lineCount").toInt())));
     // The preamp says what it adds to, in a line, and dims with it.
     QQuickItem *preampHelp = visibleNamed(prefs, QStringLiteral("replayGainPreampHelp"));
@@ -11740,8 +11740,8 @@ void UiDialogsTest::configureWidthsFollowTheFont() {
         }
 
         // Playback's two combo boxes keep one width too (at 24 pt they were
-        // some 206 and 302 px), and its help under the modes stays within
-        // two lines.
+        // some 206 and 302 px), and its help under the modes keeps a
+        // sentence a line.
         QVERIFY(dialog->setProperty("pageIndex", 3));
         QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, 3)));
         QQuickItem *mode = nullptr;
@@ -11790,7 +11790,9 @@ void UiDialogsTest::configureWidthsFollowTheFont() {
         QVERIFY(modeHelp != nullptr);
         QQuickItem *modeHelpLabel = itemsNamed(modeHelp, QStringLiteral("formHelpTextLabel")).value(0);
         QVERIFY(modeHelpLabel != nullptr);
-        QVERIFY2(modeHelpLabel->property("lineCount").toInt() <= 2, qPrintable(describeItem(modeHelpLabel)));
+        // A sentence a line, neither wrapped.
+        QCOMPARE(modeHelpLabel->property("text").toString().count(QLatin1Char('\n')), 1);
+        QVERIFY2(modeHelpLabel->property("lineCount").toInt() == 2, qPrintable(describeItem(modeHelpLabel)));
 
         QObject *bridge = bridgeOf(main.window);
         QVERIFY(dialog->setProperty("pageIndex", 4));

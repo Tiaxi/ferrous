@@ -7333,9 +7333,9 @@ _DIALOG_EXPECT = {
     "properties-library-folder": ("Properties for Fixtures", "Library folder"),
     "properties-long-path": ("Properties for Far Shore (Alternate Mix)", "Track"),
     "properties-long-path-end": ("Properties for Far Shore (Alternate Mix)", "Track gain:"),
-    "preferences-playback-off": ("Configure", "Ferrous applies the gains tagged in the files"),
-    "preferences-playback-album": ("Configure", "Ferrous applies the gains tagged in the files"),
-    "preferences-playback-mode-list": ("Configure", "Ferrous applies the gains tagged in the files"),
+    "preferences-playback-off": ("Configure", "ReplayGain evens out playback loudness."),
+    "preferences-playback-album": ("Configure", "ReplayGain evens out playback loudness."),
+    "preferences-playback-mode-list": ("Configure", "ReplayGain evens out playback loudness."),
 }
 DIALOG_EXPECT = dict(_DIALOG_EXPECT, **{k + "-default-focus": v for k, v in _DIALOG_EXPECT.items()})
 # The core set, in order: about 20 images every reviewer views (their context holds no more). ("sheet", group,

@@ -49,9 +49,9 @@ Preferences.PageMeasure {
     Components.FormHelpText {
         uiPalette: root.uiPalette
         endsGroup: true
-        text: I18n.i18nc("@info ReplayGain",
-            "Ferrous applies the gains tagged in the files and doesn’t measure them. "
-            + "A tagger such as rsgain adds them.")
+        text: I18n.i18nc("@info ReplayGain: what it does", "ReplayGain evens out playback loudness.")
+            + "\n" + I18n.i18nc("@info ReplayGain: where its gains come from",
+                "Ferrous uses gain tags from a tagger such as rsgain.")
     }
 
     Preferences.GainSpinBox {

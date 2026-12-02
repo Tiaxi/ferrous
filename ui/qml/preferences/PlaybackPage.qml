@@ -11,8 +11,8 @@ import "." as Preferences
 // The Playback page: ReplayGain, which plays tracks at a similar loudness
 // from the gain tags in their files. Its other settings mean nothing while
 // it is off, so they are disabled then, as General's title strip is for a
-// viewer in the window: three groups, the mode with where the gains come
-// from, the gains, and where the applied gain shows.
+// viewer in the window: three groups, the mode with what ReplayGain does,
+// the gains, and where the applied gain shows.
 Preferences.PreferencesPage {
     id: root
 
@@ -54,16 +54,18 @@ Preferences.PreferencesPage {
         onActivated: function(index) { root.settings.setValue("replayGainMode", index) }
     }
 
-    // Where the gains come from, with the modes, so that it stays readable
-    // while ReplayGain is off and the gains under it are not (under them,
-    // it stood bright between their disabled rows).
+    // What ReplayGain does, then where its gains come from, a sentence a
+    // line (it started with the tags, and its second sentence broke with
+    // its "A" left at the end of the first line), with the modes, so that
+    // it stays readable while ReplayGain is off and the gains under it
+    // are not (under them, it stood bright between their disabled rows).
     Components.FormHelpText {
         objectName: "replayGainHelp"
         uiPalette: root.uiPalette
         endsGroup: true
-        text: I18n.i18nc("@info ReplayGain",
-            "Ferrous applies the gains tagged in the files and doesn’t measure them. "
-            + "A tagger such as rsgain adds them.")
+        text: I18n.i18nc("@info ReplayGain: what it does", "ReplayGain evens out playback loudness.")
+            + "\n" + I18n.i18nc("@info ReplayGain: where its gains come from",
+                "Ferrous uses gain tags from a tagger such as rsgain.")
     }
 
     Preferences.GainSpinBox {
