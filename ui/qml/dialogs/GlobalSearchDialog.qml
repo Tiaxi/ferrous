@@ -545,27 +545,27 @@ Components.SearchPalette {
                 run: resultRow.contextRuns.length > 0 ? resultRow.contextRuns[0] : null
                 wholeText: resultRow.context
                 wholeWidth: resultRow.contextWidth
-                color: resultRow.secondaryColor
+                restColor: resultRow.secondaryColor
             }
             Components.SearchPaletteContextRun {
                 searchPalette: root
                 run: resultRow.contextRuns.length > 1 ? resultRow.contextRuns[1] : null
-                color: resultRow.secondaryColor
+                restColor: resultRow.secondaryColor
             }
             Components.SearchPaletteContextRun {
                 searchPalette: root
                 run: resultRow.contextRuns.length > 2 ? resultRow.contextRuns[2] : null
-                color: resultRow.secondaryColor
+                restColor: resultRow.secondaryColor
             }
             Components.SearchPaletteContextRun {
                 searchPalette: root
                 run: resultRow.contextRuns.length > 3 ? resultRow.contextRuns[3] : null
-                color: resultRow.secondaryColor
+                restColor: resultRow.secondaryColor
             }
             Components.SearchPaletteContextRun {
                 searchPalette: root
                 run: resultRow.contextRuns.length > 4 ? resultRow.contextRuns[4] : null
-                color: resultRow.secondaryColor
+                restColor: resultRow.secondaryColor
             }
             Text {
                 id: lengthText

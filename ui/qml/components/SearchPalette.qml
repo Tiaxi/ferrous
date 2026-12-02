@@ -314,9 +314,10 @@ Dialog {
     // context, such as the artist an album was found by, stays whole and
     // regular; without a match in the title (nor a playing track's, whose
     // title is all semibold), the matches in its context are semibold.
-    // `parts`, the context's parts, in runs (maxContextRuns of them), in
-    // the row's own secondary colour, so weight alone marks them and the
-    // titles stay the brightest column; the first `counted` parts are
+    // `parts`, the context's parts, in runs (maxContextRuns of them): the
+    // matches in the row's primary ink, the rest in its secondary
+    // (SearchPaletteContextRun), so the reason shows at a glance and the
+    // titles keep their size and their own matches; the first `counted` parts are
     // counted, not searched, so they are no match. [] where nothing in
     // them matches: the context is then one text. The last run drawn takes
     // the rest of `room`, so the context's column ends where a whole
@@ -493,14 +494,14 @@ Dialog {
                 roundToIconSize: false
                 color: root.uiPalette.textSecondary
             }
-            // Up to the scope, or the clear button's place, which it keeps
-            // while the field is empty, so the field and the scope never
-            // move as the button comes and goes.
+            // Up to the clear button's place, which it keeps while the
+            // field is empty, so the field never moves as the button comes
+            // and goes.
             TextField {
                 id: field
                 objectName: root.namePrefix + "QueryField"
                 x: root.frameTextX
-                width: Math.max(0, (scopeLabel.visible ? scopeLabel.x - root.columnGap : clearButton.x - 4) - x)
+                width: Math.max(0, clearButton.x - 4 - x)
                 height: parent.height
                 leftPadding: 0
                 rightPadding: 0
@@ -519,18 +520,24 @@ Dialog {
                 onTextChanged: root.queryEdited()
                 Keys.onPressed: function(event) { root.fieldKeyPressed(event) }
             }
-            // Where the palette searches, quiet beside the query, on its
-            // baseline.
+            // Where the palette searches, on the query's baseline, beside
+            // the help button, with the clear button's place before it: it
+            // stays put as typing starts and stops, and an empty field
+            // leaves no gap between the two (the clear button's place
+            // between them was a 40 px hole). Semibold, as the palette's
+            // headings, so it reads as a label of its own rather than the
+            // end of the placeholder in the same grey.
             Text {
                 id: scopeLabel
                 objectName: root.namePrefix + "Scope"
                 visible: text.length > 0
-                x: clearButton.x - root.uiPalette.scaledSize(6) - width
+                x: Math.round(helpButton.x - root.uiPalette.scaledSize(4) - width)
                 y: Math.round(field.y + field.baselineOffset - baselineOffset)
                 textFormat: Text.PlainText
                 text: root.scopeText
                 font.family: root.uiPalette.baseFont.family
                 font.pointSize: root.uiPalette.smallPointSize
+                font.weight: Font.DemiBold
                 color: root.uiPalette.textSecondary
                 // The field's accessible name says what it searches.
                 Accessible.ignored: true
@@ -538,7 +545,8 @@ Dialog {
             ToolButton {
                 id: clearButton
                 objectName: root.namePrefix + "ClearButton"
-                x: helpButton.x - width
+                // After the query it clears, before the scope.
+                x: (scopeLabel.visible ? scopeLabel.x - root.uiPalette.scaledSize(6) : helpButton.x) - width
                 y: Math.round((parent.height - height) / 2)
                 width: root.fieldButtonSize
                 height: root.fieldButtonSize

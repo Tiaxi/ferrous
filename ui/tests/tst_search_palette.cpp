@@ -1081,8 +1081,9 @@ void SearchPaletteTest::rowsShareTheirColumnsAndThumbnails() {
 
 // "Meridian Line" for "meridian": "Meridian" semibold, " Line" regular; the
 // context has no emphasis. A row emphasises its matches in its title, and
-// in its context only where the title has none, there in the context's
-// secondary colour, so it never outweighs a title.
+// in its context only where the title has none, there at the context's
+// small size, so it never outweighs a title, in the text colour, so it
+// shows.
 void SearchPaletteTest::matchesAreEmphasisedInTheTitleOnly() {
     Harness harness;
     QString errorText;
@@ -1135,7 +1136,8 @@ void SearchPaletteTest::matchesAreEmphasisedInTheTitleOnly() {
     // An album found by its artist: its title has no match, so nothing in
     // it is emphasised; its context has the match semibold
     // (contextSaysWhyARowMatched), where the context starts, in the
-    // context's size and colour.
+    // context's size, and in the text colour where the rest of the context
+    // is secondary.
     row = rowLabelled(QStringLiteral("Small Hours"));
     QVERIFY(row != nullptr);
     QVERIFY(emphasisedIn(row, titleRun).isEmpty());
@@ -1144,7 +1146,8 @@ void SearchPaletteTest::matchesAreEmphasisedInTheTitleOnly() {
     QCOMPARE(contextBoxOf(row).left() - sceneRect(harness.palette()).left(), 444.0);
     for (QQuickItem *text : contextTexts(row)) {
         QCOMPARE(text->property("font").value<QFont>().pointSizeF(), harness.tokens->property("smallPointSize").toReal());
-        QCOMPARE(hex(colorOf(text)), hex(harness.token("textSecondary")));
+        const bool match = text->property("font").value<QFont>().weight() == QFont::DemiBold;
+        QCOMPARE(hex(colorOf(text)), hex(harness.token(match ? "text" : "textSecondary")));
     }
 
     // Two matches in a context: both semibold.
@@ -1218,8 +1221,10 @@ void SearchPaletteTest::contextSaysWhyARowMatched() {
         QFont semibold = regular;
         semibold.setWeight(QFont::DemiBold);
         QCOMPARE(runs[1]->property("font").value<QFont>(), semibold);
-        // Weight alone: every run in the context's colour.
-        for (QQuickItem *run : runs) QCOMPARE(hex(colorOf(run)), hex(secondary));
+        // The match in the text colour, the rest in the context's.
+        QCOMPARE(hex(colorOf(runs[0])), hex(secondary));
+        QCOMPARE(hex(colorOf(runs[1])), hex(harness.token("text")));
+        QCOMPARE(hex(colorOf(runs[2])), hex(secondary));
         // The runs abut, each as wide as its words in its weight, so the
         // words and the spaces between them keep their room.
         const QFontMetricsF regularMetrics(regular);
@@ -1246,8 +1251,9 @@ void SearchPaletteTest::contextSaysWhyARowMatched() {
     QVERIFY(contextMatches(row).isEmpty());
     QCOMPARE(contextTexts(row).size(), 1);
 
-    // As drawn: the matched run is no brighter than the rest of its
-    // context, and the title, in the text colour, is brighter than both.
+    // As drawn: the matched run is brighter than the rest of its context,
+    // which was too slight to pick up by weight alone, and as bright as the
+    // title, in the same text colour.
     row = rowLabelled(QStringLiteral("Small Hours"));
     QVERIFY(row != nullptr);
     const auto brightestIn = [&](QQuickItem *text) {
@@ -1265,11 +1271,11 @@ void SearchPaletteTest::contextSaysWhyARowMatched() {
     const auto runs = contextTexts(row);
     QCOMPARE(runs.size(), 3);
     QTRY_VERIFY(brightestIn(runs[0]) > qGray(harness.token("view").rgb()) + 60);
-    QVERIFY2(brightestIn(runs[1]) <= brightestIn(runs[0]) + 8,
+    QVERIFY2(brightestIn(runs[1]) > brightestIn(runs[0]) + 30,
              qPrintable(QStringLiteral("match %1, rest %2").arg(brightestIn(runs[1])).arg(brightestIn(runs[0]))));
     const auto titles = visibleNamed(row, QStringLiteral("globalSearchResultTitle"));
     QVERIFY(!titles.isEmpty());
-    QVERIFY2(brightestIn(titles.first()) > brightestIn(runs[1]) + 30,
+    QVERIFY2(brightestIn(titles.first()) >= brightestIn(runs[1]) - 8,
              qPrintable(QStringLiteral("title %1, match %2").arg(brightestIn(titles.first())).arg(brightestIn(runs[1]))));
 
     // What the search doesn't read is never a match: an artist's count.
@@ -1293,9 +1299,10 @@ void SearchPaletteTest::contextMatchHoldsOnTheSelection_data() {
     QTest::newRow("light") << false;
 }
 
-// On the selected row the context's match stays semibold and steps up with
-// the rest of the context to the selected secondary colour, which holds its
-// contrast on every selection tint; the title stays the text colour.
+// On the selected row the context's match stays semibold in the text
+// colour, as the title, and the rest of the context steps up to the
+// selected secondary colour; both hold their contrast on every selection
+// tint.
 void SearchPaletteTest::contextMatchHoldsOnTheSelection() {
     QFETCH(bool, dark);
     Harness harness;
@@ -1319,7 +1326,8 @@ void SearchPaletteTest::contextMatchHoldsOnTheSelection() {
     const QColor view = harness.token("view");
     QStringList failures;
     for (QQuickItem *run : contextTexts(row)) {
-        QCOMPARE(hex(colorOf(run)), hex(harness.token("textSecondarySelected")));
+        const bool match = run->property("text").toString() == QStringLiteral("Mer");
+        QCOMPARE(hex(colorOf(run)), hex(harness.token(match ? "text" : "textSecondarySelected")));
         for (const char *tint : {"selection", "selectionInactive", "selectionHovered", "selectionInactiveHovered",
                                  "selectionPressed"}) {
             const QColor background = drawnOver(harness.token(tint), view);
@@ -3503,7 +3511,14 @@ void SearchPaletteTest::glyphsTargetsAndThumbnailsFollowTheFont() {
         QVERIFY(button >= glyph + 8);
     }
     QCOMPARE(frame.right() - sceneRect(help).right(), 8.0);
-    QCOMPARE(sceneRect(clear).right(), sceneRect(help).left());
+    // The scope between them, 6 px after clear and 4 px before help,
+    // scaled.
+    QQuickItem *scope = harness.item(QStringLiteral("globalSearchScope"));
+    QVERIFY(scope != nullptr);
+    const auto scaledGap = [scale](qreal size) { return std::max(size, std::round(size * scale)); };
+    QCOMPARE(sceneRect(scope).left() - sceneRect(clear).right(), scaledGap(6));
+    QVERIFY2(std::abs(sceneRect(help).left() - sceneRect(scope).right() - scaledGap(4)) < 1.0,
+             qPrintable(QString::number(sceneRect(help).left() - sceneRect(scope).right())));
 
     int thumbnails = 0;
     int glyphs = 0;
@@ -4216,10 +4231,13 @@ void SearchPaletteTest::thumbnailsHaveTheLoadingTintUntilTheirCoversLoad() {
     dropCapturedMessagesMatching(QRegularExpression(QStringLiteral("Cannot open: .*gone\\.png")));
 }
 
-// "Library" beside the query, in the small secondary text, says where the
-// palette searches once a query replaces the placeholder, and in the
-// no-results message's state; it keeps its place, and the field its end,
-// as the clear button comes and goes.
+// "Library" beside the help button, in the small secondary text, semibold
+// so it doesn't read as the placeholder's end, says where the palette
+// searches once a query replaces the placeholder, and in the no-results
+// message's state. The clear button comes before it, after the query: the
+// scope keeps its place, and the field its end, as the button comes and
+// goes, and an empty field leaves no hole between the scope and the help
+// button (the clear button's place there was 40 px).
 void SearchPaletteTest::scopeNamesTheLibraryBesideTheQuery() {
     Harness harness;
     QString errorText;
@@ -4231,13 +4249,16 @@ void SearchPaletteTest::scopeNamesTheLibraryBesideTheQuery() {
     QCOMPARE(scope->property("text").toString(), QStringLiteral("Library"));
     QCOMPARE(colorOf(scope).name(), harness.token("textSecondary").name());
     QCOMPARE(scope->property("font").value<QFont>().pointSizeF(), harness.tokens->property("smallPointSize").toReal());
+    QCOMPARE(scope->property("font").value<QFont>().weight(), QFont::DemiBold);
     QVERIFY2(contrastRatio(colorOf(scope), harness.token("view")) >= 4.5,
              qPrintable(describeContrast(QStringLiteral("scope"), colorOf(scope), harness.token("view"))));
     const QRectF scopeRect = sceneRect(scope);
     const QRectF fieldRect = sceneRect(harness.field());
     QVERIFY(fieldRect.right() <= scopeRect.left() - 12);
     QQuickItem *help = harness.item(QStringLiteral("globalSearchHelpButton"));
-    QVERIFY(scopeRect.right() < sceneRect(help).left());
+    // 4 px before the help button, whose glyph has 6 px of the button's
+    // room around it.
+    QVERIFY(std::abs(sceneRect(help).left() - scopeRect.right() - 4.0) < 1.0);
     harness.search(QStringLiteral("zzzz"), {});
     QTRY_VERIFY(harness.item(QStringLiteral("globalSearchNoResultsTitle"))->isVisible());
     QQuickItem *clear = harness.item(QStringLiteral("globalSearchClearButton"));
@@ -4245,7 +4266,8 @@ void SearchPaletteTest::scopeNamesTheLibraryBesideTheQuery() {
     QVERIFY(scope->isVisible());
     QCOMPARE(sceneRect(scope), scopeRect);
     QCOMPARE(sceneRect(harness.field()), fieldRect);
-    QVERIFY(scopeRect.right() <= sceneRect(clear).left());
+    QVERIFY(fieldRect.right() <= sceneRect(clear).left());
+    QCOMPARE(scopeRect.left() - sceneRect(clear).right(), 6.0);
 }
 
 #include "tst_search_palette.moc"
