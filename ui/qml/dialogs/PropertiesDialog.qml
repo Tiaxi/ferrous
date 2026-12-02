@@ -623,11 +623,13 @@ Components.DialogWindow {
         // buttons have under the rule.
         readonly property real endRoom: root.contentPadding
         // The least room between the rule and the last row the view opens
-        // on: a row's spacing. The end's room hid a row that fitted over
-        // the rule (Album peak with the default font, Track at 24 pt) and
-        // left a band as tall as a row bare over it, ending a group there
-        // as if it were whole.
-        readonly property real openingRoom: root.rowSpacing
+        // on: a pixel, so the row ends clear of the rule without touching
+        // it. The end's room hid a row that fitted over the rule (Album
+        // peak with the default font) and so did a row's spacing (Track at
+        // 24 pt, its box ending a pixel over the rule), each leaving a band
+        // as tall as a row bare over it and ending a group there as if it
+        // were whole.
+        readonly property real openingRoom: 1
         // Whether the rows run on below the rule, as laid out (a layout's
         // implicit height, read here, laid it out again within this).
         readonly property bool overflows: propertiesContent.y + propertiesContent.height > propertiesScroll.room
