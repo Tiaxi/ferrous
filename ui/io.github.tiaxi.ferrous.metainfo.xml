@@ -110,6 +110,14 @@
   <!-- scripts/bump-version.sh adds the new version here; the newest entry must
        match the version in Cargo.toml. -->
   <releases>
+    <release version="0.5.1" date="2026-12-02">
+      <description>
+        <p>
+          The spectrogram draws silence in black again, so quiet sound stands out
+          from it.
+        </p>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-02">
       <description>
         <p>
