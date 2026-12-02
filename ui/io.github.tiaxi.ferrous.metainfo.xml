@@ -102,6 +102,23 @@
   <!-- scripts/bump-version.sh adds the new version here; the newest entry must
        match the version in Cargo.toml. -->
   <releases>
+    <release version="0.5.0" date="2026-12-02">
+      <description>
+        <p>
+          ReplayGain, tracks marked to play next, Find in Queue and a Properties
+          dialog, each reviewed for design like the rest of the app.
+        </p>
+        <ul>
+          <li>Level tracks and albums with their ReplayGain tags in Track, Album or Auto mode, with the applied gain in the status bar</li>
+          <li>Mark tracks to play next from the queue, the library or search, without moving them or turning off shuffle</li>
+          <li>Find a track in the queue and play it or mark it to play next</li>
+          <li>Undo and redo every queue change, several steps back, including adding tracks</li>
+          <li>See the properties of a track, album, artist or library folder</li>
+          <li>Use Plasma's Global Menu, and lock the panes' sizes with View › Lock Panes</li>
+          <li>Many fixes and performance improvements</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-11-24">
       <description>
         <p>
