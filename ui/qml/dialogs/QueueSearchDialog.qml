@@ -52,32 +52,44 @@ Components.SearchPalette {
         + 'root: · path: · track: · disc:\n\n'
         + I18n.i18nc("@info search help",
             "Up/Down: select · Page Up/Down: move by page\nEnter: play · Shift+Enter: play next · Alt+Enter: show in the queue\nCtrl+F: edit the query · Esc: close")
-    // A row as the queue's reads, from the front: the row's place among
-    // the tracks marked to play next, in a lane of its own that every row
-    // keeps, so marking a row moves nothing; then its place in the queue,
-    // right-aligned in a column as wide as the queue's largest place, in
-    // tabular figures, as the queue's own column; then the lead and the
-    // title. (The mark sat at the row's far end, beside the length, where
-    // the queue has nothing, and a bare number there read as one more
-    // figure of the length.)
-    // The lanes start on the frame's side inset, as everything else in it
-    // does, each as wide as its heading or its widest figure, whichever is
-    // wider, so "Next" and "#" stand over their own figures; at least 10 px
-    // apart, and the covers 12 px after the places, scaled, so a mark and a place
-    // never read as one number (from 4 px off the border, 6 px apart, "2"
-    // and "21" read as "221", and "Next" ran on over the places). The
-    // places take the frame's axis, under the query, where they fit after
-    // the marks, and the covers and titles follow them.
+    // A row as the queue's reads, from the front: while the queue has
+    // tracks marked to play next, the row's place among them, in a lane of
+    // its own that every row keeps, so marking a second row moves nothing;
+    // then its place in the queue, right-aligned in a column as wide as the
+    // queue's largest place, in tabular figures, as the queue's own column;
+    // then the lead and the title. (The mark sat at the row's far end,
+    // beside the length, where the queue has nothing, and a bare number
+    // there read as one more figure of the length.)
+    // The lane opens and closes with the queue's marks, as the queue's own
+    // Next column does, not with the results', so typing never moves the
+    // rows. Without it, the places stand in the frame's lead column, under
+    // the search glyph, and the covers take the query's axis where the
+    // places fit before them, so the titles start one cover after the
+    // query (an empty lane, kept for marks that may never come, left the
+    // places floating in a gutter and the titles 64 px past the query).
+    // With it, the lanes start on the frame's side inset, as everything
+    // else in it does, each as wide as its heading or its widest figure,
+    // whichever is wider, so "Next" and "#" stand over their own figures;
+    // at least 10 px apart, scaled, so a mark and a place never read as
+    // one number (from 4 px off the border, 6 px apart, "2" and "21" read
+    // as "221", and "Next" ran on over the places); and the places take
+    // the query's axis where they fit after the marks. The covers follow
+    // the places by the frame's column gap in both, as the titles follow
+    // the covers (scaled, it was 29 px at 24 pt against the 12 px after
+    // the cover, and the covers missed the query's axis).
+    readonly property bool playNextLaneShown: (root.uiBridge.playNextCount || 0) > 0
     readonly property real playNextLaneWidth: Math.max(Math.ceil(markMetrics.advanceWidth),
                                                        Math.ceil(nextHeadingMetrics.advanceWidth))
     readonly property real placeWidth: Math.max(Math.ceil(placeMetrics.advanceWidth),
                                                 Math.ceil(placeHeadingMetrics.advanceWidth))
     readonly property real prefixInset: root.sideInset
     readonly property real laneGap: root.uiPalette.scaledSize(10)
-    readonly property real placeToLeadGap: root.uiPalette.scaledSize(12)
+    readonly property real placeToLeadGap: root.columnGap
     // Where the marks end, right-aligned in their lane.
     readonly property real playNextRight: root.prefixInset + root.playNextLaneWidth
-    readonly property real placeX: Math.max(root.frameTextX, root.playNextRight + root.laneGap)
+    readonly property real placeX: root.playNextLaneShown
+        ? Math.max(root.frameTextX, root.playNextRight + root.laneGap)
+        : Math.max(root.prefixInset, root.frameTextX - root.placeToLeadGap - root.placeWidth)
     leadX: root.placeX + root.placeWidth + root.placeToLeadGap
     // The palette opens where five results fit under their heading.
     leastBodyHeight: root.headingHeight + root.leastResultRows * root.resultHeight
@@ -369,33 +381,32 @@ Components.SearchPalette {
         ])
     }
 
-    // The results' heading, global search's: "Tracks" over the titles, and
-    // while any result is marked, "Next" over the marks and "#" over the
-    // places, so the two numbers before a title read apart. Those two are
-    // column labels, as the queue's header has them, regular and
+    // The results' heading, global search's: "Tracks" over the titles, "#"
+    // over the places, and while the queue has marks, "Next" over their
+    // lane, so the numbers before a title say what they count from the
+    // first result on (without a mark, the sparse places, as 1, 21 and 37,
+    // went unexplained, and the labels appeared only with a mark). "#" and
+    // "Next" are column labels, as the queue's header has them, regular and
     // right-aligned over their figures; "Tracks", the group's heading,
-    // semibold. Without marks the place is the only number and needs no
-    // label. It stays as the rows scroll, and its line over the first row
-    // matches the 6 px under the last.
+    // semibold. It stays as the rows scroll, and its line over the first
+    // row matches the 6 px under the last.
     Item {
         id: resultsHeading
         objectName: "queueSearchResultsHeading"
         visible: root.resultsShown
         width: parent.width
         height: root.headingHeight
-        readonly property bool marksShown: !!root.resultsModel && !!root.resultsModel.anyPlayNext
         HeadingColumnLabel {
             objectName: "queueSearchResultsHeadingNext"
             x: root.playNextRight - width
             width: root.playNextLaneWidth
-            visible: resultsHeading.marksShown
+            visible: root.playNextLaneShown
             text: root.nextHeadingText
         }
         HeadingColumnLabel {
             objectName: "queueSearchResultsHeadingPlace"
             x: root.placeX
             width: root.placeWidth
-            visible: resultsHeading.marksShown
             text: root.placeHeadingText
         }
         Text {
