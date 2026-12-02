@@ -74,7 +74,9 @@ Components.SearchPalette {
     // one number (from 4 px off the border, 6 px apart, "2" and "21" read
     // as "221", and "Next" ran on over the places); and the places take
     // the query's axis where they fit after the marks. The covers follow
-    // the places 12 px after them in both.
+    // the places by the frame's column gap in both, as the titles follow
+    // the covers (scaled, it was 29 px at 24 pt against the 12 px after
+    // the cover, and the covers missed the query's axis).
     readonly property bool playNextLaneShown: (root.uiBridge.playNextCount || 0) > 0
     readonly property real playNextLaneWidth: Math.max(Math.ceil(markMetrics.advanceWidth),
                                                        Math.ceil(nextHeadingMetrics.advanceWidth))
@@ -82,7 +84,7 @@ Components.SearchPalette {
                                                 Math.ceil(placeHeadingMetrics.advanceWidth))
     readonly property real prefixInset: root.sideInset
     readonly property real laneGap: root.uiPalette.scaledSize(10)
-    readonly property real placeToLeadGap: root.uiPalette.scaledSize(12)
+    readonly property real placeToLeadGap: root.columnGap
     // Where the marks end, right-aligned in their lane.
     readonly property real playNextRight: root.prefixInset + root.playNextLaneWidth
     readonly property real placeX: root.playNextLaneShown

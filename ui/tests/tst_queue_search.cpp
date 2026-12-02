@@ -976,9 +976,10 @@ void QueueSearchTest::prefixLanesKeepTheInsetAndStandApart_data() {
 
 // The marks and the places start on the frame's side inset, as everything
 // else in it does, in lanes as wide as their headings or their widest
-// figures, at least 10 px apart and the covers 12 px after the places, scaled (from
-// 4 px off the border, 6 px apart, "2" and "21" read as "221", and "Next"
-// ran on over the places). The places take the query's axis where they
+// figures, at least 10 px apart, scaled (from 4 px off the border, 6 px
+// apart, "2" and "21" read as "221", and "Next" ran on over the places),
+// and the covers 12 px after the places, as the titles after the covers
+// (scaled, it was 29 px at 24 pt against 12 px after the cover). The places take the query's axis where they
 // fit after the marks, and only move right of it where they don't. "Next"
 // and "#" stand right-aligned over their own figures, whole.
 void QueueSearchTest::prefixLanesKeepTheInsetAndStandApart() {
@@ -1032,7 +1033,7 @@ void QueueSearchTest::prefixLanesKeepTheInsetAndStandApart() {
     QVERIFY2(mark.left() >= inset, qPrintable(QStringLiteral("%1 vs %2").arg(mark.left()).arg(inset)));
     QCOMPARE(mark.left(), inset);
     QVERIFY2(place.left() - mark.right() >= scaled(10), qPrintable(QString::number(place.left() - mark.right())));
-    QCOMPARE(tile.left() - place.right(), scaled(12));
+    QCOMPARE(tile.left() - place.right(), 12.0);
     // The places on the query's axis, or right of it only as far as the
     // marks' lane needs.
     QVERIFY2(place.left() >= axis, qPrintable(QStringLiteral("%1 vs %2").arg(place.left()).arg(axis)));
@@ -1072,7 +1073,8 @@ void QueueSearchTest::nextLaneOpensOnlyWithTheQueuesMarks_data() {
 // it: the places stand in the frame's lead column, on its side inset at
 // the furthest, and the covers on the query's axis where the places fit
 // before them, so the titles start one cover after the query (the empty
-// lane left the places in a gutter and the titles 64 px past the query).
+// lane left the places in a gutter and the titles 64 px past the query),
+// at 24 pt too.
 // The queue's marks open it, whether or not a result has one, so typing
 // never moves the rows.
 void QueueSearchTest::nextLaneOpensOnlyWithTheQueuesMarks() {
@@ -1116,13 +1118,9 @@ void QueueSearchTest::nextLaneOpensOnlyWithTheQueuesMarks() {
     QVERIFY(!place.isNull() && !tile.isNull() && !title.isNull());
     QVERIFY2(place.left() >= inset, qPrintable(QStringLiteral("%1 vs %2").arg(place.left()).arg(inset)));
     QVERIFY2(place.right() < axis, qPrintable(QStringLiteral("%1 vs %2").arg(place.right()).arg(axis)));
-    QCOMPARE(tile.left() - place.right(), scaled(12));
-    QCOMPARE(tile.left(), std::max(axis, inset + place.width() + scaled(12)));
-    QCOMPARE(title.left(), tile.left() + leadSize + columnGap);
-    if (pointSize == 0) {
-        QCOMPARE(tile.left(), axis);
-        QCOMPARE(title.left() - axis, leadSize + columnGap);
-    }
+    QCOMPARE(tile.left() - place.right(), columnGap);
+    QCOMPARE(tile.left(), axis);
+    QCOMPARE(title.left() - axis, leadSize + columnGap);
 
     // A mark in the queue, on no result: the lane opens, with "Next" over
     // it, and the places take the query's axis where they fit after it.
@@ -1133,7 +1131,7 @@ void QueueSearchTest::nextLaneOpensOnlyWithTheQueuesMarks() {
     const QRectF openPlace = rectOf(QStringLiteral("queueSearchResultPlace"));
     QCOMPARE(next.left(), inset);
     QCOMPARE(openPlace.left(), std::max(axis, next.right() + scaled(10)));
-    QCOMPARE(rectOf(QStringLiteral("queueSearchCoverPlaceholder")).left() - openPlace.right(), scaled(12));
+    QCOMPARE(rectOf(QStringLiteral("queueSearchCoverPlaceholder")).left() - openPlace.right(), columnGap);
     QCOMPARE(rectOf(QStringLiteral("queueSearchResultTitle")).left() - title.left(), openPlace.left() - place.left());
     QVERIFY(openPlace.left() > place.left());
 
