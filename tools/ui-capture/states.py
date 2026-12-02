@@ -914,7 +914,7 @@ def m_rollprobe(r, arg):
     sc = r.s.scale
     x, y, w, h = [int(round(v * sc)) for v in rect]
     a = np.asarray(im.crop((x, y + 4, x + w, y + h - 4))).astype(int)
-    # an unfilled column is the plot's flat floor, whatever its colour (#14062e, no longer black): at least
+    # an unfilled column is the plot's flat floor, whatever its colour (black, as silence): at least
     # 80 % of its pixels within a few levels of the column's median colour (lane heads and seams aside); a drawn
     # column is the spectrogram's texture
     med = np.median(a, axis=0)
@@ -1676,7 +1676,7 @@ def m_meterprobe(r, arg):
     n = max(1, int(P["lanes"]))
     cx = int(round((x + (2 + 4 if P.get("framed") else 2 + 5)) * sc))  # the bar's middle (framed: 8 px bar 2 px in)
     col = a[:, cx]
-    floor_hex = r.s.ev("String(root.uiPalette.plotFloor)") or "#14062e"
+    floor_hex = r.s.ev("String(root.uiPalette.plotFloor)") or "#000000"
     fl = hx(floor_hex)
     near = lambda c_, ref: ref is not None and np.abs(np.array(c_) - np.array(ref)).sum() <= 40
     fmt = lambda v: "-inf" if v is None else f"{v:.1f}"

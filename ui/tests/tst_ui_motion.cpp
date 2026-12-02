@@ -6170,8 +6170,8 @@ void UiMotionTest::visualizationPaneFloorFollowsTheMode_data() {
 }
 
 // The empty pane's floor follows the mode: before any audio and while the
-// first track is analysed, the spectrogram's pane is the plot's floor, its
-// indigo, as silence within a track is drawn, also where a
+// first track is analysed, the spectrogram's pane is the plot's floor,
+// black, as silence within a track is drawn, also where a
 // rolling view is not yet filled, and the waveform's the view colour, in both
 // themes. Switching modes on the empty pane switches the floor with the
 // mode's cross-fade, and the first data never changes it. What is drawn
@@ -6212,7 +6212,7 @@ void UiMotionTest::visualizationPaneFloorFollowsTheMode() {
     auto *spectrogramSet = qvariant_cast<QObject *>(tokens->property("spectrogramPlot"));
     auto *waveformSet = qvariant_cast<QObject *>(tokens->property("waveformPlot"));
     // The plot's floor, the same in both themes.
-    const QColor floor(QStringLiteral("#14062e"));
+    const QColor floor(QStringLiteral("#000000"));
     QCOMPARE(tokens->property("plotFloor").value<QColor>(), floor);
     QCOMPARE(spectrogramSet->property("plotBg").value<QColor>(), floor);
     QCOMPARE(waveformSet->property("plotBg").value<QColor>(), view);

@@ -5282,14 +5282,14 @@ void AccessibilityTest::checkPlotLayerShowsThePaneStates(QQuickWindow *window) {
     QQuickItem *endsEarly = layer->findChild<QQuickItem *>(QStringLiteral("plotEndsEarly"));
     QVERIFY(analysing != nullptr && endsEarly != nullptr);
     // Before any audio: no message; the switch shows. The bare pane is the
-    // spectrogram's floor, the plot's indigo, in the light theme the tests
+    // spectrogram's floor, the plot's black, in the light theme the tests
     // run in too.
     QVERIFY(!analysing->isVisible());
     QVERIFY(!endsEarly->isVisible());
     QVERIFY(visibleItemNamed(window, QStringLiteral("visualizationModeSwitch")) != nullptr);
     QQuickItem *pane = window->findChild<QQuickItem *>(QStringLiteral("spectrogramPane"));
     QVERIFY(pane != nullptr);
-    QCOMPARE(pane->property("color").value<QColor>(), QColor(QStringLiteral("#14062e")));
+    QCOMPARE(pane->property("color").value<QColor>(), QColor(QStringLiteral("#000000")));
     // A track without its analysis yet: Analysing…, after a moment.
     QVERIFY(bridge->setProperty("currentTrackPath", QStringLiteral("/music/a.flac")));
     QVERIFY(bridge->setProperty("playbackState", QStringLiteral("Playing")));

@@ -523,7 +523,7 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
     QCOMPARE(chosen.value<QObject *>(), waveform);
 
     // The spectrogram's fixed set.
-    QVERIFY2(sameColor(colorOf(spectrogram, "plotBg"), fromHex(QStringLiteral("#14062e"))), qPrintable(colorOf(spectrogram, "plotBg").name(QColor::HexArgb) + QStringLiteral(" vs ") + fromHex(QStringLiteral("#000000")).name(QColor::HexArgb)));
+    QVERIFY2(sameColor(colorOf(spectrogram, "plotBg"), fromHex(QStringLiteral("#000000"))), qPrintable(colorOf(spectrogram, "plotBg").name(QColor::HexArgb) + QStringLiteral(" vs ") + fromHex(QStringLiteral("#000000")).name(QColor::HexArgb)));
     QVERIFY2(sameColor(colorOf(spectrogram, "plotOutline"), fromHex(QStringLiteral("#000000"))), qPrintable(colorOf(spectrogram, "plotOutline").name(QColor::HexArgb) + QStringLiteral(" vs ") + fromHex(QStringLiteral("#000000")).name(QColor::HexArgb)));
     QVERIFY2(sameColor(colorOf(spectrogram, "plotLaneSeam"), fromHex(QStringLiteral("#382d50"))), qPrintable(colorOf(spectrogram, "plotLaneSeam").name(QColor::HexArgb) + QStringLiteral(" vs #382d50")));
     QVERIFY2(sameColor(colorOf(spectrogram, "plotText"), fromHex(QStringLiteral("#ececec"))), qPrintable(colorOf(spectrogram, "plotText").name(QColor::HexArgb) + QStringLiteral(" vs ") + fromHex(QStringLiteral("#ececec")).name(QColor::HexArgb)));
@@ -554,40 +554,38 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
     }
     // The lane seam and the meter's track stand out from the floor, and the
     // meter's gaps from its track. Its fill is quieter than the plot's text.
-    // The seam reads on the floor (at 1.18:1 it did not), some 1.5:1, and
-    // between lanes of black silence; it is of the floor's violet family,
-    // desaturated (a neutral #2e2e2e was the one grey line in the plot).
+    // The seam reads on the black floor, between lanes of silence (at
+    // 1.18:1 it did not), some 1.66:1; it is of the plot's violet family,
+    // the meter's track's hue (a neutral #2e2e2e was the one grey line in
+    // the plot).
     {
         const QColor seam = colorOf(spectrogram, "plotLaneSeam");
         const double seamContrast = contrastRatio(seam, colorOf(spectrogram, "plotBg"));
-        QVERIFY2(seamContrast >= 1.45 && seamContrast <= 1.6, qPrintable(QString::number(seamContrast)));
-        QVERIFY2(contrastRatio(seam, QColor(Qt::black)) >= 1.6, qPrintable(seam.name()));
-        const int hueApart = std::abs(seam.hslHue() - colorOf(spectrogram, "plotBg").hslHue());
+        QVERIFY2(seamContrast >= 1.55 && seamContrast <= 1.75, qPrintable(QString::number(seamContrast)));
+        const int hueApart = std::abs(seam.hslHue() - colorOf(spectrogram, "meterTrough").hslHue());
         QVERIFY2(std::min(hueApart, 360 - hueApart) <= 15, qPrintable(seam.name()));
         QVERIFY2(seam.blue() > seam.green() + 20 && seam.red() > seam.green(), qPrintable(seam.name()));
-        QVERIFY2(seam.hslSaturationF() < colorOf(spectrogram, "plotBg").hslSaturationF() - 0.2,
-                 qPrintable(seam.name()));
     }
     // At rest, never played (the lines as drawn in
     // TransportInputSmokeTest::paneAtRestIsAStereoInstrument): the seam
-    // between lanes is a cut, the plot's deep violet under the floor, the
-    // meter's seam, in the floor's hue rather than the playing seam's grey,
-    // and well apart from the rest lines over the floor.
+    // between lanes is a cut, the plot's deep violet, all but the black
+    // floor, the meter's seam, in the plot's hue rather than the playing
+    // seam's grey, under a lit edge well apart from the rest lines.
     {
         const QColor floor = colorOf(spectrogram, "plotBg");
         const QColor restSeam = colorOf(tokens, "plotRestLaneSeam");
         QCOMPARE(restSeam.alphaF(), 1.0f);
         QVERIFY(sameColor(restSeam, fromHex(QStringLiteral("#0a0318"))));
         QVERIFY(sameColor(restSeam, colorOf(spectrogram, "meterSeam")));
-        QVERIFY2(relativeLuminance(restSeam) < relativeLuminance(floor), qPrintable(restSeam.name()));
+        QVERIFY2(contrastRatio(restSeam, floor) <= 1.1, qPrintable(restSeam.name()));
         QVERIFY2(restSeam.blue() > restSeam.green() + 10 && restSeam.red() > restSeam.green(), qPrintable(restSeam.name()));
-        // Its lit top edge, in the floor's violet, outranks the rest lines
-        // (white 11 % over the floor, 1.3:1), so the cut reads as the
+        // Its lit top edge, in the plot's violet, outranks the rest lines
+        // (white 11 % over the floor, 1.2:1), so the cut reads as the
         // lanes' boundary rather than one more line.
         const QColor edge = colorOf(tokens, "plotRestLaneSeamEdge");
         QCOMPARE(edge.alphaF(), 1.0f);
         const double edgeContrast = contrastRatio(edge, floor);
-        QVERIFY2(edgeContrast >= 2.3 && edgeContrast <= 2.8, qPrintable(QString::number(edgeContrast)));
+        QVERIFY2(edgeContrast >= 2.5 && edgeContrast <= 3.1, qPrintable(QString::number(edgeContrast)));
         const QColor restLine = QColor::fromRgbF(floor.redF() + (1.0f - floor.redF()) * 28.0f / 255.0f,
                                                  floor.greenF() + (1.0f - floor.greenF()) * 28.0f / 255.0f,
                                                  floor.blueF() + (1.0f - floor.blueF()) * 28.0f / 255.0f);
@@ -617,7 +615,7 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
                             drawnOver(colorOf(spectrogram, "plotPlate"), QColor(Qt::black)))
             <= 1);
     // The album art viewer's set is the spectrogram's on a black floor
-    // (the plot's floor is indigo; a cover stays on black).
+    // (a cover stays on black whatever the plot's floor).
     QObject *media = tokens->property("mediaPlot").value<QObject *>();
     QVERIFY(media != nullptr && media != spectrogram);
     QVERIFY(sameColor(colorOf(media, "plotBg"), fromHex(QStringLiteral("#000000"))));

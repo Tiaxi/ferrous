@@ -498,40 +498,44 @@ QtObject {
         required property color plotFocusRing
     }
 
-    // The plot's floor: a deep indigo, fixed, the same in both themes, and
-    // the spectrogram colour map's lowest colour, silence
-    // (SpectrogramColorMap::kFloor, which a test keeps equal to it). It is
-    // also what the spectrogram shows where it has no column to draw: never
-    // played, while a track is analysed, and the part of a rolling view not
-    // yet filled (black there
-    // read as a hole in the window, most of all in a light theme, and
-    // unlike the pane once it plays). The now-playing panel's
-    // stand-in for a track without a cover is of the same colour, as the
-    // plot's own.
-    readonly property color plotFloor: "#14062e"
-    // A 1 px edge around a tile of the floor that stands for a cover, as
-    // the now-playing stand-in's in a light theme and the library's no-art
-    // thumbnail's: lighter than the floor, towards the app icon's rim, as
-    // the icon's tile has one, so it reads as a cover rather than a hole.
-    readonly property color plotFloorEdge: ColorUtils.mixColor(root.plotFloor, Qt.color("#6a4ad0"), 0.45)
+    // The plot's floor: black, fixed, the same in both themes, and the
+    // spectrogram colour map's lowest colour, silence
+    // (SpectrogramColorMap::kFloor, which a test keeps equal to it), as in
+    // SoX's and Adobe Audition's spectral displays. It is also what the
+    // spectrogram shows where it has no column to draw: never played, while
+    // a track is analysed, and the part of a rolling view not yet filled,
+    // so the empty pane is the colour of silence. An indigo floor (#762)
+    // matched the pane but made the map climb out of indigo, and the
+    // quietest levels all but vanished into it.
+    readonly property color plotFloor: "#000000"
+    // The stand-in for a track without a cover: the app icon's deep indigo,
+    // the same in both themes, as the now-playing panel's stand-in and the
+    // dark theme's no-cover tile.
+    readonly property color coverStandIn: "#14062e"
+    // A 1 px edge around a stand-in tile, as the now-playing stand-in's in
+    // a light theme and the library's no-art thumbnail's: lighter than the
+    // tile, towards the app icon's rim, as the icon's tile has one, so it
+    // reads as a cover rather than a hole.
+    readonly property color coverStandInEdge: ColorUtils.mixColor(root.coverStandIn, Qt.color("#6a4ad0"), 0.45)
     // The no-cover tile of the library and the search (NoCoverTile): the
-    // floor with that edge in a dark theme. In a light one a light indigo
+    // stand-in with that edge in a dark theme. In a light one a light indigo
     // tile with a darker indigo rim and mark (no-art-mark-light.svg, 6.5:1
     // on it), so a run of albums without covers is no column of
     // near-black squares down a white list.
-    readonly property color noCoverTile: root.themeIsDark ? root.plotFloor : "#ebe7f4"
-    readonly property color noCoverTileEdge: root.themeIsDark ? root.plotFloorEdge : "#c9c2dc"
+    readonly property color noCoverTile: root.themeIsDark ? root.coverStandIn : "#ebe7f4"
+    readonly property color noCoverTileEdge: root.themeIsDark ? root.coverStandInEdge : "#c9c2dc"
     // The seam between the lanes at rest, never played: a cut, the plot's
-    // deep violet under the floor, as the level meter's seams are (a
+    // deep violet, all but the black floor (1.04:1 on it), as the level
+    // meter's seams are (on the earlier indigo floor, a
     // lighter seam, #372b4d at 1.45:1, read as one more of the rest lines,
     // white 20 % at 1.78:1, which it is now 1.87:1 from), in the plot's own
     // hue (the playing seam's neutral grey stood apart from the violet
     // floor and its lines). Playing, the seam is plotLaneSeam's lighter
     // violet, which shows between lanes of silence.
     readonly property color plotRestLaneSeam: root.spectrogramPlot.meterSeam
-    // The top 1 px of that cut, lit in the floor's violet: 2.6:1 on the
-    // floor, twice the rest lines' 1.3:1, so the cut reads as the lanes'
-    // boundary and not as one more line (dark alone, at 1.05:1, the seam
+    // The top 1 px of that cut, lit in the plot's violet: 2.8:1 on the
+    // floor, over twice the rest lines' 1.2:1, so the cut reads as the
+    // lanes' boundary and not as one more line (dark alone, at 1.05:1, the seam
     // all but vanished between the louder lines; a single lighter seam read
     // as a rest line; the edge over its dark groove is a shape the lines
     // don't have).
@@ -570,10 +574,8 @@ QtObject {
         plotTextSecondary: Qt.rgba(236 / 255, 236 / 255, 236 / 255, 0.72)
         plotOutline: "#000000"
         // In the plot's own violet, desaturated, and lighter than the
-        // floor: 1.5:1 on it, so the seam between lanes reads (at 1.18:1
-        // it did not), and 1.66:1 on black, so it shows between lanes of
-        // silence too (a neutral #2e2e2e was the one grey line inside the
-        // indigo plot).
+        // floor: 1.66:1 on its black, so the seam between lanes reads (at
+        // 1.18:1 it did not), between lanes of silence too.
         plotLaneSeam: "#382d50"
         // The scale's ticks: its ink at 60 %, a step under its labels, so
         // the level meter's peak tick stays the one full-white mark beside
@@ -581,8 +583,8 @@ QtObject {
         plotTick: Qt.rgba(236 / 255, 236 / 255, 236 / 255, 0.6)
         plotLink: "#7cc8f0"
         // In the colour map's violet, not neutral grey, so the meter reads
-        // as part of the plot. The trough is 1.3:1 on the floor; the rungs
-        // are the app icon's harmonic magenta, 3.2:1 on it (the colour
+        // as part of the plot. The trough is 1.5:1 on the floor; the rungs
+        // are the app icon's harmonic magenta, 3.2:1 on the trough (the colour
         // map's capped #c20055 was 2.3:1) and clearly not the
         // clip lamp's red.
         meterTrough: "#30244a"
@@ -597,7 +599,7 @@ QtObject {
         // White as the marks are, over the violet trough: a muted lavender.
         meterKeyline: root._drawnAt(Qt.rgba(1, 1, 1, 1), spectrogramColors.meterTrough, 3)
         meterUnlit: root._drawnAt(spectrogramColors.meterFill, spectrogramColors.meterTrough, 1.3)
-        // The floor, and on it marks in white 20 %, #433858: a step over
+        // The floor, and on it marks in white 20 %, #333333: a step over
         // the rest lines' 11 %, as a mark a few pixels long needs more
         // than a line across the lane to show (a meter without marks read
         // as a scrollbar's track).

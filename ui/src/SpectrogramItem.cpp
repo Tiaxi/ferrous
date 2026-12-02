@@ -133,8 +133,8 @@ const QColor kScaleOutlineColor(0, 0, 0);
 // level meter its peak tick stays the one full-white mark at the edge.
 const QColor kScaleTickColor(236, 236, 236, 153);
 // The lane at rest, before it has columns: lines across it in white 11%,
-// #2e2145 and 1.3:1 on the floor, under the seam between lanes at rest,
-// whose lit edge (UiPalette's plotRestLaneSeamEdge, 2.6:1) outranks them so
+// #1c1c1c and 1.2:1 on the black floor, under the seam between lanes at
+// rest, whose lit edge (UiPalette's plotRestLaneSeamEdge, 2.8:1) outranks them so
 // it reads as the lanes' boundary (in white 20%, 1.78:1, the lines were
 // louder than the seam and the two lanes read as one grid), evenly spaced,
 // or while the scale shows, at its ticks, with the scale's text in

@@ -49,7 +49,7 @@ Rectangle {
         && root.Window.visibility !== Window.Hidden && root.Window.visibility !== Window.Minimized
 
     // The mode's floor, with or without data: the spectrogram's is the
-    // plot's indigo floor; the waveform's the view colour.
+    // plot's black floor, silence's colour; the waveform's the view colour.
     color: root.uiPalette.plotColors(root.visualizationMode).plotBg
 
     onKeepsLastFrameChanged: root.updateLastFrame()
