@@ -3511,7 +3511,14 @@ void SearchPaletteTest::glyphsTargetsAndThumbnailsFollowTheFont() {
         QVERIFY(button >= glyph + 8);
     }
     QCOMPARE(frame.right() - sceneRect(help).right(), 8.0);
-    QCOMPARE(sceneRect(clear).right(), sceneRect(help).left());
+    // The scope between them, 6 px after clear and 4 px before help,
+    // scaled.
+    QQuickItem *scope = harness.item(QStringLiteral("globalSearchScope"));
+    QVERIFY(scope != nullptr);
+    const auto scaledGap = [scale](qreal size) { return std::max(size, std::round(size * scale)); };
+    QCOMPARE(sceneRect(scope).left() - sceneRect(clear).right(), scaledGap(6));
+    QVERIFY2(std::abs(sceneRect(help).left() - sceneRect(scope).right() - scaledGap(4)) < 1.0,
+             qPrintable(QString::number(sceneRect(help).left() - sceneRect(scope).right())));
 
     int thumbnails = 0;
     int glyphs = 0;
@@ -4224,10 +4231,13 @@ void SearchPaletteTest::thumbnailsHaveTheLoadingTintUntilTheirCoversLoad() {
     dropCapturedMessagesMatching(QRegularExpression(QStringLiteral("Cannot open: .*gone\\.png")));
 }
 
-// "Library" beside the query, in the small secondary text, says where the
-// palette searches once a query replaces the placeholder, and in the
-// no-results message's state; it keeps its place, and the field its end,
-// as the clear button comes and goes.
+// "Library" beside the help button, in the small secondary text, semibold
+// so it doesn't read as the placeholder's end, says where the palette
+// searches once a query replaces the placeholder, and in the no-results
+// message's state. The clear button comes before it, after the query: the
+// scope keeps its place, and the field its end, as the button comes and
+// goes, and an empty field leaves no hole between the scope and the help
+// button (the clear button's place there was 40 px).
 void SearchPaletteTest::scopeNamesTheLibraryBesideTheQuery() {
     Harness harness;
     QString errorText;
@@ -4239,13 +4249,16 @@ void SearchPaletteTest::scopeNamesTheLibraryBesideTheQuery() {
     QCOMPARE(scope->property("text").toString(), QStringLiteral("Library"));
     QCOMPARE(colorOf(scope).name(), harness.token("textSecondary").name());
     QCOMPARE(scope->property("font").value<QFont>().pointSizeF(), harness.tokens->property("smallPointSize").toReal());
+    QCOMPARE(scope->property("font").value<QFont>().weight(), QFont::DemiBold);
     QVERIFY2(contrastRatio(colorOf(scope), harness.token("view")) >= 4.5,
              qPrintable(describeContrast(QStringLiteral("scope"), colorOf(scope), harness.token("view"))));
     const QRectF scopeRect = sceneRect(scope);
     const QRectF fieldRect = sceneRect(harness.field());
     QVERIFY(fieldRect.right() <= scopeRect.left() - 12);
     QQuickItem *help = harness.item(QStringLiteral("globalSearchHelpButton"));
-    QVERIFY(scopeRect.right() < sceneRect(help).left());
+    // 4 px before the help button, whose glyph has 6 px of the button's
+    // room around it.
+    QVERIFY(std::abs(sceneRect(help).left() - scopeRect.right() - 4.0) < 1.0);
     harness.search(QStringLiteral("zzzz"), {});
     QTRY_VERIFY(harness.item(QStringLiteral("globalSearchNoResultsTitle"))->isVisible());
     QQuickItem *clear = harness.item(QStringLiteral("globalSearchClearButton"));
@@ -4253,7 +4266,8 @@ void SearchPaletteTest::scopeNamesTheLibraryBesideTheQuery() {
     QVERIFY(scope->isVisible());
     QCOMPARE(sceneRect(scope), scopeRect);
     QCOMPARE(sceneRect(harness.field()), fieldRect);
-    QVERIFY(scopeRect.right() <= sceneRect(clear).left());
+    QVERIFY(fieldRect.right() <= sceneRect(clear).left());
+    QCOMPARE(scopeRect.left() - sceneRect(clear).right(), 6.0);
 }
 
 #include "tst_search_palette.moc"
