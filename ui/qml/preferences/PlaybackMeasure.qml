@@ -67,14 +67,17 @@ Preferences.PageMeasure {
     }
 
     Preferences.MeasureRow {
-        Kirigami.FormData.label: I18n.i18nc("@label:spinbox", "Files without gain tags:")
+        Kirigami.FormData.label: I18n.i18nc("@label:spinbox ReplayGain for a file without the gain tag "
+            + "the mode takes", "Fallback gain:")
         Layout.preferredWidth: gainSpinBox.Layout.preferredWidth
         implicitWidth: gainSpinBox.implicitWidth
         implicitHeight: gainSpinBox.implicitHeight
     }
 
-    Components.FormGroupGap {
+    Components.FormHelpText {
         uiPalette: root.uiPalette
+        endsGroup: true
+        text: I18n.i18nc("@info ReplayGain fallback gain", "Used when the selected mode finds no usable gain tag.")
     }
 
     Preferences.MeasureRow {

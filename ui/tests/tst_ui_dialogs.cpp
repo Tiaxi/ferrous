@@ -3474,7 +3474,7 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     QQuickItem *mode = nullptr;
     QTRY_VERIFY((mode = visibleNamed(prefs, QStringLiteral("replayGainModeComboBox"))) != nullptr);
     QQuickItem *preamp = visibleNamed(prefs, QStringLiteral("replayGainPreampSpinBox"));
-    QQuickItem *untagged = visibleNamed(prefs, QStringLiteral("replayGainUntaggedSpinBox"));
+    QQuickItem *untagged = visibleNamed(prefs, QStringLiteral("replayGainFallbackSpinBox"));
     QQuickItem *show = visibleNamed(prefs, QStringLiteral("replayGainShowComboBox"));
     QVERIFY(preamp != nullptr && untagged != nullptr && show != nullptr);
     QCOMPARE(mode->property("displayText").toString(), QStringLiteral("Off"));
@@ -3526,6 +3526,22 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     QVERIFY(!preampHelp->isEnabled());
     QVERIFY2(preampHelpLabel->property("color").value<QColor>() != secondary,
              qPrintable(preampHelpLabel->property("color").value<QColor>().name()));
+    // The gain for a file without a gain tag the mode can use is named as
+    // a gain, with what it is for under it: "Files without gain tags" was
+    // wrong for Track gain, which also takes it for a file with an album
+    // gain alone.
+    QCOMPARE(evaluate(untagged, QStringLiteral("Kirigami.FormData.label")).toString(), QStringLiteral("Fallback gain:"));
+    QAccessibleInterface *untaggedAccessible = QAccessible::queryAccessibleInterface(untagged);
+    QVERIFY(untaggedAccessible != nullptr);
+    QCOMPARE(untaggedAccessible->text(QAccessible::Name), QStringLiteral("Fallback gain"));
+    QQuickItem *fallbackHelp = visibleNamed(prefs, QStringLiteral("replayGainFallbackHelp"));
+    QVERIFY(fallbackHelp != nullptr);
+    QCOMPARE(fallbackHelp->property("text").toString(),
+             QStringLiteral("Used when the selected mode finds no usable gain tag."));
+    QQuickItem *fallbackHelpLabel = fallbackHelp->findChild<QQuickItem *>(QStringLiteral("formHelpTextLabel"));
+    QVERIFY(fallbackHelpLabel != nullptr);
+    QCOMPARE(fallbackHelpLabel->property("lineCount").toInt(), 1);
+    QVERIFY(!fallbackHelp->isEnabled());
     QCOMPARE(preamp->property("displayText").toString(), QStringLiteral("\u22122.5 dB"));
     QCOMPARE(untagged->property("displayText").toString(), QStringLiteral("+3.0 dB"));
     QCOMPARE(show->property("displayText").toString(), QStringLiteral("In the status bar"));
@@ -4116,7 +4132,8 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
              QStringLiteral("systemMediaControlsCheckBox")}},
         {3, {QStringLiteral("replayGainModeComboBox"), QStringLiteral("replayGainHelp"),
              QStringLiteral("replayGainPreampSpinBox"), QStringLiteral("replayGainPreampHelp"),
-             QStringLiteral("replayGainUntaggedSpinBox"), QStringLiteral("replayGainShowComboBox")}},
+             QStringLiteral("replayGainFallbackSpinBox"), QStringLiteral("replayGainFallbackHelp"),
+             QStringLiteral("replayGainShowComboBox")}},
         {4, {QStringLiteral("lastFmScrobblingCheckBox")}},
     };
     for (const auto &[page, controls] : placement) {
@@ -4269,8 +4286,11 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
     QVERIFY(gapIs(named("replayGainModeComboBox"), gainsHelp, 4));
     QVERIFY(gapIs(gainsHelp, named("replayGainPreampSpinBox"), 16));
     QVERIFY(gapIs(named("replayGainPreampSpinBox"), preampHelp, 4));
-    QVERIFY(gapIs(preampHelp, named("replayGainUntaggedSpinBox"), 12));
-    QVERIFY(gapIs(named("replayGainUntaggedSpinBox"), showGain, 16));
+    QQuickItem *fallbackHelp = helpLabel("replayGainFallbackHelp");
+    QVERIFY(fallbackHelp != nullptr);
+    QVERIFY(gapIs(preampHelp, named("replayGainFallbackSpinBox"), 12));
+    QVERIFY(gapIs(named("replayGainFallbackSpinBox"), fallbackHelp, 4));
+    QVERIFY(gapIs(fallbackHelp, showGain, 16));
     QVERIFY(reject(dialog));
 }
 
@@ -11761,7 +11781,7 @@ void UiDialogsTest::configureWidthsFollowTheFont() {
         // character's room before the arrows, also where the style's arrows
         // take more of the field than the tests' style's, as Breeze's do (at
         // 24 pt Breeze's width left some 3 px).
-        for (const char *name : {"replayGainPreampSpinBox", "replayGainUntaggedSpinBox"}) {
+        for (const char *name : {"replayGainPreampSpinBox", "replayGainFallbackSpinBox"}) {
             QQuickItem *gain = visibleNamed(prefs, QString::fromLatin1(name));
             QVERIFY2(gain != nullptr, name);
             QQuickItem *field = gain->property("contentItem").value<QQuickItem *>();

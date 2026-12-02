@@ -140,11 +140,14 @@ ToolBar {
             break
         default:
             // The gain set for files without the gain the mode takes, by
-            // the name of its setting on Configure's Playback page: also a
-            // file with an album gain alone in Track gain mode.
+            // the name of its setting on Configure's Playback page, as the
+            // tags' gains are named: also a file with an album gain alone in
+            // Track gain mode. The line under it says what the file lacks
+            // (it named the setting "Files without gain tags", over "The
+            // file has no gain tags").
             lines.push(I18n.i18nc("@info:tooltip ReplayGain for a file without the gain tag the mode takes; "
-                + "the setting \"Files without gain tags\"; %1 is a gain such as −6.4 dB",
-                "Files without gain tags: %1", gain))
+                + "the setting \"Fallback gain\"; %1 is a gain such as −6.4 dB",
+                "Fallback gain: %1", gain))
         }
         // A BinaryBridgeCodec::ReplayGainChoice: 0 in the modes other than
         // Auto. Auto takes the album gain unless shuffle picked the track:
@@ -163,8 +166,8 @@ ToolBar {
             break
         }
         // Why the file takes another gain than the tag the mode chose, a
-        // fact of the file's: the gain for files without gain tags said
-        // only the setting's name. Where the track gain was chosen, by
+        // fact of the file's: the fallback gain's line says only the
+        // setting's name. Where the track gain was chosen, by
         // Auto or by the mode (a BinaryBridgeCodec::ReplayGainMode, 1 for
         // Track and 2 for Album), the file has none, and perhaps an album
         // gain; where the album gain was, it has neither.

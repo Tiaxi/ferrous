@@ -84,18 +84,28 @@ Preferences.PreferencesPage {
         text: I18n.i18nc("@info ReplayGain preamp", "Added to every gain, tagged or not.")
     }
 
+    // Named as a gain, not by the files that take it: Track gain also
+    // takes it for a file with an album gain alone, which "Files without
+    // gain tags" said otherwise.
     Preferences.GainSpinBox {
-        objectName: "replayGainUntaggedSpinBox"
+        objectName: "replayGainFallbackSpinBox"
         formSettings: root.settings
         settingKey: "replayGainUntaggedDb"
         enabled: root.replayGainOn
-        Kirigami.FormData.label: I18n.i18nc("@label:spinbox", "Files without gain tags:")
-        Accessible.name: I18n.i18nc("@label:spinbox", "Files without gain tags")
+        Kirigami.FormData.label: I18n.i18nc("@label:spinbox ReplayGain for a file without the gain tag "
+            + "the mode takes", "Fallback gain:")
+        Accessible.name: I18n.i18nc("@label:spinbox ReplayGain for a file without the gain tag "
+            + "the mode takes", "Fallback gain")
     }
 
-    // Where the gain shows is a group of its own.
-    Components.FormGroupGap {
+    // Where the gain shows is a group of its own: the help leaves the
+    // room before it.
+    Components.FormHelpText {
+        objectName: "replayGainFallbackHelp"
         uiPalette: root.uiPalette
+        enabled: root.replayGainOn
+        endsGroup: true
+        text: I18n.i18nc("@info ReplayGain fallback gain", "Used when the selected mode finds no usable gain tag.")
     }
 
     Components.DialogComboBox {
