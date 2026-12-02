@@ -266,7 +266,6 @@ private slots:
     void contextShowsWhyARowWasFoundAsGlobalSearchDoes();
     void rowTintsStayInsideThePalettesBorder();
     void propertiesShowsTheFoundRowsTrack();
-    void modelSaysWhetherAResultIsMarked();
     void prefixLanesKeepTheInsetAndStandApart_data();
     void prefixLanesKeepTheInsetAndStandApart();
     void nextLaneOpensOnlyWithTheQueuesMarks_data();
@@ -963,34 +962,6 @@ void QueueSearchTest::propertiesShowsTheFoundRowsTrack() {
     QVERIFY(harness.takeCommands().isEmpty());
 }
 
-// Whether any result is marked to play next, for the heading's "Next":
-// marks on rows that are no results don't count, and the flag follows
-// marking, a new search and a marked result's removal.
-void QueueSearchTest::modelSaysWhetherAResultIsMarked() {
-    QueueRowsModel queue;
-    queue.setRows(queueOf({QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma"),
-                           QStringLiteral("Delta")}));
-    QueueSearchResultsModel model(&queue);
-    QSignalSpy changed(&model, &QueueSearchResultsModel::anyPlayNextChanged);
-    QVERIFY(!model.property("anyPlayNext").toBool());
-    model.setRows({1, 3});
-    QVERIFY(!model.anyPlayNext());
-    queue.setPlayNext({0, 2});
-    QVERIFY(!model.anyPlayNext());
-    QCOMPARE(changed.count(), 0);
-    queue.setPlayNext({2, 3});
-    QVERIFY(model.anyPlayNext());
-    QCOMPARE(changed.count(), 1);
-    model.setRows({0});
-    QVERIFY(!model.anyPlayNext());
-    model.setRows({2, 3});
-    QVERIFY(model.anyPlayNext());
-    // The marked results leave with their rows.
-    queue.removeRowsAt(2, 2);
-    QCOMPARE(model.rowCount(), 0);
-    QVERIFY(!model.anyPlayNext());
-}
-
 void QueueSearchTest::prefixLanesKeepTheInsetAndStandApart_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::addColumn<int>("queueLength");
@@ -1176,9 +1147,10 @@ void QueueSearchTest::nextLaneOpensOnlyWithTheQueuesMarks() {
 }
 
 // Over the results, global search's heading, "Tracks", over the titles,
-// "Next" over the marks' lane while the queue has marks, and "#" over the
-// places while a result is marked, as the queue's header has them, so the
-// two numbers before a title read apart. The rows start under it, the 6 px under the last row matching its space over
+// "#" over the places from the first result on, and "Next" over the marks'
+// lane while the queue has marks, as the queue's header has them, so the
+// numbers before a title say what they count (without a mark, the sparse
+// places went unexplained). The rows start under it, the 6 px under the last row matching its space over
 // "Tracks", and it counts in the palette's height.
 void QueueSearchTest::headingNamesTheMarksOverTheResults() {
     Harness harness;
@@ -1205,8 +1177,18 @@ void QueueSearchTest::headingNamesTheMarksOverTheResults() {
     QCOMPARE(sceneRect(harness.rows().first()).top(), sceneRect(heading).bottom());
     const QRectF hairline = sceneRect(harness.item(QStringLiteral("queueSearchFooterHairline")));
     QCOMPARE(hairline.top() - sceneRect(harness.rows().last()).bottom(), 6.0);
-    // No mark in the queue: no "Next".
+    // No mark in the queue: no "Next", and "#" over the places, regular,
+    // in the secondary ink, right-aligned over their figures.
     QVERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingNext")) == nullptr);
+    QQuickItem *number = harness.item(QStringLiteral("queueSearchResultsHeadingPlace"));
+    QVERIFY(number != nullptr);
+    QCOMPARE(number->property("text").toString(), QStringLiteral("#"));
+    QCOMPARE(number->property("truncated").toBool(), false);
+    QCOMPARE(number->property("font").value<QFont>().weight(), QFont::Normal);
+    QCOMPARE(number->property("color").value<QColor>().name(), tokens->property("textSecondary").value<QColor>().name());
+    QCOMPARE(number->property("horizontalAlignment").toInt(), int(Qt::AlignRight));
+    QCOMPARE(sceneRect(number).right(),
+             sceneRect(visibleNamed(harness.rows().first(), QStringLiteral("queueSearchResultPlace")).first()).right());
     // A mark in the queue, though on no result: "Next", with the lane.
     harness.queue.setPlayNext({3});
     harness.bridge->setProperty("playNextCount", 1);
@@ -1219,9 +1201,7 @@ void QueueSearchTest::headingNamesTheMarksOverTheResults() {
     // Right-aligned over the marks, as "#" is over the places: column
     // labels, regular, in the secondary ink, where "Tracks" is the group's
     // semibold heading.
-    QQuickItem *number = harness.item(QStringLiteral("queueSearchResultsHeadingPlace"));
-    QVERIFY(number != nullptr);
-    QCOMPARE(number->property("text").toString(), QStringLiteral("#"));
+    QCOMPARE(harness.item(QStringLiteral("queueSearchResultsHeadingPlace")), number);
     const auto checkAligned = [&]() {
         QQuickItem *row = harness.rows().value(1);
         const QRectF lane = sceneRect(visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).first());
@@ -1241,7 +1221,9 @@ void QueueSearchTest::headingNamesTheMarksOverTheResults() {
     harness.queue.setPlayNext({});
     harness.bridge->setProperty("playNextCount", 0);
     QTRY_VERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingNext")) == nullptr);
-    QVERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingPlace")) == nullptr);
+    QCOMPARE(harness.item(QStringLiteral("queueSearchResultsHeadingPlace")), number);
+    QCOMPARE(sceneRect(number).right(),
+             sceneRect(visibleNamed(harness.rows().first(), QStringLiteral("queueSearchResultPlace")).first()).right());
     QCOMPARE(sceneRect(harness.rows().first()).top(), firstRowTop);
     // No heading without results.
     harness.search(QStringLiteral("zzqx"), {});

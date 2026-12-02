@@ -379,21 +379,21 @@ Components.SearchPalette {
         ])
     }
 
-    // The results' heading, global search's: "Tracks" over the titles,
-    // while the queue has marks, "Next" over their lane, and while any
-    // result is marked, "#" over the places, so the two numbers before a
-    // title read apart. Those two are column labels, as the queue's header
-    // has them, regular and right-aligned over their figures; "Tracks",
-    // the group's heading, semibold. Without marks the place is the only
-    // number and needs no label. It stays as the rows scroll, and its line
-    // over the first row matches the 6 px under the last.
+    // The results' heading, global search's: "Tracks" over the titles, "#"
+    // over the places, and while the queue has marks, "Next" over their
+    // lane, so the numbers before a title say what they count from the
+    // first result on (without a mark, the sparse places, as 1, 21 and 37,
+    // went unexplained, and the labels appeared only with a mark). "#" and
+    // "Next" are column labels, as the queue's header has them, regular and
+    // right-aligned over their figures; "Tracks", the group's heading,
+    // semibold. It stays as the rows scroll, and its line over the first
+    // row matches the 6 px under the last.
     Item {
         id: resultsHeading
         objectName: "queueSearchResultsHeading"
         visible: root.resultsShown
         width: parent.width
         height: root.headingHeight
-        readonly property bool marksShown: !!root.resultsModel && !!root.resultsModel.anyPlayNext
         HeadingColumnLabel {
             objectName: "queueSearchResultsHeadingNext"
             x: root.playNextRight - width
@@ -405,7 +405,6 @@ Components.SearchPalette {
             objectName: "queueSearchResultsHeadingPlace"
             x: root.placeX
             width: root.placeWidth
-            visible: resultsHeading.marksShown
             text: root.placeHeadingText
         }
         Text {
