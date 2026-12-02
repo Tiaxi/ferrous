@@ -1397,7 +1397,7 @@ SCOPES.update({
                "(#878).",
                "In a middle-drag pan the crosshair's level hair (waveform) or frequency hair (spectrogram) and its readout "
                "fade out, and come back at the release; the vertical line and the time stay (#885).",
-               "Silence inside a track is drawn in the pane's floor colour (#872)."],
+               "Silence inside a track is drawn in the pane's floor colour, black, as SoX's map starts."],
         floors=[],
         a11y_labels=[],
         contrast={},  # (CONTRAST.md measures none of these screens: its rows would be of other shots)

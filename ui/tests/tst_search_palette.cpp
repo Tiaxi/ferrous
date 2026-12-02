@@ -4004,8 +4004,8 @@ void SearchPaletteTest::noCoverTileIsTheLibrarys() {
     const qreal lead = harness.dialog->property("leadSize").toReal();
     const QColor floor = harness.token("noCoverTile");
     const QColor edge = harness.token("noCoverTileEdge");
-    QCOMPARE(hex(floor), dark ? hex(harness.token("plotFloor")) : QStringLiteral("#ffebe7f4"));
-    QCOMPARE(hex(edge), dark ? hex(harness.token("plotFloorEdge")) : QStringLiteral("#ffc9c2dc"));
+    QCOMPARE(hex(floor), dark ? hex(harness.token("coverStandIn")) : QStringLiteral("#ffebe7f4"));
+    QCOMPARE(hex(edge), dark ? hex(harness.token("coverStandInEdge")) : QStringLiteral("#ffc9c2dc"));
     const QColor mark = dark ? QColor::fromRgb(0x8c, 0x82, 0xa3) : QColor::fromRgb(0x57, 0x4a, 0x7a);
     QVERIFY2(contrastRatio(mark, floor) >= 4.5, qPrintable(describeContrast(QStringLiteral("mark"), mark, floor)));
     QStringList types;

@@ -2177,14 +2177,14 @@ Item {
             coverPath: root.shownCoverPath
             // The size it loads its image at, whatever the place's size.
             coverSourceSize: Math.max(256, root.width)
-            // No cover: the stand-in, its mark on the plot's floor, with a
+            // No cover: the stand-in, its mark on the app icon's indigo, with a
             // 1 px edge in both themes on the sides where it meets the
             // sidebar's view colour (standInEdgeSides), so the dark tile
             // reads as a cover rather than a hole in the sidebar and its
             // sides do not dissolve into a dark one (the floor is ~1.06:1
             // on it).
-            standInColor: root.uiPalette.plotFloor
-            standInEdgeColor: root.uiPalette.plotFloorEdge
+            standInColor: root.uiPalette.coverStandIn
+            standInEdgeColor: root.uiPalette.coverStandInEdge
             standInEdgeSides: root.standInEdgeSides
             // Nothing playing: the placeholder, on the sidebar.
             placeholderColor: root.placeholderColor

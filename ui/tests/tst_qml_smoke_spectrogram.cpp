@@ -23,7 +23,7 @@ private slots:
     void emptyPaneIsTheModesFloor_data();
     void emptyPaneIsTheModesFloor();
     void testMutedChannelRendersGrayscale();
-    void colourMapRisesFromTheFloorIntoSoxsRamp();
+    void colourMapIsSoxsRampFromBlack();
     void spectrogramForceFpsOverlayDoesNotOverrideQmlBinding();
     void spectrogramFpsOverlayToggleKeepsSceneNode();
     void timeAfterTheCutIsTheFloor();
@@ -667,21 +667,20 @@ ApplicationWindow {
     auto *pane = root->findChild<QQuickItem *>(QStringLiteral("floorPane"));
     auto *surface = root->findChild<QQuickItem *>(QStringLiteral("floorSurface"));
     QVERIFY(tokens != nullptr && pane != nullptr && surface != nullptr);
-    // The plot's floor is the palette's plotFloor, its indigo, where the
-    // plot has no column to draw. Silence within a track is the colour
-    // map's lowest entry, the same floor (#762: it was black, a hole in the
-    // pane), and in the greyscale (muted) map the floor's grey; a canvas
-    // pixel without a column is transparent, for the floor to show.
+    // The plot's floor is the palette's plotFloor, black, where the plot
+    // has no column to draw. Silence within a track is the colour map's
+    // lowest entry, the same floor, for the colour and the greyscale
+    // (muted) map alike; a canvas pixel without a column is transparent,
+    // for the floor to show.
     QObject *plot = tokens->property("spectrogramPlot").value<QObject *>();
     QVERIFY(plot != nullptr);
     const QColor floor = plot->property("plotBg").value<QColor>();
-    QCOMPARE(floor, QColor(QStringLiteral("#14062e")));
+    QCOMPARE(floor, QColor(QStringLiteral("#000000")));
     QCOMPARE(tokens->property("plotFloor").value<QColor>(), floor);
     QCOMPARE(QColor(SpectrogramColorMap::kFloor), floor);
     QCOMPARE(QColor(SpectrogramColorMap::colorAt(0.0)), floor);
     QCOMPARE(plot->property("plotOutline").value<QColor>(), QColor(Qt::black));
-    // The floor's BT.709 luma: 0.2126 * 20 + 0.7152 * 6 + 0.0722 * 46.
-    const QRgb silentGrey = qRgb(12, 12, 12);
+    const QRgb silentGrey = qRgb(0, 0, 0);
     for (const bool muted : {false, true}) {
         SpectrogramItem item;
         // On its own, the item's floor is the plot's too.
@@ -769,8 +768,8 @@ void SpectrogramSmokeTest::emptyPaneIsTheModesFloor_data() {
 }
 
 // The pane's floor is the mode's, in both themes, with data or without, so
-// that the first Play keeps it: the spectrogram's is the plot's floor, its
-// indigo; the waveform's the view colour.
+// that the first Play keeps it: the spectrogram's is the plot's floor,
+// black; the waveform's the view colour.
 void SpectrogramSmokeTest::emptyPaneIsTheModesFloor() {
     QFETCH(bool, dark);
     QFETCH(int, visualizationMode);
@@ -818,13 +817,13 @@ ApplicationWindow {
     QTRY_COMPARE(tokens->property("themeIsDark").toBool(), dark);
     pane->setProperty("visualizationMode", visualizationMode);
 
-    // The plot's floor: its indigo, in both themes, which is also the
-    // colour map's lowest entry, silence.
+    // The plot's floor: black, in both themes, which is also the colour
+    // map's lowest entry, silence.
     const QColor mapFloor = tokens->property("plotFloor").value<QColor>();
     const QColor view = tokens->property("view").value<QColor>();
     const QColor wanted = visualizationMode == 1 ? view : mapFloor;
     QCOMPARE(pane->property("color").value<QColor>(), wanted);
-    QCOMPARE(QColor(QStringLiteral("#14062e")), mapFloor);
+    QCOMPARE(QColor(QStringLiteral("#000000")), mapFloor);
     // As drawn.
     QVERIFY(QTest::qWaitForWindowExposed(window));
     QTRY_COMPARE(window->grabWindow().pixelColor(160, 100), wanted);
@@ -1010,8 +1009,8 @@ void SpectrogramSmokeTest::spectrogramForceFpsOverlayDoesNotOverrideQmlBinding()
 // analysis fills with silence to the length the file claims, is the item's
 // floor: one floor for everything that is not the track. Silence within the
 // track stays the colour map's lowest colour, data. The plot's floor is
-// that colour too (#762), so the test gives the item another floor, to tell
-// the two apart.
+// that colour too, so the test gives the item another floor, to tell the
+// two apart.
 void SpectrogramSmokeTest::timeAfterTheCutIsTheFloor() {
     QQuickWindow window;
     window.resize(200, 100);
@@ -4268,7 +4267,7 @@ void SpectrogramSmokeTest::spectrogramAtRestDrawsLabelsOnlyWithTheScale() {
     // The item's own floor, the plot's.
     const QColor floor(SpectrogramColorMap::kFloor);
     // The rest lines, white 11 % over the floor.
-    const QColor line(0x2e, 0x21, 0x45);
+    const QColor line(28, 28, 28);
     // The rows of the column at x that are not the floor, and the
     // brightest pixel of them.
     const auto litRows = [&floor](const QImage &image, int x) {
@@ -4333,7 +4332,7 @@ void SpectrogramSmokeTest::spectrogramRestGridShowsOnlyWhileTheLaneIsEmpty() {
     // The item's own floor, the plot's, which silence is drawn in too.
     const QColor floor(SpectrogramColorMap::kFloor);
     // The rest lines, white 11 % over the floor.
-    const QColor line(0x2e, 0x21, 0x45);
+    const QColor line(28, 28, 28);
     QCOMPARE(rest.lines.size(), rest.images.size());
     for (qsizetype index = 0; index < rest.lines.size(); ++index) {
         const QRect rule = rest.lines.at(index);
@@ -4756,8 +4755,8 @@ void SpectrogramSmokeTest::spectrogramOverlayStalenessDetectsDisplayRangeChange(
 
 namespace {
 
-// SoX's default spectrogram palette as the map drew it before #762, from
-// black: the ramp the map keeps from SpectrogramColorMap::kFloorBlendEnd up.
+// SoX's default spectrogram palette (spectrogram.c, perm=0), computed here
+// on its own, from black.
 QRgb soxPaletteColour(double x) {
     x = std::clamp(x, 0.0, 1.0);
     constexpr double kQuarterTurn = std::numbers::pi / 2.0;
@@ -4768,72 +4767,59 @@ QRgb soxPaletteColour(double x) {
     return qRgb(channel(red), channel(green), channel(blue));
 }
 
-// OKLab's lightness of an sRGB colour, 0 (black) to 1 (white).
-double oklabLightness(QRgb colour) {
-    const auto toLinear = [](int c) {
-        const double v = c / 255.0;
-        return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+// The distance between two sRGB colours in OKLab, where 0.02 is about the
+// least difference the eye tells apart.
+double oklabDistance(QRgb a, QRgb b) {
+    const auto lab = [](QRgb colour) {
+        const auto toLinear = [](int c) {
+            const double v = c / 255.0;
+            return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+        };
+        const double r = toLinear(qRed(colour));
+        const double g = toLinear(qGreen(colour));
+        const double bl = toLinear(qBlue(colour));
+        const double l = std::cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * bl);
+        const double m = std::cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * bl);
+        const double s = std::cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * bl);
+        return std::array<double, 3>{0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+                                     1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+                                     0.0259040371 * l + 0.7827717662 * m - 0.8086757433 * s};
     };
-    const double r = toLinear(qRed(colour));
-    const double g = toLinear(qGreen(colour));
-    const double b = toLinear(qBlue(colour));
-    const double l = std::cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-    const double m = std::cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-    const double s = std::cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-    return 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+    const auto x = lab(a);
+    const auto y = lab(b);
+    return std::hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
 }
 
 } // namespace
 
-// The colour map starts at the plot's floor, so that silence within a
-// track is the pane's indigo rather than black (#762), and blends from it
-// into SoX's ramp, which it keeps unchanged above the blend. Over the
-// blend, each level the plot draws is at least as light as the one under
-// it, and the quiet steps that SoX's map told apart stay apart.
-void SpectrogramSmokeTest::colourMapRisesFromTheFloorIntoSoxsRamp() {
+// The colour map is SoX's, as Adobe Audition's spectral display, entry for
+// entry, from black silence to white. The quietest levels climb out of the
+// black into a clear blue: in each view's range, a level 10 dB over its
+// bottom is well apart from silence. A map that started at the pane's
+// indigo instead (#762) left them about a fifth as far from silence, all
+// but lost in it.
+void SpectrogramSmokeTest::colourMapIsSoxsRampFromBlack() {
     SpectrogramItem item;
     constexpr int size = SpectrogramItem::kGradientTableSize;
     const auto xOf = [](int index) { return 1.0 - static_cast<double>(index) / static_cast<double>(size - 1); };
     const auto hex = [](QRgb colour) { return QColor(colour).name(); };
-    QCOMPARE(hex(item.m_palette32.back()), QStringLiteral("#14062e"));
+    QCOMPARE(hex(item.m_palette32.back()), QStringLiteral("#000000"));
     QCOMPARE(item.m_palette32.back(), SpectrogramColorMap::kFloor);
     QCOMPARE(hex(item.m_palette32.front()), QStringLiteral("#ffffff"));
-
-    // Above the blend, SoX's ramp, entry for entry; the blend ends on it,
-    // and halfway it is halfway in linear light.
     for (int index = 0; index < size; ++index) {
         const double x = xOf(index);
-        if (x >= SpectrogramColorMap::kFloorBlendEnd) {
-            QVERIFY2(item.m_palette32[static_cast<size_t>(index)] == soxPaletteColour(x),
-                     qPrintable(QStringLiteral("x %1: %2, SoX's %3").arg(x).arg(hex(item.m_palette32[static_cast<size_t>(index)]), hex(soxPaletteColour(x)))));
-        }
+        QVERIFY2(item.m_palette32[static_cast<size_t>(index)] == soxPaletteColour(x),
+                 qPrintable(QStringLiteral("x %1: %2, SoX's %3")
+                                .arg(x)
+                                .arg(hex(item.m_palette32[static_cast<size_t>(index)]), hex(soxPaletteColour(x)))));
     }
-    QCOMPARE(hex(SpectrogramColorMap::colorAt(SpectrogramColorMap::kFloorBlendEnd / 2.0)), QStringLiteral("#240356"));
-    const QRgb joint = SpectrogramColorMap::colorAt(SpectrogramColorMap::kFloorBlendEnd - 1e-9);
-    const QRgb sox = soxPaletteColour(SpectrogramColorMap::kFloorBlendEnd);
-    QVERIFY2(std::abs(qRed(joint) - qRed(sox)) <= 1 && std::abs(qGreen(joint) - qGreen(sox)) <= 1
-                 && std::abs(qBlue(joint) - qBlue(sox)) <= 1,
-             qPrintable(hex(joint) + QStringLiteral(" vs ") + hex(sox)));
 
-    // The levels the plot draws: a remapped level of 0 to 255 picks its
-    // entry as SpectrogramItem does.
+    // A remapped level of 0 to 255 picks its entry as SpectrogramItem does.
     const auto entryOf = [&](int level) {
         const int index = std::clamp(size - static_cast<int>(std::lround(size / 255.0 * level)), 0, size - 1);
         return item.m_palette32[static_cast<size_t>(index)];
     };
-    const auto soxEntryOf = [&](int level) {
-        const int index = std::clamp(size - static_cast<int>(std::lround(size / 255.0 * level)), 0, size - 1);
-        return soxPaletteColour(xOf(index));
-    };
-    // Over the blend and into the ramp, lightness never falls.
-    for (int level = 1; level / 255.0 <= SpectrogramColorMap::kFloorBlendEnd + 0.02; ++level) {
-        QVERIFY2(oklabLightness(entryOf(level)) >= oklabLightness(entryOf(level - 1)),
-                 qPrintable(QStringLiteral("level %1: %2 after %3").arg(level).arg(hex(entryOf(level)), hex(entryOf(level - 1)))));
-    }
-
-    // In 3 dB steps over the bottom 48 dB of each view's range, every step
-    // SoX's map told from the one under it stays a colour of its own.
-    for (const double dbRange : {50.0, 77.5, 132.0, 150.0}) {
+    for (const double dbRange : {50.0, 77.5, 120.0, 150.0}) {
         item.setDbRange(dbRange);
         std::array<quint8, 256> remap{};
         {
@@ -4842,21 +4828,18 @@ void SpectrogramSmokeTest::colourMapRisesFromTheFloorIntoSoxsRamp() {
         }
         // The analysis's byte for a level: 1..255 over -150..0 dBFS.
         const auto levelOf = [&](double db) {
-            return remap[static_cast<size_t>(std::clamp(1 + static_cast<int>(std::lround((db + 150.0) / 150.0 * 254.0)), 1, 255))];
+            return remap[static_cast<size_t>(
+                std::clamp(1 + static_cast<int>(std::lround((db + 150.0) / 150.0 * 254.0)), 1, 255))];
         };
-        int apart = 0;
-        for (double above = 3.0; above <= 48.0; above += 3.0) {
-            const int lower = levelOf(-dbRange + above - 3.0);
-            const int upper = levelOf(-dbRange + above);
-            if (soxEntryOf(lower) == soxEntryOf(upper)) {
-                continue;
-            }
-            ++apart;
-            QVERIFY2(entryOf(lower) != entryOf(upper),
-                     qPrintable(QStringLiteral("range %1 dB, %2 dB above its bottom: %3 both")
-                                    .arg(dbRange).arg(above).arg(hex(entryOf(upper)))));
-        }
-        QVERIFY2(apart >= 10, qPrintable(QStringLiteral("range %1 dB: %2 steps apart").arg(dbRange).arg(apart)));
+        const QRgb silence = entryOf(levelOf(-150.0));
+        QCOMPARE(hex(silence), QStringLiteral("#000000"));
+        const QRgb quiet = entryOf(levelOf(-dbRange + 10.0));
+        const double distance = oklabDistance(quiet, silence);
+        QVERIFY2(distance >= 0.045,
+                 qPrintable(QStringLiteral("range %1 dB: 10 dB over its bottom is %2, %3 from silence")
+                                .arg(dbRange)
+                                .arg(hex(quiet))
+                                .arg(distance)));
     }
 }
 

@@ -1521,9 +1521,9 @@ void TransportInputSmokeTest::paneAtRestIsAStereoInstrument() {
     QObject *spectrogramPlot = qvariant_cast<QObject *>(palette->property("spectrogramPlot"));
     QCOMPARE(seams->property("color").value<QColor>(), palette->property("plotRestLaneSeam").value<QColor>());
     QTRY_VERIFY2(restProblem(false).isEmpty(), qPrintable(restProblem(false)));
-    // As drawn: the rest lines white 11 % over the floor, some 1.3:1 on
-    // it, and the seam between the lanes a cut, darker than the floor,
-    // under a lit edge that outranks them (with the lines at 1.78:1 and the
+    // As drawn: the rest lines white 11 % over the black floor, some
+    // 1.2:1 on it, and the seam between the lanes a cut, all but the
+    // floor's black, under a lit edge that outranks them (with the lines at 1.78:1 and the
     // seam a dark cut alone, 1.05:1, the lines were the louder marks and
     // the two lanes read as one grid; a single lighter seam, at 1.45:1,
     // read as one more line).
@@ -1552,17 +1552,18 @@ void TransportInputSmokeTest::paneAtRestIsAStereoInstrument() {
         const QPointF origin = upper.topLeft() * scale;
         const QColor drawnLine = image.pixelColor(int(origin.x()) + line.center().x(), int(origin.y()) + line.top());
         const double lineContrast = contrast(drawnLine, floor);
-        QVERIFY2(lineContrast >= 1.25 && lineContrast <= 1.36,
+        QVERIFY2(lineContrast >= 1.2 && lineContrast <= 1.36,
                  qPrintable(QStringLiteral("rest line %1, %2:1 on the floor").arg(drawnLine.name()).arg(lineContrast)));
         const QColor drawnSeam = image.pixelColor(int((pane.center().x()) * scale), int((upper.bottom() + 0.5) * scale));
         QCOMPARE(drawnSeam.rgb(), palette->property("plotRestLaneSeam").value<QColor>().rgb());
-        QVERIFY2(luminance(drawnSeam) < luminance(floor), qPrintable(drawnSeam.name()));
-        // The groove's lit top edge: about 2.5:1 on the floor, in its
-        // violet, well over the lines.
+        QVERIFY2(contrast(drawnSeam, floor) <= 1.1 && luminance(drawnSeam) < luminance(drawnLine),
+                 qPrintable(drawnSeam.name()));
+        // The groove's lit top edge: about 2.8:1 on the floor, in the
+        // plot's violet, well over the lines.
         const QColor drawnEdge = image.pixelColor(int((pane.center().x()) * scale), int((upper.bottom() - 0.5) * scale));
         QCOMPARE(drawnEdge.rgb(), palette->property("plotRestLaneSeamEdge").value<QColor>().rgb());
         const double edgeContrast = contrast(drawnEdge, floor);
-        QVERIFY2(edgeContrast >= 2.3 && edgeContrast <= 2.8,
+        QVERIFY2(edgeContrast >= 2.5 && edgeContrast <= 3.1,
                  qPrintable(QStringLiteral("seam edge %1, %2:1 on the floor").arg(drawnEdge.name()).arg(edgeContrast)));
         QVERIFY2(contrast(drawnEdge, drawnLine) >= 1.8,
                  qPrintable(QStringLiteral("seam edge %1 on the lines' %2").arg(drawnEdge.name(), drawnLine.name())));

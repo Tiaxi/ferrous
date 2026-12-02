@@ -157,7 +157,7 @@ private:
 };
 
 // The no-cover mark's one colour at a list's size: a quiet violet grey on
-// the plot's floor in a dark theme (no-art-mark.svg), a darker indigo on
+// the cover stand-in in a dark theme (no-art-mark.svg), a darker indigo on
 // the light tile in a light one (no-art-mark-light.svg).
 const QColor kNoCoverMark = QColor::fromRgb(0x8c, 0x82, 0xa3);
 const QColor kNoCoverMarkLight = QColor::fromRgb(0x57, 0x4a, 0x7a);
@@ -871,8 +871,8 @@ QList<QQuickItem *> shownLines(QQuickWindow *window) {
 }
 
 // Why the now-playing panel does not show the stand-in for a cover, or "":
-// the cover's place as for a cover, whole, in the plot's floor colour,
-// #14062e in both themes, with one static mark, the app icon's curves at
+// the cover's place as for a cover, whole, in the stand-in's colour
+// (coverStandIn), #14062e in both themes, with one static mark, the app icon's curves at
 // its own aspect, not stretched to 2:1, from a quarter of the way in to the
 // tile's right edge, the wide tile's of four curves (with the faint 4th
 // harmonic, as the icon's 128 and 256 px drawings) and the small one's of
@@ -934,7 +934,7 @@ QString standInProblem(QQuickWindow *window) {
         return QStringLiteral("the cover's place %1 by %2 at %3").arg(cover->width()).arg(cover->height())
             .arg(cover->opacity());
     }
-    if (colorOf(cover) != QStringLiteral("#ff14062e") || colorOf(cover) != tokenHex(window, "plotFloor")) {
+    if (colorOf(cover) != QStringLiteral("#ff14062e") || colorOf(cover) != tokenHex(window, "coverStandIn")) {
         return QStringLiteral("the stand-in in %1").arg(colorOf(cover));
     }
     if (!shown(standIn) || cover->property("idle").toBool() || cover->property("hasCover").toBool()) {
@@ -1022,11 +1022,11 @@ QString standInProblem(QQuickWindow *window) {
     if (fourthRatio < 3.1 || fourthRatio > 3.25 || fourthRatio > highRatio - 0.5) {
         return QStringLiteral("the 4th harmonic at %1:1 on the floor").arg(fourthRatio);
     }
-    // A 1 px edge of plotFloorEdge on each side that meets the view, none
+    // A 1 px edge of coverStandInEdge on each side that meets the view, none
     // on the others, as drawn.
-    const QColor edgeColour = tokenOf(window, "plotFloorEdge");
+    const QColor edgeColour = tokenOf(window, "coverStandInEdge");
     if (edgeColour.alpha() != 255) {
-        return QStringLiteral("the edge colour is %1").arg(tokenHex(window, "plotFloorEdge"));
+        return QStringLiteral("the edge colour is %1").arg(tokenHex(window, "coverStandInEdge"));
     }
     QQuickItem *seam = named(window, "nowPlayingSeam");
     if (!shown(edge) || seam == nullptr) {
@@ -1069,7 +1069,7 @@ QString standInProblem(QQuickWindow *window) {
     // capped the traces' ends on the right with a 1 px bar). Each pixel
     // along the side with a trace solid 1 px inside it; the narrow and
     // header tiles' right sides have some.
-    const QColor floorColour = tokenOf(window, "plotFloor");
+    const QColor floorColour = tokenOf(window, "coverStandIn");
     int crossings = 0;
     for (const auto &side : sides) {
         if (!side.meetsView) {
@@ -1389,11 +1389,11 @@ void UiMainWindowTest::contentIsOneSheetWithFourSeams() {
     QVERIFY(transport && transportSeam && mainSplit && sidebar && rightSplit && queue && pane && statusSeam);
 
     // Content on the view colour; the visualization on its mode's floor,
-    // the spectrogram's indigo also before any audio (tst_ui_motion's
+    // the spectrogram's black also before any audio (tst_ui_motion's
     // visualizationPaneFloorFollowsTheMode).
     QCOMPARE(colorOf(sidebar), tokenHex(window, "view"));
     QCOMPARE(colorOf(queue), tokenHex(window, "view"));
-    QCOMPARE(colorOf(pane), QStringLiteral("#ff14062e"));
+    QCOMPARE(colorOf(pane), QStringLiteral("#ff000000"));
     QCOMPARE(colorOf(pane), tokenHex(window, "plotFloor"));
 
     // Transport | content: a chrome line right under the transport, and
@@ -4183,8 +4183,8 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks_data() {
 // peak tick (the blank trough
 // of the first run read as a scrollbar's): in either mode and theme, with
 // the same geometry. Before any audio, the pane at rest, the trough is the
-// plot's floor and the marks faint, on the spectrogram #14062e and
-// #433858, on the waveform 1.7:1 on the view, a step over the rest lines,
+// plot's floor and the marks faint, on the spectrogram #000000 and
+// #333333, on the waveform 1.7:1 on the view, a step over the rest lines,
 // as short marks need it to show (the lit
 // #30244a trough was the one instrument switched on); with a track, paused
 // or stopped, the lit trough, its unlit ladder on the body (a bare trough
@@ -4280,8 +4280,8 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks() {
                 // The plot's floor, and faint marks on it.
                 QCOMPARE(trough, plotColors->property("plotBg").value<QColor>());
                 if (mode == 0) {
-                    QCOMPARE(trough, QColor(QStringLiteral("#14062e")));
-                    QCOMPARE(tick.name(), QStringLiteral("#433858"));
+                    QCOMPARE(trough, QColor(QStringLiteral("#000000")));
+                    QCOMPARE(tick.name(), QStringLiteral("#333333"));
                 } else {
                     QCOMPARE(trough, palette->property("view").value<QColor>());
                     // The rest lines' 1.3:1 is too faint for short marks:
@@ -4350,7 +4350,7 @@ void UiMainWindowTest::nowPlayingWithoutCoverOrTagsLeavesNoBlankLines_data() {
 
 // A track without a cover keeps the cover's place, with a stand-in in it
 // (with a layout of its own, a cover that came or went moved the library
-// by its height): the plot's floor colour, #14062e in both themes, with
+// by its height): the stand-in's colour, #14062e in both themes, with
 // the same static mark for every track and no text (showing the album, it
 // was blank without one), with a 1 px edge in a light theme. A cover that
 // goes or comes changes nothing of the panel's geometry: its height, the
@@ -4418,7 +4418,7 @@ void UiMainWindowTest::nowPlayingWithoutCoverOrTagsLeavesNoBlankLines() {
         QTRY_COMPARE(panel->property("albumText").toString(), album);
         QVERIFY(settled(panel));
         QTRY_VERIFY2(standIn().isEmpty(), qPrintable(standIn()));
-        QCOMPARE(colorOf(cover), tokenHex(window, "plotFloor"));
+        QCOMPARE(colorOf(cover), tokenHex(window, "coverStandIn"));
         QCOMPARE(standInMarkInk(window), ink);
     }
 
@@ -6000,8 +6000,8 @@ void UiMainWindowTest::libraryNoCoverMarkIsOneQuietColour_data() {
 // is only what is playing, and no magenta (repeated down a run of albums
 // without covers, the two outshone everything in the tree). Every pixel
 // inside the tile's edge is the floor, the mark or a blend of them. In
-// Breeze Dark the floor is the plot's, with its edge; in a light theme a
-// light indigo tile with a darker rim (the plot's floor there made a run of
+// Breeze Dark the floor is the cover stand-in's, with its edge; in a light
+// theme a light indigo tile with a darker rim (the stand-in there made a run of
 // albums without covers a column of near-black squares down a white list).
 void UiMainWindowTest::libraryNoCoverMarkIsOneQuietColour() {
     QFETCH(qreal, points);
@@ -6022,8 +6022,8 @@ void UiMainWindowTest::libraryNoCoverMarkIsOneQuietColour() {
     const QColor view = tokenOf(window, "view");
     if (dark) {
         // As it was: the plot's floor and edge.
-        QCOMPARE(hex(floor), tokenHex(window, "plotFloor"));
-        QCOMPARE(hex(edge), tokenHex(window, "plotFloorEdge"));
+        QCOMPARE(hex(floor), tokenHex(window, "coverStandIn"));
+        QCOMPARE(hex(edge), tokenHex(window, "coverStandInEdge"));
     } else {
         QCOMPARE(hex(floor), QStringLiteral("#ffebe7f4"));
         QCOMPARE(hex(edge), QStringLiteral("#ffc9c2dc"));
