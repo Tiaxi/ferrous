@@ -60,26 +60,25 @@ Components.SearchPalette {
     // title. (The mark sat at the row's far end, beside the length, where
     // the queue has nothing, and a bare number there read as one more
     // figure of the length.)
-    // The covers start on the frame's axis, with the query, the
-    // no-results message and the footer, as global search's do, and the
-    // mark and the place stand before them, 6 and 8 px apart, scaled
-    // (from the palette's edge, the covers stood 4 px past the query at
-    // 10 pt and the query over the places at 24 pt). Where the two don't
-    // fit there, their gaps narrow, to half, and only then the covers move
-    // right, past the axis, as for a place of five figures.
-    readonly property real playNextLaneWidth: Math.ceil(markMetrics.advanceWidth)
-    readonly property real placeWidth: Math.ceil(placeMetrics.advanceWidth)
-    readonly property real prefixInset: Kirigami.Units.smallSpacing
-    readonly property real prefixGapsWanted: root.uiPalette.scaledSize(6) + root.uiPalette.scaledSize(8)
-    readonly property real prefixGapsLeast: root.uiPalette.scaledSize(3) + root.uiPalette.scaledSize(4)
-    leadX: Math.max(root.frameTextX,
-                    root.prefixInset + root.playNextLaneWidth + root.placeWidth + root.prefixGapsLeast)
-    readonly property real prefixGaps: Math.min(root.prefixGapsWanted,
-                                                root.leadX - root.prefixInset - root.playNextLaneWidth - root.placeWidth)
-    readonly property real placeGap: Math.round(root.prefixGaps * 8 / 14)
-    readonly property real placeX: root.leadX - root.placeGap - root.placeWidth
+    // The lanes start on the frame's side inset, as everything else in it
+    // does, each as wide as its heading or its widest figure, whichever is
+    // wider, so "Next" and "#" stand over their own figures; at least 10 px
+    // apart, and the covers 12 px after the places, scaled, so a mark and a place
+    // never read as one number (from 4 px off the border, 6 px apart, "2"
+    // and "21" read as "221", and "Next" ran on over the places). The
+    // places take the frame's axis, under the query, where they fit after
+    // the marks, and the covers and titles follow them.
+    readonly property real playNextLaneWidth: Math.max(Math.ceil(markMetrics.advanceWidth),
+                                                       Math.ceil(nextHeadingMetrics.advanceWidth))
+    readonly property real placeWidth: Math.max(Math.ceil(placeMetrics.advanceWidth),
+                                                Math.ceil(placeHeadingMetrics.advanceWidth))
+    readonly property real prefixInset: root.sideInset
+    readonly property real laneGap: root.uiPalette.scaledSize(10)
+    readonly property real placeToLeadGap: root.uiPalette.scaledSize(12)
     // Where the marks end, right-aligned in their lane.
-    readonly property real playNextRight: root.placeX - (root.prefixGaps - root.placeGap)
+    readonly property real playNextRight: root.prefixInset + root.playNextLaneWidth
+    readonly property real placeX: Math.max(root.frameTextX, root.playNextRight + root.laneGap)
+    leadX: root.placeX + root.placeWidth + root.placeToLeadGap
     // The palette opens where five results fit under their heading.
     leastBodyHeight: root.headingHeight + root.leastResultRows * root.resultHeight
     leastFooterHeight: root.footerHeightFor(root.hintsFor(true))
@@ -328,6 +327,23 @@ Components.SearchPalette {
         font.pointSize: root.uiPalette.smallPointSize
         font.features: root.uiPalette.tabularFigures
     }
+    // The lanes' headings, in the font they are drawn in.
+    TextMetrics {
+        id: nextHeadingMetrics
+        text: root.nextHeadingText
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.smallPointSize
+    }
+    TextMetrics {
+        id: placeHeadingMetrics
+        text: root.placeHeadingText
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.smallPointSize
+    }
+    readonly property string nextHeadingText: I18n.i18nc(
+        "@title:column the places of the queue's tracks marked to play next", "Next")
+    readonly property string placeHeadingText: I18n.i18nc(
+        "@title:column short heading over the queue places of Find in Queue's results", "#")
 
     // The selected row's data, for the key hints and the menu.
     readonly property var selectedRow: root.rowsRevision >= 0 && root.selectedIndex >= 0 && root.resultsModel
@@ -353,36 +369,34 @@ Components.SearchPalette {
         ])
     }
 
-    // The results' heading, global search's: "Tracks", and "Next" over the
-    // marks while any result is marked, as the queue's header has it, so
-    // the mark and the place read apart. It stays as the rows scroll, and
-    // its line over the first row matches the 6 px under the last.
+    // The results' heading, global search's: "Tracks" over the titles, and
+    // while any result is marked, "Next" over the marks and "#" over the
+    // places, so the two numbers before a title read apart. Those two are
+    // column labels, as the queue's header has them, regular and
+    // right-aligned over their figures; "Tracks", the group's heading,
+    // semibold. Without marks the place is the only number and needs no
+    // label. It stays as the rows scroll, and its line over the first row
+    // matches the 6 px under the last.
     Item {
         id: resultsHeading
         objectName: "queueSearchResultsHeading"
         visible: root.resultsShown
         width: parent.width
         height: root.headingHeight
-        Text {
+        readonly property bool marksShown: !!root.resultsModel && !!root.resultsModel.anyPlayNext
+        HeadingColumnLabel {
             objectName: "queueSearchResultsHeadingNext"
-            visible: !!root.resultsModel && !!root.resultsModel.anyPlayNext
-            // Centred over the marks' lane, as wide as the largest mark, no
-            // further left than the marks' inset; it runs on over the
-            // places, which have no heading, as the queue's does over its
-            // numbers.
-            x: Math.max(root.prefixInset,
-                        Math.round(root.playNextRight - (root.playNextLaneWidth + implicitWidth) / 2))
-            width: Math.max(0, Math.min(implicitWidth, root.titleX - root.columnGap - x))
-            height: parent.height
-            bottomPadding: root.headingBottomPadding
-            verticalAlignment: Text.AlignBottom
-            textFormat: Text.PlainText
-            text: I18n.i18nc("@title:column the places of the queue's tracks marked to play next", "Next")
-            elide: Text.ElideRight
-            font.family: root.uiPalette.baseFont.family
-            font.pointSize: root.uiPalette.smallPointSize
-            font.weight: Font.DemiBold
-            color: root.uiPalette.textSecondary
+            x: root.playNextRight - width
+            width: root.playNextLaneWidth
+            visible: resultsHeading.marksShown
+            text: root.nextHeadingText
+        }
+        HeadingColumnLabel {
+            objectName: "queueSearchResultsHeadingPlace"
+            x: root.placeX
+            width: root.placeWidth
+            visible: resultsHeading.marksShown
+            text: root.placeHeadingText
         }
         Text {
             objectName: "queueSearchResultsHeadingTitle"
@@ -664,5 +678,20 @@ Components.SearchPalette {
             icon.name: "document-properties"
             onTriggered: root.showSelectionProperties()
         }
+    }
+
+    // A label of the heading over a column of figures, as the queue's
+    // header's: regular, secondary, right-aligned over its figures.
+    component HeadingColumnLabel: Text {
+        height: parent ? parent.height : 0
+        bottomPadding: root.headingBottomPadding
+        verticalAlignment: Text.AlignBottom
+        horizontalAlignment: Text.AlignRight
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.smallPointSize
+        color: root.uiPalette.textSecondary
+        Accessible.ignored: true
     }
 }
