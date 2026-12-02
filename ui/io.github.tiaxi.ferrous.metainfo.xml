@@ -70,8 +70,16 @@
       <image>https://raw.githubusercontent.com/Tiaxi/ferrous/main/docs/assets/screenshots/waveform-dark.png</image>
     </screenshot>
     <screenshot>
+      <caption>Finding a track in the queue and marking it to play next</caption>
+      <image>https://raw.githubusercontent.com/Tiaxi/ferrous/main/docs/assets/screenshots/find-in-queue-light.png</image>
+    </screenshot>
+    <screenshot>
       <caption>Editing the tags of six tracks at once; fields that differ show as Mixed</caption>
       <image>https://raw.githubusercontent.com/Tiaxi/ferrous/main/docs/assets/screenshots/edit-tags-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The properties of a track: its file, audio, tags and ReplayGain values</caption>
+      <image>https://raw.githubusercontent.com/Tiaxi/ferrous/main/docs/assets/screenshots/properties-dark.png</image>
     </screenshot>
     <screenshot>
       <caption>Replacing album art with suggestions from the iTunes catalog</caption>

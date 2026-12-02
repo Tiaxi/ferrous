@@ -20,7 +20,11 @@ Ferrous started as the player I wanted for my own music: one that feels at home 
 
 **Playback and the queue.** Gapless playback, ReplayGain from the tags in your files, repeat and shuffle, and a queue that comes back where you left it. Every queue change, adding tracks included, can be undone several steps back and redone.
 
-**Library and search.** The library follows your music folders as files come and go. [Search](docs/SEARCH.md) finds artists, albums and tracks as you type.
+**Play Next** marks tracks to play after the current one without moving them, so shuffle carries on once they've played; Shift+Enter in the library or search adds tracks marked. **Find in Queue** (Ctrl+J) finds a track in a long queue, to play it or mark it, without replacing the queue.
+
+![Find in Queue over the main window, with a found track marked to play next](docs/assets/screenshots/find-in-queue-light.png)
+
+**Library and search.** The library follows your music folders as files come and go. [Search](docs/SEARCH.md) finds artists, albums and tracks as you type. **Properties** shows what is known of a track, an album, an artist or a library folder: for a track, its file, format, tags and ReplayGain values.
 
 **The spectrogram and the waveform.** Follow the playhead or roam the track, compare channels, and inspect any moment under the crosshair.
 
