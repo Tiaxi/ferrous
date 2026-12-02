@@ -49,32 +49,32 @@ Preferences.PageMeasure {
     Components.FormHelpText {
         uiPalette: root.uiPalette
         endsGroup: true
-        text: I18n.i18nc("@info ReplayGain",
-            "Ferrous applies the gains tagged in the files and doesn’t measure them. "
-            + "A tagger such as rsgain adds them.")
+        text: I18n.i18nc("@info ReplayGain: what it does", "ReplayGain evens out playback loudness.")
+            + "\n" + I18n.i18nc("@info ReplayGain: where its gains come from",
+                "Ferrous uses gain tags from a tagger such as rsgain.")
     }
 
     Preferences.GainSpinBox {
         id: gainSpinBox
         formSettings: root.settings
-        settingKey: "replayGainPreampDb"
-        Kirigami.FormData.label: I18n.i18nc("@label:spinbox", "Preamp:")
-    }
-
-    Components.FormHelpText {
-        uiPalette: root.uiPalette
-        text: I18n.i18nc("@info ReplayGain preamp", "Added to every gain, tagged or not.")
+        settingKey: "replayGainUntaggedDb"
+        Kirigami.FormData.label: I18n.i18nc("@label:spinbox ReplayGain for a file without the gain tag "
+            + "the mode takes", "Fallback gain:")
     }
 
     Preferences.MeasureRow {
-        Kirigami.FormData.label: I18n.i18nc("@label:spinbox", "Files without gain tags:")
+        Kirigami.FormData.label: I18n.i18nc("@label:spinbox", "Preamp:")
         Layout.preferredWidth: gainSpinBox.Layout.preferredWidth
         implicitWidth: gainSpinBox.implicitWidth
         implicitHeight: gainSpinBox.implicitHeight
     }
 
-    Components.FormGroupGap {
+    Components.FormHelpText {
         uiPalette: root.uiPalette
+        endsGroup: true
+        text: I18n.i18nc("@info ReplayGain fallback gain",
+                "Fallback gain is used when the mode finds no usable gain tag.")
+            + "\n" + I18n.i18nc("@info ReplayGain preamp", "Preamp is added to every gain, including the fallback.")
     }
 
     Preferences.MeasureRow {

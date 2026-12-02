@@ -3614,17 +3614,19 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
         const char *toolTip;
     };
     // A file without the gain tag the mode takes says so, as one without
-    // the album gain does: its gain's line named only the setting. With
-    // the track gain chosen, the file may still have an album gain.
+    // the album gain does: its gain's line names only the setting, as a
+    // gain, "Fallback gain" (it said "Files without gain tags" over "The
+    // file has no gain tags", and the file may have an album gain where
+    // the track gain was chosen).
     const QList<Case> cases{
         {1, 1, -6.4, 0.0, -6.4, false, "ReplayGain −6.4 dB", "Track gain: −6.4 dB"},
         {2, 2, -6.44, 0.04, -6.4, false, "ReplayGain −6.4 dB", "Album gain: −6.4 dB"},
         {2, 3, -6.4, 1.5, -4.9, false, "ReplayGain −4.9 dB",
          "Applied gain: −4.9 dB\nTrack gain: −6.4 dB\nThe file has no album gain\nPreamp: +1.5 dB"},
-        {2, 4, 0.0, 0.0, 0.0, false, "ReplayGain 0.0 dB", "Files without gain tags: 0.0 dB\nThe file has no gain tags"},
-        {1, 4, 0.0, 0.0, 0.0, false, "ReplayGain 0.0 dB", "Files without gain tags: 0.0 dB\nThe file has no track gain"},
+        {2, 4, 0.0, 0.0, 0.0, false, "ReplayGain 0.0 dB", "Fallback gain: 0.0 dB\nThe file has no gain tags"},
+        {1, 4, 0.0, 0.0, 0.0, false, "ReplayGain 0.0 dB", "Fallback gain: 0.0 dB\nThe file has no track gain"},
         {2, 4, -12.5, -12.5, -25.0, false, "ReplayGain −25.0 dB",
-         "Applied gain: −25.0 dB\nFiles without gain tags: −12.5 dB\nThe file has no gain tags\nPreamp: −12.5 dB"},
+         "Applied gain: −25.0 dB\nFallback gain: −12.5 dB\nThe file has no gain tags\nPreamp: −12.5 dB"},
         {1, 1, 5.0, 0.0, 0.3, true, "ReplayGain +0.3 dB",
          "Applied gain: +0.3 dB\nTrack gain: +5.0 dB\nLowered so the peak doesn’t clip"},
         {1, 1, 6.0, 3.0, 6.02, true, "ReplayGain +6.0 dB",
@@ -3704,21 +3706,23 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
 
     // Auto names the gain it chose under the gain's line, and why, also
     // where the album gain it chose falls back to the track gain, in plain
-    // words (it said "album gain, its default", then "Auto chose album
-    // gain" with no reason).
+    // words, the two alike (it said "album gain, its default", then "Auto
+    // chose album gain" with no reason, then "Auto chose album gain, no
+    // shuffle pick" against "…track gain for a shuffled track"), each in a
+    // line of the tooltip.
     struct AutoCase {
         int source;
         int choice;
         const char *toolTip;
     };
     const QList<AutoCase> autoCases{
-        {1, 1, "Track gain: −6.4 dB\nAuto chose track gain for a shuffled track"},
-        {2, 2, "Album gain: −6.4 dB\nAuto chose album gain, no shuffle pick"},
-        {3, 2, "Track gain: −6.4 dB\nAuto chose album gain, no shuffle pick\n"
+        {1, 1, "Track gain: −6.4 dB\nAuto: track gain, as shuffle picked it"},
+        {2, 2, "Album gain: −6.4 dB\nAuto: album gain, as shuffle didn’t pick it"},
+        {3, 2, "Track gain: −6.4 dB\nAuto: album gain, as shuffle didn’t pick it\n"
                "The file has no album gain"},
-        {4, 2, "Files without gain tags: −6.4 dB\nAuto chose album gain, no shuffle pick\n"
+        {4, 2, "Fallback gain: −6.4 dB\nAuto: album gain, as shuffle didn’t pick it\n"
                "The file has no gain tags"},
-        {4, 1, "Files without gain tags: −6.4 dB\nAuto chose track gain for a shuffled track\n"
+        {4, 1, "Fallback gain: −6.4 dB\nAuto: track gain, as shuffle picked it\n"
                "The file has no track gain"},
     };
     QVERIFY(bridge->setProperty("replayGainMode", 3));
@@ -3737,8 +3741,8 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
     // Then the peak's limit, under the gain it applies.
     QVERIFY(bridge->setProperty("replayGainPeakLimited", true));
     QTRY_COMPARE(tip->property("message").toString(),
-        QStringLiteral("Applied gain: −6.4 dB\nFiles without gain tags: −6.4 dB\n"
-                       "Auto chose track gain for a shuffled track\nThe file has no track gain\n"
+        QStringLiteral("Applied gain: −6.4 dB\nFallback gain: −6.4 dB\n"
+                       "Auto: track gain, as shuffle picked it\nThe file has no track gain\n"
                        "Lowered so the peak doesn’t clip"));
     QVERIFY(checkLinesFit());
     QVERIFY(bridge->setProperty("replayGainAuto", 0));

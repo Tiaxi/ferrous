@@ -5,7 +5,7 @@ section. Synthesized tones in FLAC (Vorbis comments, which GStreamer passes on w
 
 - two tracks with track and album gain (Track and Album give different readouts);
 - a track with a track gain alone (Album mode falls back to it: "no album gain");
-- a track without gain tags (the untagged gain);
+- a track without gain tags (the fallback gain);
 - a track with a positive gain and a high peak (the gain limited by the peak), at a long nested path, for
   Properties' Location row.
 

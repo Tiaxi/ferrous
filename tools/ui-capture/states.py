@@ -7333,9 +7333,9 @@ _DIALOG_EXPECT = {
     "properties-library-folder": ("Properties for Fixtures", "Library folder"),
     "properties-long-path": ("Properties for Far Shore (Alternate Mix)", "Track"),
     "properties-long-path-end": ("Properties for Far Shore (Alternate Mix)", "Track gain:"),
-    "preferences-playback-off": ("Configure", "Ferrous applies the gains tagged in the files"),
-    "preferences-playback-album": ("Configure", "Ferrous applies the gains tagged in the files"),
-    "preferences-playback-mode-list": ("Configure", "Ferrous applies the gains tagged in the files"),
+    "preferences-playback-off": ("Configure", "ReplayGain evens out playback loudness."),
+    "preferences-playback-album": ("Configure", "ReplayGain evens out playback loudness."),
+    "preferences-playback-mode-list": ("Configure", "ReplayGain evens out playback loudness."),
 }
 DIALOG_EXPECT = dict(_DIALOG_EXPECT, **{k + "-default-focus": v for k, v in _DIALOG_EXPECT.items()})
 # The core set, in order: about 20 images every reviewer views (their context holds no more). ("sheet", group,
@@ -8127,7 +8127,7 @@ STATES += [
     ("replaygain", "statusbar", "replaygain-off", "away",
      "Status bar with ReplayGain Off (the default), playing a track with gain tags: the format alone"),
     ("replaygain", "dialog", "preferences-playback-off", "macro openprefs Playback | away",
-     "Configure › Playback with ReplayGain Off: the preamp, untagged gain and where the gain shows disabled"),
+     "Configure › Playback with ReplayGain Off: the fallback gain, the preamp and where the gain shows disabled"),
     ("replaygain", "_", "_track", "esc | " + _rg_mode(1, 1), ""),
     ("replaygain", "statusbar", "replaygain-track", "away",
      "Status bar, ReplayGain Track gain: the applied gain after the format (Low Tide: track gain −6.2 dB)"),
@@ -8146,7 +8146,7 @@ STATES += [
     ("replaygain", "statusbar", "replaygain-album-fallback-tooltip", "away | " + _rg_mode(2, 3, row=2) + " | hover statusBarFormat 1.4",
      "Status bar, Album gain, a track with a track gain alone (Slack Water): its tooltip says it fell back"),
     ("replaygain", "statusbar", "replaygain-untagged-tooltip", "away | " + _rg_mode(2, 4, row=3) + " | hover statusBarFormat 1.4",
-     "Status bar, Album gain, a track without gain tags (Untagged Swell): the untagged gain, its tooltip"),
+     "Status bar, Album gain, a track without gain tags (Untagged Swell): the fallback gain, its tooltip"),
     # Auto: album gain for a track played from the queue, track gain for one shuffle picks (the queue of two tracks
     # of the album, so that shuffle's pick has both gains)
     ("replaygain", "_", "_auto-queue", "away | js root.uiBridge.replaceWithPaths(" + json.dumps(RG[:2]) + ") | "

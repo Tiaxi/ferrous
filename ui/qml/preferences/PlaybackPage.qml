@@ -11,8 +11,8 @@ import "." as Preferences
 // The Playback page: ReplayGain, which plays tracks at a similar loudness
 // from the gain tags in their files. Its other settings mean nothing while
 // it is off, so they are disabled then, as General's title strip is for a
-// viewer in the window: three groups, the mode with where the gains come
-// from, the gains, and where the applied gain shows.
+// viewer in the window: three groups, the mode with what ReplayGain does,
+// the two gains with what they are for, and where the applied gain shows.
 Preferences.PreferencesPage {
     id: root
 
@@ -54,16 +54,36 @@ Preferences.PreferencesPage {
         onActivated: function(index) { root.settings.setValue("replayGainMode", index) }
     }
 
-    // Where the gains come from, with the modes, so that it stays readable
-    // while ReplayGain is off and the gains under it are not (under them,
-    // it stood bright between their disabled rows).
+    // What ReplayGain does, then where its gains come from, a sentence a
+    // line (it started with the tags, and its second sentence broke with
+    // its "A" left at the end of the first line), with the modes, so that
+    // it stays readable while ReplayGain is off and the gains under it
+    // are not (under them, it stood bright between their disabled rows).
     Components.FormHelpText {
         objectName: "replayGainHelp"
         uiPalette: root.uiPalette
         endsGroup: true
-        text: I18n.i18nc("@info ReplayGain",
-            "Ferrous applies the gains tagged in the files and doesn’t measure them. "
-            + "A tagger such as rsgain adds them.")
+        text: I18n.i18nc("@info ReplayGain: what it does", "ReplayGain evens out playback loudness.")
+            + "\n" + I18n.i18nc("@info ReplayGain: where its gains come from",
+                "Ferrous uses gain tags from a tagger such as rsgain.")
+    }
+
+    // The two gains as a pair, the fallback first and then the preamp,
+    // which is added to it as to any gain, with what each is for under
+    // them both: Preamp's help stood between them, and the fallback stood
+    // alone over "Show the applied gain". The fallback is named as a gain,
+    // not by the files that take it: Track gain also takes it for a file
+    // with an album gain alone, which "Files without gain tags" said
+    // otherwise.
+    Preferences.GainSpinBox {
+        objectName: "replayGainFallbackSpinBox"
+        formSettings: root.settings
+        settingKey: "replayGainUntaggedDb"
+        enabled: root.replayGainOn
+        Kirigami.FormData.label: I18n.i18nc("@label:spinbox ReplayGain for a file without the gain tag "
+            + "the mode takes", "Fallback gain:")
+        Accessible.name: I18n.i18nc("@label:spinbox ReplayGain for a file without the gain tag "
+            + "the mode takes", "Fallback gain")
     }
 
     Preferences.GainSpinBox {
@@ -75,25 +95,17 @@ Preferences.PreferencesPage {
         Accessible.name: I18n.i18nc("@label:spinbox", "Preamp")
     }
 
+    // A sentence a line, each naming its gain, as they stand in the
+    // fields' order. Where the gain shows is a group of its own: the help
+    // leaves the room before it.
     Components.FormHelpText {
-        objectName: "replayGainPreampHelp"
+        objectName: "replayGainGainsHelp"
         uiPalette: root.uiPalette
         enabled: root.replayGainOn
-        text: I18n.i18nc("@info ReplayGain preamp", "Added to every gain, tagged or not.")
-    }
-
-    Preferences.GainSpinBox {
-        objectName: "replayGainUntaggedSpinBox"
-        formSettings: root.settings
-        settingKey: "replayGainUntaggedDb"
-        enabled: root.replayGainOn
-        Kirigami.FormData.label: I18n.i18nc("@label:spinbox", "Files without gain tags:")
-        Accessible.name: I18n.i18nc("@label:spinbox", "Files without gain tags")
-    }
-
-    // Where the gain shows is a group of its own.
-    Components.FormGroupGap {
-        uiPalette: root.uiPalette
+        endsGroup: true
+        text: I18n.i18nc("@info ReplayGain fallback gain",
+                "Fallback gain is used when the mode finds no usable gain tag.")
+            + "\n" + I18n.i18nc("@info ReplayGain preamp", "Preamp is added to every gain, including the fallback.")
     }
 
     Components.DialogComboBox {
