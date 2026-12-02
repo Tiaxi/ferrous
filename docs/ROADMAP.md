@@ -30,7 +30,6 @@ These are open ideas, not a release schedule. Implemented features are described
 - Keep the spectrograms of the last one or two tracks in memory, so that replaying a track or going back to the previous one shows its spectrogram at once.
 - Show where the view went on Follow Playhead, seek-bar clicks and zoom, instead of cutting in one frame ([#756](https://github.com/Tiaxi/ferrous/issues/756)).
 - Fade the crosshair's level line and readout while panning ([#766](https://github.com/Tiaxi/ferrous/issues/766)).
-- Draw spectrogram silence on the plot's indigo floor rather than pure black ([#762](https://github.com/Tiaxi/ferrous/issues/762)).
 
 ## Desktop and interface
 
