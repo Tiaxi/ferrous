@@ -18,7 +18,7 @@ Ferrous started as the player I wanted for my own music: one that feels at home 
 
 ## A look around
 
-**Playback and the queue.** Gapless playback, ReplayGain from the tags in your files, repeat and shuffle, and a queue that comes back where you left it. Every queue change, adding tracks included, can be undone several steps back and redone.
+**Playback and the queue.** Gapless playback, ReplayGain from the tags in your files, repeat and shuffle, and a queue that comes back where you left it. Adding, removing and moving tracks, and clearing or replacing the queue, can be undone several steps back and redone.
 
 **Play Next** marks tracks to play after the current one without moving them, so shuffle carries on once they've played; Shift+Enter in the library or search adds tracks marked. **Find in Queue** (Ctrl+J) finds a track in a long queue, to play it or mark it, without replacing the queue.
 
