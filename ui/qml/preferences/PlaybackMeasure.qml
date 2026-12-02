@@ -57,18 +57,13 @@ Preferences.PageMeasure {
     Preferences.GainSpinBox {
         id: gainSpinBox
         formSettings: root.settings
-        settingKey: "replayGainPreampDb"
-        Kirigami.FormData.label: I18n.i18nc("@label:spinbox", "Preamp:")
-    }
-
-    Components.FormHelpText {
-        uiPalette: root.uiPalette
-        text: I18n.i18nc("@info ReplayGain preamp", "Added to every gain, tagged or not.")
+        settingKey: "replayGainUntaggedDb"
+        Kirigami.FormData.label: I18n.i18nc("@label:spinbox ReplayGain for a file without the gain tag "
+            + "the mode takes", "Fallback gain:")
     }
 
     Preferences.MeasureRow {
-        Kirigami.FormData.label: I18n.i18nc("@label:spinbox ReplayGain for a file without the gain tag "
-            + "the mode takes", "Fallback gain:")
+        Kirigami.FormData.label: I18n.i18nc("@label:spinbox", "Preamp:")
         Layout.preferredWidth: gainSpinBox.Layout.preferredWidth
         implicitWidth: gainSpinBox.implicitWidth
         implicitHeight: gainSpinBox.implicitHeight
@@ -77,7 +72,9 @@ Preferences.PageMeasure {
     Components.FormHelpText {
         uiPalette: root.uiPalette
         endsGroup: true
-        text: I18n.i18nc("@info ReplayGain fallback gain", "Used when the selected mode finds no usable gain tag.")
+        text: I18n.i18nc("@info ReplayGain fallback gain",
+                "Fallback gain is used when the mode finds no usable gain tag.")
+            + "\n" + I18n.i18nc("@info ReplayGain preamp", "Preamp is added to every gain, including the fallback.")
     }
 
     Preferences.MeasureRow {

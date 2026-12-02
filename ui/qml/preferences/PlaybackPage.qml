@@ -12,7 +12,7 @@ import "." as Preferences
 // from the gain tags in their files. Its other settings mean nothing while
 // it is off, so they are disabled then, as General's title strip is for a
 // viewer in the window: three groups, the mode with what ReplayGain does,
-// the gains, and where the applied gain shows.
+// the two gains with what they are for, and where the applied gain shows.
 Preferences.PreferencesPage {
     id: root
 
@@ -68,25 +68,13 @@ Preferences.PreferencesPage {
                 "Ferrous uses gain tags from a tagger such as rsgain.")
     }
 
-    Preferences.GainSpinBox {
-        objectName: "replayGainPreampSpinBox"
-        formSettings: root.settings
-        settingKey: "replayGainPreampDb"
-        enabled: root.replayGainOn
-        Kirigami.FormData.label: I18n.i18nc("@label:spinbox", "Preamp:")
-        Accessible.name: I18n.i18nc("@label:spinbox", "Preamp")
-    }
-
-    Components.FormHelpText {
-        objectName: "replayGainPreampHelp"
-        uiPalette: root.uiPalette
-        enabled: root.replayGainOn
-        text: I18n.i18nc("@info ReplayGain preamp", "Added to every gain, tagged or not.")
-    }
-
-    // Named as a gain, not by the files that take it: Track gain also
-    // takes it for a file with an album gain alone, which "Files without
-    // gain tags" said otherwise.
+    // The two gains as a pair, the fallback first and then the preamp,
+    // which is added to it as to any gain, with what each is for under
+    // them both: Preamp's help stood between them, and the fallback stood
+    // alone over "Show the applied gain". The fallback is named as a gain,
+    // not by the files that take it: Track gain also takes it for a file
+    // with an album gain alone, which "Files without gain tags" said
+    // otherwise.
     Preferences.GainSpinBox {
         objectName: "replayGainFallbackSpinBox"
         formSettings: root.settings
@@ -98,14 +86,26 @@ Preferences.PreferencesPage {
             + "the mode takes", "Fallback gain")
     }
 
-    // Where the gain shows is a group of its own: the help leaves the
-    // room before it.
+    Preferences.GainSpinBox {
+        objectName: "replayGainPreampSpinBox"
+        formSettings: root.settings
+        settingKey: "replayGainPreampDb"
+        enabled: root.replayGainOn
+        Kirigami.FormData.label: I18n.i18nc("@label:spinbox", "Preamp:")
+        Accessible.name: I18n.i18nc("@label:spinbox", "Preamp")
+    }
+
+    // A sentence a line, each naming its gain, as they stand in the
+    // fields' order. Where the gain shows is a group of its own: the help
+    // leaves the room before it.
     Components.FormHelpText {
-        objectName: "replayGainFallbackHelp"
+        objectName: "replayGainGainsHelp"
         uiPalette: root.uiPalette
         enabled: root.replayGainOn
         endsGroup: true
-        text: I18n.i18nc("@info ReplayGain fallback gain", "Used when the selected mode finds no usable gain tag.")
+        text: I18n.i18nc("@info ReplayGain fallback gain",
+                "Fallback gain is used when the mode finds no usable gain tag.")
+            + "\n" + I18n.i18nc("@info ReplayGain preamp", "Preamp is added to every gain, including the fallback.")
     }
 
     Components.DialogComboBox {
