@@ -314,9 +314,10 @@ Dialog {
     // context, such as the artist an album was found by, stays whole and
     // regular; without a match in the title (nor a playing track's, whose
     // title is all semibold), the matches in its context are semibold.
-    // `parts`, the context's parts, in runs (maxContextRuns of them), in
-    // the row's own secondary colour, so weight alone marks them and the
-    // titles stay the brightest column; the first `counted` parts are
+    // `parts`, the context's parts, in runs (maxContextRuns of them): the
+    // matches in the row's primary ink, the rest in its secondary
+    // (SearchPaletteContextRun), so the reason shows at a glance and the
+    // titles keep their size and their own matches; the first `counted` parts are
     // counted, not searched, so they are no match. [] where nothing in
     // them matches: the context is then one text. The last run drawn takes
     // the rest of `room`, so the context's column ends where a whole

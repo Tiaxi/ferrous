@@ -872,10 +872,28 @@ void QueueSearchTest::contextShowsWhyARowWasFoundAsGlobalSearchDoes() {
     };
     // The title has the match: the context is one regular text.
     QTRY_COMPARE(runsOf(harness.rows().value(0)), QStringList{QStringLiteral("Fixture Lumen Trio — Fixture Album")});
-    // Found by its artist: the match in the context is semibold.
+    // Found by its artist: the match in the context is semibold, in the
+    // row's primary ink, and the rest stays secondary; selected, the rest
+    // takes the selected secondary ink.
     QTRY_COMPARE(runsOf(harness.rows().value(1)),
                  (QStringList{QStringLiteral("Fixture "), QStringLiteral("*Lumen*"),
                               QStringLiteral(" Trio — Fixture Album")}));
+    QObject *tokens = harness.dialog->property("uiPalette").value<QObject *>();
+    const auto inks = [&](QQuickItem *row) {
+        QStringList names;
+        for (QQuickItem *run : visibleNamed(row, QStringLiteral("queueSearchResultContext"))) {
+            names << run->property("color").value<QColor>().name();
+        }
+        return names;
+    };
+    const QString text = tokens->property("text").value<QColor>().name();
+    const QString secondary = tokens->property("textSecondary").value<QColor>().name();
+    const QString secondarySelected = tokens->property("textSecondarySelected").value<QColor>().name();
+    QVERIFY(secondary != text && secondarySelected != text);
+    QCOMPARE(harness.dialog->property("selectedIndex").toInt(), 0);
+    QCOMPARE(inks(harness.rows().value(1)), (QStringList{secondary, text, secondary}));
+    harness.dialog->setProperty("selectedIndex", 1);
+    QTRY_COMPARE(inks(harness.rows().value(1)), (QStringList{secondarySelected, text, secondarySelected}));
 }
 
 // The rows' tints end inside the palette's 1 px border, as do the field's
