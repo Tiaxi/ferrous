@@ -269,6 +269,8 @@ private slots:
     void modelSaysWhetherAResultIsMarked();
     void prefixLanesKeepTheInsetAndStandApart_data();
     void prefixLanesKeepTheInsetAndStandApart();
+    void nextLaneOpensOnlyWithTheQueuesMarks_data();
+    void nextLaneOpensOnlyWithTheQueuesMarks();
     void headingNamesTheMarksOverTheResults();
     void scopeStandsBesideTheQuery();
     void shortWindowShowsFiveResultsUnderTheHeading();
@@ -692,14 +694,19 @@ void QueueSearchTest::rowsReadAsTheQueuesWithTheMarkInFront() {
         const auto items = visibleNamed(row, name);
         return items.isEmpty() ? QRectF() : sceneRect(items.first());
     };
+    QVERIFY(visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).isEmpty());
+    // The queue's first mark opens the marks' lane; a second moves nothing.
+    harness.queue.setPlayNext({2});
+    harness.bridge->setProperty("playNextCount", 1);
+    QTRY_VERIFY(!visibleNamed(harness.rows().value(2), QStringLiteral("queueSearchResultPlayNext")).isEmpty());
     const QRectF place = rectOf(QStringLiteral("queueSearchResultPlace"));
     const QRectF tile = rectOf(QStringLiteral("queueSearchCoverPlaceholder"));
     const QRectF title = rectOf(QStringLiteral("queueSearchResultTitle"));
     QVERIFY(!place.isNull() && !tile.isNull() && !title.isNull());
     QVERIFY(visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).isEmpty());
 
-    harness.bridge->setProperty("playNextCount", 2);
     harness.queue.setPlayNext({2, 1});
+    harness.bridge->setProperty("playNextCount", 2);
     QTRY_VERIFY(!visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).isEmpty());
     QQuickItem *mark = visibleNamed(row, QStringLiteral("queueSearchResultPlayNext")).first();
     QCOMPARE(mark->property("text").toString(), QStringLiteral("2"));
@@ -1083,11 +1090,95 @@ void QueueSearchTest::prefixLanesKeepTheInsetAndStandApart() {
     QVERIFY(sceneRect(next).right() + scaled(10) <= sceneRect(number).left());
 }
 
+void QueueSearchTest::nextLaneOpensOnlyWithTheQueuesMarks_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 0.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// The marks' lane is there only while the queue has tracks marked to play
+// next, as the queue's own Next column. Without it, nothing is kept for
+// it: the places stand in the frame's lead column, on its side inset at
+// the furthest, and the covers on the query's axis where the places fit
+// before them, so the titles start one cover after the query (the empty
+// lane left the places in a gutter and the titles 64 px past the query).
+// The queue's marks open it, whether or not a result has one, so typing
+// never moves the rows.
+void QueueSearchTest::nextLaneOpensOnlyWithTheQueuesMarks() {
+    QFETCH(qreal, pointSize);
+    const QFont applicationFont = QGuiApplication::font();
+    const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
+    if (pointSize > 0) {
+        QFont large = applicationFont;
+        large.setPointSizeF(pointSize);
+        QGuiApplication::setFont(large);
+    }
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    QStringList titles;
+    for (int i = 0; i < 40; ++i) {
+        titles << QStringLiteral("Track %1").arg(i);
+    }
+    harness.queue.setRows(queueOf(titles));
+    harness.bridge->setProperty("queueLength", 40);
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("track"), {0, 20, 36});
+    QTRY_COMPARE(harness.rows().size(), 3);
+    QObject *tokens = harness.dialog->property("uiPalette").value<QObject *>();
+    const qreal fontScale = tokens->property("fontScale").toReal();
+    const auto scaled = [fontScale](qreal size) { return std::max(size, qreal(qRound(size * fontScale))); };
+    const qreal inset = sceneRect(harness.item(QStringLiteral("queueSearchBackground"))).left() + 16;
+    const qreal axis = sceneRect(harness.field()).left();
+    const qreal leadSize = harness.dialog->property("leadSize").toReal();
+    const qreal columnGap = harness.dialog->property("columnGap").toReal();
+    const auto rectOf = [&](const QString &name) {
+        const auto items = visibleNamed(harness.rows().value(1), name);
+        return items.isEmpty() ? QRectF() : sceneRect(items.first());
+    };
+
+    // No marks: no lane, and no "Next".
+    QVERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingNext")) == nullptr);
+    const QRectF place = rectOf(QStringLiteral("queueSearchResultPlace"));
+    const QRectF tile = rectOf(QStringLiteral("queueSearchCoverPlaceholder"));
+    const QRectF title = rectOf(QStringLiteral("queueSearchResultTitle"));
+    QVERIFY(!place.isNull() && !tile.isNull() && !title.isNull());
+    QVERIFY2(place.left() >= inset, qPrintable(QStringLiteral("%1 vs %2").arg(place.left()).arg(inset)));
+    QVERIFY2(place.right() < axis, qPrintable(QStringLiteral("%1 vs %2").arg(place.right()).arg(axis)));
+    QCOMPARE(tile.left() - place.right(), scaled(12));
+    QCOMPARE(tile.left(), std::max(axis, inset + place.width() + scaled(12)));
+    QCOMPARE(title.left(), tile.left() + leadSize + columnGap);
+    if (pointSize == 0) {
+        QCOMPARE(tile.left(), axis);
+        QCOMPARE(title.left() - axis, leadSize + columnGap);
+    }
+
+    // A mark in the queue, on no result: the lane opens, with "Next" over
+    // it, and the places take the query's axis where they fit after it.
+    harness.queue.setPlayNext({5});
+    harness.bridge->setProperty("playNextCount", 1);
+    QTRY_VERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingNext")) != nullptr);
+    const QRectF next = sceneRect(harness.item(QStringLiteral("queueSearchResultsHeadingNext")));
+    const QRectF openPlace = rectOf(QStringLiteral("queueSearchResultPlace"));
+    QCOMPARE(next.left(), inset);
+    QCOMPARE(openPlace.left(), std::max(axis, next.right() + scaled(10)));
+    QCOMPARE(rectOf(QStringLiteral("queueSearchCoverPlaceholder")).left() - openPlace.right(), scaled(12));
+    QCOMPARE(rectOf(QStringLiteral("queueSearchResultTitle")).left() - title.left(), openPlace.left() - place.left());
+    QVERIFY(openPlace.left() > place.left());
+
+    // The queue unmarked: the lane closes again, and the rows are as
+    // before.
+    harness.queue.setPlayNext({});
+    harness.bridge->setProperty("playNextCount", 0);
+    QTRY_VERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingNext")) == nullptr);
+    QCOMPARE(rectOf(QStringLiteral("queueSearchResultPlace")), place);
+    QCOMPARE(rectOf(QStringLiteral("queueSearchResultTitle")), title);
+}
+
 // Over the results, global search's heading, "Tracks", over the titles,
-// and "Next" over the marks and "#" over the places while a result is
-// marked, as the queue's header has them, so the two numbers before a
-// title read apart. The rows
-// start under it, the 6 px under the last row matching its space over
+// "Next" over the marks' lane while the queue has marks, and "#" over the
+// places while a result is marked, as the queue's header has them, so the
+// two numbers before a title read apart. The rows start under it, the 6 px under the last row matching its space over
 // "Tracks", and it counts in the palette's height.
 void QueueSearchTest::headingNamesTheMarksOverTheResults() {
     Harness harness;
@@ -1114,14 +1205,15 @@ void QueueSearchTest::headingNamesTheMarksOverTheResults() {
     QCOMPARE(sceneRect(harness.rows().first()).top(), sceneRect(heading).bottom());
     const QRectF hairline = sceneRect(harness.item(QStringLiteral("queueSearchFooterHairline")));
     QCOMPARE(hairline.top() - sceneRect(harness.rows().last()).bottom(), 6.0);
-    // No result marked, though the queue has a mark: no "Next".
+    // No mark in the queue: no "Next".
+    QVERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingNext")) == nullptr);
+    // A mark in the queue, though on no result: "Next", with the lane.
     harness.queue.setPlayNext({3});
     harness.bridge->setProperty("playNextCount", 1);
-    QVERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingNext")) == nullptr);
-    harness.queue.setPlayNext({3, 1});
-    harness.bridge->setProperty("playNextCount", 2);
     QQuickItem *next = nullptr;
     QTRY_VERIFY((next = harness.item(QStringLiteral("queueSearchResultsHeadingNext"))) != nullptr);
+    harness.queue.setPlayNext({3, 1});
+    harness.bridge->setProperty("playNextCount", 2);
     QCOMPARE(next->property("text").toString(), QStringLiteral("Next"));
     QCOMPARE(next->property("truncated").toBool(), false);
     // Right-aligned over the marks, as "#" is over the places: column
@@ -1144,9 +1236,10 @@ void QueueSearchTest::headingNamesTheMarksOverTheResults() {
     checkAligned();
     QVERIFY(sceneRect(next).left() >= sceneRect(harness.item(QStringLiteral("queueSearchBackground"))).left() + 16);
     QVERIFY(sceneRect(number).right() < titleRun.left());
-    // Unmarked again, it goes; the rows stay where they are.
+    // The queue unmarked again, it goes; the rows stay where they are.
     const qreal firstRowTop = sceneRect(harness.rows().first()).top();
-    harness.queue.setPlayNext({3});
+    harness.queue.setPlayNext({});
+    harness.bridge->setProperty("playNextCount", 0);
     QTRY_VERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingNext")) == nullptr);
     QVERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingPlace")) == nullptr);
     QCOMPARE(sceneRect(harness.rows().first()).top(), firstRowTop);
@@ -1255,7 +1348,7 @@ int main(int argc, char **argv) {
 
 // Find in Queue is drawn in global search's frame (SearchPalette, #822),
 // with the place column before the rows' leads: the field's glyph is over
-// the leads, the query starts where the titles do, the clear button empties
+// the places, the query starts where the titles do, the clear button empties
 // the field and leaves it the keys, and a press on the dim closes the
 // palette.
 void QueueSearchTest::thePaletteHasGlobalSearchsFrame() {
@@ -1287,8 +1380,10 @@ void QueueSearchTest::thePaletteHasGlobalSearchsFrame() {
     QVERIFY(!keys.isEmpty());
     QCOMPARE(sceneRect(keys.first()).left() - frame.left(), 52.0);
     QVERIFY(sceneRect(tiles.first()).left() > sceneRect(places.first()).right());
-    // The places start under the query, and the covers after them.
-    QCOMPARE(sceneRect(places.first()).left() - frame.left(), 52.0);
+    // With no marks in the queue, the places end in the glyph's column,
+    // and the covers start under the query.
+    QVERIFY(sceneRect(places.first()).right() < sceneRect(harness.field()).left());
+    QCOMPARE(sceneRect(tiles.first()).left() - frame.left(), 52.0);
     QVERIFY(sceneRect(titles.first()).left() > sceneRect(harness.field()).left());
     harness.search(QStringLiteral("zzqx"), {});
     QQuickItem *noResults = nullptr;
