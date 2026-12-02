@@ -3,13 +3,16 @@
 fixture library's tones look bare in the spectrogram, so this adds one album of synthesized music with rich
 spectral content: chords of band-limited saw waves under a slow filter sweep, a bass line, a plucked arpeggio,
 kick, snare and hi-hats made of noise, and a noise riser with a sine sweep before each phrase's end. Artist, album
-and titles are invented; nothing is downloaded; the cover is make_cover_art.py's landscape.
+and titles are invented; nothing is downloaded; the cover is make_cover_art.py's landscape. The tracks carry the
+ReplayGain tags a tagger writes (rsgain's -18 LUFS reference), measured with ffmpeg's EBU R128 filter, so the status
+bar's readout and Properties show gains.
 
 `<fixtures>/showcase-library/` holds hard links to the fixture library's artists and the new album, so a session
 scans one library root (the tree then has no root rows) and the other sessions' library stays as it is. The
-iTunes stand-in covers go to `<fixtures>/showcase-itunes/`. A finished run leaves `showcase-library/.done`.
+iTunes stand-in covers go to `<fixtures>/showcase-itunes/`. A finished run leaves `showcase-library/.done-2`.
 Usage: make_showcase_fixtures.py <fixtures>"""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +37,9 @@ ITUNES = [ALBUM_DIR, "Night Signals (Deluxe Edition)", "Night Signals – Live",
 CHORDS = [(0, 3, 7), (-4, 0, 3), (3, 7, 10), (-2, 2, 5)]
 ARP = [0, 2, 1, 2, 3, 2, 1, 2]  # index into the chord's tones an octave up (3 = the root two octaves up)
 TABLE = 4096
+# the marker of a finished run; a new name when the album changes (2: ReplayGain tags), so an older one is made again
+DONE = ".done-2"
+REFERENCE_LUFS = -18.0
 
 
 def hz(midi):
@@ -217,6 +223,21 @@ def track(seconds, root, bpm, seed):
     return out * (0.89 / np.max(np.abs(out)))
 
 
+def loudness(samples):
+    """The integrated loudness (LUFS) of `samples` by ffmpeg's EBU R128 filter."""
+    res = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-f", "f32le", "-ar", str(SR), "-ac", "2",
+                          "-i", "-", "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
+                         input=np.ascontiguousarray(samples.T).astype("<f4").tobytes(), capture_output=True, check=True)
+    found = re.findall(r"I:\s+(-?\d+(?:\.\d+)?) LUFS", res.stderr.decode(errors="replace"))
+    if not found:
+        raise RuntimeError("showcase: ffmpeg's ebur128 reported no integrated loudness")
+    return float(found[-1])
+
+
+def gain(lufs):
+    return f"{REFERENCE_LUFS - lufs:+.2f} dB"
+
+
 def encode(samples, path, meta):
     cmd = ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-",
            "-c:a", "flac", "-sample_fmt", "s16"]
@@ -228,7 +249,7 @@ def encode(samples, path, meta):
 def main(fixtures):
     lib = os.path.join(fixtures, "library")
     out = os.path.join(fixtures, "showcase-library")
-    if os.path.exists(os.path.join(out, ".done")):
+    if os.path.exists(os.path.join(out, DONE)):
         return
     if not os.path.isdir(lib):
         sys.exit(f"no fixture library at {lib}: run make_fixtures.py first")
@@ -238,16 +259,34 @@ def main(fixtures):
     d = os.path.join(out, ARTIST, ALBUM_DIR)
     os.makedirs(d)
     landscape(ALBUM_DIR).save(os.path.join(d, "cover.jpg"), quality=90)
+    measured = []  # (path, samples, loudness, peak)
     for i, (title, secs, root, bpm) in enumerate(TRACKS, 1):
-        encode(track(secs, root, bpm, seed=4100 + i), os.path.join(d, f"{i:02d} - {title}.flac"),
-               dict(title=title, artist=ARTIST, album_artist=ARTIST, album=ALBUM, date=YEAR, genre=GENRE,
-                    track=f"{i}/{len(TRACKS)}"))
-        print("showcase:", title, flush=True)
+        samples = track(secs, root, bpm, seed=4100 + i)
+        path = os.path.join(d, f"{i:02d} - {title}.flac")
+        lufs, peak = loudness(samples), float(np.max(np.abs(samples)))
+        encode(samples, path, dict(title=title, artist=ARTIST, album_artist=ARTIST, album=ALBUM, date=YEAR,
+                                   genre=GENRE, track=f"{i}/{len(TRACKS)}", REPLAYGAIN_TRACK_GAIN=gain(lufs),
+                                   REPLAYGAIN_TRACK_PEAK=f"{peak:.6f}"))
+        measured.append((path, samples.shape[1], lufs, peak))
+        print("showcase:", title, gain(lufs), flush=True)
+    # the album's loudness: the tracks' loudness weighted by their length (an album scan gates the whole album at
+    # once, which differs by a few hundredths of a dB here), its peak the loudest track's
+    total = sum(n for _p, n, _l, _k in measured)
+    album = 10 * np.log10(sum(n * 10 ** (lufs / 10) for _p, n, lufs, _k in measured) / total)
+    album_tags = dict(REPLAYGAIN_ALBUM_GAIN=gain(album), REPLAYGAIN_ALBUM_PEAK=f"{max(k for *_r, k in measured):.6f}")
+    for path, *_rest in measured:  # the album's tags added to each file's, the audio copied as it is
+        tmp = path + ".tmp.flac"
+        cmd = ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", path, "-map_metadata", "0", "-c", "copy"]
+        for k, v in album_tags.items():
+            cmd += ["-metadata", f"{k}={v}"]
+        subprocess.run(cmd + [tmp], check=True)
+        os.replace(tmp, path)
+    print("showcase: album", album_tags["REPLAYGAIN_ALBUM_GAIN"], flush=True)
     it = os.path.join(fixtures, "showcase-itunes")
     os.makedirs(it, exist_ok=True)
     for k, name in enumerate(ITUNES):
         landscape(name).save(os.path.join(it, f"{k}.jpg"), quality=90)
-    open(os.path.join(out, ".done"), "w").close()
+    open(os.path.join(out, DONE), "w").close()
 
 
 if __name__ == "__main__":
