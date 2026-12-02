@@ -147,17 +147,19 @@ ToolBar {
                 "Files without gain tags: %1", gain))
         }
         // A BinaryBridgeCodec::ReplayGainChoice: 0 in the modes other than
-        // Auto. Auto takes the album gain unless shuffle picked the track,
-        // each with its reason (the album's said only "Auto chose album
-        // gain", under "Album gain: …").
+        // Auto. Auto takes the album gain unless shuffle picked the track:
+        // the gain it chose and why, the two in the same plain words (they
+        // read "…for a shuffled track" and "…, no shuffle pick"), short
+        // enough for a line of the style's tooltip.
         const auto = Number(root.uiBridge.replayGainAuto || 0)
         switch (auto) {
         case 1:
-            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode", "Auto chose track gain for a shuffled track"))
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode: it chose the track gain because shuffle "
+                + "picked the track", "Auto: track gain, as shuffle picked it"))
             break
         case 2:
-            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode: why it chose the album gain",
-                "Auto chose album gain, no shuffle pick"))
+            lines.push(I18n.i18nc("@info:tooltip ReplayGain Auto mode: it chose the album gain because shuffle "
+                + "didn't pick the track", "Auto: album gain, as shuffle didn’t pick it"))
             break
         }
         // Why the file takes another gain than the tag the mode chose, a

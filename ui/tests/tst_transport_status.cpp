@@ -3704,21 +3704,23 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
 
     // Auto names the gain it chose under the gain's line, and why, also
     // where the album gain it chose falls back to the track gain, in plain
-    // words (it said "album gain, its default", then "Auto chose album
-    // gain" with no reason).
+    // words, the two alike (it said "album gain, its default", then "Auto
+    // chose album gain" with no reason, then "Auto chose album gain, no
+    // shuffle pick" against "…track gain for a shuffled track"), each in a
+    // line of the tooltip.
     struct AutoCase {
         int source;
         int choice;
         const char *toolTip;
     };
     const QList<AutoCase> autoCases{
-        {1, 1, "Track gain: −6.4 dB\nAuto chose track gain for a shuffled track"},
-        {2, 2, "Album gain: −6.4 dB\nAuto chose album gain, no shuffle pick"},
-        {3, 2, "Track gain: −6.4 dB\nAuto chose album gain, no shuffle pick\n"
+        {1, 1, "Track gain: −6.4 dB\nAuto: track gain, as shuffle picked it"},
+        {2, 2, "Album gain: −6.4 dB\nAuto: album gain, as shuffle didn’t pick it"},
+        {3, 2, "Track gain: −6.4 dB\nAuto: album gain, as shuffle didn’t pick it\n"
                "The file has no album gain"},
-        {4, 2, "Files without gain tags: −6.4 dB\nAuto chose album gain, no shuffle pick\n"
+        {4, 2, "Files without gain tags: −6.4 dB\nAuto: album gain, as shuffle didn’t pick it\n"
                "The file has no gain tags"},
-        {4, 1, "Files without gain tags: −6.4 dB\nAuto chose track gain for a shuffled track\n"
+        {4, 1, "Files without gain tags: −6.4 dB\nAuto: track gain, as shuffle picked it\n"
                "The file has no track gain"},
     };
     QVERIFY(bridge->setProperty("replayGainMode", 3));
@@ -3738,7 +3740,7 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
     QVERIFY(bridge->setProperty("replayGainPeakLimited", true));
     QTRY_COMPARE(tip->property("message").toString(),
         QStringLiteral("Applied gain: −6.4 dB\nFiles without gain tags: −6.4 dB\n"
-                       "Auto chose track gain for a shuffled track\nThe file has no track gain\n"
+                       "Auto: track gain, as shuffle picked it\nThe file has no track gain\n"
                        "Lowered so the peak doesn’t clip"));
     QVERIFY(checkLinesFit());
     QVERIFY(bridge->setProperty("replayGainAuto", 0));
