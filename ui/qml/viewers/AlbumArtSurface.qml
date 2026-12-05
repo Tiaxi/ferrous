@@ -636,7 +636,8 @@ Item {
         // What the details hold whole, with the padding: the widest row's
         // label and value on one line and the path's longest folder with its
         // slash (where the path breaks). The column over the whole screen is
-        // as wide, so it is never wider than its text, nor cuts the path.
+        // as wide, so it is never wider than its text, nor cuts the path;
+        // during a comparison it keeps one width for both images instead.
         readonly property real contentWidth: Math.ceil(Math.max(infoRows.widestRow,
             folderPathLabel.longestName)) + 2 * root.infoPadding
         visible: root.infoReserve > 0
