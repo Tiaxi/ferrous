@@ -600,6 +600,8 @@ private slots:
     void statusBarFormatGivesItsReplayGainToTheKeyboard();
     void statusBarFormatKeepsItsPlace_data();
     void statusBarFormatKeepsItsPlace();
+    void statusBarReplayGainKeepsItsPlaceAsTheBitrateChanges_data();
+    void statusBarReplayGainKeepsItsPlaceAsTheBitrateChanges();
     void statusBarGroupsAreEvenlySpacedAfterTheBitrate_data();
     void statusBarGroupsAreEvenlySpacedAfterTheBitrate();
     void statusBarShowsTheScanWithItsBar();
@@ -3696,7 +3698,7 @@ void TransportStatusTest::statusBarShowsTheReplayGainAfterTheFormatAndInItsToolt
     QVERIFY2(std::abs(tipCentre() - sceneCentre(gainLabel).x()) <= 2,
              qPrintable(QStringLiteral("%1 for %2").arg(tipCentre()).arg(sceneCentre(gainLabel).x())));
     // Also where the bitrate has fewer digits than the room it keeps for
-    // the track, which moves the gain left.
+    // the track.
     for (const int kbps : {1411, 557}) {
         QVERIFY(bridge->setProperty("currentTrackCurrentBitrateKbps", kbps));
         QTRY_VERIFY((gainLabel = shownLabel(QStringLiteral("ReplayGain +6.0 dB"))) != nullptr);
@@ -4131,6 +4133,115 @@ void TransportStatusTest::statusBarFormatKeepsItsPlace() {
     QVERIFY2(modes->parentItem()->width() >= modes->width()
                  && modes->parentItem()->width() < modes->width() + 16,
              qPrintable(QString::number(modes->parentItem()->width())));
+}
+
+void TransportStatusTest::statusBarReplayGainKeepsItsPlaceAsTheBitrateChanges_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// The ReplayGain after the bitrate keeps its x as the bitrate changes,
+// as the modes after the group do: it steps once with them where the
+// bitrate first has four digits, and holds there for the rest of the
+// track, under 1,000 kbps too (only the group kept the bitrate's room, so
+// the gain drawn after the bitrate moved a figure left and right as a
+// lossless track's bitrate crossed 1,000 kbps). Its tooltip stays over it,
+// and the bar and accessibility read the bitrate as it is.
+void TransportStatusTest::statusBarReplayGainKeepsItsPlaceAsTheBitrateChanges() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    Harness harness;
+    QVERIFY2(harness.load(kBreezeDark, 2400), qPrintable(harness.error));
+    QQuickItem *format = harness.item(QStringLiteral("statusBarFormat"));
+    QQuickItem *row = harness.item(QStringLiteral("statusBarFormatRow"));
+    QQuickItem *modes = harness.item(QStringLiteral("statusBarRepeatShuffle"));
+    QVERIFY(format && row && modes);
+    QObject *tip = statusToolTip(format);
+    QVERIFY(tip != nullptr);
+    QObject *bridge = harness.bridge;
+    QVERIFY(bridge->setProperty("repeatMode", 2));
+    QVERIFY(bridge->setProperty("replayGainMode", 1));
+    QVERIFY(bridge->setProperty("replayGainSource", 1));
+    QVERIFY(bridge->setProperty("replayGainSourceDb", -4.8));
+    QVERIFY(bridge->setProperty("replayGainAppliedDb", -4.8));
+    const QString gain = QStringLiteral("ReplayGain −4.8 dB");
+    const auto shownText = [&](int kbps) {
+        return QStringLiteral("FLAC · 16-bit / 44.1 kHz · Stereo · %1 kbps · ").arg(QLocale().toString(kbps)) + gain;
+    };
+    // The delegates are the format row's items, not its children.
+    const std::function<QQuickItem *(QQuickItem *)> gainLabelUnder = [&](QQuickItem *item) -> QQuickItem * {
+        for (QQuickItem *child : item->childItems()) {
+            if (child->isVisible() && child->property("text").toString() == gain) {
+                return child;
+            }
+            if (QQuickItem *found = gainLabelUnder(child)) {
+                return found;
+            }
+        }
+        return nullptr;
+    };
+    qreal scale = 1;
+    struct Place {
+        qreal gainLeft;
+        qreal tipX;
+        qreal modesLeft;
+    };
+    const auto placeAt = [&](int kbps, Place *place) {
+        if (!bridge->setProperty("currentTrackCurrentBitrateKbps", kbps)) {
+            return false;
+        }
+        grabbed(harness.window, &scale);
+        QQuickItem *label = gainLabelUnder(row);
+        if (label == nullptr || format->property("text").toString() != shownText(kbps)
+            || accessibleText(format, QAccessible::Name) != shownText(kbps)) {
+            qWarning().noquote() << kbps << "kbps shows" << format->property("text").toString();
+            return false;
+        }
+        place->gainLeft = sceneRect(label).left();
+        place->tipX = tip->property("x").toReal();
+        place->modesLeft = sceneRect(modes).left();
+        // The tooltip over the gain.
+        const qreal tipCentre =
+            format->mapToScene(QPointF(place->tipX + tip->property("width").toReal() / 2, 0)).x();
+        if (std::abs(tipCentre - sceneRect(label).center().x()) > 2) {
+            qWarning().noquote() << kbps << "kbps: the tooltip at" << tipCentre << "for"
+                                 << sceneRect(label).center().x();
+            return false;
+        }
+        return true;
+    };
+
+    QVERIFY(bridge->setProperty("currentTrackPath", QStringLiteral("/music/lossless.flac")));
+    QTRY_VERIFY(gainLabelUnder(row) != nullptr);
+    // The tooltip shown, as it is laid out then.
+    showToolTipsAtOnce(format);
+    QTest::mouseMove(harness.window, sceneCentre(format));
+    QTRY_VERIFY(tip->property("visible").toBool());
+    Place three{};
+    QVERIFY(placeAt(980, &three));
+    // Four digits: the gain steps once, as the modes do, by about a figure.
+    Place four{};
+    QVERIFY(placeAt(1020, &four));
+    QVERIFY2(four.gainLeft > three.gainLeft && four.gainLeft - three.gainLeft < 1.5 * pointSize,
+             qPrintable(QStringLiteral("%1 to %2").arg(three.gainLeft).arg(four.gainLeft)));
+    QVERIFY2(std::abs((four.gainLeft - three.gainLeft) - (four.modesLeft - three.modesLeft)) <= 1,
+             qPrintable(QStringLiteral("the gain by %1, the modes by %2")
+                            .arg(four.gainLeft - three.gainLeft).arg(four.modesLeft - three.modesLeft)));
+    // Then it holds for the rest of the track.
+    for (const int kbps : {980, 1020, 987, 64, 1411, 999}) {
+        Place place{};
+        QVERIFY(placeAt(kbps, &place));
+        QCOMPARE(place.gainLeft, four.gainLeft);
+        QCOMPARE(place.tipX, four.tipX);
+        QCOMPARE(place.modesLeft, four.modesLeft);
+    }
+    // A new track starts from its own bitrate's digits.
+    QVERIFY(bridge->setProperty("currentTrackPath", QStringLiteral("/music/next.flac")));
+    Place next{};
+    QVERIFY(placeAt(980, &next));
+    QCOMPARE(next.gainLeft, three.gainLeft);
+    QCOMPARE(next.tipX, three.tipX);
 }
 
 void TransportStatusTest::statusBarGroupsAreEvenlySpacedAfterTheBitrate_data() {

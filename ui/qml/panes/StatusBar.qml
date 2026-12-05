@@ -514,7 +514,7 @@ ToolBar {
             // window's width, and showed "FLAC" alone with most of the bar
             // empty), and is as wide as those. A bitrate has the room of
             // the most digits it has had in the track, so that one that
-            // changes doesn't move the modes after it.
+            // changes doesn't move the ReplayGain or the modes after it.
             // It takes keyboard focus while a track plays, in the status
             // bar's focus ring 6 px outside it as the issues button's is,
             // and shows its tooltip then too, and it gives the format and
@@ -557,13 +557,22 @@ ToolBar {
                 // gap the modes keep (each part in whole pixels left up to 7 px
                 // more).
                 readonly property var partEnds: {
-                    const bitrateAt = root.bitrateKbps > 0 ? root.trackFormatParts.length - 1 : -1
-                    const measured = root.formatParts.map((part, i) => i === bitrateAt
-                        ? root.bitrateText(Math.max(root.bitrateKbps, Math.pow(10, root.bitrateDigits) - 1))
-                        : part)
+                    const measured = formatGroup.measuredParts
                     return measured.map((part, i) =>
                         formatGroup.widthOf(measured.slice(0, i + 1).join(FormatUtils.fieldSeparator)))
                 }
+                // The parts with the bitrate as the room it keeps.
+                readonly property int bitrateAt: root.bitrateKbps > 0 ? root.trackFormatParts.length - 1 : -1
+                readonly property string bitrateRoomText:
+                    root.bitrateText(Math.max(root.bitrateKbps, Math.pow(10, root.bitrateDigits) - 1))
+                readonly property var measuredParts: root.formatParts.map((part, i) =>
+                    i === formatGroup.bitrateAt ? formatGroup.bitrateRoomText : part)
+                // The bitrate's label is as wide as that room, its text at
+                // the start of it and the room after it, as before the
+                // modes: the ReplayGain after it stood a figure further
+                // left whenever the bitrate went under 1,000 kbps.
+                readonly property real bitrateRoomWidth: formatGroup.bitrateAt >= 0 && formatMetrics.font
+                    ? formatMetrics.advanceWidth(formatGroup.bitrateRoomText) : 0
                 // All of it, with a bitrate's room also while none is known.
                 readonly property real wholeWidth: formatGroup.partEnds.length === 0 ? 0
                     : formatGroup.partEnds[formatGroup.partEnds.length - 1] + (root.bitrateKbps > 0 ? 0
@@ -587,13 +596,12 @@ ToolBar {
                 readonly property var shownParts: root.formatParts.slice(0, formatGroup.shownCount)
                 // Whether the ReplayGain shows as the last of the parts, and
                 // where it starts, after its separator, and ends: as the
-                // parts are drawn, with the bitrate as it is, not with the
-                // room it keeps.
+                // parts are drawn, with the bitrate's room.
                 readonly property bool gainShown: root.formatParts.length > root.trackFormatParts.length
                     && formatGroup.shownCount === root.formatParts.length
                 readonly property real gainStart: formatGroup.gainShown && root.trackFormatParts.length > 0
-                    ? formatGroup.widthOf(root.trackFormatParts.join(FormatUtils.fieldSeparator)
-                        + FormatUtils.fieldSeparator)
+                    ? formatGroup.widthOf(formatGroup.measuredParts.slice(0, root.trackFormatParts.length)
+                        .join(FormatUtils.fieldSeparator) + FormatUtils.fieldSeparator)
                     : 0
                 readonly property real gainEnd: formatGroup.gainShown
                     ? formatGroup.gainStart + formatGroup.widthOf(root.replayGainText) : 0
@@ -667,10 +675,14 @@ ToolBar {
                                     Accessible.ignored: true
                                 }
 
-                                // The group gives them to accessibility.
+                                // The group gives them to accessibility. The
+                                // bitrate in the room it keeps.
                                 StatusLabel {
                                     textFormat: Text.PlainText
                                     text: modelData
+                                    width: index === formatGroup.bitrateAt
+                                        ? Math.max(implicitWidth, formatGroup.bitrateRoomWidth)
+                                        : implicitWidth
                                     Accessible.ignored: true
                                 }
                             }
