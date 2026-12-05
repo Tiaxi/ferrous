@@ -3172,10 +3172,11 @@ void TransportStatusTest::volumeDrawsGrooveHoverAndFocus() {
     QCOMPARE(sceneRect(thumb).center().y(), sceneRect(groove).center().y());
     // The groove's top on a whole pixel.
     QCOMPARE(sceneRect(groove).top(), std::floor(sceneRect(groove).top()));
-    // Solid: the thumb is filled, with no border of another colour.
+    // Solid: the thumb is filled, its edge in the same colour (a mute
+    // empties it within that edge).
     const QColor restFill = thumb->property("color").value<QColor>();
     QVERIFY(sameColor(restFill, played));
-    QCOMPARE(evaluateOn(thumb, QStringLiteral("border.width")).toInt(), 0);
+    QVERIFY(sameColor(evaluateOn(thumb, QStringLiteral("border.color")).value<QColor>(), played));
     // As drawn: the unfilled groove 3:1 on the chrome, as the unplayed
     // waveform is, and the thumb and the filled part more.
     QVERIFY2(contrastRatio(unplayed, chrome) >= 3.0, qPrintable(describeContrast(QStringLiteral("unfilled"), unplayed, chrome)));
@@ -3427,10 +3428,12 @@ void TransportStatusTest::volumeMuteKeepsTheThumb_data() {
 }
 
 // A mute leaves the thumb at the volume it put aside (it threw the thumb
-// to 0), dims the filled groove and the thumb at rest to the unfilled
-// colour together, over the same fade (the thumb stayed bright), and shows
-// the muted glyph; the tooltip says so. A hover still shows the thumb in
-// its active colour. Unmuting brings both back.
+// to 0), dims the filled groove to the unfilled colour, and empties the
+// thumb at rest over the same fade: its inside goes to the chrome within
+// its 2 px edge in the played colour, so it still reads as a handle to move
+// (dimmed solid with the groove, it read as a slider that was off). It
+// shows the muted glyph; the tooltip says so. A hover still shows the
+// thumb in its active colour. Unmuting brings both back.
 void TransportStatusTest::volumeMuteKeepsTheThumb() {
     QFETCH(bool, dark);
     Harness harness;
@@ -3445,35 +3448,53 @@ void TransportStatusTest::volumeMuteKeepsTheThumb() {
     QObject *tip = harness.root->findChild<QObject *>(QStringLiteral("volumeToolTip"));
     QVERIFY(transport && mute && muteGlyph && volume && groove && fill && thumb && tip);
     const QColor played = transport->property("seekPlayedColor").value<QColor>();
+    const QColor chrome = transport->property("chromeColor").value<QColor>();
     QCOMPARE(volume->property("value").toDouble(), 80.0);
     const qreal thumbX = thumb->x();
     const qreal fillWidth = fill->width();
     QVERIFY(muteGlyph->property("source").toString().endsWith(QStringLiteral("/volume.svg")));
 
     const QColor unfilled = groove->property("color").value<QColor>();
-    QVERIFY(sameColor(thumb->property("color").value<QColor>(), played));
-    QVERIFY(sameColor(fill->property("color").value<QColor>(), played));
     const auto colorOf = [](QQuickItem *item) { return item->property("color").value<QColor>(); };
+    const auto edgeOf = [](QQuickItem *item) {
+        return item->property("border").value<QObject *>()->property("color").value<QColor>();
+    };
+    const auto edgeWidthOf = [](QQuickItem *item) {
+        return item->property("border").value<QObject *>()->property("width").toReal();
+    };
+    // A solid thumb in the played colour, its edge in the same colour.
+    QVERIFY(sameColor(colorOf(thumb), played));
+    QVERIFY(sameColor(edgeOf(thumb), played));
+    QCOMPARE(edgeWidthOf(thumb), 2.0);
+    QVERIFY(sameColor(colorOf(fill), played));
     SteppedAnimationDriver animations;
-    // The fill and the thumb fade as one: the same colour at every frame
-    // of the fade, which takes the short duration.
-    const auto fadeTogether = [&](const QColor &to) {
+    // The fill dims and the thumb's inside changes over one fade, the
+    // short duration, the thumb's edge staying in the played colour.
+    const auto fadeTogether = [&](const QColor &fillTo, const QColor &thumbTo) {
         bool between = false;
-        int frame = 0;
-        QString apart;
+        QString edge;
+        int frames = 0;
+        bool fillDone = false;
+        bool thumbDone = false;
+        int fillFrames = 0;
+        int thumbFrames = 0;
         const bool ended = stepUntil(animations, [&] {
-            if (apart.isEmpty() && !sameColor(colorOf(fill), colorOf(thumb))) {
-                apart = QStringLiteral("fill %1, thumb %2 at frame %3")
-                            .arg(colorOf(fill).name(), colorOf(thumb).name())
-                            .arg(frame);
+            if (edge.isEmpty() && !sameColor(edgeOf(thumb), played)) {
+                edge = QStringLiteral("edge %1 at frame %2").arg(edgeOf(thumb).name()).arg(frames);
             }
-            ++frame;
+            ++frames;
             between = between || (!sameColor(colorOf(fill), played) && !sameColor(colorOf(fill), unfilled));
-            return sameColor(colorOf(fill), to) && sameColor(colorOf(thumb), to);
+            fillDone = fillDone || sameColor(colorOf(fill), fillTo);
+            thumbDone = thumbDone || sameColor(colorOf(thumb), thumbTo);
+            fillFrames += fillDone ? 0 : 1;
+            thumbFrames += thumbDone ? 0 : 1;
+            return fillDone && thumbDone;
         });
-        QVERIFY2(apart.isEmpty(), qPrintable(apart));
+        QVERIFY2(edge.isEmpty(), qPrintable(edge));
         QVERIFY(ended);
         QVERIFY2(between, "no fade");
+        QVERIFY2(std::abs(fillFrames - thumbFrames) <= 1,
+                 qPrintable(QStringLiteral("the fill took %1 frames, the thumb %2").arg(fillFrames).arg(thumbFrames)));
     };
 
     // Away from the slider, so the thumb is at rest.
@@ -3481,28 +3502,37 @@ void TransportStatusTest::volumeMuteKeepsTheThumb() {
     QTRY_VERIFY(harness.root->property("muted").toBool());
     QCOMPARE(harness.bridge->property("volume").toDouble(), 0.0);
     QVERIFY(muteGlyph->property("source").toString().endsWith(QStringLiteral("/volume-muted.svg")));
-    // The thumb and the fill stay; both dim to the groove's colour.
+    // The thumb and the fill stay; the fill dims, the thumb empties.
     QCOMPARE(volume->property("value").toDouble(), 80.0);
     QCOMPARE(thumb->x(), thumbX);
     QCOMPARE(fill->width(), fillWidth);
-    fadeTogether(unfilled);
+    fadeTogether(unfilled, chrome);
+    QVERIFY(sameColor(edgeOf(thumb), played));
+    QCOMPARE(edgeWidthOf(thumb), 2.0);
+    // The edge reads on the chrome, as a handle: 3:1 at least.
+    QVERIFY2(contrastRatio(played, chrome) >= 3.0,
+             qPrintable(QStringLiteral("%1 on %2").arg(played.name(), chrome.name())));
     QCOMPARE(tip->property("text").toString(), QStringLiteral("Volume 80%, muted"));
     QCOMPARE(accessibleText(volume, QAccessible::Description), QStringLiteral("80%"));
 
-    // A hover shows the thumb in its active colour while muted too, and
-    // the fill stays dim.
+    // A hover shows the thumb in its active colour while muted too, solid,
+    // and the fill stays dim.
     QTest::mouseMove(harness.window, sceneCentre(thumb));
     const QColor active = transport->property("volumeThumbActiveColor").value<QColor>();
-    QVERIFY(stepUntil(animations, [&] { return sameColor(colorOf(thumb), active); }));
+    QVERIFY(stepUntil(animations, [&] {
+        return sameColor(colorOf(thumb), active) && sameColor(edgeOf(thumb), active);
+    }));
     QVERIFY(sameColor(colorOf(fill), unfilled));
     QTest::mouseMove(harness.window, sceneCentre(mute));
-    QVERIFY(stepUntil(animations, [&] { return sameColor(colorOf(thumb), unfilled); }));
+    QVERIFY(stepUntil(animations, [&] {
+        return sameColor(colorOf(thumb), chrome) && sameColor(edgeOf(thumb), played);
+    }));
 
     QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier, sceneCentre(mute));
     QTRY_VERIFY(!harness.root->property("muted").toBool());
     QCOMPARE(harness.bridge->property("volume").toDouble(), 0.8);
     QCOMPARE(thumb->x(), thumbX);
-    fadeTogether(played);
+    fadeTogether(played, played);
     QCOMPARE(tip->property("text").toString(), QStringLiteral("Volume 80%"));
 }
 

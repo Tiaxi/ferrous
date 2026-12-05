@@ -141,8 +141,10 @@ ToolBar {
     // The volume slider, in the seek bar's language: its groove filled up
     // to the thumb in the played colour and the rest in the unplayed one,
     // opaque, and a solid thumb in the played colour. While muted, the
-    // filled part and the thumb at rest dim to the unplayed
-    // colour together, and the thumb stays at the volume a mute put aside.
+    // filled part dims to the unplayed colour, and the thumb at rest stays
+    // at the volume a mute put aside, outlined in the played colour around
+    // the chrome: still a handle to move (dimmed solid with the groove, it
+    // read as a slider that was off).
     readonly property color volumeFilledColor: root.seekPlayedColor
     readonly property color volumeUnfilledColor: ColorUtils.mixColor(
         root.chromeColor, root.seekPlayedColor, root.seekUnplayedOpacity)
@@ -1971,10 +1973,25 @@ ToolBar {
                 implicitWidth: volumeSlider.thumbSize
                 implicitHeight: volumeSlider.thumbSize
                 radius: width / 2
+                // Muted at rest it is hollow: its inside fades to the chrome
+                // within its 2 px edge (growing with the font, as the thumb),
+                // which stays in the played colour. The edge is always
+                // there, in the thumb's colour otherwise, so a mute empties
+                // the thumb rather than swapping it for another.
+                readonly property bool hollow: root.volumeMuted && !tinted
                 color: tinted
                     ? root.volumeThumbActiveColor
-                    : (root.volumeMuted ? root.volumeUnfilledColor : root.volumeFilledColor)
-                border.width: 0
+                    : (hollow ? root.chromeColor : root.volumeFilledColor)
+                border.width: root.scaled(2)
+                border.color: tinted ? root.volumeThumbActiveColor : root.volumeFilledColor
+
+                Behavior on border.color {
+                    enabled: Kirigami.Units.shortDuration > 0
+                    ColorAnimation {
+                        duration: Kirigami.Units.shortDuration
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
                 Behavior on color {
                     enabled: Kirigami.Units.shortDuration > 0
