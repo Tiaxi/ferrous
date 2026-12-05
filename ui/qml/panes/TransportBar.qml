@@ -225,13 +225,6 @@ ToolBar {
     readonly property real timeToVolumeGap: 3 * Kirigami.Units.largeSpacing
     readonly property real muteButtonToSliderGap: 2 * root.buttonFocusRingOutset
 
-    // A text of the transport's tooltips: the action and its shortcut.
-    function actionToolTip(label, shortcutText) {
-        return shortcutText.length > 0
-            ? I18n.i18nc("@info:tooltip action, shortcut", "%1 · %2", label, shortcutText)
-            : label
-    }
-
     implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
     // The row of controls: 48 px, or the buttons and 8 px above and below
     // them, or the seek bar's focus ring and 3 px above and below it, so
@@ -522,6 +515,14 @@ ToolBar {
     // The text of a box: the tooltip's, at least 4.5:1 on the fill, which
     // the lift brings nearer to it.
     readonly property color laneBoxText: root.uiPalette.readableOn(root.toolTipText, [root.laneBoxFill], 4.5)
+    // A shortcut after its action in a band tooltip: the tooltip's
+    // secondary text, mixed as the window's is, at least 4.5:1 on the
+    // tooltip's fill, so that it reads as a note to the action rather than
+    // as a second name (in the action's colour, behind a middle dot, it
+    // competed with it).
+    readonly property color toolTipShortcutText: root.uiPalette.readableOn(ColorUtils.mixColor(
+        laneBoxColors.Kirigami.Theme.disabledTextColor, root.toolTipText, root.themeIsDark ? 0.15 : 0.41),
+        [root.toolTipFill], 4.5)
     readonly property color laneBoxEdge: root.uiPalette.readableOn(
         ColorUtils.mixColor(root.laneBoxFill, laneBoxColors.Kirigami.Theme.textColor,
             laneBoxColors.Kirigami.Theme.frameContrast),
@@ -737,17 +738,35 @@ ToolBar {
                 }
             }
         }
+        // The action's shortcut, after the action's name, if it has one.
+        property string shortcut: ""
         parent: rowItem
         y: root.underBandY(rowItem)
         // One line: the style's label wraps at a width of its own, which at
-        // a large font split "Stop · Ctrl+Shift+Space" after the dot.
-        contentItem: Label {
-            Kirigami.Theme.colorSet: bandToolTip.Kirigami.Theme.colorSet
-            Kirigami.Theme.inherit: false
-            textFormat: Text.PlainText
-            text: bandToolTip.text
-            font: bandToolTip.font
-            color: Kirigami.Theme.textColor
+        // a large font split "Stop · Ctrl+Shift+Space" after the dot. The
+        // action in the tooltip's text, and its shortcut after it in the
+        // tooltip's secondary text, 12 px on, as a menu sets a shortcut
+        // apart from its item, with no dot between.
+        contentItem: Row {
+            spacing: bandToolTip.shortcut.length > 0 ? root.uiPalette.scaledSize(12) : 0
+
+            Label {
+                objectName: "bandToolTipAction"
+                Kirigami.Theme.colorSet: bandToolTip.Kirigami.Theme.colorSet
+                Kirigami.Theme.inherit: false
+                textFormat: Text.PlainText
+                text: bandToolTip.text
+                font: bandToolTip.font
+                color: Kirigami.Theme.textColor
+            }
+            Label {
+                objectName: "bandToolTipShortcut"
+                visible: bandToolTip.shortcut.length > 0
+                textFormat: Text.PlainText
+                text: bandToolTip.shortcut
+                font: bandToolTip.font
+                color: root.toolTipShortcutText
+            }
         }
     }
 
@@ -812,7 +831,6 @@ ToolBar {
         // Space still plays or pauses after a click.
         focusPolicy: Qt.TabFocus
         Accessible.name: transportButton.label
-        readonly property string toolTipText: root.actionToolTip(transportButton.label, transportButton.shortcutText)
         // Not while the button is held down.
         readonly property alias toolTip: buttonToolTip
         BandToolTip {
@@ -821,7 +839,8 @@ ToolBar {
             rowItem: transportButton
             wanted: (transportButton.hovered || transportButton.visualFocus) && !transportButton.down
                 && root.toolTipFreeFor(transportButton)
-            message: transportButton.toolTipText
+            message: transportButton.label
+            shortcut: transportButton.shortcutText
         }
         // Space presses the focused button rather than playing or pausing;
         // keys with modifiers stay the shortcuts'.
@@ -1807,9 +1826,6 @@ ToolBar {
             icon.color: root.uiPalette.text
             icon.width: root.smallGlyphSize
             icon.height: root.smallGlyphSize
-            // "Mute · Ctrl+Shift+M", as the other buttons name theirs.
-            readonly property string toolTipText: root.actionToolTip(muteButton.text,
-                KeyUtils.shownShortcut(root.muteAction))
             // As the other buttons' are, not while held down.
             BandToolTip {
                 id: muteToolTip
@@ -1817,7 +1833,9 @@ ToolBar {
                 rowItem: muteButton
                 wanted: (muteButton.hovered || muteButton.visualFocus) && !muteButton.down
                     && root.toolTipFreeFor(muteButton)
-                message: muteButton.toolTipText
+                // "Mute", and its shortcut, as the other buttons name theirs.
+                message: muteButton.text
+                shortcut: KeyUtils.shownShortcut(root.muteAction)
             }
             focusPolicy: Qt.TabFocus
             Keys.onShortcutOverride: function(event) {

@@ -400,9 +400,15 @@ QObject *buttonToolTip(QQuickItem *button) {
     return button->findChild<QObject *>(QStringLiteral("transportButtonToolTip"));
 }
 
+// The action a band tooltip names and, after it, its shortcut: "Next"
+// and "Ctrl+Right" as "Next | Ctrl+Right".
 QString buttonToolTipText(QQuickItem *button) {
     QObject *tip = buttonToolTip(button);
-    return tip != nullptr ? tip->property("message").toString() : QString();
+    if (tip == nullptr) {
+        return {};
+    }
+    const QString shortcut = tip->property("shortcut").toString();
+    return tip->property("message").toString() + (shortcut.isEmpty() ? QString() : QStringLiteral(" | ") + shortcut);
 }
 
 QString accessibleText(QQuickItem *item, QAccessible::Text text) {
@@ -538,6 +544,7 @@ private slots:
     void previousGlyphStartsOnTheContentEdge();
     void playPauseIsOneButtonThatShowsTheState();
     void playPauseGlyphsCrossFadeWithoutABlink();
+    void transportToolTipsNameTheShortcut_data();
     void transportToolTipsNameTheShortcut();
     void transportButtonsAreOffWhereTheyCannotAct();
     void transportToolTipsOpenUnderTheBand();
@@ -927,31 +934,92 @@ void TransportStatusTest::playPauseGlyphsCrossFadeWithoutABlink() {
     QVERIFY(!play->isVisible());
 }
 
+void TransportStatusTest::transportToolTipsNameTheShortcut_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("breeze dark") << true;
+    QTest::newRow("breeze light") << false;
+}
+
+// The band's tooltips name the action and, after it, its shortcut, in the
+// tooltip's secondary text, 12 px on, with no middle dot between: in the
+// action's colour, behind " · ", the shortcut competed with the action's
+// name.
 void TransportStatusTest::transportToolTipsNameTheShortcut() {
+    QFETCH(bool, dark);
     Harness harness;
-    QVERIFY2(harness.load(), qPrintable(harness.error));
+    QVERIFY2(harness.load(breeze(dark)), qPrintable(harness.error));
     QQuickItem *next = harness.item(QStringLiteral("transportButton_next"));
     QQuickItem *stop = harness.item(QStringLiteral("transportButton_stop"));
     QQuickItem *playPause = harness.item(QStringLiteral("transportButton_playPause"));
     QVERIFY(next && stop && playPause);
     QQuickItem *mute = harness.item(QStringLiteral("muteButton"));
     QVERIFY(mute != nullptr);
-    QCOMPARE(buttonToolTipText(next), QStringLiteral("Next · Ctrl+Right"));
-    QCOMPARE(buttonToolTipText(stop), QStringLiteral("Stop · Ctrl+Shift+Space"));
+    QCOMPARE(buttonToolTipText(next), QStringLiteral("Next | Ctrl+Right"));
+    QCOMPARE(buttonToolTipText(stop), QStringLiteral("Stop | Ctrl+Shift+Space"));
     // Play and Pause have no shortcut of their own: Space toggles them
     // (Previous named its shortcut and Pause none).
-    QCOMPARE(buttonToolTipText(playPause), QStringLiteral("Pause · Space"));
+    QCOMPARE(buttonToolTipText(playPause), QStringLiteral("Pause | Space"));
     harness.bridge->setProperty("playbackState", QStringLiteral("Paused"));
-    QTRY_COMPARE(buttonToolTipText(playPause), QStringLiteral("Play · Space"));
+    QTRY_COMPARE(buttonToolTipText(playPause), QStringLiteral("Play | Space"));
     harness.bridge->setProperty("playbackState", QStringLiteral("Playing"));
     // Mute names its shortcut as the others do (it said "Mute" alone).
-    QCOMPARE(buttonToolTipText(mute), QStringLiteral("Mute · Ctrl+Shift+M"));
+    QCOMPARE(buttonToolTipText(mute), QStringLiteral("Mute | Ctrl+Shift+M"));
     QVERIFY(QMetaObject::invokeMethod(mute, "clicked"));
-    QTRY_COMPARE(buttonToolTipText(mute), QStringLiteral("Unmute · Ctrl+Shift+M"));
+    QTRY_COMPARE(buttonToolTipText(mute), QStringLiteral("Unmute | Ctrl+Shift+M"));
     // Keyboard focus shows it, as hover does.
     showToolTipsAtOnce(next);
     next->forceActiveFocus(Qt::TabFocusReason);
-    QTRY_VERIFY(buttonToolTip(next)->property("visible").toBool());
+    QObject *tip = buttonToolTip(next);
+    QTRY_VERIFY(tip->property("opened").toBool());
+
+    // As shown: the action in the tooltip's text, the shortcut after it on
+    // the same line, 12 px on, in a quieter colour still 4.5:1 on the
+    // tooltip, and no dot anywhere.
+    auto *content = tip->property("contentItem").value<QQuickItem *>();
+    auto *box = tip->property("background").value<QQuickItem *>();
+    QVERIFY(content != nullptr && box != nullptr);
+    QQuickItem *action = content->findChild<QQuickItem *>(QStringLiteral("bandToolTipAction"));
+    QQuickItem *shortcut = content->findChild<QQuickItem *>(QStringLiteral("bandToolTipShortcut"));
+    QVERIFY(action != nullptr && shortcut != nullptr);
+    QVERIFY(shortcut->isVisible());
+    QCOMPARE(action->property("text").toString(), QStringLiteral("Next"));
+    QCOMPARE(shortcut->property("text").toString(), QStringLiteral("Ctrl+Right"));
+    const QRectF actionRect = sceneRect(action);
+    const QRectF shortcutRect = sceneRect(shortcut);
+    QCOMPARE(shortcutRect.left() - actionRect.right(), 12.0);
+    QCOMPARE(shortcutRect.top(), actionRect.top());
+    QVERIFY(sceneRect(box).contains(shortcutRect));
+    const QColor fill = box->property("color").value<QColor>();
+    const QColor actionInk = action->property("color").value<QColor>();
+    const QColor shortcutInk = shortcut->property("color").value<QColor>();
+    const QString inks = QStringLiteral("action %1, shortcut %2, on %3")
+                             .arg(actionInk.name(), shortcutInk.name(), fill.name());
+    QVERIFY2(contrastRatio(shortcutInk, fill) >= 4.5, qPrintable(inks));
+    QVERIFY2(contrastRatio(actionInk, fill) >= contrastRatio(shortcutInk, fill) + 1.5, qPrintable(inks));
+    QTRY_COMPARE(tip->property("opacity").toReal(), 1.0);
+    qreal scale = 1.0;
+    const QImage drawn = grabbed(harness.window, &scale);
+    QVERIFY(!drawn.isNull());
+    for (QQuickItem *text : {action, shortcut}) {
+        QVERIFY(!text->property("text").toString().contains(QChar(0x00b7)));
+    }
+    // Drawn: the shortcut's ink is the quieter one, as set.
+    const auto inkiest = [&](const QRectF &area) {
+        double best = 0;
+        for (qreal y = std::floor(area.top()) + 0.5; y < area.bottom(); ++y) {
+            for (qreal x = std::floor(area.left()) + 0.5; x < area.right(); ++x) {
+                best = std::max(best, contrastRatio(pixelAt(drawn, QPointF(x, y), scale), fill));
+            }
+        }
+        return best;
+    };
+    QVERIFY2(inkiest(actionRect) > inkiest(shortcutRect) + 1.0,
+             qPrintable(inks + QStringLiteral(": drawn %1 and %2").arg(inkiest(actionRect)).arg(inkiest(shortcutRect))));
+
+    // A tooltip without a shortcut is the action alone.
+    tip->setProperty("shortcut", QString());
+    QVERIFY(!shortcut->isVisible());
+    QTRY_COMPARE(content->implicitWidth(), action->implicitWidth());
 }
 
 // A button that cannot act shows Breeze's disabled state, as the Playback
@@ -1024,7 +1092,7 @@ void TransportStatusTest::transportButtonsAreOffWhereTheyCannotAct() {
         QVERIFY2(sameColor(playPauseGlyph->property("color").value<QColor>(), harness.token("text")), qPrintable(name));
     }
     harness.bridge->setProperty("playbackState", QStringLiteral("Paused"));
-    QTRY_COMPARE(buttonToolTipText(playPause), QStringLiteral("Play · Space"));
+    QTRY_COMPARE(buttonToolTipText(playPause), QStringLiteral("Play | Space"));
     QVERIFY(!playPause->isEnabled());
     transport->setProperty("playPauseCanAct", true);
     QVERIFY(playPause->isEnabled());
