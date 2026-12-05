@@ -2370,12 +2370,13 @@ void TransportInputSmokeTest::fullscreenVisualizationKeepsItsControlsBelowTheStr
     QTRY_COMPARE(controlsTop(window->contentItem()),
                  std::make_pair(sceneRectOf(surface).top() + 5.0, sceneRectOf(surface).top() + 5.0));
 
-    // The viewer in the main window has no strip: the same.
+    // The viewer in the main window has no strip: the same line, 8 px in,
+    // the viewers' inset.
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
     QObject *popup = window->findChild<QObject *>(QStringLiteral("spectrogramViewerPopup"));
     QVERIFY(popup != nullptr);
     QTRY_VERIFY(popup->property("opened").toBool());
-    QTRY_COMPARE(controlsTop(window->contentItem()), std::make_pair(5.0, 5.0));
+    QTRY_COMPARE(controlsTop(window->contentItem()), std::make_pair(8.0, 8.0));
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
     QTRY_VERIFY(!popup->property("visible").toBool());
@@ -2384,7 +2385,8 @@ void TransportInputSmokeTest::fullscreenVisualizationKeepsItsControlsBelowTheStr
     // below it, whether it shows or not, so they never move and are never
     // under it; the time scale stays on the view's top edge, which the
     // strip leaves clear while it is hidden. The mode switch is in the
-    // strip, so the plot's corner has nothing to keep clear of.
+    // strip, so the plot's corner has nothing to keep clear of. They keep
+    // the viewers' 8 px inset, in line with the strip's buttons.
     bridge->setProperty("viewerFullscreenMode", 1);
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
     QQuickWindow *fullscreen = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
@@ -2393,7 +2395,7 @@ void TransportInputSmokeTest::fullscreenVisualizationKeepsItsControlsBelowTheStr
     QQuickItem *strip = visibleItemNamed(fullscreen, QStringLiteral("spectrogramFullscreenStrip"));
     QVERIFY(strip != nullptr);
     QTRY_COMPARE(sceneRectOf(surface).top(), 0.0);
-    const qreal belowStrip = strip->height() + 5.0;
+    const qreal belowStrip = strip->height() + 8.0;
     QTRY_COMPARE(controlsTop(fullscreen->contentItem()), std::make_pair(-1.0, belowStrip));
     auto *spectrogram = qobject_cast<SpectrogramItem *>(
         firstVisibleItemNamed(surface, QStringLiteral("spectrogramPaneItem")));
@@ -2711,9 +2713,9 @@ void TransportInputSmokeTest::viewerZoomShowsAReadoutAndAResetButton() {
                                                     ? QStringLiteral("spectrogramFullscreenCloseButton")
                                                     : QStringLiteral("spectrogramPopupCloseButton"));
         QVERIFY(close != nullptr);
-        // The window has its size: the controls end 5 px from its right.
+        // The window has its size: the controls end 8 px from its right.
         QTRY_COMPARE(sceneRectOf(controls).right(),
-                     fullscreenMode == 1 ? double(host->width()) : host->width() - 5.0);
+                     fullscreenMode == 1 ? double(host->width()) : host->width() - 8.0);
 
         const bool inStrip = fullscreenMode == 1;
         QQuickItem *shownReadout = itemNamed(controls, QStringLiteral("viewerZoomReadout"));
@@ -4014,9 +4016,11 @@ void TransportInputSmokeTest::viewerCornerPlateClearsTheLevelMeter() {
         bridge->setProperty("showLevelMeter", meterShown);
         QTRY_COMPARE(meter->isVisible(), meterShown);
         const qreal edge = meterShown ? sceneRectOf(meter).left() : sceneRectOf(surface).right();
-        const qreal gap = meterShown || wholeScreen ? 8.0 : 5.0;
+        // 8 px from the meter or the plot's edge, and from its top, in the
+        // window as over the whole screen.
+        const qreal gap = 8.0;
         QTRY_COMPARE(edge - sceneRectOf(plate).right(), gap);
-        QCOMPARE(sceneRectOf(plate).top() - sceneRectOf(surface).top(), wholeScreen ? 8.0 : 5.0);
+        QCOMPARE(sceneRectOf(plate).top() - sceneRectOf(surface).top(), 8.0);
         // What the plot keeps clear of: the plate, its 1 px edge, the gap.
         const QSizeF reserved = surface->property("reservedCorner").toSizeF();
         QCOMPARE(reserved.width(), gap + plate->width() + 1.0);
@@ -7704,11 +7708,10 @@ void TransportInputSmokeTest::viewerToolbarIsOneVocabularyWindowedAndInTheStrip(
                                          && sceneRectOf(issues).right()
                                              < sceneRectOf(buttonNamed(host, QStringLiteral("Spectrogram"))).left(),
                                      qPrintable(where + QStringLiteral(": the warning is out of order")));
-                            // The negative where the plot is as dark as the window, the plot's text otherwise.
-                            const bool asTheWindow = (plot->property("plotBg").value<QColor>().lightnessF() < 0.45)
-                                == palette->property("themeIsDark").toBool();
+                            // The negative as it reads on the plot, red on a
+                            // dark plot in a light theme too.
                             QCOMPARE(partOf(issues, QStringLiteral("Icon"))->property("color").value<QColor>(),
-                                     asTheWindow ? palette->property("negative").value<QColor>() : text);
+                                     plot->property("plotNegative").value<QColor>());
                             QVERIFY2(partOf(issues, QStringLiteral("Icon"))->property("source").toString()
                                          .endsWith(QStringLiteral("status-error.svg")),
                                      qPrintable(where));
@@ -7817,7 +7820,8 @@ void TransportInputSmokeTest::fullscreenLaneHeadsAreOnTheStripsTypeScale() {
         QVERIFY(qAbs(qvariant_cast<QFont>(itemNamed(rest, QStringLiteral("plotPlateLabel"))->property("font"))
                          .pointSizeF() - points) < 0.01);
     } else {
-        QTRY_COMPARE(sceneRectOf(head).left() - sceneRectOf(layer).left(), 5.0);
+        // A viewer's plates are 8 px in, as its corner plate is.
+        QTRY_COMPARE(sceneRectOf(head).left() - sceneRectOf(layer).left(), 8.0);
     }
 
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));

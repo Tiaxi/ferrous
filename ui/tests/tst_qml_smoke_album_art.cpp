@@ -3805,6 +3805,12 @@ void AlbumArtSmokeTest::itunesPreviewAppliesOrGoesBackToTheResults() {
     const auto resultsView = [dialog]() {
         return dialog->findChild<QQuickItem *>(QStringLiteral("itunesArtworkResultsView"));
     };
+    // The viewer's controls stay shown while the checks look at them, as in
+    // AlbumArtWindow: the auto-hide's 5 s run on the animations' time, a
+    // frame at each pass of the event loop, and ran out under load.
+    QObject *controlsAutoHide = window->findChild<QObject *>(QStringLiteral("albumArtFullscreenControlsAutoHide"));
+    QVERIFY(controlsAutoHide != nullptr);
+    controlsAutoHide->setProperty("hideDelay", 600000);
 
     // The viewer over the whole screen first, as in
     // viewerKeysWorkFromEveryControl: under the offscreen platform, its window
