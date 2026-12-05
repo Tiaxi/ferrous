@@ -6371,9 +6371,11 @@ void UiDialogsTest::recentIssuesClearAllDiagnosticsAndKeyboard() {
     report(window, 2, 0, QString(), QStringLiteral("Archive isn\u2019t watched. It is rescanned every 30 minutes instead."));
     report(window, 1, 0, kStaticPath, kEndsEarly);
     QObject *popup = object(window, QStringLiteral("recentErrorsDialog"));
-    QVERIFY(openIssues(window));
-    // Opened other than from the keyboard, the content takes it, and Tab
+    // Opened other than from the keyboard (the app starts with it, until
+    // the pointer is used), the content takes it, and Tab
     // goes on to the actions, Open Diagnostics and Clear All.
+    usePointer();
+    QVERIFY(openIssues(window));
     QTRY_COMPARE(window->activeFocusItem(), visibleNamed(window, QStringLiteral("errorHistoryContent")));
     QList<QQuickItem *> actions;
     for (QQuickItem *item : itemsNamed(window->contentItem(), QStringLiteral("errorHistoryActionButton"))) {
@@ -6581,6 +6583,9 @@ void UiDialogsTest::diagnosticsLogFrameShowsFocusOnlyForTheKeyboard() {
     QVERIFY(bridge->setProperty("diagnosticsText", lines.join(QLatin1Char('\n'))));
     QObject *dialog = object(window, QStringLiteral("diagnosticsDialog"));
     QVERIFY(dialog != nullptr);
+    // Opened with the pointer, as from the Help menu (the app starts with
+    // the keyboard, until the pointer is used).
+    usePointer();
     QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
     QVERIFY(waitForDialogWindow(dialog));
     QQuickWindow *diagnostics = windowOf(dialog);

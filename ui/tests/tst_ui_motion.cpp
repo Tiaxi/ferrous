@@ -2980,7 +2980,7 @@ double coverOpacityAt(double elapsed, double shortDuration) {
 }
 // The panel's move curve: InOutQuad with a share `lead` of OutQuad, so it
 // sets off at once and eases into place.
-constexpr double kMoveLead = 0.25;
+constexpr double kMoveLead = 0.45;
 double movePresenceAt(double time) {
     const double t = std::clamp(time, 0.0, 1.0);
     return t < 0.5 ? 2 * kMoveLead * t + (2 - 3 * kMoveLead) * t * t
@@ -3067,10 +3067,10 @@ void UiMotionTest::nowPlayingGrowsFromTheCompactRowOnTheFirstPlay() {
     showTrack(bridge, kTrackA1, QStringLiteral("First"), QStringLiteral("Album A"), covers.first);
     QVERIFY(!panel->property("idle").toBool());
     QVERIFY(growth->property("running").toBool());
-    // Under the wide cover, over 9/8 of veryLongDuration, 450 ms with
-    // Kirigami's own (see nowPlayingLibrarySlidesWithTheCoversPlace).
+    // Under the wide cover, over veryLongDuration, 400 ms with Kirigami's
+    // own (see nowPlayingLibrarySlidesWithTheCoversPlace).
     QCOMPARE(growth->property("duration").toInt(),
-             narrow ? units->longDuration() : qRound(units->veryLongDuration() * 9.0 / 8.0));
+             narrow ? units->longDuration() : units->veryLongDuration());
     QVERIFY(onTheMoveCurve(growth));
     QCOMPARE(growth->property("from").toDouble(), 0.0);
     QCOMPARE(growth->property("to").toDouble(), 1.0);
@@ -3233,8 +3233,8 @@ void UiMotionTest::nowPlayingFirstPlayShowsTheTitleEarly() {
     bridge->setProperty("currentTrackArtist", QStringLiteral("Artist A"));
     QVERIFY(QMetaObject::invokeMethod(growth, "pause"));
     const int duration = growth->property("duration").toInt();
-    // 450 ms with Kirigami's own, unchanged.
-    QCOMPARE(duration, qRound(units->veryLongDuration() * 9.0 / 8.0));
+    // 400 ms with Kirigami's own.
+    QCOMPARE(duration, units->veryLongDuration());
     QList<PanelLine> lines;
     for (const QString &name : kWideLines) {
         lines.push_back(panelLine(panel, name));
@@ -3395,7 +3395,8 @@ void UiMotionTest::nowPlayingBandMovesFromTheFirstFrame_data() {
 // every frame until it was within 2 px of its end (on InOutQuad, with the
 // lines' room taking all of the seam's first travel, it held at the
 // compact row's 26 to 28 px from +107 to +204 ms, then swept), and its
-// first steps are small, a start rather than a jump.
+// first steps are no more than the seam's on the move's curve, a start
+// rather than a jump (OutCubic jumped some 100 px).
 void UiMotionTest::nowPlayingBandMovesFromTheFirstFrame() {
     QFETCH(bool, narrow);
     QFETCH(bool, closing);
@@ -3428,6 +3429,9 @@ void UiMotionTest::nowPlayingBandMovesFromTheFirstFrame() {
     }
     QVERIFY(growth->property("running").toBool());
     QVERIFY(onTheMoveCurve(growth));
+    // The seam's whole way, as the move starts.
+    const double travel = panel->property("moveTravel").toDouble();
+    QVERIFY(travel > 0);
     QVERIFY(framesToEnd(driver, window, growth, [&]() {
         if (growth->property("running").toBool() && area->isVisible()) {
             bands.push_back(area->height());
@@ -3435,6 +3439,11 @@ void UiMotionTest::nowPlayingBandMovesFromTheFirstFrame() {
         }
     }));
     QVERIFY2(bands.size() >= 10, qPrintable(QString::number(bands.size())));
+    // The seam's step in frame `index` of 16 ms, on the move's curve.
+    const double duration = growth->property("duration").toDouble();
+    const auto seamStep = [&](qsizetype index) {
+        return std::abs(travel) * (movePresenceAt((index + 1) * 16.0 / duration) - movePresenceAt(index * 16.0 / duration));
+    };
     const double start = closing ? side : std::min(side, rowHeight);
     const double end = closing ? std::min(side, rowHeight) : side;
     QString steps;
@@ -3448,9 +3457,12 @@ void UiMotionTest::nowPlayingBandMovesFromTheFirstFrame() {
             break;
         }
         QVERIFY2(step >= 1.0, qPrintable(QStringLiteral("frame %1:%2").arg(index).arg(steps)));
-        // At most the library's own first steps, some 8 px.
+        // At most the seam's own first steps, some 16 px under the wide
+        // cover.
         if (index < 2) {
-            QVERIFY2(step <= 10.0, qPrintable(QStringLiteral("a jump in frame %1:%2").arg(index).arg(steps)));
+            QVERIFY2(step <= seamStep(index) + 1.5 && step <= 20.0,
+                     qPrintable(QStringLiteral("a jump in frame %1 (the seam's %2):%3")
+                                    .arg(index).arg(seamStep(index)).arg(steps)));
         }
         if (index > 0 && index < 6) {
             QVERIFY2(std::abs(tops.at(index) - tops.at(index - 1)) >= 1.0,
@@ -3477,7 +3489,11 @@ void UiMotionTest::nowPlayingLibrarySlidesWithTheCoversPlace_data() {
 // move (a jump of some 100 px, four rows, in the first frames of the first
 // Play reads as the library cross-fading between two places): at whole
 // opacity, one way, never more than two of its rows in a frame, and,
-// under the wide cover, over many frames.
+// under the wide cover, over many frames, most of the way in the move's
+// first 200 ms (over 450 ms with a quarter of OutQuad it was still over
+// half of its way, some 330 px, from its place then, while the queue and
+// the plot already read as playing), and never faster than that move at
+// its peak, 1.75 times its mean speed (~1,600 px/s).
 void UiMotionTest::nowPlayingLibrarySlidesWithTheCoversPlace() {
     QFETCH(bool, narrow);
     QFETCH(QString, move);
@@ -3502,7 +3518,7 @@ void UiMotionTest::nowPlayingLibrarySlidesWithTheCoversPlace() {
     QVERIFY(animation->property("running").toBool());
     const int duration = animation->property("duration").toInt();
     QCOMPARE(duration, panel->property("moveDuration").toInt());
-    QCOMPARE(duration, narrow ? units->longDuration() : qRound(units->veryLongDuration() * 9.0 / 8.0));
+    QCOMPARE(duration, narrow ? units->longDuration() : units->veryLongDuration());
     QVERIFY(QMetaObject::invokeMethod(animation, "pause"));
     if (handover->property("running").toBool()) {
         // The lines' fade runs with the move.
@@ -3552,6 +3568,17 @@ void UiMotionTest::nowPlayingLibrarySlidesWithTheCoversPlace() {
         QVERIFY2(std::abs(travel) >= panel->width() - panel->property("idleRowHeight").toDouble() - 0.5,
                  qPrintable(QString::number(travel)));
         QVERIFY2(tops.size() >= 20, qPrintable(QString::number(tops.size())));
+        // 200 ms in, at least 60 % of the way.
+        const qsizetype at200 = qsizetype(std::ceil(200.0 / frame));
+        QVERIFY(at200 < tops.size());
+        const double done = (tops.at(at200) - tops.first()) / travel;
+        QVERIFY2(done >= 0.6, qPrintable(QStringLiteral("%1 of the way at %2 ms").arg(done).arg(at200 * frame)));
+        // Its fastest frame, in px/s, against the earlier move's peak, with
+        // a pixel's rounding.
+        const double peak = largest * 60.0;
+        const double earlierPeak = 1.75 * std::abs(travel) / 0.45 + 60.0;
+        QVERIFY2(peak <= earlierPeak,
+                 qPrintable(QStringLiteral("%1 px/s over %2 px, against %3").arg(peak).arg(travel).arg(earlierPeak)));
     }
     QVERIFY(finish(animation));
     QVERIFY(finish(handover));
@@ -3921,7 +3948,7 @@ void UiMotionTest::nowPlayingGoingIdleClosesWithoutATrailingBand() {
     QVERIFY(QMetaObject::invokeMethod(growth, "pause"));
     QVERIFY(onTheMoveCurve(growth));
     const int duration = growth->property("duration").toInt();
-    QCOMPARE(duration, narrow ? units->longDuration() : qRound(units->veryLongDuration() * 9.0 / 8.0));
+    QCOMPARE(duration, narrow ? units->longDuration() : units->veryLongDuration());
     int blankFrames = 0;
     for (int frame = 1;; ++frame) {
         const double progress = frame * 1000.0 / 60.0 / duration;
@@ -5449,6 +5476,11 @@ void UiMotionTest::nowPlayingChangedLinesShowOneTextAtATime() {
         QVERIFY(QMetaObject::invokeMethod(handover, "pause"));
         panel->setProperty("handover", lateAt);
         bridge->setProperty("currentTrackGenre", lateAt < 0.5 ? QStringLiteral("Drone") : QStringLiteral("Ambient"));
+        // The large-font header has no details line: a late artist there.
+        if (pointSize >= 20) {
+            bridge->setProperty("currentTrackArtist",
+                                lateAt < 0.5 ? QStringLiteral("Lantern Signal") : QStringLiteral("Mlantern Signal"));
+        }
         followTheFade("late metadata");
     }
 
@@ -5678,7 +5710,7 @@ void UiMotionTest::nowPlayingTrackChangeShowsNoDoubleText_data() {
     // the playing track's title has begun to come in.
     QTest::addColumn<int>("tagsAfter");
     // 24 pt in a 360 px sidebar, the large-font header: the title beside
-    // the cover and the other three lines under it.
+    // the cover and the artist and the album under it.
     QTest::addColumn<bool>("header");
     for (const bool header : {false, true}) {
         const char *layout = header ? "narrow, 24 pt: " : "wide: ";
@@ -5851,8 +5883,10 @@ void UiMotionTest::nowPlayingTrackChangeShowsNoDoubleText() {
         faded += faintFor.value(name) > 0.0 ? 1 : 0;
     }
     QVERIFY2(faint.isEmpty(), qPrintable(faint.join(QStringLiteral("; "))));
-    // The next untagged file of the folder changes its title alone.
-    QVERIFY2(faded >= (untaggedNext ? 1 : 2), qPrintable(QString::number(faded)));
+    // The next untagged file of the folder changes its title alone, and so
+    // does the next track of the album under the large-font header, which
+    // has no details line.
+    QVERIFY2(faded >= (untaggedNext || (header && change == 2) ? 1 : 2), qPrintable(QString::number(faded)));
     QVERIFY(panelIdle(panel, names));
 }
 

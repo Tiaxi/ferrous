@@ -2,7 +2,9 @@
 
 #pragma once
 
+#include <QCoreApplication>
 #include <QList>
+#include <QMouseEvent>
 #include <QPoint>
 #include <QQmlContext>
 #include <QQmlExpression>
@@ -84,6 +86,18 @@ inline QVariant evaluateOn(QQuickItem *item, const QString &expression) {
     bool undefined = false;
     const QVariant value = evaluated.evaluate(&undefined);
     return evaluated.hasError() || undefined ? QVariant() : value;
+}
+
+// Tells the app that the pointer is in use, as a press anywhere does, so
+// marks that show only for the keyboard (InputModality, which starts with
+// the keyboard) are off, for a check of what a pointer user sees after a
+// dialog or a view was opened by a click. The press goes to a throwaway
+// object, which nothing handles, so it moves no focus and presses nothing.
+inline void usePointer() {
+    QObject nobody;
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(), QPointF(), QPointF(), Qt::LeftButton, Qt::LeftButton,
+                      Qt::NoModifier);
+    QCoreApplication::sendEvent(&nobody, &press);
 }
 
 #if defined(QT_QMLTEST_LIB)

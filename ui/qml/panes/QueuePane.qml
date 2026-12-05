@@ -775,33 +775,22 @@ Rectangle {
                         Accessible.description: resizeHandle.keysText
                         Accessible.focusable: true
 
-                        // The ring's inset from the header's top seam and from its
-                        // hairline, so neither line merges into the ring's edge.
-                        readonly property real ringInset: 2
                         // The divider's x, on a whole pixel, mid-gap.
                         readonly property real lineX: Math.floor(width / 2)
-                        // The ring's half width past the divider: within the gap,
-                        // 3 px clear of the label after it at least (at 12 px wide
-                        // it was 2 px off "Artist"). Odd in all, so the divider is
-                        // its middle pixel.
-                        readonly property real ringReach: Math.floor(root.columnGap / 2) - 4
 
                         // The divider: 1 px in the tertiary text colour under the
                         // pointer (the seam colour, 1.5:1, barely showed), the
-                        // focus colour while dragged. With keyboard focus it stays
-                        // drawn inside the ring, so the ring reads as around a
-                        // column's divider rather than an empty box.
+                        // focus colour while dragged. Keyboard focus draws its
+                        // own bar over it.
                         Rectangle {
                             objectName: "queueColumnHandleLine"
                             x: resizeHandle.lineX
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
-                            anchors.topMargin: resizeHandle.activeFocus
-                                ? resizeHandle.ringInset + 4 : Kirigami.Units.smallSpacing
-                            anchors.bottomMargin: resizeHandle.activeFocus
-                                ? 1 + resizeHandle.ringInset + 4 : Kirigami.Units.smallSpacing
+                            anchors.topMargin: Kirigami.Units.smallSpacing
+                            anchors.bottomMargin: Kirigami.Units.smallSpacing
                             width: 1
-                            visible: resizeHandle.highlighted
+                            visible: resizeHandle.highlighted && !resizeHandle.activeFocus
                             color: resizeMouseArea.pressed ? root.uiPalette.focusRing : root.uiPalette.textTertiary
                         }
 
@@ -821,24 +810,21 @@ Rectangle {
                             color: root.uiPalette.seam
                         }
 
-                        // With keyboard focus, the app's ring around the divider,
-                        // within the gap between the columns and clear of the
-                        // header's top seam and hairline (a 2 px line alone read as
-                        // a hover).
+                        // With keyboard focus, the divider itself in the focus
+                        // ring's colour: a solid 2 px bar the header row's height,
+                        // over the divider's pixel and the one before it, so it
+                        // is centred in the handle, down to the header's hairline,
+                        // which stays whole. (A 2 px ring around the 1 px
+                        // divider read as a "‖" glyph, not as focus; a 2 px line
+                        // in the tertiary colour alone read as a hover.)
                         Rectangle {
                             objectName: "queueColumnHandleFocus"
-                            x: resizeHandle.lineX - resizeHandle.ringReach
-                            anchors.top: parent.top
-                            anchors.bottom: parent.bottom
-                            anchors.topMargin: resizeHandle.ringInset
-                            // Over the header's hairline.
-                            anchors.bottomMargin: 1 + resizeHandle.ringInset
-                            width: 2 * resizeHandle.ringReach + 1
-                            radius: 3
+                            x: resizeHandle.lineX - 1
+                            y: 0
+                            width: 2
+                            height: resizeHandle.height - 1
                             visible: resizeHandle.activeFocus
-                            color: "transparent"
-                            border.width: 2
-                            border.color: root.uiPalette.focusRing
+                            color: root.uiPalette.focusRing
                         }
 
                         // Keyboard focus says what the handle is, and its keys.

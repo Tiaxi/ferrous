@@ -661,6 +661,24 @@ QtObject {
             root.applyPendingExpansionFit()
         }
         root.tryApplyPersistedViewState()
+        root.giveTheKeyboardARow(true)
+    }
+
+    // Rows that arrive while the tree has the focus, as at launch, where the
+    // window focuses it before the library is read, get a current row as
+    // the focus coming in does, once the saved view is back: the window
+    // opens showing where its keys act (it had no row, and nothing was
+    // ringed). `keepCurrent` keeps a current row the tree still has, even
+    // out of sight.
+    function giveTheKeyboardARow(keepCurrent) {
+        if (!root.view || !root.view.activeFocus || root.restoringViewState) {
+            return
+        }
+        if (keepCurrent && root.currentRowKey.length > 0
+                && root.libraryModel.indexForSelectionKey(root.currentRowKey) >= 0) {
+            return
+        }
+        root.ensureCurrentRow()
     }
 
     function requestTreeApply(version, treeBytes) {
@@ -1368,6 +1386,9 @@ QtObject {
         root.pendingRestoredAnchorKey = ""
         root.pendingRestoredExpandKeys = []
         root.restoringViewState = false
+        // A row picked before the saved view came back may now be out of
+        // sight.
+        root.giveTheKeyboardARow(false)
         root.scheduleLibraryViewStatePersist()
     }
 
