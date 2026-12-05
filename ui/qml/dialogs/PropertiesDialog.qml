@@ -68,7 +68,10 @@ Components.DialogWindow {
             ? I18n.i18nc("@title:window %1 is a track, album, artist or folder", "Properties for %1", root.itemName)
             : I18n.i18nc("@title:window", "Properties")
     }
-    minimumWidth: Kirigami.Units.gridUnit * 24
+    // At least its buttons, whole: at 24 pt, Open Containing Folder and
+    // Close took about 634 px, and 24 grid units, 432 px, let the user cut
+    // them off. A track's footer has both; any other item's, Close alone.
+    minimumWidth: Math.ceil(Math.max(Kirigami.Units.gridUnit * 24, propertiesFooter.implicitWidth))
     minimumHeight: Kirigami.Units.gridUnit * 16
     defaultWidth: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 30)
     // As tall as what its kind of item usually holds, as it opens: the
@@ -550,6 +553,7 @@ Components.DialogWindow {
     // buttons read as theirs, or as a section with nothing in it. The
     // buttons are the dialogs' inset below it.
     footer: Control {
+        id: propertiesFooter
         leftPadding: 0
         rightPadding: 0
         topPadding: propertiesButtons.inset
