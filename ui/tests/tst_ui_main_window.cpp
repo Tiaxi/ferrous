@@ -1330,8 +1330,8 @@ private slots:
     void firstRunShowsOneMessage();
     void nothingSaysFirstRunBeforeTheLibraryLoads();
     void tabGoesThroughTheQueueHeadersHandlesBeforeItsRows();
-    void focusedColumnHandleHasAFrameAndSaysItsKeys_data();
-    void focusedColumnHandleHasAFrameAndSaysItsKeys();
+    void focusedColumnHandleShowsAFocusBarAndSaysItsKeys_data();
+    void focusedColumnHandleShowsAFocusBarAndSaysItsKeys();
     void columnHandlesShowAQuietMarkAtRest_data();
     void columnHandlesShowAQuietMarkAtRest();
     void transportStartsAndEndsAtTheContentInset();
@@ -8608,13 +8608,13 @@ void UiMainWindowTest::queueHeaderLabelsOnlyArtistAlbumAndLength() {
     QQuickItem *line = itemNamed(handle, QStringLiteral("queueColumnHandleLine"));
     QVERIFY(line != nullptr && !line->isVisible());
     handle->forceActiveFocus(Qt::TabFocusReason);
-    // With focus, a frame the header's height, not a short tick.
+    // With focus, a bar the header row's height, not a short tick, down to
+    // its hairline.
     QQuickItem *frame = itemNamed(handle, QStringLiteral("queueColumnHandleFocus"));
     QVERIFY(frame != nullptr);
     QTRY_VERIFY(frame->isVisible());
-    // 2 px clear of the seam above the header and of its hairline.
-    QCOMPARE(sceneRect(frame).top(), sceneRect(queueHeader).top() + 2);
-    QCOMPARE(sceneRect(frame).height(), sceneRect(queueHeader).height() - 5);
+    QCOMPARE(sceneRect(frame).top(), sceneRect(queueHeader).top());
+    QCOMPARE(sceneRect(frame).height(), sceneRect(queueHeader).height() - 1);
 }
 
 // A queue row held down by the pointer takes the pressed selection, apart
@@ -9453,9 +9453,10 @@ void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest() {
     QTest::mouseMove(window, QPoint(window->width() / 2, window->height() - 60));
     QTRY_VERIFY(!line->isVisible());
     QVERIFY(restOf("length")->isVisible());
-    // With keyboard focus, the ring around the divider alone.
+    // With keyboard focus, the focus bar alone, over the divider's place.
     handle->forceActiveFocus(Qt::TabFocusReason);
-    QTRY_VERIFY(line->isVisible());
+    QTRY_VERIFY(itemNamed(handle, QStringLiteral("queueColumnHandleFocus"))->isVisible());
+    QVERIFY(!line->isVisible());
     QVERIFY(!restOf("length")->isVisible());
 
     // Emptied, the header keeps its marks.
@@ -9465,25 +9466,32 @@ void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest() {
     QVERIFY(restOf("artist")->isVisible());
 }
 
-void UiMainWindowTest::focusedColumnHandleHasAFrameAndSaysItsKeys_data() {
+void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys_data() {
     QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("10 pt, light") << 10.0 << false;
+    QTest::newRow("10 pt, dark") << 10.0 << true;
+    QTest::newRow("24 pt, light") << 24.0 << false;
+    QTest::newRow("24 pt, dark") << 24.0 << true;
 }
 
-// A focused column handle has a frame in the app's focus ring around its
-// divider, within the gap between the columns: 3 px clear of the label after
-// it, and 2 px clear of the seam above the header and of its hairline (a
-// 12 px box 2 px off "Artist" and flush on the seam, with no divider in it,
-// read as an empty checkbox). Its tooltip says what it is and its keys. The
-// pointer's hover is the divider alone, in the tertiary text colour, which
-// reads on the header (the seam colour, 1.5:1, barely showed).
-void UiMainWindowTest::focusedColumnHandleHasAFrameAndSaysItsKeys() {
+// A focused column handle draws its divider as a solid 2 px bar in the app's
+// focus ring colour, the header row's height down to its hairline, over the
+// divider and centred in the handle, clear of the label after it (a 2 px
+// ring around the 1 px divider read as a "‖" glyph rather than focus; a
+// 12 px box with no divider in it read as an empty checkbox). Its tooltip
+// says what it is and its keys. The pointer's hover is the divider alone,
+// in the tertiary text colour, which reads on the header (the seam colour,
+// 1.5:1, barely showed).
+void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
     QFETCH(qreal, pointSize);
+    QFETCH(bool, dark);
+    const auto restorePalette = useDarkPalette(dark);
     const ScopedApplicationFont font(pointSize);
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QCOMPARE(paletteOf(window)->property("themeIsDark").toBool(), dark);
     setQueue(bridgeOf(window), sampleQueueRows(3));
     QQuickItem *header = named(window, "queueHeader");
     QVERIFY(header);
@@ -9503,29 +9511,35 @@ void UiMainWindowTest::focusedColumnHandleHasAFrameAndSaysItsKeys() {
         QVERIFY(!frame->isVisible());
         QVERIFY(!line->isVisible());
 
+        // The divider's place, as the pointer shows it.
+        const qreal dividerX = sceneRect(handle).left() + handle->property("lineX").toReal();
         handle->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(frame->isVisible());
-        QCOMPARE(QQmlProperty(frame, QStringLiteral("border.width")).read().toReal(), 2.0);
-        QCOMPARE(hex(QQmlProperty(frame, QStringLiteral("border.color")).read().value<QColor>()),
-                 tokenHex(window, "focusRing"));
-        const QRectF ring = sceneRect(frame);
-        QVERIFY2(ring.width() >= 9.0, qPrintable(QString::number(ring.width())));
-        QCOMPARE(ring.top(), sceneRect(header).top() + 2);
-        QCOMPARE(ring.bottom(), sceneRect(header).bottom() - 1 - 2);
-        // 3 px clear of the label after it.
-        QVERIFY2(ring.right() <= sceneRect(label).left() - 3,
-                 qPrintable(QStringLiteral("%1: ring ends at %2, label at %3")
-                                .arg(QLatin1String(column)).arg(ring.right()).arg(sceneRect(label).left())));
-        QCOMPARE(ring.left(), std::round(ring.left()));
-        // The divider stays drawn, in the middle of the ring and inside it.
-        QVERIFY2(line->isVisible(), column);
-        QCOMPARE(line->width(), 1.0);
-        const QRectF divider = sceneRect(line);
-        QCOMPARE(divider.left() - ring.left(), ring.right() - divider.right());
-        QVERIFY(divider.left() - ring.left() >= 2 + 2);
-        QVERIFY(divider.top() >= ring.top() + 2 + 2);
-        QVERIFY(divider.bottom() <= ring.bottom() - 2 - 2);
-        QCOMPARE(colorOf(line), tokenHex(window, "textTertiary"));
+        // Solid, in the focus ring's colour, square.
+        QCOMPARE(colorOf(frame), tokenHex(window, "focusRing"));
+        QCOMPARE(frame->property("radius").toReal(), 0.0);
+        const QRectF bar = sceneRect(frame);
+        // 2 px wide, on whole pixels, over the divider's pixel, centred in
+        // the handle.
+        QCOMPARE(bar.width(), 2.0);
+        QCOMPARE(bar.left(), std::round(bar.left()));
+        QVERIFY2(bar.left() <= dividerX && bar.right() >= dividerX + 1,
+                 qPrintable(QStringLiteral("%1: the bar %2 to %3, the divider at %4")
+                                .arg(QLatin1String(column)).arg(bar.left()).arg(bar.right()).arg(dividerX)));
+        QCOMPARE(bar.center().x(), sceneRect(handle).center().x());
+        // The header row's height, down to its hairline, which stays whole.
+        QCOMPARE(bar.top(), sceneRect(header).top());
+        QCOMPARE(bar.bottom(), sceneRect(header).bottom() - 1);
+        // Clear of the label after it.
+        QVERIFY2(bar.right() <= sceneRect(label).left() - 3,
+                 qPrintable(QStringLiteral("%1: the bar ends at %2, the label at %3")
+                                .arg(QLatin1String(column)).arg(bar.right()).arg(sceneRect(label).left())));
+        // The bar is the divider: the hover line gives way to it.
+        QVERIFY2(!line->isVisible(), column);
+        // 3:1 at least on the header, as a focus indicator.
+        const QColor ink(colorOf(frame));
+        const QColor view(tokenHex(window, "view"));
+        QVERIFY2(contrastRatio(ink, view) >= 3.0, qPrintable(describeContrast(QStringLiteral("focus bar"), ink, view)));
     }
 
     QQuickItem *handle = named(window, "queueColumnHandle_length");
@@ -9543,6 +9557,8 @@ void UiMainWindowTest::focusedColumnHandleHasAFrameAndSaysItsKeys() {
     QVERIFY(!line->isVisible());
     // Once it has faded out.
     QTRY_VERIFY(!evaluateOn(handle, QStringLiteral("ToolTip.visible")).toBool());
+    // (From elsewhere: the test's pointer may be there from the row before.)
+    QTest::mouseMove(window, QPoint(1, 1));
     QTest::mouseMove(window, handle->mapToScene(QPointF(handle->width() / 2, handle->height() / 2)).toPoint());
     QTRY_VERIFY(line->isVisible());
     QVERIFY(!frame->isVisible());
