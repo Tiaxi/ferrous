@@ -221,24 +221,44 @@ Item {
     readonly property int wideMoveDuration: Kirigami.Units.veryLongDuration
     readonly property int moveDuration: Kirigami.Units.longDuration <= 0 ? 0
         : (root.wideRoom ? root.wideMoveDuration : Kirigami.Units.longDuration)
-    // The move's curve: InOutQuad with a share, moveLead, of OutQuad, so it
-    // sets off at once, at 0.9 times the mean speed (~930 px/s under the
-    // wide cover, some 16 px in the first frame), peaks mid-way at 1.55
-    // times it (~1,600 px/s, as with a quarter of OutQuad over 450 ms), and
-    // eases into place: one movement from the first frame, both ways,
-    // rather than a hold and a sweep, most of it in the move's first half
-    // (61 %), with the queue and the plot. Two quadratic halves, exact as
-    // Bézier segments with even steps in time, so the animation's curve and
-    // _movePresence are one.
-    readonly property real moveLead: 0.45
-    readonly property real moveMiddle: (2 + root.moveLead) / 4
-    readonly property var moveCurve: [
-        1 / 6, root.moveLead / 3,
-        1 / 3, (2 * root.moveLead + (2 - 3 * root.moveLead) / 4) / 3,
-        0.5, root.moveMiddle,
-        2 / 3, (root.moveMiddle + 2) / 3,
-        5 / 6, 1,
-        1, 1]
+    // The move's curve, in speeds of its mean (the travel over the time):
+    // it sets off at once at 0.9 times the mean speed (some 16 px in the
+    // first frame under the wide cover), reaches moveTopSpeed, 1.15 times
+    // it (some 1,200 px/s), by a tenth of the way, holds it, and eases into
+    // place at an even deceleration from moveCruiseEnd: one even movement
+    // from the first frame, both ways, more than half of it in the move's
+    // first half, with the queue and the plot. (InOutQuad with a share of
+    // OutQuad peaked mid-way at 1.55 times the mean, some 1,600 px/s under
+    // the wide cover, ~2,000 as captured, and the library's rows smeared.)
+    // Three quadratic pieces, exact as Bézier segments with even steps in
+    // time, so the animation's curve and _movePresence are one.
+    readonly property real moveStartSpeed: 0.9
+    readonly property real moveTopSpeed: 1.15
+    readonly property real moveRiseEnd: 0.1
+    // Where the top speed gives way to the ease into place: the time at
+    // which the three pieces cover the whole way.
+    readonly property real moveCruiseEnd: (1 - root.moveRiseEnd * (root.moveStartSpeed + root.moveTopSpeed) / 2
+                                           + root.moveTopSpeed * root.moveRiseEnd - root.moveTopSpeed / 2)
+        / (root.moveTopSpeed / 2)
+    // How far the move has come at the end of the rise and of the cruise.
+    readonly property real moveRisen: root.moveRiseEnd * (root.moveStartSpeed + root.moveTopSpeed) / 2
+    readonly property real moveCruised: 1 - root.moveTopSpeed * (1 - root.moveCruiseEnd) / 2
+    readonly property var moveCurve: {
+        const rise = root.moveRiseEnd
+        const cruise = root.moveCruiseEnd
+        const top = root.moveTopSpeed
+        const ease = 1 - cruise
+        return [
+            rise / 3, root.moveStartSpeed * rise / 3,
+            2 * rise / 3, root.moveRisen - top * rise / 3,
+            rise, root.moveRisen,
+            rise + (cruise - rise) / 3, root.moveRisen + top * (cruise - rise) / 3,
+            rise + 2 * (cruise - rise) / 3, root.moveRisen + 2 * top * (cruise - rise) / 3,
+            cruise, root.moveCruised,
+            cruise + ease / 3, root.moveCruised + top * ease / 3,
+            cruise + 2 * ease / 3, 1,
+            1, 1]
+    }
     // In the narrow layouts a line has room from the presence where the
     // seam passes its foot, `foot` once in place: until then the foot moves
     // up from under the compact row, or under the cover moves down with
@@ -252,9 +272,12 @@ Item {
             / Math.max(1e-6, 1 - from.presence)
         const met = root.moveTravel + moves > 0
             ? (foot - root.idleRowHeight + moves) / (root.moveTravel + moves) : 1
-        return Math.min(1, Math.max(met, root._movePresence(
-            root.idleOut[1] * Kirigami.Units.shortDuration / Math.max(1, root.moveDuration))))
+        return Math.min(1, Math.max(met, root.rowGonePresence))
     }
+    // Where the seam is as the compact row has gone, which no line comes in
+    // before, so that no two texts show at once.
+    readonly property real rowGonePresence: root._movePresence(
+        root.idleOut[1] * Kirigami.Units.shortDuration / Math.max(1, root.moveDuration))
     // The height the move grows to, or shrinks from.
     readonly property real movedHeight: root.idle ? root.heldLayoutHeight : root.layoutHeight
     // The move's travel: the library's under the panel.
@@ -301,7 +324,7 @@ Item {
         : 1
     readonly property real wideCloseSpan: root.moveTravel > 0
         ? Math.min(root.moveFrom.presence,
-                   1.5 * Math.max(0, root.moveFrom.room) / (root.wideRoomShare * root.moveTravel))
+                   1.25 * Math.max(0, root.moveFrom.room) / (root.wideRoomShare * root.moveTravel))
         : root.moveFrom.presence
     readonly property real wideTextRoom: {
         if (root.presence >= 1)
@@ -319,14 +342,16 @@ Item {
     }
     // Where the seam is as the compact row starts to come back, which
     // every line is gone by, so that no two texts show at once.
-    readonly property real rowBackPresence: root._movePresence(
-        root.idleOut[1] * Kirigami.Units.shortDuration / Math.max(1, root.moveDuration))
+    readonly property real rowBackPresence: root.rowGonePresence
     readonly property real rowBackSeam: root.idleRowHeight + root.moveTravel * root.rowBackPresence
     // The opacity of the line `name`, whose text's foot is `foot` from the
     // panel's top and `placedFoot` once in place, and which under the wide
-    // cover needs `room` under that, -1 in the narrow layouts. Opening, it
-    // fades in over shortDuration, OutCubic, from when there is room for
-    // it, never clipped by the seam nor over the library. Closing, it fades
+    // cover needs `room` under the cover, down to its baseline, -1 in the
+    // narrow layouts. Opening, it fades in over shortDuration, OutCubic,
+    // from when there is room for it and the compact row has gone: under
+    // the wide cover its capitals never cut by the seam, beside and under
+    // the narrow one the whole line over it, never over the library.
+    // Closing, it fades
     // out as the seam comes up to its foot: under the wide cover, which the
     // lines go up with, as their room closes to what the line needs. Read
     // from the move's progress,
@@ -359,7 +384,8 @@ Item {
         if (room >= 0) {
             const opening = root.wideRoomWhole - root.moveFrom.room
             const share = opening > 0 ? Math.min(1, Math.max(0, room - root.moveFrom.room) / opening) : 0
-            start = root.moveFrom.presence + root.wideRoomSpan * (1 - Math.sqrt(1 - share))
+            start = Math.max(root.moveFrom.presence + root.wideRoomSpan * (1 - Math.sqrt(1 - share)),
+                             root.rowGonePresence)
         } else {
             start = root._narrowRoomPresence(placedFoot)
         }
@@ -375,11 +401,14 @@ Item {
     // neither, nor "Nothing playing" across the art for long (by the
     // move's progress, on InOutQuad's slow start the row was gone by 12 %
     // of the way and the cover still faint, so the band was empty for some
-    // 60 to 140 ms). As fractions of shortDuration, [start, end]: the row from
-    // 20 to 50 ms, the cover from 12 to 112 ms, with Kirigami's own. Going
-    // back to nothing loaded runs the same backwards.
-    readonly property var idleOut: [0.2, 0.5]
-    readonly property var coverIn: [0.12, 1.12]
+    // 60 to 140 ms). Both from the move's first frame, with the queue and
+    // the transport (from 20 ms, "Nothing playing" stood whole beside a
+    // queue and a plot already playing). As fractions of shortDuration,
+    // [start, end]: the row over the first 45 ms, the cover over the first
+    // 100, with Kirigami's own. Going back to nothing loaded runs the same
+    // backwards.
+    readonly property var idleOut: [0, 0.45]
+    readonly property var coverIn: [0, 1]
     // How long the move has run at `presence`, in ms.
     readonly property real moveElapsed: root._moveTime(root.presence) * root.moveDuration
     function _handoverProgress(span) {
@@ -393,17 +422,28 @@ Item {
     // moveCurve's inverse.
     function _moveTime(presence) {
         const p = Math.min(1, Math.max(0, presence))
-        const lead = root.moveLead
-        if (p >= root.moveMiddle)
-            return 1 - Math.sqrt((1 - p) / (2 - lead))
-        const square = 2 - 3 * lead
-        return square > 0 ? (Math.sqrt(lead * lead + square * p) - lead) / square : p / (2 * lead)
+        const start = root.moveStartSpeed
+        const top = root.moveTopSpeed
+        const rise = root.moveRiseEnd
+        if (p >= root.moveCruised)
+            return 1 - Math.sqrt(2 * (1 - root.moveCruiseEnd) * (1 - p) / top)
+        if (p >= root.moveRisen)
+            return rise + (p - root.moveRisen) / top
+        const gain = (top - start) / rise
+        return gain > 0 ? (Math.sqrt(start * start + 2 * gain * p) - start) / gain : p / start
     }
     // How far the move has come `time` of the way through it: moveCurve.
     function _movePresence(time) {
         const t = Math.min(1, Math.max(0, time))
-        const lead = root.moveLead
-        return t < 0.5 ? 2 * lead * t + (2 - 3 * lead) * t * t : 1 - (2 - lead) * (1 - t) * (1 - t)
+        const start = root.moveStartSpeed
+        const top = root.moveTopSpeed
+        const rise = root.moveRiseEnd
+        if (t <= rise)
+            return start * t + (top - start) * t * t / (2 * rise)
+        if (t <= root.moveCruiseEnd)
+            return root.moveRisen + top * (t - rise)
+        const left = 1 - t
+        return 1 - top * left * left / (2 * (1 - root.moveCruiseEnd))
     }
     readonly property string idleText: I18n.i18nc("@info", "Nothing playing")
 
@@ -1811,8 +1851,8 @@ Item {
     component FadingLine: Item {
         id: line
 
-        // What the line needs under the wide cover, down to its foot, or
-        // -1 in the narrow layouts; where its text's foot is, from the
+        // What the line needs under the wide cover, down to its baseline,
+        // or -1 in the narrow layouts; where its text's foot is, from the
         // panel's top; and so how much of it shows as the panel grows or
         // shrinks (_lineLevel).
         property real roomNeeded: -1
@@ -2275,11 +2315,16 @@ Item {
                 id: wideHover
             }
 
+            // Each line comes in once the room under the cover reaches its
+            // baseline, so its capitals show whole, its descenders still
+            // under the seam, which clips them (with the whole line's
+            // height, the title waited behind a band of some 25 px of
+            // nothing under the growing cover).
             FadingLine {
                 id: wideTitle
                 lineKey: "title"
                 name: "Title"
-                roomNeeded: root.wideTextTop + wideTitleProbe.implicitHeight
+                roomNeeded: root.wideTextTop + wideTitleProbe.baselineOffset
                 text: root.shownLines.title
                 pointSize: root.wideTitlePointSize
                 weight: Font.DemiBold
@@ -2290,7 +2335,7 @@ Item {
                 lineKey: "artistAlbum"
                 name: "ArtistAlbum"
                 roomNeeded: root.wideTextTop + wideTitleProbe.implicitHeight
-                    + wideColumn.spacing + wideLineProbe.implicitHeight
+                    + wideColumn.spacing + wideLineProbe.baselineOffset
                 text: root.shownLines.artistAlbum
                 keepsRow: true
             }
@@ -2298,7 +2343,8 @@ Item {
                 id: wideDetails
                 lineKey: "details"
                 name: "Details"
-                roomNeeded: root.wideTextTop + root.wideLinesHeight
+                roomNeeded: root.wideTextTop + root.wideLinesHeight - wideDetailsProbe.implicitHeight
+                    + wideDetailsProbe.baselineOffset
                 text: root.shownLines.details
                 pointSize: root.uiPalette.smallPointSize
                 color: root.uiPalette.textTertiary

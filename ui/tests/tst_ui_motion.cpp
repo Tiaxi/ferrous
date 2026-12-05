@@ -2969,31 +2969,54 @@ double grownHeight(QQuickItem *panel, double presence, double full) {
 }
 
 // The compact row's and the cover's opacity `elapsed` ms into the move
-// from the compact row, by its time: the row out from 20 % to 50 % of
-// shortDuration, linear; the cover in from 12 % to 112 % of it, OutCubic.
+// from the compact row, by its time, both from its first frame (from 20 ms,
+// "Nothing playing" stood whole beside a queue already playing): the row
+// out over 45 % of shortDuration, linear; the cover in over all of it,
+// OutCubic.
 double idleRowOpacityAt(double elapsed, double shortDuration) {
-    return 1.0 - std::clamp((elapsed - 0.2 * shortDuration) / (0.3 * shortDuration), 0.0, 1.0);
+    return 1.0 - std::clamp(elapsed / (0.45 * shortDuration), 0.0, 1.0);
 }
 double coverOpacityAt(double elapsed, double shortDuration) {
-    const double rest = 1.0 - std::clamp((elapsed - 0.12 * shortDuration) / shortDuration, 0.0, 1.0);
+    const double rest = 1.0 - std::clamp(elapsed / shortDuration, 0.0, 1.0);
     return 1.0 - rest * rest * rest;
 }
-// The panel's move curve: InOutQuad with a share `lead` of OutQuad, so it
-// sets off at once and eases into place.
-constexpr double kMoveLead = 0.45;
+// The panel's move curve, in speeds of its mean: off at once at 0.9 times
+// it, up to 1.15 times it by a tenth of the way, held, then an even
+// deceleration into place, so the whole way is covered by its end.
+constexpr double kMoveStart = 0.9;
+constexpr double kMoveTop = 1.15;
+constexpr double kMoveRise = 0.1;
+constexpr double kMoveCruise = (1 - kMoveRise * (kMoveStart + kMoveTop) / 2 + kMoveTop * kMoveRise - kMoveTop / 2)
+    / (kMoveTop / 2);
+constexpr double kMoveRisen = kMoveRise * (kMoveStart + kMoveTop) / 2;
+constexpr double kMoveCruised = 1 - kMoveTop * (1 - kMoveCruise) / 2;
 double movePresenceAt(double time) {
     const double t = std::clamp(time, 0.0, 1.0);
-    return t < 0.5 ? 2 * kMoveLead * t + (2 - 3 * kMoveLead) * t * t
-                   : 1 - (2 - kMoveLead) * (1 - t) * (1 - t);
+    if (t <= kMoveRise) {
+        return kMoveStart * t + (kMoveTop - kMoveStart) * t * t / (2 * kMoveRise);
+    }
+    if (t <= kMoveCruise) {
+        return kMoveRisen + kMoveTop * (t - kMoveRise);
+    }
+    return 1 - kMoveTop * (1 - t) * (1 - t) / (2 * (1 - kMoveCruise));
 }
 // How far into the move, from 0 to 1, it is `presence` of the way.
 double moveTimeAt(double presence) {
     const double p = std::clamp(presence, 0.0, 1.0);
-    if (p >= (2 + kMoveLead) / 4) {
-        return 1 - std::sqrt((1 - p) / (2 - kMoveLead));
+    if (p >= kMoveCruised) {
+        return 1 - std::sqrt(2 * (1 - kMoveCruise) * (1 - p) / kMoveTop);
     }
-    const double square = 2 - 3 * kMoveLead;
-    return (std::sqrt(kMoveLead * kMoveLead + square * p) - kMoveLead) / square;
+    if (p >= kMoveRisen) {
+        return kMoveRise + (p - kMoveRisen) / kMoveTop;
+    }
+    const double gain = (kMoveTop - kMoveStart) / kMoveRise;
+    return (std::sqrt(kMoveStart * kMoveStart + 2 * gain * p) - kMoveStart) / gain;
+}
+// Where a wide line's text has its baseline, in the scene: under the wide
+// cover a line comes in, and goes, as the seam passes its baseline, its
+// descenders clipped by the seam.
+double baselineOf(const PanelLine &line) {
+    return sceneRectOf(line.stillText()).top() + line.stillText()->baselineOffset();
 }
 // Whether `animation` runs on the panel's move curve: the animation's own
 // curve is the one movePresenceAt computes.
@@ -3027,9 +3050,10 @@ void UiMotionTest::nowPlayingGrowsFromTheCompactRowOnTheFirstPlay_data() {
 // compact row to its full size, on the panel's move curve (OutCubic would
 // start off at some 3,100 px/s, InOutQuad held ~100 ms): the panel's height and the cover's band follow one
 // progress, the lines and the library's header move down with it, and the
-// compact row and the cover hand over by the move's time: the row out from
-// 20 to 50 ms, the cover in from 12 to 112 ms, OutCubic, with Kirigami's
-// shortDuration, so the band always shows one of them at least half (by
+// compact row and the cover hand over by the move's time, both from its
+// first frame: the row out over 45 ms, the cover in over 100 ms, OutCubic,
+// with Kirigami's shortDuration, so the band always shows one of them at
+// least half (by
 // presence the row would be gone by 12 % and the cover faint until past
 // it, an empty band for some 60 to 140 ms) and the row's text is not drawn
 // across the art for long. The band uncovers the cover, which lies at its
@@ -3173,12 +3197,14 @@ void UiMotionTest::nowPlayingGrowsFromTheCompactRowOnTheFirstPlay() {
         // The lines, the title under the cover's band or, beside the narrow
         // cover, under the compact row while that shows; never with
         // "Nothing playing", so no two texts show at once, and each once it
-        // has room, inside the panel, over the seam.
+        // has room, inside the panel, over the seam: beside and under the
+        // narrow cover the whole line, under the wide one its capitals.
         for (const QString &name : lines) {
             const PanelLine line = panelLine(panel, name);
             const double shown = line.text().isEmpty() ? 0.0 : linesItem->opacity() * line.line()->opacity();
             if (shown > 0.0) {
-                QVERIFY2(sceneRectOf(line.stillText()).bottom() <= sceneRectOf(panel).bottom() + 0.5,
+                QVERIFY2((narrow ? sceneRectOf(line.stillText()).bottom() : baselineOf(line))
+                             <= sceneRectOf(panel).bottom() + 0.5,
                          qPrintable(QStringLiteral("%1 under the seam at %2").arg(name, where)));
                 QVERIFY2(!row->isVisible(), qPrintable(where));
             }
@@ -3214,9 +3240,11 @@ void UiMotionTest::nowPlayingGrowsFromTheCompactRowOnTheFirstPlay() {
 // The first Play under the wide cover names the track in the move's first
 // part, while the cover is still opening (the title was at nothing 276 ms
 // into the 450): at two fifths of it the title is nine tenths in, and by
-// three fifths every line. Each is drawn only where it has room, whole
-// over the seam and the library and under the band of the cover, never a
-// dip on the way, and the band never turns back nor starts with a jolt.
+// three fifths every line. Each is drawn only where it has room, its
+// capitals whole over the seam and the library (it waited for its whole
+// height, a band of some 25 px of nothing under the growing cover) and
+// under the band of the cover, never a dip on the way, and the band never
+// turns back nor starts with a jolt.
 void UiMotionTest::nowPlayingFirstPlayShowsTheTitleEarly() {
     Covers covers;
     Motion ui;
@@ -3240,6 +3268,8 @@ void UiMotionTest::nowPlayingFirstPlayShowsTheTitleEarly() {
         lines.push_back(panelLine(panel, name));
     }
     QList<double> before(lines.size(), 0.0);
+    // When each line starts to come in, in ms of the move.
+    QList<double> starts(lines.size(), -1.0);
     double bandBefore = panel->property("idleRowHeight").toDouble();
     for (int frame = 1;; ++frame) {
         const double progress = std::min(1.0, frame * 1000.0 / 60.0 / duration);
@@ -3249,8 +3279,10 @@ void UiMotionTest::nowPlayingFirstPlayShowsTheTitleEarly() {
         QVERIFY(QQuickTest::qWaitForPolish(window));
         const double band = area->height();
         QVERIFY2(band >= bandBefore, qPrintable(where));
+        // A start, not a jolt: its first steps under half the seam's, which
+        // moves some 16 and 18 px in them.
         if (frame <= 2) {
-            QVERIFY2(band - bandBefore <= 8.0, qPrintable(QStringLiteral("the band's first step %1").arg(band - bandBefore)));
+            QVERIFY2(band - bandBefore <= 10.0, qPrintable(QStringLiteral("the band's first step %1").arg(band - bandBefore)));
         }
         bandBefore = band;
         for (qsizetype index = 0; index < lines.size(); ++index) {
@@ -3259,11 +3291,20 @@ void UiMotionTest::nowPlayingFirstPlayShowsTheTitleEarly() {
             QVERIFY2(shown >= before.at(index), qPrintable(where));
             before[index] = shown;
             if (shown > 0.0) {
-                QVERIFY2(sceneRectOf(line).bottom() <= sceneRectOf(seam).top() + 1.0
+                QVERIFY2(baselineOf(lines.at(index)) <= sceneRectOf(seam).top() + 1.0
                              && sceneRectOf(line).top() >= sceneRectOf(area).bottom(),
-                         qPrintable(QStringLiteral("line %1 from %2 to %3, the seam at %4, at %5")
-                                        .arg(index).arg(sceneRectOf(line).top()).arg(sceneRectOf(line).bottom())
+                         qPrintable(QStringLiteral("line %1 from %2, its baseline at %3, the seam at %4, at %5")
+                                        .arg(index).arg(sceneRectOf(line).top()).arg(baselineOf(lines.at(index)))
                                         .arg(sceneRectOf(seam).top()).arg(where)));
+                if (starts.at(index) < 0) {
+                    starts[index] = progress * duration;
+                    // It comes in as its baseline clears the seam, within a
+                    // frame's travel, not once its whole height has.
+                    QVERIFY2(baselineOf(lines.at(index)) >= sceneRectOf(seam).top() - 24.0,
+                             qPrintable(QStringLiteral("line %1 came in with its baseline %2 over the seam at %3")
+                                            .arg(index).arg(sceneRectOf(seam).top() - baselineOf(lines.at(index)))
+                                            .arg(where)));
+                }
             }
             if ((index == 0 && progress >= 0.4) || progress >= 0.6) {
                 QVERIFY2(shown >= 0.9, qPrintable(QStringLiteral("line %1 at %2 at %3").arg(index).arg(shown).arg(where)));
@@ -3273,6 +3314,8 @@ void UiMotionTest::nowPlayingFirstPlayShowsTheTitleEarly() {
             break;
         }
     }
+    // The title starts to come in within the move's first 60 ms.
+    QVERIFY2(starts.first() >= 0 && starts.first() <= 60.0, qPrintable(QString::number(starts.first())));
     QVERIFY(finish(growth));
 }
 
@@ -3489,11 +3532,12 @@ void UiMotionTest::nowPlayingLibrarySlidesWithTheCoversPlace_data() {
 // move (a jump of some 100 px, four rows, in the first frames of the first
 // Play reads as the library cross-fading between two places): at whole
 // opacity, one way, never more than two of its rows in a frame, and,
-// under the wide cover, over many frames, most of the way in the move's
-// first 200 ms (over 450 ms with a quarter of OutQuad it was still over
-// half of its way, some 330 px, from its place then, while the queue and
-// the plot already read as playing), and never faster than that move at
-// its peak, 1.75 times its mean speed (~1,600 px/s).
+// under the wide cover, over many frames, more than half of the way in the
+// move's first 200 ms (over 450 ms with a quarter of OutQuad it was still
+// over half of its way, some 330 px, from its place then, while the queue
+// and the plot already read as playing), and never faster than 1.2 times
+// its mean speed, some 1,250 px/s (peaking mid-way at 1.55 times it, some
+// 1,600 px/s, its rows smeared).
 void UiMotionTest::nowPlayingLibrarySlidesWithTheCoversPlace() {
     QFETCH(bool, narrow);
     QFETCH(QString, move);
@@ -3568,17 +3612,17 @@ void UiMotionTest::nowPlayingLibrarySlidesWithTheCoversPlace() {
         QVERIFY2(std::abs(travel) >= panel->width() - panel->property("idleRowHeight").toDouble() - 0.5,
                  qPrintable(QString::number(travel)));
         QVERIFY2(tops.size() >= 20, qPrintable(QString::number(tops.size())));
-        // 200 ms in, at least 60 % of the way.
-        const qsizetype at200 = qsizetype(std::ceil(200.0 / frame));
+        // 200 ms in, more than half of the way.
+        const qsizetype at200 = qsizetype(std::floor(200.0 / frame));
         QVERIFY(at200 < tops.size());
         const double done = (tops.at(at200) - tops.first()) / travel;
-        QVERIFY2(done >= 0.6, qPrintable(QStringLiteral("%1 of the way at %2 ms").arg(done).arg(at200 * frame)));
-        // Its fastest frame, in px/s, against the earlier move's peak, with
-        // a pixel's rounding.
+        QVERIFY2(done >= 0.5, qPrintable(QStringLiteral("%1 of the way at %2 ms").arg(done).arg(at200 * frame)));
+        // Its fastest frame, in px/s, against 1.2 times its mean speed,
+        // with a pixel's rounding.
         const double peak = largest * 60.0;
-        const double earlierPeak = 1.75 * std::abs(travel) / 0.45 + 60.0;
-        QVERIFY2(peak <= earlierPeak,
-                 qPrintable(QStringLiteral("%1 px/s over %2 px, against %3").arg(peak).arg(travel).arg(earlierPeak)));
+        const double meanSpeed = std::abs(travel) * 1000.0 / duration;
+        QVERIFY2(peak <= 1.2 * meanSpeed + 60.0,
+                 qPrintable(QStringLiteral("%1 px/s over %2 px, its mean %3").arg(peak).arg(travel).arg(meanSpeed)));
     }
     QVERIFY(finish(animation));
     QVERIFY(finish(handover));
@@ -3871,7 +3915,7 @@ void UiMotionTest::nowPlayingShrinksBackIntoTheCompactRow() {
         QVERIFY2(std::abs(panel->height() - grownHeight(panel, at, full)) <= 0.5, qPrintable(where));
         // The row back only as the cover goes, by the move's time.
         const double elapsed = moveTimeAt(at) * growth->property("duration").toDouble();
-        QCOMPARE(row->isVisible(), elapsed < 0.5 * units->shortDuration());
+        QCOMPARE(row->isVisible(), elapsed < 0.45 * units->shortDuration());
     }
     QVERIFY(finish(growth));
     QTRY_VERIFY(libraryFollows(panel, header));
@@ -3908,9 +3952,10 @@ void UiMotionTest::nowPlayingGoingIdleClosesWithoutATrailingBand_data() {
 // cover stays until the seam comes up to its foot and then goes up with it,
 // each line staying where it was until then; under the wide one the
 // cover's foot goes up from the first frame, the seam less the lines' room,
-// the lines with it. Each line is gone as the seam reaches it, never under
-// it, and no more than three frames, some 50 ms, show a gap between the
-// cover and the seam with no line in it, shrinking. The time is as it was.
+// the lines with it. Each line is gone as the seam reaches it (under the
+// wide cover, its baseline), never under it, and no more than three
+// frames, some 50 ms, show a gap between the cover and the seam with no
+// line in it, shrinking. The time is as it was.
 void UiMotionTest::nowPlayingGoingIdleClosesWithoutATrailingBand() {
     QFETCH(bool, narrow);
     Covers covers;
@@ -3978,7 +4023,7 @@ void UiMotionTest::nowPlayingGoingIdleClosesWithoutATrailingBand() {
             QVERIFY2(shown <= before.at(index), qPrintable(where));
             before[index] = shown;
             if (shown > 0.0) {
-                QVERIFY2(sceneRectOf(line).bottom() <= seamTop + 1.5
+                QVERIFY2((narrow ? sceneRectOf(line).bottom() : baselineOf(lines.at(index))) <= seamTop + 1.5
                              && std::abs(sceneRectOf(line).top() - (narrow ? 0.0 : band.bottom()) - tops.at(index)) <= 1.0,
                          qPrintable(QStringLiteral("line %1 from %2 to %3, the seam at %4, at %5")
                                         .arg(index).arg(sceneRectOf(line).top()).arg(sceneRectOf(line).bottom())
