@@ -12,14 +12,15 @@ import "../logic/KeyUtils.js" as KeyUtils
 // The playing track's cover, edge to edge: no inset, radius or frame. A
 // track without a cover has a stand-in in its place (with no tile for it,
 // a track change between one with a cover and one without moved the whole
-// sidebar by the cover's height): the plot's floor colour with one static
-// mark at its centre, the same for every track without a cover (a stand-in
-// of text repeated the lines under it, and without an album it was blank):
+// sidebar by the cover's height): the app icon's indigo, or in a light
+// theme a light indigo, with one static mark at its centre, the same for
+// every track without a cover (a stand-in of text repeated the lines under
+// it, and without an album it was blank):
 // the app icon's glide and its harmonics, at the icon's own aspect, at a
 // cover mark's strength rather than data's. A small tile, as the narrow
 // layout's 96 px one, has the mark of three curves, without the 4th
 // harmonic. A 1 px edge (`standInEdgeColor`) on the sides where the tile
-// meets the sidebar's view colour (`standInEdgeSides`) keeps the dark tile
+// meets the sidebar's view colour (`standInEdgeSides`) keeps the tile
 // from reading as a hole in it, and none where it meets a seam or the
 // window's edge, where it doubled them. With nothing playing
 // (`idle`) it shows only the placeholder colour: the now-playing panel
@@ -47,27 +48,20 @@ Rectangle {
     property color placeholderColor: "transparent"
     // Nothing playing: the tile shows no cover, only the placeholder.
     property bool idle: false
-    // The stand-in for a track without a cover: its colour, the plot's
-    // floor, and its 1 px edge, or transparent for none, on the sides that
+    // The stand-in for a track without a cover: its colour, the app icon's
+    // indigo in a dark theme and a light indigo in a light one, and its 1 px
+    // edge, or transparent for none, on the sides that
     // `standInEdgeSides` names, {top, right, bottom, left}.
     property color standInColor: "transparent"
     property color standInEdgeColor: "transparent"
     property var standInEdgeSides: ({ top: true, right: true, bottom: true, left: true })
-    // The mark's colours, as drawn on the floor: a cover's mark, not the
-    // plot's data. The glide in the icon's amber at the value it had at
-    // 68 %, 5.1:1, its hue and chroma kept (mixed toward the floor it read
-    // as ochre); the harmonics in its rose and magenta, a little brighter
-    // than at 68 %, the 3rd harmonic some 3.8:1 on the floor rather than
-    // 3.2, and the 2nd a step lighter between them, 4.4:1, as the icon's
-    // rose is, so the two harmonics are not one value.
-    property color standInGlideColor: "#b07a1a"
-    property color standInHarmonicColor: "#bd5872"
-    property color standInHighHarmonicColor: "#b04698"
-    // The wide mark's 4th harmonic, as the app icon draws it from 128 px: a
-    // faint violet, some 3.2:1 on the floor, the dimmest trace, below the
-    // 3rd harmonic's value (at 2.9:1, at 360 px it read as faint as the
-    // floor's grain).
-    property color standInFourthHarmonicColor: "#8049ac"
+    // The mark's colours, as drawn on that floor (UiPalette's
+    // standInGlide and the harmonics'): the glide, the 2nd and 3rd
+    // harmonics, and the wide mark's faint 4th.
+    property color standInGlideColor: "transparent"
+    property color standInHarmonicColor: "transparent"
+    property color standInHighHarmonicColor: "transparent"
+    property color standInFourthHarmonicColor: "transparent"
     // The mark's strokes, set in pixels so they weigh alike at every size
     // (drawn from one file they were 1.6 to 3.2 px). On the wide mark, a
     // trace drawn with the window's precision: the glide 5 px, 1.3 times

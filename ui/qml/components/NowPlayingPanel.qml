@@ -73,7 +73,8 @@ import "../logic/PathUtils.js" as PathUtils
 //   row comes back over the move's end. A move turned back goes
 //   on from what shows (moveFrom). With animations off, both are at once.
 // - A track without a cover keeps the cover's place, wide or narrow, with
-//   a stand-in in it (AlbumArtTile): the plot's floor colour with the app
+//   a stand-in in it (AlbumArtTile): the library's no-cover tile, the
+//   app icon's indigo or a light indigo in a light theme, with the app
 //   icon's harmonic traces (StandInMark), the same for every track and
 //   never text (an album title in it said again what the lines under it
 //   say, and left the slot blank without one). So the panel changes its
@@ -2167,15 +2168,21 @@ Item {
             coverPath: root.shownCoverPath
             // The size it loads its image at, whatever the place's size.
             coverSourceSize: Math.max(256, root.width)
-            // No cover: the stand-in, its mark on the app icon's indigo, with a
-            // 1 px edge in both themes on the sides where it meets the
-            // sidebar's view colour (standInEdgeSides), so the dark tile
-            // reads as a cover rather than a hole in the sidebar and its
-            // sides do not dissolve into a dark one (the floor is ~1.06:1
-            // on it).
-            standInColor: root.uiPalette.coverStandIn
-            standInEdgeColor: root.uiPalette.coverStandInEdge
+            // No cover: the stand-in, the library's no-cover tile, its mark
+            // on the app icon's indigo, or on a light indigo in a light
+            // theme (a near-black square outweighed the track's text in a
+            // white sidebar), with a 1 px edge in both themes on the sides
+            // where it meets the sidebar's view colour (standInEdgeSides),
+            // so the tile reads as a cover rather than a hole in the
+            // sidebar and its sides do not dissolve into it (the dark
+            // floor is ~1.06:1 on the dark view).
+            standInColor: root.uiPalette.noCoverTile
+            standInEdgeColor: root.uiPalette.standInEdge
             standInEdgeSides: root.standInEdgeSides
+            standInGlideColor: root.uiPalette.standInGlide
+            standInHarmonicColor: root.uiPalette.standInHarmonic
+            standInHighHarmonicColor: root.uiPalette.standInHighHarmonic
+            standInFourthHarmonicColor: root.uiPalette.standInFourthHarmonic
             // Nothing playing: the placeholder, on the sidebar.
             placeholderColor: root.placeholderColor
             hoverVeilColor: root.uiPalette.hover

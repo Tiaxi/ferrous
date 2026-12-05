@@ -526,22 +526,46 @@ QtObject {
     // darks) and well under the seam's lit edge (2.6:1), so the lanes'
     // boundary still outranks them.
     readonly property color plotRestLine: ColorUtils.drawnOver(Qt.rgba(1, 1, 1, 0.13), root.plotRestFloor)
-    // The stand-in for a track without a cover: the app icon's deep indigo,
-    // the same in both themes, as the now-playing panel's stand-in and the
-    // dark theme's no-cover tile.
+    // The app icon's deep indigo: the ground of the plot at rest
+    // (plotRestFloor), the same in both themes, and in a dark theme of the
+    // stand-ins for a missing cover (noCoverTile).
     readonly property color coverStandIn: "#14062e"
-    // A 1 px edge around a stand-in tile, as the now-playing stand-in's in
-    // a light theme and the library's no-art thumbnail's: lighter than the
-    // tile, towards the app icon's rim, as the icon's tile has one, so it
-    // reads as a cover rather than a hole.
+    // A 1 px edge around the library's and the search's no-art thumbnail
+    // in a dark theme: lighter than the tile, towards the app icon's rim,
+    // as the icon's tile has one, so it reads as a cover rather than a
+    // hole.
     readonly property color coverStandInEdge: ColorUtils.mixColor(root.coverStandIn, Qt.color("#6a4ad0"), 0.45)
-    // The no-cover tile of the library and the search (NoCoverTile): the
-    // stand-in with that edge in a dark theme. In a light one a light indigo
-    // tile with a darker indigo rim and mark (no-art-mark-light.svg, 6.5:1
-    // on it), so a run of albums without covers is no column of
-    // near-black squares down a white list.
+    // The stand-in for a missing cover, the now-playing panel's at any
+    // size and the no-cover tile of the library and the search
+    // (NoCoverTile): the icon's indigo in a dark theme. In a
+    // light one a light indigo tile with a darker indigo rim (a near-black
+    // square was the heaviest mass of a white sidebar, over the track's
+    // own text, and a run of albums without covers a column of them down a
+    // white list); the library's mark on it is a darker indigo
+    // (no-art-mark-light.svg, 6.5:1).
     readonly property color noCoverTile: root.themeIsDark ? root.coverStandIn : "#ebe7f4"
     readonly property color noCoverTileEdge: root.themeIsDark ? root.coverStandInEdge : "#c9c2dc"
+    // The now-playing stand-in's 1 px edge where it meets the view: in a
+    // dark theme the plot's muted seam violet (#382d50, 1.43:1 on the
+    // view), its chroma under half the thumbnail's (#3b2577, 1.48:1),
+    // which at 360 px read as a saturated violet fringe, a frame on one
+    // side; in a light one the light tile's rim.
+    readonly property color standInEdge: root.themeIsDark ? root.spectrogramPlot.plotLaneSeam : root.noCoverTileEdge
+    // The now-playing stand-in's mark (AlbumArtTile), as drawn on that
+    // tile: a cover's mark, not the plot's data, one ladder of contrast in
+    // both themes. The glide in the icon's amber, its hue and chroma kept,
+    // 5.1:1 (on the dark tile its value as at 68 %; mixed toward the floor
+    // it read as ochre); the harmonics in its rose and magenta, the 3rd
+    // some 3.8:1 and the 2nd a step lighter between them, 4.4:1, as the
+    // icon's rose is, so the two harmonics are not one value; the wide
+    // mark's 4th, as the icon draws it from 128 px, a faint violet, 3.2:1,
+    // the dimmest trace (at 2.9:1, at 360 px it read as faint as the
+    // floor's grain). In a light theme the same hues darkened to the same
+    // ratios on the light tile.
+    readonly property color standInGlide: root.themeIsDark ? "#b07a1a" : "#7c5b1b"
+    readonly property color standInHarmonic: root.themeIsDark ? "#bd5872" : "#a74e64"
+    readonly property color standInHighHarmonic: root.themeIsDark ? "#b04698" : "#b9499f"
+    readonly property color standInFourthHarmonic: root.themeIsDark ? "#8049ac" : "#a75fe0"
     // The seam between the lanes while no track is loaded: a cut, the
     // plot's deep violet under the indigo ground (1.05:1 on it), as the
     // level meter's seams are (a lighter seam, #372b4d at 1.47:1, read as
