@@ -42,17 +42,19 @@ import "../logic/KeyUtils.js" as KeyUtils
 //   before any listening too.
 // - Not scrobbled: once playback has stopped, by the end of the queue or
 //   a stop, after a play that ended before its scrobble point. The glyph
-//   in the tertiary colour, and the trough empty, its frame quieter than
-//   listening's, with a short upright mark in the tertiary colour across
-//   it at the share of the scrobble point the play reached; the tooltip
-//   says it was not scrobbled and how far the play got. So it differs from
-//   scrobbled, the glyph alone, by shape (by its tint alone, the two looked
-//   alike at 1x), and from listening by shape too: nothing fills the
-//   trough, so it never reads as progress going on (held as a quieter
-//   fill, it read as listening at a glance). A short play is
-//   routine, so it has no words: words in the slot always mean scrobbles
-//   waiting or a failure ("Not scrobbled" read as a problem with Last.fm).
-//   A seek never decides it: the countdown goes on while the track plays.
+//   in the tertiary colour, and before it, where the bar ends, a small
+//   solid square in the same ink, the shape Ferrous stops with, and no
+//   trough; the tooltip says it was not scrobbled and how far the play
+//   got. So it differs from scrobbled, the glyph alone, by shape (by its
+//   tint alone, the two looked alike at 1x), and from listening by shape
+//   too: there is no trough, so it never reads as progress going on or
+//   stopped part way (held as a quieter fill, it read as listening at a
+//   glance; as an upright mark across the empty trough at the share
+//   reached, it read as another position of the bar, or as a fader's
+//   thumb). A short play is routine, so it has no words: words in the slot
+//   always mean scrobbles waiting or a failure ("Not scrobbled" read as a
+//   problem with Last.fm). A seek never decides it: the countdown goes on
+//   while the track plays.
 // - Being sent: the bar full, from the moment the play reaches its
 //   scrobble point, while the send goes on in the background. Only then:
 //   listening stops short of full.
@@ -70,6 +72,10 @@ import "../logic/KeyUtils.js" as KeyUtils
 //   the tertiary colour and the strike over them in the text colour, in a
 //   clear casing, without the bar (in one colour the strike's clear space
 //   took so much of the letters that neither read at 1x).
+// Without words, the slot keeps the bar's room before the glyph in every
+// state, empty where there is no bar, so that its width stays as it is
+// when a play is scrobbled, ends short or is paused, and nothing beside it
+// moves.
 // - Otherwise (not eligible, skipped, signed out): nothing; nor while the
 //   playback engine has stopped or is not running, as the status bar's
 //   other track sections: the scrobbler runs in it, so what the slot
@@ -179,21 +185,18 @@ AbstractButton {
     property real roomToBarTop: 0
     // Last.fm accepted the scrobble.
     readonly property bool scrobbleAccepted: root.look === "scrobbled" && root.scrobbleState === 3
-    // The trough and the bar in it: while listening, after a play that
-    // ended short of its scrobble point, and while the scrobble is being
-    // sent.
+    // The trough and the bar in it: while listening, and while the
+    // scrobble is being sent.
     readonly property bool barShown: root.look === "listening"
-        || root.look === "notScrobbled"
         || (root.look === "scrobbled" && !root.scrobbleAccepted)
     // How much of the trough the bar fills, 0 to 1: the listening done, by
     // whole device pixels of the trough, so a long scrobble point redraws
-    // it more rarely still, and where the end mark stands once a play has
-    // ended short of its scrobble point; full once the play has reached it.
+    // it more rarely still; full once the play has reached it.
     readonly property real barProgress: {
         if (root.look === "scrobbled") {
             return root.barShown ? 1 : 0
         }
-        if ((root.look !== "listening" && root.look !== "notScrobbled") || root.thresholdSeconds <= 0) {
+        if (root.look !== "listening" || root.thresholdSeconds <= 0) {
             return 0
         }
         const steps = Math.max(1, Math.round(root.barWidth * Math.max(1, Screen.devicePixelRatio)))
@@ -201,29 +204,25 @@ AbstractButton {
     }
     // The bar and its framed trough: the status bar's progress colours,
     // the scan bar's: the fill is the glyph's ink (the trough at 20% text
-    // was 1.9:1 / 1.5:1 on the status bar). After a play that ended short,
-    // the trough's frame is the quieter one and the end mark the glyph's
-    // tertiary ink.
+    // was 1.9:1 / 1.5:1 on the status bar).
     readonly property color barColor: root.uiPalette.statusBarFill
     readonly property color troughColor: root.uiPalette.statusBarTrough
-    readonly property color troughFrameColor: root.look === "notScrobbled"
-        ? root.uiPalette.statusBarTroughFrameQuiet : root.uiPalette.statusBarTroughFrame
-    // After a play that ended short: an upright mark across the empty
-    // trough where the play stopped, its centre at the share reached, kept
-    // inside the trough's ends. Twice the frame wide, and a frame taller
-    // than the trough at each side, so it reads as a mark on the trough
-    // rather than a fill in it.
-    readonly property bool endMarkShown: root.look === "notScrobbled"
-    readonly property int endMarkWidth: 2 * root.troughFrame
-    readonly property int endMarkX: Math.max(0, Math.min(root.troughWidth - root.endMarkWidth,
-        Math.round(root.troughFrame + root.barWidth * root.barProgress - root.endMarkWidth / 2)))
+    readonly property color troughFrameColor: root.uiPalette.statusBarTroughFrame
+    // After a play that ended short: a solid square in the glyph's tertiary
+    // ink, where the bar ends, a bar's gap before the glyph, centred on its
+    // ink. 6 px at the default font, larger with a larger one, on the ink's
+    // whole pixels: under half the ink's height, a mark beside the glyph
+    // rather than a second glyph.
+    readonly property bool stopMarkShown: root.look === "notScrobbled"
+    readonly property int stopMarkSize: {
+        const size = Math.round(root.glyphSize * 6 / 16)
+        return (root.unitHeight - size) % 2 === 0 ? size : size + 1
+    }
     // While listening, the bar is never less than a short mark from the
     // left, so that listening that has just started reads apart from a
     // scrobble, which has no bar (at 0% it was the trough alone); and it
     // stops as short a mark before the trough's end, so that only a decided
     // scrobble fills it (the last of the listening looked like sending).
-    // After a play that ended short, there is no bar: the end mark stands
-    // for the share reached.
     readonly property int minimumBarLength: Math.max(3, Math.round(root.glyphSize * 3 / 16))
     readonly property real barLength: {
         if (root.look === "listening") {
@@ -439,9 +438,8 @@ AbstractButton {
         Row {
             id: slotRow
             height: parent.height
-            // The words and the bar never show together.
-            spacing: root.labelText.length > 0 ? Kirigami.Units.largeSpacing
-                : (root.barShown ? root.barGap : 0)
+            // The words and the bar's room never show together.
+            spacing: root.labelText.length > 0 ? Kirigami.Units.largeSpacing : root.barGap
 
             Label {
                 id: slotLabel
@@ -458,37 +456,48 @@ AbstractButton {
                 Accessible.ignored: true
             }
 
-            // The whole the listening is a share of, centred on the
-            // glyph's ink: framed, the view inside.
-            Rectangle {
-                objectName: "scrobbleIndicatorTrough"
-                y: glyphBox.y + root.barY
+            // The bar's room, before the glyph whenever there are no words,
+            // so the slot keeps one width.
+            Item {
+                id: barRoom
+                objectName: "scrobbleIndicatorBarRoom"
+                visible: root.labelText.length === 0
                 width: root.troughWidth
-                height: root.troughHeight
-                visible: root.barShown
-                color: root.troughColor
-                border.width: root.troughFrame
-                border.color: root.troughFrameColor
+                height: glyphBox.height
 
-                // The listening done, from the left, inside the frame.
+                // The whole the listening is a share of, centred on the
+                // glyph's ink: framed, the view inside.
                 Rectangle {
-                    objectName: "scrobbleIndicatorBar"
-                    x: root.troughFrame
-                    y: root.troughFrame
-                    width: root.barLength
-                    height: root.barHeight
-                    visible: width > 0
-                    color: root.barColor
+                    objectName: "scrobbleIndicatorTrough"
+                    y: glyphBox.y + root.barY
+                    width: root.troughWidth
+                    height: root.troughHeight
+                    visible: root.barShown
+                    color: root.troughColor
+                    border.width: root.troughFrame
+                    border.color: root.troughFrameColor
+
+                    // The listening done, from the left, inside the frame.
+                    Rectangle {
+                        objectName: "scrobbleIndicatorBar"
+                        x: root.troughFrame
+                        y: root.troughFrame
+                        width: root.barLength
+                        height: root.barHeight
+                        visible: width > 0
+                        color: root.barColor
+                    }
                 }
 
-                // Where a play that ended short stopped.
+                // A play that ended short: the stop square, where the bar
+                // ends, centred on the glyph's ink.
                 Rectangle {
-                    objectName: "scrobbleIndicatorEndMark"
-                    x: root.endMarkX
-                    y: -root.troughFrame
-                    width: root.endMarkWidth
-                    height: root.troughHeight + 2 * root.troughFrame
-                    visible: root.endMarkShown
+                    objectName: "scrobbleIndicatorStopMark"
+                    x: barRoom.width - width
+                    y: glyphBox.y + root.inkTop + (root.unitHeight - height) / 2
+                    width: root.stopMarkSize
+                    height: root.stopMarkSize
+                    visible: root.stopMarkShown
                     color: root.uiPalette.textTertiary
                 }
             }

@@ -629,8 +629,8 @@ private slots:
     void lastFmSlotShowsEachState();
     void lastFmSlotCountsTheTimeLeftFromTheListenedTime();
     void lastFmSlotHidesWithTheTrackSectionsWhileTheEngineIsDown();
-    void lastFmNotScrobbledMarksTheShareOnAnEmptyTrough_data();
-    void lastFmNotScrobbledMarksTheShareOnAnEmptyTrough();
+    void lastFmNotScrobbledShowsAStopSquare_data();
+    void lastFmNotScrobbledShowsAStopSquare();
     void lastFmSlotPausedLooksStruckThrough_data();
     void lastFmSlotPausedLooksStruckThrough();
     void lastFmPausedKeepsBothLettersAndTheStrike_data();
@@ -5094,19 +5094,17 @@ void TransportStatusTest::lastFmSlotShowsEachState() {
     bridge->setProperty("lastFmScrobbleThresholdMs", 115000);
 
     // Once playback has stopped after a play that ended before its
-    // scrobble point: the glyph, quieter, without words, the trough empty
-    // with the end mark at the share the play reached, and the tooltip
-    // says it was not scrobbled and how far the play got.
+    // scrobble point: the glyph, quieter, without words, the stop square
+    // before it and no trough, and the tooltip says it was not scrobbled
+    // and how far the play got.
     bridge->setProperty("lastFmScrobbleState", 6);
     bridge->setProperty("lastFmScrobbleIneligibility", 3);
     QTRY_COMPARE(slot->property("look").toString(), QStringLiteral("notScrobbled"));
     QVERIFY(slot->isVisible());
     QVERIFY(!label->isVisible());
-    QVERIFY(trough->isVisible() && !bar->isVisible());
-    QCOMPARE(trough->size(), QSizeF(28, 5));
-    QQuickItem *endMark = harness.item(QStringLiteral("scrobbleIndicatorEndMark"));
-    QVERIFY(endMark && endMark->isVisible());
-    QCOMPARE(endMark->x(), 1 + std::floor(77.0 / 115.0 * 26) - 1);
+    QVERIFY(!trough->isVisible() && !bar->isVisible());
+    QQuickItem *stopMark = harness.item(QStringLiteral("scrobbleIndicatorStopMark"));
+    QVERIFY(stopMark && stopMark->isVisible());
     QVERIFY(glyph->property("source").toString().endsWith(QStringLiteral("/lastfm.svg")));
     QVERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("textTertiary")));
     QCOMPARE(toolTipText(slot),
@@ -5209,52 +5207,96 @@ void TransportStatusTest::lastFmSlotShowsEachState() {
 // either way and a pause leave it, and only a new play, whose count starts
 // from zero, starts it over. The bar and the tooltip move by whole seconds
 // of listening, and not at all while the count holds.
-void TransportStatusTest::lastFmNotScrobbledMarksTheShareOnAnEmptyTrough_data() {
-    addThemeRows();
+void TransportStatusTest::lastFmNotScrobbledShowsAStopSquare_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("breeze dark, 10 pt") << true << 10.0;
+    QTest::newRow("breeze light, 10 pt") << false << 10.0;
+    QTest::newRow("breeze dark, 24 pt") << true << 24.0;
+    QTest::newRow("breeze light, 24 pt") << false << 24.0;
 }
 
 // A play that ended short, routine, is the slot's quietest state: the
 // glyph in the tertiary text with no words ("Not scrobbled" beside it read
 // as a problem with Last.fm, and looked like "3 scrobbles waiting
-// (offline)"), and beside it the trough, empty, in a frame quieter than
-// listening's, with an upright end mark in the glyph's tertiary ink at the
-// share of the scrobble point the play reached. So it differs from
-// scrobbled, the glyph alone, by shape (the glyph alone in either tint,
-// the two looked alike at 1x), and from listening by shape as well: held
-// as a quieter fill, it read as listening going on. Words in the slot mean
-// scrobbles waiting, in the secondary text, or a failure, a step louder in
-// the text colour. The glyph and the mark stay readable.
-void TransportStatusTest::lastFmNotScrobbledMarksTheShareOnAnEmptyTrough() {
+// (offline)"), and before it, where the bar ends, a small solid square in
+// the same ink, Ferrous's stopped shape, with no trough. So it differs
+// from scrobbled, the glyph alone, by shape (the glyph alone in either
+// tint, the two looked alike at 1x), and from listening at 0 % or half by
+// shape as well: nothing in it is a trough or a position on one (an
+// upright mark across the empty trough at the share reached read as
+// another position of the bar, and as a fader's thumb). The slot keeps
+// one width in every state without words, so nothing beside it moves.
+// Words in the slot mean scrobbles waiting, in the secondary text, or a
+// failure, a step louder in the text colour. The glyph and the square
+// stay readable.
+void TransportStatusTest::lastFmNotScrobbledShowsAStopSquare() {
     QFETCH(bool, dark);
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
     Harness harness;
     QVERIFY2(harness.load(breeze(dark)), qPrintable(harness.error));
+    QCOMPARE(harness.tokens->property("basePointSize").toReal(), pointSize);
     QQuickItem *slot = harness.item(QStringLiteral("scrobbleIndicator"));
+    QQuickItem *box = harness.item(QStringLiteral("scrobbleIndicatorBox"));
     QQuickItem *glyph = harness.item(QStringLiteral("scrobbleIndicatorGlyph"));
     QQuickItem *label = harness.item(QStringLiteral("scrobbleIndicatorLabel"));
     QQuickItem *bar = harness.item(QStringLiteral("scrobbleIndicatorBar"));
     QQuickItem *trough = harness.item(QStringLiteral("scrobbleIndicatorTrough"));
-    QQuickItem *endMark = harness.item(QStringLiteral("scrobbleIndicatorEndMark"));
-    QVERIFY(slot && glyph && label && bar && trough && endMark);
+    QQuickItem *stopMark = harness.item(QStringLiteral("scrobbleIndicatorStopMark"));
+    QVERIFY(slot && box && glyph && label && bar && trough && stopMark);
     QObject *bridge = harness.bridge;
     const QColor chrome = harness.token("chrome");
     const auto colours = [&]() {
         return std::pair{label->property("color").value<QColor>(), glyph->property("color").value<QColor>()};
     };
+    const int glyphSize = std::max(16, static_cast<int>(std::lround(16 * pointSize / 10)));
+    const int troughWidth = std::max(28, static_cast<int>(std::lround(28 * pointSize / 10)));
+    const int gap = std::max(6, static_cast<int>(std::lround(6 * pointSize / 10)));
+    QCOMPARE(box->width(), glyphSize);
 
-    // Listening at a quarter, for the frame it has.
+    // What the slot draws before the glyph, in its bar's room, as drawn:
+    // the part that differs from the status bar there.
+    const auto inkBeforeGlyph = [&]() {
+        qreal scale = 1.0;
+        const QImage image = grabbed(harness.window, &scale);
+        const QRectF room(sceneRect(box).left() - gap - troughWidth, sceneRect(box).top(), troughWidth,
+                          sceneRect(box).height());
+        QRectF ink;
+        for (qreal y = room.top() + 0.5; y < room.bottom(); ++y) {
+            for (qreal x = room.left() + 0.5; x < room.right(); ++x) {
+                if (channelDistance(pixelAt(image, QPointF(x, y), scale), chrome) > 24) {
+                    ink = ink.united(QRectF(std::floor(x), std::floor(y), 1, 1));
+                }
+            }
+        }
+        return ink;
+    };
+
+    // Listening at 0 % and at half, sending and scrobbled, for the width
+    // and for the shapes they draw.
     bridge->setProperty("lastFmScrobbleThresholdMs", 120000);
-    bridge->setProperty("lastFmScrobbleListenedMs", 30000);
+    bridge->setProperty("lastFmScrobbleListenedMs", 0);
     bridge->setProperty("lastFmScrobbleState", 1);
     QTRY_COMPARE(slot->property("look").toString(), QStringLiteral("listening"));
     QTRY_VERIFY(slot->isVisible());
-    QVERIFY(bar->isVisible() && !endMark->isVisible());
-    const QColor listeningFrame = evaluateOn(trough, QStringLiteral("border.color")).value<QColor>();
-    QVERIFY(sameColor(listeningFrame, harness.token("statusBarTroughFrame")));
-
-    bridge->setProperty("lastFmScrobbleState", 3);
+    QTRY_VERIFY(trough->isVisible() && bar->isVisible());
+    const qreal width = slot->width();
+    const QRectF listeningAtStart = inkBeforeGlyph();
+    // The trough's whole length, in its frame.
+    QCOMPARE(listeningAtStart.width(), troughWidth);
+    bridge->setProperty("lastFmScrobbleListenedMs", 60000);
+    QTRY_VERIFY(bar->width() > troughWidth / 3.0);
+    QCOMPARE(slot->width(), width);
+    QCOMPARE(inkBeforeGlyph().width(), troughWidth);
+    bridge->setProperty("lastFmScrobbleState", 2);
     QTRY_COMPARE(slot->property("look").toString(), QStringLiteral("scrobbled"));
-    QVERIFY(!trough->isVisible());
-    const qreal scrobbledWidth = slot->width();
+    QCOMPARE(slot->width(), width);
+    bridge->setProperty("lastFmScrobbleState", 3);
+    QTRY_VERIFY(!trough->isVisible());
+    QCOMPARE(slot->width(), width);
+    QVERIFY(inkBeforeGlyph().isEmpty());
+    bridge->setProperty("lastFmScrobbleListenedMs", 30000);
 
     bridge->setProperty("lastFmScrobbleIneligibility", 3);
     bridge->setProperty("lastFmScrobbleState", 6);
@@ -5262,73 +5304,59 @@ void TransportStatusTest::lastFmNotScrobbledMarksTheShareOnAnEmptyTrough() {
     QVERIFY(slot->isVisible());
     QVERIFY(!label->isVisible());
     QCOMPARE(label->property("text").toString(), QString());
-    // The trough and its 6 px gap beside the glyph that a scrobble lacks,
-    // with nothing filling it.
-    QVERIFY(trough->isVisible());
-    QCOMPARE(trough->size(), QSizeF(28, 5));
-    QTRY_COMPARE(slot->width(), scrobbledWidth + 28 + 6);
-    QVERIFY(!bar->isVisible());
-    // The mark: 2 px wide and 1 px past the trough at the top and the
-    // bottom, centred on a quarter of the 26 px inside the frame, by whole
-    // pixels (6 of them).
-    QVERIFY(endMark->isVisible());
-    QCOMPARE(endMark->size(), QSizeF(2, 7));
-    QCOMPARE(endMark->position(), QPointF(1 + 6 - 1, -1));
+    // The slot's width, as in every state without words.
+    QCOMPARE(slot->width(), width);
+    // No trough and no bar: a solid square, 6 px at 10 pt, larger with
+    // the font, the bar's gap before the glyph, centred on its ink, on
+    // whole pixels.
+    QVERIFY(!trough->isVisible() && !bar->isVisible());
+    QVERIFY(stopMark->isVisible());
+    const QRectF square = sceneRect(stopMark);
+    const QRectF glyphBox = sceneRect(box);
+    QCOMPARE(square.width(), square.height());
+    QVERIFY2(square.width() >= 6 && square.width() <= 0.45 * glyphSize, qPrintable(describeRect(square)));
+    QCOMPARE(glyphBox.left() - square.right(), gap);
+    const int inkTop = static_cast<int>(std::lround(glyphSize * 3.0 / 16));
+    const int inkBottom = static_cast<int>(std::lround(glyphSize * 13.0 / 16));
+    QCOMPARE(square.top() - glyphBox.top() - inkTop, glyphBox.top() + inkBottom - square.bottom());
+    QCOMPARE(square.top(), std::round(square.top()));
     const QColor shortGlyph = colours().second;
-    const QColor markColor = endMark->property("color").value<QColor>();
-    const QColor troughColor = trough->property("color").value<QColor>();
-    const QColor quietFrame = evaluateOn(trough, QStringLiteral("border.color")).value<QColor>();
+    const QColor squareColor = stopMark->property("color").value<QColor>();
     QVERIFY(sameColor(shortGlyph, harness.token("textTertiary")));
-    QVERIFY(sameColor(markColor, shortGlyph));
-    QVERIFY(sameColor(quietFrame, harness.token("statusBarTroughFrameQuiet")));
-    QVERIFY2(contrastRatio(shortGlyph, chrome) >= 4.5,
-             qPrintable(describeContrast(QStringLiteral("not scrobbled"), shortGlyph, chrome)));
-    QVERIFY2(contrastRatio(markColor, troughColor) >= 4.5 && contrastRatio(markColor, chrome) >= 4.5,
-             qPrintable(describeContrast(QStringLiteral("not scrobbled mark"), markColor, troughColor)));
-    // The frame a step quieter than listening's, still a shape of its own
-    // on the status bar, and the mark well over it.
-    const QString frames = describeContrast(QStringLiteral("quiet frame"), quietFrame, chrome)
-        + describeContrast(QStringLiteral(", listening's"), listeningFrame, chrome);
-    QVERIFY2(contrastRatio(quietFrame, chrome) >= 2.0, qPrintable(frames));
-    QVERIFY2(contrastRatio(quietFrame, chrome) * 1.3 < contrastRatio(listeningFrame, chrome), qPrintable(frames));
-    QVERIFY2(contrastRatio(markColor, chrome) > 2 * contrastRatio(quietFrame, chrome), qPrintable(frames));
-    QCOMPARE(toolTipText(slot),
-             QStringLiteral("Last.fm: not scrobbled. The play ended after 0:30 of the 2:00 of listening it "
-                            "needed."));
-
-    // As drawn: the trough's inside is the view on either side of the
-    // mark, and the mark crosses the frame.
+    QVERIFY(sameColor(squareColor, shortGlyph));
+    QVERIFY2(contrastRatio(squareColor, chrome) >= 4.5,
+             qPrintable(describeContrast(QStringLiteral("not scrobbled"), squareColor, chrome)));
+    // As drawn, the square alone before the glyph, solid: nothing of a
+    // trough, a bar or a mark across one, unlike listening at any share.
+    const QRectF ink = inkBeforeGlyph();
+    QCOMPARE(ink, square);
     qreal scale = 1.0;
     const QImage image = grabbed(harness.window, &scale);
-    const QRectF troughRect = sceneRect(trough);
-    const QRectF markRect = sceneRect(endMark);
-    const qreal middle = troughRect.center().y();
-    for (const qreal x : {troughRect.left() + 2.5, markRect.left() - 1.5, markRect.right() + 1.5,
-                          troughRect.right() - 2.5}) {
-        QVERIFY2(channelDistance(pixelAt(image, QPointF(x, middle), scale), troughColor) <= 2,
-                 qPrintable(QStringLiteral("empty at %1").arg(x)));
-    }
-    for (const qreal y : {markRect.top() + 0.5, middle, markRect.bottom() - 0.5}) {
-        QVERIFY2(channelDistance(pixelAt(image, QPointF(markRect.center().x(), y), scale), markColor) <= 2,
-                 qPrintable(QStringLiteral("mark at %1").arg(y)));
-    }
-
-    // At the trough's ends the mark stays inside it: 0 s over its left
-    // frame, 119 s on the last whole pixel inside, short of the right
-    // frame.
-    bridge->setProperty("lastFmScrobbleListenedMs", 0);
-    QTRY_COMPARE(endMark->x(), 0.0);
-    QVERIFY(!bar->isVisible());
+    QVERIFY2(channelDistance(pixelAt(image, square.center(), scale), squareColor) <= 2,
+             qPrintable(pixelAt(image, square.center(), scale).name()));
+    QVERIFY(ink.width() < listeningAtStart.width() / 3);
+    // How far the play got is the tooltip's alone.
     bridge->setProperty("lastFmScrobbleListenedMs", 119000);
-    QTRY_COMPARE(endMark->x(), 1 + std::floor(119.0 / 120.0 * 26) - 1);
-    QVERIFY(!bar->isVisible());
+    QCOMPARE(sceneRect(stopMark), square);
+    QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm: not scrobbled. The play ended after 1:59 of the 2:00 "
+                                               "of listening it needed."));
     bridge->setProperty("lastFmScrobbleListenedMs", 30000);
+    QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm: not scrobbled. The play ended after 0:30 of the 2:00 "
+                                               "of listening it needed."));
+
+    // Paused: the struck glyph, in the same width.
+    bridge->setProperty("lastFmScrobblingPaused", true);
+    QTRY_COMPARE(slot->property("look").toString(), QStringLiteral("paused"));
+    QVERIFY(!stopMark->isVisible());
+    QCOMPARE(slot->width(), width);
+    bridge->setProperty("lastFmScrobblingPaused", false);
 
     bridge->setProperty("lastFmScrobbleIneligibility", 0);
     bridge->setProperty("lastFmScrobbleState", 5);
     bridge->setProperty("lastFmPendingScrobbleCount", 3);
     QTRY_COMPARE(label->property("text").toString(), QStringLiteral("3 scrobbles waiting (offline)"));
     QVERIFY(label->isVisible());
+    QVERIFY(!stopMark->isVisible());
     const auto [waitingLabel, waitingGlyph] = colours();
     QVERIFY(sameColor(waitingLabel, harness.token("textSecondary")));
     QVERIFY(sameColor(waitingLabel, waitingGlyph));
@@ -5663,6 +5691,9 @@ void TransportStatusTest::lastFmSlotBarFillsItsTrough() {
         }
         return result;
     };
+    // In its place at the status bar's right end, once the bar has laid
+    // it out: the trough is always 6 px before the glyph.
+    QTRY_VERIFY(sceneRect(slot).left() > harness.window->width() / 2.0);
     QTRY_COMPARE(sceneRect(box).left() - sceneRect(troughItem).right(), 6.0);
     const QRectF place = sceneRect(troughItem);
     QCOMPARE(place.size(), QSizeF(28, 5));
@@ -5765,6 +5796,9 @@ void TransportStatusTest::lastFmSlotSendingAndScrobbledLookApart() {
     harness.bridge->setProperty("lastFmScrobbleListenedMs", 105000);
     harness.bridge->setProperty("lastFmScrobbleState", 1);
     QTRY_VERIFY(slot->isVisible() && bar->isVisible());
+    // In its place at the status bar's right end, once the bar has laid
+    // it out: the trough is always 6 px before the glyph.
+    QTRY_VERIFY(sceneRect(slot).left() > harness.window->width() / 2.0);
     QTRY_COMPARE(sceneRect(box).left() - sceneRect(troughItem).right(), 6.0);
     place = sceneRect(troughItem);
     Drawn listening;
@@ -5920,7 +5954,8 @@ void TransportStatusTest::lastFmGlyphIsCentredOnItsBlock() {
     QCOMPARE(fill->width(), std::floor((length - 2 * frame) / 2.0));
     QCOMPARE(sceneRect(fill).topLeft(), sceneRect(bar).topLeft() + QPointF(frame, frame));
 
-    // Scrobbled: the glyph alone, centred, where it was.
+    // Scrobbled: the glyph alone, where it was, in the slot as it was,
+    // the bar's room kept empty before it.
     slot->setFocus(false);
     harness.bridge->setProperty("lastFmScrobbleState", 3);
     QTRY_VERIFY(!bar->isVisible());
@@ -5929,7 +5964,7 @@ void TransportStatusTest::lastFmGlyphIsCentredOnItsBlock() {
     const QRectF aloneSlot = sceneRect(slot);
     const QString alone = describeRect(scrobbled.ink) + QStringLiteral(" in ") + describeRect(aloneSlot);
     QVERIFY2(std::abs(scrobbled.ink.center().y() - aloneSlot.center().y()) <= 0.5, qPrintable(alone));
-    QVERIFY2(std::abs(scrobbled.ink.center().x() - aloneSlot.center().x()) <= 0.5, qPrintable(alone));
+    QCOMPARE(aloneSlot, slotRect);
     QCOMPARE(scrobbled.ink, listening.ink);
 }
 
