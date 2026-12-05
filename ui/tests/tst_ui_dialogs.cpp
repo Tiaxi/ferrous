@@ -834,6 +834,7 @@ private slots:
     void editTagsFileNameKeepsItsEndAtLargeFonts();
     void editTagsDownBarStartsUnderTheHeader_data();
     void editTagsDownBarStartsUnderTheHeader();
+    void editTagsRowsLeaveTheDownBarItsLane();
     void editTagsKeysShowTheLastRowWhole_data();
     void editTagsKeysShowTheLastRowWhole();
     void editTagsSetsChangedValuesInDemiBold_data();
@@ -8980,6 +8981,62 @@ void UiDialogsTest::editTagsDownBarStartsUnderTheHeader() {
     QTest::keyClick(tags, Qt::Key_End);
     QTRY_VERIFY(!layoutPendingUnder(table));
     QTRY_VERIFY(std::abs(down->property("position").toReal() + down->property("size").toReal() - 1.0) < 0.01);
+    QVERIFY(closeTagEditor(main));
+}
+
+// Where the table scrolls down but not sideways, the vertical bar lies over
+// the rows' right end: the text of the last column keeps clear of it, and
+// the selection, hover and focus ring end at its lane, as in the library
+// and the queue (the last column's text met the bar, and the selection ran
+// under it).
+void UiDialogsTest::editTagsRowsLeaveTheDownBarItsLane() {
+    const ScopedNotoSans font(10);
+    DialogsWindow main(1600, 1000);
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch());
+    QVERIFY(tags != nullptr);
+    tags->resize(1600, tags->height());
+    QTRY_COMPARE(tags->contentItem()->width(), 1600.0);
+    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
+    QVERIFY(table != nullptr);
+    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
+    QVERIFY(dialog != nullptr);
+    for (int i = 0; i < retitledBatch().size(); ++i) {
+        main.editor.setCell(i, QStringLiteral("title"), retitledBatch().at(i).second);
+    }
+    main.editor.selectAllRows();
+    main.editor.notifyRowMutation();
+    QTRY_VERIFY(!layoutPendingUnder(table));
+    auto *down = qvariant_cast<QQuickItem *>(evaluate(table, QStringLiteral("ScrollBar.vertical")));
+    QVERIFY(down != nullptr);
+    QTRY_VERIFY(down->isVisible() && down->property("size").toReal() < 1.0);
+    QVERIFY(!dialog->property("tableScrolls").toBool());
+    const qreal barLeft = sceneRect(down).left();
+    QVERIFY2(barLeft < sceneRect(table).right() - 1, qPrintable(describeItem(down)));
+
+    const QList<QQuickItem *> backgrounds = itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRowBackground"));
+    QVERIFY(!backgrounds.isEmpty());
+    for (QQuickItem *background : backgrounds) {
+        if (!background->isVisible()) {
+            continue;
+        }
+        QVERIFY2(background->property("selected").toBool(), qPrintable(describeItem(background)));
+        QVERIFY2(sceneRect(background).right() <= barLeft + 0.5, qPrintable(describeItem(background)));
+    }
+    // The column that ends at the view's edge, the last, keeps its text
+    // clear of the bar.
+    const QString edgeKey = dialog->property("scrollBarEdgeKey").toString();
+    const qreal inset = dialog->property("tableInset").toReal();
+    QQuickItem *edgeColumn = named(tags, QStringLiteral("tagEditorColumn_") + edgeKey);
+    QVERIFY2(edgeColumn != nullptr, qPrintable(edgeKey));
+    QVERIFY2(std::abs(sceneRect(edgeColumn).right() - (sceneRect(table).right() - inset)) <= 1.0,
+             qPrintable(describeItem(edgeColumn)));
+    const QList<QQuickItem *> edgeCells = itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_") + edgeKey);
+    QVERIFY(!edgeCells.isEmpty());
+    for (QQuickItem *cell : edgeCells) {
+        QVERIFY2(sceneRect(cell).right() - cell->property("rightPadding").toReal() <= barLeft + 0.5,
+                 qPrintable(describeItem(cell)));
+    }
     QVERIFY(closeTagEditor(main));
 }
 
