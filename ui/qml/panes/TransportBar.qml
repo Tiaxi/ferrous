@@ -238,19 +238,16 @@ ToolBar {
     // made it 82 px).
     readonly property real rowHeight: Math.max(48, root.buttonSize + 16,
         seekSlider.boxHeight + 2 * seekSlider.focusRingOutset + 6)
-    // The transport's popups have one place: a lane over the row, in the
-    // menu bar's row, borrowed while a transport popup is open. The seek
-    // bar's time box, the buttons' tooltips, Mute's and the volume's open
-    // there, so the band has one rail (the buttons' opened under the band,
-    // over the cover and the queue's header, and Mute's and the volume's
-    // above it). Under the bar the time box hung over the queue's header
-    // (H5) and, at a large font, the now-playing title; beside its line on
-    // the waveform it hid what the scrub reads; a lane of the band's own,
-    // empty at rest, made the band 80 px tall for its 48 px row (158 px at
-    // 24 pt). The lane ends laneRingGap clear of the seek bar's focus ring
-    // and of the buttons', and its boxes are a line of text and a little
-    // room above and below it. The lane's bottom, up from the row's centre
-    // line:
+    // The seek bar's time box has one place: a lane over the row, in the
+    // menu bar's row, borrowed while the box is open. Under the bar it hung
+    // over the queue's header (H5) and, at a large font, the now-playing
+    // title; beside its line on the waveform it hid what the scrub reads; a
+    // lane of the band's own, empty at rest, made the band 80 px tall for
+    // its 48 px row (158 px at 24 pt). The lane is the time box's alone: the
+    // other controls' tooltips open under the band. It ends laneRingGap
+    // clear of the seek bar's focus ring and of the buttons', and the box is
+    // a line of text and a little room above and below it. The lane's
+    // bottom, up from the row's centre line:
     readonly property real laneClearance: Math.max(
         seekSlider.boxHeight / 2 + seekSlider.focusRingOutset + root.laneRingGap,
         root.buttonSize / 2 + root.buttonFocusRingOutset + root.laneRingGap)
@@ -291,17 +288,16 @@ ToolBar {
         }
         return false
     }
-    // The lane holds one box at a time. The seek bar's time goes first,
-    // then the tooltip of the control the pointer is on or holds; a
-    // tooltip the keyboard's focus shows gives way to either (with the
-    // pointer resting on the bar and Next focused, Next's box stood over
-    // the time's, and its backdrop over the time).
-    readonly property Item lanePointerControl: [previousButton, playPauseButton, stopButton, nextButton,
+    // The transport shows one popup at a time. The seek bar's time goes
+    // first, then the tooltip of the control the pointer is on or holds; a
+    // tooltip the keyboard's focus shows gives way to either. None shows
+    // while the menu bar is in use.
+    readonly property Item pointerControl: [previousButton, playPauseButton, stopButton, nextButton,
         muteButton, volumeSlider].find(control => control.hovered || control.pressed) || null
-    // Whether the lane is free for the tooltip of `control`.
-    function laneFreeFor(control) {
+    // Whether the tooltip of `control` may show.
+    function toolTipFreeFor(control) {
         return !root.windowMenuActive && !seekTimeBox.shown
-            && (root.lanePointerControl === null || root.lanePointerControl === control)
+            && (root.pointerControl === null || root.pointerControl === control)
     }
     // What the band grows by, above the row, in whole pixels: nothing
     // under the menu bar, whose row holds the lane; without one, as much
@@ -320,14 +316,29 @@ ToolBar {
             : overTheRings
         return root.snapped(Math.min(overTheRings, onTheMenuRow))
     }
-    // The y of a box in the lane, `boxHeight` tall, whose parent is
-    // `rowItem`, an item of the row or of a group in it.
-    function laneY(rowItem, boxHeight) {
+    // The y of `rowItem`, an item of the row or of a group in it, in the
+    // transport's coordinates.
+    function rowItemY(rowItem) {
         let rowY = 0
         for (let item = rowItem; item && item !== root.contentItem; item = item.parent) {
             rowY += item.y
         }
-        return root.laneBottom - boxHeight - root.topPadding - rowY
+        return root.topPadding + rowY
+    }
+    // The y of a box in the lane, `boxHeight` tall, whose parent is
+    // `rowItem`.
+    function laneY(rowItem, boxHeight) {
+        return root.laneBottom - boxHeight - root.rowItemY(rowItem)
+    }
+    // How far under the seam the window draws under the band the tooltips
+    // of the buttons, Mute and the volume open: as far as the status bar's
+    // open over its seam.
+    readonly property int toolTipClearance: Kirigami.Units.smallSpacing + 2
+    // The 1 px seam under the band, the main window's.
+    readonly property int seamHeight: 1
+    // The y of a tooltip under the band, in the coordinates of `rowItem`.
+    function underBandY(rowItem) {
+        return root.height + root.seamHeight + root.toolTipClearance - root.rowItemY(rowItem)
     }
     // The band at rest is its row: under the menu's titles, the room the
     // menu bar leaves under them and the row balance by themselves.
@@ -476,8 +487,7 @@ ToolBar {
         }
     }
 
-    // The box of every tooltip in the lane, the seek bar's time box's
-    // first: the style's tooltip fill, square on the band with a 1 px edge
+    // The time box's box: the style's tooltip fill, square on the band with a 1 px edge
     // and no shadow, one style in both themes. The style's soft shadow,
     // 16 px under a box 22 px tall, spread into the gap between the box
     // and the waveform (light), and its edge, measured against the box's
@@ -518,28 +528,26 @@ ToolBar {
         border.color: root.laneBoxEdge
     }
 
-    // The popups of the lane.
-    readonly property var lanePopups: [seekTimeBox, previousButton.laneToolTip, playPauseButton.laneToolTip,
-        stopButton.laneToolTip, nextButton.laneToolTip, muteToolTip, volumeToolTip]
-    // Whether a box of the lane is drawn, fading out included. The box of
-    // the control the pointer goes on to then opens at once, the lane
-    // passing from one to the other as the pointer moves along the row:
-    // with the tooltip's delay between them, the lane stood empty for most
-    // of a second at each button, and the menu's titles came back in
-    // between.
-    readonly property bool laneWarm: root.lanePopups.some(popup => popup.background.visible)
+    // The transport's popups: the time box and the other controls'
+    // tooltips.
+    readonly property var transportPopups: [seekTimeBox, previousButton.toolTip, playPauseButton.toolTip,
+        stopButton.toolTip, nextButton.toolTip, muteToolTip, volumeToolTip]
+    // Whether one of them is drawn, fading out included. The one of the
+    // control the pointer goes on to then opens at once, passing from one
+    // to the next as the pointer moves along the row: with the tooltip's
+    // delay between them, none showed for most of a second at each button.
+    readonly property bool popupsWarm: root.transportPopups.some(popup => popup.background.visible)
 
-    // Over the menu bar's row, while a box of the lane covers or comes
+    // Over the menu bar's row, while the time box covers or comes
     // within laneBackdropReach of a menu title, all of the titles go under
     // a backdrop in the menu bar's colour, together: with only the titles
     // near the box hidden, the others stood beside it ("File [Next ·
     // Ctrl+Right] Settings Help") and dropped out one at a time as the box
     // went along the bar, and with part of one hidden, a fragment of a
-    // word joined the box ("Edit[Next · Ctrl+Right]k"). The lane has one
-    // backdrop, which stays while one box takes over from another; it
-    // comes in with the boxes, goes after them, gives way to the menu bar
-    // at once, and takes no input, so a click there opens the menu under
-    // it. Over empty chrome there is none.
+    // word joined the box ("Edit[Next · Ctrl+Right]k"). The backdrop comes
+    // in with the box, goes after it, gives way to the menu bar at once,
+    // and takes no input, so a click there opens the menu under it. Over
+    // empty chrome there is none.
     readonly property Rectangle laneBackdrop: Rectangle {
         id: laneBackdrop
         objectName: "transportLaneBackdrop"
@@ -597,10 +605,36 @@ ToolBar {
             }
         ]
     }
-    // Whether a box of the lane, shown and not on its way out, reaches a
-    // menu title.
-    readonly property bool laneBackdropHeld: root.lanePopups.some(
-        popup => popup.wanted && root.reachesMenuTitle(popup.background))
+    // Whether the time box, shown and not on its way out, reaches a menu
+    // title, or did so earlier in the gesture that still moves the seek
+    // bar: a scrub keeps the titles hidden from where the box first met
+    // them to its end (as the box crossed the last title, the titles faded
+    // back in, and out again on its way back, which drew the eye from the
+    // playhead). A hover keeps them hidden only while the box reaches them.
+    readonly property bool laneBackdropHeld: seekTimeBox.shown
+        && (root.seekBoxReachesMenuTitle || root.gestureHoldsBackdrop)
+    readonly property bool seekBoxReachesMenuTitle: seekTimeBox.shown
+        && root.reachesMenuTitle(seekTimeBox.background)
+    // Whether the box, where a gesture places it, over the playhead, reaches
+    // a title: from the playhead rather than the box as drawn, which at a
+    // gesture's start can still be over the hovering pointer.
+    readonly property bool gestureBoxReachesMenuTitle: seekSlider.adjusting
+        && root.rectReachesMenuTitle(seekSlider,
+            root.snapped(Math.max(0, Math.min(seekSlider.width - seekTimeBox.width,
+                seekSlider.playheadX + seekSlider.playheadLineWidth / 2 - seekTimeBox.width / 2))),
+            seekTimeBox.y, seekTimeBox.width, seekTimeBox.height)
+    // Whether the box has reached a title in the gesture that moves the bar
+    // now: set as it does, and cleared as the gesture ends.
+    property bool gestureHoldsBackdrop: false
+    function followGestureBackdrop() {
+        root.gestureHoldsBackdrop = seekSlider.adjusting
+            && (root.gestureHoldsBackdrop || root.gestureBoxReachesMenuTitle)
+    }
+    onGestureBoxReachesMenuTitleChanged: root.followGestureBackdrop()
+    Connections {
+        target: seekSlider
+        function onAdjustingChanged() { root.followGestureBackdrop() }
+    }
     // How near the box a title goes under the backdrop.
     readonly property int laneBackdropReach: 4
     // What the menu bar paints under its titles: its background's colour,
@@ -627,17 +661,27 @@ ToolBar {
     // of a menu title. Mapped from the places of the box in its popup, of
     // the popup and of the titles, which a binding of it then follows.
     function reachesMenuTitle(box) {
-        const bar = root.windowMenuBar
         const popupItem = box.parent
-        if (!bar || !box.visible || !popupItem || !popupItem.parent) {
+        if (!box.visible || !popupItem || !popupItem.parent) {
             return false
         }
-        const origin = popupItem.parent.mapToItem(bar, popupItem.x + box.x, popupItem.y + box.y)
+        return root.rectReachesMenuTitle(popupItem.parent, popupItem.x + box.x, popupItem.y + box.y,
+            box.width, box.height)
+    }
+    // Whether the rectangle at `x`, `y`, `width` by `height` in the
+    // coordinates of `item` covers or comes within laneBackdropReach of a
+    // menu title.
+    function rectReachesMenuTitle(item, x, y, width, height) {
+        const bar = root.windowMenuBar
+        if (!bar || !item) {
+            return false
+        }
+        const origin = item.mapToItem(bar, x, y)
         const reach = root.laneBackdropReach
         return root.menuTitles().some(title => {
             const at = title.parent.mapToItem(bar, title.x, title.y)
-            return at.x < origin.x + box.width + reach && at.x + title.width > origin.x - reach
-                && at.y < origin.y + box.height + reach && at.y + title.height > origin.y - reach
+            return at.x < origin.x + width + reach && at.x + title.width > origin.x - reach
+                && at.y < origin.y + height + reach && at.y + title.height > origin.y - reach
         })
     }
     // The menu bar's height across its titles, from the first one's left
@@ -660,14 +704,13 @@ ToolBar {
         return Qt.rect(origin.x, origin.y, right - left, bar.height)
     }
 
-    // A tooltip in the lane over the row, the menu bar's row, borrowed
-    // while it is open, of `rowItem`, an item of the row: one line, as the
-    // time box is (the style's label wrapped Mute's to two lines at a large
-    // font, past the lane's top). The lane keeps it off the window's top
-    // edge, so the popup's own margin, which would push it down onto the
-    // focus rings, is none.
-    component LaneToolTip: Components.PlainToolTip {
-        id: laneToolTip
+    // A tooltip of `rowItem`, an item of the row, the style's own, as a
+    // KDE toolbar's: under the band, centred on its control and kept in the
+    // window by the popup's margins, over the content rather than the menu
+    // bar's row (in that row, every one of them hid the menu's titles while
+    // it showed, on a hover or the keyboard's focus alike).
+    component BandToolTip: Components.PlainToolTip {
+        id: bandToolTip
         required property Item rowItem
         // Whether it is to show, as its delay begins, and to hide, as its
         // fade out begins: a popup is `visible` until it has faded out.
@@ -678,39 +721,39 @@ ToolBar {
         // Set together with the delay, which the tooltip reads as it is
         // made visible: a binding of each could see the other still
         // unchanged. The style's delay, or none on a press that shows it,
-        // or with the pointer on its control while the lane is warm, also
-        // for one the keyboard's focus shows that still waits (it waited
-        // on, and the lane stood empty). Without the pointer, the delay: in
-        // the gap between two buttons the focused volume's opened for a
-        // moment.
+        // or with the pointer on its control while the transport's popups
+        // are warm, also for one the keyboard's focus shows that still
+        // waits (it waited on, and none showed). Without the pointer, the
+        // delay: in the gap between two buttons the focused volume's opened
+        // for a moment.
         visible: false
         delay: 0
         function showOrHide() {
-            delay = (showsOnPress && rowItem.pressed) || (rowItem.hovered && root.laneWarm)
+            delay = (showsOnPress && rowItem.pressed) || (rowItem.hovered && root.popupsWarm)
                 ? 0 : Kirigami.Units.toolTipDelay
             visible = wanted
         }
         onWantedChanged: showOrHide()
         Connections {
-            target: laneToolTip.rowItem
-            function onHoveredChanged() { laneToolTip.showOrHide() }
+            target: bandToolTip.rowItem
+            function onHoveredChanged() { bandToolTip.showOrHide() }
             function onPressedChanged() {
-                if (laneToolTip.showsOnPress) {
-                    laneToolTip.showOrHide()
+                if (bandToolTip.showsOnPress) {
+                    bandToolTip.showOrHide()
                 }
             }
         }
         parent: rowItem
-        y: root.laneY(rowItem, height)
-        topMargin: 0
-        topPadding: root.laneToolTipPadding
-        bottomPadding: root.laneToolTipPadding
-        background: LaneBox {}
+        y: root.underBandY(rowItem)
+        // One line: the style's label wraps at a width of its own, which at
+        // a large font split "Stop · Ctrl+Shift+Space" after the dot.
         contentItem: Label {
+            Kirigami.Theme.colorSet: bandToolTip.Kirigami.Theme.colorSet
+            Kirigami.Theme.inherit: false
             textFormat: Text.PlainText
-            text: laneToolTip.text
-            font: laneToolTip.font
-            color: root.laneBoxText
+            text: bandToolTip.text
+            font: bandToolTip.font
+            color: Kirigami.Theme.textColor
         }
     }
 
@@ -776,14 +819,14 @@ ToolBar {
         focusPolicy: Qt.TabFocus
         Accessible.name: transportButton.label
         readonly property string toolTipText: root.actionToolTip(transportButton.label, transportButton.shortcutText)
-        // In the lane, and not while the button is held down.
-        readonly property alias laneToolTip: buttonToolTip
-        LaneToolTip {
+        // Not while the button is held down.
+        readonly property alias toolTip: buttonToolTip
+        BandToolTip {
             id: buttonToolTip
             objectName: "transportButtonToolTip"
             rowItem: transportButton
             wanted: (transportButton.hovered || transportButton.visualFocus) && !transportButton.down
-                && root.laneFreeFor(transportButton)
+                && root.toolTipFreeFor(transportButton)
             message: transportButton.toolTipText
         }
         // Space presses the focused button rather than playing or pausing;
@@ -1545,8 +1588,6 @@ ToolBar {
                 closePolicy: Popup.NoAutoClose
                 readonly property bool shown: (seekSlider.adjusting || seekSlider.hoverTimeShown)
                     && seekSlider.seekAllowed && !root.windowMenuActive
-                // As a tooltip of the lane's says it.
-                readonly property bool wanted: seekTimeBox.shown
                 // Whether the time it shows, or last showed, is the hover's
                 // rather than a gesture's: the hover line then shows, and
                 // fades out, with it.
@@ -1560,8 +1601,9 @@ ToolBar {
                 }
                 // A hover's time comes after a moment, so a pointer that
                 // crosses the bar on its way elsewhere shows none; a
-                // gesture's at once, as does a hover's while a box of the
-                // lane, this one's or a tooltip's, still fades out.
+                // gesture's at once, as does a hover's while one of the
+                // transport's popups, this box or a tooltip, still fades
+                // out.
                 readonly property int hoverDelay: 80
                 // Set together with the delay, which the tooltip reads when
                 // it is made visible: a binding of each could see the other
@@ -1569,7 +1611,7 @@ ToolBar {
                 visible: false
                 delay: 0
                 function showOrHide() {
-                    delay = seekSlider.gestureHeld() || root.laneWarm ? 0 : hoverDelay
+                    delay = seekSlider.gestureHeld() || root.popupsWarm ? 0 : hoverDelay
                     visible = shown
                 }
                 onShownChanged: showOrHide()
@@ -1774,13 +1816,13 @@ ToolBar {
             // "Mute · Ctrl+Shift+M", as the other buttons name theirs.
             readonly property string toolTipText: root.actionToolTip(muteButton.text,
                 KeyUtils.shownShortcut(root.muteAction))
-            // In the lane, as the other buttons' are, not while held down.
-            LaneToolTip {
+            // As the other buttons' are, not while held down.
+            BandToolTip {
                 id: muteToolTip
                 objectName: "transportButtonToolTip"
                 rowItem: muteButton
                 wanted: (muteButton.hovered || muteButton.visualFocus) && !muteButton.down
-                    && root.laneFreeFor(muteButton)
+                    && root.toolTipFreeFor(muteButton)
                 message: muteButton.toolTipText
             }
             focusPolicy: Qt.TabFocus
@@ -1858,7 +1900,7 @@ ToolBar {
             // ends left at the volume it had ("Volume 100%" with the thumb
             // at 40%). A press shows it at once, a hover's still waiting
             // too.
-            LaneToolTip {
+            BandToolTip {
                 id: volumeToolTip
                 objectName: "volumeToolTip"
                 rowItem: volumeSlider
@@ -1867,7 +1909,7 @@ ToolBar {
                 // it waited the delay out again).
                 showsOnPress: true
                 wanted: (volumeSlider.hovered || volumeSlider.visualFocus
-                    || volumeSlider.pressed) && root.laneFreeFor(volumeSlider)
+                    || volumeSlider.pressed) && root.toolTipFreeFor(volumeSlider)
                 message: volumeSlider.toolTipText
             }
 

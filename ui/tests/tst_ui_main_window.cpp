@@ -1216,8 +1216,10 @@ private slots:
     void seekTimeBoxIsCrispWithoutAShadow();
     void seekTimeBoxGivesWayToAnOpenMenu_data();
     void seekTimeBoxGivesWayToAnOpenMenu();
-    void menuTitlesStayHiddenFromOneLaneBoxToTheNext_data();
-    void menuTitlesStayHiddenFromOneLaneBoxToTheNext();
+    void menuTitlesStayClearOfTheTransportToolTips_data();
+    void menuTitlesStayClearOfTheTransportToolTips();
+    void menuTitlesStayHiddenForAWholeSeekDrag_data();
+    void menuTitlesStayHiddenForAWholeSeekDrag();
     void transportRowSitsBalancedInItsBand_data();
     void transportRowSitsBalancedInItsBand();
     void contentIsOneSheetWithFourSeams();
@@ -1583,10 +1585,11 @@ void UiMainWindowTest::seekTimeStaysOverItsLine_data() {
 // over the now-playing title at 24 pt), is centred on the menu bar's row,
 // its text on the titles' line, 3 px clear of the bar's and the buttons'
 // focus rings and in the window, and, reaching a menu title, hides all of
-// them together, never one or a part of one; so do the transport's
-// tooltips, one at a time. The band is its row (a lane of its own, empty at
-// rest, made it 80 px for a 48 px row, and 158 px at 24 pt), and the
-// buttons, the bar, the time and the volume keep one centre line.
+// them together, never one or a part of one. The other tooltips of the
+// transport, one at a time, open under the band and leave the titles as
+// they are. The band is its row (a lane of its own, empty at rest, made it
+// 80 px for a 48 px row, and 158 px at 24 pt), and the buttons, the bar,
+// the time and the volume keep one centre line.
 void UiMainWindowTest::seekTimeStaysOverItsLine() {
     QFETCH(qreal, pointSize);
     QFETCH(int, windowWidth);
@@ -1814,11 +1817,9 @@ void UiMainWindowTest::seekTimeStaysOverItsLine() {
              qPrintable(describeRect(sceneRect(tipBox)) + QStringLiteral(" over ") + describeRect(sceneRect(seekRing))));
     QCOMPARE(sceneRect(tipBox).top(), box.top());
 
-    // Every tooltip of the transport shares the lane: one line on the time
-    // box's line, as tall as it, in the window, a title's text covered
-    // whole or not at all, and nothing under the band covered (the
-    // buttons' opened under the band, over the cover and the queue's
-    // header).
+    // The other tooltips of the transport open under the band, in the
+    // window, and leave the menu's titles as they were at rest (in the
+    // menu bar's row, each hid all of them while it showed).
     QList<std::pair<QQuickItem *, QObject *>> laneTips;
     for (const char *name : {"transportButton_previous", "transportButton_playPause", "transportButton_stop",
                              "transportButton_next", "muteButton"}) {
@@ -1833,9 +1834,8 @@ void UiMainWindowTest::seekTimeStaysOverItsLine() {
     QVERIFY(volumeTip != nullptr);
     laneTips.append({volume, volumeTip});
 
-    // The lane holds one box: a tooltip the keyboard's focus shows gives
-    // way to the time box, and to the tooltip of the control under the
-    // pointer (Next's stood over the time box, its backdrop over the time).
+    // One tooltip at a time: one the keyboard's focus shows gives way to
+    // the time box, and to the tooltip of the control under the pointer.
     QQuickItem *next = named(window, "transportButton_next");
     QObject *nextTip = next->findChild<QObject *>(QStringLiteral("transportButtonToolTip"));
     QVERIFY(tip->property("opened").toBool());
@@ -1858,27 +1858,39 @@ void UiMainWindowTest::seekTimeStaysOverItsLine() {
     QTest::mouseMove(window, away);
     QTRY_VERIFY(!playPauseTip->property("visible").toBool());
     QTRY_VERIFY(nextTip->property("opened").toBool());
-    for (const auto &[control, laneTip] : laneTips) {
+    for (const auto &[control, bandTip] : laneTips) {
         control->forceActiveFocus(Qt::TabFocusReason);
-        QTRY_VERIFY2(laneTip->property("opened").toBool(), qPrintable(control->objectName()));
-        const QRectF drawn = sceneRect(laneTip->property("background").value<QQuickItem *>());
+        QTRY_VERIFY2(bandTip->property("opened").toBool(), qPrintable(control->objectName()));
+        const QRectF drawn = sceneRect(bandTip->property("background").value<QQuickItem *>());
         const QString where = control->objectName() + QLatin1Char(' ') + describeRect(drawn)
-            + QStringLiteral(", the time box ") + describeRect(box);
-        QVERIFY2(std::abs(drawn.bottom() - box.bottom()) <= 0.5 && std::abs(drawn.height() - box.height()) <= 0.5,
+            + QStringLiteral(", the band ") + describeRect(band);
+        QVERIFY2(drawn.top() > band.bottom() + 1 && drawn.left() >= 0 && drawn.right() <= windowWidth
+                     && drawn.bottom() <= windowHeight,
                  qPrintable(where));
-        QVERIFY2(drawn.top() >= 0 && drawn.left() >= 0 && drawn.right() <= windowWidth, qPrintable(where));
-        QVERIFY2(drawn.bottom() < bar.top() && !drawn.intersects(card) && !drawn.intersects(header), qPrintable(where));
-        QTRY_COMPARE(laneTip->property("opacity").toReal(), 1.0);
-        auto *laneBox = laneTip->property("background").value<QQuickItem *>();
-        QVERIFY(laneBox != nullptr);
-        if (backdrop->property("held").toBool()) {
-            QTRY_COMPARE(backdrop->opacity(), 1.0);
-        } else {
-            QTRY_VERIFY(!backdrop->isVisible());
-        }
+        QVERIFY2(!drawn.intersects(sceneRect(control)), qPrintable(where));
+        // One line, the action beside its shortcut (the style's label split
+        // "Stop · Ctrl+Shift+Space" after the dot at 24 pt).
+        auto *tipText = bandTip->property("contentItem").value<QQuickItem *>();
+        QVERIFY(tipText != nullptr);
+        const qreal lineHeight = QFontMetricsF(bandTip->property("font").value<QFont>()).height();
+        QVERIFY2(tipText->height() < 1.5 * lineHeight,
+                 qPrintable(where + QStringLiteral(", its text %1 tall, a line %2").arg(tipText->height()).arg(lineHeight)));
+        QTRY_COMPARE(bandTip->property("opacity").toReal(), 1.0);
+        QVERIFY2(!backdrop->property("held").toBool(), qPrintable(where));
+        QVERIFY2(!backdrop->isVisible(), qPrintable(where));
+        // The menu's titles as drawn at rest.
         const Drawn shown(window);
-        const QString tipCut = hidesTitlesTogether(laneBox, &shown);
-        QVERIFY2(tipCut.isEmpty(), qPrintable(where + tipCut));
+        for (int i = 0; i < titles.size(); ++i) {
+            const QRectF &title = titles[i];
+            for (qreal y = std::floor(title.top()) + 0.5; y < title.bottom(); ++y) {
+                for (qreal x = std::floor(title.left()) + 0.5; x < title.right(); ++x) {
+                    QVERIFY2(channelDistance(shown.at(x, y), atRest.at(x, y)) <= 6,
+                             qPrintable(where + QStringLiteral(", ") + titleNames[i] + QStringLiteral(" shows ")
+                                        + shown.at(x, y).name() + QStringLiteral(" at %1, %2, at rest ").arg(x).arg(y)
+                                        + atRest.at(x, y).name()));
+                }
+            }
+        }
     }
 }
 
@@ -1892,8 +1904,8 @@ void UiMainWindowTest::seekTimeBoxGivesWayToAnOpenMenu_data() {
 // is in use they give the row back: with the pointer resting on the seek
 // bar under the Playback title, a menu opened from the keyboard (Alt+P)
 // hides the time box, which stood over that title, and closed, the box
-// shows again; so does the keyboard in the menu bar. A button's tooltip
-// does the same, and gives way to the pointer on a title too.
+// shows again; so does the keyboard in the menu bar. A button's tooltip,
+// under the band, gives way to an open menu too.
 void UiMainWindowTest::seekTimeBoxGivesWayToAnOpenMenu() {
     QFETCH(qreal, pointSize);
     const ScopedApplicationFont font(pointSize);
@@ -1952,8 +1964,8 @@ void UiMainWindowTest::seekTimeBoxGivesWayToAnOpenMenu() {
     QTRY_VERIFY(!menuBar->hasActiveFocus());
     QTRY_VERIFY(tip->property("opened").toBool());
 
-    // The buttons' tooltips in the same row give way too: Previous's, under
-    // the File title, while the File menu is open.
+    // The buttons' tooltips give way too: Previous's, under the band,
+    // while the File menu is open.
     QQuickItem *previous = named(window, "transportButton_previous");
     QObject *fileMenu = window->findChild<QObject *>(QStringLiteral("fileMenu"));
     QVERIFY(previous && fileMenu);
@@ -1970,8 +1982,9 @@ void UiMainWindowTest::seekTimeBoxGivesWayToAnOpenMenu() {
     QTRY_VERIFY(!fileMenu->property("visible").toBool());
     QTRY_VERIFY(previousTip->property("opened").toBool());
 
-    // And while the pointer is on a title, with no menu open: Previous's,
-    // shown for the keyboard, goes while the pointer rests on Playback,
+    // And while the pointer is on a title, with no menu open: the time box,
+    // which a held arrow key shows at the playhead near the bar's start,
+    // under the titles, goes while the pointer rests on a title past it,
     // which the backdrop hid with every other title, and its backdrop goes
     // at once, so the title shows as the pointer meets it; both come back
     // as the pointer leaves the menu bar. The backdrop takes no input: a
@@ -1979,30 +1992,45 @@ void UiMainWindowTest::seekTimeBoxGivesWayToAnOpenMenu() {
     // far from the box, opens its own.
     const QPoint away(sceneRect(seek).center().x(), sceneRect(menuBar).bottom() + 200);
     QTest::mouseMove(window, away);
-    previous->forceActiveFocus(Qt::TabFocusReason);
-    QTRY_VERIFY(previousTip->property("opened").toBool());
-    auto *previousBox = previousTip->property("background").value<QQuickItem *>();
-    QVERIFY(previousBox != nullptr);
+    QTRY_VERIFY(!tip->property("visible").toBool());
     auto *backdrop = window->findChild<QQuickItem *>(QStringLiteral("transportLaneBackdrop"));
     QVERIFY(backdrop != nullptr);
+    QTRY_VERIFY(!backdrop->isVisible());
+    seek->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyPress(window, Qt::Key_Right);
+    QTRY_VERIFY(tip->property("opened").toBool());
     QTRY_VERIFY(backdrop->isVisible() && backdrop->opacity() == 1.0);
-    const QPoint besideBox(std::max(sceneRect(previousBox).right() + 4, titleRect.left() + 2), titleRect.center().y());
-    QVERIFY2(besideBox.x() < titleRect.right() - 2 && sceneRect(backdrop).contains(besideBox),
-             qPrintable(describeRect(sceneRect(previousBox)) + QStringLiteral(", Playback ") + describeRect(titleRect)));
+    // The first title the box leaves room beside.
+    QQuickItem *besideTitle = nullptr;
+    for (int i = 0; i < menuBar->property("count").toInt() && besideTitle == nullptr; ++i) {
+        QQuickItem *title = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(menuBar, "itemAt", Q_RETURN_ARG(QQuickItem *, title), Q_ARG(int, i)));
+        if (title && sceneRect(title).right() - 2 > sceneRect(tipBox).right() + 4) {
+            besideTitle = title;
+        }
+    }
+    QVERIFY(besideTitle != nullptr);
+    QObject *besideMenu = besideTitle->property("menu").value<QObject *>();
+    QVERIFY(besideMenu != nullptr);
+    const QRectF besideRect = sceneRect(besideTitle);
+    const QPoint besideBox(std::max(sceneRect(tipBox).right() + 4, besideRect.left() + 2), besideRect.center().y());
+    QVERIFY2(sceneRect(backdrop).contains(besideBox),
+             qPrintable(describeRect(sceneRect(tipBox)) + QStringLiteral(", the title ") + describeRect(besideRect)));
     QTest::mouseMove(window, besideBox);
-    QTRY_VERIFY(playbackTitle->property("hovered").toBool());
+    QTRY_VERIFY(besideTitle->property("hovered").toBool());
     QVERIFY(!backdrop->isVisible());
-    QVERIFY(!playbackMenu->property("visible").toBool());
-    QTRY_VERIFY(!previousTip->property("visible").toBool());
+    QVERIFY(!besideMenu->property("visible").toBool());
+    QTRY_VERIFY(!tip->property("visible").toBool());
     QTest::mouseMove(window, away);
-    QTRY_VERIFY(!playbackTitle->property("hovered").toBool());
-    QTRY_VERIFY(previousTip->property("opened").toBool());
-    QTRY_COMPARE(previousTip->property("opacity").toReal(), 1.0);
+    QTRY_VERIFY(!besideTitle->property("hovered").toBool());
+    QTRY_VERIFY(tip->property("opened").toBool());
+    QTRY_COMPARE(tip->property("opacity").toReal(), 1.0);
     QTRY_VERIFY(backdrop->isVisible() && backdrop->opacity() == 1.0);
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, besideBox);
-    QTRY_VERIFY(playbackMenu->property("opened").toBool());
+    QTRY_VERIFY(besideMenu->property("opened").toBool());
     QTest::keyClick(window, Qt::Key_Escape);
-    QTRY_VERIFY(!playbackMenu->property("visible").toBool());
+    QTRY_VERIFY(!besideMenu->property("visible").toBool());
+    QTest::keyRelease(window, Qt::Key_Right);
 
     QQuickItem *lastTitle = nullptr;
     QVERIFY(QMetaObject::invokeMethod(menuBar, "itemAt", Q_RETURN_ARG(QQuickItem *, lastTitle),
@@ -2011,14 +2039,14 @@ void UiMainWindowTest::seekTimeBoxGivesWayToAnOpenMenu() {
     QObject *lastMenu = lastTitle->property("menu").value<QObject *>();
     QVERIFY(lastMenu != nullptr);
     QTest::mouseMove(window, away);
-    // The keyboard's focus back on Previous: the menu gave it back as a
-    // pointer's.
+    // The keyboard's focus back on the bar, a key held again.
     seek->forceActiveFocus(Qt::TabFocusReason);
-    previous->forceActiveFocus(Qt::TabFocusReason);
-    QTRY_VERIFY(previousTip->property("opened").toBool());
+    QTRY_VERIFY(seek->hasActiveFocus());
+    QTest::keyPress(window, Qt::Key_Right);
+    QTRY_VERIFY(tip->property("opened").toBool());
     QTRY_VERIFY(backdrop->isVisible() && backdrop->opacity() == 1.0);
     const QPoint onLastTitle = sceneRect(lastTitle).center().toPoint();
-    QVERIFY2(!sceneRect(previousBox).adjusted(-4, -4, 4, 4).intersects(sceneRect(lastTitle))
+    QVERIFY2(!sceneRect(tipBox).adjusted(-4, -4, 4, 4).intersects(sceneRect(lastTitle))
                  && sceneRect(backdrop).contains(onLastTitle),
              qPrintable(describeRect(sceneRect(lastTitle)) + QStringLiteral(", the backdrop ")
                         + describeRect(sceneRect(backdrop))));
@@ -2026,16 +2054,16 @@ void UiMainWindowTest::seekTimeBoxGivesWayToAnOpenMenu() {
     QTRY_VERIFY(lastMenu->property("opened").toBool());
     QTest::keyClick(window, Qt::Key_Escape);
     QTRY_VERIFY(!lastMenu->property("visible").toBool());
+    QTest::keyRelease(window, Qt::Key_Right);
 
-    // From the pointer's tooltip on Previous, across the last title, onto
-    // the empty chrome past it: the backdrop gives way as the title is
-    // reached and stays gone, as no box is left in the lane (it went on
-    // fading out under the title and showed again past it).
+    // From the pointer's time box at the bar's start, across the last
+    // title, onto the empty chrome past it: the backdrop gives way as the
+    // title is reached and stays gone, as no box is left in the lane (it
+    // went on fading out under the title and showed again past it).
     QTest::mouseMove(window, away);
-    seek->forceActiveFocus(Qt::TabFocusReason);
-    QTRY_VERIFY(!previousTip->property("visible").toBool());
-    QTest::mouseMove(window, sceneRect(previous).center().toPoint());
-    QTRY_COMPARE(previousTip->property("opacity").toReal(), 1.0);
+    QTRY_VERIFY(!tip->property("visible").toBool());
+    QTest::mouseMove(window, QPointF(bar.left() + 2, bar.center().y()).toPoint());
+    QTRY_COMPARE(tip->property("opacity").toReal(), 1.0);
     QTRY_COMPARE(backdrop->opacity(), 1.0);
     QTest::mouseMove(window, onLastTitle);
     QTRY_VERIFY(lastTitle->property("hovered").toBool());
@@ -2048,22 +2076,23 @@ void UiMainWindowTest::seekTimeBoxGivesWayToAnOpenMenu() {
     QVERIFY(!backdrop->isVisible());
 }
 
-void UiMainWindowTest::menuTitlesStayHiddenFromOneLaneBoxToTheNext_data() {
+void UiMainWindowTest::menuTitlesStayClearOfTheTransportToolTips_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::addColumn<bool>("dark");
     QTest::newRow("10 pt, dark") << 10.0 << true;
     QTest::newRow("24 pt, light") << 24.0 << false;
 }
 
-// The menu's titles stay under the lane's backdrop from one box to the
-// next: with the pointer going along Previous, Play, Stop and Next, each
-// button's tooltip opens at once in place of the last one, which still
-// fades out, a frame in the gap between two buttons included, and so does
-// the seek bar's time box past Next; then along the bar's start, under the
-// titles, the backdrop stays, whole (each tooltip waited the style's delay
-// after the last one, and the titles showed between them; along the bar,
-// they dropped out one at a time). Off the transport, it goes with them.
-void UiMainWindowTest::menuTitlesStayHiddenFromOneLaneBoxToTheNext() {
+// The menu's titles show beside the buttons' tooltips, which open under
+// the band: with the pointer going along Previous, Play, Stop and Next,
+// each button's tooltip opens at once in place of the last one, which
+// still fades out, a frame in the gap between two buttons included, and
+// the backdrop never comes (in the menu bar's row, each hid every title
+// while it showed). The seek bar's time box past Next opens at once too;
+// along the bar's start, under the titles, the backdrop stays, whole
+// (along the bar, they dropped out one at a time). Off the transport, it
+// goes with the box.
+void UiMainWindowTest::menuTitlesStayClearOfTheTransportToolTips() {
     QFETCH(qreal, pointSize);
     QFETCH(bool, dark);
     const auto restorePalette = useDarkPalette(dark);
@@ -2111,7 +2140,24 @@ void UiMainWindowTest::menuTitlesStayHiddenFromOneLaneBoxToTheNext() {
     const QRectF menuRow = sceneRect(menuBar);
     const QRectF span(titles.constFirst().left(), menuRow.top(), titles.constLast().right() - titles.constFirst().left(),
                       menuRow.height());
-    const QColor menuChrome = Drawn(window).at(menuRow.right() - 2, menuRow.top() + 2);
+    const Drawn atRest(window);
+    const QColor menuChrome = atRest.at(menuRow.right() - 2, menuRow.top() + 2);
+    // Whether the titles are drawn as at rest, with no backdrop.
+    const auto titlesAsAtRest = [&]() -> QString {
+        if (backdrop->isVisible() || backdrop->property("held").toBool()) {
+            return QStringLiteral("the backdrop %1").arg(describeRect(sceneRect(backdrop)));
+        }
+        const Drawn drawn(window);
+        for (qreal y = std::floor(span.top()) + 0.5; y < span.bottom(); ++y) {
+            for (qreal x = std::floor(span.left()) + 0.5; x < span.right(); ++x) {
+                if (channelDistance(drawn.at(x, y), atRest.at(x, y)) > 6) {
+                    return QStringLiteral("%1 at %2, %3, at rest %4")
+                        .arg(drawn.at(x, y).name()).arg(x).arg(y).arg(atRest.at(x, y).name());
+                }
+            }
+        }
+        return {};
+    };
     // Whether the backdrop is whole over every title, and, as drawn, no
     // title shows beside `box`.
     const auto titlesHidden = [&](QQuickItem *box) -> QString {
@@ -2136,15 +2182,21 @@ void UiMainWindowTest::menuTitlesStayHiddenFromOneLaneBoxToTheNext() {
     // Previous's tooltip, after the style's delay.
     QTest::mouseMove(window, sceneRect(buttons.constFirst()).center().toPoint());
     QTRY_VERIFY(toolTipOf(buttons.constFirst())->property("opened").toBool());
-    QTRY_COMPARE(backdrop->opacity(), 1.0);
-    QVERIFY(backdrop->property("held").toBool());
-    // From here on, the backdrop's least opacity, and whether it went.
+    QTRY_COMPARE(toolTipOf(buttons.constFirst())->property("opacity").toReal(), 1.0);
+    const QString atPrevious = titlesAsAtRest();
+    QVERIFY2(atPrevious.isEmpty(), qPrintable(atPrevious));
+    // From here on, whether the backdrop came, its least opacity once it
+    // has, and whether it went.
+    bool came = false;
     qreal least = 1.0;
     bool went = false;
     const QMetaObject::Connection opacityWatch = connect(backdrop, &QQuickItem::opacityChanged, backdrop, [&]() {
-        least = std::min(least, backdrop->opacity());
+        if (came) {
+            least = std::min(least, backdrop->opacity());
+        }
     });
     const QMetaObject::Connection visibleWatch = connect(backdrop, &QQuickItem::visibleChanged, backdrop, [&]() {
+        came = came || backdrop->isVisible();
         went = went || !backdrop->isVisible();
     });
     auto unwatch = qScopeGuard([&]() {
@@ -2162,17 +2214,21 @@ void UiMainWindowTest::menuTitlesStayHiddenFromOneLaneBoxToTheNext() {
         QObject *buttonTip = toolTipOf(buttons.at(i));
         QVERIFY2(buttonTip->property("visible").toBool(), qPrintable(buttons.at(i)->objectName()));
         QTRY_COMPARE(buttonTip->property("opacity").toReal(), 1.0);
-        auto *box = buttonTip->property("background").value<QQuickItem *>();
-        QVERIFY(box != nullptr);
-        const QString problem = titlesHidden(box);
+        const QString problem = titlesAsAtRest();
         QVERIFY2(problem.isEmpty(), qPrintable(buttons.at(i)->objectName() + QStringLiteral(": ") + problem));
     }
-    // Past Next, onto the bar's start: the time box at once.
+    QVERIFY(!came);
+    // Past Next, onto the bar's start: the time box at once, and the
+    // backdrop with it.
     const QRectF bar = sceneRect(seek);
     across(sceneRect(buttons.constLast()), bar);
     QTest::mouseMove(window, QPointF(bar.left() + 2, bar.center().y()).toPoint());
     QVERIFY(tip->property("visible").toBool());
     QTRY_COMPARE(tip->property("opacity").toReal(), 1.0);
+    QTRY_COMPARE(backdrop->opacity(), 1.0);
+    QVERIFY(came);
+    went = false;
+    least = 1.0;
     // Along the bar's start, a frame at a time, as long as the box reaches
     // a title.
     int steps = 0;
@@ -2327,15 +2383,185 @@ void UiMainWindowTest::seekTimeBoxIsCrispWithoutAShadow() {
     }
     QVERIFY2(contrastRatio(textColor, fill) >= 4.5, qPrintable(describeContrast(QStringLiteral("the text"), textColor, fill)));
 
-    // The buttons' tooltips in the same lane have the same box.
+    // The buttons' tooltips, under the band, are the style's own, not this
+    // box of the menu bar's row.
     QQuickItem *playPause = named(window, "transportButton_playPause");
     QVERIFY(playPause != nullptr);
     QObject *buttonTip = playPause->findChild<QObject *>(QStringLiteral("transportButtonToolTip"));
     QVERIFY(buttonTip != nullptr);
     auto *buttonBox = buttonTip->property("background").value<QQuickItem *>();
     QVERIFY(buttonBox != nullptr);
-    QCOMPARE(buttonBox->objectName(), box->objectName());
-    QVERIFY(!buttonBox->property("shadow").isValid());
+    QVERIFY(buttonBox->objectName() != box->objectName());
+}
+
+void UiMainWindowTest::menuTitlesStayHiddenForAWholeSeekDrag_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("10 pt, dark") << 10.0 << true;
+    QTest::newRow("24 pt, light") << 24.0 << false;
+}
+
+// A drag of the seek bar that starts under the menu's titles keeps them
+// hidden, whole, for the rest of the drag: past the last title and back
+// again, the backdrop neither fades nor goes (it faded out as the time box
+// crossed the last title, and in again on its way back). Let go past the
+// titles, the hover's box stays and the backdrop goes, as a hover there has
+// none; a drag that starts past the titles brings none until its box meets
+// them, and keeps it from there. So does a held arrow key, from where the
+// box goes, over the playhead: with the pointer's box under the titles and
+// the playhead past them, a key brings none.
+void UiMainWindowTest::menuTitlesStayHiddenForAWholeSeekDrag() {
+    QFETCH(qreal, pointSize);
+    QFETCH(bool, dark);
+    const auto restorePalette = useDarkPalette(dark);
+    const ScopedApplicationFont font(pointSize);
+    MainWindowFixture fixture(sized(1600, 1000));
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QTRY_COMPARE(paletteOf(window)->property("basePointSize").toReal(), pointSize);
+    QObject *bridge = bridgeOf(window);
+    QVERIFY(bridge != nullptr);
+    bridge->setProperty("durationText", QStringLiteral("03:49"));
+    bridge->setProperty("durationSeconds", 229.0);
+    playTrack(bridge);
+    QQuickItem *transport = named(window, "transportBar");
+    QQuickItem *seek = named(window, "seekSlider");
+    QQuickItem *menuBar = named(window, "mainMenuBar");
+    QObject *tip = window->findChild<QObject *>(QStringLiteral("seekTimeBox"));
+    auto *backdrop = window->findChild<QQuickItem *>(QStringLiteral("transportLaneBackdrop"));
+    QVERIFY(transport && seek && menuBar && tip && backdrop);
+    QTRY_VERIFY(seek->isEnabled());
+    auto *tipBox = tip->property("background").value<QQuickItem *>();
+    QVERIFY(tipBox != nullptr);
+    QQuickItem *lastTitle = nullptr;
+    QVERIFY(QMetaObject::invokeMethod(menuBar, "itemAt", Q_RETURN_ARG(QQuickItem *, lastTitle),
+                                      Q_ARG(int, menuBar->property("count").toInt() - 1)));
+    QVERIFY(lastTitle != nullptr);
+    const qreal titlesEnd = sceneRect(lastTitle).right();
+    const QRectF bar = sceneRect(seek);
+    // Far enough along the bar that the box is clear of every title.
+    const qreal pastTitles = std::min(bar.right() - 2, titlesEnd + 200);
+    QVERIFY(pastTitles > titlesEnd + 100);
+
+    // Hovered at the bar's start, under the titles: the box and the
+    // backdrop.
+    QTest::mouseMove(window, QPointF(bar.left() + 2, bar.center().y()).toPoint());
+    QTRY_VERIFY(tip->property("opened").toBool());
+    QTRY_COMPARE(backdrop->opacity(), 1.0);
+    // From here on, the backdrop's least opacity, and whether it went.
+    qreal least = 1.0;
+    bool went = false;
+    const QMetaObject::Connection opacityWatch = connect(backdrop, &QQuickItem::opacityChanged, backdrop, [&]() {
+        least = std::min(least, backdrop->opacity());
+    });
+    const QMetaObject::Connection visibleWatch = connect(backdrop, &QQuickItem::visibleChanged, backdrop, [&]() {
+        went = went || !backdrop->isVisible();
+    });
+    auto unwatch = qScopeGuard([&]() {
+        disconnect(opacityWatch);
+        disconnect(visibleWatch);
+    });
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPointF(bar.left() + 2, bar.center().y()).toPoint());
+    QVERIFY(seek->property("pressed").toBool());
+    // Along the bar past the titles, a frame at a time, and back to them;
+    // where the backdrop was let go, or nothing.
+    const auto dragTo = [&](qreal x) -> QString {
+        QTest::mouseMove(window, QPointF(x, bar.center().y()).toPoint());
+        QTest::qWait(16);
+        return backdrop->property("held").toBool()
+            ? QString()
+            : QStringLiteral("let go at %1, the box %2").arg(x).arg(describeRect(sceneRect(tipBox)));
+    };
+    for (qreal x = bar.left() + 2; x < pastTitles; x += 9) {
+        const QString letGo = dragTo(x);
+        QVERIFY2(letGo.isEmpty(), qPrintable(letGo));
+    }
+    QString letGo = dragTo(pastTitles);
+    QVERIFY2(letGo.isEmpty(), qPrintable(letGo));
+    QTRY_VERIFY(sceneRect(tipBox).left() > titlesEnd + 4);
+    QTest::qWait(2 * 200);
+    QVERIFY(backdrop->property("held").toBool());
+    for (qreal x = pastTitles; x > titlesEnd - 40; x -= 9) {
+        letGo = dragTo(x);
+        QVERIFY2(letGo.isEmpty(), qPrintable(letGo));
+    }
+    letGo = dragTo(pastTitles);
+    QVERIFY2(letGo.isEmpty(), qPrintable(letGo));
+    QVERIFY2(!went && least >= 0.99,
+             qPrintable(QStringLiteral("the backdrop went %1, at least %2").arg(went).arg(least)));
+    disconnect(opacityWatch);
+    disconnect(visibleWatch);
+    unwatch.dismiss();
+
+    // Let go past the titles: the hover's box, and no backdrop.
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPointF(pastTitles, bar.center().y()).toPoint());
+    QTRY_VERIFY(!seek->property("pressed").toBool());
+    QVERIFY(tip->property("opened").toBool());
+    QVERIFY(!backdrop->property("held").toBool());
+    QTRY_VERIFY(!backdrop->isVisible());
+
+    // A drag past the titles brings none, until its box meets them; from
+    // there it keeps the backdrop, back out past them too.
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPointF(pastTitles, bar.center().y()).toPoint());
+    QVERIFY(seek->property("pressed").toBool());
+    for (qreal x = pastTitles; x < std::min(bar.right() - 2, pastTitles + 100); x += 9) {
+        QTest::mouseMove(window, QPointF(x, bar.center().y()).toPoint());
+        QTest::qWait(16);
+        QVERIFY(!backdrop->property("held").toBool());
+        QVERIFY(!backdrop->isVisible());
+    }
+    QTest::mouseMove(window, QPointF(bar.left() + 2, bar.center().y()).toPoint());
+    QTRY_VERIFY(backdrop->property("held").toBool());
+    letGo = dragTo(pastTitles);
+    QVERIFY2(letGo.isEmpty(), qPrintable(letGo));
+    QTRY_VERIFY(sceneRect(tipBox).left() > titlesEnd + 4);
+    QTest::qWait(2 * 200);
+    QVERIFY(backdrop->property("held").toBool());
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPointF(pastTitles, bar.center().y()).toPoint());
+    QTRY_VERIFY(!seek->property("pressed").toBool());
+    QTRY_VERIFY(!backdrop->property("held").toBool());
+    QTRY_VERIFY(!backdrop->isVisible());
+
+    // A held arrow key, with the pointer's box under the titles and the
+    // playhead past them: the key's box goes to the playhead, and the
+    // backdrop with the pointer's box.
+    // Playback at `seconds`, as the transport shows it and steps from it.
+    const auto playAt = [&](double seconds) {
+        evaluateOn(transport, QStringLiteral("displayedPositionSeconds = %1; positionSecond = %2; "
+                                             "currentPositionSeconds = function() { return %1 }")
+                                  .arg(seconds).arg(std::floor(seconds)));
+    };
+    playAt(229.0 * (pastTitles - bar.left()) / bar.width());
+    QTest::mouseMove(window, QPointF(bar.left() + 2, bar.center().y()).toPoint());
+    QTRY_VERIFY(std::abs(tip->property("anchorX").toReal() - 2) < 1.0);
+    QTRY_COMPARE(backdrop->opacity(), 1.0);
+    seek->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyPress(window, Qt::Key_Right);
+    QTRY_VERIFY(sceneRect(tipBox).left() > titlesEnd + 4);
+    QTRY_VERIFY(!backdrop->property("held").toBool());
+    QTRY_VERIFY(!backdrop->isVisible());
+    QTest::keyRelease(window, Qt::Key_Right);
+
+    // With the pointer away and the playhead under the titles, a held key
+    // that carries the box past them keeps the backdrop all the way.
+    QTest::mouseMove(window, QPointF(bar.center().x(), bar.bottom() + 200).toPoint());
+    QTRY_VERIFY(!tip->property("visible").toBool());
+    playAt(0.0);
+    QTest::keyPress(window, Qt::Key_Right);
+    QTRY_VERIFY(tip->property("opened").toBool());
+    QTRY_VERIFY(backdrop->property("held").toBool());
+    int presses = 1;
+    while (sceneRect(tipBox).left() <= titlesEnd + 4 && presses < 200) {
+        QTest::keyPress(window, Qt::Key_Right);
+        ++presses;
+        QTest::qWait(16);
+        QVERIFY2(backdrop->property("held").toBool(),
+                 qPrintable(QStringLiteral("let go after %1 presses, the box %2")
+                                .arg(presses).arg(describeRect(sceneRect(tipBox)))));
+    }
+    QVERIFY(sceneRect(tipBox).left() > titlesEnd + 4);
+    QTest::keyRelease(window, Qt::Key_Right);
+    QTRY_VERIFY(!backdrop->property("held").toBool());
 }
 
 void UiMainWindowTest::transportRowSitsBalancedInItsBand_data() {

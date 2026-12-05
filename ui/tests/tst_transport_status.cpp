@@ -36,6 +36,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <tuple>
 #include <utility>
 
@@ -539,7 +540,7 @@ private slots:
     void playPauseGlyphsCrossFadeWithoutABlink();
     void transportToolTipsNameTheShortcut();
     void transportButtonsAreOffWhereTheyCannotAct();
-    void transportToolTipsClearTheFocusRings();
+    void transportToolTipsOpenUnderTheBand();
     void transportToolTipsPassAlongTheRowAtOnce();
     void seekWaveformMeetsItsContrastAsDrawn_data();
     void seekWaveformMeetsItsContrastAsDrawn();
@@ -677,9 +678,9 @@ void TransportStatusTest::drawsOffscreenUnlessAPlatformIsChosen() {
 }
 
 // The sizes of the design at 1×: a 48 px row, the band, which grows by
-// the lane of the transport's popups only where there is no menu bar's
-// row for them to borrow, as here, by what the lane needs beyond the room
-// over the row, and keeps the window's top 4 px clear of them, with no
+// the lane of the seek bar's time box only where there is no menu bar's
+// row for it to borrow, as here, by what the lane needs beyond the room
+// over the row, and keeps the window's top 4 px clear of it, with no
 // room under the row; 32 px buttons 4 px apart
 // from 12 px, the content's inset; the seek bar 16 px after Next; then on
 // one rhythm, between what is drawn: the time 16 px after the seek bar, as
@@ -1029,18 +1030,21 @@ void TransportStatusTest::transportButtonsAreOffWhereTheyCannotAct() {
     QVERIFY(playPause->isEnabled());
 }
 
-// Every tooltip of the transport opens in one lane above the row, the
-// seek bar's time box's: one rail for the band, on one line, as tall as
-// the time box, in the band, each 3 px clear of its control's focus ring
-// (the buttons' opened under the band, over the cover and the queue's
-// header, while Mute's and the volume's opened above it; the time box
-// covered the bar's ring's top; 1 px clear, a box read as a tab on the
-// ring). A button held down shows none.
-void TransportStatusTest::transportToolTipsClearTheFocusRings() {
+// The tooltips of the buttons, Mute and the volume open under the band, as
+// a KDE toolbar's do, over the content and clear of the band's seam, on one
+// line for all of them, and in the window, at its left and right ends too
+// (in the lane over the row, the menu bar's row, they hid the menu's
+// titles while they showed). They cover none of their controls. The seek
+// bar's time box alone opens over the row, clear of the bar's focus ring.
+// A button held down shows none.
+void TransportStatusTest::transportToolTipsOpenUnderTheBand() {
     Harness harness;
     QVERIFY2(harness.load(), qPrintable(harness.error));
-    showToolTipsAtOnce(harness.item(QStringLiteral("transportBar")));
-    QList<std::pair<QString, QRectF>> buttonBoxes;
+    QQuickItem *transport = harness.item(QStringLiteral("transportBar"));
+    QVERIFY(transport != nullptr);
+    showToolTipsAtOnce(transport);
+    const QRectF band = sceneRect(transport);
+    const qreal windowWidth = harness.window->width();
     const auto ringOf = [](QQuickItem *button) -> QQuickItem * {
         for (QQuickItem *child : button->findChildren<QQuickItem *>()) {
             if (child->objectName() == QStringLiteral("transportButtonFocusRing")) {
@@ -1049,28 +1053,51 @@ void TransportStatusTest::transportToolTipsClearTheFocusRings() {
         }
         return nullptr;
     };
+    struct UnderBand {
+        QQuickItem *control;
+        QQuickItem *ring;
+        QObject *tip;
+    };
+    QList<UnderBand> controls;
     for (const QString &name : {QStringLiteral("transportButton_previous"), QStringLiteral("transportButton_playPause"),
-                                QStringLiteral("transportButton_stop"), QStringLiteral("transportButton_next")}) {
+                                QStringLiteral("transportButton_stop"), QStringLiteral("transportButton_next"),
+                                QStringLiteral("muteButton")}) {
         QQuickItem *button = harness.item(name);
         QVERIFY2(button != nullptr, qPrintable(name));
-        QQuickItem *ring = ringOf(button);
-        QObject *tip = buttonToolTip(button);
-        QVERIFY2(ring && tip, qPrintable(name));
-        button->forceActiveFocus(Qt::TabFocusReason);
-        QTRY_VERIFY2(ring->isVisible(), qPrintable(name));
-        QTRY_VERIFY2(tip->property("opened").toBool(), qPrintable(name));
-        auto *box = tip->property("background").value<QQuickItem *>();
+        controls.append({button, ringOf(button), buttonToolTip(button)});
+    }
+    QQuickItem *volume = harness.item(QStringLiteral("volumeSlider"));
+    QVERIFY(volume != nullptr);
+    controls.append({volume, harness.item(QStringLiteral("volumeFocusRing")),
+                     harness.root->findChild<QObject *>(QStringLiteral("volumeToolTip"))});
+    std::optional<qreal> tipTop;
+    for (const UnderBand &under : controls) {
+        const QString name = under.control->objectName();
+        QVERIFY2(under.ring && under.tip, qPrintable(name));
+        under.control->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY2(under.ring->isVisible(), qPrintable(name));
+        QTRY_VERIFY2(under.tip->property("opened").toBool(), qPrintable(name));
+        auto *box = under.tip->property("background").value<QQuickItem *>();
         QVERIFY(box != nullptr);
         const QRectF boxRect = sceneRect(box);
-        const QRectF ringRect = sceneRect(ring);
-        QVERIFY2(boxRect.bottom() <= ringRect.top() - 3 + 0.5,
-                 qPrintable(name + QLatin1Char(' ') + describeRect(boxRect) + QStringLiteral(" over ")
-                            + describeRect(ringRect)));
-        QVERIFY2(!boxRect.intersects(ringRect), qPrintable(name));
-        QVERIFY2(boxRect.top() >= sceneRect(harness.item(QStringLiteral("transportBar"))).top(), qPrintable(name));
-        buttonBoxes.append({name, boxRect});
+        const QString where = name + QLatin1Char(' ') + describeRect(boxRect) + QStringLiteral(", the band ")
+            + describeRect(band);
+        // Under the band and its 1 px seam, 6 px clear of it.
+        QVERIFY2(std::abs(boxRect.top() - (band.bottom() + 1 + 6)) <= 0.5, qPrintable(where));
+        if (!tipTop) {
+            tipTop = boxRect.top();
+        }
+        QVERIFY2(std::abs(boxRect.top() - *tipTop) <= 0.5, qPrintable(where));
+        QVERIFY2(!boxRect.intersects(sceneRect(under.control)) && !boxRect.intersects(sceneRect(under.ring)),
+                 qPrintable(where));
+        QVERIFY2(boxRect.left() >= 0 && boxRect.right() <= windowWidth, qPrintable(where));
+        // Centred on its control, where the window leaves room for that.
+        const qreal centre = sceneRect(under.control).center().x();
+        if (centre - boxRect.width() / 2 >= 6 && centre + boxRect.width() / 2 <= windowWidth - 6) {
+            QVERIFY2(std::abs(boxRect.center().x() - centre) <= 1.0, qPrintable(where));
+        }
         harness.root->property("startButton").value<QQuickItem *>()->forceActiveFocus(Qt::TabFocusReason);
-        QTRY_VERIFY2(!tip->property("visible").toBool(), qPrintable(name));
+        QTRY_VERIFY2(!under.tip->property("visible").toBool(), qPrintable(name));
     }
 
     // Held down, a button shows no tooltip; let go, it does again.
@@ -1086,14 +1113,11 @@ void TransportStatusTest::transportToolTipsClearTheFocusRings() {
     QTRY_VERIFY(!tip->property("visible").toBool());
     QTest::mouseRelease(harness.window, Qt::LeftButton, Qt::NoModifier, sceneCentre(next));
     QTRY_VERIFY(tip->property("opened").toBool());
-    // The pointer off the transport, whose lane holds the box of the
-    // control under it before one the keyboard's focus shows.
-    const QRectF transportRect = sceneRect(harness.item(QStringLiteral("transportBar")));
-    QTest::mouseMove(harness.window, QPointF(transportRect.center().x(), transportRect.bottom() + 20).toPoint());
+    QTest::mouseMove(harness.window, QPointF(band.center().x(), band.bottom() + 120).toPoint());
     QTRY_VERIFY(!next->property("hovered").toBool());
 
-    // The seek bar's box, at the playhead while a key is held, clear of the
-    // bar's ring.
+    // The seek bar's box, at the playhead while a key is held, over the
+    // row, clear of the bar's ring.
     QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));
     QQuickItem *seekRing = harness.item(QStringLiteral("seekFocusRing"));
     QObject *seekTip = harness.root->findChild<QObject *>(QStringLiteral("seekTimeBox"));
@@ -1107,54 +1131,15 @@ void TransportStatusTest::transportToolTipsClearTheFocusRings() {
     const QRectF seekBoxRect = sceneRect(seekBox);
     QVERIFY2(seekBoxRect.bottom() <= sceneRect(seekRing).top() - 3 + 0.5,
              qPrintable(describeRect(seekBoxRect) + QStringLiteral(" over ") + describeRect(sceneRect(seekRing))));
+    QVERIFY(seekBoxRect.top() >= band.top());
     QTest::keyRelease(harness.window, Qt::Key_Right);
-    // The buttons' on the time box's line, as tall as it.
-    for (const auto &[name, boxRect] : buttonBoxes) {
-        const QString where = name + QLatin1Char(' ') + describeRect(boxRect) + QStringLiteral(", the time box ")
-            + describeRect(seekBoxRect);
-        QVERIFY2(std::abs(boxRect.bottom() - seekBoxRect.bottom()) <= 0.5, qPrintable(where));
-        QVERIFY2(std::abs(boxRect.height() - seekBoxRect.height()) <= 0.5, qPrintable(where));
-    }
-
-    // Mute's and the volume's, focused, in the same lane: as tall as the
-    // time box, on the same line, in the band, and clear of their rings.
-    const QRectF band = sceneRect(harness.item(QStringLiteral("transportBar")));
-    QQuickItem *mute = harness.item(QStringLiteral("muteButton"));
-    QQuickItem *volume = harness.item(QStringLiteral("volumeSlider"));
-    QQuickItem *volumeRing = harness.item(QStringLiteral("volumeFocusRing"));
-    QObject *volumeTip = harness.root->findChild<QObject *>(QStringLiteral("volumeToolTip"));
-    QVERIFY(mute && volume && volumeRing && volumeTip);
-    struct InLane {
-        QQuickItem *control;
-        QQuickItem *ring;
-        QObject *tip;
-    };
-    for (const InLane &inLane : {InLane{mute, ringOf(mute), buttonToolTip(mute)}, InLane{volume, volumeRing, volumeTip}}) {
-        const QString name = inLane.control->objectName();
-        QVERIFY2(inLane.ring && inLane.tip, qPrintable(name));
-        inLane.control->forceActiveFocus(Qt::TabFocusReason);
-        QTRY_VERIFY2(inLane.ring->isVisible(), qPrintable(name));
-        QTRY_VERIFY2(inLane.tip->property("opened").toBool(), qPrintable(name));
-        auto *box = inLane.tip->property("background").value<QQuickItem *>();
-        QVERIFY(box != nullptr);
-        const QRectF boxRect = sceneRect(box);
-        const QString where = name + QLatin1Char(' ') + describeRect(boxRect) + QStringLiteral(", the time box ")
-            + describeRect(seekBoxRect) + QStringLiteral(", the ring ") + describeRect(sceneRect(inLane.ring));
-        QVERIFY2(std::abs(boxRect.bottom() - seekBoxRect.bottom()) <= 0.5, qPrintable(where));
-        QVERIFY2(std::abs(boxRect.height() - seekBoxRect.height()) <= 0.5, qPrintable(where));
-        QVERIFY2(boxRect.top() >= band.top() && boxRect.right() <= band.right(), qPrintable(where));
-        QVERIFY2(boxRect.bottom() <= sceneRect(inLane.ring).top() - 1 + 0.5, qPrintable(where));
-        harness.root->property("startButton").value<QQuickItem *>()->forceActiveFocus(Qt::TabFocusReason);
-        QTRY_VERIFY2(!inLane.tip->property("visible").toBool(), qPrintable(name));
-    }
 }
 
 // The transport's tooltips pass along the row: with one shown, the next
 // control's opens at once, in its place, as the pointer goes on to it,
 // the seek bar's time box's too, while the last one still fades out (each
-// waited the style's delay, and the lane stood empty between them, the
-// menu's titles back over it). Once the lane is empty, the next one waits
-// the delay again.
+// waited the style's delay, and none showed between them). Once none is
+// left, the next one waits the delay again.
 void TransportStatusTest::transportToolTipsPassAlongTheRowAtOnce() {
     Harness harness;
     QVERIFY2(harness.load(), qPrintable(harness.error));
@@ -1195,9 +1180,9 @@ void TransportStatusTest::transportToolTipsPassAlongTheRowAtOnce() {
     QTest::mouseMove(harness.window, QPointF(bar.left() + 2, bar.center().y()).toPoint());
     QVERIFY(seekTip->property("visible").toBool());
 
-    // Off the transport, the lane empties; then the next one waits.
+    // Off the transport, the last one goes; then the next one waits.
     QTest::mouseMove(harness.window, QPointF(bar.center().x(), sceneRect(transport).bottom() + 60).toPoint());
-    QTRY_VERIFY(!transport->property("laneWarm").toBool());
+    QTRY_VERIFY(!transport->property("popupsWarm").toBool());
     timer.restart();
     QTest::mouseMove(harness.window, sceneCentre(buttons.at(2)));
     QTest::qWait(150);
@@ -1226,7 +1211,7 @@ void TransportStatusTest::transportToolTipsPassAlongTheRowAtOnce() {
     // One that the keyboard's focus shows, still waiting as the pointer
     // comes on to its control, opens at once then too: Play focused, from
     // Previous, across the gap, on to Play (it waited the rest of the
-    // delay, the lane empty).
+    // delay, with none shown).
     QObject *playTip = buttonToolTip(buttons.at(1));
     QTest::mouseMove(harness.window, sceneCentre(buttons.at(0)));
     buttons.at(1)->forceActiveFocus(Qt::TabFocusReason);
@@ -1243,7 +1228,7 @@ void TransportStatusTest::transportToolTipsPassAlongTheRowAtOnce() {
     // it is held down (the press opened it at once, then sent it out).
     harness.root->property("startButton").value<QQuickItem *>()->forceActiveFocus(Qt::TabFocusReason);
     QTest::mouseMove(harness.window, QPointF(bar.center().x(), sceneRect(transport).bottom() + 60).toPoint());
-    QTRY_VERIFY(!transport->property("laneWarm").toBool());
+    QTRY_VERIFY(!transport->property("popupsWarm").toBool());
     QObject *stopTip = buttonToolTip(buttons.at(2));
     QTest::mouseMove(harness.window, sceneCentre(buttons.at(2)));
     QTest::mousePress(harness.window, Qt::LeftButton, Qt::NoModifier, sceneCentre(buttons.at(2)));
