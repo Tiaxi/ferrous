@@ -768,16 +768,20 @@ fn write_config_file(path: &Path, bytes: &[u8]) -> Result<(), SaveFailure> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| SaveFailure {
             what: "",
+            // The folder it could not be created in: the nearest that is
+            // there.
             problem: SaveProblem::io(
                 error.kind(),
                 format!("failed to create {}: {error}", parent.display()),
-            ),
+            )
+            .saving_in_nearest(path),
             identity: (parent.to_path_buf(), error.kind()),
         })?;
     }
     crate::safe_save::write_file(path, bytes).map_err(|failure| SaveFailure {
         what: "",
-        problem: SaveProblem::io(failure.error.kind(), failure.to_string()),
+        // In the folder of the file it saves, past a link to it.
+        problem: SaveProblem::io(failure.error.kind(), failure.to_string()).saving(&failure.path),
         identity: (failure.path, failure.error.kind()),
     })
 }

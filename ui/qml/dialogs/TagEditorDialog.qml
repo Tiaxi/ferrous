@@ -373,9 +373,10 @@ Components.DialogWindow {
     // slivers of the next show beside the bar.
     readonly property real scrollBarClearance: Math.max(0,
         tagEditorDownBar.implicitWidth - root.tableInset - Kirigami.Units.largeSpacing)
-    // The column whose text keeps clear of the vertical bar where the table
-    // scrolls sideways: the one that ends at the view's edge as it opens,
-    // Disc beside Title, or else Title.
+    // The column whose text keeps clear of the vertical bar where it shows
+    // or the table scrolls sideways: the one that ends at the view's edge
+    // as it opens, such as the last column, or Disc beside Title, or else
+    // Title.
     readonly property string scrollBarEdgeKey: {
         const edge = tagEditorTable.width - 2 * root.tableInset
         let end = 0
@@ -388,6 +389,12 @@ Components.DialogWindow {
         return "title"
     }
     readonly property bool tableScrolls: root.tableContentWidth > tagEditorTable.width
+    // Whether the vertical bar shows, over the rows' right end: the text at
+    // the edge keeps clear of it, and the rows' selection, hover and ring
+    // end at its lane, as in the library and the queue (with the table
+    // scrolling down alone, the last column's text and the selection ran
+    // under the bar).
+    readonly property bool downBarShows: tagEditorDownBar.visible && tagEditorDownBar.size < 1.0
     // The rows' width: the view's, or the columns' where they are wider
     // still, when the table scrolls sideways.
     readonly property real tableContentWidth: Math.max(tagEditorTable.width,
@@ -1911,7 +1918,7 @@ Components.DialogWindow {
                     Components.RowBackground {
                         objectName: "tagEditorRowBackground"
                         uiPalette: root.uiPalette
-                        scrollbarLane: 0
+                        scrollbarLane: root.downBarShows ? tagEditorDownBar.width : 0
                         hovered: rowHover.hovered
                         selected: tableRow.selected
                         active: tagEditorTable.activeFocus
@@ -1976,7 +1983,8 @@ Components.DialogWindow {
                                 leftPadding: modelData.number ? root.numberLeadingRoom : Kirigami.Units.largeSpacing
                                 rightPadding: modelData.number ? root.columnRevertRoom
                                     : Kirigami.Units.largeSpacing
-                                        + (modelData.key === root.scrollBarEdgeKey && root.tableScrolls
+                                        + (modelData.key === root.scrollBarEdgeKey
+                                            && (root.tableScrolls || root.downBarShows)
                                             ? root.scrollBarClearance : 0)
                                 textFormat: Text.PlainText
                                 readonly property bool typed: root.pendingEditKey === modelData.key

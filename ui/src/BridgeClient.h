@@ -546,12 +546,16 @@ public:
     Q_INVOKABLE QVariantMap savedWindowLayout() const;
     // A failed save before quitting as QuitSaveFailedDialog reads it:
     // "settings", "queue" and "scrobbles", whether each could not be saved;
+    // "reasons", why, once for each folder and cause, each a map of its
     // "cause", a code the dialog puts in words ("permission",
-    // "readOnlyFileSystem", "noSpace", "busy", "engineStopped", or empty
-    // for none it can name); and "detail", the system's text, a line for
-    // each failed save. `subjects` and `cause` are BinaryBridgeCodec's
-    // QuitSaveSubject bits and QuitSaveCause.
-    static QVariantMap quitSaveFailureMap(quint8 subjects, quint8 cause, const QString &detail);
+    // "readOnlyFileSystem", "noSpace", "busy", or empty for none it can
+    // name), and its "folder", empty when no folder is to blame; and
+    // "detail", the system's text, a line for each failed save. `subjects`
+    // are BinaryBridgeCodec's QuitSaveSubject bits. A failure Ferrous tells
+    // of itself, with no reasons, adds a "cause" of its own, such as
+    // "engineStopped".
+    static QVariantMap quitSaveFailureMap(quint8 subjects, const QList<BinaryBridgeCodec::QuitSaveReason> &reasons,
+                                          const QString &detail);
     // The layout the backend sent as a map, as savedWindowLayout gives it.
     static QVariantMap windowLayoutMap(
         const BinaryBridgeCodec::WindowLayout &saved, const QList<QRect> &screens);

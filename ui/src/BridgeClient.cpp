@@ -4803,8 +4803,7 @@ quint32 BridgeClient::saveStateBeforeQuit() {
         this,
         [this, requestId]() {
             QVariantMap failure = quitSaveFailureMap(
-                BinaryBridgeCodec::QuitSaveSettings | BinaryBridgeCodec::QuitSaveQueue,
-                BinaryBridgeCodec::QuitSaveCauseOther, QString());
+                BinaryBridgeCodec::QuitSaveSettings | BinaryBridgeCodec::QuitSaveQueue, {}, QString());
             failure.insert(QStringLiteral("cause"), QStringLiteral("engineStopped"));
             emit stateSaveFinished(requestId, false, failure);
         },
@@ -4816,8 +4815,9 @@ void BridgeClient::shutdown() {
     shutdownBridgeGracefully();
 }
 
-QVariantMap BridgeClient::quitSaveFailureMap(quint8 subjects, quint8 cause, const QString &detail) {
-    const auto causeCode = [cause]() -> QString {
+QVariantMap BridgeClient::quitSaveFailureMap(quint8 subjects, const QList<BinaryBridgeCodec::QuitSaveReason> &reasons,
+                                             const QString &detail) {
+    const auto causeCode = [](quint8 cause) -> QString {
         switch (cause) {
         case BinaryBridgeCodec::QuitSaveCausePermission:
             return QStringLiteral("permission");
@@ -4831,11 +4831,19 @@ QVariantMap BridgeClient::quitSaveFailureMap(quint8 subjects, quint8 cause, cons
             return {};
         }
     };
+    QVariantList reasonMaps;
+    reasonMaps.reserve(reasons.size());
+    for (const BinaryBridgeCodec::QuitSaveReason &reason : reasons) {
+        reasonMaps.push_back(QVariantMap{
+            {QStringLiteral("cause"), causeCode(reason.cause)},
+            {QStringLiteral("folder"), reason.folder},
+        });
+    }
     return {
         {QStringLiteral("settings"), (subjects & BinaryBridgeCodec::QuitSaveSettings) != 0},
         {QStringLiteral("queue"), (subjects & BinaryBridgeCodec::QuitSaveQueue) != 0},
         {QStringLiteral("scrobbles"), (subjects & BinaryBridgeCodec::QuitSaveScrobbles) != 0},
-        {QStringLiteral("cause"), causeCode()},
+        {QStringLiteral("reasons"), reasonMaps},
         {QStringLiteral("detail"), detail},
     };
 }
@@ -6157,7 +6165,7 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
                                snapshot.stateSaved
                                    ? QVariantMap()
                                    : quitSaveFailureMap(snapshot.stateSaveSubjects,
-                                                        snapshot.stateSaveCause,
+                                                        snapshot.stateSaveReasons,
                                                         snapshot.stateSaveDetail));
         return false;
     }

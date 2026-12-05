@@ -81,6 +81,7 @@ pub use queue_columns::{QueueColumnSettings, QueueColumnWidths};
 pub use queue_sync::{QueueEdit, QueueUpdate};
 pub use queue_undo::{QueueUndoKind, QueueUndoRestored, QueueUndoState};
 pub use quit_failure::QuitSaveFailure;
+use quit_failure::QUIT_SAVE_REASONS_MAX;
 pub(crate) use search::is_main_album_disc_section;
 use search::{drain_search_results, process_search_results, SearchWorkerQuery};
 pub use window_layout::{WindowGeometry, WindowLayout};
@@ -2652,6 +2653,7 @@ impl BridgeLoopRuntime {
         );
         let problem = QuitSaveFailure::scrobbles(SaveProblem {
             cause: SaveCause::Busy,
+            folder: None,
             detail: String::new(),
         });
         self.finish_quit_save(request_id, Some(problem), event_tx);
@@ -4791,6 +4793,7 @@ mod tests {
                 1,
                 Err(QuitSaveFailure::scrobbles(SaveProblem {
                     cause: SaveCause::Busy,
+                    folder: None,
                     detail: String::new(),
                 }))
             )),

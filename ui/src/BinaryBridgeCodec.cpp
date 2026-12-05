@@ -1428,18 +1428,25 @@ bool decodeSnapshotPacket(const QByteArray &packet, DecodedSnapshot *out, QStrin
             quint32 requestId = 0;
             quint8 saved = 0;
             quint8 subjects = 0;
-            quint8 cause = 0;
+            quint8 count = 0;
+            QList<QuitSaveReason> reasons;
             QString detail;
             ok = sectionReader.readU32(&requestId) && sectionReader.readU8(&saved) && saved <= 1
                 && sectionReader.readU8(&subjects) && (subjects & ~QuitSaveSubjectsAll) == 0
-                && sectionReader.readU8(&cause) && cause <= QuitSaveCauseLast
-                && sectionReader.readUtf8(&detail) && sectionReader.atEnd();
+                && sectionReader.readU8(&count) && count <= QuitSaveReasonsMax;
+            for (quint8 i = 0; ok && i < count; ++i) {
+                QuitSaveReason reason;
+                ok = sectionReader.readU8(&reason.cause) && reason.cause <= QuitSaveCauseLast
+                    && sectionReader.readUtf8(&reason.folder);
+                reasons.push_back(reason);
+            }
+            ok = ok && sectionReader.readUtf8(&detail) && sectionReader.atEnd();
             if (ok) {
                 out->hasStateSaved = true;
                 out->stateSaveRequestId = requestId;
                 out->stateSaved = saved == 1;
                 out->stateSaveSubjects = subjects;
-                out->stateSaveCause = cause;
+                out->stateSaveReasons = reasons;
                 out->stateSaveDetail = detail;
             }
             break;
