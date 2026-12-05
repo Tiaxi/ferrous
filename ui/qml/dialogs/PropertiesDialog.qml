@@ -485,7 +485,12 @@ Components.DialogWindow {
                             "All %1 tracks tagged", read)
                     : I18n.i18ncp("@info how many of the tracks have an album gain tag, %2 of %1",
                         "%2 of %1 track tagged", "%2 of %1 tracks tagged", read, gained) })
-            out.push({ id: "formats", title: I18n.i18nc("@title:group", "Files"), rows: root.rows(formatRows) })
+            // None when no file could be read, which the section of the
+            // files that could not be read says: no heading over nothing.
+            const fileRows = root.rows(formatRows)
+            if (fileRows.length > 0) {
+                out.push({ id: "formats", title: I18n.i18nc("@title:group", "Files"), rows: fileRows })
+            }
         }
 
         const roots = d.roots || []
