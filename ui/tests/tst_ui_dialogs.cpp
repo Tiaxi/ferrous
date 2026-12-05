@@ -734,6 +734,8 @@ private slots:
     void propertiesSetsItsHeaderApartAndItsSectionsByTheFont();
     void propertiesSpacesItsRowsAndColumnsByTheFont_data();
     void propertiesSpacesItsRowsAndColumnsByTheFont();
+    void propertiesIsNeverNarrowerThanItsButtons_data();
+    void propertiesIsNeverNarrowerThanItsButtons();
     void configureAndAboutAreWindowsOfTheirOwn();
     void configureLaysOutItsPages();
     void libraryFolderListLaysOutItsFolders();
@@ -2682,6 +2684,56 @@ void UiDialogsTest::propertiesSpacesItsRowsAndColumnsByTheFont() {
              qPrintable(QStringLiteral("the labels' column is %1 px wide, the grid unit %2 px")
                             .arg(label->width()).arg(gridUnit)));
     QVERIFY(closeProperties(main));
+}
+
+void UiDialogsTest::propertiesIsNeverNarrowerThanItsButtons_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("default font") << qreal(0);
+    QTest::newRow("24 pt") << qreal(24);
+}
+
+// Properties can be made no narrower than its buttons: a track's Open
+// Containing Folder and Close, and another item's Close alone. At 24 pt
+// the two took about 634 px, and a minimum of 24 grid units, 432 px, let
+// the user cut them off.
+void UiDialogsTest::propertiesIsNeverNarrowerThanItsButtons() {
+    QFETCH(qreal, pointSize);
+    std::optional<ScopedNotoSans> font;
+    if (pointSize > 0) {
+        font.emplace(pointSize);
+    }
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    const QByteArray album = QByteArrayLiteral(
+        R"j({"kind":"set","trackCount":1,"artistCount":1,"albumCount":1,"durationSecs":60,)j"
+        R"j("tracksWithoutDuration":0,"sizeBytes":6000,"outsideLibrary":0,"firstYear":1999,"lastYear":1999,)j"
+        R"j("unreadable":[],"unreadableCount":0,"folders":["/fixture/music/A"],"folderCount":1,)j"
+        R"j("tracksWithAlbumGain":0,"formats":[],"roots":[]})j");
+    struct Case { QString name; QByteArray json; QVariantMap request; bool openFolder; };
+    const QList<Case> cases{
+        {QStringLiteral("track"), trackPropertiesJson(), trackRequest(QStringLiteral("/fixture/music/Song.flac")), true},
+        {QStringLiteral("album"), album,
+         {{QStringLiteral("subject"), QStringLiteral("album")}, {QStringLiteral("title"), QStringLiteral("One")},
+          {QStringLiteral("items"), QVariantList{QVariantMap{{QStringLiteral("kind"), QStringLiteral("row")},
+                                                             {QStringLiteral("key"), QStringLiteral("0")}}}}},
+         false}};
+    for (const Case &test : cases) {
+        answerProperties(main, test.json);
+        QObject *dialog = openProperties(main, test.request);
+        QVERIFY2(dialog != nullptr, qPrintable(test.name));
+        QQuickWindow *dialogWindow = windowOf(dialog);
+        auto *footer = qvariant_cast<QQuickItem *>(dialog->property("footer"));
+        QVERIFY2(footer != nullptr, qPrintable(test.name));
+        QTRY_VERIFY2((visibleNamed(dialogWindow, QStringLiteral("propertiesOpenFolderButton")) != nullptr)
+                         == test.openFolder
+                         && !layoutPendingUnder(footer),
+                     qPrintable(test.name));
+        const QString where = QStringLiteral("%1: a minimum of %2 px, buttons %3 px wide")
+                                  .arg(test.name).arg(dialogWindow->minimumWidth()).arg(footer->implicitWidth());
+        QVERIFY2(dialogWindow->minimumWidth() >= footer->implicitWidth(), qPrintable(where));
+        QVERIFY2(dialogWindow->width() >= footer->implicitWidth(), qPrintable(where));
+        QVERIFY(closeProperties(main));
+    }
 }
 
 // Configure Ferrous, About and About KDE are windows of their own, as
