@@ -48,9 +48,12 @@ Rectangle {
         && root.visualization !== null
         && root.Window.visibility !== Window.Hidden && root.Window.visibility !== Window.Minimized
 
-    // The mode's floor, with or without data: the spectrogram's is the
-    // plot's black floor, silence's colour; the waveform's the view colour.
-    color: root.uiPalette.plotColors(root.visualizationMode).plotBg
+    // The mode's ground: the spectrogram's is the indigo rest ground while
+    // the visualization's ground is at rest (SpectrogramSurface's
+    // groundAtRest; without a visualization, it is) and the plot's black
+    // floor, silence's colour, after; the waveform's the view colour.
+    color: root.uiPalette.visualizationFloor(
+        root.visualizationMode, root.visualization !== null && !root.visualization.groundAtRest)
 
     onKeepsLastFrameChanged: root.updateLastFrame()
 

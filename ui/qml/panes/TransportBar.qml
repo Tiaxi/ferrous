@@ -1331,6 +1331,23 @@ ToolBar {
                     }
                 }
 
+                // Past a file's early end, from just after its mark to the
+                // bar's end: the empty line of a bar without a waveform, over
+                // the unplayed part's cover, so the missing part reads as
+                // time the file doesn't have rather than as empty chrome
+                // (under the cover, the waveform's own line past its end all
+                // but vanished). On the waveform's middle row, over that line.
+                Rectangle {
+                    objectName: "seekEndsEarlyBaseline"
+                    visible: endsEarlyMark.visible
+                    antialiasing: false
+                    x: endsEarlyMark.x + endsEarlyMark.width
+                    width: Math.max(0, parent.width - x)
+                    y: root.snapped(waveformItem.y + (waveformItem.height - height) / 2)
+                    height: root.devicePixelLine
+                    color: root.seekEmptyLineColor
+                }
+
                 // A file that ends early: the glyph of its issue's severity,
                 // a warning, in the colour the status bar and Recent Issues
                 // give it (it was red, an error's colour, beside the status
@@ -1340,6 +1357,7 @@ ToolBar {
                 // of it stand over and under the sign. Under the playhead,
                 // on whole pixels and within the bar.
                 Rectangle {
+                    id: endsEarlyMark
                     objectName: "seekEndsEarlyMark"
                     visible: root.endsEarlySeconds >= 0
                     antialiasing: false

@@ -81,6 +81,34 @@ ToolBar {
     readonly property bool unseenIncludesError: root.errorController
         ? (Number(root.errorController.unseenErrorCount) || 0) > 0
         : false
+    // The one new issue, while there is exactly one, or null.
+    readonly property var onlyUnseenEntry: {
+        if (!root.errorController || root.unseenErrorCount !== 1) {
+            return null
+        }
+        root.errorController.revision
+        const entries = root.errorController.entries
+        for (let i = 0; i < entries.count; ++i) {
+            const entry = entries.get(i)
+            if (entry.unseen) {
+                return entry
+            }
+        }
+        return null
+    }
+    // Whether that one new issue is the playing file's early end, which the
+    // seek bar marks at the cut: a playback warning about the current track
+    // (file_ends_early in src/frontend_bridge/events.rs) while the bridge
+    // says the track ends early. The issues button then names it rather
+    // than counting it, so the mark and the button read as one issue.
+    readonly property bool currentFileEndsEarlyAlone: {
+        const entry = root.onlyUnseenEntry
+        const path = root.uiBridge.currentTrackPath || ""
+        return entry !== null && root.uiBridge.waveformEndsEarly === true && path.length > 0
+            && entry.category === ErrorUtils.CategoryPlayback
+            && entry.severity === ErrorUtils.SeverityWarning
+            && !entry.failedToPlay && entry.subject === path
+    }
     readonly property url errorGlyph: Qt.resolvedUrl("../assets/status-error.svg")
     readonly property string backendFailure: root.uiBridge.backendFailure || ""
     readonly property bool backendStopped: root.backendFailure.length > 0
@@ -376,6 +404,7 @@ ToolBar {
     }
 
     contentItem: RowLayout {
+        id: statusRow
         spacing: root.groupGap
 
         // The playback engine, the app's backend, has stopped with a
@@ -515,13 +544,17 @@ ToolBar {
             // empty), and is as wide as those. A bitrate has the room of
             // the most digits it has had in the track, so that one that
             // changes doesn't move the ReplayGain or the modes after it.
-            // It takes keyboard focus while a track plays, in the status
-            // bar's focus ring 6 px outside it as the issues button's is,
-            // and shows its tooltip then too, and it gives the format and
-            // the gain with its tooltip's words to accessibility, however
-            // much of them the bar shows: from the keyboard the ReplayGain's
-            // tooltip could not be read at all, nor, shown only there, the
-            // gain. Hidden, and so out of the focus chain, while stopped.
+            // It takes keyboard focus while a track plays and focus shows
+            // something the bar doesn't, the ReplayGain's tooltip or parts
+            // left out for width, in the status bar's focus ring 6 px
+            // outside it as the issues button's is, and shows its tooltip
+            // then too, and it gives the format and the gain with its
+            // tooltip's words to accessibility, however much of them the
+            // bar shows: from the keyboard the ReplayGain's tooltip could
+            // not be read at all, nor, shown only there, the gain. The
+            // format alone and whole is text Tab passes by (a stop that
+            // showed and did nothing more). Hidden, and so out of the focus
+            // chain, while stopped.
             Control {
                 id: formatGroup
                 objectName: "statusBarFormat"
@@ -542,7 +575,19 @@ ToolBar {
                 // The ring as tall as the issues button's, centred in the bar.
                 topInset: 1
                 bottomInset: 1
-                focusPolicy: Qt.TabFocus
+                // The tooltip: the whole format where the bar leaves parts
+                // of it out, and the ReplayGain, which says the gain. What
+                // keyboard focus shows more than the bar does, and with
+                // nothing, no stop.
+                readonly property string toolTipText: [
+                    formatGroup.shownCount < root.trackFormatParts.length
+                        ? root.trackFormatParts.join(FormatUtils.fieldSeparator) : "",
+                    root.replayGainToolTipText
+                ].filter(line => line.length > 0).join("\n")
+                readonly property bool focusRevealsMore: formatGroup.toolTipText.length > 0
+                // A stop while it holds focus too, which Qt keeps on an item
+                // that has it, until Tab moves on.
+                focusPolicy: formatGroup.focusRevealsMore || formatGroup.activeFocus ? Qt.TabFocus : Qt.NoFocus
                 Accessible.role: Accessible.StaticText
                 // The format and the gain, whether the bar shows the gain,
                 // shows it only in the tooltip, or has no room for it.
@@ -618,11 +663,11 @@ ToolBar {
                 StatusToolTip {
                     objectName: "statusBarFormatToolTip"
                     owner: formatGroup
-                    message: root.replayGainToolTipText
+                    message: formatGroup.toolTipText
                     // Not once the group hides: a hidden item keeps its
                     // focus, and the bridge its gain while the engine is down.
                     visible: formatGroup.visible && (formatHover.hovered || formatGroup.visualFocus)
-                        && root.replayGainToolTipText.length > 0
+                        && formatGroup.toolTipText.length > 0
                     x: Math.round((formatGroup.gainShown
                         ? formatGroup.gainStart + formatGroup.gainEnd
                         : formatGroup.width) / 2 - width / 2)
@@ -917,9 +962,37 @@ ToolBar {
             rightPadding: 6
             flat: true
             focusPolicy: Qt.TabFocus
-            text: root.hasUnseenError
+            // "1 new issue", "3 issues".
+            readonly property string countText: root.hasUnseenError
                 ? I18n.i18ncp("@action:button", "%1 new issue", "%1 new issues", root.unseenErrorCount)
                 : I18n.i18ncp("@action:button", "%1 issue", "%1 issues", root.errorCount)
+            readonly property string endsEarlyText: I18n.i18nc(
+                "@action:button the one new issue: the playing file ends before its stated length",
+                "File ends early")
+            // The issue by name where it is the playing file's early end and
+            // the name fits: in the room the bar has with every other group
+            // as wide as it wants, the format whole among them, so that the
+            // name never costs the format a part. Measured from the other
+            // groups, not from this button's width, which follows from it.
+            readonly property bool endsEarlyFits: {
+                let others = 0
+                let shown = 2
+                for (let i = 0; i < statusRow.children.length; ++i) {
+                    const item = statusRow.children[i]
+                    if (!item.visible || item === issuesButton || item === leadingGroups) {
+                        continue
+                    }
+                    others += Math.ceil(item.implicitWidth)
+                    ++shown
+                }
+                const named = issuesButton.leftPadding + issuesButton.rightPadding
+                    + issuesGlyph.implicitWidth + issuesRow.spacing
+                    + Math.ceil(issuesLabelMetrics.advanceWidth(issuesButton.endsEarlyText))
+                return others + leadingGroups.Layout.preferredWidth + named
+                    + (shown - 1) * statusRow.spacing <= statusRow.width
+            }
+            readonly property bool namesEndsEarly: root.currentFileEndsEarlyAlone && issuesButton.endsEarlyFits
+            text: issuesButton.namesEndsEarly ? issuesButton.endsEarlyText : issuesButton.countText
             // The most severe new issue's glyph, from the one source the seek
             // bar's ends-early mark and Recent Issues take theirs from.
             readonly property int glyph: root.unseenIncludesError
@@ -931,10 +1004,14 @@ ToolBar {
                 : root.uiPalette.textSecondary
             Accessible.name: I18n.i18nc("@action:button %1 is the issue count", "%1: show recent issues",
                 issuesButton.text)
-            // The status bar's only word on an issue it has not shown yet.
-            Accessible.description: root.hasUnseenError
-                ? ErrorUtils.describe(root.errorController.latest)
-                : ""
+            // The status bar's only word on an issue it has not shown yet,
+            // after the count where the button names the issue instead.
+            Accessible.description: !root.hasUnseenError ? ""
+                : issuesButton.namesEndsEarly
+                    ? I18n.i18nc("@info accessible description: %1 is the issue count, such as "
+                        + "\"1 new issue\"; %2 describes the issue", "%1. %2",
+                        issuesButton.countText, ErrorUtils.describe(root.errorController.latest))
+                    : ErrorUtils.describe(root.errorController.latest)
             // Keyboard focus shows the same tooltip as hover.
             StatusToolTip {
                 objectName: "statusBarErrorsToolTip"
@@ -979,6 +1056,7 @@ ToolBar {
                     spacing: 6
 
                     StatusGlyph {
+                        id: issuesGlyph
                         objectName: "statusBarErrorsGlyph"
                         anchors.verticalCenter: parent.verticalCenter
                         visible: root.hasUnseenError
@@ -988,12 +1066,18 @@ ToolBar {
                     }
 
                     StatusLabel {
+                        id: issuesLabel
                         objectName: "statusBarErrorsLabel"
                         anchors.verticalCenter: parent.verticalCenter
                         text: issuesButton.text
                         color: issuesButton.labelColor
                         Accessible.ignored: true
                     }
+                }
+
+                FontMetrics {
+                    id: issuesLabelMetrics
+                    font: issuesLabel.font
                 }
             }
         }

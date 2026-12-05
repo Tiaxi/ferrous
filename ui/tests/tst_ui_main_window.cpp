@@ -1389,13 +1389,13 @@ void UiMainWindowTest::contentIsOneSheetWithFourSeams() {
     QQuickItem *statusSeam = named(window, "statusBarSeam");
     QVERIFY(transport && transportSeam && mainSplit && sidebar && rightSplit && queue && pane && statusSeam);
 
-    // Content on the view colour; the visualization on its mode's floor,
-    // the spectrogram's black also before any audio (tst_ui_motion's
+    // Content on the view colour; the visualization on its mode's ground,
+    // the spectrogram's indigo before any track (tst_ui_motion's
     // visualizationPaneFloorFollowsTheMode).
     QCOMPARE(colorOf(sidebar), tokenHex(window, "view"));
     QCOMPARE(colorOf(queue), tokenHex(window, "view"));
-    QCOMPARE(colorOf(pane), QStringLiteral("#ff000000"));
-    QCOMPARE(colorOf(pane), tokenHex(window, "plotFloor"));
+    QCOMPARE(colorOf(pane), QStringLiteral("#ff14062e"));
+    QCOMPARE(colorOf(pane), tokenHex(window, "plotRestFloor"));
 
     // Transport | content: a chrome line right under the transport, and
     // the content right under it.
@@ -4320,12 +4320,14 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks() {
                         && meter->property("troughColor").value<QColor>() == trough);
             QVERIFY2(!meter->active(), qPrintable(phase));
             if (!lit) {
-                // The plot's floor, and faint marks on it.
-                QCOMPARE(trough, plotColors->property("plotBg").value<QColor>());
+                // The pane's ground at rest, and faint marks on it.
                 if (mode == 0) {
-                    QCOMPARE(trough, QColor(QStringLiteral("#000000")));
-                    QCOMPARE(tick.name(), QStringLiteral("#333333"));
+                    QCOMPARE(trough, palette->property("plotRestFloor").value<QColor>());
+                    QCOMPARE(trough, QColor(QStringLiteral("#14062e")));
+                    QCOMPARE(tick.name(), QStringLiteral("#433858"));
+                    QCOMPARE(meter->property("backgroundColor").value<QColor>(), trough);
                 } else {
+                    QCOMPARE(trough, plotColors->property("plotBg").value<QColor>());
                     QCOMPARE(trough, palette->property("view").value<QColor>());
                     // The rest lines' 1.3:1 is too faint for short marks:
                     // 1.7:1, as on the spectrogram. Checked in light only:
@@ -9261,8 +9263,8 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QVERIFY(std::abs(sceneRect(message).center().x() - sceneRect(queue).center().x()) <= 1);
     // No other message: the library shows its header, whose totals say
     // it has no folders (libraryHeaderSaysItHasNoFolders), with nothing
-    // under it, and the queue no empty line; the pane, before any audio, is
-    // its mode's floor, the spectrogram's black.
+    // under it, and the queue no empty line; the pane, before any track, is
+    // its mode's ground, the spectrogram's indigo.
     QVERIFY(!named(window, "libraryEmptyStateLabel")->isVisible());
     QVERIFY(!named(window, "queueEmptyLabel")->isVisible());
     QVERIFY(shown(named(window, "libraryHeader")));
@@ -9272,7 +9274,7 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QCOMPARE(itemNamed(named(window, "queueHeader"), QStringLiteral("regionHeaderTotals"))
                  ->property("text").toString(),
              QString());
-    QCOMPARE(colorOf(named(window, "spectrogramPane")), tokenHex(window, "plotFloor"));
+    QCOMPARE(colorOf(named(window, "spectrogramPane")), tokenHex(window, "plotRestFloor"));
     QVERIFY(!shown(named(window, "plotAnalysingText")));
     QVERIFY(named(window, "nowPlayingPanel")->property("idle").toBool());
     QTRY_VERIFY2(compactRowProblem(window).isEmpty(), qPrintable(compactRowProblem(window)));

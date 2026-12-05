@@ -32,6 +32,11 @@ Item {
     // The playing track and the playback clock's position text, for the
     // title strip.
     property var uiBridge: null
+    // The view's ground, as the pane's (UiPalette's visualizationFloor):
+    // the spectrogram's indigo while the visualization's ground is at rest
+    // (SpectrogramSurface's groundAtRest), black after.
+    readonly property color floorColor: root.uiPalette.visualizationFloor(
+        root.visualizationMode, root.visualization !== null && !root.visualization.groundAtRest)
     property string positionText: "00:00"
     // What the level meter's column takes of the view's right edge, which
     // the corner's plate keeps clear of.
@@ -403,7 +408,7 @@ Item {
             Rectangle {
                 objectName: "spectrogramPopupFloor"
                 anchors.fill: parent
-                color: root.uiPalette.plotColors(root.visualizationMode).plotBg
+                color: root.floorColor
 
                 MouseArea {
                     anchors.fill: parent
@@ -480,7 +485,7 @@ Item {
                 visibility: root.viewerOpen && root.useWholeScreenViewerMode
                     ? Window.FullScreen
                     : Window.Hidden
-                color: root.uiPalette.plotColors(root.visualizationMode).plotBg
+                color: root.floorColor
                 title: root.titleText
 
                 // Hidden with the keyboard, it gives it back to the main
@@ -571,7 +576,7 @@ Item {
                     // drawn over its top edge.
                     Rectangle {
                         anchors.fill: parent
-                        color: root.uiPalette.plotColors(root.visualizationMode).plotBg
+                        color: root.floorColor
 
                         MouseArea {
                             anchors.fill: parent

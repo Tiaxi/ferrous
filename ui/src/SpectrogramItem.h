@@ -332,6 +332,12 @@ class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client
     Q_PROPERTY(double positionSeconds READ positionSeconds NOTIFY positionSecondsChanged)
     Q_PROPERTY(bool playing READ isPlaying WRITE setPlaying NOTIFY playingChanged)
     Q_PROPERTY(bool precomputedReady READ precomputedReady NOTIFY precomputedReadyChanged)
+    // Whether the lane's canvas holds its columns: true as the first
+    // rasterization with columns is installed, on the GUI thread, so what
+    // the view puts around the lane changes in the frame they first show;
+    // false again with precomputedReady. precomputedReady comes a few
+    // frames sooner, with the columns in the ring but none drawn yet.
+    Q_PROPERTY(bool columnsShown READ columnsShown NOTIFY columnsShownChanged)
     Q_PROPERTY(int displayMode READ displayMode WRITE setDisplayMode NOTIFY displayModeChanged)
     Q_PROPERTY(bool crosshairEnabled READ crosshairEnabled WRITE setCrosshairEnabled NOTIFY crosshairEnabledChanged)
     // How much the crosshair, its lines and its readout, shows, from 0 to 1:
@@ -377,6 +383,12 @@ class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client
     // filled. The plot's floor (UiPalette's plotFloor), as silence is
     // drawn (the colour map's lowest colour), on its own too.
     Q_PROPERTY(QColor floorColor READ floorColor WRITE setFloorColor NOTIFY floorColorChanged)
+    // The lines across the lane while it has no column to draw, the rest
+    // lines (see updateRestGridOverlayLocked), drawn over the floor: tuned
+    // to it, as UiPalette's plotRestLine on the pane's ground while no
+    // track is loaded and plotFloorLine on the black floor of a track not
+    // yet drawn.
+    Q_PROPERTY(QColor restLineColor READ restLineColor WRITE setRestLineColor NOTIFY restLineColorChanged)
     Q_PROPERTY(QColor readoutPlateColor READ readoutPlateColor WRITE setReadoutPlateColor NOTIFY readoutColorsChanged)
     Q_PROPERTY(QColor readoutPlateEdgeColor READ readoutPlateEdgeColor WRITE setReadoutPlateEdgeColor NOTIFY readoutColorsChanged)
     Q_PROPERTY(QColor readoutTextColor READ readoutTextColor WRITE setReadoutTextColor NOTIFY readoutColorsChanged)
@@ -487,6 +499,7 @@ public:
     void setPlaying(bool value);
 
     bool precomputedReady() const;
+    bool columnsShown() const;
 
     int displayMode() const;
     void setDisplayMode(int value);
@@ -507,6 +520,8 @@ public:
     void setTextScale(double value);
     QColor floorColor() const;
     void setFloorColor(const QColor &value);
+    QColor restLineColor() const;
+    void setRestLineColor(const QColor &value);
     QColor readoutPlateColor() const;
     void setReadoutPlateColor(const QColor &value);
     QColor readoutPlateEdgeColor() const;
@@ -628,6 +643,7 @@ signals:
     void positionSecondsChanged();
     void playingChanged();
     void precomputedReadyChanged();
+    void columnsShownChanged();
     void displayModeChanged();
     void crosshairEnabledChanged();
     void crosshairOpacityChanged();
@@ -641,6 +657,7 @@ signals:
     void textScaleChanged();
     void readoutColorsChanged();
     void floorColorChanged();
+    void restLineColorChanged();
     void markerSecondsChanged();
     void markerXChanged();
     void gridEnabledChanged();
@@ -1155,6 +1172,7 @@ private:
     // How far below the lane's top the frequency scale's labels start, in
     // logical pixels.
     int frequencyScaleTopClearanceLocked() const;
+    int frequencyScaleShortLaneTopClearanceLocked() const;
     // The logical pixels from the plot's right edge to a frequency label's
     // end: its tick's 4 px and the gap, past scaleEdgeClearance.
     int frequencyScaleLabelGapLocked() const;
@@ -1169,6 +1187,7 @@ private:
     // Sets whether the lane has shown its whole view since its columns
     // came, from either thread, and tells the GUI thread when it changes.
     void publishViewFilledLocked(bool filled);
+    void setColumnsShown(bool shown);
     // A zoom's preview's time mapping, which the time scale is laid out on
     // while the preview shows: the continuous time at device pixel 0 of the
     // layout, and its device pixels a second.
@@ -1577,6 +1596,7 @@ private:
     quint64 m_precomputedSessionGeneration{0};
     quint64 m_precomputedCommittedGeneration{0};
     bool m_precomputedReady{false};
+    bool m_columnsShown{false};  // GUI thread; see the columnsShown property
     // The playhead's position when the clock or the data last changed it.
     double m_positionSeconds{0.0};
     QPointer<PlaybackClock> m_clock;
@@ -1837,6 +1857,9 @@ private:
     // UiPalette's spectrogramPlot plates, until QML sets them.
     // floorColor, under the state mutex.
     QColor m_floorColor{SpectrogramColorMap::kFloor};
+    // restLineColor, under the state mutex: until QML sets it, white 11 %
+    // over the floor (plotFloorLine on black).
+    QColor m_restLineColor{255, 255, 255, 28};
     CrosshairReadout::Colors m_readoutColors{
         QColor(20, 20, 20, 224), QColor(0xec, 0xec, 0xec), QColor(255, 255, 255, 36)};
     // The readout laid out with the crosshair, and the one the GUI thread

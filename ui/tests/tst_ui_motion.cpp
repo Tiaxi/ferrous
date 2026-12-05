@@ -6203,13 +6203,17 @@ void UiMotionTest::visualizationPaneFloorFollowsTheMode_data() {
     QTest::newRow("dark, animations off") << true << false;
 }
 
-// The empty pane's floor follows the mode: before any audio and while the
-// first track is analysed, the spectrogram's pane is the plot's floor,
-// black, as silence within a track is drawn, also where a
-// rolling view is not yet filled, and the waveform's the view colour, in both
-// themes. Switching modes on the empty pane switches the floor with the
-// mode's cross-fade, and the first data never changes it. What is drawn
-// on it, the mode switch, takes the mode's plot colours.
+// The empty pane's ground follows the mode and whether a track is loaded:
+// while none is, the spectrogram's pane is the indigo rest ground
+// (plotRestFloor) with its own rest lines; from the moment one is, at
+// once, while it is analysed, once its columns come, where a rolling view
+// is not yet filled, across a track change and when stopped with the track
+// still loaded, the plot's black floor, as silence within a track is drawn,
+// so the two never show together; with the track gone, indigo again. The
+// waveform's is the view colour throughout, in both themes. Switching modes
+// on the empty pane switches the ground with the mode's cross-fade, and the
+// first data never changes it. What is drawn on it, the mode switch, takes
+// the mode's plot colours.
 void UiMotionTest::visualizationPaneFloorFollowsTheMode() {
     QFETCH(bool, dark);
     QFETCH(bool, animated);
@@ -6245,11 +6249,23 @@ void UiMotionTest::visualizationPaneFloorFollowsTheMode() {
     QVERIFY(fade != nullptr);
     auto *spectrogramSet = qvariant_cast<QObject *>(tokens->property("spectrogramPlot"));
     auto *waveformSet = qvariant_cast<QObject *>(tokens->property("waveformPlot"));
-    // The plot's floor, the same in both themes.
+    // The plot's floor and the rest ground, the same in both themes.
     const QColor floor(QStringLiteral("#000000"));
+    const QColor rest(QStringLiteral("#14062e"));
     QCOMPARE(tokens->property("plotFloor").value<QColor>(), floor);
+    QCOMPARE(tokens->property("plotRestFloor").value<QColor>(), rest);
+    QCOMPARE(tokens->property("coverStandIn").value<QColor>(), rest);
     QCOMPARE(spectrogramSet->property("plotBg").value<QColor>(), floor);
     QCOMPARE(waveformSet->property("plotBg").value<QColor>(), view);
+    const QColor restLine = tokens->property("plotRestLine").value<QColor>();
+    const QColor floorLine = tokens->property("plotFloorLine").value<QColor>();
+    // Each tuned to its ground: the rest lines a step clearer on indigo
+    // (1.38:1) than the loaded track's on black (1.2:1), both under the
+    // rest seam's lit edge.
+    QCOMPARE(restLine.name(), QStringLiteral("#332649"));
+    QCOMPARE(floorLine.name(), QStringLiteral("#1c1c1c"));
+    // Whether a track is loaded, for the spectrogram's ground.
+    bool loaded = false;
     QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
     QVERIFY(viewer != nullptr);
     QCOMPARE(viewer->property("visualizationMode").toInt(), 0);
@@ -6268,15 +6284,38 @@ void UiMotionTest::visualizationPaneFloorFollowsTheMode() {
     // The mode's floor, as the pane says it, as the layer's colours say it,
     // and as drawn.
     const auto expectFloor = [&](int mode, const char *when) -> bool {
-        const QColor wanted = mode == 1 ? view : floor;
+        const QColor spectrogramFloor = loaded ? floor : rest;
+        const QColor wanted = mode == 1 ? view : spectrogramFloor;
         QObject *set = mode == 1 ? waveformSet : spectrogramSet;
         if (pane->property("color").value<QColor>() != wanted) {
             qWarning() << when << "pane" << pane->property("color").value<QColor>() << "wanted" << wanted;
             return false;
         }
+        // The lanes' ground and the lines the items draw on it, in either
+        // mode, ready for a switch.
+        for (QQuickItem *lane : itemsNamed(spectrogram, QStringLiteral("spectrogramLaneFloor"))) {
+            if (lane->property("color").value<QColor>() != spectrogramFloor) {
+                qWarning() << when << "lane floor" << lane->property("color").value<QColor>();
+                return false;
+            }
+        }
+        for (QQuickItem *item : itemsNamed(spectrogram, QStringLiteral("spectrogramPaneItem"))) {
+            auto *plot = qobject_cast<SpectrogramItem *>(item);
+            if (plot->floorColor() != spectrogramFloor
+                || plot->restLineColor() != (loaded ? floorLine : restLine)) {
+                qWarning() << when << "item" << plot->floorColor() << plot->restLineColor();
+                return false;
+            }
+        }
         if (layer->property("plotColors").value<QObject *>() != set
             || modeSwitch->property("plotColors").value<QObject *>() != set) {
             qWarning() << when << "the layer is not in the mode's plot colours";
+            return false;
+        }
+        // The level meter's column, on the same ground.
+        auto *meter = layer->findChild<QQuickItem *>(QStringLiteral("levelMeter"));
+        if (mode == 0 && (meter == nullptr || meter->property("backgroundColor").value<QColor>() != wanted)) {
+            qWarning() << when << "meter" << (meter ? meter->property("backgroundColor").value<QColor>() : QColor());
             return false;
         }
         const QColor drawn = drawnInPane();
@@ -6296,8 +6335,9 @@ void UiMotionTest::visualizationPaneFloorFollowsTheMode() {
             surface->setProperty("modeFade", 0.5);
             // Halfway between the two floors.
             const QColor drawn = drawnInPane();
-            const QColor from = mode == 1 ? floor : view;
-            const QColor to = mode == 1 ? view : floor;
+            const QColor spectrogramFloor = loaded ? floor : rest;
+            const QColor from = mode == 1 ? spectrogramFloor : view;
+            const QColor to = mode == 1 ? view : spectrogramFloor;
             const auto between = [](int value, int a, int b) {
                 return value > std::min(a, b) && value < std::max(a, b);
             };
@@ -6319,7 +6359,7 @@ void UiMotionTest::visualizationPaneFloorFollowsTheMode() {
         }
     };
 
-    // Before any audio: the spectrogram's floor, with the mode switch on it.
+    // Before any audio: the rest ground, with the mode switch on it.
     QTest::qWait(50);
     QVERIFY(modeSwitch->isVisible());
     QTRY_VERIFY(expectFloor(0, "before audio"));
@@ -6331,23 +6371,51 @@ void UiMotionTest::visualizationPaneFloorFollowsTheMode() {
     switchTo(0);
     QTRY_VERIFY(expectFloor(0, "before audio, back to the spectrogram"));
 
-    // A track, while it is analysed: the floor stays the mode's.
+    // A track loaded from rest, while it is analysed: still the rest
+    // ground, so that the pane goes from indigo to the track's columns on
+    // black, not through a black pane with none.
     bridge->setProperty("durationSeconds", 60.0);
     bridge->setProperty("currentTrackChannels", 2);
     playQueueRow(bridge, 0);
+    QCOMPARE(pane->property("color").value<QColor>(), rest);
     QTest::qWait(50);
     QVERIFY(spectrogram->property("awaitingData").toBool());
-    QVERIFY(expectFloor(0, "analysing"));
+    QVERIFY(expectFloor(0, "analysing, from rest"));
+    // Paused before any column: still at rest.
+    bridge->setProperty("playbackState", QStringLiteral("Paused"));
+    QVERIFY(expectFloor(0, "paused, analysing"));
+    bridge->setProperty("playbackState", QStringLiteral("Playing"));
 
-    // The first data: the spectrogram's columns, at the floor's level. The
-    // floor is the same, at once and after.
+    // The first data: the spectrogram's columns, at the floor's level, and
+    // the black floor in the frame they are first drawn, everywhere. In the
+    // ring, not yet rasterized, they leave the rest ground, which would
+    // otherwise go black for the frames before they show.
     QVERIFY(QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady", Q_ARG(int, 2),
                                       Q_ARG(bool, true)));
     QList<QQuickItem *> lanes;
     QTRY_COMPARE((lanes = itemsNamed(spectrogram, QStringLiteral("spectrogramPaneItem"))).size(), 2);
+    QCOMPARE(pane->property("color").value<QColor>(), rest);
+    auto *firstLane = qobject_cast<SpectrogramItem *>(lanes.first());
+    QVERIFY(firstLane != nullptr);
+    // As the drawn columns are installed, before the frame that shows them:
+    // the ground has changed with them.
+    QColor paneAsShown;
+    const QMetaObject::Connection shownWatch =
+        QObject::connect(firstLane, &SpectrogramItem::columnsShownChanged, firstLane, [&]() {
+            if (firstLane->columnsShown()) {
+                paneAsShown = pane->property("color").value<QColor>();
+            }
+        });
+    const auto unwatch = qScopeGuard([&]() { QObject::disconnect(shownWatch); });
     feedFirstColumns(lanes, '\0');
-    QTRY_VERIFY(!spectrogram->property("awaitingData").toBool());
+    QVERIFY(!spectrogram->property("awaitingData").toBool());
+    QVERIFY(!firstLane->columnsShown());
+    QCOMPARE(pane->property("color").value<QColor>(), rest);
+    QTRY_VERIFY(firstLane->columnsShown());
+    QCOMPARE(paneAsShown, floor);
+    loaded = true;
     QCOMPARE(pane->property("color").value<QColor>(), floor);
+    QTRY_VERIFY(expectFloor(0, "the first columns"));
     QCOMPARE(layer->property("plotColors").value<QObject *>(), spectrogramSet);
     {
         // Past the longest fade, on the test's time, then a few frames.
@@ -6358,21 +6426,58 @@ void UiMotionTest::visualizationPaneFloorFollowsTheMode() {
     QTest::qWait(50);
     QCOMPARE(pane->property("color").value<QColor>(), floor);
     // The rolling view at the track's start has its newest columns at its
-    // right edge: the part not yet filled is the floor, not black.
+    // right edge: the part not yet filled is the black floor, not the
+    // rest ground.
     QCOMPARE(bridge->property("spectrogramDisplayMode").toInt(), 0);
     QVERIFY(expectFloor(0, "rolling, not yet filled"));
 
-    // Stopped, with the track's data gone: the mode's floor still, in each
-    // mode.
+    // A track change, gapless or Repeat One's restart: the path goes from
+    // one track to the next, never through none, so the ground stays black.
+    playQueueRow(bridge, 1);
+    QCOMPARE(pane->property("color").value<QColor>(), floor);
+    QVERIFY(expectFloor(0, "next track"));
+    playQueueRow(bridge, 1);
+    QVERIFY(expectFloor(0, "the same track again"));
+    // Stopped with the track still loaded (Stop alone): its spectrogram
+    // stays, and so does the black floor.
     bridge->setProperty("playbackState", QStringLiteral("Stopped"));
+    QVERIFY(expectFloor(0, "stopped, the track loaded"));
+
+    // The queue cleared, the track's data gone: indigo again, in the frame
+    // the track goes, in each mode.
     bridge->setProperty("currentTrackPath", QString());
-    for (QQuickItem *lane : lanes) {
-        qobject_cast<SpectrogramItem *>(lane)->releaseStorage();
-    }
+    loaded = false;
+    QCOMPARE(pane->property("color").value<QColor>(), rest);
     QTRY_VERIFY(spectrogram->property("awaitingData").toBool());
-    QTRY_VERIFY(expectFloor(0, "stopped"));
+    QTRY_VERIFY(expectFloor(0, "no track"));
     switchTo(1);
-    QTRY_VERIFY(expectFloor(1, "stopped, waveform"));
+    QTRY_VERIFY(expectFloor(1, "no track, waveform"));
+
+    // A track drawn in one mixed lane, stopped, then the queue cleared: the
+    // rest's one lane is the same item, and the track's columns go with the
+    // track, not left on the rest ground.
+    switchTo(0);
+    bridge->setProperty("spectrogramViewMode", 0);
+    playQueueRow(bridge, 0);
+    QVERIFY(QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady", Q_ARG(int, 1),
+                                      Q_ARG(bool, true)));
+    QTRY_COMPARE((lanes = itemsNamed(spectrogram, QStringLiteral("spectrogramPaneItem"))).size(), 1);
+    QVERIFY(expectFloor(0, "mixed, from rest"));
+    feedFirstColumns(lanes, '\x60');
+    QVERIFY(!spectrogram->property("awaitingData").toBool());
+    auto *mixedLane = qobject_cast<SpectrogramItem *>(lanes.first());
+    QTRY_VERIFY(mixedLane->columnsShown());
+    loaded = true;
+    QCOMPARE(pane->property("color").value<QColor>(), floor);
+    bridge->setProperty("playbackState", QStringLiteral("Stopped"));
+    QVERIFY(mixedLane->precomputedReady());
+    bridge->setProperty("currentTrackPath", QString());
+    loaded = false;
+    QCOMPARE(itemsNamed(spectrogram, QStringLiteral("spectrogramPaneItem")), lanes);
+    QVERIFY(!mixedLane->precomputedReady());
+    QVERIFY(!mixedLane->columnsShown());
+    QVERIFY(spectrogram->property("awaitingData").toBool());
+    QTRY_VERIFY(expectFloor(0, "stopped, then cleared"));
 }
 
 void UiMotionTest::viewerControlsFadeWithTheStrip_data() {

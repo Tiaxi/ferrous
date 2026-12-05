@@ -327,9 +327,10 @@ struct Harness {
     // An issue for the status bar, of `category` and `severity`, as the
     // error controller is told one; it logs each as a warning, which the
     // test drops.
-    bool reportIssue(int category, int severity, const QString &message) const {
+    bool reportIssue(int category, int severity, const QString &message,
+                     const QString &subject = QString()) const {
         const bool reported = QMetaObject::invokeMethod(errors, "report", Q_ARG(QVariant, category),
-                                                        Q_ARG(QVariant, severity), Q_ARG(QVariant, QString()),
+                                                        Q_ARG(QVariant, severity), Q_ARG(QVariant, subject),
                                                         Q_ARG(QVariant, message), Q_ARG(QVariant, QString()),
                                                         Q_ARG(QVariant, false));
         takeCapturedMessages();
@@ -578,6 +579,8 @@ private slots:
     void seekMarksWhereTheFileEnds();
     void seekEndsEarlyMarkIsItsIssuesWarning_data();
     void seekEndsEarlyMarkIsItsIssuesWarning();
+    void issuesButtonNamesTheEndsEarlyIssue_data();
+    void issuesButtonNamesTheEndsEarlyIssue();
     void seekPlayheadMovesAcrossAShortTrack_data();
     void seekPlayheadMovesAcrossAShortTrack();
     void seekPlayheadWaitsAtTheStartWithoutALength_data();
@@ -598,6 +601,7 @@ private slots:
     void statusBarFormatShowsWhatFitsWhole();
     void statusBarShowsTheReplayGainAfterTheFormatAndInItsTooltip();
     void statusBarFormatGivesItsReplayGainToTheKeyboard();
+    void statusBarFormatIsATabStopOnlyWhereFocusShowsMore();
     void statusBarFormatKeepsItsPlace_data();
     void statusBarFormatKeepsItsPlace();
     void statusBarReplayGainKeepsItsPlaceAsTheBitrateChanges_data();
@@ -2778,6 +2782,131 @@ void TransportStatusTest::seekEndsEarlyMarkIsItsIssuesWarning() {
     QVERIFY(sameColor(markGlyph->property("color").value<QColor>(), markColor));
 }
 
+void TransportStatusTest::issuesButtonNamesTheEndsEarlyIssue_data() {
+    seekEndsEarlyMarkIsItsIssuesWarning_data();
+}
+
+// Where the playing file's early end is the only new issue, the issues
+// button says so, "File ends early", rather than "1 new issue", which gave
+// no reason to open it, while the seek bar marks the cut far from it; the
+// count stays in its accessible description. Another new issue, one seen,
+// one about another file, or a bar without room for the words (they never
+// cost the format a part) bring the count back. Past the cut, the seek bar
+// draws the empty line of a bar without a waveform, as strong as there,
+// so the missing part reads as missing time.
+void TransportStatusTest::issuesButtonNamesTheEndsEarlyIssue() {
+    QFETCH(bool, dark);
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    Harness harness;
+    QVERIFY2(harness.load(breeze(dark)), qPrintable(harness.error));
+    QObject *bridge = harness.bridge;
+    QQuickItem *button = harness.item(QStringLiteral("statusBarErrorsButton"));
+    QQuickItem *label = harness.item(QStringLiteral("statusBarErrorsLabel"));
+    QQuickItem *glyph = harness.item(QStringLiteral("statusBarErrorsGlyph"));
+    QQuickItem *format = harness.item(QStringLiteral("statusBarFormat"));
+    QQuickItem *mark = harness.item(QStringLiteral("seekEndsEarlyMark"));
+    QQuickItem *baseline = harness.item(QStringLiteral("seekEndsEarlyBaseline"));
+    QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));
+    QVERIFY(button && label && glyph && format && mark && baseline && seek);
+    const QString path = QStringLiteral("/music/cut.flac");
+    bridge->setProperty("currentTrackPath", path);
+    bridge->setProperty("waveformPeaksPacked", fullScalePeaks());
+    bridge->setProperty("waveformCoverageSeconds", 137.0);
+    bridge->setProperty("waveformEndsEarly", true);
+    QVERIFY(!baseline->isVisible() || mark->isVisible());
+    QVERIFY(harness.reportIssue(1, 0, QStringLiteral("cut.flac ends early."), path));
+    const QString named = QStringLiteral("File ends early");
+    QTRY_COMPARE(label->property("text").toString(), named);
+    // One severity: the warning's triangle, as the mark's.
+    QVERIFY(glyph->isVisible());
+    QVERIFY(glyph->property("source").toString().endsWith(QStringLiteral("status-warning.svg")));
+    QCOMPARE(accessibleText(button, QAccessible::Name), QStringLiteral("File ends early: show recent issues"));
+    const QString description = accessibleText(button, QAccessible::Description);
+    QVERIFY2(description.startsWith(QStringLiteral("1 new issue. ")), qPrintable(description));
+    QVERIFY2(description.contains(QStringLiteral("cut.flac ends early.")), qPrintable(description));
+    // The format whole beside it.
+    QCOMPARE(format->property("text").toString(), QStringLiteral("FLAC · 16-bit / 44.1 kHz · Stereo · 557 kbps"));
+
+    // The baseline: from just after the mark to the bar's end, on the
+    // waveform's middle row, over the unplayed cover and under the mark.
+    QVERIFY(baseline->isVisible());
+    const QRectF bar = sceneRect(seek);
+    const QRectF markRect = sceneRect(mark);
+    const QRectF line = sceneRect(baseline);
+    QCOMPARE(line.left(), markRect.right());
+    QCOMPARE(line.right(), sceneRect(baseline->parentItem()).right());
+    QVERIFY(line.right() <= bar.right());
+    QCOMPARE(line.height(), 1.0);
+    const QRectF wave = sceneRect(harness.item(QStringLiteral("seekWaveform")));
+    // Over the waveform's own line past its end, whose row it is.
+    QCOMPARE(line.top(), wave.top() + std::floor(wave.height() / 2));
+    const QList<QQuickItem *> layers = baseline->parentItem()->childItems();
+    QVERIFY(layers.indexOf(harness.item(QStringLiteral("seekUnplayed"))) < layers.indexOf(baseline));
+    QVERIFY(layers.indexOf(baseline) < layers.indexOf(mark));
+    QQuickItem *transport = harness.item(QStringLiteral("transportBar"));
+    const QColor lineColor = transport->property("seekEmptyLineColor").value<QColor>();
+    QVERIFY(sameColor(baseline->property("color").value<QColor>(), lineColor));
+    {
+        // As drawn: at least as strong as the empty bar's line on the
+        // chrome, and faint, under the mark's 3:1.
+        qreal scale = 1;
+        const QImage image = grabbed(harness.window, &scale);
+        const QColor drawn = image.pixelColor(int((line.left() + line.right()) / 2 * scale),
+                                              int((line.top() + 0.5) * scale));
+        const QColor chrome = harness.transportChrome();
+        const double emptyLine = contrastRatio(drawnOver(lineColor, chrome), chrome);
+        const double ratio = contrastRatio(drawn, chrome);
+        QVERIFY2(ratio >= emptyLine - 0.02 && ratio < 3.0,
+                 qPrintable(QStringLiteral("baseline %1, %2:1; the empty line %3:1")
+                                .arg(drawn.name()).arg(ratio).arg(emptyLine)));
+    }
+
+    // The bar narrower: the name only where it fits beside the whole
+    // format, the count elsewhere, never a format part fewer for the name.
+    bool counted = false;
+    bool namedSeen = false;
+    for (int width = 1600; width >= 300; width -= 20) {
+        harness.window->setWidth(width);
+        QTRY_COMPARE(harness.item(QStringLiteral("statusBar"))->width(), qreal(width));
+        // Laid out as drawn.
+        static_cast<void>(harness.window->grabWindow());
+        const QString text = label->property("text").toString();
+        const int shown = format->property("shownCount").toInt();
+        if (text == named) {
+            namedSeen = true;
+            QVERIFY2(shown == 4, qPrintable(QStringLiteral("%1 px: %2 parts").arg(width).arg(shown)));
+        } else {
+            QCOMPARE(text, QStringLiteral("1 new issue"));
+            counted = true;
+        }
+    }
+    QVERIFY(counted);
+    QVERIFY(namedSeen);
+    harness.window->setWidth(1600);
+    QTRY_COMPARE(label->property("text").toString(), named);
+
+    // About another file, or a second new issue: the count.
+    QVERIFY(QMetaObject::invokeMethod(harness.errors, "clear"));
+    QVERIFY(harness.reportIssue(1, 0, QStringLiteral("other.flac ends early."), QStringLiteral("/music/other.flac")));
+    QTRY_COMPARE(label->property("text").toString(), QStringLiteral("1 new issue"));
+    QVERIFY(QMetaObject::invokeMethod(harness.errors, "clear"));
+    QVERIFY(harness.reportIssue(1, 0, QStringLiteral("cut.flac ends early."), path));
+    QTRY_COMPARE(label->property("text").toString(), named);
+    QVERIFY(harness.reportIssue(2, 0, QStringLiteral("A folder couldn't be read.")));
+    QTRY_COMPARE(label->property("text").toString(), QStringLiteral("2 new issues"));
+    // Seen: the count, without "new".
+    QVERIFY(QMetaObject::invokeMethod(harness.errors, "markSeen"));
+    QTRY_COMPARE(label->property("text").toString(), QStringLiteral("2 issues"));
+    // The next track, without a cut: the count, and no baseline.
+    QVERIFY(QMetaObject::invokeMethod(harness.errors, "clear"));
+    QVERIFY(harness.reportIssue(1, 0, QStringLiteral("cut.flac ends early."), path));
+    QTRY_COMPARE(label->property("text").toString(), named);
+    bridge->setProperty("waveformEndsEarly", false);
+    QTRY_COMPARE(label->property("text").toString(), QStringLiteral("1 new issue"));
+    QVERIFY(!baseline->isVisible());
+}
+
 // #541: a clip of a second or less has a length, so the playhead is drawn
 // and moves across the waveform, its length shows and the bar seeks.
 void TransportStatusTest::seekPlayheadMovesAcrossAShortTrack_data() {
@@ -3830,8 +3959,12 @@ void TransportStatusTest::statusBarFormatGivesItsReplayGainToTheKeyboard() {
     QVERIFY(bridge->setProperty("replayGainAppliedDb", -6.4));
     QTRY_COMPARE(format->property("text").toString(), withGain);
     QVERIFY(!tip->property("visible").toBool());
-    const auto toolTip = [tip, &explanation] {
-        return tip->property("visible").toBool() && tip->property("message").toString() == explanation;
+    // The explanation, under the whole format where the bar leaves parts out.
+    const auto toolTip = [tip, format, &explanation, &trackFormat] {
+        const QString wanted = format->property("text").toString().startsWith(trackFormat)
+            ? explanation
+            : trackFormat + QLatin1Char('\n') + explanation;
+        return tip->property("visible").toBool() && tip->property("message").toString() == wanted;
     };
 
     // Tab reaches it, and its ring is around the format, inside the bar.
@@ -3880,7 +4013,7 @@ void TransportStatusTest::statusBarFormatGivesItsReplayGainToTheKeyboard() {
     QCOMPARE(accessibleText(format, QAccessible::Description), explanation);
 
     // With no room for the gain, nor for most of the format, nor for any
-    // of it, the same.
+    // of it, the same, under the whole format.
     QVERIFY(bridge->setProperty("showReplayGainInStatusBar", true));
     QTRY_COMPARE(format->property("text").toString(), withGain);
     const auto shrinkUntil = [&](const QString &shown) {
@@ -3920,9 +4053,11 @@ void TransportStatusTest::statusBarFormatGivesItsReplayGainToTheKeyboard() {
     QTRY_VERIFY(format->isVisible());
     QTRY_VERIFY(toolTip());
 
-    // Without ReplayGain the format alone, with no tooltip.
+    // Without ReplayGain the format alone, in the tooltip while the bar has
+    // no room for it.
     QVERIFY(bridge->setProperty("replayGainSource", 0));
-    QTRY_VERIFY(!tip->property("visible").toBool());
+    QTRY_COMPARE(tip->property("message").toString(), trackFormat);
+    QVERIFY(tip->property("visible").toBool());
     QCOMPARE(accessibleText(format, QAccessible::Name), trackFormat);
     QCOMPARE(accessibleText(format, QAccessible::Description), QString());
 
@@ -3930,8 +4065,85 @@ void TransportStatusTest::statusBarFormatGivesItsReplayGainToTheKeyboard() {
     // goes past it from the stop before it.
     QVERIFY(bridge->setProperty("playbackState", QStringLiteral("Stopped")));
     QTRY_VERIFY(!format->isVisible());
-    QVERIFY(!tip->property("visible").toBool());
+    QTRY_VERIFY(!tip->property("visible").toBool());
     QVERIFY(before->nextItemInFocusChain(true) != format);
+}
+
+// The format alone and whole is plain text, which Tab passes by: it was a
+// stop that drew a ring and showed nothing more. It is one where keyboard
+// focus shows what the bar doesn't, the ReplayGain's tooltip (#923) or the
+// parts left out for width, which it gives to accessibility.
+void TransportStatusTest::statusBarFormatIsATabStopOnlyWhereFocusShowsMore() {
+    Harness harness;
+    QVERIFY2(harness.load(), qPrintable(harness.error));
+    QQuickItem *format = harness.item(QStringLiteral("statusBarFormat"));
+    QQuickItem *status = harness.item(QStringLiteral("statusBar"));
+    QVERIFY(format && status);
+    QObject *tip = statusToolTip(format);
+    QVERIFY(tip != nullptr);
+    showToolTipsAtOnce(format);
+    QTest::mouseMove(harness.window, QPoint(harness.window->width() / 2, 10));
+    QObject *bridge = harness.bridge;
+    const QString trackFormat = QStringLiteral("FLAC · 16-bit / 44.1 kHz · Stereo · 557 kbps");
+    QTRY_COMPARE(format->property("text").toString(), trackFormat);
+    QVERIFY(format->isVisible());
+    // The stop before it in the chain, and Tab from there.
+    QQuickItem *before = format->nextItemInFocusChain(false);
+    QVERIFY(before != nullptr && before != format);
+    const auto tabFromBefore = [&]() {
+        before->forceActiveFocus(Qt::TabFocusReason);
+        if (!QTest::qWaitFor([&] { return before->hasActiveFocus(); })) {
+            return false;
+        }
+        QTest::keyClick(harness.window, Qt::Key_Tab);
+        QTest::qWait(20);
+        return format->hasActiveFocus();
+    };
+
+    // The whole format, without ReplayGain: no stop.
+    QVERIFY(!format->activeFocusOnTab());
+    QVERIFY(!tabFromBefore());
+    QCOMPARE(accessibleText(format, QAccessible::Name), trackFormat);
+
+    // With ReplayGain's tooltip: a stop that shows it (#923).
+    QVERIFY(bridge->setProperty("replayGainMode", 1));
+    QVERIFY(bridge->setProperty("replayGainSource", 1));
+    QVERIFY(bridge->setProperty("replayGainSourceDb", -6.4));
+    QVERIFY(bridge->setProperty("replayGainAppliedDb", -6.4));
+    QTRY_VERIFY(format->activeFocusOnTab());
+    QVERIFY(tabFromBefore());
+    QTRY_VERIFY(tip->property("visible").toBool());
+    QCOMPARE(tip->property("message").toString(), QStringLiteral("Track gain: −6.4 dB"));
+    // Without it, the stop stays while it has focus, and goes once Tab
+    // moves on.
+    QVERIFY(bridge->setProperty("replayGainSource", 0));
+    QTRY_VERIFY(!tip->property("visible").toBool());
+    QVERIFY(format->hasActiveFocus() && format->activeFocusOnTab());
+    QTest::keyClick(harness.window, Qt::Key_Tab);
+    QTRY_VERIFY(!format->hasActiveFocus());
+    QTRY_VERIFY(!format->activeFocusOnTab());
+    QVERIFY(!tabFromBefore());
+
+    // Narrower, with parts left out: a stop, which shows them all in the
+    // tooltip and gives them to accessibility; wide again, none.
+    const int wide = harness.window->width();
+    for (int width = wide; width >= 200 && format->property("text").toString() == trackFormat; width -= 8) {
+        harness.window->setWidth(width);
+        QVERIFY(QTest::qWaitFor([&] { return status->width() == qreal(width); }));
+        QCoreApplication::processEvents();
+    }
+    QVERIFY(format->property("text").toString() != trackFormat);
+    QTRY_VERIFY(format->activeFocusOnTab());
+    QVERIFY(tabFromBefore());
+    QTRY_VERIFY(tip->property("visible").toBool());
+    QCOMPARE(tip->property("message").toString(), trackFormat);
+    QCOMPARE(accessibleText(format, QAccessible::Name), trackFormat);
+    QTest::keyClick(harness.window, Qt::Key_Tab);
+    QTRY_VERIFY(!format->hasActiveFocus());
+    QTRY_VERIFY(!tip->property("visible").toBool());
+    harness.window->setWidth(wide);
+    QTRY_COMPARE(format->property("text").toString(), trackFormat);
+    QTRY_VERIFY(!format->activeFocusOnTab());
 }
 
 // The format group shows what fits whole, not what the window's width

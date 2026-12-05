@@ -2125,6 +2125,10 @@ ApplicationWindow {
             ? spectrogramViewerShell.reservedCorner
             : Qt.size(plotLayer.reservedCorner.width - plotLayer.meterWidth, plotLayer.reservedCorner.height)
         readonly property bool spectrogramShown: viewerController.visualizationMode === 0
+        // Whether the plot's ground is at rest, the indigo, or the black
+        // floor: the lanes' (SpectrogramSurface's groundAtRest), which the
+        // pane, the viewer and the level meter follow.
+        readonly property bool groundAtRest: spectrogramSurface.groundAtRest
 
         // The mode switch (#373 Motion): the plot that shows whole stays on
         // screen, under the chosen one, and the chosen one fades in over it
@@ -2440,6 +2444,7 @@ ApplicationWindow {
             // Over both plots while one comes in over the other.
             z: 2
             anchors.fill: parent
+            groundAtRest: visualizationSurface.groundAtRest
             uiBridge: root.uiBridge
             uiPalette: root.uiPalette
             clock: playbackController.playbackClock
