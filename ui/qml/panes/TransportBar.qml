@@ -238,19 +238,16 @@ ToolBar {
     // made it 82 px).
     readonly property real rowHeight: Math.max(48, root.buttonSize + 16,
         seekSlider.boxHeight + 2 * seekSlider.focusRingOutset + 6)
-    // The transport's popups have one place: a lane over the row, in the
-    // menu bar's row, borrowed while a transport popup is open. The seek
-    // bar's time box, the buttons' tooltips, Mute's and the volume's open
-    // there, so the band has one rail (the buttons' opened under the band,
-    // over the cover and the queue's header, and Mute's and the volume's
-    // above it). Under the bar the time box hung over the queue's header
-    // (H5) and, at a large font, the now-playing title; beside its line on
-    // the waveform it hid what the scrub reads; a lane of the band's own,
-    // empty at rest, made the band 80 px tall for its 48 px row (158 px at
-    // 24 pt). The lane ends laneRingGap clear of the seek bar's focus ring
-    // and of the buttons', and its boxes are a line of text and a little
-    // room above and below it. The lane's bottom, up from the row's centre
-    // line:
+    // The seek bar's time box has one place: a lane over the row, in the
+    // menu bar's row, borrowed while the box is open. Under the bar it hung
+    // over the queue's header (H5) and, at a large font, the now-playing
+    // title; beside its line on the waveform it hid what the scrub reads; a
+    // lane of the band's own, empty at rest, made the band 80 px tall for
+    // its 48 px row (158 px at 24 pt). The lane is the time box's alone: the
+    // other controls' tooltips open under the band. It ends laneRingGap
+    // clear of the seek bar's focus ring and of the buttons', and the box is
+    // a line of text and a little room above and below it. The lane's
+    // bottom, up from the row's centre line:
     readonly property real laneClearance: Math.max(
         seekSlider.boxHeight / 2 + seekSlider.focusRingOutset + root.laneRingGap,
         root.buttonSize / 2 + root.buttonFocusRingOutset + root.laneRingGap)
@@ -320,14 +317,29 @@ ToolBar {
             : overTheRings
         return root.snapped(Math.min(overTheRings, onTheMenuRow))
     }
-    // The y of a box in the lane, `boxHeight` tall, whose parent is
-    // `rowItem`, an item of the row or of a group in it.
-    function laneY(rowItem, boxHeight) {
+    // The y of `rowItem`, an item of the row or of a group in it, in the
+    // transport's coordinates.
+    function rowItemY(rowItem) {
         let rowY = 0
         for (let item = rowItem; item && item !== root.contentItem; item = item.parent) {
             rowY += item.y
         }
-        return root.laneBottom - boxHeight - root.topPadding - rowY
+        return root.topPadding + rowY
+    }
+    // The y of a box in the lane, `boxHeight` tall, whose parent is
+    // `rowItem`.
+    function laneY(rowItem, boxHeight) {
+        return root.laneBottom - boxHeight - root.rowItemY(rowItem)
+    }
+    // How far under the seam the window draws under the band the tooltips
+    // of the buttons, Mute and the volume open: as far as the status bar's
+    // open over its seam.
+    readonly property int toolTipClearance: Kirigami.Units.smallSpacing + 2
+    // The 1 px seam under the band, the main window's.
+    readonly property int seamHeight: 1
+    // The y of a tooltip under the band, in the coordinates of `rowItem`.
+    function underBandY(rowItem) {
+        return root.height + root.seamHeight + root.toolTipClearance - root.rowItemY(rowItem)
     }
     // The band at rest is its row: under the menu's titles, the room the
     // menu bar leaves under them and the row balance by themselves.
@@ -519,8 +531,8 @@ ToolBar {
     }
 
     // The popups of the lane.
-    readonly property var lanePopups: [seekTimeBox, previousButton.laneToolTip, playPauseButton.laneToolTip,
-        stopButton.laneToolTip, nextButton.laneToolTip, muteToolTip, volumeToolTip]
+    readonly property var lanePopups: [seekTimeBox, previousButton.toolTip, playPauseButton.toolTip,
+        stopButton.toolTip, nextButton.toolTip, muteToolTip, volumeToolTip]
     // Whether a box of the lane is drawn, fading out included. The box of
     // the control the pointer goes on to then opens at once, the lane
     // passing from one to the other as the pointer moves along the row:
@@ -599,8 +611,7 @@ ToolBar {
     }
     // Whether a box of the lane, shown and not on its way out, reaches a
     // menu title.
-    readonly property bool laneBackdropHeld: root.lanePopups.some(
-        popup => popup.wanted && root.reachesMenuTitle(popup.background))
+    readonly property bool laneBackdropHeld: seekTimeBox.wanted && root.reachesMenuTitle(seekTimeBox.background)
     // How near the box a title goes under the backdrop.
     readonly property int laneBackdropReach: 4
     // What the menu bar paints under its titles: its background's colour,
@@ -660,14 +671,13 @@ ToolBar {
         return Qt.rect(origin.x, origin.y, right - left, bar.height)
     }
 
-    // A tooltip in the lane over the row, the menu bar's row, borrowed
-    // while it is open, of `rowItem`, an item of the row: one line, as the
-    // time box is (the style's label wrapped Mute's to two lines at a large
-    // font, past the lane's top). The lane keeps it off the window's top
-    // edge, so the popup's own margin, which would push it down onto the
-    // focus rings, is none.
-    component LaneToolTip: Components.PlainToolTip {
-        id: laneToolTip
+    // A tooltip of `rowItem`, an item of the row, the style's own, as a
+    // KDE toolbar's: under the band, centred on its control and kept in the
+    // window by the popup's margins, over the content rather than the menu
+    // bar's row (in that row, every one of them hid the menu's titles while
+    // it showed, on a hover or the keyboard's focus alike).
+    component BandToolTip: Components.PlainToolTip {
+        id: bandToolTip
         required property Item rowItem
         // Whether it is to show, as its delay begins, and to hide, as its
         // fade out begins: a popup is `visible` until it has faded out.
@@ -692,25 +702,25 @@ ToolBar {
         }
         onWantedChanged: showOrHide()
         Connections {
-            target: laneToolTip.rowItem
-            function onHoveredChanged() { laneToolTip.showOrHide() }
+            target: bandToolTip.rowItem
+            function onHoveredChanged() { bandToolTip.showOrHide() }
             function onPressedChanged() {
-                if (laneToolTip.showsOnPress) {
-                    laneToolTip.showOrHide()
+                if (bandToolTip.showsOnPress) {
+                    bandToolTip.showOrHide()
                 }
             }
         }
         parent: rowItem
-        y: root.laneY(rowItem, height)
-        topMargin: 0
-        topPadding: root.laneToolTipPadding
-        bottomPadding: root.laneToolTipPadding
-        background: LaneBox {}
+        y: root.underBandY(rowItem)
+        // One line: the style's label wraps at a width of its own, which at
+        // a large font split "Stop · Ctrl+Shift+Space" after the dot.
         contentItem: Label {
+            Kirigami.Theme.colorSet: bandToolTip.Kirigami.Theme.colorSet
+            Kirigami.Theme.inherit: false
             textFormat: Text.PlainText
-            text: laneToolTip.text
-            font: laneToolTip.font
-            color: root.laneBoxText
+            text: bandToolTip.text
+            font: bandToolTip.font
+            color: Kirigami.Theme.textColor
         }
     }
 
@@ -776,9 +786,9 @@ ToolBar {
         focusPolicy: Qt.TabFocus
         Accessible.name: transportButton.label
         readonly property string toolTipText: root.actionToolTip(transportButton.label, transportButton.shortcutText)
-        // In the lane, and not while the button is held down.
-        readonly property alias laneToolTip: buttonToolTip
-        LaneToolTip {
+        // Not while the button is held down.
+        readonly property alias toolTip: buttonToolTip
+        BandToolTip {
             id: buttonToolTip
             objectName: "transportButtonToolTip"
             rowItem: transportButton
@@ -1774,8 +1784,8 @@ ToolBar {
             // "Mute · Ctrl+Shift+M", as the other buttons name theirs.
             readonly property string toolTipText: root.actionToolTip(muteButton.text,
                 KeyUtils.shownShortcut(root.muteAction))
-            // In the lane, as the other buttons' are, not while held down.
-            LaneToolTip {
+            // As the other buttons' are, not while held down.
+            BandToolTip {
                 id: muteToolTip
                 objectName: "transportButtonToolTip"
                 rowItem: muteButton
@@ -1858,7 +1868,7 @@ ToolBar {
             // ends left at the volume it had ("Volume 100%" with the thumb
             // at 40%). A press shows it at once, a hover's still waiting
             // too.
-            LaneToolTip {
+            BandToolTip {
                 id: volumeToolTip
                 objectName: "volumeToolTip"
                 rowItem: volumeSlider
