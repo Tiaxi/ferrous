@@ -2,6 +2,8 @@
 
 #include "QmlSmokeTest.h"
 
+#include <QHash>
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -264,10 +266,15 @@ void ScrobbleSmokeTest::scrobbleIndicatorShowsEveryState() {
         {"without tags", 6, 2, false, 0, "empty", QString(), "", QColor(), QString()},
         {"ended early", 6, 3, false, 0, "notScrobbled", QString(), "/lastfm.svg",
          tertiary,
-         QStringLiteral("Last.fm: not scrobbled. The play ended after 0:00 of the 2:00 of listening it needed.")},
+         QStringLiteral("Last.fm: not scrobbled\nPlayed 0:00 of the 2:00 needed.")},
         {"skipped", 7, 0, false, 0, "empty", QString(), "", QColor(), QString()},
         {"paused", 1, 0, true, 3, "paused", QString(), "/lastfm-paused.svg", tertiary,
          QStringLiteral("Last.fm: scrobbling is paused")},
+    };
+    // The accessible names that are not the tooltip: one line where the
+    // tooltip has two.
+    const QHash<QString, QString> names{
+        {QStringLiteral("ended early"), QStringLiteral("Last.fm: not scrobbled. Played 0:00 of the 2:00 needed.")},
     };
     bridge->setProperty("lastFmScrobbleListenedMs", 0);
     bridge->setProperty("lastFmScrobbleMessage", QStringLiteral("refused for testing"));
@@ -290,7 +297,8 @@ void ScrobbleSmokeTest::scrobbleIndicatorShowsEveryState() {
         QCOMPARE(label->isVisible(), !c.label.isEmpty());
         QCOMPARE(label->property("text").toString(), c.label);
         QCOMPARE(indicator->findChild<QObject *>(QStringLiteral("scrobbleIndicatorToolTip"))->property("message").toString(), c.tooltip);
-        QCOMPARE(QAccessible::queryAccessibleInterface(indicator)->text(QAccessible::Name), c.tooltip);
+        QCOMPARE(QAccessible::queryAccessibleInterface(indicator)->text(QAccessible::Name),
+                 names.value(QString::fromLatin1(c.name), c.tooltip));
     }
 
     // Listening, being sent and scrobbled look apart by shape: a 3 px bar

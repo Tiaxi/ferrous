@@ -255,8 +255,8 @@ AbstractButton {
                     FormatUtils.formatClockTime(root.secondsLeft))
                 : I18n.i18nc("@info:tooltip", "Last.fm: listening")
         case "notScrobbled":
-            return I18n.i18nc("@info:tooltip %1 and %2 are durations",
-                "Last.fm: not scrobbled. The play ended after %1 of the %2 of listening it needed.",
+            return I18n.i18nc("@info %1 and %2 are durations",
+                "Last.fm: not scrobbled. Played %1 of the %2 needed.",
                 FormatUtils.formatClockTime(root.listenedSeconds),
                 FormatUtils.formatClockTime(root.thresholdSeconds))
         case "scrobbled":
@@ -284,6 +284,16 @@ AbstractButton {
             return ""
         }
     }
+
+    // The tooltip: what the slot says, and after a play that ended short,
+    // on two lines, the state and how far the play got (on one, it wrapped
+    // to three lines and left "needed." alone on the last).
+    readonly property string toolTipText: root.look === "notScrobbled"
+        ? I18n.i18nc("@info:tooltip %1 and %2 are durations; keep the line break",
+            "Last.fm: not scrobbled\nPlayed %1 of the %2 needed.",
+            FormatUtils.formatClockTime(root.listenedSeconds),
+            FormatUtils.formatClockTime(root.thresholdSeconds))
+        : root.stateText
 
     readonly property string glyphSource: {
         switch (root.look) {
@@ -365,8 +375,8 @@ AbstractButton {
     Components.PlainToolTip {
         objectName: "scrobbleIndicatorToolTip"
         y: -root.roomToBarTop - height - root.toolTipClearance
-        message: root.stateText
-        visible: (root.hovered || root.visualFocus) && !menu.visible && root.stateText.length > 0
+        message: root.toolTipText
+        visible: (root.hovered || root.visualFocus) && !menu.visible && root.toolTipText.length > 0
         delay: Kirigami.Units.toolTipDelay
     }
 

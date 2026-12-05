@@ -638,6 +638,8 @@ private slots:
     void lastFmSlotBarFillsItsTrough_data();
     void lastFmSlotBarFillsItsTrough();
     void lastFmSlotToolTipShowsOnKeyboardFocus();
+    void lastFmToolTipsBreakOnlyBetweenTheirParts_data();
+    void lastFmToolTipsBreakOnlyBetweenTheirParts();
     void lastFmKeyboardMenuOpensAboveTheBar_data();
     void lastFmKeyboardMenuOpensAboveTheBar();
     void lastFmSlotSendingAndScrobbledLookApart_data();
@@ -5096,7 +5098,7 @@ void TransportStatusTest::lastFmSlotShowsEachState() {
     // Once playback has stopped after a play that ended before its
     // scrobble point: the glyph, quieter, without words, the stop square
     // before it and no trough, and the tooltip says it was not scrobbled
-    // and how far the play got.
+    // and how far the play got, on two lines.
     bridge->setProperty("lastFmScrobbleState", 6);
     bridge->setProperty("lastFmScrobbleIneligibility", 3);
     QTRY_COMPARE(slot->property("look").toString(), QStringLiteral("notScrobbled"));
@@ -5107,9 +5109,9 @@ void TransportStatusTest::lastFmSlotShowsEachState() {
     QVERIFY(stopMark && stopMark->isVisible());
     QVERIFY(glyph->property("source").toString().endsWith(QStringLiteral("/lastfm.svg")));
     QVERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("textTertiary")));
-    QCOMPARE(toolTipText(slot),
-             QStringLiteral("Last.fm: not scrobbled. The play ended after 1:17 of the 1:55 of listening it "
-                            "needed."));
+    QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm: not scrobbled\nPlayed 1:17 of the 1:55 needed."));
+    QCOMPARE(accessibleText(slot, QAccessible::Name),
+             QStringLiteral("Last.fm: not scrobbled. Played 1:17 of the 1:55 needed."));
     // Other plays that can't be scrobbled, and skipped ones: empty.
     for (const int reason : {1, 2}) {
         bridge->setProperty("lastFmScrobbleIneligibility", reason);
@@ -5338,11 +5340,9 @@ void TransportStatusTest::lastFmNotScrobbledShowsAStopSquare() {
     // How far the play got is the tooltip's alone.
     bridge->setProperty("lastFmScrobbleListenedMs", 119000);
     QCOMPARE(sceneRect(stopMark), square);
-    QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm: not scrobbled. The play ended after 1:59 of the 2:00 "
-                                               "of listening it needed."));
+    QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm: not scrobbled\nPlayed 1:59 of the 2:00 needed."));
     bridge->setProperty("lastFmScrobbleListenedMs", 30000);
-    QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm: not scrobbled. The play ended after 0:30 of the 2:00 "
-                                               "of listening it needed."));
+    QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm: not scrobbled\nPlayed 0:30 of the 2:00 needed."));
 
     // Paused: the struck glyph, in the same width.
     bridge->setProperty("lastFmScrobblingPaused", true);
@@ -6512,6 +6512,57 @@ void TransportStatusTest::lastFmSlotToolTipShowsOnKeyboardFocus() {
     QTest::keyClick(harness.window, Qt::Key_Space);
     QTRY_VERIFY(harness.bridge->property("lastFmScrobblingPaused").toBool());
     QCOMPARE(harness.root->property("playPauseCount").toInt(), 0);
+}
+
+void TransportStatusTest::lastFmToolTipsBreakOnlyBetweenTheirParts_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// The Last.fm slot's tooltips wrap only where they mean to: listening's
+// "Last.fm: 1:00 to scrobble" on one line at any font (at 24 pt the
+// style's width limit, of the platform's 10 pt font, broke it after "to"),
+// and a play that ended short on two, the state and then how far the play
+// got (on one line it wrapped to three and left "needed." alone on the
+// last). The limit is 14 lines of the tooltip's own font, so it grows with
+// the font.
+void TransportStatusTest::lastFmToolTipsBreakOnlyBetweenTheirParts() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    Harness harness;
+    QVERIFY2(harness.load(), qPrintable(harness.error));
+    QCOMPARE(harness.tokens->property("basePointSize").toReal(), pointSize);
+    QQuickItem *slot = harness.item(QStringLiteral("scrobbleIndicator"));
+    QObject *tip = harness.root->findChild<QObject *>(QStringLiteral("scrobbleIndicatorToolTip"));
+    QVERIFY(slot && tip);
+    auto *content = tip->property("contentItem").value<QQuickItem *>();
+    QVERIFY(content != nullptr);
+    QQuickItem *label = content->findChild<QQuickItem *>(QStringLiteral("plainToolTipLabel"));
+    QVERIFY(label != nullptr);
+    const QFont tipFont = tip->property("font").value<QFont>();
+    QCOMPARE(tipFont.pointSizeF(), pointSize);
+    const qreal gridUnit = 2 * std::ceil(QFontMetricsF(tipFont).height() / 2);
+    QCOMPARE(tip->property("maxLineWidth").toReal(), 14 * gridUnit);
+
+    harness.bridge->setProperty("lastFmScrobbleThresholdMs", 120000);
+    harness.bridge->setProperty("lastFmScrobbleListenedMs", 60000);
+    harness.bridge->setProperty("lastFmScrobbleState", 1);
+    QTRY_VERIFY(slot->isVisible());
+    showToolTipsAtOnce(slot);
+    slot->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(tip->property("opened").toBool());
+    QCOMPARE(tip->property("text").toString(), QStringLiteral("Last.fm: 1:00 to scrobble"));
+    QTRY_COMPARE(label->property("lineCount").toInt(), 1);
+
+    harness.bridge->setProperty("lastFmScrobbleIneligibility", 3);
+    harness.bridge->setProperty("lastFmScrobbleState", 6);
+    QTRY_COMPARE(tip->property("text").toString(), QStringLiteral("Last.fm: not scrobbled\nPlayed 1:00 of the 2:00 needed."));
+    QTRY_COMPARE(label->property("lineCount").toInt(), 2);
+    QVERIFY(content->width() <= 14 * gridUnit);
+    // The accessible name says it on one line.
+    QCOMPARE(accessibleText(slot, QAccessible::Name),
+             QStringLiteral("Last.fm: not scrobbled. Played 1:00 of the 2:00 needed."));
 }
 
 // The menu's items have no glyphs, so their words start on one column
