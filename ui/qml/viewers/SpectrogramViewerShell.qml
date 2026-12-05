@@ -41,14 +41,13 @@ Item {
     // What the level meter's column takes of the view's right edge, which
     // the corner's plate keeps clear of.
     property real meterWidth: 0
-    // The corner plate's inset from the plot's corner: in the window, the
-    // lane heads'; over the whole screen, the title strip's 8 px, as its
-    // plate is on the strip's scale.
-    readonly property int cornerInset: root.useWholeScreenViewerMode ? 8 : 5
-    // Its inset from the plot's right edge: the corner's, or beside the
-    // level meter's column, 8 px from it (at 5 px, its edge all but met the
-    // meter's seam).
-    readonly property int cornerRightInset: root.meterWidth > 0 ? 8 : root.cornerInset
+    // The corner plate's inset from the plot's corner and from the level
+    // meter's column: the title strip's 8 px, in the window as over the
+    // whole screen, as the lane heads' and the album art viewer's plate
+    // (5 px in, the window's plate was jammed into the corner, and its
+    // edge all but met the meter's seam).
+    readonly property int cornerInset: Kirigami.Units.largeSpacing
+    readonly property int cornerRightInset: root.cornerInset
     // Whether the title strip shows over the whole screen when the pointer
     // moves: the Preferences setting.
     property bool stripEnabled: true

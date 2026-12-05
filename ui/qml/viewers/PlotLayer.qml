@@ -171,8 +171,9 @@ Item {
         font.weight: Font.DemiBold
     }
     // The plates' inset from the plot's corners: the lane heads' and the
-    // mode switch's.
-    readonly property int plateInset: 5
+    // mode switch's, 5 px in the pane; in a viewer, the title strip's and
+    // the viewer's corner plate's 8 px, so the window has one inset.
+    readonly property int plateInset: root.controlsInViewer ? Kirigami.Units.largeSpacing : 5
     // Where the pointer is on the plot, in this layer's coordinates, while
     // `pointerKnown`: for the lane labels, which take no hover.
     property point pointerPosition: Qt.point(0, 0)

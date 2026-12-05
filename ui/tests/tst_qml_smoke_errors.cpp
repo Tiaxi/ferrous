@@ -2,6 +2,8 @@
 
 #include "QmlSmokeTest.h"
 
+#include "TestColor.h"
+
 #include <QQmlProperty>
 
 // Error reporting, and saving before quitting.
@@ -21,6 +23,8 @@ private slots:
     void displaySleepFailureShowsInTheFullscreenViewer();
     void recentErrorsWorkByKeyboardAtTheSmallestWindow();
     void viewerIssuesButtonsOpenRecentErrorsAboveTheViewer();
+    void viewerIssuesButtonIsSetOffFromCloseAndRedOnDarkMedia_data();
+    void viewerIssuesButtonIsSetOffFromCloseAndRedOnDarkMedia();
     void recentErrorsFollowAFullscreenViewerThatCloses();
     void stoppedBackendShowsMessageAndDisablesControls();
     void quitActionClosesTheWindowThroughItsCloseHandler();
@@ -1329,6 +1333,153 @@ void ErrorsSmokeTest::recentErrorsFollowAFullscreenViewerThatCloses() {
     QTRY_VERIFY(dialog->property("opened").toBool());
     const QString log = unexpectedOutput(ui.engine);
     QVERIFY2(log.isEmpty(), qPrintable(log));
+}
+
+void ErrorsSmokeTest::viewerIssuesButtonIsSetOffFromCloseAndRedOnDarkMedia_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("breeze light") << false;
+    QTest::newRow("breeze dark") << true;
+}
+
+// A viewer's button to Recent Issues beside Close, with nothing between
+// them, as during an album art preview, which hides Image Details: a red
+// circled cross 4 px from Close's cross read as a second way out, and in a
+// light theme, on the black of the art or the spectrogram, it lost its red.
+// It is set off from Close by the plates' 1 px divider, 8 px after it and
+// 4 px before Close, and an error is red on any plot, in either theme.
+void ErrorsSmokeTest::viewerIssuesButtonIsSetOffFromCloseAndRedOnDarkMedia() {
+    QFETCH(bool, dark);
+    const char *window = dark ? "#202326" : "#eff0f1";
+    const char *view = dark ? "#141618" : "#ffffff";
+    const char *text = dark ? "#fcfcfc" : "#232629";
+    QQmlApplicationEngine engine;
+    QString errorText;
+    const QUrl baseUrl = QUrl::fromLocalFile(
+        QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/QmlSmokeHarness.qml"));
+    const QByteArray qml = QStringLiteral(R"QML(
+import QtQuick 2.15
+import QtQuick.Controls 2.15
+import org.kde.kirigami 2.20 as Kirigami
+import "components" as Components
+
+ApplicationWindow {
+    id: controlsWindow
+    width: 400
+    height: 200
+    visible: true
+    palette.window: "%1"
+    palette.base: "%2"
+    palette.text: "%3"
+    palette.windowText: "%3"
+    property alias tokens: tokens
+    property alias controls: controls
+    property alias viewerControl: viewerControl
+    property alias errors: errors
+    property string plot: "mediaPlot"
+
+    QtObject {
+        id: errors
+        property int unseenCount: 1
+        property int unseenErrorCount: 1
+        signal historyRequested()
+    }
+
+    Item {
+        anchors.fill: parent
+        Kirigami.Theme.inherit: false
+        Kirigami.Theme.backgroundColor: "%1"
+        Kirigami.Theme.textColor: "%3"
+
+        Components.UiPalette {
+            id: tokens
+            windowRoot: controlsWindow
+        }
+
+        Components.ViewerControls {
+            id: controls
+            x: 20
+            y: 20
+            uiPalette: tokens
+            plotColors: tokens[controlsWindow.plot]
+            errorController: errors
+            closeViewer: function() {}
+
+            // As the album art viewer's Image Details, hidden during a
+            // preview.
+            Components.ViewerToolButton {
+                id: viewerControl
+                visible: false
+                width: visible ? implicitWidth : 0
+                uiPalette: tokens
+                plotColors: controls.plotColors
+                text: "Image Details"
+                icon.name: "documentinfo"
+            }
+        }
+    }
+}
+)QML")
+                               .arg(QLatin1String(window), QLatin1String(view), QLatin1String(text))
+                               .toUtf8();
+    QScopedPointer<QObject> root(createQmlObjectFromSource(engine, qml, baseUrl, &errorText));
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    auto *controls = qvariant_cast<QQuickItem *>(root->property("controls"));
+    auto *viewerControl = qvariant_cast<QQuickItem *>(root->property("viewerControl"));
+    QObject *tokens = qvariant_cast<QObject *>(root->property("tokens"));
+    QVERIFY(controls != nullptr && viewerControl != nullptr && tokens != nullptr);
+    QCOMPARE(tokens->property("themeIsDark").toBool(), dark);
+    QQuickItem *issues = itemNamed(controls, QStringLiteral("viewerIssuesButton"));
+    QQuickItem *divider = itemNamed(controls, QStringLiteral("viewerControlsCloseDivider"));
+    QQuickItem *close = itemNamed(controls, QStringLiteral("viewerCloseButton"));
+    QVERIFY(issues != nullptr && divider != nullptr && close != nullptr);
+    QTRY_VERIFY(issues->isVisible());
+
+    // Nothing between the two: the divider sets Close off.
+    QVERIFY(divider->isVisible());
+    QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(issues).right(), 8.0);
+    QCOMPARE(divider->width(), 1.0);
+    QCOMPARE(sceneRectOf(close).left() - sceneRectOf(divider).right(), 4.0);
+    QCOMPARE(controls->implicitWidth(), sceneRectOf(close).right() - sceneRectOf(controls).left());
+    // The viewer's own button between them: it sets them apart, as before,
+    // with no divider before Close (the plate's isn't asked for).
+    viewerControl->setVisible(true);
+    QTRY_VERIFY(!divider->isVisible());
+    QCOMPARE(sceneRectOf(close).left() - sceneRectOf(viewerControl).right(), 4.0);
+    QVERIFY(sceneRectOf(issues).right() <= sceneRectOf(viewerControl).left());
+    viewerControl->setVisible(false);
+    QTRY_VERIFY(divider->isVisible());
+
+    // An error in red on each plot, in either theme: on the black of the
+    // album art and the spectrogram, the dark theme's red, 3:1 or more on
+    // the strip; on the waveform's view colour, the window's.
+    QQuickItem *glyph = itemNamed(issues, QStringLiteral("viewerToolButtonIcon"));
+    QVERIFY(glyph != nullptr);
+    for (const char *plotName : {"mediaPlot", "spectrogramPlot", "waveformPlot"}) {
+        root->setProperty("plot", QString::fromLatin1(plotName));
+        QObject *plot = qvariant_cast<QObject *>(tokens->property(plotName));
+        QVERIFY(plot != nullptr);
+        const QColor red = glyph->property("color").value<QColor>();
+        QCOMPARE(red, plot->property("plotNegative").value<QColor>());
+        QVERIFY2(red.hslHue() <= 10 || red.hslHue() >= 340,
+                 qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(plotName), red.name())));
+        const QColor strip = plot->property("plotStrip").value<QColor>();
+        QVERIFY2(contrastRatio(red, strip) >= 3.0,
+                 qPrintable(QStringLiteral("%1: %2 on %3, %4:1").arg(QLatin1String(plotName), red.name(),
+                                                                     strip.name())
+                                .arg(contrastRatio(red, strip))));
+        if (QByteArrayView(plotName) == "waveformPlot" || dark) {
+            QCOMPARE(red, tokens->property("negative").value<QColor>());
+        } else {
+            // The dark theme's #ed5a6a, as the theme's red lightens to it.
+            QVERIFY2(channelDistance(red, QColor(0xed, 0x5a, 0x6a)) <= 1, qPrintable(red.name()));
+        }
+    }
+    // Warnings alone are in the words' colour.
+    QObject *errors = qvariant_cast<QObject *>(root->property("errors"));
+    QVERIFY(errors != nullptr);
+    errors->setProperty("unseenErrorCount", 0);
+    QCOMPARE(glyph->property("color").value<QColor>(),
+             qvariant_cast<QObject *>(tokens->property("waveformPlot"))->property("plotText").value<QColor>());
 }
 
 std::unique_ptr<QmlSmokeTest> makeErrorsSmokeTest(const QString &userDirectoriesParent) {
