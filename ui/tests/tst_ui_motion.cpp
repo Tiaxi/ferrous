@@ -7193,7 +7193,9 @@ void UiMotionTest::albumArtViewerFadesWithItsArt() {
     QTRY_VERIFY(popup->property("opened").toBool());
     QVERIFY(popupItem->isAncestorOf(surface));
     QVERIFY(QMetaObject::invokeMethod(viewer, "toggleAlbumArtInfoVisible", Q_ARG(QVariant, QVariant())));
+    // The details at rest: the column in, and its text faded in after it.
     QTRY_VERIFY(column->isVisible());
+    QTRY_COMPARE(surface->property("infoTextLevel").toDouble(), 1.0);
     QTRY_COMPARE(image->property("status").toInt(), 1);
     QCOMPARE(drawnOpacity(popupItem), 1.0);
     units->setLongDuration(400);
@@ -8230,7 +8232,11 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
 // than a snap (the art went 91 % of its way in 43 ms of 120 ms OutCubic, and
 // the rest crept), so the art settles into its place (at 1.8 of InOutQuad it
 // stopped short), both ways, and instant with animations off. Its frames
-// stay under a fifth of the way each, so the art never moves in one.
+// stay under a fifth of the way each, so the art never moves in one. The
+// details' text never slides through the view's edge, which cut it for
+// most of the slide: it stays where it rests, hidden while the column
+// moves, fades in over a short duration once it is in, and fades out
+// before it leaves.
 void UiMotionTest::albumArtDetailsToggleGlides() {
     Covers covers;
     Motion ui;
@@ -8252,14 +8258,45 @@ void UiMotionTest::albumArtDetailsToggleGlides() {
     constexpr int duration = 240;
     QCOMPARE(surface->property("infoRevealDuration").toInt(), duration);
     const QEasingCurve curve(QEasingCurve::OutCubic);
+    QQuickItem *content = itemNamed(surface, QStringLiteral("albumArtInfoContent"));
+    QQuickItem *column = itemNamed(surface, QStringLiteral("albumArtInfoColumn"));
+    QVERIFY(content && column);
+    const auto textLevel = [surface]() { return surface->property("infoTextLevel").toDouble(); };
+    constexpr int fade = 100;
     {
         SteppedAnimationDriver driver;
         for (const bool shows : {true, false}) {
             QVERIFY(toggle());
-            double before = 0.0;
-            for (int ms = 16; ms <= duration + 32; ms += 16) {
+            const double restX = sceneRectOf(surface).right() - column->width();
+            // The time the slide had of the frame that ended the fade.
+            int carried = 0;
+            if (!shows) {
+                // First the text fades out, with the column at rest.
+                double level = 1.0;
+                for (int ms = 16; textLevel() > 0.0; ms += 16) {
+                    carried = ms - fade;
+                    QVERIFY2(ms <= fade + 32, qPrintable(QString::number(textLevel())));
+                    static_cast<void>(driver.step(16));
+                    QVERIFY2(textLevel() <= level, qPrintable(QString::number(textLevel())));
+                    level = textLevel();
+                    if (textLevel() > 0.0) {
+                        QCOMPARE(surface->property("infoReveal").toDouble(), 1.0);
+                    }
+                }
+            }
+            // Where the slide is as it starts (the frame that ended the fade
+            // took it on by what it had left of its time).
+            double before = shows ? surface->property("infoReveal").toDouble()
+                                  : 1.0 - surface->property("infoReveal").toDouble();
+            for (int step = 16; step <= duration + 32; step += 16) {
                 static_cast<void>(driver.step(16));
+                const int ms = step + qMax(0, carried);
                 const double reveal = surface->property("infoReveal").toDouble();
+                // The text is hidden while the column moves, and where it
+                // rests.
+                QVERIFY2(reveal >= 1.0 || !content->isVisible(),
+                         qPrintable(QStringLiteral("reveal %1, text at %2").arg(reveal).arg(textLevel())));
+                QCOMPARE(sceneRectOf(content).left(), restX);
                 const double moved = shows ? reveal : 1.0 - reveal;
                 // Within a frame of the curve, and no frame a fifth of the way.
                 const double least = curve.valueForProgress(std::clamp(double(ms - 17) / duration, 0.0, 1.0));
@@ -8271,12 +8308,25 @@ void UiMotionTest::albumArtDetailsToggleGlides() {
                 before = moved;
             }
             QCOMPARE(surface->property("infoReveal").toDouble(), shows ? 1.0 : 0.0);
+            if (shows) {
+                // Then the text fades in, the column at rest.
+                double level = textLevel();
+                for (int ms = 0; textLevel() < 1.0; ms += 16) {
+                    QVERIFY2(ms <= fade + 32, qPrintable(QString::number(textLevel())));
+                    static_cast<void>(driver.step(16));
+                    QVERIFY(textLevel() >= level);
+                    level = textLevel();
+                    QCOMPARE(sceneRectOf(content).left(), restX);
+                }
+                QVERIFY(content->isVisible());
+            }
         }
     }
     units->setShortDuration(0);
     for (const double at : {1.0, 0.0}) {
         QVERIFY(toggle());
         QCOMPARE(surface->property("infoReveal").toDouble(), at);
+        QCOMPARE(textLevel(), at);
     }
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
     QTRY_VERIFY(!surface->property("viewerOpen").toBool());
@@ -8331,7 +8381,9 @@ void UiMotionTest::albumArtPlateGivesWayToTheDetailsColumn() {
         for (const bool shows : {true, false}) {
             SteppedAnimationDriver driver;
             QVERIFY(QMetaObject::invokeMethod(viewer, "toggleAlbumArtInfoVisible", Q_ARG(QVariant, QVariant())));
-            for (int ms = 0; ms <= 250; ms += 16) {
+            // The slide, 240 ms, and the text's fade, 100 ms, before it or
+            // after it.
+            for (int ms = 0; ms <= 360; ms += 16) {
                 const double reveal = surface->property("infoReveal").toDouble();
                 // Whether the column at rest is under the whole plate.
                 const bool seated = column->width() >= surface->width() - controls->x();
