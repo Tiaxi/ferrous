@@ -1028,8 +1028,14 @@ void checkWindowedViewerCornerSetsTheZoomOff(AlbumArtWindow &ui) {
     QCOMPARE(sceneRectOf(divider).top() - sceneRectOf(controls).top(), 6.0);
     QCOMPARE(sceneRectOf(controls).bottom() - sceneRectOf(divider).bottom(), 6.0);
     QCOMPARE(colorOf(divider, "color"), colorOf(ui.plot(), "plotPlateEdge"));
-    // The plate holds it all, Close ending 2 px in from its edge.
-    QTRY_COMPARE(sceneRectOf(controls).right() - sceneRectOf(close).right(), 2.0);
+    // The plate holds it all, Close ending 4 px in from its edge, as on the
+    // visualization viewer's plate; and it is 8 px in from the window's
+    // corner, the title strip's inset (5 px in with 2 px around its
+    // buttons, it was jammed into the corner).
+    QTRY_COMPARE(sceneRectOf(controls).right() - sceneRectOf(close).right(), 4.0);
+    QCOMPARE(sceneRectOf(close).top() - sceneRectOf(controls).top(), 4.0);
+    QCOMPARE(sceneRectOf(controls).top(), 8.0);
+    QCOMPARE(ui.window->width() - sceneRectOf(controls).right(), 8.0);
 
     ui.surface->setProperty("zoom", 1.0);
     QTRY_VERIFY(!divider->isVisible());

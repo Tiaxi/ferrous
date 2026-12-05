@@ -2467,8 +2467,9 @@ void TransportInputSmokeTest::viewersInTheMainWindowAreNamedInItsTitle() {
         QTRY_COMPARE(sceneRectOf(surface), QRectF(0, 0, window->width(), window->height()));
         QQuickItem *controls = visibleItemNamed(window, shown.controlsName);
         QVERIFY2(controls != nullptr, name.constData());
-        QCOMPARE(sceneRectOf(controls).right(), window->width() - 5.0);
-        QCOMPARE(sceneRectOf(controls).top(), 5.0);
+        // 8 px in from its corner in both viewers, the title strip's inset.
+        QCOMPARE(sceneRectOf(controls).right(), window->width() - 8.0);
+        QCOMPARE(sceneRectOf(controls).top(), 8.0);
         QQuickItem *close = visibleItemNamed(window, shown.closeName);
         QVERIFY(close != nullptr && controls->isAncestorOf(close));
         QCOMPARE(sceneRectOf(close).size(), QSizeF(24, 24));
@@ -3136,6 +3137,8 @@ void TransportInputSmokeTest::mainPaneZoomShowsAReadoutBesideTheModeSwitch() {
     QQuickItem *reset = itemNamed(layer, QStringLiteral("plotZoomResetButton"));
     QQuickItem *modeSwitch = itemNamed(layer, QStringLiteral("visualizationModeSwitch"));
     QVERIFY(plate && readout && reset && modeSwitch);
+    // The pane's plates are 5 px in from its corners.
+    QCOMPARE(layer->property("plateInset").toReal(), 5.0);
     // The corner's row hidden, as the pointer is away from the pane; the
     // pointer comes back below.
     QTest::mouseMove(window, QPoint(8, window->height() - 8));
@@ -3219,6 +3222,20 @@ void TransportInputSmokeTest::mainPaneZoomShowsAReadoutBesideTheModeSwitch() {
     QTRY_VERIFY(viewerReadout->isVisible() && viewerReset->isVisible());
     QCOMPARE(sceneRectOf(cornerPlate), sceneRectOf(controls));
     QCOMPARE(sceneRectOf(cornerPlate).height(), plate->height());
+    // 8 px in from the plot's corner, as the album art viewer's plate and
+    // the title strip's buttons, and the lane heads with it, their plates'
+    // tops on one line with its own (5 px in, the window's corner was
+    // jammed; the main pane keeps its 5 px).
+    QCOMPARE(layer->property("plateInset").toReal(), 8.0);
+    QTRY_COMPARE(sceneRectOf(controls).top() - sceneRectOf(layer).top(), 8.0);
+    QCOMPARE(sceneRectOf(layer).right() - layer->property("meterWidth").toReal() - sceneRectOf(controls).right(),
+             8.0);
+    {
+        // Where a lane's head is, labelled or not.
+        QQuickItem *head = itemNamed(layer, QStringLiteral("plotLaneHead"));
+        QVERIFY(head != nullptr);
+        QCOMPARE(head->x(), 8.0);
+    }
     for (const char *part : {"plotPlateFill", "plotPlateEdge"}) {
         QQuickItem *mine = itemNamed(plate, QString::fromLatin1(part));
         QQuickItem *theirs = itemNamed(cornerPlate, QString::fromLatin1(part));
