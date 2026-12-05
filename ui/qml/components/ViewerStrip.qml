@@ -160,7 +160,10 @@ Rectangle {
 
     // Each text at its own width while they fit; short of room, the time
     // stays whole, the title keeps at least 60% of the rest, and the two
-    // others elide. Beside "Not following", which can leave the time too
+    // others elide. While everything fits, the time stands further off,
+    // `timeGap`, as it starts another kind of information (at the texts'
+    // own gap, "Artist — Album" ran into "1:17 / 3:49" as one line); short
+    // of room, that gap goes first, back to the texts' own. Beside "Not following", which can leave the time too
     // little room on a narrow screen with a large font, it is left out
     // rather than run under the notice.
     Row {
@@ -171,6 +174,12 @@ Rectangle {
         readonly property real textRoom: Math.max(0, track.room - (timeLabel.visible
             ? timeLabel.implicitWidth + track.spacing : 0) - (contextLabel.visible ? track.spacing : 0))
         readonly property real contextNeed: contextLabel.visible ? contextLabel.implicitWidth : 0
+        // 22 px at the default font, and as much more as the font is larger.
+        readonly property real timeGap: root.uiPalette.scaledSize(Math.round(18 * root.textScale))
+        // Whether the texts and the time fit whole with that gap.
+        readonly property bool timeSetOff: timeLabel.text.length > 0 && titleLabel.visible
+            && titleLabel.implicitWidth + (contextLabel.visible ? track.spacing + contextLabel.implicitWidth : 0)
+                + track.timeGap + Math.ceil(timeLabel.contentWidth) <= track.room
         // 16 px in from the edge (at 12 px, the gap between its own texts,
         // the title sat too near the edge).
         x: 2 * Kirigami.Units.largeSpacing
@@ -214,6 +223,7 @@ Rectangle {
             textFormat: Text.PlainText
             text: root.timeText
             visible: text.length > 0 && (!root.noticeShown || timeLabel.implicitWidth <= track.room)
+            leftPadding: track.timeSetOff ? track.timeGap - track.spacing : 0
             color: root.plotColors.plotTextSecondary
             font.pointSize: root.textPointSize
             font.features: root.uiPalette.tabularFigures

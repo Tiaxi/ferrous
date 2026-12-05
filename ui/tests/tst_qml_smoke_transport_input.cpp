@@ -1940,6 +1940,14 @@ void TransportInputSmokeTest::viewersShowTheTrackInATitleStripOverTheWholeScreen
         QTRY_VERIFY(!context->property("truncated").toBool());
         QVERIFY(!title->property("truncated").toBool());
         QCOMPARE(context->width(), context->implicitWidth());
+        // The time, another kind of information, stands further off: 22 px
+        // from "Artist — Album" (at their own 14 px the two ran together
+        // as one line).
+        const auto timeGap = [&]() {
+            return time->mapToScene(QPointF(time->property("leftPadding").toReal(), 0)).x()
+                - context->mapToScene(QPointF(context->width(), 0)).x();
+        };
+        QTRY_COMPARE(timeGap(), 22.0);
 
         // Short of room, the time stays whole and the title elides, keeping
         // clear of the context.
@@ -1952,8 +1960,11 @@ void TransportInputSmokeTest::viewersShowTheTrackInATitleStripOverTheWholeScreen
         QVERIFY(!time->property("truncated").toBool());
         QCOMPARE(time->width(), time->implicitWidth());
         QVERIFY(sceneRectOf(time).right() <= sceneRectOf(visibleItemNamed(fullscreen, shown.closeName)).left());
+        // Its wider gap goes first, back to the texts' own.
+        QCOMPARE(timeGap(), 14.0);
         bridge->setProperty("currentTrackTitle", QStringLiteral("Morning Tide Field"));
         QTRY_VERIFY(!title->property("truncated").toBool());
+        QTRY_COMPARE(timeGap(), 22.0);
 
         // A flat 30 px Close at the right, on the strip's type, centred in
         // the band, 8 px in (at 4 px its focus ring met the screen's
