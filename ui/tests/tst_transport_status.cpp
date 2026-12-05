@@ -6618,8 +6618,9 @@ void TransportStatusTest::lastFmKeyboardMenuOpensAboveTheBar_data() {
 
 // The Last.fm menu opened from the keyboard is in the window, above the
 // status bar and on the indicator's right edge (it opened under the bar,
-// out of the window). The pointer's stays a window of its own at the
-// pointer.
+// out of the window), 6 px over the bar as its tooltips are (at 4 px its
+// shadow met the bar's seam). The pointer's stays a window of its own at
+// the pointer.
 void TransportStatusTest::lastFmKeyboardMenuOpensAboveTheBar() {
     QFETCH(qreal, pointSize);
     QFETCH(int, key);
@@ -6652,8 +6653,9 @@ void TransportStatusTest::lastFmKeyboardMenuOpensAboveTheBar() {
         QRectF at;
         QTRY_VERIFY2((at = sceneRect(panel), std::abs(at.right() - sceneRect(slot).right()) <= 1.0),
                      qPrintable(describeRect(at)));
-        QVERIFY2(at.bottom() <= sceneRect(status).top() && at.bottom() >= sceneRect(status).top() - 6,
-                 qPrintable(describeRect(at)));
+        QVERIFY2(std::abs(sceneRect(status).top() - at.bottom() - 6) <= 0.5,
+                 qPrintable(describeRect(at) + QStringLiteral(" over the bar at %1").arg(sceneRect(status).top())));
+        QCOMPARE(slot->property("toolTipClearance").toInt(), 6);
         QVERIFY2(at.top() >= 0 && at.left() >= 0 && at.right() <= harness.window->width(),
                  qPrintable(describeRect(at)));
         // The keys work in it, and Escape closes it.

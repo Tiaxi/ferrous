@@ -335,12 +335,14 @@ AbstractButton {
     }
 
     // Where that menu's top left is: it follows the menu's size, which
-    // Breeze gives it from its items as they show.
+    // Breeze gives it from its items as they show. It ends as far above the
+    // status bar as the bar's tooltips and Recent Issues do (4 px above it,
+    // its shadow met the bar's seam).
     Item {
         id: keyboardMenuAnchor
         visible: false
         x: root.width - menu.width
-        y: -root.roomToBarTop - menu.height - Kirigami.Units.smallSpacing
+        y: -root.roomToBarTop - menu.height - root.toolTipClearance
     }
 
     objectName: "scrobbleIndicator"
