@@ -727,6 +727,7 @@ private slots:
     void propertiesOpensASummaryWithCloseNearItsLastRow();
     void propertiesScrollsFromTheKeyboard_data();
     void propertiesScrollsFromTheKeyboard();
+    void propertiesClosesOnEnterEachTimeItOpens();
     void propertiesOpensOnWholeRows_data();
     void propertiesOpensOnWholeRows();
     void propertiesSetsItsHeaderApartAndItsSectionsByTheFont_data();
@@ -2316,6 +2317,73 @@ void UiDialogsTest::propertiesScrollsFromTheKeyboard() {
         QVERIFY(!scroll->property("framed").toBool());
     }
     QVERIFY(closeProperties(main));
+}
+
+// Close, the default button, has the keyboard each time Properties opens,
+// as in KDE's dialogs, so Enter closes it (#927: the keyboard stayed on the
+// window's root item, and only Escape closed it); the arrow keys still
+// scroll the content from it, and from the view Tab reaches, Enter closes it
+// too.
+void UiDialogsTest::propertiesClosesOnEnterEachTimeItOpens() {
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    answerProperties(main, trackPropertiesJson());
+    QObject *dialog = object(main.window, QStringLiteral("propertiesDialog"));
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *dialogWindow = windowOf(dialog);
+    QVERIFY(dialogWindow != nullptr);
+    QSignalSpy rejected(dialog, SIGNAL(rejected()));
+
+    const auto openWithCloseFocused = [&]() {
+        if (openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac"))) != dialog
+            || !QTest::qWaitForWindowActive(dialogWindow)) {
+            return false;
+        }
+        QQuickItem *close = visibleNamed(dialogWindow, QStringLiteral("propertiesCloseButton"));
+        return close != nullptr && QTest::qWaitFor([&]() { return close->hasActiveFocus(); });
+    };
+    const auto closedBy = [&](int count) {
+        return QTest::qWaitFor([&]() { return !dialog->property("visible").toBool(); })
+            && rejected.count() == count && main.properties.kind().isEmpty();
+    };
+
+    // As it opens, Enter presses Close.
+    QVERIFY2(openWithCloseFocused(), qPrintable(describe(dialogWindow->activeFocusItem())));
+    QTest::keyClick(dialogWindow, Qt::Key_Return);
+    QVERIFY(closedBy(1));
+
+    // Opened again, the same window: Close has the keyboard again, and the
+    // arrow keys scroll the content from it while it keeps the keyboard.
+    QVERIFY2(openWithCloseFocused(), qPrintable(describe(dialogWindow->activeFocusItem())));
+    dialogWindow->resize(dialogWindow->width(), dialogWindow->minimumHeight());
+    QTRY_COMPARE(dialogWindow->height(), dialogWindow->minimumHeight());
+    QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
+    QQuickItem *close = visibleNamed(dialogWindow, QStringLiteral("propertiesCloseButton"));
+    QVERIFY(scroll != nullptr && close != nullptr);
+    auto *view = qvariant_cast<QQuickItem *>(scroll->property("contentItem"));
+    QVERIFY(view != nullptr);
+    QTRY_VERIFY(!layoutPendingUnder(scroll) && view->property("contentHeight").toReal() > view->height() + 100);
+    QCOMPARE(view->property("contentY").toReal(), 0.0);
+    QTest::keyClick(dialogWindow, Qt::Key_Down);
+    QTRY_VERIFY(view->property("contentY").toReal() > 0);
+    QTest::keyClick(dialogWindow, Qt::Key_Home);
+    QTRY_COMPARE(view->property("contentY").toReal(), 0.0);
+    QVERIFY(close->hasActiveFocus());
+    QVERIFY(dialog->property("visible").toBool());
+
+    // From the view Tab reaches, Enter presses Close too.
+    for (int tab = 0; tab < 4 && !scroll->hasActiveFocus(); ++tab) {
+        QTest::keyClick(dialogWindow, Qt::Key_Tab);
+    }
+    QTRY_VERIFY2(scroll->hasActiveFocus(), qPrintable(describe(dialogWindow->activeFocusItem())));
+    QTest::keyClick(dialogWindow, Qt::Key_Return);
+    QVERIFY(closedBy(2));
+
+    // Closed with the view holding the keyboard, it opens with Close
+    // holding it again, and the keypad's Enter presses it.
+    QVERIFY2(openWithCloseFocused(), qPrintable(describe(dialogWindow->activeFocusItem())));
+    QTest::keyClick(dialogWindow, Qt::Key_Enter, Qt::KeypadModifier);
+    QVERIFY(closedBy(3));
 }
 
 void UiDialogsTest::propertiesOpensOnWholeRows_data() {
