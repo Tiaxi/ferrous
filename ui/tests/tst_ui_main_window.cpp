@@ -6651,12 +6651,18 @@ void UiMainWindowTest::libraryTreeMarksThePlayingTrackAndItsCollapsedAncestors()
         const QString wrong = nameMarksNow(window, row, paused);
         QVERIFY2(wrong.isEmpty(), qPrintable(wrong));
     };
+    // Assistive technology hears it as well: the amber alone told nothing.
+    const auto description = [](QQuickItem *row) {
+        QAccessibleInterface *accessible = QAccessible::queryAccessibleInterface(row);
+        return accessible != nullptr ? accessible->text(QAccessible::Description) : QString();
+    };
     libraryModel.toggleKey(kAlbumKey);
     QTRY_VERIFY(libraryRow(window, QStringLiteral("track")) == nullptr);
     QQuickItem *album = libraryRow(window, QStringLiteral("album"));
     QVERIFY(album != nullptr);
     QTRY_COMPARE(colorOf(title(album)), tokenHex(window, "now"));
     checkName(album, false);
+    QCOMPARE(description(album), QStringLiteral("Album, collapsed, contains the playing track"));
     QCOMPARE(glyphName(album), QString());
     QCOMPARE(colorOf(itemNamed(album, QStringLiteral("libraryRowYear"))), tokenHex(window, "textTertiary"));
     // On a hovered and a selected row too: the same amber, over both tints.
@@ -6686,17 +6692,20 @@ void UiMainWindowTest::libraryTreeMarksThePlayingTrackAndItsCollapsedAncestors()
     bridge->setProperty("playbackState", QStringLiteral("Paused"));
     QTRY_VERIFY(colorOf(title(artist)) != tokenHex(window, "now"));
     checkName(artist, true);
+    QCOMPARE(description(artist), QStringLiteral("Artist, collapsed, contains the paused track"));
     const qreal pausedOpacity = paletteOf(window)->property("nowPausedOpacity").toReal();
     QVERIFY2(pausedOpacity >= 0.7 && pausedOpacity < 1.0, qPrintable(QString::number(pausedOpacity)));
     bridge->setProperty("playbackState", QStringLiteral("Stopped"));
     QTRY_COMPARE(colorOf(title(artist)), tokenHex(window, "text"));
     QCOMPARE(title(artist)->property("font").value<QFont>().weight(), QFont::Normal);
+    QCOMPARE(description(artist), QStringLiteral("Artist, collapsed"));
     // Another track, in other rows: nothing.
     bridge->setProperty("playbackState", QStringLiteral("Playing"));
     QTRY_COMPARE(colorOf(title(artist)), tokenHex(window, "now"));
     bridge->setProperty("currentTrackPath", QStringLiteral("/music/Artist B/Album/01.flac"));
     bridge->setProperty("currentTrackTreeKeys", QStringList{QStringLiteral("artist|Artist B")});
     QTRY_COMPARE(colorOf(title(artist)), tokenHex(window, "text"));
+    QCOMPARE(description(artist), QStringLiteral("Artist, collapsed"));
 }
 
 // A name too long for its row elides before the year, which keeps its
