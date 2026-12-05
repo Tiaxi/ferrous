@@ -25,21 +25,25 @@ Components.DialogWindow {
     // View › Reset Zoom's shortcut, which the Visualization page names.
     property string resetZoomShortcut: ""
 
-    property int pageIndex: 0
+    // The page in view: General, the first page, until the user picks
+    // another.
+    property int pageIndex: root.generalPageIndex
+    // General first, as in KDE's applications, then the app's own pages,
+    // and the account last.
     readonly property var pages: [
+        { title: I18n.i18nc("@title:tab preferences page", "General"), icon: "configure" },
         // The symbolic folder: from 32 px, "folder" is the full-colour one.
         { title: I18n.i18nc("@title:tab preferences page", "Library"), icon: "folder-symbolic" },
-        { title: I18n.i18nc("@title:tab preferences page", "Visualization"), icon: "view-media-visualization" },
-        { title: I18n.i18nc("@title:tab preferences page", "General"), icon: "configure" },
         { title: I18n.i18nc("@title:tab preferences page", "Playback"), icon: "media-playback-start" },
+        { title: I18n.i18nc("@title:tab preferences page", "Visualization"), icon: "view-media-visualization" },
         { title: I18n.i18nc("@title:tab preferences page", "Last.fm"), icon: Qt.resolvedUrl("../assets/lastfm.svg") }
     ]
     // Kept for the callers that name a page.
     readonly property var pageTitles: root.pages.map(function(page) { return page.title })
-    readonly property int libraryPageIndex: 0
-    readonly property int visualizationPageIndex: 1
-    readonly property int generalPageIndex: 2
-    readonly property int playbackPageIndex: 3
+    readonly property int generalPageIndex: 0
+    readonly property int libraryPageIndex: 1
+    readonly property int playbackPageIndex: 2
+    readonly property int visualizationPageIndex: 3
     readonly property int lastFmPageIndex: 4
 
     // What the user changed and has yet to apply.
@@ -435,8 +439,8 @@ Components.DialogWindow {
                     // The page in view.
                     property int currentIndex: root.pageIndex
                     // The pages' places, in the page list's order.
-                    readonly property var pageSlots: [librarySlot, visualizationSlot, generalSlot,
-                        playbackSlot, lastFmSlot]
+                    readonly property var pageSlots: [generalSlot, librarySlot, playbackSlot,
+                        visualizationSlot, lastFmSlot]
                     // The width that fits every page, and the width for
                     // every page's wide layout.
                     readonly property real minimumWidth: pagesStack.widest("minimumWidth")
@@ -462,9 +466,32 @@ Components.DialogWindow {
                     }
 
                     Preferences.PreferencesPageSlot {
+                        id: generalSlot
+                        anchors.fill: parent
+                        current: pagesStack.currentIndex === root.generalPageIndex
+                        page: Component {
+                            Preferences.GeneralPage {
+                                sharedLabelWidth: pagesStack.labelWidth
+                                objectName: "preferencesGeneralPage"
+                                uiPalette: root.uiPalette
+                                settings: settingsState
+                            }
+                        }
+                        measure: Component {
+                            Preferences.GeneralMeasure {
+                                chrome: pagesStack.madePage
+                                probes: measureProbes.item
+                                sharedLabelWidth: pagesStack.labelWidth
+                                uiPalette: root.uiPalette
+                                settings: settingsState
+                            }
+                        }
+                    }
+
+                    Preferences.PreferencesPageSlot {
                         id: librarySlot
                         anchors.fill: parent
-                        current: pagesStack.currentIndex === 0
+                        current: pagesStack.currentIndex === root.libraryPageIndex
                         page: Component {
                             Preferences.LibraryPage {
                                 sharedLabelWidth: pagesStack.labelWidth
@@ -480,9 +507,32 @@ Components.DialogWindow {
                     }
 
                     Preferences.PreferencesPageSlot {
+                        id: playbackSlot
+                        anchors.fill: parent
+                        current: pagesStack.currentIndex === root.playbackPageIndex
+                        page: Component {
+                            Preferences.PlaybackPage {
+                                sharedLabelWidth: pagesStack.labelWidth
+                                objectName: "preferencesPlaybackPage"
+                                uiPalette: root.uiPalette
+                                settings: settingsState
+                            }
+                        }
+                        measure: Component {
+                            Preferences.PlaybackMeasure {
+                                chrome: pagesStack.madePage
+                                probes: measureProbes.item
+                                sharedLabelWidth: pagesStack.labelWidth
+                                uiPalette: root.uiPalette
+                                settings: settingsState
+                            }
+                        }
+                    }
+
+                    Preferences.PreferencesPageSlot {
                         id: visualizationSlot
                         anchors.fill: parent
-                        current: pagesStack.currentIndex === 1
+                        current: pagesStack.currentIndex === root.visualizationPageIndex
                         page: Component {
                             Preferences.VisualizationPage {
                                 sharedLabelWidth: pagesStack.labelWidth
@@ -507,55 +557,9 @@ Components.DialogWindow {
                     }
 
                     Preferences.PreferencesPageSlot {
-                        id: generalSlot
-                        anchors.fill: parent
-                        current: pagesStack.currentIndex === 2
-                        page: Component {
-                            Preferences.GeneralPage {
-                                sharedLabelWidth: pagesStack.labelWidth
-                                objectName: "preferencesGeneralPage"
-                                uiPalette: root.uiPalette
-                                settings: settingsState
-                            }
-                        }
-                        measure: Component {
-                            Preferences.GeneralMeasure {
-                                chrome: pagesStack.madePage
-                                probes: measureProbes.item
-                                sharedLabelWidth: pagesStack.labelWidth
-                                uiPalette: root.uiPalette
-                                settings: settingsState
-                            }
-                        }
-                    }
-
-                    Preferences.PreferencesPageSlot {
-                        id: playbackSlot
-                        anchors.fill: parent
-                        current: pagesStack.currentIndex === 3
-                        page: Component {
-                            Preferences.PlaybackPage {
-                                sharedLabelWidth: pagesStack.labelWidth
-                                objectName: "preferencesPlaybackPage"
-                                uiPalette: root.uiPalette
-                                settings: settingsState
-                            }
-                        }
-                        measure: Component {
-                            Preferences.PlaybackMeasure {
-                                chrome: pagesStack.madePage
-                                probes: measureProbes.item
-                                sharedLabelWidth: pagesStack.labelWidth
-                                uiPalette: root.uiPalette
-                                settings: settingsState
-                            }
-                        }
-                    }
-
-                    Preferences.PreferencesPageSlot {
                         id: lastFmSlot
                         anchors.fill: parent
-                        current: pagesStack.currentIndex === 4
+                        current: pagesStack.currentIndex === root.lastFmPageIndex
                         page: Component {
                             Preferences.LastFmPage {
                                 sharedLabelWidth: pagesStack.labelWidth

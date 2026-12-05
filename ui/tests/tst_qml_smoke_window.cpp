@@ -95,7 +95,8 @@ void WindowSmokeTest::loadsMainQmlWithFallbackBridge() {
     QObject *preferencesDialog = root->findChild<QObject *>(QStringLiteral("preferencesDialog"));
     QVERIFY(preferencesDialog != nullptr);
     QVERIFY(root->findChild<QObject *>(QStringLiteral("preferencesPages")) == nullptr);
-    QVERIFY(QMetaObject::invokeMethod(preferencesDialog, "openPage", Q_ARG(QVariant, 2)));
+    QVERIFY(QMetaObject::invokeMethod(preferencesDialog, "openPage",
+                                      Q_ARG(QVariant, preferencesDialog->property("generalPageIndex"))));
     QObject *preventDisplaySleepCheckBox = root->findChild<QObject *>(
         QStringLiteral("preventDisplaySleepInFullscreenCheckBox"));
     QVERIFY(preventDisplaySleepCheckBox != nullptr);

@@ -770,8 +770,10 @@ void WaveformSmokeTest::levelMeterKeepsVisualizationHeightAndFollowsModes() {
     QVERIFY(!meter->active());
     QVERIFY(meter->sourcePath().isEmpty());
     // The Visualization page is made as it first shows.
-    QVERIFY(QMetaObject::invokeMethod(root->findChild<QObject *>(QStringLiteral("preferencesDialog")), "openPage",
-                                      Q_ARG(QVariant, 1)));
+    QObject *preferences = root->findChild<QObject *>(QStringLiteral("preferencesDialog"));
+    QVERIFY(preferences != nullptr);
+    QVERIFY(QMetaObject::invokeMethod(preferences, "openPage",
+                                      Q_ARG(QVariant, preferences->property("visualizationPageIndex"))));
     QObject *checkBox = nullptr;
     QTRY_VERIFY((checkBox = root->findChild<QObject *>(QStringLiteral("showLevelMeterCheckBox"))) != nullptr);
     QVERIFY(checkBox->property("checked").toBool());

@@ -25,7 +25,9 @@ Popup {
     required property var uiBridge
     required property var showInQueue
     required property var showInLibrary
-    required property var openPreferencesPage
+    // Configure, on its Library page and on its Last.fm page.
+    required property var openLibrarySettings
+    required property var openLastFmSettings
     required property var openDiagnostics
 
     readonly property int errorCount: root.errorController.count
@@ -120,10 +122,10 @@ Popup {
             root.showInLibrary(action.subject)
             break
         case "library-settings":
-            root.openPreferencesPage(0)
+            root.openLibrarySettings()
             break
         case "lastfm-settings":
-            root.openPreferencesPage(4)
+            root.openLastFmSettings()
             break
         case "diagnostics":
             root.openDiagnostics()

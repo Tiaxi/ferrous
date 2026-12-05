@@ -1835,7 +1835,8 @@ ApplicationWindow {
         uiBridge: root.uiBridge
         showInQueue: root.showQueuePath
         showInLibrary: function(path) { libraryController.showTrackInLibrary(path) }
-        openPreferencesPage: function(index) { preferencesDialog.openPage(index) }
+        openLibrarySettings: function() { preferencesDialog.openLibraryPage() }
+        openLastFmSettings: function() { preferencesDialog.openLastFmPage() }
         openDiagnostics: root.openDiagnostics
     }
 

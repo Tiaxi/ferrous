@@ -532,12 +532,19 @@ void AccessibilityTest::checkEveryPreferencesPageIsReachableByTab(QQuickWindow *
     QTest::keyClick(prefs, Qt::Key_Backtab, Qt::ControlModifier | Qt::ShiftModifier);
     QTRY_COMPARE(pages->property("currentIndex").toInt(), pageCount - 2);
 
-    // The check boxes on the pages take focus too, and Space toggles them;
-    // OK applies the change.
+    // Ctrl+Page Up and Down move a page at a time.
     for (int i = pageCount - 3; i >= 1; --i) {
         QTest::keyClick(prefs, Qt::Key_PageUp, Qt::ControlModifier);
         QTRY_COMPARE(pages->property("currentIndex").toInt(), i);
     }
+    const int visualization = dialog->property("visualizationPageIndex").toInt();
+    for (int i = 2; i <= visualization; ++i) {
+        QTest::keyClick(prefs, Qt::Key_PageDown, Qt::ControlModifier);
+        QTRY_COMPARE(pages->property("currentIndex").toInt(), i);
+    }
+
+    // The check boxes on the pages take focus too, and Space toggles them;
+    // OK applies the change.
     QQuickItem *levelMeterBox = visibleItemNamed(prefs, QStringLiteral("showLevelMeterCheckBox"));
     QVERIFY(levelMeterBox != nullptr);
     // Off by default for a new install.

@@ -5905,10 +5905,11 @@ def _standin_lines(sess, what, restore):
 
 def _pref_pages():
     """Configure's pages (title, state slug), read from the source's PreferencesDialog.qml, so the states follow a
-    reorganised dialog (Library, Visualization, General, Last.fm). Without a source (pack.py), a fixed list."""
+    reorganised dialog (General, Library, Playback, Visualization, Last.fm). Without a source (pack.py), a fixed
+    list."""
     src = os.environ.get("SHOT_SRC", "")
     if not src:
-        titles = ["Library", "Visualization", "General", "Playback", "Last.fm"]
+        titles = ["General", "Library", "Playback", "Visualization", "Last.fm"]
     else:
         q = os.path.join(src, "ui/qml/dialogs/PreferencesDialog.qml")
         with open(q, encoding="utf-8") as f:
@@ -5920,6 +5921,11 @@ def _pref_pages():
 
 
 PREF_PAGES = _pref_pages()
+# The Visualization page (title, slug), the tallest, which the states that show one page in particular show, by name
+# rather than by place, so they follow the page list's order.
+PREF_VIS = next(p for p in PREF_PAGES if p[1] == "visualization")
+# The Library page's row in Configure's page list, by its place in the list.
+PREF_LIBRARY_ROW = f"preferencesPage_{[slug for _, slug in PREF_PAGES].index('library')}"
 
 Q = "queue"
 LRow = "libraryRow"
@@ -6433,9 +6439,9 @@ STATES = [
 ] + [
     ("dialogs", "dialog", "preferences-default-focus", "focusdefault",
      f"Preferences ({PREF_PAGES[-1][0]} page) with keyboard focus on its default button"),
-    ("dialogs", "dialog", f"preferences-{PREF_PAGES[1][1]}-tabbed",
-     f"esc | macro openprefs {PREF_PAGES[1][0]} | settle 1 | window preferencesDialog | key Tab | key Tab | wait 0.3 | window",
-     f"Preferences: {PREF_PAGES[1][0]} page after two Tab presses"),
+    ("dialogs", "dialog", f"preferences-{PREF_VIS[1]}-tabbed",
+     f"esc | macro openprefs {PREF_VIS[0]} | settle 1 | window preferencesDialog | key Tab | key Tab | wait 0.3 | window",
+     f"Preferences: {PREF_VIS[0]} page after two Tab presses"),
     ("dialogs", "dialog", "confirm-remove-library-root",
      "esc | macro openprefs Library | settle 1 | click libraryRootRow@0.5,0.5 | click libraryRootRemoveButton | "
      "waitpopup ConfirmDialog 1.5",
@@ -6583,7 +6589,7 @@ STATES = [
     ("focus", "_", "_a11y-dialogs", f"unfocus | away | macro openprefs {PREF_PAGES[0][0]} | macro dialogwalk Configure 14 | "
      "macro opendialog aboutDialog | macro dialogwalk About 8", ""),
     ("focus", "_", "_a11y-checked", "unfocus | macro checkann mode-switch main visualizationModeButton1 visualizationModeButton0 | unfocus | "
-     f"macro openprefs {PREF_PAGES[1][0]} | "  # (the Spectrogram page: VisualizationPage.qml, with the stretch check box)
+     f"macro openprefs {PREF_VIS[0]} | "  # (the Spectrogram page: VisualizationPage.qml, with the stretch check box)
      "macro checkann stretch-short-tracks dialog stretchShortTracksCheckBox | js preferencesDialog.close() | wait 0.5 | unfocus | away", ""),
 ] + [
     # from idle (its own session: a stopped track keeps its metadata, so idle comes only at a start), the first Play of a track without art: the stand-in grows into the cover slot
@@ -6787,7 +6793,7 @@ STATES = [
      "File menu open and close"),
     ("motion-ui", "motion", "dialog-open-close", "esc | away | strip 1.2 0.1 - dialog=aboutDialog :: macro opendialog aboutDialog ; wait 0.6 ; esc",
      "About opening and closing: a window of its own (its first frame is drawn whole; KWin's window animation is not recorded)"),
-    ("motion-ui", "motion", "preferences-open", "strip 0.7 0.1 - dialog=Configure :: js preferencesDialog.openPage(0)", "Preferences open"),
+    ("motion-ui", "motion", "preferences-open", "strip 0.7 0.1 - dialog=Configure :: js preferencesDialog.openPage(preferencesDialog.generalPageIndex)", "Preferences open"),
     ("motion-ui", "motion", "search-open", "esc | away | strip 0.8 0.1 - :: js globalSearchController.openDialog()",
      "Search palette opening"),
     ("motion-ui", "motion", "search-close", "settle 0.6 | strip 0.8 0.1 - :: esc", "Search palette closing"),
@@ -6822,8 +6828,8 @@ STATES = [
     ("narrow", "main", "playing-waveform", "js viewerController.setVisualizationMode(1) | ready 3", "Narrow window: waveform"),
     ("narrow", "main", "paused", "js viewerController.setVisualizationMode(0) | js root.uiBridge.pause() | wait 0.4", "Narrow window: paused"),
     ("narrow", "search", "results", "js globalSearchController.openDialog() | settle 0.8 | type mer | wait 0.8", "Narrow window: search palette"),
-    ("narrow", "dialog", f"preferences-{PREF_PAGES[1][1]}", f"esc | macro openprefs {PREF_PAGES[1][0]} | settle 1.1",
-     f"Narrow window: Preferences, {PREF_PAGES[1][0]} page"),
+    ("narrow", "dialog", f"preferences-{PREF_VIS[1]}", f"esc | macro openprefs {PREF_VIS[0]} | settle 1.1",
+     f"Narrow window: Preferences, {PREF_VIS[0]} page"),
     ("narrow", "dialog", "tag-editor", "esc | macro tagedit 4", "Narrow window: Edit Tags"),
     ("narrow", "dialog", "tag-editor-batch", "macro renamebatch | wait 0.4 | away",
      "Narrow window: Edit Tags, the twelve-file batch, all selected, its new titles not yet saved"),
@@ -6837,8 +6843,8 @@ STATES = [
     ("narrow", "motion", "no-art-to-art-narrow", "strip 1.2 0.1 sidebarPane:0,0,1,0.9 :: js root.uiBridge.previous()",
      "Narrow window (1000x720): track change from a track without album art back to one with it: the left column"),
     ("hidpi", "main", "playing-spectrogram-centered", "queue | play Small_Hours 70 7 | away", "Scale 2: playing, centered spectrogram"),
-    ("hidpi", "dialog", f"preferences-{PREF_PAGES[1][1]}", f"macro openprefs {PREF_PAGES[1][0]} | settle 1.3",
-     f"Scale 2: Preferences, {PREF_PAGES[1][0]} page"),
+    ("hidpi", "dialog", f"preferences-{PREF_VIS[1]}", f"macro openprefs {PREF_VIS[0]} | settle 1.3",
+     f"Scale 2: Preferences, {PREF_VIS[0]} page"),
     ("hidpi", "search", "results", "esc | js globalSearchController.openDialog() | settle 0.8 | type mer | wait 0.8", "Scale 2: search palette"),
     ("hidpi", "menu", "playback", "esc | menu 3", "Scale 2: Playback menu"),
     ("hidpi", "_", "_close", "esc", ""),
@@ -6873,8 +6879,8 @@ STATES = [
      "long album without art: the card and the library header"),
     ("bigfont", "_", "_meta-close24", "js root.uiBridge.stop() | queue | play Small_Hours 70 6 | away", ""),
     ("bigfont", "menu", "playback", "menu 3", "Large font: Playback menu"),
-    ("bigfont", "dialog", f"preferences-{PREF_PAGES[1][1]}-first", f"esc | macro openprefs {PREF_PAGES[1][0]} | settle 1.2",
-     f"Large font: Preferences, {PREF_PAGES[1][0]} (opened first)"),
+    ("bigfont", "dialog", f"preferences-{PREF_VIS[1]}-first", f"esc | macro openprefs {PREF_VIS[0]} | settle 1.2",
+     f"Large font: Preferences, {PREF_VIS[0]} (opened first)"),
     ("bigfont", "dialog", "about", "esc | macro opendialog aboutDialog | settle 1", "Large font: About"),
     ("bigfont", "dialog", "tag-editor", "esc | macro tagedit 4", "Large font: Edit Tags"),
     ("bigfont", "search", "results", "js tagEditorDialog.closeEditor() | wait 0.5 | js globalSearchController.openDialog() | settle 0.8 | type mer | wait 0.8",
@@ -7797,7 +7803,7 @@ if DIALOG_HOVER:
   _insert_after("dialogs", "preferences-general", [
     ("dialogs", "dialog", "preferences-footer-hover", "hover preferencesCancelButton 0.6",
      "Configure (General page): its footer's Cancel hovered"),
-    ("dialogs", "dialog", "preferences-sidebar-hover", "hover preferencesPage_0 0.6",
+    ("dialogs", "dialog", "preferences-sidebar-hover", f"hover {PREF_LIBRARY_ROW} 0.6",
      "Configure (General page): the Library row of its sidebar hovered (not the current page)"),
     ("dialogs", "_", "_preferences-hover-away", "away | wait 0.4", "")])
   _insert_after("dialogs", "tag-editor", [
@@ -7879,7 +7885,7 @@ _insert_after("narrow", "no-art-to-art-narrow", [
      "Narrow window (1000x720): the windowed album art viewer with its info column"),
     ("narrow", "_", "_albumart-close", "esc | js viewerController.closeAlbumArtViewer() | settle 1", "")])
 _insert_after("motion-ui", "preferences-open", [
-    ("motion-ui", "motion", "preferences-page-switch", "settle 0.6 | strip 0.8 0.1 - dialog=Configure :: js preferencesDialog.openPage(1)",
+    ("motion-ui", "motion", "preferences-page-switch", "settle 0.6 | strip 0.8 0.1 - dialog=Configure :: js preferencesDialog.openLibraryPage()",
      "Configure: switching from the first page to the second")])
 
 # Edit › Undo and Redo of a queue change (#698): a row removed with Delete, then undone
@@ -8331,12 +8337,12 @@ DLG_FACTS = {("dialogs", st) for st in (
     "itunes-empty", "itunes-error", "itunes-results", "confirm-replace-cover", "about-components", "preferences-lastfm-account")} \
     | {("dialogs", f"preferences-{slug}") for _t, slug in PREF_PAGES} \
     | {("statusbar", "recent-errors"), ("menus", "empty"), ("menus", "results"), ("menus", "no-results"),
-       ("bigfont", f"preferences-{PREF_PAGES[1][1]}-first"), ("bigfont", "confirm-clear-diagnostics"), ("bigfont", "tag-editor-close-confirm"), ("bigfont", "keyboard-shortcuts"),
+       ("bigfont", f"preferences-{PREF_VIS[1]}-first"), ("bigfont", "confirm-clear-diagnostics"), ("bigfont", "tag-editor-close-confirm"), ("bigfont", "keyboard-shortcuts"),
        ("dialogs", "keyboard-shortcuts"), ("dialogs", "keyboard-shortcuts-filter"), ("dialogs", "keyboard-shortcuts-reassign"), ("roots", "preferences-library-three-roots-hover"), ("bigfont", "preferences-visualization"), ("bigfont", "itunes-results"), *[("bigfont", st) for st in (
            "about", "about-kde", "library-root-name-add", "library-root-name-rename", "confirm-remove-library-root",
            "confirm-clear-diagnostics", "quit-save-failed", "diagnostics", "recent-errors", "tag-editor", "tag-editor-auto-number",
            "tag-editor-rename-preview", "tag-editor-batch", "itunes-results-loading", "tag-editor-quit-wait", "tag-editor-status-details", "itunes-error", "itunes-empty",
-           "confirm-replace-cover", "preferences-library", "preferences-general", "preferences-lastfm")], ("narrow", f"preferences-{PREF_PAGES[1][1]}"), ("narrow", "tag-editor")}
+           "confirm-replace-cover", "preferences-library", "preferences-general", "preferences-lastfm")], ("narrow", f"preferences-{PREF_VIS[1]}"), ("narrow", "tag-editor")}
 # the viewer's corner plate or strip as grabbed (shown, or auto-hidden after the pointer stopped): its fact
 # for the sheets' labels, recorded as the state's last step
 PLATE_FACTS = {("viewers", "albumart-windowed-info"): ("albumArtPopupControls", "corner plate"),
@@ -8368,9 +8374,9 @@ FILL_FACTS = {
 }
 if DIALOG_HOVER:  # the hover states' fills, with their rest states (off by default)
     FILL_FACTS.update({
-        ("dialogs", "preferences-general"): [("preferencesCancelButton", "rest"), ("preferencesPage_0", "rest")],
+        ("dialogs", "preferences-general"): [("preferencesCancelButton", "rest"), (PREF_LIBRARY_ROW, "rest")],
         ("dialogs", "preferences-footer-hover"): [("preferencesCancelButton", "hover")],
-        ("dialogs", "preferences-sidebar-hover"): [("preferencesPage_0", "hover")],
+        ("dialogs", "preferences-sidebar-hover"): [(PREF_LIBRARY_ROW, "hover")],
         ("dialogs", "tag-editor"): [("tagEditorCancelButton", "rest")],
         ("dialogs", "tag-editor-footer-hover"): [("tagEditorCancelButton", "hover")]})
 _missing_fill = set(FILL_FACTS) - {(l[0], l[2]) for l in STATES}
