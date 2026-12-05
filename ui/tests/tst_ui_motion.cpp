@@ -5449,6 +5449,11 @@ void UiMotionTest::nowPlayingChangedLinesShowOneTextAtATime() {
         QVERIFY(QMetaObject::invokeMethod(handover, "pause"));
         panel->setProperty("handover", lateAt);
         bridge->setProperty("currentTrackGenre", lateAt < 0.5 ? QStringLiteral("Drone") : QStringLiteral("Ambient"));
+        // The large-font header has no details line: a late artist there.
+        if (pointSize >= 20) {
+            bridge->setProperty("currentTrackArtist",
+                                lateAt < 0.5 ? QStringLiteral("Lantern Signal") : QStringLiteral("Mlantern Signal"));
+        }
         followTheFade("late metadata");
     }
 
@@ -5678,7 +5683,7 @@ void UiMotionTest::nowPlayingTrackChangeShowsNoDoubleText_data() {
     // the playing track's title has begun to come in.
     QTest::addColumn<int>("tagsAfter");
     // 24 pt in a 360 px sidebar, the large-font header: the title beside
-    // the cover and the other three lines under it.
+    // the cover and the artist and the album under it.
     QTest::addColumn<bool>("header");
     for (const bool header : {false, true}) {
         const char *layout = header ? "narrow, 24 pt: " : "wide: ";
@@ -5851,8 +5856,10 @@ void UiMotionTest::nowPlayingTrackChangeShowsNoDoubleText() {
         faded += faintFor.value(name) > 0.0 ? 1 : 0;
     }
     QVERIFY2(faint.isEmpty(), qPrintable(faint.join(QStringLiteral("; "))));
-    // The next untagged file of the folder changes its title alone.
-    QVERIFY2(faded >= (untaggedNext ? 1 : 2), qPrintable(QString::number(faded)));
+    // The next untagged file of the folder changes its title alone, and so
+    // does the next track of the album under the large-font header, which
+    // has no details line.
+    QVERIFY2(faded >= (untaggedNext || (header && change == 2) ? 1 : 2), qPrintable(QString::number(faded)));
     QVERIFY(panelIdle(panel, names));
 }
 

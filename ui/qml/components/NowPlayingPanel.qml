@@ -34,10 +34,10 @@ import "../logic/PathUtils.js" as PathUtils
 //   lines are 4 px apart. Beside the cover in a wide sidebar (the compact
 //   layout) the block keeps six lines' room. With a font too large for
 //   four lines beside the 96 px cover, as 24 pt, in either sidebar, it is
-//   a header row instead, one block at the 12 px inset: the cover as high
-//   as two lines of the title, the title centred beside it, and the
-//   artist, the album and the details under it on the whole width, all on
-//   the cover's left edge (see largeHeader). A sidebar too short for the
+//   a header row instead: the cover in the panel's corner, as in every
+//   other layout, as high as two lines of the title, the title centred
+//   beside it, and the artist and the album under it, at the 12 px inset
+//   on the whole width (see largeHeader). A sidebar too short for the
 //   wide layout to leave the library about six rows, as with a large font
 //   or a short window, takes it too, with the lines beside the cover
 //   however far past it they run, as its room beside it is wide.
@@ -94,8 +94,8 @@ import "../logic/PathUtils.js" as PathUtils
 //
 // The title is over the rest: DemiBold, and a Kirigami heading's size,
 // level 1 under the wide cover and level 2 beside the narrow one, but the
-// base size in a large-font header with little room beside its cover
-// (headerTitleSmall), one size for every track of a layout; the
+// base size in every large-font header (see narrowTitlePointSize), one
+// size for every track and every window; the
 // artist is in the text colour, and so is the album where it shares the
 // wide layout's line, but a narrow album's own line is in the secondary
 // one; the details, one line in one colour, are in the tertiary one.
@@ -136,31 +136,18 @@ Item {
     readonly property int narrowCoverSize: 96
     // The large-font header's cover (see largeHeader): as high as two lines
     // of the title beside it, from the fonts alone, so that it spans them,
-    // and never under the narrow 96 px (108 px at 24 pt; 96 px where its
-    // title is at the base size, headerTitleSmall).
-    readonly property real headerCoverSize: root.headerTitleSmall
-        ? Math.max(root.narrowCoverSize, Math.round(headerSmallTitleProbe.implicitHeight))
-        : root.headingHeaderCoverSize
-    // The header's cover beside a title at the heading's size.
-    readonly property real headingHeaderCoverSize: Math.max(root.narrowCoverSize,
-                                                            Math.round(narrowTitleProbe.implicitHeight))
-    // Whether the large-font header's title is at the base size rather than
-    // the heading's, DemiBold, for every track: where the room beside the
-    // heading-size header's cover is under a dozen characters of the
-    // heading-size title, the panel's own narrowLineMinimum in the title's
-    // font, as at 24 pt in the 360 px sidebar of a 1000 px window, but not
-    // in the 408 px one of a 1600 px window. From the fonts and the width
-    // alone, so every title of a layout is one size (a long title that
-    // stepped down a size on its own ranked over the artist by weight alone
-    // on that track). The room is the sidebar's, less the two insets: the
-    // header's own inset before the cover takes no title's size (counted,
-    // it put the 408 px sidebar's titles at the base size too, barely over
-    // the artist's).
-    readonly property bool headerTitleSmall: root._roomBeside(root.headingHeaderCoverSize)
-        < 12 * narrowTitleMetrics.averageCharacterWidth
-    // The size of the narrow layout's title: the base size in a large-font
-    // header with a small title, and a level 2 heading's otherwise.
-    readonly property real narrowTitlePointSize: root.largeHeader && root.headerTitleSmall
+    // and never under the narrow 96 px (96 px at 24 pt).
+    readonly property real headerCoverSize: Math.max(root.narrowCoverSize,
+                                                     Math.round(headerTitleProbe.implicitHeight))
+    // The size of the narrow layout's title: the base size, DemiBold, in
+    // every large-font header, whatever the window, and a level 2
+    // heading's otherwise. (At 24 pt a heading-size title wrapped beside the
+    // cover in the 408 px sidebar of a 1600 px window while the 360 px one
+    // of a 1000 px window had the base size on one line: one font setting
+    // gave two title sizes. A long title that stepped down a size on its
+    // own ranked over the artist by weight alone on that track.) DemiBold
+    // over the artist's smaller size still ranks it first.
+    readonly property real narrowTitlePointSize: root.largeHeader
         ? root.uiPalette.basePointSize : root.titlePointSize
     // The cover beside the narrow lines (narrowBeside): the block's whole
     // height, flush with its top and with the seam, rather than 96 px with
@@ -175,14 +162,14 @@ Item {
     // colour, which the stand-in edges, rather than the panel's top, the
     // window's edge, the sidebar's seam or the panel's (an edge all round
     // doubled them, a purple frame inside the flush narrow tile and a 2 px
-    // seam under it): the wide tile's foot alone, the side of the narrow
-    // one that faces the lines, with its foot where the block runs on under
-    // it, and all four of the large-font header's, inset.
+    // seam under it): the wide tile's foot alone, and the sides of the
+    // narrow one and the large-font header's that face the lines, with its
+    // foot where the block runs on under it.
     readonly property var standInEdgeSides: ({
-        top: root.coverInset > 0,
-        left: root.coverInset > 0,
-        right: root.coverInset + root.coverSize < root.width - 0.5,
-        bottom: root.coverInset + root.coverSize < root.layoutHeight - root.seamHeight - 0.5
+        top: false,
+        left: false,
+        right: root.coverSize < root.width - 0.5,
+        bottom: root.coverSize < root.layoutHeight - root.seamHeight - 0.5
     })
     // The cover of the narrow layout: the large-font header's, the one that
     // fills the block beside the narrow lines, or 96 px.
@@ -192,14 +179,11 @@ Item {
     function _roomBeside(side) {
         return root.width - side - 2 * root.textInset
     }
-    // The same beside the large-font header's cover, which is at the inset.
+    // The same beside the large-font header's cover, whose title ends
+    // headerTitleEnd from the panel's right side.
     function _roomBesideHeader(side) {
-        return root.width - root.textInset - side - root.besideGap - root.headerTitleEnd
+        return root.width - side - root.besideGap - root.headerTitleEnd
     }
-    // Where the cover is in from the panel's corner: at the inset in the
-    // large-font header, on its lines' left edge, and at the corner
-    // elsewhere.
-    readonly property int coverInset: root.largeHeader ? root.textInset : 0
 
     readonly property bool hasTrack: root._bridgeHasTrack()
     // Whether the bridge tells of a track, as it does now (see
@@ -687,9 +671,11 @@ Item {
     }
     readonly property string shownDetailsText: root._fittingDetails(
         root.yearText, root.lineSeparators.details, Math.max(0, root.width - 2 * root.textInset), false)
-    readonly property string shownNarrowDetailsText: root._fittingDetails(
-        "", root.lineSeparators.narrowDetails, root.largeHeader ? root.footLineWidth : narrowColumn.width,
-        root.narrowPositionAfterGenre)
+    // None under the large-font header, where they give way to the library
+    // (see largeHeader); the tooltip has them.
+    readonly property string shownNarrowDetailsText: root.largeHeader ? ""
+        : root._fittingDetails("", root.lineSeparators.narrowDetails, narrowColumn.width,
+                               root.narrowPositionAfterGenre)
 
     // The lines the panel shows, wide and narrow.
     readonly property var trackLines: ({
@@ -1369,7 +1355,7 @@ Item {
     // The top of the lines beside the narrow cover; beside the large-font
     // header's cover, at its top (besideTextTop).
     readonly property int narrowTextTop: 10
-    readonly property int besideTextTop: root.largeHeader ? root.coverInset
+    readonly property int besideTextTop: root.largeHeader ? 0
         : root.narrowBeside ? root.centredTextTop : root.narrowTextTop
     // The top of the lines beside a cover that fills the block, one for
     // every track, from the room they keep (narrowReservedHeight): a
@@ -1413,29 +1399,30 @@ Item {
     // the wide layout that takes this one for its height alone alike
     // (at 24 pt the narrow sidebar stood a 96 px cover alone on a row,
     // some 264 px of it empty beside it, and the compact one cut the artist
-    // off beside a 152 px cover): one block on one left edge, the panel's
-    // inset. The cover, as high as two lines of the title (headerCoverSize),
-    // at the inset from the top too, and beside it, besideGap after it, the
-    // panel's inset (8 px read cramped against the cover at 24 pt, tighter
-    // than every other gap in the block), the title, to headerTitleEnd
-    // from the panel's right side, so it keeps the room it had (with 12 px
-    // and the inset on the right, "A Remarkably" was past the 408 px
-    // sidebar's first line, "A / Remarkably…", and a long title showed two
-    // words),
-    // on up to two lines and centred on it either way (flush in the corner
-    // with the title on its foot, the header had three left edges and some
-    // 60 px of nothing over the title); then, footGap, the panel's inset,
-    // under the cover (8 px there read tight under the 24 pt title and the
-    // cover over it), on its left edge and to the panel's inset, the
-    // artist, "Album (Year)", the album cut off before its year, in
-    // textSecondary, and the details, a line each, elided, stackedLineGap
-    // apart. The block is one height for every track (largeHeaderHeight): a
-    // line a track has no text for keeps its row, so a track change does
-    // not move the library, and a file without tags has its folder and its
-    // facts in the first two, as a tagged track's artist and album, the
-    // spare row at the foot (shifted to the middle of the three, the folder
-    // stood ~30 px under the cover and moved on a change to a tagged
-    // track). Where the
+    // off beside a 152 px cover). The cover, as high as two lines of the
+    // title (headerCoverSize), in the panel's corner, flush with the
+    // window's edge and the panel's top as in the other layouts (inset
+    // 12 px at 24 pt alone, it was a second treatment of one cover, and
+    // 12 px more of the sidebar's height); beside it, besideGap after it,
+    // the panel's inset (8 px read cramped against the cover at 24 pt,
+    // tighter than every other gap in the block), the title, to
+    // headerTitleEnd from the panel's right side, so it keeps the room it
+    // had (with 12 px and the inset on the right, "A Remarkably" was past
+    // the sidebar's first line, "A / Remarkably…", and a long title showed
+    // two words), on up to two lines and centred on it either way (with the
+    // title on its foot, the header had three left edges and some 60 px of
+    // nothing over the title); then, footGap, the panel's inset, under the
+    // cover (8 px there read tight under the 24 pt title and the cover over
+    // it), at the panel's inset on the whole width, as under the wide and
+    // the stacked covers, the artist and "Album (Year)", the album cut off
+    // before its year, in textSecondary, a line each, elided,
+    // stackedLineGap apart. The details, what matters least, give way to
+    // the library and are in the lines' tooltip: with them on a third line,
+    // the 1000 by 720 window at 24 pt showed four library rows. The block
+    // is one height for every track (largeHeaderHeight): a line a track has
+    // no text for keeps its row, so a track change does not move the
+    // library, and a file without tags has its folder and its facts in
+    // them, as a tagged track's artist and album. Where the
     // title would have under narrowLineMinimum beside the cover, the lines
     // go under it instead (narrowStacked).
     readonly property bool largeHeader: !root.wideRoom && root.largeFont
@@ -1450,8 +1437,8 @@ Item {
     readonly property int footGap: root.textInset
     readonly property int titleGapBeside: root.largeHeader ? root.besideGap : root.textInset
     readonly property real footLineWidth: Math.max(0, root.width - 2 * root.textInset)
-    readonly property real largeHeaderHeight: root.textInset + root.headerCoverSize + root.footGap
-        + 3 * narrowLineProbe.implicitHeight + 2 * root.stackedLineGap
+    readonly property real largeHeaderHeight: root.headerCoverSize + root.footGap
+        + 2 * narrowLineProbe.implicitHeight + root.stackedLineGap
     // The lines go under the cover, on the whole width, where the room
     // beside it is under narrowLineMinimum, or where, in a narrow sidebar,
     // they would run well past the cover and the large-font header has no
@@ -1534,10 +1521,10 @@ Item {
         font.pointSize: root.titlePointSize
         font.weight: Font.DemiBold
     }
-    // Two lines of the large-font header's title at the base size, which
-    // its cover then spans (headerTitleSmall).
+    // Two lines of the large-font header's title, at the base size, which
+    // its cover spans.
     LineProbe {
-        id: headerSmallTitleProbe
+        id: headerTitleProbe
         text: "X\nX"
         font.pointSize: root.uiPalette.basePointSize
         font.weight: Font.DemiBold
@@ -2138,8 +2125,7 @@ Item {
         const band = from.band >= 0 ? Math.min(root.coverSize, from.band)
                                     : Math.min(root.coverSize, root.idleRowHeight)
         if (from.closing)
-            return Math.min(band, Math.max(0, root.moveSeam - root.coverInset
-                                              - (root.wideRoom ? root.wideTextRoom : 0)))
+            return Math.min(band, Math.max(0, root.moveSeam - (root.wideRoom ? root.wideTextRoom : 0)))
         if (!root.wideRoom)
             return band + (root.coverSize - band) * root.openProgress
         return Math.min(root.coverSize, Math.max(band, root.moveSeam - root.wideTextRoom))
@@ -2153,8 +2139,8 @@ Item {
     Item {
         id: coverArea
         objectName: "nowPlayingCoverArea"
-        x: root.coverInset
-        y: root.coverInset
+        x: 0
+        y: 0
         width: root.coverSize
         height: root._whileGrowing(root.coverBand)
         visible: root.presence > 0 && root.coverSize > 0
@@ -2321,7 +2307,7 @@ Item {
             // Beside the cover or under it; in the large-font header, the
             // title beside it and the rest under it.
             x: root.narrowStacked ? root.textInset
-                : root.coverInset + root.narrowLayoutCoverSize + root.titleGapBeside
+                : root.narrowLayoutCoverSize + root.titleGapBeside
             // Under the cover's place, with which it moves while that grows;
             // beside it, from under the compact row up into place, so its
             // text does not show where the row's does.
@@ -2341,7 +2327,7 @@ Item {
                 lineKey: "title"
                 name: "NarrowTitle"
                 text: root.shownLines.title
-                // One size for every title of the layout (headerTitleSmall).
+                // One size for every title of the layout (narrowTitlePointSize).
                 pointSize: root.narrowTitlePointSize
                 weight: Font.DemiBold
                 maximumLineCount: 2
@@ -2420,9 +2406,9 @@ Item {
                 text: root.shownLines.narrowDetails
                 pointSize: root.uiPalette.smallPointSize
                 color: root.uiPalette.textTertiary
-                x: root.largeHeader ? root.textInset - narrowColumn.x : 0
-                width: root.largeHeader ? root.footLineWidth : narrowColumn.width
-                keepsRow: root.largeHeader
+                // Never under the large-font header (largeHeader), where it
+                // has no text and takes no room.
+                width: narrowColumn.width
 
                 HoverHandler {
                     id: detailsHover
