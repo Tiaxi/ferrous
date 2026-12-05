@@ -1160,6 +1160,10 @@ private:
     // Backend track token of the current track; it also changes when the
     // same file starts again, as with repeat-one.
     quint64 m_currentTrackToken{0};
+    // The newest track token playback has told of: with none loaded, that
+    // of the track the queue's clearing unloaded (see
+    // routePrecomputedSpectrogramFrame).
+    quint64 m_lastTrackToken{0};
     // The bridge's play serial; see currentPlaySerial.
     quint64 m_currentPlaySerial{0};
     QString m_currentTrackCoverPath;

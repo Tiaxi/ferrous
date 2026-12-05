@@ -265,6 +265,7 @@ private slots:
     void spectrogramTrackChangeWhileNoPaneIsShownAllocatesNoRings();
     void spectrogramSessionsBeforeAStopNeverFillReleasedPanes();
     void spectrogramStopsCountedByTheBackendMatchTheClient();
+    void spectrogramColumnsOfAClearedTrackAreDropped();
     void tagJobsKeepUiResponsiveAndDiscardClosedLoads();
     void tagEditorAsyncFileRoundTrip();
     void tagEditorRenamesThroughTheBridgeGate();
@@ -13380,6 +13381,57 @@ void BridgeClientTest::coverRevisionLinksKeepThePublishedLinkThroughABurst() {
 
 void BridgeClientTest::drawsOffscreenUnlessAPlatformIsChosen() {
     verifyOffscreenPlatformByDefault();
+}
+
+// Stop and Clear unloads the track, but the backend's analysis of it may
+// still send columns: with no track loaded they are no one's, and dropped,
+// so that they never draw on the pane at rest. The next track's columns
+// pass, also those that come before its snapshot.
+void BridgeClientTest::spectrogramColumnsOfAClearedTrackAreDropped() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    acceptCommands(client);
+    QQuickWindow window;
+    window.resize(320, 100);
+    SpectrogramItem pane(window.contentItem());
+    pane.setWidth(320);
+    pane.setHeight(100);
+    client.registerSpectrogramItem(&pane, 0);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QTRY_VERIFY(client.m_spectrogramActive);
+    QSignalSpy channels(&client, &BridgeClient::precomputedSpectrogramChannelsReady);
+    const auto feed = [&client](int columns, int start, quint64 token, quint64 generation, bool reset) {
+        QVERIFY(client.parsePrecomputedSpectrogramFrame(
+            spectrogramFrame(1, columns, start, token, generation, reset)).valid);
+    };
+    client.processBinarySnapshot(trackWithoutMetadata(QStringLiteral("/fixture/a.flac"), 3));
+    feed(40, 0, 3, 1, true);
+    QVERIFY(pane.m_precomputedReady);
+
+    // Stop and Clear: no track; the lanes drop their columns
+    // (SpectrogramSurface's followRest).
+    client.processBinarySnapshot(trackWithoutMetadata(QString(), 0, 0));
+    QCOMPARE(client.m_currentTrackToken, quint64(0));
+    pane.clearPrecomputed();
+    channels.clear();
+    feed(40, 40, 3, 1, false);
+    feed(0, 0, 3, 2, true);
+    feed(40, 0, 3, 2, false);
+    QCOMPARE(pane.m_ring.committedBytes(), qint64(0));
+    QVERIFY(!pane.m_precomputedReady);
+    QCOMPARE(channels.size(), 0);
+
+    // The next track's, before its snapshot tells of it, and after.
+    feed(0, 0, 4, 3, true);
+    feed(40, 0, 4, 3, false);
+    QVERIFY(pane.m_precomputedReady);
+    QVERIFY(pane.m_ring.committedBytes() > 0);
+    QCOMPARE(channels.size(), 2);
+    client.processBinarySnapshot(trackWithoutMetadata(QStringLiteral("/fixture/b.flac"), 4));
+    feed(40, 40, 4, 3, false);
+    QCOMPARE(channels.size(), 3);
+    client.unregisterSpectrogramItem(&pane);
 }
 
 int main(int argc, char **argv) {

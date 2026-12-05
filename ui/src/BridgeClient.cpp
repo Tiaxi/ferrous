@@ -5691,6 +5691,14 @@ void BridgeClient::routePrecomputedSpectrogramFrame(
         // and columns are no longer anyone's.
         return;
     }
+    // With no track loaded, the queue cleared, the analysis of the track
+    // it unloaded may still send columns (the backend doesn't end its
+    // session): no one's, and they would draw on the pane at rest. A track
+    // loaded since has a newer token, also where its first columns come
+    // before its snapshot. Tokens grow with every track.
+    if (m_currentTrackToken == 0 && stats.trackToken != 0 && stats.trackToken <= m_lastTrackToken) {
+        return;
+    }
     emit precomputedSpectrogramChannelsReady(stats.channelCount, stats.bufferReset);
 
     m_spectrogramRoutes.removeIf([](const SpectrogramRoute &route) {
@@ -6273,6 +6281,7 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         && !currentPath.isEmpty();
     if (snapshot.playback.present) {
         m_currentTrackToken = snapshot.playback.trackToken;
+        m_lastTrackToken = std::max(m_lastTrackToken, m_currentTrackToken);
         // The cut of the track before is not this one's; this track's
         // comes with its analysis frame.
         if (trackTokenChanged && m_waveformEndsEarly
