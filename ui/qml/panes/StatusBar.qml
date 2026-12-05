@@ -515,14 +515,41 @@ ToolBar {
             // empty), and is as wide as those. A bitrate has the room of
             // the most digits it has had in the track, so that one that
             // changes doesn't move the modes after it.
-            Item {
+            // It takes keyboard focus while a track plays, in the status
+            // bar's focus ring 6 px outside it as the issues button's is,
+            // and shows its tooltip then too, and it gives the format and
+            // the gain with its tooltip's words to accessibility, however
+            // much of them the bar shows: from the keyboard the ReplayGain's
+            // tooltip could not be read at all, nor, shown only there, the
+            // gain. Hidden, and so out of the focus chain, while stopped.
+            Control {
                 id: formatGroup
                 objectName: "statusBarFormat"
+                visible: root.showTrackSections
+                    && (root.trackFormatParts.length > 0 || root.replayGainToolTipText.length > 0)
                 height: parent.height
                 width: formatGroup.shownCount < root.formatParts.length
                     ? (formatGroup.shownCount > 0 ? formatGroup.partEnds[formatGroup.shownCount - 1] : 0)
                     : Math.min(formatGroup.wholeWidth, formatGroup.room)
-                clip: formatRow.implicitWidth > width
+                // None of the style's padding: the parts where they were,
+                // and the ring outside them.
+                leftPadding: 0
+                rightPadding: 0
+                topPadding: 0
+                bottomPadding: 0
+                leftInset: -6
+                rightInset: -6
+                // The ring as tall as the issues button's, centred in the bar.
+                topInset: 1
+                bottomInset: 1
+                focusPolicy: Qt.TabFocus
+                Accessible.role: Accessible.StaticText
+                // The format and the gain, whether the bar shows the gain,
+                // shows it only in the tooltip, or has no room for it.
+                Accessible.name: (root.replayGainText.length > 0
+                    ? root.trackFormatParts.concat([root.replayGainText])
+                    : root.trackFormatParts).join(FormatUtils.fieldSeparator)
+                Accessible.description: root.replayGainToolTipText
                 readonly property real room: Math.max(0, Math.floor(leadingGroups.width - leadingGroups.modesRoom))
                 // Where each part ends, after the first with the separator
                 // before it, and the bitrate with its room: the parts up to
@@ -576,7 +603,7 @@ ToolBar {
                 // room for it or shows it only here. Over the gain where it
                 // shows, which it explains (over the whole format it stood
                 // left of the gain, over the sample rate), and over the
-                // format where it doesn't.
+                // format where it doesn't. Keyboard focus shows it too.
                 HoverHandler {
                     id: formatHover
                 }
@@ -584,7 +611,10 @@ ToolBar {
                     objectName: "statusBarFormatToolTip"
                     owner: formatGroup
                     message: root.replayGainToolTipText
-                    visible: formatHover.hovered && root.replayGainToolTipText.length > 0
+                    // Not once the group hides: a hidden item keeps its
+                    // focus, and the bridge its gain while the engine is down.
+                    visible: formatGroup.visible && (formatHover.hovered || formatGroup.visualFocus)
+                        && root.replayGainToolTipText.length > 0
                     x: Math.round((formatGroup.gainShown
                         ? formatGroup.gainStart + formatGroup.gainEnd
                         : formatGroup.width) / 2 - width / 2)
@@ -601,33 +631,48 @@ ToolBar {
                     Accessible.ignored: true
                 }
 
-                Row {
-                    id: formatRow
-                    objectName: "statusBarFormatRow"
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: root.showTrackSections
+                background: Rectangle {
+                    objectName: "statusBarFormatBackground"
+                    radius: 3
+                    color: "transparent"
+                    border.width: formatGroup.visualFocus ? 2 : 0
+                    border.color: root.uiPalette.focusRing
+                }
 
-                    Repeater {
-                        model: formatGroup.shownParts
+                // The parts clipped, not the ring outside them.
+                contentItem: Item {
+                    clip: formatRow.implicitWidth > width
 
-                        delegate: Row {
-                            required property int index
-                            required property string modelData
+                    Row {
+                        id: formatRow
+                        objectName: "statusBarFormatRow"
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: root.showTrackSections
 
-                            // The headers' separator, a middle dot between
-                            // two spaces, at their spacing (a dot
-                            // with 6 px either side stood wider than theirs).
-                            StatusLabel {
-                                objectName: "statusBarFormatSeparator"
-                                visible: index > 0
-                                text: FormatUtils.fieldSeparator
-                                color: root.uiPalette.textTertiary
-                                Accessible.ignored: true
-                            }
+                        Repeater {
+                            model: formatGroup.shownParts
 
-                            StatusLabel {
-                                textFormat: Text.PlainText
-                                text: modelData
+                            delegate: Row {
+                                required property int index
+                                required property string modelData
+
+                                // The headers' separator, a middle dot between
+                                // two spaces, at their spacing (a dot
+                                // with 6 px either side stood wider than theirs).
+                                StatusLabel {
+                                    objectName: "statusBarFormatSeparator"
+                                    visible: index > 0
+                                    text: FormatUtils.fieldSeparator
+                                    color: root.uiPalette.textTertiary
+                                    Accessible.ignored: true
+                                }
+
+                                // The group gives them to accessibility.
+                                StatusLabel {
+                                    textFormat: Text.PlainText
+                                    text: modelData
+                                    Accessible.ignored: true
+                                }
                             }
                         }
                     }
