@@ -1207,6 +1207,7 @@ private slots:
     void firstLanesLabelRestsWhereTheOtherLanesDo_data();
     void firstLanesLabelRestsWhereTheOtherLanesDo();
     void albumArtDetailsToggleGlides();
+    void albumArtPreviewColumnKeepsItsWidthThroughTheSlide();
     void albumArtPlateGivesWayToTheDetailsColumn_data();
     void albumArtPlateGivesWayToTheDetailsColumn();
 };
@@ -8330,6 +8331,49 @@ void UiMotionTest::albumArtDetailsToggleGlides() {
     }
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
     QTRY_VERIFY(!surface->property("viewerOpen").toBool());
+}
+
+// A candidate's preview with the details hidden: what its buttons want of
+// the column's width is there from the slide's start, and the column keeps
+// its width through the slide and the fade (hidden with the text until it
+// faded in, the buttons counted only then, and where they widen the column,
+// as at a large font on a small screen, the backing and art jumped after
+// the slide).
+void UiMotionTest::albumArtPreviewColumnKeepsItsWidthThroughTheSlide() {
+    Covers covers;
+    Motion ui;
+    QVERIFY(ui.loaded());
+    const auto [window, bridge, panel, handover, units] = ui.parts();
+    units->setShortDuration(100);
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QQuickItem *surface = named(window, "albumArtSurface");
+    QVERIFY(bridge && viewer && surface);
+    bridge->setProperty("viewerFullscreenMode", 0);
+    showTrack(bridge, QStringLiteral("/music/0.flac"), QStringLiteral("Track"), QStringLiteral("Album"),
+              covers.first);
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openAlbumArtViewer"));
+    QTRY_VERIFY(surface->property("viewerOpen").toBool() && surface->isVisible());
+    QVERIFY(!viewer->property("albumArtInfoVisible").toBool());
+    QQuickItem *column = itemNamed(surface, QStringLiteral("albumArtInfoColumn"));
+    QVERIFY(column);
+    const auto textLevel = [surface]() { return surface->property("infoTextLevel").toDouble(); };
+    QCOMPARE(textLevel(), 0.0);
+    surface->setProperty("previewLabel", QStringLiteral("iTunes Artwork"));
+    surface->setProperty("previewHasCandidate", true);
+    surface->setProperty("comparisonModeAvailable", true);
+    surface->setProperty("previewActive", true);
+    const qreal previewWidth = column->width();
+    const qreal buttonsRow = column->property("buttonsRow").toReal();
+    const qreal widestButton = column->property("widestButton").toReal();
+    SteppedAnimationDriver driver;
+    QVERIFY(QMetaObject::invokeMethod(viewer, "toggleAlbumArtInfoVisible", Q_ARG(QVariant, QVariant())));
+    for (int ms = 0; textLevel() < 1.0; ms += 16) {
+        QVERIFY2(ms <= 1000, qPrintable(QString::number(textLevel())));
+        static_cast<void>(driver.step(16));
+        QCOMPARE(column->width(), previewWidth);
+    }
+    QCOMPARE(column->property("buttonsRow").toReal(), buttonsRow);
+    QCOMPARE(column->property("widestButton").toReal(), widestButton);
 }
 
 void UiMotionTest::albumArtPlateGivesWayToTheDetailsColumn_data() {

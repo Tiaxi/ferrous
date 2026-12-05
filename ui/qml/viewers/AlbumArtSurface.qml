@@ -645,9 +645,12 @@ Item {
         x: root.width - root.infoReserve + 1
         anchors.top: parent.top
         anchors.bottom: parent.bottom
+        // The buttons by the preview's state, not their visibility: hidden
+        // with the text until it fades in, they would widen the column
+        // only once its slide had ended, and the backing and art jumped.
         readonly property real widestButton: Math.ceil(Math.max(previewBackButton.implicitWidth,
-            previewApplyButton.visible ? previewApplyButton.implicitWidth : 0,
-            compareButton.visible ? compareButton.steadyWidth : 0)) + 2 * root.infoPadding
+            root.shownPreviewHasCandidate ? previewApplyButton.implicitWidth : 0,
+            root.shownComparisonModeAvailable ? compareButton.steadyWidth : 0)) + 2 * root.infoPadding
         // A candidate's preview's two buttons side by side, with the
         // padding: what its column is as wide as, in a wide view.
         readonly property real buttonsSideBySide: Math.ceil(previewBackButton.implicitWidth
@@ -656,11 +659,15 @@ Item {
         // preview's, so the art rests at the same x in each (the details'
         // was 22 px narrower than the preview's, and the art sat 12 px
         // further right in one than in the other).
-        readonly property real buttonsRow: !previewApplyButton.visible && !root.fullscreen ? 0
+        readonly property real buttonsRow: !root.shownPreviewHasCandidate && !root.fullscreen ? 0
             : infoColumn.buttonsSideBySide
         width: root.shownPreviewActive || root.fullscreen
             ? Math.max(infoColumn.minimumWidth,
-                root.fullscreen ? Math.min(Math.floor(root.width * 0.4), infoColumn.contentWidth)
+                // Comparing, not the text of the image on show: the current
+                // art's folder widened the column, and the comparison's
+                // button moved from under the pointer with its edge.
+                root.fullscreen ? (root.shownPreviewActive && root.shownComparisonModeAvailable ? 0
+                                   : Math.min(Math.floor(root.width * 0.4), infoColumn.contentWidth))
                                 : Math.min(Math.floor(root.width / 2), infoColumn.fortyCharacters),
                 infoColumn.buttonsRow <= Math.floor(root.width * 0.4) ? infoColumn.buttonsRow : 0,
                 root.shownPreviewActive ? Math.min(Math.floor(root.width * 0.75), infoColumn.widestButton) : 0)

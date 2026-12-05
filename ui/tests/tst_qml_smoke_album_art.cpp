@@ -5290,6 +5290,19 @@ void AlbumArtSmokeTest::albumArtDetailsAreOnThePlotStripInEitherTheme() {
     QQuickItem *back = itemNamed(surface, QStringLiteral("albumArtPreviewBackButton"));
     QVERIFY(compare != nullptr && footer != nullptr && back != nullptr);
     QVERIFY(!compare->isVisible());
+    // The current art in a folder whose name is longer than the column:
+    // over the whole screen, the column followed it, and the button moved
+    // with the column's edge between the two images.
+    surface->setProperty("fileInfo", QVariantMap{
+        {QStringLiteral("path"), QStringLiteral("/music/Field Recordings from the Northern Coast, "
+                                                "Complete Sessions (Remastered)/cover.jpg")},
+        {QStringLiteral("fileName"), QStringLiteral("cover.jpg")},
+        {QStringLiteral("width"), 1400},
+        {QStringLiteral("height"), 1400},
+        {QStringLiteral("fileSizeText"), QStringLiteral("412 KiB")},
+        {QStringLiteral("format"), QStringLiteral("JPEG")},
+        {QStringLiteral("embeddedCover"), false},
+    });
     surface->setProperty("previewLabel", QStringLiteral("Current Album Art"));
     surface->setProperty("previewHasCandidate", true);
     surface->setProperty("previewCanApply", true);
