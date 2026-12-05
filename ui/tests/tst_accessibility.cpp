@@ -5363,8 +5363,7 @@ void AccessibilityTest::plotLayerDrawsWithContrast() {
         // showing between them.
         const double meterBottom = bottom - LevelMeterItem::kInset;
         const double scaleHeight = bottom - top - 2 * LevelMeterItem::kInset - LevelMeterItem::kLampHeight - 1.0;
-        // The trough on the track beside the body: above the level the
-        // body holds the unlit ladder.
+        // The trough on the track beside the body.
         const QColor trough = meterPixel(LevelMeterItem::kTrackLeft + 0.5, top + 9);
         QColor meterFill = trough;
         for (double offset = 0.5; offset < 3.0; offset += 1.0) {

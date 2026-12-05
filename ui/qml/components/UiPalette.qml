@@ -476,9 +476,6 @@ QtObject {
         // instrument of its own beside the plot (with the seam alone the
         // waveform's tips and the kHz ticks ran into its column).
         required property color meterKeyline
-        // The ladder's rungs above the level, unlit: a step off the trough,
-        // in the fill's hue.
-        required property color meterUnlit
         // The meter before any audio, while the pane is at rest: its track
         // in the plot's floor and its marks in the rest lines' colour, so
         // it is of one piece with the pane waiting (a lit trough stood out
@@ -619,7 +616,6 @@ QtObject {
         meterTick: root._drawnAt(Qt.rgba(1, 1, 1, 1), spectrogramColors.meterTrough, 4)
         // White as the marks are, over the violet trough: a muted lavender.
         meterKeyline: root._drawnAt(Qt.rgba(1, 1, 1, 1), spectrogramColors.meterTrough, 3)
-        meterUnlit: root._drawnAt(spectrogramColors.meterFill, spectrogramColors.meterTrough, 1.3)
         // The pane's ground while no track is loaded, and on it marks in
         // white 20 %, #433858, 1.78:1: a step over the rest lines' 13 %, as
         // a mark a few pixels long needs more than a line across the lane
@@ -659,8 +655,11 @@ QtObject {
         // The meter in the waveform's colour, so it reads as the plot's own
         // instrument rather than as a piece of the queue's scrollbar above
         // it, whose greys it had: the waveform's colour mixed about 35 %
-        // toward the view, less where that would be under 3:1 on the
-        // trough, or in a light theme under 4.4:1 (#4c6f82, 15 %: at 3:1
+        // toward the view, less where that would be under 4.2:1 on the
+        // trough in a dark theme (#6394ae, 15 %: at 3:1, #547d93, the live
+        // level took a second look beside the peak and the marks, still
+        // under the waveform's 5.4:1 and the amber's 7.3:1), or in a light
+        // theme under 4.4:1 (#4c6f82, 15 %: at 3:1
         // the rungs and their gaps averaged 1.8:1 against the unlit ladder
         // and the lit column read as a hatch continuing the queue's
         // scrollbar, H27) (no seam across its top: under the queue's seam it made
@@ -670,7 +669,7 @@ QtObject {
         // as the waveform's tail (at 1.2:1 it did not show).
         meterTrough: root.themeIsDark ? "#2b2d2f" : "#e8e9ea"
         meterFill: root._waveformMeterFill(ColorUtils.drawnOver(waveformColors.meterTrough, root.view),
-                                           root.themeIsDark ? 3 : 4.4)
+                                           root.themeIsDark ? 4.2 : 4.4)
         meterSeam: root.view
         meterPeak: ColorUtils.withAlpha(root.text, 0.95)
         // The unlit clip lamp, over the trough: in a light theme text at
@@ -684,8 +683,6 @@ QtObject {
         // In the waveform's hue, as the rungs are, so the edge is the
         // meter's and not the queue scrollbar's grey.
         meterKeyline: root._drawnAt(root.paneWave, ColorUtils.drawnOver(waveformColors.meterTrough, root.view), 3)
-        meterUnlit: root._drawnAt(waveformColors.meterFill,
-                                  ColorUtils.drawnOver(waveformColors.meterTrough, root.view), 1.3)
         // The view, and on it marks a step over the waveform's rest lines
         // (1.3:1), at 1.7:1 as the spectrogram's are: the marks are 3 px
         // ticks, which in the rest lines' colour all but vanished.
@@ -753,7 +750,6 @@ QtObject {
         meterClipOff: spectrogramColors.meterClipOff
         meterTick: spectrogramColors.meterTick
         meterKeyline: spectrogramColors.meterKeyline
-        meterUnlit: spectrogramColors.meterUnlit
         meterRestTrough: spectrogramColors.meterRestTrough
         meterRestTick: spectrogramColors.meterRestTick
         checkedFill: spectrogramColors.checkedFill

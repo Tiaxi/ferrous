@@ -4447,8 +4447,8 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks_data() {
 }
 
 // With nothing loaded, the visualization's level meter is its trough with
-// the -6, -12 and -24 dB marks' ticks on its outer side, each beside its
-// 2 px gap and as tall, where they are while it plays, and no lamp, fill or
+// the -6, -12 and -24 dB marks' 1 px ticks in their column on its outer
+// side, where they are while it plays, and no lamp, fill or
 // peak tick (the blank trough
 // of the first run read as a scrollbar's): in either mode and theme, with
 // the same geometry. Before any audio, the pane at rest, the trough is the
@@ -4456,9 +4456,9 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks_data() {
 // #333333, on the waveform 1.7:1 on the view, a step over the rest lines,
 // as short marks need it to show (the lit
 // #30244a trough was the one instrument switched on); with a track, paused
-// or stopped, the lit trough, its unlit ladder on the body (a bare trough
-// read as a scrollbar's track, H26) and its ticks; and with the queue
-// cleared, the floor again.
+// or stopped, the lit trough and its ticks, with no unlit ladder on the
+// body (one competed with the live level); and with the queue cleared, the
+// floor again.
 void UiMainWindowTest::levelMeterAtRestShowsItsMarks() {
     QFETCH(bool, dark);
     const auto restorePalette = useDarkPalette(dark);
@@ -4480,10 +4480,9 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks() {
         return nullptr;
     };
     // The column's track and its marks as drawn, against `trough` and
-    // `tick` drawn over it.
-    // `unlit` is the unlit ladder's colour, or invalid for none.
-    const auto marksProblem = [&](LevelMeterItem *meter, const QColor &trough, const QColor &tick,
-                                  const QColor &unlit) -> QString {
+    // `tick` drawn over it. Not playing, the body is the track alone, with
+    // or without a track: no unlit ladder competes with the marks.
+    const auto marksProblem = [&](LevelMeterItem *meter, const QColor &trough, const QColor &tick) -> QString {
         if (meter->property("troughColor").value<QColor>() != trough
             || meter->property("tickColor").value<QColor>() != tick) {
             return QStringLiteral("the trough %1, the ticks %2")
@@ -4493,38 +4492,31 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks() {
         const QColor ticked = drawnOver(tick, trough);
         const Drawn drawn(window);
         const QRectF rect = sceneRect(meter);
-        // On the marks' outer 4 px, and on the body, where no mark crosses.
-        const double x = rect.left() + LevelMeterItem::kMarkLeft + LevelMeterItem::kMarkWidth / 2;
+        // At the column's edge, where every mark's tick reaches, and on the
+        // body, where none does.
+        const double x = rect.left() + LevelMeterItem::kColumnWidth - 0.5;
         const double bodyX = rect.left() + LevelMeterItem::kBodyLeft + LevelMeterItem::kBodyWidth / 2;
         for (int lane = 0; lane < meter->laneCount(); ++lane) {
             const auto [top, bottom] = LevelMeterItem::laneRows(lane, meter->laneCount(), meter->height());
             const double meterTop = rect.top() + top + LevelMeterItem::kInset;
             const double meterBottom = rect.top() + bottom - LevelMeterItem::kInset;
             const double scaleHeight = meterBottom - meterTop - LevelMeterItem::kLampHeight - 1;
-            const std::vector<int> gaps = LevelMeterItem::markGaps(scaleHeight);
-            if (gaps.size() != std::size_t(bottom - top < LevelMeterItem::kFullScaleLaneHeight ? 2 : 3)) {
-                return QStringLiteral("lane %1 has %2 marks").arg(lane).arg(gaps.size());
+            const std::vector<int> rows = LevelMeterItem::markRows(scaleHeight);
+            if (rows.size() != std::size_t(bottom - top < LevelMeterItem::kFullScaleLaneHeight ? 2 : 3)) {
+                return QStringLiteral("lane %1 has %2 marks").arg(lane).arg(rows.size());
             }
-            int unlitRows = 0;
             for (double y = meterTop + 0.5; y < meterBottom; y += 1) {
-                const bool onTick = std::any_of(gaps.begin(), gaps.end(), [&](int gap) {
-                    return y > meterBottom - gap - LevelMeterItem::kMarkGap && y < meterBottom - gap;
+                const bool onTick = std::any_of(rows.begin(), rows.end(), [&](int row) {
+                    return y > meterBottom - row - LevelMeterItem::kMarkHeight && y < meterBottom - row;
                 });
                 if (!near(drawn.at(x, y), onTick ? ticked : trough)) {
                     return QStringLiteral("lane %1, y %2: %3, wanted %4")
                         .arg(lane).arg(y - rect.top()).arg(hex(drawn.at(x, y)), hex(onTick ? ticked : trough));
                 }
-                // The body: the trough, or an unlit rung, never beside a
-                // mark's tick.
-                const bool unlitRung = unlit.isValid() && !onTick && near(drawn.at(bodyX, y), unlit);
-                unlitRows += unlitRung ? 1 : 0;
-                if (!unlitRung && !near(drawn.at(bodyX, y), trough)) {
+                if (!near(drawn.at(bodyX, y), trough)) {
                     return QStringLiteral("lane %1, y %2, on the body: %3, wanted %4")
                         .arg(lane).arg(y - rect.top()).arg(hex(drawn.at(bodyX, y)), hex(trough));
                 }
-            }
-            if (unlit.isValid() && unlitRows == 0) {
-                return QStringLiteral("lane %1 has no unlit ladder").arg(lane);
             }
         }
         return {};
@@ -4539,8 +4531,6 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks() {
             QVERIFY(plotColors != nullptr);
             const QColor trough = plotColors->property(lit ? "meterTrough" : "meterRestTrough").value<QColor>();
             const QColor tick = plotColors->property(lit ? "meterTick" : "meterRestTick").value<QColor>();
-            // Before any audio, no ladder.
-            const QColor unlit = lit ? plotColors->property("meterUnlit").value<QColor>() : QColor();
             LevelMeterItem *meter = nullptr;
             QTRY_VERIFY((meter = visibleMeter()) != nullptr
                         && meter->property("troughColor").value<QColor>() == trough);
@@ -4567,9 +4557,9 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks() {
             } else {
                 QVERIFY(trough != plotColors->property("meterRestTrough").value<QColor>());
             }
-            QTRY_VERIFY2(marksProblem(meter, trough, tick, unlit).isEmpty(),
+            QTRY_VERIFY2(marksProblem(meter, trough, tick).isEmpty(),
                          qPrintable(QStringLiteral("%1, mode %2: %3").arg(phase).arg(mode)
-                                        .arg(marksProblem(meter, trough, tick, unlit))));
+                                        .arg(marksProblem(meter, trough, tick))));
             // Under the queue's seam the column draws no seam of its own:
             // over the waveform's meter one made the seam 2 px thick there.
             {

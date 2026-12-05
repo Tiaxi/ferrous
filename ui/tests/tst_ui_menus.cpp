@@ -3214,11 +3214,11 @@ void UiMenusTest::checkLevelMeterIsPartOfThePlot(QQuickWindow *window) {
     // Its marks are where its scale puts -6, -12 and -24 dB, whatever the
     // mode: the meter's own mapping, the same as the levels'.
     const double scaleHeight = 300;
-    const std::vector<int> gaps = LevelMeterItem::markGaps(scaleHeight);
-    QCOMPARE(gaps.size(), std::size_t(3));
+    const std::vector<int> rows = LevelMeterItem::markRows(scaleHeight);
+    QCOMPARE(rows.size(), std::size_t(3));
     const double levels[] = {-24.0, -12.0, -6.0};
-    for (std::size_t i = 0; i < gaps.size(); ++i) {
-        QCOMPARE(gaps[i] + 1, int(std::lround(LevelMeterItem::meterPosition(levels[i], scaleHeight))));
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        QCOMPARE(rows[i], int(std::floor(LevelMeterItem::meterPosition(levels[i], scaleHeight))));
     }
     QCOMPARE(LevelMeterItem::meterPosition(-6.0, scaleHeight), 0.8 * scaleHeight);
 }

@@ -28,9 +28,10 @@
 // track the lane's height, and on it the meter's three readings, each of
 // its own shape (when they shared one, a line across the track, the
 // marks and the held peak took a second look to tell apart). The body, a
-// 6 px bar with the track 1 px either side of it, holds the level, the
-// clip lamp at its top and the held peak; the marks are 4 x 2 px ticks on
-// the track's outer side, from the body's edge. The same in either
+// 6 px bar with the track 1 px left of it, holds the level, the clip lamp
+// at its top and the held peak; the marks are 1 px ticks in a column of
+// their own, 1 px of the track right of the body, out to the column's edge.
+// The same in either
 // visualization mode; only the colours differ (the waveform's meter had a
 // frame of its own, and the two read as two instruments). The body is
 // framed by the track, so a bar in a waveform's colour reads as an
@@ -40,19 +41,19 @@
 // bar (a solid bar was louder than the data, and in the view's colours
 // read as the thumb of the queue's scrollbar above the pane, whose right
 // edge it shares; 2 px rungs on a 3 px pitch read as a hatch), and a 3 px
-// clip lamp at the top, with a 1 px gap under it. Above the level the
-// ladder goes on unlit, in unlitColor, so the column is a meter's
-// segments, lit or not, rather than a solid track (which read as a
-// scrollbar's). The meter's marks, at -6, -12 and -24 dB (only -6 and -24
-// in a lane under 64 px), are 2 px gaps in the ladder, its rungs starting
-// again over each, and beside each gap a tick its height on the track's
-// outer 4 px, at 4:1 on the trough, which shows above the fill too
-// (without them the ladder had no reference; as 3 x 1 px ticks they were
-// lost beside the rungs). The rungs are of one colour, fillColor: on the
+// clip lamp at the top, with a 1 px gap under it. Above the level is the
+// track alone: an unlit ladder over it competed with the lit one (2.4:1
+// apart in the dark waveform) and the live level took a second look. The
+// meter's marks, at -6, -12 and -24 dB (only -6 and -24 in a lane under
+// 64 px), are 1 px ticks at their levels in their column, at 4:1 on the
+// trough, which no rung is beside; -6 dB is 3 px long, the others 2 px, so
+// the column has one anchor to read without figures (as gaps in the ladder
+// with 4 x 2 px ticks beside them the references read as notches in it).
+// The rungs are of one colour, fillColor: on the
 // spectrogram the app icon's harmonic magenta, at 3:1 on the trough. The
 // held peak is a 2 px line across the body, at full brightness, with a
 // 1 px gap under it where it is on the fill. At rest, without a track or
-// stopped, it is the track with its unlit ladder and its marks' ticks
+// stopped, it is the track with its marks' ticks
 // alone (an empty track read as a scrollbar's). A `topSeamColor` that is
 // not transparent draws a 1 px line across the column's top, which sets it
 // apart from what is above it, as the queue's scrollbar lane over the
@@ -74,8 +75,6 @@ class LevelMeterItem : public QQuickItem {
     Q_PROPERTY(QColor gapColor MEMBER m_gapColor WRITE setGapColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor troughColor MEMBER m_troughColor WRITE setTroughColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor fillColor MEMBER m_fillColor WRITE setFillColor NOTIFY colorsChanged)
-    // The ladder's rungs above the level, unlit; none while transparent.
-    Q_PROPERTY(QColor unlitColor MEMBER m_unlitColor WRITE setUnlitColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor peakColor MEMBER m_peakColor WRITE setPeakColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor clipOffColor MEMBER m_clipOffColor WRITE setClipOffColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor clipColor MEMBER m_clipColor WRITE setClipColor NOTIFY colorsChanged)
@@ -118,11 +117,13 @@ public:
     // and the held peak.
     static constexpr double kBodyLeft = kTrackLeft + 1.0;
     static constexpr double kBodyWidth = 6.0;
-    // The marks' ticks, on the track's outer side from the body's edge to
-    // the column's, each as tall as its gap in the ladder, which it is
-    // beside: rungs are never beside a tick.
-    static constexpr double kMarkLeft = kBodyLeft + kBodyWidth;
+    // The marks' column, 1 px of the track right of the body, out to the
+    // column's edge: each mark a 1 px tick at its level, -6 dB's the
+    // column's width and the others' shorter, from the column's edge in.
+    static constexpr double kMarkLeft = kBodyLeft + kBodyWidth + 1.0;
     static constexpr double kMarkWidth = kColumnWidth - kMarkLeft;
+    static constexpr double kMinorMarkWidth = kMarkWidth - 1.0;
+    static constexpr double kMarkHeight = 1.0;
     // The meter keeps 3 px clear above and below in its lane; its top 3 px
     // are the clip lamp, with a 1 px gap under it.
     static constexpr double kInset = 3.0;
@@ -130,19 +131,18 @@ public:
     // Lanes under this height have only the -6 and -24 dB marks.
     static constexpr double kFullScaleLaneHeight = 64.0;
     // The fill's rungs: kRungHeight lit pixels in every kRungPitch, from
-    // the scale's foot and from over each mark's gap.
+    // the scale's foot.
     static constexpr double kRungHeight = 3.0;
     static constexpr double kRungPitch = 4.0;
-    // A mark's gap in the ladder, centred on its level.
-    static constexpr double kMarkGap = 2.0;
     // The marks, in dB, as a lane of `laneHeight` shows them.
     static std::vector<double> marksDb(double laneHeight);
-    // The marks of a scale `scaleHeight` logical pixels tall: each gap's
-    // foot, in whole logical pixels up from the scale's foot, in order.
-    static std::vector<int> markGaps(double scaleHeight);
-    // Whether the logical pixel `fromFoot` up the foot of a scale
-    // `scaleHeight` tall is on a rung rather than in a gap.
-    static bool isRung(double fromFoot, double scaleHeight);
+    // The marks of a scale `scaleHeight` logical pixels tall, in dB order
+    // from the lowest up: each tick's row, in whole logical pixels up from
+    // the scale's foot (the row its level is in).
+    static std::vector<int> markRows(double scaleHeight);
+    // Whether the logical pixel `fromFoot` up the foot of a scale is on a
+    // rung rather than between two.
+    static bool isRung(double fromFoot);
 
     explicit LevelMeterItem(QQuickItem *parent = nullptr);
     ~LevelMeterItem() override;
@@ -170,7 +170,6 @@ public:
     void setTopSeamColor(const QColor &value) { setColor(m_topSeamColor, value); }
     void setTroughColor(const QColor &value) { setColor(m_troughColor, value); }
     void setFillColor(const QColor &value) { setColor(m_fillColor, value); }
-    void setUnlitColor(const QColor &value) { setColor(m_unlitColor, value); }
     void setPeakColor(const QColor &value) { setColor(m_peakColor, value); }
     void setClipOffColor(const QColor &value) { setColor(m_clipOffColor, value); }
     void setClipColor(const QColor &value) { setColor(m_clipColor, value); }
@@ -295,7 +294,6 @@ private:
     QColor m_gapColor{QStringLiteral("#000000")};
     QColor m_troughColor{QStringLiteral("#2a2a2a")};
     QColor m_fillColor{QStringLiteral("#a3a3a3")};
-    QColor m_unlitColor{Qt::transparent};
     QColor m_peakColor{QStringLiteral("#f4f4f6")};
     QColor m_clipOffColor{QColor::fromRgbF(1, 1, 1, 0.2)};
     QColor m_clipColor{QStringLiteral("#ed5a6a")};

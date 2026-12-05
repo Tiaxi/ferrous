@@ -31,14 +31,15 @@ constexpr int kReadoutIntervalMs = 250;
 // The meter's marks, in dB, and those of a short lane.
 constexpr double kMarksDb[] = {-6.0, -12.0, -24.0};
 constexpr double kShortLaneMarksDb[] = {-6.0, -24.0};
+// The mark that is drawn longer, the column's anchor.
+constexpr double kMajorMarkDb = -6.0;
 // Per lane: the column's floor, the track, the lamp, the gap under it, the
-// unlit ladder, the fill, the three marks' ticks, the gap under the peak
-// tick, the peak tick and the keyline.
-constexpr int kNodesPerLane = 12;
-// Which of a lane's nodes are the unlit ladder and the fill, textures of
-// their rungs; the others are rectangles of one colour.
-constexpr int kUnlitRampNode = 4;
-constexpr int kRampNode = 5;
+// fill, the three marks' ticks, the gap under the peak tick, the peak tick
+// and the keyline.
+constexpr int kNodesPerLane = 11;
+// Which of a lane's nodes is the fill, a texture of its rungs; the others
+// are rectangles of one colour.
+constexpr int kRampNode = 4;
 
 using Self = LevelMeterItem;
 
@@ -123,7 +124,7 @@ void updateRamp(RampNode *node, QQuickWindow *window, double scalePixels, double
     for (int row = 0; row < rows; ++row) {
         // The row's middle, in device pixels up from the scale's foot.
         const double fromFoot = rows - row - 0.5;
-        image.setPixel(0, row, Self::isRung(fromFoot / dpr, scalePixels / dpr) ? rung : qRgba(0, 0, 0, 0));
+        image.setPixel(0, row, Self::isRung(fromFoot / dpr) ? rung : qRgba(0, 0, 0, 0));
     }
     // The old texture goes once the node no longer draws it.
     std::unique_ptr<QSGTexture> texture(window->createTextureFromImage(image));
@@ -141,30 +142,21 @@ std::vector<double> LevelMeterItem::marksDb(double laneHeight) {
         : std::vector<double>(std::begin(kMarksDb), std::end(kMarksDb));
 }
 
-std::vector<int> LevelMeterItem::markGaps(double scaleHeight) {
-    std::vector<int> gaps;
+std::vector<int> LevelMeterItem::markRows(double scaleHeight) {
+    std::vector<int> rows;
     const double laneHeight = scaleHeight + 2 * kInset + kLampHeight + 1.0;
     // From the lowest mark up.
     std::vector<double> marks = marksDb(laneHeight);
     std::sort(marks.begin(), marks.end());
     for (const double db : marks) {
-        gaps.push_back(static_cast<int>(std::lround(meterPosition(db, scaleHeight) - kMarkGap / 2)));
+        rows.push_back(static_cast<int>(std::floor(meterPosition(db, scaleHeight))));
     }
-    return gaps;
+    return rows;
 }
 
-bool LevelMeterItem::isRung(double fromFoot, double scaleHeight) {
+bool LevelMeterItem::isRung(double fromFoot) {
     if (fromFoot < 0.0) return false;
-    const double row = std::floor(fromFoot);
-    // The rungs start again over each gap, so each mark has whole rungs
-    // under and over it.
-    double from = 0.0;
-    for (const int gap : markGaps(scaleHeight)) {
-        if (row < gap) break;
-        if (row < gap + kMarkGap) return false;
-        from = gap + kMarkGap;
-    }
-    return std::fmod(row - from, kRungPitch) < kRungHeight;
+    return std::fmod(std::floor(fromFoot), kRungPitch) < kRungHeight;
 }
 
 double LevelMeterItem::meterPosition(double db, double height) {
@@ -698,13 +690,13 @@ QSGNode *LevelMeterItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
         // The seam: the column's left edge and the rows between lanes.
         node->appendChildNode(new QSGSimpleRectNode);
         for (int i = 0; i < m_laneCount * kNodesPerLane; ++i) {
-            if (i % kNodesPerLane == kRampNode || i % kNodesPerLane == kUnlitRampNode) {
+            if (i % kNodesPerLane == kRampNode) {
                 auto *ramp = new RampNode;
                 ramp->setFiltering(QSGTexture::Nearest);
                 // In the tree, a texture node has a texture to draw: the
                 // software renderer looks at it as soon as it is added.
                 updateRamp(ramp, window(), scalePixels(i / kNodesPerLane), window()->effectiveDevicePixelRatio(),
-                           i % kNodesPerLane == kRampNode ? m_fillColor : m_unlitColor);
+                           m_fillColor);
                 node->appendChildNode(ramp);
             } else {
                 node->appendChildNode(new QSGSimpleRectNode);
@@ -723,7 +715,7 @@ QSGNode *LevelMeterItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
         child = child->nextSibling();
     };
     // A ladder of `color`, showing `rows` device pixels of its ramp: the
-    // fill, or the unlit ladder.
+    // fill.
     const auto nextRamp = [&child, dpr, this](const QRectF &rect, double scalePixels, int rows,
                                               const QColor &color) {
         auto *ramp = static_cast<RampNode *>(child);
@@ -735,10 +727,13 @@ QSGNode *LevelMeterItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
         if (ramp->rect() != rect) ramp->setRect(rect);
         child = child->nextSibling();
     };
-    // Across the track, along the body on it, and a mark's tick beside it.
+    // Across the track, along the body on it, and a mark's tick in its
+    // column, out to the column's edge.
     const auto track = [](double y, double height) { return QRectF(kTrackLeft, y, kTrackWidth, height); };
     const auto body = [](double y, double height) { return QRectF(kBodyLeft, y, kBodyWidth, height); };
-    const auto mark = [](double y) { return QRectF(kMarkLeft, y, kMarkWidth, kMarkGap); };
+    const auto mark = [](double y, double length) {
+        return QRectF(kColumnWidth - length, y, length, kMarkHeight);
+    };
     for (int lane = 0; lane < m_laneCount; ++lane) {
         const auto [top, bottom] = laneRows(lane, m_laneCount, height());
         next(QRectF(kKeylineLeft, top, std::max(0.0, width() - kKeylineLeft), bottom - top), m_backgroundColor);
@@ -750,20 +745,18 @@ QSGNode *LevelMeterItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
         const Painted &shown = m_painted[static_cast<std::size_t>(lane)];
         const double scaleTop = meterTop + kLampHeight + 1.0;
         const double scaleHeight = std::max(0.0, meterBottom - scaleTop);
-        // The whole ladder, unlit, under the fill.
-        const auto nextUnlit = [&]() {
-            const double rows = std::ceil(scaleHeight * dpr);
-            nextRamp(scaleHeight > 0.0 && m_unlitColor.alpha() > 0 ? body(meterBottom - rows / dpr, rows / dpr)
-                                                                    : QRectF(),
-                     scaleHeight * dpr, static_cast<int>(rows), m_unlitColor);
-        };
-        // The marks' ticks, on the track's outer side, each beside its gap
-        // in the ladder.
+        // The marks' ticks, each in the row of its level, in their column.
         const auto nextMarks = [&]() {
-            const std::vector<int> gaps = scaleHeight > 0.0 ? markGaps(scaleHeight) : std::vector<int>{};
+            const std::vector<int> rows = scaleHeight > 0.0 ? markRows(scaleHeight) : std::vector<int>{};
+            std::vector<double> marks = marksDb(scaleHeight + 2 * kInset + kLampHeight + 1.0);
+            std::sort(marks.begin(), marks.end());
             for (std::size_t i = 0; i < std::size(kMarksDb); ++i) {
-                const double y = i < gaps.size() ? std::max(scaleTop, meterBottom - gaps[i] - kMarkGap) : 0.0;
-                next(i < gaps.size() ? mark(y) : QRectF(), m_tickColor);
+                if (i >= rows.size() || i >= marks.size()) {
+                    next(QRectF(), m_tickColor);
+                    continue;
+                }
+                const double y = std::max(scaleTop, meterBottom - rows[i] - kMarkHeight);
+                next(mark(y, marks[i] == kMajorMarkDb ? kMarkWidth : kMinorMarkWidth), m_tickColor);
             }
         };
         if (!m_active || scaleHeight <= 0.0) {
@@ -772,7 +765,6 @@ QSGNode *LevelMeterItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
             // trough (an empty one read as a scrollbar's).
             next(QRectF(), m_backgroundColor);
             next(QRectF(), m_backgroundColor);
-            nextUnlit();
             nextRamp(QRectF(), scaleHeight * dpr, 0, m_fillColor);
             nextMarks();
             next(QRectF(), m_backgroundColor);
@@ -786,7 +778,6 @@ QSGNode *LevelMeterItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
         // when these change. The fill is a ladder of rungs from the scale's
         // foot, of one colour.
         const double fill = shown.fill / dpr;
-        nextUnlit();
         nextRamp(body(meterBottom - fill, fill), scaleHeight * dpr, shown.fill, m_fillColor);
         nextMarks();
         // The held peak, a 2 px line across the body, centred on its level,
