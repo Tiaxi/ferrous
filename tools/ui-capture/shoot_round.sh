@@ -15,7 +15,8 @@
 # (default $SHOT_OUT_ROOT, else $SHOT_WORK/rounds). $SHOT_WORK: the work folder (default
 # $XDG_CACHE_HOME/ferrous-ui-capture) with the source mirror, build, probes, fixtures and app dirs.
 #
-# 1. Mirrors <source-dir> into $SHOT_WORK/src (rsync, mtimes kept) and builds it incrementally into
+# 1. Mirrors <source-dir> into $SHOT_WORK/src (rsync by content; changed files get fresh mtimes, so the build
+#    and CMake see them whichever tree the mirror held before) and builds it incrementally into
 #    $SHOT_WORK/build (Release, no tests, target ferrous), under $SHOT_BUILD_WRAPPER when set.
 # 2. Builds the probes (build_probes.sh) when stale; makes the fixtures if missing; rescans the fixture library
 #    into the template DB with the new binary (schema-proof).
@@ -197,7 +198,12 @@ if [ -L "$CSRC" ] || [ "$(realpath "$CSRC")" != "$(realpath "$WORK")/src$TAG" ];
     echo "!!! $CSRC is not a plain folder inside $WORK; refusing to mirror into it" >&2
     exit 2
 fi
-rsync -a --delete --exclude .git --exclude /target --exclude '/ui/build*' --exclude /build "$SRC/" "$CSRC/"
+# By content, with fresh times: a file whose content differs is written anew with the time of the sync, and
+# every other file keeps the time it had. The build shares the mirror with captures of other trees, so the
+# source's own times would let a file edited before another tree's build look older than its object and be
+# skipped, and a changed ui/CMakeLists.txt older than the build's configure step not re-run CMake (#935).
+rsync -a --no-times --checksum --delete --exclude .git --exclude /target --exclude '/ui/build*' --exclude /build \
+    "$SRC/" "$CSRC/"
 phase sync
 "${WRAP[@]}" bash -c '
     set -e

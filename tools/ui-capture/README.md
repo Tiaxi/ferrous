@@ -159,7 +159,10 @@ privacy check cannot verify: 3), or `CONTRAST.md` is incomplete (5).
 ### What a run does
 
 1. Mirrors the source with `rsync` (no `.git` or build folders) into `$SHOT_WORK/src` and builds the `ferrous`
-   target there (Release, `BUILD_TESTING=OFF`). The build always runs; it is a no-op when nothing changed.
+   target there (Release, `BUILD_TESTING=OFF`). The build always runs; it is a no-op when nothing changed. The
+   mirror compares files by content and writes each changed file with the time of the sync, so a capture builds
+   the tree it was given even after a capture of another branch: the build recompiles what changed and re-runs
+   CMake when `ui/CMakeLists.txt` changed, whatever the times in the source tree.
 2. Builds the probes, generates any missing fixtures, and rescans the fixture library into a template database
    with the new binary when the Rust sources or the fixtures changed.
 3. Runs `states.py` with `runner.py` in isolated workers, each at `nice 10` and with its own GStreamer registry and
