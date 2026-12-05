@@ -835,7 +835,8 @@ void KeyboardShortcutsSmokeTest::visualizationPageNamesResetZoomsKey() {
     QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
     QObject *preferences = window->findChild<QObject *>(QStringLiteral("preferencesDialog"));
     QVERIFY(bridge != nullptr && preferences != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(preferences, "openPage", Q_ARG(QVariant, 1)));
+    QVERIFY(QMetaObject::invokeMethod(preferences, "openPage",
+                                      Q_ARG(QVariant, preferences->property("visualizationPageIndex"))));
     QTRY_VERIFY(preferences->property("visible").toBool());
     const auto helpText = [&] {
         QQuickItem *help = preferences->findChild<QQuickItem *>(QStringLiteral("zoomHelp"));

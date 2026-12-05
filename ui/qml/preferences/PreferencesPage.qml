@@ -3,6 +3,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+import QtQuick.Window 2.15
 import org.kde.kirigami 2.20 as Kirigami
 import "." as Preferences
 
@@ -42,7 +43,9 @@ ScrollView {
     readonly property var formNeeds: root.measures.formNeeds
     // What a page's fields need to be read in their column beside the
     // labels, such as Library's paths, where that is more than they are
-    // laid out at: in less, the labels go above them. It widens no window.
+    // laid out at: in less, the labels go above them. Configure opens wide
+    // enough for it, within its width limit or the page's wide layout
+    // (PreferencesDialog), whichever is wider.
     property real fieldsReadingWidth: 0
     // That column's width. Not from the form's, which a scroll bar that
     // comes and goes with the layout narrows.
@@ -53,6 +56,8 @@ ScrollView {
     // labels go above the fields, and only the widest field counts.
     readonly property real wideWidth: root.measures.wideWidth
     readonly property real minimumWidth: root.measures.minimumWidth
+    // Its width with its help texts' lines whole (FormMeasures).
+    readonly property real preferredWidth: root.measures.preferredWidth
     // The page's height with every row in view, whether or not it is.
     readonly property real wholeHeight: Math.ceil(pageContent.implicitHeight + root.topPadding + root.bottomPadding)
     // Where the room under the title starts, unscrolled: for what a page
@@ -81,6 +86,40 @@ ScrollView {
     contentWidth: availableWidth
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
+    // Scrolls the control with the keyboard into view, no further than it
+    // takes: Tab reaches the settings a long page has out of view, as at a
+    // large font.
+    function revealFocusedItem() {
+        const item = root.Window.activeFocusItem
+        if (!root.visible || !item) {
+            return
+        }
+        let ancestor = item
+        while (ancestor && ancestor !== pageContent) {
+            ancestor = ancestor.parent
+        }
+        if (!ancestor) {
+            return
+        }
+        const flickable = root.contentItem
+        const place = item.mapToItem(pageContent, 0, 0, item.width, item.height)
+        const top = Math.max(0, place.y - Kirigami.Units.smallSpacing)
+        const bottom = place.y + place.height + Kirigami.Units.smallSpacing
+        const end = Math.max(0, flickable.contentHeight - flickable.height)
+        if (top < flickable.contentY) {
+            flickable.contentY = top
+        } else if (bottom > flickable.contentY + flickable.height) {
+            flickable.contentY = Math.min(end, top, bottom - flickable.height)
+        }
+    }
+
+    Connections {
+        target: root.Window.window
+        function onActiveFocusItemChanged() {
+            root.revealFocusedItem()
+        }
+    }
+
     ColumnLayout {
         id: pageContent
         width: root.availableWidth
@@ -98,9 +137,11 @@ ScrollView {
             Layout.bottomMargin: Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing
             textFormat: Text.PlainText
             text: root.title
-            // 17 px with the default 10 pt font, over the groups' semibold
-            // 13 px (at 15 px, only their x told the two ranks apart).
-            font.pointSize: root.uiPalette.basePointSize * 1.3
+            // A level 1 heading, as About's name and the other top-level
+            // titles: 18 px with the default 10 pt font, over the groups'
+            // semibold 13 px (at 15 px, only their x told the two ranks
+            // apart).
+            font.pointSize: root.uiPalette.headingPointSize(1)
             font.weight: Font.DemiBold
             color: root.uiPalette.text
             elide: Text.ElideRight

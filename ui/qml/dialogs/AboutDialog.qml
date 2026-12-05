@@ -188,7 +188,10 @@ Components.DialogWindow {
                     objectName: "aboutName"
                     textFormat: Text.PlainText
                     text: "Ferrous"
-                    font.pointSize: root.uiPalette.basePointSize * 1.125
+                    // A level 1 heading, as Configure's page titles: 18 px
+                    // with the default 10 pt font (at 15 px it read as a
+                    // label beside the 48 px icon).
+                    font.pointSize: root.uiPalette.headingPointSize(1)
                     font.weight: Font.DemiBold
                     color: root.uiPalette.text
                     Accessible.role: Accessible.Heading

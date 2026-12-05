@@ -71,9 +71,9 @@ Preferences.PreferencesPage {
     }
     // The labels go above the fields where that line doesn't fit beside
     // them, with the list's width for it (at 24 pt in a narrow window, the
-    // paths read "/srv/…lbums"). Up to 27 grid units, scaled with the font,
-    // about what Configure has beside them at the size it opens at on a
-    // screen with room: there a longer path elides, and the labels stay.
+    // paths read "/srv/…lbums"). Up to 27 grid units, scaled with the font:
+    // Configure opens wide enough for that on a screen with room, where a
+    // longer path elides, and the labels stay.
     fieldsReadingWidth: Math.min(root.rootLineWidth, root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 27))
 
     function trackCountText(count) {
