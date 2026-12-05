@@ -357,7 +357,10 @@ Rectangle {
                 // moves it, the view picks another, and the row's place
                 // is found again, as it is when the row's tree arrives.
                 onCurrentItemChanged: libraryAlbumView.followCurrentRow()
-                onCountChanged: libraryAlbumView.followCurrentRow()
+                onCountChanged: {
+                    libraryAlbumView.followCurrentRow()
+                    root.controller.giveTheKeyboardARow(true)
+                }
 
                 Component.onCompleted: {
                     root.controller.registerView(libraryAlbumView)

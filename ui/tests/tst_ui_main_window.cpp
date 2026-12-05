@@ -5498,7 +5498,10 @@ void UiMainWindowTest::libraryFoldersAfterTheFirstHaveARuleOnTop() {
                  qPrintable(Drawn(window).at(onRule).name()));
     QVERIFY(near(Drawn(window).at(onRule + QPointF(0, 1)), tokenOf(window, "view")));
     QVERIFY(tokenHex(window, "hairline") != tokenHex(window, "view"));
-    // Selected: the selection covers it.
+    // Selected, as with a click (with the keyboard in use the selected row
+    // is the current one, whose ring runs along its top): the selection
+    // covers it.
+    usePointer();
     QVERIFY(QMetaObject::invokeMethod(controller, "selectIndex", Q_ARG(QVariant, 3)));
     QTRY_VERIFY(rowTinted(view, 3));
     const QColor tint = itemNamed(shelf, QStringLiteral("rowBackgroundTint"))->property("color").value<QColor>();
@@ -6340,7 +6343,10 @@ void UiMainWindowTest::libraryChevronsKeepBreezesStroke() {
     // The indent step is still the column.
     QCOMPARE(album->property("chevronX").toReal() - artist->property("chevronX").toReal(), column);
 
-    // As drawn: the arrow's ink no wider than Breeze's 22 px drawing.
+    // As drawn: the arrow's ink no wider than Breeze's 22 px drawing. (For
+    // a pointer user, so the first row carries no keyboard ring, whose edge
+    // runs through the chevron's column.)
+    usePointer();
     const auto inkWidth = [&]() {
         const QImage image = window->grabWindow();
         const qreal scale = qreal(image.width()) / window->width();
@@ -7341,9 +7347,12 @@ void UiMainWindowTest::listsRingARowAsTheKeyboardComesIn() {
 }
 
 // The current-row ring shows where the keyboard is, so it shows only
-// while the keyboard is in use: not at launch, where the library has the
-// focus, and not after a click, which selects with the tint alone. Tab or a
-// key press brings it back.
+// while the keyboard is in use: at launch, where the library has the
+// focus, its current row is ringed (with nothing marked, the first arrow
+// key acted on a row the user could not see), and the queue, without the
+// focus, rings none; after a click, which selects with the tint alone, no
+// list rings a row, the library's nor the queue's. Tab or a key press
+// brings it back.
 void UiMainWindowTest::listsRingTheCurrentRowOnlyForTheKeyboard() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
@@ -7365,16 +7374,18 @@ void UiMainWindowTest::listsRingTheCurrentRowOnlyForTheKeyboard() {
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, sceneRect(target).center().toPoint());
     };
 
-    // At launch: the library has the focus and a current row, but no ring.
+    // At launch: the library has the focus, and its current row, the
+    // first, is ringed; the queue rings none.
     QTRY_VERIFY(libraryView->hasActiveFocus());
-    QCOMPARE(ringedRowsOf(libraryView), QList<int>{});
+    QTRY_COMPARE(ringedRowsOf(libraryView), QList<int>{0});
     QCOMPARE(ringedRowsOf(queueView), QList<int>{});
 
-    // A click selects with the tint alone.
+    // A click selects with the tint alone, and the ring goes.
     clickRow(libraryView, 1, "libraryRowTitle");
     QTRY_VERIFY(rowTinted(libraryView, 1));
     QVERIFY(libraryView->hasActiveFocus());
-    QCOMPARE(ringedRowsOf(libraryView), QList<int>{});
+    QTRY_COMPARE(ringedRowsOf(libraryView), QList<int>{});
+    QCOMPARE(ringedRowsOf(queueView), QList<int>{});
     // A key in the list rings the row it moves to.
     QTest::keyClick(window, Qt::Key_Down);
     QTRY_COMPARE(ringedRowsOf(libraryView), QList<int>{2});

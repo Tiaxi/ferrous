@@ -54,6 +54,7 @@ private slots:
     void queueDropsFollowTheRowsAfterRowsAboveAreRemoved();
     void queueDropLineKeepsTheScrollbarLaneOnlyWhileItShows();
     void aRevealDuringTheSavedViewRestoreKeepsSavingTheView();
+    void aFocusedLibraryGetsACurrentRowItShows();
     void escapeCancelsAQueueRowDrag();
     void aClickBelowTheQueueRowsOrEscapeClearsTheSelection();
     void shiftDownFillsEveryRowItSelects_data();
@@ -4610,6 +4611,120 @@ void LibraryQueueSmokeTest::aRevealDuringTheSavedViewRestoreKeepsSavingTheView()
     QVERIFY(trackRow > 0);
     QVERIFY(QMetaObject::invokeMethod(root.get(), "clickRow", Q_ARG(QVariant, trackRow)));
     QTRY_COMPARE(root->property("savedKeys").toStringList().last(), QStringLiteral("track|") + trackB);
+}
+
+// The library has the focus before its rows arrive, as at launch: they
+// give the keyboard a current row it shows, and once the saved view comes
+// back, scrolled past the first screen, the current row is again one it
+// shows (the row picked before it was out of sight, and the first arrow key
+// acted on a row the user could not see). A tree without that row gives it
+// another one it shows.
+void LibraryQueueSmokeTest::aFocusedLibraryGetsACurrentRowItShows() {
+    LibraryTreeModel model;
+    QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("testLibraryModel"), &model);
+    QString errorText;
+    QScopedPointer<QObject> root(createHarness(engine, QByteArrayLiteral(R"QML(
+import QtQuick 2.15
+import QtQuick.Window 2.15
+import "controllers" as Controllers
+
+Window {
+    width: 320
+    height: 240
+    visible: true
+    property alias controllerRef: controller
+    property alias viewRef: view
+    property int version: 0
+
+    QtObject {
+        id: bridge
+        property int libraryTrackCount: 30
+        property bool libraryViewStateAvailable: false
+        property var libraryExpandedKeys: ["artist|Artist A"]
+        property string libraryViewSelectionKey: ""
+        property string libraryViewAnchorKey: "album|Artist A|Album 20"
+        property real libraryViewAnchorOffset: 0
+        function setLibraryViewState(selectionKey, anchorKey, anchorOffset) {}
+        function setLibraryNodeExpanded(key, expanded) {}
+    }
+    QtObject { id: tagEditorApi }
+
+    Controllers.LibraryController {
+        id: controller
+        uiBridge: bridge
+        libraryModel: testLibraryModel
+        tryCaptureGlobalSearchPrefill: function(event) { return false }
+        tagEditorApi: tagEditorApi
+        openTagEditorDialog: function() {}
+    }
+
+    // As the main window: a parsed tree finishes the apply.
+    Connections {
+        target: testLibraryModel
+        function onTreeApplied() {
+            controller.finishPendingTreeApply()
+            controller.tryApplyPersistedViewState()
+        }
+    }
+
+    ListView {
+        id: view
+        readonly property real rowHeight: 24
+        anchors.fill: parent
+        focus: true
+        model: testLibraryModel
+        delegate: Item { width: view.width; height: view.rowHeight }
+        Component.onCompleted: controller.registerView(view)
+    }
+
+    function apply(bytes) {
+        version += 1
+        controller.requestTreeApply(version, bytes)
+    }
+    // The saved view comes after the tree, as from a later snapshot.
+    function publishViewState() {
+        bridge.libraryViewStateAvailable = true
+        controller.tryApplyPersistedViewState()
+    }
+}
+)QML"), &errorText));
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window != nullptr);
+    window->requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(window));
+    QObject *controller = root->property("controllerRef").value<QObject *>();
+    auto *view = root->property("viewRef").value<QQuickItem *>();
+    QVERIFY(controller != nullptr && view != nullptr);
+    QTRY_VERIFY(view->hasActiveFocus());
+
+    const auto currentRow = [&]() {
+        return model.indexForSelectionKey(controller->property("currentRowKey").toString());
+    };
+    // The rows the view shows whole.
+    const auto shown = [&](int row) {
+        const qreal top = view->property("contentY").toReal();
+        return row >= 0 && row * 24.0 >= top - 0.5 && (row + 1) * 24.0 <= top + view->height() + 0.5;
+    };
+
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "apply",
+        Q_ARG(QVariant, QVariant(artistWithManyAlbumsBinary(30)))));
+    QTRY_COMPARE(currentRow(), 0);
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "publishViewState"));
+    QTRY_VERIFY(!controller->property("restoringViewState").toBool());
+    const int anchor = model.indexForSelectionKey(QStringLiteral("album|Artist A|Album 20"));
+    QVERIFY(anchor > 10);
+    QTRY_COMPARE(view->property("contentY").toReal(), anchor * 24.0);
+    QCOMPARE(controller->property("selectedSelectionKey").toString(), QString());
+    QVERIFY2(shown(currentRow()), qPrintable(QString::number(currentRow())));
+
+    // The current row leaves the tree: the keyboard gets one it shows.
+    const QString before = controller->property("currentRowKey").toString();
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "apply",
+        Q_ARG(QVariant, QVariant(artistWithManyAlbumsBinary(8)))));
+    QTRY_COMPARE(model.indexForSelectionKey(before), -1);
+    QTRY_VERIFY2(shown(currentRow()), qPrintable(QString::number(currentRow())));
 }
 
 void LibraryQueueSmokeTest::escapeCancelsAQueueRowDrag() {
