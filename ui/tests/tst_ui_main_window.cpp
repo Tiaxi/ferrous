@@ -9774,6 +9774,37 @@ void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
                                 .arg(QLatin1String(column)).arg(bar.right()).arg(sceneRect(label).left())));
         // The bar is the divider: the hover line gives way to it.
         QVERIFY2(!line->isVisible(), column);
+        // And the left side of a 1 px ring in the focus colour around the
+        // header cell of the column it resizes, as tall as the bar: focus is
+        // a box, as on every other stop (the bar alone read as a table rule).
+        QQuickItem *cell = itemNamed(handle, QStringLiteral("queueColumnHandleFocusCell"));
+        QVERIFY2(cell != nullptr && cell->isVisible(), column);
+        QCOMPARE(evaluateOn(cell, QStringLiteral("border.width")).toInt(), 1);
+        QCOMPARE(evaluateOn(cell, QStringLiteral("border.color")).value<QColor>().name(QColor::HexArgb), tokenHex(window, "focusRing"));
+        QCOMPARE(cell->property("color").value<QColor>().alpha(), 0);
+        const QRectF box = sceneRect(cell);
+        QCOMPARE(box.left(), bar.left());
+        QCOMPARE(box.top(), bar.top());
+        QCOMPARE(box.bottom(), bar.bottom());
+        QCOMPARE(box.right(), std::round(box.right()));
+        const QString cellText = QStringLiteral("%1: the cell %2 to %3, the label %4 to %5")
+            .arg(QLatin1String(column)).arg(box.left()).arg(box.right())
+            .arg(sceneRect(label).left()).arg(sceneRect(label).right());
+        // Around the label, clear of it, and inside the header.
+        QVERIFY2(box.left() <= sceneRect(label).left() - 3 && box.right() >= sceneRect(label).right() + 3,
+                 qPrintable(cellText));
+        QVERIFY2(box.right() <= sceneRect(header).right(), qPrintable(cellText));
+        // Short of the next column's divider, which stays apart from it.
+        for (const char *next : {"album", "length"}) {
+            QQuickItem *nextHandle = named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(next));
+            if (nextHandle != handle && nextHandle->isVisible()
+                && sceneRect(nextHandle).left() > sceneRect(handle).left()) {
+                const qreal nextDivider = sceneRect(nextHandle).left() + nextHandle->property("lineX").toReal();
+                QVERIFY2(box.right() <= nextDivider - 1, qPrintable(cellText));
+                QVERIFY2(box.right() >= nextDivider - 2, qPrintable(cellText));
+                break;
+            }
+        }
         // 3:1 at least on the header, as a focus indicator.
         const QColor ink(colorOf(frame));
         const QColor view(tokenHex(window, "view"));
