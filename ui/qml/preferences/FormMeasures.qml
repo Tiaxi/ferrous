@@ -73,10 +73,30 @@ QtObject {
     // which a scroll bar that comes and goes with the layout narrows.
     readonly property real fieldsColumnWidth: root.pageWidth - 2 * root.pageSideInset
         - Math.ceil(root.labelColumnWidth) - Kirigami.Units.largeSpacing
-    // The page's width for the form's wide layout, and its narrowest: the
-    // labels go above the fields, and only the widest field counts.
-    readonly property real wideWidth: Math.ceil(root.chromeWidth + root.formNeeds.wide)
+    // The page's width for the form's wide layout, with the fields' column
+    // wide enough to read them in, and its narrowest: the labels go above
+    // the fields, and only the widest field counts.
+    readonly property real wideWidth: Math.ceil(Math.max(root.chromeWidth + root.formNeeds.wide,
+        2 * root.pageSideInset + Math.ceil(root.labelColumnWidth) + Kirigami.Units.largeSpacing
+            + root.fieldsReadingWidth))
     readonly property real minimumWidth: Math.ceil(root.chromeWidth + root.formNeeds.narrow)
+    // The page's width for its wide layout with every help text that is
+    // set a sentence a line whole (FormHelpText.keptLinesWidth), which
+    // Configure opens at where it can.
+    readonly property real preferredWidth: {
+        let lines = 0
+        const rows = root.rows
+        for (let i = 0; i < rows.length; ++i) {
+            if (rows[i].formHelpText === true) {
+                lines = Math.max(lines, rows[i].keptLinesWidth)
+            }
+        }
+        // In the form's width, which leaves room for a scroll bar, as the
+        // wide layout's does.
+        return Math.ceil(Math.max(root.wideWidth, lines > 0
+            ? root.chromeWidth + Math.ceil(root.labelColumnWidth) + Kirigami.Units.largeSpacing + Math.ceil(lines)
+            : 0))
+    }
     // Labels beside the fields while the page has the room for both and
     // its fields' column holds what the page needs to read.
     readonly property bool wideMode: root.formWidth >= root.formNeeds.wide

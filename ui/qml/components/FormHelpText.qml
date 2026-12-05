@@ -69,6 +69,12 @@ Item {
     // keeps its rows as its own children.
     readonly property bool inWideForm: !root.parent || root.parent.wideMode !== false
     readonly property real naturalTextWidth: Math.min(label.implicitWidth, root.maximumTextWidth)
+    // The room its lines need where they are set by hand, a sentence a
+    // line, and 0 for a paragraph, which wraps where it must: Configure
+    // opens wide enough for such lines (wrapped, they left a word alone on
+    // a line).
+    readonly property real keptLinesWidth: label.text.indexOf("\n") >= 0
+        ? root.indent + root.naturalTextWidth : 0
 
     implicitWidth: root.indent + (root.inWideForm
         ? Math.min(root.naturalTextWidth, root.minimumTextWidth)

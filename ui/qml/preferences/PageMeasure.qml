@@ -46,6 +46,7 @@ Item {
     readonly property real labelWidth: measures.labelWidth
     readonly property real wideWidth: measures.wideWidth
     readonly property real minimumWidth: measures.minimumWidth
+    readonly property real preferredWidth: measures.preferredWidth
     // The form's layout: labels beside the fields, or above them. A help
     // text reads it (FormHelpText.inWideForm).
     readonly property bool wideMode: measures.wideMode

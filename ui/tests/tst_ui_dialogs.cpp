@@ -756,15 +756,17 @@ private slots:
     void everyConfigureSettingReachesTheBridge();
     void titleStripSettingIsOnlyForTheWholeScreen();
     void playbackPageSetsReplayGainOnOkAndShowsItsSettings();
-    void configureOpensTallEnoughForItsTallestPage_data();
-    void configureOpensTallEnoughForItsTallestPage();
+    void configureOpensAtASizeItsPagesUse_data();
+    void configureOpensAtASizeItsPagesUse();
+    void configureLeavesAPageTallerThanTheScreenARowToScroll_data();
+    void configureLeavesAPageTallerThanTheScreenARowToScroll();
     void configureMeasuresAPageThatGrowsOutOfView();
     void configureMakesAPageAsItFirstShows_data();
     void configureMakesAPageAsItFirstShows();
     void configureHelpStartsAtItsBoxsText_data();
     void configureHelpStartsAtItsBoxsText();
     void configureWidthsFollowTheFont();
-    void configureVisualizationFitsTheReviewScreenAt24pt();
+    void configureOpensWithinItsLimitOnTheReviewScreenAt24pt();
     void configureStacksLibraryWherePathsDoNotFit_data();
     void configureStacksLibraryWherePathsDoNotFit();
     void configureKeepsTicksAndGroupsClearOfTheNextRow_data();
@@ -3902,11 +3904,15 @@ void UiDialogsTest::checkConfigureFitsItsPagesAtAnyWidth(QQuickWindow *window) {
 
 namespace {
 
-// Whether every page of Configure, `dialog` in `prefs`, shows whole, with no
-// vertical scroll bar, and has the height it said it needs while out of
-// view. Returns the tallest page's height, whole.
-qreal checkEveryConfigurePageIsWhole(QObject *dialog, QQuickWindow *prefs, QQuickItem *stack, const QString &at) {
-    qreal tallest = 0;
+// How far each page of Configure, `dialog` in `prefs`, runs past its room:
+// its height whole less the page's, below 0 for a page that fits. A page
+// fits, with no vertical scroll bar, or scrolls by a row or more (one that
+// scrolled by 8 px hid its last line for nothing), and has the height it
+// said it needs while out of view.
+QList<qreal> checkConfigurePagesFitOrScroll(QObject *dialog, QQuickWindow *prefs, QQuickItem *stack,
+                                            const QString &at) {
+    QList<qreal> overflows;
+    const qreal row = qvariant_cast<QObject *>(dialog->property("uiPalette"))->property("rowHeight").toReal();
     for (int index = 0; index < 5; ++index) {
         // As measured out of view: by the page, or before it was made, by
         // its measure.
@@ -3915,35 +3921,61 @@ qreal checkEveryConfigurePageIsWhole(QObject *dialog, QQuickWindow *prefs, QQuic
         QQuickItem *page = configurePage(stack, index);
         [&] { QTRY_VERIFY(page != nullptr && page->isVisible() && !layoutPendingUnder(page)); }();
         if (QTest::currentTestFailed()) {
-            return 0;
-        }
-        const QString where = QStringLiteral("%1, page %2: %3 of %4 px, window %5")
-                                  .arg(at).arg(index).arg(page->property("contentHeight").toReal())
-                                  .arg(page->height()).arg(prefs->height());
-        if (page->property("contentHeight").toReal() > page->height() + 0.5) {
-            QTest::qFail(qPrintable(where), __FILE__, __LINE__);
-            return 0;
-        }
-        for (QQuickItem *child : page->childItems()) {
-            if (QString::fromLatin1(child->metaObject()->className()).contains(QStringLiteral("ScrollBar"))
-                && child->property("orientation").toInt() == Qt::Vertical && child->isVisible()
-                && child->property("size").toReal() < 1.0 - 1e-6) {
-                QTest::qFail(qPrintable(where + QStringLiteral(": scrolls")), __FILE__, __LINE__);
-                return 0;
-            }
+            return {};
         }
         // As measured while the page was out of view.
         const qreal whole = std::ceil(page->property("contentHeight").toReal()
                                       + page->property("topPadding").toReal()
                                       + page->property("bottomPadding").toReal());
+        const qreal overflow = whole - page->height();
+        const QString where = QStringLiteral("%1, page %2: %3 of %4 px, window %5")
+                                  .arg(at).arg(index).arg(whole).arg(page->height()).arg(prefs->height());
+        if (overflow > 0.5 && overflow < row - 0.5) {
+            QTest::qFail(qPrintable(QStringLiteral("%1: scrolls by %2 px, less than a %3 px row")
+                                        .arg(where).arg(overflow).arg(row)),
+                         __FILE__, __LINE__);
+            return {};
+        }
+        bool scrolls = false;
+        for (QQuickItem *child : page->childItems()) {
+            if (QString::fromLatin1(child->metaObject()->className()).contains(QStringLiteral("ScrollBar"))
+                && child->property("orientation").toInt() == Qt::Vertical && child->isVisible()
+                && child->property("size").toReal() < 1.0 - 1e-6) {
+                scrolls = true;
+            }
+        }
+        if (scrolls && overflow <= 0.5) {
+            QTest::qFail(qPrintable(where + QStringLiteral(": a scroll bar, with nothing to scroll")), __FILE__,
+                         __LINE__);
+            return {};
+        }
         if (qAbs(page->property("wholeHeight").toReal() - whole) > 0.5 || qAbs(measured - whole) > 0.5) {
             QTest::qFail(qPrintable(QStringLiteral("%1: measured %2 out of view, %3 in view, needs %4")
                                         .arg(where).arg(measured).arg(page->property("wholeHeight").toReal())
                                         .arg(whole)),
                          __FILE__, __LINE__);
+            return {};
+        }
+        overflows << overflow;
+    }
+    return overflows;
+}
+
+// Whether every page of Configure shows whole (checkConfigurePagesFitOrScroll).
+// Returns the tallest page's height, whole.
+qreal checkEveryConfigurePageIsWhole(QObject *dialog, QQuickWindow *prefs, QQuickItem *stack, const QString &at) {
+    const QList<qreal> overflows = checkConfigurePagesFitOrScroll(dialog, prefs, stack, at);
+    if (QTest::currentTestFailed()) {
+        return 0;
+    }
+    qreal tallest = 0;
+    for (int index = 0; index < overflows.size(); ++index) {
+        if (overflows[index] > 0.5) {
+            QTest::qFail(qPrintable(QStringLiteral("%1, page %2: scrolls by %3 px").arg(at).arg(index).arg(overflows[index])),
+                         __FILE__, __LINE__);
             return 0;
         }
-        tallest = std::max(tallest, whole);
+        tallest = std::max(tallest, stack->height() + overflows[index]);
     }
     return tallest;
 }
@@ -3951,23 +3983,67 @@ qreal checkEveryConfigurePageIsWhole(QObject *dialog, QQuickWindow *prefs, QQuic
 } // namespace
 
 
-void UiDialogsTest::configureOpensTallEnoughForItsTallestPage_data() {
+void UiDialogsTest::configureOpensAtASizeItsPagesUse_data() {
     QTest::addColumn<int>("pointSize");
     QTest::addColumn<int>("openOn");
-    for (const int pointSize : {10, 12}) {
-        for (const int openOn : {kLibraryPage, kPlaybackPage}) {
+    for (const int pointSize : {10, 12, 24}) {
+        for (const int openOn : {kGeneralPage, kVisualizationPage}) {
             QTest::addRow("%d pt, on page %d", pointSize, openOn) << pointSize << openOn;
         }
     }
 }
 
 // Configure opens as tall as its tallest page needs, whichever page it
-// opens on and whatever the font: every page shows whole, and the tallest
-// fills the room. The pages are laid out before the window first shows,
-// and each keeps its height while out of view (#585): the height once came
-// from Visualization's as measured with one font at 10 pt, and a page out
-// of view had none.
-void UiDialogsTest::configureOpensTallEnoughForItsTallestPage() {
+// opens on, up to a limit that no font passes: at 10 pt every page shows
+// whole, and the tallest fills the room; at 24 pt it opened as large as the
+// screen, 1964 by 1351 px of 2000 by 1400 with General's last setting
+// 780 px over the buttons, and now its longer pages scroll inside it. A
+// page fits, or scrolls by a row or more, and the buttons stay at the
+// window's foot. It stays wide enough for every page's labels beside its
+// fields. The pages are laid out before the window first shows, and each
+// keeps its height while out of view (#585): the height once came from
+// Visualization's as measured with one font at 10 pt, and a page out of
+// view had none.
+void UiDialogsTest::configureLeavesAPageTallerThanTheScreenARowToScroll_data() {
+    QTest::addColumn<QVariantList>("heights");
+    QTest::addColumn<qreal>("limit");
+    QTest::addColumn<qreal>("screenRoom");
+    QTest::addColumn<qreal>("expected");
+    // A 26 px row, as at 10 pt.
+    QTest::newRow("every page within the limit")
+        << QVariantList{260.0, 322.0, 292.0, 662.0, 68.0} << 810.0 << 2000.0 << 662.0;
+    QTest::newRow("a page past the limit by a row or more scrolls")
+        << QVariantList{300.0, 500.0, 900.0} << 800.0 << 2000.0 << 800.0;
+    QTest::newRow("a page just past the limit fits, where the screen has the room")
+        << QVariantList{300.0, 500.0, 820.0} << 800.0 << 1000.0 << 820.0;
+    QTest::newRow("a page just past the screen's room scrolls by a row")
+        << QVariantList{300.0, 500.0, 820.0} << 805.0 << 805.0 << 794.0;
+    QTest::newRow("and so does a shorter page that then would just miss")
+        << QVariantList{800.0, 820.0} << 805.0 << 805.0 << 774.0;
+}
+
+// A page that would scroll by less than a row fits instead, but not
+// where that makes the window taller than the screen, which then cuts it
+// back to the same near miss: there the pages' height leaves the page a
+// row to scroll.
+void UiDialogsTest::configureLeavesAPageTallerThanTheScreenARowToScroll() {
+    QFETCH(QVariantList, heights);
+    QFETCH(qreal, limit);
+    QFETCH(qreal, screenRoom);
+    QFETCH(qreal, expected);
+    DialogsWindow main;
+    QQuickWindow *window = main.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *dialog = object(window, QStringLiteral("preferencesDialog"));
+    QVERIFY(dialog != nullptr);
+    QVariant room;
+    QVERIFY(QMetaObject::invokeMethod(dialog, "pagesOpeningHeight", Q_RETURN_ARG(QVariant, room),
+        Q_ARG(QVariant, heights), Q_ARG(QVariant, limit), Q_ARG(QVariant, screenRoom),
+        Q_ARG(QVariant, 26.0)));
+    QCOMPARE(room.toReal(), expected);
+}
+
+void UiDialogsTest::configureOpensAtASizeItsPagesUse() {
     QFETCH(int, pointSize);
     QFETCH(int, openOn);
     const ScopedApplicationFont font(pointSize);
@@ -3977,15 +4053,66 @@ void UiDialogsTest::configureOpensTallEnoughForItsTallestPage() {
     QObject *dialog = openPreferences(window, openOn);
     QVERIFY(dialog != nullptr);
     QQuickWindow *prefs = windowOf(dialog);
+    const qreal heightLimit = dialog->property("openingHeightLimit").toReal();
+    const qreal widthLimit = dialog->property("openingWidthLimit").toReal();
+    // About 1120 by 810 px, at any font.
+    QCOMPARE(heightLimit, 18.0 * 45);
+    QCOMPARE(widthLimit, 18.0 * 62);
     // Within the 1000 px screen of the reviews.
     QVERIFY2(prefs->height() <= 1000 - 2 * 18 - 28, qPrintable(QString::number(prefs->height())));
     QQuickItem *stack = nullptr;
     QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
+    const QString at = QStringLiteral("%1 pt, %2 by %3").arg(pointSize).arg(prefs->width()).arg(prefs->height());
     const qreal room = stack->height();
-    const qreal tallest = checkEveryConfigurePageIsWhole(dialog, prefs, stack, QStringLiteral("%1 pt").arg(pointSize));
+    const qreal limit = dialog->property("pagesHeightLimit").toReal();
+    const QList<qreal> overflows = checkConfigurePagesFitOrScroll(dialog, prefs, stack, at);
     QVERIFY(!QTest::currentTestFailed());
-    // No taller than the tallest page needs.
-    QVERIFY2(tallest >= room - 0.5, qPrintable(QStringLiteral("%1 of %2").arg(tallest).arg(room)));
+    qreal tallest = 0;
+    bool oneFillsTheRoom = false;
+    for (const qreal overflow : overflows) {
+        tallest = std::max(tallest, room + overflow);
+        oneFillsTheRoom = oneFillsTheRoom || qAbs(overflow) <= 0.5;
+    }
+    // As tall as the tallest page, up to the limit; past it only for a
+    // page that would have scrolled by less than a row, which then fits
+    // exactly.
+    QVERIFY2(room >= std::min(tallest, limit) - 0.5, qPrintable(at));
+    QVERIFY2(room <= tallest + 0.5, qPrintable(at));
+    QVERIFY2(room <= limit + 0.5 || oneFillsTheRoom, qPrintable(at));
+    // The buttons at the window's foot, under the pages.
+    const QRectF footer = sceneRect(qvariant_cast<QQuickItem *>(dialog->property("footer")));
+    QCOMPARE(footer.bottom(), qreal(prefs->height()));
+    QCOMPARE(sceneRect(stack).bottom(), footer.top());
+    // No wider than the limit, unless the labels beside the fields, with
+    // the help texts set a sentence a line whole, need it, on every page.
+    QVERIFY2(prefs->width() <= std::max(widthLimit, std::ceil(dialog->property("pageListWidth").toReal() + 1
+                                                                + stack->property("preferredWidth").toReal())) + 0.5,
+             qPrintable(at));
+    for (int index = 0; index < 5; ++index) {
+        QQuickItem *page = configurePage(stack, index);
+        QVERIFY2(evaluate(page, QStringLiteral("measures.wideMode")).toBool(),
+                 qPrintable(QStringLiteral("%1, page %2").arg(at).arg(index)));
+    }
+    if (pointSize == 10) {
+        // Every page whole: the tallest needs no more than the limit.
+        for (const qreal overflow : overflows) {
+            QVERIFY2(overflow <= 0.5, qPrintable(at));
+        }
+    }
+    if (pointSize == 24) {
+        // Within the limit; General, Library, Playback and Last.fm whole,
+        // the tallest page, Visualization, scrolling.
+        QVERIFY2(prefs->height() <= heightLimit, qPrintable(at));
+        // As wide as that needs, which is less than the 49 grid units
+        // scaled with the font that it opened at, as wide as the screen.
+        QCOMPARE(prefs->width(), qCeil(dialog->property("pageListWidth").toReal() + 1
+                                       + stack->property("preferredWidth").toReal()));
+        QVERIFY2(prefs->width() < 0.8 * 49 * 18 * 2.4, qPrintable(at));
+        for (const int index : {kGeneralPage, kLibraryPage, kPlaybackPage, kLastFmPage}) {
+            QVERIFY2(overflows.value(index) <= 0.5, qPrintable(QStringLiteral("%1, page %2").arg(at).arg(index)));
+        }
+        QVERIFY2(overflows.value(kVisualizationPage) > 0.5, qPrintable(at));
+    }
     QVERIFY(reject(dialog));
 }
 
@@ -4032,7 +4159,8 @@ QStringList formRowsOf(QObject *owner) {
 // A page's sizes as Configure reads them: its own, or its measure's.
 QList<qreal> configurePageSizes(QQuickItem *slotOrPage) {
     return {slotOrPage->property("wholeHeight").toReal(), slotOrPage->property("wideWidth").toReal(),
-            slotOrPage->property("minimumWidth").toReal(), slotOrPage->property("labelWidth").toReal()};
+            slotOrPage->property("minimumWidth").toReal(), slotOrPage->property("labelWidth").toReal(),
+            slotOrPage->property("preferredWidth").toReal()};
 }
 
 // Shows every page of Configure, `dialog` in `prefs`, in turn, and checks
@@ -12108,14 +12236,15 @@ void UiDialogsTest::configureWidthsFollowTheFont() {
     }
 }
 
-// At 24 pt on the reviews' 2000 × 1400 screen, Configure's Visualization
-// page says its help in as few lines as that allows: the crosshair's takes
-// one, and names where a right-click seeks ("that point" had nothing to
-// refer to), and Default zoom, the last setting, shows at least most of its row
-// without a scroll (that help took two, and in Breeze the row was 58 px
-// under the page's foot, 14 px now; 31 px and none in the tests' style).
-// The window keeps its size rules.
-void UiDialogsTest::configureVisualizationFitsTheReviewScreenAt24pt() {
+// At 24 pt on the reviews' 2000 × 1400 screen, Configure opens within its
+// limit, not as large as the screen (1964 by 1351 px, with General's last
+// setting 780 px over the buttons), as wide as its pages need for their
+// labels beside their fields and Playback's help a sentence a line. Its
+// tallest page, Visualization, scrolls by more than a row (in Breeze its
+// last setting was once 58 px under the page's foot, and then 14 px), and
+// Tab scrolls each setting into view, the last one too. Its help says
+// where a right-click seeks ("that point" had nothing to refer to).
+void UiDialogsTest::configureOpensWithinItsLimitOnTheReviewScreenAt24pt() {
     QScreen *review = nullptr;
     for (QScreen *screen : QGuiApplication::screens()) {
         if (screen->name() == QLatin1String("Review")) {
@@ -12145,11 +12274,13 @@ void UiDialogsTest::configureVisualizationFitsTheReviewScreenAt24pt() {
     QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
     QQuickItem *page = configurePage(stack, kVisualizationPage);
     QTRY_VERIFY(page->isVisible() && !layoutPendingUnder(page));
-    // Its size rules: as wide as the room the screen leaves, a grid unit
-    // at each edge, and as tall as its tallest page wants within it.
-    QCOMPARE(prefs->width(), qCeil(review->geometry().width() - 2 * gridUnit));
-    QCOMPARE(prefs->height(), qCeil(std::min(dialog->property("defaultHeight").toReal(),
-                                             review->geometry().height() - 2 * gridUnit)));
+    // Within its limit, well inside the screen's room, and as wide as its
+    // pages need.
+    const QString size = QStringLiteral("%1 by %2").arg(prefs->width()).arg(prefs->height());
+    QVERIFY2(prefs->height() <= dialog->property("openingHeightLimit").toReal(), qPrintable(size));
+    QVERIFY2(prefs->width() < review->geometry().width() - 2 * gridUnit - 300, qPrintable(size));
+    QCOMPARE(prefs->width(), qCeil(dialog->property("pageListWidth").toReal() + 1
+                                   + stack->property("preferredWidth").toReal()));
 
     QQuickItem *crosshair = visibleNamed(prefs, QStringLiteral("crosshairHelp"));
     QQuickItem *crosshairLabel =
@@ -12157,14 +12288,32 @@ void UiDialogsTest::configureVisualizationFitsTheReviewScreenAt24pt() {
     QVERIFY(crosshairLabel != nullptr);
     QCOMPARE(crosshairLabel->property("text").toString(),
              QStringLiteral("In centered mode, a right-click seeks to the crosshair."));
-    QVERIFY2(crosshairLabel->property("lineCount").toInt() == 1, qPrintable(describeItem(crosshairLabel)));
 
+    // Scrolls by more than a row, from its top.
+    const qreal row = paletteOf(main.window)->property("rowHeight").toReal();
+    auto *flickable = qvariant_cast<QQuickItem *>(page->property("contentItem"));
+    QVERIFY(flickable != nullptr);
+    const qreal scroll = flickable->property("contentHeight").toReal() - flickable->height();
+    QVERIFY2(scroll >= row, qPrintable(QStringLiteral("the page scrolls %1 px").arg(scroll)));
+    QCOMPARE(flickable->property("contentY").toReal(), 0.0);
+    // Tab from the page list reaches the last setting and scrolls it into
+    // view, whole, above the buttons; Shift+Tab back to the first scrolls
+    // back up.
+    QQuickItem *list = visibleNamed(prefs, QStringLiteral("preferencesPageList"));
     QQuickItem *stretch = visibleNamed(prefs, QStringLiteral("stretchShortTracksCheckBox"));
-    QVERIFY(stretch != nullptr);
-    const qreal scroll = page->property("contentHeight").toReal() - page->height();
-    const QString where = QStringLiteral("the page scrolls %1 px to %2 in %3").arg(scroll)
-        .arg(describeItem(stretch), describeRect(sceneRect(page)));
-    QVERIFY2(scroll < stretch->height() / 2, qPrintable(where));
+    QQuickItem *first = visibleNamed(prefs, QStringLiteral("spectrogramViewComboBox"));
+    QVERIFY(list != nullptr && stretch != nullptr && first != nullptr);
+    const auto inView = [&](QQuickItem *item) {
+        return within(sceneRect(item), sceneRect(page));
+    };
+    QVERIFY(!inView(stretch));
+    list->forceActiveFocus(Qt::TabFocusReason);
+    QVERIFY(tabTo(prefs, stretch));
+    QTRY_VERIFY2(inView(stretch), qPrintable(describeItem(stretch) + QStringLiteral(" in ")
+                                             + describeRect(sceneRect(page))));
+    QVERIFY(flickable->property("contentY").toReal() > 0);
+    QVERIFY(tabTo(prefs, first, 60, Qt::ShiftModifier));
+    QTRY_VERIFY2(inView(first), qPrintable(describeItem(first)));
     QVERIFY(reject(dialog));
 }
 
@@ -12444,6 +12593,15 @@ void UiDialogsTest::configureHelpStartsAtItsBoxsText() {
             indicator->setOpacity(0);
             prefs->contentItem()->forceActiveFocus();
             QTRY_VERIFY2(!layoutPendingUnder(page), qPrintable(where));
+            // A page longer than the window, as Visualization at 24 pt,
+            // scrolled to the box and its help.
+            auto *flickable = qvariant_cast<QQuickItem *>(page->property("contentItem"));
+            auto *content = flickable != nullptr ? qvariant_cast<QQuickItem *>(flickable->property("contentItem")) : nullptr;
+            QVERIFY2(content != nullptr, qPrintable(where));
+            const qreal end = std::max(0.0, flickable->property("contentHeight").toReal() - flickable->height());
+            QVERIFY(flickable->setProperty(
+                "contentY", std::clamp(control->mapToItem(content, QPointF(0, 0)).y() - 8.0, 0.0, end)));
+            QTRY_VERIFY2(within(sceneRect(help), sceneRect(page)), qPrintable(where));
             const QImage shown = prefs->grabWindow();
             const int boxX = drawnEdge(shown, sceneRect(text), ground, mirrored);
             const int helpX = drawnEdge(shown, sceneRect(help), ground, mirrored);

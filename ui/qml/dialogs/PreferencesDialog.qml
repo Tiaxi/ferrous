@@ -188,18 +188,69 @@ Components.DialogWindow {
         font: root.uiPalette.baseFont
     }
 
+    // How large Configure opens, whatever the font: 62 by 45 of Kirigami's
+    // grid units, which do not follow it, about 1120 by 810 px. A larger
+    // font makes the window larger up to there; past it, the window is only
+    // as wide as its pages need, and its longer pages scroll: at 24 pt it
+    // opened as large as the screen, for its tallest page, with most of the
+    // shorter pages' room empty.
+    readonly property real openingWidthLimit: Kirigami.Units.gridUnit * 62
+    readonly property real openingHeightLimit: Kirigami.Units.gridUnit * 45
+    // The pages' height within that, and within the screen, under the
+    // buttons.
+    readonly property real pagesHeightLimit: Math.min(root.openingHeightLimit, root._roomHeight)
+        - preferencesFooter.implicitHeight
+
+    // The pages' height as Configure opens, from each page's whole height:
+    // the tallest page's, up to the limit, past which a page scrolls. A
+    // page that would scroll by less than a row has its whole height
+    // instead, where the screen has the room: one that scrolled by 8 px hid
+    // its last line for nothing. Where the screen hasn't, the pages' height
+    // leaves it a row to scroll. Each page fits, or scrolls by a row or
+    // more.
+    function pagesOpeningHeight(heights, limit, screenRoom, rowHeight) {
+        const sorted = heights.slice().sort(function(a, b) { return a - b })
+        const nearMiss = function(height, room) { return height > room && height < room + rowHeight }
+        let room = Math.min(sorted[sorted.length - 1], limit)
+        for (let i = 0; i < sorted.length; ++i) {
+            if (!nearMiss(sorted[i], room)) {
+                continue
+            }
+            if (sorted[i] <= screenRoom) {
+                room = sorted[i]
+                continue
+            }
+            // Shorter, for this page and then each shorter one.
+            room = sorted[i] - rowHeight
+            for (let j = i - 1; j >= 0; --j) {
+                if (nearMiss(sorted[j], room)) {
+                    room = sorted[j] - rowHeight
+                }
+            }
+            break
+        }
+        return Math.max(0, room)
+    }
+
     // 49 grid units wide, or the page list and 39 of them for the pages
-    // when the list is wider, scaled with the font, or wider for every
-    // page's wide layout. As tall as its tallest page laid out at that
-    // width, whichever page it opens on, with the buttons under it: every
-    // page keeps its height while out of view (#585), and the pages are
-    // laid out before the window first shows. A larger font makes the
-    // window larger, within the screen; it lays its pages out for the room
-    // it has, and the user may make it larger.
-    defaultWidth: Math.max(root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 49), root.pageListWidth + 1
-        + Math.max(root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 39),
-            pagesLoader.item ? pagesLoader.item.wideWidth : 0))
-    defaultHeight: Math.ceil(preferencesContent.implicitHeight + preferencesFooter.implicitHeight)
+    // when the list is wider, scaled with the font, up to the limit above;
+    // or wider for every page's wide layout, with its help texts set a
+    // sentence a line whole (pagesStack's preferredWidth): the labels stay
+    // beside the fields, on every page, at one place.
+    // As tall as its tallest page laid out at that width, whichever page it
+    // opens on, up to the limit, with the buttons under it (pagesStack's
+    // openingHeight): every page keeps its height while out of view (#585),
+    // and the pages are laid out before the window first shows. The window
+    // lays its pages out for the room it has, and the user may make it
+    // larger.
+    defaultWidth: Math.max(
+        Math.min(Math.max(root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 49),
+                root.pageListWidth + 1 + root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 39)),
+            root.openingWidthLimit),
+        root.pageListWidth + 1 + (pagesLoader.item ? pagesLoader.item.preferredWidth : 0))
+    defaultHeight: Math.ceil(Math.max(pageListPane.implicitHeight,
+            pagesLoader.item ? pagesLoader.item.openingHeight : 0)
+        + preferencesFooter.implicitHeight)
     sizesToLaidOutContent: true
     // The page list, and a page with room for its widest control.
     minimumWidth: Math.ceil(root.pageListWidth + 1 + Math.max(Kirigami.Units.gridUnit * 20,
@@ -325,6 +376,7 @@ Components.DialogWindow {
         // The page list: Tab reaches it, and the arrow keys move between
         // the pages.
         Rectangle {
+            id: pageListPane
             Layout.preferredWidth: root.pageListWidth
             Layout.fillHeight: true
             implicitHeight: pageList.anchors.topMargin + pageList.contentHeight
@@ -442,11 +494,18 @@ Components.DialogWindow {
                     readonly property var pageSlots: [generalSlot, librarySlot, playbackSlot,
                         visualizationSlot, lastFmSlot]
                     // The width that fits every page, and the width for
-                    // every page's wide layout.
+                    // every page's wide layout, with the help texts set a
+                    // sentence a line whole.
                     readonly property real minimumWidth: pagesStack.widest("minimumWidth")
-                    readonly property real wideWidth: pagesStack.widest("wideWidth")
+                    readonly property real preferredWidth: pagesStack.widest("preferredWidth")
                     // The tallest page, whole.
                     implicitHeight: pagesStack.widest("wholeHeight")
+                    // The pages' height as Configure opens; see
+                    // pagesOpeningHeight().
+                    readonly property real openingHeight: root.pagesOpeningHeight(
+                        pagesStack.pageSlots.map(function(slot) { return slot.wholeHeight }),
+                        root.pagesHeightLimit, root._roomHeight - preferencesFooter.implicitHeight,
+                        root.uiPalette.rowHeight)
                     // The labels' column of every page: the widest label of
                     // them all, up to a limit that grows with the font,
                     // past which a page with a longer one has a wider
