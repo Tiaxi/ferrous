@@ -1348,6 +1348,25 @@ void UiDialogsTest::propertiesSumsUpEachKindOfSet() {
              QStringLiteral("/fixture/music/A/One/x.flac"));
     QVERIFY(closeProperties(main));
 
+    // An album none of whose files could be read, as the backend sends it,
+    // with no formats: no Files heading over nothing, but the files it
+    // could not read (#931).
+    QByteArray noneRead = totals;
+    noneRead.replace("\"trackCount\":3", "\"trackCount\":2")
+        .replace(R"j("unreadable":[],"unreadableCount":0)j",
+                 R"j("unreadable":[{"path":"/fixture/music/A/One/x.flac","reason":"unreadable","detail":"bad"},)j"
+                 R"j({"path":"/fixture/music/A/One/y.flac","reason":"missing","detail":""}],"unreadableCount":2)j");
+    answerProperties(main, QByteArrayLiteral(R"j({"kind":"set",)j") + noneRead
+                               + QByteArrayLiteral(R"j(,"formats":[],"tracksWithAlbumGain":0,"roots":[]})j"));
+    QVERIFY((dialog = openProperties(main, request(QStringLiteral("album"), QStringLiteral("One"), 1))) != nullptr);
+    QCOMPARE(sectionIds(dialog), (QStringList{QStringLiteral("contents"), QStringLiteral("totals"),
+                                              QStringLiteral("unreadable")}));
+    QCOMPARE(rowValues(dialog, QStringLiteral("unreadable"), QStringLiteral("unreadable")),
+             (QStringList{QStringLiteral("/fixture/music/A/One/x.flac"), QStringLiteral("/fixture/music/A/One/y.flac")}));
+    QTRY_VERIFY(visibleNamed(windowOf(dialog), QStringLiteral("propertiesSection_unreadable")) != nullptr);
+    QVERIFY(visibleNamed(windowOf(dialog), QStringLiteral("propertiesSection_formats")) == nullptr);
+    QVERIFY(closeProperties(main));
+
     // One format, whose tracks are the album's, which Tracks counts; and
     // the album gain's count, of none, of all and of some.
     for (const auto &[gained, expected] : {std::pair{0, QStringLiteral("0 of 3 tracks tagged")},
