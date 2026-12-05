@@ -77,6 +77,7 @@ private slots:
     void spectrogramScaleTickIsDrawnOnTheLabelsOuterSide_data();
     void spectrogramScaleTickIsDrawnOnTheLabelsOuterSide();
     void spectrogramScaleReadsOverHotData();
+    void spectrogramShortLanesKeepTheirFrequencyLabels();
     void spectrogramGridOverlayGeneratesWhenEnabled();
     void spectrogramAtRestDrawsItsScaleFaintly_data();
     void spectrogramAtRestDrawsItsScaleFaintly();
@@ -4441,6 +4442,90 @@ void SpectrogramSmokeTest::spectrogramRollingViewFillsUpToThePlayhead() {
     QVERIFY(filled(3, 999, 999));
     QVERIFY(!filled(0, 499, 499));
     QVERIFY(!filled(0, 999, 1'200));
+}
+
+// A lane too short for any frequency label clear of the usual 34 px band
+// at its top, as each of 5.1's six lanes in the main window (some 70 px),
+// showed none at all. It keeps clear of only what is at its top: the
+// corner's controls where they reach into it, the time scale along the
+// first lane's top, or else 2 px of its edge; its top and middle labels
+// then show, apart and inside it. A lane with a label in the usual band's
+// room keeps the usual band.
+void SpectrogramSmokeTest::spectrogramShortLanesKeepTheirFrequencyLabels() {
+    SpectrogramItem item;
+    item.setSampleRateHz(48000);
+    item.setGridEnabled(true);
+    const int bins = 4097;
+    item.feedPrecomputedChunk(QByteArray(bins * 100, '\x80'), bins, 0, 100, 0, 1000, 48000, 1024,
+                              false, true, 1, false);
+    const auto labelsAt = [&item](int height) {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.m_binsPerColumn = item.m_precomputedBinsPerColumn;
+        item.ensureMapping(height);
+        item.updateFreqGridOverlayLocked(400, height);
+        QList<QRectF> rects;
+        for (const SpectrogramOverlayImage &image : item.m_freqGrid.images) {
+            rects.push_back(image.rect);
+        }
+        std::sort(rects.begin(), rects.end(), [](const QRectF &a, const QRectF &b) { return a.top() < b.top(); });
+        return rects;
+    };
+    const auto apartAndInside = [](const QList<QRectF> &rects, int height, double top) {
+        for (qsizetype i = 0; i < rects.size(); ++i) {
+            if (rects.at(i).top() < top || rects.at(i).bottom() > height) {
+                return false;
+            }
+            if (i > 0 && rects.at(i).top() < rects.at(i - 1).bottom()) {
+                return false;
+            }
+        }
+        return true;
+    };
+    for (const int height : {56, 64, 70, 71, 80}) {
+        // Nothing at its top: a label, and at 70 or 71 px (5.1's at
+        // 1600 x 1000) two, the top one near its edge.
+        item.setReservedCorner(QSizeF());
+        const QList<QRectF> bare = labelsAt(height);
+        QVERIFY2(bare.size() >= (height == 70 || height == 71 ? 2 : 1),
+                 qPrintable(QStringLiteral("%1 px: %2 labels").arg(height).arg(bare.size())));
+        QVERIFY2(apartAndInside(bare, height, 2.0), qPrintable(QString::number(height)));
+        QVERIFY2(bare.size() < 2 || bare.first().top() < 34.0, qPrintable(QString::number(height)));
+        // The corner's controls reaching into it: clear of them by 2 px.
+        item.setReservedCorner(QSizeF(60, 20));
+        QVERIFY(apartAndInside(labelsAt(height), height, 22.0));
+        QVERIFY(!labelsAt(height).isEmpty());
+        // The main window's mode switch, in the first lane, as tall as half
+        // the 5.1 lane: a label under it still.
+        if (height >= 70) {
+            item.setReservedCorner(QSizeF(70, 38));
+            // On either scale: on the log one that half holds only the low
+            // frequencies.
+            for (const bool log : {false, true}) {
+                item.setLogScale(log);
+                const QList<QRectF> cornered = labelsAt(height);
+                const QString what = QStringLiteral("%1 px%2").arg(height).arg(log ? QStringLiteral(", log") : QString());
+                QVERIFY2(!cornered.isEmpty(), qPrintable(what));
+                QVERIFY2(apartAndInside(cornered, height, 40.0), qPrintable(what));
+            }
+            item.setLogScale(false);
+        }
+        item.setReservedCorner(QSizeF());
+        // The first lane, with the time scale along its top: under its
+        // labels, from when the scale shows.
+        labelsAt(height);
+        item.setShowTimeLabels(true);
+        QVERIFY(item.m_freqGridDirty);
+        const QList<QRectF> timed = labelsAt(height);
+        QVERIFY2(!timed.isEmpty() && apartAndInside(timed, height, 5.0 + 16.0),
+                 qPrintable(QString::number(height)));
+        item.setShowTimeLabels(false);
+    }
+    // A taller lane, which has a label below the usual band: the band.
+    for (const int height : {120, 200}) {
+        const QList<QRectF> rects = labelsAt(height);
+        QVERIFY(!rects.isEmpty());
+        QVERIFY2(rects.first().top() >= 34.0, qPrintable(QString::number(height)));
+    }
 }
 
 void SpectrogramSmokeTest::spectrogramGridOverlayGeneratesWhenEnabled() {

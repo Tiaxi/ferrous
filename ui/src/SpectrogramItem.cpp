@@ -1688,12 +1688,14 @@ struct FrequencyScaleTick {
 // The frequency scale's ticks in a lane `width` x `height` device pixels,
 // `scale` to a logical one, whose rows show `rowBins` (frequencyRowBins):
 // round numbers of kilohertz, one to a label, each label `labelGap` from
-// the lane's right edge and centred on its tick, in text at `textScale`.
-// Labels closer to the lane's top than `topClearance` logical pixels are
-// left out, ticks and all.
+// the lane's right edge and centred on its tick, in text at `textScale`,
+// at least `labelSpacing` logical pixels apart, every `interval` Hz (0: the
+// round step that keeps them that far apart). Labels closer to the lane's
+// top than `topClearance` logical pixels are left out, ticks and all.
 QVector<FrequencyScaleTick> frequencyScaleTicks(
     const std::vector<int> &rowBins, int bins, double binHz,
-    int width, int height, double scale, int topClearance, int labelGap, double textScale) {
+    int width, int height, double scale, int topClearance, int labelGap, double textScale,
+    int labelSpacing = 12, double interval = 0.0) {
     QVector<FrequencyScaleTick> ticks;
     if (width <= 0 || height <= 0 || bins <= 1 || binHz <= 0.0
         || static_cast<int>(rowBins.size()) != height) {
@@ -1702,7 +1704,7 @@ QVector<FrequencyScaleTick> frequencyScaleTicks(
     const int logicalWidth = std::max(1, static_cast<int>(std::floor(width / scale + 1e-6)));
     const int logicalHeight = std::max(1, static_cast<int>(std::floor(height / scale + 1e-6)));
     // A label's height and 12 px: 5 kHz apart in a lane of about 125 px.
-    const int minPixelSpacing = scaleLabelSize(QStringLiteral("0"), textScale).height() + 12;
+    const int minPixelSpacing = scaleLabelSize(QStringLiteral("0"), textScale).height() + labelSpacing;
 
     // Nyquist, or with the frequency cap, the cap.
     const double topHz = static_cast<double>(bins - 1) * binHz;
@@ -1713,7 +1715,7 @@ QVector<FrequencyScaleTick> frequencyScaleTicks(
         50, 100, 200, 500, 1000, 5000, 10000, 20000
     };
     const double hzPerPixel = topHz / static_cast<double>(logicalHeight);
-    const double freqInterval = selectGridInterval(
+    const double freqInterval = interval > 0.0 ? interval : selectGridInterval(
         kFreqCandidates,
         static_cast<int>(std::size(kFreqCandidates)),
         hzPerPixel,
@@ -3664,6 +3666,8 @@ void SpectrogramItem::setShowTimeLabels(bool value) {
         QMutexLocker lock(&m_stateMutex);
         m_showTimeLabels = value;
         m_timeGridDirty = true;
+        // A short lane's frequency labels keep clear of the time scale's.
+        m_freqGridDirty = true;
         m_crosshairDirty = true;
     }
     emit showTimeLabelsChanged();
@@ -8243,9 +8247,30 @@ void SpectrogramItem::updateFreqGridOverlayLocked(int width, int height) {
     // Each tick cased in the labels' outline, so it reads over hot data as
     // they do (bare, it vanished into a bright broadband field, H29).
     m_freqGrid.casing = devicePixels(kScaleLabelOutline, scale);
-    for (const FrequencyScaleTick &tick : frequencyScaleTicks(
-             m_iToBin, m_binsPerColumn, binHzLocked(), width, height, scale,
-             frequencyScaleTopClearanceLocked(), labelGap, m_textScale)) {
+    QVector<FrequencyScaleTick> ticks = frequencyScaleTicks(
+        m_iToBin, m_binsPerColumn, binHzLocked(), width, height, scale,
+        frequencyScaleTopClearanceLocked(), labelGap, m_textScale);
+    // A lane too short for any label clear of the usual band at its top,
+    // as each of 5.1's six in the main window (some 70 px), keeps clear of
+    // only what is there, the corner's controls where they reach into it or
+    // else its edge, by 2 px, and its labels need only be 4 px apart. Its top and
+    // middle labels then show where they fit (with none, no lane had a
+    // frequency to read). Under the corner's controls, which leave such a
+    // lane only its lower half, finer round steps where its own step finds
+    // none: on the log scale that half holds only the low frequencies.
+    if (ticks.isEmpty()) {
+        constexpr int kShortLaneLabelSpacing = 4;
+        for (const double interval : {0.0, 5000.0, 1000.0, 500.0, 100.0}) {
+            ticks = frequencyScaleTicks(
+                m_iToBin, m_binsPerColumn, binHzLocked(), width, height, scale,
+                frequencyScaleShortLaneTopClearanceLocked(), labelGap, m_textScale, kShortLaneLabelSpacing,
+                interval);
+            if (!ticks.isEmpty()) {
+                break;
+            }
+        }
+    }
+    for (const FrequencyScaleTick &tick : std::as_const(ticks)) {
         m_freqScaleWidth = std::max(m_freqScaleWidth, labelGap + static_cast<int>(tick.labelRect.width()));
         m_freqGrid.lines.push_back(
             QRect(std::max(0, tickEnd - tickWidth), tick.pixelY, std::min(tickWidth, tickEnd), lineWidth));
@@ -8261,6 +8286,21 @@ int SpectrogramItem::frequencyScaleTopClearanceLocked() const {
     // corner when they reach further down, as below a viewer's title strip.
     constexpr int kTopClearance = 34;
     return std::max(kTopClearance, static_cast<int>(std::ceil(m_reservedCorner.height())) + 2);
+}
+
+int SpectrogramItem::frequencyScaleShortLaneTopClearanceLocked() const {
+    // 2 px from the lane's top edge, as from the corner's controls where
+    // they reach into the lane, and 2 px under the time scale's labels
+    // where it runs along the lane's top (5 px under its edge).
+    constexpr int kEdgeClearance = 2;
+    int clearance = kEdgeClearance;
+    if (m_reservedCorner.height() > 0.0) {
+        clearance = std::max(clearance, static_cast<int>(std::ceil(m_reservedCorner.height())) + 2);
+    }
+    if (m_showTimeLabels) {
+        clearance = std::max(clearance, 5 + scaleLabelSize(QStringLiteral("0:00"), m_textScale).height() + 2);
+    }
+    return clearance;
 }
 
 int SpectrogramItem::frequencyScaleLabelGapLocked() const {

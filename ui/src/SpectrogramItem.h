@@ -1164,6 +1164,7 @@ private:
     // How far below the lane's top the frequency scale's labels start, in
     // logical pixels.
     int frequencyScaleTopClearanceLocked() const;
+    int frequencyScaleShortLaneTopClearanceLocked() const;
     // The logical pixels from the plot's right edge to a frequency label's
     // end: its tick's 4 px and the gap, past scaleEdgeClearance.
     int frequencyScaleLabelGapLocked() const;
