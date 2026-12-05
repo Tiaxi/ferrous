@@ -609,9 +609,36 @@ ToolBar {
             }
         ]
     }
-    // Whether a box of the lane, shown and not on its way out, reaches a
-    // menu title.
-    readonly property bool laneBackdropHeld: seekTimeBox.wanted && root.reachesMenuTitle(seekTimeBox.background)
+    // Whether the time box, shown and not on its way out, reaches a menu
+    // title, or did so earlier in the gesture that still moves the seek
+    // bar: a scrub keeps the titles hidden from where the box first met
+    // them to its end (as the box crossed the last title, the titles faded
+    // back in, and out again on its way back, which drew the eye from the
+    // playhead). A hover keeps them hidden only while the box reaches them.
+    readonly property bool laneBackdropHeld: seekTimeBox.wanted
+        && (root.seekBoxReachesMenuTitle || root.gestureHoldsBackdrop)
+    readonly property bool seekBoxReachesMenuTitle: seekTimeBox.wanted
+        && root.reachesMenuTitle(seekTimeBox.background)
+    // Whether the box, where a gesture places it, over the playhead, reaches
+    // a title: from the playhead rather than the box as drawn, which at a
+    // gesture's start can still be over the hovering pointer.
+    readonly property bool gestureBoxReachesMenuTitle: seekSlider.adjusting
+        && root.rectReachesMenuTitle(seekSlider,
+            root.snapped(Math.max(0, Math.min(seekSlider.width - seekTimeBox.width,
+                seekSlider.playheadX + seekSlider.playheadLineWidth / 2 - seekTimeBox.width / 2))),
+            seekTimeBox.y, seekTimeBox.width, seekTimeBox.height)
+    // Whether the box has reached a title in the gesture that moves the bar
+    // now: set as it does, and cleared as the gesture ends.
+    property bool gestureHoldsBackdrop: false
+    function followGestureBackdrop() {
+        root.gestureHoldsBackdrop = seekSlider.adjusting
+            && (root.gestureHoldsBackdrop || root.gestureBoxReachesMenuTitle)
+    }
+    onGestureBoxReachesMenuTitleChanged: root.followGestureBackdrop()
+    Connections {
+        target: seekSlider
+        function onAdjustingChanged() { root.followGestureBackdrop() }
+    }
     // How near the box a title goes under the backdrop.
     readonly property int laneBackdropReach: 4
     // What the menu bar paints under its titles: its background's colour,
@@ -638,17 +665,27 @@ ToolBar {
     // of a menu title. Mapped from the places of the box in its popup, of
     // the popup and of the titles, which a binding of it then follows.
     function reachesMenuTitle(box) {
-        const bar = root.windowMenuBar
         const popupItem = box.parent
-        if (!bar || !box.visible || !popupItem || !popupItem.parent) {
+        if (!box.visible || !popupItem || !popupItem.parent) {
             return false
         }
-        const origin = popupItem.parent.mapToItem(bar, popupItem.x + box.x, popupItem.y + box.y)
+        return root.rectReachesMenuTitle(popupItem.parent, popupItem.x + box.x, popupItem.y + box.y,
+            box.width, box.height)
+    }
+    // Whether the rectangle at `x`, `y`, `width` by `height` in the
+    // coordinates of `item` covers or comes within laneBackdropReach of a
+    // menu title.
+    function rectReachesMenuTitle(item, x, y, width, height) {
+        const bar = root.windowMenuBar
+        if (!bar || !item) {
+            return false
+        }
+        const origin = item.mapToItem(bar, x, y)
         const reach = root.laneBackdropReach
         return root.menuTitles().some(title => {
             const at = title.parent.mapToItem(bar, title.x, title.y)
-            return at.x < origin.x + box.width + reach && at.x + title.width > origin.x - reach
-                && at.y < origin.y + box.height + reach && at.y + title.height > origin.y - reach
+            return at.x < origin.x + width + reach && at.x + title.width > origin.x - reach
+                && at.y < origin.y + height + reach && at.y + title.height > origin.y - reach
         })
     }
     // The menu bar's height across its titles, from the first one's left
