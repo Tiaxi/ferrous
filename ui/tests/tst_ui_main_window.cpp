@@ -9513,7 +9513,8 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
 
     // With a library folder, the first run is over: the library's quiet
     // line, and the queue's two-line hint, centred as the first-run
-    // message is, in its type: what is empty, then what fills it.
+    // message is, in its type: what is empty, then what fills it, for the
+    // pointer and the keyboard (it told of pointer gestures alone).
     bridge->setProperty("libraryRootCount", 1);
     QTRY_VERIFY(!message->isVisible());
     QQuickItem *queueEmptyMessage = named(window, "queueEmptyMessage");
@@ -9523,7 +9524,7 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QVERIFY(shown(queueEmptyExplanation));
     QCOMPARE(queueEmpty->property("text").toString(), QStringLiteral("The queue is empty"));
     QCOMPARE(queueEmptyExplanation->property("text").toString(),
-             QStringLiteral("Double-click music in the library to play it, or drag it here."));
+             QStringLiteral("Double-click music in the library or press Enter on it to play it, or drag it here."));
     QCOMPARE(queueEmpty->property("font").value<QFont>().weight(), QFont::DemiBold);
     QCOMPARE(queueEmpty->property("font").value<QFont>().pointSizeF(),
              title->property("font").value<QFont>().pointSizeF());

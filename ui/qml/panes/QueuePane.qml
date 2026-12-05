@@ -1790,8 +1790,10 @@ Rectangle {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
+                    // The keyboard's way too: Enter plays the library's
+                    // selection, as a double-click does.
                     text: I18n.i18nc("@info:placeholder",
-                        "Double-click music in the library to play it, or drag it here.")
+                        "Double-click music in the library or press Enter on it to play it, or drag it here.")
                     font: root.uiPalette.baseFont
                     color: root.uiPalette.textSecondary
                 }
