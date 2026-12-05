@@ -229,58 +229,51 @@ struct ReferenceMeter {
     std::size_t bins{0};
 };
 
-// The marks' gaps on a scale `scaleHeight` logical pixels tall: 2 px each,
-// centred on -6, -12 and -24 dB, or on -6 and -24 dB in a lane under
-// 64 px, as [foot, top) in logical pixels up the scale's foot.
-QList<std::pair<int, int>> markGaps(double scaleHeight) {
+// The marks on a scale `scaleHeight` logical pixels tall: -6, -12 and
+// -24 dB, or -6 and -24 dB in a lane under 64 px, each a 1 px tick in the
+// row its level is in, as {dB, row} in logical pixels up the scale's foot,
+// from the lowest up.
+QList<std::pair<double, int>> markRows(double scaleHeight) {
     const double laneHeight = scaleHeight + 10;
     QList<double> marks = laneHeight < 64 ? QList<double>{-24, -6} : QList<double>{-24, -12, -6};
-    QList<std::pair<int, int>> gaps;
+    QList<std::pair<double, int>> rows;
     for (const double db : marks) {
-        const int foot = int(std::lround(LevelMeterItem::meterPosition(db, scaleHeight) - 1));
-        gaps.push_back({foot, foot + 2});
+        rows.push_back({db, int(std::floor(LevelMeterItem::meterPosition(db, scaleHeight)))});
     }
-    return gaps;
+    return rows;
+}
+
+// How long a mark's tick is, from the column's edge in: -6 dB's 3 px, the
+// column's anchor, the others' 2 px.
+double markLength(double db) {
+    return db == -6.0 ? 3.0 : 2.0;
 }
 
 // Whether the row `row` device pixels up the scale, at `dpr` device pixels
 // to the logical one, is on one of the fill's rungs: 3 px of every 4 from
-// the scale's foot, and again from over each mark's gap, never in one.
-bool onRung(int row, double dpr, double scaleHeight) {
+// the scale's foot.
+bool onRung(int row, double dpr) {
     const int logical = int(std::floor((row + 0.5) / dpr));
-    int from = 0;
-    for (const auto &[foot, top] : markGaps(scaleHeight)) {
-        if (logical < foot) {
-            break;
-        }
-        if (logical < top) {
-            return false;
-        }
-        from = top;
-    }
-    return (logical - from) % 4 < 3;
+    return logical % 4 < 3;
 }
 
-// Whether the row is in a mark's gap, beside which its tick is, as tall.
-bool onMarkTick(int row, double dpr, double scaleHeight) {
+// The mark whose tick is in the row, if any: its length; 0 for none.
+double markTickAt(int row, double dpr, double scaleHeight) {
     const int logical = int(std::floor((row + 0.5) / dpr));
-    const QList<std::pair<int, int>> gaps = markGaps(scaleHeight);
-    return std::any_of(gaps.begin(), gaps.end(),
-                       [&](const auto &gap) { return logical >= gap.first && logical < gap.second; });
+    for (const auto &[db, markRow] : markRows(scaleHeight)) {
+        if (logical == markRow) {
+            return markLength(db);
+        }
+    }
+    return 0.0;
 }
 
 // The highest row at or under `row` that is on a rung.
-int rungAtOrUnder(int row, double dpr, double scaleHeight) {
-    while (row > 0 && !onRung(row, dpr, scaleHeight)) {
+int rungAtOrUnder(int row, double dpr) {
+    while (row > 0 && !onRung(row, dpr)) {
         --row;
     }
     return row;
-}
-
-// The colour the body draws at `row` of a full fill: on a rung, `fill`;
-// elsewhere, a mark's gap too, the trough.
-QColor ladderColor(int row, double dpr, double scaleHeight, const QColor &trough, const QColor &fill) {
-    return onRung(row, dpr, scaleHeight) ? fill : trough;
 }
 
 // A meter drawn offscreen at `dpr` device pixels to a logical one, through
@@ -734,11 +727,11 @@ void LevelMeterTest::meterAtRestShowsItsMarksAlone_data() {
 
 // At rest, with no track or stopped, each column is the trough with the
 // marks' ticks alone, -6, -12 and -24 dB (only -6 and -24 in a short lane),
-// each 4 x 2 px on the track's outer side, beside its gap, where it is while
-// playing, in the ticks' colour: no lamp, fill or peak tick (a blank trough
-// read as a scrollbar's). Stopped with a track, the unlit ladder is on the
-// body too, so the column is a meter's segments rather than a track. At 1x
-// and 2x; the levels it last read, here loud and clipping, show nothing.
+// each a 1 px tick in its column on the track's outer side, from the
+// column's edge in, -6 dB's longer, where it is while playing, in the ticks'
+// colour: no lamp, fill, unlit ladder or peak tick (a blank trough read as
+// a scrollbar's; an unlit ladder competed with the live level). At 1x and
+// 2x; the levels it last read, here loud and clipping, show nothing.
 void LevelMeterTest::meterAtRestShowsItsMarksAlone() {
     QFETCH(double, dpr);
     QFETCH(int, lanes);
@@ -748,14 +741,11 @@ void LevelMeterTest::meterAtRestShowsItsMarksAlone() {
     const QColor seam(0x20, 0x00, 0x00);
     const QColor trough(0x30, 0x00, 0x00);
     const QColor tick(0x90, 0x00, 0x00);
-    const QColor unlit(0xa0, 0x00, 0x00);
-    // Draws the meter, active or at rest, with the same levels, and with
-    // an unlit ladder or none.
-    const auto draw = [&](bool active, const QColor &unlitColor = Qt::transparent) {
+    // Draws the meter, active or at rest, with the same levels.
+    const auto draw = [&](bool active) {
         ScaledMeter meter(QSize(int(width), height), dpr);
         LevelMeterItem &item = meter.item;
         item.setActive(active);
-        item.setUnlitColor(unlitColor);
         item.setBackgroundColor(background);
         item.setSeamColor(seam);
         item.setTroughColor(trough);
@@ -777,8 +767,7 @@ void LevelMeterTest::meterAtRestShowsItsMarksAlone() {
     };
     const auto [restDrawn, rest] = draw(false);
     const auto [playingDrawn, playing] = draw(true);
-    const auto [stoppedDrawn, stopped] = draw(false, unlit);
-    QVERIFY(restDrawn && playingDrawn && stoppedDrawn);
+    QVERIFY(restDrawn && playingDrawn);
     QCOMPARE(rest.size(), QSize(int(width * dpr), int(height * dpr)));
     for (int lane = 0; lane < lanes; ++lane) {
         const auto [top, bottom] = LevelMeterItem::laneRows(lane, lanes, height);
@@ -787,33 +776,28 @@ void LevelMeterTest::meterAtRestShowsItsMarksAlone() {
         const int meterBottom = int(std::lround((bottom - LevelMeterItem::kInset) * dpr));
         const int scalePixels = int(std::lround(scaleHeight * dpr));
         int tickRows = 0;
+        int majorRows = 0;
         for (int y = meterTop; y < meterBottom; ++y) {
             // Rows up from the scale's foot.
             const int row = meterBottom - 1 - y;
-            const bool onTick = row < scalePixels && onMarkTick(row, dpr, scaleHeight);
-            tickRows += onTick ? 1 : 0;
+            const double length = row < scalePixels ? markTickAt(row, dpr, scaleHeight) : 0.0;
+            tickRows += length > 0 ? 1 : 0;
+            majorRows += length == 3.0 ? 1 : 0;
             for (int x = int(LevelMeterItem::kTrackLeft * dpr); x < rest.width(); ++x) {
                 const QString where = QStringLiteral("lane %1, row %2 (y %3), x %4").arg(lane).arg(row).arg(y).arg(x);
-                const bool ticked = onTick && x >= int(LevelMeterItem::kMarkLeft * dpr);
+                const bool ticked = length > 0 && x >= int((width - length) * dpr);
                 QVERIFY2(rest.pixelColor(x, y) == (ticked ? tick : trough),
                          qPrintable(where + QStringLiteral(": %1").arg(rest.pixelColor(x, y).name())));
                 // Where the ticks are while playing, the same.
                 if (ticked) {
                     QVERIFY2(playing.pixelColor(x, y) == tick, qPrintable(where + QStringLiteral(" playing")));
                 }
-                // Stopped with a track: the unlit ladder on the body.
-                const bool onBody = x >= int(LevelMeterItem::kBodyLeft * dpr)
-                    && x < int((LevelMeterItem::kBodyLeft + LevelMeterItem::kBodyWidth) * dpr);
-                const QColor stoppedWanted = ticked ? tick
-                    : onBody && row < scalePixels && onRung(row, dpr, scaleHeight) ? unlit
-                    : trough;
-                QVERIFY2(stopped.pixelColor(x, y) == stoppedWanted,
-                         qPrintable(where + QStringLiteral(" stopped: %1").arg(stopped.pixelColor(x, y).name())));
             }
         }
-        // Each mark's tick is as tall as its gap, 2 px.
-        QCOMPARE(tickRows, int(2 * markGaps(scaleHeight).size() * dpr));
-        QCOMPARE(markGaps(scaleHeight).size(), qsizetype(bottom - top < 64 ? 2 : 3));
+        // Each mark's tick is 1 px tall; -6 dB's is the one long one.
+        QCOMPARE(tickRows, int(markRows(scaleHeight).size() * dpr));
+        QCOMPARE(majorRows, int(dpr));
+        QCOMPARE(markRows(scaleHeight).size(), qsizetype(bottom - top < 64 ? 2 : 3));
     }
 }
 
@@ -880,17 +864,19 @@ void LevelMeterTest::sceneGraphDrawsAColumnPerLane() {
                 QCOMPARE(pixel(1.5, y), 0xb0);
             }
             // A rung of the fill, at -40 dB or just under it.
-            const double rung = meterBottom - rungAtOrUnder(int(meterBottom - at(-40)), 1.0, scaleHeight) - 0.5;
+            const double rung = meterBottom - rungAtOrUnder(int(meterBottom - at(-40)), 1.0) - 0.5;
             QCOMPARE(pixel(mid, at(-18)), 0x30);
             QCOMPARE(pixel(mid, rung), 0x40);
             QCOMPARE(pixel(mid, top + 4), lane == 0 ? 0x70 : 0x60);
             QCOMPARE(pixel(mid, top + 6.5), 0x80);
             // A meter, not a scrollbar: the 11 px track the lane's height,
             // x 2 to 13, and on it the 6 px body, x 3 to 9, the track
-            // showing 1 px either side of it, out to the column's right
-            // edge with no floor beside it.
+            // showing 1 px left of it and right of it the marks' column,
+            // x 10 to 13, out to the column's right edge with no floor
+            // beside it.
             for (const double y : {rung, top + 4}) {
                 QCOMPARE(pixel(frame, y), 0x30);
+                QCOMPARE(pixel(bodyEnd + 0.5, y), 0x30);
                 for (double x = marks; x < width; x += 1) {
                     QCOMPARE(pixel(x, y), 0x30);
                 }
@@ -908,23 +894,27 @@ void LevelMeterTest::sceneGraphDrawsAColumnPerLane() {
                     QCOMPARE(pixel(x, meterBottom - row - 0.5), row % 4 < 3 ? 0x40 : 0x30);
                 }
             }
-            // The marks' ticks on the track's outer 4 px, x 9 to 13, as
-            // tall as their gaps and beside them, above the fill too,
-            // whatever the plot's scale, and none on the body; no tick at
-            // -48 dB, where the ladder goes on.
-            for (const auto &[foot, gapTop] : markGaps(scaleHeight)) {
-                for (const double y : {meterBottom - gapTop + 0.5, meterBottom - foot - 0.5}) {
-                    for (double x = marks; x < width; x += 1) {
-                        QCOMPARE(pixel(x, y), 0x90);
-                    }
-                    QCOMPARE(pixel(bodyEnd - 0.5, y), 0x30);
-                    QCOMPARE(pixel(mid, y), 0x30);
+            // The marks' ticks in their column, 1 px each in the row of
+            // its level, from the column's edge in: -6 dB's 3 px, x 10 to
+            // 13, the others' 2 px; above the fill too, whatever the plot's
+            // scale, and none on the body, whose ladder runs on past them;
+            // no tick at -48 dB.
+            for (const auto &[db, markRow] : markRows(scaleHeight)) {
+                const double y = meterBottom - markRow - 0.5;
+                const double length = markLength(db);
+                for (double x = width - length + 0.5; x < width; x += 1) {
+                    QCOMPARE(pixel(x, y), 0x90);
                 }
-                QCOMPARE(pixel(marks + 1.5, meterBottom - gapTop - 0.5), 0x30);
-                QCOMPARE(pixel(marks + 1.5, meterBottom - foot + 0.5), 0x30);
+                QCOMPARE(pixel(width - length - 0.5, y), 0x30);
+                QCOMPARE(pixel(width - 0.5, y - 1), 0x30);
+                QCOMPARE(pixel(width - 0.5, y + 1), 0x30);
+                QCOMPARE(pixel(mid, y), 0x30);
             }
+            QCOMPARE(LevelMeterItem::kMarkLeft, 10.0);
+            QCOMPARE(LevelMeterItem::kMarkWidth, 3.0);
+            QCOMPARE(pixel(width - 0.5, std::round(at(-48)) + 0.5), 0x30);
             QCOMPARE(pixel(mid, std::round(at(-48)) + 0.5),
-                     onRung(int(meterBottom - std::round(at(-48)) - 1), 1.0, scaleHeight) ? 0x40 : 0x30);
+                     onRung(int(meterBottom - std::round(at(-48)) - 1), 1.0) ? 0x40 : 0x30);
             if (lane == 0) {
                 // The peak: 2 px across the body at -9 dB.
                 const double peak = at(-9);
@@ -1094,7 +1084,7 @@ void LevelMeterTest::meterIsPartOfThePlot() {
             const double trackLeft = LevelMeterItem::kTrackLeft;
             const double barLeft = LevelMeterItem::kBodyLeft;
             const double barRight = LevelMeterItem::kBodyLeft + LevelMeterItem::kBodyWidth;
-            QVERIFY(barLeft - trackLeft >= 1.0 && LevelMeterItem::kMarkLeft == barRight);
+            QVERIFY(barLeft - trackLeft >= 1.0 && LevelMeterItem::kMarkLeft == barRight + 1.0);
             for (int lane = 0; lane < lanes; ++lane) {
                 const auto [top, bottom] = LevelMeterItem::laneRows(lane, lanes, 402);
                 const double height = bottom - top;
@@ -1104,7 +1094,7 @@ void LevelMeterTest::meterIsPartOfThePlot() {
                 // lamp and the fill on the body, the track beside it.
                 const double scalePixels = scaleHeight * scale;
                 const int rows = qRound(LevelMeterItem::meterPosition(level, scalePixels));
-                const int topRung = rungAtOrUnder(rows - 1, scale, scaleHeight);
+                const int topRung = rungAtOrUnder(rows - 1, scale);
                 const double rungY = meterBottom - (topRung + 0.5) / scale;
                 for (double x = trackLeft + 0.5; x < width; x += 1) {
                     for (const double y : {top + 1, bottom - 1}) {
@@ -1120,24 +1110,23 @@ void LevelMeterTest::meterIsPartOfThePlot() {
                     QVERIFY2(color(5, y) == QColor(0x40, 0x00, 0x00),
                              qPrintable(where + QStringLiteral(": fill %1 at y %2").arg(color(5, y).name()).arg(y)));
                 }
-                // Each mark: its tick on the track's outer side in both the
-                // gap's rows, the track on the body, on the fill or above
-                // it; a rung starting right over the gap where the fill
-                // reaches it.
-                const QList<std::pair<int, int>> gaps = markGaps(scaleHeight);
-                QCOMPARE(gaps.size(), height < 64 ? 2 : 3);
-                for (const auto &[foot, gapTop] : gaps) {
-                    const double tickY = meterBottom - gapTop + 0.5;
-                    const double lowerY = meterBottom - foot - 0.5;
-                    for (double x = trackLeft + 0.5; x < width; x += 1) {
-                        const int wanted = x > LevelMeterItem::kMarkLeft ? 0x90 : 0x30;
-                        QVERIFY2(red(x, tickY) == wanted && red(x, lowerY) == wanted,
-                                 qPrintable(where + QStringLiteral(": mark at %1 px, x %2: %3, %4")
-                                                .arg(foot).arg(x).arg(red(x, tickY)).arg(red(x, lowerY))));
+                // Each mark: its 1 px tick in its column, from the column's
+                // edge in, and the track between it and the body; on the
+                // body, the ladder runs on past it where the fill reaches
+                // it, with no gap of its own.
+                const QList<std::pair<double, int>> marks = markRows(scaleHeight);
+                QCOMPARE(marks.size(), height < 64 ? 2 : 3);
+                for (const auto &[db, markRow] : marks) {
+                    const double tickY = meterBottom - markRow - 0.5;
+                    for (double x = barRight + 0.5; x < width; x += 1) {
+                        const int wanted = x > width - markLength(db) ? 0x90 : 0x30;
+                        QVERIFY2(red(x, tickY) == wanted,
+                                 qPrintable(where + QStringLiteral(": mark at %1 dB, x %2: %3")
+                                                .arg(db).arg(x).arg(red(x, tickY))));
                     }
-                    if (gapTop + 3 <= LevelMeterItem::meterPosition(level, scaleHeight)) {
-                        QVERIFY2(red(5, meterBottom - gapTop - 0.5) == 0x40,
-                                 qPrintable(where + QStringLiteral(": rungs about the mark at %1").arg(foot)));
+                    if (markRow + 1 < LevelMeterItem::meterPosition(level, scaleHeight)) {
+                        QVERIFY2(red(5, tickY) == (onRung(int(markRow * scale), scale) ? 0x40 : 0x30),
+                                 qPrintable(where + QStringLiteral(": the ladder at the mark at %1 dB").arg(db)));
                     }
                 }
             }
@@ -1226,9 +1215,10 @@ void LevelMeterTest::loudFillIsOneColourAndItsPeakIsFull() {
             const int row = int(meterBottom * scale) - 1 - y;
             for (int x = int(LevelMeterItem::kBodyLeft * scale); x < image.width(); ++x) {
                 const bool onBody = x < int((LevelMeterItem::kBodyLeft + LevelMeterItem::kBodyWidth) * scale);
-                const bool onMarks = x >= int(LevelMeterItem::kMarkLeft * scale);
-                const QColor wanted = onBody ? ladderColor(row, scale, scaleHeight, trough, fillColor)
-                    : onMarks && onMarkTick(row, scale, scaleHeight) ? tick : trough;
+                const double tickLength = markTickAt(row, scale, scaleHeight);
+                const bool onMark = tickLength > 0 && x >= int((width - tickLength) * scale);
+                const QColor wanted = onBody ? (onRung(row, scale) ? fillColor : trough)
+                    : onMark ? tick : trough;
                 const QColor pixel = image.pixelColor(x, y);
                 const auto near = [](const QColor &a, const QColor &b) {
                     return std::abs(a.red() - b.red()) <= 1 && std::abs(a.green() - b.green()) <= 1
@@ -1254,14 +1244,14 @@ void LevelMeterTest::readingsDifferByShape_data() {
 // The meter's three readings each have a shape of their own inside its
 // 13 px (when the marks and the held peak were both lines across the
 // track, comparing peaks against a mark, lane by lane, took a second look):
-// the level a ladder on the 6 px body, x 3 to 9, with the track 1 px either
-// side of it; the held peak a 2 px line across the body only, above the
-// fill or on it; the marks 4 x 2 px ticks on the track's outer side, x 9
-// to 13, each beside its gap in the ladder, so that no rung, lit or unlit,
-// is ever beside one (as 3 x 1 px ticks they were lost beside the rungs,
-// H26), and nowhere on the body. Above the level the ladder goes on unlit.
-// The same at 1x and 2x and in a short lane, and the same in either mode,
-// as it has one geometry.
+// the level a ladder on the 6 px body, x 3 to 9, with the track 1 px left of
+// it; the held peak a 2 px line across the body only, above the fill or on
+// it; the marks 1 px ticks in a column of their own, x 10 to 13, 1 px of the
+// track right of the body, so that no rung is ever beside one, and nowhere
+// on the body: -6 dB's 3 px, the others' 2 px from the column's edge in.
+// Above the level is the track alone (an unlit ladder there competed with
+// the live level, 2.4:1 apart in the dark waveform). The same at 1x and 2x
+// and in a short lane, and the same in either mode, as it has one geometry.
 void LevelMeterTest::readingsDifferByShape() {
     QFETCH(double, dpr);
     QFETCH(int, lanes);
@@ -1269,8 +1259,9 @@ void LevelMeterTest::readingsDifferByShape() {
     constexpr int height = 402;
     QCOMPARE(LevelMeterItem::kBodyLeft, 3.0);
     QCOMPARE(LevelMeterItem::kBodyWidth, 6.0);
-    QCOMPARE(LevelMeterItem::kMarkLeft, 9.0);
-    QCOMPARE(LevelMeterItem::kMarkWidth, 4.0);
+    QCOMPARE(LevelMeterItem::kMarkLeft, 10.0);
+    QCOMPARE(LevelMeterItem::kMarkWidth, 3.0);
+    QCOMPARE(LevelMeterItem::kMinorMarkWidth, 2.0);
     ScaledMeter meter(QSize(int(width), height), dpr);
     QVERIFY(meter.initialized);
     LevelMeterItem &item = meter.item;
@@ -1283,13 +1274,11 @@ void LevelMeterTest::readingsDifferByShape() {
     const QColor lamp(0x70, 0x00, 0x00);
     const QColor gap(0x80, 0x00, 0x00);
     const QColor tick(0x90, 0x00, 0x00);
-    const QColor unlit(0xa0, 0x00, 0x00);
     item.setActive(true);
     item.setBackgroundColor(background);
     item.setSeamColor(seam);
     item.setTroughColor(trough);
     item.setFillColor(fill);
-    item.setUnlitColor(unlit);
     item.setPeakColor(peak);
     item.setClipOffColor(lampOff);
     item.setClipColor(lamp);
@@ -1323,18 +1312,18 @@ void LevelMeterTest::readingsDifferByShape() {
         const double scaleHeight = bottom - top - 2 * LevelMeterItem::kInset - LevelMeterItem::kLampHeight - 1;
         int peakRows = 0;
         int tickRows = 0;
+        int majorRows = 0;
         int fillRows = 0;
-        int unlitRows = 0;
+        const int edge = image.width() - 1;
+        const int minorLeft = int((width - LevelMeterItem::kMinorMarkWidth) * dpr);
         for (int y = meterTop; y < meterBottom; ++y) {
             const QColor first = image.pixelColor(bodyLeft, y);
             peakRows += first == peak ? 1 : 0;
             fillRows += first == fill ? 1 : 0;
-            unlitRows += first == unlit ? 1 : 0;
-            const bool ticked = image.pixelColor(markLeft, y) == tick;
+            const bool ticked = image.pixelColor(edge, y) == tick;
+            const bool major = image.pixelColor(markLeft, y) == tick;
             tickRows += ticked ? 1 : 0;
-            // A tick is beside its gap: no rung beside it.
-            QVERIFY2(!ticked || (first != fill && first != unlit),
-                     qPrintable(QStringLiteral("lane %1, y %2: a rung beside a mark").arg(lane).arg(y)));
+            majorRows += major ? 1 : 0;
             for (int x = trackLeft; x < image.width(); ++x) {
                 const QColor shown = image.pixelColor(x, y);
                 const QString where = QStringLiteral("lane %1, y %2, x %3: %4")
@@ -1344,24 +1333,25 @@ void LevelMeterTest::readingsDifferByShape() {
                     QVERIFY2(shown == trough, qPrintable(where));
                 } else if (x < bodyRight) {
                     // The body: the level, the lamp and the held peak, each
-                    // across all of it.
-                    QVERIFY2(shown == trough || shown == fill || shown == unlit || shown == peak || shown == gap
+                    // across all of it; the track above the level.
+                    QVERIFY2(shown == trough || shown == fill || shown == peak || shown == gap
                                  || shown == lamp || shown == lampOff,
                              qPrintable(where));
                     QVERIFY2(shown == first, qPrintable(where + QStringLiteral(", at its left %1").arg(first.name())));
                 } else {
-                    // The outer side: the marks alone, each across all of it.
-                    QVERIFY2(shown == trough || shown == tick, qPrintable(where));
-                    QVERIFY2(shown == image.pixelColor(markLeft, y), qPrintable(where));
+                    // The marks' column: the ticks alone, out to its edge,
+                    // -6 dB's across all of it, the others' from minorLeft.
+                    const bool wantedTick = major || (ticked && x >= minorLeft);
+                    QVERIFY2(shown == (wantedTick ? tick : trough), qPrintable(where));
                 }
             }
         }
         QVERIFY(fillRows > 0);
-        QVERIFY(unlitRows > 0);
         // The peak 2 px tall, a 1 px gap under it on the fill.
         QCOMPARE(peakRows, int(2 * dpr));
-        // Each mark's tick as tall as its gap, 2 px.
-        QCOMPARE(tickRows, int(2 * markGaps(scaleHeight).size() * dpr));
+        // Each mark's tick 1 px tall; one of them, -6 dB's, long.
+        QCOMPARE(tickRows, int(markRows(scaleHeight).size() * dpr));
+        QCOMPARE(majorRows, int(dpr));
         QCOMPARE(image.pixelColor(bodyLeft, meterTop), lane % 2 == 0 ? lamp : lampOff);
     }
 }
@@ -1425,7 +1415,7 @@ void LevelMeterTest::fillIsALadderOfOneColour() {
     // colour, a gap's the trough.
     const QColor fill(0x40, 0x00, 0x00);
     for (int row = 0; row < rows; ++row) {
-        const QColor wanted = ladderColor(row, dpr, scalePixels / dpr, trough, fill);
+        const QColor wanted = (onRung(row, dpr) ? fill : trough);
         for (int x = barLeft; x < barRight; ++x) {
             QVERIFY2(pixel(x, row) == wanted, qPrintable(QStringLiteral("row %1, x %2: %3, wanted %4")
                 .arg(row).arg(x).arg(pixel(x, row).name(), wanted.name())));

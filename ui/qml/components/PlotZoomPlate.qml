@@ -22,6 +22,8 @@ Components.PlotPlate {
     property real zoomLevel: 1.0
     property var resetView: null
     property var pointerActivity: null
+    // The pane, which Reset's tooltip keeps inside.
+    property Item toolTipBounds: null
     // Whether it may show at all: not while a viewer's controls are hidden.
     property bool available: true
     readonly property bool zoomed: Math.abs(root.zoomLevel - 1.0) > 0.001
@@ -280,6 +282,7 @@ Components.PlotPlate {
         uiPalette: root.uiPalette
         text: I18n.i18nc("@info:tooltip", "Reset Zoom")
         plate: root
+        toolTipBounds: root.toolTipBounds
         icon.name: "zoom-original"
         onClicked: root.resetView()
     }

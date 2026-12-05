@@ -23,6 +23,8 @@ Components.PlotPlate {
     required property int selectedMode
     required property var setMode
     property var pointerActivity: null
+    // The pane, which the buttons' tooltips keep inside.
+    property Item toolTipBounds: null
     readonly property bool pointerHovered: switchHover.hovered
     // Whether keyboard focus is on either button.
     readonly property bool focusInside: {
@@ -66,6 +68,7 @@ Components.PlotPlate {
             icon.source: modelData.iconSource
             segment: true
             plate: root
+            toolTipBounds: root.toolTipBounds
             checked: root.selectedMode === index
             Accessible.onPressAction: root.setMode(index)
             onClicked: root.setMode(index)

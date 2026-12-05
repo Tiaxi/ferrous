@@ -348,12 +348,16 @@ ToolBar {
     // library's rows and the status bar's text do, with its button's clear
     // space in the inset (with the button's frame there, its ink was at
     // 20 px), and the volume groove ends at it. The button's focus ring, 3 px
-    // outside it, stays in the window: at a large font, whose wider clear
-    // space leaves less than that, the glyph starts a pixel or two further
-    // in. On whole pixels, as the clear space can be a half.
+    // outside it, stays in the window with a pixel of the band outside it, as
+    // at the default font: at a large font, whose wider clear space leaves
+    // less than that, the glyph starts a pixel or more further in (with the
+    // ring alone kept in, at 24 pt it touched the window's edge). On whole
+    // pixels, as the clear space can be a half.
     readonly property int edgeInset: 12
     readonly property int buttonFocusRingOutset: 3
-    leftPadding: Math.max(root.buttonFocusRingOutset, Math.round(root.edgeInset - root.smallGlyphInset))
+    readonly property int edgeRingClearance: 1
+    leftPadding: Math.max(root.buttonFocusRingOutset + root.edgeRingClearance,
+                          Math.round(root.edgeInset - root.smallGlyphInset))
     rightPadding: root.edgeInset
     topPadding: root.laneGrowth
     bottomPadding: 0
@@ -1927,6 +1931,22 @@ ToolBar {
                     color: root.volumeUnfilledColor
                 }
 
+                // Keyboard focus: the seek bar's ring, around the slider's
+                // box, the groove and the thumb, as far out as the seek
+                // bar's, so it stays 2 px clear of the thumb at either end.
+                Rectangle {
+                    objectName: "volumeFocusRing"
+                    visible: volumeSlider.visualFocus
+                    x: -seekSlider.focusRingOutset
+                    width: parent.width + 2 * seekSlider.focusRingOutset
+                    height: volumeSlider.boxHeight + 2 * seekSlider.focusRingOutset
+                    y: Math.round(volumeSlider.grooveY + volumeSlider.grooveHeight / 2 - height / 2)
+                    radius: 5
+                    color: "transparent"
+                    border.width: 2
+                    border.color: root.uiPalette.focusRing
+                }
+
                 Rectangle {
                     objectName: "volumeGrooveFill"
                     x: 0
@@ -1951,7 +1971,9 @@ ToolBar {
 
             // The solid thumb: the played colour, the unplayed one at rest
             // while muted, as the fill, and the active colour while hovered
-            // or dragged. Keyboard focus draws a 2 px ring around it.
+            // or dragged. Keyboard focus rings the whole slider, as the seek
+            // bar's does (a ring around the thumb alone showed the band's two
+            // sliders' focus two ways).
             handle: Rectangle {
                 objectName: "volumeThumb"
                 readonly property bool tinted: volumeSlider.hovered || volumeSlider.pressed
@@ -1974,16 +1996,6 @@ ToolBar {
                     }
                 }
 
-                Rectangle {
-                    objectName: "volumeFocusRing"
-                    visible: volumeSlider.visualFocus
-                    anchors.fill: parent
-                    anchors.margins: -3
-                    radius: width / 2
-                    color: "transparent"
-                    border.width: 2
-                    border.color: root.uiPalette.focusRing
-                }
             }
         }
 

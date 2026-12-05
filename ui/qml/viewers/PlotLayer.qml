@@ -332,6 +332,7 @@ Item {
         selectedMode: root.visualizationMode
         setMode: root.setVisualizationMode
         pointerActivity: root.pointerActivity
+        toolTipBounds: root
     }
 
     // The zoom, left of the mode switch, their edges 6 px apart, so that
@@ -361,6 +362,7 @@ Item {
         onNoticeLeft: root._notice = 0
         followShortcut: root.followShortcut
         pointerActivity: root.pointerActivity
+        toolTipBounds: root
     }
 
     // What the lowest lane's head takes of that lane, from its top left,
@@ -441,6 +443,7 @@ Item {
             pointerPosition: root.pointerPosition
             pointerKnown: root.pointerKnown
             pointerActivity: root.pointerActivity
+            toolTipBounds: root
             toggleMute: function() { root.uiBridge.toggleChannelMute(index) }
             toggleSolo: function() { root.uiBridge.soloChannel(index) }
             // The label has two places where the strip reaches into the
@@ -640,7 +643,7 @@ Item {
         visible: root.meterShown
         laneCount: root.laneCount
         // Playing: paused, stopped or with no track, the column is a trough
-        // with its unlit ladder and the marks' ticks alone, still reserved.
+        // with the marks' ticks alone, still reserved.
         active: root.trackLoaded && root.uiBridge.connected
             && root.uiBridge.playbackState === "Playing"
         sourcePath: visible && root.trackLoaded ? root.uiBridge.currentTrackPath : ""
@@ -660,8 +663,6 @@ Item {
         // ticks, paused and stopped with a track too.
         troughColor: root.beforeAudio ? root.plotColors.meterRestTrough : root.plotColors.meterTrough
         fillColor: root.plotColors.meterFill
-        // Before any audio, no ladder: the pane waits with its marks alone.
-        unlitColor: root.beforeAudio ? "transparent" : root.plotColors.meterUnlit
         peakColor: root.plotColors.meterPeak
         clipOffColor: root.plotColors.meterClipOff
         clipColor: root.uiPalette.negative

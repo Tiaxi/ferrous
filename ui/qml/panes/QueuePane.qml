@@ -827,6 +827,30 @@ Rectangle {
                             color: root.uiPalette.focusRing
                         }
 
+                        // Where the column the handle resizes ends, in the
+                        // handles' row: half a gap past its label, 1 px
+                        // before the next divider; the last column's as far
+                        // past its label, in the header's right padding.
+                        readonly property real cellEnd: Math.round(queueHeaderRow.x + modelData.header.x
+                            + modelData.header.width + root.columnGap / 2) - 1
+                        // With keyboard focus, the header cell of the column
+                        // it resizes in a 1 px ring of the focus colour, from
+                        // the bar, its thicker left side, to the cell's end,
+                        // as tall as the bar: focus lands on a box, as on
+                        // every other stop (the bar alone read as a
+                        // highlighted table rule).
+                        Rectangle {
+                            objectName: "queueColumnHandleFocusCell"
+                            x: resizeHandle.lineX - 1
+                            y: 0
+                            width: Math.max(2, resizeHandle.cellEnd - resizeHandle.x - x)
+                            height: resizeHandle.height - 1
+                            visible: resizeHandle.activeFocus
+                            color: "transparent"
+                            border.width: 1
+                            border.color: root.uiPalette.focusRing
+                        }
+
                         // Keyboard focus says what the handle is, and its keys.
                         ToolTip.visible: resizeHandle.activeFocus && root.keyboardInUse
                         ToolTip.delay: Kirigami.Units.toolTipDelay
@@ -1790,8 +1814,10 @@ Rectangle {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
+                    // The keyboard's way too: Enter plays the library's
+                    // selection, as a double-click does.
                     text: I18n.i18nc("@info:placeholder",
-                        "Double-click music in the library to play it, or drag it here.")
+                        "Double-click music in the library or press Enter on it to play it, or drag it here.")
                     font: root.uiPalette.baseFont
                     color: root.uiPalette.textSecondary
                 }

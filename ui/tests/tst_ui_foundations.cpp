@@ -643,27 +643,27 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
     QVERIFY(sameColor(colorOf(waveform, "plotStrip"), view));
     QVERIFY(sameColor(colorOf(waveform, "meterSeam"), view));
     // The waveform's meter in the waveform's colour: 35 % toward the view,
-    // or by 5 % steps less, the most that is 3:1 on the trough, 4.4:1 in a
-    // light theme, where at 3:1 the lit ladder averaged 1.8:1 against the
-    // unlit one and read as a hatch continuing the queue's scrollbar
-    // (H27); the trough
+    // or by 5 % steps less, the most that is 4.2:1 on the trough in a dark
+    // theme (at 3:1 the live level took a second look beside the peak and
+    // the marks), 4.4:1 in a light one, where at 3:1 the lit ladder averaged
+    // 1.8:1 against the unlit one and read as a hatch continuing the queue's
+    // scrollbar (H27); quieter than the waveform itself; the trough
     // a step off the view that frames the bar, #2b2d2f in dark and #e8e9ea
     // in light (the text at 6 %, 1.2:1, did not show); the marks the text
     // over the trough at 4:1, as are the spectrogram's in white (at 30 %
-    // and 40 % they were 1.8:1 and 2.4:1, lost beside the rungs, H26); the
-    // unlit rungs the fill over the trough at 1.3:1, a step under the
-    // fill, which is lit.
+    // and 40 % they were 1.8:1 and 2.4:1, lost beside the rungs, H26). No
+    // unlit rungs: above the level is the trough.
     {
         const QColor wave = colorOf(tokens, "paneWave");
         QVERIFY(sameColor(colorOf(waveform, "meterTrough"),
                           fromHex(dark ? QStringLiteral("#2b2d2f") : QStringLiteral("#e8e9ea"))));
-        const double rungRatio = dark ? 3.0 : 4.4;
+        const double rungRatio = dark ? 4.2 : 4.4;
         double amount = 0.35;
         while (amount > 0.01
                && contrastRatio(mixed(wave, view, amount), colorOf(waveform, "meterTrough")) < rungRatio) {
             amount -= 0.05;
         }
-        QVERIFY2(amount >= (dark ? 0.2 : 0.1), qPrintable(QString::number(amount)));
+        QVERIFY2(amount >= 0.1, qPrintable(QString::number(amount)));
         QVERIFY2(channelDistance(colorOf(waveform, "meterFill"), mixed(wave, view, amount)) <= 1,
                  qPrintable(colorOf(waveform, "meterFill").name()));
         // Its rungs 3:1 on their trough, as drawn on the view.
@@ -674,12 +674,9 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
             QCOMPARE(tick.alphaF(), 1.0f);
             const double marks = contrastRatio(tick, plotTrough);
             QVERIFY2(marks >= 4.0 && marks < 4.4, qPrintable(describeContrast(QStringLiteral("marks"), tick, plotTrough)));
-            const QColor unlit = colorOf(plot, "meterUnlit");
-            QCOMPARE(unlit.alphaF(), 1.0f);
-            const double unlitRungs = contrastRatio(unlit, plotTrough);
-            QVERIFY2(unlitRungs >= 1.3 && unlitRungs < 1.45,
-                     qPrintable(describeContrast(QStringLiteral("unlit rungs"), unlit, plotTrough)));
-            QVERIFY(contrastRatio(colorOf(plot, "meterFill"), plotTrough) > unlitRungs + 1.0);
+            // The lit rungs read on the trough they are on, at 3:1 or more.
+            QVERIFY2(contrastRatio(colorOf(plot, "meterFill"), plotTrough) >= 3.0,
+                     qPrintable(describeContrast(QStringLiteral("rungs"), colorOf(plot, "meterFill"), plotTrough)));
             // The meter's keyline, its own edge beside the plot's seam: 3:1
             // on the trough, a step under the marks, so the column reads as
             // an instrument beside the plot rather than its continuation
@@ -697,15 +694,9 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
         QVERIFY(sameColor(colorOf(media, "meterKeyline"), colorOf(spectrogram, "meterKeyline")));
         QVERIFY2(contrastRatio(colorOf(waveform, "meterFill"), trough) >= rungRatio,
                  qPrintable(describeContrast(QStringLiteral("rungs on the trough"), colorOf(waveform, "meterFill"), trough)));
-        // In light, the lit ladder as seen, its 3 px rungs and 1 px gaps on
-        // a 4 px pitch, at least 2.3:1 against the unlit ladder seen alike
-        // (it was 1.8:1), so the column reads as a level and not as a hatch.
-        if (!dark) {
-            const QColor unlit = colorOf(waveform, "meterUnlit");
-            const auto seen = [&](const QColor &rung) { return mixed(rung, trough, 0.25); };
-            const double lit = contrastRatio(seen(colorOf(waveform, "meterFill")), seen(unlit));
-            QVERIFY2(lit >= 2.3, qPrintable(QString::number(lit)));
-        }
+        // Never louder than the waveform it measures.
+        QVERIFY2(contrastRatio(colorOf(waveform, "meterFill"), trough) < contrastRatio(wave, trough),
+                 qPrintable(colorOf(waveform, "meterFill").name() + QStringLiteral(" vs ") + wave.name()));
         // The pane's waveform: the seek bar's in light; in dark a quieter
         // tone of the same blue, #70a9c7, some 7:1 on the view rather than
         // the seek bar's 13:1 (#87bad4, 8.6:1, was still the dark window's

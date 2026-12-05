@@ -41,8 +41,12 @@ import "../logic/KeyUtils.js" as KeyUtils
 // 1 px gap in the plate's colour, so it reads on the plate and around a
 // checked fill alike; both show together.
 //
-// Its tooltip stands above its `plate`, the style's gap clear of the
-// plate's 1 px outer edge (above the button alone, it ran over the edge).
+// Its tooltip, which says `toolTipText` (its name by default), stands
+// below its `plate`, the style's gap clear of the plate's 1 px outer edge
+// (beside the button alone, it ran over the edge), or above it where below
+// would leave `toolTipBounds`, the pane: a plate in the top row then keeps
+// its tooltip in the pane, not over the queue's last row above it, and
+// one in the lowest lane keeps its own clear of the status bar.
 ToolButton {
     id: root
 
@@ -60,6 +64,28 @@ ToolButton {
     // plate's row, the row's in the plate, and the 1 px edge outside it.
     readonly property real plateEdgeAbove: root.plate && root.parent && root.parent.parent === root.plate
         ? root.y + root.parent.y + 1 : 0
+    // How far below the button the plate's outer edge is.
+    readonly property real plateEdgeBelow: root.plate && root.parent && root.parent.parent === root.plate
+        ? root.plate.height - root.parent.y - root.y - root.height + 1 : 0
+    // What the tooltip says: the name, or for a toggle that is on, what a
+    // press does (a muted lane's Mute says "Unmute R"); the accessible name
+    // stays `text`, with its checked state.
+    property string toolTipText: root.text
+    // The item the tooltip keeps inside, the plot's pane; none, above.
+    property Item toolTipBounds: null
+    // Whether the tooltip shows below the plate: where it fits there, from
+    // where the plate's outer edge is in `toolTipBounds`, which the plate's
+    // and its parents' places follow, so it changes as the pane resizes
+    // with the tooltip open.
+    readonly property bool toolTipBelow: {
+        const bounds = root.toolTipBounds
+        if (!bounds || !root.plate)
+            return false
+        let edge = root.plate.height + 1
+        for (let item = root.plate; item && item !== bounds; item = item.parent)
+            edge += item.y
+        return edge + 3 + toolTip.implicitHeight <= bounds.height
+    }
     // Whether the pointer is on another button of its row: that one's
     // tooltip shows rather than this one's for the keyboard's focus, as
     // one tooltip at a time did (two overlapped over the plate).
@@ -189,12 +215,12 @@ ToolButton {
     Components.PlainToolTip {
         id: toolTip
         objectName: "plotToolButtonToolTip"
-        message: root.text
-        visible: (root.hovered || (root.visualFocus && !root.anotherHovered)) && root.text.length > 0
+        message: root.toolTipText
+        visible: (root.hovered || (root.visualFocus && !root.anotherHovered)) && root.toolTipText.length > 0
         delay: Kirigami.Units.toolTipDelay
-        // The style's 3 px over the plate's edge rather than over the
-        // button.
-        y: -toolTip.implicitHeight - 3 - root.plateEdgeAbove
+        // The style's 3 px past the plate's edge rather than the button's.
+        y: root.toolTipBelow ? root.height + root.plateEdgeBelow + 3
+                             : -toolTip.implicitHeight - 3 - root.plateEdgeAbove
     }
 
     contentItem: Item {

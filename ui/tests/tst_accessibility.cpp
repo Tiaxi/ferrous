@@ -4684,10 +4684,14 @@ void AccessibilityTest::checkModeSwitchIconFollowsTheMode(QQuickWindow *window) 
 // in both Breeze themes, UiFoundationsTest's
 // plotSegmentHoverIsAnOutlineNotTheChosenFill and
 // plotToolButtonDrawsCheckedAndFocusApart draw the hover and the ring.
-// A plot tool button's tooltip stands above its plate, the style's 3 px
-// clear of the plate's 1 px outer edge: above the button alone, it ran over
-// the plate's top edge (the mode switch's and a lane's Mute and Solo,
-// H27). Every plate's buttons know their plate.
+// A plot tool button's tooltip stands below its plate, the style's 3 px
+// clear of the plate's 1 px outer edge (beside the button alone, it ran over
+// the plate's edge, H27), and inside the pane: the top row's opened above
+// and covered the queue's last row. Where below would leave the pane, as in
+// a short lowest lane, it stands above, as the pane's size decides at any
+// time, the tooltip open or not. Every plate's buttons know their
+// plate. A muted lane's Mute says "Unmute L" and a soloed one's Solo
+// "Unsolo L", with their accessible names as they are.
 void AccessibilityTest::checkPlotToolTipsClearTheirPlates(QQuickWindow *window) {
     int buttonCount = 0;
     for (const QString &name : {QStringLiteral("plotLaneMuteButton"), QStringLiteral("plotLaneSoloButton"),
@@ -4727,12 +4731,110 @@ void AccessibilityTest::checkPlotToolTipsClearTheirPlates(QQuickWindow *window) 
     QQuickItem *popupItem = background->parentItem();
     const QRectF tipRect = popupItem->mapRectToScene(QRectF(0, 0, popupItem->width(), popupItem->height()));
     const QRectF plateRect = plate->mapRectToScene(QRectF(0, 0, plate->width(), plate->height()));
-    // The plate's edge is the row above its fill.
-    const qreal clearance = (plateRect.top() - 1) - tipRect.bottom();
+    // The plate's edge is the row under its fill.
+    const qreal clearance = tipRect.top() - (plateRect.bottom() + 1);
     QVERIFY2(clearance >= 2.5 && clearance <= 4.5,
-             qPrintable(QStringLiteral("tooltip bottom %1, plate edge %2").arg(tipRect.bottom()).arg(plateRect.top() - 1)));
+             qPrintable(QStringLiteral("tooltip top %1, plate edge %2").arg(tipRect.top()).arg(plateRect.bottom() + 1)));
+    QQuickItem *layer = window->findChild<QQuickItem *>(QStringLiteral("plotLayer"));
+    QVERIFY(layer != nullptr);
+    const QRectF pane = layer->mapRectToScene(QRectF(0, 0, layer->width(), layer->height()));
+    QVERIFY2(pane.contains(tipRect), qPrintable(QStringLiteral("tooltip %1,%2 %3x%4 outside the pane")
+                                                    .arg(tipRect.x()).arg(tipRect.y())
+                                                    .arg(tipRect.width()).arg(tipRect.height())));
     QTest::mouseMove(window, QPoint(5, 5));
     QTRY_VERIFY(!toolTip->property("visible").toBool());
+
+    // Each lane's Mute, in two lanes and in six short ones: inside the pane,
+    // below the plate where that fits, as in the top lane, else above.
+    QObject *bridge = qvariant_cast<QObject *>(layer->property("uiBridge"));
+    QVERIFY(bridge != nullptr && bridge->setProperty("currentTrackPath", QStringLiteral("/fixture/track.flac")));
+    const auto tipOf = [&](QQuickItem *mute) -> std::optional<QRectF> {
+        QObject *tip = mute->findChild<QObject *>(QStringLiteral("plotToolButtonToolTip"));
+        const QPoint at = mute->mapToScene(QPointF(mute->width() / 2, mute->height() / 2)).toPoint();
+        QTest::mouseMove(window, at + QPoint(0, 1));
+        QTest::mouseMove(window, at);
+        if (tip == nullptr || !QTest::qWaitFor([&] { return tip->property("opened").toBool(); })) {
+            return std::nullopt;
+        }
+        auto *tipBackground = qvariant_cast<QQuickItem *>(tip->property("background"));
+        QQuickItem *item = tipBackground != nullptr ? tipBackground->parentItem() : nullptr;
+        if (item == nullptr) {
+            return std::nullopt;
+        }
+        return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+    };
+    for (const int lanes : {2, 6}) {
+        QVariantList labels;
+        for (int lane = 0; lane < lanes; ++lane) {
+            labels.append(QStringLiteral("C%1").arg(lane));
+        }
+        QVERIFY(layer->setProperty("laneCount", lanes) && layer->setProperty("laneLabels", labels));
+        QList<QQuickItem *> heads;
+        QTRY_COMPARE((heads = itemsNamed(layer, QStringLiteral("plotLaneHead"))).size(), lanes);
+        for (int lane = 0; lane < lanes; ++lane) {
+            QVERIFY(layer->setProperty("hoveredLane", lane));
+            QQuickItem *buttons = itemsNamed(heads[lane], QStringLiteral("plotLaneButtons")).value(0);
+            QQuickItem *mute = itemsNamed(heads[lane], QStringLiteral("plotLaneMuteButton")).value(0);
+            QVERIFY(buttons != nullptr && mute != nullptr);
+            QTRY_COMPARE(buttons->opacity(), 1.0);
+            const std::optional<QRectF> laneTip = tipOf(mute);
+            QVERIFY2(laneTip.has_value(), qPrintable(QStringLiteral("lane %1 of %2").arg(lane).arg(lanes)));
+            const QRectF buttonsRect = buttons->mapRectToScene(QRectF(0, 0, buttons->width(), buttons->height()));
+            const QString where = QStringLiteral("lane %1 of %2: tooltip %3..%4, plate %5..%6, pane %7..%8")
+                .arg(lane).arg(lanes).arg(laneTip->top()).arg(laneTip->bottom())
+                .arg(buttonsRect.top()).arg(buttonsRect.bottom()).arg(pane.top()).arg(pane.bottom());
+            QVERIFY2(pane.contains(*laneTip), qPrintable(where));
+            QVERIFY2(laneTip->top() > buttonsRect.bottom() || laneTip->bottom() < buttonsRect.top(), qPrintable(where));
+            if (lane == 0) {
+                QVERIFY2(laneTip->top() > buttonsRect.bottom(), qPrintable(where));
+            }
+            QTest::mouseMove(window, QPoint(5, 5));
+        }
+        QVERIFY(layer->setProperty("hoveredLane", -1));
+    }
+
+    // The place follows the pane as it resizes, also with the tooltip open,
+    // as with the keyboard's focus: the lowest of eight short lanes has no
+    // room below its plate, and has in a much taller window.
+    {
+        QVariantList labels;
+        for (int lane = 0; lane < 8; ++lane) {
+            labels.append(QStringLiteral("C%1").arg(lane));
+        }
+        QVERIFY(layer->setProperty("laneCount", 8) && layer->setProperty("laneLabels", labels));
+        QList<QQuickItem *> heads;
+        QTRY_COMPARE((heads = itemsNamed(layer, QStringLiteral("plotLaneHead"))).size(), 8);
+        QQuickItem *lowest = itemsNamed(heads.last(), QStringLiteral("plotLaneMuteButton")).value(0);
+        QVERIFY(lowest != nullptr);
+        QVERIFY2(!lowest->property("toolTipBelow").toBool(),
+                 qPrintable(QStringLiteral("window %1x%2, pane %3").arg(window->width()).arg(window->height())
+                                .arg(layer->height())));
+        const QSize size = window->size();
+        window->resize(size.width(), size.height() + 1200);
+        QTRY_VERIFY2(lowest->property("toolTipBelow").toBool(), qPrintable(QString::number(layer->height())));
+        window->resize(size);
+        QTRY_VERIFY(!lowest->property("toolTipBelow").toBool());
+    }
+
+    // A muted lane's Mute and a soloed one's Solo say what a press does.
+    QList<QQuickItem *> heads = itemsNamed(layer, QStringLiteral("plotLaneHead"));
+    QQuickItem *mute = itemsNamed(heads[0], QStringLiteral("plotLaneMuteButton")).value(0);
+    QQuickItem *solo = itemsNamed(heads[0], QStringLiteral("plotLaneSoloButton")).value(0);
+    QVERIFY(mute != nullptr && solo != nullptr);
+    QCOMPARE(mute->property("toolTipText").toString(), QStringLiteral("Mute C0"));
+    QVERIFY(heads[0]->setProperty("muted", true) && heads[0]->setProperty("soloed", true));
+    QCOMPARE(mute->property("toolTipText").toString(), QStringLiteral("Unmute C0"));
+    QCOMPARE(solo->property("toolTipText").toString(), QStringLiteral("Unsolo C0"));
+    QCOMPARE(accessibleText(mute, QAccessible::Name), QStringLiteral("Mute C0"));
+    QCOMPARE(accessibleText(solo, QAccessible::Name), QStringLiteral("Solo C0"));
+    QVERIFY(layer->setProperty("hoveredLane", 0));
+    const std::optional<QRectF> unmuteTip = tipOf(mute);
+    QVERIFY(unmuteTip.has_value());
+    QObject *muteTip = mute->findChild<QObject *>(QStringLiteral("plotToolButtonToolTip"));
+    QCOMPARE(muteTip->property("text").toString(), QStringLiteral("Unmute C0"));
+    QVERIFY(heads[0]->setProperty("muted", false) && heads[0]->setProperty("soloed", false));
+    QVERIFY(layer->setProperty("hoveredLane", -1));
+    QTest::mouseMove(window, QPoint(5, 5));
 }
 
 void AccessibilityTest::checkModeSwitchStatesStayApart(QQuickWindow *window, int mode) {
@@ -5268,8 +5370,7 @@ void AccessibilityTest::plotLayerDrawsWithContrast() {
         // showing between them.
         const double meterBottom = bottom - LevelMeterItem::kInset;
         const double scaleHeight = bottom - top - 2 * LevelMeterItem::kInset - LevelMeterItem::kLampHeight - 1.0;
-        // The trough on the track beside the body: above the level the
-        // body holds the unlit ladder.
+        // The trough on the track beside the body.
         const QColor trough = meterPixel(LevelMeterItem::kTrackLeft + 0.5, top + 9);
         QColor meterFill = trough;
         for (double offset = 0.5; offset < 3.0; offset += 1.0) {

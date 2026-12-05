@@ -686,11 +686,19 @@ Rectangle {
                     Accessible.role: Accessible.TreeItem
                     Accessible.name: rowTitle
                     // QML cannot set the expanded state, so the description
-                    // tells it, and why an unreadable track is marked.
+                    // tells it, why an unreadable track is marked, and, for
+                    // a collapsed row whose name is amber, that it holds the
+                    // playing or the paused track.
                     Accessible.description: hasChildren
                         ? (isExpanded
                             ? I18n.i18nc("@info %1 is a library row kind", "%1, expanded", rowKindText)
-                            : I18n.i18nc("@info %1 is a library row kind", "%1, collapsed", rowKindText))
+                            : (!holdsNow
+                                ? I18n.i18nc("@info %1 is a library row kind", "%1, collapsed", rowKindText)
+                                : (root.playbackState === "Paused"
+                                    ? I18n.i18nc("@info %1 is a library row kind",
+                                                 "%1, collapsed, contains the paused track", rowKindText)
+                                    : I18n.i18nc("@info %1 is a library row kind",
+                                                 "%1, collapsed, contains the playing track", rowKindText))))
                         : (unreadableReason.length > 0
                             ? I18n.i18nc("@info %1 is a library row kind, %2 why its file cannot be read",
                                          "%1, %2", rowKindText, unreadableReason)

@@ -3145,7 +3145,7 @@ void TransportStatusTest::volumeDrawsGrooveHoverAndFocus_data() {
 // step from it at rest in either theme: the text colour on dark, and on
 // light, where the text was all but the played colour (1.2:1), the accent
 // as the focus ring draws it. Hover shows "Volume 80%"; keyboard focus
-// draws a 2 px ring around the thumb.
+// draws the seek bar's ring around the whole slider.
 void TransportStatusTest::volumeDrawsGrooveHoverAndFocus() {
     QFETCH(bool, dark);
     Harness harness;
@@ -3221,15 +3221,31 @@ void TransportStatusTest::volumeDrawsGrooveHoverAndFocus() {
     harness.bridge->setProperty("volume", 0.8);
     QTRY_COMPARE(volume->property("value").toDouble(), 80.0);
 
-    // Away, the thumb is at rest again; keyboard focus draws a 2 px ring
-    // around it and shows the tooltip too.
+    // Away, the thumb is at rest again; keyboard focus draws the seek bar's
+    // 2 px ring around the whole slider, groove and thumb, as far out as the
+    // seek bar's (around the thumb alone, the band's two sliders showed focus
+    // two ways), and shows the tooltip too.
     QTest::mouseMove(harness.window, QPoint(10, harness.window->height() - 10));
     QVERIFY(!volume->property("hovered").toBool());
     QVERIFY(stepUntil(animations, [&] { return sameColor(thumb->property("color").value<QColor>(), restFill); }));
     volume->forceActiveFocus(Qt::TabFocusReason);
     QVERIFY(ring->isVisible());
     QCOMPARE(evaluateOn(ring, QStringLiteral("border.width")).toInt(), 2);
-    QCOMPARE(sceneRect(ring), sceneRect(thumb).adjusted(-3, -3, 3, 3));
+    QQuickItem *seekRing = harness.item(QStringLiteral("seekFocusRing"));
+    QVERIFY(seekRing != nullptr);
+    const qreal outset = harness.item(QStringLiteral("seekSlider"))->property("focusRingOutset").toReal();
+    QCOMPARE(outset, 4.0);
+    const QRectF ringRect = sceneRect(ring);
+    QCOMPARE(ringRect.left(), sceneRect(groove).left() - outset);
+    QCOMPARE(ringRect.right(), sceneRect(groove).right() + outset);
+    QCOMPARE(ringRect.height(), volume->property("boxHeight").toReal() + 2 * outset);
+    QVERIFY2(std::abs(ringRect.center().y() - sceneRect(groove).center().y()) <= 0.5, qPrintable(describeRect(ringRect)));
+    QCOMPARE(ringRect.top(), std::floor(ringRect.top()));
+    // Clear of the thumb, whose ends are the groove's.
+    QVERIFY(ringRect.adjusted(2, 2, -2, -2).contains(sceneRect(thumb)));
+    QCOMPARE(evaluateOn(ring, QStringLiteral("radius")).toReal(), evaluateOn(seekRing, QStringLiteral("radius")).toReal());
+    QCOMPARE(evaluateOn(ring, QStringLiteral("border.width")).toInt(),
+             evaluateOn(seekRing, QStringLiteral("border.width")).toInt());
     QVERIFY(sameColor(evaluateOn(ring, QStringLiteral("border.color")).value<QColor>(), harness.token("focusRing")));
     QVERIFY2(contrastRatio(harness.token("focusRing"), chrome) >= 3.0,
              qPrintable(describeContrast(QStringLiteral("volume focus"), harness.token("focusRing"), chrome)));
@@ -3329,8 +3345,9 @@ void TransportStatusTest::previousGlyphStartsOnTheContentEdge_data() {
 // rows and the status bar's text do, as the transport's right end is
 // measured to the volume's groove (its ink was at 20 px, with the button's
 // clear space added to the inset). Its hover tint and focus ring stay inside
-// the window: at a large font, whose clear space would put the ring past the
-// window's edge, the glyph starts a pixel or two further in.
+// the window, the ring 1 px clear of its edge at every font: at a large font,
+// whose clear space would put the ring on or past the window's edge, the
+// glyph starts a pixel or more further in.
 void TransportStatusTest::previousGlyphStartsOnTheContentEdge() {
     QFETCH(qreal, pointSize);
     QFETCH(bool, dark);
@@ -3345,9 +3362,10 @@ void TransportStatusTest::previousGlyphStartsOnTheContentEdge() {
     QQuickItem *glyph = glyphOf(button);
     QVERIFY(glyph != nullptr);
     const qreal clearSpace = transport->property("smallGlyphInset").toReal();
-    // 12 px, unless the ring, 3 px outside the button, would leave the
-    // window.
-    const qreal expectedLeft = std::max(12.0, 3.0 + clearSpace);
+    // 12 px, unless the ring, 3 px outside the button, would come closer
+    // than 1 px to the window's edge, as it is at 10 pt (at 24 pt it touched
+    // the edge).
+    const qreal expectedLeft = std::max(12.0, 3.0 + 1.0 + clearSpace);
     QCOMPARE(sceneRect(glyph).left(), expectedLeft);
     if (pointSize == 10.0) {
         QCOMPARE(expectedLeft, 12.0);
@@ -3393,7 +3411,7 @@ void TransportStatusTest::previousGlyphStartsOnTheContentEdge() {
     QVERIFY2(sceneRect(hover).left() >= 0.0, qPrintable(describeRect(sceneRect(hover))));
     button->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(ring->isVisible());
-    QVERIFY2(sceneRect(ring).left() >= 0.0 && sceneRect(ring).top() >= sceneRect(transport).top(),
+    QVERIFY2(sceneRect(ring).left() >= 1.0 && sceneRect(ring).top() >= sceneRect(transport).top(),
              qPrintable(describeRect(sceneRect(ring))));
     // The ring's left side drawn, in full, at the window's edge or in it.
     qreal scale = 1;

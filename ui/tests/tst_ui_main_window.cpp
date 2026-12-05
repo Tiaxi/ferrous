@@ -4447,8 +4447,8 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks_data() {
 }
 
 // With nothing loaded, the visualization's level meter is its trough with
-// the -6, -12 and -24 dB marks' ticks on its outer side, each beside its
-// 2 px gap and as tall, where they are while it plays, and no lamp, fill or
+// the -6, -12 and -24 dB marks' 1 px ticks in their column on its outer
+// side, where they are while it plays, and no lamp, fill or
 // peak tick (the blank trough
 // of the first run read as a scrollbar's): in either mode and theme, with
 // the same geometry. Before any audio, the pane at rest, the trough is the
@@ -4456,9 +4456,9 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks_data() {
 // #333333, on the waveform 1.7:1 on the view, a step over the rest lines,
 // as short marks need it to show (the lit
 // #30244a trough was the one instrument switched on); with a track, paused
-// or stopped, the lit trough, its unlit ladder on the body (a bare trough
-// read as a scrollbar's track, H26) and its ticks; and with the queue
-// cleared, the floor again.
+// or stopped, the lit trough and its ticks, with no unlit ladder on the
+// body (one competed with the live level); and with the queue cleared, the
+// floor again.
 void UiMainWindowTest::levelMeterAtRestShowsItsMarks() {
     QFETCH(bool, dark);
     const auto restorePalette = useDarkPalette(dark);
@@ -4480,10 +4480,9 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks() {
         return nullptr;
     };
     // The column's track and its marks as drawn, against `trough` and
-    // `tick` drawn over it.
-    // `unlit` is the unlit ladder's colour, or invalid for none.
-    const auto marksProblem = [&](LevelMeterItem *meter, const QColor &trough, const QColor &tick,
-                                  const QColor &unlit) -> QString {
+    // `tick` drawn over it. Not playing, the body is the track alone, with
+    // or without a track: no unlit ladder competes with the marks.
+    const auto marksProblem = [&](LevelMeterItem *meter, const QColor &trough, const QColor &tick) -> QString {
         if (meter->property("troughColor").value<QColor>() != trough
             || meter->property("tickColor").value<QColor>() != tick) {
             return QStringLiteral("the trough %1, the ticks %2")
@@ -4493,38 +4492,31 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks() {
         const QColor ticked = drawnOver(tick, trough);
         const Drawn drawn(window);
         const QRectF rect = sceneRect(meter);
-        // On the marks' outer 4 px, and on the body, where no mark crosses.
-        const double x = rect.left() + LevelMeterItem::kMarkLeft + LevelMeterItem::kMarkWidth / 2;
+        // At the column's edge, where every mark's tick reaches, and on the
+        // body, where none does.
+        const double x = rect.left() + LevelMeterItem::kColumnWidth - 0.5;
         const double bodyX = rect.left() + LevelMeterItem::kBodyLeft + LevelMeterItem::kBodyWidth / 2;
         for (int lane = 0; lane < meter->laneCount(); ++lane) {
             const auto [top, bottom] = LevelMeterItem::laneRows(lane, meter->laneCount(), meter->height());
             const double meterTop = rect.top() + top + LevelMeterItem::kInset;
             const double meterBottom = rect.top() + bottom - LevelMeterItem::kInset;
             const double scaleHeight = meterBottom - meterTop - LevelMeterItem::kLampHeight - 1;
-            const std::vector<int> gaps = LevelMeterItem::markGaps(scaleHeight);
-            if (gaps.size() != std::size_t(bottom - top < LevelMeterItem::kFullScaleLaneHeight ? 2 : 3)) {
-                return QStringLiteral("lane %1 has %2 marks").arg(lane).arg(gaps.size());
+            const std::vector<int> rows = LevelMeterItem::markRows(scaleHeight);
+            if (rows.size() != std::size_t(bottom - top < LevelMeterItem::kFullScaleLaneHeight ? 2 : 3)) {
+                return QStringLiteral("lane %1 has %2 marks").arg(lane).arg(rows.size());
             }
-            int unlitRows = 0;
             for (double y = meterTop + 0.5; y < meterBottom; y += 1) {
-                const bool onTick = std::any_of(gaps.begin(), gaps.end(), [&](int gap) {
-                    return y > meterBottom - gap - LevelMeterItem::kMarkGap && y < meterBottom - gap;
+                const bool onTick = std::any_of(rows.begin(), rows.end(), [&](int row) {
+                    return y > meterBottom - row - LevelMeterItem::kMarkHeight && y < meterBottom - row;
                 });
                 if (!near(drawn.at(x, y), onTick ? ticked : trough)) {
                     return QStringLiteral("lane %1, y %2: %3, wanted %4")
                         .arg(lane).arg(y - rect.top()).arg(hex(drawn.at(x, y)), hex(onTick ? ticked : trough));
                 }
-                // The body: the trough, or an unlit rung, never beside a
-                // mark's tick.
-                const bool unlitRung = unlit.isValid() && !onTick && near(drawn.at(bodyX, y), unlit);
-                unlitRows += unlitRung ? 1 : 0;
-                if (!unlitRung && !near(drawn.at(bodyX, y), trough)) {
+                if (!near(drawn.at(bodyX, y), trough)) {
                     return QStringLiteral("lane %1, y %2, on the body: %3, wanted %4")
                         .arg(lane).arg(y - rect.top()).arg(hex(drawn.at(bodyX, y)), hex(trough));
                 }
-            }
-            if (unlit.isValid() && unlitRows == 0) {
-                return QStringLiteral("lane %1 has no unlit ladder").arg(lane);
             }
         }
         return {};
@@ -4539,8 +4531,6 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks() {
             QVERIFY(plotColors != nullptr);
             const QColor trough = plotColors->property(lit ? "meterTrough" : "meterRestTrough").value<QColor>();
             const QColor tick = plotColors->property(lit ? "meterTick" : "meterRestTick").value<QColor>();
-            // Before any audio, no ladder.
-            const QColor unlit = lit ? plotColors->property("meterUnlit").value<QColor>() : QColor();
             LevelMeterItem *meter = nullptr;
             QTRY_VERIFY((meter = visibleMeter()) != nullptr
                         && meter->property("troughColor").value<QColor>() == trough);
@@ -4567,9 +4557,9 @@ void UiMainWindowTest::levelMeterAtRestShowsItsMarks() {
             } else {
                 QVERIFY(trough != plotColors->property("meterRestTrough").value<QColor>());
             }
-            QTRY_VERIFY2(marksProblem(meter, trough, tick, unlit).isEmpty(),
+            QTRY_VERIFY2(marksProblem(meter, trough, tick).isEmpty(),
                          qPrintable(QStringLiteral("%1, mode %2: %3").arg(phase).arg(mode)
-                                        .arg(marksProblem(meter, trough, tick, unlit))));
+                                        .arg(marksProblem(meter, trough, tick))));
             // Under the queue's seam the column draws no seam of its own:
             // over the waveform's meter one made the seam 2 px thick there.
             {
@@ -6651,12 +6641,18 @@ void UiMainWindowTest::libraryTreeMarksThePlayingTrackAndItsCollapsedAncestors()
         const QString wrong = nameMarksNow(window, row, paused);
         QVERIFY2(wrong.isEmpty(), qPrintable(wrong));
     };
+    // Assistive technology hears it as well: the amber alone told nothing.
+    const auto description = [](QQuickItem *row) {
+        QAccessibleInterface *accessible = QAccessible::queryAccessibleInterface(row);
+        return accessible != nullptr ? accessible->text(QAccessible::Description) : QString();
+    };
     libraryModel.toggleKey(kAlbumKey);
     QTRY_VERIFY(libraryRow(window, QStringLiteral("track")) == nullptr);
     QQuickItem *album = libraryRow(window, QStringLiteral("album"));
     QVERIFY(album != nullptr);
     QTRY_COMPARE(colorOf(title(album)), tokenHex(window, "now"));
     checkName(album, false);
+    QCOMPARE(description(album), QStringLiteral("Album, collapsed, contains the playing track"));
     QCOMPARE(glyphName(album), QString());
     QCOMPARE(colorOf(itemNamed(album, QStringLiteral("libraryRowYear"))), tokenHex(window, "textTertiary"));
     // On a hovered and a selected row too: the same amber, over both tints.
@@ -6686,17 +6682,20 @@ void UiMainWindowTest::libraryTreeMarksThePlayingTrackAndItsCollapsedAncestors()
     bridge->setProperty("playbackState", QStringLiteral("Paused"));
     QTRY_VERIFY(colorOf(title(artist)) != tokenHex(window, "now"));
     checkName(artist, true);
+    QCOMPARE(description(artist), QStringLiteral("Artist, collapsed, contains the paused track"));
     const qreal pausedOpacity = paletteOf(window)->property("nowPausedOpacity").toReal();
     QVERIFY2(pausedOpacity >= 0.7 && pausedOpacity < 1.0, qPrintable(QString::number(pausedOpacity)));
     bridge->setProperty("playbackState", QStringLiteral("Stopped"));
     QTRY_COMPARE(colorOf(title(artist)), tokenHex(window, "text"));
     QCOMPARE(title(artist)->property("font").value<QFont>().weight(), QFont::Normal);
+    QCOMPARE(description(artist), QStringLiteral("Artist, collapsed"));
     // Another track, in other rows: nothing.
     bridge->setProperty("playbackState", QStringLiteral("Playing"));
     QTRY_COMPARE(colorOf(title(artist)), tokenHex(window, "now"));
     bridge->setProperty("currentTrackPath", QStringLiteral("/music/Artist B/Album/01.flac"));
     bridge->setProperty("currentTrackTreeKeys", QStringList{QStringLiteral("artist|Artist B")});
     QTRY_COMPARE(colorOf(title(artist)), tokenHex(window, "text"));
+    QCOMPARE(description(artist), QStringLiteral("Artist, collapsed"));
 }
 
 // A name too long for its row elides before the year, which keeps its
@@ -9513,7 +9512,8 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
 
     // With a library folder, the first run is over: the library's quiet
     // line, and the queue's two-line hint, centred as the first-run
-    // message is, in its type: what is empty, then what fills it.
+    // message is, in its type: what is empty, then what fills it, for the
+    // pointer and the keyboard (it told of pointer gestures alone).
     bridge->setProperty("libraryRootCount", 1);
     QTRY_VERIFY(!message->isVisible());
     QQuickItem *queueEmptyMessage = named(window, "queueEmptyMessage");
@@ -9523,7 +9523,7 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QVERIFY(shown(queueEmptyExplanation));
     QCOMPARE(queueEmpty->property("text").toString(), QStringLiteral("The queue is empty"));
     QCOMPARE(queueEmptyExplanation->property("text").toString(),
-             QStringLiteral("Double-click music in the library to play it, or drag it here."));
+             QStringLiteral("Double-click music in the library or press Enter on it to play it, or drag it here."));
     QCOMPARE(queueEmpty->property("font").value<QFont>().weight(), QFont::DemiBold);
     QCOMPARE(queueEmpty->property("font").value<QFont>().pointSizeF(),
              title->property("font").value<QFont>().pointSizeF());
@@ -9764,6 +9764,37 @@ void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
                                 .arg(QLatin1String(column)).arg(bar.right()).arg(sceneRect(label).left())));
         // The bar is the divider: the hover line gives way to it.
         QVERIFY2(!line->isVisible(), column);
+        // And the left side of a 1 px ring in the focus colour around the
+        // header cell of the column it resizes, as tall as the bar: focus is
+        // a box, as on every other stop (the bar alone read as a table rule).
+        QQuickItem *cell = itemNamed(handle, QStringLiteral("queueColumnHandleFocusCell"));
+        QVERIFY2(cell != nullptr && cell->isVisible(), column);
+        QCOMPARE(evaluateOn(cell, QStringLiteral("border.width")).toInt(), 1);
+        QCOMPARE(evaluateOn(cell, QStringLiteral("border.color")).value<QColor>().name(QColor::HexArgb), tokenHex(window, "focusRing"));
+        QCOMPARE(cell->property("color").value<QColor>().alpha(), 0);
+        const QRectF box = sceneRect(cell);
+        QCOMPARE(box.left(), bar.left());
+        QCOMPARE(box.top(), bar.top());
+        QCOMPARE(box.bottom(), bar.bottom());
+        QCOMPARE(box.right(), std::round(box.right()));
+        const QString cellText = QStringLiteral("%1: the cell %2 to %3, the label %4 to %5")
+            .arg(QLatin1String(column)).arg(box.left()).arg(box.right())
+            .arg(sceneRect(label).left()).arg(sceneRect(label).right());
+        // Around the label, clear of it, and inside the header.
+        QVERIFY2(box.left() <= sceneRect(label).left() - 3 && box.right() >= sceneRect(label).right() + 3,
+                 qPrintable(cellText));
+        QVERIFY2(box.right() <= sceneRect(header).right(), qPrintable(cellText));
+        // Short of the next column's divider, which stays apart from it.
+        for (const char *next : {"album", "length"}) {
+            QQuickItem *nextHandle = named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(next));
+            if (nextHandle != handle && nextHandle->isVisible()
+                && sceneRect(nextHandle).left() > sceneRect(handle).left()) {
+                const qreal nextDivider = sceneRect(nextHandle).left() + nextHandle->property("lineX").toReal();
+                QVERIFY2(box.right() <= nextDivider - 1, qPrintable(cellText));
+                QVERIFY2(box.right() >= nextDivider - 2, qPrintable(cellText));
+                break;
+            }
+        }
         // 3:1 at least on the header, as a focus indicator.
         const QColor ink(colorOf(frame));
         const QColor view(tokenHex(window, "view"));
