@@ -332,6 +332,7 @@ Item {
         selectedMode: root.visualizationMode
         setMode: root.setVisualizationMode
         pointerActivity: root.pointerActivity
+        toolTipBounds: root
     }
 
     // The zoom, left of the mode switch, their edges 6 px apart, so that
@@ -361,6 +362,7 @@ Item {
         onNoticeLeft: root._notice = 0
         followShortcut: root.followShortcut
         pointerActivity: root.pointerActivity
+        toolTipBounds: root
     }
 
     // What the lowest lane's head takes of that lane, from its top left,
@@ -441,6 +443,7 @@ Item {
             pointerPosition: root.pointerPosition
             pointerKnown: root.pointerKnown
             pointerActivity: root.pointerActivity
+            toolTipBounds: root
             toggleMute: function() { root.uiBridge.toggleChannelMute(index) }
             toggleSolo: function() { root.uiBridge.soloChannel(index) }
             // The label has two places where the strip reaches into the

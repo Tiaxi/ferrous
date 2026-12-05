@@ -63,6 +63,8 @@ Item {
     property var toggleMute: function() {}
     property var toggleSolo: function() {}
     property var pointerActivity: null
+    // The pane, which the buttons' tooltips keep inside.
+    property Item toolTipBounds: null
     readonly property bool focusInside: muteButton.activeFocus || soloButton.activeFocus
     // Where the pointer is over the plot, in the head's parent's
     // coordinates, while `pointerKnown`: the label takes no hover of its
@@ -197,6 +199,10 @@ Item {
             glyphPointSize: root.glyphPointSize
             glyphText: I18n.i18nc("@action:button one-letter abbreviation of mute", "M")
             text: I18n.i18nc("@action:button %1 is a channel", "Mute %1", root.label)
+            toolTipBounds: root.toolTipBounds
+            // Checked, the tooltip says what a press does now.
+            toolTipText: root.muted
+                ? I18n.i18nc("@info:tooltip %1 is a channel", "Unmute %1", root.label) : text
             // Checkable, so that assistive technology hears it is a toggle
             // and whether it is on (the accessible state's checkable alone,
             // set over a button that is not, was lost).
@@ -220,6 +226,9 @@ Item {
             glyphPointSize: root.glyphPointSize
             glyphText: I18n.i18nc("@action:button one-letter abbreviation of solo", "S")
             text: I18n.i18nc("@action:button %1 is a channel", "Solo %1", root.label)
+            toolTipBounds: root.toolTipBounds
+            toolTipText: root.soloed
+                ? I18n.i18nc("@info:tooltip %1 is a channel", "Unsolo %1", root.label) : text
             // Checkable, so that assistive technology hears it is a toggle
             // and whether it is on (the accessible state's checkable alone,
             // set over a button that is not, was lost).
