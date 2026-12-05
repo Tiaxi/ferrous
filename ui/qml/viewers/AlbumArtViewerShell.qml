@@ -88,6 +88,12 @@ Item {
         ? albumArtPopupControls.anchors.rightMargin + albumArtPopupControls.padding
             + root.uiPalette.toolButtonSize / 2
         : (root.fullscreenWindow ? root.fullscreenWindow.strip.closeAxisInset : -1)
+    // The size of Close and of its glyph, on the plate or in the strip,
+    // which Copy Path under it takes too.
+    readonly property int closeButtonSize: root.useWholeScreenViewerMode && root.fullscreenWindow
+        ? root.fullscreenWindow.strip.buttonSize : root.uiPalette.toolButtonSize
+    readonly property int closeIconSize: root.useWholeScreenViewerMode && root.fullscreenWindow
+        ? root.fullscreenWindow.strip.iconSize : root.uiPalette.toolIconSize
     property alias fullscreenControlsHideDelay: fullscreenControlsAutoHide.hideDelay
     readonly property bool fullscreenControlsVisible: fullscreenControlsAutoHide.controlsVisible
     // The controls as they fade: 1 shown, 0 hidden.

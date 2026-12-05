@@ -5545,6 +5545,26 @@ void AlbumArtSmokeTest::albumArtCopyPathIsOnTheFoldersLineUnderClose() {
     // read as one column.
     QCOMPARE(colorOf(copy, "glyphColor"), colorOf(close, "glyphColor"));
     QCOMPARE(colorOf(copy, "glyphColor"), colorOf(ui.plot(), "plotText"));
+    // Close's size and its glyph's, the title strip's over the whole
+    // screen (its 16 px glyph beside the larger text there read as a stray
+    // mark), and Close's hover, so it reads as a button.
+    QCOMPARE(copy->width(), close->width());
+    QCOMPARE(copy->height(), close->height());
+    QQuickItem *copyGlyph = itemNamed(copy, QStringLiteral("viewerToolButtonIcon"));
+    QQuickItem *closeGlyph = itemNamed(close, QStringLiteral("viewerToolButtonIcon"));
+    QVERIFY(copyGlyph && closeGlyph);
+    QCOMPARE(copyGlyph->width(), closeGlyph->width());
+    QCOMPARE(colorOf(copy, "hoverColor"), colorOf(close, "hoverColor"));
+    // Above 22 px, with a larger font, the theme's glyphs are drawn at the
+    // button's size from the vector rather than snapped down to 22 or 32 px;
+    // at 16 and 22 px they stay on the theme's pixel grid.
+    for (QQuickItem *glyph : {copyGlyph, closeGlyph}) {
+        const bool snapped = glyph->width() <= 22;
+        QCOMPARE(glyph->property("roundToIconSize").toBool(), snapped);
+        if (!snapped) {
+            QTRY_COMPARE(glyph->property("paintedWidth").toReal(), glyph->width());
+        }
+    }
     QTRY_VERIFY2(qAbs(boxOf(copy).center().y() - boxOf(label).center().y()) <= 0.51, qPrintable(describe()));
     QVERIFY2(boxOf(label).right() < boxOf(copy).left(), qPrintable(describe()));
     QVERIFY2(boxOf(column).contains(boxOf(copy)), qPrintable(describe()));

@@ -93,6 +93,11 @@ Item {
     // Close is, over the details, whose Copy Path shares its axis; -1 where
     // there is none, and Copy Path ends with the details.
     property real controlsAxisInset: -1
+    // The size of that Close and of its glyph, which Copy Path takes, so the
+    // column's edge has one size of buttons: at the details' scale where
+    // there is no Close.
+    property int controlsButtonSize: Math.round(root.uiPalette.toolButtonSize * root.infoScale)
+    property int controlsIconSize: root.detailsIconSize
     // A preview from Replace from iTunes: what it shows, such as "iTunes
     // Artwork", and Back to Results, which closeViewer does then. With a
     // candidate, Apply iTunes Artwork calls applyPreview while
@@ -924,11 +929,13 @@ Item {
                         // with the viewer's Close above, so that the column has
                         // one line of buttons at its edge. The button reaches
                         // out into the column's padding there; it and its glyph
-                        // are a step larger over the whole screen, as the
-                        // details' text is. Its glyph is in Close's ink, so
-                        // the two read as one column of buttons (in the
-                        // labels' secondary ink, it read fainter and smaller
-                        // than Close above it).
+                        // are Close's size, larger over the whole screen, where
+                        // Close is the title strip's (at 16 px beside the
+                        // larger text there, it read as a stray mark). Its glyph
+                        // is in Close's ink and it has Close's hover, so the
+                        // two read as one column of buttons (in the labels'
+                        // secondary ink, it read fainter and smaller than Close
+                        // above it).
                         Item {
                             id: folderHead
                             objectName: "albumArtFolderHead"
@@ -953,10 +960,10 @@ Item {
                                 x: root.controlsAxisInset < 0 ? folderHead.width - width
                                     : Math.round(folderHead.width + root.infoPadding - root.controlsAxisInset - width / 2)
                                 y: Math.round((folderHead.height - height) / 2)
-                                implicitWidth: Math.round(root.uiPalette.toolButtonSize * root.infoScale)
-                                implicitHeight: Math.round(root.uiPalette.toolButtonSize * root.infoScale)
-                                icon.width: root.detailsIconSize
-                                icon.height: root.detailsIconSize
+                                implicitWidth: root.controlsButtonSize
+                                implicitHeight: root.controlsButtonSize
+                                icon.width: root.controlsIconSize
+                                icon.height: root.controlsIconSize
                                 uiPalette: root.uiPalette
                                 plotColors: root.plot
                                 text: I18n.i18nc("@action:button", "Copy Path")
