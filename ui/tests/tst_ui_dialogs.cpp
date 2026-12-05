@@ -3662,8 +3662,7 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     QVERIFY(untaggedAccessible != nullptr);
     QCOMPARE(untaggedAccessible->text(QAccessible::Name), QStringLiteral("Fallback gain"));
     // The two gains say what they are for under them both, a sentence a
-    // line in the fields' order, and dim with them (Preamp's help stood
-    // between them).
+    // line in the fields' order (Preamp's help stood between them).
     QQuickItem *gainsHelp = visibleNamed(prefs, QStringLiteral("replayGainGainsHelp"));
     QVERIFY(gainsHelp != nullptr);
     QCOMPARE(gainsHelp->property("text").toString(),
@@ -3672,11 +3671,15 @@ void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     QQuickItem *gainsHelpLabel = gainsHelp->findChild<QQuickItem *>(QStringLiteral("formHelpTextLabel"));
     QVERIFY(gainsHelpLabel != nullptr);
     QCOMPARE(gainsHelpLabel->property("lineCount").toInt(), 2);
-    const QColor secondary = helpLabel->property("color").value<QColor>();
+    // Both helps stay readable, in the secondary colour, while ReplayGain
+    // is off and the gains are disabled: they help decide whether to turn
+    // it on, and the gains' help took the disabled ink, the dimmest text
+    // on the page.
+    const QString secondary = evaluate(help, QStringLiteral("uiPalette.textSecondary")).value<QColor>().name(QColor::HexArgb);
+    QCOMPARE(helpLabel->property("color").value<QColor>().name(QColor::HexArgb), secondary);
     QVERIFY(help->isEnabled());
-    QVERIFY(!gainsHelp->isEnabled());
-    QVERIFY2(gainsHelpLabel->property("color").value<QColor>() != secondary,
-             qPrintable(gainsHelpLabel->property("color").value<QColor>().name()));
+    QVERIFY(gainsHelp->isEnabled());
+    QCOMPARE(gainsHelpLabel->property("color").value<QColor>().name(QColor::HexArgb), secondary);
     QCOMPARE(preamp->property("displayText").toString(), QStringLiteral("\u22122.5 dB"));
     QCOMPARE(untagged->property("displayText").toString(), QStringLiteral("+3.0 dB"));
     QCOMPARE(show->property("displayText").toString(), QStringLiteral("In the status bar"));

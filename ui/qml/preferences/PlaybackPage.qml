@@ -11,8 +11,9 @@ import "." as Preferences
 // The Playback page: ReplayGain, which plays tracks at a similar loudness
 // from the gain tags in their files. Its other settings mean nothing while
 // it is off, so they are disabled then, as General's title strip is for a
-// viewer in the window: three groups, the mode with what ReplayGain does,
-// the two gains with what they are for, and where the applied gain shows.
+// viewer in the window, and the help under them stays readable: three
+// groups, the mode with what ReplayGain does, the two gains with what they
+// are for, and where the applied gain shows.
 Preferences.PreferencesPage {
     id: root
 
@@ -97,11 +98,13 @@ Preferences.PreferencesPage {
 
     // A sentence a line, each naming its gain, as they stand in the
     // fields' order. Where the gain shows is a group of its own: the help
-    // leaves the room before it.
+    // leaves the room before it. It stays readable, in the secondary
+    // colour, while ReplayGain is off and the gains are disabled: it helps
+    // decide whether to turn ReplayGain on (in the disabled ink it was the
+    // dimmest text on the page).
     Components.FormHelpText {
         objectName: "replayGainGainsHelp"
         uiPalette: root.uiPalette
-        enabled: root.replayGainOn
         endsGroup: true
         text: I18n.i18nc("@info ReplayGain fallback gain",
                 "Fallback gain is used when the mode finds no usable gain tag.")
