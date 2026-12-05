@@ -799,13 +799,13 @@ QString detailsColourProblem(QQuickWindow *window, QQuickItem *details) {
 // then the album's track total, then the year; the tooltip has the whole,
 // as it has every line's that is cut off (`lines`). Under the wide
 // cover the details have the year; the narrow lines have it with the
-// album, and their details are "Genre · n of m" on every track, never with
-// "Track" after the genre. The panel measures them with tabular figures,
-// every digit as wide as the widest.
+// album, and their details are in the wide layout's words, "Genre · Track
+// n of m", "Track" going only where the line has no room for it. The panel
+// measures them with tabular figures, every digit as wide as the widest.
 QString detailsCutProblem(QQuickItem *panel, QQuickItem *details, bool wide, const QString &genre,
                           const QList<QQuickItem *> &lines) {
     const QString year = wide ? QStringLiteral("2005 · ") : QString();
-    const QString whole = year + genre + (wide ? QStringLiteral(" · Track 2 of 8") : QStringLiteral(" · 2 of 8"));
+    const QString whole = year + genre + QStringLiteral(" · Track 2 of 8");
     QStringList candidates{whole, year + genre + QStringLiteral(" · 2 of 8"),
                            year + QStringLiteral("Track 2 of 8"), year + QStringLiteral("Track 2"),
                            QStringLiteral("Track 2")};
@@ -3026,7 +3026,7 @@ void UiMainWindowTest::nowPlayingHasItsWideNarrowAndEmptyLayouts() {
     bridge->setProperty("currentTrackGenre", QStringLiteral("Classical"));
     bridge->setProperty("currentTrackYear", 2005);
     QTRY_COMPARE(panel->property("narrowDetailsText").toString(),
-                 QStringLiteral("Classical · 2 of 8"));
+                 QStringLiteral("Classical · Track 2 of 8"));
     QCOMPARE(panel->property("narrowAlbumText").toString(), QStringLiteral("Small Hours (2005)"));
     bridge->setProperty("currentTrackTotal", 0);
     QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · Track 2"));
@@ -3813,20 +3813,20 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     // No details line: they are in the lines' tooltip, whole, with what
     // the lines show. "Morning Tide Field" beside the cover, whole on up
     // to two lines.
-    QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · 2 of 8"));
+    QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · Track 2 of 8"));
     QVERIFY(!details->isVisible());
     QCOMPARE(details->height(), 0.0);
     QCOMPARE(panel->property("shownNarrowDetailsText").toString(), QString());
     QVERIFY(panel->property("textTruncated").toBool());
     QObject *linesTip = nullptr;
     for (QObject *tip : panel->findChildren<QObject *>()) {
-        if (tip->property("message").toString().contains(QStringLiteral("Classical · 2 of 8"))) {
+        if (tip->property("message").toString().contains(QStringLiteral("Classical · Track 2 of 8"))) {
             linesTip = tip;
         }
     }
     QVERIFY(linesTip != nullptr);
     QCOMPARE(linesTip->property("message").toString(),
-             QStringLiteral("Morning Tide Field\nThe Quiet Meridian\nSmall Hours (2005)\nClassical · 2 of 8"));
+             QStringLiteral("Morning Tide Field\nThe Quiet Meridian\nSmall Hours (2005)\nClassical · Track 2 of 8"));
     QVERIFY(settled(panel));
     QVERIFY2(!title->property("elided").toBool(), qPrintable(title->property("text").toString()));
     QVERIFY(title->property("lineCount").toInt() <= 2);
@@ -4290,11 +4290,12 @@ void UiMainWindowTest::nowPlayingTitleIsOneSizePerLayout() {
 // room for "Classical · 1 of 4"): the whole, then "Genre · n of m", then
 // "Track n of m", then "Track n", each where the one before does not fit;
 // "n of m" only after a genre and with a total. The narrow and compact
-// layouts' whole is "Genre · n of m" on every track, "Track n of m" with
-// no genre (dropping "Track" by width alone, the line read "Jazz · Track 1
-// of 8" on one track and "Classical · 1 of 4" on the next); the wide
-// layout's keeps "Track". In the narrow sidebar, without a cover, the line
-// shows the longest of them that fits.
+// layouts' whole is the wide layout's wording, "Genre · Track n of m" (as
+// "Jazz · 1 of 8" on every track, the narrow window worded the wide one's
+// facts another way, and "1 of 8" alone was not plainly the track's place
+// on its album), "Track" going only as the first step of elision. In the
+// narrow sidebar, without a cover, the line shows the longest of them that
+// fits.
 void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
@@ -4309,7 +4310,7 @@ void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
     QVERIFY(grown(window));
     QTRY_COMPARE(panel->property("layoutMode").toString(), QStringLiteral("narrow"));
     QVERIFY(settled(panel));
-    QCOMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · 2 of 8"));
+    QCOMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · Track 2 of 8"));
 
     const QFontMetricsF metrics(details->property("font").value<QFont>());
     QChar widest = QLatin1Char('0');
@@ -4325,7 +4326,7 @@ void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
         QVariant result;
         const bool called = QMetaObject::invokeMethod(panel, "_fittingDetails", Q_RETURN_ARG(QVariant, result),
                                                       Q_ARG(QVariant, QString()), Q_ARG(QVariant, QStringLiteral(" · ")),
-                                                      Q_ARG(QVariant, width), Q_ARG(QVariant, false));
+                                                      Q_ARG(QVariant, width));
         return called ? result.toString() : QStringLiteral("(no call)");
     };
     const QStringList candidates{QStringLiteral("Classical · Track 2 of 8"), QStringLiteral("Classical · 2 of 8"),
@@ -4345,22 +4346,20 @@ void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
     QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · Track 2"));
     QCOMPARE(fitting(tabular(QStringLiteral("Classical · Track 2")) - 1.0), QStringLiteral("Track 2"));
 
-    // One grammar on every track: a short genre, whose line would fit
-    // with "Track", is as a long one's, "Genre · n of m".
+    // A short genre whose line fits with "Track" keeps it, as the wide
+    // layout words it.
     bridge->setProperty("currentTrackTotal", 8);
-    for (const QString &each : {QStringLiteral("Jazz"), QStringLiteral("Classical")}) {
-        bridge->setProperty("currentTrackGenre", each);
-        QTRY_COMPARE(panel->property("narrowDetailsText").toString(), each + QStringLiteral(" · 2 of 8"));
-        QVERIFY(settled(panel));
-        QCOMPARE(details->property("text").toString(), each + QStringLiteral(" · 2 of 8"));
-    }
+    bridge->setProperty("currentTrackGenre", QStringLiteral("Jazz"));
+    QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Jazz · Track 2 of 8"));
+    QVERIFY(settled(panel));
     QVERIFY(tabular(QStringLiteral("Jazz · Track 2 of 8")) <= details->width());
+    QCOMPARE(details->property("text").toString(), QStringLiteral("Jazz · Track 2 of 8"));
     QCOMPARE(panel->property("shownNarrowDetailsText").toString(), panel->property("narrowDetailsText").toString());
+    QVERIFY(!panel->property("textTruncated").toBool());
 
     // In the narrow sidebar, a genre whose line with "Track" would not fit,
-    // but does without: the same line, the album position kept.
-    QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · 2 of 8"));
-    QVERIFY(settled(panel));
+    // but does without: "Track" goes first, the album position kept, and
+    // the tooltip has the whole.
     const double width = details->width();
     QString genre;
     for (const QString &each : {QStringLiteral("Ambient"), QStringLiteral("Classical"), QStringLiteral("Chamber Music"),
@@ -4373,12 +4372,11 @@ void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
     }
     QVERIFY2(!genre.isEmpty(), qPrintable(QString::number(width)));
     bridge->setProperty("currentTrackGenre", genre);
-    QTRY_COMPARE(panel->property("narrowDetailsText").toString(), genre + QStringLiteral(" · 2 of 8"));
+    QTRY_COMPARE(panel->property("narrowDetailsText").toString(), genre + QStringLiteral(" · Track 2 of 8"));
     QVERIFY(settled(panel));
     QCOMPARE(details->property("text").toString(), genre + QStringLiteral(" · 2 of 8"));
     QVERIFY(!details->property("elided").toBool());
-    // Nothing of them left out.
-    QCOMPARE(panel->property("shownNarrowDetailsText").toString(), panel->property("narrowDetailsText").toString());
+    QVERIFY(panel->property("textTruncated").toBool());
 }
 
 void UiMainWindowTest::nowPlayingEllipsisFollowsTheTextWithoutASpace() {
