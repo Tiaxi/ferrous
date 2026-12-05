@@ -542,16 +542,17 @@ ToolBar {
     // delay between them, none showed for most of a second at each button.
     readonly property bool popupsWarm: root.transportPopups.some(popup => popup.background.visible)
 
-    // Over the menu bar's row, while the time box covers or comes
-    // within laneBackdropReach of a menu title, all of the titles go under
-    // a backdrop in the menu bar's colour, together: with only the titles
-    // near the box hidden, the others stood beside it ("File [Next ·
-    // Ctrl+Right] Settings Help") and dropped out one at a time as the box
-    // went along the bar, and with part of one hidden, a fragment of a
-    // word joined the box ("Edit[Next · Ctrl+Right]k"). The backdrop comes
-    // in with the box, goes after it, gives way to the menu bar at once,
-    // and takes no input, so a click there opens the menu under it. Over
-    // empty chrome there is none.
+    // Over the menu bar's row, for the whole of a seek gesture, and while a
+    // hover's time box covers or comes within laneBackdropReach of a menu
+    // title, all of the titles go under a backdrop in the menu bar's
+    // colour, together: with only the titles near the box hidden, the
+    // others stood beside it ("File [Next · Ctrl+Right] Settings Help") and
+    // dropped out one at a time as the box went along the bar, and with
+    // part of one hidden, a fragment of a word joined the box
+    // ("Edit[Next · Ctrl+Right]k"). The backdrop comes in with the box,
+    // goes after it, gives way to the menu bar at once, and takes no input,
+    // so a click there opens the menu under it. A hover over empty chrome
+    // brings none.
     readonly property Rectangle laneBackdrop: Rectangle {
         id: laneBackdrop
         objectName: "transportLaneBackdrop"
@@ -609,36 +610,18 @@ ToolBar {
             }
         ]
     }
-    // Whether the time box, shown and not on its way out, reaches a menu
-    // title, or did so earlier in the gesture that still moves the seek
-    // bar: a scrub keeps the titles hidden from where the box first met
-    // them to its end (as the box crossed the last title, the titles faded
-    // back in, and out again on its way back, which drew the eye from the
-    // playhead). A hover keeps them hidden only while the box reaches them.
+    // Whether the time box, shown and not on its way out, puts the titles
+    // under the backdrop: for the whole of a gesture that moves the seek
+    // bar, a drag or held arrow keys, from its start to its release,
+    // wherever it starts, and otherwise, for a hover, while the box reaches
+    // a title. With the titles hidden only from where the box first met
+    // them, a scrub that started past them left them standing beside the box
+    // and took them away mid-drag, so the menu row looked two ways
+    // depending on where the scrub began.
     readonly property bool laneBackdropHeld: seekTimeBox.shown
-        && (root.seekBoxReachesMenuTitle || root.gestureHoldsBackdrop)
+        && (seekSlider.adjusting || root.seekBoxReachesMenuTitle)
     readonly property bool seekBoxReachesMenuTitle: seekTimeBox.shown
         && root.reachesMenuTitle(seekTimeBox.background)
-    // Whether the box, where a gesture places it, over the playhead, reaches
-    // a title: from the playhead rather than the box as drawn, which at a
-    // gesture's start can still be over the hovering pointer.
-    readonly property bool gestureBoxReachesMenuTitle: seekSlider.adjusting
-        && root.rectReachesMenuTitle(seekSlider,
-            root.snapped(Math.max(0, Math.min(seekSlider.width - seekTimeBox.width,
-                seekSlider.playheadX + seekSlider.playheadLineWidth / 2 - seekTimeBox.width / 2))),
-            seekTimeBox.y, seekTimeBox.width, seekTimeBox.height)
-    // Whether the box has reached a title in the gesture that moves the bar
-    // now: set as it does, and cleared as the gesture ends.
-    property bool gestureHoldsBackdrop: false
-    function followGestureBackdrop() {
-        root.gestureHoldsBackdrop = seekSlider.adjusting
-            && (root.gestureHoldsBackdrop || root.gestureBoxReachesMenuTitle)
-    }
-    onGestureBoxReachesMenuTitleChanged: root.followGestureBackdrop()
-    Connections {
-        target: seekSlider
-        function onAdjustingChanged() { root.followGestureBackdrop() }
-    }
     // How near the box a title goes under the backdrop.
     readonly property int laneBackdropReach: 4
     // What the menu bar paints under its titles: its background's colour,
