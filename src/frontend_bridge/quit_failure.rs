@@ -2,22 +2,34 @@
 
 //! What a save before quitting could not save, as the UI puts it in words.
 
+use std::path::PathBuf;
+
 use crate::save_cause::{SaveCause, SaveProblem};
 
 /// What could not be saved before quitting, and why: the files it concerns,
-/// one cause the UI can tell in plain words, and the system's text. The UI
-/// builds its sentences from these; it never reads the text for them.
+/// each folder and cause the UI can tell in plain words, and the system's
+/// text. The UI builds its sentences from these; it never reads the text for
+/// them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QuitSaveFailure {
     pub settings: bool,
     pub queue: bool,
     /// Last.fm's scrobbles that are kept only in memory.
     pub scrobbles: bool,
-    /// The cause the failed saves share; [`SaveCause::Other`] when they
-    /// differ.
-    pub cause: SaveCause,
+    /// Why, once for each folder and cause, in order: the settings and the
+    /// queue, saved in one folder for one cause, are one reason.
+    pub reasons: Vec<QuitSaveReason>,
     /// The system's text of each failed save, each once, in order.
     pub details: Vec<String>,
+}
+
+/// Why saves failed in one folder, or with no folder to blame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuitSaveReason {
+    pub cause: SaveCause,
+    /// The folder the files could not be saved in, which the user may have
+    /// to fix; `None` when no folder is to blame.
+    pub folder: Option<PathBuf>,
 }
 
 /// What a failed save before quitting concerns. Sent to the UI as a bit
@@ -25,6 +37,10 @@ pub struct QuitSaveFailure {
 pub(super) const QUIT_SAVE_SETTINGS: u8 = 1;
 pub(super) const QUIT_SAVE_QUEUE: u8 = 1 << 1;
 pub(super) const QUIT_SAVE_SCROBBLES: u8 = 1 << 2;
+/// The most reasons the UI is sent, as `QuitSaveReasonsMax` in
+/// `ui/src/BinaryBridgeCodec.h`: the settings, the queue and the scrobbles
+/// give one each at most.
+pub(super) const QUIT_SAVE_REASONS_MAX: usize = 3;
 
 impl QuitSaveFailure {
     /// The settings could not be saved, for `problem`.
@@ -62,7 +78,10 @@ impl QuitSaveFailure {
 
     fn of(problem: SaveProblem) -> Self {
         Self {
-            cause: problem.cause,
+            reasons: vec![QuitSaveReason {
+                cause: problem.cause,
+                folder: problem.folder,
+            }],
             details: if problem.detail.is_empty() {
                 Vec::new()
             } else {
@@ -72,15 +91,17 @@ impl QuitSaveFailure {
         }
     }
 
-    /// This failure and `other` together: what either concerns, the cause
-    /// they share, and the text of both.
+    /// This failure and `other` together: what either concerns, the reasons
+    /// of both, each folder and cause once, and the text of both.
     #[must_use]
     pub(super) fn and(mut self, other: Self) -> Self {
         self.settings |= other.settings;
         self.queue |= other.queue;
         self.scrobbles |= other.scrobbles;
-        if self.cause != other.cause {
-            self.cause = SaveCause::Other;
+        for reason in other.reasons {
+            if !self.reasons.contains(&reason) {
+                self.reasons.push(reason);
+            }
         }
         for detail in other.details {
             if !self.details.contains(&detail) {
@@ -117,39 +138,77 @@ impl QuitSaveFailure {
 mod tests {
     use super::*;
     use std::io::ErrorKind;
+    use std::path::Path;
 
     #[test]
-    fn failures_together_concern_both_and_keep_a_cause_only_they_share() {
-        let settings = QuitSaveFailure::settings(SaveProblem::io(
-            ErrorKind::PermissionDenied,
-            "failed to replace /c/settings.ini: Permission denied (os error 13)",
-        ));
-        let queue = QuitSaveFailure::queue(SaveProblem::io(
-            ErrorKind::PermissionDenied,
-            "failed to replace /c/session.ini: Permission denied (os error 13)",
-        ));
+    fn failures_together_concern_both_and_keep_each_folder_and_cause_once() {
+        let settings = QuitSaveFailure::settings(
+            SaveProblem::io(
+                ErrorKind::PermissionDenied,
+                "failed to replace /c/settings.ini: Permission denied (os error 13)",
+            )
+            .saving(Path::new("/c/settings.ini")),
+        );
+        let queue = QuitSaveFailure::queue(
+            SaveProblem::io(
+                ErrorKind::PermissionDenied,
+                "failed to replace /c/session.ini: Permission denied (os error 13)",
+            )
+            .saving(Path::new("/c/session.ini")),
+        );
         let both = settings.clone().and(queue);
         assert!(both.settings && both.queue && !both.scrobbles);
         assert_eq!(both.subjects(), QUIT_SAVE_SETTINGS | QUIT_SAVE_QUEUE);
-        assert_eq!(both.cause, SaveCause::Permission);
+        // One folder, one cause: one reason.
+        assert_eq!(
+            both.reasons,
+            vec![QuitSaveReason {
+                cause: SaveCause::Permission,
+                folder: Some(PathBuf::from("/c")),
+            }]
+        );
         assert_eq!(
             both.detail(),
             "failed to replace /c/settings.ini: Permission denied (os error 13)\n\
              failed to replace /c/session.ini: Permission denied (os error 13)"
         );
 
-        // Last.fm's busy cause is not the settings' permission: no cause.
+        // Last.fm's busy cause, with no folder, is a reason of its own.
         let all = both.and(QuitSaveFailure::scrobbles(SaveProblem {
             cause: SaveCause::Busy,
+            folder: None,
             detail: String::new(),
         }));
         assert_eq!(all.subjects(), 0b111);
-        assert_eq!(all.cause, SaveCause::Other);
+        assert_eq!(all.reasons.len(), 2);
+        assert_eq!(
+            all.reasons[1],
+            QuitSaveReason {
+                cause: SaveCause::Busy,
+                folder: None,
+            }
+        );
         assert_eq!(all.details.len(), 2, "a cause without text adds no line");
+
+        // The same cause in another folder, as when the queue's file is a
+        // link to another disk, is a reason of its own too.
+        let elsewhere = settings.clone().and(QuitSaveFailure::queue(
+            SaveProblem::io(ErrorKind::PermissionDenied, "denied")
+                .saving(Path::new("/d/session.ini")),
+        ));
+        assert_eq!(
+            elsewhere
+                .reasons
+                .iter()
+                .map(|reason| reason.folder.clone())
+                .collect::<Vec<_>>(),
+            vec![Some(PathBuf::from("/c")), Some(PathBuf::from("/d"))]
+        );
 
         // The same text twice, as when there is no config folder, is shown once.
         let twice = QuitSaveFailure::joined([settings.clone(), settings.clone()]).unwrap();
         assert_eq!(twice.details, settings.details);
+        assert_eq!(twice.reasons, settings.reasons);
         assert_eq!(QuitSaveFailure::joined([]), None);
     }
 }

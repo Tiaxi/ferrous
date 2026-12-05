@@ -1702,12 +1702,16 @@ impl Service {
                     .queue_path
                     .as_deref()
                     .map_or_else(String::new, |path| path.display().to_string());
+                let problem = SaveProblem::other(format!("failed to read {path}: {error}"));
                 UnsavedQueue {
                     message: format!(
                         "Saved scrobbles in {path} could not be read ({error}), so new ones \
                          were not saved."
                     ),
-                    problem: SaveProblem::other(format!("failed to read {path}: {error}")),
+                    problem: match self.queue_path.as_deref() {
+                        Some(queue) => problem.saving(queue),
+                        None => problem,
+                    },
                 }
             }
             _ => return Ok(()),
@@ -1784,7 +1788,10 @@ impl Service {
             problem: SaveProblem::io(
                 err.kind(),
                 format!("failed to save {}: {err}", path.display()),
-            ),
+            )
+            // Where the folder could not be made, the one above it, as the
+            // settings name it.
+            .saving_in_nearest(path),
         };
         // A save that keeps failing the same way is told once, and Recent
         // Issues logs it then; the failures after it are only logged.
@@ -5010,8 +5017,14 @@ mod tests {
             assert_eq!(*request_id, expected_id);
             let problem = result.as_ref().expect_err("still unsaved");
             // A file in the way is no cause the UI can name; the system's
-            // text names the queue file.
+            // text names the queue file, and the UI the folder its own
+            // could not be made in, as for the settings.
             assert_eq!(problem.cause, SaveCause::Other, "{problem:?}");
+            assert_eq!(
+                problem.folder.as_deref(),
+                Some(dir.as_path()),
+                "{problem:?}"
+            );
             assert!(
                 problem.detail.starts_with("failed to save ")
                     && problem.detail.contains("lastfm_queue.json"),

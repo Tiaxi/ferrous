@@ -6468,9 +6468,14 @@ STATES = [
      "d.giveBindings(stopAction,d.withKey(d.bindingsOf(stopAction),0,'Space'));return true})() | settle 1 | wait 0.6",
      "Shortcut Conflict: a key Play/Pause has, for Stop (over Configure Keyboard Shortcuts)"),
     ("dialogs", "dialog", "quit-save-failed",
-     "esc 2 | js root.showQuitSaveFailedDialog({settings:true,queue:true,scrobbles:false,cause:'permission',detail:'failed to create a temporary file for /home/user/.config/ferrous/settings.txt: Permission denied (os error 13)\\nfailed to create a temporary file for /home/user/.config/ferrous/session.txt: Permission denied (os error 13)'}) | settle 0.9",
+     "esc 2 | js root.showQuitSaveFailedDialog({settings:true,queue:true,scrobbles:false,reasons:[{cause:'permission',folder:'/home/user/.config/ferrous'}],detail:'failed to create a temporary file for /home/user/.config/ferrous/settings.txt: Permission denied (os error 13)\\nfailed to create a temporary file for /home/user/.config/ferrous/session.txt: Permission denied (os error 13)'}) | settle 0.9",
      "Quit: saving the state failed (opened directly with a sample failure)"),
     ("dialogs", "dialog", "quit-save-failed-default-focus", "focusdefault", "Quit save failed, default focus"),
+    ("dialogs", "dialog", "quit-save-failed-details", "js quitSaveFailedDialog.detailsShown = true | settle 0.9",
+     "Quit save failed: Details open, the system's errors"),
+    ("dialogs", "dialog", "quit-save-failed-two",
+     "esc 2 | js root.showQuitSaveFailedDialog({settings:true,queue:true,scrobbles:true,reasons:[{cause:'permission',folder:'/home/user/.config/ferrous'},{cause:'busy',folder:''}],detail:'failed to create a temporary file for /home/user/.config/ferrous/settings.txt: Permission denied (os error 13)\\nfailed to create a temporary file for /home/user/.config/ferrous/session.txt: Permission denied (os error 13)'}) | settle 0.9",
+     "Quit save failed for two reasons: a folder it may not write in, and Last.fm busy"),
     ("dialogs", "dialog", "tag-editor", "esc | macro tagedit 4 | away", "Edit Tags: four tracks of one album"),
     ("dialogs", "dialog", "tag-editor-all-selected", "js root.tagEditorApi.selectAllRows() | wait 0.5", "Edit Tags: all rows selected (bulk fields)"),
     ("dialogs", "dialog", "tag-editor-one-selected", "js root.tagEditorApi.setSelectedRows([1]) | wait 0.5", "Edit Tags: one row selected"),
@@ -6930,8 +6935,10 @@ STATES = [
     ("bigfont", "dialog", "confirm-clear-diagnostics", "macro open_child diagnosticsDialog ConfirmDialog",
      "Large font: confirmation to clear the diagnostics log"),
     ("bigfont", "dialog", "quit-save-failed",
-     "esc 2 | js root.showQuitSaveFailedDialog({settings:true,queue:true,scrobbles:false,cause:'permission',detail:'failed to create a temporary file for /home/user/.config/ferrous/settings.txt: Permission denied (os error 13)\\nfailed to create a temporary file for /home/user/.config/ferrous/session.txt: Permission denied (os error 13)'}) | settle 0.9",
+     "esc 2 | js root.showQuitSaveFailedDialog({settings:true,queue:true,scrobbles:false,reasons:[{cause:'permission',folder:'/home/user/.config/ferrous'}],detail:'failed to create a temporary file for /home/user/.config/ferrous/settings.txt: Permission denied (os error 13)\\nfailed to create a temporary file for /home/user/.config/ferrous/session.txt: Permission denied (os error 13)'}) | settle 0.9",
      "Large font: quit, saving the state failed"),
+    ("bigfont", "dialog", "quit-save-failed-details", "js quitSaveFailedDialog.detailsShown = true | settle 0.9",
+     "Large font: quit, saving the state failed, Details open"),
     ("bigfont", "dialog", "recent-errors", "esc | macro opendialog recentErrorsDialog | settle 1", "Large font: Recent Issues"),
     ("bigfont", "dialog", "tag-editor-auto-number", "esc | macro tagedit 4 | macro open_child tagEditorDialog AutoNumberDialog",
      "Large font: Edit Tags > Auto Number"),
@@ -7314,6 +7321,8 @@ _DIALOG_EXPECT = {
     "library-root-name-add": ("Add Library Folder", "Without a name, the library shows the folder"),
     "confirm-clear-diagnostics": ("Delete Diagnostics Log", "Delete the diagnostics log?"),
     "quit-save-failed": ("Couldn’t Save Before Quitting", "couldn’t save its settings"),
+    "quit-save-failed-details": ("Couldn’t Save Before Quitting", "couldn’t save its settings"),
+    "quit-save-failed-two": ("Couldn’t Save Before Quitting", "couldn’t save its settings"),
     "tag-editor-auto-number": ("Auto Number", "Number tracks in the table"),
     "tag-editor-rename-preview": ("Rename Files", "will be renamed"),
     "tag-editor-status-details": ("Tag Change Details", None),
@@ -7914,7 +7923,7 @@ _insert_after("dialogs", "keyboard-shortcuts-default-focus", [
     # states, which are compared with the one at rest)
     ("dialogs", "_", "_shortcuts-unfilter",
      "window keyboardShortcutsDialog | leave | key Backspace | key Backspace | key Backspace | key Backspace | wait 0.4 | window ", "")])
-_insert_after("bigfont", "quit-save-failed", [  # (the next state's Escape closes it)
+_insert_after("bigfont", "quit-save-failed-details", [  # (the next state's Escape closes it)
     ("bigfont", "dialog", "keyboard-shortcuts", "esc | macro opendialog keyboardShortcutsDialog | settle 1.2 | away",
      "Large font: Configure Keyboard Shortcuts")])
 # Visualization interaction (the viz-interaction scope): a zoomed waveform and centred spectrogram, the seek bar's

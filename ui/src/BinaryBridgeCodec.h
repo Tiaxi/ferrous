@@ -41,8 +41,10 @@ enum SnapshotSection : quint16 {
     SectionLastFm = 1u << 8,
     // The answer to CmdSaveState: the u32 request ID that CmdSaveState
     // carried, a u8, 1 if the save succeeded, then what it could not save as
-    // QuitSaveSubject bits, a u8 QuitSaveCause, and a string with the
-    // system's text, one line for each failed save; 0, 0 and empty for a
+    // QuitSaveSubject bits, a u8 count of reasons (at most
+    // QuitSaveReasonsMax), each a u8 QuitSaveCause and a string with the
+    // folder it concerns (empty for none), and a string with the system's
+    // text, one line for each failed save; 0, no reasons and empty for a
     // save that succeeded. Laid out by encode_state_saved_event in
     // src/frontend_bridge/ffi.rs.
     SectionStateSaved = 1u << 9,
@@ -101,6 +103,19 @@ enum QuitSaveCause : quint8 {
     QuitSaveCauseNoSpace = 3,
     QuitSaveCauseBusy = 4,
     QuitSaveCauseLast = QuitSaveCauseBusy,
+};
+
+// The most reasons an answer to CmdSaveState carries. Mirrors
+// QUIT_SAVE_REASONS_MAX in src/frontend_bridge/quit_failure.rs.
+constexpr int QuitSaveReasonsMax = 3;
+
+// Why saves before quitting failed in one folder: a QuitSaveCause, and the
+// folder, empty when no folder is to blame.
+struct QuitSaveReason {
+    quint8 cause{QuitSaveCauseOther};
+    QString folder;
+
+    bool operator==(const QuitSaveReason &) const = default;
 };
 
 // Queue commands that name rows (CmdPlayAt, CmdSelectQueue, CmdRemoveAt,
@@ -820,10 +835,10 @@ struct DecodedSnapshot {
     bool hasStateSaved{false};
     quint32 stateSaveRequestId{0};
     bool stateSaved{false};
-    // QuitSaveSubject bits, a QuitSaveCause, and the system's text; for a
-    // save that failed.
+    // QuitSaveSubject bits, why, once for each folder and cause, and the
+    // system's text; for a save that failed.
     quint8 stateSaveSubjects{0};
-    quint8 stateSaveCause{QuitSaveCauseOther};
+    QList<QuitSaveReason> stateSaveReasons;
     QString stateSaveDetail;
     bool hasWindowLayout{false};
     WindowLayout windowLayout;

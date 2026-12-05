@@ -303,6 +303,7 @@ qt_add_qml_module(ferrous_ui_qml
         qml/components/SearchPaletteNoResults.qml
         qml/components/SearchPaletteResultsView.qml
         qml/components/SearchPaletteTitleRun.qml
+        qml/components/SelectableMessage.qml
         qml/components/ShortcutAction.qml
         qml/components/TextToolButton.qml
         qml/components/UiPalette.qml

@@ -11079,26 +11079,37 @@ void BridgeClientTest::saveBeforeQuitFailsWhenTheBackendHasStopped() {
 }
 
 // The answer to a save before quitting carries what could not be saved
-// and why as values, which the dialog puts in words; it never reads the
-// system's text for them.
+// and why, and in which folder, as values, which the dialog puts in words;
+// it never reads the system's text for them.
 void BridgeClientTest::aFailedSaveBeforeQuitDecodesWhatAndWhy() {
     // Mirrored by ffi::tests::a_save_before_quitting_is_answered_as_the_qt_decoder_reads_it.
-    const auto packetWith = [](quint8 saved, quint8 subjects, quint8 cause, const QByteArray &detail) {
+    using Reason = BinaryBridgeCodec::QuitSaveReason;
+    const auto packetWith = [](quint8 saved, quint8 subjects, const QList<Reason> &reasons,
+                               const QByteArray &detail) {
         QByteArray payload;
         QDataStream payloadStream(&payload, QIODevice::WriteOnly);
         payloadStream.setByteOrder(QDataStream::LittleEndian);
-        payloadStream << quint32(5) << saved << subjects << cause << quint32(detail.size());
+        payloadStream << quint32(5) << saved << subjects << quint8(reasons.size());
+        for (const Reason &reason : reasons) {
+            const QByteArray folder = reason.folder.toUtf8();
+            payloadStream << reason.cause << quint32(folder.size());
+            payloadStream.writeRawData(folder.constData(), static_cast<int>(folder.size()));
+        }
+        payloadStream << quint32(detail.size());
         payloadStream.writeRawData(detail.constData(), static_cast<int>(detail.size()));
         return packetWithSection(BinaryBridgeCodec::SectionStateSaved, payload);
     };
     BinaryBridgeCodec::DecodedSnapshot decoded;
     QString error;
+    const QList<Reason> reasons{{BinaryBridgeCodec::QuitSaveCausePermission, QStringLiteral("/c/ferrous")},
+                                {BinaryBridgeCodec::QuitSaveCauseNoSpace, QString()}};
     QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(
-                 packetWith(0, 0b101, 1, QByteArrayLiteral("a: denied\nb: denied")), &decoded, &error),
+                 packetWith(0, 0b101, reasons, QByteArrayLiteral("a: denied\nb: full")), &decoded, &error),
              qPrintable(error));
     QVERIFY(decoded.hasStateSaved);
     QCOMPARE(decoded.stateSaveRequestId, quint32(5));
     QVERIFY(!decoded.stateSaved);
+    QCOMPARE(decoded.stateSaveReasons, reasons);
 
     BridgeClient client;
     isolateBridgeClient(client);
@@ -11111,8 +11122,13 @@ void BridgeClientTest::aFailedSaveBeforeQuitDecodesWhatAndWhy() {
     QCOMPARE(failure.value(QStringLiteral("settings")).toBool(), true);
     QCOMPARE(failure.value(QStringLiteral("queue")).toBool(), false);
     QCOMPARE(failure.value(QStringLiteral("scrobbles")).toBool(), true);
-    QCOMPARE(failure.value(QStringLiteral("cause")).toString(), QStringLiteral("permission"));
-    QCOMPARE(failure.value(QStringLiteral("detail")).toString(), QStringLiteral("a: denied\nb: denied"));
+    QCOMPARE(failure.value(QStringLiteral("reasons")).toList(),
+             (QVariantList{QVariantMap{{QStringLiteral("cause"), QStringLiteral("permission")},
+                                       {QStringLiteral("folder"), QStringLiteral("/c/ferrous")}},
+                           QVariantMap{{QStringLiteral("cause"), QStringLiteral("noSpace")},
+                                       {QStringLiteral("folder"), QString()}}}));
+    QVERIFY(!failure.contains(QStringLiteral("cause")));
+    QCOMPARE(failure.value(QStringLiteral("detail")).toString(), QStringLiteral("a: denied\nb: full"));
 
     // Each cause the backend sends has its code; none for Other.
     const QList<QPair<quint8, QString>> causes{
@@ -11124,34 +11140,40 @@ void BridgeClientTest::aFailedSaveBeforeQuitDecodesWhatAndWhy() {
     };
     for (const auto &[cause, code] : causes) {
         QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(
-                     packetWith(0, BinaryBridgeCodec::QuitSaveSettings, cause, {}), &decoded, &error),
+                     packetWith(0, BinaryBridgeCodec::QuitSaveSettings, {{cause, QString()}}, {}), &decoded, &error),
                  qPrintable(error));
-        QCOMPARE(BridgeClient::quitSaveFailureMap(decoded.stateSaveSubjects, decoded.stateSaveCause,
-                                                  decoded.stateSaveDetail)
-                     .value(QStringLiteral("cause"))
-                     .toString(),
-                 code);
+        const QVariantList mapped = BridgeClient::quitSaveFailureMap(decoded.stateSaveSubjects,
+                                                                     decoded.stateSaveReasons, decoded.stateSaveDetail)
+                                        .value(QStringLiteral("reasons"))
+                                        .toList();
+        QCOMPARE(mapped.size(), 1);
+        QCOMPARE(mapped.at(0).toMap().value(QStringLiteral("cause")).toString(), code);
     }
 
     // A success says nothing failed.
-    QVERIFY(BinaryBridgeCodec::decodeSnapshotPacket(packetWith(1, 0, 0, {}), &decoded, &error));
+    QVERIFY(BinaryBridgeCodec::decodeSnapshotPacket(packetWith(1, 0, {}, {}), &decoded, &error));
     QVERIFY(decoded.stateSaved);
+    QVERIFY(decoded.stateSaveReasons.isEmpty());
     client.processBinarySnapshot(decoded);
     QCOMPARE(finished.count(), 2);
     QVERIFY(finished.at(1).at(2).toMap().isEmpty());
 
-    // Bits and causes past those Rust sends are refused, as is the old
-    // layout, a message alone.
-    QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(packetWith(0, 0b1000, 0, {}), &decoded, &error));
+    // Bits, causes and more reasons than Rust sends are refused, as is a
+    // folder longer than the bytes left.
+    QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(packetWith(0, 0b1000, {}, {}), &decoded, &error));
     QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(
-        packetWith(0, 1, BinaryBridgeCodec::QuitSaveCauseLast + 1, {}), &decoded, &error));
-    QByteArray oldLayout;
-    QDataStream oldStream(&oldLayout, QIODevice::WriteOnly);
-    oldStream.setByteOrder(QDataStream::LittleEndian);
-    oldStream << quint32(5) << quint8(0) << quint32(1);
-    oldStream.writeRawData("x", 1);
+        packetWith(0, 1, {{BinaryBridgeCodec::QuitSaveCauseLast + 1, QString()}}, {}), &decoded, &error));
     QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(
-        packetWithSection(BinaryBridgeCodec::SectionStateSaved, oldLayout), &decoded, &error));
+        packetWith(0, 1, QList<Reason>(BinaryBridgeCodec::QuitSaveReasonsMax + 1), {}), &decoded, &error));
+    QByteArray cutFolder;
+    QDataStream cutFolderStream(&cutFolder, QIODevice::WriteOnly);
+    cutFolderStream.setByteOrder(QDataStream::LittleEndian);
+    // The settings, one reason, Permission, and a folder of 100 bytes that
+    // has 1.
+    cutFolderStream << quint32(5) << quint8(0) << quint8(1) << quint8(1) << quint8(1) << quint32(100);
+    cutFolderStream.writeRawData("x", 1);
+    QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(
+        packetWithSection(BinaryBridgeCodec::SectionStateSaved, cutFolder), &decoded, &error));
 }
 
 // The status bar says "Playback engine stopped": its tooltip's default,

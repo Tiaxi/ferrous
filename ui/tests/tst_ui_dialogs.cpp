@@ -83,12 +83,14 @@
 namespace {
 
 // A failed save of the settings before quitting, as BridgeClient's
-// quitSaveFailureMap gives it, with the system's text `detail`.
-QVariantMap quitSaveFailure(const QString &detail, const QString &cause = {}) {
+// quitSaveFailureMap gives it, with the system's text `detail`, for one
+// reason, `cause` in `folder`.
+QVariantMap quitSaveFailure(const QString &detail, const QString &cause = {}, const QString &folder = {}) {
     return {{QStringLiteral("settings"), true},
             {QStringLiteral("queue"), false},
             {QStringLiteral("scrobbles"), false},
-            {QStringLiteral("cause"), cause},
+            {QStringLiteral("reasons"),
+             QVariantList{QVariantMap{{QStringLiteral("cause"), cause}, {QStringLiteral("folder"), folder}}}},
             {QStringLiteral("detail"), detail}};
 }
 
@@ -1539,6 +1541,24 @@ QStringList laidOutLines(QQuickItem *label) {
         lines << text.mid(line.textStart(), line.textLength());
     }
     layout.endLayout();
+    return lines;
+}
+
+// The lines of a text edit's text as it lays them out, by where each
+// character is drawn. Its text gives a no-break space as a space.
+QStringList laidOutEditLines(QQuickItem *edit) {
+    const QString text = edit->property("text").toString();
+    QStringList lines;
+    qreal lineTop = -1;
+    for (int i = 0; i < text.size(); ++i) {
+        QRectF rect;
+        QMetaObject::invokeMethod(edit, "positionToRectangle", Q_RETURN_ARG(QRectF, rect), Q_ARG(int, i));
+        if (lines.isEmpty() || rect.top() > lineTop + 0.5) {
+            lines << QString();
+            lineTop = rect.top();
+        }
+        lines.last() += text.at(i);
+    }
     return lines;
 }
 
@@ -5164,10 +5184,12 @@ void UiDialogsTest::compactDialogStaysWithinASmallScreenAsItGrows() {
     QVERIFY(QMetaObject::invokeMethod(window, "showQuitSaveFailedDialog", Q_ARG(QVariant, quitSaveFailure(sentence))));
     QVERIFY(waitForDialogWindow(dialog));
     QCOMPARE(dialogWindow->screen(), small);
+    // The system's text, under Details, open.
+    QVERIFY(dialog->setProperty("detailsShown", true));
     QQuickItem *view = visibleNamed(dialogWindow, QStringLiteral("dialogBodyView"));
     QQuickItem *retry = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedRetryButton"));
-    QQuickItem *details = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedDetails"));
-    QVERIFY(view != nullptr && retry != nullptr && details != nullptr);
+    QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedMessageLine")) != nullptr);
+    QVERIFY(view != nullptr && retry != nullptr);
     // It holds the short message whole, with nothing to scroll.
     QTRY_COMPARE(dialogWindow->height(), dialog->property("fittedHeight").toInt());
     QVERIFY(dialogWindow->height() <= room);
@@ -5193,8 +5215,16 @@ void UiDialogsTest::compactDialogStaysWithinASmallScreenAsItGrows() {
                  qPrintable(where + QStringLiteral(", the default button %1").arg(describeRect(button))));
         // Scrolled to its end, the content shows its last line; it is left
         // there.
-        view->setProperty("contentY", view->property("contentHeight").toReal() - view->height());
-        QVERIFY2(within(sceneRect(details), sceneRect(view)), qPrintable(where));
+        // (The line is laid out at its width after it shows; it may be
+        // taller than the view, and its end shows.)
+        const auto lastLineInView = [&] {
+            view->setProperty("contentY", view->property("contentHeight").toReal() - view->height());
+            QQuickItem *last = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedMessageLine"));
+            const QRectF shown = sceneRect(view);
+            return last != nullptr && sceneRect(last).bottom() <= shown.bottom() + 0.5
+                && sceneRect(last).bottom() > shown.top();
+        };
+        QTRY_VERIFY2(lastLineInView(), qPrintable(where));
     };
 
     // The message grows while the dialog shows.
@@ -5215,6 +5245,9 @@ void UiDialogsTest::compactDialogStaysWithinASmallScreenAsItGrows() {
     QVERIFY(QMetaObject::invokeMethod(window, "showQuitSaveFailedDialog",
                                       Q_ARG(QVariant, quitSaveFailure(longer + longer))));
     QVERIFY(waitForDialogWindow(dialog));
+    // Closed again as it reopens.
+    QVERIFY(!dialog->property("detailsShown").toBool());
+    QVERIFY(dialog->setProperty("detailsShown", true));
     // From the start of the new message, not where the last was scrolled to.
     QCOMPARE(view->property("contentY").toReal(), 0.0);
     checkWithinTheScreen(QStringLiteral("reopened"));
@@ -5232,14 +5265,15 @@ void UiDialogsTest::checkQuitFailureBreaksItsPathOnlyBetweenFolders(QQuickWindow
     QVERIFY(dialog != nullptr);
     QVERIFY(QMetaObject::invokeMethod(window, "showQuitSaveFailedDialog", Q_ARG(QVariant, quitSaveFailure(message))));
     QVERIFY(waitForDialogWindow(dialog));
+    QVERIFY(dialog->setProperty("detailsShown", true));
     QQuickWindow *dialogWindow = windowOf(dialog);
-    QQuickItem *label = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedMessageLine"));
-    QVERIFY(label != nullptr);
+    QQuickItem *label = nullptr;
+    QTRY_VERIFY((label = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedMessageLine"))) != nullptr);
     QTRY_VERIFY(!layoutPending(label) && label->width() > 0);
-    // The lines as Qt lays out the label's text at its width, without the
+    // The lines as Qt lays out the text at its width, without the
     // characters that only shape them.
     const auto linesOf = [label] {
-        QStringList lines = laidOutLines(label);
+        QStringList lines = laidOutEditLines(label);
         for (QString &line : lines) {
             line.remove(QChar(0x200b)).remove(QChar(0x2060)).replace(QChar(0x00a0), QLatin1Char(' '));
         }
@@ -12898,17 +12932,20 @@ void UiDialogsTest::dialogsWordTheirSettingsAndFailures() {
     QVERIFY(quit != nullptr);
     const QString system = QStringLiteral("failed to replace /fixture/settings: Permission denied (os error 13)");
     QVERIFY(QMetaObject::invokeMethod(window, "showQuitSaveFailedDialog",
-                                      Q_ARG(QVariant, quitSaveFailure(system, QStringLiteral("permission")))));
+                                      Q_ARG(QVariant, quitSaveFailure(system, QStringLiteral("permission"),
+                                                                      QStringLiteral("/fixture")))));
     QVERIFY(waitForDialogWindow(quit));
     const auto textOf = [quit](const char *item) {
         QQuickItem *label = visibleNamed(windowOf(quit), QString::fromLatin1(item));
         return label != nullptr ? label->property("text").toString() : QString();
     };
     QCOMPARE(textOf("quitSaveFailedHeading"), QStringLiteral("Ferrous couldn\u2019t save its settings."));
-    QCOMPARE(textOf("quitSaveFailedCause"),
-             QStringLiteral("You don\u2019t have permission to write in Ferrous\u2019s settings folder."));
+    QCOMPARE(textOf("quitSaveFailedReasonText"),
+             QStringLiteral("You don\u2019t have permission to write in this folder:"));
+    QCOMPARE(textOf("quitSaveFailedReasonFolder"), QStringLiteral("/fixture"));
     QCOMPARE(quit->property("detailText").toString(), system);
-    QCOMPARE(textOf("quitSaveFailedDetails"), QStringLiteral("Quit Anyway loses unsaved settings."));
+    QCOMPARE(textOf("quitSaveFailedConsequence"), QStringLiteral("Quit Anyway loses unsaved settings."));
+    QCOMPARE(textOf("quitSaveFailedDetailsButton"), QStringLiteral("Details"));
     QVERIFY(QMetaObject::invokeMethod(quit, "dismiss"));
 
     QObject *shortcuts = object(window, QStringLiteral("keyboardShortcutsDialog"));
@@ -12929,9 +12966,10 @@ void UiDialogsTest::dialogsWordTheirSettingsAndFailures() {
 // The quit failure's consequence names what the lead says wasn't saved,
 // from the same flags (one fixed sentence named Last.fm's scrobbles under a
 // lead that said only the settings and the queue had failed), and says
-// "may" where Ferrous can't tell. A denied or read-only folder is named:
-// the settings, the queue and the scrobbles are all saved in Ferrous's
-// settings folder ("this folder" named none).
+// "may" where Ferrous can't tell. Each reason says why in plain words, as a
+// lead-in to the folder it names where it has one, which is what the user
+// has to fix ("Ferrous's settings folder" named none); a cause it can't
+// name points to the system's text under Details.
 void UiDialogsTest::quitFailureSaysWhatQuittingLosesAndWhere() {
     DialogsWindow main;
     QQuickWindow *window = main.window;
@@ -12942,57 +12980,140 @@ void UiDialogsTest::quitFailureSaysWhatQuittingLosesAndWhere() {
         bool settings;
         bool queue;
         bool scrobbles;
+        // A backend's cause, with `folder`; or one Ferrous tells of itself.
         const char *cause;
+        const char *folder;
+        bool ownCause;
         const char *consequence;
+        // The reason's sentence, or the cause's; empty for none.
         const char *reason;
     };
-    const QString settingsFolder = QStringLiteral("You don’t have permission to write in Ferrous’s settings folder.");
     const Case cases[] = {
-        {true, true, false, "permission", "Quit Anyway loses unsaved settings and queue changes.", nullptr},
-        {false, false, true, "permission", "Quit Anyway loses unsent Last.fm scrobbles.", nullptr},
-        {true, true, true, "readOnlyFileSystem",
+        {true, true, false, "permission", "/c/ferrous", false,
+         "Quit Anyway loses unsaved settings and queue changes.",
+         "You don’t have permission to write in this folder:"},
+        {false, false, true, "permission", "", false, "Quit Anyway loses unsent Last.fm scrobbles.",
+         "You don’t have permission to write in Ferrous’s settings folder."},
+        {true, true, true, "readOnlyFileSystem", "/c/ferrous", false,
          "Quit Anyway loses unsaved settings, queue changes and unsent Last.fm scrobbles.",
-         "Ferrous’s settings folder is on a read-only file system."},
-        {true, false, true, "noSpace", "Quit Anyway loses unsaved settings and unsent Last.fm scrobbles.",
+         "This folder is on a read-only file system:"},
+        {true, false, true, "noSpace", "/c/ferrous", false,
+         "Quit Anyway loses unsaved settings and unsent Last.fm scrobbles.",
+         "The disk that holds this folder is full:"},
+        {true, false, false, "noSpace", "", false, "Quit Anyway loses unsaved settings.",
          "There isn’t enough free space on the disk."},
-        {false, true, true, "", "Quit Anyway loses unsaved queue changes and unsent Last.fm scrobbles.", ""},
-        {true, false, false, "", "Quit Anyway loses unsaved settings.", ""},
-        {false, true, false, "", "Quit Anyway loses unsaved queue changes.", ""},
-        {false, false, false, "", "Quit Anyway loses the changes that weren’t saved.", ""},
-        {true, true, false, "notAnswered", "Quit Anyway may lose unsaved settings and queue changes.",
+        {false, true, true, "", "/c/ferrous", false,
+         "Quit Anyway loses unsaved queue changes and unsent Last.fm scrobbles.",
+         "The system reported an error while saving in this folder:"},
+        {false, false, true, "busy", "", false, "Quit Anyway loses unsent Last.fm scrobbles.",
+         "Last.fm is busy, possibly waiting for the network, and didn’t save its unsent scrobbles in time."},
+        {true, false, false, "", "", false, "Quit Anyway loses unsaved settings.", ""},
+        {false, true, false, "", "", false, "Quit Anyway loses unsaved queue changes.", ""},
+        {false, false, false, "", "", false, "Quit Anyway loses the changes that weren’t saved.", ""},
+        {true, true, false, "notAnswered", "", true, "Quit Anyway may lose unsaved settings and queue changes.",
          "Saving didn’t finish in time."},
-        {true, true, false, "engineStopped", "Quit Anyway may lose unsaved settings and queue changes.",
+        {true, true, false, "engineStopped", "", true, "Quit Anyway may lose unsaved settings and queue changes.",
          "The playback engine has stopped."},
     };
     for (const Case &test : cases) {
-        const QVariantMap failure{{QStringLiteral("settings"), test.settings},
-                                  {QStringLiteral("queue"), test.queue},
-                                  {QStringLiteral("scrobbles"), test.scrobbles},
-                                  {QStringLiteral("cause"), QString::fromLatin1(test.cause)},
-                                  {QStringLiteral("detail"), QString()}};
+        QVariantMap failure{{QStringLiteral("settings"), test.settings},
+                            {QStringLiteral("queue"), test.queue},
+                            {QStringLiteral("scrobbles"), test.scrobbles},
+                            {QStringLiteral("detail"), QString()}};
+        if (test.ownCause) {
+            failure.insert(QStringLiteral("cause"), QString::fromLatin1(test.cause));
+        } else {
+            failure.insert(QStringLiteral("reasons"),
+                           QVariantList{QVariantMap{{QStringLiteral("cause"), QString::fromLatin1(test.cause)},
+                                                    {QStringLiteral("folder"), QString::fromLatin1(test.folder)}}});
+        }
         QVERIFY(quit->setProperty("failure", failure));
-        const QString what = QStringLiteral("settings %1, queue %2, scrobbles %3, cause %4")
+        const QString what = QStringLiteral("settings %1, queue %2, scrobbles %3, cause %4 in \"%5\"")
                                  .arg(test.settings)
                                  .arg(test.queue)
                                  .arg(test.scrobbles)
-                                 .arg(QString::fromLatin1(test.cause));
+                                 .arg(QString::fromLatin1(test.cause), QString::fromLatin1(test.folder));
         QVERIFY2(quit->property("consequenceText").toString() == QString::fromUtf8(test.consequence),
                  qPrintable(what + QStringLiteral(": ") + quit->property("consequenceText").toString()));
         QVERIFY2(!quit->property("leadText").toString().isEmpty(), qPrintable(what));
-        QCOMPARE(quit->property("causeText").toString(),
-                 test.reason != nullptr ? QString::fromUtf8(test.reason) : settingsFolder);
+        const QVariantList reasons = quit->property("shownReasons").toList();
+        const QString reason = QString::fromUtf8(test.reason);
+        if (test.ownCause) {
+            QVERIFY2(reasons.isEmpty(), qPrintable(what));
+            QCOMPARE(quit->property("causeText").toString(), reason);
+        } else {
+            QCOMPARE(quit->property("causeText").toString(), QString());
+            QVERIFY2(reasons.size() == (reason.isEmpty() ? 0 : 1), qPrintable(what));
+            if (!reason.isEmpty()) {
+                const QVariantMap shown = reasons.first().toMap();
+                QCOMPARE(shown.value(QStringLiteral("text")).toString(), reason);
+                QCOMPARE(shown.value(QStringLiteral("folder")).toString(), QString::fromLatin1(test.folder));
+                // A sentence that leads to a folder ends where the folder
+                // follows it.
+                QCOMPARE(reason.endsWith(QLatin1Char(':')), *test.folder != '\0');
+            }
+        }
         // Scrobbles are named only where they weren't saved.
         QCOMPARE(quit->property("consequenceText").toString().contains(QStringLiteral("scrobbles")),
                  test.scrobbles);
     }
+    // A cause it can't name, with no folder, points to the system's text.
+    QVERIFY(quit->setProperty("failure", quitSaveFailure(QStringLiteral("failed to read the queue"))));
+    QCOMPARE(quit->property("shownReasons").toList().value(0).toMap().value(QStringLiteral("text")).toString(),
+             QStringLiteral("The system reported an error while saving."));
 
-    // As the dialog shows them.
-    QVERIFY(QMetaObject::invokeMethod(window, "showQuitSaveFailedDialog",
-                                      Q_ARG(QVariant, quitSaveFailure(QString(), QStringLiteral("permission")))));
+    // As the dialog shows them: each folder and cause once, in order, each
+    // sentence over its folder, all in the secondary ink under the lead.
+    QVariantMap two = quitSaveFailure(QStringLiteral("a: denied\nb: busy"), QStringLiteral("permission"),
+                                      QStringLiteral("/fixture/configuration/ferrous"));
+    two.insert(QStringLiteral("scrobbles"), true);
+    two.insert(QStringLiteral("reasons"),
+               QVariantList{QVariantMap{{QStringLiteral("cause"), QStringLiteral("permission")},
+                                        {QStringLiteral("folder"), QStringLiteral("/fixture/configuration/ferrous")}},
+                            QVariantMap{{QStringLiteral("cause"), QStringLiteral("busy")},
+                                        {QStringLiteral("folder"), QString()}}});
+    QVERIFY(QMetaObject::invokeMethod(window, "showQuitSaveFailedDialog", Q_ARG(QVariant, two)));
     QVERIFY(waitForDialogWindow(quit));
-    QQuickItem *details = visibleNamed(windowOf(quit), QStringLiteral("quitSaveFailedDetails"));
-    QVERIFY(details != nullptr);
-    QCOMPARE(details->property("text").toString(), QStringLiteral("Quit Anyway loses unsaved settings."));
+    QQuickWindow *dialogWindow = windowOf(quit);
+    QQuickItem *heading = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedHeading"));
+    QQuickItem *consequence = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedConsequence"));
+    QVERIFY(heading != nullptr && consequence != nullptr);
+    QTRY_VERIFY(!layoutPendingUnder(consequence->parentItem()));
+    QCOMPARE(heading->property("text").toString(),
+             QStringLiteral("Ferrous couldn’t save its settings or unsent Last.fm scrobbles."));
+    QVERIFY(visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedCause")) == nullptr);
+    QList<QQuickItem *> texts;
+    QList<QQuickItem *> folders;
+    for (QQuickItem *item : itemsNamed(dialogWindow->contentItem(), QStringLiteral("quitSaveFailedReasonText"))) {
+        if (item->isVisible()) {
+            texts << item;
+        }
+    }
+    for (QQuickItem *item : itemsNamed(dialogWindow->contentItem(), QStringLiteral("quitSaveFailedReasonFolder"))) {
+        if (item->isVisible()) {
+            folders << item;
+        }
+    }
+    const auto byTop = [](QQuickItem *a, QQuickItem *b) { return sceneRect(a).top() < sceneRect(b).top(); };
+    std::sort(texts.begin(), texts.end(), byTop);
+    QCOMPARE(texts.size(), 2);
+    // The busy one has no folder.
+    QCOMPARE(folders.size(), 1);
+    QCOMPARE(texts.at(0)->property("text").toString(), QStringLiteral("You don’t have permission to write in this folder:"));
+    QCOMPARE(folders.at(0)->property("path").toString(), QStringLiteral("/fixture/configuration/ferrous"));
+    QVERIFY(texts.at(1)->property("text").toString().startsWith(QStringLiteral("Last.fm is busy")));
+    const QString secondary = hex(tokenOf(window, "textSecondary"));
+    QVERIFY(sceneRect(texts.at(0)).top() >= sceneRect(heading).bottom());
+    QVERIFY(sceneRect(folders.at(0)).top() >= sceneRect(texts.at(0)).bottom());
+    QVERIFY(sceneRect(texts.at(1)).top() > sceneRect(folders.at(0)).bottom());
+    QVERIFY(sceneRect(consequence).top() > sceneRect(texts.at(1)).bottom());
+    for (QQuickItem *item : {texts.at(0), folders.at(0), texts.at(1), consequence}) {
+        QCOMPARE(hex(item->property("color").value<QColor>()), secondary);
+        QCOMPARE(item->property("textFormat").toInt(), int(Qt::PlainText));
+        QCOMPARE(sceneRect(item).left(), sceneRect(heading).left());
+    }
+    QCOMPARE(consequence->property("text").toString(),
+             QStringLiteral("Quit Anyway loses unsaved settings and unsent Last.fm scrobbles."));
     QVERIFY(QMetaObject::invokeMethod(quit, "dismiss"));
 }
 
@@ -13002,11 +13123,14 @@ void UiDialogsTest::quitFailureSetsEachSystemErrorApart_data() {
     QTest::newRow("24 pt") << 24.0;
 }
 
-// Each of the system's errors under the quit failure's cause is a
-// paragraph of its own, in the small font and the secondary ink, 6 px
-// apart at 10 pt and further with a larger font, and set off from the cause
-// (two errors ran together as one grey block at the cause's size, one's
-// wrapped line starting on the next's edge).
+// The system's errors are behind Details, as KDE's detailed errors keep
+// them: closed as the dialog opens (two near-identical raw errors filled the
+// dialog between the cause and what quitting loses), and opened, each a
+// selectable paragraph of its own, in the small font and the secondary
+// ink, 6 px apart at 10 pt and further with a larger font (two errors ran
+// together as one grey block, one's wrapped line starting on the next's
+// edge). The window grows to hold them, and they are closed again when it
+// reopens.
 void UiDialogsTest::quitFailureSetsEachSystemErrorApart() {
     QFETCH(qreal, pointSize);
     const ScopedApplicationFont font(pointSize);
@@ -13021,15 +13145,30 @@ void UiDialogsTest::quitFailureSetsEachSystemErrorApart() {
         QStringLiteral("failed to create a temporary file for /fixture/configuration/ferrous/session.txt: "
                        "Permission denied (os error 13)")};
     QVariantMap failure = quitSaveFailure(errors.join(QLatin1Char('\n')) + QLatin1Char('\n'),
-                                          QStringLiteral("permission"));
+                                          QStringLiteral("permission"), QStringLiteral("/fixture/configuration/ferrous"));
     failure.insert(QStringLiteral("queue"), true);
     QVERIFY(QMetaObject::invokeMethod(window, "showQuitSaveFailedDialog", Q_ARG(QVariant, failure)));
     QVERIFY(waitForDialogWindow(quit));
     QQuickWindow *dialogWindow = windowOf(quit);
-    QQuickItem *cause = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedCause"));
-    QQuickItem *message = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedMessage"));
-    QVERIFY(cause != nullptr && message != nullptr);
+    QQuickItem *consequence = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedConsequence"));
+    QQuickItem *button = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedDetailsButton"));
+    QQuickItem *message = named(dialogWindow, QStringLiteral("quitSaveFailedMessage"));
+    QVERIFY(consequence != nullptr && button != nullptr && message != nullptr);
+    QTRY_VERIFY(!layoutPendingUnder(consequence->parentItem()));
+    // Closed, under what quitting loses.
+    QVERIFY(!message->isVisible());
+    QVERIFY(sceneRect(button).top() > sceneRect(consequence).bottom());
+    QCOMPARE(evaluate(button, QStringLiteral("icon.name")).toString(), QStringLiteral("arrow-right"));
+    // Its glyph on the text's edge.
+    QQuickItem *buttonIcon = itemsNamed(button, QStringLiteral("textToolButtonIcon")).value(0);
+    QVERIFY(buttonIcon != nullptr);
+    QCOMPARE(sceneRect(buttonIcon).left(), sceneRect(consequence).left());
+    const int closedHeight = dialogWindow->height();
+
+    click(dialogWindow, button);
+    QTRY_VERIFY(message->isVisible());
     QTRY_VERIFY(!layoutPendingUnder(message));
+    QCOMPARE(evaluate(button, QStringLiteral("icon.name")).toString(), QStringLiteral("arrow-down"));
     QList<QQuickItem *> lines;
     for (QQuickItem *item : itemsNamed(dialogWindow->contentItem(), QStringLiteral("quitSaveFailedMessageLine"))) {
         if (item->isVisible()) {
@@ -13041,6 +13180,7 @@ void UiDialogsTest::quitFailureSetsEachSystemErrorApart() {
     // One a line as the backend joins them; no empty paragraph for the
     // trailing line break.
     QCOMPARE(lines.size(), 2);
+    QTRY_VERIFY(sceneRect(lines.at(1)).top() > sceneRect(lines.at(0)).bottom());
     QObject *palette = paletteOf(window);
     const qreal scale = std::max(1.0, pointSize / 10);
     for (int i = 0; i < lines.size(); ++i) {
@@ -13048,16 +13188,39 @@ void UiDialogsTest::quitFailureSetsEachSystemErrorApart() {
         QCOMPARE(line->property("message").toString(), errors.at(i));
         QCOMPARE(line->property("font").value<QFont>().pointSizeF(), palette->property("smallPointSize").toReal());
         QVERIFY(line->property("font").value<QFont>().pointSizeF()
-                < cause->property("font").value<QFont>().pointSizeF());
+                < consequence->property("font").value<QFont>().pointSizeF());
         QCOMPARE(hex(line->property("color").value<QColor>()), hex(tokenOf(window, "textSecondary")));
-        QCOMPARE(sceneRect(line).left(), sceneRect(cause).left());
+        QCOMPARE(sceneRect(line).left(), sceneRect(consequence).left());
+        // Selectable, as plain text.
+        QVERIFY(line->property("readOnly").toBool());
+        QVERIFY(line->property("selectByMouse").toBool());
+        QCOMPARE(line->property("textFormat").toInt(), int(Qt::PlainText));
     }
-    // 6 px between the errors at 10 pt, scaled with the font.
-    QCOMPARE(sceneRect(lines.at(1)).top() - sceneRect(lines.at(0)).bottom(), std::round(6 * scale));
-    // Set off from the cause by more than the lead's 2 px pitch: 6 px at
-    // 10 pt, the column's 2 and 4 of its own, scaled.
-    const qreal above = sceneRect(lines.at(0)).top() - sceneRect(cause).bottom();
-    QCOMPARE(above, 2 + std::round(4 * scale));
+    // 6 px between the errors at 10 pt, scaled with the font, once they
+    // are laid out at their width.
+    QTRY_COMPARE(sceneRect(lines.at(1)).top() - sceneRect(lines.at(0)).bottom(), std::round(6 * scale));
+    // 4 px under Details, scaled.
+    QCOMPARE(sceneRect(lines.at(0)).top() - sceneRect(button).bottom(), std::round(4 * scale));
+    // The window grew to hold them, buttons and all.
+    QTRY_VERIFY(dialogWindow->height() >= closedHeight + qFloor(sceneRect(lines.at(1)).bottom()
+                                                                - sceneRect(button).bottom()));
+    QVERIFY(!visibleNamed(dialogWindow, QStringLiteral("dialogBodyView"))->property("interactive").toBool());
+
+    // Copy gives an error as it is, without the characters that only shape
+    // its lines.
+    QClipboard *clipboard = QGuiApplication::clipboard();
+    clipboard->clear();
+    QVERIFY(QMetaObject::invokeMethod(lines.at(0), "selectAll"));
+    QVERIFY(QMetaObject::invokeMethod(lines.at(0), "copy"));
+    QCOMPARE(clipboard->text(), errors.at(0));
+
+    // Closed again as it reopens.
+    QVERIFY(QMetaObject::invokeMethod(quit, "dismiss"));
+    QTRY_VERIFY(!dialogWindow->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(window, "showQuitSaveFailedDialog", Q_ARG(QVariant, failure)));
+    QVERIFY(waitForDialogWindow(quit));
+    QVERIFY(!message->isVisible());
+    QTRY_COMPARE(dialogWindow->height(), closedHeight);
     QVERIFY(QMetaObject::invokeMethod(quit, "dismiss"));
 }
 

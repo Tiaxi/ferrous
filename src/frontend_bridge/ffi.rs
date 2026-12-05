@@ -23,6 +23,7 @@ use super::{
     BridgeSearchResultsFrame, BridgeSettingsCommand, BridgeSnapshot, BridgeThread, ErrorCategory,
     FrontendBridgeHandle, LibraryQueueItem, LibrarySortMode, QueuePlacement, QueueSearchFrame,
     QueueUndoState, QuitSaveFailure, RowsMove, ViewerFullscreenMode, BRIDGE_SHUTDOWN_TIMEOUT,
+    QUIT_SAVE_REASONS_MAX,
 };
 use crate::analysis::{
     AnalysisEvent, ColumnPlacement, PrecomputedSpectrogramChunk, SpectrogramDisplayMode,
@@ -37,7 +38,6 @@ use crate::playback::{
     ReplayGainSettings,
 };
 use crate::properties;
-use crate::save_cause::SaveCause;
 use crate::tag_editor;
 
 const ANALYSIS_FRAME_MAGIC: u8 = 0xA1;
@@ -3021,8 +3021,9 @@ fn encode_earlier_errors_event(count: usize) -> Vec<u8> {
 }
 
 /// The answer to a save before quitting: the request ID, whether it
-/// saved, then what it could not save as bits, the cause they share and
-/// the system's text, which are zero and empty for a save that succeeded.
+/// saved, then what it could not save as bits, a u8 count of the reasons,
+/// each its cause and its folder (empty for none), and the system's text;
+/// zero, no reasons and empty for a save that succeeded.
 /// `BinaryBridgeCodec`'s `SectionStateSaved` reads it.
 fn encode_state_saved_event(request_id: u32, result: &Result<(), QuitSaveFailure>) -> Vec<u8> {
     let mut payload = Vec::new();
@@ -3030,10 +3031,22 @@ fn encode_state_saved_event(request_id: u32, result: &Result<(), QuitSaveFailure
     push_u8(&mut payload, u8::from(result.is_ok()));
     let failure = result.as_ref().err();
     push_u8(&mut payload, failure.map_or(0, QuitSaveFailure::subjects));
-    push_u8(
-        &mut payload,
-        failure.map_or(SaveCause::Other, |failure| failure.cause) as u8,
-    );
+    let reasons = failure.map_or(&[][..], |failure| {
+        &failure.reasons[..failure.reasons.len().min(QUIT_SAVE_REASONS_MAX)]
+    });
+    // At most QUIT_SAVE_REASONS_MAX, which is far below u8::MAX.
+    push_u8(&mut payload, u8::try_from(reasons.len()).unwrap_or(u8::MAX));
+    for reason in reasons {
+        push_u8(&mut payload, reason.cause as u8);
+        push_string(
+            &mut payload,
+            &reason
+                .folder
+                .as_deref()
+                .map(|folder| folder.to_string_lossy())
+                .unwrap_or_default(),
+        );
+    }
     push_string(
         &mut payload,
         &failure.map(QuitSaveFailure::detail).unwrap_or_default(),
@@ -4172,12 +4185,14 @@ mod error_packet_tests {
 #[cfg(test)]
 mod tests {
     use super::super::queue_relay::{QueueRelay, QUEUE_DELTA, QUEUE_FULL, QUEUE_RESYNC};
+    use super::super::quit_failure::QuitSaveReason;
     use super::super::{config, BridgeRuntimeOptions};
     use super::super::{QueueEdit, QueueUpdate};
     use super::*;
     use crate::analysis::AnalysisSnapshot;
     use crate::library::{LibraryRoot, LibrarySnapshot, LibraryTrack};
     use crate::playback::{MonotonicTime, PlaybackSnapshot, PlaybackState};
+    use crate::save_cause::SaveCause;
     use std::sync::Arc;
     use std::thread;
     use std::time::Instant;
@@ -9020,11 +9035,11 @@ mod tests {
     }
 
     /// A failed save's answer as the UI reads it: what it could not save as
-    /// bits, the cause's value, and the system's text.
+    /// bits, each reason's cause value and folder, and the system's text.
     #[derive(Debug, PartialEq, Eq)]
     struct DecodedQuitSaveFailure {
         subjects: u8,
-        cause: u8,
+        reasons: Vec<(u8, String)>,
         detail: String,
     }
 
@@ -9043,23 +9058,31 @@ mod tests {
     }
 
     /// A save's answer, as `BinaryBridgeCodec` reads it: the request ID,
-    /// the success flag, the bits, the cause, and the text.
+    /// the success flag, the bits, the reasons, and the text.
     fn decode_state_saved_section(payload: &[u8]) -> (u32, Option<DecodedQuitSaveFailure>) {
         let mut offset = 0;
         let request_id = read_u32(payload, &mut offset);
         let saved = payload[offset] != 0;
+        let subjects = payload[offset + 1];
+        let count = usize::from(payload[offset + 2]);
+        assert!(count <= QUIT_SAVE_REASONS_MAX, "{count} reasons");
+        offset += 3;
+        let reasons = (0..count)
+            .map(|_| {
+                let cause = payload[offset];
+                offset += 1;
+                (cause, read_string(payload, &mut offset))
+            })
+            .collect();
         let failure = DecodedQuitSaveFailure {
-            subjects: payload[offset + 1],
-            cause: payload[offset + 2],
-            detail: {
-                offset += 3;
-                read_string(payload, &mut offset)
-            },
+            subjects,
+            reasons,
+            detail: read_string(payload, &mut offset),
         };
         assert_eq!(offset, payload.len(), "nothing follows the text");
         if saved {
             assert_eq!(failure.subjects, 0);
-            assert_eq!(failure.cause, 0);
+            assert!(failure.reasons.is_empty());
             assert!(failure.detail.is_empty());
         } else {
             assert_ne!(failure.subjects, 0, "a failure says what it concerns");
@@ -9092,9 +9115,15 @@ mod tests {
         ffi_set_db_range(handle, 102.0);
         let failure = ffi_save_state(handle).expect("the save fails");
         // The settings alone, with no cause the UI can name: a directory is
-        // in the way. The system's text names the file.
+        // in the way, in the settings' folder. The system's text names the
+        // file.
         assert_eq!(failure.subjects, 1, "{failure:?}");
-        assert_eq!(failure.cause, SaveCause::Other as u8, "{failure:?}");
+        let folder = settings_path.parent().expect("the config folder");
+        assert_eq!(
+            failure.reasons,
+            vec![(SaveCause::Other as u8, folder.display().to_string())],
+            "{failure:?}"
+        );
         assert!(
             failure.detail.starts_with("failed to replace ")
                 && failure
@@ -9136,10 +9165,14 @@ mod tests {
         std::fs::set_permissions(&folder, before).expect("restore the folder");
         if let Some(failure) = failure {
             let failure = failure.expect("the save fails");
-            // Both files, for the one cause, with a line of the system's
-            // text for each.
+            // Both files, for the one cause in the one folder, which is
+            // named, with a line of the system's text for each.
             assert_eq!(failure.subjects, 0b011, "{failure:?}");
-            assert_eq!(failure.cause, SaveCause::Permission as u8, "{failure:?}");
+            assert_eq!(
+                failure.reasons,
+                vec![(SaveCause::Permission as u8, folder.display().to_string())],
+                "{failure:?}"
+            );
             assert_eq!(failure.detail.lines().count(), 2, "{failure:?}");
             assert!(
                 failure
@@ -9160,25 +9193,54 @@ mod tests {
     fn a_save_before_quitting_is_answered_as_the_qt_decoder_reads_it() {
         use crate::save_cause::SaveProblem;
 
-        // Mirrored by tst_binary_bridge_codec's decodeStateSavedSection.
-        let failure = QuitSaveFailure::settings(SaveProblem::io(
-            std::io::ErrorKind::PermissionDenied,
-            "a: denied",
-        ))
+        // Mirrored by tst_bridge_client's aFailedSaveBeforeQuitDecodesWhatAndWhy.
+        let failure = QuitSaveFailure::settings(
+            SaveProblem::io(std::io::ErrorKind::PermissionDenied, "a: denied")
+                .saving(std::path::Path::new("/c/a")),
+        )
         .and(QuitSaveFailure::scrobbles(SaveProblem::io(
-            std::io::ErrorKind::PermissionDenied,
-            "b: denied",
+            std::io::ErrorKind::StorageFull,
+            "b: full",
         )));
         let packet = encode_state_saved_event(5, &Err(failure));
-        let mut expected = vec![5, 0, 0, 0, 0, 0b101, 1];
-        expected.extend_from_slice(&19_u32.to_le_bytes());
-        expected.extend_from_slice(b"a: denied\nb: denied");
+        // The bits, then two reasons: Permission in /c, and NoSpace in no
+        // folder named.
+        let mut expected = vec![5, 0, 0, 0, 0, 0b101, 2, 1];
+        expected.extend_from_slice(&2_u32.to_le_bytes());
+        expected.extend_from_slice(b"/c");
+        expected.push(3);
+        expected.extend_from_slice(&0_u32.to_le_bytes());
+        expected.extend_from_slice(&17_u32.to_le_bytes());
+        expected.extend_from_slice(b"a: denied\nb: full");
         assert_eq!(section(&packet, SECTION_STATE_SAVED), Some(expected));
 
         let packet = encode_state_saved_event(9, &Ok(()));
         assert_eq!(
             section(&packet, SECTION_STATE_SAVED),
             Some(vec![9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+        );
+
+        // No more reasons than the UI takes.
+        let many = QuitSaveFailure {
+            settings: true,
+            reasons: (0..5)
+                .map(|i| QuitSaveReason {
+                    cause: SaveCause::Permission,
+                    folder: Some(PathBuf::from(format!("/f{i}"))),
+                })
+                .collect(),
+            ..QuitSaveFailure::default()
+        };
+        let (_, decoded) = decode_state_saved_section(
+            &section(
+                &encode_state_saved_event(1, &Err(many)),
+                SECTION_STATE_SAVED,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            decoded.expect("a failure").reasons.len(),
+            QUIT_SAVE_REASONS_MAX
         );
 
         // Each cause has the value `QuitSaveCause` in BinaryBridgeCodec.h gives it.

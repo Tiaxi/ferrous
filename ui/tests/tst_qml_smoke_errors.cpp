@@ -460,13 +460,15 @@ QList<QQuickItem *> quitFailureErrorLines(QQuickItem *message) {
 }
 
 // A failed save before quitting, as BridgeClient's quitSaveFailureMap gives
-// it: the settings, and the queue if `queue`, with `cause` and the system's
-// text `detail`.
-QVariantMap quitSaveFailure(const QString &detail, const QString &cause = {}, bool queue = false) {
+// it: the settings, and the queue if `queue`, for `cause` in `folder`, with
+// the system's text `detail`.
+QVariantMap quitSaveFailure(const QString &detail, const QString &cause = {}, bool queue = false,
+                            const QString &folder = {}) {
     return {{QStringLiteral("settings"), true},
             {QStringLiteral("queue"), queue},
             {QStringLiteral("scrobbles"), false},
-            {QStringLiteral("cause"), cause},
+            {QStringLiteral("reasons"),
+             QVariantList{QVariantMap{{QStringLiteral("cause"), cause}, {QStringLiteral("folder"), folder}}}},
             {QStringLiteral("detail"), detail}};
 }
 
@@ -531,16 +533,65 @@ void ErrorsSmokeTest::failedSaveBeforeQuitShowsTheErrorAndRetrySaves() {
     const QString error = QStringLiteral(
         "failed to write /config/ferrous/settings.txt: No space left on device (os error 28)\n"
         "failed to write /config/ferrous/session.txt: No space left on device (os error 28)");
-    QVERIFY(failStateSaves(ui.bridge, quitSaveFailure(error, QStringLiteral("noSpace"), true)));
+    QVERIFY(failStateSaves(ui.bridge, quitSaveFailure(error, QStringLiteral("noSpace"), true,
+                                                      QStringLiteral("/config/ferrous"))));
 
     ui.window->close();
 
     QTRY_VERIFY(ui.saveFailed->property("visible").toBool());
-    // The system's text as it is, each error a paragraph of its own; shown
-    // with its paths broken between folders and its "(os error 28)" whole.
+    QVERIFY(ui.window->isVisible());
+    // The lead names what wasn't saved; then why in plain words, once for
+    // the folder and cause both files share, over the folder, which is what
+    // the user has to fix; then what Quit Anyway loses. The system's text
+    // is behind Details, closed: two near-identical raw errors filled the
+    // dialog.
+    auto *dialogWindow = qobject_cast<QQuickWindow *>(ui.saveFailed);
+    QVERIFY(dialogWindow != nullptr);
+    QQuickItem *heading = named(dialogWindow, "quitSaveFailedHeading");
+    QQuickItem *reason = named(dialogWindow, "quitSaveFailedReasonText");
+    QQuickItem *folder = named(dialogWindow, "quitSaveFailedReasonFolder");
+    QQuickItem *consequence = named(dialogWindow, "quitSaveFailedConsequence");
+    QQuickItem *detailsButton = named(dialogWindow, "quitSaveFailedDetailsButton");
+    auto *messageItem = qobject_cast<QQuickItem *>(ui.saveFailedMessage);
+    QVERIFY(heading != nullptr && reason != nullptr && folder != nullptr && consequence != nullptr
+            && detailsButton != nullptr && messageItem != nullptr);
+    QTRY_VERIFY(heading->isVisible() && reason->isVisible() && folder->isVisible() && detailsButton->isVisible());
+    QVERIFY(!messageItem->isVisible());
+    QVERIFY(!named(dialogWindow, "quitSaveFailedCause")->isVisible());
+    const QString headingText = heading->property("text").toString();
+    QCOMPARE(headingText, QStringLiteral("Ferrous couldn’t save its settings or the queue."));
+    QCOMPARE(reason->property("text").toString(), QStringLiteral("The disk that holds this folder is full:"));
+    QCOMPARE(folder->property("path").toString(), QStringLiteral("/config/ferrous"));
+    QCOMPARE(reason->property("textFormat").toInt(), int(Qt::PlainText));
+    QCOMPARE(heading->property("lineCount").toInt(), 1);
+    QVERIFY(sceneRectOf(reason).top() >= sceneRectOf(heading).bottom());
+    QVERIFY(sceneRectOf(folder).top() >= sceneRectOf(reason).bottom());
+    QVERIFY(sceneRectOf(consequence).top() >= sceneRectOf(folder).bottom());
+    QVERIFY(sceneRectOf(detailsButton).top() >= sceneRectOf(consequence).bottom());
+    // The lead, semibold, as every dialog's first sentence is; the rest
+    // regular, in the secondary ink, as a confirmation's path and
+    // explanation are: two inks (the cause in the text's own made three).
+    QCOMPARE(heading->property("font").value<QFont>().weight(), QFont::DemiBold);
+    QCOMPARE(reason->property("font").value<QFont>().weight(), QFont::Normal);
+    QVERIFY(colorOf(reason, "color") != colorOf(heading, "color"));
+    QCOMPARE(colorOf(folder, "color"), colorOf(reason, "color"));
+    QCOMPARE(colorOf(consequence, "color"), colorOf(reason, "color"));
+    // What Quit Anyway loses is what the lead says wasn't saved.
+    QCOMPARE(consequence->property("text").toString(),
+             QStringLiteral("Quit Anyway loses unsaved settings and queue changes."));
+    // No cure that contradicts the reason above it, such as a denied
+    // permission (it advised freeing disk space under one).
+    QVERIFY(!consequence->property("text").toString().contains(QStringLiteral("disk space")));
+    QVERIFY2(!headingText.contains(QStringLiteral("os error")), qPrintable(headingText));
+
+    // Details shows the system's text as it is, each error a paragraph of
+    // its own; with its paths broken between folders and its "(os error
+    // 28)" whole.
     QObject *message = ui.saveFailedMessage;
     QCOMPARE(message->property("message").toString(), error);
-    const QList<QQuickItem *> errorLines = quitFailureErrorLines(qobject_cast<QQuickItem *>(message));
+    QTest::mouseClick(dialogWindow, Qt::LeftButton, Qt::NoModifier, sceneRectOf(detailsButton).center().toPoint());
+    QTRY_VERIFY(messageItem->isVisible());
+    const QList<QQuickItem *> errorLines = quitFailureErrorLines(messageItem);
     QCOMPARE(errorLines.size(), 2);
     QStringList shownErrors;
     for (QQuickItem *line : errorLines) {
@@ -550,41 +601,19 @@ void ErrorsSmokeTest::failedSaveBeforeQuitShowsTheErrorAndRetrySaves() {
         QVERIFY(line->property("text").toString().contains(
             QRegularExpression(QStringLiteral("\\(os[ \u00a0]error[ \u00a0]28\\)"))));
         QCOMPARE(line->property("textFormat").toInt(), int(Qt::PlainText));
+        QCOMPARE(line->property("font").value<QFont>().weight(), QFont::Normal);
     }
     QCOMPARE(shownErrors.join(QLatin1Char('\n')), error);
-    QVERIFY(ui.window->isVisible());
-    // The lead names what wasn't saved, the cause says why in plain words,
-    // and the system's text is under them, in the secondary colour, as Tag
-    // Change Details orders a failed file's lines.
-    QQuickItem *heading = ui.item("quitSaveFailedHeading");
-    QQuickItem *cause = ui.item("quitSaveFailedCause");
-    auto *messageItem = qobject_cast<QQuickItem *>(message);
-    QQuickItem *details = ui.item("quitSaveFailedDetails");
-    QVERIFY(heading != nullptr && cause != nullptr && messageItem != nullptr && details != nullptr);
-    QTRY_VERIFY(heading->isVisible() && cause->isVisible() && messageItem->isVisible());
-    const QString headingText = heading->property("text").toString();
-    QCOMPARE(headingText, QStringLiteral("Ferrous couldn’t save its settings or the queue."));
-    QCOMPARE(cause->property("text").toString(), QStringLiteral("There isn’t enough free space on the disk."));
-    QCOMPARE(cause->property("textFormat").toInt(), int(Qt::PlainText));
-    QCOMPARE(heading->property("lineCount").toInt(), 1);
-    QVERIFY(sceneRectOf(cause).top() >= sceneRectOf(heading).bottom());
-    QVERIFY(sceneRectOf(messageItem).top() >= sceneRectOf(cause).bottom());
-    // The lead, semibold, as every dialog's first sentence is; the cause
-    // regular in the text's own ink; the system's text regular, secondary.
-    QCOMPARE(heading->property("font").value<QFont>().weight(), QFont::DemiBold);
-    QCOMPARE(cause->property("font").value<QFont>().weight(), QFont::Normal);
-    QCOMPARE(colorOf(cause, "color"), colorOf(heading, "color"));
-    QCOMPARE(errorLines.first()->property("font").value<QFont>().weight(), QFont::Normal);
-    // What Quit Anyway loses is what the lead says wasn't saved.
-    QCOMPARE(details->property("text").toString(),
-             QStringLiteral("Quit Anyway loses unsaved settings and queue changes."));
-    // No cure that contradicts the cause above it, such as a denied
-    // permission (it advised freeing disk space under one).
-    QVERIFY(!details->property("text").toString().contains(QStringLiteral("disk space")));
-    QVERIFY(sceneRectOf(details).top() >= sceneRectOf(messageItem).bottom());
-    QVERIFY2(!headingText.contains(QStringLiteral("os error")), qPrintable(headingText));
-    QVERIFY(sceneRectOf(messageItem).top() >= sceneRectOf(heading).bottom());
+    // (Laid out once shown.)
+    QTRY_VERIFY(sceneRectOf(messageItem).top() >= sceneRectOf(detailsButton).bottom());
     QVERIFY(colorOf(errorLines.first(), "color") != colorOf(heading, "color"));
+    // Enter on Details closes them again, rather than pressing Retry.
+    const int requests = lastStateSaveRequest(ui.bridge);
+    detailsButton->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(dialogWindow, Qt::Key_Return);
+    QTRY_VERIFY(!messageItem->isVisible());
+    QCOMPARE(lastStateSaveRequest(ui.bridge), requests);
+    QVERIFY(ui.saveFailed->property("visible").toBool());
 
     // The disk has room again.
     QVERIFY(failStateSaves(ui.bridge, {}));
