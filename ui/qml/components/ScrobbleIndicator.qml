@@ -19,7 +19,7 @@ import "../logic/KeyUtils.js" as KeyUtils
 // 16 px with their straight edges on whole pixels and their corners as
 // arcs, all 16 px.
 // The bar is beside the glyph, 6 px before it and centred on its ink: a
-// trough 28 by 5 px at the default font, with square ends, longer and
+// trough 28 by 5 px at the default font, with round ends, longer and
 // thicker with a larger one (16 px long under the glyph, it read as an
 // underline, part of the glyph, and its share was hard to make out at 1x).
 // The trough is the scan's: a 1 px frame at 3:1 on the status bar with the
@@ -29,10 +29,11 @@ import "../logic/KeyUtils.js" as KeyUtils
 // is never louder than its glyph (in a fill brighter than the glyph's
 // letters, being sent was the slot's loudest mark; on a solid trough
 // midway between the status bar and the fill, neither edge reached 3:1).
-// It is under half the scan bar's length, with square ends where the scan
-// bar's are round, and the scan bar has its percent beside it (the scan
-// bar is 72 by 6 px), so that it does not read as a second scan or a
-// download.
+// It is under half the scan bar's length, and the scan bar has its words
+// and its percent beside it (the scan bar is 72 by 6 px), so that it does
+// not read as a second scan or a download. Its ends are round as the scan
+// bar's, the status bar's one shape of a bar (with square ends beside the
+// scan's round ones, the two looked to come from two toolkits).
 // - Listening: the glyph in the secondary colour, and the bar filling its
 //   trough with the listening done towards the scrobble, from a short mark
 //   at the left; the tooltip says how much is left. Both come from the scrobbler's listened
@@ -484,6 +485,7 @@ AbstractButton {
                     y: glyphBox.y + root.barY
                     width: root.troughWidth
                     height: root.troughHeight
+                    radius: height / 2
                     visible: root.barShown
                     color: root.troughColor
                     border.width: root.troughFrame
@@ -496,6 +498,7 @@ AbstractButton {
                         y: root.troughFrame
                         width: root.barLength
                         height: root.barHeight
+                        radius: height / 2
                         visible: width > 0
                         color: root.barColor
                     }
