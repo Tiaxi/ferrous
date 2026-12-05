@@ -5305,9 +5305,9 @@ void AccessibilityTest::checkPlotLayerShowsThePaneStates(QQuickWindow *window) {
     QVERIFY(pane != nullptr);
     QCOMPARE(pane->property("color").value<QColor>(), QColor(QStringLiteral("#14062e")));
     // A track without its analysis yet: Analysing…, after a moment, on
-    // the plot's black from the moment the track loads.
+    // the rest ground until the track's first columns come.
     QVERIFY(bridge->setProperty("currentTrackPath", QStringLiteral("/music/a.flac")));
-    QCOMPARE(pane->property("color").value<QColor>(), QColor(QStringLiteral("#000000")));
+    QCOMPARE(pane->property("color").value<QColor>(), QColor(QStringLiteral("#14062e")));
     QVERIFY(bridge->setProperty("playbackState", QStringLiteral("Playing")));
     QVERIFY(layer->property("analysing").toBool());
     QVERIFY(!analysing->isVisible());

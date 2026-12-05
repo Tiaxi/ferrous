@@ -638,15 +638,23 @@ ApplicationWindow {
         function soloChannel(channelIndex) {}
     }
 
+    // As Main.qml's visualizationSurface: the lanes' ground state, which
+    // the pane and the viewer follow.
+    Item {
+        id: visualization
+        readonly property bool groundAtRest: floorSurface.groundAtRest
+    }
+
     Panes.SpectrogramPane {
         objectName: "floorPane"
         width: 320
         height: 200
         openViewer: function() {}
         uiPalette: tokens
-        uiBridge: bridge
+        visualization: visualization
 
         Viewers.SpectrogramSurface {
+            id: floorSurface
             objectName: "floorSurface"
             anchors.fill: parent
             uiBridge: bridge
@@ -660,6 +668,7 @@ ApplicationWindow {
         windowRoot: window
         uiPalette: tokens
         uiBridge: bridge
+        visualization: visualization
         viewerOpen: false
         useWholeScreenViewerMode: false
         titleText: "Ferrous"
@@ -739,8 +748,9 @@ ApplicationWindow {
     QVERIFY(window != nullptr && QTest::qWaitForWindowExposed(window));
 
     // While no track is loaded, the indigo rest ground with its own lines;
-    // once one is, the black floor and the black floor's lines, everywhere
-    // at once; with the track gone, indigo again.
+    // a track loaded from rest keeps it until its first columns come; then
+    // the black floor and the black floor's lines, everywhere at once; with
+    // the track gone, indigo again.
     const QColor rest = tokens->property("plotRestFloor").value<QColor>();
     QCOMPARE(rest, QColor(QStringLiteral("#14062e")));
     const auto expectGround = [&](bool loaded) {
@@ -778,6 +788,31 @@ ApplicationWindow {
     };
     expectGround(false);
     bridge->setProperty("currentTrackPath", QStringLiteral("/fixture/a.flac"));
+    expectGround(false);
+    QVERIFY(surface->property("awaitingData").toBool());
+    // The track's first columns: black, in the frame they are first drawn.
+    // In the ring, not yet rasterized, still the rest ground, rather than a
+    // black pane with none on it.
+    // Each lane rasterizes on its own: the second one's columns, drawn
+    // first, end the rest ground as well.
+    const QList<QQuickItem *> plots = itemsNamed(surface, QStringLiteral("spectrogramPaneItem"));
+    QCOMPARE(plots.size(), 2);
+    const auto feedLane = [&](qsizetype i) {
+        constexpr int bins = 8;
+        qobject_cast<SpectrogramItem *>(plots.at(i))->feedPrecomputedChunk(
+            QByteArray(2 * bins * 100, '\0'), bins, int(i), 100, 0, 400, 48000, 1024, false, true, 1, false, 1);
+    };
+    auto *secondPlot = qobject_cast<SpectrogramItem *>(plots.at(1));
+    feedLane(1);
+    QVERIFY(secondPlot->precomputedReady());
+    QVERIFY(!secondPlot->columnsShown());
+    QVERIFY(surface->property("groundAtRest").toBool());
+    QCOMPARE(pane->property("color").value<QColor>(), rest);
+    QTRY_VERIFY(secondPlot->columnsShown());
+    QVERIFY(!surface->property("groundAtRest").toBool());
+    feedLane(0);
+    QVERIFY(!surface->property("awaitingData").toBool());
+    QTRY_VERIFY(qobject_cast<SpectrogramItem *>(plots.first())->columnsShown());
     expectGround(true);
     bridge->setProperty("currentTrackPath", QString());
     expectGround(false);
@@ -792,10 +827,9 @@ void SpectrogramSmokeTest::emptyPaneIsTheModesFloor_data() {
     QTest::newRow("light waveform") << false << 1;
 }
 
-// The pane's floor is the mode's, in both themes, with data or without, so
-// that the first data keeps it: the spectrogram's is the indigo rest ground
-// while no track is loaded and the plot's floor, black, once one is; the
-// waveform's the view colour either way.
+// The pane's floor is the mode's, in both themes: the spectrogram's is the
+// indigo rest ground while the visualization's ground is at rest and the
+// plot's floor, black, after; the waveform's the view colour either way.
 void SpectrogramSmokeTest::emptyPaneIsTheModesFloor() {
     QFETCH(bool, dark);
     QFETCH(int, visualizationMode);
@@ -825,10 +859,12 @@ ApplicationWindow {
         windowRoot: window
     }
 
-    QtObject {
-        id: bridge
-        objectName: "emptyPaneBridge"
-        property string currentTrackPath: ""
+    // The visualization's ground state (SpectrogramSurface's groundAtRest,
+    // as Main.qml's visualizationSurface gives it).
+    Item {
+        id: visualization
+        objectName: "emptyPaneVisualization"
+        property bool groundAtRest: true
     }
 
     Panes.SpectrogramPane {
@@ -836,7 +872,7 @@ ApplicationWindow {
         anchors.fill: parent
         openViewer: function() {}
         uiPalette: tokens
-        uiBridge: bridge
+        visualization: visualization
     }
 }
 )QML"), baseUrl, &errorText));
@@ -853,8 +889,8 @@ ApplicationWindow {
     // The plot's floor: black, in both themes, which is also the colour
     // map's lowest entry, silence; the rest ground the app icon's indigo,
     // in both themes too.
-    QObject *bridge = root->findChild<QObject *>(QStringLiteral("emptyPaneBridge"));
-    QVERIFY(bridge != nullptr);
+    QObject *visualization = root->findChild<QObject *>(QStringLiteral("emptyPaneVisualization"));
+    QVERIFY(visualization != nullptr);
     const QColor mapFloor = tokens->property("plotFloor").value<QColor>();
     const QColor restFloor = tokens->property("plotRestFloor").value<QColor>();
     const QColor view = tokens->property("view").value<QColor>();
@@ -862,7 +898,7 @@ ApplicationWindow {
     QCOMPARE(QColor(QStringLiteral("#14062e")), restFloor);
     QVERIFY(QTest::qWaitForWindowExposed(window));
     for (const bool loaded : {false, true}) {
-        bridge->setProperty("currentTrackPath", loaded ? QStringLiteral("/fixture/a.flac") : QString());
+        visualization->setProperty("groundAtRest", !loaded);
         pane->setProperty("visualizationMode", visualizationMode);
         const QColor spectrogramFloor = loaded ? mapFloor : restFloor;
         const QColor wanted = visualizationMode == 1 ? view : spectrogramFloor;

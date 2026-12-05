@@ -107,6 +107,10 @@ Item {
         && (root.uiBridge.playbackState || "Stopped") !== "Stopped"
     // Before any audio: no track, and the plot is its bare floor.
     readonly property bool beforeAudio: (root.uiBridge.currentTrackPath || "").length === 0
+    // Whether the pane's ground is at rest (SpectrogramSurface's
+    // groundAtRest, which Main.qml gives it): the meter's column is that
+    // ground, so that it is never black beside the indigo.
+    property bool groundAtRest: root.beforeAudio
     // The time where the playing file is cut off, or -1.
     readonly property real cutSeconds: root.uiBridge.waveformEndsEarly
         ? root.uiBridge.waveformCoverageSeconds : -1
@@ -644,8 +648,8 @@ Item {
         playing: root.uiBridge.connected && root.uiBridge.playbackState === "Playing"
         channelCountHint: root.uiBridge.currentTrackChannels > 0 ? root.uiBridge.currentTrackChannels : 2
         readoutWanted: meterLanes.hoveredLane >= 0
-        // Before any audio, on the pane's ground at rest, as its trough.
-        backgroundColor: root.beforeAudio ? root.plotColors.meterRestTrough : root.plotColors.plotBg
+        // On the pane's ground at rest, as its trough.
+        backgroundColor: root.groundAtRest ? root.plotColors.meterRestTrough : root.plotColors.plotBg
         seamColor: root.plotColors.plotLaneSeam
         gapColor: root.plotColors.meterSeam
         // Before any audio, since launch or since the queue was cleared

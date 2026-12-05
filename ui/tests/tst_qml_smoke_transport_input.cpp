@@ -1445,9 +1445,19 @@ void TransportInputSmokeTest::paneAtRestKeepsItsLinesClearOfThePlates() {
         }
     }
 
-    // Playing: no groove, the seam 1 px.
+    // Playing: the groove stays until the track's first columns are drawn
+    // (the ground at rest); then no groove, the seam 1 px.
     QCOMPARE(grooves().size(), 1);
     setPlayingTrack(bridge);
+    QTest::qWait(50);
+    QCOMPARE(grooves().size(), 1);
+    const QList<SpectrogramItem *> lanes = panes();
+    for (qsizetype i = 0; i < lanes.size(); ++i) {
+        constexpr int bins = 8;
+        lanes.at(i)->feedPrecomputedChunk(QByteArray(2 * bins * 16, '\0'), bins, int(i), 16, 0, 400, 48'000,
+                                          1024, false, true, 1, false, 1);
+    }
+    QTRY_VERIFY(lanes.first()->columnsShown());
     QTRY_COMPARE(grooves().size(), 0);
 }
 
@@ -1645,6 +1655,15 @@ void TransportInputSmokeTest::paneAtRestIsAStereoInstrument() {
     QVERIFY(QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady",
                                       Q_ARG(int, 2), Q_ARG(bool, true)));
     QCOMPARE(panes(), before);
+    // The rest ground, and its seam, until the columns are drawn.
+    QTest::qWait(50);
+    QCOMPARE(seams->property("color").value<QColor>(), palette->property("plotRestLaneSeam").value<QColor>());
+    for (qsizetype i = 0; i < before.size(); ++i) {
+        constexpr int bins = 8;
+        before.at(i)->feedPrecomputedChunk(QByteArray(2 * bins * 16, '\0'), bins, int(i), 16, 0, 400, 48'000,
+                                           1024, false, true, 1, false, 1);
+    }
+    QTRY_VERIFY(before.first()->columnsShown());
     QTRY_COMPARE(seams->property("color").value<QColor>(), spectrogramPlot->property("plotLaneSeam").value<QColor>());
     QCOMPARE(sceneRectOf(panes().at(0)), upper);
     QCOMPARE(sceneRectOf(panes().at(1)), lower);

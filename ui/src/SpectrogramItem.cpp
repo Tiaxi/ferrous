@@ -2432,6 +2432,17 @@ SpectrogramItem::SpectrogramItem(QQuickItem *parent)
     // the GUI thread hears it then, rather than once the queued notice of
     // publishViewFilledLocked arrives.
     connect(this, &SpectrogramItem::precomputedReadyChanged, this, &SpectrogramItem::viewFilledChanged);
+    connect(this, &SpectrogramItem::precomputedReadyChanged, this, [this] {
+        if (!m_precomputedReady) {
+            setColumnsShown(false);
+        }
+    });
+    // A canvas drawn other than by a rasterization has shown them too.
+    connect(this, &SpectrogramItem::viewFilledChanged, this, [this] {
+        if (m_precomputedReady && viewFilled()) {
+            setColumnsShown(true);
+        }
+    });
     m_forceFpsOverlay = qEnvironmentVariableIsSet("FERROUS_UI_SHOW_FPS");
 #if defined(FERROUS_ENABLE_PROFILE_LOGS) && FERROUS_ENABLE_PROFILE_LOGS
     m_forceFpsOverlay = m_forceFpsOverlay
@@ -3064,6 +3075,18 @@ void SpectrogramItem::setPlaying(bool value) {
 
 bool SpectrogramItem::precomputedReady() const {
     return m_precomputedReady;
+}
+
+bool SpectrogramItem::columnsShown() const {
+    return m_columnsShown;
+}
+
+void SpectrogramItem::setColumnsShown(bool shown) {
+    if (shown == m_columnsShown) {
+        return;
+    }
+    m_columnsShown = shown;
+    emit columnsShownChanged();
 }
 
 int SpectrogramItem::displayMode() const {
@@ -9645,6 +9668,7 @@ void SpectrogramItem::cancelPendingRasterLocked() {
 
 void SpectrogramItem::installRasterResult(
     const std::shared_ptr<SpectrogramRasterResult> &result) {
+    bool showsColumns = false;
     {
         QMutexLocker lock(&m_stateMutex);
         // Only the newest rasterization may replace the canvas.
@@ -9656,10 +9680,14 @@ void SpectrogramItem::installRasterResult(
         if (result->target.ringGeneration != m_ringGeneration) {
             m_precomputedCanvasDirty = true;
         } else {
-            installRasterResultLocked(*result);
+            showsColumns = installRasterResultLocked(*result) && m_canvasFilledCols > 0;
         }
     }
     update();
+    // The frame this update brings shows them.
+    if (showsColumns && m_precomputedReady) {
+        setColumnsShown(true);
+    }
 }
 
 bool SpectrogramItem::installRasterResultLocked(const SpectrogramRasterResult &result) {

@@ -33,10 +33,10 @@ Item {
     // title strip.
     property var uiBridge: null
     // The view's ground, as the pane's (UiPalette's visualizationFloor):
-    // the spectrogram's indigo while no track is loaded, black whenever one
-    // is.
+    // the spectrogram's indigo while the visualization's ground is at rest
+    // (SpectrogramSurface's groundAtRest), black after.
     readonly property color floorColor: root.uiPalette.visualizationFloor(
-        root.visualizationMode, root.uiBridge !== null && (root.uiBridge.currentTrackPath || "").length > 0)
+        root.visualizationMode, root.visualization !== null && !root.visualization.groundAtRest)
     property string positionText: "00:00"
     // What the level meter's column takes of the view's right edge, which
     // the corner's plate keeps clear of.

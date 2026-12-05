@@ -75,6 +75,18 @@ Item {
         const first = spectrogramRepeater.count > 0 ? spectrogramRepeater.itemAt(0) : null
         return !(first && first.spectrogramItem && first.spectrogramItem.precomputedReady)
     }
+    // Whether a lane shows the track's first columns: they are drawn, a
+    // few frames after awaitingData clears. Any lane, as each rasterizes on
+    // its own and the first done would show them on the rest ground.
+    readonly property bool columnsShown: {
+        for (let i = 0; i < spectrogramRepeater.count; ++i) {
+            const pane = spectrogramRepeater.itemAt(i)
+            if (pane && pane.spectrogramItem && pane.spectrogramItem.columnsShown) {
+                return true
+            }
+        }
+        return false
+    }
     // Whether every lane has shown its whole view since its columns came:
     // the mode switch brings the spectrogram in only then, so that it never
     // fades in over the waveform half drawn.
@@ -301,12 +313,29 @@ Item {
     // rest lines; per channel, two named lanes with the seam between them,
     // and mixed, one. A track's own lanes replace them as its columns come.
     readonly property bool atRest: (root.uiBridge.currentTrackPath || "").length === 0
-    // The lanes' ground and lines: the indigo rest ground while no track is
-    // loaded, the black floor from the frame one is (UiPalette's
-    // visualizationFloor), at once, so the two never show together.
-    readonly property color floorColor: root.uiPalette.visualizationFloor(0, !root.atRest)
-    readonly property color restLineColor: root.atRest ? root.uiPalette.plotRestLine
-                                                       : root.uiPalette.plotFloorLine
+    // Whether the ground is at rest, the indigo of UiPalette's
+    // visualizationFloor: while no track is loaded, and once one loads from
+    // rest, until its first columns show; then the black floor, in the
+    // frame they do (columnsShown), which stays across track changes, so the two never
+    // show together and the pane never dips through black as a track
+    // loads. Only the loaded track's columns end it: while none is loaded
+    // the lanes keep none (followRest; BridgeClient drops a cleared
+    // track's late ones). The one state the pane, the viewer and the level
+    // meter follow too (Main.qml's visualizationSurface).
+    property bool groundAtRest: true
+    function followGround() {
+        if (root.atRest) {
+            root.groundAtRest = true
+        } else if (root.groundAtRest && root.columnsShown) {
+            root.groundAtRest = false
+        }
+    }
+    readonly property var groundInputs: [root.atRest, root.columnsShown]
+    onGroundInputsChanged: root.followGround()
+    // The lanes' ground and lines on it.
+    readonly property color floorColor: root.uiPalette.visualizationFloor(0, !root.groundAtRest)
+    readonly property color restLineColor: root.groundAtRest ? root.uiPalette.plotRestLine
+                                                             : root.uiPalette.plotFloorLine
     function placeholderDescriptors() {
         return descriptorsForChannelCount(root.atRest && root.uiBridge.spectrogramViewMode === 1 ? 2 : 0)
     }
@@ -448,7 +477,10 @@ Item {
         }
     }
 
-    Component.onCompleted: resetForCurrentMode()
+    Component.onCompleted: {
+        resetForCurrentMode()
+        followGround()
+    }
     // A fullscreen viewer closing right after a resize still reports it.
     Component.onDestruction: sendBackendWidth()
 
@@ -482,7 +514,8 @@ Item {
         }
     }
 
-    // The seams between the lanes: at rest a cut in the plot's deep violet
+    // The seams between the lanes, as the ground (groundAtRest): at rest a
+    // cut in the plot's deep violet
     // with a lit edge, apart from its rest lines (UiPalette's
     // plotRestLaneSeam and plotRestLaneSeamEdge, and the groove below);
     // playing, the lighter violet under a dark foot (the foot below).
@@ -490,7 +523,7 @@ Item {
         objectName: "spectrogramLaneSeams"
         width: root.plotWidth
         height: root.height
-        color: root.atRest ? root.uiPalette.plotRestLaneSeam : root.uiPalette.spectrogramPlot.plotLaneSeam
+        color: root.groundAtRest ? root.uiPalette.plotRestLaneSeam : root.uiPalette.spectrogramPlot.plotLaneSeam
     }
 
     Item {
@@ -687,7 +720,7 @@ Item {
     // is two rows, dark over the lighter violet, as the rest seam is built
     // in two (UiPalette's plotLaneSeamFoot).
     Repeater {
-        model: root.atRest ? 0 : Math.max(0, spectrogramRepeater.count - 1)
+        model: root.groundAtRest ? 0 : Math.max(0, spectrogramRepeater.count - 1)
 
         delegate: Rectangle {
             required property int index
@@ -707,7 +740,7 @@ Item {
     // was hard to find). The lanes keep their heights; playing, the seam is
     // 1 px under its foot.
     Repeater {
-        model: root.atRest ? Math.max(0, spectrogramRepeater.count - 1) : 0
+        model: root.groundAtRest ? Math.max(0, spectrogramRepeater.count - 1) : 0
 
         delegate: Rectangle {
             required property int index

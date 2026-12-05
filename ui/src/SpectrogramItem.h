@@ -332,6 +332,12 @@ class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client
     Q_PROPERTY(double positionSeconds READ positionSeconds NOTIFY positionSecondsChanged)
     Q_PROPERTY(bool playing READ isPlaying WRITE setPlaying NOTIFY playingChanged)
     Q_PROPERTY(bool precomputedReady READ precomputedReady NOTIFY precomputedReadyChanged)
+    // Whether the lane's canvas holds its columns: true as the first
+    // rasterization with columns is installed, on the GUI thread, so what
+    // the view puts around the lane changes in the frame they first show;
+    // false again with precomputedReady. precomputedReady comes a few
+    // frames sooner, with the columns in the ring but none drawn yet.
+    Q_PROPERTY(bool columnsShown READ columnsShown NOTIFY columnsShownChanged)
     Q_PROPERTY(int displayMode READ displayMode WRITE setDisplayMode NOTIFY displayModeChanged)
     Q_PROPERTY(bool crosshairEnabled READ crosshairEnabled WRITE setCrosshairEnabled NOTIFY crosshairEnabledChanged)
     // How much the crosshair, its lines and its readout, shows, from 0 to 1:
@@ -493,6 +499,7 @@ public:
     void setPlaying(bool value);
 
     bool precomputedReady() const;
+    bool columnsShown() const;
 
     int displayMode() const;
     void setDisplayMode(int value);
@@ -636,6 +643,7 @@ signals:
     void positionSecondsChanged();
     void playingChanged();
     void precomputedReadyChanged();
+    void columnsShownChanged();
     void displayModeChanged();
     void crosshairEnabledChanged();
     void crosshairOpacityChanged();
@@ -1179,6 +1187,7 @@ private:
     // Sets whether the lane has shown its whole view since its columns
     // came, from either thread, and tells the GUI thread when it changes.
     void publishViewFilledLocked(bool filled);
+    void setColumnsShown(bool shown);
     // A zoom's preview's time mapping, which the time scale is laid out on
     // while the preview shows: the continuous time at device pixel 0 of the
     // layout, and its device pixels a second.
@@ -1587,6 +1596,7 @@ private:
     quint64 m_precomputedSessionGeneration{0};
     quint64 m_precomputedCommittedGeneration{0};
     bool m_precomputedReady{false};
+    bool m_columnsShown{false};  // GUI thread; see the columnsShown property
     // The playhead's position when the clock or the data last changed it.
     double m_positionSeconds{0.0};
     QPointer<PlaybackClock> m_clock;
