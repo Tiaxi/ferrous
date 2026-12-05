@@ -2923,16 +2923,19 @@ void UiDialogsTest::checkConfigurePageList(QQuickWindow *window) {
         QCOMPARE(row->width(), list->width());
         click(prefs, row);
         QTRY_COMPARE(stack->property("currentIndex").toInt(), i);
-        // The page's title, 17 px semibold, on the content edge.
+        // The page's title, an 18 px semibold heading, on the content edge.
         QQuickItem *page = configurePage(stack, i);
         QQuickItem *title = itemsNamed(page, QStringLiteral("preferencesPageTitle")).value(0);
         QVERIFY(title != nullptr);
         QCOMPARE(title->property("text").toString(), pages[i]);
         const QFont font = title->property("font").value<QFont>();
         QCOMPARE(font.weight(), QFont::DemiBold);
-        // 17 px with the default 10 pt font: clearly over the groups'
-        // semibold 13 px (at 15 px the two ranks were 2 px apart).
-        QCOMPARE(font.pointSizeF(), paletteOf(window)->property("basePointSize").toReal() * 1.3);
+        // A level 1 heading, as About's name: 18 px with the default 10 pt
+        // font, clearly over the groups' semibold 13 px (at 15 px the two
+        // ranks were 2 px apart). It was 1.3 times the font, off the scale
+        // of the other headings.
+        QCOMPARE(font.pointSizeF(), paletteOf(window)->property("basePointSize").toReal() * 1.35);
+        QCOMPARE(font.pointSizeF(), evaluate(paletteOf(window), QStringLiteral("headingPointSize(1)")).toReal());
         QCOMPARE(sceneRect(title).left(), sceneRect(page).left() + page->property("pageSideInset").toReal());
         QQuickItem *tint = itemsNamed(row, QStringLiteral("rowBackgroundTint")).value(0);
         QVERIFY(tint != nullptr && tint->isVisible());
@@ -5777,6 +5780,15 @@ void UiDialogsTest::checkAboutKdeHasAboutsHeadingAndPage(QQuickWindow *window, q
     const QRectF aboutTabs = place(about, QStringLiteral("aboutTabs"));
     const QRectF aboutClose = place(about, QStringLiteral("aboutCloseButton"));
     const QFont nameFont = visibleNamed(about, QStringLiteral("aboutName"))->property("font").value<QFont>();
+    // The name, a level 1 heading as Configure's page titles, at any font:
+    // at 1.125 times the font it read as a label beside the 48 px icon.
+    QCOMPARE(nameFont.pointSizeF(), paletteOf(window)->property("basePointSize").toReal() * 1.35);
+    QCOMPARE(nameFont.pointSizeF(), evaluate(paletteOf(window), QStringLiteral("headingPointSize(1)")).toReal());
+    QCOMPARE(nameFont.weight(), QFont::DemiBold);
+    // The name and the version beside it stay within the icon's height.
+    QVERIFY2(aboutVersion.bottom() - aboutName.top() <= aboutIcon.height() + 0.5,
+             qPrintable(QStringLiteral("%1 px of text beside a %2 px icon")
+                            .arg(aboutVersion.bottom() - aboutName.top()).arg(aboutIcon.height())));
     const qreal aboutRightGap = about->width() - aboutClose.right();
     const qreal aboutBottomGap = about->height() - aboutClose.bottom();
     QVERIFY(reject(aboutDialog));

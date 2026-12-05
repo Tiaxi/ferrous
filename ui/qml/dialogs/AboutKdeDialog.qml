@@ -144,7 +144,8 @@ Components.DialogWindow {
                     objectName: "aboutKdeName"
                     textFormat: Text.PlainText
                     text: I18n.i18nc("@title", "KDE")
-                    font.pointSize: root.uiPalette.basePointSize * 1.125
+                    // As About Ferrous's name: a level 1 heading.
+                    font.pointSize: root.uiPalette.headingPointSize(1)
                     font.weight: Font.DemiBold
                     color: root.uiPalette.text
                     Accessible.role: Accessible.Heading

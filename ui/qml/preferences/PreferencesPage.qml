@@ -98,9 +98,11 @@ ScrollView {
             Layout.bottomMargin: Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing
             textFormat: Text.PlainText
             text: root.title
-            // 17 px with the default 10 pt font, over the groups' semibold
-            // 13 px (at 15 px, only their x told the two ranks apart).
-            font.pointSize: root.uiPalette.basePointSize * 1.3
+            // A level 1 heading, as About's name and the other top-level
+            // titles: 18 px with the default 10 pt font, over the groups'
+            // semibold 13 px (at 15 px, only their x told the two ranks
+            // apart).
+            font.pointSize: root.uiPalette.headingPointSize(1)
             font.weight: Font.DemiBold
             color: root.uiPalette.text
             elide: Text.ElideRight
