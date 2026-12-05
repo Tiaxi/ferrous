@@ -117,6 +117,10 @@ Components.DialogWindow {
             // From its top, whatever the last item's was scrolled to as
             // it closed.
             propertiesScroll.contentItem.contentY = 0
+            // The default button has the keyboard, as in KDE's dialogs, so
+            // Enter presses Close; the arrow, Page, Home and End keys still
+            // scroll the content from it, and Tab goes on to the view.
+            propertiesCloseButton.forceActiveFocus(Qt.PopupFocusReason)
         }
     }
 
@@ -610,6 +614,14 @@ Components.DialogWindow {
         // An arrow key scrolls about a row, a line of the window's font:
         // the platform's grid unit, 18 px, moved under half a row at 24 pt.
         lineStep: root.uiPalette.gridUnit
+        // Enter presses the default button from the view too, as in KDE's
+        // dialogs; the view's own keys scroll it.
+        Keys.onReturnPressed: function(event) {
+            event.accepted = propertiesButtons.handleEnter(event, Window.activeFocusItem, root.visible)
+        }
+        Keys.onEnterPressed: function(event) {
+            event.accepted = propertiesButtons.handleEnter(event, Window.activeFocusItem, root.visible)
+        }
         // From the window's top and sides down to the rule over the
         // buttons, with the content's inset inside it: the scroll bar runs
         // from the title bar to the rule, and what scrolls up is cut at
