@@ -3838,7 +3838,12 @@ void TransportStatusTest::statusBarFormatGivesItsReplayGainToTheKeyboard() {
     QQuickItem *background = harness.item(QStringLiteral("statusBarFormatBackground"));
     QVERIFY(background != nullptr);
     QCOMPARE(evaluateOn(background, QStringLiteral("border.width")).toInt(), 0);
-    format->forceActiveFocus(Qt::TabFocusReason);
+    QQuickItem *before = format->nextItemInFocusChain(false);
+    QVERIFY(before != nullptr && before != format);
+    before->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(before->hasActiveFocus());
+    QTest::keyClick(harness.window, Qt::Key_Tab);
+    QTRY_VERIFY(format->hasActiveFocus());
     QTRY_VERIFY(format->property("visualFocus").toBool());
     QTRY_VERIFY(toolTip());
     QCOMPARE(evaluateOn(background, QStringLiteral("border.width")).toInt(), 2);
@@ -3896,6 +3901,23 @@ void TransportStatusTest::statusBarFormatGivesItsReplayGainToTheKeyboard() {
         QCOMPARE(accessibleText(format, QAccessible::Description), explanation);
     }
 
+    // Tab on closes it, and Backtab back opens it again.
+    QTest::keyClick(harness.window, Qt::Key_Tab);
+    QTRY_VERIFY(!format->hasActiveFocus());
+    QTRY_VERIFY(!tip->property("visible").toBool());
+    QTest::keyClick(harness.window, Qt::Key_Backtab);
+    QTRY_VERIFY(format->hasActiveFocus());
+    QTRY_VERIFY(toolTip());
+
+    // With the engine down the group hides, and so does the tooltip,
+    // though the bridge keeps the gain and the group its focus.
+    QVERIFY(bridge->setProperty("connected", false));
+    QTRY_VERIFY(!format->isVisible());
+    QTRY_VERIFY(!tip->property("visible").toBool());
+    QVERIFY(bridge->setProperty("connected", true));
+    QTRY_VERIFY(format->isVisible());
+    QTRY_VERIFY(toolTip());
+
     // Without ReplayGain the format alone, with no tooltip.
     QVERIFY(bridge->setProperty("replayGainSource", 0));
     QTRY_VERIFY(!tip->property("visible").toBool());
@@ -3907,8 +3929,6 @@ void TransportStatusTest::statusBarFormatGivesItsReplayGainToTheKeyboard() {
     QVERIFY(bridge->setProperty("playbackState", QStringLiteral("Stopped")));
     QTRY_VERIFY(!format->isVisible());
     QVERIFY(!tip->property("visible").toBool());
-    QQuickItem *before = format->nextItemInFocusChain(false);
-    QVERIFY(before != nullptr && before != format);
     QVERIFY(before->nextItemInFocusChain(true) != format);
 }
 

@@ -611,7 +611,9 @@ ToolBar {
                     objectName: "statusBarFormatToolTip"
                     owner: formatGroup
                     message: root.replayGainToolTipText
-                    visible: (formatHover.hovered || formatGroup.visualFocus)
+                    // Not once the group hides: a hidden item keeps its
+                    // focus, and the bridge its gain while the engine is down.
+                    visible: formatGroup.visible && (formatHover.hovered || formatGroup.visualFocus)
                         && root.replayGainToolTipText.length > 0
                     x: Math.round((formatGroup.gainShown
                         ? formatGroup.gainStart + formatGroup.gainEnd
