@@ -3844,19 +3844,34 @@ void AccessibilityTest::checkQueueColumnsResizeByTheirHandles(QQuickWindow *wind
     QVERIFY(bridge->property("queueColumnWidths").toMap().isEmpty());
     QCOMPARE(kept.count(), 3);
 
-    // Left and Right resize the focused column, and Home restores it.
+    // Left and Right resize the focused column a step at a time, each kept
+    // as its key is let go, and Home restores it. The header lays the
+    // column out at its next polish, after the width is kept, so the width
+    // shown is compared with the kept one only once it has followed. A
+    // frame between the two presses showed the first step while the second
+    // was already kept, and the width shown then was one step short (#938);
+    // the wait between them draws that frame every time.
+    const auto keptAlbum = [&] {
+        return bridge->property("queueColumnWidths").toMap().value(QStringLiteral("album")).toInt();
+    };
     const qreal defaultAlbum = widthOf(QStringLiteral("album"));
+    const qreal step = pane->property("keyboardResizeStep").toReal();
+    QVERIFY(step >= 1);
     albumHandle->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(albumHandle->hasActiveFocus());
     QTest::keyClick(window, Qt::Key_Left);
+    QCOMPARE(kept.count(), 4);
+    QCOMPARE(keptAlbum(), int(defaultAlbum + step));
+    QTRY_COMPARE(widthOf(QStringLiteral("album")), defaultAlbum + step);
     QTest::keyClick(window, Qt::Key_Left);
-    QTRY_VERIFY(widthOf(QStringLiteral("album")) > defaultAlbum + 2);
     QCOMPARE(kept.count(), 5);
-    const qreal widened = widthOf(QStringLiteral("album"));
-    QCOMPARE(bridge->property("queueColumnWidths").toMap().value(QStringLiteral("album")).toInt(),
-             int(widened));
+    const qreal widened = defaultAlbum + 2 * step;
+    QCOMPARE(keptAlbum(), int(widened));
+    QTRY_COMPARE(widthOf(QStringLiteral("album")), widened);
     QTest::keyClick(window, Qt::Key_Right);
-    QTRY_VERIFY(widthOf(QStringLiteral("album")) < widened);
+    QCOMPARE(kept.count(), 6);
+    QCOMPARE(keptAlbum(), int(widened - step));
+    QTRY_COMPARE(widthOf(QStringLiteral("album")), widened - step);
     QTest::keyClick(window, Qt::Key_Home);
     QTRY_COMPARE(widthOf(QStringLiteral("album")), defaultAlbum);
     QVERIFY(bridge->property("queueColumnWidths").toMap().isEmpty());
