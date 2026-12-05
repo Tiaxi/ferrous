@@ -3550,8 +3550,10 @@ void TransportInputSmokeTest::viewerKeysWorkFromEveryControl() {
             viewer->setProperty("albumArtViewerFileInfo", folderImage);
             return opened;
         }
-        return QMetaObject::invokeMethod(viewer, "openAlbumArtViewerForSuggestion",
-                                         Q_ARG(QVariant, QVariant(candidate)));
+        // As Replace from iTunes previews it: the comparison is the
+        // preview's, in its footer.
+        return QMetaObject::invokeMethod(viewer, "previewSuggestion", Q_ARG(QVariant, QVariant(candidate)),
+                                         Q_ARG(QVariant, bridge->property("currentTrackCoverPath")));
     };
     const auto isOpen = [viewer](Shown shown) {
         return viewer->property(shown == Shown::Visualization ? "spectrogramViewerOpen"

@@ -8,7 +8,6 @@ import org.kde.kirigami 2.20 as Kirigami
 import FerrousUi 1.0
 import "../components" as Components
 import "../logic/BreakableText.js" as BreakableText
-import "../logic/ColorUtils.js" as ColorUtils
 import "../logic/KeyUtils.js" as KeyUtils
 import "../logic/PathUtils.js" as PathUtils
 import "../logic/WheelUtils.js" as WheelUtils
@@ -200,169 +199,15 @@ Item {
     readonly property real fitCenterX: root.fitLeft + root.fitWidth / 2
     onFitWidthChanged: root.clampPan()
 
-    // A button of the details, reached with Tab, with its tooltip.
-    // Space presses it rather than playing or pausing, which the viewer's
-    // shortcuts would take; keys with modifiers stay the shortcuts'.
-    // It is drawn in the plot's colours, as the strip's buttons are: the
-    // theme's icons would be a light theme's on the dark details. At rest it
-    // is a box with a 1 px edge, the plates' (flat, a line of text with a
-    // glyph, it read as one more row of the details, not as the column's
-    // action); the hover tint fills it inside that edge. While `current`, it
-    // is drawn as a checked toggle of the strip is. Keyboard focus is the
-    // plot's 2 px ring 1 px outside it, with a 1 px gap in the details'
-    // colour.
-    component DetailsButton: Button {
-        id: detailsButton
-
-        property string toolTipText: ""
-        // Drawn checked: the comparison shows the other image.
-        property bool current: false
-        readonly property color contentColor: root.plot.plotText
-
-        focusPolicy: Qt.TabFocus
-        hoverEnabled: true
-        font.pointSize: root.infoPointSize
-        leftPadding: Math.round(6 * root.infoScale)
-        rightPadding: Math.round(6 * root.infoScale)
-        topPadding: Math.round(4 * root.infoScale)
-        bottomPadding: Math.round(4 * root.infoScale)
-        spacing: Kirigami.Units.smallSpacing
-        icon.width: root.detailsIconSize
-        icon.height: root.detailsIconSize
-        // The focus ring reaches past the button, over the next one's gap.
-        z: detailsButton.visualFocus ? 1 : 0
-        Keys.onShortcutOverride: function(event) {
-            event.accepted = KeyUtils.isPlainSpace(event)
-        }
-        ToolTip.text: toolTipText
-        ToolTip.visible: (hovered || visualFocus) && toolTipText.length > 0
-        ToolTip.delay: Kirigami.Units.toolTipDelay
-
-        // Centred, however wide the button is, as stacked buttons are; the
-        // text is elided if the button is narrower than it.
-        // Its size asks for the whole label, whatever the label's width.
-        contentItem: Item {
-            implicitWidth: (detailsButtonIcon.visible ? detailsButtonIcon.width + detailsButton.spacing : 0)
-                + detailsButtonLabel.implicitWidth
-            implicitHeight: Math.max(detailsButtonIcon.visible ? detailsButtonIcon.height : 0,
-                detailsButtonLabel.implicitHeight)
-            opacity: detailsButton.enabled ? 1 : 0.5
-
-            Row {
-                id: detailsButtonContent
-                anchors.centerIn: parent
-                spacing: detailsButton.spacing
-
-                // Its middle on the middle of the text's capitals, as the
-                // footer's chevron and checkmark sit, rather than on the
-                // middle of the text's line, which is lower.
-                Kirigami.Icon {
-                    id: detailsButtonIcon
-                    objectName: "albumArtDetailsButtonIcon"
-                    y: Math.round(detailsButtonLabel.y + detailsButtonLabel.baselineOffset
-                        - detailsButtonCapMetrics.capHeight / 2 - height / 2)
-                    width: detailsButton.icon.width
-                    height: detailsButton.icon.height
-                    visible: detailsButton.icon.name.length > 0
-                    source: detailsButton.icon.name
-                    color: detailsButton.contentColor
-                    isMask: true
-                }
-
-                Label {
-                    id: detailsButtonLabel
-                    objectName: "albumArtDetailsButtonLabel"
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, detailsButton.availableWidth
-                        - (detailsButtonIcon.visible ? detailsButtonIcon.width + detailsButton.spacing : 0))
-                    textFormat: Text.PlainText
-                    text: detailsButton.text
-                    font: detailsButton.font
-                    color: detailsButton.contentColor
-                    elide: Text.ElideRight
-                    Accessible.ignored: true
-
-                    FontMetrics {
-                        id: detailsButtonCapMetrics
-                        readonly property real capHeight: detailsButtonCapMetrics.tightBoundingRect("H").height
-                        font: detailsButtonLabel.font
-                    }
-                }
-            }
-        }
-
-        background: Item {
-            // Checked, as a toggle of the strip (ViewerToolButton): its
-            // fill and its edge.
-            Rectangle {
-                objectName: "albumArtDetailsButtonChecked"
-                anchors.fill: parent
-                radius: 3
-                visible: detailsButton.current
-                color: ColorUtils.withAlpha(root.plot.plotText, 0.18)
-            }
-
-            Rectangle {
-                objectName: "albumArtDetailsButtonEdge"
-                anchors.fill: parent
-                radius: 3
-                color: "transparent"
-                border.width: 1
-                border.color: detailsButton.current ? root.plot.segmentEdge : root.plot.plotPlateEdge
-            }
-
-            Rectangle {
-                objectName: "albumArtDetailsButtonHover"
-                anchors.fill: parent
-                anchors.margins: 1
-                radius: 2
-                color: ColorUtils.withAlpha(root.plot.plotText,
-                    detailsButton.down ? 0.18 : 0.12)
-                opacity: detailsButton.enabled && (detailsButton.hovered || detailsButton.down) ? 1 : 0
-                visible: opacity > 0
-
-                Behavior on opacity {
-                    enabled: Kirigami.Units.shortDuration > 0
-                    NumberAnimation {
-                        duration: Kirigami.Units.shortDuration
-                        easing.type: Easing.OutCubic
-                    }
-                }
-            }
-
-            // The gap between the button and its focus ring: the details'.
-            Rectangle {
-                objectName: "albumArtDetailsButtonFocusGap"
-                anchors.fill: parent
-                anchors.margins: -1
-                radius: 4
-                visible: detailsButton.visualFocus
-                color: "transparent"
-                border.width: 1
-                border.color: root.plot.plotStrip
-            }
-
-            Rectangle {
-                objectName: "albumArtDetailsButtonFocusRing"
-                anchors.fill: parent
-                anchors.margins: -3
-                radius: 6
-                visible: detailsButton.visualFocus
-                color: "transparent"
-                border.width: 2
-                border.color: root.plot.plotFocusRing
-            }
-        }
-    }
-
     // A button of the preview's footer: the style's own, as a dialog's
     // button row has, so Apply, the default, is Breeze's default button
     // (a solid accent fill was unlike any other default button), its
     // caption and glyph on the details' type scale (CaptionButton: they
     // were 13 px under 16 px details). The
     // details are dark in both themes, so the buttons take
-    // the complementary colours, Breeze's dark set in either. Space and
-    // the tooltip as the details' other buttons.
+    // the complementary colours, Breeze's dark set in either. Space
+    // presses it rather than playing or pausing, which the viewer's
+    // shortcuts would take; keys with modifiers stay the shortcuts'.
     component FooterButton: Components.CaptionButton {
         property string toolTipText: ""
 
@@ -717,13 +562,11 @@ Item {
         readonly property real fortyCharacters: Math.max(infoColumn.minimumWidth,
             Math.ceil(infoFontMetrics.averageCharacterWidth * 40 * infoColumn.widthScale) - 1)
         // What the details hold whole, with the padding: the widest row's
-        // label and value on one line, the path's longest folder with its
-        // slash (where the path breaks), and the comparison's button. The
-        // column over the whole screen is as wide, so it is never wider
-        // than its text, nor cuts the path.
+        // label and value on one line and the path's longest folder with its
+        // slash (where the path breaks). The column over the whole screen is
+        // as wide, so it is never wider than its text, nor cuts the path.
         readonly property real contentWidth: Math.ceil(Math.max(infoRows.widestRow,
-            folderPathLabel.longestName, root.shownComparisonModeAvailable ? compareButton.implicitWidth : 0))
-            + 2 * root.infoPadding
+            folderPathLabel.longestName)) + 2 * root.infoPadding
         visible: root.infoReserve > 0
         // At the view's right edge once shown; past it, sliding in, while
         // they show or hide.
@@ -731,7 +574,8 @@ Item {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         readonly property real widestButton: Math.ceil(Math.max(previewBackButton.implicitWidth,
-            previewApplyButton.visible ? previewApplyButton.implicitWidth : 0)) + 2 * root.infoPadding
+            previewApplyButton.visible ? previewApplyButton.implicitWidth : 0,
+            compareButton.visible ? compareButton.steadyWidth : 0)) + 2 * root.infoPadding
         // A candidate's preview's two buttons side by side, with the
         // padding: what its column is as wide as, in a wide view.
         readonly property real buttonsSideBySide: Math.ceil(previewBackButton.implicitWidth
@@ -807,7 +651,9 @@ Item {
                 Label {
                     objectName: "albumArtPreviewLabel"
                     Layout.fillWidth: true
-                    Layout.bottomMargin: Math.round(Kirigami.Units.smallSpacing * root.infoScale)
+                    Layout.bottomMargin: albumArtInfoTitle.visible
+                        ? Math.round(Kirigami.Units.smallSpacing * root.infoScale)
+                        : Math.round(12 * root.infoScale)
                     visible: root.headedByImage
                     textFormat: Text.PlainText
                     text: root.shownPreviewLabel
@@ -830,10 +676,14 @@ Item {
 
                 // The heading, or the file's name under it, is 12 px clear of
                 // the rows, more over the whole screen (at 8 px it ran into
-                // them).
+                // them). An iTunes candidate has no file of its own until it
+                // is applied: the name it would be saved under read as the
+                // current art's, "cover.jpg" under either heading.
                 Label {
+                    id: albumArtInfoTitle
                     objectName: "albumArtInfoTitle"
                     Layout.fillWidth: true
+                    visible: !(root.headedByImage && root.sourceKind === "itunes")
                     Layout.bottomMargin: Math.round(12 * root.infoScale)
                     textFormat: Text.PlainText
                     text: root.sourceKind === "embedded"
@@ -1094,34 +944,6 @@ Item {
                         }
                     }
                 }
-
-                // From the iTunes artwork dialog: the other image to compare.
-                DetailsButton {
-                    id: compareButton
-                    objectName: "albumArtCompareButton"
-                    visible: root.shownComparisonModeAvailable
-                    Layout.topMargin: Math.round(12 * root.infoScale)
-                    // Its box's left edge on the column's text edge, as the
-                    // rows' text above it.
-                    // Its glyph's box the size the glyph is drawn at, sharp.
-                    icon.width: Kirigami.Units.iconSizes.roundedIconSize(root.detailsIconSize)
-                    icon.height: Kirigami.Units.iconSizes.roundedIconSize(root.detailsIconSize)
-                    // Checked while the current art shows: the comparison is
-                    // on, and pressing it goes back to the candidate.
-                    current: root.sourceKind !== "itunes"
-                    // Two views side by side, drawn for 16 px in both Breeze
-                    // themes in 1 px lines, as the footer's chevron: the two
-                    // images compared (swap-panels' panes and arrows, in
-                    // 16 px, read as a smudge; view-refresh said reload,
-                    // exchange-positions is drawn for 22 px, and
-                    // document-swap's one sheet said replace, as Apply does).
-                    icon.name: "view-dual-symbolic"
-                    text: root.sourceKind === "itunes"
-                        ? I18n.i18nc("@action:button", "Show Current Album Art")
-                        : I18n.i18nc("@action:button artwork found on iTunes", "Show iTunes Artwork")
-                    toolTipText: I18n.i18nc("@info:tooltip", "Left or Right switches between the two images")
-                    onClicked: root.switchComparisonImage()
-                }
             }
         }
 
@@ -1130,7 +952,11 @@ Item {
         // were crammed under them): at the end of a row, the default
         // one, Apply iTunes Artwork, last. When they do not fit side by
         // side, with a larger font or a longer translation, they stack, each
-        // the column's width, Back to Results first.
+        // the column's width, Back to Results first. Comparing the two
+        // images is on a row of its own above them, so what decides and
+        // what applies are together, at a place no row of the details
+        // moves (under them, the current art's folder rows moved it some
+        // 75 px from under the pointer at each switch).
         // Anchors and bindings place them, so they are in place the moment
         // Apply shows or hides: a layout would place them only at its next
         // polish, leaving Apply where it was laid out before, past the
@@ -1143,6 +969,10 @@ Item {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: previewButtons.height + 2 * root.infoPadding + 1
+                + (compareButton.visible ? compareButton.height + previewFooter.compareGap : 0)
+            // Between the comparison's row and the buttons: twice the
+            // buttons' own spacing, so it reads as a row of its own.
+            readonly property real compareGap: Kirigami.Units.largeSpacing
 
             Rectangle {
                 objectName: "albumArtPreviewFooterSeam"
@@ -1152,6 +982,58 @@ Item {
                 height: 1
                 // The details' seam, on their strip colour.
                 color: Qt.tint(root.plot.plotStrip, root.plot.plotPlateEdge)
+            }
+
+            // The other image to compare: a button of the footer, as
+            // wide whichever image shows, so it never changes under the
+            // pointer. It says what it does; it is no toggle (drawn checked
+            // while its caption named the other image, its state and its
+            // words disagreed). On the details' text edge, or the column's
+            // width where the buttons under it stack.
+            FooterButton {
+                id: compareButton
+                objectName: "albumArtCompareButton"
+                readonly property string showCurrentText: I18n.i18nc("@action:button", "Show Current Album Art")
+                readonly property string showItunesText: I18n.i18nc("@action:button artwork found on iTunes",
+                                                                    "Show iTunes Artwork")
+                // Its width with the longer of its two captions, measured as
+                // its caption is drawn.
+                readonly property real steadyWidth: compareButton.implicitWidth
+                    - Math.ceil(compareButton.text === compareButton.showCurrentText
+                        ? compareCurrentCaption.implicitWidth : compareItunesCaption.implicitWidth)
+                    + Math.ceil(Math.max(compareCurrentCaption.implicitWidth, compareItunesCaption.implicitWidth))
+                visible: root.shownComparisonModeAvailable
+                x: root.infoPadding
+                y: 1 + root.infoPadding
+                width: previewButtons.oneRow ? Math.min(compareButton.steadyWidth, previewButtons.width)
+                                             : previewButtons.width
+                // Two views side by side, drawn for 16 px in both Breeze
+                // themes in 1 px lines, as the footer's chevron: the two
+                // images compared (swap-panels' panes and arrows, in
+                // 16 px, read as a smudge; view-refresh said reload,
+                // exchange-positions is drawn for 22 px, and
+                // document-swap's one sheet said replace, as Apply does).
+                icon.name: "view-dual-symbolic"
+                text: root.sourceKind === "itunes" ? compareButton.showCurrentText : compareButton.showItunesText
+                toolTipText: I18n.i18nc("@info:tooltip", "Left or Right switches between the two images")
+                onClicked: root.switchComparisonImage()
+
+                Label {
+                    id: compareCurrentCaption
+                    visible: false
+                    textFormat: Text.PlainText
+                    text: compareButton.showCurrentText
+                    font: compareButton.font
+                    Accessible.ignored: true
+                }
+                Label {
+                    id: compareItunesCaption
+                    visible: false
+                    textFormat: Text.PlainText
+                    text: compareButton.showItunesText
+                    font: compareButton.font
+                    Accessible.ignored: true
+                }
             }
 
             Item {
