@@ -5113,6 +5113,23 @@ void saveForInspection(const QImage &image, const QString &name) {
     }
 }
 
+// The window as it draws the item's canvas for its view. A frame whose view
+// the canvas does not have starts a rasterization on the item's worker
+// (updatePaintNode), which arrives on the GUI thread after that frame: the
+// frame draws the lane without those columns, the floor where it had none.
+// A grab draws a frame, so the window is grabbed again until one starts no
+// rasterization.
+QImage grabShowingCanvas(QQuickWindow &window, SpectrogramItem &item) {
+    QImage image = window.grabWindow();
+    for (int round = 0; round < 8 && spectrogramRasterPending(item); ++round) {
+        if (!QTest::qWaitFor([&item]() { return !spectrogramRasterPending(item); }, 5000)) {
+            break;
+        }
+        image = window.grabWindow();
+    }
+    return image.convertToFormat(QImage::Format_RGB32);
+}
+
 // What a window shows of a spectrogram's canvas: where `node`, a scene node
 // of the item drawn at the same time, places its spans, each device pixel
 // sampled at its centre as Nearest filtering does, over the older data under
@@ -5245,8 +5262,8 @@ void SpectrogramCanvasSmokeTest::spectrogramTilesAddedToADrawnLaneDrawInIt() {
         0, columns, 48000, 1024, true, true, 1, false, 1);
     QSignalSpy frames(&window, &QQuickWindow::frameSwapped);
     QTRY_VERIFY(!frames.isEmpty());
-    // Its first frame drew the lane in the tiles the scene node starts with.
-    const QImage narrow = window.grabWindow().convertToFormat(QImage::Format_RGB32);
+    // The window drew the lane in the tiles the scene node starts with.
+    const QImage narrow = grabShowingCanvas(window, item);
     const QRgb canvas = narrow.pixel(150, 120);
     QVERIFY2(canvas != chrome.rgb() && canvas != kSpectrogramFloor,
              qPrintable(QColor(canvas).name()));
@@ -5255,7 +5272,7 @@ void SpectrogramCanvasSmokeTest::spectrogramTilesAddedToADrawnLaneDrawInIt() {
     item.setWidth(270.0);
     frames.clear();
     QTRY_VERIFY(!frames.isEmpty());
-    const QImage wide = window.grabWindow().convertToFormat(QImage::Format_RGB32);
+    const QImage wide = grabShowingCanvas(window, item);
     saveForInspection(wide, QStringLiteral("tiles-added-to-a-drawn-lane"));
     const QRect lane(120, 100, 270, 40);
     int outside = 0;
@@ -5297,7 +5314,7 @@ void SpectrogramCanvasSmokeTest::spectrogramCrosshairFadesInPlace() {
         0, columns, 48000, 1024, true, true, 1, false, 1);
     QSignalSpy frames(&window, &QQuickWindow::frameSwapped);
     QTRY_VERIFY(!frames.isEmpty());
-    const QRgb canvas = window.grabWindow().convertToFormat(QImage::Format_RGB32).pixel(lane.left() + 150, lane.top() + 10);
+    const QRgb canvas = grabShowingCanvas(window, item).pixel(lane.left() + 150, lane.top() + 10);
     QVERIFY2(canvas != chrome.rgb() && canvas != kSpectrogramFloor, qPrintable(QColor(canvas).name()));
     const QPoint pointer = lane.topLeft() + QPoint(60, 50);
     // How many pixels of the column through the pointer the crosshair
