@@ -1927,6 +1927,22 @@ ToolBar {
                     color: root.volumeUnfilledColor
                 }
 
+                // Keyboard focus: the seek bar's ring, around the slider's
+                // box, the groove and the thumb, as far out as the seek
+                // bar's, so it stays 2 px clear of the thumb at either end.
+                Rectangle {
+                    objectName: "volumeFocusRing"
+                    visible: volumeSlider.visualFocus
+                    x: -seekSlider.focusRingOutset
+                    width: parent.width + 2 * seekSlider.focusRingOutset
+                    height: volumeSlider.boxHeight + 2 * seekSlider.focusRingOutset
+                    y: Math.round(volumeSlider.grooveY + volumeSlider.grooveHeight / 2 - height / 2)
+                    radius: 5
+                    color: "transparent"
+                    border.width: 2
+                    border.color: root.uiPalette.focusRing
+                }
+
                 Rectangle {
                     objectName: "volumeGrooveFill"
                     x: 0
@@ -1951,7 +1967,9 @@ ToolBar {
 
             // The solid thumb: the played colour, the unplayed one at rest
             // while muted, as the fill, and the active colour while hovered
-            // or dragged. Keyboard focus draws a 2 px ring around it.
+            // or dragged. Keyboard focus rings the whole slider, as the seek
+            // bar's does (a ring around the thumb alone showed the band's two
+            // sliders' focus two ways).
             handle: Rectangle {
                 objectName: "volumeThumb"
                 readonly property bool tinted: volumeSlider.hovered || volumeSlider.pressed
@@ -1974,16 +1992,6 @@ ToolBar {
                     }
                 }
 
-                Rectangle {
-                    objectName: "volumeFocusRing"
-                    visible: volumeSlider.visualFocus
-                    anchors.fill: parent
-                    anchors.margins: -3
-                    radius: width / 2
-                    color: "transparent"
-                    border.width: 2
-                    border.color: root.uiPalette.focusRing
-                }
             }
         }
 
