@@ -377,6 +377,12 @@ class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client
     // filled. The plot's floor (UiPalette's plotFloor), as silence is
     // drawn (the colour map's lowest colour), on its own too.
     Q_PROPERTY(QColor floorColor READ floorColor WRITE setFloorColor NOTIFY floorColorChanged)
+    // The lines across the lane while it has no column to draw, the rest
+    // lines (see updateRestGridOverlayLocked), drawn over the floor: tuned
+    // to it, as UiPalette's plotRestLine on the pane's ground while no
+    // track is loaded and plotFloorLine on the black floor of a track not
+    // yet drawn.
+    Q_PROPERTY(QColor restLineColor READ restLineColor WRITE setRestLineColor NOTIFY restLineColorChanged)
     Q_PROPERTY(QColor readoutPlateColor READ readoutPlateColor WRITE setReadoutPlateColor NOTIFY readoutColorsChanged)
     Q_PROPERTY(QColor readoutPlateEdgeColor READ readoutPlateEdgeColor WRITE setReadoutPlateEdgeColor NOTIFY readoutColorsChanged)
     Q_PROPERTY(QColor readoutTextColor READ readoutTextColor WRITE setReadoutTextColor NOTIFY readoutColorsChanged)
@@ -507,6 +513,8 @@ public:
     void setTextScale(double value);
     QColor floorColor() const;
     void setFloorColor(const QColor &value);
+    QColor restLineColor() const;
+    void setRestLineColor(const QColor &value);
     QColor readoutPlateColor() const;
     void setReadoutPlateColor(const QColor &value);
     QColor readoutPlateEdgeColor() const;
@@ -641,6 +649,7 @@ signals:
     void textScaleChanged();
     void readoutColorsChanged();
     void floorColorChanged();
+    void restLineColorChanged();
     void markerSecondsChanged();
     void markerXChanged();
     void gridEnabledChanged();
@@ -1837,6 +1846,9 @@ private:
     // UiPalette's spectrogramPlot plates, until QML sets them.
     // floorColor, under the state mutex.
     QColor m_floorColor{SpectrogramColorMap::kFloor};
+    // restLineColor, under the state mutex: until QML sets it, white 11 %
+    // over the floor (plotFloorLine on black).
+    QColor m_restLineColor{255, 255, 255, 28};
     CrosshairReadout::Colors m_readoutColors{
         QColor(20, 20, 20, 224), QColor(0xec, 0xec, 0xec), QColor(255, 255, 255, 36)};
     // The readout laid out with the crosshair, and the one the GUI thread

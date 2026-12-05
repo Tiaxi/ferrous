@@ -132,14 +132,10 @@ const QColor kScaleOutlineColor(0, 0, 0);
 // plotTick: the scale's ink at 60 %, a step under its labels, so beside the
 // level meter its peak tick stays the one full-white mark at the edge.
 const QColor kScaleTickColor(236, 236, 236, 153);
-// The lane at rest, before it has columns: lines across it in white 11%,
-// #1c1c1c and 1.2:1 on the black floor, under the seam between lanes at
-// rest, whose lit edge (UiPalette's plotRestLaneSeamEdge, 2.8:1) outranks them so
-// it reads as the lanes' boundary (in white 20%, 1.78:1, the lines were
-// louder than the seam and the two lanes read as one grid), evenly spaced,
-// or while the scale shows, at its ticks, with the scale's text in
+// The lane at rest, before it has columns: lines across it in its
+// restLineColor (UiPalette's plotRestLine and plotFloorLine), evenly
+// spaced, or while the scale shows, at its ticks, with the scale's text in
 // plotTextSecondary.
-const QColor kRestGridLineColor(255, 255, 255, 28);
 const QColor kRestScaleTextColor(236, 236, 236, 184);
 // The playhead: a 1 px light core cased in 1 px of black 60% on each side.
 // The core is all but opaque, as the playhead has always been translucent:
@@ -3530,6 +3526,23 @@ void SpectrogramItem::setFloorColor(const QColor &value) {
     update();
 }
 
+QColor SpectrogramItem::restLineColor() const {
+    QMutexLocker lock(&m_stateMutex);
+    return m_restLineColor;
+}
+
+void SpectrogramItem::setRestLineColor(const QColor &value) {
+    {
+        QMutexLocker lock(&m_stateMutex);
+        if (m_restLineColor == value) {
+            return;
+        }
+        m_restLineColor = value;
+    }
+    emit restLineColorChanged();
+    update();
+}
+
 QColor SpectrogramItem::readoutPlateColor() const {
     QMutexLocker lock(&m_stateMutex);
     return m_readoutColors.fill;
@@ -6005,9 +6018,11 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
     const int h = std::max(1, static_cast<int>(std::floor(height())));
     node->background->setRect(0.0, 0.0, static_cast<double>(w), static_cast<double>(h));
     QColor floorColor;
+    QColor restLineColor;
     {
         QMutexLocker lock(&m_stateMutex);
         floorColor = m_floorColor;
+        restLineColor = m_restLineColor;
     }
     node->background->setColor(floorColor);
 
@@ -7118,7 +7133,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
 
     // The scale and the crosshair: ticks, and small images one texel to a
     // device pixel.
-    node->showOverlay(node->restGridLayer, restGridFrame, kRestGridLineColor, currentWindow);
+    node->showOverlay(node->restGridLayer, restGridFrame, restLineColor, currentWindow);
     node->showOverlay(node->freqGridLayer, freqGridFrame, kScaleTickColor, currentWindow, kScaleOutlineColor);
     node->showOverlay(node->timeGridLayer, timeGridFrame, kScaleTickColor, currentWindow, kScaleOutlineColor);
     // The crosshair in its layers, laid out as one: its value's fades on

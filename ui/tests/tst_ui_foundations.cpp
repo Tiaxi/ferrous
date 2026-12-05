@@ -566,13 +566,16 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
         QVERIFY2(std::min(hueApart, 360 - hueApart) <= 15, qPrintable(seam.name()));
         QVERIFY2(seam.blue() > seam.green() + 20 && seam.red() > seam.green(), qPrintable(seam.name()));
     }
-    // At rest, never played (the lines as drawn in
-    // TransportInputSmokeTest::paneAtRestIsAStereoInstrument): the seam
-    // between lanes is a cut, the plot's deep violet, all but the black
-    // floor, the meter's seam, in the plot's hue rather than the playing
-    // seam's grey, under a lit edge well apart from the rest lines.
+    // At rest, no track loaded (the lines as drawn in
+    // TransportInputSmokeTest::paneAtRestIsAStereoInstrument): the ground
+    // is the app icon's indigo, the no-cover stand-in's; the seam between
+    // lanes is a cut, the plot's deep violet, all but that ground, the
+    // meter's seam, in the plot's hue rather than the playing seam's grey,
+    // under a lit edge well apart from the rest lines.
     {
-        const QColor floor = colorOf(spectrogram, "plotBg");
+        const QColor floor = colorOf(tokens, "plotRestFloor");
+        QVERIFY(sameColor(floor, fromHex(QStringLiteral("#14062e"))));
+        QVERIFY(sameColor(floor, colorOf(tokens, "coverStandIn")));
         const QColor restSeam = colorOf(tokens, "plotRestLaneSeam");
         QCOMPARE(restSeam.alphaF(), 1.0f);
         QVERIFY(sameColor(restSeam, fromHex(QStringLiteral("#0a0318"))));
@@ -580,16 +583,20 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
         QVERIFY2(contrastRatio(restSeam, floor) <= 1.1, qPrintable(restSeam.name()));
         QVERIFY2(restSeam.blue() > restSeam.green() + 10 && restSeam.red() > restSeam.green(), qPrintable(restSeam.name()));
         // Its lit top edge, in the plot's violet, outranks the rest lines
-        // (white 11 % over the floor, 1.2:1), so the cut reads as the
+        // (white 13 % over the ground, 1.38:1), so the cut reads as the
         // lanes' boundary rather than one more line.
         const QColor edge = colorOf(tokens, "plotRestLaneSeamEdge");
         QCOMPARE(edge.alphaF(), 1.0f);
         const double edgeContrast = contrastRatio(edge, floor);
         QVERIFY2(edgeContrast >= 2.5 && edgeContrast <= 3.1, qPrintable(QString::number(edgeContrast)));
-        const QColor restLine = QColor::fromRgbF(floor.redF() + (1.0f - floor.redF()) * 28.0f / 255.0f,
-                                                 floor.greenF() + (1.0f - floor.greenF()) * 28.0f / 255.0f,
-                                                 floor.blueF() + (1.0f - floor.blueF()) * 28.0f / 255.0f);
+        const QColor restLine = colorOf(tokens, "plotRestLine");
+        const double lineContrast = contrastRatio(restLine, floor);
+        QVERIFY2(lineContrast >= 1.3 && lineContrast <= 1.45, qPrintable(restLine.name()));
         QVERIFY2(contrastRatio(edge, restLine) >= 1.8, qPrintable(restLine.name()));
+        // The meter at rest: on the same ground, its marks a step over the
+        // lines.
+        QVERIFY(sameColor(colorOf(spectrogram, "meterRestTrough"), floor));
+        QVERIFY(contrastRatio(colorOf(spectrogram, "meterRestTick"), floor) > lineContrast);
         QVERIFY2(edge.blue() > edge.green() + 20 && edge.red() > edge.green(), qPrintable(edge.name()));
     }
     QVERIFY(contrastRatio(colorOf(spectrogram, "meterTrough"), colorOf(spectrogram, "plotBg")) >= 1.3);

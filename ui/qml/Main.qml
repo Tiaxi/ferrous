@@ -2071,6 +2071,7 @@ ApplicationWindow {
                     SplitView.minimumHeight: root.visualizationMinimumHeight
                     openViewer: viewerController.openSpectrogramViewer
                     uiPalette: root.uiPalette
+                    uiBridge: root.uiBridge
                     visualizationMode: viewerController.visualizationMode
                     visualization: visualizationSurface
                     // Under the viewer in this window, which fades in over

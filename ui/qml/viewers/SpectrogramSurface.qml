@@ -301,6 +301,12 @@ Item {
     // rest lines; per channel, two named lanes with the seam between them,
     // and mixed, one. A track's own lanes replace them as its columns come.
     readonly property bool atRest: (root.uiBridge.currentTrackPath || "").length === 0
+    // The lanes' ground and lines: the indigo rest ground while no track is
+    // loaded, the black floor from the frame one is (UiPalette's
+    // visualizationFloor), at once, so the two never show together.
+    readonly property color floorColor: root.uiPalette.visualizationFloor(0, !root.atRest)
+    readonly property color restLineColor: root.atRest ? root.uiPalette.plotRestLine
+                                                       : root.uiPalette.plotFloorLine
     function placeholderDescriptors() {
         return descriptorsForChannelCount(root.atRest && root.uiBridge.spectrogramViewMode === 1 ? 2 : 0)
     }
@@ -308,6 +314,11 @@ Item {
         if (!root.atRest) {
             return
         }
+        // The track gone (Stop and Clear), its columns go with it: a reused
+        // lane keeps a ready canvas through reset(), and they would stay on
+        // the rest ground.
+        root.clearPrecomputedForTrackChange()
+        root.resetForCurrentMode(true)
         const next = root.placeholderDescriptors()
         if (!root.sameDescriptors(next)) {
             root.channelDescriptors = next
@@ -500,7 +511,7 @@ Item {
                 Rectangle {
                     objectName: "spectrogramLaneFloor"
                     anchors.fill: parent
-                    color: root.uiPalette.spectrogramPlot.plotBg
+                    color: root.floorColor
                 }
 
                 SpectrogramItem {
@@ -508,7 +519,8 @@ Item {
                     objectName: "spectrogramPaneItem"
                     anchors.fill: parent
                     channelMuted: modelData.muted || false
-                    floorColor: root.uiPalette.spectrogramPlot.plotBg
+                    floorColor: root.floorColor
+                    restLineColor: root.restLineColor
                     playheadVisible: root.playheadVisible
                     maxColumns: Math.max(Math.floor(width), Screen.desktopAvailableWidth)
                     dbRange: root.uiBridge.dbRange

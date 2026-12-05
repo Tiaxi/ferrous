@@ -87,7 +87,7 @@ Overlays drawn on a visualization take their colours from the plot under it, not
 - the `meter*` colours;
 - `checkedFill`, `checkedGlyph`, `segmentEdge` and `plotFocusRing`.
 
-`plotFloor` (black, the colour map's silence) is the floor where the plot has nothing to draw, so the empty pane is the colour of silence and the quietest levels climb out of black as in SoX and Adobe Audition. `coverStandIn` (#14062e, the app icon's deep indigo) is the no-cover stand-in's tile, and `NoCoverTile`'s, its form at a list's size in the library and the search, in a dark theme: there the mark is one quiet colour (#8c82a3), because amber means "now" and a run of coloured marks outshone the rows.
+`plotFloor` (black, the colour map's silence) is the floor where the plot has nothing to draw while a track is loaded (analysing, paused before its first column, the undrawn part of rolling mode), and the quietest levels climb out of black as in SoX and Adobe Audition. While no track is loaded (first run, or after the queue is cleared) the spectrogram's ground is `plotRestFloor`, the app icon's indigo, with its own rest lines (`plotRestLine`), lane seam (`plotRestLaneSeam`, `plotRestLaneSeamEdge`) and level-meter marks (`meterRestTrough`, `meterRestTick`); it switches to black in the frame a track loads, with no fade, so the two grounds never show together. `coverStandIn` (#14062e, the app icon's deep indigo) is the no-cover stand-in's tile, and `NoCoverTile`'s, its form at a list's size in the library and the search, in a dark theme: there the mark is one quiet colour (#8c82a3), because amber means "now" and a run of coloured marks outshone the rows.
 
 The `ui*` colours at the end of the file come from before these tokens. Don't use them in new code.
 

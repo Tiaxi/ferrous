@@ -644,7 +644,8 @@ Item {
         playing: root.uiBridge.connected && root.uiBridge.playbackState === "Playing"
         channelCountHint: root.uiBridge.currentTrackChannels > 0 ? root.uiBridge.currentTrackChannels : 2
         readoutWanted: meterLanes.hoveredLane >= 0
-        backgroundColor: root.plotColors.plotBg
+        // Before any audio, on the pane's ground at rest, as its trough.
+        backgroundColor: root.beforeAudio ? root.plotColors.meterRestTrough : root.plotColors.plotBg
         seamColor: root.plotColors.plotLaneSeam
         gapColor: root.plotColors.meterSeam
         // Before any audio, since launch or since the queue was cleared

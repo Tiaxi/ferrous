@@ -502,12 +502,30 @@ QtObject {
     // spectrogram colour map's lowest colour, silence
     // (SpectrogramColorMap::kFloor, which a test keeps equal to it), as in
     // SoX's and Adobe Audition's spectral displays. It is also what the
-    // spectrogram shows where it has no column to draw: never played, while
-    // a track is analysed, and the part of a rolling view not yet filled,
-    // so the empty pane is the colour of silence. An indigo floor (#762)
-    // matched the pane but made the map climb out of indigo, and the
-    // quietest levels all but vanished into it.
+    // spectrogram shows where it has no column to draw while a track is
+    // loaded: while it is analysed, paused before its first column, and the
+    // part of a rolling view not yet filled, so the pane is never two
+    // grounds at once. An indigo floor (#762) matched the pane but made the
+    // map climb out of indigo, and the quietest levels all but vanished
+    // into it.
     readonly property color plotFloor: "#000000"
+    // The lines across a lane of a loaded track not yet drawn: white 11 %
+    // over the black floor, #1c1c1c, 1.2:1.
+    readonly property color plotFloorLine: ColorUtils.drawnOver(Qt.rgba(1, 1, 1, 0.11), root.plotFloor)
+    // The spectrogram's ground while no track is loaded (first run, or
+    // since the queue was cleared): the app icon's deep indigo, as the
+    // no-cover stand-in, so the resting window shows a Ferrous pane
+    // waiting rather than a black slab, worst in a light theme. Whenever a
+    // track is loaded the ground is plotFloor, from the frame the track
+    // comes in (no fade: fades in this pane dipped through black), so
+    // indigo and black never show together. Silence in the colour map
+    // stays black (#948).
+    readonly property color plotRestFloor: root.coverStandIn
+    // Its lines across the lanes: white 13 % over it, #332649, 1.38:1, a
+    // step clearer than 11 % (1.3:1, lost on a monitor that crushes
+    // darks) and well under the seam's lit edge (2.6:1), so the lanes'
+    // boundary still outranks them.
+    readonly property color plotRestLine: ColorUtils.drawnOver(Qt.rgba(1, 1, 1, 0.13), root.plotRestFloor)
     // The stand-in for a track without a cover: the app icon's deep indigo,
     // the same in both themes, as the now-playing panel's stand-in and the
     // dark theme's no-cover tile.
@@ -524,17 +542,16 @@ QtObject {
     // near-black squares down a white list.
     readonly property color noCoverTile: root.themeIsDark ? root.coverStandIn : "#ebe7f4"
     readonly property color noCoverTileEdge: root.themeIsDark ? root.coverStandInEdge : "#c9c2dc"
-    // The seam between the lanes at rest, never played: a cut, the plot's
-    // deep violet, all but the black floor (1.04:1 on it), as the level
-    // meter's seams are (on the earlier indigo floor, a
-    // lighter seam, #372b4d at 1.45:1, read as one more of the rest lines,
-    // white 20 % at 1.78:1, which it is now 1.87:1 from), in the plot's own
-    // hue (the playing seam's neutral grey stood apart from the violet
-    // floor and its lines). Playing, the seam is plotLaneSeam's lighter
-    // violet, which shows between lanes of silence.
+    // The seam between the lanes while no track is loaded: a cut, the
+    // plot's deep violet under the indigo ground (1.05:1 on it), as the
+    // level meter's seams are (a lighter seam, #372b4d at 1.47:1, read as
+    // one more of the rest lines), in the plot's own hue (the playing
+    // seam's neutral grey stood apart from the violet ground and its
+    // lines). Playing, the seam is plotLaneSeam's lighter violet, which
+    // shows between lanes of silence.
     readonly property color plotRestLaneSeam: root.spectrogramPlot.meterSeam
-    // The top 1 px of that cut, lit in the plot's violet: 2.8:1 on the
-    // floor, over twice the rest lines' 1.2:1, so the cut reads as the
+    // The top 1 px of that cut, lit in the plot's violet: 2.6:1 on the
+    // ground, nearly twice the rest lines' 1.38:1, so the cut reads as the
     // lanes' boundary and not as one more line (dark alone, at 1.05:1, the seam
     // all but vanished between the louder lines; a single lighter seam read
     // as a rest line; the edge over its dark groove is a shape the lines
@@ -599,12 +616,12 @@ QtObject {
         // White as the marks are, over the violet trough: a muted lavender.
         meterKeyline: root._drawnAt(Qt.rgba(1, 1, 1, 1), spectrogramColors.meterTrough, 3)
         meterUnlit: root._drawnAt(spectrogramColors.meterFill, spectrogramColors.meterTrough, 1.3)
-        // The floor, and on it marks in white 20 %, #333333: a step over
-        // the rest lines' 11 %, as a mark a few pixels long needs more
-        // than a line across the lane to show (a meter without marks read
-        // as a scrollbar's track).
-        meterRestTrough: root.plotFloor
-        meterRestTick: ColorUtils.drawnOver(Qt.rgba(1, 1, 1, 0.2), root.plotFloor)
+        // The pane's ground while no track is loaded, and on it marks in
+        // white 20 %, #433858, 1.78:1: a step over the rest lines' 13 %, as
+        // a mark a few pixels long needs more than a line across the lane
+        // to show (a meter without marks read as a scrollbar's track).
+        meterRestTrough: root.plotRestFloor
+        meterRestTick: ColorUtils.drawnOver(Qt.rgba(1, 1, 1, 0.2), root.plotRestFloor)
         checkedFill: root.accent
         checkedGlyph: "#000000"
         // The dark theme's tertiary text, as the plot is dark in both.
@@ -691,6 +708,17 @@ QtObject {
     // waveform.
     function plotColors(visualizationMode) {
         return visualizationMode === 1 ? root.waveformPlot : root.spectrogramPlot
+    }
+
+    // The visualization's ground for a mode, with or without a track
+    // loaded: the waveform's is the view colour either way; the
+    // spectrogram's the indigo plotRestFloor while no track is loaded and
+    // the black plotFloor whenever one is.
+    function visualizationFloor(visualizationMode, trackLoaded) {
+        if (visualizationMode === 1) {
+            return root.waveformPlot.plotBg
+        }
+        return trackLoaded ? root.plotFloor : root.plotRestFloor
     }
 
     // A media surface, such as the album art viewer: dark in both themes,

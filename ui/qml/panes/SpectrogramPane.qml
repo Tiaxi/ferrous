@@ -29,6 +29,10 @@ Rectangle {
     property alias hostItem: spectrogramMainHost
     required property var openViewer
     required property var uiPalette
+    // The bridge, for whether a track is loaded; without one, none is.
+    property var uiBridge: null
+    readonly property bool trackLoaded: root.uiBridge !== null
+        && (root.uiBridge.currentTrackPath || "").length > 0
     property int visualizationMode: 0
     // The visualization, whose last frame the pane keeps.
     property Item visualization: null
@@ -48,9 +52,10 @@ Rectangle {
         && root.visualization !== null
         && root.Window.visibility !== Window.Hidden && root.Window.visibility !== Window.Minimized
 
-    // The mode's floor, with or without data: the spectrogram's is the
-    // plot's black floor, silence's colour; the waveform's the view colour.
-    color: root.uiPalette.plotColors(root.visualizationMode).plotBg
+    // The mode's ground: the spectrogram's is the indigo rest ground while
+    // no track is loaded and the plot's black floor, silence's colour,
+    // whenever one is; the waveform's the view colour.
+    color: root.uiPalette.visualizationFloor(root.visualizationMode, root.trackLoaded)
 
     onKeepsLastFrameChanged: root.updateLastFrame()
 

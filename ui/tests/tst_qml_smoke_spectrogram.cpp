@@ -579,7 +579,8 @@ Window {
 }
 
 // The pane, each lane and the viewer are the spectrogram's floor colour,
-// the same in both themes, rather than blacks of their own.
+// the same in both themes, rather than blacks of their own: the indigo
+// rest ground while no track is loaded, the black floor once one is.
 void SpectrogramSmokeTest::spectrogramBackgroundsAreThePlotFloor() {
     QQmlApplicationEngine engine;
     const QUrl baseUrl = QUrl::fromLocalFile(
@@ -610,6 +611,7 @@ ApplicationWindow {
         id: bridge
         objectName: "floorBridge"
         property string playbackState: "Stopped"
+        property string currentTrackPath: ""
         property var mutedChannels: []
         property int spectrogramViewMode: 1
         property int spectrogramDisplayMode: 0
@@ -641,6 +643,7 @@ ApplicationWindow {
         height: 200
         openViewer: function() {}
         uiPalette: tokens
+        uiBridge: bridge
 
         Viewers.SpectrogramSurface {
             objectName: "floorSurface"
@@ -655,6 +658,7 @@ ApplicationWindow {
         anchors.fill: parent
         windowRoot: window
         uiPalette: tokens
+        uiBridge: bridge
         viewerOpen: false
         useWholeScreenViewerMode: false
         titleText: "Ferrous"
@@ -664,9 +668,10 @@ ApplicationWindow {
 )QML"), baseUrl, &errorText));
     QVERIFY2(root != nullptr, qPrintable(errorText));
     QObject *tokens = root->findChild<QObject *>(QStringLiteral("tokens"));
+    QObject *bridge = root->findChild<QObject *>(QStringLiteral("floorBridge"));
     auto *pane = root->findChild<QQuickItem *>(QStringLiteral("floorPane"));
     auto *surface = root->findChild<QQuickItem *>(QStringLiteral("floorSurface"));
-    QVERIFY(tokens != nullptr && pane != nullptr && surface != nullptr);
+    QVERIFY(tokens != nullptr && bridge != nullptr && pane != nullptr && surface != nullptr);
     // The plot's floor is the palette's plotFloor, black, where the plot
     // has no column to draw. Silence within a track is the colour map's
     // lowest entry, the same floor, for the colour and the greyscale
@@ -704,7 +709,6 @@ ApplicationWindow {
         delete node;
     }
 
-    QCOMPARE(pane->property("color").value<QColor>(), floor);
     QVariantList descriptors;
     for (int channel = 0; channel < 2; ++channel) {
         descriptors.push_back(QVariantMap{
@@ -728,34 +732,54 @@ ApplicationWindow {
         };
     QList<QQuickItem *> lanes;
     QTRY_VERIFY((lanes.clear(), collectLanes(surface, &lanes), lanes.size() == 2));
-    for (QQuickItem *lane : std::as_const(lanes)) {
-        QCOMPARE(lane->property("color").value<QColor>(), floor);
-    }
-    // Each lane's item draws the floor itself, where it has no column.
-    for (QQuickItem *item : itemsNamed(surface, QStringLiteral("spectrogramPaneItem"))) {
-        QCOMPARE(qobject_cast<SpectrogramItem *>(item)->floorColor(), floor);
-    }
     QObject *popupFloor = root->findChild<QObject *>(QStringLiteral("spectrogramPopupFloor"));
     QVERIFY(popupFloor != nullptr);
-    QCOMPARE(popupFloor->property("color").value<QColor>(), floor);
-
-    // As drawn: full bleed, with no border; the empty plot, the item's own
-    // canvas included, is the floor; the lanes meet at a 1 px seam.
     auto *window = qobject_cast<QQuickWindow *>(root.data());
     QVERIFY(window != nullptr && QTest::qWaitForWindowExposed(window));
-    QTest::qWait(100);
-    const QImage image = window->grabWindow();
-    const double scale = double(image.width()) / window->width();
-    const auto drawn = [&](double x, double y) {
-        return image.pixelColor(int(x * scale), int(y * scale));
+
+    // While no track is loaded, the indigo rest ground with its own lines;
+    // once one is, the black floor and the black floor's lines, everywhere
+    // at once; with the track gone, indigo again.
+    const QColor rest = tokens->property("plotRestFloor").value<QColor>();
+    QCOMPARE(rest, QColor(QStringLiteral("#14062e")));
+    const auto expectGround = [&](bool loaded) {
+        const QColor ground = loaded ? floor : rest;
+        const QColor line = tokens->property(loaded ? "plotFloorLine" : "plotRestLine").value<QColor>();
+        QCOMPARE(pane->property("color").value<QColor>(), ground);
+        for (QQuickItem *lane : std::as_const(lanes)) {
+            QCOMPARE(lane->property("color").value<QColor>(), ground);
+        }
+        // Each lane's item draws the ground itself, where it has no
+        // column, and its rest lines tuned to it.
+        for (QQuickItem *item : itemsNamed(surface, QStringLiteral("spectrogramPaneItem"))) {
+            QCOMPARE(qobject_cast<SpectrogramItem *>(item)->floorColor(), ground);
+            QCOMPARE(qobject_cast<SpectrogramItem *>(item)->restLineColor(), line);
+        }
+        QCOMPARE(popupFloor->property("color").value<QColor>(), ground);
+
+        // As drawn: full bleed, with no border; the empty plot, the item's
+        // own canvas included, is the ground.
+        QTest::qWait(100);
+        const QImage image = window->grabWindow();
+        const double scale = double(image.width()) / window->width();
+        const auto drawn = [&](double x, double y) {
+            return image.pixelColor(int(x * scale), int(y * scale));
+        };
+        QCOMPARE(drawn(0.5, 50), ground);
+        QCOMPARE(drawn(319.5, 50), ground);
+        QCOMPARE(drawn(160, 0.5), ground);
+        QCOMPARE(drawn(160, 50), ground);
+        QCOMPARE(drawn(160, 150), ground);
+        if (!loaded) {
+            // The seam at rest, in the plot's deep violet.
+            QCOMPARE(drawn(160, 100.5).rgb(), tokens->property("plotRestLaneSeam").value<QColor>().rgb());
+        }
     };
-    QCOMPARE(drawn(0.5, 50), floor);
-    QCOMPARE(drawn(319.5, 50), floor);
-    QCOMPARE(drawn(160, 0.5), floor);
-    QCOMPARE(drawn(160, 50), floor);
-    QCOMPARE(drawn(160, 150), floor);
-    // Never played: the seam at rest, in the floor's violet.
-    QCOMPARE(drawn(160, 100.5).rgb(), tokens->property("plotRestLaneSeam").value<QColor>().rgb());
+    expectGround(false);
+    bridge->setProperty("currentTrackPath", QStringLiteral("/fixture/a.flac"));
+    expectGround(true);
+    bridge->setProperty("currentTrackPath", QString());
+    expectGround(false);
 }
 
 void SpectrogramSmokeTest::emptyPaneIsTheModesFloor_data() {
@@ -768,8 +792,9 @@ void SpectrogramSmokeTest::emptyPaneIsTheModesFloor_data() {
 }
 
 // The pane's floor is the mode's, in both themes, with data or without, so
-// that the first Play keeps it: the spectrogram's is the plot's floor,
-// black; the waveform's the view colour.
+// that the first data keeps it: the spectrogram's is the indigo rest ground
+// while no track is loaded and the plot's floor, black, once one is; the
+// waveform's the view colour either way.
 void SpectrogramSmokeTest::emptyPaneIsTheModesFloor() {
     QFETCH(bool, dark);
     QFETCH(int, visualizationMode);
@@ -799,11 +824,18 @@ ApplicationWindow {
         windowRoot: window
     }
 
+    QtObject {
+        id: bridge
+        objectName: "emptyPaneBridge"
+        property string currentTrackPath: ""
+    }
+
     Panes.SpectrogramPane {
         objectName: "emptyPane"
         anchors.fill: parent
         openViewer: function() {}
         uiPalette: tokens
+        uiBridge: bridge
     }
 }
 )QML"), baseUrl, &errorText));
@@ -818,21 +850,31 @@ ApplicationWindow {
     pane->setProperty("visualizationMode", visualizationMode);
 
     // The plot's floor: black, in both themes, which is also the colour
-    // map's lowest entry, silence.
+    // map's lowest entry, silence; the rest ground the app icon's indigo,
+    // in both themes too.
+    QObject *bridge = root->findChild<QObject *>(QStringLiteral("emptyPaneBridge"));
+    QVERIFY(bridge != nullptr);
     const QColor mapFloor = tokens->property("plotFloor").value<QColor>();
+    const QColor restFloor = tokens->property("plotRestFloor").value<QColor>();
     const QColor view = tokens->property("view").value<QColor>();
-    const QColor wanted = visualizationMode == 1 ? view : mapFloor;
-    QCOMPARE(pane->property("color").value<QColor>(), wanted);
     QCOMPARE(QColor(QStringLiteral("#000000")), mapFloor);
-    // As drawn.
+    QCOMPARE(QColor(QStringLiteral("#14062e")), restFloor);
     QVERIFY(QTest::qWaitForWindowExposed(window));
-    QTRY_COMPARE(window->grabWindow().pixelColor(160, 100), wanted);
+    for (const bool loaded : {false, true}) {
+        bridge->setProperty("currentTrackPath", loaded ? QStringLiteral("/fixture/a.flac") : QString());
+        pane->setProperty("visualizationMode", visualizationMode);
+        const QColor spectrogramFloor = loaded ? mapFloor : restFloor;
+        const QColor wanted = visualizationMode == 1 ? view : spectrogramFloor;
+        QCOMPARE(pane->property("color").value<QColor>(), wanted);
+        // As drawn.
+        QTRY_COMPARE(window->grabWindow().pixelColor(160, 100), wanted);
 
-    // The other mode: its floor.
-    pane->setProperty("visualizationMode", 1 - visualizationMode);
-    const QColor other = visualizationMode == 1 ? mapFloor : view;
-    QCOMPARE(pane->property("color").value<QColor>(), other);
-    QTRY_COMPARE(window->grabWindow().pixelColor(160, 100), other);
+        // The other mode: its floor.
+        pane->setProperty("visualizationMode", 1 - visualizationMode);
+        const QColor other = visualizationMode == 1 ? spectrogramFloor : view;
+        QCOMPARE(pane->property("color").value<QColor>(), other);
+        QTRY_COMPARE(window->grabWindow().pixelColor(160, 100), other);
+    }
 }
 
 void SpectrogramSmokeTest::spectrogramSoloButtonsShowEverySoloedChannel() {
