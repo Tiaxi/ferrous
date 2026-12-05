@@ -212,20 +212,24 @@ Item {
     // cross-fade rather than a slide; over veryLongDuration, OutCubic, it
     // still started at some 3,100 px/s; over wideMoveDuration, InOutQuad,
     // it peaked at some 1,850 px/s, mid-way, after ~100 ms in which it
-    // hardly moved, a pause and then a sweep.
-    // The narrow cover's 100 px or so take longDuration. None with
+    // hardly moved, a pause and then a sweep; over 9/8 of it, 450 ms, with
+    // the gentler start below, the library was still some 330 px from its
+    // place 200 ms in, while the queue and the plot already read as
+    // playing. The narrow cover's 100 px or so take longDuration. None with
     // animations off.
-    readonly property int wideMoveDuration: Math.round(Kirigami.Units.veryLongDuration * 9 / 8)
+    readonly property int wideMoveDuration: Kirigami.Units.veryLongDuration
     readonly property int moveDuration: Kirigami.Units.longDuration <= 0 ? 0
         : (root.wideRoom ? root.wideMoveDuration : Kirigami.Units.longDuration)
     // The move's curve: InOutQuad with a share, moveLead, of OutQuad, so it
-    // sets off at once, at half the mean speed (~460 px/s under the wide
-    // cover, some 8 px in the first frame), peaks mid-way at 1.75 times it
-    // (~1,600 px/s), and eases into place: one movement from the first
-    // frame, both ways, rather than a hold and a sweep. Two quadratic
-    // halves, exact as Bézier segments with even steps in time, so the
-    // animation's curve and _movePresence are one.
-    readonly property real moveLead: 0.25
+    // sets off at once, at 0.9 times the mean speed (~930 px/s under the
+    // wide cover, some 16 px in the first frame), peaks mid-way at 1.55
+    // times it (~1,600 px/s, as with a quarter of OutQuad over 450 ms), and
+    // eases into place: one movement from the first frame, both ways,
+    // rather than a hold and a sweep, most of it in the move's first half
+    // (61 %), with the queue and the plot. Two quadratic halves, exact as
+    // Bézier segments with even steps in time, so the animation's curve and
+    // _movePresence are one.
+    readonly property real moveLead: 0.45
     readonly property real moveMiddle: (2 + root.moveLead) / 4
     readonly property var moveCurve: [
         1 / 6, root.moveLead / 3,
@@ -280,8 +284,8 @@ Item {
     // travel at the start, so the band of the cover grows from the first
     // frame too (with all of it, the band held at the row's height for
     // some 100 ms, a strip, and then swept). The room's share eases out to
-    // nothing as it is whole, by wideRoomSpan of the way, some 190 ms of
-    // the 450, so the band's growth takes the seam's over with no jolt.
+    // nothing as it is whole, by wideRoomSpan of the way, so the band's
+    // growth takes the seam's over with no jolt.
     // Closing, the cover's foot goes up with the seam from the first frame,
     // the lines with it, and the room closes on a smooth step, at most
     // that share of the seam's travel, over wideCloseSpan (closed the
