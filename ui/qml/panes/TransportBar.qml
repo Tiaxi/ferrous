@@ -348,12 +348,16 @@ ToolBar {
     // library's rows and the status bar's text do, with its button's clear
     // space in the inset (with the button's frame there, its ink was at
     // 20 px), and the volume groove ends at it. The button's focus ring, 3 px
-    // outside it, stays in the window: at a large font, whose wider clear
-    // space leaves less than that, the glyph starts a pixel or two further
-    // in. On whole pixels, as the clear space can be a half.
+    // outside it, stays in the window with a pixel of the band outside it, as
+    // at the default font: at a large font, whose wider clear space leaves
+    // less than that, the glyph starts a pixel or more further in (with the
+    // ring alone kept in, at 24 pt it touched the window's edge). On whole
+    // pixels, as the clear space can be a half.
     readonly property int edgeInset: 12
     readonly property int buttonFocusRingOutset: 3
-    leftPadding: Math.max(root.buttonFocusRingOutset, Math.round(root.edgeInset - root.smallGlyphInset))
+    readonly property int edgeRingClearance: 1
+    leftPadding: Math.max(root.buttonFocusRingOutset + root.edgeRingClearance,
+                          Math.round(root.edgeInset - root.smallGlyphInset))
     rightPadding: root.edgeInset
     topPadding: root.laneGrowth
     bottomPadding: 0

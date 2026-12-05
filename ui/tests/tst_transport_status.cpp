@@ -3345,8 +3345,9 @@ void TransportStatusTest::previousGlyphStartsOnTheContentEdge_data() {
 // rows and the status bar's text do, as the transport's right end is
 // measured to the volume's groove (its ink was at 20 px, with the button's
 // clear space added to the inset). Its hover tint and focus ring stay inside
-// the window: at a large font, whose clear space would put the ring past the
-// window's edge, the glyph starts a pixel or two further in.
+// the window, the ring 1 px clear of its edge at every font: at a large font,
+// whose clear space would put the ring on or past the window's edge, the
+// glyph starts a pixel or more further in.
 void TransportStatusTest::previousGlyphStartsOnTheContentEdge() {
     QFETCH(qreal, pointSize);
     QFETCH(bool, dark);
@@ -3361,9 +3362,10 @@ void TransportStatusTest::previousGlyphStartsOnTheContentEdge() {
     QQuickItem *glyph = glyphOf(button);
     QVERIFY(glyph != nullptr);
     const qreal clearSpace = transport->property("smallGlyphInset").toReal();
-    // 12 px, unless the ring, 3 px outside the button, would leave the
-    // window.
-    const qreal expectedLeft = std::max(12.0, 3.0 + clearSpace);
+    // 12 px, unless the ring, 3 px outside the button, would come closer
+    // than 1 px to the window's edge, as it is at 10 pt (at 24 pt it touched
+    // the edge).
+    const qreal expectedLeft = std::max(12.0, 3.0 + 1.0 + clearSpace);
     QCOMPARE(sceneRect(glyph).left(), expectedLeft);
     if (pointSize == 10.0) {
         QCOMPARE(expectedLeft, 12.0);
@@ -3409,7 +3411,7 @@ void TransportStatusTest::previousGlyphStartsOnTheContentEdge() {
     QVERIFY2(sceneRect(hover).left() >= 0.0, qPrintable(describeRect(sceneRect(hover))));
     button->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(ring->isVisible());
-    QVERIFY2(sceneRect(ring).left() >= 0.0 && sceneRect(ring).top() >= sceneRect(transport).top(),
+    QVERIFY2(sceneRect(ring).left() >= 1.0 && sceneRect(ring).top() >= sceneRect(transport).top(),
              qPrintable(describeRect(sceneRect(ring))));
     // The ring's left side drawn, in full, at the window's edge or in it.
     qreal scale = 1;
