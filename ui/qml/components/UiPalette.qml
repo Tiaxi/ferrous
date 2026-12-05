@@ -496,6 +496,10 @@ QtObject {
         required property color segmentEdge
         // A tool button's keyboard focus ring, at least 3:1 on the plate.
         required property color plotFocusRing
+        // An error's mark on the plot, such as a viewer's button to Recent
+        // Issues: the negative colour as it reads on the plot's own
+        // brightness, so a dark plot keeps it red in a light theme too.
+        required property color plotNegative
     }
 
     // The plot's floor: black, fixed, the same in both themes, and the
@@ -628,6 +632,8 @@ QtObject {
         segmentEdge: "#8f959a"
         // The dark theme's focus ring, as the plot is dark in both.
         plotFocusRing: root._withHslLightness(root.accent, 1.03, 0.686)
+        // The dark theme's negative, #ed5a6a, as the plot is dark in both.
+        plotNegative: root._withHslLightness(Kirigami.Theme.negativeTextColor, 1.18, 0.639)
     }
 
     // The waveform is drawn on the view colour, so its set follows the
@@ -691,6 +697,7 @@ QtObject {
         checkedGlyph: root.themeIsDark ? root.view : "#ffffff"
         segmentEdge: root.textTertiary
         plotFocusRing: root.focusRing
+        plotNegative: root.negative
     }
 
     // The waveform's colour toward the view: 35 %, or by 5 % steps less,
@@ -753,6 +760,7 @@ QtObject {
         checkedGlyph: spectrogramColors.checkedGlyph
         segmentEdge: spectrogramColors.segmentEdge
         plotFocusRing: spectrogramColors.plotFocusRing
+        plotNegative: spectrogramColors.plotNegative
     }
 
     // The colours before #373's tokens. They stay until every user has
