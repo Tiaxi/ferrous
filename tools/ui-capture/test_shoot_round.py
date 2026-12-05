@@ -4,6 +4,7 @@
 A copy of shoot_round.sh runs beside stand-in helpers (runner.py, pack.py, the fixture makers, ...) that do
 nothing but record how they were called, with stand-in cmake, gst-launch-1.0, rsync and bc first on PATH, on a
 stand-in source tree, all in a temporary folder. So a run takes well under a second and touches nothing outside it.
+ShootRoundMirror runs the real rsync instead, to test the mirror step.
 
     python3 -m unittest discover -s tools/ui-capture -p 'test_*.py'
 """
@@ -144,6 +145,56 @@ class ShootRoundOptions(ShootRoundBase):
                 self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
                 self.assertIn("--pack-jobs", p.stderr)
                 self.assertFalse(os.path.exists(self.env["SHOT_WORK"]))  # refused before the work folder
+
+
+@unittest.skipUnless(shutil.which("rsync"), "needs rsync")
+class ShootRoundMirror(ShootRoundBase):
+    """The mirror step with the real rsync: captures of different trees share one mirror and build (#935)."""
+
+    OLD = 1_000_000_000  # a time well before any run
+
+    def setUp(self):
+        super().setUp()
+        os.remove(os.path.join(self.tmp, "bin", "rsync"))
+        self.mirror = os.path.join(self.env["SHOT_WORK"], "src")
+
+    def sync(self):
+        p = self.run_script()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def mtime(self, rel):
+        return os.stat(os.path.join(self.mirror, rel)).st_mtime
+
+    def test_a_changed_file_is_newer_than_the_last_build_whatever_its_source_time(self):
+        qml = os.path.join("ui", "qml", "Main.qml")
+        write(os.path.join(self.src, qml), "Item {}\n")
+        self.sync()
+        # every mirrored file older than the build that followed the first capture
+        for root, _, files in os.walk(self.mirror):
+            for name in files:
+                os.utime(os.path.join(root, name), (self.OLD, self.OLD))
+        # the next tree: one QML file edited before that build, one more QML file listed in ui/CMakeLists.txt
+        write(os.path.join(self.src, qml), "Item { width: 1 }\n")
+        write(os.path.join(self.src, "ui", "CMakeLists.txt"), "# qml/Extra.qml\n")
+        write(os.path.join(self.src, "ui", "qml", "Extra.qml"), "Item {}\n")
+        for rel in (qml, os.path.join("ui", "CMakeLists.txt"), os.path.join("ui", "qml", "Extra.qml")):
+            os.utime(os.path.join(self.src, rel), (self.OLD - 3600, self.OLD - 3600))
+        self.sync()
+        for rel in (qml, os.path.join("ui", "CMakeLists.txt"), os.path.join("ui", "qml", "Extra.qml")):
+            with self.subTest(changed=rel):
+                with open(os.path.join(self.mirror, rel)) as f, open(os.path.join(self.src, rel)) as g:
+                    self.assertEqual(f.read(), g.read())
+                # newer than anything the earlier build made, so ninja rebuilds it and CMake re-runs
+                self.assertGreater(self.mtime(rel), self.OLD)
+        # an unchanged file keeps its time, so the build stays incremental
+        self.assertEqual(self.mtime(os.path.join("src", "main.rs")), self.OLD)
+
+    def test_a_rerun_of_the_same_tree_touches_nothing(self):
+        self.sync()
+        os.utime(os.path.join(self.mirror, "Cargo.lock"), (self.OLD, self.OLD))
+        os.utime(os.path.join(self.src, "Cargo.lock"))  # a source file saved again, unchanged
+        self.sync()
+        self.assertEqual(self.mtime("Cargo.lock"), self.OLD)
 
 
 class ShootRoundFocus(ShootRoundBase):
