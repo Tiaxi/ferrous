@@ -601,6 +601,7 @@ private slots:
     void statusBarFormatShowsWhatFitsWhole();
     void statusBarShowsTheReplayGainAfterTheFormatAndInItsTooltip();
     void statusBarFormatGivesItsReplayGainToTheKeyboard();
+    void statusBarFormatIsATabStopOnlyWhereFocusShowsMore();
     void statusBarFormatKeepsItsPlace_data();
     void statusBarFormatKeepsItsPlace();
     void statusBarReplayGainKeepsItsPlaceAsTheBitrateChanges_data();
@@ -3958,8 +3959,12 @@ void TransportStatusTest::statusBarFormatGivesItsReplayGainToTheKeyboard() {
     QVERIFY(bridge->setProperty("replayGainAppliedDb", -6.4));
     QTRY_COMPARE(format->property("text").toString(), withGain);
     QVERIFY(!tip->property("visible").toBool());
-    const auto toolTip = [tip, &explanation] {
-        return tip->property("visible").toBool() && tip->property("message").toString() == explanation;
+    // The explanation, under the whole format where the bar leaves parts out.
+    const auto toolTip = [tip, format, &explanation, &trackFormat] {
+        const QString wanted = format->property("text").toString().startsWith(trackFormat)
+            ? explanation
+            : trackFormat + QLatin1Char('\n') + explanation;
+        return tip->property("visible").toBool() && tip->property("message").toString() == wanted;
     };
 
     // Tab reaches it, and its ring is around the format, inside the bar.
@@ -4008,7 +4013,7 @@ void TransportStatusTest::statusBarFormatGivesItsReplayGainToTheKeyboard() {
     QCOMPARE(accessibleText(format, QAccessible::Description), explanation);
 
     // With no room for the gain, nor for most of the format, nor for any
-    // of it, the same.
+    // of it, the same, under the whole format.
     QVERIFY(bridge->setProperty("showReplayGainInStatusBar", true));
     QTRY_COMPARE(format->property("text").toString(), withGain);
     const auto shrinkUntil = [&](const QString &shown) {
@@ -4048,9 +4053,11 @@ void TransportStatusTest::statusBarFormatGivesItsReplayGainToTheKeyboard() {
     QTRY_VERIFY(format->isVisible());
     QTRY_VERIFY(toolTip());
 
-    // Without ReplayGain the format alone, with no tooltip.
+    // Without ReplayGain the format alone, in the tooltip while the bar has
+    // no room for it.
     QVERIFY(bridge->setProperty("replayGainSource", 0));
-    QTRY_VERIFY(!tip->property("visible").toBool());
+    QTRY_COMPARE(tip->property("message").toString(), trackFormat);
+    QVERIFY(tip->property("visible").toBool());
     QCOMPARE(accessibleText(format, QAccessible::Name), trackFormat);
     QCOMPARE(accessibleText(format, QAccessible::Description), QString());
 
@@ -4058,8 +4065,85 @@ void TransportStatusTest::statusBarFormatGivesItsReplayGainToTheKeyboard() {
     // goes past it from the stop before it.
     QVERIFY(bridge->setProperty("playbackState", QStringLiteral("Stopped")));
     QTRY_VERIFY(!format->isVisible());
-    QVERIFY(!tip->property("visible").toBool());
+    QTRY_VERIFY(!tip->property("visible").toBool());
     QVERIFY(before->nextItemInFocusChain(true) != format);
+}
+
+// The format alone and whole is plain text, which Tab passes by: it was a
+// stop that drew a ring and showed nothing more. It is one where keyboard
+// focus shows what the bar doesn't, the ReplayGain's tooltip (#923) or the
+// parts left out for width, which it gives to accessibility.
+void TransportStatusTest::statusBarFormatIsATabStopOnlyWhereFocusShowsMore() {
+    Harness harness;
+    QVERIFY2(harness.load(), qPrintable(harness.error));
+    QQuickItem *format = harness.item(QStringLiteral("statusBarFormat"));
+    QQuickItem *status = harness.item(QStringLiteral("statusBar"));
+    QVERIFY(format && status);
+    QObject *tip = statusToolTip(format);
+    QVERIFY(tip != nullptr);
+    showToolTipsAtOnce(format);
+    QTest::mouseMove(harness.window, QPoint(harness.window->width() / 2, 10));
+    QObject *bridge = harness.bridge;
+    const QString trackFormat = QStringLiteral("FLAC · 16-bit / 44.1 kHz · Stereo · 557 kbps");
+    QTRY_COMPARE(format->property("text").toString(), trackFormat);
+    QVERIFY(format->isVisible());
+    // The stop before it in the chain, and Tab from there.
+    QQuickItem *before = format->nextItemInFocusChain(false);
+    QVERIFY(before != nullptr && before != format);
+    const auto tabFromBefore = [&]() {
+        before->forceActiveFocus(Qt::TabFocusReason);
+        if (!QTest::qWaitFor([&] { return before->hasActiveFocus(); })) {
+            return false;
+        }
+        QTest::keyClick(harness.window, Qt::Key_Tab);
+        QTest::qWait(20);
+        return format->hasActiveFocus();
+    };
+
+    // The whole format, without ReplayGain: no stop.
+    QVERIFY(!format->activeFocusOnTab());
+    QVERIFY(!tabFromBefore());
+    QCOMPARE(accessibleText(format, QAccessible::Name), trackFormat);
+
+    // With ReplayGain's tooltip: a stop that shows it (#923).
+    QVERIFY(bridge->setProperty("replayGainMode", 1));
+    QVERIFY(bridge->setProperty("replayGainSource", 1));
+    QVERIFY(bridge->setProperty("replayGainSourceDb", -6.4));
+    QVERIFY(bridge->setProperty("replayGainAppliedDb", -6.4));
+    QTRY_VERIFY(format->activeFocusOnTab());
+    QVERIFY(tabFromBefore());
+    QTRY_VERIFY(tip->property("visible").toBool());
+    QCOMPARE(tip->property("message").toString(), QStringLiteral("Track gain: −6.4 dB"));
+    // Without it, the stop stays while it has focus, and goes once Tab
+    // moves on.
+    QVERIFY(bridge->setProperty("replayGainSource", 0));
+    QTRY_VERIFY(!tip->property("visible").toBool());
+    QVERIFY(format->hasActiveFocus() && format->activeFocusOnTab());
+    QTest::keyClick(harness.window, Qt::Key_Tab);
+    QTRY_VERIFY(!format->hasActiveFocus());
+    QTRY_VERIFY(!format->activeFocusOnTab());
+    QVERIFY(!tabFromBefore());
+
+    // Narrower, with parts left out: a stop, which shows them all in the
+    // tooltip and gives them to accessibility; wide again, none.
+    const int wide = harness.window->width();
+    for (int width = wide; width >= 200 && format->property("text").toString() == trackFormat; width -= 8) {
+        harness.window->setWidth(width);
+        QVERIFY(QTest::qWaitFor([&] { return status->width() == qreal(width); }));
+        QCoreApplication::processEvents();
+    }
+    QVERIFY(format->property("text").toString() != trackFormat);
+    QTRY_VERIFY(format->activeFocusOnTab());
+    QVERIFY(tabFromBefore());
+    QTRY_VERIFY(tip->property("visible").toBool());
+    QCOMPARE(tip->property("message").toString(), trackFormat);
+    QCOMPARE(accessibleText(format, QAccessible::Name), trackFormat);
+    QTest::keyClick(harness.window, Qt::Key_Tab);
+    QTRY_VERIFY(!format->hasActiveFocus());
+    QTRY_VERIFY(!tip->property("visible").toBool());
+    harness.window->setWidth(wide);
+    QTRY_COMPARE(format->property("text").toString(), trackFormat);
+    QTRY_VERIFY(!format->activeFocusOnTab());
 }
 
 // The format group shows what fits whole, not what the window's width

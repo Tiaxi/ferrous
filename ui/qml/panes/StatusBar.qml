@@ -544,13 +544,17 @@ ToolBar {
             // empty), and is as wide as those. A bitrate has the room of
             // the most digits it has had in the track, so that one that
             // changes doesn't move the ReplayGain or the modes after it.
-            // It takes keyboard focus while a track plays, in the status
-            // bar's focus ring 6 px outside it as the issues button's is,
-            // and shows its tooltip then too, and it gives the format and
-            // the gain with its tooltip's words to accessibility, however
-            // much of them the bar shows: from the keyboard the ReplayGain's
-            // tooltip could not be read at all, nor, shown only there, the
-            // gain. Hidden, and so out of the focus chain, while stopped.
+            // It takes keyboard focus while a track plays and focus shows
+            // something the bar doesn't, the ReplayGain's tooltip or parts
+            // left out for width, in the status bar's focus ring 6 px
+            // outside it as the issues button's is, and shows its tooltip
+            // then too, and it gives the format and the gain with its
+            // tooltip's words to accessibility, however much of them the
+            // bar shows: from the keyboard the ReplayGain's tooltip could
+            // not be read at all, nor, shown only there, the gain. The
+            // format alone and whole is text Tab passes by (a stop that
+            // showed and did nothing more). Hidden, and so out of the focus
+            // chain, while stopped.
             Control {
                 id: formatGroup
                 objectName: "statusBarFormat"
@@ -571,7 +575,19 @@ ToolBar {
                 // The ring as tall as the issues button's, centred in the bar.
                 topInset: 1
                 bottomInset: 1
-                focusPolicy: Qt.TabFocus
+                // The tooltip: the whole format where the bar leaves parts
+                // of it out, and the ReplayGain, which says the gain. What
+                // keyboard focus shows more than the bar does, and with
+                // nothing, no stop.
+                readonly property string toolTipText: [
+                    formatGroup.shownCount < root.trackFormatParts.length
+                        ? root.trackFormatParts.join(FormatUtils.fieldSeparator) : "",
+                    root.replayGainToolTipText
+                ].filter(line => line.length > 0).join("\n")
+                readonly property bool focusRevealsMore: formatGroup.toolTipText.length > 0
+                // A stop while it holds focus too, which Qt keeps on an item
+                // that has it, until Tab moves on.
+                focusPolicy: formatGroup.focusRevealsMore || formatGroup.activeFocus ? Qt.TabFocus : Qt.NoFocus
                 Accessible.role: Accessible.StaticText
                 // The format and the gain, whether the bar shows the gain,
                 // shows it only in the tooltip, or has no room for it.
@@ -647,11 +663,11 @@ ToolBar {
                 StatusToolTip {
                     objectName: "statusBarFormatToolTip"
                     owner: formatGroup
-                    message: root.replayGainToolTipText
+                    message: formatGroup.toolTipText
                     // Not once the group hides: a hidden item keeps its
                     // focus, and the bridge its gain while the engine is down.
                     visible: formatGroup.visible && (formatHover.hovered || formatGroup.visualFocus)
-                        && root.replayGainToolTipText.length > 0
+                        && formatGroup.toolTipText.length > 0
                     x: Math.round((formatGroup.gainShown
                         ? formatGroup.gainStart + formatGroup.gainEnd
                         : formatGroup.width) / 2 - width / 2)
