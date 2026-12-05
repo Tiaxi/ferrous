@@ -3,6 +3,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Window 2.15
+import org.kde.kirigami 2.20 as Kirigami
 import FerrousUi 1.0
 import "../components" as Components
 
@@ -87,6 +88,12 @@ Item {
         ? albumArtPopupControls.anchors.rightMargin + albumArtPopupControls.padding
             + root.uiPalette.toolButtonSize / 2
         : (root.fullscreenWindow ? root.fullscreenWindow.strip.closeAxisInset : -1)
+    // The size of Close and of its glyph, on the plate or in the strip,
+    // which Copy Path under it takes too.
+    readonly property int closeButtonSize: root.useWholeScreenViewerMode && root.fullscreenWindow
+        ? root.fullscreenWindow.strip.buttonSize : root.uiPalette.toolButtonSize
+    readonly property int closeIconSize: root.useWholeScreenViewerMode && root.fullscreenWindow
+        ? root.fullscreenWindow.strip.iconSize : root.uiPalette.toolIconSize
     property alias fullscreenControlsHideDelay: fullscreenControlsAutoHide.hideDelay
     readonly property bool fullscreenControlsVisible: fullscreenControlsAutoHide.controlsVisible
     // The controls as they fade: 1 shown, 0 hidden.
@@ -355,7 +362,10 @@ Item {
         }
 
         // The window's title names the viewer, so it has no title strip:
-        // its controls are on a plate in the top right corner, on the art.
+        // its controls are on a plate in the top right corner, on the art,
+        // 8 px in from the corner with 4 px around its buttons, as the
+        // visualization viewer's plate and the title strip's buttons are
+        // (5 px in with 2 px around them, it was jammed into the corner).
         // The plate is sized from the controls, which place themselves at
         // once, rather than by the plate's Row, which would wait for the
         // next frame. As the visualization viewer's corner plate, it shows
@@ -368,8 +378,8 @@ Item {
             z: 20
             anchors.top: parent.top
             anchors.right: parent.right
-            anchors.margins: 5
-            readonly property real padding: 2
+            anchors.margins: Kirigami.Units.largeSpacing
+            readonly property real padding: 4
             implicitWidth: popupControls.implicitWidth + 2 * padding
             implicitHeight: popupControls.implicitHeight + 2 * padding
             opacity: root.fullscreenControlsLevel
@@ -409,6 +419,7 @@ Item {
                 uiPalette: root.uiPalette
                 closeButtonName: "albumArtPopupCloseButton"
                 plotColors: root.uiPalette.mediaPlot
+                platePadding: albumArtPopupControls.padding
                 dividers: true
                 zoomLevel: root.zoomLevel
                 resetView: root.resetView

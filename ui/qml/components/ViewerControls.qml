@@ -3,7 +3,6 @@
 import QtQuick 2.15
 import FerrousUi 1.0
 import "." as Components
-import "../logic/ColorUtils.js" as ColorUtils
 
 // The controls of a viewer, as flat 24 px tool buttons (or a title strip's
 // size, `viewerButtonSize` with `viewerIconSize` glyphs) 4 px apart on the
@@ -45,7 +44,10 @@ Item {
     // The viewer's own controls set off from Close by a 1 px divider,
     // `dividerClearance` after them and the controls' 4 px before Close:
     // the visualization viewer's mode switch in its title strip, a choice
-    // of two, beside the button that closes it.
+    // of two, beside the button that closes it. The button to Recent
+    // Issues is always set off so from Close where nothing is between
+    // them, as during an album art preview, which hides Image Details
+    // (beside Close, an error's circled cross read as a second way out).
     property bool closeDivided: false
     // Close, unless the viewer has none here, as with its strip turned off.
     property bool closeShown: true
@@ -167,15 +169,15 @@ Item {
         // the button goes once they are seen, so the focus would come back
         // to a button that is no longer there.
         focusPolicy: Qt.TabFocus
-        // An error's in the negative colour, which the window lightens on
-        // dark and darkens on light: on a plot of the other brightness, such
-        // as the spectrogram's black in a light theme, the glyph is the
-        // plot's text instead. Warnings alone are in the words' colour, as
-        // the status bar never marks them red.
-        glyphColor: root.unseenIssuesIncludeError && (!root.plotColors
-                || (ColorUtils.colorLuma(root.plotColors.plotBg) < 0.45) === root.uiPalette.themeIsDark)
-            ? root.uiPalette.negative
-            : issuesButton.baseTextColor
+        // An error's in the negative colour as it reads where the button
+        // is: the window's, or the plot's own, red on the black of the
+        // spectrogram and the album art in a light theme too (it was the
+        // plot's white there, and lost what marked it as an error).
+        // Warnings alone are in the words' colour, as the status bar never
+        // marks them red.
+        glyphColor: !root.unseenIssuesIncludeError ? issuesButton.baseTextColor
+            : root.plotColors ? root.plotColors.plotNegative
+            : root.uiPalette.negative
         onClicked: root.errorController.historyRequested()
     }
 
@@ -189,12 +191,19 @@ Item {
         height: implicitHeight
     }
 
-    readonly property bool _closeDivided: root.closeShown && root.closeDivided && root.viewerControlsShown
+    // What Close follows, and whether a divider sets it off: the viewer's
+    // own controls, where asked, or the issues' button next to it.
+    readonly property bool _issuesBesideClose: root.issuesShown && !root.viewerControlsShown
+    readonly property bool _closeDivided: root.closeShown
+        && (root.closeDivided && root.viewerControlsShown || root._issuesBesideClose)
+    readonly property real _beforeCloseEnd: root.viewerControlsShown
+        ? viewerControlsRow.x + viewerControlsRow.implicitWidth
+        : issuesButton.x + issuesButton.width
 
     Rectangle {
         objectName: "viewerControlsCloseDivider"
         visible: root._closeDivided
-        x: viewerControlsRow.x + viewerControlsRow.implicitWidth + root.dividerClearance
+        x: root._beforeCloseEnd + root.dividerClearance
         y: root._dividerInset
         width: 1
         height: Math.max(0, root.height - 2 * root._dividerInset)
@@ -205,8 +214,8 @@ Item {
         id: closeButton
         objectName: root.closeButtonName
         visible: root.closeShown
-        x: viewerControlsRow.x + (root.viewerControlsShown ? viewerControlsRow.implicitWidth
-            + (root._closeDivided ? root.dividerClearance + 1 + root.spacing : root.spacing) : 0)
+        x: root._closeDivided ? root._beforeCloseEnd + root.dividerClearance + 1 + root.spacing
+            : viewerControlsRow.x + (root.viewerControlsShown ? viewerControlsRow.implicitWidth + root.spacing : 0)
         uiPalette: root.uiPalette
         plotColors: root.plotColors
         text: I18n.i18nc("@action:button", "Close")

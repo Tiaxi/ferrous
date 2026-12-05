@@ -1028,8 +1028,14 @@ void checkWindowedViewerCornerSetsTheZoomOff(AlbumArtWindow &ui) {
     QCOMPARE(sceneRectOf(divider).top() - sceneRectOf(controls).top(), 6.0);
     QCOMPARE(sceneRectOf(controls).bottom() - sceneRectOf(divider).bottom(), 6.0);
     QCOMPARE(colorOf(divider, "color"), colorOf(ui.plot(), "plotPlateEdge"));
-    // The plate holds it all, Close ending 2 px in from its edge.
-    QTRY_COMPARE(sceneRectOf(controls).right() - sceneRectOf(close).right(), 2.0);
+    // The plate holds it all, Close ending 4 px in from its edge, as on the
+    // visualization viewer's plate; and it is 8 px in from the window's
+    // corner, the title strip's inset (5 px in with 2 px around its
+    // buttons, it was jammed into the corner).
+    QTRY_COMPARE(sceneRectOf(controls).right() - sceneRectOf(close).right(), 4.0);
+    QCOMPARE(sceneRectOf(close).top() - sceneRectOf(controls).top(), 4.0);
+    QCOMPARE(sceneRectOf(controls).top(), 8.0);
+    QCOMPARE(ui.window->width() - sceneRectOf(controls).right(), 8.0);
 
     ui.surface->setProperty("zoom", 1.0);
     QTRY_VERIFY(!divider->isVisible());
@@ -2278,9 +2284,14 @@ void checkPreviewControlsInTheDetails(QQuickWindow *host, const QString &prefix,
     // under a seam the column's width, the padding clear of the column's
     // edges, Back to Results then Apply, side by side or, in a view too
     // narrow for that, stacked. The details end above the footer.
+    // An iTunes candidate has no file name under the label: the name it
+    // would be saved under read as the current art's ("cover.jpg" under
+    // either heading).
+    const bool candidateShown = column->parentItem()->property("sourceKind").toString() == QStringLiteral("itunes");
     QQuickItem *title = visibleItemNamed(host, QStringLiteral("albumArtInfoTitle"));
-    QVERIFY2(title != nullptr, at.constData());
-    QVERIFY2(rectOf(label).bottom() <= rectOf(title).top(), at.constData());
+    QVERIFY2((title == nullptr) == candidateShown, at.constData());
+    QQuickItem *heading = title != nullptr ? title : label;
+    QVERIFY2(title == nullptr || rectOf(label).bottom() <= rectOf(title).top(), at.constData());
     const qreal padding = column->parentItem()->property("infoPadding").toReal();
     QVERIFY2(padding >= 16.0, at.constData());
     QQuickItem *footer = visibleItemNamed(host, QStringLiteral("albumArtPreviewFooter"));
@@ -2291,12 +2302,21 @@ void checkPreviewControlsInTheDetails(QQuickWindow *host, const QString &prefix,
     QTRY_VERIFY2(qAbs(rectOf(apply).bottom() - (columnRect.bottom() - padding)) <= 0.5,
                  qPrintable(QStringLiteral("%1: the column ends at %2, the buttons at %3")
                                 .arg(QString::fromUtf8(at)).arg(columnRect.bottom()).arg(rectOf(apply).bottom())));
-    QCOMPARE(rectOf(back).top() - rectOf(footerSeam).bottom(), padding);
-    qreal detailsBottom = rectOf(title).bottom();
-    for (const QString &name : {QStringLiteral("albumArtInfoRow"), QStringLiteral("albumArtCompareButton")}) {
-        for (QQuickItem *item : visibleItemsNamed(column, name)) {
-            detailsBottom = qMax(detailsBottom, rectOf(item).bottom());
-        }
+    // Comparing the two images, where there are two, on a row of its own at
+    // the footer's top, 8 px above the buttons; Back to Results at the top
+    // otherwise.
+    QQuickItem *compare = visibleItemNamed(host, QStringLiteral("albumArtCompareButton"));
+    if (compare != nullptr) {
+        QVERIFY2(footer->isAncestorOf(compare), at.constData());
+        QCOMPARE(rectOf(compare).top() - rectOf(footerSeam).bottom(), padding);
+        QCOMPARE(rectOf(back).top() - rectOf(compare).bottom(), 8.0);
+        QCOMPARE(rectOf(compare).left() - columnRect.left(), padding);
+    } else {
+        QCOMPARE(rectOf(back).top() - rectOf(footerSeam).bottom(), padding);
+    }
+    qreal detailsBottom = rectOf(heading).bottom();
+    for (QQuickItem *item : visibleItemsNamed(column, QStringLiteral("albumArtInfoRow"))) {
+        detailsBottom = qMax(detailsBottom, rectOf(item).bottom());
     }
     QVERIFY2(detailsBottom <= rectOf(footerSeam).top(), at.constData());
     QQuickItem *buttons = visibleItemNamed(host, QStringLiteral("albumArtPreviewButtons"));
@@ -2341,9 +2361,11 @@ void checkPreviewControlsInTheDetails(QQuickWindow *host, const QString &prefix,
     const auto headingFont = label->property("font").value<QFont>();
     QVERIFY2(qAbs(headingFont.pointSizeF() - bodyPointSize * (fullscreen ? 1.2 : 1.15)) < 0.001, at.constData());
     QCOMPARE(headingFont.weight(), QFont::DemiBold);
-    QVERIFY2(title->property("font").value<QFont>().pointSizeF() < bodyPointSize * infoScale, at.constData());
-    QCOMPARE(title->property("font").value<QFont>().weight(), QFont::Normal);
-    QVERIFY2(colorOf(label, "color") != colorOf(title, "color"), at.constData());
+    if (title != nullptr) {
+        QVERIFY2(title->property("font").value<QFont>().pointSizeF() < bodyPointSize * infoScale, at.constData());
+        QCOMPARE(title->property("font").value<QFont>().weight(), QFont::Normal);
+        QVERIFY2(colorOf(label, "color") != colorOf(title, "color"), at.constData());
+    }
     // Apply is the style's default button, as a dialog's (it was a solid
     // accent fill, unlike any other default button); Back to Results is a
     // plain one. Both are the style's own, drawn in Breeze's complementary
@@ -2353,8 +2375,11 @@ void checkPreviewControlsInTheDetails(QQuickWindow *host, const QString &prefix,
     };
     QVERIFY2(evaluate(apply, QStringLiteral("Accessible.defaultButton")).toBool(), at.constData());
     QVERIFY2(!evaluate(back, QStringLiteral("Accessible.defaultButton")).toBool(), at.constData());
-    for (QQuickItem *button : {back, apply}) {
-        QVERIFY2(itemNamed(button, QStringLiteral("albumArtDetailsButtonLabel")) == nullptr, at.constData());
+    QList<QQuickItem *> footerButtons{back, apply};
+    if (compare != nullptr) {
+        footerButtons.append(compare);
+    }
+    for (QQuickItem *button : std::as_const(footerButtons)) {
         QVERIFY2(!button->property("flat").toBool() && !button->property("highlighted").toBool(), at.constData());
         QCOMPARE(evaluate(button, QStringLiteral("Kirigami.Theme.colorSet === Kirigami.Theme.Complementary")).toBool(),
                  true);
@@ -3780,6 +3805,12 @@ void AlbumArtSmokeTest::itunesPreviewAppliesOrGoesBackToTheResults() {
     const auto resultsView = [dialog]() {
         return dialog->findChild<QQuickItem *>(QStringLiteral("itunesArtworkResultsView"));
     };
+    // The viewer's controls stay shown while the checks look at them, as in
+    // AlbumArtWindow: the auto-hide's 5 s run on the animations' time, a
+    // frame at each pass of the event loop, and ran out under load.
+    QObject *controlsAutoHide = window->findChild<QObject *>(QStringLiteral("albumArtFullscreenControlsAutoHide"));
+    QVERIFY(controlsAutoHide != nullptr);
+    controlsAutoHide->setProperty("hideDelay", 600000);
 
     // The viewer over the whole screen first, as in
     // viewerKeysWorkFromEveryControl: under the offscreen platform, its window
@@ -3909,10 +3940,34 @@ void AlbumArtSmokeTest::itunesPreviewAppliesOrGoesBackToTheResults() {
             // Comparing with the current art works in the preview, which can
             // still be applied from there.
             QQuickWindow *host = viewerHost();
+            // The comparison's button stays where it is, as wide, while the
+            // current art adds its folder's rows above it (it moved some
+            // 75 px from under the pointer); it says what it does and is
+            // no toggle (drawn checked, it contradicted its caption).
+            QQuickItem *compare = visibleItemNamed(host, QStringLiteral("albumArtCompareButton"));
+            QVERIFY2(compare != nullptr, at.constData());
+            QVERIFY2(!compare->property("checkable").toBool() && !compare->property("checked").toBool(),
+                     at.constData());
+            const QRectF compareAtTheCandidate = sceneRectOf(compare);
+            QVERIFY2(visibleItemNamed(host, QStringLiteral("albumArtFolderRow")) == nullptr, at.constData());
             QTest::keyClick(host, Qt::Key_Left);
             QTRY_VERIFY2(viewer->property("albumArtViewerShowsCurrentTrack").toBool(), at.constData());
             QCOMPARE(visibleItemNamed(host, QStringLiteral("albumArtPreviewLabel"))->property("text").toString(),
                      QStringLiteral("Current Album Art"));
+            // The current art's details, as they come in for a folder's
+            // image.
+            viewer->setProperty("albumArtViewerFileInfo", QVariantMap{
+                {QStringLiteral("path"), QStringLiteral("/music/Morning Tide/Field/cover.jpg")},
+                {QStringLiteral("fileName"), QStringLiteral("cover.jpg")},
+                {QStringLiteral("width"), 1200},
+                {QStringLiteral("height"), 1200},
+                {QStringLiteral("embeddedCover"), false},
+            });
+            QTRY_VERIFY2(visibleItemNamed(host, QStringLiteral("albumArtFolderRow")) != nullptr, at.constData());
+            QTRY_VERIFY2(!layoutPending(compare), at.constData());
+            QCOMPARE(sceneRectOf(compare), compareAtTheCandidate);
+            QVERIFY2(!compare->property("checked").toBool(), at.constData());
+            checkPreviewControlsInTheDetails(host, prefix, at);
             // The primary button says what it installs, the same with the
             // current art on show ("Apply" read as applying that).
             QQuickItem *applyFromCurrent = visibleItemNamed(host, QStringLiteral("albumArtPreviewApplyButton"));
@@ -4242,10 +4297,15 @@ void checkPreviewButtonsWholeInTheDetails(ItunesWindow &ui, int viewerMode, qrea
     // view; or as wide as the buttons side by side, if two fifths of it
     // hold them; or as the widest button, up to three quarters for that
     // button alone (at 24 pt over this 800 px screen, its caption at the
-    // details' size was cut short at half).
+    // details' size was cut short at half), the comparison's too.
     const qreal fortyCharacters = infoColumnFortyCharacters(bodyFont, viewerMode == 1, column->parentItem()->width());
     const qreal leastWidth = std::round(280 * widthScale) - 1;
-    const qreal widestButton = std::ceil(qMax(back->implicitWidth(), apply->implicitWidth())) + 2 * padding;
+    QQuickItem *compare = visibleItemNamed(host, QStringLiteral("albumArtCompareButton"));
+    QVERIFY2(compare != nullptr, at.constData());
+    const qreal widestButton = std::ceil(qMax(qMax(back->implicitWidth(), apply->implicitWidth()),
+                                              compare->property("steadyWidth").toReal()))
+        + 2 * padding;
+    QVERIFY2(compare->width() >= compare->implicitWidth() - 0.5, at.constData());
     const qreal halfTheView = std::floor(column->parentItem()->width() / 2);
     const qreal threeQuarters = std::floor(column->parentItem()->width() * 0.75);
     QQuickItem *buttons = visibleItemNamed(host, QStringLiteral("albumArtPreviewButtons"));
@@ -5161,8 +5221,7 @@ void AlbumArtSmokeTest::albumArtDetailsAreOnThePlotStripInEitherTheme() {
     QCOMPARE(colorOf(title, "color"), colorOf(plot, "plotText"));
     QList<QQuickItem *> texts{title};
     for (const QString &name : {QStringLiteral("albumArtInfoLabel"), QStringLiteral("albumArtInfoValue"),
-                                QStringLiteral("albumArtFolderLabel"), QStringLiteral("albumArtFolderPath"),
-                                QStringLiteral("albumArtDetailsButtonLabel")}) {
+                                QStringLiteral("albumArtFolderLabel"), QStringLiteral("albumArtFolderPath")}) {
         const QList<QQuickItem *> found = visibleItemsNamed(column, name);
         QVERIFY2(!found.isEmpty(), qPrintable(name));
         texts << found;
@@ -5202,70 +5261,63 @@ void AlbumArtSmokeTest::albumArtDetailsAreOnThePlotStripInEitherTheme() {
     }
     QCOMPARE(sceneRectOf(title).left() - sceneRectOf(column).left(), surface->property("infoPadding").toReal());
 
-    // The buttons: Copy Path's glyph and Show iTunes Artwork in the
-    // plot's colours, and the plot's focus ring for the keyboard, 3:1 on
-    // the strip, outside a gap in the strip's colour.
+    // Copy Path: its glyph in the plot's colours, and the plot's focus ring
+    // for the keyboard, 3:1 on the strip.
     QQuickItem *copy = visibleItemNamed(window, QStringLiteral("albumArtCopyPathButton"));
-    QQuickItem *compare = visibleItemNamed(window, QStringLiteral("albumArtCompareButton"));
-    QVERIFY(copy != nullptr && compare != nullptr);
+    QVERIFY(copy != nullptr);
     QVERIFY(qvariant_cast<QObject *>(copy->property("plotColors")) == plot);
     QQuickItem *copyGlyph = itemNamed(copy, QStringLiteral("viewerToolButtonIcon"));
-    QQuickItem *compareGlyph = itemNamed(compare, QStringLiteral("albumArtDetailsButtonIcon"));
-    QVERIFY(copyGlyph != nullptr && compareGlyph != nullptr);
+    QVERIFY(copyGlyph != nullptr);
     QVERIFY(contrastOn(colorOf(copyGlyph, "color"), strip) >= 3.0);
-    QVERIFY(contrastOn(colorOf(compareGlyph, "color"), strip) >= 4.5);
-    QCOMPARE(qvariant_cast<QFont>(compare->property("font")).pointSizeF(), body * (fullscreen ? 1.2 : 1.0));
     window->requestActivate();
     QVERIFY(QTest::qWaitForWindowActive(window));
-    for (QQuickItem *button : {copy, compare}) {
-        button->forceActiveFocus(Qt::TabFocusReason);
-        QTRY_VERIFY(button->property("visualFocus").toBool());
-        QQuickItem *ring = itemNamed(button, button == copy ? QStringLiteral("viewerToolButtonFocusRing")
-                                                            : QStringLiteral("albumArtDetailsButtonFocusRing"));
-        QVERIFY(ring != nullptr && ring->isVisible());
-        QCOMPARE(borderColorOf(ring), colorOf(plot, "plotFocusRing"));
-        QVERIFY2(contrastOn(borderColorOf(ring), strip) >= 3.0,
-                 qPrintable(QStringLiteral("%1: %2:1").arg(button->objectName()).arg(contrastOn(borderColorOf(ring), strip))));
-    }
-    // The button asks for its whole label and glyph, so its ring goes
-    // around both.
-    QQuickItem *compareLabel = itemNamed(compare, QStringLiteral("albumArtDetailsButtonLabel"));
-    QVERIFY(compareLabel != nullptr);
-    QVERIFY(!compareLabel->property("truncated").toBool());
-    QVERIFY2(sceneRectOf(compare).contains(sceneRectOf(compareLabel))
-                 && sceneRectOf(compare).contains(sceneRectOf(compareGlyph)),
-             qPrintable(QStringLiteral("button %1..%2, label %3..%4")
-                            .arg(sceneRectOf(compare).left()).arg(sceneRectOf(compare).right())
-                            .arg(sceneRectOf(compareLabel).left()).arg(sceneRectOf(compareLabel).right())));
-    QVERIFY(compare->width() >= compareLabel->implicitWidth() + compareGlyph->width());
-    // A button at rest, not a line of the details (flat, it read as one
-    // more row of them): its box starts on the column's text edge, 6 px
-    // and 4 px of padding around its glyph and label, more over the whole
-    // screen, inside a 1 px edge in the plates' colour, radius 3. Its
-    // glyph's box is as large as the glyph is drawn, and the glyph, two
-    // views side by side, sits on the middle of the label's capitals.
+    copy->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(copy->property("visualFocus").toBool());
+    QQuickItem *ring = itemNamed(copy, QStringLiteral("viewerToolButtonFocusRing"));
+    QVERIFY(ring != nullptr && ring->isVisible());
+    QCOMPARE(borderColorOf(ring), colorOf(plot, "plotFocusRing"));
+    QVERIFY2(contrastOn(borderColorOf(ring), strip) >= 3.0,
+             qPrintable(QStringLiteral("%1:1").arg(contrastOn(borderColorOf(ring), strip))));
+
+    // Comparing the two images is a button of the preview's footer, the
+    // style's own as Back to Results is, on the details' type scale, on a
+    // row of its own above the buttons, on the details' text edge. It says
+    // what it does, and it is no toggle: drawn checked while its caption
+    // named the other image, its state and its words disagreed. It is as
+    // wide whichever image shows, so it never changes under the pointer.
+    QQuickItem *compare = itemNamed(surface, QStringLiteral("albumArtCompareButton"));
+    QQuickItem *footer = itemNamed(surface, QStringLiteral("albumArtPreviewFooter"));
+    QQuickItem *back = itemNamed(surface, QStringLiteral("albumArtPreviewBackButton"));
+    QVERIFY(compare != nullptr && footer != nullptr && back != nullptr);
+    QVERIFY(!compare->isVisible());
+    // The current art in a folder whose name is longer than the column:
+    // over the whole screen, the column followed it, and the button moved
+    // with the column's edge between the two images.
+    surface->setProperty("fileInfo", QVariantMap{
+        {QStringLiteral("path"), QStringLiteral("/music/Field Recordings from the Northern Coast, "
+                                                "Complete Sessions (Remastered)/cover.jpg")},
+        {QStringLiteral("fileName"), QStringLiteral("cover.jpg")},
+        {QStringLiteral("width"), 1400},
+        {QStringLiteral("height"), 1400},
+        {QStringLiteral("fileSizeText"), QStringLiteral("412 KiB")},
+        {QStringLiteral("format"), QStringLiteral("JPEG")},
+        {QStringLiteral("embeddedCover"), false},
+    });
+    surface->setProperty("previewLabel", QStringLiteral("Current Album Art"));
+    surface->setProperty("previewHasCandidate", true);
+    surface->setProperty("previewCanApply", true);
+    surface->setProperty("previewActive", true);
+    QTRY_VERIFY(compare->isVisible() && footer->isVisible());
+    QVERIFY(footer->isAncestorOf(compare));
     const qreal infoScale = fullscreen ? 1.2 : 1.0;
-    QVERIFY2(std::abs(sceneRectOf(compare).left() - sceneRectOf(title).left()) <= 0.5,
-             qPrintable(QStringLiteral("the button at %1, the text at %2")
-                            .arg(sceneRectOf(compare).left()).arg(sceneRectOf(title).left())));
-    QCOMPARE(compare->property("leftPadding").toReal(), std::round(6 * infoScale));
-    QCOMPARE(compare->property("rightPadding").toReal(), std::round(6 * infoScale));
-    QCOMPARE(compare->property("topPadding").toReal(), std::round(4 * infoScale));
-    QCOMPARE(compare->property("bottomPadding").toReal(), std::round(4 * infoScale));
-    QVERIFY2(std::abs(sceneRectOf(compareGlyph).left() - sceneRectOf(compare).left() - std::round(6 * infoScale)) <= 0.5,
-             qPrintable(QStringLiteral("the glyph at %1, the button at %2")
-                            .arg(sceneRectOf(compareGlyph).left()).arg(sceneRectOf(compare).left())));
-    QCOMPARE(compareGlyph->property("paintedWidth").toReal(), compareGlyph->width());
-    {
-        const QFont labelFont = qvariant_cast<QFont>(compareLabel->property("font"));
-        const qreal capHeight = QFontMetricsF(labelFont).tightBoundingRect(QStringLiteral("H")).height();
-        const qreal capsMiddle = sceneRectOf(compareLabel).top()
-            + compareLabel->property("baselineOffset").toReal() - capHeight / 2;
-        // On whole pixels, within one of it.
-        QVERIFY2(std::abs(sceneRectOf(compareGlyph).center().y() - capsMiddle) <= 1.0,
-                 qPrintable(QStringLiteral("the glyph's middle at %1, the capitals' at %2")
-                                .arg(sceneRectOf(compareGlyph).center().y()).arg(capsMiddle)));
-    }
+    QCOMPARE(qvariant_cast<QFont>(compare->property("font")).pointSizeF(), body * infoScale);
+    QCOMPARE(qvariant_cast<QFont>(compare->property("font")).pointSizeF(),
+             qvariant_cast<QFont>(back->property("font")).pointSizeF());
+    QVERIFY(itemNamed(compare, QStringLiteral("captionButtonCaption")) != nullptr);
+    QVERIFY(QQmlExpression(qmlContext(compare), compare,
+                           QStringLiteral("Kirigami.Theme.colorSet === Kirigami.Theme.Complementary"))
+                .evaluate().toBool());
+    QVERIFY(!compare->property("flat").toBool() && !compare->property("checkable").toBool());
     QCOMPARE(QQmlExpression(qmlContext(compare), compare, QStringLiteral("icon.name")).evaluate().toString(),
              QStringLiteral("view-dual-symbolic"));
     for (const QString &theme : {QStringLiteral("breeze"), QStringLiteral("breeze-dark")}) {
@@ -5274,29 +5326,28 @@ void AlbumArtSmokeTest::albumArtDetailsAreOnThePlotStripInEitherTheme() {
             QStringLiteral("icons/%1/actions/16/view-dual-symbolic.svg").arg(theme));
         QVERIFY2(!file.isEmpty(), qPrintable(QStringLiteral("%1 draws no 16 px view-dual-symbolic").arg(theme)));
     }
-    QQuickItem *edge = itemNamed(compare, QStringLiteral("albumArtDetailsButtonEdge"));
-    QQuickItem *checkedFill = itemNamed(compare, QStringLiteral("albumArtDetailsButtonChecked"));
-    QQuickItem *hoverFill = itemNamed(compare, QStringLiteral("albumArtDetailsButtonHover"));
-    QVERIFY(edge != nullptr && checkedFill != nullptr && hoverFill != nullptr);
-    QCOMPARE(sceneRectOf(edge), sceneRectOf(compare));
-    QCOMPARE(edge->property("radius").toReal(), 3.0);
-    QCOMPARE(qvariant_cast<QObject *>(edge->property("border"))->property("width").toInt(), 1);
-    // The hover tint inside the edge, not over it.
-    QCOMPARE(sceneRectOf(hoverFill), sceneRectOf(compare).adjusted(1, 1, -1, -1));
-    // Drawn checked, as a toggle of the strip, while the current art shows
-    // to compare: "Show iTunes Artwork"; at rest while the candidate does.
+    QTRY_VERIFY(!layoutPending(compare));
+    QCOMPARE(sceneRectOf(compare).left() - sceneRectOf(column).left(), surface->property("infoPadding").toReal());
+    QVERIFY(sceneRectOf(compare).bottom() < sceneRectOf(back).top());
+    const QRectF atTheCurrentArt = sceneRectOf(compare);
     QCOMPARE(compare->property("text").toString(), QStringLiteral("Show iTunes Artwork"));
-    QVERIFY(checkedFill->isVisible());
-    QCOMPARE(colorOf(checkedFill, "color"), qRgba(0xec, 0xec, 0xec, qRound(0.18 * 255)));
-    QCOMPARE(borderColorOf(edge), colorOf(plot, "segmentEdge"));
+    QVERIFY(!compare->property("checked").toBool());
+    surface->setProperty("previewLabel", QStringLiteral("iTunes Artwork"));
     surface->setProperty("sourceKind", QStringLiteral("itunes"));
     QCOMPARE(compare->property("text").toString(), QStringLiteral("Show Current Album Art"));
-    QVERIFY(!checkedFill->isVisible());
-    QCOMPARE(borderColorOf(edge), colorOf(plot, "plotPlateEdge"));
+    QVERIFY(!compare->property("checked").toBool());
+    QTRY_VERIFY(!layoutPending(compare));
+    QCOMPARE(sceneRectOf(compare), atTheCurrentArt);
+    // Its caption whole in either.
+    QQuickItem *caption = itemNamed(compare, QStringLiteral("captionButtonCaption"));
+    QVERIFY(caption != nullptr);
+    QVERIFY(!caption->property("truncated").toBool());
+    QVERIFY(compare->width() >= compare->implicitWidth());
     surface->setProperty("sourceKind", QStringLiteral("folder"));
-    QQuickItem *gap = itemNamed(compare, QStringLiteral("albumArtDetailsButtonFocusGap"));
-    QVERIFY(gap != nullptr && gap->isVisible());
-    QCOMPARE(borderColorOf(gap), strip);
+    surface->setProperty("previewLabel", QStringLiteral("Current Album Art"));
+    QVERIFY(!caption->property("truncated").toBool());
+    QVERIFY(compare->width() >= compare->implicitWidth());
+    surface->setProperty("previewActive", false);
 }
 
 // Over the whole screen, the details' column is as wide as a preview's, so
@@ -5419,14 +5470,12 @@ void AlbumArtSmokeTest::albumArtWholeScreenDetailsFitTheirText() {
     const qreal buttonsRow = column->property("buttonsSideBySide").toReal();
     QVERIFY2(column->width() <= twoFifths, qPrintable(at));
 
-    // What it holds whole: each value's line from the column's left, the
-    // comparison's button (this one has it), and the path's longest folder
-    // with its slash, where its lines break.
+    // What it holds whole: each value's line from the column's left and
+    // the path's longest folder with its slash, where its lines break.
     const QRectF columnRect = sceneRectOf(column);
     qreal widest = 0;
-    QList<QQuickItem *> whole = visibleItemsNamed(column, QStringLiteral("albumArtInfoValue"));
-    whole.append(visibleItemsNamed(column, QStringLiteral("albumArtCompareButton")));
-    QCOMPARE(whole.size(), 5);
+    const QList<QQuickItem *> whole = visibleItemsNamed(column, QStringLiteral("albumArtInfoValue"));
+    QCOMPARE(whole.size(), 4);
     for (QQuickItem *item : whole) {
         widest = qMax(widest, sceneRectOf(item).left() - columnRect.left() + item->implicitWidth());
     }
@@ -5515,6 +5564,26 @@ void AlbumArtSmokeTest::albumArtCopyPathIsOnTheFoldersLineUnderClose() {
     // read as one column.
     QCOMPARE(colorOf(copy, "glyphColor"), colorOf(close, "glyphColor"));
     QCOMPARE(colorOf(copy, "glyphColor"), colorOf(ui.plot(), "plotText"));
+    // Close's size and its glyph's, the title strip's over the whole
+    // screen (its 16 px glyph beside the larger text there read as a stray
+    // mark), and Close's hover, so it reads as a button.
+    QCOMPARE(copy->width(), close->width());
+    QCOMPARE(copy->height(), close->height());
+    QQuickItem *copyGlyph = itemNamed(copy, QStringLiteral("viewerToolButtonIcon"));
+    QQuickItem *closeGlyph = itemNamed(close, QStringLiteral("viewerToolButtonIcon"));
+    QVERIFY(copyGlyph && closeGlyph);
+    QCOMPARE(copyGlyph->width(), closeGlyph->width());
+    QCOMPARE(colorOf(copy, "hoverColor"), colorOf(close, "hoverColor"));
+    // Above 22 px, with a larger font, the theme's glyphs are drawn at the
+    // button's size from the vector rather than snapped down to 22 or 32 px;
+    // at 16 and 22 px they stay on the theme's pixel grid.
+    for (QQuickItem *glyph : {copyGlyph, closeGlyph}) {
+        const bool snapped = glyph->width() <= 22;
+        QCOMPARE(glyph->property("roundToIconSize").toBool(), snapped);
+        if (!snapped) {
+            QTRY_COMPARE(glyph->property("paintedWidth").toReal(), glyph->width());
+        }
+    }
     QTRY_VERIFY2(qAbs(boxOf(copy).center().y() - boxOf(label).center().y()) <= 0.51, qPrintable(describe()));
     QVERIFY2(boxOf(label).right() < boxOf(copy).left(), qPrintable(describe()));
     QVERIFY2(boxOf(column).contains(boxOf(copy)), qPrintable(describe()));
