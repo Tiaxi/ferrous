@@ -1780,7 +1780,9 @@ void UiMainWindowTest::seekTimeStaysOverItsLine() {
             boxTop = box.top();
         }
         QVERIFY2(std::abs(box.top() - *boxTop) <= 0.5, qPrintable(where));
-        QVERIFY2(box.top() >= 0 && box.top() < band.top() && box.bottom() < bar.top(), qPrintable(where));
+        // 4 px under the window's top at least (centred on the menu row at
+        // 24 pt, it came within 1 px of it).
+        QVERIFY2(box.top() >= 4 - 0.5 && box.top() < band.top() && box.bottom() < bar.top(), qPrintable(where));
         QVERIFY2(!box.intersects(sceneRect(waveform)), qPrintable(where));
         QVERIFY2(box.left() >= 0.0 && box.right() <= windowWidth, qPrintable(where));
         if (backdrop->property("held").toBool()) {
@@ -1817,8 +1819,15 @@ void UiMainWindowTest::seekTimeStaysOverItsLine() {
     const QRectF box = sceneRect(tipBox);
     // Centred on the menu bar's row, its text on the titles' line (over
     // the rings, it sat 4 px under it at 10 pt and 2 px at 24 pt, as if a
-    // row of its own).
+    // row of its own), or, where centred it would come within 4 px of the
+    // window's top, 4 px under it, and lower than the titles' line by as
+    // much.
     {
+        const qreal centredTop = menuRow.top() + (menuRow.height() - box.height()) / 2;
+        const qreal pushedDown = std::max(0.0, 4 - centredTop);
+        QVERIFY2(std::abs(box.top() - std::max(centredTop, 4.0)) <= 0.5,
+                 qPrintable(QStringLiteral("the box %1, the menu row %2")
+                                .arg(describeRect(box), describeRect(menuRow))));
         QQuickItem *boxText = named(window, "seekDragTime");
         QQuickItem *firstTitle = nullptr;
         QVERIFY(QMetaObject::invokeMethod(menuBar, "itemAt", Q_RETURN_ARG(QQuickItem *, firstTitle), Q_ARG(int, 0)));
@@ -1827,7 +1836,7 @@ void UiMainWindowTest::seekTimeStaysOverItsLine() {
         QVERIFY(titleText != nullptr);
         const qreal boxLine = sceneRect(boxText).center().y();
         const qreal titleLine = sceneRect(titleText).center().y();
-        QVERIFY2(std::abs(boxLine - titleLine) <= 1.0,
+        QVERIFY2(std::abs(boxLine - titleLine - pushedDown) <= 1.0,
                  qPrintable(QStringLiteral("the box's text %1 on %2, the titles' %3 on %4")
                                 .arg(describeRect(sceneRect(boxText))).arg(boxLine)
                                 .arg(describeRect(sceneRect(titleText))).arg(titleLine)));

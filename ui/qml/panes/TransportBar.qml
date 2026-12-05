@@ -308,13 +308,18 @@ ToolBar {
     // the row's centre line, or, in the menu bar's row, higher where that
     // centres the box on the row, its text on the titles' line (over the
     // rings, it sat 4 px under their line at 10 pt and 2 px at 24 pt, as a
-    // row of its own).
+    // row of its own), but never nearer the window's top than
+    // laneWindowTopMargin: at 24 pt, where the box is all but the menu
+    // bar's height, centring it there left 1 px above it. laneGrowth keeps
+    // that place clear of the rings.
     readonly property real laneBottom: {
         const overTheRings = root.laneGrowth + root.rowHeight / 2 - root.laneClearance
         const onTheMenuRow = root.popupHeadroomAbove > 0
             ? root.laneGrowth - root.popupHeadroomAbove / 2 + root.laneBoxHeight / 2
             : overTheRings
-        return root.snapped(Math.min(overTheRings, onTheMenuRow))
+        const belowWindowTop = Math.ceil((root.laneWindowTopMargin + root.laneBoxHeight
+            - root.popupHeadroomAbove) * root.windowDevicePixelRatio) / root.windowDevicePixelRatio
+        return Math.max(belowWindowTop, root.snapped(Math.min(overTheRings, onTheMenuRow)))
     }
     // The y of `rowItem`, an item of the row or of a group in it, in the
     // transport's coordinates.
