@@ -678,9 +678,9 @@ void TransportStatusTest::drawsOffscreenUnlessAPlatformIsChosen() {
 }
 
 // The sizes of the design at 1×: a 48 px row, the band, which grows by
-// the lane of the transport's popups only where there is no menu bar's
-// row for them to borrow, as here, by what the lane needs beyond the room
-// over the row, and keeps the window's top 4 px clear of them, with no
+// the lane of the seek bar's time box only where there is no menu bar's
+// row for it to borrow, as here, by what the lane needs beyond the room
+// over the row, and keeps the window's top 4 px clear of it, with no
 // room under the row; 32 px buttons 4 px apart
 // from 12 px, the content's inset; the seek bar 16 px after Next; then on
 // one rhythm, between what is drawn: the time 16 px after the seek bar, as
@@ -1138,9 +1138,8 @@ void TransportStatusTest::transportToolTipsOpenUnderTheBand() {
 // The transport's tooltips pass along the row: with one shown, the next
 // control's opens at once, in its place, as the pointer goes on to it,
 // the seek bar's time box's too, while the last one still fades out (each
-// waited the style's delay, and the lane stood empty between them, the
-// menu's titles back over it). Once the lane is empty, the next one waits
-// the delay again.
+// waited the style's delay, and none showed between them). Once none is
+// left, the next one waits the delay again.
 void TransportStatusTest::transportToolTipsPassAlongTheRowAtOnce() {
     Harness harness;
     QVERIFY2(harness.load(), qPrintable(harness.error));
@@ -1181,9 +1180,9 @@ void TransportStatusTest::transportToolTipsPassAlongTheRowAtOnce() {
     QTest::mouseMove(harness.window, QPointF(bar.left() + 2, bar.center().y()).toPoint());
     QVERIFY(seekTip->property("visible").toBool());
 
-    // Off the transport, the lane empties; then the next one waits.
+    // Off the transport, the last one goes; then the next one waits.
     QTest::mouseMove(harness.window, QPointF(bar.center().x(), sceneRect(transport).bottom() + 60).toPoint());
-    QTRY_VERIFY(!transport->property("laneWarm").toBool());
+    QTRY_VERIFY(!transport->property("popupsWarm").toBool());
     timer.restart();
     QTest::mouseMove(harness.window, sceneCentre(buttons.at(2)));
     QTest::qWait(150);
@@ -1212,7 +1211,7 @@ void TransportStatusTest::transportToolTipsPassAlongTheRowAtOnce() {
     // One that the keyboard's focus shows, still waiting as the pointer
     // comes on to its control, opens at once then too: Play focused, from
     // Previous, across the gap, on to Play (it waited the rest of the
-    // delay, the lane empty).
+    // delay, with none shown).
     QObject *playTip = buttonToolTip(buttons.at(1));
     QTest::mouseMove(harness.window, sceneCentre(buttons.at(0)));
     buttons.at(1)->forceActiveFocus(Qt::TabFocusReason);
@@ -1229,7 +1228,7 @@ void TransportStatusTest::transportToolTipsPassAlongTheRowAtOnce() {
     // it is held down (the press opened it at once, then sent it out).
     harness.root->property("startButton").value<QQuickItem *>()->forceActiveFocus(Qt::TabFocusReason);
     QTest::mouseMove(harness.window, QPointF(bar.center().x(), sceneRect(transport).bottom() + 60).toPoint());
-    QTRY_VERIFY(!transport->property("laneWarm").toBool());
+    QTRY_VERIFY(!transport->property("popupsWarm").toBool());
     QObject *stopTip = buttonToolTip(buttons.at(2));
     QTest::mouseMove(harness.window, sceneCentre(buttons.at(2)));
     QTest::mousePress(harness.window, Qt::LeftButton, Qt::NoModifier, sceneCentre(buttons.at(2)));
