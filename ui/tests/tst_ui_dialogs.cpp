@@ -912,6 +912,7 @@ private slots:
     void editTagsTitleMeetsTheEdgeUnderAWideScrollBar();
     void editTagsShowsAChangedDiscBesideTheTitles_data();
     void editTagsShowsAChangedDiscBesideTheTitles();
+    void editTagsKeepsDiscInViewWhereTheRoomAllows();
     void editTagsDetailsHasAGlyphAsItsPeers_data();
     void editTagsDetailsHasAGlyphAsItsPeers();
     void editTagsDetailsFollowsItsFailure_data();
@@ -8769,7 +8770,7 @@ void UiDialogsTest::editTagsFileColumnsGiveWayBeforeTheTags() {
                     const qreal titleEnd =
                         sceneRect(named(tags, QStringLiteral("tagEditorColumn_title"))).left() + columnWidth(key);
                     const qreal disc = columnWidth(QStringLiteral("discNo"));
-                    QVERIFY2((titleEnd + disc == edge && columnWidth(key) >= 160) || titleEnd == edge,
+                    QVERIFY2((titleEnd + disc == edge && columnWidth(key) >= 128) || titleEnd == edge,
                              qPrintable(at + describeColumns()));
                     continue;
                 }
@@ -9205,6 +9206,7 @@ void UiDialogsTest::editTagsTitlesCanBeCheckedBeforeSaving_data() {
 // The new titles can be checked before Save writes them: where the table
 // scrolls sideways anyway, Title has all the room beside #, File Name and
 // Disc, to the view's edge (it stayed 190 px beside an unchanged Artist), or
+// beside # and File Name where that leaves it less than 128 px, or
 // about 160 px to scroll to where that room is less than its least, 100 px
 // scaled with the font. An unchanged cell that is cut gives its whole
 // value in its tooltip. An edit of no field moves a column:
@@ -9238,9 +9240,10 @@ void UiDialogsTest::editTagsTitlesCanBeCheckedBeforeSaving() {
                                 ->property("tableInset").toReal();
         const qreal left = table->width() - 2 * inset - column(QStringLiteral("trackNo"))->width()
             - column(QStringLiteral("fileName"))->width();
-        // Disc, beside it, keeps its room where Title still has its least.
+        // Disc, beside it, keeps its room where Title still has the 128 px
+        // it keeps beside Disc, scaled with the font.
         const qreal disc = column(QStringLiteral("discNo"))->width();
-        const qreal expected = left - disc >= 160 * scale ? left - disc
+        const qreal expected = left - disc >= 128 * scale ? left - disc
             : left < 100 * scale ? std::min(160 * scale, table->width() - 2 * inset) : left;
         QVERIFY2(std::abs(title->width() - expected) <= 1.5,
                  qPrintable(QStringLiteral("Title %1, expected %2, room left %3").arg(title->width()).arg(expected).arg(left)));
@@ -10884,22 +10887,47 @@ void UiDialogsTest::editTagsTitleMeetsTheEdgeUnderAWideScrollBar() {
 void UiDialogsTest::editTagsShowsAChangedDiscBesideTheTitles_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::addColumn<int>("width");
-    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
-    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
+    QTest::addColumn<QString>("screen");
+    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600 << QString();
+    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000 << QString();
+    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600 << QString();
+    QTest::newRow("24 pt, 1600 px, 2000 px screen") << 24.0 << 1600 << QStringLiteral("Review");
+    QTest::newRow("10 pt, 1600 px, 2000 px screen") << 10.0 << 1600 << QStringLiteral("Review");
 }
 
 // Disc follows Title, so a batch's new disc numbers are checked in the
 // view it opens with, beside the new titles, while # and File Name stay
 // pinned at the left (at 24 pt from a 1600 px window, Title took the view
-// to its edge and the changed Disc was past it). Title keeps at least its
-// least, 160 px scaled with the font.
+// to its edge and the changed Disc was past it, on the reviews' 2000 px
+// screen too). Title keeps at least 128 px, and File Name 120, scaled with
+// the font, and both wrap further; with less room, Title has it all.
 void UiDialogsTest::editTagsShowsAChangedDiscBesideTheTitles() {
     QFETCH(qreal, pointSize);
     QFETCH(int, width);
+    QFETCH(QString, screen);
     const ScopedNotoSans font(pointSize);
     DialogsWindow main(width, 1000);
     QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    if (!screen.isEmpty()) {
+        QScreen *on = nullptr;
+        for (QScreen *candidate : QGuiApplication::screens()) {
+            if (candidate->name() == screen) {
+                on = candidate;
+            }
+        }
+        if (on == nullptr) {
+            // main() adds it to the offscreen platform, which the tests run on.
+            QVERIFY(QGuiApplication::platformName() != QLatin1String("offscreen"));
+            QSKIP("needs the offscreen platform's review screen; see main()");
+        }
+        QObject *editor = object(main.window, QStringLiteral("tagEditorDialog"));
+        QVERIFY(editor != nullptr);
+        const qreal gridUnit = evaluate(editor, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
+        for (QQuickWindow *window : {main.window, windowOf(editor)}) {
+            window->setScreen(on);
+            window->setPosition(on->geometry().topLeft() + QPoint(qCeil(gridUnit), qCeil(gridUnit)));
+        }
+    }
     QQuickWindow *tags = openTagEditor(main, tagRowsOfTheBatch());
     QVERIFY(tags != nullptr);
     QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
@@ -10922,9 +10950,14 @@ void UiDialogsTest::editTagsShowsAChangedDiscBesideTheTitles() {
     QVERIFY(title != nullptr && disc != nullptr);
     const QString at = describeItem(title) + describeItem(disc) + describeItem(table);
     QVERIFY2(std::abs(sceneRect(disc).left() - sceneRect(title).right()) <= 1.0, qPrintable(at));
-    // Disc whole in the opening view, Title at its least or wider.
+    // Disc whole in the opening view, Title and File Name no narrower than
+    // they keep beside it.
+    const qreal scale = std::max(1.0, pointSize / 10);
+    QQuickItem *name = named(tags, QStringLiteral("tagEditorColumn_fileName"));
+    QVERIFY(name != nullptr);
     QVERIFY2(sceneRect(disc).right() <= sceneRect(table).right() + 0.5, qPrintable(at));
-    QVERIFY2(title->width() >= std::round(160 * std::max(1.0, pointSize / 10)) - 0.5, qPrintable(at));
+    QVERIFY2(title->width() >= std::round(128 * scale) - 0.5, qPrintable(at));
+    QVERIFY2(name->width() >= std::round(120 * scale) - 0.5, qPrintable(at + describeItem(name)));
     if (table->property("contentWidth").toReal() > table->width() + 0.5) {
         QVERIFY2(dialog->property("pinsColumns").toBool(), qPrintable(at));
     }
@@ -10939,6 +10972,61 @@ void UiDialogsTest::editTagsShowsAChangedDiscBesideTheTitles() {
         QVERIFY2(sceneRect(cell).right() <= sceneRect(table).right() + 0.5, qPrintable(describeItem(cell)));
     }
     QVERIFY(shown > 0);
+    QVERIFY(closeTagEditor(main));
+}
+
+// At 24 pt, at every width where the table scrolls with # and File Name
+// pinned, Disc is whole in the view beside Title wherever # and Disc leave
+// Title 128 px and File Name 120 px, scaled with the font (or File Name its
+// width, where that is less): Title gives way to that first, then File
+// Name. Where they don't, Title has the room to the view's edge.
+void UiDialogsTest::editTagsKeepsDiscInViewWhereTheRoomAllows() {
+    const ScopedNotoSans font(24);
+    DialogsWindow main(1600, 1000);
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheBatch());
+    QVERIFY(tags != nullptr);
+    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
+    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
+    QVERIFY(dialog != nullptr && table != nullptr);
+    const qreal scale = 2.4;
+    const qreal inset = dialog->property("tableInset").toReal();
+    const qreal titleFloor = std::round(128 * scale);
+    const qreal nameFloor = std::max(qreal(std::round(120 * scale)),
+                                     evaluate(dialog, QStringLiteral("columnNeed(tableColumns[1])")).toReal());
+    int besideDisc = 0;
+    int titleAlone = 0;
+    for (int width = 1400; width <= 1640; width += 10) {
+        tags->resize(width, tags->height());
+        QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
+        QTRY_VERIFY(!layoutPendingUnder(table));
+        if (!dialog->property("pinsColumns").toBool()) {
+            continue;
+        }
+        const auto widthOf = [&](const QString &key) {
+            return named(tags, QStringLiteral("tagEditorColumn_") + key)->width();
+        };
+        const qreal room = table->width() - 2 * inset;
+        const qreal number = widthOf(QStringLiteral("trackNo"));
+        const qreal name = widthOf(QStringLiteral("fileName"));
+        const qreal title = widthOf(QStringLiteral("title"));
+        const qreal disc = widthOf(QStringLiteral("discNo"));
+        const QString at = QStringLiteral("%1 px: room %2, # %3, File Name %4, Title %5, Disc %6")
+                               .arg(width).arg(room).arg(number).arg(name).arg(title).arg(disc);
+        if (number + name + title + disc <= room + 1) {
+            ++besideDisc;
+            QVERIFY2(title >= titleFloor - 0.5, qPrintable(at));
+            QVERIFY2(name >= nameFloor - 0.5 || name >= room, qPrintable(at));
+        } else {
+            ++titleAlone;
+            // Title to the view's edge, and no room for Disc at the floors.
+            QVERIFY2(std::abs(number + name + title - std::floor(room)) <= 1, qPrintable(at));
+            QVERIFY2(number + std::min(name, nameFloor) + titleFloor + disc > room, qPrintable(at));
+        }
+    }
+    // The sweep crosses from the one to the other.
+    QVERIFY(besideDisc > 0);
+    QVERIFY(titleAlone > 0);
     QVERIFY(closeTagEditor(main));
 }
 

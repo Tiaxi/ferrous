@@ -98,8 +98,9 @@ Components.DialogWindow {
     // that would be less than its `least`. Disc is beside it so that a
     // batch's new disc numbers are checked in the same view as its titles
     // (at 24 pt Title took the view to its edge, and a changed Disc was
-    // out of it); with too little room for both, Title has it all. A
-    // committed change is whole
+    // out of it): for that, Title gives way to what it keeps `leastBesideDisc`,
+    // and then File Name to what it does; with too little room for both,
+    // Title has it all. A committed change is whole
     // whatever its column's width: it wraps, and its row grows while that
     // column is in view. Where
     // the view is wider, Title, File Name and Folder, which `want` room,
@@ -119,8 +120,8 @@ Components.DialogWindow {
         // 12" showed only in the form, and the rows' new totals could not be
         // checked).
         { key: "trackNo", label: I18n.i18nc("@title:column track number", "Track"), width: 40, number: true, samples: ["000", root.numberWithTotal("00", "00")] },
-        { key: "fileName", label: I18n.i18nc("@title:column", "File Name"), width: 220, give: 1, least: 140, holds: 220, wants: 480, stretch: true, path: true },
-        { key: "title", label: I18n.i18nc("@title:column", "Title"), width: 190, give: 2, least: 160, holds: 160, wants: 400, wantsAtLeast: 240 },
+        { key: "fileName", label: I18n.i18nc("@title:column", "File Name"), width: 220, give: 1, least: 140, holds: 220, wants: 480, stretch: true, path: true, leastBesideDisc: 120 },
+        { key: "title", label: I18n.i18nc("@title:column", "Title"), width: 190, give: 2, least: 160, holds: 160, wants: 400, wantsAtLeast: 240, leastBesideDisc: 128 },
         { key: "discNo", label: I18n.i18nc("@title:column", "Disc"), width: 40, samples: ["00", root.numberWithTotal("0", "00")] },
         { key: "artist", label: I18n.i18nc("@title:column", "Artist"), width: 170, give: 2, least: 100, holds: 160, fit: true },
         { key: "album", label: I18n.i18nc("@title:column", "Album"), width: 170, give: 2, least: 100, holds: 160, fit: true },
@@ -383,14 +384,30 @@ Components.DialogWindow {
             if (pins) {
                 widths[name] = Math.min(widths[name], pinnedMost - widths[number])
             }
-            const pinned = pins ? widths[number] + widths[name] : 0
             const title = root.tableColumns.findIndex(function(column) { return column.key === "title" })
             const disc = root.tableColumns.findIndex(function(column) { return column.key === "discNo" })
-            const beside = Math.floor(room - widths[number] - widths[name])
             const titleLeast = root.uiPalette.scaledSize(root.tableColumns[title].least)
+            // Disc in view beside Title, as the window opens, whether it
+            // changes or not, so an edit moves no column: Title down to
+            // what it keeps beside Disc, then File Name down to what it
+            // does, or its header, both wrapping further (at 24 pt on a
+            // 2000 px screen, Title kept its least and the changed Disc
+            // was out of view). With less room still, Title has it all.
+            if (pins && room - widths[number] - widths[name] - widths[disc] < titleLeast) {
+                const titleBesideDisc = root.uiPalette.scaledSize(root.tableColumns[title].leastBesideDisc)
+                const nameBesideDisc = Math.max(root.columnNeed(root.tableColumns[name]),
+                    root.uiPalette.scaledSize(root.tableColumns[name].leastBesideDisc))
+                const short = Math.ceil(titleBesideDisc - (room - widths[number] - widths[name] - widths[disc]))
+                if (short > 0 && widths[name] - short >= nameBesideDisc) {
+                    widths[name] -= short
+                }
+            }
+            const pinned = pins ? widths[number] + widths[name] : 0
+            const beside = Math.floor(room - widths[number] - widths[name])
+            const titleBesideDisc = pins ? root.uiPalette.scaledSize(root.tableColumns[title].leastBesideDisc) : titleLeast
             widths[title] = !pins && beside < titleLeast
                 ? root.uiPalette.scaledSize(root.tableColumns[title].holds)
-                : beside - widths[disc] >= titleLeast ? beside - widths[disc] : beside
+                : beside - widths[disc] >= titleBesideDisc ? beside - widths[disc] : beside
             // Every other column whole, once scrolled to, in the view or
             // beside the pinned columns.
             root.tableColumns.forEach(function(column, i) {
