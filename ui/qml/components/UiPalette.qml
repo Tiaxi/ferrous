@@ -747,8 +747,14 @@ QtObject {
         // theme and all but vanished, H26).
         meterTick: root._drawnAt(root.text, ColorUtils.drawnOver(waveformColors.meterTrough, root.view), 4)
         // In the waveform's hue, as the rungs are, so the edge is the
-        // meter's and not the queue scrollbar's grey.
-        meterKeyline: root._drawnAt(root.paneWave, ColorUtils.drawnOver(waveformColors.meterTrough, root.view), 3)
+        // meter's and not the queue scrollbar's grey. In a light theme
+        // none, the view: there the blue line down the window's edge beside
+        // the plot's grey seam read as the queue scrollbar's groove
+        // continued, and the trough's step off the white view sets the
+        // column apart, inset in the view as above and below it.
+        meterKeyline: root.themeIsDark
+            ? root._drawnAt(root.paneWave, ColorUtils.drawnOver(waveformColors.meterTrough, root.view), 3)
+            : root.view
         // The view, and on it marks a step over the waveform's rest lines
         // (1.3:1), at 1.7:1 as the spectrogram's are: the marks are 3 px
         // ticks, which in the rest lines' colour all but vanished.
