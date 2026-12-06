@@ -6855,6 +6855,38 @@ void TransportInputSmokeTest::movedViewSaysSoInTheViewers() {
         }
     }
 
+    // At the default zoom, the notice alone: the divider after it 6 px
+    // from its text, as from the readout's, and 6 px before what follows
+    // (it was 10 px from the text, the notice's plate inset counted).
+    // In the window the whole track fits at the default zoom, and the view
+    // follows again.
+    waveform->setZoomLevel(1.0);
+    QTRY_VERIFY(!readout->isVisible());
+    QCOMPARE(notice->isVisible(), fullscreenMode == 1);
+    if (notice->isVisible()) {
+        QQuickItem *divider = itemNamed(controls, QStringLiteral("viewerControlsDivider"));
+        QQuickItem *text = itemNamed(notice, QStringLiteral("followNoticeText"));
+        QVERIFY(divider != nullptr && divider->isVisible() && text != nullptr);
+        // The text's drawn end, on the pixel grid the notice keeps.
+        const qreal textEnd = text->mapToScene(QPointF(text->property("leftPadding").toReal()
+                                                           + text->property("contentWidth").toReal(), 0)).x();
+        const qreal gap = sceneRectOf(divider).left() - textEnd;
+        QVERIFY2(gap >= 6.0 && gap < 7.0, qPrintable(QString::number(gap)));
+        QQuickItem *next = nullptr;
+        for (QQuickItem *button : itemsNamed(controls, QStringLiteral("spectrogramPopupModeButton0"))
+                 + itemsNamed(controls, QStringLiteral("spectrogramFullscreenCornerModeButton0"))
+                 + itemsNamed(controls, QStringLiteral("spectrogramStripModeButton0"))) {
+            if (button->isVisible()) {
+                next = button;
+            }
+        }
+        if (next != nullptr) {
+            QCOMPARE(sceneRectOf(next).left() - sceneRectOf(divider).right(), 6.0);
+        }
+    }
+    waveform->setZoomLevel(4.0);
+    QTRY_VERIFY(readout->isVisible());
+
     middleClickPlot(waveform, waveform->width() / 2);
     QVERIFY(waveform->property("autoscrolling").toBool());
     QVERIFY(!notice->isVisible());
@@ -7780,7 +7812,7 @@ void TransportInputSmokeTest::viewerToolbarIsOneVocabularyWindowedAndInTheStrip(
                     QVERIFY2(otherIcon->opacity() == 1.0,
                              qPrintable(QStringLiteral("%1: the other glyph at %2").arg(where).arg(otherIcon->opacity())));
 
-                    // Zoomed: the readout and Reset come first.
+                    // Zoomed: the readout and Reset come before the modes.
                     if (mode == 0) {
                         spectrogram->setProperty("_viewerZoomLevel", 2.0);
                     } else {
@@ -7810,9 +7842,8 @@ void TransportInputSmokeTest::viewerToolbarIsOneVocabularyWindowedAndInTheStrip(
                         if (closeShown) {
                             QQuickItem *issues = visibleItemNamed(host, QStringLiteral("viewerIssuesButton"));
                             QVERIFY2(issues != nullptr, qPrintable(where));
-                            QVERIFY2(sceneRectOf(reset).right() < sceneRectOf(issues).left()
-                                         && sceneRectOf(issues).right()
-                                             < sceneRectOf(buttonNamed(host, QStringLiteral("Spectrogram"))).left(),
+                            // First in the row, before the zoom.
+                            QVERIFY2(sceneRectOf(issues).right() < sceneRectOf(reset).left(),
                                      qPrintable(where + QStringLiteral(": the warning is out of order")));
                             // The negative as it reads on the plot, red on a
                             // dark plot in a light theme too.

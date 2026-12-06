@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick 2.15
+import QtQuick.Controls 2.15
 import FerrousUi 1.0
 import "." as Components
 
 // The controls of a viewer, as flat 24 px tool buttons (or a title strip's
 // size, `viewerButtonSize` with `viewerIconSize` glyphs) 4 px apart on the
-// window's colours, or with `plotColors` on the plot's: "Not following" while
-// the visualization's view is moved away from the playhead, a quiet zoom readout
-// and Reset's glyph while the view is zoomed, a button to Recent Issues while there
-// are new ones (the viewer covers the status bar), the viewer's own buttons
-// (declared inside, which take `plotColors` themselves) and Close.
+// window's colours, or with `plotColors` on the plot's: a button to Recent
+// Issues with their count while there are new ones (the viewer covers the
+// status bar), "Not following" while the visualization's view is moved away
+// from the playhead, a quiet zoom readout and Reset's glyph while the view
+// is zoomed, the viewer's own buttons (declared inside, which take
+// `plotColors` themselves) and Close.
 //
 // The items are placed by bindings rather than a Row: a positioner places
 // an item that has just appeared only when the window next draws, so the
@@ -82,80 +84,18 @@ Item {
                                    : viewerControlsRow.x + viewerControlsRow.implicitWidth
     implicitHeight: root.viewerButtonSize
 
-    // First, so that it grows the controls to the left.
-    Components.FollowNotice {
-        id: notice
-        objectName: "viewerFollowNotice"
-        x: 0
-        visible: root.noticeShown
-        height: root.viewerButtonSize
-        uiPalette: root.uiPalette
-        plotColors: root.plotColors
-        pointSize: root.readoutPointSize
-        shortcut: root.followShortcut
-        divided: root.readoutShown
-        inset: root._dividerInset
-    }
-
-    // Quiet: only while the view is zoomed. On the album art viewer's
-    // corner plate, 6 px in from its edge, as the plot's zoom readout is.
-    Components.ZoomReadout {
-        id: readout
-        objectName: "viewerZoomReadout"
-        // Its text 6 px from the notice's divider, as from a plate's edge.
-        x: root.noticeShown ? notice.implicitWidth + root.platePadding : 0
-        leftPadding: 6 - root.platePadding
-        visible: root.readoutShown
-        height: root.viewerButtonSize
-        uiPalette: root.uiPalette
-        plotColors: root.plotColors
-        zoomLevel: root.zoomLevel
-        pointSize: root.readoutPointSize
-        rightPadding: 0
-    }
-
-    // The plot's Reset Zoom (PlotZoomPlate), its glyph as far from the
-    // readout (as the word "Reset" in the strip, it was another control
-    // than the glyph in the window).
-    Components.ViewerToolButton {
-        id: resetButton
-        objectName: "viewerResetButton"
-        x: readout.x + (root.readoutShown ? readout.width + 2 : 0)
-        visible: root.resetShown
-        uiPalette: root.uiPalette
-        plotColors: root.plotColors
-        text: root.resetToolTip
-        icon.name: "zoom-original"
-        onClicked: root.resetView()
-    }
-
-    // Where the view's part, the notice and the zoom, ends, and what
-    // follows it starts.
-    readonly property real _zoomEnd: root.resetShown ? resetButton.x + resetButton.width
-        : root.readoutShown ? readout.x + readout.width
-        : notice.implicitWidth
-    readonly property bool _viewShown: root.readoutShown || root.noticeShown
-    readonly property bool _zoomDivided: root.dividers && root._viewShown
-    readonly property real _dividerInset: 6 - root.platePadding
-    readonly property real _afterZoom: !root._viewShown ? 0
-        : root._zoomDivided ? root._zoomEnd + 2 * root.dividerGap + 1
-        : root._zoomEnd + root.spacing
-
-    Rectangle {
-        objectName: "viewerControlsDivider"
-        visible: root._zoomDivided
-        x: root._zoomEnd + root.dividerGap
-        y: root._dividerInset
-        width: 1
-        height: Math.max(0, root.height - 2 * root._dividerInset)
-        color: root.plotColors ? root.plotColors.plotPlateEdge : root.uiPalette.seam
-    }
-
+    // First, while there are new issues, so it is never Close's neighbour
+    // (a red circled cross beside Close's cross read as a second way out),
+    // and set off from the rest by a divider.
     Components.ViewerToolButton {
         id: issuesButton
         objectName: "viewerIssuesButton"
-        x: root._afterZoom
+        x: 0
         visible: root.issuesShown
+        // Its count beside the glyph, as in the status bar it stands in
+        // for: a bare circled cross beside Close read as a second way out.
+        display: AbstractButton.TextBesideIcon
+        labelPointSize: root.readoutPointSize
         uiPalette: root.uiPalette
         plotColors: root.plotColors
         text: I18n.i18ncp("@action:button", "%1 new issue", "%1 new issues",
@@ -183,10 +123,101 @@ Item {
         onClicked: root.errorController.historyRequested()
     }
 
+    // Where what follows the issues' button starts: after its divider, or
+    // at the start without it.
+    readonly property bool _issuesDivided: root.issuesShown
+        && (root.closeShown || root._viewShown || root.viewerControlsShown)
+    readonly property real _afterIssues: !root.issuesShown ? 0
+        : root._issuesDivided ? issuesButton.width + 2 * root.dividerGap + 1
+        : issuesButton.width + root.spacing
+
+    Rectangle {
+        objectName: "viewerControlsIssuesDivider"
+        visible: root._issuesDivided
+        x: issuesButton.width + root.dividerGap
+        y: root._dividerInset
+        width: 1
+        height: Math.max(0, root.height - 2 * root._dividerInset)
+        color: root.plotColors ? root.plotColors.plotPlateEdge : root.uiPalette.seam
+    }
+
+    // Its text 6 px from the issues' divider, as from a plate's edge.
+    Components.FollowNotice {
+        id: notice
+        objectName: "viewerFollowNotice"
+        x: root.issuesShown ? root._afterIssues - root._dividerInset : 0
+        visible: root.noticeShown
+        height: root.viewerButtonSize
+        uiPalette: root.uiPalette
+        plotColors: root.plotColors
+        pointSize: root.readoutPointSize
+        shortcut: root.followShortcut
+        divided: root.readoutShown
+        inset: root._dividerInset
+    }
+
+    // Quiet: only while the view is zoomed. On the album art viewer's
+    // corner plate, 6 px in from its edge, as the plot's zoom readout is.
+    Components.ZoomReadout {
+        id: readout
+        objectName: "viewerZoomReadout"
+        // Its text 6 px from the notice's or the issues' divider, as from
+        // a plate's edge.
+        x: root.noticeShown ? notice.x + notice.implicitWidth + root.platePadding
+            : root.issuesShown ? root._afterIssues - root._dividerInset
+            : 0
+        leftPadding: 6 - root.platePadding
+        visible: root.readoutShown
+        height: root.viewerButtonSize
+        uiPalette: root.uiPalette
+        plotColors: root.plotColors
+        zoomLevel: root.zoomLevel
+        pointSize: root.readoutPointSize
+        rightPadding: 0
+    }
+
+    // The plot's Reset Zoom (PlotZoomPlate), its glyph as far from the
+    // readout (as the word "Reset" in the strip, it was another control
+    // than the glyph in the window).
+    Components.ViewerToolButton {
+        id: resetButton
+        objectName: "viewerResetButton"
+        x: readout.x + (root.readoutShown ? readout.width + 2 : 0)
+        visible: root.resetShown
+        uiPalette: root.uiPalette
+        plotColors: root.plotColors
+        text: root.resetToolTip
+        icon.name: "zoom-original"
+        onClicked: root.resetView()
+    }
+
+    // Where the view's part, the notice and the zoom, ends, and what
+    // follows it starts: the notice alone ends at its text, as the readout
+    // does (its inset for a plate's edge put the divider 4 px further off).
+    readonly property real _zoomEnd: root.resetShown ? resetButton.x + resetButton.width
+        : root.readoutShown ? readout.x + readout.width
+        : notice.x + notice.implicitWidth - notice.inset
+    readonly property bool _viewShown: root.readoutShown || root.noticeShown
+    readonly property bool _zoomDivided: root.dividers && root._viewShown
+    readonly property real _dividerInset: 6 - root.platePadding
+    readonly property real _afterZoom: !root._viewShown ? root._afterIssues
+        : root._zoomDivided ? root._zoomEnd + 2 * root.dividerGap + 1
+        : root._zoomEnd + root.spacing
+
+    Rectangle {
+        objectName: "viewerControlsDivider"
+        visible: root._zoomDivided
+        x: root._zoomEnd + root.dividerGap
+        y: root._dividerInset
+        width: 1
+        height: Math.max(0, root.height - 2 * root._dividerInset)
+        color: root.plotColors ? root.plotColors.plotPlateEdge : root.uiPalette.seam
+    }
+
     // The viewer's own button, such as the album art viewer's info toggle.
     Item {
         id: viewerControlsRow
-        x: issuesButton.x + (root.issuesShown ? issuesButton.width + root.spacing : 0)
+        x: root._afterZoom
         implicitWidth: childrenRect.width
         implicitHeight: root.viewerButtonSize
         width: implicitWidth
@@ -194,13 +225,10 @@ Item {
     }
 
     // What Close follows, and whether a divider sets it off: the viewer's
-    // own controls, where asked, or the issues' button next to it.
-    readonly property bool _issuesBesideClose: root.issuesShown && !root.viewerControlsShown
-    readonly property bool _closeDivided: root.closeShown
-        && (root.closeDivided && root.viewerControlsShown || root._issuesBesideClose)
-    readonly property real _beforeCloseEnd: root.viewerControlsShown
-        ? viewerControlsRow.x + viewerControlsRow.implicitWidth
-        : issuesButton.x + issuesButton.width
+    // own controls, where asked. Without them, Close follows the zoom's
+    // divider or the issues', or starts the row.
+    readonly property bool _closeDivided: root.closeShown && root.closeDivided && root.viewerControlsShown
+    readonly property real _beforeCloseEnd: viewerControlsRow.x + viewerControlsRow.implicitWidth
 
     Rectangle {
         objectName: "viewerControlsCloseDivider"
