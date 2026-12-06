@@ -1188,6 +1188,8 @@ private slots:
     void viewerControlsFadeWithTheStrip();
     void viewerControlsFadeWithTheStrip_data();
     void viewerPlatesAndGlyphsRevealOnOneLevel();
+    void viewerLaneHeadsKeepMuteAndSoloOnTheirBacking_data();
+    void viewerLaneHeadsKeepMuteAndSoloOnTheirBacking();
     void windowedViewerOpensOverThePanesLastFrame();
     void windowedViewerRevealsTheSpectrogramAtItsSize();
     void viewerTakesTheVisualizationWholeIntoEitherWindow();
@@ -6578,7 +6580,8 @@ void UiMotionTest::viewerControlsFadeWithTheStrip_data() {
 // The viewer's controls hide and show together (not the strip fading as the
 // corner controls cut): the title strip over the whole screen, the corner
 // plate in the window, the mode switch and the lanes' Mute and Solo all fade
-// on one curve, at the same opacity in every frame, shown at once for the key
+// on one curve, in step in every frame (Mute and Solo beside a label that
+// stays on the fade's first half, before their backing goes), shown at once for the key
 // that wakes them and hidden only once faded out. The plots' crosshair and
 // its readouts fade with them too, not going at once. All of them take the
 // auto-hide's one level as their opacity, and the pointer hides once it is 0,
@@ -6670,7 +6673,16 @@ void UiMotionTest::viewerControlsFadeWithTheStrip() {
                 .arg(controls->opacity()).arg(controls->isVisible());
         }
         for (QQuickItem *follower : followers) {
-            if (std::abs(follower->opacity() - controls->opacity()) > 1e-9
+            // A lane's Mute and Solo where its label stays fade over the
+            // first half of the fade out, on their whole backing, which goes
+            // back to the label over its second half; see
+            // viewerLaneHeadsKeepMuteAndSoloOnTheirBacking.
+            QQuickItem *head = follower->parentItem();
+            const bool labelStays = head != nullptr && head->property("labelFadesWithControls").isValid()
+                && !head->property("labelFadesWithControls").toBool();
+            const double expected = labelStays ? std::clamp(2 * controls->opacity() - 1, 0.0, 1.0)
+                                               : controls->opacity();
+            if (std::abs(follower->opacity() - expected) > 1e-9
                 || follower->isVisible() != controls->isVisible()) {
                 return QStringLiteral("%1 at %2 (%3), the controls at %4 (%5)")
                     .arg(follower->objectName()).arg(follower->opacity()).arg(follower->isVisible())
@@ -6757,8 +6769,10 @@ double drawnOpacity(const QQuickItem *item) {
 // the lanes' M and S): with the pointer moving on a lane, the title strip or
 // the corner plate, the mode switch and the lane's Mute and Solo, each
 // plate's fill and each button's glyph, are at the auto-hide's one level in
-// every frame, from hidden to shown. The lanes' buttons show on the pointer
-// (the default), not always.
+// every frame, from hidden to shown. A lane whose label stays as they hide
+// takes that level in two parts (PlotLaneHead): its backing grows back from
+// the chip over the first half, and its M and S fade in over the second.
+// The lanes' buttons show on the pointer (the default), not always.
 void UiMotionTest::viewerPlatesAndGlyphsRevealOnOneLevel() {
     QFETCH(bool, wholeScreen);
     Motion ui;
@@ -6843,20 +6857,27 @@ void UiMotionTest::viewerPlatesAndGlyphsRevealOnOneLevel() {
     // controls' level rather than fading out over it.
     QQuickItem *laneHead = laneButtons->parentItem();
     QVERIFY(laneHead != nullptr && laneHead->objectName() == QStringLiteral("plotLaneHead"));
+    const bool labelStays = !laneHead->property("labelFadesWithControls").toBool();
     const auto apart = [&]() -> QString {
-        const double level = autoHide->property("level").toDouble() * popupOpacity;
+        const double controlsLevel = autoHide->property("level").toDouble();
+        const double level = controlsLevel * popupOpacity;
         for (const auto &[what, item] : drawn) {
             const double opacity = drawnOpacity(item);
-            if (std::abs(opacity - level) > 1e-9) {
+            // Where the label stays, M and S on the fade's second half.
+            const double expected = labelStays && what == QStringLiteral("the lane's M")
+                ? std::clamp(2 * controlsLevel - 1, 0.0, 1.0) * popupOpacity : level;
+            if (std::abs(opacity - expected) > 1e-9) {
                 return QStringLiteral("%1 at %2, the level at %3").arg(what).arg(opacity).arg(level);
             }
         }
         // Under the strip, where the label fades with the controls too,
-        // it fades with them at the plate's size.
-        const double plate = laneHead->property("labelFadesWithControls").toBool()
+        // it fades with them at the plate's size; where the label stays,
+        // the backing grows from the chip on the fade's first half.
+        const double plate = !labelStays
             ? drawnOpacity(itemNamed(laneHead, QStringLiteral("plotLaneBackingFill")))
             : laneHead->property("plateProgress").toDouble() * drawnOpacity(laneHead);
-        if (std::abs(plate - level) > 1e-9) {
+        const double expectedPlate = labelStays ? std::min(1.0, 2 * controlsLevel) * popupOpacity : level;
+        if (std::abs(plate - expectedPlate) > 1e-9) {
             return QStringLiteral("the lane's plate at %1, the level at %2").arg(plate).arg(level);
         }
         return {};
@@ -6934,6 +6955,165 @@ void UiMotionTest::viewerPlatesAndGlyphsRevealOnOneLevel() {
     QCOMPARE(laneButtons->property("revealLevel").toDouble(), 1.0);
     QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("the pointer arrived: ") + failure));
     connection.stop();
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+    QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+}
+
+void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking_data() {
+    QTest::addColumn<bool>("wholeScreen");
+    QTest::newRow("whole screen") << true;
+    QTest::newRow("in the window") << false;
+}
+
+// As a viewer's controls hide with the pointer resting on a lane, every lane
+// head whose label stays, the one under the pointer among them, fades its
+// Mute and Solo out on its whole plate first and only then takes its backing
+// back to the label's chip, on the controls' one fade: at no step of the
+// fade is M or S drawn past the backing's edge (on one level, the backing
+// passed S while S was a third there, and S stood bare on the plot for some
+// 80 ms), and each such head is at the same point of the fade as the
+// others. Coming back, the backing grows first and M and S fade in on it.
+// On the test's own animation time, step by step.
+void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking() {
+    QFETCH(bool, wholeScreen);
+    Motion ui;
+    QVERIFY(ui.loaded());
+    const auto [window, bridge, panel, handover, units] = ui.parts();
+    // The controls' fades as the app has them.
+    units->setShortDuration(100);
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *autoHide = window->findChild<QObject *>(QStringLiteral("spectrogramFullscreenControlsAutoHide"));
+    QQuickItem *spectrogram = named(window, "mainSpectrogramSurface");
+    QVERIFY(viewer && autoHide && spectrogram);
+    bridge->setProperty("viewerFullscreenMode", wholeScreen ? 1 : 0);
+    bridge->setProperty("spectrogramViewMode", 1);
+    bridge->setProperty("channelButtonsVisibility", 1);
+    bridge->setProperty("currentTrackChannels", 2);
+    playQueueRow(bridge, 0, QStringLiteral("Paused"));
+    QVERIFY(QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady", Q_ARG(int, 2),
+                                      Q_ARG(bool, true)));
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QTRY_VERIFY(viewer->property("spectrogramViewerOpen").toBool());
+    QQuickWindow *host = window;
+    if (wholeScreen) {
+        QTRY_VERIFY(spectrogram->window() != nullptr && spectrogram->window() != window);
+        host = spectrogram->window();
+        QVERIFY(QTest::qWaitForWindowExposed(host));
+    } else {
+        QObject *popup = window->findChild<QObject *>(QStringLiteral("spectrogramViewerPopup"));
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QTRY_COMPARE(popup->property("opacity").toDouble(), 1.0);
+    }
+    QTRY_VERIFY(spectrogram->window() == host);
+    QList<QQuickItem *> heads;
+    QTRY_COMPARE((heads = itemsNamed(host->contentItem(), QStringLiteral("plotLaneHead"))).size(), 2);
+    // The pointer resting on the second lane, away from every control.
+    const QPoint onLane(host->width() / 2, host->height() * 3 / 4);
+    QTest::mouseMove(host, onLane - QPoint(3, 0));
+    QTest::mouseMove(host, onLane);
+    QTRY_COMPARE(autoHide->property("level").toDouble(), 1.0);
+    QTRY_VERIFY(heads[1]->property("laneHovered").toBool());
+
+    // The heads whose labels stay as the controls hide: both in the window,
+    // the second one under the strip over the whole screen.
+    struct Head {
+        QQuickItem *head;
+        QQuickItem *backing;
+        QList<QQuickItem *> buttons;
+    };
+    QList<Head> staying;
+    for (QQuickItem *head : heads) {
+        if (head->property("labelFadesWithControls").toBool()) {
+            continue;
+        }
+        Head each{head, itemNamed(head, QStringLiteral("plotLaneBackingFill")),
+                  {itemNamed(head, QStringLiteral("plotLaneMuteButton")),
+                   itemNamed(head, QStringLiteral("plotLaneSoloButton"))}};
+        QVERIFY(each.backing != nullptr && each.buttons[0] != nullptr && each.buttons[1] != nullptr);
+        staying.push_back(each);
+    }
+    QCOMPARE(staying.size(), wholeScreen ? 1 : 2);
+    QVERIFY(staying.last().head == heads[1]);
+    for (const Head &each : staying) {
+        QTRY_COMPARE(each.head->property("plateProgress").toDouble(), 1.0);
+    }
+
+    // Where a step went wrong, or "".
+    const auto apart = [&](const QString &when) -> QString {
+        const double level = autoHide->property("level").toDouble();
+        for (const Head &each : staying) {
+            const QRectF backing = sceneRect(each.backing);
+            for (QQuickItem *button : each.buttons) {
+                QQuickItem *glyph = itemNamed(button, QStringLiteral("plotToolButtonGlyph"));
+                const double shown = drawnOpacity(glyph);
+                if (shown > 0.0 && sceneRect(button).right() > backing.right() + 1e-6) {
+                    return QStringLiteral("%1, level %2: %3 at %4 past the backing's edge, %5 > %6")
+                        .arg(when).arg(level).arg(button->objectName()).arg(shown)
+                        .arg(sceneRect(button).right()).arg(backing.right());
+                }
+                // M and S on the fade's second half, whole on the plate.
+                const double expected = std::clamp(2 * level - 1, 0.0, 1.0);
+                if (std::abs(shown / std::max(1e-9, drawnOpacity(each.head)) - expected) > 1e-9) {
+                    return QStringLiteral("%1, level %2: %3 at %4, not %5")
+                        .arg(when).arg(level).arg(button->objectName()).arg(shown).arg(expected);
+                }
+            }
+            // The backing on the fade's first half, the same in every head.
+            const double progress = each.head->property("plateProgress").toDouble();
+            if (std::abs(progress - std::min(1.0, 2 * level)) > 1e-9) {
+                return QStringLiteral("%1, level %2: the plate at %3").arg(when).arg(level).arg(progress);
+            }
+        }
+        return {};
+    };
+    QVERIFY2(apart(QStringLiteral("shown")).isEmpty(), qPrintable(apart(QStringLiteral("shown"))));
+
+    int fading = 0;
+    double narrowest = 1.0;
+    {
+        SteppedAnimationDriver driver;
+        // Hiding. The hide's timer runs on the animation time too.
+        autoHide->setProperty("hideDelay", 1);
+        for (int wait = 0; wait < 100 && autoHide->property("controlsVisible").toBool(); ++wait) {
+            static_cast<void>(driver.step(1));
+            QCoreApplication::processEvents();
+        }
+        QVERIFY(!autoHide->property("controlsVisible").toBool());
+        for (int step = 0; step < 60 && autoHide->property("level").toDouble() > 0.0; ++step) {
+            static_cast<void>(driver.step(10));
+            const double level = autoHide->property("level").toDouble();
+            if (level > 0.0 && level < 1.0) {
+                ++fading;
+            }
+            narrowest = std::min(narrowest, staying.last().head->property("plateProgress").toDouble());
+            const QString failure = apart(QStringLiteral("hiding, step %1").arg(step));
+            QVERIFY2(failure.isEmpty(), qPrintable(failure));
+        }
+        QCOMPARE(autoHide->property("level").toDouble(), 0.0);
+        QVERIFY2(fading >= 10, qPrintable(QString::number(fading)));
+        // Back at the chip.
+        QCOMPARE(narrowest, 0.0);
+        for (const Head &each : staying) {
+            QCOMPARE(sceneRect(each.backing).width(), each.head->property("labelWidth").toDouble());
+        }
+
+        // Coming back: the backing first, then M and S on it. A new delay
+        // shows them, and keeps them.
+        autoHide->setProperty("hideDelay", 600000);
+        QVERIFY(autoHide->property("controlsVisible").toBool());
+        fading = 0;
+        for (int step = 0; step < 60 && autoHide->property("level").toDouble() < 1.0; ++step) {
+            static_cast<void>(driver.step(10));
+            const double level = autoHide->property("level").toDouble();
+            if (level > 0.0 && level < 1.0) {
+                ++fading;
+            }
+            const QString failure = apart(QStringLiteral("showing, step %1").arg(step));
+            QVERIFY2(failure.isEmpty(), qPrintable(failure));
+        }
+        QCOMPARE(autoHide->property("level").toDouble(), 1.0);
+        QVERIFY2(fading >= 3, qPrintable(QString::number(fading)));
+    }
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
 }

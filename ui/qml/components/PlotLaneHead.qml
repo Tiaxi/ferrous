@@ -181,13 +181,25 @@ Item {
     width: implicitWidth
     height: implicitHeight
 
+    // Where the label stays as a viewer's controls fade, the fade is in two
+    // parts, so Mute and Solo are never bare on the plot: they fade over its
+    // first half on the whole plate, and the backing goes back to the chip
+    // over its second, once they are gone; coming back, the backing grows
+    // first and they fade in on it. (On one level, the backing passed S
+    // while S was still a third there, and S stood on the plot for some
+    // 80 ms.) Where the label fades with the controls, the plate and its
+    // buttons fade as one at the plate's size.
+    readonly property real buttonsFadeLevel: root.labelFadesWithControls ? root.controlsLevel
+        : Math.max(0, Math.min(1, 2 * root.controlsLevel - 1))
+    readonly property real backingFadeLevel: root.labelFadesWithControls ? root.controlsLevel
+        : Math.min(1, 2 * root.controlsLevel)
     // How far the backing has grown from the chip's place to the plate's:
     // with the plate's reveal, and where the label stays as the plate fades
-    // with a viewer's controls, with that fade too, so that it goes back to
-    // the chip. Where the label fades with the controls as the plate does,
-    // the backing fades with them at the plate's size instead.
+    // with a viewer's controls, with that fade's second part too, so that it
+    // goes back to the chip. Where the label fades with the controls as the
+    // plate does, the backing fades with them at the plate's size instead.
     readonly property real plateProgress: !buttons.visible ? 0
-        : root.labelFadesWithControls ? buttons.revealLevel : buttons.opacity
+        : root.labelFadesWithControls ? buttons.revealLevel : buttons.revealLevel * root.backingFadeLevel
     readonly property real backingOpacity: root.shownFillLevel
         * (labelPlate.opacity + ((root.labelFadesWithControls ? buttons.fadeLevel : 1) - labelPlate.opacity)
            * root.plateProgress)
@@ -263,7 +275,7 @@ Item {
         uiPalette: root.uiPalette
         visible: root.buttonsVisibility !== 0 && (root.controlsShown || root.controlsLevel > 0)
         revealed: root.buttonsRevealed
-        fadeLevel: root.controlsLevel
+        fadeLevel: root.buttonsFadeLevel
         // On the head's backing, with no fill or edge of its own.
         bare: true
         Accessible.name: I18n.i18nc("@label %1 is a channel", "Channel %1", root.label)
