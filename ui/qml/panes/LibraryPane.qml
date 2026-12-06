@@ -793,28 +793,32 @@ Rectangle {
                                 // size: its stroke's middle from (5.35,
                                 // 2.35) to the tip at (11, 8) and back to
                                 // (5.35, 13.65), turned to point down or
-                                // left as Breeze's other arrows are.
-                                Shape {
-                                    id: drawnChevron
-                                    objectName: "libraryRowChevronDrawn"
-                                    readonly property real unit: width / 16
+                                // left as Breeze's other arrows are. Made
+                                // only where it shows.
+                                Loader {
                                     anchors.fill: parent
-                                    visible: root.chevronDrawn
-                                    rotation: expanderIcon.source === "arrow-down" ? 90
-                                        : expanderIcon.source === "arrow-left" ? 180 : 0
-                                    preferredRendererType: Shape.CurveRenderer
-                                    antialiasing: true
+                                    active: root.chevronDrawn && libraryRow.hasChildren
 
-                                    ShapePath {
-                                        strokeColor: expanderIcon.color
-                                        strokeWidth: root.chevronStroke
-                                        fillColor: "transparent"
-                                        capStyle: ShapePath.FlatCap
-                                        joinStyle: ShapePath.MiterJoin
-                                        startX: 5.35 * drawnChevron.unit
-                                        startY: 2.35 * drawnChevron.unit
-                                        PathLine { x: 11 * drawnChevron.unit; y: 8 * drawnChevron.unit }
-                                        PathLine { x: 5.35 * drawnChevron.unit; y: 13.65 * drawnChevron.unit }
+                                    sourceComponent: Shape {
+                                        id: drawnChevron
+                                        objectName: "libraryRowChevronDrawn"
+                                        readonly property real unit: width / 16
+                                        rotation: expanderIcon.source === "arrow-down" ? 90
+                                            : expanderIcon.source === "arrow-left" ? 180 : 0
+                                        preferredRendererType: Shape.CurveRenderer
+                                        antialiasing: true
+
+                                        ShapePath {
+                                            strokeColor: expanderIcon.color
+                                            strokeWidth: root.chevronStroke
+                                            fillColor: "transparent"
+                                            capStyle: ShapePath.FlatCap
+                                            joinStyle: ShapePath.MiterJoin
+                                            startX: 5.35 * drawnChevron.unit
+                                            startY: 2.35 * drawnChevron.unit
+                                            PathLine { x: 11 * drawnChevron.unit; y: 8 * drawnChevron.unit }
+                                            PathLine { x: 5.35 * drawnChevron.unit; y: 13.65 * drawnChevron.unit }
+                                        }
                                     }
                                 }
                             }

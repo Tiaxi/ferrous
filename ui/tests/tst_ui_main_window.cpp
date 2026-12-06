@@ -6941,18 +6941,22 @@ void UiMainWindowTest::libraryChevronsGrowWithTheFont() {
     for (QQuickItem *row : {artist, album}) {
         QQuickItem *chevron = itemNamed(row, QStringLiteral("libraryRowChevron"));
         QQuickItem *icon = itemNamed(row, QStringLiteral("libraryRowChevronIcon"));
-        QQuickItem *shape = itemNamed(row, QStringLiteral("libraryRowChevronDrawn"));
-        QVERIFY(shown(chevron) && icon && shape);
+        QVERIFY(shown(chevron) && icon);
         QCOMPARE(chevron->size(), QSizeF(column, column));
         QCOMPARE(icon->isVisible(), !drawn);
-        QCOMPARE(shape->isVisible(), drawn);
-        // At the default font, Breeze's own arrow at its own size.
-        if (!drawn) {
+        // The drawn arrow is made only where it shows.
+        QTRY_COMPARE(itemNamed(row, QStringLiteral("libraryRowChevronDrawn")) != nullptr, drawn);
+        if (drawn) {
+            QQuickItem *shape = itemNamed(row, QStringLiteral("libraryRowChevronDrawn"));
+            QVERIFY(shown(shape));
+            QCOMPARE(sceneRect(shape), sceneRect(chevron));
+            // Expanded, it points down, as Breeze's arrow-down.
+            QCOMPARE(shape->rotation(), 90.0);
+        } else {
+            // At the default font, Breeze's own arrow at its own size.
             QVERIFY(icon->property("roundToIconSize").toBool());
             QCOMPARE(icon->property("source").toString(), QStringLiteral("arrow-down"));
         }
-        // Expanded, it points down, as Breeze's arrow-down.
-        QCOMPARE(shape->rotation(), 90.0);
         QCOMPARE(xIn(row, "libraryRowChevron"), row->property("chevronX").toReal());
         QVERIFY(std::abs(chevron->mapToItem(row, QPointF(0, column / 2)).y() - row->height() / 2) <= 0.5);
     }
@@ -6971,7 +6975,8 @@ void UiMainWindowTest::libraryChevronsGrowWithTheFont() {
     QTRY_VERIFY((artist = libraryRow(window, QStringLiteral("artist"))) != nullptr
                 && itemNamed(artist, QStringLiteral("libraryRowChevron"))->property("source").toString()
                     == QStringLiteral("arrow-right"));
-    QCOMPARE(itemNamed(artist, QStringLiteral("libraryRowChevronDrawn"))->rotation(), 0.0);
+    if (drawn)
+        QCOMPARE(itemNamed(artist, QStringLiteral("libraryRowChevronDrawn"))->rotation(), 0.0);
     const QColor ink(colorOf(itemNamed(artist, QStringLiteral("libraryRowChevron"))));
     struct Ink {
         QRectF box;
