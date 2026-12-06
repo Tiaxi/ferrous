@@ -1811,19 +1811,27 @@ void TransportStatusTest::seekHoverDrawsALineAndANativeToolTip() {
     QVERIFY2(std::abs(tipRect.center().x() - nearHead.x()) <= 1.0, qPrintable(describeRect(tipRect)));
     QVERIFY(!tipRect.intersects(head));
 
-    // At either end of the bar, within it.
+    // At either end of the bar, still centred on its line, past the bar's
+    // end: the lane is the menu bar's whole row, and only the window's
+    // sides, 4 px in, stop the box (kept within the bar, it stood up to half
+    // its width off its line there, 19 px at 24 pt).
+    QCOMPARE(tip->property("leftMargin").toReal(), 4.0);
+    QCOMPARE(tip->property("rightMargin").toReal(), 4.0);
     const QPointF atStart(bar.left() + 3, bar.center().y());
     QTest::mouseMove(harness.window, atStart.toPoint());
     QTRY_COMPARE(sceneRect(hoverLine).left(), atStart.x());
     tipRect = sceneRect(tipBox);
     expectAbove(tipRect);
-    QCOMPARE(tipRect.left(), bar.left());
+    QVERIFY2(std::abs(tipRect.center().x() - atStart.x()) <= 1.0, qPrintable(describeRect(tipRect)));
+    QVERIFY2(tipRect.left() < bar.left() && tipRect.left() >= 4, qPrintable(describeRect(tipRect)));
     const QPointF atEnd(bar.right() - 2, bar.center().y());
     QTest::mouseMove(harness.window, atEnd.toPoint());
     QTRY_COMPARE(sceneRect(hoverLine).left(), atEnd.x());
     tipRect = sceneRect(tipBox);
     expectAbove(tipRect);
-    QCOMPARE(tipRect.right(), bar.right());
+    QVERIFY2(std::abs(tipRect.center().x() - atEnd.x()) <= 1.0, qPrintable(describeRect(tipRect)));
+    QVERIFY2(tipRect.right() > bar.right() && tipRect.right() <= harness.window->width() - 4,
+             qPrintable(describeRect(tipRect)));
     // Nothing else moves it: a little way in from the start, it is centred
     // on its line again (a menu bar's titles kept it right of them, up to
     // 350 px from its line).

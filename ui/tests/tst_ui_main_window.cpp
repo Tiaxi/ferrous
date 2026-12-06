@@ -1620,7 +1620,7 @@ void UiMainWindowTest::seekTimeStaysOverItsLine_data() {
 
 // The seek bar's time has one place: a lane over the bar, in the menu
 // bar's row, borrowed while the box is open, centred on the line it reads,
-// wherever the pointer is on the bar, and within the bar at either end. It
+// wherever the pointer is on the bar, its ends included, in the window. It
 // covers none of the waveform, nothing of the now-playing card or the
 // queue's header (it flipped under the bar near the start, ~54 px down and
 // over the now-playing title at 24 pt), is centred on the menu bar's row,
@@ -1813,10 +1813,11 @@ void UiMainWindowTest::seekTimeStaysOverItsLine() {
         }
         QVERIFY2(!box.intersects(card), qPrintable(where + QStringLiteral(", the card ") + describeRect(card)));
         QVERIFY2(!box.intersects(header), qPrintable(where));
-        // Centred on its line, or, where that would hang past the bar's
-        // end, flush with that end and still over the line.
+        // Centred on its line at either end of the bar too, the menu bar's
+        // whole row its lane, kept 4 px inside the window (kept within the
+        // bar, it stood up to 19 px off its line near an end at 24 pt).
         const qreal half = box.width() / 2;
-        const qreal placedLeft = std::clamp(at.x() - half, bar.left(), bar.right() - box.width());
+        const qreal placedLeft = std::clamp(at.x() - half, 4.0, windowWidth - 4.0 - box.width());
         QVERIFY2(std::abs(box.left() - placedLeft) <= 0.5, qPrintable(where));
         QVERIFY2(box.left() <= at.x() && box.right() >= at.x(), qPrintable(where));
     }

@@ -260,8 +260,9 @@ ToolBar {
     // the lane a third taller.
     readonly property real laneToolTipPadding: 2
     readonly property real laneBoxHeight: seekTimeBox.implicitHeight
-    // Between a box in the lane and the window's top edge.
+    // Between a box in the lane and the window's top edge, and its sides.
     readonly property int laneWindowTopMargin: 4
+    readonly property int laneWindowSideMargin: 4
     // The room above the band that the lane borrows: the menu bar's row,
     // while the window shows one.
     readonly property var windowMenuBar: ApplicationWindow.menuBar
@@ -1673,11 +1674,17 @@ ToolBar {
                         : seekSlider.pointerOnBar ? seekSlider.hoverX : seekTimeBox.anchorX
                     restoreMode: Binding.RestoreNone
                 }
-                // Centred on the line, within the bar at either end.
+                // Centred on the line at every point of the bar, its ends
+                // included: the lane is the menu bar's whole row, and the
+                // popup's margins keep it laneWindowSideMargin inside the
+                // window. (Kept within the bar, near either end it stood
+                // up to half its width off its line, 19 px at 24 pt.) The
+                // menu titles' proximity rule reads where it ends up.
                 readonly property real centredX: anchorX - width / 2
-                readonly property real placedX: root.snapped(Math.max(0,
-                    Math.min(seekSlider.width - width, centredX)))
+                readonly property real placedX: root.snapped(centredX)
                 x: placedX
+                leftMargin: root.laneWindowSideMargin
+                rightMargin: root.laneWindowSideMargin
                 // At the lane's bottom, clear of the bar's focus ring, at
                 // every point of the bar, over the menu's titles there:
                 // there is no other place to jump to (near the titles it
