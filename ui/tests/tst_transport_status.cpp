@@ -663,6 +663,8 @@ private slots:
     void issuesButtonShowsNewSeenAndOpen();
     void issuesGlyphTakesTheMostSevereNewIssue_data();
     void issuesGlyphTakesTheMostSevereNewIssue();
+    void newIssuesStandOnAQuietPlate_data();
+    void newIssuesStandOnAQuietPlate();
     void statusItemsShareOneToolTipLineAndTheScanIsOneUnit_data();
     void statusItemsShareOneToolTipLineAndTheScanIsOneUnit();
     void statusGroupsAfterTheScanKeepTheBarsRhythm_data();
@@ -2799,10 +2801,11 @@ void TransportStatusTest::seekEndsEarlyMarkIsItsIssuesWarning_data() {
 // One issue has one severity wherever it shows. A file that ends early is
 // a playback warning (file_ends_early in src/frontend_bridge/events.rs):
 // the seek bar's mark at the cut is the warning's triangle in the
-// secondary colour, as the status bar shows that issue while it is new.
-// The mark was red, an error's colour, beside the status bar's grey
-// triangle for the same issue. A new error elsewhere turns the status bar
-// red but leaves the mark a warning: it follows its own issue.
+// secondary colour, the status bar's new issue the same triangle, neutral
+// too, in the text colour of the words beside it, which open it. The mark
+// was red, an error's colour, beside the status bar's grey triangle for
+// the same issue. A new error elsewhere turns the status bar red but
+// leaves the mark a warning: it follows its own issue.
 void TransportStatusTest::seekEndsEarlyMarkIsItsIssuesWarning() {
     QFETCH(bool, dark);
     QFETCH(qreal, pointSize);
@@ -2824,8 +2827,8 @@ void TransportStatusTest::seekEndsEarlyMarkIsItsIssuesWarning() {
     const QColor markColor = markGlyph->property("color").value<QColor>();
     QVERIFY2(markSource.endsWith(QStringLiteral("status-warning.svg")), qPrintable(markSource));
     QCOMPARE(markSource, statusGlyph->property("source").toString());
-    QVERIFY2(sameColor(markColor, statusGlyph->property("color").value<QColor>()), qPrintable(markColor.name()));
     QVERIFY2(sameColor(markColor, harness.token("textSecondary")), qPrintable(markColor.name()));
+    QVERIFY(sameColor(statusGlyph->property("color").value<QColor>(), harness.token("text")));
     QVERIFY(!sameColor(markColor, harness.token("negative")));
     // 3:1 on the gap it stands in, which is the transport's chrome.
     QVERIFY(sameColor(mark->property("color").value<QColor>(), harness.transportChrome()));
@@ -6881,10 +6884,9 @@ void TransportStatusTest::issuesGlyphTakesTheMostSevereNewIssue_data() {
 // Severity is one system: the issues button's glyph is the shape of the
 // most severe new issue, an error's ring with a cross or a warning's
 // triangle, and red only while a new one is an error. New warnings alone
-// keep the triangle in the secondary colour, with "new" in the text colour
-// saying they are new (every new issue was a red triangle, so a scan's
-// notice looked like a stopped engine). Once seen, the glyph is the most
-// severe issue's shape in the secondary colour.
+// have the triangle in the text colour, as the words "new" beside it,
+// never amber or red (every new issue was a red triangle, so a scan's
+// notice looked like a stopped engine). Once seen, there is no glyph.
 void TransportStatusTest::issuesGlyphTakesTheMostSevereNewIssue() {
     QFETCH(bool, dark);
     Harness harness;
@@ -6908,9 +6910,9 @@ void TransportStatusTest::issuesGlyphTakesTheMostSevereNewIssue() {
     QTRY_VERIFY(button->isVisible());
     QCOMPARE(label->property("text").toString(), QStringLiteral("2 new issues"));
     QCOMPARE(harness.errors->property("unseenErrorCount").toInt(), 0);
-    QVERIFY(shows(warning, "textSecondary", "text"));
-    QVERIFY2(contrastRatio(harness.token("textSecondary"), chrome) >= 3.0,
-             qPrintable(describeContrast(QStringLiteral("warning glyph"), harness.token("textSecondary"), chrome)));
+    QVERIFY(shows(warning, "text", "text"));
+    QVERIFY2(contrastRatio(harness.token("text"), chrome) >= 3.0,
+             qPrintable(describeContrast(QStringLiteral("warning glyph"), harness.token("text"), chrome)));
 
     // An error among them: its ring with a cross, red.
     QVERIFY(harness.reportIssue(1, 1, QStringLiteral("unreadable")));
@@ -6931,12 +6933,85 @@ void TransportStatusTest::issuesGlyphTakesTheMostSevereNewIssue() {
     QVERIFY(harness.reportIssue(2, 0, QStringLiteral("notice")));
     QTRY_COMPARE(label->property("text").toString(), QStringLiteral("1 new issue"));
     QVERIFY(glyph->isVisible());
-    QVERIFY(shows(warning, "textSecondary", "text"));
+    QVERIFY(shows(warning, "text", "text"));
 
     // The error repeats: red again.
     QVERIFY(harness.reportIssue(1, 1, QStringLiteral("unreadable")));
     QTRY_COMPARE(label->property("text").toString(), QStringLiteral("2 new issues"));
     QVERIFY(shows(error, "negative", "text"));
+}
+
+void TransportStatusTest::newIssuesStandOnAQuietPlate_data() {
+    addThemeRows();
+}
+
+// New issues read as something to open, not as status like "Playing": at
+// rest the button stands on a quiet plate, a text-6% tint in a 1 px frame
+// of the seam colour, with a warning's glyph in the text colour, never
+// amber or red (a named warning such as "File ends early" had the weight
+// of the playback state beside it). The plate is no banner: it is the
+// button's own hover room, 6 px around the words. The hover tint is
+// stronger, the focus ring takes the frame's place, and seen issues have
+// no plate.
+void TransportStatusTest::newIssuesStandOnAQuietPlate() {
+    QFETCH(bool, dark);
+    Harness harness;
+    QVERIFY2(harness.load(breeze(dark)), qPrintable(harness.error));
+    QQuickItem *button = harness.item(QStringLiteral("statusBarErrorsButton"));
+    QQuickItem *glyph = harness.item(QStringLiteral("statusBarErrorsGlyph"));
+    QQuickItem *label = harness.item(QStringLiteral("statusBarErrorsLabel"));
+    QQuickItem *background = harness.item(QStringLiteral("statusBarErrorsBackground"));
+    QVERIFY(button && glyph && label && background);
+    QTest::mouseMove(harness.window, QPoint(2, 2));
+    const QColor chrome = harness.token("chrome");
+    const QColor text = harness.token("text");
+    const QColor plate = withAlpha(text, 0.06);
+    const auto borderWidth = [background] { return evaluateOn(background, QStringLiteral("border.width")).toInt(); };
+    const auto borderColor = [background] {
+        return evaluateOn(background, QStringLiteral("border.color")).value<QColor>();
+    };
+    const auto fill = [background] { return background->property("color").value<QColor>(); };
+
+    // A new warning alone: the triangle and the words in the text colour,
+    // on the plate.
+    QVERIFY(harness.reportIssue(1, 0, QStringLiteral("ends early")));
+    QTRY_VERIFY(button->isVisible());
+    QVERIFY(glyph->isVisible());
+    QVERIFY(glyph->property("source").toString().endsWith(QStringLiteral("status-warning.svg")));
+    QVERIFY(sameColor(glyph->property("color").value<QColor>(), text));
+    QVERIFY(!sameColor(glyph->property("color").value<QColor>(), harness.token("negative")));
+    QVERIFY(sameColor(label->property("color").value<QColor>(), text));
+    QTRY_VERIFY(sameColor(fill(), plate));
+    QCOMPARE(borderWidth(), 1);
+    QVERIFY(sameColor(borderColor(), harness.token("seam")));
+    // Quieter than the hover tint, and the words keep their contrast on it.
+    const QColor onPlate = drawnOver(plate, chrome);
+    const QColor onHover = drawnOver(harness.token("hover"), chrome);
+    QVERIFY(contrastRatio(onPlate, chrome) < contrastRatio(onHover, chrome));
+    QVERIFY2(contrastRatio(text, onPlate) >= 4.5,
+             qPrintable(describeContrast(QStringLiteral("issues on the plate"), text, onPlate)));
+    // The button's own room, 6 px around the words, as tall as the button.
+    QVERIFY(std::abs(sceneRect(glyph).left() - sceneRect(background).left() - 6.0) <= 0.5);
+    QVERIFY(std::abs(sceneRect(background).right() - sceneRect(label).right() - 6.0) <= 1.0);
+    QCOMPARE(background->height(), button->height());
+
+    // The keyboard's focus ring in the frame's place.
+    button->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_COMPARE(borderWidth(), 2);
+    QVERIFY(sameColor(borderColor(), harness.token("focusRing")));
+    button->setFocus(false);
+    QTRY_COMPARE(borderWidth(), 1);
+
+    // An error among them: its glyph keeps the negative colour, on the plate.
+    QVERIFY(harness.reportIssue(1, 1, QStringLiteral("unreadable")));
+    QTRY_VERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("negative")));
+    QCOMPARE(borderWidth(), 1);
+
+    // Seen: no plate, no frame.
+    QVERIFY(QMetaObject::invokeMethod(harness.errors, "markSeen"));
+    QTRY_VERIFY(!glyph->isVisible());
+    QTRY_COMPARE(fill().alpha(), 0);
+    QCOMPARE(borderWidth(), 0);
 }
 
 // Groups are set apart by space alone: no "|" labels, no 1 px rules other

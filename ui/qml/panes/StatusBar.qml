@@ -1005,14 +1005,16 @@ ToolBar {
         }
 
         // The issues: "2 new issues" in the text colour beside a 16 px
-        // glyph until the user has seen them, then "3 issues" alone in the
-        // secondary colour. The glyph is the shape of the most severe new
-        // issue: an error's ring with a cross in the negative colour, or
-        // for warnings alone the warning's triangle in the secondary
-        // colour, which the word "new" marks (every new issue was red, so
-        // a scan's notice raised the alarm of a stopped engine). Once all
-        // are seen there is no glyph: a grey ring with a cross beside a
-        // count read as "dismiss these", so a glyph here always means new.
+        // glyph on a quiet plate until the user has seen them, then
+        // "3 issues" alone in the secondary colour. The glyph is the shape
+        // of the most severe new issue: an error's ring with a cross in the
+        // negative colour, or for warnings alone the warning's triangle in
+        // the text colour, never amber or red (every new issue was red, so
+        // a scan's notice raised the alarm of a stopped engine; in the
+        // secondary colour, a named warning such as "File ends early" read
+        // as passive status beside "Playing"). Once all are seen there is
+        // no glyph and no plate: a grey ring with a cross beside a count
+        // read as "dismiss these", so a glyph here always means new.
         // It opens Recent Issues; with none there is nothing to show.
         ToolButton {
             id: issuesButton
@@ -1066,11 +1068,19 @@ ToolBar {
             readonly property bool namesEndsEarly: root.currentFileEndsEarlyAlone && issuesButton.endsEarlyFits
             text: issuesButton.namesEndsEarly ? issuesButton.endsEarlyText : issuesButton.countText
             // The most severe new issue's glyph, from the one source the seek
-            // bar's ends-early mark and Recent Issues take theirs from.
+            // bar's ends-early mark and Recent Issues take theirs from; a
+            // warning's in the text colour, as the words beside it, so the
+            // pair reads as one new issue to open.
             readonly property int glyph: root.unseenIncludesError
                 ? ErrorUtils.GlyphError
                 : ErrorUtils.GlyphWarning
-            readonly property color glyphColor: ErrorUtils.glyphColor(issuesButton.glyph, root.uiPalette)
+            readonly property color glyphColor: issuesButton.glyph === ErrorUtils.GlyphWarning
+                ? root.uiPalette.text
+                : ErrorUtils.glyphColor(issuesButton.glyph, root.uiPalette)
+            // New issues stand on a quiet plate at rest, a button's shape,
+            // so they read as something to open rather than as status like
+            // "Playing" beside them; no banner, and no warning colour.
+            readonly property bool plated: root.hasUnseenError
             readonly property color labelColor: root.hasUnseenError
                 ? root.uiPalette.text
                 : root.uiPalette.textSecondary
@@ -1101,13 +1111,18 @@ ToolBar {
             background: Rectangle {
                 objectName: "statusBarErrorsBackground"
                 radius: 3
-                // The pressed tint while pressed, and a text-10% one while
-                // the issues are open.
+                // The pressed tint while pressed, a text-10% one while the
+                // issues are open, and the hover tint under the pointer.
+                // At rest, new issues' plate: a text-6% tint, under the
+                // hover's, in a 1 px frame of the seam colour; seen ones
+                // have none.
                 color: issuesButton.down ? root.uiPalette.pressed
                     : root.issuesOpen ? ColorUtils.withAlpha(root.uiPalette.text, 0.10)
-                    : (issuesButton.hovered ? root.uiPalette.hover : "transparent")
-                border.width: issuesButton.visualFocus ? 2 : 0
-                border.color: root.uiPalette.focusRing
+                    : issuesButton.hovered ? root.uiPalette.hover
+                    : issuesButton.plated ? ColorUtils.withAlpha(root.uiPalette.text, 0.06)
+                    : "transparent"
+                border.width: issuesButton.visualFocus ? 2 : (issuesButton.plated ? 1 : 0)
+                border.color: issuesButton.visualFocus ? root.uiPalette.focusRing : root.uiPalette.seam
 
                 Behavior on color {
                     enabled: Kirigami.Units.shortDuration > 0
