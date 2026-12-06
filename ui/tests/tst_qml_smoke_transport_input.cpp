@@ -100,6 +100,7 @@ private slots:
     void viewerKeysWorkFromEveryControl();
     void viewerControlsStayWhileOneHasFocus();
     void fullscreenViewersCanKeepTheirTitleStripHidden();
+    void albumArtWholeScreenKeepsItsControlsWithoutTheStrip();
     void fullscreenVisualizationStripHoldsTheModeSwitch();
     void viewerButtonsRingOnlyForTheKeyboard_data();
     void viewerButtonsRingOnlyForTheKeyboard();
@@ -3231,7 +3232,8 @@ void TransportInputSmokeTest::mainPaneZoomShowsAReadoutBesideTheModeSwitch() {
     QQuickItem *viewerReadout = itemNamed(controls, QStringLiteral("viewerZoomReadout"));
     QQuickItem *viewerReset = itemNamed(controls, QStringLiteral("viewerResetButton"));
     QQuickItem *viewerSwitch = itemNamed(controls, QStringLiteral("spectrogramPopupModeSwitch"));
-    QVERIFY(cornerPlate && viewerReadout && viewerReset && viewerSwitch);
+    QQuickItem *viewerClose = itemNamed(controls, QStringLiteral("spectrogramPopupCloseButton"));
+    QVERIFY(cornerPlate && viewerReadout && viewerReset && viewerSwitch && viewerClose);
     QTRY_VERIFY(viewerReadout->isVisible() && viewerReset->isVisible());
     QCOMPARE(sceneRectOf(cornerPlate), sceneRectOf(controls));
     QCOMPARE(sceneRectOf(cornerPlate).height(), plate->height());
@@ -3260,9 +3262,11 @@ void TransportInputSmokeTest::mainPaneZoomShowsAReadoutBesideTheModeSwitch() {
         QQuickItem *afterZoom = itemNamed(controls, QStringLiteral("viewerControlsDivider"));
         QQuickItem *beforeClose = itemNamed(controls, QStringLiteral("viewerControlsCloseDivider"));
         QVERIFY(afterZoom && beforeClose && afterZoom->isVisible() && beforeClose->isVisible());
-        QCOMPARE(sceneRectOf(afterZoom).left(), sceneRectOf(viewerReset).right() + 4);
-        QCOMPARE(sceneRectOf(viewerSwitch).left(), sceneRectOf(afterZoom).right() + 8);
-        QCOMPARE(sceneRectOf(beforeClose).left(), sceneRectOf(viewerSwitch).right() + 8);
+        // 6 px on either side of each divider.
+        QCOMPARE(sceneRectOf(afterZoom).left(), sceneRectOf(viewerReset).right() + 6);
+        QCOMPARE(sceneRectOf(viewerSwitch).left(), sceneRectOf(afterZoom).right() + 6);
+        QCOMPARE(sceneRectOf(beforeClose).left(), sceneRectOf(viewerSwitch).right() + 6);
+        QCOMPARE(sceneRectOf(viewerClose).left(), sceneRectOf(beforeClose).right() + 6);
         for (QQuickItem *divider : {afterZoom, beforeClose}) {
             QCOMPARE(divider->width(), 1.0);
             QCOMPARE(sceneRectOf(divider).top() - sceneRectOf(cornerPlate).top(), 6.0);
@@ -3635,7 +3639,8 @@ void TransportInputSmokeTest::viewerKeysWorkFromEveryControl() {
                 QVERIFY2(stops.contains(visibleItemNamed(host, QStringLiteral("albumArtCopyPathButton"))),
                          qPrintable(where));
             } else if (shown == Shown::Comparison) {
-                QVERIFY2(stops.contains(visibleItemNamed(host, QStringLiteral("albumArtCompareButton"))),
+                QVERIFY2(stops.contains(visibleItemNamed(host, QStringLiteral("albumArtCompareCurrentChoice")))
+                             && stops.contains(visibleItemNamed(host, QStringLiteral("albumArtCompareItunesChoice"))),
                          qPrintable(where));
             }
             QTest::keyClick(host, Qt::Key_Escape);
@@ -4069,14 +4074,14 @@ void TransportInputSmokeTest::fullscreenVisualizationStripHoldsTheModeSwitch() {
     QVERIFY(!itemNamed(layer, QStringLiteral("plotZoomPlate"))->isVisible());
 
     // [Spectrogram Waveform] | [Close], 8 px in from the screen's edge, on
-    // one line, the divider in the strip's edge colour, 8 px from the
-    // switch's chosen segment and 4 px from Close.
+    // one line, the divider in the strip's edge colour, 6 px from the
+    // switch's chosen segment and from Close.
     QTRY_COMPARE(sceneRectOf(close).right(), fullscreen->width() - 8.0);
     QTRY_VERIFY(spectrogramButton->isVisible() && waveformButton->isVisible() && divider->isVisible());
     QCOMPARE(sceneRectOf(waveformButton).left() - sceneRectOf(spectrogramButton).right(), 4.0);
-    QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(waveformButton).right(), 8.0);
+    QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(waveformButton).right(), 6.0);
     QCOMPARE(sceneRectOf(divider).width(), 1.0);
-    QCOMPARE(sceneRectOf(close).left() - sceneRectOf(divider).right(), 4.0);
+    QCOMPARE(sceneRectOf(close).left() - sceneRectOf(divider).right(), 6.0);
     for (QQuickItem *item : {spectrogramButton, waveformButton, divider}) {
         QCOMPARE(sceneRectOf(item).center().y(), sceneRectOf(close).center().y());
         QVERIFY(sceneRectOf(strip).contains(sceneRectOf(item)));
@@ -4234,8 +4239,8 @@ void TransportInputSmokeTest::fullscreenViewersCanKeepTheirTitleStripHidden() {
     QQuickItem *cornerClose = visibleItemNamed(fullscreen, QStringLiteral("spectrogramFullscreenCornerCloseButton"));
     QQuickItem *cornerDivider = itemNamed(corner, QStringLiteral("viewerControlsCloseDivider"));
     QVERIFY(cornerClose != nullptr && cornerDivider != nullptr && cornerDivider->isVisible());
-    QCOMPARE(sceneRectOf(cornerDivider).left(), sceneRectOf(modeSwitch).right() + 8.0);
-    QCOMPARE(sceneRectOf(cornerClose).left(), sceneRectOf(cornerDivider).right() + 4.0);
+    QCOMPARE(sceneRectOf(cornerDivider).left(), sceneRectOf(modeSwitch).right() + 6.0);
+    QCOMPARE(sceneRectOf(cornerClose).left(), sceneRectOf(cornerDivider).right() + 6.0);
     QCOMPARE(sceneRectOf(cornerClose).center().y(), sceneRectOf(modeSwitch).center().y());
     QVERIFY(sceneRectOf(corner).contains(sceneRectOf(cornerClose)));
     QVERIFY(sceneRectOf(modeSwitch).top() >= 0.0);
@@ -4284,7 +4289,12 @@ void TransportInputSmokeTest::fullscreenViewersCanKeepTheirTitleStripHidden() {
     QTest::mouseMove(albumArtWindow, QPoint(220, 240));
     QCoreApplication::processEvents();
     QVERIFY(!albumArtStrip->isVisible());
-    QCOMPARE(albumArt->property("infoTopInset").toReal(), 0.0);
+    // Its controls are on a plate in the corner, which the details keep
+    // below (see albumArtWholeScreenKeepsItsControlsWithoutTheStrip).
+    QQuickItem *albumArtCorner = nullptr;
+    QTRY_VERIFY((albumArtCorner = visibleItemNamed(albumArtWindow, QStringLiteral("albumArtFullscreenCorner")))
+                != nullptr);
+    QCOMPARE(albumArt->property("infoTopInset").toReal(), sceneRectOf(albumArtCorner).bottom());
     QTest::keyClick(albumArtWindow, Qt::Key_I);
     QTRY_VERIFY(viewer->property("albumArtInfoVisible").toBool());
     QTRY_VERIFY(visibleItemNamed(albumArtWindow, QStringLiteral("albumArtInfoColumn")) != nullptr);
@@ -4298,6 +4308,103 @@ void TransportInputSmokeTest::fullscreenViewersCanKeepTheirTitleStripHidden() {
     QTRY_VERIFY(albumArtStrip->isVisible());
     QTest::keyClick(albumArtWindow, Qt::Key_Escape);
     QTRY_VERIFY(!viewer->property("albumArtViewerOpen").toBool());
+}
+
+// Over the whole screen with its title strip turned off, the album art
+// viewer keeps Image Details and Close in sight on a plate in the corner, on
+// the strip's scale, as the visualization viewer does (it showed none: a
+// pointer had no way out in sight, nor to the details). The details keep
+// below the plate, Copy Path stays on Close's axis, the plate hides as the
+// pointer rests, and its Close closes the viewer.
+void TransportInputSmokeTest::albumArtWholeScreenKeepsItsControlsWithoutTheStrip() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString coverPath = savedCover(dir, 400, 400);
+    QVERIFY(!coverPath.isEmpty());
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *autoHide = window->findChild<QObject *>(QStringLiteral("albumArtFullscreenControlsAutoHide"));
+    auto *albumArt = window->findChild<QQuickItem *>(QStringLiteral("albumArtSurface"));
+    QVERIFY(bridge != nullptr && viewer != nullptr && autoHide != nullptr && albumArt != nullptr);
+    setPlayingTrack(bridge);
+    bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(coverPath).toString());
+    bridge->setProperty("viewerFullscreenMode", 1);
+    QVERIFY(bridge->setProperty("showFullscreenTitleStrip", false));
+    autoHide->setProperty("hideDelay", 600000);
+
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openAlbumArtViewer"));
+    QTRY_VERIFY(viewer->property("albumArtViewerOpen").toBool());
+    QQuickWindow *fullscreen = viewerWindowNamed(engine, QStringLiteral("albumArtFullscreenWindow"));
+    QVERIFY(fullscreen != nullptr);
+    QVERIFY(QTest::qWaitForWindowActive(fullscreen));
+    QQuickItem *strip = itemNamed(fullscreen->contentItem(), QStringLiteral("albumArtFullscreenStrip"));
+    QVERIFY(strip != nullptr);
+    QTest::mouseMove(fullscreen, QPoint(200, 200));
+    QTest::mouseMove(fullscreen, QPoint(220, 240));
+    QQuickItem *corner = nullptr;
+    QTRY_VERIFY((corner = visibleItemNamed(fullscreen, QStringLiteral("albumArtFullscreenCorner"))) != nullptr);
+    QTRY_COMPARE(corner->opacity(), 1.0);
+    QVERIFY(!strip->isVisible());
+    QQuickItem *info = visibleItemNamed(fullscreen, QStringLiteral("albumArtFullscreenCornerInfoButton"));
+    QQuickItem *close = visibleItemNamed(fullscreen, QStringLiteral("albumArtFullscreenCornerCloseButton"));
+    QVERIFY(info != nullptr && close != nullptr);
+    QVERIFY(corner->isAncestorOf(info) && corner->isAncestorOf(close));
+    // 8 px in from the corner, the strip's inset, with the strip's buttons.
+    QCOMPARE(sceneRectOf(corner).right(), fullscreen->width() - 8.0);
+    QCOMPARE(sceneRectOf(corner).top(), 8.0);
+    const qreal button = strip->property("buttonSize").toReal();
+    QCOMPARE(sceneRectOf(close).size(), QSizeF(button, button));
+    QCOMPARE(sceneRectOf(info).size(), QSizeF(button, button));
+    QVERIFY(sceneRectOf(info).right() < sceneRectOf(close).left());
+    QCOMPARE(albumArt->property("infoTopInset").toReal(), sceneRectOf(corner).bottom());
+
+    // Image Details opens from it, and Copy Path is on Close's axis.
+    QTest::mouseClick(fullscreen, Qt::LeftButton, Qt::NoModifier, centerInWindow(info));
+    QTRY_VERIFY(viewer->property("albumArtInfoVisible").toBool());
+    viewer->setProperty("albumArtViewerFileInfo", QVariantMap{
+        {QStringLiteral("path"), QStringLiteral("/mnt/fixtures/library/The Quiet Meridian/cover.jpg")},
+        {QStringLiteral("fileName"), QStringLiteral("cover.jpg")},
+        {QStringLiteral("embeddedCover"), false},
+    });
+    QQuickItem *copyPath = nullptr;
+    QTRY_VERIFY((copyPath = visibleItemNamed(fullscreen, QStringLiteral("albumArtCopyPathButton"))) != nullptr);
+    QTRY_VERIFY2(std::abs(sceneRectOf(copyPath).center().x() - sceneRectOf(close).center().x()) <= 0.5,
+                 qPrintable(QStringLiteral("Copy Path at %1, Close at %2")
+                                .arg(sceneRectOf(copyPath).center().x())
+                                .arg(sceneRectOf(close).center().x())));
+    QVERIFY(sceneRectOf(copyPath).top() >= sceneRectOf(corner).bottom());
+
+    // The plate hides as the pointer rests and comes back with it.
+    autoHide->setProperty("hideDelay", 50);
+    QTRY_VERIFY(!corner->isVisible());
+    autoHide->setProperty("hideDelay", 600000);
+    QTest::mouseMove(fullscreen, QPoint(300, 300));
+    QTRY_VERIFY(corner->isVisible() && corner->opacity() == 1.0);
+    QVERIFY(!strip->isVisible());
+    // Keyboard focus on it holds it past the hide; focus elsewhere lets it
+    // go.
+    close->forceActiveFocus(Qt::TabFocusReason);
+    QVERIFY(close->hasActiveFocus());
+    autoHide->setProperty("hideDelay", 50);
+    QTest::qWait(300);
+    QVERIFY(corner->isVisible() && corner->opacity() == 1.0);
+    QQuickItem *viewFocus = itemNamed(fullscreen->contentItem(), QStringLiteral("albumArtFullscreenViewFocus"));
+    QVERIFY(viewFocus != nullptr);
+    viewFocus->forceActiveFocus(Qt::OtherFocusReason);
+    QTRY_VERIFY(!corner->isVisible());
+    autoHide->setProperty("hideDelay", 600000);
+    QTest::mouseMove(fullscreen, QPoint(320, 320));
+    QTRY_VERIFY(corner->isVisible() && corner->opacity() == 1.0);
+
+    QTest::mouseClick(fullscreen, Qt::LeftButton, Qt::NoModifier, centerInWindow(close));
+    QTRY_VERIFY(!viewer->property("albumArtViewerOpen").toBool());
+    QTRY_VERIFY(!fullscreen->isVisible());
+    window->requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(window));
 }
 
 void TransportInputSmokeTest::menuMnemonicsOpenTheMenusAndShowShortcuts() {
@@ -6749,6 +6856,38 @@ void TransportInputSmokeTest::movedViewSaysSoInTheViewers() {
         }
     }
 
+    // At the default zoom, the notice alone: the divider after it 6 px
+    // from its text, as from the readout's, and 6 px before what follows
+    // (it was 10 px from the text, the notice's plate inset counted).
+    // In the window the whole track fits at the default zoom, and the view
+    // follows again.
+    waveform->setZoomLevel(1.0);
+    QTRY_VERIFY(!readout->isVisible());
+    QCOMPARE(notice->isVisible(), fullscreenMode == 1);
+    if (notice->isVisible()) {
+        QQuickItem *divider = itemNamed(controls, QStringLiteral("viewerControlsDivider"));
+        QQuickItem *text = itemNamed(notice, QStringLiteral("followNoticeText"));
+        QVERIFY(divider != nullptr && divider->isVisible() && text != nullptr);
+        // The text's drawn end, on the pixel grid the notice keeps.
+        const qreal textEnd = text->mapToScene(QPointF(text->property("leftPadding").toReal()
+                                                           + text->property("contentWidth").toReal(), 0)).x();
+        const qreal gap = sceneRectOf(divider).left() - textEnd;
+        QVERIFY2(gap >= 6.0 && gap < 7.0, qPrintable(QString::number(gap)));
+        QQuickItem *next = nullptr;
+        for (QQuickItem *button : itemsNamed(controls, QStringLiteral("spectrogramPopupModeButton0"))
+                 + itemsNamed(controls, QStringLiteral("spectrogramFullscreenCornerModeButton0"))
+                 + itemsNamed(controls, QStringLiteral("spectrogramStripModeButton0"))) {
+            if (button->isVisible()) {
+                next = button;
+            }
+        }
+        if (next != nullptr) {
+            QCOMPARE(sceneRectOf(next).left() - sceneRectOf(divider).right(), 6.0);
+        }
+    }
+    waveform->setZoomLevel(4.0);
+    QTRY_VERIFY(readout->isVisible());
+
     middleClickPlot(waveform, waveform->width() / 2);
     QVERIFY(waveform->property("autoscrolling").toBool());
     QVERIFY(!notice->isVisible());
@@ -7674,7 +7813,7 @@ void TransportInputSmokeTest::viewerToolbarIsOneVocabularyWindowedAndInTheStrip(
                     QVERIFY2(otherIcon->opacity() == 1.0,
                              qPrintable(QStringLiteral("%1: the other glyph at %2").arg(where).arg(otherIcon->opacity())));
 
-                    // Zoomed: the readout and Reset come first.
+                    // Zoomed: the readout and Reset come before the modes.
                     if (mode == 0) {
                         spectrogram->setProperty("_viewerZoomLevel", 2.0);
                     } else {
@@ -7704,9 +7843,8 @@ void TransportInputSmokeTest::viewerToolbarIsOneVocabularyWindowedAndInTheStrip(
                         if (closeShown) {
                             QQuickItem *issues = visibleItemNamed(host, QStringLiteral("viewerIssuesButton"));
                             QVERIFY2(issues != nullptr, qPrintable(where));
-                            QVERIFY2(sceneRectOf(reset).right() < sceneRectOf(issues).left()
-                                         && sceneRectOf(issues).right()
-                                             < sceneRectOf(buttonNamed(host, QStringLiteral("Spectrogram"))).left(),
+                            // First in the row, before the zoom.
+                            QVERIFY2(sceneRectOf(issues).right() < sceneRectOf(reset).left(),
                                      qPrintable(where + QStringLiteral(": the warning is out of order")));
                             // The negative as it reads on the plot, red on a
                             // dark plot in a light theme too.
@@ -7743,8 +7881,9 @@ void TransportInputSmokeTest::fullscreenLaneHeadsAreOnTheStripsTypeScale_data() 
 // 1.2 times the window's (they were the window's 12 px under the strip's
 // 16 px, two scales on one screen), and under the strip their left edge is
 // on its title's, the first lane's label at rest too, so its cross-fade
-// between its two places has no sideways step. In the window, and in the
-// main window, they keep the window's size and the plates' 5 px inset.
+// between its two places has no sideways step; their buttons are the
+// strip's size. In the window, and in the main window, they keep the
+// window's size and the plates' 5 px inset.
 void TransportInputSmokeTest::fullscreenLaneHeadsAreOnTheStripsTypeScale() {
     QFETCH(int, where);
     LibraryTreeModel libraryModel;
@@ -7822,6 +7961,26 @@ void TransportInputSmokeTest::fullscreenLaneHeadsAreOnTheStripsTypeScale() {
     } else {
         // A viewer's plates are 8 px in, as its corner plate is.
         QTRY_COMPARE(sceneRectOf(head).left() - sceneRectOf(layer).left(), 8.0);
+    }
+    // Mute and Solo are the window's small tool buttons in the window, and
+    // over the whole screen the strip's, so with the strip turned off the
+    // head's plate is as tall as the corner plate opposite it, at its y
+    // (its 24 px buttons made a 32 px plate beside the corner's 38 px one).
+    const qreal button = where == 0
+        ? palette->property("toolButtonSize").toReal()
+        : itemNamed(host->contentItem(), QStringLiteral("spectrogramFullscreenStrip"))->property("buttonSize").toReal();
+    QCOMPARE(mute->height(), button);
+    QCOMPARE(mute->width(), button);
+    if (where == 2) {
+        QQuickItem *corner = nullptr;
+        QTRY_VERIFY((corner = visibleItemNamed(host, QStringLiteral("spectrogramFullscreenCorner"))) != nullptr);
+        QQuickItem *plate = itemNamed(head, QStringLiteral("plotLaneButtons"));
+        QQuickItem *close = visibleItemNamed(host, QStringLiteral("spectrogramFullscreenCornerCloseButton"));
+        QVERIFY(plate != nullptr && close != nullptr);
+        QCOMPARE(mute->height(), close->height());
+        QCOMPARE(sceneRectOf(plate).height(), sceneRectOf(corner).height());
+        QTRY_COMPARE(sceneRectOf(plate).top(), sceneRectOf(corner).top());
+        QCOMPARE(sceneRectOf(mute).center().y(), sceneRectOf(close).center().y());
     }
 
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));

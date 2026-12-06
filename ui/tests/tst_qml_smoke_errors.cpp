@@ -1343,10 +1343,12 @@ void ErrorsSmokeTest::viewerIssuesButtonIsSetOffFromCloseAndRedOnDarkMedia_data(
 
 // A viewer's button to Recent Issues beside Close, with nothing between
 // them, as during an album art preview, which hides Image Details: a red
-// circled cross 4 px from Close's cross read as a second way out, and in a
+// circled cross beside Close's cross read as a second way out, and in a
 // light theme, on the black of the art or the spectrogram, it lost its red.
-// It is set off from Close by the plates' 1 px divider, 8 px after it and
-// 4 px before Close, and an error is red on any plot, in either theme.
+// It comes first in the row, with its count beside the glyph in the words'
+// colour, as in the status bar, and is set off from what follows by the
+// plates' 1 px divider, 6 px on either side; an error is red on any plot, in
+// either theme.
 void ErrorsSmokeTest::viewerIssuesButtonIsSetOffFromCloseAndRedOnDarkMedia() {
     QFETCH(bool, dark);
     const char *window = dark ? "#202326" : "#eff0f1";
@@ -1429,31 +1431,44 @@ ApplicationWindow {
     QVERIFY(controls != nullptr && viewerControl != nullptr && tokens != nullptr);
     QCOMPARE(tokens->property("themeIsDark").toBool(), dark);
     QQuickItem *issues = itemNamed(controls, QStringLiteral("viewerIssuesButton"));
-    QQuickItem *divider = itemNamed(controls, QStringLiteral("viewerControlsCloseDivider"));
+    QQuickItem *divider = itemNamed(controls, QStringLiteral("viewerControlsIssuesDivider"));
     QQuickItem *close = itemNamed(controls, QStringLiteral("viewerCloseButton"));
     QVERIFY(issues != nullptr && divider != nullptr && close != nullptr);
     QTRY_VERIFY(issues->isVisible());
 
-    // Nothing between the two: the divider sets Close off.
+    // First in the row, its count beside the glyph in the words' colour,
+    // the glyph where it is in a button of its own.
+    QCOMPARE(sceneRectOf(issues).left(), sceneRectOf(controls).left());
+    QQuickItem *caption = itemNamed(issues, QStringLiteral("viewerToolButtonLabel"));
+    QQuickItem *glyph = itemNamed(issues, QStringLiteral("viewerToolButtonIcon"));
+    QVERIFY(caption != nullptr && glyph != nullptr);
+    QVERIFY(caption->isVisible() && glyph->isVisible());
+    QCOMPARE(caption->property("text").toString(), QStringLiteral("1 new issue"));
+    QCOMPARE(caption->property("textFormat").toInt(), int(Qt::PlainText));
+    QCOMPARE(sceneRectOf(glyph).left() - sceneRectOf(issues).left(),
+             (close->height() - glyph->width()) / 2);
+    QCOMPARE(sceneRectOf(caption).left() - sceneRectOf(glyph).right(), 6.0);
+    QVERIFY(sceneRectOf(caption).right() <= sceneRectOf(issues).right() - 8.0);
+    QVERIFY(std::abs(sceneRectOf(caption).center().y() - sceneRectOf(issues).center().y()) <= 0.5);
+    QCOMPARE(caption->property("color").value<QColor>(), issues->property("baseTextColor").value<QColor>());
+    // Nothing between it and Close: its divider sets Close off.
     QVERIFY(divider->isVisible());
-    QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(issues).right(), 8.0);
+    QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(issues).right(), 6.0);
     QCOMPARE(divider->width(), 1.0);
-    QCOMPARE(sceneRectOf(close).left() - sceneRectOf(divider).right(), 4.0);
+    QCOMPARE(sceneRectOf(close).left() - sceneRectOf(divider).right(), 6.0);
     QCOMPARE(controls->implicitWidth(), sceneRectOf(close).right() - sceneRectOf(controls).left());
-    // The viewer's own button between them: it sets them apart, as before,
-    // with no divider before Close (the plate's isn't asked for).
+    QVERIFY(!itemNamed(controls, QStringLiteral("viewerControlsCloseDivider"))->isVisible());
+    // The viewer's own button after the divider, then Close, which it
+    // keeps apart from the issues.
     viewerControl->setVisible(true);
-    QTRY_VERIFY(!divider->isVisible());
+    QTRY_COMPARE(sceneRectOf(viewerControl).left() - sceneRectOf(divider).right(), 6.0);
     QCOMPARE(sceneRectOf(close).left() - sceneRectOf(viewerControl).right(), 4.0);
-    QVERIFY(sceneRectOf(issues).right() <= sceneRectOf(viewerControl).left());
     viewerControl->setVisible(false);
-    QTRY_VERIFY(divider->isVisible());
+    QTRY_COMPARE(sceneRectOf(close).left() - sceneRectOf(divider).right(), 6.0);
 
     // An error in red on each plot, in either theme: on the black of the
     // album art and the spectrogram, the dark theme's red, 3:1 or more on
     // the strip; on the waveform's view colour, the window's.
-    QQuickItem *glyph = itemNamed(issues, QStringLiteral("viewerToolButtonIcon"));
-    QVERIFY(glyph != nullptr);
     for (const char *plotName : {"mediaPlot", "spectrogramPlot", "waveformPlot"}) {
         root->setProperty("plot", QString::fromLatin1(plotName));
         QObject *plot = qvariant_cast<QObject *>(tokens->property(plotName));

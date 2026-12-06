@@ -165,33 +165,50 @@ Item {
         : Qt.ArrowCursor
     readonly property bool zoomed: root.zoom > 1.0
     // How far the details are shown: 0 hidden, 1 shown. Showing or hiding
-    // them glides it over 2.4 short durations, 200 ms, OutCubic both ways,
-    // so the art settles into its place (unless eased, it jumped aside in
-    // one frame; over 120 ms of OutCubic it went 91 % of the way in 43 ms
-    // and still read as a jump, and over 150 ms of InOutQuad it stopped
-    // short rather than settling), and at once with Plasma's animations
-    // off. The
-    // space they take, their reserve, follows it: the column's backing and
-    // seam slide in over the view's right edge, as wide as they rest, and
-    // the art glides with them. Their text and buttons never slide: they
-    // stay where they rest, and fade in once the column is in, and out
-    // before it leaves, over a short duration (sliding through the view's
-    // edge, the values and Copy Path were cut by it for most of the
-    // slide). Only showing or hiding them in the open viewer is
-    // eased: the reserve follows the view's size at once, as the zoom and
+    // them glides it over 2.3 short durations, 230 ms, OutCubic both ways,
+    // no frame of it a fifth of the way, so the art settles into its place
+    // (unless eased, it jumped aside in one frame; over 120 ms of OutCubic
+    // it went 91 % of the way in 43 ms and still read as a jump, and over
+    // 150 ms of InOutQuad it stopped short rather than settling), and at
+    // once with Plasma's animations off. The space they take, their reserve, follows it: the column's
+    // backing and seam slide in over the view's right edge, as wide as
+    // they rest, and the art glides with them. Their text and buttons
+    // never slide: they stay where they rest (sliding through the view's
+    // edge, the values and Copy Path were cut by it for most of the slide)
+    // and fade with the slide, never more than a trace of them off the
+    // backing: showing, the fade starts as the backing passes their inset,
+    // or later, so the text lands as the art settles; hiding, it starts at
+    // once and the slide follows when the text is nearly gone. Each way
+    // takes some 240–255 ms (in sequence, the column stood empty for most
+    // of 350 ms before the text came). Only showing or hiding them in the
+    // open viewer is eased: the reserve follows the view's size at once, as the zoom and
     // the pan are, and a viewer that opens with them shown or hidden (the
     // controller sets them before it opens it) has them at rest from its
     // first frame. (They slid in as it opened, hidden, and so out of the
     // Tab order, until the slide's first step.)
-    readonly property int infoRevealDuration: Math.round(Kirigami.Units.shortDuration * 2.4)
+    readonly property int infoRevealDuration: Math.round(Kirigami.Units.shortDuration * 2.3)
     readonly property int infoTextFadeDuration: Kirigami.Units.shortDuration
+    // Hiding, the text's fade is twice as quick, and the slide waits for
+    // half of it.
+    readonly property int infoTextHideDuration: Math.round(Kirigami.Units.shortDuration / 2)
+    readonly property int infoHideSlideWait: Math.round(root.infoTextHideDuration / 2)
     property real infoReveal: 0
     // How far the details' text shows: 0 hidden, 1 shown.
     property real infoTextLevel: 0
+    // How far the details must be shown for their backing to be under the
+    // text's left edge, `infoPadding` in from the column's.
+    readonly property real infoTextCovered: 1 - root.infoPadding / (infoColumn.width + 1)
+
+    // When an OutCubic slide of `duration` from `from` to 1 is at `to`.
+    function outCubicTimeTo(from, to, duration) {
+        if (from >= to || duration <= 0) {
+            return 0
+        }
+        return Math.ceil(duration * (1 - Math.cbrt((1 - to) / (1 - from))))
+    }
 
     // Moves the details to where infoVisible has them: `animated`, with
-    // animations on, the slide then the text's fade in, or the fade out
-    // then the slide, from wherever they are (a toggle while they move
+    // animations on, from wherever they are (a toggle while they move
     // turns them back from there); at once otherwise.
     function moveInfo(animated) {
         infoShowMotion.stop()
@@ -201,11 +218,18 @@ Item {
             root.infoReveal = shown
             root.infoTextLevel = shown
         } else if (root.infoVisible) {
-            infoShowSlide.duration = Math.round(root.infoRevealDuration * (1 - root.infoReveal))
-            infoShowFade.duration = Math.round(root.infoTextFadeDuration * (1 - root.infoTextLevel))
+            const slide = Math.round(root.infoRevealDuration * (1 - root.infoReveal))
+            const fade = Math.round(root.infoTextFadeDuration * (1 - root.infoTextLevel))
+            infoShowSlide.duration = slide
+            infoShowFade.duration = fade
+            // Ending with the slide, but not before the backing is under
+            // the text.
+            infoShowFadeDelay.duration = root.infoTextLevel > 0 ? 0
+                : Math.max(slide - fade, root.outCubicTimeTo(root.infoReveal, root.infoTextCovered, slide))
             infoShowMotion.start()
         } else {
-            infoHideFade.duration = Math.round(root.infoTextFadeDuration * root.infoTextLevel)
+            infoHideFade.duration = Math.round(root.infoTextHideDuration * root.infoTextLevel)
+            infoHideSlideDelay.duration = Math.round(root.infoHideSlideWait * root.infoTextLevel)
             infoHideSlide.duration = Math.round(root.infoRevealDuration * root.infoReveal)
             infoHideMotion.start()
         }
@@ -214,7 +238,7 @@ Item {
     onInfoVisibleChanged: root.moveInfo(root.viewerOpen)
     Component.onCompleted: root.moveInfo(false)
 
-    SequentialAnimation {
+    ParallelAnimation {
         id: infoShowMotion
         NumberAnimation {
             id: infoShowSlide
@@ -223,16 +247,21 @@ Item {
             to: 1
             easing.type: Easing.OutCubic
         }
-        NumberAnimation {
-            id: infoShowFade
-            target: root
-            property: "infoTextLevel"
-            to: 1
-            easing.type: Easing.OutCubic
+        SequentialAnimation {
+            PauseAnimation {
+                id: infoShowFadeDelay
+            }
+            NumberAnimation {
+                id: infoShowFade
+                target: root
+                property: "infoTextLevel"
+                to: 1
+                easing.type: Easing.OutCubic
+            }
         }
     }
 
-    SequentialAnimation {
+    ParallelAnimation {
         id: infoHideMotion
         NumberAnimation {
             id: infoHideFade
@@ -241,12 +270,17 @@ Item {
             to: 0
             easing.type: Easing.OutCubic
         }
-        NumberAnimation {
-            id: infoHideSlide
-            target: root
-            property: "infoReveal"
-            to: 0
-            easing.type: Easing.OutCubic
+        SequentialAnimation {
+            PauseAnimation {
+                id: infoHideSlideDelay
+            }
+            NumberAnimation {
+                id: infoHideSlide
+                target: root
+                property: "infoReveal"
+                to: 0
+                easing.type: Easing.OutCubic
+            }
         }
     }
     // The details' width with their seam, in whole pixels, times how far
@@ -289,6 +323,36 @@ Item {
         ToolTip.text: toolTipText
         ToolTip.visible: (hovered || visualFocus) && toolTipText.length > 0
         ToolTip.delay: Kirigami.Units.toolTipDelay
+    }
+
+    // One of the footer's choice of the two images: the style's radio
+    // button, chosen while its image shows, on the details' type scale, in
+    // the footer buttons' colours. Pressed, it shows its image. What shows
+    // decides it, so a press binds it to that again.
+    component CompareChoice: RadioButton {
+        id: choice
+
+        property bool chosen: false
+        property string toolTipText: I18n.i18nc("@info:tooltip", "Left or Right switches between the two images")
+
+        Kirigami.Theme.inherit: false
+        Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
+        focusPolicy: Qt.TabFocus
+        font.pointSize: root.infoPointSize
+        autoExclusive: false
+        checked: choice.chosen
+        Keys.onShortcutOverride: function(event) {
+            event.accepted = KeyUtils.isPlainSpace(event)
+        }
+        ToolTip.text: choice.toolTipText
+        ToolTip.visible: (choice.hovered || choice.visualFocus) && choice.toolTipText.length > 0
+        ToolTip.delay: Kirigami.Units.toolTipDelay
+        onClicked: {
+            if (!choice.chosen) {
+                root.switchComparisonImage()
+            }
+            choice.checked = Qt.binding(function() { return choice.chosen })
+        }
     }
 
     FontMetrics {
@@ -651,7 +715,9 @@ Item {
         // only once its slide had ended, and the backing and art jumped.
         readonly property real widestButton: Math.ceil(Math.max(previewBackButton.implicitWidth,
             root.shownPreviewHasCandidate ? previewApplyButton.implicitWidth : 0,
-            root.shownComparisonModeAvailable ? compareButton.steadyWidth : 0)) + 2 * root.infoPadding
+            root.shownComparisonModeAvailable
+                ? Math.max(compareCurrentChoice.implicitWidth, compareItunesChoice.implicitWidth) : 0))
+            + 2 * root.infoPadding
         // A candidate's preview's two buttons side by side, with the
         // padding: what its column is as wide as, in a wide view.
         readonly property real buttonsSideBySide: Math.ceil(previewBackButton.implicitWidth
@@ -703,489 +769,500 @@ Item {
             onWheel: function(wheel) { wheel.accepted = true }
         }
 
-        // The details' text and buttons, where they rest whatever the
-        // column's slide: they show once it is in, fading in, and fade out
-        // before it leaves.
+        // Nothing of the details shows past the backing as it slides:
+        // hiding, their text, nearly gone, was drawn over the art for a
+        // frame or two where the backing had left its first letters.
         Item {
-            id: infoContent
-            objectName: "albumArtInfoContent"
-            x: root.infoReserve - infoColumn.width - 1
-            width: infoColumn.width
-            height: infoColumn.height
-            opacity: root.infoTextLevel
-            visible: opacity > 0
+            objectName: "albumArtInfoClip"
+            anchors.fill: parent
+            clip: true
 
-            // The details above the footer, cut short there if a large font
-            // in a small view makes them taller than the room they have.
+            // The details' text and buttons, where they rest whatever the
+            // column's slide: they fade in as it comes under them, and out
+            // before it leaves them.
             Item {
-                id: infoBody
-                objectName: "albumArtInfoBody"
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.bottom: previewFooter.visible ? previewFooter.top : parent.bottom
-                clip: true
+                id: infoContent
+                objectName: "albumArtInfoContent"
+                x: root.infoReserve - infoColumn.width - 1
+                width: infoColumn.width
+                height: infoColumn.height
+                opacity: root.infoTextLevel
+                visible: opacity > 0
 
-                ColumnLayout {
-                    id: infoLayout
+                // The details above the footer, cut short there if a large font
+                // in a small view makes them taller than the room they have.
+                Item {
+                    id: infoBody
+                    objectName: "albumArtInfoBody"
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.leftMargin: root.infoPadding
-                    anchors.rightMargin: root.infoPadding
-                    anchors.topMargin: 12 + root.infoTopInset
-                    spacing: 0
+                    anchors.bottom: previewFooter.visible ? previewFooter.top : parent.bottom
+                    clip: true
 
-                    // During a preview, which image shows, such as "iTunes
-                    // Artwork", is the heading, and its file's name is under it
-                    // (the two images' files are often both "cover.jpg", which
-                    // headed the details of either). A longer translation wraps.
-                    Label {
-                        objectName: "albumArtPreviewLabel"
-                        Layout.fillWidth: true
-                        Layout.bottomMargin: albumArtInfoTitle.visible
-                            ? Math.round(Kirigami.Units.smallSpacing * root.infoScale)
-                            : Math.round(12 * root.infoScale)
-                        visible: root.headedByImage
-                        textFormat: Text.PlainText
-                        text: root.shownPreviewLabel
-                        font.pointSize: root.infoTitlePointSize
-                        font.weight: Font.DemiBold
-                        color: root.plot.plotText
-                        wrapMode: Text.WordWrap
-                    }
+                    ColumnLayout {
+                        id: infoLayout
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.leftMargin: root.infoPadding
+                        anchors.rightMargin: root.infoPadding
+                        anchors.topMargin: 12 + root.infoTopInset
+                        spacing: 0
 
-                    // The labels' column: as wide as the widest label, and 80 px
-                    // or more at the default font (76 px, the width of
-                    // "Dimensions", was too tight); never so wide that it leaves
-                    // the values under 60% of the row, or narrower than a
-                    // label's widest word.
-                    readonly property real labelColumnWidth: Math.max(
-                        Math.ceil(infoRows.widestWord),
-                        Math.min(Math.max(Math.ceil(infoRows.widestLabel),
-                                          root.infoLabelColumnMinimum),
-                                 Math.floor(infoLayout.width * 0.4)))
-
-                    // The heading, or the file's name under it, is 12 px clear of
-                    // the rows, more over the whole screen (at 8 px it ran into
-                    // them). An iTunes candidate has no file of its own until it
-                    // is applied: the name it would be saved under read as the
-                    // current art's, "cover.jpg" under either heading.
-                    Label {
-                        id: albumArtInfoTitle
-                        objectName: "albumArtInfoTitle"
-                        Layout.fillWidth: true
-                        visible: !(root.headedByImage && root.sourceKind === "itunes")
-                        Layout.bottomMargin: Math.round(12 * root.infoScale)
-                        textFormat: Text.PlainText
-                        text: root.sourceKind === "embedded"
-                            ? I18n.i18nc("@info:title album art stored in the track's file", "Embedded Image")
-                            : ((root.fileInfo && root.fileInfo.fileName)
-                                || PathUtils.pathFromAnyUrl(root.viewerSource).replace(/^.*\//, ""))
-                        font.pointSize: root.headedByImage ? root.infoLabelPointSize : root.infoTitlePointSize
-                        font.weight: root.headedByImage ? Font.Normal : Font.DemiBold
-                        color: root.headedByImage ? root.plot.plotTextSecondary : root.plot.plotText
-                        elide: Text.ElideMiddle
-                    }
-
-                    Repeater {
-                        id: infoRows
-                        // Of every row, shown or not, so the values stay where they
-                        // are when a row hides for another image.
-                        readonly property real widestLabel: {
-                            let widest = 0
-                            for (let i = 0; i < infoRows.count; ++i) {
-                                const row = infoRows.itemAt(i)
-                                if (row) {
-                                    widest = Math.max(widest, row.labelImplicitWidth)
-                                }
-                            }
-                            return widest
+                        // During a preview, which image shows, such as "iTunes
+                        // Artwork", is the heading, and its file's name is under it
+                        // (the two images' files are often both "cover.jpg", which
+                        // headed the details of either). A longer translation wraps.
+                        Label {
+                            objectName: "albumArtPreviewLabel"
+                            Layout.fillWidth: true
+                            Layout.bottomMargin: albumArtInfoTitle.visible
+                                ? Math.round(Kirigami.Units.smallSpacing * root.infoScale)
+                                : Math.round(12 * root.infoScale)
+                            visible: root.headedByImage
+                            textFormat: Text.PlainText
+                            text: root.shownPreviewLabel
+                            font.pointSize: root.infoTitlePointSize
+                            font.weight: Font.DemiBold
+                            color: root.plot.plotText
+                            wrapMode: Text.WordWrap
                         }
-                        // The widest row on one line: the labels' column, as
-                        // wide as its widest label, and the widest value (of
-                        // the rows the image has, whether the column shows or
-                        // not, so it is as wide as it rests while it slides).
-                        readonly property real widestRow: {
-                            let value = 0
-                            for (let i = 0; i < infoRows.count; ++i) {
-                                const row = infoRows.itemAt(i)
-                                if (row && row.modelData.value.length > 0) {
-                                    value = Math.max(value, row.valueImplicitWidth)
-                                }
-                            }
-                            return value <= 0 ? 0
-                                : Math.max(Math.ceil(infoRows.widestWord), Math.ceil(infoRows.widestLabel),
-                                           root.infoLabelColumnMinimum) + infoRows.rowSpacing + value
-                        }
-                        readonly property real rowSpacing: 12
-                        // The widest single word of any label: a label wraps only
-                        // between its words.
-                        readonly property real widestWord: {
-                            let widest = 0
-                            for (let i = 0; i < infoRows.count; ++i) {
-                                const row = infoRows.itemAt(i)
-                                if (row) {
-                                    widest = Math.max(widest, row.labelWidestWord)
-                                }
-                            }
-                            return widest
-                        }
-                        model: [
-                            { name: I18n.i18nc("@label image width and height", "Dimensions"),
-                              value: root.fileInfo && root.fileInfo.width > 0 && root.fileInfo.height > 0
-                                  ? I18n.i18nc("@info image size, width × height", "%1 × %2 px",
-                                      Number(root.fileInfo.width).toLocaleString(Qt.locale(), "f", 0),
-                                      Number(root.fileInfo.height).toLocaleString(Qt.locale(), "f", 0))
-                                  : "" },
-                            { name: I18n.i18nc("@label", "File size"),
-                              value: (root.fileInfo && root.fileInfo.fileSizeText) || "" },
-                            { name: I18n.i18nc("@label image file format", "Format"),
-                              value: (root.fileInfo && (root.fileInfo.format || root.fileInfo.extension)) || "" },
-                            { name: I18n.i18nc("@label where the album art is from", "Source"),
-                              value: root.sourceKind === "embedded"
-                                  ? I18n.i18nc("@info album art source", "Embedded in the track")
-                                  : (root.sourceKind === "itunes"
-                                      ? I18n.i18nc("@info album art source", "iTunes")
-                                      : I18n.i18nc("@info album art source", "Folder image")) }
-                        ]
 
-                        delegate: RowLayout {
-                            required property var modelData
-                            readonly property real labelImplicitWidth: infoLabel.implicitWidth
-                            readonly property real valueImplicitWidth: infoValue.implicitWidth
-                            readonly property real labelWidestWord: {
+                        // The labels' column: as wide as the widest label, and 80 px
+                        // or more at the default font (76 px, the width of
+                        // "Dimensions", was too tight); never so wide that it leaves
+                        // the values under 60% of the row, or narrower than a
+                        // label's widest word.
+                        readonly property real labelColumnWidth: Math.max(
+                            Math.ceil(infoRows.widestWord),
+                            Math.min(Math.max(Math.ceil(infoRows.widestLabel),
+                                              root.infoLabelColumnMinimum),
+                                     Math.floor(infoLayout.width * 0.4)))
+
+                        // The heading, or the file's name under it, is 12 px clear of
+                        // the rows, more over the whole screen (at 8 px it ran into
+                        // them). An iTunes candidate has no file of its own until it
+                        // is applied: the name it would be saved under read as the
+                        // current art's, "cover.jpg" under either heading.
+                        Label {
+                            id: albumArtInfoTitle
+                            objectName: "albumArtInfoTitle"
+                            Layout.fillWidth: true
+                            visible: !(root.headedByImage && root.sourceKind === "itunes")
+                            Layout.bottomMargin: Math.round(12 * root.infoScale)
+                            textFormat: Text.PlainText
+                            text: root.sourceKind === "embedded"
+                                ? I18n.i18nc("@info:title album art stored in the track's file", "Embedded Image")
+                                : ((root.fileInfo && root.fileInfo.fileName)
+                                    || PathUtils.pathFromAnyUrl(root.viewerSource).replace(/^.*\//, ""))
+                            font.pointSize: root.headedByImage ? root.infoLabelPointSize : root.infoTitlePointSize
+                            font.weight: root.headedByImage ? Font.Normal : Font.DemiBold
+                            color: root.headedByImage ? root.plot.plotTextSecondary : root.plot.plotText
+                            elide: Text.ElideMiddle
+                        }
+
+                        Repeater {
+                            id: infoRows
+                            // Of every row, shown or not, so the values stay where they
+                            // are when a row hides for another image.
+                            readonly property real widestLabel: {
                                 let widest = 0
-                                for (const word of infoLabel.text.split(/\s+/)) {
-                                    widest = Math.max(widest, labelMetrics.advanceWidth(word))
+                                for (let i = 0; i < infoRows.count; ++i) {
+                                    const row = infoRows.itemAt(i)
+                                    if (row) {
+                                        widest = Math.max(widest, row.labelImplicitWidth)
+                                    }
                                 }
                                 return widest
                             }
-                            objectName: "albumArtInfoRow"
-                            Layout.fillWidth: true
-                            // A row's height: a line of the value and the inset
-                            // above and below it; more if the value or the label
-                            // wraps. The label stands on the value's baseline.
-                            Layout.topMargin: root.infoRowTopMargin
-                            Layout.bottomMargin: root.infoRowBottomMargin
-                            // The value's lines, or the label's, standing on the
-                            // value's baseline, if they reach further down;
-                            // whole pixels, so the rows keep their rhythm.
-                            Layout.preferredHeight: Math.round(Math.max(infoValue.implicitHeight,
-                                infoLabel.implicitHeight + infoValue.baselineOffset - infoLabel.baselineOffset))
-                            visible: modelData.value.length > 0
-                            spacing: infoRows.rowSpacing
-
-                            Label {
-                                id: infoLabel
-                                objectName: "albumArtInfoLabel"
-                                // Exactly the column's width, however long the value.
-                                Layout.minimumWidth: infoLayout.labelColumnWidth
-                                Layout.preferredWidth: infoLayout.labelColumnWidth
-                                Layout.maximumWidth: infoLayout.labelColumnWidth
-                                Layout.alignment: Qt.AlignBaseline
-                                textFormat: Text.PlainText
-                                text: modelData.name
-                                font.pointSize: root.infoLabelPointSize
-                                color: root.plot.plotTextSecondary
-                                wrapMode: Text.WordWrap
-
-                                FontMetrics {
-                                    id: labelMetrics
-                                    font: infoLabel.font
+                            // The widest row on one line: the labels' column, as
+                            // wide as its widest label, and the widest value (of
+                            // the rows the image has, whether the column shows or
+                            // not, so it is as wide as it rests while it slides).
+                            readonly property real widestRow: {
+                                let value = 0
+                                for (let i = 0; i < infoRows.count; ++i) {
+                                    const row = infoRows.itemAt(i)
+                                    if (row && row.modelData.value.length > 0) {
+                                        value = Math.max(value, row.valueImplicitWidth)
+                                    }
                                 }
+                                return value <= 0 ? 0
+                                    : Math.max(Math.ceil(infoRows.widestWord), Math.ceil(infoRows.widestLabel),
+                                               root.infoLabelColumnMinimum) + infoRows.rowSpacing + value
                             }
-
-                            Label {
-                                id: infoValue
-                                objectName: "albumArtInfoValue"
-                                Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignBaseline
-                                textFormat: Text.PlainText
-                                text: modelData.value
-                                font.pointSize: root.infoPointSize
-                                font.features: root.uiPalette.tabularFigures
-                                color: root.plot.plotText
-                                wrapMode: Text.Wrap
+                            readonly property real rowSpacing: 12
+                            // The widest single word of any label: a label wraps only
+                            // between its words.
+                            readonly property real widestWord: {
+                                let widest = 0
+                                for (let i = 0; i < infoRows.count; ++i) {
+                                    const row = infoRows.itemAt(i)
+                                    if (row) {
+                                        widest = Math.max(widest, row.labelWidestWord)
+                                    }
+                                }
+                                return widest
                             }
-                        }
-                    }
+                            model: [
+                                { name: I18n.i18nc("@label image width and height", "Dimensions"),
+                                  value: root.fileInfo && root.fileInfo.width > 0 && root.fileInfo.height > 0
+                                      ? I18n.i18nc("@info image size, width × height", "%1 × %2 px",
+                                          Number(root.fileInfo.width).toLocaleString(Qt.locale(), "f", 0),
+                                          Number(root.fileInfo.height).toLocaleString(Qt.locale(), "f", 0))
+                                      : "" },
+                                { name: I18n.i18nc("@label", "File size"),
+                                  value: (root.fileInfo && root.fileInfo.fileSizeText) || "" },
+                                { name: I18n.i18nc("@label image file format", "Format"),
+                                  value: (root.fileInfo && (root.fileInfo.format || root.fileInfo.extension)) || "" },
+                                { name: I18n.i18nc("@label where the album art is from", "Source"),
+                                  value: root.sourceKind === "embedded"
+                                      ? I18n.i18nc("@info album art source", "Embedded in the track")
+                                      : (root.sourceKind === "itunes"
+                                          ? I18n.i18nc("@info album art source", "iTunes")
+                                          : I18n.i18nc("@info album art source", "Folder image")) }
+                            ]
 
-                    // The folder: its label with Copy Path on a line of their
-                    // own, and under them the path across the column's whole
-                    // width (in the grid, the path had the values' part of
-                    // the row and broke onto a second line; with Copy Path at
-                    // its first line's end, the button floated away from what
-                    // it copies). A long path wraps after a slash, on the lines
-                    // it needs up to eight, and what does not fit is elided (on
-                    // three lines, a large font cut a typical path short over
-                    // an empty column). During a preview, under the candidate's
-                    // label and Apply, it takes up to three.
-                    ColumnLayout {
-                        id: folderRow
-                        objectName: "albumArtFolderRow"
-                        visible: root.folderPath.length > 0
-                        Layout.fillWidth: true
-                        Layout.topMargin: root.infoRowTopMargin
-                        Layout.bottomMargin: root.infoRowBottomMargin
-                        // The label and the path as close as the button, which
-                        // is taller than the label's line, lets them be.
-                        spacing: Math.max(Math.round(2 * root.infoScale),
-                            Math.ceil((copyPathButton.implicitHeight - folderHead.implicitHeight) / 2))
-
-                        // The label, and Copy Path centred on it, on one axis
-                        // with the viewer's Close above, so that the column has
-                        // one line of buttons at its edge. The button reaches
-                        // out into the column's padding there; it and its glyph
-                        // are Close's size, larger over the whole screen, where
-                        // Close is the title strip's (at 16 px beside the
-                        // larger text there, it read as a stray mark). Its glyph
-                        // is in Close's ink and it has Close's hover, so the
-                        // two read as one column of buttons (in the labels'
-                        // secondary ink, it read fainter and smaller than Close
-                        // above it).
-                        Item {
-                            id: folderHead
-                            objectName: "albumArtFolderHead"
-                            Layout.fillWidth: true
-                            implicitHeight: Math.ceil(folderLabel.implicitHeight)
-
-                            Label {
-                                id: folderLabel
-                                objectName: "albumArtFolderLabel"
-                                width: Math.min(implicitWidth, Math.max(0, copyPathButton.x - Kirigami.Units.smallSpacing))
-                                height: folderHead.height
-                                textFormat: Text.PlainText
-                                text: I18n.i18nc("@label the folder the image is in", "Folder")
-                                font.pointSize: root.infoLabelPointSize
-                                color: root.plot.plotTextSecondary
-                                elide: Text.ElideRight
-                            }
-
-                            Components.ViewerToolButton {
-                                id: copyPathButton
-                                objectName: "albumArtCopyPathButton"
-                                x: root.controlsAxisInset < 0 ? folderHead.width - width
-                                    : Math.round(folderHead.width + root.infoPadding - root.controlsAxisInset - width / 2)
-                                y: Math.round((folderHead.height - height) / 2)
-                                implicitWidth: root.controlsButtonSize
-                                implicitHeight: root.controlsButtonSize
-                                icon.width: root.controlsIconSize
-                                icon.height: root.controlsIconSize
-                                uiPalette: root.uiPalette
-                                plotColors: root.plot
-                                text: I18n.i18nc("@action:button", "Copy Path")
-                                icon.name: "edit-copy"
-                                Accessible.description: root.folderPath
-                                onClicked: root.copyText(root.folderPath)
-                            }
-                        }
-
-                        // The path is sized by the row rather than by the
-                        // layout: its text follows its width, which a layout
-                        // would take from the text.
-                        Item {
-                            id: folderPathRow
-                            objectName: "albumArtFolderPathRow"
-                            Layout.fillWidth: true
-                            implicitHeight: folderPathLabel.implicitHeight
-
-                            Label {
-                                id: folderPathLabel
-                                objectName: "albumArtFolderPath"
-                                // The path as shown whole, and whether it is cut
-                                // short.
-                                readonly property string path: root.displayPath(root.folderPath)
-                                readonly property bool elided: folderPathLabel.truncated
-                                // Its longest folder with its slash, which a
-                                // line holds whole where it is as wide.
-                                readonly property real longestName: {
+                            delegate: RowLayout {
+                                required property var modelData
+                                readonly property real labelImplicitWidth: infoLabel.implicitWidth
+                                readonly property real valueImplicitWidth: infoValue.implicitWidth
+                                readonly property real labelWidestWord: {
                                     let widest = 0
-                                    for (const name of folderPathLabel.path.split("/")) {
-                                        widest = Math.max(widest, folderPathMetrics.advanceWidth(name + "/"))
+                                    for (const word of infoLabel.text.split(/\s+/)) {
+                                        widest = Math.max(widest, labelMetrics.advanceWidth(word))
                                     }
                                     return widest
                                 }
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                // The lines break only between folders, never
-                                // inside a folder's name that fits on a line.
-                                // The tooltip, Copy Path and the accessible name
-                                // keep the path as it is.
-                                text: BreakableText.breakablePath(folderPathLabel.path, function(name) {
-                                    return folderPathMetrics.advanceWidth(name) <= folderPathLabel.width
-                                })
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                elide: Text.ElideRight
-                                maximumLineCount: root.shownPreviewActive ? 3 : 8
-                                font.pointSize: root.infoPointSize
-                                color: root.plot.plotText
-                                Accessible.name: folderPathLabel.path
-                                // The whole path, however it is elided.
-                                ToolTip.text: root.folderPath
-                                ToolTip.visible: folderPathHover.hovered
-                                ToolTip.delay: Kirigami.Units.toolTipDelay
+                                objectName: "albumArtInfoRow"
+                                Layout.fillWidth: true
+                                // A row's height: a line of the value and the inset
+                                // above and below it; more if the value or the label
+                                // wraps. The label stands on the value's baseline.
+                                Layout.topMargin: root.infoRowTopMargin
+                                Layout.bottomMargin: root.infoRowBottomMargin
+                                // The value's lines, or the label's, standing on the
+                                // value's baseline, if they reach further down;
+                                // whole pixels, so the rows keep their rhythm.
+                                Layout.preferredHeight: Math.round(Math.max(infoValue.implicitHeight,
+                                    infoLabel.implicitHeight + infoValue.baselineOffset - infoLabel.baselineOffset))
+                                visible: modelData.value.length > 0
+                                spacing: infoRows.rowSpacing
 
-                                HoverHandler {
-                                    id: folderPathHover
+                                Label {
+                                    id: infoLabel
+                                    objectName: "albumArtInfoLabel"
+                                    // Exactly the column's width, however long the value.
+                                    Layout.minimumWidth: infoLayout.labelColumnWidth
+                                    Layout.preferredWidth: infoLayout.labelColumnWidth
+                                    Layout.maximumWidth: infoLayout.labelColumnWidth
+                                    Layout.alignment: Qt.AlignBaseline
+                                    textFormat: Text.PlainText
+                                    text: modelData.name
+                                    font.pointSize: root.infoLabelPointSize
+                                    color: root.plot.plotTextSecondary
+                                    wrapMode: Text.WordWrap
+
+                                    FontMetrics {
+                                        id: labelMetrics
+                                        font: infoLabel.font
+                                    }
                                 }
 
-                                FontMetrics {
-                                    id: folderPathMetrics
-                                    font: folderPathLabel.font
+                                Label {
+                                    id: infoValue
+                                    objectName: "albumArtInfoValue"
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignBaseline
+                                    textFormat: Text.PlainText
+                                    text: modelData.value
+                                    font.pointSize: root.infoPointSize
+                                    font.features: root.uiPalette.tabularFigures
+                                    color: root.plot.plotText
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+
+                        // The folder: its label with Copy Path on a line of their
+                        // own, and under them the path across the column's whole
+                        // width (in the grid, the path had the values' part of
+                        // the row and broke onto a second line; with Copy Path at
+                        // its first line's end, the button floated away from what
+                        // it copies). A long path wraps after a slash, on the lines
+                        // it needs up to eight, and what does not fit is elided (on
+                        // three lines, a large font cut a typical path short over
+                        // an empty column). During a preview, under the candidate's
+                        // label and Apply, it takes up to three.
+                        ColumnLayout {
+                            id: folderRow
+                            objectName: "albumArtFolderRow"
+                            visible: root.folderPath.length > 0
+                            Layout.fillWidth: true
+                            Layout.topMargin: root.infoRowTopMargin
+                            Layout.bottomMargin: root.infoRowBottomMargin
+                            // The label and the path as close as the button, which
+                            // is taller than the label's line, lets them be.
+                            spacing: Math.max(Math.round(2 * root.infoScale),
+                                Math.ceil((copyPathButton.implicitHeight - folderHead.implicitHeight) / 2))
+
+                            // The label, and Copy Path centred on it, on one axis
+                            // with the viewer's Close above, so that the column has
+                            // one line of buttons at its edge. The button reaches
+                            // out into the column's padding there; it and its glyph
+                            // are Close's size, larger over the whole screen, where
+                            // Close is the title strip's (at 16 px beside the
+                            // larger text there, it read as a stray mark). Its glyph
+                            // is in Close's ink and it has Close's hover, so the
+                            // two read as one column of buttons (in the labels'
+                            // secondary ink, it read fainter and smaller than Close
+                            // above it).
+                            Item {
+                                id: folderHead
+                                objectName: "albumArtFolderHead"
+                                Layout.fillWidth: true
+                                implicitHeight: Math.ceil(folderLabel.implicitHeight)
+
+                                Label {
+                                    id: folderLabel
+                                    objectName: "albumArtFolderLabel"
+                                    width: Math.min(implicitWidth, Math.max(0, copyPathButton.x - Kirigami.Units.smallSpacing))
+                                    height: folderHead.height
+                                    textFormat: Text.PlainText
+                                    text: I18n.i18nc("@label the folder the image is in", "Folder")
+                                    font.pointSize: root.infoLabelPointSize
+                                    color: root.plot.plotTextSecondary
+                                    elide: Text.ElideRight
+                                }
+
+                                Components.ViewerToolButton {
+                                    id: copyPathButton
+                                    objectName: "albumArtCopyPathButton"
+                                    x: root.controlsAxisInset < 0 ? folderHead.width - width
+                                        : Math.round(folderHead.width + root.infoPadding - root.controlsAxisInset - width / 2)
+                                    y: Math.round((folderHead.height - height) / 2)
+                                    implicitWidth: root.controlsButtonSize
+                                    implicitHeight: root.controlsButtonSize
+                                    icon.width: root.controlsIconSize
+                                    icon.height: root.controlsIconSize
+                                    uiPalette: root.uiPalette
+                                    plotColors: root.plot
+                                    text: I18n.i18nc("@action:button", "Copy Path")
+                                    icon.name: "edit-copy"
+                                    Accessible.description: root.folderPath
+                                    onClicked: root.copyText(root.folderPath)
+                                }
+                            }
+
+                            // The path is sized by the row rather than by the
+                            // layout: its text follows its width, which a layout
+                            // would take from the text.
+                            Item {
+                                id: folderPathRow
+                                objectName: "albumArtFolderPathRow"
+                                Layout.fillWidth: true
+                                implicitHeight: folderPathLabel.implicitHeight
+
+                                Label {
+                                    id: folderPathLabel
+                                    objectName: "albumArtFolderPath"
+                                    // The path as shown whole, and whether it is cut
+                                    // short.
+                                    readonly property string path: root.displayPath(root.folderPath)
+                                    readonly property bool elided: folderPathLabel.truncated
+                                    // Its longest folder with its slash, which a
+                                    // line holds whole where it is as wide.
+                                    readonly property real longestName: {
+                                        let widest = 0
+                                        for (const name of folderPathLabel.path.split("/")) {
+                                            widest = Math.max(widest, folderPathMetrics.advanceWidth(name + "/"))
+                                        }
+                                        return widest
+                                    }
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    // The lines break only between folders, never
+                                    // inside a folder's name that fits on a line.
+                                    // The tooltip, Copy Path and the accessible name
+                                    // keep the path as it is.
+                                    text: BreakableText.breakablePath(folderPathLabel.path, function(name) {
+                                        return folderPathMetrics.advanceWidth(name) <= folderPathLabel.width
+                                    })
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    elide: Text.ElideRight
+                                    maximumLineCount: root.shownPreviewActive ? 3 : 8
+                                    font.pointSize: root.infoPointSize
+                                    color: root.plot.plotText
+                                    Accessible.name: folderPathLabel.path
+                                    // The whole path, however it is elided.
+                                    ToolTip.text: root.folderPath
+                                    ToolTip.visible: folderPathHover.hovered
+                                    ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                                    HoverHandler {
+                                        id: folderPathHover
+                                    }
+
+                                    FontMetrics {
+                                        id: folderPathMetrics
+                                        font: folderPathLabel.font
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // The preview's footer, as a dialog's button row, at the bottom of
-            // the details under a seam (following the details, the buttons
-            // were crammed under them): at the end of a row, the default
-            // one, Apply iTunes Artwork, last. When they do not fit side by
-            // side, with a larger font or a longer translation, they stack, each
-            // the column's width, Back to Results first. Comparing the two
-            // images is on a row of its own above them, so what decides and
-            // what applies are together, at a place no row of the details
-            // moves (under them, the current art's folder rows moved it some
-            // 75 px from under the pointer at each switch).
-            // Anchors and bindings place them, so they are in place the moment
-            // Apply shows or hides: a layout would place them only at its next
-            // polish, leaving Apply where it was laid out before, past the
-            // column's end, until then.
-            Item {
-                id: previewFooter
-                objectName: "albumArtPreviewFooter"
-                visible: root.shownPreviewActive
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: previewButtons.height + 2 * root.infoPadding + 1
-                    + (compareButton.visible ? compareButton.height + previewFooter.compareGap : 0)
-                // Between the comparison's row and the buttons: twice the
-                // buttons' own spacing, so it reads as a row of its own.
-                readonly property real compareGap: Kirigami.Units.largeSpacing
-
-                Rectangle {
-                    objectName: "albumArtPreviewFooterSeam"
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    height: 1
-                    // The details' seam, on their strip colour.
-                    color: Qt.tint(root.plot.plotStrip, root.plot.plotPlateEdge)
-                }
-
-                // The other image to compare: a button of the footer, as
-                // wide whichever image shows, so it never changes under the
-                // pointer. It says what it does; it is no toggle (drawn checked
-                // while its caption named the other image, its state and its
-                // words disagreed). On the details' text edge, or the column's
-                // width where the buttons under it stack.
-                FooterButton {
-                    id: compareButton
-                    objectName: "albumArtCompareButton"
-                    readonly property string showCurrentText: I18n.i18nc("@action:button", "Show Current Album Art")
-                    readonly property string showItunesText: I18n.i18nc("@action:button artwork found on iTunes",
-                                                                        "Show iTunes Artwork")
-                    // Its width with the longer of its two captions, measured as
-                    // its caption is drawn.
-                    readonly property real steadyWidth: compareButton.implicitWidth
-                        - Math.ceil(compareButton.text === compareButton.showCurrentText
-                            ? compareCurrentCaption.implicitWidth : compareItunesCaption.implicitWidth)
-                        + Math.ceil(Math.max(compareCurrentCaption.implicitWidth, compareItunesCaption.implicitWidth))
-                    visible: root.shownComparisonModeAvailable
-                    x: root.infoPadding
-                    y: 1 + root.infoPadding
-                    width: previewButtons.oneRow ? Math.min(compareButton.steadyWidth, previewButtons.width)
-                                                 : previewButtons.width
-                    // Two views side by side, drawn for 16 px in both Breeze
-                    // themes in 1 px lines, as the footer's chevron: the two
-                    // images compared (swap-panels' panes and arrows, in
-                    // 16 px, read as a smudge; view-refresh said reload,
-                    // exchange-positions is drawn for 22 px, and
-                    // document-swap's one sheet said replace, as Apply does).
-                    icon.name: "view-dual-symbolic"
-                    text: root.sourceKind === "itunes" ? compareButton.showCurrentText : compareButton.showItunesText
-                    toolTipText: I18n.i18nc("@info:tooltip", "Left or Right switches between the two images")
-                    onClicked: root.switchComparisonImage()
-
-                    Label {
-                        id: compareCurrentCaption
-                        visible: false
-                        textFormat: Text.PlainText
-                        text: compareButton.showCurrentText
-                        font: compareButton.font
-                        Accessible.ignored: true
-                    }
-                    Label {
-                        id: compareItunesCaption
-                        visible: false
-                        textFormat: Text.PlainText
-                        text: compareButton.showItunesText
-                        font: compareButton.font
-                        Accessible.ignored: true
-                    }
-                }
-
+                // The preview's footer, as a dialog's button row, at the bottom of
+                // the details under a seam (following the details, the buttons
+                // were crammed under them): at the end of a row, the default
+                // one, Apply iTunes Artwork, last. When they do not fit side by
+                // side, with a larger font or a longer translation, they stack, each
+                // the column's width, Back to Results first. Which image shows,
+                // where there are two, is a switch of the two above them, so
+                // what decides and what applies are together, at a place no row
+                // of the details moves (under them, the current art's folder
+                // rows moved it some 75 px from under the pointer at each
+                // switch), and the image on show is said beside them (only the
+                // heading said it, some 1,000 px above Apply over the whole
+                // screen). Its buttons span the column, as its seam does, 6 px
+                // apart, and the choice is 6 px above them (the comparison's
+                // button stood half as wide over the buttons, 8 px above them,
+                // and the buttons 4 px apart).
+                // Anchors and bindings place them, so they are in place the moment
+                // Apply shows or hides: a layout would place them only at its next
+                // polish, leaving Apply where it was laid out before, past the
+                // column's end, until then.
                 Item {
-                    id: previewButtons
-                    objectName: "albumArtPreviewButtons"
-                    readonly property real spacing: Kirigami.Units.smallSpacing
-                    readonly property bool oneRow: previewBackButton.implicitWidth
-                        + (previewApplyButton.visible
-                            ? spacing + previewApplyButton.implicitWidth : 0) <= width
+                    id: previewFooter
+                    objectName: "albumArtPreviewFooter"
+                    visible: root.shownPreviewActive
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    anchors.leftMargin: root.infoPadding
-                    anchors.rightMargin: root.infoPadding
-                    anchors.bottomMargin: root.infoPadding
-                    height: oneRow
-                        ? Math.max(previewBackButton.height,
-                            previewApplyButton.visible ? previewApplyButton.height : 0)
-                        : previewBackButton.height + (previewApplyButton.visible
-                            ? spacing + previewApplyButton.height : 0)
+                    height: previewButtons.height + 2 * root.infoPadding + 1
+                        + (compareSwitch.visible ? compareSwitch.height + previewButtons.spacing : 0)
 
-                    FooterButton {
-                        id: previewBackButton
-                        objectName: "albumArtPreviewBackButton"
-                        x: previewButtons.oneRow
-                            ? (previewApplyButton.visible
-                                ? previewApplyButton.x - previewButtons.spacing
-                                : previewButtons.width) - width
-                            : 0
-                        y: previewButtons.oneRow ? (previewButtons.height - height) / 2 : 0
-                        width: previewButtons.oneRow ? implicitWidth : previewButtons.width
-                        icon.name: "go-previous"
-                        text: I18n.i18nc("@action:button", "Back to Results")
-                        toolTipText: I18n.i18nc("@info:tooltip %1 is the key", "Back to Results (%1)", "Esc")
-                        onClicked: root.closeViewer()
+                    Rectangle {
+                        objectName: "albumArtPreviewFooterSeam"
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        height: 1
+                        // The details' seam, on their strip colour.
+                        color: Qt.tint(root.plot.plotStrip, root.plot.plotPlateEdge)
                     }
 
-                    FooterButton {
-                        id: previewApplyButton
-                        objectName: "albumArtPreviewApplyButton"
-                        x: previewButtons.oneRow ? previewButtons.width - width : 0
-                        y: previewButtons.oneRow
-                            ? (previewButtons.height - height) / 2
-                            : previewBackButton.height + previewButtons.spacing
-                        width: previewButtons.oneRow ? implicitWidth : previewButtons.width
-                        visible: root.shownPreviewHasCandidate
-                        enabled: root.shownPreviewCanApply
-                        // Breeze draws the button marked default as such.
-                        Accessible.defaultButton: true
-                        icon.name: "dialog-ok-apply"
-                        // Named, as it applies that artwork also while the
-                        // current art shows to compare ("Apply" read as applying
-                        // the image on show).
-                        text: I18n.i18nc("@action:button artwork found on iTunes; keep it short",
-                                         "Apply iTunes Artwork")
-                        toolTipText: I18n.i18nc("@info:tooltip",
-                                                "Replace the album art with the iTunes artwork")
-                        onClicked: root.applyPreview()
+                    // Which image shows: the current art or the iTunes artwork,
+                    // as a choice of two, the one on show chosen, as Left and
+                    // Right choose them, its words and its state the same (a
+                    // button that named the other image, drawn checked, said
+                    // the opposite of its caption). Neither moves nor changes
+                    // as the image changes, the choice alone does. Side by side
+                    // on the details' text edge; stacked where they do not fit.
+                    Item {
+                        id: compareSwitch
+                        objectName: "albumArtCompareSwitch"
+                        readonly property real choiceGap: 2 * Kirigami.Units.largeSpacing
+                        readonly property bool oneRow: compareCurrentChoice.implicitWidth + compareSwitch.choiceGap
+                            + compareItunesChoice.implicitWidth <= compareSwitch.width
+                        visible: root.shownComparisonModeAvailable
+                        x: root.infoPadding
+                        y: 1 + root.infoPadding
+                        width: previewButtons.width
+                        height: compareSwitch.oneRow
+                            ? Math.max(compareCurrentChoice.height, compareItunesChoice.height)
+                            : compareCurrentChoice.height + previewButtons.spacing + compareItunesChoice.height
+                        Accessible.role: Accessible.Grouping
+                        Accessible.name: I18n.i18nc("@label which of two images the viewer shows", "Image Shown")
+
+                        CompareChoice {
+                            id: compareCurrentChoice
+                            objectName: "albumArtCompareCurrentChoice"
+                            width: Math.min(implicitWidth, compareSwitch.width)
+                            chosen: root.sourceKind !== "itunes"
+                            text: I18n.i18nc("@option:radio the album's art as it is now", "Current Album Art")
+                        }
+
+                        CompareChoice {
+                            id: compareItunesChoice
+                            objectName: "albumArtCompareItunesChoice"
+                            x: compareSwitch.oneRow ? compareCurrentChoice.implicitWidth + compareSwitch.choiceGap : 0
+                            y: compareSwitch.oneRow ? 0 : compareCurrentChoice.height + previewButtons.spacing
+                            width: Math.min(implicitWidth, compareSwitch.width)
+                            chosen: root.sourceKind === "itunes"
+                            text: I18n.i18nc("@option:radio artwork found on iTunes", "iTunes Artwork")
+                        }
+                    }
+
+                    Item {
+                        id: previewButtons
+                        objectName: "albumArtPreviewButtons"
+                        readonly property real spacing: Kirigami.Units.mediumSpacing
+                        // Side by side, the two share what the row has beyond
+                        // their own widths, so the row spans the column as the
+                        // switch over it does.
+                        readonly property real share: previewApplyButton.visible
+                            ? Math.max(0, (width - previewBackButton.implicitWidth - spacing
+                                           - previewApplyButton.implicitWidth) / 2)
+                            : 0
+                        readonly property bool oneRow: previewBackButton.implicitWidth
+                            + (previewApplyButton.visible
+                                ? spacing + previewApplyButton.implicitWidth : 0) <= width
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.leftMargin: root.infoPadding
+                        anchors.rightMargin: root.infoPadding
+                        anchors.bottomMargin: root.infoPadding
+                        height: oneRow
+                            ? Math.max(previewBackButton.height,
+                                previewApplyButton.visible ? previewApplyButton.height : 0)
+                            : previewBackButton.height + (previewApplyButton.visible
+                                ? spacing + previewApplyButton.height : 0)
+
+                        FooterButton {
+                            id: previewBackButton
+                            objectName: "albumArtPreviewBackButton"
+                            x: previewButtons.oneRow
+                                ? (previewApplyButton.visible
+                                    ? previewApplyButton.x - previewButtons.spacing
+                                    : previewButtons.width) - width
+                                : 0
+                            y: previewButtons.oneRow ? (previewButtons.height - height) / 2 : 0
+                            width: previewButtons.oneRow ? Math.floor(implicitWidth + previewButtons.share)
+                                                         : previewButtons.width
+                            icon.name: "go-previous"
+                            text: I18n.i18nc("@action:button", "Back to Results")
+                            toolTipText: I18n.i18nc("@info:tooltip %1 is the key", "Back to Results (%1)", "Esc")
+                            onClicked: root.closeViewer()
+                        }
+
+                        FooterButton {
+                            id: previewApplyButton
+                            objectName: "albumArtPreviewApplyButton"
+                            x: previewButtons.oneRow ? previewButtons.width - width : 0
+                            y: previewButtons.oneRow
+                                ? (previewButtons.height - height) / 2
+                                : previewBackButton.height + previewButtons.spacing
+                            width: previewButtons.oneRow ? Math.ceil(implicitWidth + previewButtons.share)
+                                                         : previewButtons.width
+                            visible: root.shownPreviewHasCandidate
+                            enabled: root.shownPreviewCanApply
+                            // Breeze draws the button marked default as such.
+                            Accessible.defaultButton: true
+                            icon.name: "dialog-ok-apply"
+                            // Named, as it applies that artwork also while the
+                            // current art shows to compare ("Apply" read as applying
+                            // the image on show).
+                            text: I18n.i18nc("@action:button artwork found on iTunes; keep it short",
+                                             "Apply iTunes Artwork")
+                            toolTipText: I18n.i18nc("@info:tooltip",
+                                                    "Replace the album art with the iTunes artwork")
+                            onClicked: root.applyPreview()
+                        }
                     }
                 }
             }

@@ -4,8 +4,9 @@ import QtQuick 2.15
 import FerrousUi 1.0
 import "." as Components
 
-// The visualization viewer's controls where it has no title strip: in the
-// window, and over the whole screen with the strip turned off. They are the
+// A viewer's controls where it has no title strip: the visualization
+// viewer's in the window, and either viewer's over the whole screen with the
+// strip turned off. They are the
 // strip's own (ViewerControls), in the plot's colours on one plate in the
 // top right corner: [Not following | Zoom ↺] | [⚠] [modes] | [✕], the modes declared inside
 // it as they are inside the strip. So the viewer has one toolbar everywhere
@@ -38,6 +39,10 @@ Item {
     property string followShortcut: ""
     property var errorController: null
     property string closeButtonName: "viewerCloseButton"
+    property string resetToolTip: I18n.i18nc("@info:tooltip", "Reset Zoom")
+    // How much of the plate shows under the buttons: less where a column of
+    // the plot's strip colour comes under it, as the album art's details.
+    property real plateLevel: 1
     // Its buttons' size, their glyphs' and the readout's: the window's small
     // tool button, or over the whole screen the title strip's, on its type
     // scale, as the screen's other controls are.
@@ -81,6 +86,7 @@ Item {
     Components.PlotPlate {
         objectName: "viewerCornerPlate"
         anchors.fill: parent
+        fadeLevel: root.plateLevel
         plotColors: root.plotColors
         uiPalette: root.uiPalette
         takesPointer: true
@@ -103,6 +109,7 @@ Item {
         readoutPointSize: root.readoutPointSize
         zoomLevel: root.zoomLevel
         resetView: root.resetView
+        resetToolTip: root.resetToolTip
         noticeShown: root.noticeShown
         followShortcut: root.followShortcut
         errorController: root.errorController

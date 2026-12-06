@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick 2.15
+import org.kde.kirigami 2.20 as Kirigami
 import FerrousUi 1.0
 import "." as Components
 
@@ -48,6 +49,10 @@ Item {
     // How much of the label shows here: less where the plot layer fades it
     // over to another place.
     property real labelLevel: 1
+    // Whether it fades with the viewer's controls, as the plate does, to
+    // show in another place at rest: its chip then needs no fill of its
+    // own as the plate fades with it.
+    property bool labelFadesWithControls: false
     property bool compact: false
     // How much larger than the window's its text is: a viewer's over the
     // whole screen, on its strip's type scale; 1 elsewhere.
@@ -92,9 +97,13 @@ Item {
             && ((root.revealedWithControls && !root.compact) || root.laneHovered
                 || buttonsHover.hovered || root.focusInside || root.muted || root.soloed))
     // The buttons' size: compact, the small label's line and 5 px, 20 px
-    // with the default font; otherwise the design's small tool button.
+    // with the default font; otherwise the design's small tool button, or
+    // in a viewer over the whole screen the title strip's (ViewerStrip's
+    // buttonSize, 30 px), so the heads' plates are as tall as the corner's
+    // plate opposite them (at 24 px they stood 6 px shorter, at one y).
     readonly property real buttonSize: root.compact
         ? Math.max(16, Math.ceil(labelMetrics.height) + Math.round(root.uiPalette.fontScale)) + 4
+        : root.textScale > 1 ? root.uiPalette.scaledSize(Kirigami.Units.iconSizes.smallMedium) + 8
         : root.uiPalette.toolButtonSize
     readonly property real glyphPointSize: (root.compact
         ? root.uiPalette.compactPointSize
@@ -152,8 +161,12 @@ Item {
         width: root.labelWidth
         height: Math.min(implicitHeight, root.laneRoom - 2)
         // Its own fill and edge give way to the shared plate's as that
-        // comes in, the plate never thinner between them.
-        backgroundLevel: buttons.visible ? 1 - buttons.opacity * buttons.opacity : 1
+        // comes in, the plate never thinner between them; not as the plate
+        // fades with the controls where the label fades with it, which
+        // drew an edge coming in behind the label as both went.
+        backgroundLevel: !buttons.visible ? 1
+            : root.labelFadesWithControls ? 1 - buttons.revealLevel * buttons.revealLevel
+            : 1 - buttons.opacity * buttons.opacity
     }
 
     Components.PlotPlate {

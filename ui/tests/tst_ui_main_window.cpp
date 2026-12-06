@@ -9902,9 +9902,11 @@ void UiMainWindowTest::firstRunsButtonIsThePrimaryOne() {
     QCOMPARE(drawnBy->property("activeControl").toString(), QStringLiteral("default"));
 }
 
-// The viewers in the main window open and close with the controls style's
-// own popup transition, as every popup does (instant with animations off),
-// and show at once rather than after a delay.
+// The viewers in the main window close with the controls style's own popup
+// transition, as every popup does, and open on a shorter fade that eases
+// out, 1.5 short durations (the style's S-curve left them under 5 % for
+// their first 70 ms); both instant with animations off. They show at once
+// rather than after a delay.
 void UiMainWindowTest::viewersInTheWindowFadeAsTheStylesPopupsDo() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -9958,7 +9960,14 @@ void UiMainWindowTest::viewersInTheWindowFadeAsTheStylesPopupsDo() {
         QTRY_VERIFY2(popup->property("opened").toBool(), popupName);
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY2(!popup->property("visible").toBool(), popupName);
-        QCOMPARE(fadeDuration(popup, "enter"), enterDuration);
+        const int shortDuration = QQmlExpression(qmlContext(popup), popup,
+                                                 QStringLiteral("Kirigami.Units.shortDuration"))
+                                      .evaluate().toInt();
+        QCOMPARE(fadeDuration(popup, "enter"), qRound(shortDuration * 1.5));
+        QVERIFY2(fadeDuration(popup, "enter") < enterDuration || enterDuration == 0, popupName);
+        auto *enter = qvariant_cast<QObject *>(popup->property("enter"));
+        QQmlListReference enterAnimations(enter, "animations");
+        QCOMPARE(enterAnimations.at(0)->property("easing").value<QEasingCurve>().type(), QEasingCurve::OutCubic);
         QCOMPARE(fadeDuration(popup, "exit"), exitDuration);
     }
 }

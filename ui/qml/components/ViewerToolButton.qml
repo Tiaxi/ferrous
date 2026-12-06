@@ -10,8 +10,10 @@ import "../logic/KeyUtils.js" as KeyUtils
 // ViewerControls it is among (a title strip's are larger), on the window's
 // chrome or view colour, such as the viewers' info and close buttons: a
 // theme icon (`icon.name`), a symbolic mask of the app's own
-// (`icon.source`), or its text with `display:
-// AbstractButton.TextOnly`. Its `text` is the tooltip and the accessible
+// (`icon.source`), its text with `display: AbstractButton.TextOnly`, or
+// the glyph with its text beside it in the words' colour with
+// `AbstractButton.TextBesideIcon`, the glyph where it would be alone, the
+// text `labelPointSize`. Its `text` is the tooltip and the accessible
 // name; `toolTipText` replaces the tooltip. Checked is the selection tint
 // alone on the window's colours; the 2 px ring is for keyboard focus only.
 // With `plotColors` (UiPalette's PlotColors), it takes its colours from the
@@ -76,9 +78,14 @@ ToolButton {
         ? root._controls.viewerButtonSize : root.uiPalette.toolButtonSize
     readonly property int glyphSize: root._controls
         ? root._controls.viewerIconSize : root.uiPalette.toolIconSize
+    property real labelPointSize: root.uiPalette.smallPointSize
+    readonly property bool _besideIcon: root.display === AbstractButton.TextBesideIcon
+    // Beside the glyph, the text starts 6 px after it and ends 8 px in.
+    readonly property real _glyphInset: Math.round((root.buttonSize - root.icon.width) / 2)
 
     implicitWidth: root.display === AbstractButton.TextOnly
         ? Math.max(root.buttonSize, label.implicitWidth + 2 * 6)
+        : root._besideIcon ? root._glyphInset + root.icon.width + 6 + Math.ceil(label.implicitWidth) + 8
         : root.buttonSize
     implicitHeight: root.buttonSize
     padding: 0
@@ -108,8 +115,10 @@ ToolButton {
 
     contentItem: Item {
         Kirigami.Icon {
+            id: glyph
             objectName: "viewerToolButtonIcon"
-            anchors.centerIn: parent
+            x: root._besideIcon ? root._glyphInset : Math.round((parent.width - width) / 2)
+            y: Math.round((parent.height - height) / 2)
             width: root.icon.width
             height: root.icon.height
             visible: root.display !== AbstractButton.TextOnly
@@ -128,13 +137,14 @@ ToolButton {
         Label {
             id: label
             objectName: "viewerToolButtonLabel"
-            anchors.centerIn: parent
-            visible: root.display === AbstractButton.TextOnly
+            x: root._besideIcon ? glyph.x + glyph.width + 6 : Math.round((parent.width - width) / 2)
+            y: Math.round((parent.height - height) / 2)
+            visible: root.display === AbstractButton.TextOnly || root._besideIcon
             textFormat: Text.PlainText
             text: root.text
             font.family: root.uiPalette.baseFont.family
-            font.pointSize: root.uiPalette.smallPointSize
-            color: root.glyphColor
+            font.pointSize: root._besideIcon ? root.labelPointSize : root.uiPalette.smallPointSize
+            color: root._besideIcon ? root.baseTextColor : root.glyphColor
             Accessible.ignored: true
         }
     }

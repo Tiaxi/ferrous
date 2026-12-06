@@ -1200,6 +1200,8 @@ private slots:
     void windowedViewerClosesOverItsLastFrame();
     void windowedViewersFadeAsOnePicture_data();
     void windowedViewersFadeAsOnePicture();
+    void windowedViewersOpenOnAShortEasedFade_data();
+    void windowedViewersOpenOnAShortEasedFade();
     void albumArtViewerControlsFadeOnOneLevel_data();
     void albumArtViewerControlsFadeOnOneLevel();
     void viewerControlsHideAsAFadeAndShowQuicker_data();
@@ -7482,7 +7484,7 @@ void UiMotionTest::albumArtDetailsRestAsTheViewerOpens() {
     Motion ui;
     QVERIFY(ui.loaded());
     const auto [window, bridge, panel, handover, units] = ui.parts();
-    // A slide would take 1200 ms.
+    // A slide would take 1150 ms.
     units->setShortDuration(500);
     QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
     QQuickItem *surface = named(window, "albumArtSurface");
@@ -7502,7 +7504,7 @@ void UiMotionTest::albumArtDetailsRestAsTheViewerOpens() {
     };
     const auto reveal = [surface]() { return surface->property("infoReveal").toDouble(); };
     const int slide = surface->property("infoRevealDuration").toInt();
-    QCOMPARE(slide, 1200);
+    QCOMPARE(slide, 1150);
     QVERIFY(!viewer->property("albumArtInfoVisible").toBool());
 
     // Opened on the current art from Replace from iTunes, with its details,
@@ -7561,6 +7563,68 @@ void UiMotionTest::albumArtDetailsRestAsTheViewerOpens() {
 
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
     QTRY_VERIFY(!surface->isVisible());
+}
+
+void UiMotionTest::windowedViewersOpenOnAShortEasedFade_data() {
+    QTest::addColumn<bool>("art");
+    QTest::newRow("album art") << true;
+    QTest::newRow("visualization") << false;
+}
+
+// A windowed viewer opens on a fade of 1.5 short durations that eases out,
+// 150 ms at the default speed: the style's S-curve left it under 5 % for
+// its first 70 ms and mixed the two views for most of 250 ms. At once with
+// Plasma's animations off.
+void UiMotionTest::windowedViewersOpenOnAShortEasedFade() {
+    QFETCH(bool, art);
+    Covers covers;
+    Motion ui;
+    QVERIFY(ui.loaded());
+    const auto [window, bridge, panel, handover, units] = ui.parts();
+    units->setLongDuration(200);
+    units->setShortDuration(100);
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *popup = window->findChild<QObject *>(
+        art ? QStringLiteral("albumArtViewerPopup") : QStringLiteral("spectrogramViewerPopup"));
+    QVERIFY(viewer && popup);
+    bridge->setProperty("viewerFullscreenMode", 0);
+    showTrack(bridge, QStringLiteral("/music/0.flac"), QStringLiteral("Track"), QStringLiteral("Album"),
+              covers.first);
+    const char *open = art ? "openAlbumArtViewer" : "openSpectrogramViewer";
+    const char *close = art ? "closeAlbumArtViewer" : "closeSpectrogramViewer";
+    constexpr int duration = 150;
+    const QEasingCurve curve(QEasingCurve::OutCubic);
+    {
+        SteppedAnimationDriver driver;
+        QVERIFY(QMetaObject::invokeMethod(viewer, open));
+        int ended = -1;
+        for (int ms = 16; ms <= 320 && ended < 0; ms += 16) {
+            static_cast<void>(driver.step(16));
+            const double opacity = popup->property("opacity").toDouble();
+            // Within a frame of the curve: a third of the way in its first
+            // frame, and no frame under the one before.
+            const double least = curve.valueForProgress(std::clamp(double(ms - 17) / duration, 0.0, 1.0));
+            const double most = curve.valueForProgress(std::clamp(double(ms + 17) / duration, 0.0, 1.0));
+            QVERIFY2(opacity >= least - 1e-6 && opacity <= most + 1e-6,
+                     qPrintable(QStringLiteral("at %1 ms: %2, not %3 to %4").arg(ms).arg(opacity).arg(least).arg(most)));
+            if (popup->property("opened").toBool()) {
+                ended = ms;
+            }
+        }
+        QVERIFY2(ended > 0 && ended <= duration + 16, qPrintable(QString::number(ended)));
+        QCOMPARE(popup->property("opacity").toDouble(), 1.0);
+    }
+    QVERIFY(QMetaObject::invokeMethod(viewer, close));
+    QTRY_VERIFY(!popup->property("visible").toBool());
+
+    // With animations off, at once.
+    units->setLongDuration(0);
+    units->setShortDuration(0);
+    QVERIFY(QMetaObject::invokeMethod(viewer, open));
+    QTRY_VERIFY(popup->property("visible").toBool());
+    QCOMPARE(popup->property("opacity").toDouble(), 1.0);
+    QVERIFY(QMetaObject::invokeMethod(viewer, close));
+    QTRY_VERIFY(!popup->property("visible").toBool());
 }
 
 void UiMotionTest::windowedViewersFadeAsOnePicture_data() {
@@ -8123,12 +8187,17 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo_data() {
 // Over the whole screen, with the controls hidden, the first lane's label
 // is as far into its lane as the others' (it was left where the title strip
 // puts it, a hole over it). As the strip shows and hides nothing travels or
-// jumps: the label in either place holds still and the two cross-fade on
-// the controls' one level, which the label and the strip's track text take
-// in turn, as they share the top left corner: at no moment, hiding or
-// showing, do the label there and that text both show (the rest chip came
-// in under the title's first letters as both faded at once). One of the
-// label's places always shows, whole between them.
+// jumps: the label in either place holds still, and the controls fade as one
+// gesture on their one level. Under the strip the label fades with its head,
+// on that level (it stayed whole while Mute and Solo faded, its own chip's
+// edge coming in behind it, the two never more than half there together);
+// the strip's track text fades with the band, gone as the level reaches
+// 0.3 (it was gone while the band and buttons were two-thirds there); and
+// the label at rest takes the top left corner in turn from there: at no
+// moment, hiding or showing, do the label there and that text both show
+// (the rest chip came in under the title's first letters as both faded at
+// once), and the label in its two places is never more than a quarter
+// shown in both.
 void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
     QFETCH(int, plot);
     QFETCH(int, displayMode);
@@ -8205,6 +8274,7 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
         int textFading = 0;
         int crossing = 0;
         double lastBelow = shows ? 0.0 : 1.0;
+        double lastChip = 1.0;
         for (int ms = 0; ms <= 400; ms += 8) {
             const double level = autoHide->property("level").toDouble();
             const QList<QList<Drawn>> now = labels();
@@ -8223,20 +8293,47 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
             }
             const QString at = QStringLiteral("at %1 ms, level %2: %3 under the strip, %4 at rest")
                                    .arg(ms).arg(level).arg(below).arg(atRest);
-            // Between its two places the label is whole, and goes one way.
-            QVERIFY2(std::abs(below + atRest - 1.0) < 1e-5, qPrintable(at));
+            // Under the strip, the label fades with its head on the level;
+            // at rest it comes in once the level is under 0.3, and goes one
+            // way.
+            QVERIFY2(std::abs(below - level) < 1e-5, qPrintable(at));
+            QVERIFY2(std::abs(atRest - std::clamp(1.0 - level / 0.3, 0.0, 1.0)) < 1e-5, qPrintable(at));
+            QVERIFY2(std::min(below, atRest) <= 0.25, qPrintable(at));
             QVERIFY2(shows ? below >= lastBelow - 1e-5 : below <= lastBelow + 1e-5, qPrintable(at));
             lastBelow = below;
-            if (level <= 0.0 || level >= 1.0) {
-                QVERIFY2(std::abs(below - level) < 1e-5, qPrintable(at));
-            }
-            // The track's text as drawn: never with the label on its pixels.
+            // The track's text as drawn, with the band's fade: in a line
+            // from whole to none at 0.3, and never with the label on its
+            // pixels.
             const double text = drawnOpacity(title);
+            QVERIFY2(std::abs(text - std::max(0.0, (level - 0.3) / 0.7)) < 1e-5,
+                     qPrintable(QStringLiteral("%1, the strip's text at %2").arg(at).arg(text)));
             QVERIFY2(text <= 1e-6 || atRest <= 1e-6,
                      qPrintable(QStringLiteral("%1, the strip's text at %2 with it").arg(at).arg(text)));
-            if (level >= 1.0) {
-                QVERIFY2(std::abs(text - 1.0) < 1e-5, qPrintable(at));
+            // The label's own chip under the strip, its fill and edge, never
+            // comes in as the head fades.
+            double chip = 0.0;
+            for (QQuickItem *plate : itemsNamed(layer, QStringLiteral("plotLaneLabel"))) {
+                QQuickItem *label = itemNamed(plate, QStringLiteral("plotPlateLabel"));
+                if (label == nullptr || plate->mapToItem(layer, QPointF(0, 0)).y() >= layer->height() / channels) {
+                    continue;
+                }
+                QVariant laneTop;
+                QVERIFY(QMetaObject::invokeMethod(layer, "laneTop", Q_RETURN_ARG(QVariant, laneTop),
+                                                  Q_ARG(QVariant, 0)));
+                if (std::abs(label->mapToItem(layer, QPointF(0, 0)).y() - laneTop.toDouble() - underStrip) > 0.01) {
+                    continue;
+                }
+                for (const QString &part : {QStringLiteral("plotPlateEdge"), QStringLiteral("plotPlateFill")}) {
+                    if (QQuickItem *background = itemNamed(plate, part)) {
+                        chip = std::max(chip, drawnOpacity(background));
+                    }
+                }
             }
+            if (!shows) {
+                QVERIFY2(chip <= lastChip + 1e-5,
+                         qPrintable(QStringLiteral("%1, the label's chip at %2 after %3").arg(at).arg(chip).arg(lastChip)));
+            }
+            lastChip = chip;
             textFading += text > 0.0 && text < 1.0;
             crossing += atRest > 0.0 && atRest < 1.0;
             for (int lane = 1; lane < channels; ++lane) {
@@ -8250,7 +8347,7 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
         // A fade each, not a cut: hiding, over some 80 ms or more; showing,
         // as quick as the controls come, with a step between.
         QVERIFY2(textFading >= (shows ? 3 : 10), qPrintable(QString::number(textFading)));
-        QVERIFY2(crossing >= (shows ? 2 : 10), qPrintable(QString::number(crossing)));
+        QVERIFY2(crossing >= (shows ? 1 : 5), qPrintable(QString::number(crossing)));
     }
     // With the strip turned off (#500) the label has the one place, at
     // rest, whole as the controls hide and show.
@@ -8274,15 +8371,17 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
     QCOMPARE(labels().at(0).size(), 1);
 }
 
-// The details' toggle is a glide, 2.4 short durations of OutCubic, rather
+// The details' toggle is a glide, 2.3 short durations of OutCubic, rather
 // than a snap (the art went 91 % of its way in 43 ms of 120 ms OutCubic, and
 // the rest crept), so the art settles into its place (at 1.8 of InOutQuad it
 // stopped short), both ways, and instant with animations off. Its frames
 // stay under a fifth of the way each, so the art never moves in one. The
 // details' text never slides through the view's edge, which cut it for
-// most of the slide: it stays where it rests, hidden while the column
-// moves, fades in over a short duration once it is in, and fades out
-// before it leaves.
+// most of the slide: it stays where it rests and fades with the slide's
+// tail, never showing where the backing is not under its first letters, so
+// it lands as the art settles; hiding, it fades at once and the slide
+// follows when it is nearly gone. Each way ends within 250 ms (in sequence,
+// the column stood empty for most of 350 ms before its text came).
 void UiMotionTest::albumArtDetailsToggleGlides() {
     Covers covers;
     Motion ui;
@@ -8301,77 +8400,83 @@ void UiMotionTest::albumArtDetailsToggleGlides() {
     const auto toggle = [&]() {
         return QMetaObject::invokeMethod(viewer, "toggleAlbumArtInfoVisible", Q_ARG(QVariant, QVariant()));
     };
-    constexpr int duration = 240;
+    constexpr int duration = 230;
     QCOMPARE(surface->property("infoRevealDuration").toInt(), duration);
     const QEasingCurve curve(QEasingCurve::OutCubic);
     QQuickItem *content = itemNamed(surface, QStringLiteral("albumArtInfoContent"));
     QQuickItem *column = itemNamed(surface, QStringLiteral("albumArtInfoColumn"));
-    QVERIFY(content && column);
+    // What draws them: the backing's own rect, so none of them shows past it.
+    QQuickItem *clip = itemNamed(surface, QStringLiteral("albumArtInfoClip"));
+    QVERIFY(content && column && clip);
+    QVERIFY(clip->clip() && clip->isAncestorOf(content));
     const auto textLevel = [surface]() { return surface->property("infoTextLevel").toDouble(); };
-    constexpr int fade = 100;
+    const auto reveal = [surface]() { return surface->property("infoReveal").toDouble(); };
+    const qreal inset = surface->property("infoPadding").toReal();
+    // When the slide starts hiding: half of the text's 50 ms fade.
+    constexpr int hideWait = 25;
     {
         SteppedAnimationDriver driver;
         for (const bool shows : {true, false}) {
             QVERIFY(toggle());
             const double restX = sceneRectOf(surface).right() - column->width();
-            // The time the slide had of the frame that ended the fade.
-            int carried = 0;
-            if (!shows) {
-                // First the text fades out, with the column at rest.
-                double level = 1.0;
-                for (int ms = 16; textLevel() > 0.0; ms += 16) {
-                    carried = ms - fade;
-                    QVERIFY2(ms <= fade + 32, qPrintable(QString::number(textLevel())));
-                    static_cast<void>(driver.step(16));
-                    QVERIFY2(textLevel() <= level, qPrintable(QString::number(textLevel())));
-                    level = textLevel();
-                    if (textLevel() > 0.0) {
-                        QCOMPARE(surface->property("infoReveal").toDouble(), 1.0);
-                    }
-                }
-            }
-            // Where the slide is as it starts (the frame that ended the fade
-            // took it on by what it had left of its time).
-            double before = shows ? surface->property("infoReveal").toDouble()
-                                  : 1.0 - surface->property("infoReveal").toDouble();
-            for (int step = 16; step <= duration + 32; step += 16) {
+            double before = shows ? reveal() : 1.0 - reveal();
+            double level = textLevel();
+            int ended = -1;
+            for (int ms = 16; ms <= 400 && ended < 0; ms += 16) {
                 static_cast<void>(driver.step(16));
-                const int ms = step + qMax(0, carried);
-                const double reveal = surface->property("infoReveal").toDouble();
-                // The text is hidden while the column moves, and where it
-                // rests.
-                QVERIFY2(reveal >= 1.0 || !content->isVisible(),
-                         qPrintable(QStringLiteral("reveal %1, text at %2").arg(reveal).arg(textLevel())));
+                const double moved = shows ? reveal() : 1.0 - reveal();
+                // The text stays where it rests, and is never on the art:
+                // where the backing is not under its first letters, it is
+                // hidden showing, and nearly gone hiding, and drawn only on
+                // the backing.
                 QCOMPARE(sceneRectOf(content).left(), restX);
-                const double moved = shows ? reveal : 1.0 - reveal;
-                // Within a frame of the curve, and no frame a fifth of the way.
-                const double least = curve.valueForProgress(std::clamp(double(ms - 17) / duration, 0.0, 1.0));
-                const double most = curve.valueForProgress(std::clamp(double(ms + 17) / duration, 0.0, 1.0));
+                QCOMPARE(sceneRectOf(clip), sceneRectOf(column));
+                const bool uncovered = sceneRectOf(column).left() > restX + inset;
+                QVERIFY2(!uncovered || textLevel() <= (shows ? 0.0 : 0.1),
+                         qPrintable(QStringLiteral("%1 at %2 ms: the column %3 px past the text, at %4")
+                                        .arg(shows ? QStringLiteral("showing") : QStringLiteral("hiding"))
+                                        .arg(ms).arg(sceneRectOf(column).left() - restX).arg(textLevel())));
+                // The text only one way.
+                QVERIFY(shows ? textLevel() >= level : textLevel() <= level);
+                level = textLevel();
+                // The slide within a frame of the curve, from its start, and
+                // no frame a fifth of the way.
+                const int start = shows ? 0 : hideWait;
+                const double least = curve.valueForProgress(std::clamp(double(ms - start - 17) / duration, 0.0, 1.0));
+                const double most = curve.valueForProgress(std::clamp(double(ms - start + 17) / duration, 0.0, 1.0));
                 QVERIFY2(moved >= least - 1e-6 && moved <= most + 1e-6 && moved - before < 0.2,
                          qPrintable(QStringLiteral("%1 at %2 ms: %3, after %4")
                                         .arg(shows ? QStringLiteral("showing") : QStringLiteral("hiding"))
                                         .arg(ms).arg(moved).arg(before)));
                 before = moved;
-            }
-            QCOMPARE(surface->property("infoReveal").toDouble(), shows ? 1.0 : 0.0);
-            if (shows) {
-                // Then the text fades in, the column at rest.
-                double level = textLevel();
-                for (int ms = 0; textLevel() < 1.0; ms += 16) {
-                    QVERIFY2(ms <= fade + 32, qPrintable(QString::number(textLevel())));
-                    static_cast<void>(driver.step(16));
-                    QVERIFY(textLevel() >= level);
-                    level = textLevel();
-                    QCOMPARE(sceneRectOf(content).left(), restX);
+                if (moved >= 1.0 && textLevel() == (shows ? 1.0 : 0.0)) {
+                    ended = ms;
                 }
-                QVERIFY(content->isVisible());
             }
+            // Over within 250 ms, and the text not long before the art
+            // showing: it lands as the art settles.
+            QVERIFY2(ended > 0 && ended <= 256, qPrintable(QString::number(ended)));
+            QCOMPARE(reveal(), shows ? 1.0 : 0.0);
+            QCOMPARE(content->isVisible(), shows);
         }
+        // Showing, the text fades in over the slide's tail: some of it shows
+        // while the art still moves.
+        QVERIFY(toggle());
+        bool overlapped = false;
+        for (int ms = 16; ms <= 400 && reveal() < 1.0; ms += 16) {
+            static_cast<void>(driver.step(16));
+            overlapped = overlapped || (textLevel() > 0.0 && reveal() < 1.0);
+        }
+        QVERIFY(overlapped);
+        for (int ms = 0; ms <= 64 && textLevel() < 1.0; ms += 16) {
+            static_cast<void>(driver.step(16));
+        }
+        QCOMPARE(textLevel(), 1.0);
     }
     units->setShortDuration(0);
-    for (const double at : {1.0, 0.0}) {
+    for (const double at : {0.0, 1.0, 0.0}) {
         QVERIFY(toggle());
-        QCOMPARE(surface->property("infoReveal").toDouble(), at);
+        QCOMPARE(reveal(), at);
         QCOMPARE(textLevel(), at);
     }
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
