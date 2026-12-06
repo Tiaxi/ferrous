@@ -4281,9 +4281,10 @@ void SpectrogramSmokeTest::spectrogramScaleReadsOverHotData() {
 }
 
 // Beside the level meter, the pane's lanes end at the meter's seam, and the
-// frequency scale's ticks end 16 px clear of it, a gutter between the two
-// scales; without the meter, the
-// lanes end at the window's edge and the ticks flush at it.
+// frequency scale's ticks end 4 px clear of it, on the plot's edge and
+// clear of the meter's column (16 px in, they floated in the plot as
+// detached hyphens); without the meter, the lanes end at the window's edge
+// and the ticks flush at it.
 void SpectrogramSmokeTest::spectrogramScaleFollowsTheMeterInThePane() {
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
@@ -4309,7 +4310,7 @@ void SpectrogramSmokeTest::spectrogramScaleFollowsTheMeterInThePane() {
         QVERIFY(!panes.isEmpty());
         for (QQuickItem *pane : panes) {
             QTRY_COMPARE(sceneRect(pane).right(), edge);
-            QTRY_COMPARE(pane->property("scaleEdgeClearance").toDouble(), meter ? 16.0 : 0.0);
+            QTRY_COMPARE(pane->property("scaleEdgeClearance").toDouble(), meter ? 4.0 : 0.0);
         }
     }
 }
