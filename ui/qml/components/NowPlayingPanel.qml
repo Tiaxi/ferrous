@@ -1790,13 +1790,16 @@ Item {
         readonly property bool elided: lineText.laidOut.elided || lineText.truncated || lineText.tailDropped
         text: lineText.laidOut.text
         width: owner.width
-        // In the middle of the line's seat, where it has one (see
-        // FadingLine's seatHeight): each text by its own height, so a layer
-        // that fades out stays where it showed. By the height of the
-        // laid-out text: reading implicitHeight here would lay it out from
-        // within this binding, a binding loop.
+        // In the line's seat, where it has one, a text on one line at
+        // seatAlignment of the room it leaves in it and one on two in its
+        // middle (see FadingLine's seatHeight): each
+        // text by its own height, so a layer that fades out stays where it
+        // showed. By the height of the laid-out text: reading
+        // implicitHeight here would lay it out from within this binding, a
+        // binding loop.
         y: owner.seatHeight > 0
-            ? Math.max(0, Math.floor((owner.seatHeight - lineText.contentHeight) / 2)) : 0
+            ? Math.max(0, Math.floor((owner.seatHeight - lineText.contentHeight)
+                * (lineText.lineCount > 1 ? 0.5 : owner.seatAlignment))) : 0
         elide: Text.ElideRight
         maximumLineCount: owner.maximumLineCount
         wrapMode: owner.maximumLineCount <= 1 ? Text.NoWrap : Text.Wrap
@@ -1896,10 +1899,13 @@ Item {
         // Whether a word wider than the line breaks with a hyphen rather
         // than anywhere (see _laidOut).
         property bool breaksLongWords: false
-        // The height of the box each text of the line is centred in, or 0
-        // for its top: the large-font header's title is centred on the
-        // cover.
+        // The height of the box each text of the line sits in, or 0 for
+        // its top, and where in it a text on one line, shorter than it,
+        // sits: 0 at its top, 0.5 in its middle, 1 on its foot (a text on
+        // two lines is in its middle). The large-font header's title is in
+        // the cover's height.
         property real seatHeight: 0
+        property real seatAlignment: 0.5
         readonly property bool wraps: line.maximumLineCount > 1
         readonly property bool truncated: stillText.elided
         // The lines the playing track's text takes.
@@ -2392,11 +2398,16 @@ Item {
                 weight: Font.DemiBold
                 maximumLineCount: 2
                 breaksLongWords: true
-                // In the large-font header, centred on the cover, on one
+                // In the large-font header, in the cover's height, on one
                 // line or two, so the header reads as one block (on the
                 // cover's foot it hung, with some 60 px empty over it; at
-                // its top it left some 54 px empty under it).
+                // its top it left some 54 px empty under it). A title on one
+                // line sits halfway between the cover's middle and its foot,
+                // so that it groups with the artist under the cover: centred,
+                // some 55 px of the 24 pt header's height parted the two,
+                // against some 20 px between the artist and the album.
                 seatHeight: root.largeHeader ? root.headerCoverSize : 0
+                seatAlignment: 0.75
                 width: narrowColumn.width
                 // In the large-font header, the cover's height and footGap
                 // with the column's spacing under it, so the lines under the
