@@ -2372,8 +2372,9 @@ void UiFoundationsTest::viewerToolButtonHoverReadsOnThePlot_data() {
 // plot's text colour, 14 % on a dark plot and 12 % on a light one, which
 // read on the strip as drawn, some 1.4:1 and 1.25:1, as a plate's hovered
 // segment (at 6.5 %, 1.15:1 on a 24 px target, it hardly showed). Pressed
-// steps clearly further: 26 % on a dark plot, 2:1 or more (at 22 %, 1.86:1,
-// it read as the hover), 22 % on a light one.
+// is a step of its own past the hover and short of checked: 20 % on a dark
+// plot, some 1.75:1 (at 26 %, 2.1:1, a press already looked checked), 22 %
+// on a light one.
 void UiFoundationsTest::viewerToolButtonHoverReadsOnThePlot() {
     QFETCH(bool, dark);
     QFETCH(int, plotMode);
@@ -2454,7 +2455,7 @@ void UiFoundationsTest::viewerToolButtonHoverReadsOnThePlot() {
     QVERIFY(!hover->isVisible());
     const QColor pressed = colorOf(pressedFill, "color");
     QCOMPARE(pressed.rgb(), text.rgb());
-    QVERIFY2(std::abs(pressed.alphaF() - (darkPlot ? 0.26 : 0.22)) < 0.005, qPrintable(QString::number(pressed.alphaF())));
+    QVERIFY2(std::abs(pressed.alphaF() - (darkPlot ? 0.20 : 0.22)) < 0.005, qPrintable(QString::number(pressed.alphaF())));
     // On the press's first frame.
     image = window->grabWindow();
     const QColor drawnPressed = pixelAt(image, button->mapToScene(QPointF(2.5, 2.5)) * scale);
@@ -2462,7 +2463,7 @@ void UiFoundationsTest::viewerToolButtonHoverReadsOnThePlot() {
     QVERIFY2(pressedStep > hoverStep,
              qPrintable(describeContrast(QStringLiteral("the pressed wash"), drawnPressed, surface)));
     if (darkPlot) {
-        QVERIFY2(pressedStep >= 2.0 && pressedStep - hoverStep >= 0.5,
+        QVERIFY2(pressedStep >= 1.65 && pressedStep <= 2.0 && pressedStep / hoverStep >= 1.18,
                  qPrintable(describeContrast(QStringLiteral("the pressed wash"), drawnPressed, surface)));
     }
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, inside);
@@ -3011,6 +3012,25 @@ void UiFoundationsTest::modeSwitchLargeGlyphsLeaveRoomAround() {
              qPrintable(QStringLiteral("rows %1 to %2").arg(top).arg(bottom)));
 }
 
+namespace {
+
+// The chosen segment's fill on a dark plate, as PlotSegment.fillColor has
+// it, which a checked toggle on a dark plot takes too: the least whole
+// percent of the plot's text colour, from 24 %, whose tint is 3.15:1 on
+// the plate.
+qreal darkSegmentFillOpacity(const QColor &text, const QColor &plate) {
+    for (int percent = 24; percent < 100; ++percent) {
+        QColor tint = text;
+        tint.setAlphaF(float(percent) / 100.0F);
+        if (contrastRatio(drawnOver(tint, plate), plate) >= 3.15) {
+            return percent / 100.0;
+        }
+    }
+    return 1.0;
+}
+
+} // namespace
+
 void UiFoundationsTest::viewerToolButtonCheckedToggleAnswersHover_data() {
     QTest::addColumn<bool>("dark");
     QTest::addColumn<int>("plotMode");
@@ -3019,12 +3039,13 @@ void UiFoundationsTest::viewerToolButtonCheckedToggleAnswersHover_data() {
 }
 
 // A checked toggle on a plot, such as the album art viewer's Image Details,
-// which a click turns off, answers the pointer: its checked fill goes from
-// 28 % to 34 % of the plot's text colour while hovered on a dark plot (32 %
-// to 38 % on a light one), fading over shortDuration, and back as the
-// pointer leaves (at one fill it gave no sign that a click would change
-// it). The chosen one of a choice, which a click leaves chosen, stays at
-// its rest.
+// which a click turns off, answers the pointer, fading over shortDuration,
+// and back as the pointer leaves (at one fill it gave no sign that a click
+// would change it): on a dark plot its fill, the chosen segment's, goes 2 %
+// further, which keeps its glyph 4.5:1 on it, and its edge brightens to a
+// hovered segment's outline; on a light one its fill goes from 32 % to 38 %
+// of the plot's text colour. The chosen one of a choice, which a click
+// leaves chosen, stays at its rest.
 void UiFoundationsTest::viewerToolButtonCheckedToggleAnswersHover() {
     QFETCH(bool, dark);
     QFETCH(int, plotMode);
@@ -3084,10 +3105,16 @@ void UiFoundationsTest::viewerToolButtonCheckedToggleAnswersHover() {
     QVERIFY(toggleFill->isVisible() && segmentFill->isVisible());
     const auto alphaOf = [](QQuickItem *fill) { return colorOf(fill, "color").alphaF(); };
     const bool darkPlot = relativeLuminance(colorOf(plotColors, "plotBg")) < 0.2;
-    const qreal rest = darkPlot ? 0.28 : 0.32;
-    const qreal hover = rest + 0.06;
+    const QColor surface = colorOf(itemNamed(root.get(), QStringLiteral("strip")), "color");
+    const qreal rest = darkPlot ? darkSegmentFillOpacity(text, surface) : 0.32;
+    const qreal step = darkPlot ? 0.02 : 0.06;
+    const qreal hover = rest + step;
     QCOMPARE(colorOf(toggleFill, "color").rgb(), text.rgb());
     QVERIFY2(std::abs(alphaOf(toggleFill) - rest) < 0.005, qPrintable(QString::number(alphaOf(toggleFill))));
+    QQuickItem *toggleEdge = childNamed(toggle, QStringLiteral("viewerToolButtonCheckedEdge"));
+    QVERIFY(toggleEdge != nullptr);
+    QCOMPARE(toggleEdge->isVisible(), darkPlot);
+    const QColor restEdge = colorOf(toggle, "checkedEdgeColor");
 
     SteppedAnimationDriver animations;
     QTest::mouseMove(window, QPoint(2, 2));
@@ -3095,11 +3122,23 @@ void UiFoundationsTest::viewerToolButtonCheckedToggleAnswersHover() {
     QTRY_VERIFY(toggle->property("hovered").toBool());
     // It fades: a moment in, between the two.
     (void)animations.step(20);
-    const qreal halfway = alphaOf(toggleFill);
-    QVERIFY2(halfway > rest + 0.005 && halfway < hover - 0.005, qPrintable(QString::number(halfway)));
+    const qreal along = (alphaOf(toggleFill) - rest) / step;
+    QVERIFY2(along > 0.1 && along < 0.9, qPrintable(QString::number(along)));
     (void)animations.step(1000);
     QCOMPARE(colorOf(toggleFill, "color").rgb(), text.rgb());
     QVERIFY2(std::abs(alphaOf(toggleFill) - hover) < 0.005, qPrintable(QString::number(alphaOf(toggleFill))));
+    if (darkPlot) {
+        // Its glyph stays 4.5:1 on the hovered fill, and its edge is a
+        // hovered segment's outline, 4.5:1 on the plate.
+        const QColor hoveredFill = drawnOver(colorOf(toggleFill, "color"), surface);
+        QVERIFY2(contrastRatio(text, hoveredFill) >= 4.5,
+                 qPrintable(describeContrast(QStringLiteral("the glyph"), text, hoveredFill)));
+        const QColor hoveredEdge = colorOf(toggle, "checkedEdgeColor");
+        QVERIFY2(contrastRatio(hoveredEdge, surface) >= 4.4,
+                 qPrintable(describeContrast(QStringLiteral("the hovered edge"), hoveredEdge, surface)));
+        QVERIFY2(contrastRatio(hoveredEdge, hoveredFill) > contrastRatio(restEdge, hoveredFill) + 0.1,
+                 qPrintable(hoveredEdge.name() + QStringLiteral(" from ") + restEdge.name()));
+    }
     // The hover wash stays aside: the checked fill alone shows.
     QQuickItem *toggleHover = childNamed(toggle, QStringLiteral("viewerToolButtonHover"));
     QVERIFY(toggleHover != nullptr);
@@ -3113,19 +3152,42 @@ void UiFoundationsTest::viewerToolButtonCheckedToggleAnswersHover() {
     // And the toggle the pointer left is back at its rest.
     QVERIFY(!toggle->property("hovered").toBool());
     QVERIFY2(std::abs(alphaOf(toggleFill) - rest) < 0.005, qPrintable(QString::number(alphaOf(toggleFill))));
+    QCOMPARE(colorOf(toggle, "checkedEdgeColor").rgb(), restEdge.rgb());
+
+    // Checked under the pointer, as a click does: on a dark plot the
+    // unchecked wash goes at once rather than fading under the checked
+    // fill, which took the glyph under 4.5:1 for a moment.
+    toggle->setProperty("checked", false);
+    QTest::mouseMove(window, toggle->mapToScene(QPointF(toggle->width() / 2, toggle->height() / 2)).toPoint());
+    QTRY_VERIFY(toggle->property("hovered").toBool());
+    (void)animations.step(1000);
+    QVERIFY(toggleHover->isVisible());
+    toggle->setProperty("checked", true);
+    QCOMPARE(toggleHover->isVisible(), !darkPlot);
+    if (darkPlot) {
+        const QImage image = window->grabWindow();
+        const QColor drawn = pixelAt(image, toggle->mapToScene(QPointF(3.5, 3.5)) * grabScale(image, window));
+        QVERIFY2(contrastRatio(text, drawn) >= 4.5, qPrintable(describeContrast(QStringLiteral("the glyph"), text, drawn)));
+    }
 }
 
 void UiFoundationsTest::viewerToolButtonCheckedIsAFillAStepPastHover_data() {
     QTest::addColumn<bool>("dark");
     QTest::addColumn<int>("plotMode");
     QTest::newRow("spectrogram, dark") << true << 0;
+    QTest::newRow("waveform, dark") << true << 1;
     QTest::newRow("waveform, light") << false << 1;
 }
 
 // A checked toggle on a plot, such as the album art viewer's Image Details,
-// says so by its fill alone, a clear step past an unchecked button's hover
-// (an 18 % fill was 1.14:1 from the hover's, and a 1 px outline, which read
-// as keyboard focus, carried it): no outline, the fill to its edge; the
+// is a clear step past an unchecked button's hover and press: rest, hover,
+// pressed and checked each a step of their own. On a dark plot it is drawn
+// as the visualization viewer's chosen mode is, the segment's fill, 3:1 or
+// more on the plate, inside its quiet 1 px edge, with its glyph 4.5:1 on
+// the fill (at 28 % and no edge it was 2.29:1, dimmer than the chosen mode,
+// and 1.09:1 from a press). On a light plot the fill alone says checked,
+// to its edge, with no outline (an 18 % fill was 1.14:1 from the hover's,
+// and a 1 px outline, which read as keyboard focus, carried it); the
 // outline is keyboard focus's alone.
 void UiFoundationsTest::viewerToolButtonCheckedIsAFillAStepPastHover() {
     QFETCH(bool, dark);
@@ -3138,7 +3200,7 @@ void UiFoundationsTest::viewerToolButtonCheckedIsAFillAStepPastHover() {
             objectName: "strip"
             x: 16
             y: 150
-            width: 120
+            width: 160
             height: 40
             color: plot.plotColors.plotStrip
 
@@ -3162,6 +3224,18 @@ void UiFoundationsTest::viewerToolButtonCheckedIsAFillAStepPastHover() {
                 text: "Reset Zoom"
                 icon.name: "ferrous-fixture-square"
             }
+
+            Components.ViewerToolButton {
+                objectName: "chosenSegment"
+                x: 112
+                y: 8
+                uiPalette: tokens
+                plotColors: plot.plotColors
+                segment: true
+                checked: true
+                text: "Spectrogram"
+                icon.name: "ferrous-fixture-square"
+            }
         }
 )QML")),
                                                        &errorText);
@@ -3173,27 +3247,66 @@ void UiFoundationsTest::viewerToolButtonCheckedIsAFillAStepPastHover() {
     QQuickItem *strip = itemNamed(root.get(), QStringLiteral("strip"));
     QQuickItem *checked = itemNamed(root.get(), QStringLiteral("checkedToggle"));
     QQuickItem *hovered = itemNamed(root.get(), QStringLiteral("hoveredButton"));
-    QVERIFY(plot && strip && checked && hovered);
+    QQuickItem *segment = itemNamed(root.get(), QStringLiteral("chosenSegment"));
+    QVERIFY(plot && strip && checked && hovered && segment);
     plot->setProperty("plotMode", plotMode);
+    QObject *plotColors = plot->property("plotColors").value<QObject *>();
+    QVERIFY(plotColors != nullptr);
     const QColor surface = colorOf(strip, "color");
+    const QColor text = colorOf(plotColors, "plotText");
+    const bool darkPlot = relativeLuminance(colorOf(plotColors, "plotBg")) < 0.2;
 
     SteppedAnimationDriver animations;
     QTest::mouseMove(window, QPoint(2, 2));
-    QTest::mouseMove(window, hovered->mapToScene(QPointF(hovered->width() / 2, hovered->height() / 2)).toPoint());
+    const QPoint inside = hovered->mapToScene(QPointF(hovered->width() / 2, hovered->height() / 2)).toPoint();
+    QTest::mouseMove(window, inside);
     QTRY_VERIFY(hovered->property("hovered").toBool());
     (void)animations.step(1000);
-    const QImage image = window->grabWindow();
+    QImage image = window->grabWindow();
     const auto drawnAt = [&](QQuickItem *button, QPointF at) {
         return pixelAt(image, button->mapToScene(at) * grabScale(image, window));
     };
     const qreal middle = checked->height() / 2;
     const QColor checkedFill = drawnAt(checked, QPointF(3.5, 3.5));
     const QColor hoverFill = drawnAt(hovered, QPointF(3.5, 3.5));
-    // A clear step past the hover's fill.
+    // Pressed, the unchecked button's own step.
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, inside);
+    QTRY_VERIFY(hovered->property("down").toBool());
+    image = window->grabWindow();
+    const QColor pressedFill = drawnAt(hovered, QPointF(3.5, 3.5));
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, inside);
+    image = window->grabWindow();
+
+    // Rest, hover, pressed and checked: each a step past the one before.
+    const qreal hoverStep = contrastRatio(hoverFill, surface);
+    const qreal pressedStep = contrastRatio(pressedFill, surface);
+    const qreal checkedStep = contrastRatio(checkedFill, surface);
+    QVERIFY2(hoverStep >= 1.2 && pressedStep / hoverStep >= 1.12
+                 && checkedStep / pressedStep >= (darkPlot ? 1.4 : 1.2),
+             qPrintable(QStringLiteral("rest, hover %1, pressed %2, checked %3")
+                            .arg(hoverStep, 0, 'f', 2).arg(pressedStep, 0, 'f', 2).arg(checkedStep, 0, 'f', 2)));
     QVERIFY2(contrastRatio(checkedFill, hoverFill) >= 1.4,
              qPrintable(describeContrast(QStringLiteral("the checked fill"), checkedFill, hoverFill)));
-    QVERIFY2(contrastRatio(checkedFill, surface) >= 1.9,
+    QVERIFY2(checkedStep >= (darkPlot ? 3.0 : 1.9),
              qPrintable(describeContrast(QStringLiteral("the checked fill"), checkedFill, surface)));
+    QVERIFY(!childNamed(checked, QStringLiteral("viewerToolButtonFocusRing"))->isVisible());
+    if (darkPlot) {
+        // The chosen mode's fill and edge, its glyph 4.5:1 on the fill.
+        QVERIFY2(channelDistance(checkedFill, drawnAt(segment, QPointF(3.5, 3.5))) <= 2,
+                 qPrintable(checkedFill.name() + QStringLiteral(", the chosen mode's ")
+                            + drawnAt(segment, QPointF(3.5, 3.5)).name()));
+        QVERIFY2(contrastRatio(text, checkedFill) >= 4.5,
+                 qPrintable(describeContrast(QStringLiteral("the glyph"), text, checkedFill)));
+        QVERIFY(childNamed(checked, QStringLiteral("viewerToolButtonCheckedEdge"))->isVisible());
+        for (const QPointF at : {QPointF(0.5, middle), QPointF(checked->width() - 0.5, middle)}) {
+            const QColor edge = drawnAt(checked, at);
+            QVERIFY2(channelDistance(edge, drawnAt(segment, at)) <= 2,
+                     qPrintable(edge.name() + QStringLiteral(", the chosen mode's ") + drawnAt(segment, at).name()));
+            QVERIFY2(contrastRatio(edge, checkedFill) >= 1.2 && relativeLuminance(edge) > relativeLuminance(checkedFill),
+                     qPrintable(describeContrast(QStringLiteral("the edge"), edge, checkedFill)));
+        }
+        return;
+    }
     // No outline: its edge is its fill, on every side.
     for (const QPointF at : {QPointF(0.5, middle), QPointF(checked->width() - 0.5, middle),
                              QPointF(checked->width() / 2 - 6, 0.5),
@@ -3203,7 +3316,6 @@ void UiFoundationsTest::viewerToolButtonCheckedIsAFillAStepPastHover() {
                                 .arg(at.x()).arg(at.y()).arg(drawnAt(checked, at).name(), checkedFill.name())));
     }
     QVERIFY(!childNamed(checked, QStringLiteral("viewerToolButtonCheckedEdge"))->isVisible());
-    QVERIFY(!childNamed(checked, QStringLiteral("viewerToolButtonFocusRing"))->isVisible());
 }
 
 void UiFoundationsTest::viewerToolButtonShowsPressAndFocusOnACheckedToggle_data() {
@@ -3216,10 +3328,12 @@ void UiFoundationsTest::viewerToolButtonShowsPressAndFocusOnACheckedToggle_data(
 
 // A checked toggle on a plot, such as the album art viewer's Image Details,
 // focused from the keyboard: the focus ring is 2 px, 1 px outside the
-// button, so its checked fill still shows whole inside it, to its edge (the
-// ring was drawn over the fill's edge and erased it). Pressed, with Space,
-// its fill steps past its hovered 34 % from the first frame, to 42 % on a
-// dark plot (46 % on a light one) (a checked toggle showed no press).
+// button, so its checked fill, and on a dark plot its edge, still show
+// whole inside it (the ring was drawn over the fill's edge and erased it).
+// Pressed, with Space, from the first frame (a checked toggle showed no
+// press): on a dark plot its fill gives way to 30 % inside its edge, toward
+// the unchecked button the release leaves, its glyph 4.5:1 or more; on a
+// light one its fill steps past its hovered 38 % to 46 %.
 void UiFoundationsTest::viewerToolButtonShowsPressAndFocusOnACheckedToggle() {
     QFETCH(bool, dark);
     QFETCH(int, plotMode);
@@ -3262,7 +3376,7 @@ void UiFoundationsTest::viewerToolButtonShowsPressAndFocusOnACheckedToggle() {
     const QColor text = colorOf(plotColors, "plotText");
     const QColor surface = colorOf(strip, "color");
     const bool darkPlot = relativeLuminance(colorOf(plotColors, "plotBg")) < 0.2;
-    const qreal rest = darkPlot ? 0.28 : 0.32;
+    const qreal rest = darkPlot ? darkSegmentFillOpacity(text, surface) : 0.32;
     QQuickItem *ring = childNamed(toggle, QStringLiteral("viewerToolButtonFocusRing"));
     QQuickItem *checkedEdge = childNamed(toggle, QStringLiteral("viewerToolButtonCheckedEdge"));
     QQuickItem *pressedFill = childNamed(toggle, QStringLiteral("viewerToolButtonPressed"));
@@ -3271,7 +3385,8 @@ void UiFoundationsTest::viewerToolButtonShowsPressAndFocusOnACheckedToggle() {
     QTest::mouseMove(window, QPoint(2, 2));
     toggle->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(toggle->property("visualFocus").toBool());
-    QVERIFY(ring->isVisible() && !checkedEdge->isVisible());
+    QVERIFY(ring->isVisible());
+    QCOMPARE(checkedEdge->isVisible(), darkPlot);
     // Animation time stands still: what shows is each change's first frame.
     SteppedAnimationDriver animations;
     const auto drawnAt = [&](QPointF at) {
@@ -3293,9 +3408,10 @@ void UiFoundationsTest::viewerToolButtonShowsPressAndFocusOnACheckedToggle() {
     restTint.setAlphaF(float(rest));
     QVERIFY2(channelDistance(restFill, drawnOver(restTint, surface)) <= 3, qPrintable(restFill.name()));
     const QColor drawnEdge = drawnAt(QPointF(0.5, middle));
-    QVERIFY2(channelDistance(drawnEdge, restFill) <= 3,
-             qPrintable(QStringLiteral("the checked fill's edge under focus is %1, not its fill %2")
-                            .arg(drawnEdge.name(), restFill.name())));
+    const QColor edge = darkPlot ? colorOf(toggle, "checkedEdgeColor") : restFill;
+    QVERIFY2(channelDistance(drawnEdge, edge) <= 3,
+             qPrintable(QStringLiteral("the checked edge under focus is %1, not %2")
+                            .arg(drawnEdge.name(), edge.name())));
 
     // Pressed with Space: the step past the hovered fill, from the first
     // frame, inside the edge.
@@ -3304,21 +3420,36 @@ void UiFoundationsTest::viewerToolButtonShowsPressAndFocusOnACheckedToggle() {
     QVERIFY(pressedFill->isVisible());
     const QColor pressed = colorOf(pressedFill, "color");
     QCOMPARE(pressed.rgb(), text.rgb());
-    QVERIFY2(std::abs(pressed.alphaF() - (rest + 0.14)) < 0.005,
+    QVERIFY2(std::abs(pressed.alphaF() - (darkPlot ? 0.30 : rest + 0.14)) < 0.005,
              qPrintable(QString::number(pressed.alphaF())));
     const QColor drawnPressed = drawnAt(QPointF(3.5, 3.5));
     QVERIFY2(channelDistance(drawnPressed, drawnOver(pressed, surface)) <= 3,
              qPrintable(QStringLiteral("the first frame of the press is %1, not %2")
                             .arg(drawnPressed.name(), drawnOver(pressed, surface).name())));
-    QColor hoveredTint = text;
-    hoveredTint.setAlphaF(float(rest + 0.06));
-    const QColor hovered = drawnOver(hoveredTint, surface);
-    QVERIFY2(contrastRatio(drawnPressed, surface) > contrastRatio(hovered, surface) + 0.3,
-             qPrintable(describeContrast(QStringLiteral("the pressed toggle"), drawnPressed, surface)));
-    QVERIFY2(contrastRatio(drawnPressed, restFill) > 1.3,
-             qPrintable(describeContrast(QStringLiteral("the pressed toggle"), drawnPressed, restFill)));
-    QVERIFY2(channelDistance(drawnAt(QPointF(0.5, middle)), drawnPressed) <= 3,
-             qPrintable(drawnAt(QPointF(0.5, middle)).name()));
+    if (darkPlot) {
+        // Short of the rest, clear of an unchecked press, the glyph whole.
+        QColor uncheckedPressTint = text;
+        uncheckedPressTint.setAlphaF(0.20F);
+        const QColor uncheckedPress = drawnOver(uncheckedPressTint, surface);
+        QVERIFY2(contrastRatio(restFill, drawnPressed) > 1.25,
+                 qPrintable(describeContrast(QStringLiteral("the pressed toggle"), drawnPressed, restFill)));
+        QVERIFY2(contrastRatio(drawnPressed, uncheckedPress) > 1.25,
+                 qPrintable(describeContrast(QStringLiteral("the pressed toggle"), drawnPressed, uncheckedPress)));
+        QVERIFY2(contrastRatio(text, drawnPressed) >= 4.5,
+                 qPrintable(describeContrast(QStringLiteral("the glyph"), text, drawnPressed)));
+        QVERIFY2(channelDistance(drawnAt(QPointF(0.5, middle)), edge) <= 3,
+                 qPrintable(drawnAt(QPointF(0.5, middle)).name()));
+    } else {
+        QColor hoveredTint = text;
+        hoveredTint.setAlphaF(float(rest + 0.06));
+        const QColor hovered = drawnOver(hoveredTint, surface);
+        QVERIFY2(contrastRatio(drawnPressed, surface) > contrastRatio(hovered, surface) + 0.3,
+                 qPrintable(describeContrast(QStringLiteral("the pressed toggle"), drawnPressed, surface)));
+        QVERIFY2(contrastRatio(drawnPressed, restFill) > 1.3,
+                 qPrintable(describeContrast(QStringLiteral("the pressed toggle"), drawnPressed, restFill)));
+        QVERIFY2(channelDistance(drawnAt(QPointF(0.5, middle)), drawnPressed) <= 3,
+                 qPrintable(drawnAt(QPointF(0.5, middle)).name()));
+    }
     QTest::keyRelease(window, Qt::Key_Space);
     QVERIFY(!toggle->property("down").toBool());
     QVERIFY2(channelDistance(drawnAt(QPointF(3.5, 3.5)), restFill) <= 3,

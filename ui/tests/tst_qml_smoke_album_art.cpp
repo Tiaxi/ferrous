@@ -1081,15 +1081,24 @@ void checkInfoButtonTintedOnlyWhileChecked(AlbumArtWindow &ui) {
     QTRY_VERIFY(ui.viewer->property("albumArtInfoVisible").toBool());
     QTRY_VERIFY(info->property("checked").toBool());
     QVERIFY(tint->isVisible());
-    // A fill of the plot's text at 28 %, with no outline, which belongs to
-    // keyboard focus, rather than an accent tint. Read with the pointer off
-    // the button: hovered, a checked toggle fades to 34 %.
+    // A fill of the plot's text, rather than an accent tint, as the
+    // visualization viewer's chosen mode has it: 3:1 or more on the strip,
+    // inside the mode's quiet 1 px edge, its glyph 4.5:1 on it (at 28 % and
+    // no edge, 2.29:1, it was dimmer than the chosen mode and 1.09:1 from a
+    // press); no ring, which belongs to keyboard focus. Read with the
+    // pointer off the button: hovered, a checked toggle steps on.
     QTest::mouseMove(fullscreen, QPoint(fullscreen->width() / 3, fullscreen->height() / 2));
-    QColor neutral = QColor::fromRgba(colorOf(plot, "plotText"));
-    neutral.setAlphaF(0.28);
-    QTRY_VERIFY(std::abs(qAlpha(colorOf(tint, "color")) - neutral.alpha()) <= 1);
-    QCOMPARE(colorOf(tint, "color") & 0xffffff, neutral.rgba() & 0xffffff);
-    QVERIFY(!edge->isVisible());
+    const QColor text = QColor::fromRgba(colorOf(plot, "plotText"));
+    const QColor stripColor = QColor::fromRgba(colorOf(plot, "plotStrip"));
+    QTRY_VERIFY(!info->property("hovered").toBool());
+    const QColor fill = QColor::fromRgba(colorOf(tint, "color"));
+    QCOMPARE(fill.rgb() & 0xffffff, text.rgb() & 0xffffff);
+    const QColor drawnFill = drawnOver(fill, stripColor);
+    QVERIFY2(contrastRatio(drawnFill, stripColor) >= 3.0,
+             qPrintable(describeContrast(QStringLiteral("the checked fill"), drawnFill, stripColor)));
+    QVERIFY2(contrastRatio(text, drawnFill) >= 4.5,
+             qPrintable(describeContrast(QStringLiteral("the glyph"), text, drawnFill)));
+    QVERIFY(edge->isVisible());
     QVERIFY(!ring->isVisible());
     QTRY_VERIFY(column->isVisible());
 
