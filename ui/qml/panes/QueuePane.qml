@@ -1301,7 +1301,13 @@ Rectangle {
                         // at the fade's midpoint.
                         readonly property real amber: playlistRow.isNow
                             ? playlistRow.amberIn : playlistRow.amberLeft
-                        font.weight: amber >= 0.5 ? Font.DemiBold : Font.Normal
+                        // Stopped, the loaded track keeps the weight without
+                        // the amber, so it stays easy to find (in the plain
+                        // weight, only a small grey square marked it). Not an
+                        // unreadable one, which its error mark finds.
+                        readonly property bool stoppedCurrent: playlistRow.isCurrentQueueRow
+                            && !playlistRow.isNow && !playlistRow.unreadable
+                        font.weight: amber >= 0.5 || stoppedCurrent ? Font.DemiBold : Font.Normal
                         color: amber >= 1
                             ? playlistRow.nowColor
                             : (amber > 0 ? ColorUtils.mixColor(plainColor, playlistRow.nowColor, amber) : plainColor)

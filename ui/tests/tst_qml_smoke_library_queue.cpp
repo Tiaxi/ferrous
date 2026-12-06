@@ -4189,12 +4189,20 @@ void LibraryQueueSmokeTest::queueRowsShowTheirStatesInThePaletteColours() {
     QTRY_COMPARE(glyphName(2), QStringLiteral("media-playback-pause"));
     QCOMPARE(color(glyph(2)), paletteColor("now"));
     QCOMPARE(color(cell(2, "title")), paletteColor("now"));
-    // Stopped: a neutral stop mark, and the title as any other.
+    // Stopped: a neutral stop mark in the secondary text, and the title
+    // without the amber but still semibold, so the loaded track stays easy
+    // to find (in the plain weight only a small grey square marked it).
     bridge->setProperty("playbackState", QStringLiteral("Stopped"));
     QTRY_COMPARE(glyphName(2), QStringLiteral("media-playback-stop"));
     QCOMPARE(color(glyph(2)), paletteColor("textSecondary"));
-    QCOMPARE(color(cell(2, "title")), paletteColor("text"));
+    QTRY_COMPARE(color(cell(2, "title")), paletteColor("text"));
+    QCOMPARE(weight(cell(2, "title")), QFont::DemiBold);
+    QCOMPARE(weight(cell(1, "title")), QFont::Normal);
+    // Another current row takes the weight with it.
+    bridge->setProperty("playingQueueIndex", 1);
+    QTRY_COMPARE(weight(cell(1, "title")), QFont::DemiBold);
     QCOMPARE(weight(cell(2, "title")), QFont::Normal);
+    bridge->setProperty("playingQueueIndex", 2);
     bridge->setProperty("playbackState", QStringLiteral("Playing"));
 
     // An unreadable file: the status bar's error mark, at its size and
