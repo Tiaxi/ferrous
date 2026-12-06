@@ -22,9 +22,20 @@ Components.CompactDialogWindow {
     title: root.dialogMode === "rename"
         ? I18n.i18nc("@title:window", "Rename Library Folder")
         : I18n.i18nc("@title:window", "Add Library Folder")
-    // As wide as its form, whose path shows a typical folder whole.
-    contentWidth: libraryRootNameForm.implicitWidth
+    // As wide as its form, each time it opens: the folder's path whole, up
+    // to a limit, or the name's field, whichever is wider (at 24 pt, a
+    // fixed 24 grid units for the path opened it 1232 px wide, 440 px empty
+    // beside the name). Measured here, as the form's own implicit width
+    // grows no wider than the form is: the window kept the width of the
+    // last path it was opened with, and elided a longer one.
+    readonly property string folderLabel: I18n.i18nc("@label", "Folder:")
+    readonly property string nameLabel: I18n.i18nc("@label:textbox", "Name:")
+    contentWidth: Math.ceil(Math.max(labelMetrics.advanceWidth(root.folderLabel),
+            labelMetrics.advanceWidth(root.nameLabel)))
+        + Kirigami.Units.largeSpacing
+        + Math.max(libraryRootPathLabel.Layout.preferredWidth, libraryRootNameField.Layout.maximumWidth)
     defaultWidth: Math.max(root.minimumWidth, root._neededWidth)
+    sizesOnEachOpen: true
     initialFocusItem: libraryRootNameField
 
     onAboutToShow: libraryRootNameField.selectAll()
@@ -66,6 +77,11 @@ Components.CompactDialogWindow {
         }
     }
 
+    FontMetrics {
+        id: labelMetrics
+        font: root.uiPalette.baseFont
+    }
+
     Kirigami.FormLayout {
         id: libraryRootNameForm
         objectName: "libraryRootNameForm"
@@ -78,20 +94,20 @@ Components.CompactDialogWindow {
 
         // The folder is chosen already: its path to read, not to edit.
         Components.PathLabel {
+            id: libraryRootPathLabel
             objectName: "libraryRootPathField"
-            Kirigami.FormData.label: I18n.i18nc("@label", "Folder:")
+            Kirigami.FormData.label: root.folderLabel
             Layout.fillWidth: true
-            // Wide enough for a typical folder's path whole, and for the
-            // help under the name on one line; a longer path is elided in
-            // the middle. In grid units of the font it is in.
-            Layout.preferredWidth: root.uiPalette.gridUnit * 24
+            // As wide as the path, up to 24 grid units of the font it is
+            // in; a longer one is elided in the middle.
+            Layout.preferredWidth: Math.min(Math.ceil(implicitWidth), root.uiPalette.gridUnit * 24)
             path: root.pathValue || ""
         }
 
         TextField {
             id: libraryRootNameField
             objectName: "libraryRootNameField"
-            Kirigami.FormData.label: I18n.i18nc("@label:textbox", "Name:")
+            Kirigami.FormData.label: root.nameLabel
             // As wide as a name, some 30 characters, not the path's 24 grid
             // units: a short label in a field across the dialog (1055 px at
             // 24 pt) put Add Folder far from what was typed. In grid units
@@ -109,6 +125,10 @@ Components.CompactDialogWindow {
             uiPalette: root.uiPalette
             // It ends the form: the dialog's inset is the room under it.
             trailingSpace: 0
+            // Under the name it explains, wrapping at the field's right
+            // edge (on one line, it ran past the field, a third right edge
+            // beside the field's and the buttons').
+            Layout.maximumWidth: libraryRootNameField.Layout.maximumWidth
             text: I18n.i18nc("@info", "Optional. Without a name, the library shows the folder’s path.")
         }
     }

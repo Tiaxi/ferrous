@@ -4837,6 +4837,7 @@ void UiDialogsTest::checkReadOnlyPathsAreMiddleElidedLabelsWithATooltip(QQuickWi
 void UiDialogsTest::checkLibraryFolderNameDialogShowsItsPath(QQuickWindow *window, qreal pointSize) {
     const QString path = QStringLiteral("/home/listener/Music/Collection/Library");
     QObject *dialog = object(window, QStringLiteral("libraryRootNameDialog"));
+    int typicalWidth = 0;
     for (const QString &mode : {QStringLiteral("add"), QStringLiteral("rename")}) {
         QVERIFY(QMetaObject::invokeMethod(window, "openLibraryRootNameDialog", Q_ARG(QVariant, mode),
                                           Q_ARG(QVariant, path), Q_ARG(QVariant, QStringLiteral("Library"))));
@@ -4852,14 +4853,25 @@ void UiDialogsTest::checkLibraryFolderNameDialogShowsItsPath(QQuickWindow *windo
         QVERIFY2(!pathLabel->property("truncated").toBool(), qPrintable(where));
         const qreal gridUnit = paletteOf(window)->property("gridUnit").toReal();
         const qreal inset = dialog->property("contentPadding").toReal();
-        QVERIFY2(pathLabel->width() + 0.5 >= 24 * gridUnit, qPrintable(where));
         QVERIFY2(sceneRect(pathLabel).right() <= nameWindow->width() - inset + 0.5, qPrintable(where));
         // The name's field as wide as a name, 14 grid units of its font,
         // under the path's start (across the dialog, it was 1055 px wide at
         // 24 pt for a short label).
         QCOMPARE(name->width(), 14 * gridUnit);
-        QVERIFY2(name->width() < pathLabel->width(), qPrintable(where));
         QCOMPARE(sceneRect(name).left(), sceneRect(pathLabel).left());
+        // The window as wide as its form: the path whole or the name's
+        // field, whichever is wider, and its inset (at 24 pt, a path held
+        // at 24 grid units opened it 1232 px wide, 440 px empty beside the
+        // name).
+        const qreal formEnd = std::max(sceneRect(name).right(),
+                                       sceneRect(pathLabel).left() + pathLabel->implicitWidth());
+        QVERIFY2(std::abs(nameWindow->width() - std::ceil(formEnd + inset)) <= 1
+                     || nameWindow->width() == nameWindow->minimumWidth(),
+                 qPrintable(where + QStringLiteral(", the form to %1").arg(formEnd)));
+        if (pointSize >= 24) {
+            QVERIFY2(nameWindow->width() <= 850, qPrintable(where));
+        }
+        typicalWidth = nameWindow->width();
         QCOMPARE(name->property("placeholderText").toString(), QString());
         QQuickItem *help = nullptr;
         for (QQuickItem *candidate : itemsNamed(body, QStringLiteral("formHelpTextLabel"))) {
@@ -4870,9 +4882,11 @@ void UiDialogsTest::checkLibraryFolderNameDialogShowsItsPath(QQuickWindow *windo
         QVERIFY(help != nullptr);
         QCOMPARE(help->property("text").toString(),
                  QStringLiteral("Optional. Without a name, the library shows the folder’s path."));
-        if (pointSize <= 10) {
-            QCOMPARE(help->property("lineCount").toInt(), 1);
-        }
+        // Under the name, wrapping at the field's right edge, so the two
+        // have one right edge (on one line, it ran past the field).
+        QCOMPARE(help->property("lineCount").toInt(), 2);
+        QVERIFY2(std::abs(sceneRect(help).right() - sceneRect(name).right()) <= 0.5,
+                 qPrintable(describeItem(help) + describeItem(name)));
         QVERIFY2(sceneRect(help).right() <= nameWindow->width() - inset + 0.5, qPrintable(where));
         // The help text ends the form at the dialogs' inset above the
         // buttons, as a confirmation's last line does (they were 35 px
@@ -4886,6 +4900,36 @@ void UiDialogsTest::checkLibraryFolderNameDialogShowsItsPath(QQuickWindow *windo
         QTest::keyClick(nameWindow, Qt::Key_Escape);
         QTRY_VERIFY(!dialog->property("visible").toBool());
     }
+    // A path longer than 24 grid units is elided in the middle at that
+    // width, which the window holds and no more.
+    const QString longPath = QStringLiteral("/home/listener/Music/Collection/Library/Archive/Lossless/"
+                                            "Imported from the old server/2019/Spring");
+    QVERIFY(QMetaObject::invokeMethod(window, "openLibraryRootNameDialog", Q_ARG(QVariant, QStringLiteral("add")),
+                                      Q_ARG(QVariant, longPath), Q_ARG(QVariant, QString())));
+    QVERIFY(waitForDialogWindow(dialog));
+    QQuickWindow *nameWindow = windowOf(dialog);
+    QTRY_VERIFY(!layoutPending(visibleNamed(nameWindow, QStringLiteral("dialogBody"))));
+    QQuickItem *pathLabel = visibleNamed(nameWindow, QStringLiteral("libraryRootPathField"));
+    QVERIFY(pathLabel != nullptr);
+    const qreal gridUnit = paletteOf(window)->property("gridUnit").toReal();
+    QTRY_COMPARE(pathLabel->width(), 24 * gridUnit);
+    QVERIFY(pathLabel->property("truncated").toBool());
+    QCOMPARE(pathLabel->property("toolTipText").toString(), longPath);
+    QTRY_VERIFY2(std::abs(nameWindow->width() - std::ceil(sceneRect(pathLabel).right()
+                                                           + dialog->property("contentPadding").toReal())) <= 1,
+             qPrintable(describeItem(pathLabel) + QStringLiteral(" in %1").arg(nameWindow->width())));
+    const int longWidth = nameWindow->width();
+    QVERIFY2(longWidth > typicalWidth, qPrintable(QStringLiteral("%1 then %2").arg(typicalWidth).arg(longWidth)));
+    QTest::keyClick(nameWindow, Qt::Key_Escape);
+    QTRY_VERIFY(!dialog->property("visible").toBool());
+    // Opened again for the typical path, it is as narrow as that needs,
+    // not as wide as the long path made it.
+    QVERIFY(QMetaObject::invokeMethod(window, "openLibraryRootNameDialog", Q_ARG(QVariant, QStringLiteral("add")),
+                                      Q_ARG(QVariant, path), Q_ARG(QVariant, QString())));
+    QVERIFY(waitForDialogWindow(dialog));
+    QTRY_COMPARE(windowOf(dialog)->width(), typicalWidth);
+    QTest::keyClick(windowOf(dialog), Qt::Key_Escape);
+    QTRY_VERIFY(!dialog->property("visible").toBool());
 }
 
 // The folders change at once, and the buttons act on the selected one.
