@@ -4725,7 +4725,8 @@ void UiDialogsTest::checkReadOnlyPathsAreMiddleElidedLabelsWithATooltip(QQuickWi
 
 // Add and Rename Library Folder show a typical folder's path whole, in a
 // path 24 grid units wide, with the help under the name on one line (a
-// 16-unit path elided a short one beside wide gutters). The name has no
+// 16-unit path elided a short one beside wide gutters), and the name in a
+// field 14 grid units wide, as wide as a name. The name has no
 // placeholder, which read as a prompt to type a path; the help says what an
 // empty name does, which the library does (LibraryRoot::display_name).
 void UiDialogsTest::checkLibraryFolderNameDialogShowsItsPath(QQuickWindow *window, qreal pointSize) {
@@ -4748,6 +4749,12 @@ void UiDialogsTest::checkLibraryFolderNameDialogShowsItsPath(QQuickWindow *windo
         const qreal inset = dialog->property("contentPadding").toReal();
         QVERIFY2(pathLabel->width() + 0.5 >= 24 * gridUnit, qPrintable(where));
         QVERIFY2(sceneRect(pathLabel).right() <= nameWindow->width() - inset + 0.5, qPrintable(where));
+        // The name's field as wide as a name, 14 grid units of its font,
+        // under the path's start (across the dialog, it was 1055 px wide at
+        // 24 pt for a short label).
+        QCOMPARE(name->width(), 14 * gridUnit);
+        QVERIFY2(name->width() < pathLabel->width(), qPrintable(where));
+        QCOMPARE(sceneRect(name).left(), sceneRect(pathLabel).left());
         QCOMPARE(name->property("placeholderText").toString(), QString());
         QQuickItem *help = nullptr;
         for (QQuickItem *candidate : itemsNamed(body, QStringLiteral("formHelpTextLabel"))) {
