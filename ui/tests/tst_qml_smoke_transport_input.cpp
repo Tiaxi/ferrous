@@ -7976,6 +7976,12 @@ void TransportInputSmokeTest::fullscreenLaneHeadsAreOnTheStripsTypeScale() {
         QCOMPARE(sceneRectOf(rest).left(), sceneRectOf(itemNamed(head, QStringLiteral("plotLaneLabel"))).left());
         QVERIFY(qAbs(qvariant_cast<QFont>(itemNamed(rest, QStringLiteral("plotPlateLabel"))->property("font"))
                          .pointSizeF() - points) < 0.01);
+        // Its fill thins with the head's while the playhead crosses it (it
+        // took the head's dimming, letter and all, when the head dimmed
+        // whole).
+        QCOMPARE(rest->property("backgroundLevel").toReal(), head->property("shownFillLevel").toReal());
+        QVERIFY(head->setProperty("shownFillLevel", head->property("crossedFillLevel")));
+        QTRY_COMPARE(rest->property("backgroundLevel").toReal(), head->property("crossedFillLevel").toReal());
     } else {
         // A viewer's plates are 8 px in, as its corner plate is.
         QTRY_COMPARE(sceneRectOf(head).left() - sceneRectOf(layer).left(), 8.0);

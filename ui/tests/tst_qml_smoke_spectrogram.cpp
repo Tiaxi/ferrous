@@ -51,7 +51,7 @@ private slots:
     void waveformEndsEarlyNoticeIsCentredPastTheCut();
     void laneHeadIsOnePlate_data();
     void laneHeadIsOnePlate();
-    void laneHeadsDimWhileThePlayheadCrossesThem();
+    void laneHeadPlatesThinWhileThePlayheadCrossesThem();
     void laneHeadsAreOneSizeInAPane_data();
     void laneHeadsAreOneSizeInAPane();
     void crosshairReadoutLeavesAPlateOutInNarrowPlots_data();
@@ -2324,10 +2324,12 @@ void SpectrogramSmokeTest::laneHeadIsOnePlate() {
 
 // The playhead in the centred view starts a track at the plot's left edge
 // and threaded through every lane's plate, eight in 7.1, for about a
-// second. Each head dims to 35 % while the playhead crosses what of it
-// shows, the label's chip or the whole plate, within 6 px; a head with a
-// checked Mute or Solo, or under the pointer, keeps whole.
-void SpectrogramSmokeTest::laneHeadsDimWhileThePlayheadCrossesThem() {
+// second. Each head's plate fill and edge thin to 75 % while the playhead
+// crosses what of it shows, the label's chip or the whole plate, within
+// 6 px; a head with a checked Mute or Solo, or under the pointer, keeps its
+// fill whole. The label never dims: the whole head at 35 % dropped every
+// lane's letter to 2.76:1 at each track's start.
+void SpectrogramSmokeTest::laneHeadPlatesThinWhileThePlayheadCrossesThem() {
     QQmlApplicationEngine engine;
     QString error;
     const QUrl baseUrl = QUrl::fromLocalFile(
@@ -2353,17 +2355,37 @@ void SpectrogramSmokeTest::laneHeadsDimWhileThePlayheadCrossesThem() {
     const auto rectIn = [layer](QQuickItem *item) {
         return item->mapRectToItem(layer, QRectF(0, 0, item->width(), item->height()));
     };
-    const auto opacities = [&]() {
+    // An item's opacity as drawn: its own times its parents' up to the layer.
+    const auto drawnOpacity = [layer](QQuickItem *item) {
+        qreal level = 1.0;
+        for (QQuickItem *at = item; at != nullptr && at != layer; at = at->parentItem()) {
+            level *= at->opacity();
+        }
+        return level;
+    };
+    // What shows of each head's label chip's fill, and of its letter.
+    const auto fills = [&]() {
         QList<qreal> levels;
         for (QQuickItem *head : heads) {
-            levels.push_back(head->opacity());
+            QQuickItem *chip = itemsNamed(head, QStringLiteral("plotLaneLabel")).value(0);
+            levels.push_back(drawnOpacity(itemsNamed(chip, QStringLiteral("plotPlateFill")).value(0)));
         }
         return levels;
+    };
+    const auto lettersWhole = [&]() {
+        for (QQuickItem *head : heads) {
+            QQuickItem *letter = itemsNamed(head, QStringLiteral("plotPlateLabel")).value(0);
+            if (letter == nullptr || drawnOpacity(letter) != 1.0) {
+                return false;
+            }
+        }
+        return true;
     };
     const QList<qreal> whole(lanes, 1.0);
     // No playhead on the plot: whole.
     QVERIFY(std::isnan(layer->property("playheadX").toReal()));
-    QCOMPARE(opacities(), whole);
+    QCOMPARE(fills(), whole);
+    QVERIFY(lettersWhole());
     // The playhead over the label's chips, 10 s across the plot.
     QVERIFY(layer->setProperty("playheadPlot", QVariant::fromValue(plot)));
     const QRectF chip = rectIn(itemsNamed(heads.first(), QStringLiteral("plotLaneLabel")).value(0));
@@ -2373,47 +2395,69 @@ void SpectrogramSmokeTest::laneHeadsDimWhileThePlayheadCrossesThem() {
         QCOMPARE(layer->property("playheadX").toReal(), x);
     };
     playheadAt(chip.center().x());
-    const QList<qreal> dimmed(lanes, 0.35);
-    QTRY_COMPARE(opacities(), dimmed);
+    const QList<qreal> thinned(lanes, 0.75);
+    QTRY_COMPARE(fills(), thinned);
+    // The letters stay whole, at every frame of the change too.
+    QVERIFY(lettersWhole());
+    for (QQuickItem *head : heads) {
+        QCOMPARE(head->opacity(), 1.0);
+    }
+    playheadAt(chip.right() + 8);
+    QVERIFY(lettersWhole());
+    QTRY_COMPARE(fills(), whole);
     // Within 6 px of the chip, and past that.
     playheadAt(chip.right() + 6);
-    QCOMPARE(opacities(), dimmed);
+    QTRY_COMPARE(fills(), thinned);
     playheadAt(chip.right() + 8);
-    QTRY_COMPARE(opacities(), whole);
-    // A checked Mute keeps its head whole, its plate shown.
+    QTRY_COMPARE(fills(), whole);
+    // A checked Mute keeps its head's fill whole, its plate shown.
     playheadAt(chip.center().x());
-    QTRY_COMPARE(opacities(), dimmed);
+    QTRY_COMPARE(fills(), thinned);
     QVERIFY(bridge->setProperty("mutedChannels", QVariantList{false, false, true}));
-    QTRY_COMPARE(heads.at(2)->opacity(), 1.0);
-    QCOMPARE(heads.at(1)->opacity(), 0.35);
+    QQuickItem *mutedPlate = itemsNamed(heads.at(2), QStringLiteral("plotLaneButtons")).value(0);
+    QVERIFY(mutedPlate != nullptr);
+    QTRY_COMPARE(drawnOpacity(itemsNamed(mutedPlate, QStringLiteral("plotPlateFill")).value(0)), 1.0);
+    QCOMPARE(fills().at(1), 0.75);
+    QVERIFY(lettersWhole());
     QVERIFY(bridge->setProperty("mutedChannels", QVariantList{}));
-    QTRY_COMPARE(opacities(), dimmed);
+    QTRY_COMPARE(fills(), thinned);
     // Where the plates show, past the chip and over the buttons: the
-    // heads dim for the plate.
+    // plates thin, and their M and S do not.
     QQuickItem *plate = itemsNamed(heads.first(), QStringLiteral("plotLaneButtons")).value(0);
     QVERIFY(plate != nullptr);
+    QQuickItem *plateFill = nullptr;
+    for (QQuickItem *child : plate->childItems()) {
+        if (child->objectName() == QStringLiteral("plotPlateFill")) {
+            plateFill = child;
+        }
+    }
+    QVERIFY(plateFill != nullptr);
     const qreal overButtons = rectIn(plate).right() - 4;
     QVERIFY(overButtons > chip.right() + 8);
     playheadAt(overButtons);
-    QTRY_COMPARE(opacities(), whole);
+    QTRY_COMPARE(fills(), whole);
     QVERIFY(bridge->setProperty("channelButtonsVisibility", 2));
     QTRY_COMPARE(plate->opacity(), 1.0);
-    QTRY_COMPARE(opacities(), dimmed);
+    QTRY_COMPARE(plateFill->opacity(), 0.75);
+    QQuickItem *mute = itemsNamed(heads.first(), QStringLiteral("plotLaneMuteButton")).value(0);
+    QVERIFY(mute != nullptr);
+    QCOMPARE(drawnOpacity(mute), 1.0);
     // Past the plot's half, where the centred view holds it: whole.
     playheadAt(plotWidth / 2);
-    QTRY_COMPARE(opacities(), whole);
+    QTRY_COMPARE(plateFill->opacity(), 1.0);
     // A view away from the position, or the rolling spectrogram, draws no
-    // playhead: none dims the heads.
+    // playhead: none thins the plates.
     playheadAt(chip.center().x());
-    QTRY_COMPARE(opacities(), dimmed);
+    QTRY_COMPARE(plateFill->opacity(), 0.75);
     QVERIFY(plot->setProperty("visibleStartSeconds", 1.0));
     QVERIFY(std::isnan(layer->property("playheadX").toReal()));
-    QTRY_COMPARE(opacities(), whole);
+    QTRY_COMPARE(plateFill->opacity(), 1.0);
     QVERIFY(plot->setProperty("visibleStartSeconds", 0.0));
-    QTRY_COMPARE(opacities(), dimmed);
+    QTRY_COMPARE(plateFill->opacity(), 0.75);
     QVERIFY(plot->setProperty("displayMode", 0));
     QVERIFY(std::isnan(layer->property("playheadX").toReal()));
-    QTRY_COMPARE(opacities(), whole);
+    QTRY_COMPARE(plateFill->opacity(), 1.0);
+    QVERIFY(lettersWhole());
 }
 
 void SpectrogramSmokeTest::laneHeadsAreOneSizeInAPane_data() {

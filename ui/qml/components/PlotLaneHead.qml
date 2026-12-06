@@ -27,11 +27,13 @@ import "." as Components
 // is silent, or why the others are, and is there to undo it (a muted
 // lane and one silenced by another's Solo looked the same).
 // While the playhead crosses the head, as it does in the centred view at a
-// track's start, from the plot's left edge, the head dims to 35 %, so the
-// playhead reads through it and not behind it (it threaded through every
-// lane's plate, eight in 7.1, for about a second). A head that says
-// something the listener did keeps whole: a checked Mute or Solo, and a head
-// the pointer or the keyboard is at.
+// track's start, from the plot's left edge, the plate's fill and edge thin
+// to `crossedFillLevel`, so the playhead reads through them and not behind
+// them (it threaded through every lane's plate, eight in 7.1, for about a
+// second). The label and the M and S glyphs never dim: with the whole head
+// at 35 %, every lane's letter fell to 2.76:1 at each track's start. A head
+// that says something the listener did keeps its fill whole: a checked Mute
+// or Solo, and a head the pointer or the keyboard is at.
 Item {
     id: root
 
@@ -97,9 +99,15 @@ Item {
     }
     readonly property bool keepsWhole: root.muted || root.soloed || root.laneHovered
         || root.plateHovered || root.focusInside
-    readonly property real crossedLevel: 0.35
-    opacity: root.playheadCrossing && !root.keepsWhole ? root.crossedLevel : 1
-    Behavior on opacity {
+    // The least of the plate's fill that keeps the label 4.5:1 over the
+    // brightest the plot draws behind it: #ececec on the spectrogram's
+    // plate at 75 % over the colour map's white is 5.0:1 (at 35 %, 1.7:1),
+    // and the playhead's core shows through at a third of its strength.
+    readonly property real crossedFillLevel: 0.75
+    // How much of the plate's fill and edge shows: never the text's.
+    readonly property real fillLevel: root.playheadCrossing && !root.keepsWhole ? root.crossedFillLevel : 1
+    property real shownFillLevel: root.fillLevel
+    Behavior on shownFillLevel {
         enabled: Kirigami.Units.shortDuration > 0
         NumberAnimation {
             duration: Kirigami.Units.shortDuration
@@ -194,9 +202,9 @@ Item {
         // comes in, the plate never thinner between them; not as the plate
         // fades with the controls where the label fades with it, which
         // drew an edge coming in behind the label as both went.
-        backgroundLevel: !buttons.visible ? 1
+        backgroundLevel: root.shownFillLevel * (!buttons.visible ? 1
             : root.labelFadesWithControls ? 1 - buttons.revealLevel * buttons.revealLevel
-            : 1 - buttons.opacity * buttons.opacity
+            : 1 - buttons.opacity * buttons.opacity)
     }
 
     Components.PlotPlate {
@@ -215,6 +223,7 @@ Item {
         visible: root.buttonsVisibility !== 0 && (root.controlsShown || root.controlsLevel > 0)
         revealed: root.buttonsRevealed
         fadeLevel: root.controlsLevel
+        backgroundLevel: root.shownFillLevel
         Accessible.name: I18n.i18nc("@label %1 is a channel", "Channel %1", root.label)
 
         HoverHandler {
