@@ -7055,8 +7055,13 @@ void UiMotionTest::viewerPlatesAndGlyphsRevealOnOneLevel() {
 
 void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking_data() {
     QTest::addColumn<bool>("wholeScreen");
-    QTest::newRow("whole screen") << true;
-    QTest::newRow("in the window") << false;
+    // Whether the opening's animations are done as the controls hide, and
+    // only timers run, as they were on a busy machine.
+    QTest::addColumn<bool>("openingDone");
+    QTest::newRow("whole screen") << true << false;
+    QTest::newRow("in the window") << false << false;
+    QTest::newRow("whole screen, the opening done") << true << true;
+    QTest::newRow("in the window, the opening done") << false << true;
 }
 
 // As a viewer's controls hide with the pointer resting on a lane, every lane
@@ -7070,6 +7075,7 @@ void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking_data() {
 // On the test's own animation time, step by step.
 void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking() {
     QFETCH(bool, wholeScreen);
+    QFETCH(bool, openingDone);
     Motion ui;
     QVERIFY(ui.loaded());
     const auto [window, bridge, panel, handover, units] = ui.parts();
@@ -7162,17 +7168,35 @@ void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking() {
     };
     QVERIFY2(apart(QStringLiteral("shown")).isEmpty(), qPrintable(apart(QStringLiteral("shown"))));
 
+    if (openingDone) {
+        // The controls kept up meanwhile, however long it takes.
+        autoHide->setProperty("hideDelay", 600000);
+        // Qt stops the animation driver once only timers run.
+        QTRY_VERIFY([]() {
+            const SteppedAnimationDriver probe;
+            return !probe.isRunning();
+        }());
+    }
+
     int fading = 0;
     double narrowest = 1.0;
     {
         SteppedAnimationDriver driver;
-        // Hiding. The hide's timer runs on the animation time too.
+        QVERIFY(!openingDone || !driver.isRunning());
+        // Hiding. The hide's timer, a QML Timer, runs on the stepped time
+        // while another animation runs, and on real time while only timers
+        // do (Qt times pauses alone on the wall clock): steps of 1 ms and
+        // real time both, until it fires, and no step once the fade is on.
+        // On steps alone, with the opening's animations already done (on a
+        // busy machine), 100 steps took 0.5 ms of real time and it never
+        // fired (#998).
         autoHide->setProperty("hideDelay", 1);
-        for (int wait = 0; wait < 100 && autoHide->property("controlsVisible").toBool(); ++wait) {
-            static_cast<void>(driver.step(1));
-            QCoreApplication::processEvents();
-        }
-        QVERIFY(!autoHide->property("controlsVisible").toBool());
+        QVERIFY(QTest::qWaitFor([&]() {
+            if (autoHide->property("controlsVisible").toBool()) {
+                static_cast<void>(driver.step(1));
+            }
+            return !autoHide->property("controlsVisible").toBool();
+        }));
         for (int step = 0; step < 60 && autoHide->property("level").toDouble() > 0.0; ++step) {
             static_cast<void>(driver.step(10));
             const double level = autoHide->property("level").toDouble();
