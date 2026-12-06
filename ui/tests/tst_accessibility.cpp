@@ -584,9 +584,15 @@ void AccessibilityTest::checkLibraryAndQueueRowsHaveAccessibleNames(MainWindowFi
     QTRY_COMPARE((queueRows = visibleRows(queue, QStringLiteral("queueRow"))).size(), 3);
     QCOMPARE(accessibleRole(queueRows[0]), QAccessible::ListItem);
     QCOMPARE(accessibleText(queueRows[0], QAccessible::Name),
-             QStringLiteral("1., Track 0, Artist 0, Album, 1:00"));
+             QStringLiteral("Track 1: Track 0, Artist 0, Album, 1:00"));
     QCOMPARE(accessibleText(queueRows[1], QAccessible::Name),
-             QStringLiteral("2., Track 1, Artist 1, Album, 1:00, paused"));
+             QStringLiteral("Track 2: Track 1, Artist 1, Album, 1:00, paused"));
+    // A row says its place in words ("1., …" read as a stray number), and
+    // that it takes the keyboard's focus, as every other stop does.
+    for (QQuickItem *row : queueRows) {
+        QAccessibleInterface *iface = QAccessible::queryAccessibleInterface(row);
+        QVERIFY(iface != nullptr && iface->state().focusable);
+    }
 
     // The bridge's own model gives the rows as roles.
     QueueRowData first;
@@ -600,7 +606,7 @@ void AccessibilityTest::checkLibraryAndQueueRowsHaveAccessibleNames(MainWindowFi
     bridge->setProperty("queueRows", QVariant::fromValue<QObject *>(&model));
     QTRY_COMPARE((queueRows = visibleRows(queue, QStringLiteral("queueRow"))).size(), 1);
     QCOMPARE(accessibleText(queueRows[0], QAccessible::Name),
-             QStringLiteral("1., Role Title, Role Artist, Role Album, 2:00"));
+             QStringLiteral("Track 1: Role Title, Role Artist, Role Album, 2:00"));
     // The state column's header names both of its marks.
     auto *stateHeader = window->findChild<QQuickItem *>(QStringLiteral("queueHeader_indicator"));
     QVERIFY(stateHeader != nullptr);
@@ -623,7 +629,7 @@ void AccessibilityTest::checkLibraryAndQueueRowsHaveAccessibleNames(MainWindowFi
     QTRY_VERIFY(!glyph->isVisible());
     model.setPlayNext({0});
     QTRY_COMPARE(accessibleText(queueRows[0], QAccessible::Name),
-                 QStringLiteral("1., Role Title, Role Artist, Role Album, 2:00, plays next, number 1"));
+                 QStringLiteral("Track 1: Role Title, Role Artist, Role Album, 2:00, plays next, number 1"));
     // Once the play mark the row had has faded out.
     QTRY_VERIFY(place->isVisible());
     QCOMPARE(place->property("text").toString(), QStringLiteral("1"));
@@ -671,7 +677,7 @@ void AccessibilityTest::checkLibraryAndQueueRowsHaveAccessibleNames(MainWindowFi
     bridge->setProperty("playbackState", QStringLiteral("Stopped"));
     model.setPlayNext({});
     QTRY_COMPARE(accessibleText(queueRows[0], QAccessible::Name),
-                 QStringLiteral("1., Role Title, Role Artist, Role Album, 2:00"));
+                 QStringLiteral("Track 1: Role Title, Role Artist, Role Album, 2:00"));
     QVERIFY(!place->isVisible());
 
     libraryModel.setExpandedKeys(
@@ -694,6 +700,9 @@ void AccessibilityTest::checkLibraryAndQueueRowsHaveAccessibleNames(MainWindowFi
         QCOMPARE(accessibleText(libraryRows[i], QAccessible::Description), kinds[i]);
     }
     QVERIFY(QAccessible::queryAccessibleInterface(libraryRows[0])->state().selectable);
+    for (QQuickItem *row : libraryRows) {
+        QVERIFY(QAccessible::queryAccessibleInterface(row)->state().focusable);
+    }
 }
 
 void AccessibilityTest::checkScrobbleIndicatorIsNamedAndWorksByKeyboard(QQuickWindow *window) {

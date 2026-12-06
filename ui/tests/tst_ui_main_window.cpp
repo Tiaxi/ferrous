@@ -7447,7 +7447,7 @@ void UiMainWindowTest::tabIntoTheQueueFocusesItsCurrentRow() {
     QTRY_COMPARE(window->activeFocusItem(), viewRowAt(queueView, 3));
     QVERIFY(focused() != nullptr);
     QCOMPARE(focused()->role(), QAccessible::ListItem);
-    QCOMPARE(focusedName(), QStringLiteral("4., Track 3, Artist 3, Album, 1:00, playing"));
+    QCOMPARE(focusedName(), QStringLiteral("Track 4: Track 3, Artist 3, Album, 1:00, playing"));
     QVERIFY(focused()->state().focused);
 
     // Down goes on from it, and the focus with the ring.
@@ -7455,7 +7455,7 @@ void UiMainWindowTest::tabIntoTheQueueFocusesItsCurrentRow() {
     QTRY_COMPARE(queue->property("selectedIndices").toList(), QVariantList{4});
     QTRY_COMPARE(ringedRowsOf(queueView), QList<int>{4});
     QTRY_COMPARE(window->activeFocusItem(), viewRowAt(queueView, 4));
-    QCOMPARE(focusedName(), QStringLiteral("5., Track 4, Artist 4, Album, 1:00"));
+    QCOMPARE(focusedName(), QStringLiteral("Track 5: Track 4, Artist 4, Album, 1:00"));
 
     // Emptied, the list itself; filled again, stopped, the first row.
     bridge->setProperty("playbackState", QStringLiteral("Stopped"));
@@ -7472,7 +7472,7 @@ void UiMainWindowTest::tabIntoTheQueueFocusesItsCurrentRow() {
     tabInto(window, queueView);
     QTRY_COMPARE(ringedRowsOf(queueView), QList<int>{0});
     QTRY_COMPARE(window->activeFocusItem(), viewRowAt(queueView, 0));
-    QCOMPARE(focusedName(), QStringLiteral("1., Track 0, Artist 0, Album, 1:00"));
+    QCOMPARE(focusedName(), QStringLiteral("Track 1: Track 0, Artist 0, Album, 1:00"));
 }
 
 // Tab into the library gives the focus to the row the keyboard is on, the

@@ -1074,16 +1074,25 @@ Rectangle {
                     z: 1
 
                     Accessible.role: Accessible.ListItem
-                    Accessible.name: [
-                        root.playlistOrderText(index) + ".",
-                        titleValue,
-                        artistValue,
-                        albumValue,
-                        lengthTextValue,
-                        playbackStateText,
-                        playNextText,
-                        unreadableReason
-                    ].filter(function(part) { return part.length > 0 }).join(", ")
+                    // "Track 3: Title, Artist, Album, 4:05, paused": its
+                    // place in words, not "3., Title, …".
+                    Accessible.name: I18n.i18nc(
+                        "@info:accessible a queue row: %1 is its place in the queue, %2 its title, "
+                            + "artist, album, length and state, separated by commas",
+                        "Track %1: %2",
+                        root.playlistOrderText(index),
+                        [
+                            titleValue,
+                            artistValue,
+                            albumValue,
+                            lengthTextValue,
+                            playbackStateText,
+                            playNextText,
+                            unreadableReason
+                        ].filter(function(part) { return part.length > 0 }).join(", "))
+                    // A row takes the keyboard's focus, as the list's current
+                    // row, as every other stop says it can.
+                    Accessible.focusable: true
                     Accessible.selectable: true
                     Accessible.selected: rowSelected
 
