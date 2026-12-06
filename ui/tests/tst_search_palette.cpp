@@ -580,8 +580,7 @@ private slots:
     void noCoverTileIsTheLibrarys_data();
     void noCoverTileIsTheLibrarys();
     void scopeNamesTheLibraryBesideTheQuery();
-    void queryFocusShowsALineUnderTheQuery_data();
-    void queryFocusShowsALineUnderTheQuery();
+    void queryFocusShowsOnlyTheCaret();
 };
 
 void SearchPaletteTest::initTestCase() {
@@ -4272,62 +4271,36 @@ void SearchPaletteTest::scopeNamesTheLibraryBesideTheQuery() {
     QCOMPARE(scopeRect.left() - sceneRect(clear).right(), 6.0);
 }
 
-void SearchPaletteTest::queryFocusShowsALineUnderTheQuery_data() {
-    QTest::addColumn<bool>("dark");
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("dark") << true << 0.0;
-    QTest::newRow("light") << false << 0.0;
-    QTest::newRow("24 pt, dark") << true << 24.0;
-}
-
-// While the query has the keyboard's focus, a 2 px line in the focus
-// colour lies under it, 4 px above the field row's end and as wide as the
-// query's room, at once and with the results showing: the frameless field
-// showed where typing goes only by its blinking caret. It goes with the
-// focus. At 24 pt it stays below the query's descenders.
-void SearchPaletteTest::queryFocusShowsALineUnderTheQuery() {
-    QFETCH(bool, dark);
-    QFETCH(qreal, pointSize);
-    const QFont applicationFont = QGuiApplication::font();
-    const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
-    if (pointSize > 0) {
-        QFont large = applicationFont;
-        large.setPointSizeF(pointSize);
-        QGuiApplication::setFont(large);
-    }
+// The focused query shows where typing goes by its caret alone, as the
+// frameless field did in 0.5.1: no line in the focus colour under it (the
+// owner judged the field cleaner without one). The caret shows with the
+// focus and goes with it.
+void SearchPaletteTest::queryFocusShowsOnlyTheCaret() {
     Harness harness;
     QString errorText;
-    QVERIFY2(harness.load(dark ? kBreezeDark : kBreezeLight, &errorText), qPrintable(errorText));
+    QVERIFY2(harness.load(kBreezeDark, &errorText), qPrintable(errorText));
     QVERIFY(harness.open());
     harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl));
-    QQuickItem *line = harness.item(QStringLiteral("globalSearchQueryFocusLine"));
     QQuickItem *field = harness.field();
-    QVERIFY(line != nullptr && field != nullptr);
+    QVERIFY(field != nullptr);
     QVERIFY(field->hasActiveFocus());
-    QVERIFY(line->isVisible());
-    const QRectF lineRect = sceneRect(line);
-    const QRectF fieldRect = sceneRect(field);
-    QCOMPARE(lineRect.height(), 2.0);
-    QCOMPARE(lineRect.left(), fieldRect.left());
-    QCOMPARE(lineRect.right(), fieldRect.right());
-    QCOMPARE(lineRect.bottom(), fieldRect.bottom() - 4);
-    const QColor color = line->property("color").value<QColor>();
-    QCOMPARE(color.name(), harness.token("focusRing").name());
-    QVERIFY2(contrastRatio(color, harness.token("view")) >= 3.0,
-             qPrintable(describeContrast(QStringLiteral("query focus line"), color, harness.token("view"))));
-    // Clear of the query's descenders.
-    const QFontMetricsF metrics(field->property("font").value<QFont>());
-    const qreal descenders = fieldRect.top() + field->property("baselineOffset").toReal() + metrics.descent();
-    QVERIFY2(lineRect.top() >= descenders + 1,
-             qPrintable(QStringLiteral("the line from %1, the descenders to %2").arg(lineRect.top()).arg(descenders)));
+    QVERIFY(field->property("cursorVisible").toBool());
+    QVERIFY(harness.item(QStringLiteral("globalSearchQueryFocusLine")) == nullptr);
+    const QColor focusRing = harness.token("focusRing");
+    const QList<QQuickItem *> rectangles = field->parentItem()->childItems();
+    for (QQuickItem *child : rectangles) {
+        if (!child->isVisible() || child->height() > 2.0 || child->width() < field->width())
+            continue;
+        const QColor color = child->property("color").value<QColor>();
+        QVERIFY2(!color.isValid() || color.name() != focusRing.name(),
+                 qPrintable(QStringLiteral("a focus-colour line under the query: %1").arg(child->objectName())));
+    }
 
     QQuickItem *help = harness.item(QStringLiteral("globalSearchHelpButton"));
     QVERIFY(help != nullptr);
     help->forceActiveFocus(Qt::TabFocusReason);
     QVERIFY(!field->hasActiveFocus());
-    QVERIFY(!line->isVisible());
-    field->forceActiveFocus(Qt::TabFocusReason);
-    QVERIFY(line->isVisible());
+    QVERIFY(!field->property("cursorVisible").toBool());
 }
 
 #include "tst_search_palette.moc"
