@@ -1308,7 +1308,7 @@ Item {
                     Item {
                         id: compareSwitch
                         objectName: "albumArtCompareSwitch"
-                        readonly property real choiceGap: 2 * Kirigami.Units.largeSpacing
+                        readonly property real choiceGap: root.uiPalette.scaledSize(2 * Kirigami.Units.largeSpacing)
                         // Above the buttons: 12 px, more over the whole screen,
                         // twice the buttons' own gap (at 6 px, the choice read as
                         // crowded onto the buttons it decides for).

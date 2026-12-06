@@ -73,6 +73,8 @@ private slots:
     void albumArtDetailsLeaveTheArtItsRoomAtLargeFonts_data();
     void albumArtComparisonSaysItIsAPreview_data();
     void albumArtComparisonSaysItIsAPreview();
+    void albumArtComparisonChoicesSpaceWithTheFont_data();
+    void albumArtComparisonChoicesSpaceWithTheFont();
     void albumArtDetailsLeaveTheArtItsRoomAtLargeFonts();
     void albumArtKeepsAGutterBesideTheDetails_data();
     void albumArtKeepsAGutterBesideTheDetails();
@@ -2428,11 +2430,15 @@ void checkCompareSwitch(QQuickWindow *host, QQuickItem *buttons, const QByteArra
     QCOMPARE(currentRect.left(), switchRect.left());
     QCOMPARE(currentRect.top(), switchRect.top() + compare->property("choicesTop").toReal());
     QVERIFY2(switchRect.contains(itunesRect), at.constData());
+    // 16 px apart at the default font, more with a larger one (a fixed
+    // 16 px read as crowded beside 24 pt captions).
+    const qreal choiceGap = std::max(16.0, std::round(16 * QGuiApplication::font().pointSizeF() / 10));
+    QCOMPARE(compare->property("choiceGap").toReal(), choiceGap);
     if (compare->property("oneRow").toBool()) {
         QCOMPARE(itunesRect.top(), currentRect.top());
-        QCOMPARE(itunesRect.left() - currentRect.right(), 16.0);
+        QCOMPARE(itunesRect.left() - currentRect.right(), choiceGap);
     } else {
-        QVERIFY2(current->implicitWidth() + 16 + itunes->implicitWidth() > switchRect.width(), at.constData());
+        QVERIFY2(current->implicitWidth() + choiceGap + itunes->implicitWidth() > switchRect.width(), at.constData());
         QCOMPARE(itunesRect.left(), switchRect.left());
         QCOMPARE(itunesRect.top() - currentRect.bottom(), buttons->property("spacing").toReal());
     }
@@ -5826,6 +5832,47 @@ void AlbumArtSmokeTest::albumArtComparisonSaysItIsAPreview() {
     QVERIFY(frames.wait(5000));
     QCOMPARE(places(), atCurrent);
     QVERIFY(label->isVisible());
+}
+
+void AlbumArtSmokeTest::albumArtComparisonChoicesSpaceWithTheFont_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// The preview's two choices stand 16 px apart at the default font, and as
+// much further apart as the font is larger, as the rest of the footer's
+// spacing (a fixed 16 px crowded the 24 pt captions together).
+void AlbumArtSmokeTest::albumArtComparisonChoicesSpaceWithTheFont() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString coverPath = savedCover(dir, 300, 300);
+    QVERIFY(!coverPath.isEmpty());
+    QQmlApplicationEngine engine;
+    QString errorText;
+    QScopedPointer<QObject> root(
+        createThemedDetailsSurfaceWindow(engine, coverPath, kDetailsBreezeDark, false, &errorText));
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window != nullptr);
+    window->resize(1600, 1000);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto *surface = qvariant_cast<QQuickItem *>(root->property("surface"));
+    QVERIFY(surface != nullptr);
+    showComparison(surface);
+    QQuickItem *compare = itemNamed(surface, QStringLiteral("albumArtCompareSwitch"));
+    QQuickItem *current = itemNamed(surface, QStringLiteral("albumArtCompareCurrentChoice"));
+    QQuickItem *itunes = itemNamed(surface, QStringLiteral("albumArtCompareItunesChoice"));
+    QVERIFY(compare && current && itunes);
+    QTRY_VERIFY(compare->isVisible() && surface->property("infoReveal").toReal() == 1.0);
+    const qreal gap = pointSize > 10 ? std::round(16 * pointSize / 10) : 16.0;
+    QCOMPARE(compare->property("choiceGap").toReal(), gap);
+    // Side by side in a wide window, that far apart.
+    QTRY_VERIFY(compare->property("oneRow").toBool());
+    QCOMPARE(sceneRectOf(itunes).left() - sceneRectOf(current).right(), gap);
+    QCOMPARE(sceneRectOf(itunes).top(), sceneRectOf(current).top());
 }
 
 void AlbumArtSmokeTest::albumArtCompareChoicesAreDrawnInTheViewsColours_data() {
