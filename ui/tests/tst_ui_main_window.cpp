@@ -1332,6 +1332,8 @@ private slots:
     void queueRowHoverIsTheListsTint();
     void rowStatesShareOneRightEdge_data();
     void rowStatesShareOneRightEdge();
+    void rowFocusRingStandsApartFromThePanesSides_data();
+    void rowFocusRingStandsApartFromThePanesSides();
     void transportIsWindowChromeInTheHeaderColours();
     void listsRingARowAsTheKeyboardComesIn();
     void tabIntoTheQueueFocusesItsCurrentRow();
@@ -7002,10 +7004,11 @@ void UiMainWindowTest::collapsedArtistMarkFollowsTheBackendsGroupingNotItsPath()
 // Why the selected row `index` of a list `view` does not show its focus
 // ring and tint as one rectangle beside the scrollbar, or "": while the
 // scrollbar shows, both end `clearance` px short of its 8 px lane, with the
-// thumb alone in it on the view colour; without a scrollbar, both reach the
-// edge. As drawn, on the row's middle: the ring's right side just inside
-// where the states end, or at the edge; past it, the view or the thumb,
-// never the ring or the tint.
+// thumb alone in it on the view colour; without a scrollbar, both end 1 px
+// short of the edge, so the ring stays apart from the window's edge or a
+// pane's divider. As drawn, on the row's middle: the ring's right side just
+// inside where the states end; past it, the view or the thumb, never the
+// ring or the tint.
 QString focusRingProblem(QQuickWindow *window, QQuickItem *view, int index, bool scrolls, qreal clearance = 0) {
     QQuickItem *row = viewRowAt(view, index);
     QQuickItem *tint = row != nullptr ? itemNamed(row, QStringLiteral("rowBackgroundTint")) : nullptr;
@@ -7015,7 +7018,7 @@ QString focusRingProblem(QQuickWindow *window, QQuickItem *view, int index, bool
     }
     const qreal edge = sceneRect(view).right();
     const qreal lane = scrolls ? 8.0 : 0.0;
-    const qreal end = scrolls ? lane + clearance : 0.0;
+    const qreal end = scrolls ? lane + clearance : 1.0;
     if (sceneRect(tint).right() != edge - end) {
         return QStringLiteral("the ring to %1, the edge %2").arg(sceneRect(tint).right()).arg(edge);
     }
@@ -7048,7 +7051,7 @@ QString focusRingProblem(QQuickWindow *window, QQuickItem *view, int index, bool
 // scrollbar's lane while it shows, as the queue's do, so the ring keeps 3 px
 // clear of the thumb even at its widest, under the pointer (at the lane it
 // was 1 px off it, and the two read as touching); without a scrollbar they
-// reach the edge.
+// reach the edge, the ring 1 px short of it.
 void UiMainWindowTest::libraryFocusRingStopsAtTheScrollBarLane() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
@@ -7244,8 +7247,8 @@ void UiMainWindowTest::queueFocusRingStopsAtTheScrollBarLane_data() {
 // on the ring's end), and the ring keeps 3 px clear of the thumb even at its
 // widest, under the pointer (at the lane it was 1 px off it, and the two
 // read as touching). The thumb, 4 px wide and 2 px from the edge, is alone
-// in the lane. A short queue, with no scrollbar, keeps both to the edge
-// (they stopped 8 px short of it).
+// in the lane. A short queue, with no scrollbar, keeps both to the edge, the
+// focused row 1 px short of it (they stopped 8 px short of it).
 void UiMainWindowTest::queueFocusRingStopsAtTheScrollBarLane() {
     QFETCH(bool, dark);
     const auto restorePalette = useDarkPalette(dark);
@@ -7369,7 +7372,7 @@ void UiMainWindowTest::rowStatesShareOneRightEdge_data() {
 // A selected range, its current row's ring and a hovered row have one
 // straight right edge, in the library and in the queue: while the
 // scrollbar shows, 2 px short of its lane, so the ring keeps clear of the
-// thumb; at the pane's edge otherwise.
+// thumb; at the pane's edge otherwise, the ringed row 1 px short of it.
 // The focused row was a box with a tail under the thumb.
 void UiMainWindowTest::rowStatesShareOneRightEdge() {
     QFETCH(bool, queue);
@@ -7413,7 +7416,10 @@ void UiMainWindowTest::rowStatesShareOneRightEdge() {
     const qreal end = edge - (scrolls ? 8.0 + 2.0 : 0.0);
     QCOMPARE(sceneRect(hover).right(), end);
     for (const int index : std::as_const(selected)) {
-        QCOMPARE(sceneRect(itemNamed(viewRowAt(view, index), QStringLiteral("rowBackgroundTint"))).right(), end);
+        // The ringed row's 1 px in from the edge with no scrollbar, apart
+        // from the pane's divider or the window's edge.
+        const qreal inset = index == selected.last() && !scrolls ? 1.0 : 0.0;
+        QCOMPARE(sceneRect(itemNamed(viewRowAt(view, index), QStringLiteral("rowBackgroundTint"))).right(), end - inset);
     }
     if (!scrolls) {
         return;
@@ -7437,6 +7443,62 @@ void UiMainWindowTest::rowStatesShareOneRightEdge() {
 // Breeze's toolbars and the menu bar above it are: its background, and the
 // seek bar's and waveform's, are the menu bar's, from the platform theme
 // rather than a fixed colour.
+void UiMainWindowTest::rowFocusRingStandsApartFromThePanesSides_data() {
+    QTest::addColumn<bool>("queue");
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("library, 10 pt") << false << 10.0;
+    QTest::newRow("queue, 10 pt") << true << 10.0;
+    QTest::newRow("library, 24 pt") << false << 24.0;
+    QTest::newRow("queue, 24 pt") << true << 24.0;
+}
+
+// The current row's ring, in a list with no scrollbar, is 1 px in from the
+// row's sides, the pane's divider and the window's edge, so it closes on
+// both sides (on the row's edge, its side and the divider read as one thick
+// rule, and its other side was the window's last column), and its stroke
+// grows to 2 px at 24 pt beside the larger text (it stayed a 1 px hairline).
+void UiMainWindowTest::rowFocusRingStandsApartFromThePanesSides() {
+    QFETCH(bool, queue);
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    MainWindowFixture fixture(sized());
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QQuickItem *view = named(window, queue ? "playlistView" : "libraryView");
+    QVERIFY(view != nullptr);
+    if (queue) {
+        setQueue(bridgeOf(window), sampleQueueRows(3));
+    } else {
+        fixture.libraryModel.setLibraryTreeFromBinary(manyArtistsTree(3));
+    }
+    QTRY_COMPARE(view->property("count").toInt(), 3);
+    tabInto(window, view);
+    QTest::keyClick(window, Qt::Key_Down);
+    QTRY_COMPARE(ringedRowsOf(view).size(), 1);
+    QQuickItem *row = viewRowAt(view, ringedRowsOf(view).first());
+    QQuickItem *tint = itemNamed(row, QStringLiteral("rowBackgroundTint"));
+    QVERIFY(row && tint);
+    const qreal stroke = pointSize >= 24.0 ? 2.0 : 1.0;
+    QCOMPARE(QQmlProperty(tint, QStringLiteral("border.width")).read().toReal(), stroke);
+    const QRectF pane = sceneRect(view);
+    const QRectF ring = sceneRect(tint);
+    QCOMPARE(ring.left(), sceneRect(row).left() + 1);
+    QCOMPARE(ring.right(), pane.right() - 1);
+    // As drawn, on the row's middle: the ring's stroke at either side, and
+    // no ring on the row's outer columns.
+    const Drawn drawn(window);
+    const QColor ringColor = tokenOf(window, "focusRing");
+    const qreal y = ring.center().y();
+    for (qreal offset = 0.5; offset < stroke; offset += 1.0) {
+        QVERIFY2(near(drawn.at(ring.left() + offset, y), ringColor),
+                 qPrintable(drawn.at(ring.left() + offset, y).name()));
+        QVERIFY2(near(drawn.at(ring.right() - offset, y), ringColor),
+                 qPrintable(drawn.at(ring.right() - offset, y).name()));
+    }
+    QVERIFY2(!near(drawn.at(ring.left() - 0.5, y), ringColor), qPrintable(drawn.at(ring.left() - 0.5, y).name()));
+    QVERIFY2(!near(drawn.at(pane.right() - 0.5, y), ringColor), qPrintable(drawn.at(pane.right() - 0.5, y).name()));
+}
+
 void UiMainWindowTest::transportIsWindowChromeInTheHeaderColours() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;

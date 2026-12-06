@@ -1011,7 +1011,8 @@ void KeyboardShortcutsSmokeTest::keyColumnsHoldStillAsTheScrollBarComesAndGoes_d
 
 // The key columns and their headings keep their x as a search takes the
 // scroll bar away and brings it back (they moved 21 px right as it went).
-// Without the bar, the current row's tint runs to the list's edge.
+// Without the bar, the current row's tint runs to the list's edge, its ring
+// 1 px short of it.
 void KeyboardShortcutsSmokeTest::keyColumnsHoldStillAsTheScrollBarComesAndGoes() {
     QFETCH(int, pointSize);
     const ScopedApplicationFont font(pointSize);
@@ -1057,8 +1058,10 @@ void KeyboardShortcutsSmokeTest::keyColumnsHoldStillAsTheScrollBarComesAndGoes()
     QTRY_VERIFY(list->hasActiveFocus());
     QCOMPARE(ring(), 0.0);
     QTest::keyClick(fixture.dialog, Qt::Key_Up);
-    QTRY_COMPARE(ring(), 1.0);
-    QCOMPARE(sceneRect(tint).right(), sceneRect(list).right());
+    // 1 px, 2 px at 24 pt, and 1 px in from the list's edge, which no
+    // scrollbar's lane keeps it from now.
+    QTRY_COMPARE(ring(), pointSize >= 24.0 ? 2.0 : 1.0);
+    QCOMPARE(sceneRect(tint).right(), sceneRect(list).right() - 1);
 
     QVERIFY(search->setProperty("text", QString()));
     QTRY_VERIFY(scrolls());
