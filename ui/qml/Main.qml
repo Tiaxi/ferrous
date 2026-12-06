@@ -1917,6 +1917,8 @@ ApplicationWindow {
         themeIsDark: root.themeIsDark
         errorController: errorController
         issuesOpen: recentErrorsDialog.visible
+        tagLoadPending: root.tagEditorApi.loading === true
+            && !tagEditorDialog.visible
         onLastFmSettingsRequested: preferencesDialog.openLastFmPage()
     }
 

@@ -858,6 +858,8 @@ private slots:
     void editTagsColumnsFitTheDefaultWindowAndFollowTheFont();
     void editTagsOpensAtItsFittedWidthFromANarrowWindow_data();
     void editTagsOpensAtItsFittedWidthFromANarrowWindow();
+    void editTagsLoadShowsInTheStatusBar_data();
+    void editTagsLoadShowsInTheStatusBar();
     void editTagsOpensAtTheSizeOfItsBatch_data();
     void editTagsOpensAtTheSizeOfItsBatch();
     void editTagsShowsANumbersChangeInItsRows();
@@ -7920,6 +7922,91 @@ void UiDialogsTest::editTagsOpensAtItsFittedWidthFromANarrowWindow() {
     QCOMPARE(qreal(tags->width()), std::max(dialog->property("minimumWidth").toReal(),
                                             std::floor(0.8 * small->geometry().width())));
     QVERIFY(closeTagEditor(main));
+}
+
+void UiDialogsTest::editTagsLoadShowsInTheStatusBar_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<int>("width");
+    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
+    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
+    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000;
+    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
+}
+
+// While Edit Tags loads the tags it opens on, before it shows, the status
+// bar says "Loading tags…", whole, in a narrow window too: it shows once
+// they have loaded, and a slow load left nothing in view for seconds. It
+// goes as the editor opens, and as a load that fails ends; a reload of
+// the editor in view shows in the editor alone.
+void UiDialogsTest::editTagsLoadShowsInTheStatusBar() {
+    QFETCH(qreal, pointSize);
+    QFETCH(int, width);
+    const ScopedNotoSans font(pointSize);
+    DialogsWindow main(width, 1000);
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
+    QQuickItem *statusBar = named(main.window, QStringLiteral("statusBar"));
+    QQuickItem *label = named(main.window, QStringLiteral("statusBarTagLoad"));
+    QVERIFY(dialog != nullptr && statusBar != nullptr && label != nullptr);
+    QQuickWindow *tags = windowOf(dialog);
+    QVERIFY(tags != nullptr);
+    QVERIFY(!label->isVisible());
+    // A load that waits until the test lets it go, as a slow one does.
+    const auto holdLoad = [&](const QByteArray &response) {
+        auto gate = std::make_shared<QSemaphore>(0);
+        main.editor.m_executeOperation = [gate, response](TagEditorController::Operation, const QByteArray &,
+                                                          const TagEditorController::RenameGate &) {
+            gate->acquire();
+            return response;
+        };
+        return gate;
+    };
+    const auto checkShown = [&](const QString &when) {
+        QVERIFY2(main.editor.loading(), qPrintable(when));
+        QVERIFY2(!tags->isVisible(), qPrintable(when));
+        QTRY_VERIFY2(label->isVisible() && !layoutPendingUnder(statusBar), qPrintable(when));
+        QCOMPARE(label->property("text").toString(), QStringLiteral("Loading tags…"));
+        QVERIFY2(!label->property("truncated").toBool(), qPrintable(when + describeItem(label)));
+        QVERIFY2(sceneRect(statusBar).contains(sceneRect(label)), qPrintable(when + describeItem(label)));
+    };
+
+    auto gate = holdLoad(tagRows(3));
+    auto release = qScopeGuard([&gate] { gate->release(); });
+    QVERIFY(main.editor.openForPaths({QStringLiteral("/fixture/Album")}));
+    checkShown(QStringLiteral("loading"));
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    release.dismiss();
+    gate->release();
+    QTRY_VERIFY(!main.editor.loading());
+    QVERIFY(waitForDialogWindow(dialog));
+    QVERIFY(!label->isVisible());
+    // A reload shows in the editor in view.
+    gate = holdLoad(tagRows(3));
+    auto releaseReload = qScopeGuard([&gate] { gate->release(); });
+    main.editor.reload();
+    QVERIFY(main.editor.loading());
+    QVERIFY(tags->isVisible());
+    QVERIFY(!label->isVisible());
+    releaseReload.dismiss();
+    gate->release();
+    QTRY_VERIFY(!main.editor.loading());
+    QVERIFY(closeTagEditor(main));
+
+    // A load that fails: shown while it runs, gone as it ends.
+    gate = holdLoad(QByteArrayLiteral(R"j({"error":"could not read the files","rows":[]})j"));
+    auto releaseFailed = qScopeGuard([&gate] { gate->release(); });
+    QVERIFY(main.editor.openForPaths({QStringLiteral("/fixture/Gone")}));
+    checkShown(QStringLiteral("failing"));
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    releaseFailed.dismiss();
+    gate->release();
+    QTRY_VERIFY(!main.editor.loading());
+    QVERIFY(!label->isVisible());
+    QVERIFY(!tags->isVisible());
 }
 
 void UiDialogsTest::editTagsOpensAtTheSizeOfItsBatch_data() {

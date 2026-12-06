@@ -617,6 +617,8 @@ private slots:
     void statusBarGroupsAreEvenlySpacedAfterTheBitrate_data();
     void statusBarGroupsAreEvenlySpacedAfterTheBitrate();
     void statusBarShowsTheScanWithItsBar();
+    void statusBarFitsATagLoadBesideEveryGroup_data();
+    void statusBarFitsATagLoadBesideEveryGroup();
     void statusBarScanBarReadsAsAShare_data();
     void statusBarScanBarReadsAsAShare();
     void statusBarScanBarGrowsWithTheFont();
@@ -4688,6 +4690,86 @@ void TransportStatusTest::statusBarScanBarReadsAsAShare() {
     const QPointF bottom(rect.center().x(), rect.bottom() - 0.5);
     QVERIFY2(channelDistance(pixelAt(image, bottom, scale), frame) <= 2,
              qPrintable(pixelAt(image, bottom, scale).name()));
+}
+
+void TransportStatusTest::statusBarFitsATagLoadBesideEveryGroup_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// Edit Tags' pending load, "Loading tags…", fits in a narrow window's
+// status bar beside every other group it can have at once: the playback
+// state, Repeat Whole Queue and Shuffle, a scan with its percent and the
+// Last.fm slot. Each group stays whole, inside the bar, clear of the next.
+// Where the bar cannot hold the load and the scan, at 24 pt, the scan
+// steps aside while the load lasts (the two ran past the bar's end), and
+// is back as it ends. A screen reader hears the load start, and the
+// tooltip's words.
+void TransportStatusTest::statusBarFitsATagLoadBesideEveryGroup() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    Harness harness;
+    QVERIFY2(harness.load(kBreezeDark, 1000), qPrintable(harness.error));
+    QQuickItem *statusBar = harness.item(QStringLiteral("statusBar"));
+    QQuickItem *tagLoad = harness.item(QStringLiteral("statusBarTagLoad"));
+    QQuickItem *scan = harness.item(QStringLiteral("statusBarScan"));
+    QVERIFY(statusBar && tagLoad && scan);
+    harness.bridge->setProperty("repeatMode", 2);
+    harness.bridge->setProperty("shuffleEnabled", true);
+    harness.bridge->setProperty("libraryScanProcessed", 31);
+    harness.bridge->setProperty("libraryScanTotal", 100);
+    harness.bridge->setProperty("libraryScanInProgress", true);
+    QTRY_VERIFY(scan->isVisible());
+    // The announcements made while the load is pending.
+    static QStringList announced;
+    announced.clear();
+    QAccessible::setActive(true);
+    const QAccessible::UpdateHandler previous = QAccessible::installUpdateHandler([](QAccessibleEvent *event) {
+        if (event->type() == QAccessible::Announcement) {
+            announced.push_back(static_cast<QAccessibleAnnouncementEvent *>(event)->message());
+        }
+    });
+    const auto restore = qScopeGuard([previous] {
+        QAccessible::installUpdateHandler(previous);
+        QAccessible::setActive(false);
+    });
+    statusBar->setProperty("tagLoadPending", true);
+    QTRY_VERIFY(tagLoad->isVisible());
+    QCOMPARE(announced, QStringList{QStringLiteral("Loading tags…")});
+    QCOMPARE(accessibleText(tagLoad, QAccessible::Description),
+             QStringLiteral("Edit Tags opens once the tags have loaded"));
+    // The status bar laid out as drawn: a grab polishes it.
+    qreal scale = 1;
+    (void)grabbed(harness.window, &scale);
+    QTRY_COMPARE(scan->isVisible(), pointSize < 24);
+    (void)grabbed(harness.window, &scale);
+    auto *row = qvariant_cast<QQuickItem *>(statusBar->property("contentItem"));
+    QVERIFY(row != nullptr);
+    QList<QQuickItem *> groups;
+    for (QQuickItem *child : row->childItems()) {
+        if (child->isVisible() && child->width() > 0) {
+            groups.push_back(child);
+        }
+    }
+    std::sort(groups.begin(), groups.end(),
+              [](QQuickItem *a, QQuickItem *b) { return sceneRect(a).left() < sceneRect(b).left(); });
+    qreal right = sceneRect(statusBar).left();
+    for (QQuickItem *group : std::as_const(groups)) {
+        const QRectF at = sceneRect(group);
+        // A group draws what it holds: as wide as that, the Row's own
+        // width, or the label's text.
+        const qreal drawn = std::max(at.width(), group->implicitWidth());
+        const QString what = group->objectName() + describeRect(at);
+        QVERIFY2(at.left() >= right - 0.5, qPrintable(what));
+        QVERIFY2(at.left() + drawn <= sceneRect(statusBar).right() + 0.5, qPrintable(what));
+        right = at.left() + drawn;
+    }
+    QVERIFY(!tagLoad->property("truncated").toBool());
+    QVERIFY(scan->width() >= scan->implicitWidth() - 0.5);
+    statusBar->setProperty("tagLoadPending", false);
+    QVERIFY(!tagLoad->isVisible());
+    QVERIFY(scan->isVisible());
 }
 
 void TransportStatusTest::statusBarShowsTheScanWithItsBar() {
