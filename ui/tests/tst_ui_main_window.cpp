@@ -1257,6 +1257,7 @@ private slots:
     void menuTitlesStayClearOfTheTransportToolTips();
     void menuTitlesStayHiddenForAWholeSeekDrag_data();
     void menuTitlesStayHiddenForAWholeSeekDrag();
+    void menuTitlesComeBackPromptlyAfterASeek();
     void transportRowSitsBalancedInItsBand_data();
     void transportRowSitsBalancedInItsBand();
     void contentIsOneSheetWithFourSeams();
@@ -2445,6 +2446,83 @@ void UiMainWindowTest::seekTimeBoxIsCrispWithoutAShadow() {
     auto *buttonBox = buttonTip->property("background").value<QQuickItem *>();
     QVERIFY(buttonBox != nullptr);
     QVERIFY(buttonBox->objectName() != box->objectName());
+}
+
+// Let go on the bar, past the menu's titles, a seek drag gives the titles
+// back as quickly as the drag hid them, over the short duration, while the
+// hover keeps its box: over the slow fade of a box going out, the titles
+// were still muted some 110 ms after the release, the box long settled. The
+// box going out with the pointer takes the backdrop along slowly, as before.
+void UiMainWindowTest::menuTitlesComeBackPromptlyAfterASeek() {
+    MainWindowFixture fixture(sized(1600, 1000));
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    QVERIFY(bridge != nullptr);
+    bridge->setProperty("durationText", QStringLiteral("03:49"));
+    bridge->setProperty("durationSeconds", 229.0);
+    playTrack(bridge);
+    QQuickItem *seek = named(window, "seekSlider");
+    QQuickItem *menuBar = named(window, "mainMenuBar");
+    QObject *tip = window->findChild<QObject *>(QStringLiteral("seekTimeBox"));
+    auto *backdrop = window->findChild<QQuickItem *>(QStringLiteral("transportLaneBackdrop"));
+    QObject *quickOut = window->findChild<QObject *>(QStringLiteral("transportLaneBackdropQuickOut"));
+    QObject *slowOut = window->findChild<QObject *>(QStringLiteral("transportLaneBackdropSlowOut"));
+    QVERIFY(seek && menuBar && tip && backdrop && quickOut && slowOut);
+    // The quick way out over the desktop's short duration, the slow one
+    // over its long one (each made as it first runs).
+    const auto durationOf = [&](const char *fade) {
+        QObject *animation = window->findChild<QObject *>(QLatin1String(fade));
+        return animation != nullptr ? animation->property("duration").toInt() : -1;
+    };
+    const int shortDuration = evaluateOn(seek, QStringLiteral("Kirigami.Units.shortDuration")).toInt();
+    const int longDuration = evaluateOn(seek, QStringLiteral("Kirigami.Units.longDuration")).toInt();
+    QVERIFY(shortDuration > 0 && shortDuration < longDuration);
+    QTRY_VERIFY(seek->isEnabled());
+    QQuickItem *lastTitle = nullptr;
+    QVERIFY(QMetaObject::invokeMethod(menuBar, "itemAt", Q_RETURN_ARG(QQuickItem *, lastTitle),
+                                      Q_ARG(int, menuBar->property("count").toInt() - 1)));
+    QVERIFY(lastTitle != nullptr);
+    const QRectF bar = sceneRect(seek);
+    const qreal pastTitles = std::min(bar.right() - 2, sceneRect(lastTitle).right() + 200);
+    // Whether each way out ran, as seen at every frame.
+    bool quickRan = false;
+    bool slowRan = false;
+    const auto poll = [&]() {
+        quickRan = quickRan || quickOut->property("running").toBool();
+        slowRan = slowRan || slowOut->property("running").toBool();
+    };
+    const QMetaObject::Connection frames = connect(window, &QQuickWindow::afterAnimating, window, poll);
+    auto unwatch = qScopeGuard([&]() { disconnect(frames); });
+
+    // A drag from under the titles to past them, let go there.
+    const QPoint start = QPointF(bar.left() + 2, bar.center().y()).toPoint();
+    const QPoint end = QPointF(pastTitles, bar.center().y()).toPoint();
+    QTest::mouseMove(window, start);
+    QTRY_VERIFY(tip->property("opened").toBool());
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, start);
+    QTRY_COMPARE(backdrop->opacity(), 1.0);
+    QTest::mouseMove(window, (start + end) / 2);
+    QTest::mouseMove(window, end);
+    QVERIFY(backdrop->property("held").toBool());
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, end);
+    QVERIFY(tip->property("opened").toBool());
+    QVERIFY(!backdrop->property("held").toBool());
+    QTRY_VERIFY(!backdrop->isVisible());
+    QVERIFY(tip->property("opened").toBool());
+    QVERIFY2(quickRan && !slowRan, qPrintable(QStringLiteral("quick %1, slow %2").arg(quickRan).arg(slowRan)));
+    QCOMPARE(durationOf("transportLaneBackdropQuickOutFade"), shortDuration);
+
+    // Hovered under the titles again, then away from the transport: the box
+    // goes, and the backdrop slowly with it.
+    quickRan = false;
+    slowRan = false;
+    QTest::mouseMove(window, start);
+    QTRY_COMPARE(backdrop->opacity(), 1.0);
+    QTest::mouseMove(window, QPoint(window->width() / 2, window->height() / 2));
+    QTRY_VERIFY(!backdrop->isVisible());
+    QVERIFY2(slowRan && !quickRan, qPrintable(QStringLiteral("quick %1, slow %2").arg(quickRan).arg(slowRan)));
+    QCOMPARE(durationOf("transportLaneBackdropSlowOutFade"), longDuration);
 }
 
 void UiMainWindowTest::menuTitlesStayHiddenForAWholeSeekDrag_data() {
@@ -10099,6 +10177,7 @@ void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys_data() {
 void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
     QFETCH(qreal, pointSize);
     QFETCH(bool, dark);
+    QFETCH(int, windowWidth);
     const auto restorePalette = useDarkPalette(dark);
     const ScopedApplicationFont font(pointSize);
     MainWindowFixture fixture(sized(windowWidth));
@@ -10110,7 +10189,15 @@ void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
     QVERIFY(header);
     // The ring's stroke: 1 px, and 2 px at 24 pt, as the rows' ring.
     const qreal ringWidth = pointSize >= 24.0 ? 2.0 : 1.0;
-    QFETCH(int, windowWidth);
+    // The compact columns' 12 px gap has no room for the resize mark 4 px
+    // clear of the labels at 24 pt (its heads came 1 px from "Artist"), so
+    // there the bar and the ring show the focus alone.
+    QQuickItem *queuePane = named(window, "mainQueuePane");
+    QVERIFY(queuePane);
+    const bool compact = queuePane->property("compactColumns").toBool();
+    QCOMPARE(compact, windowWidth == 1100);
+    if (compact)
+        QCOMPARE(queuePane->property("columnGap").toReal(), 12.0);
     for (const char *column : {"artist", "album", "length"}) {
         QQuickItem *handle = named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column));
         QQuickItem *label = named(window, QStringLiteral("queueHeader_") + QLatin1String(column));
@@ -10122,15 +10209,6 @@ void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
         }
         QTRY_VERIFY(handle->activeFocusOnTab());
         QQuickItem *frame = itemNamed(handle, QStringLiteral("queueColumnHandleFocus"));
-    // The compact columns' 12 px gap has no room for the resize mark 4 px
-    // clear of the labels at 24 pt (its heads came 1 px from "Artist"), so
-    // there the bar and the ring show the focus alone.
-    QQuickItem *queuePane = named(window, "mainQueuePane");
-    QVERIFY(queuePane);
-    const bool compact = queuePane->property("compactColumns").toBool();
-    QCOMPARE(compact, windowWidth == 1100);
-    if (compact)
-        QCOMPARE(queuePane->property("columnGap").toReal(), 12.0);
         QQuickItem *line = itemNamed(handle, QStringLiteral("queueColumnHandleLine"));
         QVERIFY(frame && line);
         QVERIFY(!frame->isVisible());
@@ -10204,6 +10282,11 @@ void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
         QQuickItem *mark = itemNamed(handle, QStringLiteral("queueColumnHandleResizeMark"));
         QVERIFY2(mark != nullptr, column);
         QVERIFY(itemNamed(handle, QStringLiteral("queueColumnHandleResizeMarkPlate")) == nullptr);
+        if (compact) {
+            QVERIFY2(!mark->isVisible(), column);
+            continue;
+        }
+        QVERIFY2(mark->isVisible(), column);
         const QRectF markRect = sceneRect(mark);
         QVERIFY2(std::abs(markRect.center().x() - bar.center().x()) <= 0.5,
                  qPrintable(QStringLiteral("%1: the mark centred at %2, the bar at %3")
@@ -10215,11 +10298,6 @@ void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
                  qPrintable(QStringLiteral("%1: %2 px heads, %3 px tall").arg(QLatin1String(column)).arg(head)
                                 .arg(markRect.height())));
         if (pointSize == 10.0) {
-        if (compact) {
-            QVERIFY2(!mark->isVisible(), column);
-            continue;
-        }
-        QVERIFY2(mark->isVisible(), column);
             QCOMPARE(head, 2.0);
             QCOMPARE(headGap, 1.0);
         } else {

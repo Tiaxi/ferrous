@@ -586,23 +586,35 @@ ToolBar {
         // The menu bar in use first, whatever the boxes do as they give
         // way: gone at once, and not back as the pointer leaves a title
         // (fading out under it, it showed again over the titles with no box
-        // in the lane).
+        // in the lane). Let go by the box while the box still shows, as a
+        // seek released on the bar hands it to the hover, or as a hover's
+        // box leaves the titles, it is "settled". One binding chooses the
+        // state, reading both at once: a transition's own condition caught
+        // up only after the state had changed, and a box going out took
+        // the quick way.
+        state: root.windowMenuActive ? "givenWay"
+            : laneBackdrop.held ? "held"
+            : seekTimeBox.shown ? "settled" : ""
         states: [
             State {
                 name: "givenWay"
-                when: root.windowMenuActive
             },
             State {
                 name: "held"
-                when: laneBackdrop.held
                 PropertyChanges {
                     laneBackdrop.opacity: 1
                 }
+            },
+            State {
+                name: "settled"
             }
         ]
-        // In as quickly as the time box comes in, and out over the style's
-        // tooltips' fade, slowly at first, so that it stays while the
-        // pointer crosses the gap between two buttons.
+        // In as quickly as the time box comes in. Out, with the box still
+        // shown, as quickly (over the slow fade, the titles were still muted
+        // some 110 ms after a seek's release, the box long settled); with
+        // the box going out, over the style's tooltips' fade, slowly at
+        // first, so that it stays while the pointer crosses the gap between
+        // two buttons.
         transitions: [
             Transition {
                 to: "held"
@@ -614,7 +626,33 @@ ToolBar {
                 }
             },
             Transition {
+                objectName: "transportLaneBackdropQuickOut"
                 from: "held"
+                to: "settled"
+                enabled: Kirigami.Units.shortDuration > 0
+                NumberAnimation {
+                    objectName: "transportLaneBackdropQuickOutFade"
+                    property: "opacity"
+                    duration: Kirigami.Units.shortDuration
+                    easing.type: Easing.OutCubic
+                }
+            },
+            Transition {
+                objectName: "transportLaneBackdropSlowOut"
+                from: "held"
+                to: ""
+                enabled: Kirigami.Units.longDuration > 0
+                NumberAnimation {
+                    objectName: "transportLaneBackdropSlowOutFade"
+                    property: "opacity"
+                    duration: Kirigami.Units.longDuration
+                    easing.type: Easing.InOutCubic
+                }
+            },
+            // The box going out while the quick way out still runs: on from
+            // where it is, rather than at once.
+            Transition {
+                from: "settled"
                 to: ""
                 enabled: Kirigami.Units.longDuration > 0
                 NumberAnimation {
@@ -1994,10 +2032,10 @@ ToolBar {
                 // below rather than 3.5 above and 4.5 below.
                 Rectangle {
                     objectName: "volumeFocusRing"
-                    visible: volumeSlider.visualFocus
-                    x: -seekSlider.focusRingSideOutset
                     readonly property real parityPad: Math.abs(Math.round((volumeSlider.grooveHeight
                         - volumeSlider.thumbSize) * root.windowDevicePixelRatio)) % 2 / root.windowDevicePixelRatio
+                    visible: volumeSlider.visualFocus
+                    x: -seekSlider.focusRingSideOutset
                     width: parent.width + 2 * seekSlider.focusRingSideOutset
                     height: volumeSlider.thumbSize + 2 * seekSlider.focusRingSideOutset + parityPad
                     y: root.snapped(volumeSlider.grooveY + volumeSlider.grooveHeight / 2 - height / 2)
