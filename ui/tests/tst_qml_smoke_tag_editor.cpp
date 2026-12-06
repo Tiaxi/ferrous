@@ -52,6 +52,7 @@ private slots:
     void askingToCloseAfterAReloadQuestionOffersSaveAndDiscard_data();
     void askingToCloseAfterAReloadQuestionOffersSaveAndDiscard();
     void switchingTheTagEditorQuestionsKeepsEveryButton();
+    void theReloadQuestionGivesTheKeyboardToCancel();
     void enterAnswersTheTagEditorsQuestionAsSoonAsItShows();
     void enterKeepsWaitingOnceTheQuitWaitOffersIt();
     void enterNumbersTracksAsSoonAsAutoNumberShows();
@@ -1420,6 +1421,56 @@ void TagEditorSmokeTest::switchingTheTagEditorQuestionsKeepsEveryButton() {
     QVERIFY(save && discard && keepEditing);
 }
 
+// Discard and Reload drops the edits, so the reload question gives the
+// keyboard to Cancel as it opens, as every question whose action destroys
+// data does (ConfirmDialog): Space presses Cancel, not the button the
+// keyboard was on the last time. The close question, whose default is Save,
+// keeps the keyboard in its text.
+void TagEditorSmokeTest::theReloadQuestionGivesTheKeyboardToCancel() {
+    TagEditorWindow fixture;
+    QVERIFY(fixture.open(2, true));
+    QSignalSpy discards(fixture.confirm, SIGNAL(discardRequested()));
+    QSignalSpy kept(fixture.confirm, SIGNAL(keepEditingRequested()));
+    QVERIFY(discards.isValid() && kept.isValid());
+    const QString discardName = QStringLiteral("tagEditorCloseConfirmDiscardButton");
+    const QString keepEditingName = QStringLiteral("tagEditorCloseConfirmKeepEditingButton");
+
+    for (int round = 0; round < 2; ++round) {
+        QVERIFY(clickButton(fixture.window, QStringLiteral("tagEditorReloadButton")));
+        QTRY_VERIFY(fixture.confirm->property("opened").toBool());
+        QQuickItem *keepEditing = fixture.confirmButtonShown(keepEditingName);
+        QQuickItem *discard = fixture.confirmButtonShown(discardName);
+        QVERIFY(keepEditing != nullptr && discard != nullptr);
+        QVERIFY(isDefaultButton(keepEditing));
+        QTRY_VERIFY(fixture.confirmWindow()->isActive()
+                    && fixture.confirmWindow()->activeFocusItem() == keepEditing);
+        if (round == 0) {
+            // Leave the keyboard on Discard and Reload, then keep editing:
+            // the next reload question starts on Cancel again.
+            discard->forceActiveFocus(Qt::TabFocusReason);
+            QTRY_VERIFY(discard->hasActiveFocus());
+            QTest::keyClick(fixture.confirmWindow(), Qt::Key_Escape);
+        } else {
+            QTest::keyClick(fixture.confirmWindow(), Qt::Key_Space);
+        }
+        QTRY_VERIFY(popupsSettled());
+        QVERIFY(!fixture.confirmShown());
+        QCOMPARE(kept.count(), round + 1);
+        QCOMPARE(discards.count(), 0);
+        QVERIFY(fixture.editor.dirty());
+        QVERIFY(!fixture.editor.loading());
+    }
+
+    QVERIFY(clickButton(fixture.window, QStringLiteral("tagEditorCancelButton")));
+    QVERIFY(fixture.confirmShown());
+    QVERIFY(keyboardInPopupContent(fixture.confirm));
+    QTest::keyClick(fixture.confirmWindow(), Qt::Key_Escape);
+    QTRY_VERIFY(popupsSettled());
+    QCOMPARE(kept.count(), 3);
+    QCOMPARE(discards.count(), 0);
+    QCOMPARE(fixture.saves->saveCount(), 0);
+}
+
 // Enter answers the tag editor's question as soon as it shows, before the
 // keyboard has moved into it, and only once; Escape and Tab still work
 // (#562).
@@ -1450,13 +1501,17 @@ void TagEditorSmokeTest::enterAnswersTheTagEditorsQuestionAsSoonAsItShows() {
     QTRY_VERIFY(popupsSettled());
     QCOMPARE(kept.count(), 2);
 
-    // The reload question, asked next, has the keyboard in its content, not
-    // on the button Tab left it on. Enter, as it shows, presses its default
-    // button, Cancel, once: the edits stay. Enter again, as it goes, does
+    // The reload question, asked next, has the keyboard on its default
+    // button, Cancel, not on the button Tab left it on. Enter, as it shows,
+    // presses Cancel once: the edits stay. Enter again, as it goes, does
     // nothing more.
     QVERIFY(clickButton(fixture.window, QStringLiteral("tagEditorReloadButton")));
     QVERIFY(fixture.confirmShown());
-    QVERIFY(keyboardInPopupContent(fixture.confirm));
+    QVERIFY(QTest::qWaitFor([&fixture]() {
+        return fixture.confirmWindow()->isActive()
+            && fixture.confirmWindow()->activeFocusItem()
+                   == fixture.confirmButtonShown(QStringLiteral("tagEditorCloseConfirmKeepEditingButton"));
+    }));
     QTest::keyClick(fixture.confirmWindow(), Qt::Key_Return);
     QCOMPARE(kept.count(), 3);
     QVERIFY(dialogClosing(fixture.confirm));
