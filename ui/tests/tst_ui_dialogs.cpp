@@ -8971,13 +8971,15 @@ void UiDialogsTest::editTagsFileColumnsGiveWayBeforeTheTags() {
                     continue;
                 }
                 // Folder has its name, up to the 200 px it holds, as the
-                // table scrolls anyway: at its least, it was cut in the
-                // middle of a word once scrolled to.
+                // table scrolls anyway, and its room from the vertical bar:
+                // at its least, it was cut in the middle of a word once
+                // scrolled to.
                 if (key == QStringLiteral("directory")) {
                     QQuickItem *folder = cellOf(key);
                     QVERIFY(folder != nullptr);
-                    QVERIFY2(columnWidth(key) > least && columnWidth(key) <= 200
-                                 && (columnWidth(key) == 200 || !folder->property("truncated").toBool()),
+                    const qreal holds = 200 + dialog->property("scrollBarClearance").toReal();
+                    QVERIFY2(columnWidth(key) > least && columnWidth(key) <= holds
+                                 && (columnWidth(key) == holds || !folder->property("truncated").toBool()),
                              qPrintable(at + describeColumns()));
                     continue;
                 }
@@ -9432,15 +9434,17 @@ void UiDialogsTest::editTagsTitlesCanBeCheckedBeforeSaving() {
     QVERIFY(title != nullptr);
     if (table->property("contentWidth").toReal() > table->width() + 0.5) {
         const qreal scale = qMax(1.0, pointSize / 10.0);
-        const qreal inset = main.window->findChild<QObject *>(QStringLiteral("tagEditorDialog"))
-                                ->property("tableInset").toReal();
+        QObject *dialog = main.window->findChild<QObject *>(QStringLiteral("tagEditorDialog"));
+        const qreal inset = dialog->property("tableInset").toReal();
         const qreal left = table->width() - 2 * inset - column(QStringLiteral("trackNo"))->width()
             - column(QStringLiteral("fileName"))->width();
         // Disc, beside it, keeps its room where Title still has the 128 px
         // it keeps beside Disc, scaled with the font.
         const qreal disc = column(QStringLiteral("discNo"))->width();
         const qreal expected = left - disc >= 128 * scale ? left - disc
-            : left < 100 * scale ? std::min(160 * scale, table->width() - 2 * inset) : left;
+            : left < 100 * scale
+            ? std::min(160 * scale, table->width() - 2 * inset - dialog->property("scrollBarClearance").toReal())
+            : left;
         QVERIFY2(std::abs(title->width() - expected) <= 1.5,
                  qPrintable(QStringLiteral("Title %1, expected %2, room left %3").arg(title->width()).arg(expected).arg(left)));
     }
@@ -10781,8 +10785,8 @@ void UiDialogsTest::editTagsFolderShowsItsWholeName() {
     // name ("…rous-renamebatch"), and, both giving, Folder cut its name
     // beside File Name's spare room.
     if (pointSize == 10) {
-        // Breeze's bar, 21 px, which reaches 5 px past the table's inset
-        // and a cell's padding; the offscreen style's reaches none.
+        // Breeze's bar, 21 px, which reaches 13 px past the table's inset;
+        // the offscreen style's reaches less.
         QQuickItem *downBar = nullptr;
         for (QQuickItem *child : table->parentItem()->childItems()) {
             if (QByteArray(child->metaObject()->className()).contains("ScrollBar")
@@ -10792,9 +10796,12 @@ void UiDialogsTest::editTagsFolderShowsItsWholeName() {
         }
         QVERIFY(downBar != nullptr);
         QVERIFY(downBar->setProperty("implicitWidth", 21.0));
-        QTRY_COMPARE(dialog->property("scrollBarClearance").toReal(), 5.0);
+        QTRY_COMPARE(dialog->property("scrollBarClearance").toReal(), 13.0);
         int checked = 0;
-        for (int width = 1600; width >= 1400; width -= 4) {
+        int edged = 0;
+        // From wider than the main window, as File Name has its room to
+        // give from there.
+        for (int width = 1640; width >= 1400; width -= 4) {
             tags->resize(width, tags->minimumHeight());
             QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
             QTRY_VERIFY(!layoutPendingUnder(tags->contentItem()));
@@ -10811,10 +10818,22 @@ void UiDialogsTest::editTagsFolderShowsItsWholeName() {
                     QVERIFY2(!cell->property("truncated").toBool(),
                              qPrintable(QStringLiteral("%1 px, File Name %2 of at least %3: ")
                                             .arg(width).arg(name).arg(nameLeast) + describeItem(cell)));
+                    // At the view's edge, its text ends a cell's padding,
+                    // 8 px, short of the bar's lane, as every column's
+                    // ends short of the next (it ended 0 px from it).
+                    if (dialog->property("scrollBarEdgeKey").toString() == QLatin1String("directory")) {
+                        ++edged;
+                        const qreal textEnd = sceneRect(cell).right() - cell->property("rightPadding").toReal();
+                        QVERIFY2(std::abs(textEnd - (sceneRect(downBar).left() - 8.0)) <= 0.5,
+                                 qPrintable(QStringLiteral("%1 px: text to %2, the lane from %3: ")
+                                                .arg(width).arg(textEnd).arg(sceneRect(downBar).left())
+                                            + describeItem(cell)));
+                    }
                 }
             }
         }
         QVERIFY(checked > 10);
+        QVERIFY(edged > 10);
     }
     QVERIFY(closeTagEditor(main));
 }
@@ -11324,9 +11343,9 @@ void UiDialogsTest::editTagsTitleMeetsTheEdgeUnderAWideScrollBar() {
     for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_title"))) {
         QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell)));
     }
-    // The text at the edge, Disc's, clear of the bar.
+    // The text at the edge, Disc's, a cell's padding clear of the bar.
     for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_discNo"))) {
-        QVERIFY2(sceneRect(cell).right() - cell->property("rightPadding").toReal() <= edge - barWidth + 0.5,
+        QVERIFY2(sceneRect(cell).right() - cell->property("rightPadding").toReal() <= edge - barWidth - 8.0 + 0.5,
                  qPrintable(describeItem(cell)));
     }
     QVERIFY(closeTagEditor(main));

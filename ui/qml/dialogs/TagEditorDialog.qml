@@ -245,9 +245,9 @@ Components.DialogWindow {
     // What the values of a column that `holds` them need, up to what it
     // holds, which it is with none to measure; a tag that `fit`s its
     // values, measured and empty, needs none. Folder, at the view's edge,
-    // keeps its text clear of the vertical bar too (without that room, a
-    // batch's name lost 5 px to it where the rows scrolled, "…rous-
-    // renamebatch").
+    // keeps its text a cell's padding clear of the vertical bar too
+    // (without that room, a batch's name lost 5 px to it where the rows
+    // scrolled, "…rous-renamebatch").
     readonly property var tableColumnContentWidths: root.tableColumns.map(function(column, index) {
         if (!column.holds) {
             return 0
@@ -441,12 +441,14 @@ Components.DialogWindow {
         }
         return widths
     }
-    // How far the vertical bar reaches past the table's inset and a cell's
-    // padding: 5 px with Breeze's. Title's text keeps that clear at the
-    // view's edge, rather than the column ending short of it, which let
-    // slivers of the next show beside the bar.
-    readonly property real scrollBarClearance: Math.max(0,
-        tagEditorDownBar.implicitWidth - root.tableInset - Kirigami.Units.largeSpacing)
+    // How far the vertical bar reaches past the table's inset: 13 px with
+    // Breeze's. The text of the column at the view's edge keeps that clear
+    // besides its padding, so it ends a cell's padding short of the bar, as
+    // every other column's text ends short of the next (it ended a few
+    // pixels from the bar's lane, where this left the padding out), rather
+    // than the column ending short of it, which let slivers of the next
+    // show beside the bar.
+    readonly property real scrollBarClearance: Math.max(0, tagEditorDownBar.implicitWidth - root.tableInset)
     // The column whose text keeps clear of the vertical bar where it shows
     // or the table scrolls sideways: the one that ends at the view's edge
     // as it opens, such as the last column, or Disc beside Title, or else
