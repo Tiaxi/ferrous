@@ -520,22 +520,6 @@ Dialog {
                 onTextChanged: root.queryEdited()
                 Keys.onPressed: function(event) { root.fieldKeyPressed(event) }
             }
-            // While the query has the keyboard's focus, a 2 px line in the
-            // focus colour under it, 4 px above the field's seam and as wide
-            // as the query's room, so where typing goes shows between the
-            // caret's blinks too (the field has no frame, and the selected
-            // result's tint was the strongest mark in the palette). At once,
-            // as focus changes. The 4 px stay 4 px at a larger font, below
-            // the text's descenders (scaled, at 24 pt it crossed them).
-            Rectangle {
-                objectName: root.namePrefix + "QueryFocusLine"
-                x: field.x
-                y: parent.height - 4 - height
-                width: field.width
-                height: 2
-                visible: field.activeFocus
-                color: root.uiPalette.focusRing
-            }
             // Where the palette searches, on the query's baseline, beside
             // the help button, with the clear button's place before it: it
             // stays put as typing starts and stops, and an empty field
