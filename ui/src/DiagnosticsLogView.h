@@ -45,6 +45,11 @@ class DiagnosticsLogView : public QQuickItem {
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged FINAL)
     Q_PROPERTY(QString selectedText READ selectedText NOTIFY selectionChanged FINAL)
     Q_PROPERTY(bool readOnly READ readOnly CONSTANT FINAL)
+    // Whether the keyboard put the focus here, as a control's visualFocus:
+    // focus that Tab, Backtab or a shortcut moved in, or a key the log took,
+    // until a press of the pointer or the focus leaving. Focus it got as its
+    // window opened, or from a click, shows no mark.
+    Q_PROPERTY(bool visualFocus READ visualFocus NOTIFY visualFocusChanged FINAL)
 
 public:
     explicit DiagnosticsLogView(QQuickItem *parent = nullptr);
@@ -89,7 +94,11 @@ public:
     QString selectedText() const;
 
     bool readOnly() const { return true; }
+    bool visualFocus() const { return m_visualFocus; }
 
+    // Takes the focus for a press of the pointer, which leaves no mark,
+    // even when the log already had the focus.
+    Q_INVOKABLE void focusFromPointer();
     Q_INVOKABLE void select(int start, int end);
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void copy() const;
@@ -116,6 +125,7 @@ signals:
     void contentYChanged();
     void contentHeightChanged();
     void selectionChanged();
+    void visualFocusChanged();
     void scrollRequested(qreal y);
 
 protected:
@@ -130,6 +140,8 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void mouseUngrabEvent() override;
     void keyPressEvent(QKeyEvent *event) override;
+    void focusInEvent(QFocusEvent *event) override;
+    void focusOutEvent(QFocusEvent *event) override;
     void timerEvent(QTimerEvent *event) override;
 
 private:
@@ -159,6 +171,7 @@ private:
     void invalidateDrawing();
     void ensureLayout();
     void updateContentHeight();
+    void setVisualFocus(bool visualFocus);
     bool handlesKey(const QKeyEvent *event) const;
     bool scrollForKey(const QKeyEvent *event);
     void requestScroll(qreal y);
@@ -199,6 +212,8 @@ private:
     SelectBy m_selectBy = SelectBy::Character;
     Span m_dragOrigin{0, 0};
     bool m_dragging = false;
+    bool m_visualFocus = false;
+    QMetaObject::Connection m_windowVisibility;
     QPointF m_dragPoint;
     QBasicTimer m_dragScroll;
     QElapsedTimer m_sinceDoubleClick;

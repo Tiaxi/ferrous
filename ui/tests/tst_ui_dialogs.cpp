@@ -815,6 +815,7 @@ private slots:
     void recentIssuesOpenWithTheirFocusShown();
     void diagnosticsActionsShareOneRow_data();
     void diagnosticsActionsShareOneRow();
+    void diagnosticsOpensWithinThreeQuartersOfTheScreenAt24pt();
     void diagnosticsLogFrameShowsFocusOnlyForTheKeyboard();
     void deletingTheLogPointsBugReportsAtTheCopyWithoutPaths();
     void recentIssuesAreSeenWhenThePopupCloses();
@@ -6721,6 +6722,16 @@ void UiDialogsTest::diagnosticsActionsShareOneRow() {
     // The gap between the log's own actions and the others.
     QVERIFY(sceneRect(buttons.at(2)).left() - sceneRect(buttons.at(1)).right()
             > 2 * (sceneRect(buttons.at(1)).left() - sceneRect(buttons.at(0)).right()));
+    // Within a group, the footer's room between buttons, more with a larger
+    // font (at 24 pt the layouts' 5 px set them nearly touching).
+    const qreal buttonSpacing = evaluate(dialog, QStringLiteral("uiPalette.scaledSize(Kirigami.Units.mediumSpacing)")).toReal();
+    QVERIFY(buttonSpacing >= 6);
+    if (pointSize > 10) {
+        QVERIFY2(buttonSpacing > 6, qPrintable(QString::number(buttonSpacing)));
+    }
+    for (const int index : {1, 3, 4}) {
+        QCOMPARE(sceneRect(buttons.at(index)).left() - sceneRect(buttons.at(index - 1)).right(), buttonSpacing);
+    }
     // One right edge: the last action's, the path's row's and the log's.
     QCOMPARE(sceneRect(buttons.constLast()).right(), sceneRect(frame).right());
     QCOMPARE(sceneRect(pathRow).right(), sceneRect(frame).right());
@@ -6786,10 +6797,105 @@ void UiDialogsTest::diagnosticsActionsShareOneRow() {
     QVERIFY(reject(dialog));
 }
 
+// At 24 pt on the reviews' 2000 × 1400 screen, Diagnostics opens within
+// three quarters of the screen's room each way, still wide enough for its
+// actions in one row (it opened as large as the screen, 1964 by 1364 px,
+// a utility over the whole desktop). With the default font on a desktop's
+// screen it keeps its own size.
+void UiDialogsTest::diagnosticsOpensWithinThreeQuartersOfTheScreenAt24pt() {
+    QScreen *review = nullptr;
+    QScreen *small = nullptr;
+    for (QScreen *screen : QGuiApplication::screens()) {
+        if (screen->name() == QLatin1String("Review")) {
+            review = screen;
+        } else if (screen->name() == QLatin1String("Small")) {
+            small = screen;
+        }
+    }
+    if (review == nullptr || small == nullptr) {
+        // main() adds it to the offscreen platform, which the tests run on.
+        QVERIFY(QGuiApplication::platformName() != QLatin1String("offscreen"));
+        QSKIP("needs the offscreen platform's review screen; see main()");
+    }
+    {
+        DialogsWindow main;
+        QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+        QObject *dialog = object(main.window, QStringLiteral("diagnosticsDialog"));
+        QVERIFY(dialog != nullptr);
+        const qreal gridUnit = evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QVERIFY(waitForDialogWindow(dialog));
+        QQuickWindow *diagnostics = windowOf(dialog);
+        QCOMPARE(diagnostics->width(), qCeil(54 * gridUnit));
+        QCOMPARE(diagnostics->height(), qCeil(38 * gridUnit));
+        QVERIFY(reject(dialog));
+    }
+    {
+        // On a screen where one row of actions would pass three quarters of
+        // its room, the cap holds and the actions take two rows, whole.
+        const ScopedApplicationFont font(12);
+        DialogsWindow main;
+        QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+        QObject *dialog = object(main.window, QStringLiteral("diagnosticsDialog"));
+        QVERIFY(dialog != nullptr);
+        QQuickWindow *diagnostics = windowOf(dialog);
+        QVERIFY(diagnostics != nullptr);
+        const qreal gridUnit = evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
+        diagnostics->setScreen(small);
+        diagnostics->setPosition(small->geometry().topLeft() + QPoint(qCeil(gridUnit), qCeil(gridUnit)));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QVERIFY(waitForDialogWindow(dialog));
+        QCOMPARE(diagnostics->screen(), small);
+        QQuickItem *toolbar = visibleNamed(diagnostics, QStringLiteral("diagnosticsToolbar"));
+        QVERIFY(toolbar != nullptr);
+        const int cap = int(std::floor(0.75 * (small->geometry().width() - 2 * gridUnit)));
+        const QString size = QStringLiteral("%1 wide, at least %2, the actions %3 wide, the cap %4")
+            .arg(diagnostics->width()).arg(dialog->property("minimumWidth").toReal())
+            .arg(toolbar->implicitWidth()).arg(cap);
+        QVERIFY2(toolbar->implicitWidth() + 2 * gridUnit > cap, qPrintable(size));
+        QVERIFY2(dialog->property("minimumWidth").toReal() <= cap, qPrintable(size));
+        QVERIFY2(diagnostics->width() <= cap, qPrintable(size));
+        QTRY_VERIFY(!toolbar->property("oneRow").toBool());
+        for (const QString &name : {QStringLiteral("diagnosticsReloadButton"), QStringLiteral("diagnosticsOpenFolderButton")}) {
+            QQuickItem *button = visibleNamed(diagnostics, name);
+            QVERIFY2(button != nullptr, qPrintable(name));
+            const QRectF inWindow = button->mapRectToScene(QRectF(0, 0, button->width(), button->height()));
+            QVERIFY2(inWindow.left() >= 0 && inWindow.right() <= diagnostics->width(), qPrintable(name + u' ' + size));
+        }
+        QVERIFY(reject(dialog));
+    }
+    const ScopedApplicationFont font(24);
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QObject *dialog = object(main.window, QStringLiteral("diagnosticsDialog"));
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *diagnostics = windowOf(dialog);
+    QVERIFY(diagnostics != nullptr);
+    const qreal gridUnit = evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
+    QVERIFY(gridUnit > 0);
+    diagnostics->setScreen(review);
+    diagnostics->setPosition(review->geometry().topLeft() + QPoint(qCeil(gridUnit), qCeil(gridUnit)));
+    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+    QVERIFY(waitForDialogWindow(dialog));
+    QCOMPARE(diagnostics->screen(), review);
+    const qreal roomWidth = review->geometry().width() - 2 * gridUnit;
+    const qreal roomHeight = review->geometry().height() - 2 * gridUnit;
+    QQuickItem *toolbar = visibleNamed(diagnostics, QStringLiteral("diagnosticsToolbar"));
+    QVERIFY(toolbar != nullptr);
+    const QString size = QStringLiteral("%1 by %2, the actions %3 wide")
+        .arg(diagnostics->width()).arg(diagnostics->height()).arg(toolbar->implicitWidth());
+    QVERIFY2(diagnostics->width() <= std::floor(0.75 * roomWidth), qPrintable(size));
+    QVERIFY2(diagnostics->width() < roomWidth - 200, qPrintable(size));
+    QCOMPARE(diagnostics->height(), int(std::floor(0.75 * roomHeight)));
+    QTRY_VERIFY(toolbar->property("oneRow").toBool());
+    QVERIFY(reject(dialog));
+}
+
 // Diagnostics opens with the keyboard on its log, so that the keys scroll
-// it, and the log's frame takes the focus colour only while the keyboard is
-// in use, as the lists' rings: not at rest after opening, nor after a click
-// (it showed a focus frame round the whole log at rest).
+// it, and the log's frame takes the focus colour only once the keyboard acts
+// there, as a control's visual focus: not at rest after opening, whether
+// from the pointer or the keyboard, nor after a click (it showed a focus
+// frame round the whole log at rest).
 void UiDialogsTest::diagnosticsLogFrameShowsFocusOnlyForTheKeyboard() {
     DialogsWindow main;
     QQuickWindow *window = main.window;
@@ -6833,7 +6939,44 @@ void UiDialogsTest::diagnosticsLogFrameShowsFocusOnlyForTheKeyboard() {
     QVERIFY(log->hasActiveFocus());
     QTest::keyClick(diagnostics, Qt::Key_Home);
     QTRY_COMPARE(flickable->property("contentY").toReal(), 0.0);
-    QTRY_COMPARE(hex(frameColor()), hex(focusColor));    QVERIFY(reject(dialog));
+    QTRY_COMPARE(hex(frameColor()), hex(focusColor));
+    QVERIFY(reject(dialog));
+    QTRY_VERIFY(!diagnostics->isVisible());
+
+    // Opened from the keyboard, as with Help's mnemonic, the log has the
+    // keyboard but no mark at rest either (the frame showed as it opened).
+    {
+        QObject nobody;
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_D, Qt::NoModifier, QStringLiteral("d"));
+        QCoreApplication::sendEvent(&nobody, &press);
+    }
+    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+    QVERIFY(waitForDialogWindow(dialog));
+    QTRY_VERIFY(log->hasActiveFocus());
+    QVERIFY(QTest::qWaitForWindowActive(diagnostics));
+    QVERIFY(!log->property("visualFocus").toBool());
+    QVERIFY(frameColor() != focusColor);
+    // A key the log takes marks it.
+    QTest::keyClick(diagnostics, Qt::Key_End);
+    QTRY_COMPARE(hex(frameColor()), hex(focusColor));
+    // So does Tab bringing the keyboard back to it, and leaving it unmarks
+    // it.
+    QQuickItem *reload = visibleNamed(diagnostics, QStringLiteral("diagnosticsReloadButton"));
+    QVERIFY(reload != nullptr);
+    reload->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(frameColor() != focusColor);
+    log->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_COMPARE(hex(frameColor()), hex(focusColor));
+    // A right press, for the log's menu, unmarks it as a left one does,
+    // though the log keeps the focus it had: the mark stayed, and the next
+    // key that brought the keyboard back showed it again.
+    QTest::mousePress(diagnostics, Qt::RightButton, Qt::NoModifier, sceneRect(log).center().toPoint());
+    QTRY_VERIFY(frameColor() != focusColor);
+    QVERIFY(log->hasActiveFocus());
+    QVERIFY(!log->property("visualFocus").toBool());
+    QTest::mouseRelease(diagnostics, Qt::RightButton, Qt::NoModifier, sceneRect(log).center().toPoint());
+    QTest::keyClick(QGuiApplication::focusWindow(), Qt::Key_Escape);
+    QVERIFY(reject(dialog));
 }
 
 // Recent Issues has the keyboard where it shows it: opened with the pointer,
