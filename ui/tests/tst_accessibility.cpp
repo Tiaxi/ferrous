@@ -5120,13 +5120,17 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
         QVERIFY(plate->isVisible());
         QCOMPARE(plate->opacity(), 0.0);
     }
-    QCOMPARE(accessibleText(mutes[0], QAccessible::Name), QStringLiteral("Mute L"));
-    QCOMPARE(accessibleText(solos[1], QAccessible::Name), QStringLiteral("Solo R"));
+    // Named by the channel in full, which a screen reader says ("Mute L"
+    // it spelled), and so is the tooltip, the tool button's text.
+    QCOMPARE(accessibleText(mutes[0], QAccessible::Name), QStringLiteral("Mute Left"));
+    QCOMPARE(accessibleText(solos[1], QAccessible::Name), QStringLiteral("Solo Right"));
     QCOMPARE(accessibleRole(mutes[0]), QAccessible::CheckBox);
-    // The tool button's text is its tooltip.
-    QCOMPARE(solos[0]->property("text").toString(), QStringLiteral("Solo L"));
-    // After the mode switch, its one stop the chosen mode's button, each
-    // lane's Mute and Solo, in order.
+    QCOMPARE(solos[0]->property("text").toString(), QStringLiteral("Solo Left"));
+    QCOMPARE(mutes[1]->property("toolTipText").toString(), QStringLiteral("Mute Right"));
+    // Each lane's Mute and Solo, down the lanes, and then the mode switch,
+    // its one stop the chosen mode's button: from the plot's left to the
+    // corner at its right (the switch came first, so Tab went from the far
+    // right to the first lane's Mute at the far left).
     QQuickItem *chosenModeButton = nullptr;
     for (int mode = 0; mode < 2; ++mode) {
         QQuickItem *button = visibleItemNamed(window, QStringLiteral("visualizationModeButton%1").arg(mode));
@@ -5180,6 +5184,25 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
     QTRY_COMPARE(plates[0]->opacity(), 1.0);
     QVERIFY(layer->setProperty("hoveredLane", -1));
     QTRY_COMPARE(plates[0]->opacity(), 0.0);
+    // Past stereo, a channel's position by name too, and a label with no
+    // name, as a number or a position past 7.1, as it is.
+    const QList<QPair<QString, QString>> names{
+        {QStringLiteral("M"), QStringLiteral("Mono")},
+        {QStringLiteral("C"), QStringLiteral("Center")},
+        {QStringLiteral("LFE"), QStringLiteral("Low-Frequency Effects")},
+        {QStringLiteral("RL"), QStringLiteral("Rear Left")},
+        {QStringLiteral("SR"), QStringLiteral("Side Right")},
+        {QStringLiteral("FLC"), QStringLiteral("Front Left of Center")},
+        {QStringLiteral("3"), QStringLiteral("3")},
+        {QStringLiteral("TFL"), QStringLiteral("TFL")},
+    };
+    for (const auto &[label, name] : names) {
+        QVERIFY(layer->setProperty("laneLabels", QVariantList{label, QStringLiteral("R")}));
+        QTRY_COMPARE(accessibleText(mutes[0], QAccessible::Name), QStringLiteral("Mute %1").arg(name));
+        QCOMPARE(accessibleText(solos[0], QAccessible::Name), QStringLiteral("Solo %1").arg(name));
+    }
+    QVERIFY(showStereoLanes(layer));
+    QTRY_COMPARE(accessibleText(mutes[0], QAccessible::Name), QStringLiteral("Mute Left"));
     // With the buttons set never to show, they are no Tab stops either.
     QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
     QVERIFY(bridge->setProperty("channelButtonsVisibility", 0));

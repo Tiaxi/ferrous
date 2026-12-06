@@ -4,6 +4,7 @@ import QtQuick 2.15
 import org.kde.kirigami 2.20 as Kirigami
 import FerrousUi 1.0
 import "." as Components
+import "../logic/ChannelLabels.js" as ChannelLabels
 
 // A lane's head: one plate, as the mode switch's and as tall, with the
 // lane's label in a cell of its own, a 1 px divider, and Mute and Solo (a
@@ -50,6 +51,9 @@ Item {
     required property var plotColors
     required property var uiPalette
     required property string label
+    // The channel by name, for what Mute and Solo say and are called: "Mute
+    // Left", not "Mute L", which a screen reader spelled out.
+    readonly property string channelName: ChannelLabels.name(root.label)
     required property int channelIndex
     property bool muted: false
     property bool soloed: false
@@ -337,11 +341,11 @@ Item {
             implicitHeight: root.buttonSize
             glyphPointSize: root.glyphPointSize
             glyphText: I18n.i18nc("@action:button one-letter abbreviation of mute", "M")
-            text: I18n.i18nc("@action:button %1 is a channel", "Mute %1", root.label)
+            text: I18n.i18nc("@action:button %1 is a channel", "Mute %1", root.channelName)
             toolTipBounds: root.toolTipBounds
             // Checked, the tooltip says what a press does now.
             toolTipText: root.muted
-                ? I18n.i18nc("@info:tooltip %1 is a channel", "Unmute %1", root.label) : text
+                ? I18n.i18nc("@info:tooltip %1 is a channel", "Unmute %1", root.channelName) : text
             // Checkable, so that assistive technology hears it is a toggle
             // and whether it is on (the accessible state's checkable alone,
             // set over a button that is not, was lost).
@@ -365,10 +369,10 @@ Item {
             implicitHeight: root.buttonSize
             glyphPointSize: root.glyphPointSize
             glyphText: I18n.i18nc("@action:button one-letter abbreviation of solo", "S")
-            text: I18n.i18nc("@action:button %1 is a channel", "Solo %1", root.label)
+            text: I18n.i18nc("@action:button %1 is a channel", "Solo %1", root.channelName)
             toolTipBounds: root.toolTipBounds
             toolTipText: root.soloed
-                ? I18n.i18nc("@info:tooltip %1 is a channel", "Unsolo %1", root.label) : text
+                ? I18n.i18nc("@info:tooltip %1 is a channel", "Unsolo %1", root.channelName) : text
             // Checkable, so that assistive technology hears it is a toggle
             // and whether it is on (the accessible state's checkable alone,
             // set over a button that is not, was lost).
