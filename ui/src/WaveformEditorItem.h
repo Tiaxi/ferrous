@@ -815,6 +815,9 @@ private:
                         double visibleStart, double visibleEnd, int channels) const;
     static void drawChannelSeparators(
         QPainter &painter, int width, int height, int channels, const QColor &color);
+    // The row of the seam above lane `channel` (from 1) of `channels`, in a
+    // plot `height` tall.
+    static int laneSeamY(int height, int channels, int channel);
     static void drawContrastingLine(
         QPainter &painter, const QLineF &line,
         const QColor &foreground, const QColor &contrast);
@@ -827,7 +830,8 @@ private:
         int valueTextWidth, int timeTextWidth, int textHeight,
         const QSizeF &reservedCorner = QSizeF(), const QRect &laneHead = QRect(),
         int widestValueTextWidth = 0, int widestTimeTextWidth = 0,
-        const CrosshairReadout::Colors &colors = CrosshairReadout::Colors(), double textScale = 1.0);
+        const CrosshairReadout::Colors &colors = CrosshairReadout::Colors(), double textScale = 1.0,
+        int topLaneBottom = 0);
     // These draw in the painter's pixels, pixelScale to a logical pixel
     // and deviceScale device pixels to one of the painter's.
     void drawOverviewLocked(QPainter &painter, int width, int height,

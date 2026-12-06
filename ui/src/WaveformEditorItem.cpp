@@ -3879,10 +3879,13 @@ void WaveformEditorItem::drawChannelSeparators(
     if (channels < 2) return;
     painter.setPen(QPen(color, 1.0));
     for (int channel = 1; channel < channels; ++channel) {
-        const int y = static_cast<int>(std::round(
-            static_cast<double>(channel) * height / channels));
+        const int y = laneSeamY(height, channels, channel);
         painter.drawLine(0, y, width - 1, y);
     }
+}
+
+int WaveformEditorItem::laneSeamY(int height, int channels, int channel) {
+    return static_cast<int>(std::round(static_cast<double>(channel) * height / channels));
 }
 
 void WaveformEditorItem::drawContrastingLine(
@@ -3931,7 +3934,7 @@ std::pair<QRect, QRect> WaveformEditorItem::crosshairLabelRects(
     int valueTextWidth, int timeTextWidth, int textHeight,
     const QSizeF &reservedCorner, const QRect &laneHead,
     int widestValueTextWidth, int widestTimeTextWidth, const CrosshairReadout::Colors &colors,
-    double textScale) {
+    double textScale, int topLaneBottom) {
     // The spectrogram's plates, with its edge when the colours have one.
     const auto plate = [&](int textWidth) {
         return CrosshairReadout::plateSize(textWidth, textHeight, colors, textScale);
@@ -3939,7 +3942,7 @@ std::pair<QRect, QRect> WaveformEditorItem::crosshairLabelRects(
     return CrosshairReadout::plateRects(
         width, height, x, y, plate(valueTextWidth), plate(timeTextWidth),
         reservedCorner, CrosshairReadout::RightScale(), laneHead,
-        plate(widestValueTextWidth).width(), plate(widestTimeTextWidth).width());
+        plate(widestValueTextWidth).width(), plate(widestTimeTextWidth).width(), topLaneBottom);
 }
 
 void WaveformEditorItem::drawGridLocked(QPainter &painter, int width, int height,
@@ -4477,7 +4480,11 @@ void WaveformEditorItem::drawCrosshair(QPainter &painter, int width, int height,
         width, height, x, y, metrics.horizontalAdvance(dbText),
         timeWidth, metrics.height(), m_reservedCorner,
         lowestLaneHeadLocked(height, channels), crosshairWidestLevelWidthLocked(),
-        timeWidth, colors, m_textScale);
+        timeWidth, colors, m_textScale,
+        // The corner's controls are over the top lane alone: the level's
+        // plate goes down the axis below them only where that lane has
+        // room for it, to the seam under it as drawn.
+        channels > 1 ? laneSeamY(height, channels, 1) : 0);
     // Laid out whether it shows or not, so that the time's plate keeps its
     // place as the level's fades.
     if (valueShown) {

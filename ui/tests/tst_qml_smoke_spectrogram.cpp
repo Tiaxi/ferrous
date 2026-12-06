@@ -1169,9 +1169,11 @@ void SpectrogramSmokeTest::spectrogramFpsOverlayToggleKeepsSceneNode() {
     delete node;
 }
 
-// The crosshair's value keeps 6 px from the plates in the corner (in the
-// first lane of 5.1, it butted against the mode switch), beside them
-// and just below them; further down it is back on the right edge.
+// The crosshair's value keeps a group's gap from the plates in the corner
+// (in the first lane of 5.1, it butted against the mode switch). It keeps
+// to its axis, the right edge, and goes down it, below them: moved left of
+// them, ~80 px in, it read as a plate of their row. Only a lane too short
+// for it below them has it left of them.
 void SpectrogramSmokeTest::crosshairReadoutKeepsItsGapFromTheCornerPlates() {
     QCOMPARE(ViewCorner::kLabelGap, 6);
     // A lane 400 px wide and 120 tall; the corner's plates 60 px wide and
@@ -1189,13 +1191,25 @@ void SpectrogramSmokeTest::crosshairReadoutKeepsItsGapFromTheCornerPlates() {
         QVERIFY(!value.isNull());
         QVERIFY(time.isNull());
         const QByteArray where = QByteArray::number(pointerY);
-        if (value.top() < 33 + gap) {
-            // Beside the plates, or within the gap below them: the gap
-            // left of them.
-            QVERIFY2(value.left() + value.width() + gap == cornerLeft, where.constData());
-        } else {
-            QVERIFY2(value.left() + value.width() == width - CrosshairReadout::kEdgeMargin, where.constData());
+        // On the axis, and below the plates by a label's gap.
+        QVERIFY2(value.left() + value.width() == width - CrosshairReadout::kEdgeMargin, where.constData());
+        QVERIFY2(value.top() >= 33 + ViewCorner::kLabelGap, where.constData());
+        // Centred on the line where that is clear of them.
+        if (pointerY - plate.height() / 2 >= 33 + ViewCorner::kLabelGap) {
+            QCOMPARE(value.top(), pointerY - plate.height() / 2);
         }
+    }
+    // A lane of 5.1 in the main window, ~70 px: room below them.
+    const auto [short51, none51] = CrosshairReadout::plateRects(width, 70, 200, 5, plate, QSize(), corner);
+    QVERIFY(none51.isNull());
+    QCOMPARE(short51.left() + short51.width(), width - CrosshairReadout::kEdgeMargin);
+    QCOMPARE(short51.top(), 33 + ViewCorner::kLabelGap);
+    // A lane too short for the plate below them: left of them, by the gap.
+    for (const int pointerY : {5, 20, 40}) {
+        const auto [value, time] = CrosshairReadout::plateRects(width, 55, 200, pointerY, plate, QSize(), corner);
+        QVERIFY(!value.isNull());
+        QVERIFY(time.isNull());
+        QCOMPARE(value.left() + value.width() + gap, cornerLeft);
     }
     // On the edge as before where the corner has no plates.
     const auto [bare, none] = CrosshairReadout::plateRects(width, 120, 200, 5, plate, QSize(), QSizeF());
@@ -3680,9 +3694,11 @@ void SpectrogramSmokeTest::shortLanesHaveCompactHeadsAndAReadoutClearOfTheSwitch
             const QByteArray where = QStringLiteral("at %1,%2: plate %3, switch %4")
                 .arg(at.x()).arg(at.y()).arg(edges(plate), edges(switchRect)).toUtf8();
             QVERIFY2(!plate.intersects(switchRect), where.constData());
-            if (plate.top() < switchRect.bottom() + CrosshairReadout::kCornerGap) {
-                QVERIFY2(switchRect.left() - plate.right() >= CrosshairReadout::kCornerGap - 1, where.constData());
-            }
+            // On its axis, a label's gap below the switch, where the lane
+            // has room for it there, as 5.1's has: never left of it.
+            QVERIFY2(plate.top() >= switchRect.bottom() + ViewCorner::kLabelGap - 1, where.constData());
+            QVERIFY2(std::abs(plate.right() - (origin.x() + top->width() - CrosshairReadout::kEdgeMargin)) <= 1.0,
+                     where.constData());
             ++checked;
         }
     }
