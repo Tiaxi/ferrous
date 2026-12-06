@@ -597,8 +597,10 @@ QtObject {
     // mark's 4th, as the icon draws it from 128 px, a faint violet, 3.2:1,
     // the dimmest trace (at 2.9:1, at 360 px it read as faint as the
     // floor's grain). In a light theme the same hues darkened to the same
-    // ratios on the light tile.
-    readonly property color standInGlide: root.themeIsDark ? "#b07a1a" : "#7c5b1b"
+    // ratios on the light tile, the glide's saturation raised as it is
+    // darkened, to 90 % (at the icon's 78 %, #7c5b1b, the darkened amber
+    // read as olive).
+    readonly property color standInGlide: root.themeIsDark ? "#b07a1a" : "#83590d"
     readonly property color standInHarmonic: root.themeIsDark ? "#bd5872" : "#a74e64"
     readonly property color standInHighHarmonic: root.themeIsDark ? "#b04698" : "#b9499f"
     readonly property color standInFourthHarmonic: root.themeIsDark ? "#8049ac" : "#a75fe0"

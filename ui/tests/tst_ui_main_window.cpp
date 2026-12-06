@@ -1013,7 +1013,7 @@ QString standInProblem(QQuickWindow *window) {
     // harmonics read as one); in a light theme the same hues darkened.
     const QColor floor(dark ? QStringLiteral("#14062e") : QStringLiteral("#ebe7f4"));
     const QColor glideColour = cover->property("standInGlideColor").value<QColor>();
-    if (hex(glideColour) != (dark ? QStringLiteral("#ffb07a1a") : QStringLiteral("#ff7c5b1b"))
+    if (hex(glideColour) != (dark ? QStringLiteral("#ffb07a1a") : QStringLiteral("#ff83590d"))
         || glideColour != tokenOf(window, "standInGlide")) {
         return QStringLiteral("the glide in %1").arg(hex(glideColour));
     }
