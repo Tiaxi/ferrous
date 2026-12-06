@@ -6458,7 +6458,11 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                     scale, &zoomPreviewShown);
                 latestX = (m_canvasWriteX - 1 + canvasSize.width()) % canvasSize.width();
                 takeCanvasUpload();
-                canvasCurrentShown = canvasIsView;
+                // Or nothing replaces it: frozen through a seek's refill,
+                // it is all the lane draws until the session's columns come,
+                // which a failed decode never sends, and a view opened then
+                // waits for no rasterization.
+                canvasCurrentShown = canvasIsView || canvasFreeze;
             }
 
             // A view that scrolls moves by whole device pixels: the canvas
