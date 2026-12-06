@@ -13,9 +13,10 @@ import "../logic/BreakableText.js" as BreakableText
 // summary, semibold, the lead, then each section of the details, what
 // failed first, its heading over its files, each file 16 px in, the lines
 // it wraps to under its own start (it was the plain text, every line at
-// the heading's x past the first). The heading of what failed is semibold,
-// in the negative colour; that of what succeeded is regular, secondary, so
-// the summary leads (all three were semibold). A file's name is in the
+// the heading's x past the first). The headings of what failed and what
+// succeeded are semibold, one label style, and their colour says which:
+// the negative colour, or the text's (what succeeded was regular and
+// secondary, a second style for the same role). A file's name is in the
 // text's colour, semibold under what failed and regular under what
 // succeeded, so the report has two weights (both were Medium, the one
 // weight 500 in it); a failed one's is on a line of its own, with why under
@@ -82,9 +83,8 @@ Components.DialogWindow {
         for (let i = 0; i < sections.length; ++i) {
             const section = sections[i] || {}
             const failed = section.failed === true
-            const headingStyle = failed
-                ? "font-weight:600; color:" + root.cssColor(root.uiPalette.negative)
-                : errorStyle
+            const headingStyle = "font-weight:600; color:"
+                + root.cssColor(failed ? root.uiPalette.negative : root.uiPalette.text)
             html += root.paragraph(section.heading, i > 0 ? sectionGap : 0, 0, headingStyle)
             // A file's name, in the text's colour: a failed one's semibold,
             // above why it failed, which is regular (nothing set the name
@@ -151,8 +151,13 @@ Components.DialogWindow {
     minimumWidth: Kirigami.Units.gridUnit * 20
     minimumHeight: Kirigami.Units.gridUnit * 9
     // Its width and its limit below with the default font grow with a
-    // larger one, within the screen.
-    defaultWidth: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 36)
+    // larger one, within the screen, but no further than lines of about 70
+    // average characters, so a large font keeps a readable measure (at 24 pt
+    // the window opened 1556 px wide, its lines near 90 characters long).
+    readonly property real readableWidth: Math.ceil(2 * root.contentPadding + root.scrollBarRoom
+        + 70 * detailsMetrics.averageCharacterWidth)
+    defaultWidth: Math.min(root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 36),
+        Math.max(Kirigami.Units.gridUnit * 36, root.readableWidth))
     // As tall as the summary and the details at the width it opens at,
     // each time it opens, up to a limit (it opened 522 px tall
     // for six lines).

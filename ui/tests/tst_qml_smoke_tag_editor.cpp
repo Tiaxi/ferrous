@@ -2122,9 +2122,10 @@ void TagEditorSmokeTest::saveDetailsReadAsAReport() {
     QCOMPARE(blocks.mid(5), (QStringList{QStringLiteral("Succeeded:"), QStringLiteral("01 Brief Signal.flac")}));
     const qreal indent = std::max(16.0, std::round(16.0 * std::max(1.0, palette->property("basePointSize").toReal() / 10.0)));
     const auto blockAt = [&](int index) { return document->findBlockByNumber(index); };
-    // The headings on the summary's edge: what succeeded regular, in the
-    // secondary colour; what failed semibold, in the negative colour (when
-    // both were semibold, as the summary, it no longer led).
+    // The headings on the summary's edge, one label style, semibold, their
+    // colour saying which: what failed in the negative colour, what
+    // succeeded in the text's (it was regular and secondary, a second style
+    // for the same role).
     const auto colourOf = [&](int index) {
         const QTextBlock block = blockAt(index);
         return block.begin().fragment().charFormat().foreground().color().rgb();
@@ -2135,8 +2136,8 @@ void TagEditorSmokeTest::saveDetailsReadAsAReport() {
     for (int index : {0, 5}) {
         QCOMPARE(blockAt(index).blockFormat().leftMargin(), 0.0);
     }
-    QVERIFY(weightOf(5) < int(QFont::DemiBold));
-    QCOMPARE(colourOf(5), palette->property("textSecondary").value<QColor>().rgb());
+    QCOMPARE(weightOf(5), int(QFont::DemiBold));
+    QCOMPARE(colourOf(5), palette->property("text").value<QColor>().rgb());
     QCOMPARE(weightOf(0), int(QFont::DemiBold));
     QCOMPARE(colourOf(0), palette->property("negative").value<QColor>().rgb());
     // The files indented: the failed one's name semibold in the text's
@@ -2229,6 +2230,33 @@ void TagEditorSmokeTest::saveDetailsReadAsAReport() {
     // The text on the summary's x.
     QCOMPARE(text->mapToScene(QPointF(text->property("leftPadding").toReal(), 0)).x(),
              sceneRectOf(summary).left());
+
+    // It would open 36 grid units wide with the default font, scaled with a
+    // larger one, but no wider than lines of 70 average characters beside
+    // the scroll bar's room (at 24 pt it opened 1556 px wide, lines near 90
+    // characters long), and within the screen.
+    {
+        const qreal unit = QQmlExpression(qmlContext(details), details, QStringLiteral("Kirigami.Units.gridUnit"))
+                               .evaluate().toReal();
+        QVariant scaledWidth;
+        QVERIFY(QMetaObject::invokeMethod(qvariant_cast<QObject *>(details->property("uiPalette")), "scaledSize",
+                                          Q_RETURN_ARG(QVariant, scaledWidth), Q_ARG(QVariant, QVariant(unit * 36))));
+        const qreal average = QFontMetricsF(text->property("font").value<QFont>()).averageCharWidth();
+        const qreal opening = details->property("defaultWidth").toReal();
+        const qreal lines = opening - 2 * details->property("contentPadding").toReal()
+            - details->property("scrollBarRoom").toReal();
+        const QString wide = QStringLiteral("%1 px wide, lines %2 px, %3 average characters, in a window %4 px wide")
+            .arg(opening).arg(lines).arg(lines / average).arg(detailsWindow->width());
+        QVERIFY2(detailsWindow->width() <= qCeil(opening), qPrintable(wide));
+        if (pointSize == 0) {
+            QVERIFY2(qFuzzyCompare(opening, unit * 36), qPrintable(wide));
+            QCOMPARE(detailsWindow->width(), qCeil(unit * 36));
+        } else {
+            QVERIFY2(opening > unit * 36, qPrintable(wide));
+            QVERIFY2(opening < scaledWidth.toReal() - unit * 4, qPrintable(wide));
+            QVERIFY2(lines >= 70 * average && lines <= 70 * average + 1, qPrintable(wide));
+        }
+    }
 
     // As tall as all that, with a grid unit's room above the buttons, up to
     // 29 grid units scaled with the font, or the screen's height less a grid
