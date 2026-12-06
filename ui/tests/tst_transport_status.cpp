@@ -611,6 +611,8 @@ private slots:
     void volumeToolTipFollowsTheDrag();
     void volumeToolTipShowsAtOnceOnAPress();
     void statusBarShowsTheNeutralPlaybackState();
+    void statusBarPlaybackStateKeepsItsRoom_data();
+    void statusBarPlaybackStateKeepsItsRoom();
     void statusBarModeGlyphsAreDrawnAtTheirSize();
     void statusBarShowsRepeatAndShuffleInWords();
     void statusBarShowsTheFormatGroupWithoutThePosition();
@@ -673,6 +675,8 @@ private slots:
     void issuesGlyphTakesTheMostSevereNewIssue();
     void newIssuesStandOnAQuietPlate_data();
     void newIssuesStandOnAQuietPlate();
+    void seenIssuesKeepAChevron_data();
+    void seenIssuesKeepAChevron();
     void statusItemsShareOneToolTipLineAndTheScanIsOneUnit_data();
     void statusItemsShareOneToolTipLineAndTheScanIsOneUnit();
     void statusGroupsAfterTheScanKeepTheBarsRhythm_data();
@@ -2859,8 +2863,12 @@ void TransportStatusTest::seekMarksWhereTheFileEnds() {
     QQuickItem *glyph = harness.item(QStringLiteral("seekEndsEarlyGlyph"));
     QVERIFY(glyph != nullptr);
     QVERIFY(glyph->property("source").toString().endsWith(QStringLiteral("status-warning.svg")));
-    QVERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("textSecondary")));
-    QVERIFY2(contrastRatio(harness.token("textSecondary"), harness.transportChrome()) >= 3.0, "the mark on the chrome");
+    // In the text colour, as the status bar's warning that names it.
+    QVERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("text")));
+    QVERIFY2(contrastRatio(harness.token("text"), harness.transportChrome()) >= 4.5, "the mark on the chrome");
+    // Centred on the cut.
+    QVERIFY2(std::abs(sceneRect(glyph).center().x() - markRect.center().x()) <= 0.5,
+             qPrintable(describeRect(sceneRect(glyph))));
     // Under the playhead, over the waveform and its unplayed cover.
     QQuickItem *playhead = harness.item(QStringLiteral("seekPlayhead"));
     const QList<QQuickItem *> layers = playhead->parentItem()->childItems();
@@ -2893,12 +2901,13 @@ void TransportStatusTest::seekEndsEarlyMarkIsItsIssuesWarning_data() {
 
 // One issue has one severity wherever it shows. A file that ends early is
 // a playback warning (file_ends_early in src/frontend_bridge/events.rs):
-// the seek bar's mark at the cut is the warning's triangle in the
-// secondary colour, the status bar's new issue the same triangle, neutral
-// too, in the text colour of the words beside it, which open it. The mark
-// was red, an error's colour, beside the status bar's grey triangle for
-// the same issue. A new error elsewhere turns the status bar red but
-// leaves the mark a warning: it follows its own issue.
+// the seek bar's mark at the cut is the warning's triangle, the status
+// bar's new issue the same triangle, both neutral, in the text colour of
+// the words beside the status bar's, which open it, so the two read as one
+// warning (the mark was red, an error's colour, and then grey, a passive
+// mark, beside the status bar's triangle in the text colour). A new error
+// elsewhere turns the status bar red but leaves the mark a warning: it
+// follows its own issue.
 void TransportStatusTest::seekEndsEarlyMarkIsItsIssuesWarning() {
     QFETCH(bool, dark);
     QFETCH(qreal, pointSize);
@@ -2920,8 +2929,8 @@ void TransportStatusTest::seekEndsEarlyMarkIsItsIssuesWarning() {
     const QColor markColor = markGlyph->property("color").value<QColor>();
     QVERIFY2(markSource.endsWith(QStringLiteral("status-warning.svg")), qPrintable(markSource));
     QCOMPARE(markSource, statusGlyph->property("source").toString());
-    QVERIFY2(sameColor(markColor, harness.token("textSecondary")), qPrintable(markColor.name()));
-    QVERIFY(sameColor(statusGlyph->property("color").value<QColor>(), harness.token("text")));
+    QVERIFY2(sameColor(markColor, harness.token("text")), qPrintable(markColor.name()));
+    QVERIFY(sameColor(statusGlyph->property("color").value<QColor>(), markColor));
     QVERIFY(!sameColor(markColor, harness.token("negative")));
     // 3:1 on the gap it stands in, which is the transport's chrome.
     QVERIFY(sameColor(mark->property("color").value<QColor>(), harness.transportChrome()));
@@ -2942,9 +2951,12 @@ void TransportStatusTest::issuesButtonNamesTheEndsEarlyIssue_data() {
 }
 
 // Where the playing file's early end is the only new issue, the issues
-// button says so, "File ends early", rather than "1 new issue", which gave
-// no reason to open it, while the seek bar marks the cut far from it; the
-// count stays in its accessible description. Another new issue, one seen,
+// button says so, and when, "File ends at 2:17" in the transport's clock
+// format, rather than "1 new issue", which gave no reason to open it, or
+// "File ends early", which left the time to the seek bar's mark far from
+// it; with less room, "File ends early", the time in its tooltip, and
+// accessibility hears the time either way. The count stays in its
+// accessible description. Another new issue, one seen,
 // one about another file, or a bar without room for the words (they never
 // cost the format a part) bring the count back. Past the cut, the seek bar
 // draws the empty line of a bar without a waveform, as strong as there,
@@ -2971,12 +2983,17 @@ void TransportStatusTest::issuesButtonNamesTheEndsEarlyIssue() {
     bridge->setProperty("waveformEndsEarly", true);
     QVERIFY(!baseline->isVisible() || mark->isVisible());
     QVERIFY(harness.reportIssue(1, 0, QStringLiteral("cut.flac ends early."), path));
-    const QString named = QStringLiteral("File ends early");
+    const QString named = QStringLiteral("File ends at 2:17");
+    const QString namedShort = QStringLiteral("File ends early");
     QTRY_COMPARE(label->property("text").toString(), named);
     // One severity: the warning's triangle, as the mark's.
     QVERIFY(glyph->isVisible());
     QVERIFY(glyph->property("source").toString().endsWith(QStringLiteral("status-warning.svg")));
-    QCOMPARE(accessibleText(button, QAccessible::Name), QStringLiteral("File ends early: show recent issues"));
+    const QString accessibleName = QStringLiteral("File ends at 2:17: show recent issues");
+    QCOMPARE(accessibleText(button, QAccessible::Name), accessibleName);
+    QObject *toolTip = harness.root->findChild<QObject *>(QStringLiteral("statusBarErrorsToolTip"));
+    QVERIFY(toolTip != nullptr);
+    QCOMPARE(toolTip->property("message").toString(), QStringLiteral("Show Recent Issues"));
     const QString description = accessibleText(button, QAccessible::Description);
     QVERIFY2(description.startsWith(QStringLiteral("1 new issue. ")), qPrintable(description));
     QVERIFY2(description.contains(QStringLiteral("cut.flac ends early.")), qPrintable(description));
@@ -3017,27 +3034,41 @@ void TransportStatusTest::issuesButtonNamesTheEndsEarlyIssue() {
                                 .arg(drawn.name()).arg(ratio).arg(emptyLine)));
     }
 
-    // The bar narrower: the name only where it fits beside the whole
-    // format, the count elsewhere, never a format part fewer for the name.
+    // The bar narrower: the name with its time, then without it, only
+    // where it fits beside the whole format, the count elsewhere, never a
+    // format part fewer for the name.
     bool counted = false;
     bool namedSeen = false;
-    for (int width = 1600; width >= 300; width -= 20) {
+    bool namedShortSeen = false;
+    for (int width = 1600; width >= 300; width -= 4) {
         harness.window->setWidth(width);
         QTRY_COMPARE(harness.item(QStringLiteral("statusBar"))->width(), qreal(width));
         // Laid out as drawn.
         static_cast<void>(harness.window->grabWindow());
         const QString text = label->property("text").toString();
         const int shown = format->property("shownCount").toInt();
+        const QString where = QStringLiteral("%1 px: \"%2\", %3 parts").arg(width).arg(text).arg(shown);
         if (text == named) {
+            QVERIFY2(!namedShortSeen && !counted, qPrintable(where));
             namedSeen = true;
-            QVERIFY2(shown == 4, qPrintable(QStringLiteral("%1 px: %2 parts").arg(width).arg(shown)));
+            QVERIFY2(shown == 4, qPrintable(where));
+        } else if (text == namedShort) {
+            QVERIFY2(!counted, qPrintable(where));
+            namedShortSeen = true;
+            QVERIFY2(shown == 4, qPrintable(where));
+            // The time where the bar leaves it out: in the tooltip, and as
+            // accessibility hears it.
+            QCOMPARE(toolTip->property("message").toString(), QStringLiteral("File ends at 2:17\nShow Recent Issues"));
+            QCOMPARE(accessibleText(button, QAccessible::Name), accessibleName);
         } else {
-            QCOMPARE(text, QStringLiteral("1 new issue"));
+            QVERIFY2(text == QStringLiteral("1 new issue"), qPrintable(where));
+            QCOMPARE(toolTip->property("message").toString(), QStringLiteral("Show Recent Issues"));
             counted = true;
         }
     }
     QVERIFY(counted);
     QVERIFY(namedSeen);
+    QVERIFY(namedShortSeen);
     harness.window->setWidth(1600);
     QTRY_COMPARE(label->property("text").toString(), named);
 
@@ -3824,21 +3855,93 @@ void TransportStatusTest::statusBarShowsTheNeutralPlaybackState() {
     QVERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("textSecondary")));
     QTRY_COMPARE(sceneRect(label).left(), labelLeft);
     QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
-    // With nothing loaded, the now-playing panel's words, without the stop
-    // mark, from where the glyph starts ("Stopped" said that state in
-    // other words).
+    // With nothing loaded, the slot is empty: the now-playing panel above
+    // says "Nothing playing" in the same column, and the bar said it too.
+    QQuickItem *state = harness.item(QStringLiteral("statusBarPlaybackState"));
+    QVERIFY(state != nullptr);
+    const qreal stateWidth = state->width();
     harness.bridge->setProperty("queueLength", 0);
     harness.bridge->setProperty("currentTrackPath", QString());
-    QCOMPARE(label->property("text").toString(), QStringLiteral("Nothing playing"));
+    QCOMPARE(label->property("text").toString(), QString());
+    QVERIFY(!label->isVisible());
     QVERIFY(!glyph->isVisible());
-    QTRY_COMPARE(sceneRect(label).left(), 12.0);
-    QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
+    QVERIFY(state->isVisible());
+    // It keeps its room, so nothing after it moves as a track loads.
+    QTRY_COMPARE(state->width(), stateWidth);
     // A track loaded again brings back "Stopped" and its glyph.
     harness.bridge->setProperty("queueLength", 1);
     harness.bridge->setProperty("currentTrackPath", QStringLiteral("/music/track.flac"));
     QCOMPARE(label->property("text").toString(), QStringLiteral("Stopped"));
-    QVERIFY(glyph->isVisible());
+    QVERIFY(label->isVisible() && glyph->isVisible());
     QTRY_COMPARE(sceneRect(label).left(), labelLeft);
+}
+
+// The playback state's slot keeps the room of its widest state, at every
+// font, so the groups after it stand still between no track, Stopped,
+// Playing and Paused (each word's own width moved them by a few pixels, and
+// "Nothing playing" by a word's width as a track loaded).
+void TransportStatusTest::statusBarPlaybackStateKeepsItsRoom_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<int>("width");
+    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
+    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
+    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
+    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000;
+}
+
+void TransportStatusTest::statusBarPlaybackStateKeepsItsRoom() {
+    QFETCH(qreal, pointSize);
+    QFETCH(int, width);
+    const ScopedApplicationFont font(pointSize);
+    Harness harness;
+    QVERIFY2(harness.load(kBreezeDark, width), qPrintable(harness.error));
+    QQuickItem *status = harness.item(QStringLiteral("statusBar"));
+    QQuickItem *state = harness.item(QStringLiteral("statusBarPlaybackState"));
+    QQuickItem *label = harness.item(QStringLiteral("statusBarPlaybackStateLabel"));
+    QQuickItem *modes = harness.item(QStringLiteral("statusBarRepeatShuffle"));
+    QVERIFY(status && state && label && modes);
+    QObject *bridge = harness.bridge;
+    bridge->setProperty("repeatMode", 2);
+    bridge->setProperty("shuffleEnabled", true);
+    qreal scale = 1;
+    const auto laidOut = [&]() { grabbed(harness.window, &scale); };
+    // Stopped with a track: no format, so the modes follow the state.
+    bridge->setProperty("queueLength", 1);
+    bridge->setProperty("currentTrackPath", QStringLiteral("/music/track.flac"));
+    bridge->setProperty("playbackState", QStringLiteral("Stopped"));
+    laidOut();
+    QTRY_VERIFY(modes->isVisible());
+    const qreal statusHeight = status->height();
+    const qreal stateRight = sceneRect(state).right();
+    const qreal modesLeft = sceneRect(modes).left();
+    // The widest of the words is within the slot.
+    const QFontMetricsF metrics(label->property("font").value<QFont>());
+    for (const QString &word : {QStringLiteral("Playing"), QStringLiteral("Paused"), QStringLiteral("Stopped")}) {
+        QVERIFY2(sceneRect(label).left() + metrics.horizontalAdvance(word) <= stateRight + 0.5, qPrintable(word));
+    }
+    // No track: the slot empty, the modes where they were.
+    bridge->setProperty("queueLength", 0);
+    bridge->setProperty("currentTrackPath", QString());
+    laidOut();
+    QTRY_VERIFY(!label->isVisible());
+    QCOMPARE(sceneRect(state).right(), stateRight);
+    QCOMPARE(sceneRect(modes).left(), modesLeft);
+    QCOMPARE(status->height(), statusHeight);
+    // Playing and Paused: the format after the state, at one place.
+    bridge->setProperty("queueLength", 1);
+    bridge->setProperty("currentTrackPath", QStringLiteral("/music/track.flac"));
+    bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    laidOut();
+    QQuickItem *format = harness.item(QStringLiteral("statusBarFormat"));
+    QTRY_VERIFY(format != nullptr && format->isVisible());
+    const qreal formatLeft = sceneRect(format).left();
+    QCOMPARE(sceneRect(state).right(), stateRight);
+    bridge->setProperty("playbackState", QStringLiteral("Paused"));
+    laidOut();
+    QCOMPARE(label->property("text").toString(), QStringLiteral("Paused"));
+    QCOMPARE(sceneRect(state).right(), stateRight);
+    QCOMPARE(sceneRect(format).left(), formatLeft);
+    QCOMPARE(status->height(), statusHeight);
 }
 
 // Breeze draws Repeat and Shuffle for 16 px: they are drawn at that, on
@@ -5824,8 +5927,8 @@ void TransportStatusTest::lastFmSlotBarFillsItsTrough_data() {
 }
 
 // The bar beside the glyph, as drawn at 1x: a trough 28 by 5 px, 6 px
-// before the glyph's box and centred on its ink, framed by 1 px at least
-// 3:1 on the chrome with the view inside, and in it from the left the
+// before the glyph's box and centred on its ink, framed by 1 px 4:1 on the
+// chrome (at 3.2:1 the frame read faint on a dark bar) with the view inside, and in it from the left the
 // listening done, in the glyph's own ink, the secondary text: so that it
 // reads as a share of a whole (a bar with no trough, that started 6 px long
 // and was brighter than its glyph, did not read as progress; 16 px under
@@ -5861,7 +5964,13 @@ void TransportStatusTest::lastFmSlotBarFillsItsTrough() {
     QCOMPARE(trough.alphaF(), 1.0F);
     QCOMPARE(frame.alphaF(), 1.0F);
     QVERIFY2(contrastRatio(fill, chrome) >= 4.5, qPrintable(describeContrast(QStringLiteral("bar"), fill, chrome)));
-    QVERIFY2(contrastRatio(frame, chrome) >= 3.0, qPrintable(describeContrast(QStringLiteral("frame"), frame, chrome)));
+    // The frame 4:1, and still well under the fill, the bar's strongest
+    // mark; as drawn, the frame's pixels below are this colour.
+    QVERIFY2(contrastRatio(frame, chrome) >= 4.0, qPrintable(describeContrast(QStringLiteral("frame"), frame, chrome)));
+    QVERIFY2(contrastRatio(frame, chrome) < 4.3, qPrintable(describeContrast(QStringLiteral("frame"), frame, chrome)));
+    QVERIFY2(contrastRatio(fill, chrome) > contrastRatio(frame, chrome) + 2,
+             qPrintable(describeContrast(QStringLiteral("fill"), fill, chrome)
+                        + describeContrast(QStringLiteral(", frame"), frame, chrome)));
     QVERIFY2(contrastRatio(fill, trough) >= 4.5, qPrintable(describeContrast(QStringLiteral("bar on trough"), fill, trough)));
 
     // The trough's 5 rows and the rows over and under them, from 1 px
@@ -6969,10 +7078,11 @@ void TransportStatusTest::issuesButtonShowsNewSeenAndOpen() {
     QVERIFY2(contrastRatio(negative, onTint) >= 3.0,
              qPrintable(describeContrast(QStringLiteral("glyph on the tint"), negative, onTint)));
 
-    // Seen: "3 issues" alone in the secondary colour, without a glyph (a
-    // grey ring with a cross beside the count read as "dismiss"), in the
-    // same plate, 6 px outside the words: an inset on the left, after the
-    // group gap, and padding on the right.
+    // Seen: "3 issues" in the secondary colour, without a glyph (a grey
+    // ring with a cross beside the count read as "dismiss") but with the
+    // chevron after it (seenIssuesKeepAChevron), in the same plate, 6 px
+    // outside them: an inset on the left, after the group gap, and padding
+    // on the right.
     QVERIFY(QMetaObject::invokeMethod(harness.errors, "markSeen"));
     harness.root->property("statusBar").value<QObject *>()->setProperty("issuesOpen", false);
     QTRY_COMPARE(label->property("text").toString(), QStringLiteral("3 issues"));
@@ -6981,8 +7091,10 @@ void TransportStatusTest::issuesButtonShowsNewSeenAndOpen() {
     QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
     QTRY_COMPARE(sceneRect(label).left() - sceneRect(background).left(), 6.0);
     QCOMPARE(sceneRect(label).left(), sceneRect(button).left());
-    QVERIFY(std::abs(button->width() - (label->width() + 6.0)) <= 1.0);
-    QVERIFY(std::abs(background->width() - (label->width() + 12.0)) <= 1.0);
+    QQuickItem *chevron = harness.item(QStringLiteral("statusBarErrorsSeenChevron"));
+    QVERIFY(chevron != nullptr && chevron->isVisible());
+    QVERIFY(std::abs(button->width() - (label->width() + 6.0 + chevron->width() + 6.0)) <= 1.0);
+    QVERIFY(std::abs(background->width() - (label->width() + 6.0 + chevron->width() + 12.0)) <= 1.0);
     QCOMPARE(button->height(), 22.0);
     QTRY_COMPARE(sceneRect(status).right() - sceneRect(button).right(), 6.0);
     QVERIFY2(contrastRatio(harness.token("textSecondary"), chrome) >= 4.5,
@@ -7062,8 +7174,10 @@ void TransportStatusTest::newIssuesStandOnAQuietPlate_data() {
 }
 
 // New issues read as something to open, not as status like "Playing": at
-// rest the button stands on a quiet plate, a text-6% tint in a 1 px frame
-// of the seam colour, with a warning's glyph in the text colour, never
+// rest the button stands on a quiet plate, a tint of the text 1.19:1 off
+// the status bar in both themes, in a 1 px frame of the seam colour (at
+// 6 % in both, light's plate was 1.12:1 and all but vanished, dark's
+// 1.19:1), with a warning's glyph in the text colour, never
 // amber or red (a named warning such as "File ends early" had the weight
 // of the playback state beside it). The plate is no banner: it is the
 // button's own hover room, 6 px around the words. The hover tint is
@@ -7081,7 +7195,9 @@ void TransportStatusTest::newIssuesStandOnAQuietPlate() {
     QTest::mouseMove(harness.window, QPoint(2, 2));
     const QColor chrome = harness.token("chrome");
     const QColor text = harness.token("text");
-    const QColor plate = withAlpha(text, 0.06);
+    // The least whole percent from 6 % that steps 1.19:1 off the bar:
+    // 6 % on Breeze Dark, 10 % on Breeze Light.
+    const QColor plate = withAlpha(text, dark ? 0.06 : 0.10);
     const auto borderWidth = [background] { return evaluateOn(background, QStringLiteral("border.width")).toInt(); };
     const auto borderColor = [background] {
         return evaluateOn(background, QStringLiteral("border.color")).value<QColor>();
@@ -7100,8 +7216,11 @@ void TransportStatusTest::newIssuesStandOnAQuietPlate() {
     QTRY_VERIFY(sameColor(fill(), plate));
     QCOMPARE(borderWidth(), 1);
     QVERIFY(sameColor(borderColor(), harness.token("seam")));
-    // Quieter than the hover tint, and the words keep their contrast on it.
+    // The same step in both themes, quieter than the hover tint, and the
+    // words keep their contrast on it.
     const QColor onPlate = drawnOver(plate, chrome);
+    QVERIFY2(contrastRatio(onPlate, chrome) >= 1.19 && contrastRatio(onPlate, chrome) < 1.25,
+             qPrintable(describeContrast(QStringLiteral("the plate"), onPlate, chrome)));
     const QColor onHover = drawnOver(harness.token("hover"), chrome);
     QVERIFY(contrastRatio(onPlate, chrome) < contrastRatio(onHover, chrome));
     QVERIFY2(contrastRatio(text, onPlate) >= 4.5,
@@ -7128,6 +7247,82 @@ void TransportStatusTest::newIssuesStandOnAQuietPlate() {
     QTRY_VERIFY(!glyph->isVisible());
     QTRY_COMPARE(fill().alpha(), 0);
     QCOMPARE(borderWidth(), 0);
+}
+
+void TransportStatusTest::seenIssuesKeepAChevron_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("breeze dark") << true << 10.0;
+    QTest::newRow("breeze light") << false << 10.0;
+    QTest::newRow("breeze dark, 24 pt") << true << 24.0;
+}
+
+// Seen issues keep a cue that the count opens them: a small chevron after
+// it, pointing up to where Recent Issues opens, in the count's secondary
+// colour, the bar's item gap after the words ("2 issues" alone read as a
+// passive count beside the scan's). New issues have their glyph and plate
+// instead, and the chevron, with no plate, stays quieter than they are.
+void TransportStatusTest::seenIssuesKeepAChevron() {
+    QFETCH(bool, dark);
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    Harness harness;
+    QVERIFY2(harness.load(breeze(dark)), qPrintable(harness.error));
+    QQuickItem *status = harness.item(QStringLiteral("statusBar"));
+    QQuickItem *button = harness.item(QStringLiteral("statusBarErrorsButton"));
+    QQuickItem *label = harness.item(QStringLiteral("statusBarErrorsLabel"));
+    QQuickItem *glyph = harness.item(QStringLiteral("statusBarErrorsGlyph"));
+    QQuickItem *chevron = harness.item(QStringLiteral("statusBarErrorsSeenChevron"));
+    QQuickItem *background = harness.item(QStringLiteral("statusBarErrorsBackground"));
+    QVERIFY(status && button && label && glyph && chevron && background);
+    QTest::mouseMove(harness.window, QPoint(2, 2));
+    QVERIFY(harness.reportIssue(1, 0, QStringLiteral("first")));
+    QVERIFY(harness.reportIssue(2, 1, QStringLiteral("second")));
+    QTRY_VERIFY(button->isVisible());
+    // New: the glyph and the plate, no chevron.
+    QVERIFY(glyph->isVisible());
+    QVERIFY(!chevron->isVisible());
+
+    QVERIFY(QMetaObject::invokeMethod(harness.errors, "markSeen"));
+    QTRY_COMPARE(label->property("text").toString(), QStringLiteral("2 issues"));
+    QVERIFY(!glyph->isVisible());
+    QVERIFY(chevron->isVisible());
+    QTRY_COMPARE(background->property("color").value<QColor>().alpha(), 0);
+    const qreal itemGap = status->property("itemGap").toReal();
+    const qreal scale = std::max(1.0, pointSize / 10.0);
+    QCOMPARE(chevron->width(), std::max(8.0, std::round(8 * scale)));
+    QCOMPARE(chevron->height(), std::max(5.0, std::round(5 * scale)));
+    QVERIFY(sameColor(chevron->property("color").value<QColor>(), harness.token("textSecondary")));
+    QVERIFY(sameColor(chevron->property("color").value<QColor>(), label->property("color").value<QColor>()));
+    // After the words, centred on them, within the button and its ring,
+    // as laid out and drawn.
+    qreal deviceScale = 1;
+    const QImage image = grabbed(harness.window, &deviceScale);
+    const QRectF words = sceneRect(label);
+    const QRectF mark = sceneRect(chevron);
+    QVERIFY2(std::abs(mark.left() - words.right() - itemGap) < 1.0,
+             qPrintable(describeRect(words) + QLatin1Char(' ') + describeRect(mark)));
+    QVERIFY2(std::abs(mark.center().y() - words.center().y()) <= 1.0,
+             qPrintable(describeRect(words) + QLatin1Char(' ') + describeRect(mark)));
+    QVERIFY(within(mark, sceneRect(background)));
+    QVERIFY2(std::abs(sceneRect(background).right() - mark.right() - itemGap) < 1.0,
+             qPrintable(describeRect(sceneRect(background)) + QLatin1Char(' ') + describeRect(mark)));
+    // Drawn: its apex in the middle of the top row, its feet at the bottom
+    // corners, nothing in the middle of its bottom row.
+    const QColor chrome = harness.token("chrome");
+    const auto inked = [&](qreal x, qreal y) {
+        const QColor pixel = image.pixelColor(int(x * deviceScale), int(y * deviceScale));
+        return contrastRatio(pixel, chrome) >= 1.5;
+    };
+    QVERIFY2(inked(mark.center().x(), mark.top() + 0.5), "apex");
+    QVERIFY2(inked(mark.left() + 0.5, mark.bottom() - 0.5), "left foot");
+    QVERIFY2(inked(mark.right() - 0.5, mark.bottom() - 0.5), "right foot");
+    QVERIFY2(!inked(mark.center().x(), mark.bottom() - 0.5), "open below");
+
+    // A new issue again: the chevron gives way to the glyph.
+    QVERIFY(harness.reportIssue(1, 0, QStringLiteral("third")));
+    QTRY_VERIFY(glyph->isVisible());
+    QVERIFY(!chevron->isVisible());
 }
 
 void TransportStatusTest::smallGapsGrowWithTheFont_data() {
@@ -7529,13 +7724,23 @@ void TransportStatusTest::statusGroupsAfterTheScanKeepTheBarsRhythm() {
     QTRY_VERIFY(!slot->isVisible());
     QTRY_VERIFY2(gapIs(sceneRect(issuesGlyph).left() - sceneRect(count).right()),
                  qPrintable(QString::number(sceneRect(issuesGlyph).left() - sceneRect(count).right())));
-    // The hover and the focus ring 6 px outside the glyph and the words.
+    // The hover and the focus ring the bar's item gap outside the glyph
+    // and the words, and the glyph that gap before the words: 6 px at the
+    // default font, growing with it as the other groups' gaps do (a fixed
+    // 6 px at 24 pt pressed the plate against the words).
+    const qreal itemGap = status->property("itemGap").toReal();
+    QCOMPARE(itemGap, std::max(6.0, std::round(6 * pointSize / 10)));
     QQuickItem *issuesBackground = harness.item(QStringLiteral("statusBarErrorsBackground"));
     QVERIFY(issuesBackground != nullptr);
-    QCOMPARE(sceneRect(issuesGlyph).left() - sceneRect(issuesBackground).left(), 6.0);
-    QVERIFY2(std::abs(sceneRect(issuesBackground).right() - sceneRect(issuesLabel).right() - 6) < 1.0,
+    QCOMPARE(sceneRect(issuesGlyph).left() - sceneRect(issuesBackground).left(), itemGap);
+    QVERIFY2(std::abs(sceneRect(issuesBackground).right() - sceneRect(issuesLabel).right() - itemGap) < 1.0,
              qPrintable(describeRect(sceneRect(issuesBackground)) + QLatin1Char(' ')
                         + describeRect(sceneRect(issuesLabel))));
+    QVERIFY2(std::abs(sceneRect(issuesLabel).left() - sceneRect(issuesGlyph).right() - itemGap) < 1.0,
+             qPrintable(describeRect(sceneRect(issuesGlyph)) + QLatin1Char(' ')
+                        + describeRect(sceneRect(issuesLabel))));
+    // The plate within the bar, clear of the window's edge.
+    QVERIFY(sceneRect(issuesBackground).right() <= sceneRect(status).right() - 6.0);
 }
 
 

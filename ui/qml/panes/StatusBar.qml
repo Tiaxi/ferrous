@@ -3,6 +3,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+import QtQuick.Shapes
 import org.kde.kirigami 2.20 as Kirigami
 import FerrousUi 1.0
 import "../logic/ColorUtils.js" as ColorUtils
@@ -139,6 +140,13 @@ ToolBar {
             && entry.category === ErrorUtils.CategoryPlayback
             && entry.severity === ErrorUtils.SeverityWarning
             && !entry.failedToPlay && entry.subject === path
+    }
+    // Where that file ends, in seconds, as the seek bar marks it, or -1:
+    // the bridge tells it of the current track with that track's length.
+    readonly property real endsEarlySeconds: {
+        const seconds = Number(root.uiBridge.waveformCoverageSeconds)
+        return root.uiBridge.waveformEndsEarly === true && Number(root.uiBridge.durationSeconds) > 0
+            && isFinite(seconds) && seconds > 0 ? seconds : -1
     }
     readonly property url errorGlyph: Qt.resolvedUrl("../assets/status-error.svg")
     readonly property string backendFailure: root.uiBridge.backendFailure || ""
@@ -364,21 +372,23 @@ ToolBar {
     }
 
     // The bridge's playback state is a code, not text to show. With no
-    // track loaded, the now-playing panel's words: "Stopped" said the same
-    // state as its "Nothing playing" in other words, and is left to a
-    // loaded track that is stopped, as the queue and the transport show it.
+    // track loaded, nothing: the now-playing panel says "Nothing playing"
+    // in the same column, and "Stopped" said that state in other words.
+    // "Stopped" is left to a loaded track that is stopped, as the queue
+    // and the transport show it.
     function playbackStateText(state) {
         switch (state) {
         case "Playing":
-            return I18n.i18nc("@info:status playback state", "Playing")
+            return root.playingText
         case "Paused":
-            return I18n.i18nc("@info:status playback state", "Paused")
+            return root.pausedText
         default:
-            return root.trackLoaded
-                ? I18n.i18nc("@info:status playback state", "Stopped")
-                : I18n.i18nc("@info:status no track loaded", "Nothing playing")
+            return root.trackLoaded ? root.stoppedText : ""
         }
     }
+    readonly property string playingText: I18n.i18nc("@info:status playback state", "Playing")
+    readonly property string pausedText: I18n.i18nc("@info:status playback state", "Paused")
+    readonly property string stoppedText: I18n.i18nc("@info:status playback state", "Stopped")
 
     FontMetrics {
         id: smallMetrics
@@ -546,27 +556,56 @@ ToolBar {
         // both in the secondary text, as the format beside them: a routine
         // state, which the transport shows too, so that the text colour and
         // the negative one in the bar mean trouble only ("Playing" in the
-        // text colour was the bar's loudest word). With no track, the words
-        // alone: a stop mark beside "Nothing playing" said "Stopped".
-        Row {
+        // text colour was the bar's loudest word). With no track, the slot
+        // is empty: the now-playing panel above says "Nothing playing" (the
+        // bar said it too, in the same column). It keeps the room of its
+        // widest state in every state, so the groups after it stand still
+        // as a track loads and as it plays, pauses and stops (each word's
+        // own width moved them by a few pixels).
+        Item {
+            id: playbackStateSlot
             objectName: "statusBarPlaybackState"
             visible: root.showTrackSections
-            spacing: root.itemGap
             Layout.alignment: Qt.AlignVCenter
+            // The glyph, the gap and the widest of the words, in whole
+            // pixels: what the groups after it measure it by too. In the
+            // font as it is: advanceWidth() alone tells no binding that the
+            // font it measures in has changed.
+            implicitWidth: playbackGlyph.implicitWidth + playbackStateRow.spacing
+                + (playbackStateMetrics.font
+                    ? Math.ceil(Math.max(playbackStateMetrics.advanceWidth(root.playingText),
+                        playbackStateMetrics.advanceWidth(root.pausedText),
+                        playbackStateMetrics.advanceWidth(root.stoppedText)))
+                    : 0)
+            implicitHeight: playbackStateRow.implicitHeight
 
-            StatusGlyph {
-                objectName: "statusBarPlaybackGlyph"
-                anchors.verticalCenter: parent.verticalCenter
-                visible: root.trackLoaded
-                size: 11
-                source: root.playbackState === "Playing" ? "media-playback-start"
-                    : (root.playbackState === "Paused" ? "media-playback-pause" : "media-playback-stop")
+            FontMetrics {
+                id: playbackStateMetrics
+                font: playbackStateLabel.font
             }
 
-            StatusLabel {
-                objectName: "statusBarPlaybackStateLabel"
+            Row {
+                id: playbackStateRow
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.playbackStateText(root.playbackState)
+                spacing: root.itemGap
+
+                StatusGlyph {
+                    id: playbackGlyph
+                    objectName: "statusBarPlaybackGlyph"
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.trackLoaded
+                    size: 11
+                    source: root.playbackState === "Playing" ? "media-playback-start"
+                        : (root.playbackState === "Paused" ? "media-playback-pause" : "media-playback-stop")
+                }
+
+                StatusLabel {
+                    id: playbackStateLabel
+                    objectName: "statusBarPlaybackStateLabel"
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.trackLoaded
+                    text: root.playbackStateText(root.playbackState)
+                }
             }
         }
 
@@ -1026,15 +1065,17 @@ ToolBar {
 
         // The issues: "2 new issues" in the text colour beside a 16 px
         // glyph on a quiet plate until the user has seen them, then
-        // "3 issues" alone in the secondary colour. The glyph is the shape
+        // "3 issues" in the secondary colour with a small chevron after
+        // it, which says it still opens them. The glyph is the shape
         // of the most severe new issue: an error's ring with a cross in the
         // negative colour, or for warnings alone the warning's triangle in
         // the text colour, never amber or red (every new issue was red, so
         // a scan's notice raised the alarm of a stopped engine; in the
         // secondary colour, a named warning such as "File ends early" read
         // as passive status beside "Playing"). Once all are seen there is
-        // no glyph and no plate: a grey ring with a cross beside a count
-        // read as "dismiss these", so a glyph here always means new.
+        // no severity glyph and no plate: a grey ring with a cross beside a
+        // count read as "dismiss these", so a severity glyph here always
+        // means new; the chevron only says where the button opens.
         // It opens Recent Issues; with none there is nothing to show.
         ToolButton {
             id: issuesButton
@@ -1045,15 +1086,18 @@ ToolBar {
             implicitHeight: root.barHeight - 2
             padding: 0
             // Its words a group gap after the group before them, its hover
-            // and focus ring 6 px outside them, as the engine's error's
-            // are (6 px of padding on top of the gap stood it half again
-            // the bar's group gap off the scan's count). On the right, 6 px
-            // of padding, which with the status bar's own 6 px ends its
-            // words 12 px from the window's edge, as its text starts 12 px
-            // from the left one.
+            // and focus ring the bar's item gap outside them, 6 px at the
+            // default font and more with a larger one, as the gaps inside
+            // the other groups grow (6 px of padding on top of the gap
+            // stood it half again the bar's group gap off the scan's count;
+            // a fixed 6 px at 24 pt pressed the plate's edges against the
+            // words). On the right, that gap as padding, which with the
+            // status bar's own 6 px ends its words 12 px from the window's
+            // edge at the default font, as its text starts 12 px from the
+            // left one.
             leftPadding: 0
-            leftInset: -6
-            rightPadding: 6
+            leftInset: -root.itemGap
+            rightPadding: root.itemGap
             flat: true
             focusPolicy: Qt.TabFocus
             // "1 new issue", "3 issues".
@@ -1063,12 +1107,20 @@ ToolBar {
             readonly property string endsEarlyText: I18n.i18nc(
                 "@action:button the one new issue: the playing file ends before its stated length",
                 "File ends early")
+            // Where it ends, in the transport's clock format, as the seek
+            // bar's mark at the cut shows it: "File ends at 0:33" (the name
+            // alone left the time to the mark, far off in the transport).
+            readonly property string endsAtText: root.endsEarlySeconds < 0 ? ""
+                : I18n.i18nc("@action:button the one new issue: the playing file ends before its stated "
+                    + "length; %1 is the time it ends at, such as 0:33", "File ends at %1",
+                    FormatUtils.formatClockTime(root.endsEarlySeconds))
             // The issue by name where it is the playing file's early end and
-            // the name fits: in the room the bar has with every other group
-            // as wide as it wants, the format whole among them, so that the
-            // name never costs the format a part. Measured from the other
-            // groups, not from this button's width, which follows from it.
-            readonly property bool endsEarlyFits: {
+            // the name fits, with the time where that fits, in the room the
+            // bar has with every other group as wide as it wants, the format
+            // whole among them, so that the name never costs the format a
+            // part. Measured from the other groups, not from this button's
+            // width, which follows from it.
+            readonly property real roomForName: {
                 let others = 0
                 let shown = 2
                 for (let i = 0; i < statusRow.children.length; ++i) {
@@ -1079,14 +1131,26 @@ ToolBar {
                     others += Math.ceil(item.implicitWidth)
                     ++shown
                 }
-                const named = issuesButton.leftPadding + issuesButton.rightPadding
-                    + issuesGlyph.implicitWidth + issuesRow.spacing
-                    + Math.ceil(issuesLabelMetrics.advanceWidth(issuesButton.endsEarlyText))
-                return others + leadingGroups.Layout.preferredWidth + named
-                    + (shown - 1) * statusRow.spacing <= statusRow.width
+                return statusRow.width - others - leadingGroups.Layout.preferredWidth
+                    - (shown - 1) * statusRow.spacing - issuesButton.leftPadding - issuesButton.rightPadding
+                    - issuesGlyph.implicitWidth - issuesRow.spacing
             }
-            readonly property bool namesEndsEarly: root.currentFileEndsEarlyAlone && issuesButton.endsEarlyFits
-            text: issuesButton.namesEndsEarly ? issuesButton.endsEarlyText : issuesButton.countText
+            function nameFits(name) {
+                return name.length > 0 && !!issuesLabelMetrics.font
+                    && Math.ceil(issuesLabelMetrics.advanceWidth(name)) <= issuesButton.roomForName
+            }
+            readonly property bool namesEndsAt: root.currentFileEndsEarlyAlone
+                && issuesButton.nameFits(issuesButton.endsAtText)
+            readonly property bool namesEndsEarly: root.currentFileEndsEarlyAlone
+                && (issuesButton.namesEndsAt || issuesButton.nameFits(issuesButton.endsEarlyText))
+            // The issue's whole name, with its time where known, whether
+            // the bar has the room for it or not: what the tooltip adds and
+            // accessibility hears.
+            readonly property string endsEarlyName: issuesButton.endsAtText.length > 0
+                ? issuesButton.endsAtText : issuesButton.endsEarlyText
+            text: issuesButton.namesEndsAt ? issuesButton.endsAtText
+                : issuesButton.namesEndsEarly ? issuesButton.endsEarlyText
+                : issuesButton.countText
             // The most severe new issue's glyph, from the one source the seek
             // bar's ends-early mark and Recent Issues take theirs from; a
             // warning's in the text colour, as the words beside it, so the
@@ -1101,11 +1165,26 @@ ToolBar {
             // so they read as something to open rather than as status like
             // "Playing" beside them; no banner, and no warning colour.
             readonly property bool plated: root.hasUnseenError
+            // The plate: the least whole percent of the text colour, from
+            // 6 %, that steps 1.19:1 off the status bar, the step 6 % makes
+            // on Breeze Dark (#2d3033 on #202326). 6 % / 10 % in Breeze: at
+            // 6 % a light plate stood 1.12:1 off the bar (#e3e4e5 on
+            // #eff0f1) and all but vanished. Under the hover tint in both.
+            readonly property color plateColor: {
+                const bar = root.uiPalette.chrome
+                for (let percent = 6; percent < 20; ++percent) {
+                    const tint = ColorUtils.withAlpha(root.uiPalette.text, percent / 100)
+                    if (ColorUtils.contrastRatio(ColorUtils.drawnOver(tint, bar), bar) >= 1.19) {
+                        return tint
+                    }
+                }
+                return ColorUtils.withAlpha(root.uiPalette.text, 0.2)
+            }
             readonly property color labelColor: root.hasUnseenError
                 ? root.uiPalette.text
                 : root.uiPalette.textSecondary
             Accessible.name: I18n.i18nc("@action:button %1 is the issue count", "%1: show recent issues",
-                issuesButton.text)
+                issuesButton.namesEndsEarly ? issuesButton.endsEarlyName : issuesButton.text)
             // The status bar's only word on an issue it has not shown yet,
             // after the count where the button names the issue instead.
             Accessible.description: !root.hasUnseenError ? ""
@@ -1114,11 +1193,15 @@ ToolBar {
                         + "\"1 new issue\"; %2 describes the issue", "%1. %2",
                         issuesButton.countText, ErrorUtils.describe(root.errorController.latest))
                     : ErrorUtils.describe(root.errorController.latest)
-            // Keyboard focus shows the same tooltip as hover.
+            // Keyboard focus shows the same tooltip as hover. Where the bar
+            // names the early end without its time, the time first, as
+            // accessibility hears it.
             StatusToolTip {
                 objectName: "statusBarErrorsToolTip"
                 owner: issuesButton
-                message: I18n.i18nc("@info:tooltip", "Show Recent Issues")
+                message: issuesButton.namesEndsEarly && issuesButton.text !== issuesButton.endsEarlyName
+                    ? issuesButton.endsEarlyName + "\n" + I18n.i18nc("@info:tooltip", "Show Recent Issues")
+                    : I18n.i18nc("@info:tooltip", "Show Recent Issues")
                 visible: (issuesButton.hovered || issuesButton.visualFocus) && !root.issuesOpen
             }
             onClicked: root.errorController.historyRequested()
@@ -1133,13 +1216,12 @@ ToolBar {
                 radius: 3
                 // The pressed tint while pressed, a text-10% one while the
                 // issues are open, and the hover tint under the pointer.
-                // At rest, new issues' plate: a text-6% tint, under the
-                // hover's, in a 1 px frame of the seam colour; seen ones
-                // have none.
+                // At rest, new issues' plate, under the hover's tint, in a
+                // 1 px frame of the seam colour; seen ones have none.
                 color: issuesButton.down ? root.uiPalette.pressed
                     : root.issuesOpen ? ColorUtils.withAlpha(root.uiPalette.text, 0.10)
                     : issuesButton.hovered ? root.uiPalette.hover
-                    : issuesButton.plated ? ColorUtils.withAlpha(root.uiPalette.text, 0.06)
+                    : issuesButton.plated ? issuesButton.plateColor
                     : "transparent"
                 border.width: issuesButton.visualFocus ? 2 : (issuesButton.plated ? 1 : 0)
                 border.color: issuesButton.visualFocus ? root.uiPalette.focusRing : root.uiPalette.seam
@@ -1160,7 +1242,7 @@ ToolBar {
                 Row {
                     id: issuesRow
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6
+                    spacing: root.itemGap
 
                     StatusGlyph {
                         id: issuesGlyph
@@ -1179,6 +1261,42 @@ ToolBar {
                         text: issuesButton.text
                         color: issuesButton.labelColor
                         Accessible.ignored: true
+                    }
+
+                    // Seen issues: a small chevron after the count, pointing
+                    // up to where Recent Issues opens, in the count's
+                    // secondary colour, so the count still reads as a button
+                    // that opens them, not as passive status like the scan's
+                    // count beside it, and stays quieter than new issues'
+                    // plate. 8 by 5 px with a 1 px stroke at the default
+                    // font, growing with it.
+                    Shape {
+                        id: seenChevron
+                        objectName: "statusBarErrorsSeenChevron"
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: !root.hasUnseenError
+                        width: root.uiPalette.scaledSize(8)
+                        height: root.uiPalette.scaledSize(5)
+                        preferredRendererType: Shape.CurveRenderer
+                        antialiasing: true
+                        Accessible.ignored: true
+                        readonly property real stroke: Math.max(1, Math.round(root.uiPalette.fontScale))
+                        readonly property color color: root.uiPalette.textSecondary
+
+                        ShapePath {
+                            strokeColor: seenChevron.color
+                            strokeWidth: seenChevron.stroke
+                            fillColor: "transparent"
+                            capStyle: ShapePath.RoundCap
+                            joinStyle: ShapePath.RoundJoin
+                            startX: seenChevron.stroke / 2
+                            startY: seenChevron.height - seenChevron.stroke / 2
+                            PathLine { x: seenChevron.width / 2; y: seenChevron.stroke / 2 }
+                            PathLine {
+                                x: seenChevron.width - seenChevron.stroke / 2
+                                y: seenChevron.height - seenChevron.stroke / 2
+                            }
+                        }
                     }
                 }
 
