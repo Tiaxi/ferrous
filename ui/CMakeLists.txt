@@ -401,6 +401,7 @@ qt_add_qml_module(ferrous_ui_qml
         qml/logic/PathUtils.js
         qml/logic/PlainText.js
         qml/logic/PlotLanes.js
+        qml/logic/PlotSegment.js
         qml/logic/VisualizationModes.js
         qml/logic/WheelUtils.js
 )

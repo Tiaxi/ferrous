@@ -6,6 +6,7 @@ import QtQuick.Window 2.15
 import org.kde.kirigami 2.20 as Kirigami
 import FerrousUi 1.0
 import "../components" as Components
+import "../logic/KeyUtils.js" as KeyUtils
 import "../logic/PlotLanes.js" as PlotLanes
 import "../logic/VisualizationModes.js" as VisualizationModes
 
@@ -236,21 +237,76 @@ Item {
             active, point.scenePosition, point.scenePressPosition)
     }
 
-    // The viewer's mode switch, in the strip and on the corner plate: the
-    // current mode checked, in the look of a choice that is on, as the
-    // album art viewer's info toggle. The two are radio buttons to
-    // assistive technology, as on the main pane's plot.
+    // The viewer's mode switch, in the strip and on the corner plate, in the
+    // main pane's mode switch's look and keys (PlotModeSwitch): the current
+    // mode a chosen segment, the other's glyph quieter, on the viewers' dark
+    // plates and strips and on the light waveform's. It is one Tab stop, as
+    // a group of radio buttons is: Tab reaches the chosen mode's button, and
+    // Left and Right choose the mode before or after it, the focus going
+    // with them (each button was a stop of its own, without the arrows).
     component ModeSwitch: Row {
         id: modeSwitch
 
         required property var plotColors
         required property string buttonName
+        // Whether keyboard focus is on either button.
+        readonly property bool focusInside: modeSwitch.focusedIndex() >= 0
 
         spacing: 4
         Accessible.role: Accessible.Grouping
         Accessible.name: I18n.i18nc("@label", "Visualization")
 
+        // The button with the keyboard's focus, or -1.
+        function focusedIndex() {
+            for (let i = 0; i < modeButtons.count; ++i) {
+                const button = modeButtons.itemAt(i)
+                if (button && button.activeFocus) {
+                    return i
+                }
+            }
+            return -1
+        }
+        function isStepKey(event) {
+            return KeyUtils.isUnmodified(event) && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)
+        }
+        // From the focused button, as the chosen mode follows the backend.
+        function stepMode(step) {
+            const from = modeSwitch.focusedIndex()
+            if (from < 0 || modeButtons.count < 2) {
+                return
+            }
+            const next = (from + step + modeButtons.count) % modeButtons.count
+            // The focus first, so the button it leaves is no longer focused
+            // when it stops being a Tab stop.
+            modeButtons.itemAt(next).forceActiveFocus(Qt.TabFocusReason)
+            root.setVisualizationMode(next)
+        }
+        // A mode chosen elsewhere (the menu, its shortcut) takes the focus
+        // to its button, so the switch stays one Tab stop; for the reason it
+        // had, so a click's focus still leaves Space to play and pause.
+        Connections {
+            target: root
+            function onVisualizationModeChanged() {
+                const chosen = modeButtons.itemAt(root.visualizationMode)
+                const focused = modeButtons.itemAt(modeSwitch.focusedIndex())
+                if (chosen && focused && chosen !== focused) {
+                    chosen.forceActiveFocus(focused.focusReason)
+                }
+            }
+        }
+        // Left and Right move between the modes rather than go to a shortcut.
+        Keys.onShortcutOverride: function(event) {
+            event.accepted = modeSwitch.focusInside && modeSwitch.isStepKey(event)
+        }
+        Keys.onPressed: function(event) {
+            if (modeSwitch.focusInside && modeSwitch.isStepKey(event)) {
+                modeSwitch.stepMode(event.key === Qt.Key_Left ? -1 : 1)
+                event.accepted = true
+            }
+        }
+
         Repeater {
+            id: modeButtons
             model: VisualizationModes.modes(String(Qt.resolvedUrl("../assets/")))
 
             delegate: Components.ViewerToolButton {
@@ -264,12 +320,14 @@ Item {
                 icon.source: modelData.iconSource
                 // Its owner binds `checked` to the mode and chooses on a
                 // click; choosing the chosen one again leaves it chosen.
-                checkable: true
-                autoExclusive: true
+                segment: true
                 checked: root.visualizationMode === index
-                Accessible.role: Accessible.RadioButton
-                Accessible.checkable: true
-                Accessible.checked: checked
+                // Only the chosen mode's button is a Tab stop; a click on
+                // the other takes the focus, as the viewer's buttons do. One
+                // with the focus stays one until the focus has gone to the
+                // chosen one (Qt warns when the focused item stops taking
+                // Tab).
+                focusPolicy: checked || activeFocus ? Qt.StrongFocus : Qt.ClickFocus
                 Accessible.onPressAction: root.setVisualizationMode(index)
                 onClicked: root.setVisualizationMode(index)
             }
