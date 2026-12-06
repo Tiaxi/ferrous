@@ -3,6 +3,7 @@
 #include "QmlSmokeTest.h"
 #include "TestColor.h"
 
+#include <QElapsedTimer>
 #include <QtMath>
 #include <QSGOpacityNode>
 
@@ -51,6 +52,7 @@ private slots:
     void waveformEndsEarlyNoticeIsCentredPastTheCut();
     void laneHeadIsOnePlate_data();
     void laneHeadIsOnePlate();
+    void laneHeadRevealsAsOneShape();
     void laneHeadPlatesThinWhileThePlayheadCrossesThem();
     void laneHeadsAreOneSizeInAPane_data();
     void laneHeadsAreOneSizeInAPane();
@@ -2266,7 +2268,9 @@ void SpectrogramSmokeTest::laneHeadIsOnePlate() {
     for (QQuickItem *head : heads) {
         QQuickItem *chip = part(head, "plotLaneLabel");
         QVERIFY(chip != nullptr && chip->isVisible() && chip->opacity() == 1.0);
-        QCOMPARE(chip->property("backgroundLevel").toReal(), 1.0);
+        // At rest the head's backing is the chip's shape, in its place.
+        QVERIFY(chip->property("bare").toBool());
+        QCOMPARE(rectIn(part(head, "plotLaneBackingFill")), rectIn(chip));
         chips.push_back(rectIn(chip));
         letters.push_back(rectIn(part(head, "plotPlateLabel")));
     }
@@ -2304,11 +2308,11 @@ void SpectrogramSmokeTest::laneHeadIsOnePlate() {
         const QRectF mute = rectIn(part(head, "plotLaneMuteButton"));
         const QRectF solo = rectIn(part(head, "plotLaneSoloButton"));
         const QRectF divider = rectIn(part(plate, "plotPlateDivider"));
-        // One plate: the label's cell in it, the chip's own fill and edge
-        // given way to it, and the buttons after the divider.
+        // One plate: the label's cell in it, the head's backing grown to
+        // it, and the buttons after the divider.
         QCOMPARE(rectIn(chip), chips.at(index));
         QCOMPARE(rectIn(part(head, "plotPlateLabel")), letters.at(index));
-        QCOMPARE(chip->property("backgroundLevel").toReal(), 0.0);
+        QCOMPARE(rectIn(part(head, "plotLaneBackingFill")), plateRect);
         // The chip as far from the plate's left as from its top where the
         // plate is in the lane, and as far again from the divider.
         const qreal room = chips.at(index).left() - plateRect.left();
@@ -2334,6 +2338,95 @@ void SpectrogramSmokeTest::laneHeadIsOnePlate() {
         muteLeft = index == 0 ? mute.left() : muteLeft;
         QCOMPARE(mute.left(), muteLeft);
     }
+}
+
+// The label's chip and the plate of Mute and Solo are one shape, the
+// head's backing, at every frame of the plate's reveal and of its going:
+// with a fill and an edge each, the chip cross-fading into the plate, its
+// middle frames showed the chip's box nested in the plate's.
+void SpectrogramSmokeTest::laneHeadRevealsAsOneShape() {
+    QQmlApplicationEngine engine;
+    QString error;
+    const QUrl baseUrl = QUrl::fromLocalFile(
+        QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/QmlSmokeHarness.qml"));
+    QScopedPointer<QObject> root(createQmlObjectFromSource(engine, kPlotLayerHarness, baseUrl, &error));
+    QVERIFY2(root != nullptr, qPrintable(error));
+    QQuickWindow window;
+    window.resize(640, 431);
+    auto *harness = qobject_cast<QQuickItem *>(root.data());
+    QVERIFY(harness != nullptr);
+    harness->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *layer = harness->findChild<QQuickItem *>(QStringLiteral("plotLayer"));
+    QObject *bridge = harness->findChild<QObject *>(QStringLiteral("testBridge"));
+    QVERIFY(layer != nullptr && bridge != nullptr);
+    QVERIFY(layer->setProperty("laneCount", 2));
+    QVERIFY(layer->setProperty("laneLabels", plotLaneLabels(2)));
+    QQuickItem *head = itemsNamed(layer, QStringLiteral("plotLaneHead")).value(0);
+    QVERIFY(head != nullptr);
+    QQuickItem *chip = itemsNamed(head, QStringLiteral("plotLaneLabel")).value(0);
+    QQuickItem *plate = itemsNamed(head, QStringLiteral("plotLaneButtons")).value(0);
+    QQuickItem *backing = itemsNamed(head, QStringLiteral("plotLaneBackingFill")).value(0);
+    QVERIFY(chip != nullptr && plate != nullptr && backing != nullptr);
+    QVERIFY(!window.grabWindow().isNull());
+    const auto rectIn = [head](QQuickItem *item) {
+        return item->mapRectToItem(head, QRectF(0, 0, item->width(), item->height()));
+    };
+    const QRectF chipRect = rectIn(chip);
+    const QRectF plateRect = rectIn(plate);
+    QVERIFY(plateRect.contains(chipRect) && plateRect != chipRect);
+    // Every fill or edge drawn in the head that shows: the backing's alone.
+    const auto shapesShown = [&]() {
+        int shown = 0;
+        for (const QString &name : {QStringLiteral("plotPlateFill"), QStringLiteral("plotPlateEdge"),
+                                    QStringLiteral("plotLaneBackingFill")}) {
+            for (QQuickItem *item : itemsNamed(head, name)) {
+                shown += item->isVisible() && item->opacity() > 0.0 ? 1 : 0;
+            }
+        }
+        return shown;
+    };
+    QCOMPARE(rectIn(backing), chipRect);
+    QCOMPARE(shapesShown(), 1);
+    // Each frame, the one shape between the chip's and the plate's, as far
+    // from the chip as the plate has come (the head's plateProgress), not
+    // either of them while the plate fades.
+    const auto towardsPlate = [&](qreal progress) {
+        const auto mix = [progress](qreal chip, qreal plate) { return chip + (plate - chip) * progress; };
+        return QRectF(QPointF(mix(chipRect.left(), plateRect.left()), mix(chipRect.top(), plateRect.top())),
+                      QPointF(mix(chipRect.right(), plateRect.right()), mix(chipRect.bottom(), plateRect.bottom())));
+    };
+    const auto near = [](const QRectF &a, const QRectF &b) {
+        return std::abs(a.left() - b.left()) <= 0.5 && std::abs(a.top() - b.top()) <= 0.5
+            && std::abs(a.right() - b.right()) <= 0.5 && std::abs(a.bottom() - b.bottom()) <= 0.5;
+    };
+    const auto followTo = [&](qreal level) {
+        int frames = 0;
+        QElapsedTimer started;
+        started.start();
+        while (plate->opacity() != level && started.elapsed() < 5'000) {
+            QTest::qWait(4);
+            QVERIFY(!window.grabWindow().isNull());
+            const QRectF shape = rectIn(backing);
+            QCOMPARE(shapesShown(), 1);
+            const qreal progress = head->property("plateProgress").toReal();
+            QVERIFY2(shape.contains(chipRect) && plateRect.contains(shape) && near(shape, towardsPlate(progress)),
+                     qPrintable(QStringLiteral("%1,%2 %3x%4 at %5").arg(shape.x()).arg(shape.y())
+                                    .arg(shape.width()).arg(shape.height()).arg(progress)));
+            frames += plate->opacity() > 0.0 && plate->opacity() < 1.0 ? 1 : 0;
+        }
+        QCOMPARE(plate->opacity(), level);
+        // The change is animated, so some frames are of its middle.
+        QVERIFY2(frames > 0, "no frame of the change");
+    };
+    QVERIFY(bridge->setProperty("channelButtonsVisibility", 2));
+    followTo(1.0);
+    QCOMPARE(rectIn(backing), plateRect);
+    QVERIFY(bridge->setProperty("channelButtonsVisibility", 1));
+    followTo(0.0);
+    QCOMPARE(rectIn(backing), chipRect);
+    QCOMPARE(shapesShown(), 1);
 }
 
 // The playhead in the centred view starts a track at the plot's left edge
@@ -2377,12 +2470,12 @@ void SpectrogramSmokeTest::laneHeadPlatesThinWhileThePlayheadCrossesThem() {
         }
         return level;
     };
-    // What shows of each head's label chip's fill, and of its letter.
+    // What shows of each head's backing, its chip or its plate, and of its
+    // letter.
     const auto fills = [&]() {
         QList<qreal> levels;
         for (QQuickItem *head : heads) {
-            QQuickItem *chip = itemsNamed(head, QStringLiteral("plotLaneLabel")).value(0);
-            levels.push_back(drawnOpacity(itemsNamed(chip, QStringLiteral("plotPlateFill")).value(0)));
+            levels.push_back(drawnOpacity(itemsNamed(head, QStringLiteral("plotLaneBackingFill")).value(0)));
         }
         return levels;
     };
@@ -2428,9 +2521,7 @@ void SpectrogramSmokeTest::laneHeadPlatesThinWhileThePlayheadCrossesThem() {
     playheadAt(chip.center().x());
     QTRY_COMPARE(fills(), thinned);
     QVERIFY(bridge->setProperty("mutedChannels", QVariantList{false, false, true}));
-    QQuickItem *mutedPlate = itemsNamed(heads.at(2), QStringLiteral("plotLaneButtons")).value(0);
-    QVERIFY(mutedPlate != nullptr);
-    QTRY_COMPARE(drawnOpacity(itemsNamed(mutedPlate, QStringLiteral("plotPlateFill")).value(0)), 1.0);
+    QTRY_COMPARE(fills().at(2), 1.0);
     QCOMPARE(fills().at(1), 0.75);
     QVERIFY(lettersWhole());
     QVERIFY(bridge->setProperty("mutedChannels", QVariantList{}));
@@ -2439,12 +2530,7 @@ void SpectrogramSmokeTest::laneHeadPlatesThinWhileThePlayheadCrossesThem() {
     // plates thin, and their M and S do not.
     QQuickItem *plate = itemsNamed(heads.first(), QStringLiteral("plotLaneButtons")).value(0);
     QVERIFY(plate != nullptr);
-    QQuickItem *plateFill = nullptr;
-    for (QQuickItem *child : plate->childItems()) {
-        if (child->objectName() == QStringLiteral("plotPlateFill")) {
-            plateFill = child;
-        }
-    }
+    QQuickItem *plateFill = itemsNamed(heads.first(), QStringLiteral("plotLaneBackingFill")).value(0);
     QVERIFY(plateFill != nullptr);
     const qreal overButtons = rectIn(plate).right() - 4;
     QVERIFY(overButtons > chip.right() + 8);
