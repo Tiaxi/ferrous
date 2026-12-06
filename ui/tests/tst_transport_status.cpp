@@ -2861,8 +2861,12 @@ void TransportStatusTest::seekMarksWhereTheFileEnds() {
     QQuickItem *glyph = harness.item(QStringLiteral("seekEndsEarlyGlyph"));
     QVERIFY(glyph != nullptr);
     QVERIFY(glyph->property("source").toString().endsWith(QStringLiteral("status-warning.svg")));
-    QVERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("textSecondary")));
-    QVERIFY2(contrastRatio(harness.token("textSecondary"), harness.transportChrome()) >= 3.0, "the mark on the chrome");
+    // In the text colour, as the status bar's warning that names it.
+    QVERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("text")));
+    QVERIFY2(contrastRatio(harness.token("text"), harness.transportChrome()) >= 4.5, "the mark on the chrome");
+    // Centred on the cut.
+    QVERIFY2(std::abs(sceneRect(glyph).center().x() - markRect.center().x()) <= 0.5,
+             qPrintable(describeRect(sceneRect(glyph))));
     // Under the playhead, over the waveform and its unplayed cover.
     QQuickItem *playhead = harness.item(QStringLiteral("seekPlayhead"));
     const QList<QQuickItem *> layers = playhead->parentItem()->childItems();
@@ -2895,12 +2899,13 @@ void TransportStatusTest::seekEndsEarlyMarkIsItsIssuesWarning_data() {
 
 // One issue has one severity wherever it shows. A file that ends early is
 // a playback warning (file_ends_early in src/frontend_bridge/events.rs):
-// the seek bar's mark at the cut is the warning's triangle in the
-// secondary colour, the status bar's new issue the same triangle, neutral
-// too, in the text colour of the words beside it, which open it. The mark
-// was red, an error's colour, beside the status bar's grey triangle for
-// the same issue. A new error elsewhere turns the status bar red but
-// leaves the mark a warning: it follows its own issue.
+// the seek bar's mark at the cut is the warning's triangle, the status
+// bar's new issue the same triangle, both neutral, in the text colour of
+// the words beside the status bar's, which open it, so the two read as one
+// warning (the mark was red, an error's colour, and then grey, a passive
+// mark, beside the status bar's triangle in the text colour). A new error
+// elsewhere turns the status bar red but leaves the mark a warning: it
+// follows its own issue.
 void TransportStatusTest::seekEndsEarlyMarkIsItsIssuesWarning() {
     QFETCH(bool, dark);
     QFETCH(qreal, pointSize);
@@ -2922,8 +2927,8 @@ void TransportStatusTest::seekEndsEarlyMarkIsItsIssuesWarning() {
     const QColor markColor = markGlyph->property("color").value<QColor>();
     QVERIFY2(markSource.endsWith(QStringLiteral("status-warning.svg")), qPrintable(markSource));
     QCOMPARE(markSource, statusGlyph->property("source").toString());
-    QVERIFY2(sameColor(markColor, harness.token("textSecondary")), qPrintable(markColor.name()));
-    QVERIFY(sameColor(statusGlyph->property("color").value<QColor>(), harness.token("text")));
+    QVERIFY2(sameColor(markColor, harness.token("text")), qPrintable(markColor.name()));
+    QVERIFY(sameColor(statusGlyph->property("color").value<QColor>(), markColor));
     QVERIFY(!sameColor(markColor, harness.token("negative")));
     // 3:1 on the gap it stands in, which is the transport's chrome.
     QVERIFY(sameColor(mark->property("color").value<QColor>(), harness.transportChrome()));
@@ -2944,9 +2949,12 @@ void TransportStatusTest::issuesButtonNamesTheEndsEarlyIssue_data() {
 }
 
 // Where the playing file's early end is the only new issue, the issues
-// button says so, "File ends early", rather than "1 new issue", which gave
-// no reason to open it, while the seek bar marks the cut far from it; the
-// count stays in its accessible description. Another new issue, one seen,
+// button says so, and when, "File ends at 2:17" in the transport's clock
+// format, rather than "1 new issue", which gave no reason to open it, or
+// "File ends early", which left the time to the seek bar's mark far from
+// it; with less room, "File ends early", the time in its tooltip, and
+// accessibility hears the time either way. The count stays in its
+// accessible description. Another new issue, one seen,
 // one about another file, or a bar without room for the words (they never
 // cost the format a part) bring the count back. Past the cut, the seek bar
 // draws the empty line of a bar without a waveform, as strong as there,
@@ -2973,12 +2981,17 @@ void TransportStatusTest::issuesButtonNamesTheEndsEarlyIssue() {
     bridge->setProperty("waveformEndsEarly", true);
     QVERIFY(!baseline->isVisible() || mark->isVisible());
     QVERIFY(harness.reportIssue(1, 0, QStringLiteral("cut.flac ends early."), path));
-    const QString named = QStringLiteral("File ends early");
+    const QString named = QStringLiteral("File ends at 2:17");
+    const QString namedShort = QStringLiteral("File ends early");
     QTRY_COMPARE(label->property("text").toString(), named);
     // One severity: the warning's triangle, as the mark's.
     QVERIFY(glyph->isVisible());
     QVERIFY(glyph->property("source").toString().endsWith(QStringLiteral("status-warning.svg")));
-    QCOMPARE(accessibleText(button, QAccessible::Name), QStringLiteral("File ends early: show recent issues"));
+    const QString accessibleName = QStringLiteral("File ends at 2:17: show recent issues");
+    QCOMPARE(accessibleText(button, QAccessible::Name), accessibleName);
+    QObject *toolTip = harness.root->findChild<QObject *>(QStringLiteral("statusBarErrorsToolTip"));
+    QVERIFY(toolTip != nullptr);
+    QCOMPARE(toolTip->property("message").toString(), QStringLiteral("Show Recent Issues"));
     const QString description = accessibleText(button, QAccessible::Description);
     QVERIFY2(description.startsWith(QStringLiteral("1 new issue. ")), qPrintable(description));
     QVERIFY2(description.contains(QStringLiteral("cut.flac ends early.")), qPrintable(description));
@@ -3019,27 +3032,41 @@ void TransportStatusTest::issuesButtonNamesTheEndsEarlyIssue() {
                                 .arg(drawn.name()).arg(ratio).arg(emptyLine)));
     }
 
-    // The bar narrower: the name only where it fits beside the whole
-    // format, the count elsewhere, never a format part fewer for the name.
+    // The bar narrower: the name with its time, then without it, only
+    // where it fits beside the whole format, the count elsewhere, never a
+    // format part fewer for the name.
     bool counted = false;
     bool namedSeen = false;
-    for (int width = 1600; width >= 300; width -= 20) {
+    bool namedShortSeen = false;
+    for (int width = 1600; width >= 300; width -= 4) {
         harness.window->setWidth(width);
         QTRY_COMPARE(harness.item(QStringLiteral("statusBar"))->width(), qreal(width));
         // Laid out as drawn.
         static_cast<void>(harness.window->grabWindow());
         const QString text = label->property("text").toString();
         const int shown = format->property("shownCount").toInt();
+        const QString where = QStringLiteral("%1 px: \"%2\", %3 parts").arg(width).arg(text).arg(shown);
         if (text == named) {
+            QVERIFY2(!namedShortSeen && !counted, qPrintable(where));
             namedSeen = true;
-            QVERIFY2(shown == 4, qPrintable(QStringLiteral("%1 px: %2 parts").arg(width).arg(shown)));
+            QVERIFY2(shown == 4, qPrintable(where));
+        } else if (text == namedShort) {
+            QVERIFY2(!counted, qPrintable(where));
+            namedShortSeen = true;
+            QVERIFY2(shown == 4, qPrintable(where));
+            // The time where the bar leaves it out: in the tooltip, and as
+            // accessibility hears it.
+            QCOMPARE(toolTip->property("message").toString(), QStringLiteral("File ends at 2:17\nShow Recent Issues"));
+            QCOMPARE(accessibleText(button, QAccessible::Name), accessibleName);
         } else {
-            QCOMPARE(text, QStringLiteral("1 new issue"));
+            QVERIFY2(text == QStringLiteral("1 new issue"), qPrintable(where));
+            QCOMPARE(toolTip->property("message").toString(), QStringLiteral("Show Recent Issues"));
             counted = true;
         }
     }
     QVERIFY(counted);
     QVERIFY(namedSeen);
+    QVERIFY(namedShortSeen);
     harness.window->setWidth(1600);
     QTRY_COMPARE(label->property("text").toString(), named);
 

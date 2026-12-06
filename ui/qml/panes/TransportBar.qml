@@ -1411,9 +1411,10 @@ ToolBar {
                 }
 
                 // A file that ends early: the glyph of its issue's severity,
-                // a warning, in the colour the status bar and Recent Issues
-                // give it (it was red, an error's colour, beside the status
-                // bar's grey warning for the same issue), at
+                // a warning, in the text colour, as the status bar's new
+                // issue that names it beside its time (it was red, an
+                // error's colour, and then grey, a passive mark, beside the
+                // status bar's warning for the same issue), centred on
                 // the cut, which the waveform alone didn't explain, in a gap
                 // of the chrome as tall as the waveform, so that no slivers
                 // of it stand over and under the sign. Under the playhead,
@@ -1439,7 +1440,7 @@ ToolBar {
                         roundToIconSize: false
                         source: Qt.resolvedUrl("../assets/" + ErrorUtils.glyphAsset(ErrorUtils.EndsEarlyGlyph))
                         isMask: true
-                        color: ErrorUtils.glyphColor(ErrorUtils.EndsEarlyGlyph, root.uiPalette)
+                        color: root.uiPalette.text
                     }
                 }
 

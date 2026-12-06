@@ -140,6 +140,13 @@ ToolBar {
             && entry.severity === ErrorUtils.SeverityWarning
             && !entry.failedToPlay && entry.subject === path
     }
+    // Where that file ends, in seconds, as the seek bar marks it, or -1:
+    // the bridge tells it of the current track with that track's length.
+    readonly property real endsEarlySeconds: {
+        const seconds = Number(root.uiBridge.waveformCoverageSeconds)
+        return root.uiBridge.waveformEndsEarly === true && Number(root.uiBridge.durationSeconds) > 0
+            && isFinite(seconds) && seconds > 0 ? seconds : -1
+    }
     readonly property url errorGlyph: Qt.resolvedUrl("../assets/status-error.svg")
     readonly property string backendFailure: root.uiBridge.backendFailure || ""
     readonly property bool backendStopped: root.backendFailure.length > 0
@@ -1094,12 +1101,20 @@ ToolBar {
             readonly property string endsEarlyText: I18n.i18nc(
                 "@action:button the one new issue: the playing file ends before its stated length",
                 "File ends early")
+            // Where it ends, in the transport's clock format, as the seek
+            // bar's mark at the cut shows it: "File ends at 0:33" (the name
+            // alone left the time to the mark, far off in the transport).
+            readonly property string endsAtText: root.endsEarlySeconds < 0 ? ""
+                : I18n.i18nc("@action:button the one new issue: the playing file ends before its stated "
+                    + "length; %1 is the time it ends at, such as 0:33", "File ends at %1",
+                    FormatUtils.formatClockTime(root.endsEarlySeconds))
             // The issue by name where it is the playing file's early end and
-            // the name fits: in the room the bar has with every other group
-            // as wide as it wants, the format whole among them, so that the
-            // name never costs the format a part. Measured from the other
-            // groups, not from this button's width, which follows from it.
-            readonly property bool endsEarlyFits: {
+            // the name fits, with the time where that fits, in the room the
+            // bar has with every other group as wide as it wants, the format
+            // whole among them, so that the name never costs the format a
+            // part. Measured from the other groups, not from this button's
+            // width, which follows from it.
+            readonly property real roomForName: {
                 let others = 0
                 let shown = 2
                 for (let i = 0; i < statusRow.children.length; ++i) {
@@ -1110,14 +1125,26 @@ ToolBar {
                     others += Math.ceil(item.implicitWidth)
                     ++shown
                 }
-                const named = issuesButton.leftPadding + issuesButton.rightPadding
-                    + issuesGlyph.implicitWidth + issuesRow.spacing
-                    + Math.ceil(issuesLabelMetrics.advanceWidth(issuesButton.endsEarlyText))
-                return others + leadingGroups.Layout.preferredWidth + named
-                    + (shown - 1) * statusRow.spacing <= statusRow.width
+                return statusRow.width - others - leadingGroups.Layout.preferredWidth
+                    - (shown - 1) * statusRow.spacing - issuesButton.leftPadding - issuesButton.rightPadding
+                    - issuesGlyph.implicitWidth - issuesRow.spacing
             }
-            readonly property bool namesEndsEarly: root.currentFileEndsEarlyAlone && issuesButton.endsEarlyFits
-            text: issuesButton.namesEndsEarly ? issuesButton.endsEarlyText : issuesButton.countText
+            function nameFits(name) {
+                return name.length > 0 && !!issuesLabelMetrics.font
+                    && Math.ceil(issuesLabelMetrics.advanceWidth(name)) <= issuesButton.roomForName
+            }
+            readonly property bool namesEndsAt: root.currentFileEndsEarlyAlone
+                && issuesButton.nameFits(issuesButton.endsAtText)
+            readonly property bool namesEndsEarly: root.currentFileEndsEarlyAlone
+                && (issuesButton.namesEndsAt || issuesButton.nameFits(issuesButton.endsEarlyText))
+            // The issue's whole name, with its time where known, whether
+            // the bar has the room for it or not: what the tooltip adds and
+            // accessibility hears.
+            readonly property string endsEarlyName: issuesButton.endsAtText.length > 0
+                ? issuesButton.endsAtText : issuesButton.endsEarlyText
+            text: issuesButton.namesEndsAt ? issuesButton.endsAtText
+                : issuesButton.namesEndsEarly ? issuesButton.endsEarlyText
+                : issuesButton.countText
             // The most severe new issue's glyph, from the one source the seek
             // bar's ends-early mark and Recent Issues take theirs from; a
             // warning's in the text colour, as the words beside it, so the
@@ -1136,7 +1163,7 @@ ToolBar {
                 ? root.uiPalette.text
                 : root.uiPalette.textSecondary
             Accessible.name: I18n.i18nc("@action:button %1 is the issue count", "%1: show recent issues",
-                issuesButton.text)
+                issuesButton.namesEndsEarly ? issuesButton.endsEarlyName : issuesButton.text)
             // The status bar's only word on an issue it has not shown yet,
             // after the count where the button names the issue instead.
             Accessible.description: !root.hasUnseenError ? ""
@@ -1145,11 +1172,15 @@ ToolBar {
                         + "\"1 new issue\"; %2 describes the issue", "%1. %2",
                         issuesButton.countText, ErrorUtils.describe(root.errorController.latest))
                     : ErrorUtils.describe(root.errorController.latest)
-            // Keyboard focus shows the same tooltip as hover.
+            // Keyboard focus shows the same tooltip as hover. Where the bar
+            // names the early end without its time, the time first, as
+            // accessibility hears it.
             StatusToolTip {
                 objectName: "statusBarErrorsToolTip"
                 owner: issuesButton
-                message: I18n.i18nc("@info:tooltip", "Show Recent Issues")
+                message: issuesButton.namesEndsEarly && issuesButton.text !== issuesButton.endsEarlyName
+                    ? issuesButton.endsEarlyName + "\n" + I18n.i18nc("@info:tooltip", "Show Recent Issues")
+                    : I18n.i18nc("@info:tooltip", "Show Recent Issues")
                 visible: (issuesButton.hovered || issuesButton.visualFocus) && !root.issuesOpen
             }
             onClicked: root.errorController.historyRequested()
