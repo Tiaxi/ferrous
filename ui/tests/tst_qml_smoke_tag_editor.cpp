@@ -2402,7 +2402,7 @@ void checkRenamePreviewOpensAsTallAsItsList(TagEditorWindow &fixture, QObject *p
 // Rename Files opens as wide as its widest line: a file's old name, arrow
 // and new name in their columns, with the list's gutter, a sentence of the
 // summary, or the buttons, within its
-// minimum and 42 grid units scaled with the font, and no wider than Edit
+// minimum and 50 grid units scaled with the font, and no wider than Edit
 // Tags less an inset on either side, where longer names wrap in their
 // columns; each time it opens, so long names widen it and short ones bring
 // it back (a fixed 756 px held 390 px of lines at 10 pt, and 1814 px at
@@ -2445,11 +2445,12 @@ void checkRenamePreviewOpensAsWideAsItsLines(TagEditorWindow &fixture, QObject *
     const qreal gridUnit = QQmlExpression(qmlContext(previewDialog), previewDialog,
                                           QStringLiteral("Kirigami.Units.gridUnit")).evaluate().toReal();
     QVERIFY(gridUnit > 0);
-    // 42 grid units scaled with the font, and Edit Tags' width less a
+    // 50 grid units scaled with the font, and Edit Tags' width less a
     // 24 px inset on either side, scaled with the font too.
     const qreal parentInset = std::max(qreal(24), qreal(std::round(24 * fontScale)));
     QCOMPARE(previewDialog->property("parentInset").toReal(), parentInset);
-    const qreal limit = std::min(std::max(42 * gridUnit, qreal(std::round(42 * gridUnit * fontScale))),
+    QCOMPARE(previewDialog->property("widthLimitGridUnits").toInt(), 50);
+    const qreal limit = std::min(std::max(50 * gridUnit, qreal(std::round(50 * gridUnit * fontScale))),
                                  fixture.tags()->width() - 2 * parentInset);
     QCOMPARE(previewDialog->property("maximumDefaultWidth").toReal(), limit);
     const qreal gutter = previewDialog->property("listGutter").toReal();

@@ -928,6 +928,8 @@ private slots:
     void editTagsWordsItsWarningsAlike();
     void renameFilesOpensNoWiderThanEditTags_data();
     void renameFilesOpensNoWiderThanEditTags();
+    void renameFilesKeepsABatchsRowsApart_data();
+    void renameFilesKeepsABatchsRowsApart();
     void autoNumberGroupsStandApartAtAnyFont_data();
     void autoNumberGroupsStandApartAtAnyFont();
     void autoNumberTotalsSayWhichTheyWrite();
@@ -11529,6 +11531,85 @@ void UiDialogsTest::editTagsWordsItsWarningsAlike() {
              QStringLiteral("The new names couldn’t be worked out: no such folder"));
 }
 
+void UiDialogsTest::renameFilesKeepsABatchsRowsApart_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// Rename Files over a twelve-file batch, five of which keep their names:
+// at 10 pt the longest old name is on one line beside the longest new one
+// (at a 42 grid unit limit the window opened 707 px wide and wrapped the
+// first row's name, the one ragged row); at any font the rows are 4 px
+// apart, scaled with the font, so a wrapped pair's last line is set apart
+// from the next pair (at 24 pt the fixed 4 px was no more than the lines'
+// own leading).
+void UiDialogsTest::renameFilesKeepsABatchsRowsApart() {
+    QFETCH(qreal, pointSize);
+    const ScopedNotoSans font(pointSize);
+    DialogsWindow main(1600, 1000);
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QQuickWindow *tags = openTagEditor(main, tagRows(4));
+    QVERIFY(tags != nullptr);
+    tags->resize(1600, tags->height());
+    QTRY_COMPARE(tags->width(), 1600);
+    QObject *preview = object(main.window, QStringLiteral("renamePreviewDialog"));
+    QVERIFY(preview != nullptr);
+    QVariantList rows;
+    for (qsizetype i = 0; i < retitledBatch().size(); ++i) {
+        const QString oldName = retitledBatch().at(i).first;
+        QString newName = QStringLiteral("%1 - %2.flac").arg(i + 1, 2, 10, QLatin1Char('0'))
+                              .arg(retitledBatch().at(i).second);
+        newName.replace(QStringLiteral(" / "), QStringLiteral(" "));
+        const bool kept = newName == oldName || i % 4 == 2;
+        rows << QVariantMap{{QStringLiteral("oldName"), oldName},
+                            {QStringLiteral("newName"), kept ? oldName : newName},
+                            {QStringLiteral("ok"), true},
+                            {QStringLiteral("unchanged"), kept}};
+    }
+    QVERIFY(preview->setProperty("rows", rows));
+    QVERIFY(QMetaObject::invokeMethod(preview, "open"));
+    QVERIFY(waitForDialogWindow(preview));
+    QQuickWindow *renames = windowOf(preview);
+    QQuickItem *list = visibleNamed(renames, QStringLiteral("renamePreviewList"));
+    QVERIFY(list != nullptr);
+    QTRY_COMPARE(list->property("count").toInt(), int(rows.size()));
+    QTRY_VERIFY(!layoutPendingUnder(list));
+    const qreal spacing = evaluate(preview, QStringLiteral("uiPalette.scaledSize(4)")).toReal();
+    QCOMPARE(list->property("spacing").toReal(), spacing);
+    QCOMPARE(spacing, std::max(4.0, std::round(4 * std::max(1.0, pointSize / 10))));
+    QList<QQuickItem *> shown = itemsNamed(list, QStringLiteral("renamePreviewFileRow"));
+    shown.erase(std::remove_if(shown.begin(), shown.end(), [&](QQuickItem *row) {
+                    return !row->isVisible() || sceneRect(row).top() >= sceneRect(list).bottom();
+                }),
+                shown.end());
+    std::sort(shown.begin(), shown.end(),
+              [](QQuickItem *a, QQuickItem *b) { return sceneRect(a).top() < sceneRect(b).top(); });
+    QVERIFY(shown.size() > 2);
+    const QString where = QStringLiteral("Rename Files %1 px wide").arg(renames->width());
+    // Each row's lines, the next row's spacing below the last of them.
+    for (qsizetype i = 1; i < shown.size(); ++i) {
+        QQuickItem *before = shown.at(i - 1);
+        qreal bottom = sceneRect(before).bottom();
+        for (const QString &part : {QStringLiteral("renamePreviewOldName"), QStringLiteral("renamePreviewNewName")}) {
+            bottom = std::max(bottom, sceneRect(itemNamed(before, part)).bottom());
+        }
+        QVERIFY2(sceneRect(shown.at(i)).top() - bottom >= spacing - 0.5,
+                 qPrintable(where + describeItem(before) + describeItem(shown.at(i))));
+    }
+    if (pointSize <= 10) {
+        // The first row, the longest old name, on one line, whole.
+        QQuickItem *first = itemNamed(shown.first(), QStringLiteral("renamePreviewOldName"));
+        QVERIFY(first != nullptr);
+        QCOMPARE(first->property("text").toString(), retitledBatch().at(0).first);
+        QVERIFY2(first->property("lineCount").toInt() == 1, qPrintable(where + describeItem(first)));
+        QVERIFY(renames->width() <= preview->property("maximumDefaultWidth").toReal() + 0.5);
+    }
+    QVERIFY(QMetaObject::invokeMethod(preview, "dismiss"));
+    QTRY_VERIFY(!preview->property("visible").toBool());
+    QVERIFY(closeTagEditor(main));
+}
+
 void UiDialogsTest::renameFilesOpensNoWiderThanEditTags_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::addColumn<int>("editorWidth");
@@ -11568,8 +11649,9 @@ void UiDialogsTest::renameFilesOpensNoWiderThanEditTags() {
     QVERIFY(preview->setProperty("rows", rows));
     const qreal inset = evaluate(preview, QStringLiteral("uiPalette.scaledSize(24)")).toReal();
     // Its limit, once Edit Tags' resize has reached it: Edit Tags less the
-    // insets, within 42 grid units scaled with the font.
-    const qreal fontLimit = evaluate(preview, QStringLiteral("uiPalette.scaledSize(Kirigami.Units.gridUnit * 42)")).toReal();
+    // insets, within 50 grid units scaled with the font.
+    QCOMPARE(preview->property("widthLimitGridUnits").toInt(), 50);
+    const qreal fontLimit = evaluate(preview, QStringLiteral("uiPalette.scaledSize(Kirigami.Units.gridUnit * 50)")).toReal();
     QVERIFY(editorWidth - 2 * inset < fontLimit);
     QTRY_COMPARE(preview->property("maximumDefaultWidth").toReal(), editorWidth - 2 * inset);
     QVERIFY(QMetaObject::invokeMethod(preview, "open"));
