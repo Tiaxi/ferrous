@@ -7220,15 +7220,29 @@ void UiMotionTest::albumArtViewerFadesWithItsArt() {
 
     if (opening) {
         FrameSampler connection = sampleFade(false);
-        QVERIFY(QMetaObject::invokeMethod(viewer, "openAlbumArtViewer"));
-        QTRY_VERIFY(popupItem->isVisible());
-        // Halfway, the art is there, at the viewer's opacity.
-        QTRY_VERIFY(drawnOpacity(popupItem) > 0.2 && drawnOpacity(popupItem) < 0.8);
-        QVERIFY2(apart(false).isEmpty(), qPrintable(apart(false)));
-        QVERIFY(drawnOpacity(image) > 0.2);
-        QTRY_VERIFY(popup->property("opened").toBool() && drawnOpacity(popupItem) == 1.0);
+        // Every step of the fade, on the test's time: it opens over 150 ms
+        // that ease out, which leave it between 0.2 and 0.8 for some 50 ms,
+        // and a poll on real time steps over that on a slow machine. Each
+        // step is drawn, as the window would draw it.
+        int halfway = 0;
+        {
+            SteppedAnimationDriver driver;
+            QSignalSpy swapped(window, &QQuickWindow::frameSwapped);
+            QVERIFY(QMetaObject::invokeMethod(viewer, "openAlbumArtViewer"));
+            for (int ms = 0; !(popup->property("opened").toBool() && drawnOpacity(popupItem) == 1.0); ms += 16) {
+                QVERIFY2(ms < 2000, qPrintable(QString::number(drawnOpacity(popupItem))));
+                static_cast<void>(driver.step(16));
+                window->update();
+                QVERIFY(swapped.wait(2000));
+                QVERIFY2(apart(false).isEmpty(), qPrintable(apart(false)));
+                // Halfway, the art is there, at the viewer's opacity.
+                const double shown = drawnOpacity(popupItem);
+                halfway += shown > 0.2 && shown < 0.8 && drawnOpacity(image) > 0.2;
+            }
+        }
         connection.stop();
         QVERIFY2(failure.isEmpty(), qPrintable(failure));
+        QVERIFY(halfway > 0);
         QVERIFY2(fadingFrames >= 3, qPrintable(QString::number(fadingFrames)));
         units->setLongDuration(0);
         QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
