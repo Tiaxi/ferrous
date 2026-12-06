@@ -1890,18 +1890,36 @@ ApplicationWindow {
         Rectangle {
             id: seam
             objectName: "seamHandle"
-            // How far across the pointer finds it.
+            // How far across the pointer finds it: as wide as a queue
+            // column's divider, less a pixel to centre it on the seam.
             readonly property int grab: windowLayoutController.panesLocked
                 ? 0
-                : Kirigami.Units.smallSpacing * 2 - 1
+                : Kirigami.Units.largeSpacing - 1
             implicitWidth: 1
             implicitHeight: 1
             color: seam.SplitHandle.pressed ? root.uiPalette.focusRing : root.uiPalette.seam
-            containmentMask: Item {
-                x: seam.width > seam.height ? 0 : (seam.width - width) / 2
-                y: seam.width > seam.height ? (seam.height - height) / 2 : 0
-                width: seam.width > seam.height ? seam.width : seam.grab
-                height: seam.width > seam.height ? seam.grab : seam.height
+            containmentMask: grabZone
+
+            // The grab, centred on the seam, with the split's resize cursor.
+            // Wherever the pointer is outside an item and its children lie
+            // inside it, Qt passes over the item before it asks its mask. A
+            // mask alone left the seam so: a press across the grab took the
+            // handle (the split view asks the mask), but the resize cursor
+            // showed only on the seam and the pixel beside it (#985). As a
+            // child with a cursor that reaches outside the seam, the grab
+            // has Qt ask the mask. It takes no buttons and no hover: presses
+            // go to the handle, and the panes under it keep their hover.
+            MouseArea {
+                id: grabZone
+                readonly property bool across: seam.width > seam.height
+                x: grabZone.across ? 0 : (seam.width - width) / 2
+                y: grabZone.across ? (seam.height - height) / 2 : 0
+                width: grabZone.across ? seam.width : seam.grab
+                height: grabZone.across ? seam.grab : seam.height
+                enabled: seam.grab > 0
+                acceptedButtons: Qt.NoButton
+                hoverEnabled: false
+                cursorShape: grabZone.across ? Qt.SplitVCursor : Qt.SplitHCursor
             }
         }
     }

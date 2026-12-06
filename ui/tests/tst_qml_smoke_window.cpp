@@ -59,6 +59,7 @@ private slots:
     void loadsExtractedQmlSlicesWithFallbackProps();
     void splitsFitTheSmallestWindowAndKeepTheirDraggedShares();
     void lockedPanesKeepTheirSeamsFromDragging();
+    void splitHandlesTakeThePointerAcrossTheirGrab();
     void windowLayoutSurvivesARestart();
     void aWindowSavedOffTheScreensOpensOnOne();
     void unmuteShowsTheVolumeAtOnce();
@@ -647,6 +648,41 @@ void dragSplitHandleBetween(QQuickWindow *window, QQuickItem *item, QQuickItem *
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, at);
 }
 
+// The scene points across a line at `line`, `reach` pixels either side,
+// along `orientation`'s axis, at `across` on the other axis.
+QList<QPoint> pointsAcross(int line, int across, int reach, Qt::Orientation orientation) {
+    QList<QPoint> points;
+    for (int offset = -reach; offset <= reach; ++offset) {
+        points.append(orientation == Qt::Horizontal ? QPoint(line + offset, across)
+                                                    : QPoint(across, line + offset));
+    }
+    return points;
+}
+
+// How many of `points` show the cursor `shape` as the pointer comes to
+// each from `away`.
+int cursorPoints(QQuickWindow *window, const QList<QPoint> &points, const QPoint &away, Qt::CursorShape shape) {
+    int count = 0;
+    for (const QPoint &point : points) {
+        QTest::mouseMove(window, away);
+        QTest::mouseMove(window, point);
+        count += window->cursor().shape() == shape ? 1 : 0;
+    }
+    return count;
+}
+
+// Presses at `at` and drags by `delta` along `orientation`'s axis.
+void dragFrom(QQuickWindow *window, QPoint at, Qt::Orientation orientation, int delta) {
+    const QPoint step = orientation == Qt::Horizontal ? QPoint(delta / 5, 0) : QPoint(0, delta / 5);
+    QTest::mouseMove(window, at);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, at);
+    for (int i = 0; i < 5; ++i) {
+        at += step;
+        QTest::mouseMove(window, at);
+    }
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, at);
+}
+
 // The main window's splits: the sidebar beside the right split, which
 // holds the queue over the visualization.
 struct MainSplits {
@@ -937,6 +973,103 @@ void WindowSmokeTest::lockedPanesKeepTheirSeamsFromDragging() {
     QCOMPARE(splits.sidebarHandleCursor(window), Qt::SplitHCursor);
     QCOMPARE(splits.queueHandleCursor(window), Qt::SplitVCursor);
     QVERIFY(splits.drag(window, 100, -50));
+    QVERIFY(finishIncubation(engine));
+}
+
+
+// Each split handle takes the pointer across its grab, a few pixels either
+// side of its 1 px seam and about as wide as a queue column's divider: the
+// resize cursor shows over all of it, and a press anywhere in it drags the
+// split. Its cursor showed only on the seam and the pixel beside it, as Qt
+// passed over the handle outside its 1 px before it asked its mask (#985).
+// Locked, no pixel of it shows the cursor or drags. Run at 1.5x too.
+void WindowSmokeTest::splitHandlesTakeThePointerAcrossTheirGrab() {
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadMainWindowShown(engine, libraryModel);
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    const MainSplits splits(window);
+    QObject *lock = window->findChild<QObject *>(QStringLiteral("lockPanesAction"));
+    QVERIFY(splits.found() && lock != nullptr);
+    window->resize(1400, 860);
+    QTRY_COMPARE(window->size(), QSize(1400, 860));
+    QTRY_COMPARE(splits.main->width(), 1400.0);
+    QTRY_VERIFY(splits.laidOut());
+
+    // The divider before the queue's Album column, across the header.
+    QQuickItem *divider = shownItemNamed(window->contentItem(), QStringLiteral("queueColumnHandle_album"));
+    QVERIFY(divider != nullptr);
+    const QRectF dividerRect = divider->mapRectToScene(QRectF(0, 0, divider->width(), divider->height()));
+    const int dividerZone = cursorPoints(
+        window,
+        pointsAcross(qRound(dividerRect.center().x()), qRound(dividerRect.center().y()), 12, Qt::Horizontal),
+        dividerRect.center().toPoint() + QPoint(0, 200), Qt::SplitHCursor);
+
+    // The seam's grab reaches this far either side of it: as wide as the
+    // divider, give or take the pixel that centres it on the seam.
+    const int reach = 3;
+    QVERIFY2(std::abs(2 * reach + 1 - dividerZone) <= 1, qPrintable(QString::number(dividerZone)));
+
+    struct Split {
+        QQuickItem *before;
+        Qt::Orientation orientation;
+        // The seam's pixel, a scene coordinate, and a point along it.
+        int line;
+        int along;
+        bool horizontal() const { return orientation == Qt::Horizontal; }
+        qreal size() const { return horizontal() ? before->width() : before->height(); }
+        Qt::CursorShape cursor() const { return horizontal() ? Qt::SplitHCursor : Qt::SplitVCursor; }
+        QPoint at(int offset) const {
+            return horizontal() ? QPoint(line + offset, along) : QPoint(along, line + offset);
+        }
+        QList<QPoint> across(int reach) const { return pointsAcross(line, along, reach, orientation); }
+    };
+    const QPointF sidebarEnd = splits.sidebar->mapToScene(QPointF(splits.sidebar->width(), 0));
+    const QPointF queueEnd = splits.queue->mapToScene(QPointF(0, splits.queue->height()));
+    const QRectF visualization = splits.visualization->mapRectToScene(
+        QRectF(0, 0, splits.visualization->width(), splits.visualization->height()));
+    const QList<Split> all{
+        {splits.sidebar, Qt::Horizontal, qRound(sidebarEnd.x()), qRound(visualization.center().y())},
+        {splits.queue, Qt::Vertical, qRound(queueEnd.y()), qRound(visualization.center().x())},
+    };
+    for (const Split &split : all) {
+        // The cursor over the seam and `reach` pixels either side, and not
+        // beyond.
+        QCOMPARE(cursorPoints(window, split.across(reach), split.at(-60), split.cursor()), 2 * reach + 1);
+        QCOMPARE(cursorPoints(window, {split.at(-reach - 2), split.at(reach + 2)}, split.at(-60),
+                              split.cursor()),
+                 0);
+        // A press at either edge of the grab drags the split.
+        for (const int offset : {-reach, reach}) {
+            const qreal before = split.size();
+            const int delta = split.horizontal() ? 40 : -40;
+            dragFrom(window, split.at(offset), split.orientation, delta);
+            QTRY_VERIFY2(std::abs(split.size() - (before + delta)) < 1.5,
+                         qPrintable(QStringLiteral("offset %1: %2 to %3")
+                                        .arg(offset).arg(before).arg(split.size())));
+            dragFrom(window, split.at(offset + delta), split.orientation, -delta);
+            QTRY_VERIFY(std::abs(split.size() - before) < 1.5);
+        }
+    }
+
+    // Locked, not a pixel of either grab.
+    QVERIFY(QMetaObject::invokeMethod(lock, "trigger"));
+    QVERIFY(lock->property("checked").toBool());
+    for (const Split &split : all) {
+        QCOMPARE(cursorPoints(window, split.across(reach + 2), split.at(-60), split.cursor()), 0);
+        const qreal before = split.size();
+        for (const int offset : {-reach, 0, reach}) {
+            dragFrom(window, split.at(offset), split.orientation, split.horizontal() ? 40 : -40);
+        }
+        QTest::qWait(50);
+        QCOMPARE(split.size(), before);
+    }
+    // Unlocked again, the whole grab.
+    QVERIFY(QMetaObject::invokeMethod(lock, "trigger"));
+    QVERIFY(!lock->property("checked").toBool());
+    for (const Split &split : all) {
+        QCOMPARE(cursorPoints(window, split.across(reach), split.at(-60), split.cursor()), 2 * reach + 1);
+    }
     QVERIFY(finishIncubation(engine));
 }
 
