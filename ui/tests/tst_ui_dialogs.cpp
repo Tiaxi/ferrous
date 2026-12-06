@@ -815,6 +815,10 @@ private slots:
     void quitFailureSetsEachSystemErrorApart_data();
     void quitFailureSetsEachSystemErrorApart();
     void quitFailureDetailsStaysQuietUntilWanted();
+    void recentIssuesClearsTheStatusBar_data();
+    void recentIssuesClearsTheStatusBar();
+    void recentIssuesHeaderAndFooterFollowTheFont_data();
+    void recentIssuesHeaderAndFooterFollowTheFont();
     void compactDialogsSpaceParagraphsWithTheFont_data();
     void compactDialogsSpaceParagraphsWithTheFont();
     void compactDialogStaysWithinASmallScreenAsItGrows();
@@ -6337,6 +6341,105 @@ void UiDialogsTest::recentIssuesLayOutTheirRows() {
     runInTurn({[&] { checkRecentIssuesIsAPopupAboveTheStatusBar(window); },
                [&] { checkRecentIssuesLinkPressShowsAtOnce(window); },
                [&] { checkRecentIssuesRowsSplitTheMessageAndOfferOneAction(window); }});
+}
+
+void UiDialogsTest::recentIssuesHeaderAndFooterFollowTheFont_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// Recent Issues' header and footer scale with the font as its text does:
+// the title, the entries' glyphs and Open Diagnostics…' glyph share one
+// inset, 12 px at 10 pt, and the footer's caption is on the entries' text;
+// how many are new stands 8 px from the title, Clear All 6 px from the
+// right edge, and the title 4 px under the header's top, all scaled (at
+// 24 pt, the unscaled gaps ran the title into "1 new", put Clear All on
+// the edge and the title on the popup's top).
+void UiDialogsTest::recentIssuesHeaderAndFooterFollowTheFont() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    DialogsWindow main;
+    QQuickWindow *window = main.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    report(window, 1, 0, kStaticPath, kEndsEarly);
+    QObject *popup = object(window, QStringLiteral("recentErrorsDialog"));
+    QVERIFY(popup != nullptr);
+    QVERIFY(openIssues(window));
+    QTRY_VERIFY(popup->property("opened").toBool());
+    const qreal fontScale = paletteOf(window)->property("fontScale").toReal();
+    const auto scaled = [&](qreal size) { return std::max(size, qreal(std::round(size * fontScale))); };
+    QQuickItem *content = visibleNamed(window, QStringLiteral("errorHistoryContent"));
+    QQuickItem *header = visibleNamed(window, QStringLiteral("errorHistoryHeader"));
+    QQuickItem *title = visibleNamed(window, QStringLiteral("errorHistoryTitle"));
+    QQuickItem *newCount = visibleNamed(window, QStringLiteral("errorHistoryNewCount"));
+    QQuickItem *clear = visibleNamed(window, QStringLiteral("errorHistoryClearButton"));
+    QQuickItem *diagnostics = visibleNamed(window, QStringLiteral("errorHistoryDiagnosticsButton"));
+    QQuickItem *row = itemsNamed(window->contentItem(), QStringLiteral("errorHistoryRow")).value(0);
+    QVERIFY(content != nullptr && header != nullptr && title != nullptr && newCount != nullptr && clear != nullptr
+            && diagnostics != nullptr && row != nullptr);
+    QTRY_VERIFY(!layoutPendingUnder(content));
+    QQuickItem *glyph = itemsNamed(row, QStringLiteral("errorHistoryGlyph")).value(0);
+    QQuickItem *heading = itemsNamed(row, QStringLiteral("errorHistoryHeading")).value(0);
+    QQuickItem *footerGlyph = itemsNamed(diagnostics, QStringLiteral("textToolButtonIcon")).value(0);
+    QQuickItem *footerCaption = itemsNamed(diagnostics, QStringLiteral("textToolButtonCaption")).value(0);
+    QVERIFY(glyph != nullptr && heading != nullptr && footerGlyph != nullptr && footerCaption != nullptr);
+    const qreal inset = scaled(12);
+    if (pointSize == 10) {
+        QCOMPARE(inset, 12.0);
+    }
+    const qreal left = sceneRect(content).left();
+    QCOMPARE(sceneRect(title).left() - left, inset);
+    QCOMPARE(sceneRect(glyph).left() - left, inset);
+    QCOMPARE(sceneRect(footerGlyph).left() - left, inset);
+    QCOMPARE(sceneRect(footerCaption).left(), sceneRect(heading).left());
+    QCOMPARE(sceneRect(content).right() - sceneRect(heading).right(), inset);
+    QCOMPARE(sceneRect(newCount).left() - sceneRect(title).right(), scaled(8));
+    QCOMPARE(sceneRect(content).right() - sceneRect(clear).right(), scaled(6));
+    QVERIFY2(sceneRect(title).top() - sceneRect(header).top() >= scaled(4) - 0.5,
+             qPrintable(QStringLiteral("title %1 in the header %2").arg(describe(title), describe(header))));
+    if (pointSize == 10) {
+        QCOMPARE(header->height(), 32.0);
+    }
+    QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+    QTRY_VERIFY(!popup->property("visible").toBool());
+}
+
+void UiDialogsTest::recentIssuesClearsTheStatusBar_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// Recent Issues stands at its edge margin above the status bar's seam,
+// whatever the bar's height: at 24 pt the bar outgrew the row's height the
+// popup's clearance was, and the popup covered its seam.
+void UiDialogsTest::recentIssuesClearsTheStatusBar() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    DialogsWindow main;
+    QQuickWindow *window = main.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    report(window, 1, 0, kStaticPath, kEndsEarly);
+    QObject *popup = object(window, QStringLiteral("recentErrorsDialog"));
+    QQuickItem *statusBar = named(window, QStringLiteral("statusBar"));
+    QQuickItem *seam = named(window, QStringLiteral("statusBarSeam"));
+    QVERIFY(popup != nullptr && statusBar != nullptr && seam != nullptr);
+    QVERIFY(openIssues(window));
+    QTRY_VERIFY(popup->property("opened").toBool());
+    const qreal margin = popup->property("edgeMargin").toReal();
+    QCOMPARE(margin, 6.0);
+    const qreal bottom = popup->property("y").toReal() + popup->property("height").toReal();
+    const QString at = QStringLiteral("popup's bottom %1, seam %2, status bar %3 high")
+                           .arg(bottom).arg(sceneRect(seam).top()).arg(statusBar->height());
+    QCOMPARE(sceneRect(seam).top(), sceneRect(statusBar).top());
+    QVERIFY2(qFuzzyCompare(bottom, sceneRect(seam).top() - margin), qPrintable(at));
+    if (pointSize > 10) {
+        // The bar is taller than a row there.
+        QVERIFY2(statusBar->height() > paletteOf(window)->property("rowHeight").toReal(), qPrintable(at));
+    }
+    QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+    QTRY_VERIFY(!popup->property("visible").toBool());
 }
 
 void UiDialogsTest::checkRecentIssuesIsAPopupAboveTheStatusBar(QQuickWindow *window) {
