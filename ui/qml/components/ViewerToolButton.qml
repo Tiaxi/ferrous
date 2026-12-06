@@ -137,12 +137,16 @@ ToolButton {
         ? root._controls.viewerIconSize : root.uiPalette.toolIconSize
     property real labelPointSize: root.uiPalette.smallPointSize
     readonly property bool _besideIcon: root.display === AbstractButton.TextBesideIcon
-    // Beside the glyph, the text starts 6 px after it and ends 8 px in.
+    // Beside the glyph, the text starts 6 px after it and ends as far in
+    // from the button's edge as the glyph starts from the other, so a
+    // divider after it stands as far from the text as from the next
+    // button's glyph (8 px in, the text stood 14 px from the issues'
+    // divider and the next glyph 10 px).
     readonly property real _glyphInset: Math.round((root.buttonSize - root.icon.width) / 2)
 
     implicitWidth: root.display === AbstractButton.TextOnly
         ? Math.max(root.buttonSize, label.implicitWidth + 2 * 6)
-        : root._besideIcon ? root._glyphInset + root.icon.width + 6 + Math.ceil(label.implicitWidth) + 8
+        : root._besideIcon ? 2 * root._glyphInset + root.icon.width + 6 + Math.ceil(label.implicitWidth)
         : root.buttonSize
     implicitHeight: root.buttonSize
     padding: 0
