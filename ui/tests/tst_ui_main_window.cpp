@@ -1059,10 +1059,12 @@ QString standInProblem(QQuickWindow *window) {
         return QStringLiteral("the 4th harmonic at %1:1 on the floor").arg(fourthRatio);
     }
     // A 1 px edge of standInEdge on each side that meets the view, none
-    // on the others, as drawn. In a dark theme the plot's muted seam violet,
-    // seen on the view but of low chroma (the library thumbnail's edge,
-    // #3b2577, read as a saturated violet fringe at this size), which the
-    // thumbnail keeps; in a light one the library tile's darker rim.
+    // on the others, as drawn. In a dark theme a muted violet, 1.45:1 or
+    // more on the view (the plot's seam, #382d50, at 1.43:1, all but
+    // vanished under the wide tile), but of low chroma (the library
+    // thumbnail's edge, #3b2577, read as a saturated violet fringe at this
+    // size), which the thumbnail keeps; in a light one the library tile's
+    // darker rim.
     const QColor edgeColour = tokenOf(window, "standInEdge");
     if (edgeColour.alpha() != 255) {
         return QStringLiteral("the edge colour is %1").arg(tokenHex(window, "standInEdge"));
@@ -1070,8 +1072,8 @@ QString standInProblem(QQuickWindow *window) {
     const QColor view = tokenOf(window, "view");
     const int edgeChroma = std::max({edgeColour.red(), edgeColour.green(), edgeColour.blue()})
         - std::min({edgeColour.red(), edgeColour.green(), edgeColour.blue()});
-    if (dark ? (hex(edgeColour) != QStringLiteral("#ff382d50") || edgeChroma > 40
-                || contrastRatio(edgeColour, view) < 1.35 || tokenHex(window, "noCoverTileEdge") != QStringLiteral("#ff3b2577"))
+    if (dark ? (hex(edgeColour) != QStringLiteral("#ff463a62") || edgeChroma > 40
+                || contrastRatio(edgeColour, view) < 1.45 || tokenHex(window, "noCoverTileEdge") != QStringLiteral("#ff3b2577"))
              : (hex(edgeColour) != QStringLiteral("#ffc9c2dc") || edgeColour != tokenOf(window, "noCoverTileEdge"))) {
         return QStringLiteral("the edge in %1, chroma %2, %3:1 on the view").arg(hex(edgeColour)).arg(edgeChroma)
             .arg(contrastRatio(edgeColour, view));
