@@ -117,6 +117,8 @@ private slots:
     void viewerToolbarIsOneVocabularyWindowedAndInTheStrip();
     void fullscreenLaneHeadsAreOnTheStripsTypeScale_data();
     void fullscreenLaneHeadsAreOnTheStripsTypeScale();
+    void fullscreenLaneHeadsKeepTheStripsButtonsAtLargeFonts_data();
+    void fullscreenLaneHeadsKeepTheStripsButtonsAtLargeFonts();
     void fullscreenPlotTextIsOnTheStripsTypeScale_data();
     void fullscreenPlotTextIsOnTheStripsTypeScale();
     void viewerStripButtonsFollowItsType_data();
@@ -8279,6 +8281,73 @@ void TransportInputSmokeTest::fullscreenLaneHeadsAreOnTheStripsTypeScale() {
     QTRY_VERIFY((head = firstHead()) != nullptr);
     QTRY_VERIFY(qAbs(labelPoints(head) - small) < 0.01);
     QTRY_COMPARE(sceneRectOf(head).left() - sceneRectOf(layer).left(), 5.0);
+}
+
+void TransportInputSmokeTest::fullscreenLaneHeadsKeepTheStripsButtonsAtLargeFonts_data() {
+    QTest::addColumn<bool>("strip");
+    QTest::newRow("whole screen") << true;
+    QTest::newRow("whole screen, no strip") << false;
+}
+
+// At 24 pt over the whole screen, the lane heads' Mute and Solo are the
+// strip's buttons' size, which stops growing at its title's line: grown
+// with the font alone, they were 61 px in plates 69 px tall beside the
+// strip's 52 px buttons; with the strip off, the head's plate is as tall as
+// the corner plate opposite it.
+void TransportInputSmokeTest::fullscreenLaneHeadsKeepTheStripsButtonsAtLargeFonts() {
+    QFETCH(bool, strip);
+    const ScopedApplicationFont font(24);
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *autoHide =
+        window->findChild<QObject *>(QStringLiteral("spectrogramFullscreenControlsAutoHide"));
+    auto *layer = window->findChild<QQuickItem *>(QStringLiteral("plotLayer"));
+    auto *spectrogramSurface = window->findChild<QQuickItem *>(QStringLiteral("mainSpectrogramSurface"));
+    QVERIFY(bridge && viewer && autoHide && layer && spectrogramSurface);
+    setPlayingTrack(bridge);
+    QVERIFY(bridge->setProperty("spectrogramViewMode", 1));
+    setChannelCount(bridge, spectrogramSurface, 2);
+    autoHide->setProperty("hideDelay", 600000);
+    bridge->setProperty("showFullscreenTitleStrip", strip);
+    bridge->setProperty("viewerFullscreenMode", 1);
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QQuickWindow *host = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
+    QVERIFY(host != nullptr);
+    QVERIFY(QTest::qWaitForWindowActive(host));
+    QTRY_COMPARE(layer->window(), host);
+    QQuickItem *stripItem = itemNamed(host->contentItem(), QStringLiteral("spectrogramFullscreenStrip"));
+    QVERIFY(stripItem != nullptr);
+    const qreal button = stripItem->property("buttonSize").toReal();
+    // The strip's cap holds at 24 pt: its buttons smaller than the font
+    // alone would make them.
+    QVERIFY2(button < std::round(22 * 2.4) + 8, qPrintable(QString::number(button)));
+    QTRY_COMPARE(visibleItemsNamed(layer, QStringLiteral("plotLaneHead")).size(), 2);
+    for (QQuickItem *head : visibleItemsNamed(layer, QStringLiteral("plotLaneHead"))) {
+        QQuickItem *mute = itemNamed(head, QStringLiteral("plotLaneMuteButton"));
+        QQuickItem *solo = itemNamed(head, QStringLiteral("plotLaneSoloButton"));
+        QVERIFY(mute != nullptr && solo != nullptr);
+        QTRY_COMPARE(mute->height(), button);
+        QCOMPARE(mute->width(), button);
+        QCOMPARE(solo->height(), button);
+        QCOMPARE(head->implicitHeight(), button + 2 * head->property("platePadding").toReal());
+    }
+    if (!strip) {
+        QQuickItem *corner = nullptr;
+        QTRY_VERIFY((corner = visibleItemNamed(host, QStringLiteral("spectrogramFullscreenCorner"))) != nullptr);
+        QQuickItem *close = visibleItemNamed(host, QStringLiteral("spectrogramFullscreenCornerCloseButton"));
+        QQuickItem *head = visibleItemsNamed(layer, QStringLiteral("plotLaneHead")).value(0);
+        QVERIFY(close != nullptr && head != nullptr);
+        QQuickItem *plate = itemNamed(head, QStringLiteral("plotLaneButtons"));
+        QVERIFY(plate != nullptr);
+        QCOMPARE(close->height(), button);
+        QTRY_COMPARE(sceneRectOf(plate).height(), sceneRectOf(corner).height());
+    }
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+    QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
 }
 
 void TransportInputSmokeTest::fullscreenPlotTextIsOnTheStripsTypeScale_data() {

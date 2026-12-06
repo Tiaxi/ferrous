@@ -142,10 +142,15 @@ Item {
     // with the default font; otherwise the design's small tool button, or
     // in a viewer over the whole screen the title strip's (ViewerStrip's
     // buttonSize, 30 px), so the heads' plates are as tall as the corner's
-    // plate opposite them (at 24 px they stood 6 px shorter, at one y).
+    // plate opposite them (at 24 px they stood 6 px shorter, at one y). As
+    // the strip's, they grow with the font only until they are as tall as
+    // its title's line (grown with the font alone, at 24 pt they were 61 px
+    // beside the strip's 52 px, in plates 69 px tall).
     readonly property real buttonSize: root.compact
         ? Math.max(16, Math.ceil(labelMetrics.height) + Math.round(root.uiPalette.fontScale)) + 4
-        : root.textScale > 1 ? root.uiPalette.scaledSize(Kirigami.Units.iconSizes.smallMedium) + 8
+        : root.textScale > 1 ? Math.max(Kirigami.Units.iconSizes.smallMedium,
+              Math.min(root.uiPalette.scaledSize(Kirigami.Units.iconSizes.smallMedium),
+                       Math.ceil(stripTitleMetrics.height) - 8)) + 8
         : root.uiPalette.toolButtonSize
     readonly property real glyphPointSize: (root.compact
         ? root.uiPalette.compactPointSize
@@ -239,6 +244,15 @@ Item {
         id: labelMetrics
         font.family: root.uiPalette.baseFont.family
         font.pointSize: root.glyphPointSize
+        font.weight: Font.DemiBold
+    }
+
+    // The title strip's title's line, on the same type scale, which caps
+    // the buttons over the whole screen as it caps the strip's.
+    FontMetrics {
+        id: stripTitleMetrics
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.basePointSize * root.textScale
         font.weight: Font.DemiBold
     }
 
