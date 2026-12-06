@@ -7630,13 +7630,23 @@ void TransportStatusTest::statusGroupsAfterTheScanKeepTheBarsRhythm() {
     QTRY_VERIFY(!slot->isVisible());
     QTRY_VERIFY2(gapIs(sceneRect(issuesGlyph).left() - sceneRect(count).right()),
                  qPrintable(QString::number(sceneRect(issuesGlyph).left() - sceneRect(count).right())));
-    // The hover and the focus ring 6 px outside the glyph and the words.
+    // The hover and the focus ring the bar's item gap outside the glyph
+    // and the words, and the glyph that gap before the words: 6 px at the
+    // default font, growing with it as the other groups' gaps do (a fixed
+    // 6 px at 24 pt pressed the plate against the words).
+    const qreal itemGap = status->property("itemGap").toReal();
+    QCOMPARE(itemGap, std::max(6.0, std::round(6 * pointSize / 10)));
     QQuickItem *issuesBackground = harness.item(QStringLiteral("statusBarErrorsBackground"));
     QVERIFY(issuesBackground != nullptr);
-    QCOMPARE(sceneRect(issuesGlyph).left() - sceneRect(issuesBackground).left(), 6.0);
-    QVERIFY2(std::abs(sceneRect(issuesBackground).right() - sceneRect(issuesLabel).right() - 6) < 1.0,
+    QCOMPARE(sceneRect(issuesGlyph).left() - sceneRect(issuesBackground).left(), itemGap);
+    QVERIFY2(std::abs(sceneRect(issuesBackground).right() - sceneRect(issuesLabel).right() - itemGap) < 1.0,
              qPrintable(describeRect(sceneRect(issuesBackground)) + QLatin1Char(' ')
                         + describeRect(sceneRect(issuesLabel))));
+    QVERIFY2(std::abs(sceneRect(issuesLabel).left() - sceneRect(issuesGlyph).right() - itemGap) < 1.0,
+             qPrintable(describeRect(sceneRect(issuesGlyph)) + QLatin1Char(' ')
+                        + describeRect(sceneRect(issuesLabel))));
+    // The plate within the bar, clear of the window's edge.
+    QVERIFY(sceneRect(issuesBackground).right() <= sceneRect(status).right() - 6.0);
 }
 
 

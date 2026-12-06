@@ -1083,15 +1083,18 @@ ToolBar {
             implicitHeight: root.barHeight - 2
             padding: 0
             // Its words a group gap after the group before them, its hover
-            // and focus ring 6 px outside them, as the engine's error's
-            // are (6 px of padding on top of the gap stood it half again
-            // the bar's group gap off the scan's count). On the right, 6 px
-            // of padding, which with the status bar's own 6 px ends its
-            // words 12 px from the window's edge, as its text starts 12 px
-            // from the left one.
+            // and focus ring the bar's item gap outside them, 6 px at the
+            // default font and more with a larger one, as the gaps inside
+            // the other groups grow (6 px of padding on top of the gap
+            // stood it half again the bar's group gap off the scan's count;
+            // a fixed 6 px at 24 pt pressed the plate's edges against the
+            // words). On the right, that gap as padding, which with the
+            // status bar's own 6 px ends its words 12 px from the window's
+            // edge at the default font, as its text starts 12 px from the
+            // left one.
             leftPadding: 0
-            leftInset: -6
-            rightPadding: 6
+            leftInset: -root.itemGap
+            rightPadding: root.itemGap
             flat: true
             focusPolicy: Qt.TabFocus
             // "1 new issue", "3 issues".
@@ -1222,7 +1225,7 @@ ToolBar {
                 Row {
                     id: issuesRow
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6
+                    spacing: root.itemGap
 
                     StatusGlyph {
                         id: issuesGlyph
