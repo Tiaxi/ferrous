@@ -2028,9 +2028,9 @@ void TransportStatusTest::seekHoverLineLeavesThePlayheadWhole_data() {
 }
 
 // The hover's line never paints over the playhead or stands beside it as a
-// second one: it is under it, and shows only with 4 px clear between it and
-// the playhead's line (2 or 3 px beside it, the two drew as one doubled
-// line). The time stays.
+// second one: it is under it, and shows only with 6 px clear between it and
+// the playhead's line, 4 px between their casings (2 or 3 px beside it, the
+// two drew as one doubled line, and so did 4 px). The time stays.
 void TransportStatusTest::seekHoverLineLeavesThePlayheadWhole() {
     QFETCH(bool, dark);
     Harness harness;
@@ -2053,7 +2053,7 @@ void TransportStatusTest::seekHoverLineLeavesThePlayheadWhole() {
 
     const QRectF head = sceneRect(playhead);
     const QRectF amber = sceneRect(line);
-    const qreal clearance = 4;
+    const qreal clearance = 6;
     const qreal ratio = harness.window->effectiveDevicePixelRatio();
     for (int x = qFloor(head.left()) - 8; x <= qCeil(head.right()) + 8; ++x) {
         QTest::mouseMove(harness.window, QPoint(x, y));
@@ -2092,9 +2092,9 @@ void TransportStatusTest::seekHoverLineStaysWithTheBoxAfterASeek_data() {
 // A click or a drag released on the bar hands the time box to the hover at
 // the pointer, and its line comes with it: as playback takes the playhead on
 // from under the resting pointer, the line shows at the pointer under the
-// box once 4 px clear of the playhead's line opens (it waited for the
+// box once 6 px clear of the playhead's line opens (it waited for the
 // pointer to move, and the box stood beside the moving playhead with no
-// line), and not before (2 or 3 px beside the playhead, the two drew as one
+// line), and not before (2 to 4 px beside the playhead, the two drew as one
 // doubled line under the box). The box never goes out.
 void TransportStatusTest::seekHoverLineStaysWithTheBoxAfterASeek() {
     QFETCH(bool, dragged);
@@ -2133,7 +2133,7 @@ void TransportStatusTest::seekHoverLineStaysWithTheBoxAfterASeek() {
             return;
         }
         const QRectF head = sceneRect(line);
-        const qreal clear = 4.0;
+        const qreal clear = 6.0;
         const bool nearHead = to.x() + 1 > head.left() - clear && to.x() < head.right() + clear;
         if (!nearHead && !hoverLine->isVisible() && disagreed.isEmpty()) {
             disagreed = QStringLiteral("no line under the box %1, the playhead %2")
