@@ -49,6 +49,10 @@ Item {
     // How much of the label shows here: less where the plot layer fades it
     // over to another place.
     property real labelLevel: 1
+    // Whether it fades with the viewer's controls, as the plate does, to
+    // show in another place at rest: its chip then needs no fill of its
+    // own as the plate fades with it.
+    property bool labelFadesWithControls: false
     property bool compact: false
     // How much larger than the window's its text is: a viewer's over the
     // whole screen, on its strip's type scale; 1 elsewhere.
@@ -157,8 +161,12 @@ Item {
         width: root.labelWidth
         height: Math.min(implicitHeight, root.laneRoom - 2)
         // Its own fill and edge give way to the shared plate's as that
-        // comes in, the plate never thinner between them.
-        backgroundLevel: buttons.visible ? 1 - buttons.opacity * buttons.opacity : 1
+        // comes in, the plate never thinner between them; not as the plate
+        // fades with the controls where the label fades with it, which
+        // drew an edge coming in behind the label as both went.
+        backgroundLevel: !buttons.visible ? 1
+            : root.labelFadesWithControls ? 1 - buttons.revealLevel * buttons.revealLevel
+            : 1 - buttons.opacity * buttons.opacity
     }
 
     Components.PlotPlate {

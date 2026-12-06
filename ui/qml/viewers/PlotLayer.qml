@@ -451,19 +451,23 @@ Item {
             // into the lane as the others' (left under a strip that was
             // gone, it was stranded 38 px down, in the state a listener sees
             // most). It cross-fades between them on the controls' level, so
-            // nothing travels or jumps as the strip shows and hides, while
-            // the strip's text is out of its place at rest (PlotLanes).
+            // nothing travels or jumps as the strip shows and hides: under
+            // the strip it fades with its head, and at rest it comes in once
+            // the strip's text is out of its place (PlotLanes).
             readonly property real underStrip: laneHead.stripShift > 0
                 ? PlotLanes.labelUnderStripLevel(root.controlsLevel) : 1
+            readonly property real atRest: laneHead.stripShift > 0
+                ? PlotLanes.labelAtRestLevel(root.controlsLevel) : 0
             labelLevel: laneHead.underStrip
+            labelFadesWithControls: laneHead.stripShift > 0
 
             Components.PlotPlate {
                 objectName: "plotLaneRestLabel"
                 x: laneHead.labelX
                 y: laneHead.labelY - laneHead.stripShift
                 width: laneHead.labelWidth
-                visible: laneHead.stripShift > 0 && laneHead.underStrip < 1
-                fadeLevel: 1 - laneHead.underStrip
+                visible: laneHead.atRest > 0
+                fadeLevel: laneHead.atRest
                 plotColors: root.plotColors
                 uiPalette: root.uiPalette
                 text: laneHead.label

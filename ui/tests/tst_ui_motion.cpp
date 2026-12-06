@@ -8187,12 +8187,17 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo_data() {
 // Over the whole screen, with the controls hidden, the first lane's label
 // is as far into its lane as the others' (it was left where the title strip
 // puts it, a hole over it). As the strip shows and hides nothing travels or
-// jumps: the label in either place holds still and the two cross-fade on
-// the controls' one level, which the label and the strip's track text take
-// in turn, as they share the top left corner: at no moment, hiding or
-// showing, do the label there and that text both show (the rest chip came
-// in under the title's first letters as both faded at once). One of the
-// label's places always shows, whole between them.
+// jumps: the label in either place holds still, and the controls fade as one
+// gesture on their one level. Under the strip the label fades with its head,
+// on that level (it stayed whole while Mute and Solo faded, its own chip's
+// edge coming in behind it, the two never more than half there together);
+// the strip's track text fades with the band, gone as the level reaches
+// 0.3 (it was gone while the band and buttons were two-thirds there); and
+// the label at rest takes the top left corner in turn from there: at no
+// moment, hiding or showing, do the label there and that text both show
+// (the rest chip came in under the title's first letters as both faded at
+// once), and the label in its two places is never more than a quarter
+// shown in both.
 void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
     QFETCH(int, plot);
     QFETCH(int, displayMode);
@@ -8269,6 +8274,7 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
         int textFading = 0;
         int crossing = 0;
         double lastBelow = shows ? 0.0 : 1.0;
+        double lastChip = 1.0;
         for (int ms = 0; ms <= 400; ms += 8) {
             const double level = autoHide->property("level").toDouble();
             const QList<QList<Drawn>> now = labels();
@@ -8287,20 +8293,47 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
             }
             const QString at = QStringLiteral("at %1 ms, level %2: %3 under the strip, %4 at rest")
                                    .arg(ms).arg(level).arg(below).arg(atRest);
-            // Between its two places the label is whole, and goes one way.
-            QVERIFY2(std::abs(below + atRest - 1.0) < 1e-5, qPrintable(at));
+            // Under the strip, the label fades with its head on the level;
+            // at rest it comes in once the level is under 0.3, and goes one
+            // way.
+            QVERIFY2(std::abs(below - level) < 1e-5, qPrintable(at));
+            QVERIFY2(std::abs(atRest - std::clamp(1.0 - level / 0.3, 0.0, 1.0)) < 1e-5, qPrintable(at));
+            QVERIFY2(std::min(below, atRest) <= 0.25, qPrintable(at));
             QVERIFY2(shows ? below >= lastBelow - 1e-5 : below <= lastBelow + 1e-5, qPrintable(at));
             lastBelow = below;
-            if (level <= 0.0 || level >= 1.0) {
-                QVERIFY2(std::abs(below - level) < 1e-5, qPrintable(at));
-            }
-            // The track's text as drawn: never with the label on its pixels.
+            // The track's text as drawn, with the band's fade: in a line
+            // from whole to none at 0.3, and never with the label on its
+            // pixels.
             const double text = drawnOpacity(title);
+            QVERIFY2(std::abs(text - std::max(0.0, (level - 0.3) / 0.7)) < 1e-5,
+                     qPrintable(QStringLiteral("%1, the strip's text at %2").arg(at).arg(text)));
             QVERIFY2(text <= 1e-6 || atRest <= 1e-6,
                      qPrintable(QStringLiteral("%1, the strip's text at %2 with it").arg(at).arg(text)));
-            if (level >= 1.0) {
-                QVERIFY2(std::abs(text - 1.0) < 1e-5, qPrintable(at));
+            // The label's own chip under the strip, its fill and edge, never
+            // comes in as the head fades.
+            double chip = 0.0;
+            for (QQuickItem *plate : itemsNamed(layer, QStringLiteral("plotLaneLabel"))) {
+                QQuickItem *label = itemNamed(plate, QStringLiteral("plotPlateLabel"));
+                if (label == nullptr || plate->mapToItem(layer, QPointF(0, 0)).y() >= layer->height() / channels) {
+                    continue;
+                }
+                QVariant laneTop;
+                QVERIFY(QMetaObject::invokeMethod(layer, "laneTop", Q_RETURN_ARG(QVariant, laneTop),
+                                                  Q_ARG(QVariant, 0)));
+                if (std::abs(label->mapToItem(layer, QPointF(0, 0)).y() - laneTop.toDouble() - underStrip) > 0.01) {
+                    continue;
+                }
+                for (const QString &part : {QStringLiteral("plotPlateEdge"), QStringLiteral("plotPlateFill")}) {
+                    if (QQuickItem *background = itemNamed(plate, part)) {
+                        chip = std::max(chip, drawnOpacity(background));
+                    }
+                }
             }
+            if (!shows) {
+                QVERIFY2(chip <= lastChip + 1e-5,
+                         qPrintable(QStringLiteral("%1, the label's chip at %2 after %3").arg(at).arg(chip).arg(lastChip)));
+            }
+            lastChip = chip;
             textFading += text > 0.0 && text < 1.0;
             crossing += atRest > 0.0 && atRest < 1.0;
             for (int lane = 1; lane < channels; ++lane) {
@@ -8314,7 +8347,7 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
         // A fade each, not a cut: hiding, over some 80 ms or more; showing,
         // as quick as the controls come, with a step between.
         QVERIFY2(textFading >= (shows ? 3 : 10), qPrintable(QString::number(textFading)));
-        QVERIFY2(crossing >= (shows ? 2 : 10), qPrintable(QString::number(crossing)));
+        QVERIFY2(crossing >= (shows ? 1 : 5), qPrintable(QString::number(crossing)));
     }
     // With the strip turned off (#500) the label has the one place, at
     // rest, whole as the controls hide and show.
