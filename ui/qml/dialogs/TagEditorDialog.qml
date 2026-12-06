@@ -724,9 +724,19 @@ Components.DialogWindow {
         return root.pendingEditKey === key
             || (root.summaryRevision >= 0 && root.tagEditorApi.bulkFieldChanged(key))
     }
+    // The fields a column shows: its own, and in Track and Disc their
+    // totals', which have no column. Its header marks and reverts them
+    // all, as its cells show them ("of 12" changed alone marked the cells
+    // under a plain header, which could not revert it).
+    function columnFieldKeys(key) {
+        return key === "trackNo" ? ["trackNo", "totalTracks"]
+            : (key === "discNo" ? ["discNo", "totalDiscs"] : [key])
+    }
     function columnMarked(key) {
-        return root.pendingEditKey === key
-            || (root.summaryRevision >= 0 && root.tagEditorApi.fieldChanged(key))
+        return root.columnFieldKeys(key).some(function(fieldKey) {
+            return root.pendingEditKey === fieldKey
+                || (root.summaryRevision >= 0 && root.tagEditorApi.fieldChanged(fieldKey))
+        })
     }
     readonly property bool canSave: !root.tagEditorApi.loading && !root.tagEditorApi.saving
         && root.hasUnsavedChanges
@@ -1970,7 +1980,9 @@ Components.DialogWindow {
                                             ? I18n.i18nc("@action:button %1 is a tag field", "Revert %1 in Every File",
                                                 root.fieldAt(headerCell.modelData.key).label)
                                             : ""
-                                        onClicked: root.tagEditorApi.revertField(headerCell.modelData.key)
+                                        onClicked: root.columnFieldKeys(headerCell.modelData.key).forEach(function(fieldKey) {
+                                            root.tagEditorApi.revertField(fieldKey)
+                                        })
 
                                         RevertToolTip {
                                             button: columnRevert
@@ -2110,14 +2122,10 @@ Components.DialogWindow {
                                 // is cut, and grows its row alike (cut on
                                 // one line, it lost the name's end beside a
                                 // title that had made the row two lines).
-                                // The fields whose change the cell shows:
-                                // its own, and in Track and Disc their
-                                // totals', which have no column (a change of
-                                // "of 12" alone showed in no row, under a
-                                // marked header).
-                                readonly property var shownKeys: modelData.key === "trackNo"
-                                    ? ["trackNo", "totalTracks"]
-                                    : (modelData.key === "discNo" ? ["discNo", "totalDiscs"] : [modelData.key])
+                                // The fields whose change the cell shows
+                                // (a change of "of 12" alone showed in no
+                                // row).
+                                readonly property var shownKeys: root.columnFieldKeys(modelData.key)
                                 readonly property bool changed: tableCell.shownKeys.some(function(key) {
                                     return tableRow.changedFields.indexOf(key) >= 0
                                 })

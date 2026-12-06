@@ -872,6 +872,7 @@ private slots:
     void editTagsShowsTheTotalsInTheNumbersRows();
     void editTagsShowsTheNumbersAsTheirFilesHoldThem_data();
     void editTagsShowsTheNumbersAsTheirFilesHoldThem();
+    void editTagsHeaderRevertsAChangedTotal();
     void editTagsFileColumnsGiveWayBeforeTheTags();
     void editTagsColumnsHoldTheirValuesBeforeTheTableScrolls_data();
     void editTagsColumnsHoldTheirValuesBeforeTheTableScrolls();
@@ -8415,6 +8416,62 @@ void UiDialogsTest::editTagsShowsTheNumbersAsTheirFilesHoldThem() {
     QTRY_COMPARE(rowCell(0, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("7/13"));
     main.editor.setCell(0, QStringLiteral("totalTracks"), QString());
     QTRY_COMPARE(rowCell(0, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("7/12"));
+    QVERIFY(closeTagEditor(main));
+}
+
+// A change to a total alone, "of 12" to "of 13", marks Track's header as
+// its cells, and the header's Revert restores it (the header followed only
+// the number: plain over marked cells, with no Revert for the total). Disc
+// alike, typed text included.
+void UiDialogsTest::editTagsHeaderRevertsAChangedTotal() {
+    DialogsWindow main(1600, 1000);
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QJsonObject response = QJsonDocument::fromJson(tagRowsOfAnAlbum(4)).object();
+    QJsonArray rows = response.value(QStringLiteral("rows")).toArray();
+    for (int i = 0; i < rows.size(); ++i) {
+        QJsonObject row = rows.at(i).toObject();
+        row.insert(QStringLiteral("totalTracks"), QStringLiteral("12"));
+        row.insert(QStringLiteral("discNo"), QStringLiteral("1"));
+        row.insert(QStringLiteral("totalDiscs"), QStringLiteral("2"));
+        rows.replace(i, row);
+    }
+    response.insert(QStringLiteral("rows"), rows);
+    QQuickWindow *tags = openTagEditor(main, QJsonDocument(response).toJson(QJsonDocument::Compact));
+    QVERIFY(tags != nullptr);
+    const auto label = [&](const QString &key) {
+        return itemsNamed(named(tags, QStringLiteral("tagEditorColumn_") + key),
+                          QStringLiteral("tagEditorColumnLabel")).at(0);
+    };
+    const auto weight = [&](const QString &key) { return label(key)->property("font").value<QFont>().weight(); };
+    for (const auto &[number, total, changed] :
+         {std::tuple{QStringLiteral("trackNo"), QStringLiteral("totalTracks"), QStringLiteral("13")},
+          std::tuple{QStringLiteral("discNo"), QStringLiteral("totalDiscs"), QStringLiteral("3")}}) {
+        QQuickItem *revert = named(tags, QStringLiteral("tagEditorColumnRevert_") + number);
+        QVERIFY(revert != nullptr);
+        QTRY_VERIFY(!revert->isVisible());
+        QCOMPARE(weight(number), int(QFont::Normal));
+        const QString original = main.editor.m_tableModel.fieldValue(0, total);
+        main.editor.selectAllRows();
+        main.editor.applyBulkField(total, changed);
+        QTRY_VERIFY2(revert->isVisible(), qPrintable(number));
+        QCOMPARE(weight(number), int(QFont::DemiBold));
+        QTRY_VERIFY(!layoutPending(revert));
+        QTRY_COMPARE(pressTargetAt(tags, sceneRect(revert).center()), revert);
+        click(tags, revert);
+        for (int row = 0; row < 4; ++row) {
+            QTRY_COMPARE(main.editor.m_tableModel.fieldValue(row, total), original);
+        }
+        QTRY_VERIFY2(!revert->isVisible(), qPrintable(number));
+        QCOMPARE(weight(number), int(QFont::Normal));
+        QVERIFY(!main.editor.fieldChanged(total));
+    }
+    // A total being typed marks the header before it is applied.
+    QQuickItem *field = visibleNamed(tags, QStringLiteral("tagEditorField_totalTracks"));
+    QVERIFY(field != nullptr);
+    field->forceActiveFocus();
+    QTest::keyClick(tags, '9');
+    QTRY_VERIFY(named(tags, QStringLiteral("tagEditorColumnRevert_trackNo"))->isVisible());
+    QCOMPARE(weight(QStringLiteral("trackNo")), int(QFont::DemiBold));
     QVERIFY(closeTagEditor(main));
 }
 
