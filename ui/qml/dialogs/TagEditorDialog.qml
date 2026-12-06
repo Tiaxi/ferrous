@@ -415,6 +415,18 @@ Components.DialogWindow {
                     widths[i] = Math.min(widths[i], Math.max(root.columnNeed(column), view - pinned))
                 }
             })
+            // The last column shown ends at the view's edge once scrolled
+            // to, where its text keeps clear of the bar: it has that room
+            // too, as Folder, which is `cut`, has with its names (without
+            // it, Status's "Not renamed" lost its end).
+            for (let i = widths.length - 1; i >= 0; --i) {
+                if (widths[i] > 0) {
+                    if (!root.tableColumns[i].cut) {
+                        widths[i] += root.scrollBarClearance
+                    }
+                    break
+                }
+            }
         }
         // The whole pixels the rounding left go to the last column that
         // stretches, so Status ends at the table's inset.
@@ -450,6 +462,17 @@ Components.DialogWindow {
         }
         return "title"
     }
+    // The last column shown, at the view's edge once the table is scrolled
+    // to its end: its text keeps clear of the bar there too (Folder's
+    // elided name ran 6 px into the bar's lane).
+    readonly property string lastShownKey: {
+        for (let i = root.shownColumnWidths.length - 1; i >= 0; --i) {
+            if (root.shownColumnWidths[i] > 0) {
+                return root.tableColumns[i].key
+            }
+        }
+        return ""
+    }
     readonly property bool tableScrolls: root.tableContentWidth > tagEditorTable.width
     // Whether the vertical bar shows, over the rows' right end: the text at
     // the edge keeps clear of it, and the rows' selection, hover and ring
@@ -457,6 +480,8 @@ Components.DialogWindow {
     // scrolling down alone, the last column's text and the selection ran
     // under the bar).
     readonly property bool downBarShows: tagEditorDownBar.visible && tagEditorDownBar.size < 1.0
+    // The vertical bar's lane at the view's right, while it shows.
+    readonly property real rowLane: root.downBarShows ? tagEditorDownBar.width : 0
     // The rows' width: the view's, or the columns' where they are wider
     // still, when the table scrolls sideways.
     readonly property real tableContentWidth: Math.max(tagEditorTable.width,
@@ -2046,11 +2071,16 @@ Components.DialogWindow {
                     // from a 1000 px window, every row of a new title).
                     // The pinned cells are always in view, and the others
                     // only from the seam on: under the pinned ones, a
-                    // change is out of view too.
+                    // change is out of view too; and only short of the
+                    // vertical bar's lane, where the cells are cut, by the
+                    // bar's width whether it shows or not, as the rows'
+                    // height is what shows it (a change behind the bar
+                    // grew the row before any of it was in view).
                     height: {
                         let tallest = root.tableRowHeight
-                        const right = tagEditorTable.contentX - rowCells.x + tagEditorTable.width
-                        const left = tagEditorTable.contentX - rowCells.x + (root.pinsColumns ? root.pinnedWidth : 0)
+                        const right = tagEditorTable.contentX - root.tableInset + tagEditorTable.width
+                            - tagEditorDownBar.implicitWidth
+                        const left = tagEditorTable.contentX - root.tableInset + (root.pinsColumns ? root.pinnedWidth : 0)
                         for (let i = 0; i < rowCells.children.length; ++i) {
                             const cell = rowCells.children[i]
                             if (cell.height > tallest && (cell.pinned === true && root.pinsColumns || cell.x + cell.leftPadding + 1 < right
@@ -2068,15 +2098,28 @@ Components.DialogWindow {
                         : tableRow.marked ? root.modifiedText : ""
                     Accessible.selected: tableRow.selected
 
-                    Components.RowBackground {
-                        objectName: "tagEditorRowBackground"
-                        uiPalette: root.uiPalette
-                        scrollbarLane: root.downBarShows ? tagEditorDownBar.width : 0
-                        hovered: rowHover.hovered
-                        selected: tableRow.selected
-                        active: tagEditorTable.activeFocus
-                        focused: tableRow.current
-                        selectionRule: tableRow.followsASelectedRow
+                    // The row as the view shows it, from the view's left
+                    // edge to its right, where the table scrolls sideways:
+                    // on the rows' whole width, the selection and the ring
+                    // ran on under the vertical bar, and the ring's right
+                    // side, at the lane, was out of view, the ring open.
+                    Item {
+                        objectName: "tagEditorRowView"
+                        x: tagEditorTable.contentX
+                        width: tagEditorTable.width
+                        height: parent.height
+
+                        Components.RowBackground {
+                            id: rowBackground
+                            objectName: "tagEditorRowBackground"
+                            uiPalette: root.uiPalette
+                            scrollbarLane: root.rowLane
+                            hovered: rowHover.hovered
+                            selected: tableRow.selected
+                            active: tagEditorTable.activeFocus
+                            focused: tableRow.current
+                            selectionRule: tableRow.followsASelectedRow
+                        }
                     }
 
                     // The row is under the pointer wherever the pointer is
@@ -2096,219 +2139,245 @@ Components.DialogWindow {
                         }
                     }
 
-                    Row {
-                        id: rowCells
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: root.tableInset
-                        anchors.rightMargin: root.tableInset
+                    // The cells, cut inside the current row's ring, where
+                    // the view is and at the vertical bar's lane, as the
+                    // row's states are: a column the table scrolled under
+                    // the bar ran on beneath it, and over the ring's side.
+                    // On the left, the pinned cells hold the row's states
+                    // from the view's edge on; with none, the cells that
+                    // scroll are cut inside the ring there too.
+                    Item {
+                        id: rowCellsView
+                        objectName: "tagEditorRowCellsView"
+                        readonly property real ringEdge: rowBackground.ringInset + rowBackground.ringWidth
+                        readonly property real leftCut: root.pinsColumns ? 0 : rowCellsView.ringEdge
+                        x: tagEditorTable.contentX + rowCellsView.leftCut
+                        width: tagEditorTable.width - rowCellsView.leftCut
+                            - (root.rowLane > 0 ? root.rowLane + rowBackground.ringWidth : rowCellsView.ringEdge)
+                        height: parent.height
+                        clip: true
 
-                        Repeater {
-                            model: root.tableColumns
-                            delegate: Label {
-                                id: tableCell
-                                required property var modelData
-                                required property int index
-                                objectName: "tagEditorCell_" + modelData.key
-                                width: root.columnWidth(index)
-                                readonly property bool pinned: index < root.pinnedColumnCount
-                                z: tableCell.pinned ? 2 : 0
-                                transform: Translate { x: tableCell.pinned ? root.pinnedShift : 0 }
-                                // A committed change is whole: it wraps,
-                                // and the row grows by it. Its height is the
-                                // committed value's, also while another is
-                                // typed over it, which elides within that.
-                                // A file name wraps to three lines before it
-                                // is cut, and grows its row alike (cut on
-                                // one line, it lost the name's end beside a
-                                // title that had made the row two lines).
-                                // The fields whose change the cell shows
-                                // (a change of "of 12" alone showed in no
-                                // row).
-                                readonly property var shownKeys: root.columnFieldKeys(modelData.key)
-                                readonly property bool changed: tableCell.shownKeys.some(function(key) {
-                                    return tableRow.changedFields.indexOf(key) >= 0
-                                })
-                                readonly property bool wrapsName: modelData.key === "fileName"
-                                readonly property bool wraps: tableCell.changed || tableCell.wrapsName
-                                // Only a name wider than its cell can wrap.
-                                readonly property bool nameWraps: tableCell.wrapsName
-                                    && tableCell.implicitWidth > tableCell.width
-                                readonly property string committedText: root.cellText(modelData.key, tableRow)
-                                height: committedValue.item !== null && committedValue.item.lineCount > 1
-                                    ? Math.ceil(committedValue.item.contentHeight + 2 * root.cellLineInset)
-                                    : root.tableRowHeight
-                                visible: width > 0
-                                topPadding: tableCell.wraps ? root.cellLineInset : 0
-                                leftPadding: modelData.number ? root.numberLeadingRoom : Kirigami.Units.largeSpacing
-                                rightPadding: modelData.number ? root.columnRevertRoom
-                                    : Kirigami.Units.largeSpacing
-                                        + (modelData.key === root.scrollBarEdgeKey
-                                            && (root.tableScrolls || root.downBarShows)
-                                            ? root.scrollBarClearance : 0)
-                                textFormat: Text.PlainText
-                                readonly property bool typed: tableCell.shownKeys.indexOf(root.pendingEditKey) >= 0
-                                    && root.pendingEditRows[tableRow.index] === true
-                                // A number with its total, either of
-                                // them typed.
-                                text: !tableCell.typed ? tableCell.committedText
-                                    : root.cellText(modelData.key, tableCell.shownKeys.length > 1
-                                        ? root.numbersWithTypedText(tableRow, root.pendingEditKey, root.pendingEditText)
-                                        : { [modelData.key]: root.pendingEditText })
-                                font.features: modelData.number ? root.uiPalette.tabularFigures : ({})
-                                // A change is DemiBold, as its field's
-                                // label is, and a kept value regular, in
-                                // one ink: a tint would read as selected.
-                                // Track's numbers, in the tertiary ink at
-                                // rest, take the text's for a change, as
-                                // every other changed cell has it (changed
-                                // numbers stayed grey beside changed
-                                // titles).
-                                // What it wraps by is measured in its
-                                // font, so it still reads whole. A value
-                                // being typed is DemiBold too, as the
-                                // row's mark and the heading show it at
-                                // once; it elides until it is committed,
-                                // so its row keeps its height.
-                                font.weight: tableCell.changed || tableCell.typed ? Font.DemiBold : Font.Normal
-                                color: tableCell.failureCell
-                                    ? root.uiPalette.negative
-                                    : (modelData.number && !tableCell.changed && !tableCell.typed
-                                        ? root.uiPalette.textTertiaryOn(tableRow.selected, rowHover.hovered)
-                                        : root.uiPalette.text)
-                                verticalAlignment: tableCell.wraps ? Text.AlignTop : Text.AlignVCenter
-                                wrapMode: tableCell.wraps ? Text.Wrap : Text.NoWrap
-                                maximumLineCount: tableCell.wrapsName ? root.fileNameLineLimit : undefined
-                                horizontalAlignment: modelData.number ? Text.AlignRight : Text.AlignLeft
-                                // A file name keeps its start: the track
-                                // number and title, rather than an
-                                // extension that Format shows. A folder
-                                // keeps its end, where its own name ends and
-                                // the folders of a batch often differ ("CD 1"
-                                // and "CD 2"): cut at the end, each read
-                                // "ferrous-ren…", and in the middle
-                                // "ferro…batch", neither the name. The
-                                // whole of any cell is in its tooltip while
-                                // it is cut short.
-                                elide: tableCell.changed && !tableCell.typed ? Text.ElideNone
-                                    : (modelData.key === "directory" ? Text.ElideLeft : Text.ElideRight)
+                        Row {
+                            id: rowCells
+                            x: root.tableInset - rowCellsView.x
+                            width: tableRow.width - 2 * root.tableInset
 
-                                // Under the pinned cells, from the row's edge
-                                // to the seam, the row as it is drawn there,
-                                // over the cells that scroll: its fill,
-                                // selection, hover and the current row's
-                                // frame, whose far side is past the seam, so
-                                // they run on across it.
-                                Item {
-                                    visible: tableCell.index === 0 && root.pinsColumns
-                                    z: -1
-                                    x: -root.tableInset
-                                    width: root.pinnedWidth
-                                    height: tableRow.height
-                                    clip: true
+                            Repeater {
+                                model: root.tableColumns
+                                delegate: Label {
+                                    id: tableCell
+                                    required property var modelData
+                                    required property int index
+                                    objectName: "tagEditorCell_" + modelData.key
+                                    width: root.columnWidth(index)
+                                    readonly property bool pinned: index < root.pinnedColumnCount
+                                    z: tableCell.pinned ? 2 : 0
+                                    transform: Translate { x: tableCell.pinned ? root.pinnedShift : 0 }
+                                    // A committed change is whole: it wraps,
+                                    // and the row grows by it. Its height is the
+                                    // committed value's, also while another is
+                                    // typed over it, which elides within that.
+                                    // A file name wraps to three lines before it
+                                    // is cut, and grows its row alike (cut on
+                                    // one line, it lost the name's end beside a
+                                    // title that had made the row two lines).
+                                    // The fields whose change the cell shows
+                                    // (a change of "of 12" alone showed in no
+                                    // row).
+                                    readonly property var shownKeys: root.columnFieldKeys(modelData.key)
+                                    readonly property bool changed: tableCell.shownKeys.some(function(key) {
+                                        return tableRow.changedFields.indexOf(key) >= 0
+                                    })
+                                    readonly property bool wrapsName: modelData.key === "fileName"
+                                    readonly property bool wraps: tableCell.changed || tableCell.wrapsName
+                                    // Only a name wider than its cell can wrap.
+                                    readonly property bool nameWraps: tableCell.wrapsName
+                                        && tableCell.implicitWidth > tableCell.width
+                                    readonly property string committedText: root.cellText(modelData.key, tableRow)
+                                    height: committedValue.item !== null && committedValue.item.lineCount > 1
+                                        ? Math.ceil(committedValue.item.contentHeight + 2 * root.cellLineInset)
+                                        : root.tableRowHeight
+                                    visible: width > 0
+                                    topPadding: tableCell.wraps ? root.cellLineInset : 0
+                                    leftPadding: modelData.number ? root.numberLeadingRoom : Kirigami.Units.largeSpacing
+                                    rightPadding: modelData.number ? root.columnRevertRoom
+                                        : Kirigami.Units.largeSpacing
+                                            + ((modelData.key === root.scrollBarEdgeKey
+                                                    && (root.tableScrolls || root.downBarShows))
+                                                || (modelData.key === root.lastShownKey && root.tableScrolls)
+                                                ? root.scrollBarClearance : 0)
+                                    textFormat: Text.PlainText
+                                    readonly property bool typed: tableCell.shownKeys.indexOf(root.pendingEditKey) >= 0
+                                        && root.pendingEditRows[tableRow.index] === true
+                                    // A number with its total, either of
+                                    // them typed.
+                                    text: !tableCell.typed ? tableCell.committedText
+                                        : root.cellText(modelData.key, tableCell.shownKeys.length > 1
+                                            ? root.numbersWithTypedText(tableRow, root.pendingEditKey, root.pendingEditText)
+                                            : { [modelData.key]: root.pendingEditText })
+                                    font.features: modelData.number ? root.uiPalette.tabularFigures : ({})
+                                    // A change is DemiBold, as its field's
+                                    // label is, and a kept value regular, in
+                                    // one ink: a tint would read as selected.
+                                    // Track's numbers, in the tertiary ink at
+                                    // rest, take the text's for a change, as
+                                    // every other changed cell has it (changed
+                                    // numbers stayed grey beside changed
+                                    // titles).
+                                    // What it wraps by is measured in its
+                                    // font, so it still reads whole. A value
+                                    // being typed is DemiBold too, as the
+                                    // row's mark and the heading show it at
+                                    // once; it elides until it is committed,
+                                    // so its row keeps its height.
+                                    font.weight: tableCell.changed || tableCell.typed ? Font.DemiBold : Font.Normal
+                                    color: tableCell.failureCell
+                                        ? root.uiPalette.negative
+                                        : (modelData.number && !tableCell.changed && !tableCell.typed
+                                            ? root.uiPalette.textTertiaryOn(tableRow.selected, rowHover.hovered)
+                                            : root.uiPalette.text)
+                                    verticalAlignment: tableCell.wraps ? Text.AlignTop : Text.AlignVCenter
+                                    wrapMode: tableCell.wraps ? Text.Wrap : Text.NoWrap
+                                    maximumLineCount: tableCell.wrapsName ? root.fileNameLineLimit : undefined
+                                    horizontalAlignment: modelData.number ? Text.AlignRight : Text.AlignLeft
+                                    // A file name keeps its start: the track
+                                    // number and title, rather than an
+                                    // extension that Format shows. A folder
+                                    // keeps its end, where its own name ends and
+                                    // the folders of a batch often differ ("CD 1"
+                                    // and "CD 2"): cut at the end, each read
+                                    // "ferrous-ren…", and in the middle
+                                    // "ferro…batch", neither the name. The
+                                    // whole of any cell is in its tooltip while
+                                    // it is cut short.
+                                    elide: tableCell.changed && !tableCell.typed ? Text.ElideNone
+                                        : (modelData.key === "directory" ? Text.ElideLeft : Text.ElideRight)
 
+                                    // Under the pinned cells, from the row's edge
+                                    // to the seam, the row as it is drawn there,
+                                    // over the cells that scroll: its fill,
+                                    // selection, hover and the current row's
+                                    // frame, whose far side is past the seam, so
+                                    // they run on across it.
                                     Item {
-                                        width: tableRow.width
-                                        height: parent.height
+                                        visible: tableCell.index === 0 && root.pinsColumns
+                                        z: -1
+                                        x: -root.tableInset
+                                        width: root.pinnedWidth
+                                        height: tableRow.height
+                                        clip: true
 
-                                        Components.RowBackground {
-                                            objectName: "tagEditorPinnedRowBackground"
-                                            uiPalette: root.uiPalette
-                                            opaque: true
-                                            hovered: rowHover.hovered
-                                            selected: tableRow.selected
-                                            active: tagEditorTable.activeFocus
-                                            focused: tableRow.current
-                                            selectionRule: tableRow.followsASelectedRow
+                                        Item {
+                                            width: tableRow.width
+                                            height: parent.height
+
+                                            Components.RowBackground {
+                                                id: pinnedRowBackground
+                                                objectName: "tagEditorPinnedRowBackground"
+                                                uiPalette: root.uiPalette
+                                                opaque: true
+                                                hovered: rowHover.hovered
+                                                selected: tableRow.selected
+                                                active: tagEditorTable.activeFocus
+                                                focused: tableRow.current
+                                                selectionRule: tableRow.followsASelectedRow
+                                            }
+                                        }
+
+                                        // Between the current row's ring's
+                                        // sides, which run on across it (over
+                                        // them, it notched the ring).
+                                        Rectangle {
+                                            objectName: "tagEditorRowSeam"
+                                            anchors.right: parent.right
+                                            y: tableRow.current ? pinnedRowBackground.ringWidth : 0
+                                            width: 1
+                                            height: parent.height - 2 * y
+                                            color: root.uiPalette.seam
                                         }
                                     }
 
-                                    Rectangle {
-                                        objectName: "tagEditorRowSeam"
-                                        anchors.right: parent.right
-                                        width: 1
-                                        height: parent.height
-                                        color: root.uiPalette.seam
+                                    // The committed change or the file name as
+                                    // it wraps, which is how tall the cell is:
+                                    // only those cells have one.
+                                    Loader {
+                                        id: committedValue
+                                        active: tableCell.changed || tableCell.nameWraps
+                                        visible: false
+                                        sourceComponent: Label {
+                                            width: tableCell.width - tableCell.leftPadding - tableCell.rightPadding
+                                            textFormat: Text.PlainText
+                                            text: tableCell.committedText
+                                            font: tableCell.font
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: tableCell.maximumLineCount
+                                        }
                                     }
-                                }
+                                    // The # cell of a row with unsaved edits
+                                    // says what its mark means, and the Status
+                                    // cell of a row that failed, why.
+                                    readonly property bool failureCell: modelData.key === "status"
+                                        && tableRow.errorText.length > 0
+                                    readonly property string toolTipText: tableCell.failureCell ? tableRow.errorText
+                                        : tableCell.truncated
+                                            ? (modelData.key === "directory" ? tableRow.directory : tableCell.text)
+                                            : modelData.key !== "trackNo" ? ""
+                                            : tableRow.failed ? tableRow.errorText
+                                            : tableRow.marked ? root.modifiedText : ""
+                                    Accessible.description: tableCell.failureCell ? tableRow.errorText : ""
 
-                                // The committed change or the file name as
-                                // it wraps, which is how tall the cell is:
-                                // only those cells have one.
-                                Loader {
-                                    id: committedValue
-                                    active: tableCell.changed || tableCell.nameWraps
-                                    visible: false
-                                    sourceComponent: Label {
-                                        width: tableCell.width - tableCell.leftPadding - tableCell.rightPadding
-                                        textFormat: Text.PlainText
-                                        text: tableCell.committedText
-                                        font: tableCell.font
-                                        wrapMode: Text.Wrap
-                                        maximumLineCount: tableCell.maximumLineCount
+                                    HoverHandler {
+                                        id: cellHover
+                                        enabled: tableCell.toolTipText.length > 0
                                     }
-                                }
-                                // The # cell of a row with unsaved edits
-                                // says what its mark means, and the Status
-                                // cell of a row that failed, why.
-                                readonly property bool failureCell: modelData.key === "status"
-                                    && tableRow.errorText.length > 0
-                                readonly property string toolTipText: tableCell.failureCell ? tableRow.errorText
-                                    : tableCell.truncated
-                                        ? (modelData.key === "directory" ? tableRow.directory : tableCell.text)
-                                        : modelData.key !== "trackNo" ? ""
-                                        : tableRow.failed ? tableRow.errorText
-                                        : tableRow.marked ? root.modifiedText : ""
-                                Accessible.description: tableCell.failureCell ? tableRow.errorText : ""
 
-                                HoverHandler {
-                                    id: cellHover
-                                    enabled: tableCell.toolTipText.length > 0
+                                    ToolTip.visible: cellHover.hovered && tableCell.toolTipText.length > 0
+                                    ToolTip.delay: Kirigami.Units.toolTipDelay
+                                    ToolTip.text: tableCell.toolTipText
                                 }
-
-                                ToolTip.visible: cellHover.hovered && tableCell.toolTipText.length > 0
-                                ToolTip.delay: Kirigami.Units.toolTipDelay
-                                ToolTip.text: tableCell.toolTipText
                             }
                         }
-                    }
 
-                    // Unsaved edits: a dot in the # column's left padding,
-                    // which is there in every row, so the edit that brings
-                    // it moves nothing.
-                    Rectangle {
-                        objectName: "tagEditorRowModifiedMark"
-                        visible: tableRow.marked && !tableRow.failed
-                        x: root.pinnedShift + root.tableInset + Math.round((root.markSlotWidth - width) / 2)
-                        // On the first line, as the row's cells start.
-                        y: Math.round((root.tableRowHeight - height) / 2)
-                        width: root.modifiedMarkSize
-                        height: width
-                        radius: width / 2
-                        color: root.uiPalette.text
-                    }
+                        // Unsaved edits: a dot in the # column's left padding,
+                        // which is there in every row, so the edit that brings
+                        // it moves nothing. Cut with the cells: scrolled with
+                        // them, it ran over the current row's ring.
+                        Rectangle {
+                            objectName: "tagEditorRowModifiedMark"
+                            visible: tableRow.marked && !tableRow.failed
+                            x: root.pinnedShift + root.tableInset + Math.round((root.markSlotWidth - width) / 2)
+                                - rowCellsView.x
+                            // On the first line, as the row's cells start.
+                            y: Math.round((root.tableRowHeight - height) / 2)
+                            width: root.modifiedMarkSize
+                            height: width
+                            radius: width / 2
+                            color: root.uiPalette.text
+                        }
 
-                    // A failed save or rename: the error glyph in the dot's
-                    // place, beside the file name, in the negative colour,
-                    // readable on the selection too. What failed is its
-                    // cell's tooltip, as an edit's dot's is, and its
-                    // description; Status and Details… say it too.
-                    Kirigami.Icon {
-                        objectName: "tagEditorRowFailureMark"
-                        visible: tableRow.failed
-                        x: root.pinnedShift + root.tableInset + Math.round((root.markSlotWidth - width) / 2)
-                        // On the first line, as the row's cells start.
-                        y: Math.round((root.tableRowHeight - height) / 2)
-                        width: root.failureGlyphSize
-                        height: width
-                        // At its size, which grows with the font.
-                        roundToIconSize: false
-                        source: root.failureGlyph
-                        isMask: true
-                        color: tableRow.selected ? root.uiPalette.negativeSelected : root.uiPalette.negative
-                        Accessible.role: Accessible.Graphic
-                        Accessible.name: root.cellText("status", tableRow)
-                        Accessible.description: tableRow.errorText
+                        // A failed save or rename: the error glyph in the dot's
+                        // place, beside the file name, in the negative colour,
+                        // readable on the selection too. What failed is its
+                        // cell's tooltip, as an edit's dot's is, and its
+                        // description; Status and Details… say it too.
+                        Kirigami.Icon {
+                            objectName: "tagEditorRowFailureMark"
+                            visible: tableRow.failed
+                            x: root.pinnedShift + root.tableInset + Math.round((root.markSlotWidth - width) / 2)
+                                - rowCellsView.x
+                            // On the first line, as the row's cells start.
+                            y: Math.round((root.tableRowHeight - height) / 2)
+                            width: root.failureGlyphSize
+                            height: width
+                            // At its size, which grows with the font.
+                            roundToIconSize: false
+                            source: root.failureGlyph
+                            isMask: true
+                            color: tableRow.selected ? root.uiPalette.negativeSelected : root.uiPalette.negative
+                            Accessible.role: Accessible.Graphic
+                            Accessible.name: root.cellText("status", tableRow)
+                            Accessible.description: tableRow.errorText
+                        }
                     }
                 }
             }

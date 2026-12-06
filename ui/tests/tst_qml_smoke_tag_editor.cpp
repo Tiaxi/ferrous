@@ -486,11 +486,16 @@ void TagEditorSmokeTest::typedTextMarksItsChangeAtOnce() {
             for (QQuickItem *child : node->childItems()) {
                 if (child->objectName() == QStringLiteral("tagEditorRow")) {
                     const int row = child->property("index").toInt();
-                    for (QQuickItem *part : child->childItems()) {
-                        if (part->objectName() == QStringLiteral("tagEditorRowModifiedMark") && row >= 0 && row < 3) {
-                            shown[row] = part->isVisible();
+                    // With the cells, which cut it as they are.
+                    std::function<void(QQuickItem *)> find = [&](QQuickItem *in) {
+                        for (QQuickItem *part : in->childItems()) {
+                            if (part->objectName() == QStringLiteral("tagEditorRowModifiedMark") && row >= 0 && row < 3) {
+                                shown[row] = part->isVisible();
+                            }
+                            find(part);
                         }
-                    }
+                    };
+                    find(child);
                 } else {
                     visit(child);
                 }

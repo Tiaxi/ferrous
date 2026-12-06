@@ -548,10 +548,9 @@ QByteArray tagRowsOfTheBatch() {
 
 // That batch as H6 shot it, before the edit: copies of one track, each
 // with the artist, album, genre and year of an ordinary album.
-QByteArray tagRowsOfTheShotBatch() {
+QByteArray tagRowsOfTheShotBatch(const QString &directory = QStringLiteral("/fixture/ferrous-renamebatch")) {
     QJsonArray rows;
     QJsonArray paths;
-    const QString directory = QStringLiteral("/fixture/ferrous-renamebatch");
     for (const auto &[fileName, title] : retitledBatch()) {
         const QString path = directory + QLatin1Char('/') + fileName;
         paths.push_back(path);
@@ -590,6 +589,30 @@ QQuickWindow *openTagEditor(DialogsWindow &main, const QByteArray &rows) {
         return nullptr;
     }
     return windowOf(dialog);
+}
+
+// The Edit Tags row that `item`, a cell or a part of one, is in.
+QQuickItem *tagEditorRowOf(QQuickItem *item) {
+    while (item != nullptr && item->objectName() != QLatin1String("tagEditorRow")) {
+        item = item->parentItem();
+    }
+    return item;
+}
+
+// The cells of an Edit Tags row.
+QList<QQuickItem *> tagEditorCellsOf(QQuickItem *row) {
+    QList<QQuickItem *> cells;
+    const std::function<void(QQuickItem *)> visit = [&](QQuickItem *item) {
+        for (QQuickItem *child : item->childItems()) {
+            if (child->objectName().startsWith(QLatin1String("tagEditorCell_"))) {
+                cells << child;
+            } else {
+                visit(child);
+            }
+        }
+    };
+    visit(row);
+    return cells;
 }
 
 // Closes Edit Tags, edits and all, and waits until it hides.
@@ -915,6 +938,10 @@ private slots:
     void editTagsFolderShowsItsWholeName();
     void editTagsPinsWhatIdentifiesARowAsItScrolls_data();
     void editTagsPinsWhatIdentifiesARowAsItScrolls();
+    void editTagsRowsEndAtTheDownBarAsTheTableScrolls_data();
+    void editTagsRowsEndAtTheDownBarAsTheTableScrolls();
+    void editTagsRowsKeepTheirContentInsideAsTheTableScrolls_data();
+    void editTagsRowsKeepTheirContentInsideAsTheTableScrolls();
     void editTagsTitleMeetsTheEdgeUnderAWideScrollBar();
     void editTagsShowsAChangedDiscBesideTheTitles_data();
     void editTagsShowsAChangedDiscBesideTheTitles();
@@ -7970,12 +7997,9 @@ void UiDialogsTest::editTagsColumnsFitTheDefaultWindowAndFollowTheFont() {
     // the 1600 px a main window of that width gives it, the album's folder.
     const auto checkValuesWhole = [&](bool folderToo) {
         for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
-            for (QQuickItem *child : row->childItems()) {
-                for (QQuickItem *cell : child->childItems()) {
-                    if (cell->objectName().startsWith(QStringLiteral("tagEditorCell_"))
-                        && (folderToo || cell->objectName() != QStringLiteral("tagEditorCell_directory"))) {
-                        QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell) + describeColumns()));
-                    }
+            for (QQuickItem *cell : tagEditorCellsOf(row)) {
+                if (folderToo || cell->objectName() != QStringLiteral("tagEditorCell_directory")) {
+                    QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell) + describeColumns()));
                 }
             }
         }
@@ -8290,7 +8314,7 @@ void UiDialogsTest::editTagsShowsANumbersChangeInItsRows() {
         return nullptr;
     };
     const auto tertiary = [&](QQuickItem *cell) {
-        const bool selected = cell->parentItem()->parentItem()->property("selected").toBool();
+        const bool selected = tagEditorRowOf(cell)->property("selected").toBool();
         QVariant ink;
         QMetaObject::invokeMethod(palette, "textTertiaryOn", Q_RETURN_ARG(QVariant, ink), Q_ARG(QVariant, selected),
                                   Q_ARG(QVariant, false));
@@ -8549,7 +8573,7 @@ void UiDialogsTest::editTagsShowsTheTotalsInTheNumbersRows() {
     // The widest pair keeps 4 px clear of its row's mark ("10/12" met its
     // dot).
     QQuickItem *widest = rowCell(3, QStringLiteral("trackNo"));
-    QQuickItem *mark = itemNamed(widest->parentItem()->parentItem(), QStringLiteral("tagEditorRowModifiedMark"));
+    QQuickItem *mark = itemNamed(tagEditorRowOf(widest), QStringLiteral("tagEditorRowModifiedMark"));
     QVERIFY(mark != nullptr && mark->isVisible());
     const qreal textLeft = sceneRect(widest).right() - widest->property("rightPadding").toReal()
         - widest->property("contentWidth").toReal();
@@ -9105,7 +9129,7 @@ void UiDialogsTest::editTagsFileColumnsGiveWayBeforeTheTags() {
     QVERIFY2(numberRect.right() - dialog->property("columnRevertRoom").toReal() - threeDigits >= markRect.right() + 2,
              qPrintable(QStringLiteral("%1 px of digits").arg(threeDigits)));
     QCOMPARE(number->property("toolTipText").toString(), QStringLiteral("Modified"));
-    QCOMPARE(evaluate(mark->parentItem(), QStringLiteral("Accessible.description")).toString(),
+    QCOMPARE(evaluate(tagEditorRowOf(mark), QStringLiteral("Accessible.description")).toString(),
              QStringLiteral("Modified"));
     // The edit undone, the mark goes, and still nothing moves.
     editor.revertField(QStringLiteral("genre"));
@@ -9758,7 +9782,7 @@ void UiDialogsTest::editTagsGivesTheTagsRoomToTitleAndFileName() {
     const auto cellsOf = [&](const QString &key) {
         QList<QQuickItem *> cells;
         for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_") + key)) {
-            if (cell->isVisible() && cell->parentItem()->parentItem()->isVisible()) {
+            if (cell->isVisible() && tagEditorRowOf(cell)->isVisible()) {
                 cells << cell;
             }
         }
@@ -10215,7 +10239,9 @@ void UiDialogsTest::editTagsSelectedRowsKeepTheirBoundaries() {
             QQuickItem *pinnedRule = ruleOf(row, QStringLiteral("tagEditorPinnedRowBackground"));
             QVERIFY2(pinnedRule != nullptr, qPrintable(where));
             QCOMPARE(pinnedRule->isVisible(), expected && pins);
-            if (!expected || at.top() < sceneRect(table).top() + rowHeight) {
+            // Rows whose top is in view, under the header and above the
+            // sideways bar.
+            if (!expected || at.top() < sceneRect(table).top() + rowHeight || at.top() + 2 > sceneRect(table).bottom()) {
                 continue;
             }
             ++ruled;
@@ -10921,6 +10947,256 @@ void UiDialogsTest::editTagsPinsWhatIdentifiesARowAsItScrolls() {
     QVERIFY(closeTagEditor(main));
 }
 
+
+void UiDialogsTest::editTagsRowsEndAtTheDownBarAsTheTableScrolls_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<int>("width");
+    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
+    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000;
+    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
+}
+
+// Where the table scrolls sideways under its vertical bar, each row's
+// selection, hover and the current row's ring end at the bar's lane, in
+// view, the ring closed at its right side, and the cells are cut there
+// too, wherever the table is scrolled to: drawn on the rows' whole width,
+// the tint ran on under the bar, and the ring's right side, inset from the
+// lane at the rows' far end, was out of view. The seam after the pinned
+// columns passes between the ring's sides, not over them (it notched the
+// ring's top and bottom).
+void UiDialogsTest::editTagsRowsEndAtTheDownBarAsTheTableScrolls() {
+    QFETCH(qreal, pointSize);
+    QFETCH(int, width);
+    const ScopedNotoSans font(pointSize);
+    DialogsWindow main(width, 720);
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch());
+    QVERIFY(tags != nullptr);
+    // Short enough for the vertical bar, as the default window opens it at
+    // 10 pt.
+    tags->resize(width, 480);
+    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
+    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
+    QVERIFY(table != nullptr);
+    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
+    for (int i = 0; i < retitledBatch().size(); ++i) {
+        main.editor.setCell(i, QStringLiteral("title"), retitledBatch().at(i).second);
+    }
+    main.editor.notifyRowMutation();
+    main.editor.selectAllRows();
+    table->setProperty("currentIndex", 0);
+    table->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(!layoutPendingUnder(table));
+    QVERIFY2(table->property("contentWidth").toReal() > table->width() + 0.5, "the table doesn't scroll");
+    QTRY_VERIFY(dialog->property("downBarShows").toBool());
+    auto *down = qvariant_cast<QQuickItem *>(evaluate(table, QStringLiteral("ScrollBar.vertical")));
+    QVERIFY(down != nullptr && down->isVisible());
+    const bool pins = dialog->property("pinsColumns").toBool();
+    QCOMPARE(pins, width == 1600 || pointSize < 12);
+    const QColor ring = paletteOf(main.window)->property("focusRing").value<QColor>();
+    const auto rowAt = [&](int index) -> QQuickItem * {
+        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
+            if (row->isVisible() && row->property("index").toInt() == index) {
+                return row;
+            }
+        }
+        return nullptr;
+    };
+    const qreal end = table->property("contentWidth").toReal() - table->width();
+    for (const qreal scrolled : {0.0, std::round(end / 2), end}) {
+        const QString at = QStringLiteral("scrolled %1 of %2 px").arg(scrolled).arg(end);
+        table->setProperty("contentX", scrolled);
+        QTRY_VERIFY(!layoutPendingUnder(table));
+        const QRectF view = sceneRect(table);
+        // Scrolled past the new titles, the rows are one line tall and may
+        // all fit: then there is no lane, and the states end at the view's
+        // edge, the ring 1 px in from it.
+        const bool barShows = dialog->property("downBarShows").toBool();
+        const qreal lane = barShows ? sceneRect(down).left() : view.right();
+        const qreal ringEnd = barShows ? lane : lane - 1;
+        QVERIFY2(std::abs(view.right() - sceneRect(down).right()) <= 0.5, qPrintable(describeItem(down)));
+        const QImage shown = tags->grabWindow().convertToFormat(QImage::Format_RGB32);
+        const qreal scale = shown.devicePixelRatio();
+        const auto pixel = [&](qreal x, qreal y) {
+            return QColor(shown.pixel(QPoint(int(std::floor(x * scale)), int(std::floor(y * scale)))));
+        };
+        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
+            if (!row->isVisible() || sceneRect(row).bottom() <= view.top() || sceneRect(row).top() >= view.bottom()) {
+                continue;
+            }
+            const QString where = at + QStringLiteral(", row %1").arg(row->property("index").toInt());
+            QQuickItem *background = itemNamed(row, QStringLiteral("tagEditorRowBackground"));
+            QQuickItem *tint = background != nullptr ? itemNamed(background, QStringLiteral("rowBackgroundTint")) : nullptr;
+            QVERIFY2(tint != nullptr && tint->isVisible(), qPrintable(where));
+            const qreal tintEnd = tint->property("border").value<QObject *>()->property("width").toReal() > 0
+                ? ringEnd : lane;
+            QVERIFY2(sceneRect(tint).left() >= view.left() - 0.5 && std::abs(sceneRect(tint).right() - tintEnd) <= 0.5,
+                     qPrintable(where + QStringLiteral(": ") + describeItem(tint)));
+            QQuickItem *cells = itemNamed(row, QStringLiteral("tagEditorRowCellsView"));
+            QVERIFY2(cells != nullptr && cells->clip(), qPrintable(where));
+            // Inside the ring's sides, which they ran over: on the left,
+            // where no pinned cells hold the row's states, and on the right.
+            const qreal ringStroke = std::max(1.0, std::round(pointSize / 10));
+            QVERIFY2(std::abs(sceneRect(cells).left() - (view.left() + (pins ? 0 : 1 + ringStroke))) <= 0.5
+                         && std::abs(sceneRect(cells).right() - (barShows ? lane - ringStroke : lane - 1 - ringStroke))
+                                <= 0.5,
+                     qPrintable(where + QStringLiteral(": ") + describeItem(cells)));
+        }
+        // The current row's ring: closed at its right side, short of the
+        // lane, and whole across the seam.
+        QQuickItem *first = rowAt(0);
+        QVERIFY(first != nullptr && first->property("current").toBool());
+        const QRectF row = sceneRect(first);
+        if (row.top() < view.top() + dialog->property("tableRowHeight").toReal() - 0.5) {
+            continue;
+        }
+        QQuickItem *tint = itemNamed(itemNamed(first, QStringLiteral("tagEditorRowBackground")),
+                                     QStringLiteral("rowBackgroundTint"));
+        const qreal ringWidth = tint->property("border").value<QObject *>()->property("width").toReal();
+        QVERIFY(ringWidth >= 1);
+        for (const qreal y : {row.top() + row.height() / 2, row.top() + 4, row.bottom() - 4}) {
+            QVERIFY2(channelDistance(pixel(ringEnd - 1, y), ring) <= 2,
+                     qPrintable(at + QStringLiteral(": at the ring's end, y %1 is %2, not the ring's %3")
+                                   .arg(y).arg(hex(pixel(ringEnd - 1, y)), hex(ring))));
+        }
+        QVERIFY2(channelDistance(pixel(ringEnd - 1 - ringWidth, row.center().y()), ring) > 2,
+                 qPrintable(at + QStringLiteral(": the ring is wider than its stroke")));
+        if (pins) {
+            QQuickItem *seam = itemNamed(first, QStringLiteral("tagEditorRowSeam"));
+            QVERIFY(seam != nullptr && seam->isVisible());
+            const qreal seamX = sceneRect(seam).left();
+            for (const qreal y : {row.top(), row.bottom() - 1}) {
+                QVERIFY2(channelDistance(pixel(seamX, y), ring) <= 2,
+                         qPrintable(at + QStringLiteral(": the seam at y %1 is %2, not the ring's %3")
+                                        .arg(y).arg(hex(pixel(seamX, y)), hex(ring))));
+            }
+            QVERIFY2(channelDistance(pixel(seamX, row.center().y()), ring) > 2, qPrintable(at));
+        }
+    }
+    QVERIFY(closeTagEditor(main));
+}
+
+void UiDialogsTest::editTagsRowsKeepTheirContentInsideAsTheTableScrolls_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt, pinned") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// Scrolled sideways, a row keeps what it draws inside where it is cut: the
+// last column's text, a long folder's elided name, ends a cell's padding
+// short of the vertical bar's lane at the table's end (it ran 6 px into
+// it); an edit's dot, scrolled to the view's edge, stays under the current
+// row's ring (it was drawn over it); and a change whose text is behind the
+// bar's lane doesn't grow its row before any of it is in view.
+void UiDialogsTest::editTagsRowsKeepTheirContentInsideAsTheTableScrolls() {
+    QFETCH(qreal, pointSize);
+    const ScopedNotoSans font(pointSize);
+    DialogsWindow main(1000, 720);
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch(
+        QStringLiteral("/fixture/2005 - Small Hours (Deluxe Edition, Remastered with Bonus Material)")));
+    QVERIFY(tags != nullptr);
+    // At its least height, shorter than the rows, so the vertical bar shows.
+    tags->resize(1000, tags->minimumHeight());
+    QTRY_COMPARE(tags->contentItem()->width(), 1000.0);
+    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
+    QVERIFY(table != nullptr);
+    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
+    // Breeze's bar, 21 px wide; the offscreen style's is narrower.
+    auto *down = qvariant_cast<QQuickItem *>(evaluate(table, QStringLiteral("ScrollBar.vertical")));
+    QVERIFY(down != nullptr);
+    QVERIFY(down->setProperty("implicitWidth", 21.0));
+    main.editor.setCell(0, QStringLiteral("album"),
+                        QStringLiteral("Loose Ends, Gathered from the Spring Sessions and Played Again"));
+    main.editor.notifyRowMutation();
+    table->setProperty("currentIndex", 0);
+    table->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(!layoutPendingUnder(table));
+    QTRY_VERIFY(dialog->property("downBarShows").toBool());
+    const qreal end = table->property("contentWidth").toReal() - table->width();
+    QVERIFY2(end > 0, "the table doesn't scroll");
+    const bool pins = dialog->property("pinsColumns").toBool();
+    QCOMPARE(pins, pointSize < 12);
+    const auto firstRow = [&]() -> QQuickItem * {
+        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
+            if (row->isVisible() && row->property("index").toInt() == 0) {
+                return row;
+            }
+        }
+        return nullptr;
+    };
+    const auto cellOf = [&](QQuickItem *row, const QString &key) -> QQuickItem * {
+        for (QQuickItem *cell : tagEditorCellsOf(row)) {
+            if (cell->objectName() == QStringLiteral("tagEditorCell_") + key) {
+                return cell;
+            }
+        }
+        return nullptr;
+    };
+    const auto scrollTo = [&](qreal x) {
+        table->setProperty("contentX", std::clamp(x, 0.0, end));
+        QTRY_VERIFY(!layoutPendingUnder(table));
+    };
+
+    // The folder's name at the table's end.
+    scrollTo(end);
+    int folders = 0;
+    for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
+        QQuickItem *cell = row->isVisible() ? cellOf(row, QStringLiteral("directory")) : nullptr;
+        if (cell == nullptr || !cell->isVisible() || cell->width() <= 0) {
+            continue;
+        }
+        ++folders;
+        QVERIFY2(cell->property("truncated").toBool(), qPrintable(describeItem(cell)));
+        const qreal textEnd = sceneRect(cell).right() - cell->property("rightPadding").toReal();
+        QVERIFY2(textEnd <= sceneRect(down).left() - 8 + 0.5,
+                 qPrintable(QStringLiteral("text to %1, the lane from %2: ").arg(textEnd).arg(sceneRect(down).left())
+                            + describeItem(cell)));
+    }
+    QVERIFY(folders > 0);
+
+    // The album's change, its text behind the lane: the row as tall as
+    // with the change just past the view's edge (a file name in view may
+    // make it taller than a line); once in view, the change wraps and
+    // grows the row.
+    scrollTo(0);
+    QQuickItem *row = firstRow();
+    QVERIFY(row != nullptr);
+    QQuickItem *album = cellOf(row, QStringLiteral("album"));
+    QVERIFY(album != nullptr);
+    const qreal albumText = sceneRect(album).left() + album->property("leftPadding").toReal();
+    const qreal behindLane = albumText - (sceneRect(table).right() - down->implicitWidth() / 2);
+    QVERIFY2(behindLane > down->implicitWidth() && behindLane < end, qPrintable(describeItem(album)));
+    scrollTo(behindLane - down->implicitWidth());
+    QTRY_VERIFY(!layoutPendingUnder(table));
+    const qreal restHeight = row->height();
+    scrollTo(behindLane);
+    QTRY_COMPARE(row->height(), restHeight);
+    scrollTo(behindLane + 3 * down->implicitWidth());
+    QTRY_VERIFY2(row->height() > restHeight, qPrintable(describeItem(row)));
+
+    // The dot of the first row's edit on the ring's left side, where the
+    // columns aren't pinned and so scroll with the row.
+    if (!pins) {
+        scrollTo(0);
+        QQuickItem *dot = itemNamed(row, QStringLiteral("tagEditorRowModifiedMark"));
+        QVERIFY(dot != nullptr && dot->isVisible());
+        QQuickItem *tint = itemNamed(itemNamed(row, QStringLiteral("tagEditorRowBackground")),
+                                     QStringLiteral("rowBackgroundTint"));
+        const qreal ringWidth = tint->property("border").value<QObject *>()->property("width").toReal();
+        const qreal stroke = sceneRect(table).left() + 1 + ringWidth / 2;
+        const QPointF centre = sceneRect(dot).center();
+        scrollTo(centre.x() - stroke);
+        QTRY_VERIFY(std::abs(sceneRect(dot).center().x() - stroke) <= 1);
+        const QImage shown = tags->grabWindow().convertToFormat(QImage::Format_RGB32);
+        const QColor ring = paletteOf(main.window)->property("focusRing").value<QColor>();
+        const QColor drawn(shown.pixel((QPointF(stroke, sceneRect(dot).center().y()) * shown.devicePixelRatio())
+                                           .toPoint()));
+        QVERIFY2(channelDistance(drawn, ring) <= 2,
+                 qPrintable(QStringLiteral("%1, not the ring's %2").arg(hex(drawn), hex(ring))));
+    }
+    QVERIFY(closeTagEditor(main));
+}
 
 void UiDialogsTest::editTagsWrapsChangesOfOnlyTheRowsInView() {
     const ScopedNotoSans font(10);
@@ -11671,7 +11947,7 @@ void UiDialogsTest::editTagsNumberRevertFollowsItsHeader() {
         ++marks;
         const qreal dots = sceneRect(mark).right();
         QVERIFY2(sceneRect(revert).left() > dots && drawn(hash).first > dots, qPrintable(at));
-        QQuickItem *number = itemNamed(mark->parentItem(), QStringLiteral("tagEditorCell_trackNo"));
+        QQuickItem *number = itemNamed(tagEditorRowOf(mark), QStringLiteral("tagEditorCell_trackNo"));
         QVERIFY(number != nullptr);
         QCOMPARE(number->property("lineCount").toInt(), 1);
         QVERIFY2(drawn(number).first >= dots + 1, qPrintable(describeItem(number)));
@@ -12595,12 +12871,10 @@ void UiDialogsTest::checkDialogsHoldTheirContents(DialogsWindow &main) {
     QVERIFY(table->property("contentWidth").toReal() >= columnsWidth);
     QVERIFY(table->property("contentWidth").toReal() > table->width());
     for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
-        for (QQuickItem *child : row->childItems()) {
-            for (QQuickItem *cell : child->childItems()) {
-                if (cell->property("text").toString() == QStringLiteral("10")
-                    || cell->property("text").toString() == QStringLiteral("2001")) {
-                    QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell)));
-                }
+        for (QQuickItem *cell : tagEditorCellsOf(row)) {
+            if (cell->property("text").toString() == QStringLiteral("10")
+                || cell->property("text").toString() == QStringLiteral("2001")) {
+                QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell)));
             }
         }
     }
