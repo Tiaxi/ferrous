@@ -1004,9 +1004,9 @@ void checkWindowedViewerFadesInOverOneFloor(AlbumArtWindow &ui) {
 
 // The windowed viewer's corner plate: zoomed, the readout and Reset are set
 // off from the viewer's buttons by a 1 px divider in the plot plate's edge
-// colour, the buttons' 4 px after Reset and 8 px before Image Details (at 4,
-// a checked button's edge stood against the line), and 6 px of plate above
-// and below it, as on the visualization viewer's. Not zoomed, none.
+// colour, 6 px from Reset and from Image Details (4 px from one and 8 px from
+// the other, it stood off-centre), and 6 px of plate above and below it, as
+// on the visualization viewer's. Not zoomed, none.
 void checkWindowedViewerCornerSetsTheZoomOff(AlbumArtWindow &ui) {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -1023,8 +1023,8 @@ void checkWindowedViewerCornerSetsTheZoomOff(AlbumArtWindow &ui) {
     ui.surface->setProperty("zoom", 2.5);
     QTRY_VERIFY(divider->isVisible() && reset->isVisible());
     QCOMPARE(divider->width(), 1.0);
-    QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(reset).right(), 4.0);
-    QCOMPARE(sceneRectOf(info).left() - sceneRectOf(divider).right(), 8.0);
+    QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(reset).right(), 6.0);
+    QCOMPARE(sceneRectOf(info).left() - sceneRectOf(divider).right(), 6.0);
     QCOMPARE(sceneRectOf(divider).top() - sceneRectOf(controls).top(), 6.0);
     QCOMPARE(sceneRectOf(controls).bottom() - sceneRectOf(divider).bottom(), 6.0);
     QCOMPARE(colorOf(divider, "color"), colorOf(ui.plot(), "plotPlateEdge"));
@@ -5650,9 +5650,13 @@ void AlbumArtSmokeTest::albumArtStripSetsTheZoomOffAsItsPlateDoes_data() {
     QTest::newRow("whole screen") << 1;
 }
 
-// The album art viewer's toolbar is one in both presentations: zoomed, a
-// divider sets the readout and Reset off from its buttons on the plate and
-// in the strip alike (the strip had none).
+// The album art viewer's toolbar is one in both presentations, and follows
+// the visualization viewer's rule: zoomed, a divider sets the readout and
+// Reset off from its buttons on the plate and in the strip alike (the strip
+// had none), and one always sets Close off from Image Details (it followed
+// it 4 px on, where the visualization viewer divides it), each with 6 px on
+// either side of it (4 px on one side and 8 px on the other, it stood
+// off-centre).
 void AlbumArtSmokeTest::albumArtStripSetsTheZoomOffAsItsPlateDoes() {
     QFETCH(int, viewerMode);
     QTemporaryDir dir;
@@ -5670,10 +5674,19 @@ void AlbumArtSmokeTest::albumArtStripSetsTheZoomOffAsItsPlateDoes() {
     QQuickItem *reset = visibleItemNamed(host, QStringLiteral("viewerResetButton"));
     QQuickItem *info = visibleItemNamed(host, viewerMode == 1 ? QStringLiteral("albumArtFullscreenInfoButton")
                                                               : QStringLiteral("albumArtPopupInfoButton"));
-    QVERIFY(reset != nullptr && info != nullptr);
-    QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(reset).right(), 4.0);
-    QCOMPARE(sceneRectOf(info).left() - sceneRectOf(divider).right(), 8.0);
+    QQuickItem *close = visibleItemNamed(host, viewerMode == 1 ? QStringLiteral("albumArtFullscreenCloseButton")
+                                                               : QStringLiteral("albumArtPopupCloseButton"));
+    QVERIFY(reset != nullptr && info != nullptr && close != nullptr);
+    QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(reset).right(), 6.0);
+    QCOMPARE(sceneRectOf(info).left() - sceneRectOf(divider).right(), 6.0);
     ui.surface->setProperty("zoom", 1.0);
+    QTRY_VERIFY(!divider->isVisible());
+    QQuickItem *closeDivider = visibleItemNamed(host, QStringLiteral("viewerControlsCloseDivider"));
+    QVERIFY(closeDivider != nullptr);
+    QCOMPARE(closeDivider->width(), 1.0);
+    QCOMPARE(sceneRectOf(closeDivider).left() - sceneRectOf(info).right(), 6.0);
+    QCOMPARE(sceneRectOf(close).left() - sceneRectOf(closeDivider).right(), 6.0);
+    QCOMPARE(colorOf(closeDivider, "color"), colorOf(ui.plot(), "plotPlateEdge"));
     QVERIFY(ui.closeViewer(host));
 }
 

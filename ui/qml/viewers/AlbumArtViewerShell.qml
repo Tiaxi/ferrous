@@ -430,6 +430,7 @@ Item {
                 plotColors: root.uiPalette.mediaPlot
                 platePadding: albumArtPopupControls.padding
                 dividers: true
+                closeDivided: true
                 zoomLevel: root.zoomLevel
                 resetView: root.resetView
                 resetToolTip: I18n.i18nc("@info:tooltip", "Fit the Image to the Window")
@@ -623,8 +624,10 @@ Item {
                         uiBridge: root.uiBridge
                         positionText: root.positionText
                         closeButtonName: "albumArtFullscreenCloseButton"
-                        // The zoom set off, as on the plate in the window.
+                        // The zoom and Close set off, as on the plate in the
+                        // window and in the visualization viewer.
                         dividers: true
+                        closeDivided: true
                         controlsVisible: root.fullscreenControlsVisible
                         controlsLevel: root.fullscreenControlsLevel
                         available: root.stripEnabled

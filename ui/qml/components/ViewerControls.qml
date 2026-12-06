@@ -36,18 +36,18 @@ Item {
     property string closeButtonName: "viewerCloseButton"
     // The viewer's own button before Close, if it has one.
     default property alias viewerControls: viewerControlsRow.data
-    // On the windowed viewer's corner plate, the zoom is set off from the
-    // viewer's controls by a 1 px divider, the controls' 4 px after the
-    // zoom and `dividerClearance` before the viewer's own, as on the
-    // visualization viewer's.
+    // The zoom set off from the viewer's controls by a 1 px divider,
+    // `dividerGap` on either side of it, on both viewers' plates and strips.
     property bool dividers: false
-    // The viewer's own controls set off from Close by a 1 px divider,
-    // `dividerClearance` after them and the controls' 4 px before Close:
-    // the visualization viewer's mode switch in its title strip, a choice
-    // of two, beside the button that closes it. The button to Recent
-    // Issues is always set off so from Close where nothing is between
-    // them, as during an album art preview, which hides Image Details
-    // (beside Close, an error's circled cross read as a second way out).
+    // The viewer's own controls set off from Close by a 1 px divider, as
+    // the zoom is: the visualization viewer's mode switch, a choice of two,
+    // and the album art viewer's Image Details, beside the button that
+    // closes the viewer, so both viewers' rows end the same way (the album
+    // art viewer's Close followed Image Details 4 px on). The button to
+    // Recent Issues is always set off so from Close where nothing is
+    // between them, as during an album art preview, which hides Image
+    // Details (beside Close, an error's circled cross read as a second way
+    // out).
     property bool closeDivided: false
     // Close, unless the viewer has none here, as with its strip turned off.
     property bool closeShown: true
@@ -67,10 +67,11 @@ Item {
         ? (Number(root.errorController.unseenErrorCount) || 0) > 0
         : false
     readonly property real spacing: 4
-    // Between a divider and the viewer's own controls, whose chosen segment
-    // has an edge of its own: 8 px, so that edge never stands 4 px from
-    // the divider's line, and a hovered button's fill never meets it.
-    readonly property real dividerClearance: 8
+    // On either side of a divider: 6 px, so the line stands centred between
+    // the buttons it parts, and a chosen segment's edge or a hovered
+    // button's fill never comes 4 px near it (at 4 px before it and 8 px
+    // after, it stood off-centre, against Reset's and Close's hover).
+    readonly property real dividerGap: 6
     // Which items take room, whatever the auto-hide does.
     readonly property bool readoutShown: root.zoomed
     readonly property bool resetShown: root.zoomed && root.resetView !== null
@@ -137,12 +138,13 @@ Item {
     readonly property bool _zoomDivided: root.dividers && root._viewShown
     readonly property real _dividerInset: 6 - root.platePadding
     readonly property real _afterZoom: !root._viewShown ? 0
-        : root._zoomEnd + root.spacing + (root._zoomDivided ? 1 + root.dividerClearance : 0)
+        : root._zoomDivided ? root._zoomEnd + 2 * root.dividerGap + 1
+        : root._zoomEnd + root.spacing
 
     Rectangle {
         objectName: "viewerControlsDivider"
         visible: root._zoomDivided
-        x: root._zoomEnd + root.spacing
+        x: root._zoomEnd + root.dividerGap
         y: root._dividerInset
         width: 1
         height: Math.max(0, root.height - 2 * root._dividerInset)
@@ -203,7 +205,7 @@ Item {
     Rectangle {
         objectName: "viewerControlsCloseDivider"
         visible: root._closeDivided
-        x: root._beforeCloseEnd + root.dividerClearance
+        x: root._beforeCloseEnd + root.dividerGap
         y: root._dividerInset
         width: 1
         height: Math.max(0, root.height - 2 * root._dividerInset)
@@ -214,7 +216,7 @@ Item {
         id: closeButton
         objectName: root.closeButtonName
         visible: root.closeShown
-        x: root._closeDivided ? root._beforeCloseEnd + root.dividerClearance + 1 + root.spacing
+        x: root._closeDivided ? root._beforeCloseEnd + 2 * root.dividerGap + 1
             : viewerControlsRow.x + (root.viewerControlsShown ? viewerControlsRow.implicitWidth + root.spacing : 0)
         uiPalette: root.uiPalette
         plotColors: root.plotColors

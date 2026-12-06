@@ -3232,7 +3232,8 @@ void TransportInputSmokeTest::mainPaneZoomShowsAReadoutBesideTheModeSwitch() {
     QQuickItem *viewerReadout = itemNamed(controls, QStringLiteral("viewerZoomReadout"));
     QQuickItem *viewerReset = itemNamed(controls, QStringLiteral("viewerResetButton"));
     QQuickItem *viewerSwitch = itemNamed(controls, QStringLiteral("spectrogramPopupModeSwitch"));
-    QVERIFY(cornerPlate && viewerReadout && viewerReset && viewerSwitch);
+    QQuickItem *viewerClose = itemNamed(controls, QStringLiteral("spectrogramPopupCloseButton"));
+    QVERIFY(cornerPlate && viewerReadout && viewerReset && viewerSwitch && viewerClose);
     QTRY_VERIFY(viewerReadout->isVisible() && viewerReset->isVisible());
     QCOMPARE(sceneRectOf(cornerPlate), sceneRectOf(controls));
     QCOMPARE(sceneRectOf(cornerPlate).height(), plate->height());
@@ -3261,9 +3262,11 @@ void TransportInputSmokeTest::mainPaneZoomShowsAReadoutBesideTheModeSwitch() {
         QQuickItem *afterZoom = itemNamed(controls, QStringLiteral("viewerControlsDivider"));
         QQuickItem *beforeClose = itemNamed(controls, QStringLiteral("viewerControlsCloseDivider"));
         QVERIFY(afterZoom && beforeClose && afterZoom->isVisible() && beforeClose->isVisible());
-        QCOMPARE(sceneRectOf(afterZoom).left(), sceneRectOf(viewerReset).right() + 4);
-        QCOMPARE(sceneRectOf(viewerSwitch).left(), sceneRectOf(afterZoom).right() + 8);
-        QCOMPARE(sceneRectOf(beforeClose).left(), sceneRectOf(viewerSwitch).right() + 8);
+        // 6 px on either side of each divider.
+        QCOMPARE(sceneRectOf(afterZoom).left(), sceneRectOf(viewerReset).right() + 6);
+        QCOMPARE(sceneRectOf(viewerSwitch).left(), sceneRectOf(afterZoom).right() + 6);
+        QCOMPARE(sceneRectOf(beforeClose).left(), sceneRectOf(viewerSwitch).right() + 6);
+        QCOMPARE(sceneRectOf(viewerClose).left(), sceneRectOf(beforeClose).right() + 6);
         for (QQuickItem *divider : {afterZoom, beforeClose}) {
             QCOMPARE(divider->width(), 1.0);
             QCOMPARE(sceneRectOf(divider).top() - sceneRectOf(cornerPlate).top(), 6.0);
@@ -4070,14 +4073,14 @@ void TransportInputSmokeTest::fullscreenVisualizationStripHoldsTheModeSwitch() {
     QVERIFY(!itemNamed(layer, QStringLiteral("plotZoomPlate"))->isVisible());
 
     // [Spectrogram Waveform] | [Close], 8 px in from the screen's edge, on
-    // one line, the divider in the strip's edge colour, 8 px from the
-    // switch's chosen segment and 4 px from Close.
+    // one line, the divider in the strip's edge colour, 6 px from the
+    // switch's chosen segment and from Close.
     QTRY_COMPARE(sceneRectOf(close).right(), fullscreen->width() - 8.0);
     QTRY_VERIFY(spectrogramButton->isVisible() && waveformButton->isVisible() && divider->isVisible());
     QCOMPARE(sceneRectOf(waveformButton).left() - sceneRectOf(spectrogramButton).right(), 4.0);
-    QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(waveformButton).right(), 8.0);
+    QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(waveformButton).right(), 6.0);
     QCOMPARE(sceneRectOf(divider).width(), 1.0);
-    QCOMPARE(sceneRectOf(close).left() - sceneRectOf(divider).right(), 4.0);
+    QCOMPARE(sceneRectOf(close).left() - sceneRectOf(divider).right(), 6.0);
     for (QQuickItem *item : {spectrogramButton, waveformButton, divider}) {
         QCOMPARE(sceneRectOf(item).center().y(), sceneRectOf(close).center().y());
         QVERIFY(sceneRectOf(strip).contains(sceneRectOf(item)));
@@ -4235,8 +4238,8 @@ void TransportInputSmokeTest::fullscreenViewersCanKeepTheirTitleStripHidden() {
     QQuickItem *cornerClose = visibleItemNamed(fullscreen, QStringLiteral("spectrogramFullscreenCornerCloseButton"));
     QQuickItem *cornerDivider = itemNamed(corner, QStringLiteral("viewerControlsCloseDivider"));
     QVERIFY(cornerClose != nullptr && cornerDivider != nullptr && cornerDivider->isVisible());
-    QCOMPARE(sceneRectOf(cornerDivider).left(), sceneRectOf(modeSwitch).right() + 8.0);
-    QCOMPARE(sceneRectOf(cornerClose).left(), sceneRectOf(cornerDivider).right() + 4.0);
+    QCOMPARE(sceneRectOf(cornerDivider).left(), sceneRectOf(modeSwitch).right() + 6.0);
+    QCOMPARE(sceneRectOf(cornerClose).left(), sceneRectOf(cornerDivider).right() + 6.0);
     QCOMPARE(sceneRectOf(cornerClose).center().y(), sceneRectOf(modeSwitch).center().y());
     QVERIFY(sceneRectOf(corner).contains(sceneRectOf(cornerClose)));
     QVERIFY(sceneRectOf(modeSwitch).top() >= 0.0);

@@ -1436,9 +1436,9 @@ ApplicationWindow {
 
     // Nothing between the two: the divider sets Close off.
     QVERIFY(divider->isVisible());
-    QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(issues).right(), 8.0);
+    QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(issues).right(), 6.0);
     QCOMPARE(divider->width(), 1.0);
-    QCOMPARE(sceneRectOf(close).left() - sceneRectOf(divider).right(), 4.0);
+    QCOMPARE(sceneRectOf(close).left() - sceneRectOf(divider).right(), 6.0);
     QCOMPARE(controls->implicitWidth(), sceneRectOf(close).right() - sceneRectOf(controls).left());
     // The viewer's own button between them: it sets them apart, as before,
     // with no divider before Close (the plate's isn't asked for).
