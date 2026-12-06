@@ -860,6 +860,7 @@ private slots:
     void editTagsOpensAtItsFittedWidthFromANarrowWindow();
     void editTagsOpensAtTheSizeOfItsBatch_data();
     void editTagsOpensAtTheSizeOfItsBatch();
+    void editTagsShowsANumbersChangeInItsRows();
     void editTagsFileColumnsGiveWayBeforeTheTags();
     void editTagsColumnsHoldTheirValuesBeforeTheTableScrolls_data();
     void editTagsColumnsHoldTheirValuesBeforeTheTableScrolls();
@@ -8019,6 +8020,77 @@ void UiDialogsTest::editTagsOpensAtTheSizeOfItsBatch() {
     QVERIFY(!main.editor.isOpen());
     QVERIFY(!tags->isVisible());
     QVERIFY(!dialog->property("opened").toBool());
+}
+
+// A changed track number is DemiBold in the text's ink, as every changed
+// cell is: it stayed in the column's tertiary ink beside changed titles.
+// A change of the total alone ("of 12") marks the track numbers of the
+// rows it changes alike, and only those: it showed in no row, under the
+// column's marked header. A kept number stays regular and tertiary.
+void UiDialogsTest::editTagsShowsANumbersChangeInItsRows() {
+    DialogsWindow main;
+    QQuickWindow *window = main.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    TagEditorController &editor = main.editor;
+    QQuickWindow *tags = openTagEditor(main, tagRowsOfAnAlbum(4));
+    QVERIFY(tags != nullptr);
+    QObject *palette = paletteOf(window);
+    const auto rowCell = [&](int index, const QString &key) -> QQuickItem * {
+        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
+            if (row->property("index").toInt() == index) {
+                return itemNamed(row, QStringLiteral("tagEditorCell_") + key);
+            }
+        }
+        return nullptr;
+    };
+    const auto tertiary = [&](QQuickItem *cell) {
+        const bool selected = cell->parentItem()->parentItem()->property("selected").toBool();
+        QVariant ink;
+        QMetaObject::invokeMethod(palette, "textTertiaryOn", Q_RETURN_ARG(QVariant, ink), Q_ARG(QVariant, selected),
+                                  Q_ARG(QVariant, false));
+        return ink.value<QColor>();
+    };
+    const auto checkCell = [&](int index, bool marked) {
+        QQuickItem *cell = rowCell(index, QStringLiteral("trackNo"));
+        QVERIFY2(cell != nullptr, qPrintable(QString::number(index)));
+        const QString at = QStringLiteral("row %1: ").arg(index) + describeItem(cell);
+        const QColor ink = cell->property("color").value<QColor>();
+        const int weight = cell->property("font").value<QFont>().weight();
+        if (marked) {
+            QVERIFY2(hex(ink) == hex(palette->property("text").value<QColor>()), qPrintable(at + hex(ink)));
+            QVERIFY2(weight == QFont::DemiBold, qPrintable(at));
+        } else {
+            QVERIFY2(hex(ink) == hex(tertiary(cell)), qPrintable(at + hex(ink)));
+            QVERIFY2(weight == QFont::Normal, qPrintable(at));
+        }
+    };
+    QTRY_VERIFY(rowCell(3, QStringLiteral("trackNo")) != nullptr);
+    for (int index = 0; index < 4; ++index) {
+        checkCell(index, false);
+    }
+    // A new number in the second row.
+    editor.setCell(1, QStringLiteral("trackNo"), QStringLiteral("9"));
+    QTRY_COMPARE(rowCell(1, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("9"));
+    checkCell(1, true);
+    checkCell(2, false);
+    // The total alone, in the third and fourth rows: their numbers as they
+    // were, marked.
+    editor.setCell(2, QStringLiteral("totalTracks"), QStringLiteral("12"));
+    editor.setCell(3, QStringLiteral("totalTracks"), QStringLiteral("12"));
+    QTRY_VERIFY(rowCell(2, QStringLiteral("trackNo"))->property("font").value<QFont>().weight() == QFont::DemiBold);
+    QCOMPARE(rowCell(2, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("3"));
+    checkCell(0, false);
+    checkCell(1, true);
+    checkCell(2, true);
+    checkCell(3, true);
+    // Reverted, regular and tertiary again.
+    editor.revertField(QStringLiteral("totalTracks"));
+    editor.revertField(QStringLiteral("trackNo"));
+    QTRY_VERIFY(rowCell(2, QStringLiteral("trackNo"))->property("font").value<QFont>().weight() == QFont::Normal);
+    for (int index = 0; index < 4; ++index) {
+        checkCell(index, false);
+    }
+    QVERIFY(closeTagEditor(main));
 }
 
 // Auto Number is one form in reading order: the tracks' start and Write

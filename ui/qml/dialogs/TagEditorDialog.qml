@@ -1992,7 +1992,17 @@ Components.DialogWindow {
                                 // is cut, and grows its row alike (cut on
                                 // one line, it lost the name's end beside a
                                 // title that had made the row two lines).
-                                readonly property bool changed: tableRow.changedFields.indexOf(modelData.key) >= 0
+                                // The fields whose change the cell shows:
+                                // its own, and in Track and Disc their
+                                // totals', which have no column (a change of
+                                // "of 12" alone showed in no row, under a
+                                // marked header).
+                                readonly property var shownKeys: modelData.key === "trackNo"
+                                    ? ["trackNo", "totalTracks"]
+                                    : (modelData.key === "discNo" ? ["discNo", "totalDiscs"] : [modelData.key])
+                                readonly property bool changed: tableCell.shownKeys.some(function(key) {
+                                    return tableRow.changedFields.indexOf(key) >= 0
+                                })
                                 readonly property bool wrapsName: modelData.key === "fileName"
                                 readonly property bool wraps: tableCell.changed || tableCell.wrapsName
                                 // Only a name wider than its cell can wrap.
@@ -2011,15 +2021,20 @@ Components.DialogWindow {
                                             && (root.tableScrolls || root.downBarShows)
                                             ? root.scrollBarClearance : 0)
                                 textFormat: Text.PlainText
-                                readonly property bool typed: root.pendingEditKey === modelData.key
+                                readonly property bool typed: tableCell.shownKeys.indexOf(root.pendingEditKey) >= 0
                                     && root.pendingEditRows[tableRow.index] === true
-                                text: tableCell.typed
+                                text: tableCell.typed && root.pendingEditKey === modelData.key
                                     ? root.cellText(modelData.key, { [modelData.key]: root.pendingEditText })
                                     : tableCell.committedText
                                 font.features: modelData.number ? root.uiPalette.tabularFigures : ({})
                                 // A change is DemiBold, as its field's
                                 // label is, and a kept value regular, in
                                 // one ink: a tint would read as selected.
+                                // Track's numbers, in the tertiary ink at
+                                // rest, take the text's for a change, as
+                                // every other changed cell has it (changed
+                                // numbers stayed grey beside changed
+                                // titles).
                                 // What it wraps by is measured in its
                                 // font, so it still reads whole. A value
                                 // being typed is DemiBold too, as the
@@ -2029,7 +2044,7 @@ Components.DialogWindow {
                                 font.weight: tableCell.changed || tableCell.typed ? Font.DemiBold : Font.Normal
                                 color: tableCell.failureCell
                                     ? root.uiPalette.negative
-                                    : (modelData.number
+                                    : (modelData.number && !tableCell.changed && !tableCell.typed
                                         ? root.uiPalette.textTertiaryOn(tableRow.selected, rowHover.hovered)
                                         : root.uiPalette.text)
                                 verticalAlignment: tableCell.wraps ? Text.AlignTop : Text.AlignVCenter
