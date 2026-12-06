@@ -1355,7 +1355,7 @@ private slots:
     void visualizationTakesNearlyHalfTheRightColumn();
     void firstRunShowsOneMessage();
     void nothingSaysFirstRunBeforeTheLibraryLoads();
-    void tabGoesThroughTheQueueHeadersHandlesBeforeItsRows();
+    void tabGoesThroughTheQueueRowsBeforeItsHeadersHandles();
     void focusedColumnHandleShowsAFocusBarAndSaysItsKeys_data();
     void focusedColumnHandleShowsAFocusBarAndSaysItsKeys();
     void columnHandlesShowAQuietMarkAtRest_data();
@@ -9594,12 +9594,12 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QVERIFY(named(window, "queueColumnHandle_artist")->activeFocusOnTab());
 }
 
-// Tab goes through the queue in reading order: from the library to the
-// column handles of the queue's header, in the columns' order, then to its
-// rows, and on to the visualization. The handles came after the rows, so
-// the focus went down to the rows and back up to the header, and three
-// stops stood between the rows and the plot.
-void UiMainWindowTest::tabGoesThroughTheQueueHeadersHandlesBeforeItsRows() {
+// Tab goes from the library straight to the queue's rows, then to the
+// column handles of the queue's header, in the columns' order, and on to
+// the visualization: three handle stops between the library and the rows
+// stood in the way of the window's most frequent move. Shift+Tab goes back
+// the same way.
+void UiMainWindowTest::tabGoesThroughTheQueueRowsBeforeItsHeadersHandles() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
@@ -9610,8 +9610,10 @@ void UiMainWindowTest::tabGoesThroughTheQueueHeadersHandlesBeforeItsRows() {
     QTRY_VERIFY(libraryRow(window, QStringLiteral("track")) != nullptr);
     QQuickItem *library = named(window, "libraryView");
     QQuickItem *queue = named(window, "playlistView");
+    QQuickItem *handles = named(window, "queueColumnHandles");
     QQuickItem *artistHandle = named(window, "queueColumnHandle_artist");
-    QVERIFY(library && queue && artistHandle);
+    QQuickItem *lengthHandle = named(window, "queueColumnHandle_length");
+    QVERIFY(library && queue && handles && artistHandle && lengthHandle);
     QTRY_VERIFY(artistHandle->activeFocusOnTab());
     const auto focusName = [window]() {
         return window->activeFocusItem() != nullptr ? window->activeFocusItem()->objectName() : QStringLiteral("nothing");
@@ -9619,7 +9621,10 @@ void UiMainWindowTest::tabGoesThroughTheQueueHeadersHandlesBeforeItsRows() {
 
     library->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(library->hasActiveFocus());
-    // The handles, in the columns' order, which Left and Right still move.
+    // The rows first,
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY2(queue->hasActiveFocus(), qPrintable(QStringLiteral("Tab went to %1").arg(focusName())));
+    // then the handles, in the columns' order, which Left and Right still move,
     for (const char *column : {"queueColumnHandle_artist", "queueColumnHandle_album", "queueColumnHandle_length"}) {
         QTest::keyClick(window, Qt::Key_Tab);
         QTRY_VERIFY2(named(window, column)->hasActiveFocus(),
@@ -9630,22 +9635,22 @@ void UiMainWindowTest::tabGoesThroughTheQueueHeadersHandlesBeforeItsRows() {
     QTRY_VERIFY(named(window, "queueHeader_length")->width() > lengthWidth);
     QTest::keyClick(window, Qt::Key_Home);
     QTRY_COMPARE(named(window, "queueHeader_length")->width(), lengthWidth);
-    // Then the rows,
-    QTest::keyClick(window, Qt::Key_Tab);
-    QTRY_VERIFY2(queue->hasActiveFocus(), qPrintable(QStringLiteral("Tab went to %1").arg(focusName())));
     // and on to the visualization, past the queue.
     QTest::keyClick(window, Qt::Key_Tab);
-    QTRY_VERIFY2(!queue->hasActiveFocus() && !named(window, "queueColumnHandles")->isAncestorOf(window->activeFocusItem())
+    QTRY_VERIFY2(!queue->hasActiveFocus() && !handles->isAncestorOf(window->activeFocusItem())
                      && !library->hasActiveFocus(),
                  qPrintable(QStringLiteral("Tab went to %1").arg(focusName())));
-    // Shift+Tab goes back from the rows to the last handle, and from the
-    // first handle to the library.
-    queue->forceActiveFocus(Qt::TabFocusReason);
-    QTRY_VERIFY(queue->hasActiveFocus());
+    QQuickItem *afterQueue = window->activeFocusItem();
+    // Shift+Tab goes back from there to the last handle, from the first
+    // handle to the rows, and from the rows to the library.
     QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
-    QTRY_VERIFY(named(window, "queueColumnHandle_length")->hasActiveFocus());
+    QTRY_VERIFY2(lengthHandle->hasActiveFocus(),
+                 qPrintable(QStringLiteral("Shift+Tab from %1 went to %2")
+                                .arg(afterQueue != nullptr ? afterQueue->objectName() : QString(), focusName())));
     artistHandle->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(artistHandle->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+    QTRY_VERIFY2(queue->hasActiveFocus(), qPrintable(QStringLiteral("Shift+Tab went to %1").arg(focusName())));
     QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
     QTRY_VERIFY2(library->hasActiveFocus(), qPrintable(QStringLiteral("Shift+Tab went to %1").arg(focusName())));
 }
@@ -9748,7 +9753,8 @@ void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys_data() {
 // focus ring colour, the header row's height down to its hairline, over the
 // divider and centred in the handle, clear of the label after it (a 2 px
 // ring around the 1 px divider read as a "‖" glyph rather than focus; a
-// 12 px box with no divider in it read as an empty checkbox). Its tooltip
+// 12 px box with no divider in it read as an empty checkbox), with a resize
+// mark on it, as the ring around the header cell read as a sort button. Its tooltip
 // says what it is and its keys. The pointer's hover is the divider alone,
 // in the tertiary text colour, which reads on the header (the seam colour,
 // 1.5:1, barely showed).
@@ -9840,6 +9846,57 @@ void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
         const QColor ink(colorOf(frame));
         const QColor view(tokenHex(window, "view"));
         QVERIFY2(contrastRatio(ink, view) >= 3.0, qPrintable(describeContrast(QStringLiteral("focus bar"), ink, view)));
+        // And a resize mark, "↔" in the focus colour, centred on the bar on
+        // a plate of the view's colour, so the focused stop reads as a
+        // divider to drag and not as a sort button: 12 × 8 px arrows on a
+        // 14 × 12 px plate at 10 pt, growing with the font as far as the gap
+        // allows, inside the header and above its hairline.
+        QQuickItem *mark = itemNamed(handle, QStringLiteral("queueColumnHandleResizeMark"));
+        QQuickItem *markPlate = itemNamed(handle, QStringLiteral("queueColumnHandleResizeMarkPlate"));
+        QQuickItem *glyph = itemNamed(handle, QStringLiteral("queueColumnHandleResizeMarkGlyph"));
+        QVERIFY2(mark && markPlate && glyph, column);
+        QVERIFY2(mark->isVisible(), column);
+        if (pointSize == 10.0) {
+            QCOMPARE(glyph->width(), qreal(scaledSize(window, 12)));
+            QCOMPARE(glyph->height(), qreal(scaledSize(window, 8)));
+        } else {
+            QVERIFY2(glyph->width() >= 6.0 && glyph->width() <= scaledSize(window, 12), column);
+        }
+        QCOMPARE(markPlate->width(), glyph->width() + 2);
+        QCOMPARE(markPlate->height(), glyph->height() + 4);
+        QCOMPARE(colorOf(markPlate), tokenHex(window, "view"));
+        const QRectF markRect = sceneRect(markPlate);
+        QCOMPARE(markRect.left(), std::round(markRect.left()));
+        QCOMPARE(markRect.top(), std::round(markRect.top()));
+        QVERIFY2(std::abs(markRect.center().x() - bar.center().x()) <= 0.5,
+                 qPrintable(QStringLiteral("%1: the mark centred at %2, the bar at %3")
+                                .arg(QLatin1String(column)).arg(markRect.center().x()).arg(bar.center().x())));
+        QVERIFY(std::abs(sceneRect(glyph).center().x() - markRect.center().x()) <= 0.5);
+        QVERIFY(std::abs(sceneRect(glyph).center().y() - markRect.center().y()) <= 0.5);
+        QVERIFY2(markRect.top() > sceneRect(header).top() && markRect.bottom() < sceneRect(header).bottom() - 1,
+                 column);
+        // Clear of the label after it and of the column before it, which ends
+        // a gap before that label (at 24 pt the plate covered the label's
+        // first letter).
+        const qreal columnGap = named(window, "mainQueuePane")->property("columnGap").toReal();
+        const QString markText = QStringLiteral("%1: the mark %2 to %3, the label from %4, the gap %5")
+            .arg(QLatin1String(column)).arg(markRect.left()).arg(markRect.right())
+            .arg(sceneRect(label).left()).arg(columnGap);
+        QVERIFY2(markRect.right() <= sceneRect(label).left() - 1, qPrintable(markText));
+        QVERIFY2(markRect.left() >= sceneRect(label).left() - columnGap + 1, qPrintable(markText));
+        // Drawn: the focus colour at the arrows' middle, over the bar, and
+        // the plate beside the shaft.
+        const QImage shot = window->grabWindow();
+        const qreal dpr = shot.devicePixelRatio();
+        const auto pixelAt = [&](QPointF point) {
+            return shot.pixelColor(int(point.x() * dpr), int(point.y() * dpr));
+        };
+        const QPointF middle = sceneRect(glyph).center();
+        QVERIFY2(channelDistance(pixelAt(middle - QPointF(0.5, 0.5)), ink) <= 24,
+                 qPrintable(QStringLiteral("%1: %2 at the mark's middle").arg(QLatin1String(column),
+                                                                            pixelAt(middle).name())));
+        QVERIFY2(channelDistance(pixelAt(QPointF(middle.x() - 0.5, markRect.top() + 0.5)), view) <= 8,
+                 qPrintable(QStringLiteral("%1: the plate over the bar").arg(QLatin1String(column))));
     }
 
     QQuickItem *handle = named(window, "queueColumnHandle_length");
@@ -9855,6 +9912,7 @@ void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
     named(window, "playlistView")->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(!frame->isVisible());
     QVERIFY(!line->isVisible());
+    QVERIFY(!itemNamed(handle, QStringLiteral("queueColumnHandleResizeMark"))->isVisible());
     // Once it has faded out.
     QTRY_VERIFY(!evaluateOn(handle, QStringLiteral("ToolTip.visible")).toBool());
     // (From elsewhere: the test's pointer may be there from the row before.)
