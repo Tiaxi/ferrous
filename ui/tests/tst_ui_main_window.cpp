@@ -10206,11 +10206,12 @@ void UiMainWindowTest::firstRunsButtonIsThePrimaryOne() {
     QCOMPARE(drawnBy->property("activeControl").toString(), QStringLiteral("default"));
 }
 
-// The viewers in the main window close with the controls style's own popup
-// transition, as every popup does, and open on a shorter fade that eases
-// out, 1.5 short durations (the style's S-curve left them under 5 % for
-// their first 70 ms); both instant with animations off. They show at once
-// rather than after a delay.
+// The viewers in the main window open on a shorter fade than the controls
+// style's popup transition, one that eases out, 1.5 short durations (the
+// style's S-curve left them under 5 % for their first 70 ms), and close on
+// the same fade (on the style's, Escape had no visible answer for its first
+// 50 to 70 ms); both instant with animations off. They show at once rather
+// than after a delay.
 void UiMainWindowTest::viewersInTheWindowFadeAsTheStylesPopupsDo() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -10285,7 +10286,13 @@ void UiMainWindowTest::viewersInTheWindowFadeAsTheStylesPopupsDo() {
         QCOMPARE(fadeLength, qRound(shortDuration * 1.5));
         QVERIFY2(fadeLength < enterDuration || enterDuration == 0, popupName);
         QCOMPARE(fade->property("easing").value<QEasingCurve>().type(), QEasingCurve::OutCubic);
-        QCOMPARE(fadeDuration(popup, "exit"), exitDuration);
+        // It closes on the same short fade from where it is, not the
+        // style's longer S-curve.
+        QCOMPARE(fadeDuration(popup, "exit"), fadeLength);
+        QVERIFY2(fadeLength < exitDuration || exitDuration == 0, popupName);
+        auto *exit = qvariant_cast<QObject *>(popup->property("exit"));
+        QQmlListReference exitAnimations(exit, "animations");
+        QCOMPARE(exitAnimations.at(0)->property("easing").value<QEasingCurve>().type(), QEasingCurve::OutCubic);
     }
 }
 

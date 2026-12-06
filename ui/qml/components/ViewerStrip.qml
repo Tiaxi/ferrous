@@ -19,8 +19,8 @@ import "../logic/FormatUtils.js" as FormatUtils
 // screen (UiPalette.fullscreenTextScale), as the album art's details under
 // it are (at the window's size they were a second scale); on the
 // right, 8 px in from the edge, flat 30 px tool buttons with 22 px glyphs
-// (larger with a larger font: at the window's 24 and 16 px they were a size
-// too small beside the strip's type): a zoom readout and
+// (larger with a larger font, up to the title's line: at the window's 24
+// and 16 px they were a size too small beside the strip's type): a zoom readout and
 // Reset's glyph while the view is zoomed, the new issues while there are any, the
 // viewer's own buttons (declared inside the strip, from the left, each taking
 // the strip's `plotColors`) and Close: the album art's info toggle, or the
@@ -112,9 +112,18 @@ Rectangle {
             FormatUtils.clockText(root.track.durationText))
 
     // Its buttons' glyphs, smallMedium (22 px) with the default font, and
-    // the buttons, 8 px larger, so the band stays 38 px.
-    readonly property int iconSize: root.uiPalette.scaledSize(Kirigami.Units.iconSizes.smallMedium)
+    // the buttons, 8 px larger, so the band stays 38 px. With a larger font
+    // the glyphs grow until the buttons are as tall as the title's line,
+    // no further (grown with the font alone, at 24 pt they were 61 px
+    // boxes beside 38 px type).
+    readonly property int iconSize: Math.max(Kirigami.Units.iconSizes.smallMedium,
+        Math.min(root.uiPalette.scaledSize(Kirigami.Units.iconSizes.smallMedium),
+                 Math.ceil(titleMetrics.height) - 8))
     readonly property int buttonSize: root.iconSize + 8
+    // Above and below the buttons: 4 px, and as much more as the font is
+    // larger (at 4 px, 24 pt's buttons were jammed against the screen's
+    // edge and the hairline).
+    readonly property int controlsPadding: root.uiPalette.scaledSize(4)
     // How far in from its left edge its title is.
     readonly property real textInset: track.x
     // How far in from the strip's right edge Close's centre is.
@@ -123,17 +132,25 @@ Rectangle {
     readonly property real textScale: root.uiPalette.fullscreenTextScale
     readonly property real textPointSize: root.uiPalette.basePointSize * root.textScale
     // The band over the edge: 32 px as the text grows, 38 px, or the line
-    // of its text or its buttons and 4 px above and below them, whichever
-    // is taller.
+    // of its text with 4 px above and below it, or its buttons with their
+    // padding, whichever is taller.
     readonly property real bandHeight: Math.max(Math.round(32 * root.textScale),
         Math.ceil(Math.max(titleLabel.implicitHeight, contextLabel.implicitHeight, timeLabel.implicitHeight)) + 8,
-        controls.implicitHeight + 8)
+        controls.implicitHeight + 2 * root.controlsPadding)
     implicitHeight: root.bandHeight + 1
     color: root.plotColors.plotStrip
     opacity: root.available ? root.controlsLevel : 0
     // Shown at once, so the key that brings the controls back can move
     // focus to them; it fades out, and hidden it takes no pointer.
     visible: root.available && (root.controlsVisible || root.controlsLevel > 0)
+
+    // The title's line.
+    FontMetrics {
+        id: titleMetrics
+        font.family: titleLabel.font.family
+        font.pointSize: root.textPointSize
+        font.weight: Font.DemiBold
+    }
 
     Accessible.role: Accessible.ToolBar
     Accessible.name: I18n.i18nc("@label", "Viewer")
@@ -238,6 +255,8 @@ Rectangle {
         // the screen's corner).
         anchors.rightMargin: Kirigami.Units.largeSpacing
         y: Math.round((root.bandHeight - height) / 2)
+        // Down to the hairline's lower edge.
+        edgeBelow: root.implicitHeight - y - height
         uiPalette: root.uiPalette
         plotColors: root.plotColors
         viewerButtonSize: root.buttonSize

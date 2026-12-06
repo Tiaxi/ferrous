@@ -329,6 +329,12 @@ Item {
     // button, chosen while its image shows, on the details' type scale, in
     // the footer buttons' colours. Pressed, it shows its image. What shows
     // decides it, so a press binds it to that again.
+    // Its indicator is drawn in the view's own colours, dark in both
+    // themes: a ring at rest, the details' glyph size, and the ring with a
+    // filled centre in the text colour when chosen. The style's indicator
+    // took the window's palette, so in a light theme the choice that was
+    // not on show was a solid white disc on the dark column, brighter than
+    // the chosen one. The style's label keeps its focus frame.
     component CompareChoice: RadioButton {
         id: choice
 
@@ -341,6 +347,39 @@ Item {
         font.pointSize: root.infoPointSize
         autoExclusive: false
         checked: choice.chosen
+        spacing: Kirigami.Units.mediumSpacing
+        // The ring and the space after it, which the style's label is set
+        // off by.
+        indicator: Item {
+            objectName: "albumArtCompareIndicator"
+            x: choice.mirrored ? choice.width - width - choice.rightPadding : choice.leftPadding
+            y: choice.topPadding + Math.round((choice.availableHeight - height) / 2)
+            implicitWidth: ring.width + choice.spacing
+            implicitHeight: ring.height
+
+            Rectangle {
+                id: ring
+                objectName: "albumArtCompareRing"
+                x: choice.mirrored ? parent.width - width : 0
+                width: root.detailsIconSize
+                height: width
+                radius: width / 2
+                color: "transparent"
+                border.width: 1
+                // Brighter under the pointer, whole when chosen.
+                border.color: choice.checked || choice.hovered ? root.plot.plotText : root.plot.segmentEdge
+
+                Rectangle {
+                    objectName: "albumArtCompareDot"
+                    anchors.centerIn: parent
+                    width: Math.round(parent.width * 3 / 8)
+                    height: width
+                    radius: width / 2
+                    visible: choice.checked
+                    color: root.plot.plotText
+                }
+            }
+        }
         Keys.onShortcutOverride: function(event) {
             event.accepted = KeyUtils.isPlainSpace(event)
         }
@@ -817,9 +856,7 @@ Item {
                         Label {
                             objectName: "albumArtPreviewLabel"
                             Layout.fillWidth: true
-                            Layout.bottomMargin: albumArtInfoTitle.visible
-                                ? Math.round(Kirigami.Units.smallSpacing * root.infoScale)
-                                : Math.round(12 * root.infoScale)
+                            Layout.bottomMargin: Math.round(12 * root.infoScale)
                             visible: root.headedByImage
                             textFormat: Text.PlainText
                             text: root.shownPreviewLabel
@@ -840,25 +877,31 @@ Item {
                                               root.infoLabelColumnMinimum),
                                      Math.floor(infoLayout.width * 0.4)))
 
-                        // The heading, or the file's name under it, is 12 px clear of
-                        // the rows, more over the whole screen (at 8 px it ran into
-                        // them). An iTunes candidate has no file of its own until it
-                        // is applied: the name it would be saved under read as the
-                        // current art's, "cover.jpg" under either heading.
+                        // The file's name, or "Embedded Image", heads the details
+                        // outside a preview, 12 px clear of the rows, more over the
+                        // whole screen (at 8 px it ran into them). During a preview,
+                        // which image shows heads them, and the current art's file
+                        // name is a row after Source ("File name"): under the
+                        // heading, it came and went with the image shown and moved
+                        // the rows the two images share by some 22 px at each
+                        // switch. An iTunes candidate has no file of its own until
+                        // it is applied, so it has no such row: the name it would
+                        // be saved under read as the current art's.
+                        readonly property string fileName: (root.fileInfo && root.fileInfo.fileName)
+                            || PathUtils.pathFromAnyUrl(root.viewerSource).replace(/^.*\//, "")
                         Label {
                             id: albumArtInfoTitle
                             objectName: "albumArtInfoTitle"
                             Layout.fillWidth: true
-                            visible: !(root.headedByImage && root.sourceKind === "itunes")
+                            visible: !root.headedByImage
                             Layout.bottomMargin: Math.round(12 * root.infoScale)
                             textFormat: Text.PlainText
                             text: root.sourceKind === "embedded"
                                 ? I18n.i18nc("@info:title album art stored in the track's file", "Embedded Image")
-                                : ((root.fileInfo && root.fileInfo.fileName)
-                                    || PathUtils.pathFromAnyUrl(root.viewerSource).replace(/^.*\//, ""))
-                            font.pointSize: root.headedByImage ? root.infoLabelPointSize : root.infoTitlePointSize
-                            font.weight: root.headedByImage ? Font.Normal : Font.DemiBold
-                            color: root.headedByImage ? root.plot.plotTextSecondary : root.plot.plotText
+                                : infoLayout.fileName
+                            font.pointSize: root.infoTitlePointSize
+                            font.weight: Font.DemiBold
+                            color: root.plot.plotText
                             elide: Text.ElideMiddle
                         }
 
@@ -905,23 +948,32 @@ Item {
                                 }
                                 return widest
                             }
+                            // During a comparison, the rows the two images share keep
+                            // their lines while an image's details are not known yet,
+                            // empty (they arrive from a worker: hidden until then,
+                            // the rows under them moved up, and down again).
                             model: [
                                 { name: I18n.i18nc("@label image width and height", "Dimensions"),
+                                  keepsLine: true,
                                   value: root.fileInfo && root.fileInfo.width > 0 && root.fileInfo.height > 0
                                       ? I18n.i18nc("@info image size, width × height", "%1 × %2 px",
                                           Number(root.fileInfo.width).toLocaleString(Qt.locale(), "f", 0),
                                           Number(root.fileInfo.height).toLocaleString(Qt.locale(), "f", 0))
                                       : "" },
                                 { name: I18n.i18nc("@label", "File size"),
+                                  keepsLine: true,
                                   value: (root.fileInfo && root.fileInfo.fileSizeText) || "" },
                                 { name: I18n.i18nc("@label image file format", "Format"),
+                                  keepsLine: true,
                                   value: (root.fileInfo && (root.fileInfo.format || root.fileInfo.extension)) || "" },
                                 { name: I18n.i18nc("@label where the album art is from", "Source"),
                                   value: root.sourceKind === "embedded"
                                       ? I18n.i18nc("@info album art source", "Embedded in the track")
                                       : (root.sourceKind === "itunes"
                                           ? I18n.i18nc("@info album art source", "iTunes")
-                                          : I18n.i18nc("@info album art source", "Folder image")) }
+                                          : I18n.i18nc("@info album art source", "Folder image")) },
+                                { name: I18n.i18nc("@label the name of the image's file", "File name"),
+                                  value: root.headedByImage && root.sourceKind === "folder" ? infoLayout.fileName : "" }
                             ]
 
                             delegate: RowLayout {
@@ -948,6 +1000,7 @@ Item {
                                 Layout.preferredHeight: Math.round(Math.max(infoValue.implicitHeight,
                                     infoLabel.implicitHeight + infoValue.baselineOffset - infoLabel.baselineOffset))
                                 visible: modelData.value.length > 0
+                                    || (root.headedByImage && modelData.keepsLine === true)
                                 spacing: infoRows.rowSpacing
 
                                 Label {
@@ -960,6 +1013,8 @@ Item {
                                     Layout.alignment: Qt.AlignBaseline
                                     textFormat: Text.PlainText
                                     text: modelData.name
+                                    // A line kept for a value not known yet is empty.
+                                    opacity: modelData.value.length > 0 ? 1 : 0
                                     font.pointSize: root.infoLabelPointSize
                                     color: root.plot.plotTextSecondary
                                     wrapMode: Text.WordWrap
@@ -1128,7 +1183,7 @@ Item {
                 // switch), and the image on show is said beside them (only the
                 // heading said it, some 1,000 px above Apply over the whole
                 // screen). Its buttons span the column, as its seam does, 6 px
-                // apart, and the choice is 6 px above them (the comparison's
+                // apart, and the choice is 12 px above them (the comparison's
                 // button stood half as wide over the buttons, 8 px above them,
                 // and the buttons 4 px apart).
                 // Anchors and bindings place them, so they are in place the moment
@@ -1143,7 +1198,7 @@ Item {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     height: previewButtons.height + 2 * root.infoPadding + 1
-                        + (compareSwitch.visible ? compareSwitch.height + previewButtons.spacing : 0)
+                        + (compareSwitch.visible ? compareSwitch.height + compareSwitch.buttonsGap : 0)
 
                     Rectangle {
                         objectName: "albumArtPreviewFooterSeam"
@@ -1166,6 +1221,10 @@ Item {
                         id: compareSwitch
                         objectName: "albumArtCompareSwitch"
                         readonly property real choiceGap: 2 * Kirigami.Units.largeSpacing
+                        // Above the buttons: 12 px, more over the whole screen,
+                        // twice the buttons' own gap (at 6 px, the choice read as
+                        // crowded onto the buttons it decides for).
+                        readonly property real buttonsGap: Math.round(12 * root.infoScale)
                         readonly property bool oneRow: compareCurrentChoice.implicitWidth + compareSwitch.choiceGap
                             + compareItunesChoice.implicitWidth <= compareSwitch.width
                         visible: root.shownComparisonModeAvailable

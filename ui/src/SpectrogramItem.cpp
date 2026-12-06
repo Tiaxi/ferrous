@@ -9705,6 +9705,7 @@ void SpectrogramItem::cancelPendingRasterLocked() {
 void SpectrogramItem::installRasterResult(
     const std::shared_ptr<SpectrogramRasterResult> &result) {
     bool showsColumns = false;
+    bool becameCurrent = false;
     {
         QMutexLocker lock(&m_stateMutex);
         // Only the newest rasterization may replace the canvas.
@@ -9717,7 +9718,18 @@ void SpectrogramItem::installRasterResult(
             m_precomputedCanvasDirty = true;
         } else {
             showsColumns = installRasterResultLocked(*result) && m_canvasFilledCols > 0;
+            // No frame draws the canvas it replaced from here on, so a
+            // viewer waiting for the view's canvas may reveal it with the
+            // frame that first draws it: told as that frame lays it out, it
+            // reached the viewer a frame later, its fade a frame after that.
+            if (showsColumns && !m_canvasCurrent && nextFrameShowsCanvasAsViewLocked()) {
+                m_canvasCurrent = true;
+                becameCurrent = true;
+            }
         }
+    }
+    if (becameCurrent) {
+        emit canvasCurrentChanged();
     }
     update();
     // The frame this update brings shows them.
@@ -10505,6 +10517,44 @@ bool SpectrogramItem::canvasIsViewLocked(bool rasterPending, int width, int heig
         && (m_precomputedCanvasColumnsPerSecond <= 0.0
             || std::abs(m_precomputedCanvasColumnsPerSecond - columnsPerSecond)
                 <= 1e-9 * columnsPerSecond);
+}
+
+bool SpectrogramItem::nextFrameShowsCanvasAsViewLocked() {
+    const int width = canvasWidthLocked();
+    const int height = canvasHeightLocked();
+    if (!m_precomputedReady || m_precomputedBinsPerColumn <= 0
+        || m_precomputedTotalColumnsEstimate <= 0 || m_precomputedSampleRateHz <= 0
+        || m_precomputedHopSize <= 0 || m_canvasFilledCols <= 0 || width <= 0 || height <= 0) {
+        return false;
+    }
+    const double columnsPerSecond = static_cast<double>(m_precomputedSampleRateHz)
+        / static_cast<double>(m_precomputedHopSize);
+    const double canvasZoom = canvasZoomLocked();
+    const bool rollingMode = m_displayMode != 1;
+    if (!canvasIsViewLocked(m_rasterPending, width, height, rollingMode, canvasZoom, columnsPerSecond)) {
+        return false;
+    }
+    // The view as updatePaintNode reckons it, which rasterizes again for a
+    // canvas made stale since this one was asked for (the item resized away
+    // and back, say) or for a view that moved back.
+    const auto now = m_now();
+    const double positionSeconds = std::max(0.0, currentRenderPositionSecondsLocked(now));
+    qint64 displayLeft = 0;
+    qint64 displayRight = 0;
+    double canvasOffset = 0.0;
+    if (rollingMode) {
+        const int nowColumn = static_cast<int>(std::floor(positionSeconds * columnsPerSecond));
+        std::tie(displayLeft, displayRight) = rollingDisplayRangeLocked(nowColumn, width, canvasZoom);
+        canvasOffset = gridSubpixelOffset(displayLeft, canvasZoom);
+    } else {
+        const CenteredView view =
+            centeredViewLocked(positionSeconds, width, height, canvasZoom, columnsPerSecond);
+        displayLeft = view.left;
+        displayRight = view.right;
+        canvasOffset = view.canvasOffset;
+    }
+    return canvasStepLocked(width, height, displayLeft, displayRight, rollingMode, canvasOffset, now, true)
+        != CanvasStep::Rasterize;
 }
 
 SpectrogramZoomPreview SpectrogramItem::canvasPreviewLocked(bool zoomPreviewWanted,

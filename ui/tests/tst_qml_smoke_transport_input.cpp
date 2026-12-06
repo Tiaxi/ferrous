@@ -6,6 +6,8 @@
 
 #include <Kirigami/Platform/Units>
 
+#include <QFontMetricsF>
+
 // Playback controls, keyboard and wheel input, and the fullscreen viewers.
 class TransportInputSmokeTest : public QmlSmokeTest {
     Q_OBJECT
@@ -115,6 +117,7 @@ private slots:
     void fullscreenPlotTextIsOnTheStripsTypeScale();
     void viewerStripButtonsFollowItsType_data();
     void viewerStripButtonsFollowItsType();
+    void viewerToolTipsClearTheirChrome();
     void viewerStripIsOnOneTypeScale_data();
     void viewerDragsCountAsPointerActivity_data();
     void viewerDragsCountAsPointerActivity();
@@ -2087,7 +2090,10 @@ void TransportInputSmokeTest::viewerStripHoldsItsTextAtALargeFont() {
             line = std::max(line, label->implicitHeight());
             labels << label;
         }
-        const qreal band = std::max({38.0, std::ceil(line) + 8.0, close->height() + 8.0});
+        // The buttons have 4 px above and below them, and as much more as
+        // the font is larger.
+        const qreal band = std::max({38.0, std::ceil(line) + 8.0,
+                                     close->height() + 2.0 * std::round(4 * pointSize / 10)});
         QTRY_COMPARE(sceneRectOf(strip), QRectF(0, 0, fullscreen->width(), band + 1.0));
         QVERIFY2(band > 38.0, name.constData());
         // Each text whole inside the band, over the edge under it.
@@ -8084,6 +8090,90 @@ void TransportInputSmokeTest::fullscreenPlotTextIsOnTheStripsTypeScale() {
     checkScale(1.0);
 }
 
+// A viewer button's tooltip stands 3 px clear of the outer edge of what the
+// button is on: the windowed viewer's corner plate, whose 1 px edge is
+// outside it, and over the whole screen the title strip's hairline (at the
+// button's own edge, it started 2 px over them, as the plot's buttons'
+// tooltips no longer do). Over the spectrogram, dark in either theme, it
+// is in the dark colours (a white tooltip flashed over it in a light theme).
+// One shows at a time: the pointer's rather than the keyboard focus's (the
+// two overlapped).
+void TransportInputSmokeTest::viewerToolTipsClearTheirChrome() {
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    auto *spectrogram = window->findChild<QQuickItem *>(QStringLiteral("mainSpectrogramSurface"));
+    QVERIFY(bridge && viewer && spectrogram);
+    setPlayingTrack(bridge);
+    for (const bool wholeScreen : {false, true}) {
+        bridge->setProperty("viewerFullscreenMode", wholeScreen ? 1 : 0);
+        QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+        QQuickWindow *host = window;
+        if (wholeScreen) {
+            QTRY_VERIFY(spectrogram->window() != nullptr && spectrogram->window() != window);
+            host = spectrogram->window();
+            QVERIFY(QTest::qWaitForWindowExposed(host));
+        }
+        const QString chromeName = wholeScreen ? QStringLiteral("spectrogramFullscreenStrip")
+                                               : QStringLiteral("spectrogramPopupControls");
+        QQuickItem *chrome = nullptr;
+        QTRY_VERIFY((chrome = visibleItemNamed(host, chromeName)) != nullptr);
+        QQuickItem *close = visibleItemNamed(host, wholeScreen ? QStringLiteral("spectrogramFullscreenCloseButton")
+                                                               : QStringLiteral("spectrogramPopupCloseButton"));
+        QVERIFY(close != nullptr);
+        QObject *toolTip = close->findChild<QObject *>(QStringLiteral("viewerToolButtonToolTip"));
+        QVERIFY(toolTip != nullptr);
+        // Another of the controls, focused from the keyboard.
+        QQuickItem *focused = nullptr;
+        QList<QQuickItem *> pending{chrome};
+        while (!pending.isEmpty() && focused == nullptr) {
+            QQuickItem *item = pending.takeFirst();
+            if (item != close && item->isVisible() && item->property("toolTipText").isValid()
+                && item->findChild<QObject *>(QStringLiteral("viewerToolButtonToolTip")) != nullptr) {
+                focused = item;
+            }
+            pending.append(item->childItems());
+        }
+        QVERIFY(focused != nullptr);
+        QObject *focusedTip = focused->findChild<QObject *>(QStringLiteral("viewerToolButtonToolTip"));
+        focused->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(focused->property("visualFocus").toBool());
+        QTRY_VERIFY(focusedTip->property("visible").toBool());
+        const QPoint center = close->mapToScene(QPointF(close->width() / 2, close->height() / 2)).toPoint();
+        QTest::mouseMove(host, center + QPoint(0, 1));
+        QTest::mouseMove(host, center);
+        QTRY_VERIFY(close->property("hovered").toBool());
+        QTRY_VERIFY(toolTip->property("opened").toBool());
+        auto *background = qvariant_cast<QQuickItem *>(toolTip->property("background"));
+        QVERIFY(background != nullptr && background->parentItem() != nullptr);
+        const QRectF tip = sceneRectOf(background->parentItem());
+        // The plate's edge is the row under it; the strip's hairline is its
+        // own last row.
+        const qreal edge = wholeScreen ? sceneRectOf(chrome).bottom() : sceneRectOf(chrome).bottom() + 1;
+        QVERIFY2(qAbs(tip.top() - (edge + 3)) < 0.5,
+                 qPrintable(QStringLiteral("%1: the tooltip at %2, the edge at %3")
+                                .arg(chromeName).arg(tip.top()).arg(edge)));
+        QVERIFY(QQmlExpression(qmlContext(toolTip), toolTip,
+                               QStringLiteral("Kirigami.Theme.colorSet === Kirigami.Theme.Complementary"))
+                    .evaluate().toBool());
+        QVERIFY(!focusedTip->property("visible").toBool());
+        // The pointer off the controls: the focus's shows again.
+        QTest::mouseMove(host, QPoint(host->width() / 2, host->height() / 2));
+        QTRY_VERIFY(!close->property("hovered").toBool());
+        QTRY_VERIFY(focusedTip->property("visible").toBool());
+        QVERIFY(!toolTip->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+        QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+        if (wholeScreen) {
+            window->requestActivate();
+            QVERIFY(QTest::qWaitForWindowActive(window));
+        }
+    }
+}
+
 void TransportInputSmokeTest::viewerStripButtonsFollowItsType_data() {
     QTest::addColumn<int>("points");
     QTest::newRow("10 pt") << 10;
@@ -8092,18 +8182,20 @@ void TransportInputSmokeTest::viewerStripButtonsFollowItsType_data() {
 
 // The title strip's buttons follow its type, 1.2 times the window's: 22 px
 // glyphs (smallMedium) on 30 px buttons with the default font, larger with
-// a larger one, every one of them, the viewer's own as its zoom's and
-// Close; with the default font the band stays 38 px and its 1 px edge (at
-// the window's 24 px with 16 px glyphs they were a size too small beside
-// its title). The windowed viewer's plate keeps the window's 24 px.
+// a larger one, up to buttons as tall as its title's line, every one of
+// them, the viewer's own as its zoom's and Close; with the default font the
+// band stays 38 px and its 1 px edge (at the window's 24 px with 16 px
+// glyphs they were a size too small beside its title; grown with the font
+// alone, at 24 pt they were 61 px boxes beside 38 px type). Above and below
+// them, 4 px and as much more as the font is larger (at 24 pt, 4 px jammed
+// them against the screen's edge and the hairline). The windowed viewer's
+// plate keeps the window's 24 px.
 void TransportInputSmokeTest::viewerStripButtonsFollowItsType() {
     QFETCH(int, points);
     const ScopedApplicationFont font(points);
     const auto scaled = [points](int size) {
         return qMax(size, int(std::lround(size * qMax(1.0, points / 10.0))));
     };
-    const int glyph = scaled(22);
-    const int button = glyph + 8;
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString coverPath = savedCover(dir, 400, 400);
@@ -8165,6 +8257,17 @@ void TransportInputSmokeTest::viewerStripButtonsFollowItsType() {
         QVERIFY(strip != nullptr);
         QQuickItem *readout = visibleItemNamed(host, QStringLiteral("viewerZoomReadout"));
         QVERIFY(readout != nullptr);
+        QQuickItem *title = itemNamed(strip, QStringLiteral("viewerStripTitle"));
+        QVERIFY(title != nullptr);
+        const int line = int(std::ceil(QFontMetricsF(qvariant_cast<QFont>(title->property("font"))).height()));
+        const int glyph = qMax(22, qMin(scaled(22), line - 8));
+        const int button = glyph + 8;
+        if (points == 10) {
+            QCOMPARE(glyph, 22);
+        } else {
+            QVERIFY2(button <= line && glyph < scaled(22),
+                     qPrintable(QStringLiteral("%1 px buttons beside a %2 px line").arg(button).arg(line)));
+        }
         const QString wrong = checkButtons(strip, button, glyph);
         QVERIFY2(wrong.isEmpty(), qPrintable(wrong));
         // The readout on the buttons' line.
@@ -8173,7 +8276,13 @@ void TransportInputSmokeTest::viewerStripButtonsFollowItsType() {
         if (points == 10) {
             QCOMPARE(strip->height(), 39.0);
         }
-        QVERIFY(strip->height() >= button + 8 + 1);
+        QVERIFY(strip->height() >= button + 2 * scaled(4) + 1);
+        QQuickItem *close = visibleItemNamed(host, albumArt ? QStringLiteral("albumArtFullscreenCloseButton")
+                                                             : QStringLiteral("spectrogramFullscreenCloseButton"));
+        QVERIFY(close != nullptr);
+        QVERIFY2(sceneRectOf(close).top() >= scaled(4) && sceneRectOf(close).bottom() <= strip->height() - 1 - scaled(4),
+                 qPrintable(QStringLiteral("Close from %1 to %2 in a %3 px strip")
+                                .arg(sceneRectOf(close).top()).arg(sceneRectOf(close).bottom()).arg(strip->height())));
         QCOMPARE(strip->property("closeAxisInset").toDouble(), 8.0 + button / 2.0);
         if (albumArt) {
             art->setProperty("zoom", 1.0);

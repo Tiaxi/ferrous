@@ -101,6 +101,8 @@ Item {
         uiPalette: root.uiPalette
         plotColors: root.plotColors
         platePadding: root.padding
+        // The plate's 1 px edge is outside it.
+        edgeBelow: root.padding + 1
         closeViewer: root.closeViewer
         closeShown: root.closeShown
         closeButtonName: root.closeButtonName
