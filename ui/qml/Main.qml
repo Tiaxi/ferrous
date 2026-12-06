@@ -2128,10 +2128,11 @@ ApplicationWindow {
         readonly property bool spectrogramShown: viewerController.visualizationMode === 0
         // Whether the shown plot draws nothing of another size: the
         // spectrogram's canvas is rasterized for its size and zoom (its
-        // canvasCurrent); the waveform draws at its size at once. The viewer
-        // in the main window reveals the plot only then.
-        readonly property bool plotCurrent: !visualizationSurface.spectrogramShown
-            || spectrogramSurface.canvasCurrent
+        // canvasCurrent); the waveform draws at its size at once, and
+        // covers the spectrogram once it has come in. The viewer in the
+        // main window reveals the plot only then.
+        readonly property bool plotCurrent: spectrogramSurface.canvasCurrent
+            || (!visualizationSurface.spectrogramShown && !visualizationSurface.modeSwitching)
         // Whether the plot's ground is at rest, the indigo, or the black
         // floor: the lanes' (SpectrogramSurface's groundAtRest), which the
         // pane, the viewer and the level meter follow.

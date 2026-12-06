@@ -357,6 +357,8 @@ Item {
             spectrogramViewer.opacity = 0
             spectrogramViewer.revealIfDue()
         }
+        // The exit is the style's; the fade in gives way to it.
+        onAboutToHide: viewerReveal.stop()
         NumberAnimation {
             id: viewerReveal
             objectName: "spectrogramViewerReveal"

@@ -7130,6 +7130,43 @@ void UiMotionTest::windowedViewerRevealsTheSpectrogramAtItsSize() {
     QVERIFY(popup->property("visible").toBool());
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+    QTRY_VERIFY(!popup->property("visible").toBool());
+
+    // Closed as it fades in, the fade gives way to the exit at once.
+    QObject *reveal = window->findChild<QObject *>(QStringLiteral("spectrogramViewerReveal"));
+    QVERIFY(reveal != nullptr);
+    QTRY_VERIFY(allCurrent());
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QTRY_VERIFY(reveal->property("running").toBool());
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+    QVERIFY(!reveal->property("running").toBool());
+    QTRY_VERIFY(!popup->property("visible").toBool());
+    QTRY_VERIFY(allCurrent());
+
+    // Opened as the waveform comes in over the spectrogram, which shows
+    // through it until it has: the viewer waits for the spectrogram's
+    // canvas as well. Here the waveform waits for its overview, at 0 over
+    // the whole spectrogram, whose canvas the viewer's size makes stale.
+    QQuickItem *surface = named(window, "visualizationSurface");
+    QQuickItem *waveform = named(window, "mainWaveformSurface");
+    QVERIFY(surface && waveform);
+    bridge->setProperty("waveformCoverageSeconds", 0.0);
+    bridge->setProperty("waveformComplete", false);
+    QTRY_VERIFY(waveform->property("awaitingData").toBool());
+    viewer->setProperty("visualizationMode", 1);
+    QVERIFY(surface->property("modeSwitching").toBool());
+    QCOMPARE(waveform->opacity(), 0.0);
+    QTRY_VERIFY(allCurrent());
+    QVERIFY(surface->property("plotCurrent").toBool());
+    QSignalSpy plotCurrentChanges(surface, SIGNAL(plotCurrentChanged()));
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QTRY_COMPARE(popup->property("opacity").toReal(), 1.0);
+    QVERIFY(surface->property("modeSwitching").toBool());
+    QVERIFY(allCurrent());
+    QVERIFY(surface->property("plotCurrent").toBool());
+    QVERIFY2(plotCurrentChanges.size() >= 2, "the plot was never stale for the viewer");
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+    QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
 }
 
 // The viewer takes the visualization whole into its window, whichever
