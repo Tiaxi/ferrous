@@ -2489,6 +2489,12 @@ ApplicationWindow {
                 ? spectrogramSurface.awaitingData : waveformSurface.awaitingData
             markerX: visualizationSurface.spectrogramShown
                 ? spectrogramSurface.markerX : waveformSurface.markerX
+            // The plot whose playhead shows, which the lane heads dim for
+            // as it crosses them.
+            playheadPlot: visualizationSurface.viewBandMode === 0 ? spectrogramSurface.viewPlot
+                : waveformSurface.waveformItem
+            playheadSeconds: playbackController.playbackClock
+                ? playbackController.playbackClock.positionSeconds : NaN
             openIssues: function() { errorController.historyRequested() }
             zoomLevel: visualizationSurface.zoomLevel
             resetZoom: visualizationSurface.resetZoom

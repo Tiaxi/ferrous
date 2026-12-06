@@ -64,6 +64,33 @@ Item {
     property bool analysing: false
     // Where the plot draws markerSeconds, NaN while it does not.
     property real markerX: NaN
+    // The plot whose playhead shows, whose visibleStartSeconds and
+    // visibleEndSeconds give the part of the track it shows, or null; and
+    // the playing position, in seconds. Where the playhead is drawn across
+    // the plot, `playheadX`, NaN where none shows on it: the lane heads
+    // dim while it crosses them (PlotLaneHead's playheadX).
+    property QtObject playheadPlot: null
+    property real playheadSeconds: NaN
+    readonly property real playheadX: {
+        const plot = root.playheadPlot
+        if (plot === null || !root.trackLoaded || !isFinite(root.playheadSeconds))
+            return NaN
+        const start = plot.visibleStartSeconds
+        const end = plot.visibleEndSeconds
+        if (!(end > start))
+            return NaN
+        return (root.playheadSeconds - start) / (end - start) * root.plotWidth
+    }
+    // How far the drawn playhead can be from playheadX: the position moves
+    // by the clock's steps (a device pixel of the seek bar), the plot's
+    // playhead smoothly between them.
+    readonly property real playheadSlack: {
+        const plot = root.playheadPlot
+        const step = root.clock ? root.clock.positionStepSeconds : 0
+        if (plot === null || !(step > 0) || !(plot.visibleEndSeconds > plot.visibleStartSeconds))
+            return 0
+        return Math.ceil(step / (plot.visibleEndSeconds - plot.visibleStartSeconds) * root.plotWidth)
+    }
     // Opens Recent Issues.
     property var openIssues: function() {}
     // The shown plot's zoom, 1 at the default, and what resets it. While it
@@ -443,6 +470,8 @@ Item {
             pointerPosition: root.pointerPosition
             pointerKnown: root.pointerKnown
             pointerActivity: root.pointerActivity
+            playheadX: root.playheadX
+            crossingMargin: 6 + root.playheadSlack
             toolTipBounds: root
             toggleMute: function() { root.uiBridge.toggleChannelMute(index) }
             toggleSolo: function() { root.uiBridge.soloChannel(index) }

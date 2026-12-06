@@ -6426,6 +6426,12 @@ void UiMotionTest::visualizationPaneFloorFollowsTheMode() {
             QVERIFY(!fade->property("running").toBool());
         }
         QTRY_VERIFY(!surface->property("modeSwitching").toBool());
+        // The lane heads dim for the shown plot's playhead (PlotLayer's
+        // playheadX).
+        QObject *shownPlot = mode == 1 ? waveform->property("waveformItem").value<QObject *>()
+                                       : spectrogram->property("viewPlot").value<QObject *>();
+        QVERIFY(shownPlot != nullptr);
+        QCOMPARE(layer->property("playheadPlot").value<QObject *>(), shownPlot);
         if (mode == 1) {
             // The spectrogram stays live and whole under the waveform.
             QTRY_VERIFY(spectrogram->property("standby").toBool());
