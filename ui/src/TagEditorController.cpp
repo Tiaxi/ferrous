@@ -690,8 +690,11 @@ void TagEditorController::applyLoadResult(LoadResult result) {
     m_tableModel.setRows(std::move(result.rows));
     m_loadedPaths = std::move(result.resolvedPaths);
     resetSelection();
+    // It stays open with the rows that loaded. A load that gave none,
+    // because every file failed or none was found, leaves it closed: it
+    // opened as an empty table. The failures are reported either way.
     const bool wasOpen = m_open;
-    m_open = !m_loadedPaths.isEmpty();
+    m_open = !m_loadedPaths.isEmpty() && m_tableModel.rowCount() > 0;
     if (wasOpen != m_open) {
         emit openChanged();
     }

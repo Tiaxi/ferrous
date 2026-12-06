@@ -192,6 +192,11 @@ Components.DialogWindow {
     // and a large batch costs as little as a small one. Null until then.
     readonly property int measuredRowLimit: 200
     property var measuredRows: null
+    // Whether the rows have been measured: false from the start of a load
+    // until its end has measured them. The controller starts a load before
+    // it opens the editor, so it never shows the last batch's measures.
+    // Rows given without a load have nothing to wait for.
+    property bool rowsMeasured: true
     // What the measured values of a column that `holds` them need, with
     // the cell's padding, whatever its width; 0 with none, or none to
     // measure.
@@ -528,18 +533,6 @@ Components.DialogWindow {
     onCloseRequested: root.requestClose()
 
     readonly property real contentSpacing: Kirigami.Units.gridUnit - 2
-    // The table's width up to the end of a column: its frame, its insets
-    // and the columns before it.
-    function tableWidthThrough(key) {
-        let width = 2 + 2 * root.tableInset
-        for (let i = 0; i < root.tableColumns.length; ++i) {
-            width += root.tableColumnWidths[i]
-            if (root.tableColumns[i].key === key) {
-                break
-            }
-        }
-        return width
-    }
     readonly property real fieldsWidth: Math.max(Kirigami.Units.gridUnit * 19, root.fieldsMinimumWidth)
     // The fields' narrowest: 15 grid units, or what their labels and a
     // field need (at 16, the table scrolled on a 1400 px screen once the
@@ -566,12 +559,27 @@ Components.DialogWindow {
         }
         return root.fieldsWidth
     }
-    // What the window holds, across: the fields and every column of the
-    // table at its width, clear of its scroll bar.
+    // What the window holds, across: the fields and the table at its
+    // narrowest with no column giving way and none stretched, clear of its
+    // scroll bar: each column at its base width, or as wide as it `wants`
+    // where its values need more (shownColumnWidths): the tags as wide as
+    // their values, and Title, File Name and Folder with what the files
+    // loaded with. At each tag's own width, a four-file edit opened
+    // 1683 px wide from a 1600 px main window, Artist and Album half empty.
     readonly property real fittedWidth: Math.ceil(2 * root.contentPadding + root.fieldsWidth
-        + root.contentSpacing + root.tableWidthThrough("directory") + Kirigami.Units.gridUnit)
-    // As wide as what it holds and no wider, within the screen's room: from
-    // a narrow main window too (no wider than a 1000 px one, its table
+        + root.contentSpacing + 2 + 2 * root.tableInset
+        + root.tableColumnBaseWidths.reduce(function(sum, width, i) {
+            return sum + Math.max(width, root.tableColumnWantWidths[i])
+        }, 0)
+        + Kirigami.Units.gridUnit)
+    // The most of the screen's width it opens at: a long-name batch's
+    // table scrolls past that (at 24 pt Edit Tags opened as wide as the
+    // screen).
+    readonly property real screenShareWidth: root.screen
+        ? Math.floor(0.8 * Math.min(root.screen.width, root.screen.desktopAvailableWidth))
+        : root.fittedWidth
+    // As wide as what it holds and no wider, up to that share: from a
+    // narrow main window too (no wider than a 1000 px one, its table
     // showed three of its columns, the changed Disc out of view, on a
     // screen with room to spare). Only a window that falls short of it by
     // less than 2 grid units is a width to keep, frame and all, as the two
@@ -579,15 +587,27 @@ Components.DialogWindow {
     // less room, File Name and Folder give way first, then the tags.
     readonly property real parentWindowWidth: root.windowRoot && root.windowRoot.width > 0
         ? root.windowRoot.width : 0
-    defaultWidth: root.parentWindowWidth > 0 && root.fittedWidth > root.parentWindowWidth
+    defaultWidth: Math.min(root.screenShareWidth,
+        root.parentWindowWidth > 0 && root.fittedWidth > root.parentWindowWidth
             && root.fittedWidth - root.parentWindowWidth < 2 * Kirigami.Units.gridUnit
-        ? root.parentWindowWidth : root.fittedWidth
-    // As tall as the fields, or a table of 12 rows, whichever is taller,
-    // and no taller than 46 grid units, scaled with the font: a few files
-    // leave no wide empty table, and the user may make it taller.
-    defaultHeight: Math.ceil(Math.min(root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 46), Math.max(fieldsColumn.implicitHeight,
-            2 + root.tableRowHeight * 13 + Kirigami.Units.gridUnit))
+        ? root.parentWindowWidth : root.fittedWidth)
+    // As tall as the table with every row of the batch, as laid out at
+    // the width it opens at, or as the fields, whichever is taller, within
+    // the screen's room: a few files leave no wide empty table, and a
+    // batch shows its rows (the form's height hid a twelve-file batch's
+    // last rows with the screen's height to spare). The user may make it
+    // taller.
+    defaultHeight: Math.ceil(Math.max(fieldsColumn.implicitHeight, 2 + tagEditorTable.contentHeight
+            + (root.tableScrolls ? tagEditorAcrossBar.height : 0))
         + 2 * root.contentPadding + tagEditorFooter.implicitHeight)
+    // It opens at the size of the batch it shows, laid out, once its tags
+    // have loaded and the table holds them: the table takes its rows
+    // after the load ends, and measured before then the window had a
+    // size for none. A size the user gives it stays.
+    sizesOnEachOpen: true
+    keepsAGivenSize: true
+    sizesToLaidOutContent: true
+    contentReady: root.rowsMeasured && tagEditorTable.model !== null
     // The fields at their narrowest beside some of the table, and room for
     // a few of the fields above the buttons.
     minimumWidth: Math.ceil(2 * root.contentPadding + root.fieldsLeastWidth
@@ -992,10 +1012,12 @@ Components.DialogWindow {
             root.followSelection()
         }
 
+        // It shows once the files' tags have loaded (contentReady), and
+        // not at all for a load that failed: it flashed open and closed.
         function onOpenChanged() {
             if (root.tagEditorApi.open && !root.visible) {
                 root.open()
-            } else if (!root.tagEditorApi.open && root.visible) {
+            } else if (!root.tagEditorApi.open) {
                 root.reject()
             }
         }
@@ -1004,6 +1026,7 @@ Components.DialogWindow {
             if (!root.tagEditorApi.loading) {
                 root.measuredRows = root.tagEditorApi.leadingRows(root.measuredRowLimit)
             }
+            root.rowsMeasured = !root.tagEditorApi.loading
             if (root.tagEditorApi.loading && root.renamePreviewPending) {
                 root.renamePreviewPending = false
                 root.operationInFlight = false
