@@ -68,9 +68,32 @@ Rectangle {
     readonly property real titleGap: root.unclaimedTitleGap - root.titleGapClaim
     readonly property real columnGap: root.unclaimedColumnGap - root.columnGapClaim
     readonly property real unclaimedTitleGap: root.compactColumns ? root.compactGap : root.standardTitleGap
-    readonly property real unclaimedColumnGap: root.compactColumns ? root.compactGap : root.standardColumnGap
+    readonly property real unclaimedColumnGap: root.compactColumns ? root.handleGutter : root.standardColumnGap
     readonly property real standardTitleGap: Math.round(12 * root.sizeScale)
-    readonly property real standardColumnGap: Math.round(16 * root.sizeScale)
+    // A gap before a column that has a resize handle holds the handle's
+    // focus mark 4 px clear of the column's label and of the column before
+    // it, so the columns stay put when focus arrives (handleGutter).
+    readonly property real standardColumnGap: Math.max(Math.round(16 * root.sizeScale), root.handleGutter)
+
+    // The focus ring's stroke: 1 px, 2 px from a 15 pt font up, as the
+    // rows' ring (RowBackground).
+    readonly property int ringWidth: Math.max(1, Math.round(root.uiPalette.fontScale))
+    // A focused resize handle's mark: the shape of the pointer over a
+    // divider, a short bar in the focus ring's colour with a filled
+    // arrowhead on either side of it across a 1 px gap, "◂|▸", centred on
+    // the divider: 11 px wide at the default font with 4 px heads, 15 px at
+    // 24 pt with 5 px heads. Odd sizes, so it centres on the 1 px divider.
+    // (A ring around the whole header cell with 2 px arrowheads read as a
+    // focused column label; before it, a 2 px pill around the divider read
+    // as a "‖" glyph, a solid bar as a table rule, and heads on the bar
+    // joined it into a diamond.)
+    readonly property int resizeArrowHead: 3 + root.ringWidth
+    readonly property int resizeArrowHeadHeight: 2 * root.resizeArrowHead - 1
+    readonly property int resizeBarWidth: 2 * root.ringWidth - 1
+    readonly property int resizeMarkWidth: 2 * root.resizeArrowHead + 2 + root.resizeBarWidth
+    readonly property int resizeMarkHeight: root.resizeArrowHeadHeight + 4 * root.ringWidth
+    // The gap the mark needs: the mark and 4 px either side of it.
+    readonly property int handleGutter: root.resizeMarkWidth + 2 * 4
     // The state glyph's and the number's columns, which the header and the
     // rows share.
     //
@@ -126,8 +149,9 @@ Rectangle {
     // compact, and the room goes to the names, the title's first: the
     // state glyph's column is the error mark's, the largest, with 2 px at
     // either side; the number's is its widest, of at least two digits,
-    // with 6 px before it; the gaps are 12 px and Length has its least
-    // width. The title keeps its usual minimum, and Artist shows where
+    // with 6 px before it; the gap before the title is 12 px, those before
+    // the other columns hold the resize handles' marks (handleGutter), and
+    // Length has its least width. The title keeps its usual minimum, and Artist shows where
     // what is left holds ten characters of a name, and no fewer than
     // 120 px; otherwise the title has the row (at 120 px Artist showed
     // "The Q…" on every row). At the default font the columns are the
@@ -146,7 +170,7 @@ Rectangle {
     readonly property real compactMinimumArtistColumnWidth: Math.max(120, root.minimumShownTextColumnWidth,
         Math.ceil(columnFontMetrics.averageCharacterWidth * 10))
     readonly property bool compactArtistFits: root.width - root.compactIndicatorColumnWidth
-        - root.compactOrderColumnWidth - 3 * root.compactGap - root.minimumTitleColumnWidth
+        - root.compactOrderColumnWidth - root.compactGap - 2 * root.handleGutter - root.minimumTitleColumnWidth
         - root.compactMinimumArtistColumnWidth - root.minimumLengthColumnWidth - root.rightPadding >= 0
     // What the title at its minimum leaves Artist with the columns and
     // gaps of the font.
@@ -219,7 +243,8 @@ Rectangle {
     // one, without Artist and Album, showed both). Where the title column,
     // with the columns at their default widths, is narrower than the
     // summary, it takes the difference: first from the gaps where they are
-    // wider than 20 px between columns and 18 px before the title, evenly;
+    // wider than 20 px, or the handles' gutter, between columns and 18 px
+    // before the title, evenly;
     // then from Length's default room beyond its longest value and its
     // heading; then from Album's default width, down to sixteen characters.
     // A width the user gives a column replaces its default and is left out
@@ -242,7 +267,8 @@ Rectangle {
         return width
     }
     readonly property real summaryShortfall: Math.max(0, root.summaryWidth - root.unclaimedTitleColumnWidth)
-    readonly property real summaryGapCap: 20
+    // No narrower than the handles' focus marks need.
+    readonly property real summaryGapCap: Math.max(20, root.handleGutter)
     readonly property real summaryTitleGapCap: 18
     readonly property real columnGapSlack: Math.max(0, root.unclaimedColumnGap - root.summaryGapCap)
     readonly property real titleGapSlack: Math.max(0, root.unclaimedTitleGap - root.summaryTitleGapCap)
@@ -1896,8 +1922,10 @@ Rectangle {
                 property real pressX: 0
 
                 visible: modelData.header.visible
-                // On whole pixels, for the frame's edges.
-                x: Math.round(queueHeaderRow.x + modelData.header.x - root.columnGap / 2) - resizeHandle.lineX
+                // On whole pixels, the divider's pixel in the middle of
+                // the gap.
+                x: Math.round(queueHeaderRow.x + modelData.header.x - root.columnGap / 2 - 0.5)
+                    - resizeHandle.lineX
                 width: Kirigami.Units.largeSpacing
                 height: parent.height
                 // An empty queue's columns resize as a full one's do.
@@ -1917,8 +1945,8 @@ Rectangle {
 
                 // The divider: 1 px in the tertiary text colour under the
                 // pointer (the seam colour, 1.5:1, barely showed), the
-                // focus colour while dragged. Keyboard focus draws its
-                // own bar over it.
+                // focus colour while dragged. Keyboard focus shows the
+                // resize mark instead.
                 Rectangle {
                     objectName: "queueColumnHandleLine"
                     x: resizeHandle.lineX
@@ -1950,110 +1978,52 @@ Rectangle {
                     color: root.uiPalette.columnHandleRest
                 }
 
-                // The focus ring's stroke: 1 px, 2 px from a 15 pt font up,
-                // as the rows' ring (RowBackground).
-                readonly property int ringWidth: Math.max(1, Math.round(root.uiPalette.fontScale))
-                // The focus marks' top and height: 1 px clear of the
-                // transport's seam above and of the header's hairline
-                // below (from the top, the ring ran along the seam).
-                readonly property real focusTop: 1
-                readonly property real focusHeight: resizeHandle.height - 3
-
-                // With keyboard focus, the divider itself in the focus
-                // ring's colour: a solid bar twice the ring's stroke, 2 px
-                // at the default font, over the divider's pixel and the one
-                // before it, so it is centred in the handle, the height of
-                // the ring it starts. (A 2 px ring around the 1 px divider
-                // read as a "‖" glyph, not as focus; a 2 px line in the
-                // tertiary colour alone read as a hover.)
-                Rectangle {
-                    objectName: "queueColumnHandleFocus"
-                    x: resizeHandle.lineX - resizeHandle.ringWidth
-                    y: resizeHandle.focusTop
-                    width: 2 * resizeHandle.ringWidth
-                    height: resizeHandle.focusHeight
-                    visible: resizeHandle.activeFocus
-                    color: root.uiPalette.focusRing
-                }
-
-                // Where the column the handle resizes ends, in the
-                // handles' row: half a gap past its label, 1 px
-                // before the next divider; the last column's as far
-                // past its label, in the header's right padding.
-                readonly property real cellEnd: Math.round(queueHeaderRow.x + modelData.header.x
-                    + modelData.header.width + root.columnGap / 2) - 1
-                // With keyboard focus, the header cell of the column
-                // it resizes in a ring of the focus colour, from the
-                // bar, its thicker left side, to the cell's end, as
-                // tall as the bar: focus lands on a box, as on every
-                // other stop (the bar alone read as a highlighted
-                // table rule).
-                Rectangle {
-                    objectName: "queueColumnHandleFocusCell"
-                    x: resizeHandle.lineX - resizeHandle.ringWidth
-                    y: resizeHandle.focusTop
-                    width: Math.max(2 * resizeHandle.ringWidth, resizeHandle.cellEnd - resizeHandle.x - x)
-                    height: resizeHandle.focusHeight
-                    visible: resizeHandle.activeFocus
-                    color: "transparent"
-                    border.width: resizeHandle.ringWidth
-                    border.color: root.uiPalette.focusRing
-                }
-
-                // With keyboard focus, a resize mark: an arrowhead in the
-                // focus colour on either side of the bar, pointing away
-                // from it across a gap, "◂|▸", so the ring's side stays
-                // whole (the ring around the header cell alone read as a
-                // focused sort button). The mark keeps 4 px clear of the
-                // labels on either side, which are half a gap from the
-                // divider, and is at most the 12 px span the default font's
-                // arrows had once scaled: 2 px heads 1 px off the bar at
-                // the default font, 3 px heads in the 20 px gap the
-                // queue's summary leaves at 24 pt, and larger heads 2 px
-                // off it where the gap is wider. Each head is a little
-                // taller than long. (A "↔" on a plate of
-                // the view's colour over the bar came within 2 px of the
-                // next label, as "↔Artist", and cut the ring's side; heads
-                // twice as tall as long, on the bar, joined it into a
-                // diamond, a knob rather than arrows.) The compact
-                // columns' 12 px gap leaves no room for heads 4 px clear of
-                // the labels at 24 pt, so there the bar and the ring show
-                // the focus alone.
-                Shape {
+                // With keyboard focus, the resize mark (resizeMarkWidth)
+                // over the divider's place, centred on the header's line. The
+                // divider gives way to it. The gap before the column
+                // (handleGutter) keeps it 4 px clear of the labels, so
+                // nothing moves when it shows.
+                Item {
                     id: resizeMark
                     objectName: "queueColumnHandleResizeMark"
-                    // From the divider to the outer end of each head.
-                    readonly property real reach: Math.min(Math.floor(root.uiPalette.scaledSize(12) / 2),
-                        Math.floor(root.columnGap / 2) - 4)
-                    // Between the bar and each head, and each head's
-                    // length and height.
-                    readonly property real gap: resizeMark.reach - resizeHandle.ringWidth >= 6 ? 2 : 1
-                    readonly property real head: resizeMark.reach - resizeHandle.ringWidth - resizeMark.gap
-                    readonly property real headHeight: 2 * Math.max(2, Math.round(resizeMark.head * 0.625))
-                    readonly property real middle: Math.round((resizeHandle.height - 1) / 2)
-                    x: resizeHandle.lineX - resizeMark.reach
-                    y: resizeMark.middle - resizeMark.headHeight / 2
-                    width: 2 * resizeMark.reach
-                    height: resizeMark.headHeight
-                    visible: resizeHandle.activeFocus && resizeMark.reach >= resizeHandle.ringWidth + 3
-                    preferredRendererType: Shape.CurveRenderer
-                    antialiasing: true
+                    readonly property real head: root.resizeArrowHead
+                    readonly property real headHeight: root.resizeArrowHeadHeight
+                    readonly property real middle: height / 2
+                    width: root.resizeMarkWidth
+                    height: root.resizeMarkHeight
+                    x: resizeHandle.lineX - (width - 1) / 2
+                    y: Math.max(1, Math.round((resizeHandle.height - 1 - height) / 2))
+                    visible: resizeHandle.activeFocus
                     Accessible.ignored: true
 
-                    ShapePath {
-                        strokeColor: "transparent"
-                        fillColor: root.uiPalette.focusRing
-                        // The left head, from its tip.
-                        startX: 0
-                        startY: resizeMark.headHeight / 2
-                        PathLine { x: resizeMark.head; y: 0 }
-                        PathLine { x: resizeMark.head; y: resizeMark.headHeight }
-                        PathLine { x: 0; y: resizeMark.headHeight / 2 }
-                        // The right head, from its tip.
-                        PathMove { x: resizeMark.width; y: resizeMark.headHeight / 2 }
-                        PathLine { x: resizeMark.width - resizeMark.head; y: resizeMark.headHeight }
-                        PathLine { x: resizeMark.width - resizeMark.head; y: 0 }
-                        PathLine { x: resizeMark.width; y: resizeMark.headHeight / 2 }
+                    Rectangle {
+                        objectName: "queueColumnHandleFocus"
+                        x: (resizeMark.width - width) / 2
+                        width: root.resizeBarWidth
+                        height: parent.height
+                        color: root.uiPalette.focusRing
+                    }
+
+                    Shape {
+                        anchors.fill: parent
+                        preferredRendererType: Shape.CurveRenderer
+                        antialiasing: true
+
+                        ShapePath {
+                            strokeColor: "transparent"
+                            fillColor: root.uiPalette.focusRing
+                            // The left head, from its tip.
+                            startX: 0
+                            startY: resizeMark.middle
+                            PathLine { x: resizeMark.head; y: resizeMark.middle - resizeMark.headHeight / 2 }
+                            PathLine { x: resizeMark.head; y: resizeMark.middle + resizeMark.headHeight / 2 }
+                            PathLine { x: 0; y: resizeMark.middle }
+                            // The right head, from its tip.
+                            PathMove { x: resizeMark.width; y: resizeMark.middle }
+                            PathLine { x: resizeMark.width - resizeMark.head; y: resizeMark.middle + resizeMark.headHeight / 2 }
+                            PathLine { x: resizeMark.width - resizeMark.head; y: resizeMark.middle - resizeMark.headHeight / 2 }
+                            PathLine { x: resizeMark.width; y: resizeMark.middle }
+                        }
                     }
                 }
 
