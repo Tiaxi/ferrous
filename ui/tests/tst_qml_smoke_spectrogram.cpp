@@ -94,6 +94,7 @@ private slots:
     void spectrogramAtRestHasWholeRegularLines();
     void spectrogramAtRestDrawsLabelsOnlyWithTheScale();
     void spectrogramRestGridShowsOnlyWhileTheLaneIsEmpty();
+    void spectrogramOnTheRestGroundKeepsItsRestLinesAndNoPlayhead();
     void spectrogramRollingViewFillsUpToThePlayhead();
     void spectrogramTimeScaleOfAStretchedShortTrackShowsTenths();
     void spectrogramOverlayDisabledProducesNullImage();
@@ -4982,6 +4983,98 @@ void SpectrogramSmokeTest::spectrogramAtRestDrawsLabelsOnlyWithTheScale() {
     item->setGridEnabled(false);
     QTRY_COMPARE(brightest(grab()), line.red());
     QCOMPARE(litRows(grab(), 100), rest.lines.size());
+}
+
+// A session from nothing that has started but drawn no columns yet, its
+// pane's ground still the indigo of rest (groundAtRest): the lane keeps its
+// rest lines and draws no playhead until the frame its columns turn the
+// floor black (with the session's start the lines went and the white
+// playhead came over the indigo, some 33 ms before the black).
+void SpectrogramSmokeTest::spectrogramOnTheRestGroundKeepsItsRestLinesAndNoPlayhead() {
+    QQuickWindow window;
+    window.resize(400, 200);
+    auto *item = new SpectrogramItem(window.contentItem());
+    item->setSize(QSizeF(400, 200));
+    item->setSampleRateHz(48'000);
+    item->setDisplayMode(1);
+    item->setGridEnabled(false);
+    item->setGroundAtRest(true);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    SpectrogramOverlayLayout rest;
+    QTRY_VERIFY(!(rest = [item]() {
+        QMutexLocker lock(&item->m_stateMutex);
+        return item->m_restGrid;
+    }()).lines.isEmpty());
+    const int row = rest.lines.constFirst().y();
+    const auto grab = [&window]() { return window.grabWindow().convertToFormat(QImage::Format_RGB32); };
+    const QColor floor(SpectrogramColorMap::kFloor);
+    const QColor line(28, 28, 28);
+    // The brightest pixel drawn: the playhead's white, or the rest lines'.
+    const auto brightest = [](const QImage &image) {
+        int value = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                value = std::max(value, image.pixelColor(x, y).red());
+            }
+        }
+        return value;
+    };
+    QTRY_COMPARE(grab().pixelColor(100, row), line);
+
+    // The session starts: ready, with no columns yet.
+    item->feedPrecomputedChunk(QByteArray(), 4'097, 0, 0, 0, 1'000, 48'000, 1'024, false, true, 1, false);
+    QTRY_VERIFY(item->precomputedReady());
+    QVERIFY(!item->columnsShown());
+    for (int frame = 0; frame < 3; ++frame) {
+        item->update();
+        QVERIFY(QTest::qWaitFor([&]() { return true; }, 20));
+        const QImage image = grab();
+        QCOMPARE(image.pixelColor(100, row), line);
+        QCOMPARE(image.pixelColor(100, row + 3), floor);
+        QCOMPARE(brightest(image), line.red());
+    }
+
+    // Off the rest ground, as columns come: the session's own, no rest
+    // lines, and its playhead.
+    item->setGroundAtRest(false);
+    QTRY_COMPARE(grab().pixelColor(100, row), floor);
+    QTRY_VERIFY(brightest(grab()) > 200);
+
+    // With the scale shown, the rest pane is its lines and their labels,
+    // and the session's own frequency and time scales stay off it until its
+    // columns come (they went over the rest pane's labels, doubling them).
+    QQuickWindow scaled;
+    scaled.resize(400, 200);
+    auto *withScale = new SpectrogramItem(scaled.contentItem());
+    withScale->setSize(QSizeF(400, 200));
+    // At the rate a session's empty first chunk leaves the lane at, so that
+    // the rest pane's scale stays where it was.
+    withScale->setSampleRateHz(44'100);
+    withScale->setDisplayMode(1);
+    withScale->setGridEnabled(true);
+    withScale->setGroundAtRest(true);
+    scaled.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&scaled));
+    QTRY_VERIFY([withScale]() {
+        QMutexLocker lock(&withScale->m_stateMutex);
+        return withScale->m_restGrid.valid && !withScale->m_restGrid.images.isEmpty();
+    }());
+    const auto grabScaled = [&scaled]() {
+        return scaled.grabWindow().convertToFormat(QImage::Format_RGB32);
+    };
+    const QImage restPane = grabScaled();
+    withScale->feedPrecomputedChunk(
+        QByteArray(), 4'097, 0, 0, 0, 1'000, 44'100, 1'024, false, true, 1, false);
+    QTRY_VERIFY(withScale->precomputedReady());
+    QVERIFY(!withScale->columnsShown());
+    for (int frame = 0; frame < 3; ++frame) {
+        withScale->update();
+        QVERIFY(QTest::qWaitFor([&]() { return true; }, 20));
+        QCOMPARE(grabScaled(), restPane);
+    }
+    withScale->setGroundAtRest(false);
+    QTRY_VERIFY(grabScaled() != restPane);
 }
 
 // As drawn: in white 11% on the floor, with labels in plotTextSecondary,

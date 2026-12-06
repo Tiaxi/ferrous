@@ -425,6 +425,11 @@ class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client
     // Whether the playhead is drawn: the plot going out under another as
     // the visualization mode switches draws none, so only one shows.
     Q_PROPERTY(bool playheadVisible READ playheadVisible WRITE setPlayheadVisible NOTIFY playheadVisibleChanged)
+    // Whether the pane's ground is still at rest, its indigo, as a track
+    // loads from nothing until its first columns show (SpectrogramSurface's
+    // groundAtRest): the lane keeps its rest lines and draws no playhead,
+    // so the rest pane stays whole until the frame the floor turns black.
+    Q_PROPERTY(bool groundAtRest READ groundAtRest WRITE setGroundAtRest NOTIFY groundAtRestChanged)
     Q_PROPERTY(double zoomLevel READ zoomLevel WRITE setZoomLevel NOTIFY zoomLevelChanged)
     Q_PROPERTY(bool zoomEnabled READ zoomEnabled WRITE setZoomEnabled NOTIFY zoomEnabledChanged)
     // Whether the default zoom stretches a track shorter than the view to
@@ -563,6 +568,8 @@ public:
     void setChannelMuted(bool muted);
     bool playheadVisible() const;
     void setPlayheadVisible(bool value);
+    bool groundAtRest() const;
+    void setGroundAtRest(bool value);
 
     double zoomLevel() const;
     void setZoomLevel(double value);
@@ -677,6 +684,7 @@ signals:
     void crosshairHoverChanged(double x);
     void channelMutedChanged();
     void playheadVisibleChanged();
+    void groundAtRestChanged();
     void seekRequested(double seconds);
     void zoomLevelChanged();
     void zoomEnabledChanged();
@@ -1425,6 +1433,7 @@ private:
     std::array<QRgb, kGradientTableSize> m_palette32Gray{};
     bool m_channelMuted{false};
     bool m_playheadVisible{true};
+    bool m_groundAtRest{false};
     std::vector<int> m_iToBin;
     int m_mappingHeight{-1};
     int m_lowResEnd{0};

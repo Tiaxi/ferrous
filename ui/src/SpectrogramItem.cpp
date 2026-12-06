@@ -3762,6 +3762,20 @@ void SpectrogramItem::setPlayheadVisible(bool value) {
     update();
 }
 
+bool SpectrogramItem::groundAtRest() const {
+    return m_groundAtRest;
+}
+
+void SpectrogramItem::setGroundAtRest(bool value) {
+    if (m_groundAtRest == value) {
+        return;
+    }
+    // Read while the scene graph synchronizes, with the GUI thread blocked.
+    m_groundAtRest = value;
+    emit groundAtRestChanged();
+    update();
+}
+
 double SpectrogramItem::zoomLevel() const {
     return m_zoomLevel;
 }
@@ -6827,8 +6841,10 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
             }
 
             // Frequency grid — only depends on static parameters.
-            // Never laid out again during normal playback.
-            if (m_gridEnabled && m_binsPerColumn > 1) {
+            // Never laid out again during normal playback. On the rest
+            // ground the rest pane shows the scale, faintly, and neither
+            // the frequency nor the time scale goes over it.
+            if (m_gridEnabled && m_binsPerColumn > 1 && !m_groundAtRest) {
                 const bool freqStale = m_freqGridDirty
                     || !m_freqGrid.valid
                     || m_freqGrid.size != QSize(cw, ch)
@@ -6848,7 +6864,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
             // with it, on the preview's mapping: left out until the zoom's
             // data came, it blinked out at every wheel notch and on Reset
             // Zoom (H21).
-            if (m_gridEnabled && m_showTimeLabels && m_binsPerColumn > 1) {
+            if (m_gridEnabled && m_showTimeLabels && m_binsPerColumn > 1 && !m_groundAtRest) {
                 const int timeGridPadding = devicePixels(400.0, scale);
                 const bool onPreview = zoomPreviewShown && m_zoomPreviewPixelsPerSecond > 0.0;
                 // The preview's mapping, as clicks and the crosshair read it.
@@ -6944,7 +6960,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                 // as the hover line, and the landing didn't show. Within a
                 // pixel of it the vertical line gives way; the time stays.
                 placeOverlay(m_crosshair, 0, crosshairFrame, QRectF(),
-                    showPlayhead && m_playheadVisible
+                    showPlayhead && m_playheadVisible && !m_groundAtRest
                         ? playheadRect.left() : std::numeric_limits<double>::quiet_NaN());
             }
         } else if (!m_columns.empty() && m_binsPerColumn > 0) {
@@ -6974,8 +6990,11 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
 
         // At rest, without columns to show (before any audio, with nothing
         // playing, or waiting for a session's first columns), the lane keeps
-        // its floor and, while the scale shows, shows it faintly.
-        if (!usePrecomputed && !hasCanvas) {
+        // its floor and, while the scale shows, shows it faintly; on the rest
+        // ground too while a session from nothing waits for its first
+        // columns (with the session's start the lines went and the
+        // playhead came, some 33 ms over the indigo before its black).
+        if (!hasCanvas && (!usePrecomputed || m_groundAtRest)) {
             updateRestGridOverlayLocked(cw, ch);
             placeOverlay(m_restGrid, 0, restGridFrame);
         }
@@ -7165,7 +7184,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
             node->tileFragments[i], nullptr, QRectF(), QRect(), canvasPlaceholder));
     }
 
-    if (showPlayhead && m_playheadVisible) {
+    if (showPlayhead && m_playheadVisible && !m_groundAtRest) {
         // The casing: a line as wide as the core on each side of it, within
         // the item.
         const double casingLeft = std::max(0.0, playheadRect.left() - playheadRect.width());

@@ -567,6 +567,7 @@ Item {
                     floorColor: root.floorColor
                     restLineColor: root.restLineColor
                     playheadVisible: root.playheadVisible
+                    groundAtRest: root.groundAtRest
                     maxColumns: Math.max(Math.floor(width), Screen.desktopAvailableWidth)
                     dbRange: root.uiBridge.dbRange
                     logScale: root.uiBridge.logScale
