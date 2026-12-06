@@ -43,7 +43,7 @@ import "../logic/KeyUtils.js" as KeyUtils
 //   before any listening too.
 // - Not scrobbled: once playback has stopped, by the end of the queue or
 //   a stop, after a play that ended before its scrobble point. The glyph
-//   in the tertiary colour, and before it, where the bar ends, a small
+//   in the tertiary colour, and before it, 4 px off it, a small
 //   solid square in the same ink, the shape Ferrous stops with, and no
 //   trough; the tooltip says it was not scrobbled and how far the play
 //   got. So it differs from scrobbled, the glyph alone, by shape (by its
@@ -194,7 +194,9 @@ AbstractButton {
         if (root.labelText.length > 0 || root.barShown) {
             return 0
         }
-        return root.stopMarkShown ? root.troughWidth - root.stopMarkSize : root.troughWidth + root.barGap
+        return root.stopMarkShown
+            ? root.troughWidth + root.barGap - root.stopMarkGap - root.stopMarkSize
+            : root.troughWidth + root.barGap
     }
     // Last.fm accepted the scrobble.
     readonly property bool scrobbleAccepted: root.look === "scrobbled" && root.scrobbleState === 3
@@ -222,11 +224,14 @@ AbstractButton {
     readonly property color troughColor: root.uiPalette.statusBarTrough
     readonly property color troughFrameColor: root.uiPalette.statusBarTroughFrame
     // After a play that ended short: a solid square in the glyph's tertiary
-    // ink, where the bar ends, a bar's gap before the glyph, centred on its
-    // ink. 6 px at the default font, larger with a larger one, on the ink's
+    // ink, before the glyph, centred on its ink. 6 px at the default font, larger with a larger one, on the ink's
     // whole pixels: under half the ink's height, a mark beside the glyph
     // rather than a second glyph.
     readonly property bool stopMarkShown: root.look === "notScrobbled"
+    // The square's gap before the glyph: 4 px at the default font, nearer
+    // than the bar's, so the square reads as the glyph's own mark (a bar's
+    // 6 px left it looking apart from the glyph at 1x).
+    readonly property int stopMarkGap: root.uiPalette.scaledSize(4)
     readonly property int stopMarkSize: {
         const size = Math.round(root.glyphSize * 6 / 16)
         return (root.unitHeight - size) % 2 === 0 ? size : size + 1
@@ -543,11 +548,11 @@ AbstractButton {
                     }
                 }
 
-                // A play that ended short: the stop square, where the bar
-                // ends, centred on the glyph's ink.
+                // A play that ended short: the stop square, its gap before
+                // the glyph, centred on the glyph's ink.
                 Rectangle {
                     objectName: "scrobbleIndicatorStopMark"
-                    x: barRoom.width - width
+                    x: barRoom.width + root.barGap - root.stopMarkGap - width
                     y: glyphBox.y + root.inkTop + (root.unitHeight - height) / 2
                     width: root.stopMarkSize
                     height: root.stopMarkSize

@@ -5474,7 +5474,7 @@ void TransportStatusTest::lastFmNotScrobbledShowsAStopSquare() {
     const auto inkBeforeGlyph = [&]() {
         qreal scale = 1.0;
         const QImage image = grabbed(harness.window, &scale);
-        const QRectF room(sceneRect(box).left() - gap - troughWidth, sceneRect(box).top(), troughWidth,
+        const QRectF room(sceneRect(box).left() - gap - troughWidth, sceneRect(box).top(), troughWidth + gap,
                           sceneRect(box).height());
         QRectF ink;
         for (qreal y = room.top() + 0.5; y < room.bottom(); ++y) {
@@ -5521,15 +5521,16 @@ void TransportStatusTest::lastFmNotScrobbledShowsAStopSquare() {
     // The slot's width, as in every state without words.
     QCOMPARE(slot->width(), width);
     // No trough and no bar: a solid square, 6 px at 10 pt, larger with
-    // the font, the bar's gap before the glyph, centred on its ink, on
-    // whole pixels.
+    // the font, 4 px before the glyph, more with the font, nearer than the
+    // bar so it reads as the glyph's mark, centred on its ink, on whole
+    // pixels.
     QVERIFY(!trough->isVisible() && !bar->isVisible());
     QVERIFY(stopMark->isVisible());
     const QRectF square = sceneRect(stopMark);
     const QRectF glyphBox = sceneRect(box);
     QCOMPARE(square.width(), square.height());
     QVERIFY2(square.width() >= 6 && square.width() <= 0.45 * glyphSize, qPrintable(describeRect(square)));
-    QCOMPARE(glyphBox.left() - square.right(), gap);
+    QCOMPARE(glyphBox.left() - square.right(), static_cast<qreal>(std::max(4L, std::lround(4 * pointSize / 10))));
     const int inkTop = static_cast<int>(std::lround(glyphSize * 3.0 / 16));
     const int inkBottom = static_cast<int>(std::lround(glyphSize * 13.0 / 16));
     QCOMPARE(square.top() - glyphBox.top() - inkTop, glyphBox.top() + inkBottom - square.bottom());
