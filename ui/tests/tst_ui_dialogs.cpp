@@ -4699,6 +4699,13 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
     QVERIFY(mediaHelp != nullptr);
     QVERIFY(gapIs(media, mediaHelp, 4));
     QVERIFY2(mediaHelp->width() <= 440.5, qPrintable(describeItem(mediaHelp)));
+    // What the check box does beyond its own words, in two lines: it
+    // repeated "appears in Plasma's media controls" and ended on a
+    // one-word line.
+    QCOMPARE(mediaHelp->property("text").toString(),
+             QStringLiteral("Ferrous responds to Play/Pause, Previous, Next and Stop through Plasma. "
+                            "The volume keys control the system volume."));
+    QCOMPARE(mediaHelp->property("lineCount").toInt(), 2);
 
     // Playback: the mode with what ReplayGain does, the two gains as a
     // pair with their help under them both, and where the applied gain

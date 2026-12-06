@@ -68,12 +68,14 @@ Preferences.PreferencesPage {
         onToggled: root.settings.setValue("systemMediaControlsEnabled", checked)
     }
 
+    // What the check box does beyond its own words, in two lines (it
+    // repeated "appears in Plasma's media controls" and ended on a
+    // one-word line).
     Components.FormHelpText {
         objectName: "systemMediaControlsHelp"
         uiPalette: root.uiPalette
         checkBox: mediaCheckBox
-        text: I18n.i18nc("@info", "Ferrous appears in Plasma’s media controls and answers the Play/Pause, "
-            + "Previous, Next and Stop keys. The volume keys always set the system volume, not "
-            + "Ferrous’s.")
+        text: I18n.i18nc("@info", "Ferrous responds to Play/Pause, Previous, Next and Stop through Plasma. "
+            + "The volume keys control the system volume.")
     }
 }
