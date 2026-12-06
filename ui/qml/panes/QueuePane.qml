@@ -1777,12 +1777,13 @@ Rectangle {
                     textFormat: Text.PlainText
                     // The keyboard's way too: Enter plays the library's
                     // selection, as a double-click does. Two short
-                    // sentences, a line each, as the first run's are, so
-                    // they wrap cleanly in a narrow queue at a large font
-                    // (one long sentence left "here." alone on a line at
-                    // 24 pt in a 1000 px window).
+                    // sentences, a line each, as the first run's are, one
+                    // for each way, so they wrap cleanly in a narrow queue
+                    // at a large font (one long sentence left "here." alone
+                    // on a line at 24 pt in a 1000 px window, and then the
+                    // first broke between "press" and "Enter").
                     text: I18n.i18nc("@info:placeholder",
-                        "Double-click a library item or press Enter to play it.\nYou can also drag it here.")
+                        "Double-click or press Enter to play.\nDrag a library item here to queue it.")
                     font: root.uiPalette.baseFont
                     color: root.uiPalette.textSecondary
                 }

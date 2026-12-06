@@ -10030,7 +10030,8 @@ void UiMainWindowTest::emptyQueueHintWrapsCleanly_data() {
 
 // The empty queue's hint wraps cleanly at every size: a sentence a line,
 // and no line of it holds a single word (at 24 pt in a 1000 x 720 window,
-// "here." stood alone on its last line).
+// "here." stood alone on its last line), nor ends between "press" and
+// "Enter", which the keyboard's way needs together (it did there next).
 void UiMainWindowTest::emptyQueueHintWrapsCleanly() {
     QFETCH(qreal, pointSize);
     QFETCH(bool, narrow);
@@ -10065,7 +10066,10 @@ void UiMainWindowTest::emptyQueueHintWrapsCleanly() {
     QCOMPARE(lines.size(), hint->property("lineCount").toInt());
     for (const QString &line : lines) {
         QVERIFY2(line.split(QLatin1Char(' '), Qt::SkipEmptyParts).size() > 1, qPrintable(drawn));
+        QVERIFY2(!line.endsWith(QStringLiteral(" press")), qPrintable(drawn));
     }
+    // A sentence a line, at every size.
+    QVERIFY2(lines.size() == 2, qPrintable(drawn));
 }
 
 void UiMainWindowTest::firstRunShowsOneMessage() {
@@ -10165,7 +10169,7 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QVERIFY(shown(queueEmptyExplanation));
     QCOMPARE(queueEmpty->property("text").toString(), QStringLiteral("The queue is empty"));
     QCOMPARE(queueEmptyExplanation->property("text").toString(),
-             QStringLiteral("Double-click a library item or press Enter to play it.\nYou can also drag it here."));
+             QStringLiteral("Double-click or press Enter to play.\nDrag a library item here to queue it."));
     QCOMPARE(queueEmpty->property("font").value<QFont>().weight(), QFont::DemiBold);
     QCOMPARE(queueEmpty->property("font").value<QFont>().pointSizeF(),
              title->property("font").value<QFont>().pointSizeF());
