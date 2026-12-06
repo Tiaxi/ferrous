@@ -1712,9 +1712,13 @@ Rectangle {
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     // The keyboard's way too: Enter plays the library's
-                    // selection, as a double-click does.
+                    // selection, as a double-click does. Two short
+                    // sentences, a line each, as the first run's are, so
+                    // they wrap cleanly in a narrow queue at a large font
+                    // (one long sentence left "here." alone on a line at
+                    // 24 pt in a 1000 px window).
                     text: I18n.i18nc("@info:placeholder",
-                        "Double-click music in the library or press Enter on it to play it, or drag it here.")
+                        "Double-click a library item or press Enter to play it.\nYou can also drag it here.")
                     font: root.uiPalette.baseFont
                     color: root.uiPalette.textSecondary
                 }

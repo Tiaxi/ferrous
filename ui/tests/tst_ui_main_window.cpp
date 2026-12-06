@@ -31,6 +31,7 @@
 #include <QStyleHints>
 #include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QTextLayout>
 #include <QUrl>
 #include <QtEndian>
 #include <QtQuickTest/quicktest.h>
@@ -1358,6 +1359,8 @@ private slots:
     void visualizationTakesNearlyHalfTheRightColumn_data();
     void visualizationTakesNearlyHalfTheRightColumn();
     void firstRunShowsOneMessage();
+    void emptyQueueHintWrapsCleanly_data();
+    void emptyQueueHintWrapsCleanly();
     void nothingSaysFirstRunBeforeTheLibraryLoads();
     void tabGoesThroughTheQueueRowsBeforeItsHeadersHandles();
     void queueHeaderKeepsItsWholeSummary_data();
@@ -9676,6 +9679,55 @@ void UiMainWindowTest::nothingSaysFirstRunBeforeTheLibraryLoads() {
     QVERIFY(!firstRun->isVisible());
 }
 
+void UiMainWindowTest::emptyQueueHintWrapsCleanly_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<bool>("narrow");
+    QTest::newRow("10 pt, 1600 x 1000") << 10.0 << false;
+    QTest::newRow("10 pt, 1000 x 720") << 10.0 << true;
+    QTest::newRow("24 pt, 1600 x 1000") << 24.0 << false;
+    QTest::newRow("24 pt, 1000 x 720") << 24.0 << true;
+}
+
+// The empty queue's hint wraps cleanly at every size: a sentence a line,
+// and no line of it holds a single word (at 24 pt in a 1000 x 720 window,
+// "here." stood alone on its last line).
+void UiMainWindowTest::emptyQueueHintWrapsCleanly() {
+    QFETCH(qreal, pointSize);
+    QFETCH(bool, narrow);
+    const ScopedApplicationFont font(pointSize);
+    MainWindowFixture fixture(narrow ? sized(1000, 720) : sized());
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    bridge->setProperty("libraryRootCount", 1);
+    QQuickItem *hint = named(window, "queueEmptyExplanation");
+    QVERIFY(hint != nullptr);
+    QTRY_VERIFY(shown(hint));
+    // Laid out as drawn.
+    static_cast<void>(window->grabWindow());
+    const QString text = hint->property("text").toString();
+    const QFont hintFont = hint->property("font").value<QFont>();
+    QStringList lines;
+    for (const QString &paragraph : text.split(QLatin1Char('\n'))) {
+        QTextLayout layout(paragraph, hintFont);
+        QTextOption option(Qt::AlignHCenter);
+        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        layout.setTextOption(option);
+        layout.beginLayout();
+        for (QTextLine line = layout.createLine(); line.isValid(); line = layout.createLine()) {
+            line.setLineWidth(hint->width());
+            lines.push_back(paragraph.mid(line.textStart(), line.textLength()).trimmed());
+        }
+        layout.endLayout();
+    }
+    const QString drawn = lines.join(QStringLiteral(" | "));
+    // As many lines as the item draws.
+    QCOMPARE(lines.size(), hint->property("lineCount").toInt());
+    for (const QString &line : lines) {
+        QVERIFY2(line.split(QLatin1Char(' '), Qt::SkipEmptyParts).size() > 1, qPrintable(drawn));
+    }
+}
+
 void UiMainWindowTest::firstRunShowsOneMessage() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
@@ -9744,7 +9796,7 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QVERIFY(shown(queueEmptyExplanation));
     QCOMPARE(queueEmpty->property("text").toString(), QStringLiteral("The queue is empty"));
     QCOMPARE(queueEmptyExplanation->property("text").toString(),
-             QStringLiteral("Double-click music in the library or press Enter on it to play it, or drag it here."));
+             QStringLiteral("Double-click a library item or press Enter to play it.\nYou can also drag it here."));
     QCOMPARE(queueEmpty->property("font").value<QFont>().weight(), QFont::DemiBold);
     QCOMPARE(queueEmpty->property("font").value<QFont>().pointSizeF(),
              title->property("font").value<QFont>().pointSizeF());
@@ -9755,9 +9807,10 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QVERIFY(sceneRect(queueEmptyExplanation).top() >= sceneRect(queueEmpty).bottom());
     QVERIFY(std::abs(sceneRect(queueEmptyMessage).center().x() - sceneRect(queue).center().x()) <= 1);
     QVERIFY(std::abs(sceneRect(queueEmptyMessage).center().y() - sceneRect(queue).center().y()) <= 1);
-    // Each line on one line in a window of the default size.
+    // Each sentence on one line in a window of the default size.
     const QFontMetricsF explanationMetrics(queueEmptyExplanation->property("font").value<QFont>());
-    QVERIFY(queueEmptyExplanation->height() < 2 * explanationMetrics.lineSpacing());
+    QCOMPARE(queueEmptyExplanation->property("lineCount").toInt(), 2);
+    QVERIFY(queueEmptyExplanation->height() < 3 * explanationMetrics.lineSpacing());
     QQuickItem *libraryEmpty = named(window, "libraryEmptyStateLabel");
     QTRY_VERIFY(shown(libraryEmpty));
     QCOMPARE(libraryEmpty->property("text").toString(), QStringLiteral("Loading library…"));
