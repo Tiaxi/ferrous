@@ -5757,9 +5757,10 @@ void AlbumArtSmokeTest::itunesReplaceShowsWhatWasChosen_data() {
 }
 
 // Replace Album Art shows what was chosen, from the results and from a
-// preview: the suggestion's thumbnail, title and artist under the question,
-// from the row as it is, then the consequence and the warning on a line of
-// its own. The question named only the album, over the chosen row.
+// preview: the suggestion's thumbnail, labelled as the new album art, title
+// and artist under the question, from the row as it is, then the
+// consequence and the warning on a line of its own. The question named only
+// the album, over the chosen row.
 void AlbumArtSmokeTest::itunesReplaceShowsWhatWasChosen() {
     QFETCH(qreal, pointSize);
     const ScopedApplicationFont font(pointSize);
@@ -5806,7 +5807,19 @@ void AlbumArtSmokeTest::itunesReplaceShowsWhatWasChosen() {
         QCOMPARE(thumbnail->height(), thumbnail->width());
         QCOMPARE(title->property("text").toString(), row.value(QStringLiteral("albumTitle")).toString());
         QCOMPARE(artist->property("text").toString(), row.value(QStringLiteral("artistName")).toString());
-        for (QQuickItem *line : {title, artist, outcome, warning}) {
+        // The thumbnail's role, small and secondary above the title, in its
+        // column: unlabelled, it could be read as the art being replaced.
+        QQuickItem *role = visibleItemNamed(question, QStringLiteral("replaceCoverChosenRole"));
+        QVERIFY(role != nullptr);
+        QCOMPARE(role->property("text").toString(), QStringLiteral("New album art"));
+        QCOMPARE(role->property("color").value<QColor>().rgba(),
+                 palette->property("textSecondary").value<QColor>().rgba());
+        QCOMPARE(role->property("font").value<QFont>().pointSizeF(), palette->property("smallPointSize").toReal());
+        QVERIFY(role->property("font").value<QFont>().pointSizeF()
+                < title->property("font").value<QFont>().pointSizeF());
+        QTRY_VERIFY(sceneRectOf(role).bottom() <= sceneRectOf(title).top());
+        QCOMPARE(sceneRectOf(role).left(), sceneRectOf(title).left());
+        for (QQuickItem *line : {role, title, artist, outcome, warning}) {
             QCOMPARE(line->property("textFormat").toInt(), int(Qt::PlainText));
             QTRY_VERIFY2(!line->property("truncated").toBool() && sceneRectOf(line).right() <= question->width(),
                          qPrintable(line->objectName()));

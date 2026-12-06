@@ -488,10 +488,15 @@ Popup {
                                 implicitHeight: root.uiPalette.labelIconSize
                                 // An error's ring with a cross in the negative
                                 // colour, a warning's triangle in the
-                                // secondary one: shape and colour both.
+                                // neutral one: shape and colour both (in the
+                                // secondary ink, a warning read as an
+                                // ordinary icon beside the red error).
+                                // Last.fm's offline glyph stays secondary.
                                 source: Qt.resolvedUrl("../assets/" + ErrorUtils.glyphAsset(historyRow.glyph))
                                 isMask: true
-                                color: ErrorUtils.glyphColor(historyRow.glyph, root.uiPalette)
+                                color: historyRow.glyph === ErrorUtils.GlyphWarning
+                                    ? root.uiPalette.neutral
+                                    : ErrorUtils.glyphColor(historyRow.glyph, root.uiPalette)
                                 Accessible.ignored: true
                             }
 

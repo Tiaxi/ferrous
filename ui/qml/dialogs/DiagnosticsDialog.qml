@@ -27,11 +27,18 @@ Components.DialogWindow {
         diagnosticsReadActions.implicitWidth) + 2 * Kirigami.Units.gridUnit))
     minimumHeight: Kirigami.Units.gridUnit * 18
     // Wide enough for the actions in one row. Its size with the default
-    // font grows with a larger one, within the screen, so the log shows as
-    // many of its lines, as long.
-    defaultWidth: Math.max(root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 54),
-        Math.ceil(diagnosticsToolbar.implicitWidth + 2 * Kirigami.Units.gridUnit))
-    defaultHeight: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 38)
+    // font grows with a larger one, so the log shows as many of its lines,
+    // as long, up to three quarters of the screen's room each way: at 24 pt
+    // it opened as large as the screen (1964 by 1364 px of 2000 by 1400),
+    // a utility over the whole desktop with its two groups of actions at
+    // its far edges. Where one row of actions would pass that share, the
+    // actions take two rows.
+    readonly property real openingShare: 0.75
+    defaultWidth: Math.min(Math.max(root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 54),
+            Math.ceil(diagnosticsToolbar.implicitWidth + 2 * Kirigami.Units.gridUnit)),
+        Math.floor(root.openingShare * root._roomWidth))
+    defaultHeight: Math.min(root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 38),
+        Math.floor(root.openingShare * root._roomHeight))
 
     function syncDiagnosticsText() {
         diagnosticsLogView.text = root.uiBridge.diagnosticsText || ""
@@ -139,11 +146,16 @@ Components.DialogWindow {
                     + diagnosticsReadActions.implicitHeight
 
             // The log's own actions. The actions' glyphs are as large as the
-            // footer's, which their captions' font calls for.
+            // footer's, which their captions' font calls for, and the room
+            // between them the footer's, more with a larger font (at 24 pt
+            // the layouts' 5 px set 55 px buttons nearly touching).
+            readonly property real buttonSpacing: root.uiPalette.scaledSize(Kirigami.Units.mediumSpacing)
+
             RowLayout {
                 id: diagnosticsLogActions
                 width: implicitWidth
                 height: implicitHeight
+                spacing: diagnosticsToolbar.buttonSpacing
 
                 Button {
                     objectName: "diagnosticsReloadButton"
@@ -177,6 +189,7 @@ Components.DialogWindow {
                 y: diagnosticsToolbar.oneRow ? 0 : diagnosticsLogActions.height + Kirigami.Units.smallSpacing
                 width: implicitWidth
                 height: implicitHeight
+                spacing: diagnosticsToolbar.buttonSpacing
 
                 Button {
                     objectName: "diagnosticsOpenFolderButton"
@@ -217,9 +230,11 @@ Components.DialogWindow {
         // The log on the view colour in a frame, its scroll bar inside the
         // frame, as the tag editor's table. Its records wrap (#735), so it
         // scrolls one way. The log has the keyboard from the start, so the
-        // keys scroll it, and its frame takes the focus colour while the
-        // keyboard is in use, as the lists' rings (at rest, a focus frame
-        // round the whole log marked nothing the user had done).
+        // keys scroll it, and its frame takes the focus colour once the
+        // keyboard acts there, by Tab or a key the log takes, while the
+        // keyboard is in use, as a control's visual focus (at rest, a focus
+        // frame round the whole log marked nothing the user had done, also
+        // when the window was opened from the keyboard).
         Rectangle {
             objectName: "diagnosticsLogFrame"
             Layout.fillWidth: true
@@ -227,7 +242,7 @@ Components.DialogWindow {
             color: root.uiPalette.view
             radius: 3
             border.width: 1
-            border.color: diagnosticsLogView.activeFocus && InputModality.keyboard
+            border.color: diagnosticsLogView.visualFocus && InputModality.keyboard
                 ? Kirigami.Theme.focusColor
                 : Kirigami.ColorUtils.linearInterpolation(
                     root.uiPalette.view, root.uiPalette.text, Kirigami.Theme.frameContrast)
@@ -311,7 +326,7 @@ Components.DialogWindow {
                             acceptedButtons: Qt.RightButton
                             cursorShape: Qt.IBeamCursor
 
-                            onPressed: diagnosticsLogView.forceActiveFocus(Qt.MouseFocusReason)
+                            onPressed: diagnosticsLogView.focusFromPointer()
                             onClicked: function(mouse) {
                                 diagnosticsContextMenu.popupAt(diagnosticsContextArea, mouse.x, mouse.y)
                             }

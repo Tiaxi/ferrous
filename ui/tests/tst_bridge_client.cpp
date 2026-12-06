@@ -1498,7 +1498,7 @@ void BridgeClientTest::tagEditorPutsACauseCodeInWords_data() {
     const auto row = [](const char *code, const QString &cause) {
         QTest::newRow(code) << QString::fromLatin1(code) << cause;
     };
-    row("folderNotWritable", QStringLiteral("You don’t have permission to write in this folder."));
+    row("folderNotWritable", QStringLiteral("You don’t have permission to write in this folder:"));
     row("fileNotWritable", QStringLiteral("You don’t have permission to change this file."));
     row("fileNotReplaceable", QStringLiteral("You don’t have permission to replace this file."));
     row("fileNotReadable", QStringLiteral("You don’t have permission to read this file."));
@@ -1537,11 +1537,21 @@ void BridgeClientTest::tagEditorPutsACauseCodeInWords() {
         QVERIFY(loadTagEditorRows(editor, tagEditorRows(1, 1),
                                   {{TagEditorController::Operation::Save, response},
                                    {TagEditorController::Operation::Rename, response}}));
-        const auto shownAsFailed = [&]() {
+        const auto shownAsFailed = [&](bool saving) {
             const QVariantMap item = editor.statusDetailSections().value(0).toMap().value(QStringLiteral("items"))
                                          .toList().value(0).toMap();
-            QCOMPARE(item.value(QStringLiteral("cause")).toString(), cause);
+            // A save's cause about the folder leads in to the file's folder,
+            // which the details name on a line of their own; no other names
+            // one, and a rename, which has no such cause, keeps the sentence.
+            const bool namesFolder = saving && code == QLatin1String("folderNotWritable");
+            QCOMPARE(item.value(QStringLiteral("cause")).toString(),
+                     !saving && code == QLatin1String("folderNotWritable")
+                         ? QStringLiteral("You don’t have permission to write in this folder.")
+                         : cause);
             QCOMPARE(item.contains(QStringLiteral("cause")), !cause.isEmpty());
+            QCOMPARE(item.value(QStringLiteral("folder")).toString(),
+                     namesFolder ? QStringLiteral("/fixture/Album 0") : QString());
+            QCOMPARE(item.contains(QStringLiteral("folder")), namesFolder);
             // The system's text stays verbatim.
             QCOMPARE(item.value(QStringLiteral("error")).toString(), error);
             QCOMPARE(editor.m_tableModel.rowAt(0)->errorText, error);
@@ -1550,7 +1560,7 @@ void BridgeClientTest::tagEditorPutsACauseCodeInWords() {
         QSignalSpy saved(&editor, &TagEditorController::saveFinished);
         QVERIFY(editor.save());
         QTRY_COMPARE(saved.size(), 1);
-        shownAsFailed();
+        shownAsFailed(true);
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -1558,7 +1568,7 @@ void BridgeClientTest::tagEditorPutsACauseCodeInWords() {
         QSignalSpy renamed(&editor, &TagEditorController::renameFinished);
         QVERIFY(editor.renameSelectedFiles());
         QTRY_COMPARE(renamed.size(), 1);
-        shownAsFailed();
+        shownAsFailed(false);
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -1583,7 +1593,7 @@ void BridgeClientTest::tagEditorShowsTheCauseOfARealFailure_data() {
     };
     const QString notWritable = QStringLiteral("You don’t have permission to change this file.");
     row("read-only file", int(QFile::ReadOwner), folder, false, notWritable, notWritable);
-    const QString folderNotWritable = QStringLiteral("You don’t have permission to write in this folder.");
+    const QString folderNotWritable = QStringLiteral("You don’t have permission to write in this folder:");
     row("read-only folder", file, readOnlyFolder, false, folderNotWritable, folderNotWritable);
     const QString notReadable = QStringLiteral("You don’t have permission to read this file.");
     row("unreadable file", int(QFile::WriteOwner), folder, false, notReadable, notReadable);
@@ -1653,6 +1663,11 @@ void BridgeClientTest::tagEditorShowsTheCauseOfARealFailure() {
         causes.insert(values.value(QStringLiteral("name")).toString(),
                       values.value(QStringLiteral("cause")).toString());
         QVERIFY(!values.value(QStringLiteral("error")).toString().isEmpty());
+        // The folder the cause is about, which the details name.
+        QCOMPARE(values.value(QStringLiteral("folder")).toString(),
+                 values.value(QStringLiteral("cause")).toString().endsWith(QStringLiteral("in this folder:"))
+                     ? folder
+                     : QString());
     }
     QCOMPARE(causes.value(QStringLiteral("a.flac")), cause);
     QCOMPARE(causes.value(QStringLiteral("b.flac")), secondCause);

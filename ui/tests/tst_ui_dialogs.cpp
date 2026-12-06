@@ -815,6 +815,7 @@ private slots:
     void recentIssuesOpenWithTheirFocusShown();
     void diagnosticsActionsShareOneRow_data();
     void diagnosticsActionsShareOneRow();
+    void diagnosticsOpensWithinThreeQuartersOfTheScreenAt24pt();
     void diagnosticsLogFrameShowsFocusOnlyForTheKeyboard();
     void deletingTheLogPointsBugReportsAtTheCopyWithoutPaths();
     void recentIssuesAreSeenWhenThePopupCloses();
@@ -4725,7 +4726,8 @@ void UiDialogsTest::checkReadOnlyPathsAreMiddleElidedLabelsWithATooltip(QQuickWi
 
 // Add and Rename Library Folder show a typical folder's path whole, in a
 // path 24 grid units wide, with the help under the name on one line (a
-// 16-unit path elided a short one beside wide gutters). The name has no
+// 16-unit path elided a short one beside wide gutters), and the name in a
+// field 14 grid units wide, as wide as a name. The name has no
 // placeholder, which read as a prompt to type a path; the help says what an
 // empty name does, which the library does (LibraryRoot::display_name).
 void UiDialogsTest::checkLibraryFolderNameDialogShowsItsPath(QQuickWindow *window, qreal pointSize) {
@@ -4748,6 +4750,12 @@ void UiDialogsTest::checkLibraryFolderNameDialogShowsItsPath(QQuickWindow *windo
         const qreal inset = dialog->property("contentPadding").toReal();
         QVERIFY2(pathLabel->width() + 0.5 >= 24 * gridUnit, qPrintable(where));
         QVERIFY2(sceneRect(pathLabel).right() <= nameWindow->width() - inset + 0.5, qPrintable(where));
+        // The name's field as wide as a name, 14 grid units of its font,
+        // under the path's start (across the dialog, it was 1055 px wide at
+        // 24 pt for a short label).
+        QCOMPARE(name->width(), 14 * gridUnit);
+        QVERIFY2(name->width() < pathLabel->width(), qPrintable(where));
+        QCOMPARE(sceneRect(name).left(), sceneRect(pathLabel).left());
         QCOMPARE(name->property("placeholderText").toString(), QString());
         QQuickItem *help = nullptr;
         for (QQuickItem *candidate : itemsNamed(body, QStringLiteral("formHelpTextLabel"))) {
@@ -6432,10 +6440,10 @@ void UiDialogsTest::checkRecentIssuesRowsSplitTheMessageAndOfferOneAction(QQuick
     // There is no system's text for it.
     QVERIFY(!itemsNamed(first, QStringLiteral("errorHistoryDetail")).at(0)->isVisible());
     // The severity glyph as large as a line of text holds: a warning's,
-    // in the secondary colour.
+    // in the neutral colour.
     QQuickItem *glyph = itemsNamed(first, QStringLiteral("errorHistoryGlyph")).at(0);
     QCOMPARE(glyph->width(), paletteOf(window)->property("labelIconSize").toReal());
-    QCOMPARE(hex(glyph->property("color").value<QColor>()), hex(tokenOf(window, "textSecondary")));
+    QCOMPARE(hex(glyph->property("color").value<QColor>()), hex(tokenOf(window, "neutral")));
     QQuickItem *action = itemsNamed(first, QStringLiteral("errorHistoryActionButton")).at(0);
     QVERIFY(action->isVisible());
     QCOMPARE(action->property("text").toString(), QStringLiteral("Show in Queue"));
@@ -6714,6 +6722,16 @@ void UiDialogsTest::diagnosticsActionsShareOneRow() {
     // The gap between the log's own actions and the others.
     QVERIFY(sceneRect(buttons.at(2)).left() - sceneRect(buttons.at(1)).right()
             > 2 * (sceneRect(buttons.at(1)).left() - sceneRect(buttons.at(0)).right()));
+    // Within a group, the footer's room between buttons, more with a larger
+    // font (at 24 pt the layouts' 5 px set them nearly touching).
+    const qreal buttonSpacing = evaluate(dialog, QStringLiteral("uiPalette.scaledSize(Kirigami.Units.mediumSpacing)")).toReal();
+    QVERIFY(buttonSpacing >= 6);
+    if (pointSize > 10) {
+        QVERIFY2(buttonSpacing > 6, qPrintable(QString::number(buttonSpacing)));
+    }
+    for (const int index : {1, 3, 4}) {
+        QCOMPARE(sceneRect(buttons.at(index)).left() - sceneRect(buttons.at(index - 1)).right(), buttonSpacing);
+    }
     // One right edge: the last action's, the path's row's and the log's.
     QCOMPARE(sceneRect(buttons.constLast()).right(), sceneRect(frame).right());
     QCOMPARE(sceneRect(pathRow).right(), sceneRect(frame).right());
@@ -6779,10 +6797,105 @@ void UiDialogsTest::diagnosticsActionsShareOneRow() {
     QVERIFY(reject(dialog));
 }
 
+// At 24 pt on the reviews' 2000 × 1400 screen, Diagnostics opens within
+// three quarters of the screen's room each way, still wide enough for its
+// actions in one row (it opened as large as the screen, 1964 by 1364 px,
+// a utility over the whole desktop). With the default font on a desktop's
+// screen it keeps its own size.
+void UiDialogsTest::diagnosticsOpensWithinThreeQuartersOfTheScreenAt24pt() {
+    QScreen *review = nullptr;
+    QScreen *small = nullptr;
+    for (QScreen *screen : QGuiApplication::screens()) {
+        if (screen->name() == QLatin1String("Review")) {
+            review = screen;
+        } else if (screen->name() == QLatin1String("Small")) {
+            small = screen;
+        }
+    }
+    if (review == nullptr || small == nullptr) {
+        // main() adds it to the offscreen platform, which the tests run on.
+        QVERIFY(QGuiApplication::platformName() != QLatin1String("offscreen"));
+        QSKIP("needs the offscreen platform's review screen; see main()");
+    }
+    {
+        DialogsWindow main;
+        QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+        QObject *dialog = object(main.window, QStringLiteral("diagnosticsDialog"));
+        QVERIFY(dialog != nullptr);
+        const qreal gridUnit = evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QVERIFY(waitForDialogWindow(dialog));
+        QQuickWindow *diagnostics = windowOf(dialog);
+        QCOMPARE(diagnostics->width(), qCeil(54 * gridUnit));
+        QCOMPARE(diagnostics->height(), qCeil(38 * gridUnit));
+        QVERIFY(reject(dialog));
+    }
+    {
+        // On a screen where one row of actions would pass three quarters of
+        // its room, the cap holds and the actions take two rows, whole.
+        const ScopedApplicationFont font(12);
+        DialogsWindow main;
+        QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+        QObject *dialog = object(main.window, QStringLiteral("diagnosticsDialog"));
+        QVERIFY(dialog != nullptr);
+        QQuickWindow *diagnostics = windowOf(dialog);
+        QVERIFY(diagnostics != nullptr);
+        const qreal gridUnit = evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
+        diagnostics->setScreen(small);
+        diagnostics->setPosition(small->geometry().topLeft() + QPoint(qCeil(gridUnit), qCeil(gridUnit)));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QVERIFY(waitForDialogWindow(dialog));
+        QCOMPARE(diagnostics->screen(), small);
+        QQuickItem *toolbar = visibleNamed(diagnostics, QStringLiteral("diagnosticsToolbar"));
+        QVERIFY(toolbar != nullptr);
+        const int cap = int(std::floor(0.75 * (small->geometry().width() - 2 * gridUnit)));
+        const QString size = QStringLiteral("%1 wide, at least %2, the actions %3 wide, the cap %4")
+            .arg(diagnostics->width()).arg(dialog->property("minimumWidth").toReal())
+            .arg(toolbar->implicitWidth()).arg(cap);
+        QVERIFY2(toolbar->implicitWidth() + 2 * gridUnit > cap, qPrintable(size));
+        QVERIFY2(dialog->property("minimumWidth").toReal() <= cap, qPrintable(size));
+        QVERIFY2(diagnostics->width() <= cap, qPrintable(size));
+        QTRY_VERIFY(!toolbar->property("oneRow").toBool());
+        for (const QString &name : {QStringLiteral("diagnosticsReloadButton"), QStringLiteral("diagnosticsOpenFolderButton")}) {
+            QQuickItem *button = visibleNamed(diagnostics, name);
+            QVERIFY2(button != nullptr, qPrintable(name));
+            const QRectF inWindow = button->mapRectToScene(QRectF(0, 0, button->width(), button->height()));
+            QVERIFY2(inWindow.left() >= 0 && inWindow.right() <= diagnostics->width(), qPrintable(name + u' ' + size));
+        }
+        QVERIFY(reject(dialog));
+    }
+    const ScopedApplicationFont font(24);
+    DialogsWindow main;
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QObject *dialog = object(main.window, QStringLiteral("diagnosticsDialog"));
+    QVERIFY(dialog != nullptr);
+    QQuickWindow *diagnostics = windowOf(dialog);
+    QVERIFY(diagnostics != nullptr);
+    const qreal gridUnit = evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
+    QVERIFY(gridUnit > 0);
+    diagnostics->setScreen(review);
+    diagnostics->setPosition(review->geometry().topLeft() + QPoint(qCeil(gridUnit), qCeil(gridUnit)));
+    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+    QVERIFY(waitForDialogWindow(dialog));
+    QCOMPARE(diagnostics->screen(), review);
+    const qreal roomWidth = review->geometry().width() - 2 * gridUnit;
+    const qreal roomHeight = review->geometry().height() - 2 * gridUnit;
+    QQuickItem *toolbar = visibleNamed(diagnostics, QStringLiteral("diagnosticsToolbar"));
+    QVERIFY(toolbar != nullptr);
+    const QString size = QStringLiteral("%1 by %2, the actions %3 wide")
+        .arg(diagnostics->width()).arg(diagnostics->height()).arg(toolbar->implicitWidth());
+    QVERIFY2(diagnostics->width() <= std::floor(0.75 * roomWidth), qPrintable(size));
+    QVERIFY2(diagnostics->width() < roomWidth - 200, qPrintable(size));
+    QCOMPARE(diagnostics->height(), int(std::floor(0.75 * roomHeight)));
+    QTRY_VERIFY(toolbar->property("oneRow").toBool());
+    QVERIFY(reject(dialog));
+}
+
 // Diagnostics opens with the keyboard on its log, so that the keys scroll
-// it, and the log's frame takes the focus colour only while the keyboard is
-// in use, as the lists' rings: not at rest after opening, nor after a click
-// (it showed a focus frame round the whole log at rest).
+// it, and the log's frame takes the focus colour only once the keyboard acts
+// there, as a control's visual focus: not at rest after opening, whether
+// from the pointer or the keyboard, nor after a click (it showed a focus
+// frame round the whole log at rest).
 void UiDialogsTest::diagnosticsLogFrameShowsFocusOnlyForTheKeyboard() {
     DialogsWindow main;
     QQuickWindow *window = main.window;
@@ -6826,7 +6939,44 @@ void UiDialogsTest::diagnosticsLogFrameShowsFocusOnlyForTheKeyboard() {
     QVERIFY(log->hasActiveFocus());
     QTest::keyClick(diagnostics, Qt::Key_Home);
     QTRY_COMPARE(flickable->property("contentY").toReal(), 0.0);
-    QTRY_COMPARE(hex(frameColor()), hex(focusColor));    QVERIFY(reject(dialog));
+    QTRY_COMPARE(hex(frameColor()), hex(focusColor));
+    QVERIFY(reject(dialog));
+    QTRY_VERIFY(!diagnostics->isVisible());
+
+    // Opened from the keyboard, as with Help's mnemonic, the log has the
+    // keyboard but no mark at rest either (the frame showed as it opened).
+    {
+        QObject nobody;
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_D, Qt::NoModifier, QStringLiteral("d"));
+        QCoreApplication::sendEvent(&nobody, &press);
+    }
+    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+    QVERIFY(waitForDialogWindow(dialog));
+    QTRY_VERIFY(log->hasActiveFocus());
+    QVERIFY(QTest::qWaitForWindowActive(diagnostics));
+    QVERIFY(!log->property("visualFocus").toBool());
+    QVERIFY(frameColor() != focusColor);
+    // A key the log takes marks it.
+    QTest::keyClick(diagnostics, Qt::Key_End);
+    QTRY_COMPARE(hex(frameColor()), hex(focusColor));
+    // So does Tab bringing the keyboard back to it, and leaving it unmarks
+    // it.
+    QQuickItem *reload = visibleNamed(diagnostics, QStringLiteral("diagnosticsReloadButton"));
+    QVERIFY(reload != nullptr);
+    reload->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(frameColor() != focusColor);
+    log->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_COMPARE(hex(frameColor()), hex(focusColor));
+    // A right press, for the log's menu, unmarks it as a left one does,
+    // though the log keeps the focus it had: the mark stayed, and the next
+    // key that brought the keyboard back showed it again.
+    QTest::mousePress(diagnostics, Qt::RightButton, Qt::NoModifier, sceneRect(log).center().toPoint());
+    QTRY_VERIFY(frameColor() != focusColor);
+    QVERIFY(log->hasActiveFocus());
+    QVERIFY(!log->property("visualFocus").toBool());
+    QTest::mouseRelease(diagnostics, Qt::RightButton, Qt::NoModifier, sceneRect(log).center().toPoint());
+    QTest::keyClick(QGuiApplication::focusWindow(), Qt::Key_Escape);
+    QVERIFY(reject(dialog));
 }
 
 // Recent Issues has the keyboard where it shows it: opened with the pointer,
@@ -6956,9 +7106,9 @@ void UiDialogsTest::thePanesEndsEarlyLinkOpensItsIssue() {
              QStringLiteral("04 - Static.flac ends early"));
     QCOMPARE(itemsNamed(rows[0], QStringLiteral("errorHistoryMessage")).at(0)->property("text").toString(),
              QStringLiteral("The last FLAC frame is cut off, so playback stops at 4:02."));
-    // A warning: the triangle in the secondary colour.
+    // A warning: the triangle in the neutral colour.
     QCOMPARE(hex(itemsNamed(rows[0], QStringLiteral("errorHistoryGlyph")).at(0)->property("color").value<QColor>()),
-             hex(tokenOf(window, "textSecondary")));
+             hex(tokenOf(window, "neutral")));
     // One action.
     QList<QQuickItem *> actions;
     for (QQuickItem *action : itemsNamed(rows[0], QStringLiteral("errorHistoryActionButton"))) {
@@ -7229,7 +7379,8 @@ void UiDialogsTest::checkEditTagsMarksAChangedFieldAndColumnAndReverts(DialogsWi
     QVERIFY(revert->isVisible());
     auto *revertTip = revert->findChild<QObject *>(QStringLiteral("tagEditorRevertToolTip"));
     QVERIFY(revertTip != nullptr);
-    QTRY_COMPARE(revertTip->property("text").toString(), QStringLiteral("Revert to Classical"));
+    // The value it reverts to in quotes, as the dialogs quote a name.
+    QTRY_COMPARE(revertTip->property("text").toString(), QStringLiteral("Revert to \u201cClassical\u201d"));
     QCOMPARE(columnLabel->property("font").value<QFont>().weight(), QFont::DemiBold);
     QCOMPARE(hex(columnLabel->property("color").value<QColor>()), hex(tokenOf(window, "text")));
     QVERIFY(columnRevert->isVisible());
@@ -8357,7 +8508,7 @@ void UiDialogsTest::editTagsGoesByOneName() {
                      [&reported](const QString &message) { reported = message; });
     QVector<TagEditorFailure> failures;
     for (int i = 0; i < 12; ++i) {
-        failures.push_back({QStringLiteral("%1.flac").arg(i), QStringLiteral("Permission denied"), {}});
+        failures.push_back({QStringLiteral("%1.flac").arg(i), QStringLiteral("Permission denied"), {}, {}});
     }
     main.editor.reportFailures(QStringLiteral("Saved 0 files; 12 failed."), failures);
     QVERIFY2(reported.endsWith(QStringLiteral("Edit Tags lists them all.")), qPrintable(reported));
@@ -11831,12 +11982,12 @@ void UiDialogsTest::dialogListNumbersReadAsDrawn() {
     main.editor.close();
 }
 
-// Severity is one system, as the status bar shows it: an error's ring with
-// a cross in the negative colour, a warning's triangle in the secondary
-// one, so that shape and colour both tell them apart (the triangle in two
-// colours told them apart by colour alone, the status bar's red and grey
-// for new and seen). Scrobbles that wait keep the Last.fm slot's offline
-// glyph. Each glyph sits beside the entry's title, centred on its
+// Severity is one system: an error's ring with a cross in the negative
+// colour, a warning's triangle in the neutral one, so that shape and colour
+// both tell them apart (the triangle in two colours told them apart by
+// colour alone, the status bar's red and grey for new and seen; a grey
+// triangle beside a red ring read as an ordinary icon). Scrobbles that wait
+// keep the Last.fm slot's offline glyph, in the secondary colour. Each glyph sits beside the entry's title, centred on its
 // lowercase, not beside the quiet category line over it; and a hairline
 // sets the header apart from the list, as one sets the footer apart. A
 // quieter hairline, in the seam's colour, sets each entry but the first
@@ -11849,13 +12000,13 @@ void UiDialogsTest::recentIssuesMarkSeverityByShapeAndColour() {
     QVERIFY2(window != nullptr, "Main.qml failed to show");
     // Category, severity, glyph, colour.
     const QList<std::tuple<int, int, QString, const char *>> issues{
-        {2, 0, QStringLiteral("status-warning.svg"), "textSecondary"},
+        {2, 0, QStringLiteral("status-warning.svg"), "neutral"},
         {2, 1, QStringLiteral("status-error.svg"), "negative"},
-        {1, 0, QStringLiteral("status-warning.svg"), "textSecondary"},
+        {1, 0, QStringLiteral("status-warning.svg"), "neutral"},
         {1, 1, QStringLiteral("status-error.svg"), "negative"},
         {5, 0, QStringLiteral("status-offline.svg"), "textSecondary"},
         {5, 1, QStringLiteral("status-error.svg"), "negative"},
-        {6, 0, QStringLiteral("status-warning.svg"), "textSecondary"},
+        {6, 0, QStringLiteral("status-warning.svg"), "neutral"},
     };
     for (qsizetype i = 0; i < issues.size(); ++i) {
         report(window, std::get<0>(issues[i]), std::get<1>(issues[i]), QString(),
@@ -11877,6 +12028,16 @@ void UiDialogsTest::recentIssuesMarkSeverityByShapeAndColour() {
                  qPrintable(QStringLiteral("%1/%2: %3").arg(category).arg(severity).arg(glyph->property("source").toString())));
         QCOMPARE(hex(glyph->property("color").value<QColor>()), hex(tokenOf(window, token)));
         QVERIFY(glyph->property("isMask").toBool());
+    }
+    // The warning's colour is apart from the error's and the secondary ink,
+    // and a mark's 3:1 on the popup and the view.
+    const QColor neutral = tokenOf(window, "neutral");
+    QVERIFY(hex(neutral) != hex(tokenOf(window, "negative")));
+    QVERIFY(hex(neutral) != hex(tokenOf(window, "textSecondary")));
+    for (const char *background : {"chrome", "view"}) {
+        QVERIFY2(contrastRatio(neutral, tokenOf(window, background)) >= 3.0,
+                 qPrintable(QStringLiteral("%1 on %2: %3").arg(hex(neutral), QLatin1String(background))
+                                .arg(contrastRatio(neutral, tokenOf(window, background)))));
     }
     // Beside the title, centred on its lowercase, in every row.
     for (QQuickItem *row : std::as_const(rows)) {
@@ -13272,7 +13433,9 @@ void UiDialogsTest::quitFailureSaysWhatQuittingLosesAndWhere() {
              QStringLiteral("The system reported an error while saving."));
 
     // As the dialog shows them: each folder and cause once, in order, each
-    // sentence over its folder, all in the secondary ink under the lead.
+    // sentence over its folder, all in the secondary ink under the lead,
+    // which names both failures with "and" ("or" could be read as one of
+    // the two).
     QVariantMap two = quitSaveFailure(QStringLiteral("a: denied\nb: busy"), QStringLiteral("permission"),
                                       QStringLiteral("/fixture/configuration/ferrous"));
     two.insert(QStringLiteral("scrobbles"), true);
@@ -13289,7 +13452,7 @@ void UiDialogsTest::quitFailureSaysWhatQuittingLosesAndWhere() {
     QVERIFY(heading != nullptr && consequence != nullptr);
     QTRY_VERIFY(!layoutPendingUnder(consequence->parentItem()));
     QCOMPARE(heading->property("text").toString(),
-             QStringLiteral("Ferrous couldn’t save its settings or unsent Last.fm scrobbles."));
+             QStringLiteral("Ferrous couldn’t save its settings and unsent Last.fm scrobbles."));
     QVERIFY(visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedCause")) == nullptr);
     QList<QQuickItem *> texts;
     QList<QQuickItem *> folders;
@@ -13316,6 +13479,15 @@ void UiDialogsTest::quitFailureSaysWhatQuittingLosesAndWhere() {
     QVERIFY(sceneRect(folders.at(0)).top() >= sceneRect(texts.at(0)).bottom());
     QVERIFY(sceneRect(texts.at(1)).top() > sceneRect(folders.at(0)).bottom());
     QVERIFY(sceneRect(consequence).top() > sceneRect(texts.at(1)).bottom());
+    // The reasons sit the dialog's spacing under the lead, as a
+    // confirmation's body does (2 px under it, the first read as its
+    // subtitle), and as far over what Quit Anyway loses; each keeps its
+    // folder close.
+    const qreal spacing = quit->property("contentSpacing").toReal();
+    QVERIFY(spacing >= 8);
+    QCOMPARE(sceneRect(texts.at(0)).top() - sceneRect(heading).bottom(), spacing);
+    QCOMPARE(sceneRect(consequence).top() - sceneRect(texts.at(1)).bottom(), spacing);
+    QCOMPARE(sceneRect(folders.at(0)).top() - sceneRect(texts.at(0)).bottom(), 2.0);
     for (QQuickItem *item : {texts.at(0), folders.at(0), texts.at(1), consequence}) {
         QCOMPARE(hex(item->property("color").value<QColor>()), secondary);
         QCOMPARE(item->property("textFormat").toInt(), int(Qt::PlainText));

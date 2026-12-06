@@ -4,6 +4,7 @@
 
 #include <QAccessible>
 #include <QClipboard>
+#include <QFocusEvent>
 #include <QGuiApplication>
 #include <QInputDevice>
 #include <QKeyEvent>
@@ -343,8 +344,20 @@ void DiagnosticsLogView::geometryChange(const QRectF &newGeometry, const QRectF 
 void DiagnosticsLogView::itemChange(ItemChange change, const ItemChangeData &value) {
     if (change == ItemDevicePixelRatioHasChanged) {
         invalidateDrawing();
-    } else if (change == ItemSceneChange && value.window != nullptr) {
-        polish();
+    } else if (change == ItemSceneChange) {
+        QObject::disconnect(m_windowVisibility);
+        if (value.window != nullptr) {
+            // A window that closes shows no focus. The log keeps the focus
+            // in its window while it is hidden, so it gets no focus events
+            // when the window opens again: without this it kept the mark of
+            // the keyboard's last use, before any key was pressed.
+            m_windowVisibility = connect(value.window, &QWindow::visibleChanged, this, [this](bool visible) {
+                if (!visible) {
+                    setVisualFocus(false);
+                }
+            });
+            polish();
+        }
     }
     QQuickItem::itemChange(change, value);
 }
@@ -611,6 +624,12 @@ void DiagnosticsLogView::endDrag() {
     setKeepMouseGrab(false);
 }
 
+void DiagnosticsLogView::focusFromPointer() {
+    forceActiveFocus(Qt::MouseFocusReason);
+    // The pointer has it now, as when the focus came with the press.
+    setVisualFocus(false);
+}
+
 void DiagnosticsLogView::mousePressEvent(QMouseEvent *event) {
     // A finger scrolls the log.
     const QInputDevice *device = event->device();
@@ -619,7 +638,7 @@ void DiagnosticsLogView::mousePressEvent(QMouseEvent *event) {
         event->ignore();
         return;
     }
-    forceActiveFocus(Qt::MouseFocusReason);
+    focusFromPointer();
     setKeepMouseGrab(true);
     m_dragging = true;
     m_dragPoint = event->position();
@@ -749,11 +768,39 @@ bool DiagnosticsLogView::scrollForKey(const QKeyEvent *event) {
     return true;
 }
 
+// The window going to the back and coming to the front again leaves the
+// mark as it was: the focus came the way it did. Closing the window clears
+// it (see itemChange).
+void DiagnosticsLogView::focusInEvent(QFocusEvent *event) {
+    const Qt::FocusReason reason = event->reason();
+    if (reason != Qt::ActiveWindowFocusReason) {
+        setVisualFocus(reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason
+                       || reason == Qt::ShortcutFocusReason);
+    }
+    QQuickItem::focusInEvent(event);
+}
+
+void DiagnosticsLogView::focusOutEvent(QFocusEvent *event) {
+    if (event->reason() != Qt::ActiveWindowFocusReason) {
+        setVisualFocus(false);
+    }
+    QQuickItem::focusOutEvent(event);
+}
+
+void DiagnosticsLogView::setVisualFocus(bool visualFocus) {
+    if (m_visualFocus == visualFocus) {
+        return;
+    }
+    m_visualFocus = visualFocus;
+    emit visualFocusChanged();
+}
+
 void DiagnosticsLogView::keyPressEvent(QKeyEvent *event) {
     if (!handlesKey(event)) {
         event->ignore();
         return;
     }
+    setVisualFocus(true);
     if (event->matches(QKeySequence::Copy)) {
         copy();
     } else if (event->matches(QKeySequence::SelectAll)) {

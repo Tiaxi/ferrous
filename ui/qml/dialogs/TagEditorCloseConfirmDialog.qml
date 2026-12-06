@@ -37,6 +37,12 @@ Components.CompactDialogWindow {
 
     onRejected: root.keepEditingRequested()
 
+    // On the reload question, Cancel is the default button and has the
+    // keyboard as the question opens, as on every question whose action
+    // destroys data (ConfirmDialog): neither Enter nor Space drops the edits
+    // until the user moves to Discard and Reload.
+    initialFocusItem: root.forReload ? keepEditingButton : root.body
+
     // Save, Discard, Cancel.
     footer: Components.DialogFooter {
         id: dialogButtons

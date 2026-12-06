@@ -330,7 +330,9 @@ def m_tagsavefail(r, arg):
 
 # the Rename Files batch: twelve invented titles, long and short (five keep their names, seven are renamed); a
 # file whose name already is the app's rule
-# ("{track:02} - {title}.{ext}", src/tag_editor rename_target_path_for_row) keeps it, the others are renamed
+# ("{track:02} - {title}.{ext}", src/tag_editor rename_target_path_for_row) keeps it, the others are renamed, each
+# to a name that differs at a glance (a one-letter change, "12 - Afterward.flac → 12 - Afterword.flac", read as a
+# rename to the same name)
 RENAME_BATCH = [
     ("01 - Overture for Strings and a Distant Thunderstorm.flac", "Overture for Strings and a Distant Thunderstorm"),
     ("02 - Morning Tide Field.flac", "Morning Tide Field (Live at the Harbour Hall, Second Night)"),
@@ -343,7 +345,7 @@ RENAME_BATCH = [
     ("Ember.flac", "Ember (Remastered)"),
     ("10 - Lantern Signal Reprise.flac", "Lantern Signal Reprise"),
     ("11 - Small Hours.flac", "Small Hours / Coda in Three Unhurried Parts"),
-    ("12 - Afterward.flac", "Afterword"),
+    ("12 - Untitled.flac", "Afterword"),
 ]
 
 

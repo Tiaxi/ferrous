@@ -288,5 +288,36 @@ class ReplayGainFixtures(unittest.TestCase):
         self.assertEqual(os.path.getmtime(rg.path_of(root, 0)), mtime)
 
 
+def _edit_distance(a, b):
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
+    return row[-1]
+
+
+class RenameBatchTest(unittest.TestCase):
+    """The Rename Files batch: five files keep their names, and each of the seven renamed gets a name that differs
+    at a glance, so no row of the preview reads as a rename to the same name ("12 - Afterward.flac → 12 -
+    Afterword.flac" was read as one)."""
+
+    @staticmethod
+    def new_name(index, title):
+        # the app's rule, a slash and the spaces round it one space (src/tag_editor rename_target_path_for_row)
+        return f"{index + 1:02d} - {' '.join(title.replace('/', ' ').split())}.flac"
+
+    def test_five_keep_their_names_and_seven_are_renamed(self):
+        kept = [name for i, (name, title) in enumerate(states.RENAME_BATCH) if name == self.new_name(i, title)]
+        self.assertEqual(len(states.RENAME_BATCH), 12)
+        self.assertEqual(len(kept), 5)
+
+    def test_each_renamed_file_gets_a_name_that_differs_at_a_glance(self):
+        for i, (name, title) in enumerate(states.RENAME_BATCH):
+            new = self.new_name(i, title)
+            if new != name:
+                self.assertGreater(_edit_distance(name, new), 2, f"{name} → {new}")
+
+
 if __name__ == "__main__":
     unittest.main()

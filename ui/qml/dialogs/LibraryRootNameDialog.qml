@@ -92,7 +92,14 @@ Components.CompactDialogWindow {
             id: libraryRootNameField
             objectName: "libraryRootNameField"
             Kirigami.FormData.label: I18n.i18nc("@label:textbox", "Name:")
-            Layout.fillWidth: true
+            // As wide as a name, some 30 characters, not the path's 24 grid
+            // units: a short label in a field across the dialog (1055 px at
+            // 24 pt) put Add Folder far from what was typed. In grid units
+            // of the font it is in; a longer name scrolls in it. Kirigami's
+            // form makes a text field fill its column, unless it has a
+            // maximum width.
+            Layout.preferredWidth: root.uiPalette.gridUnit * 14
+            Layout.maximumWidth: root.uiPalette.gridUnit * 14
             text: root.nameValue || ""
             selectByMouse: true
             onAccepted: root.accept()
