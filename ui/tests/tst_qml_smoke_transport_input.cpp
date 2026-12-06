@@ -2133,10 +2133,11 @@ void TransportInputSmokeTest::viewerStripHoldsItsTextAtALargeFont() {
     }
 }
 
-// The album art's details start 12 px below the viewer's controls, which
-// grow with the font: in the main window, under the plate in its corner;
-// over the whole screen, under the title strip. At 24 pt the file's name
-// lay 8 px under the plate's buttons.
+// The album art's details start 12 px below the viewer's controls at the
+// default font, and both grow with the font: in the main window, under the
+// plate in its corner; over the whole screen, under the title strip. At
+// 24 pt the file's name lay 8 px under the plate's buttons, then an unscaled
+// 12 px under them.
 void TransportInputSmokeTest::albumArtDetailsKeepBelowTheViewerControls() {
     const ScopedApplicationFont font(24);
     QTemporaryDir dir;
@@ -2153,6 +2154,8 @@ void TransportInputSmokeTest::albumArtDetailsKeepBelowTheViewerControls() {
     QVERIFY(bridge != nullptr && viewer != nullptr && albumArt != nullptr);
     setPlayingTrack(bridge);
     bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(coverPath).toString());
+    // 12 px at 10 pt, 29 px at 24 pt.
+    const qreal gap = std::round(12 * 24 / 10.0);
 
     // In the main window.
     bridge->setProperty("viewerFullscreenMode", 0);
@@ -2165,7 +2168,7 @@ void TransportInputSmokeTest::albumArtDetailsKeepBelowTheViewerControls() {
     QTRY_VERIFY((title = visibleItemNamed(window, QStringLiteral("albumArtInfoTitle"))) != nullptr);
     const qreal plateBottom = sceneRectOf(controls).bottom();
     QTRY_COMPARE(albumArt->property("infoTopInset").toReal(), plateBottom);
-    QTRY_VERIFY2(std::abs(sceneRectOf(title).top() - (plateBottom + 12)) <= 0.5,
+    QTRY_VERIFY2(std::abs(sceneRectOf(title).top() - (plateBottom + gap)) <= 0.5,
                  qPrintable(QStringLiteral("title at %1, plate to %2")
                                 .arg(sceneRectOf(title).top()).arg(plateBottom)));
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
@@ -2184,7 +2187,7 @@ void TransportInputSmokeTest::albumArtDetailsKeepBelowTheViewerControls() {
     QQuickItem *strip = nullptr;
     QTRY_VERIFY((strip = visibleItemNamed(fullscreen, QStringLiteral("albumArtFullscreenStrip"))) != nullptr);
     QTRY_VERIFY((title = visibleItemNamed(fullscreen, QStringLiteral("albumArtInfoTitle"))) != nullptr);
-    QTRY_VERIFY2(std::abs(sceneRectOf(title).top() - (sceneRectOf(strip).bottom() + 12)) <= 0.5,
+    QTRY_VERIFY2(std::abs(sceneRectOf(title).top() - (sceneRectOf(strip).bottom() + gap)) <= 0.5,
                  qPrintable(QStringLiteral("title at %1, strip to %2")
                                 .arg(sceneRectOf(title).top()).arg(sceneRectOf(strip).bottom())));
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
