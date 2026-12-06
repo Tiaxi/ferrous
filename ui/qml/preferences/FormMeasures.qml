@@ -49,6 +49,8 @@ QtObject {
     readonly property var formNeeds: {
         let fields = 0
         let narrowest = 0
+        // How far an open list reaches past its box (DialogComboBox).
+        let lists = 0
         const rows = root.rows
         for (let i = 0; i < rows.length; ++i) {
             const item = rows[i]
@@ -61,10 +63,12 @@ QtObject {
                 item.Layout.maximumWidth > 0 ? Math.min(preferred, item.Layout.maximumWidth) : preferred)
             narrowest = Math.max(narrowest, item.Layout.minimumWidth,
                 item.Layout.fillWidth ? 0 : preferred)
+            lists = Math.max(lists, item.listReach || 0)
         }
         return {
             wide: Math.ceil(root.labelColumnWidth) + Kirigami.Units.largeSpacing + Math.ceil(fields),
-            narrow: Math.ceil(narrowest)
+            narrow: Math.ceil(narrowest),
+            lists: lists > 0 ? Math.ceil(root.labelColumnWidth) + Kirigami.Units.largeSpacing + Math.ceil(lists) : 0
         }
     }
     // The form's width: the page's room, less its insets.
@@ -74,29 +78,15 @@ QtObject {
     readonly property real fieldsColumnWidth: root.pageWidth - 2 * root.pageSideInset
         - Math.ceil(root.labelColumnWidth) - Kirigami.Units.largeSpacing
     // The page's width for the form's wide layout, with the fields' column
-    // wide enough to read them in, and its narrowest: the labels go above
-    // the fields, and only the widest field counts.
+    // wide enough to read them in and an open list from its box's edge,
+    // and its narrowest: the labels go above the fields, and only the
+    // widest field counts. The open lists widen the page Configure opens
+    // at, not the room the wide layout needs.
     readonly property real wideWidth: Math.ceil(Math.max(root.chromeWidth + root.formNeeds.wide,
+        root.chromeWidth + root.formNeeds.lists,
         2 * root.pageSideInset + Math.ceil(root.labelColumnWidth) + Kirigami.Units.largeSpacing
             + root.fieldsReadingWidth))
     readonly property real minimumWidth: Math.ceil(root.chromeWidth + root.formNeeds.narrow)
-    // The page's width for its wide layout with every help text that is
-    // set a sentence a line whole (FormHelpText.keptLinesWidth), which
-    // Configure opens at where it can.
-    readonly property real preferredWidth: {
-        let lines = 0
-        const rows = root.rows
-        for (let i = 0; i < rows.length; ++i) {
-            if (rows[i].formHelpText === true) {
-                lines = Math.max(lines, rows[i].keptLinesWidth)
-            }
-        }
-        // In the form's width, which leaves room for a scroll bar, as the
-        // wide layout's does.
-        return Math.ceil(Math.max(root.wideWidth, lines > 0
-            ? root.chromeWidth + Math.ceil(root.labelColumnWidth) + Kirigami.Units.largeSpacing + Math.ceil(lines)
-            : 0))
-    }
     // Labels beside the fields while the page has the room for both and
     // its fields' column holds what the page needs to read.
     readonly property bool wideMode: root.formWidth >= root.formNeeds.wide

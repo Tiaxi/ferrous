@@ -29,6 +29,45 @@ ComboBox {
     property var descriptions: []
     // The palette, for the descriptions' secondary colour.
     property var uiPalette: null
+    // How far the open list reaches from the box's leading edge where its
+    // rows have descriptions, which can make it wider than the box: its
+    // widest row, and the list's padding past it, as the style's list is
+    // as wide as its widest row. A window narrower than that moves the
+    // list off the box's edge (at 24 pt ReplayGain's modes were 5 px left
+    // of their box). 0 for a list of words alone, as wide as its box.
+    readonly property real listReach: {
+        let widest = 0
+        for (let i = 0; i < listProbes.count; ++i) {
+            const probe = listProbes.itemAt(i)
+            widest = Math.max(widest, probe ? probe.implicitWidth : 0)
+        }
+        return widest > 0 ? Math.ceil(widest + (root.popup ? root.popup.rightPadding : 0)) : 0
+    }
+
+    // A row as the list makes it, each, for listReach, while the list's
+    // own rows are yet to be made.
+    Item {
+        visible: false
+
+        Repeater {
+            id: listProbes
+            model: root.descriptions && root.descriptions.length > 0 ? root.count : 0
+
+            AppMenuItem {
+                id: probe
+
+                required property int index
+                visible: false
+                text: root.textAt(probe.index)
+                description: String(root.descriptions[probe.index] || "")
+                descriptionPointSize: root.uiPalette ? root.uiPalette.smallPointSize : probe.font.pointSize
+                descriptionSpacing: Math.round(Kirigami.Units.smallSpacing / 2)
+                leftPadding: probe.mirrored ? probe.padding : root.leftPadding - probe.wordsX
+                rightPadding: probe.mirrored ? root.rightPadding - probe.wordsX : probe.padding
+                Accessible.ignored: true
+            }
+        }
+    }
 
     // The open list under the box, its rows as wide as the box and their
     // words where the box's are: its frame's padding stands out either

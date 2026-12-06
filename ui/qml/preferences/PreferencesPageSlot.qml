@@ -26,7 +26,6 @@ Item {
     readonly property real wholeHeight: root._source ? root._source.wholeHeight : 0
     readonly property real wideWidth: root._source ? root._source.wideWidth : 0
     readonly property real minimumWidth: root._source ? root._source.minimumWidth : 0
-    readonly property real preferredWidth: root._source ? root._source.preferredWidth : 0
     readonly property real labelWidth: root._source ? root._source.labelWidth : 0
 
     readonly property var _source: pageLoader.item || measureLoader.item

@@ -22,7 +22,10 @@ Item {
     id: root
 
     required property var uiPalette
-    property alias text: label.text
+    // Its text: a paragraph, or sentences set a line each by hand, which
+    // run on as one paragraph where the field column is too narrow for
+    // their lines (a sentence that wrapped left a word alone on a line).
+    property string text
     property alias color: label.color
     property alias font: label.font
     // The check box it explains, if one: of the templates' type, as the
@@ -68,13 +71,23 @@ Item {
     // Whether the form it is in has its labels beside the fields. A form
     // keeps its rows as its own children.
     readonly property bool inWideForm: !root.parent || root.parent.wideMode !== false
-    readonly property real naturalTextWidth: Math.min(label.implicitWidth, root.maximumTextWidth)
-    // The room its lines need where they are set by hand, a sentence a
-    // line, and 0 for a paragraph, which wraps where it must: Configure
-    // opens wide enough for such lines (wrapped, they left a word alone on
-    // a line).
-    readonly property real keptLinesWidth: label.text.indexOf("\n") >= 0
-        ? root.indent + root.naturalTextWidth : 0
+    // The width of its longest line unwrapped, as set: a paragraph's
+    // whole, or the longest of the sentences set a line each. A text lays
+    // its lines out up to a pixel wider than their advance.
+    readonly property real linesWidth: {
+        // For the binding to follow the font: advanceWidth() is a function.
+        helpFontMetrics.font
+        const lines = root.text.split("\n")
+        let widest = 0
+        for (let i = 0; i < lines.length; ++i) {
+            widest = Math.max(widest, helpFontMetrics.advanceWidth(lines[i]))
+        }
+        return Math.ceil(widest) + 1
+    }
+    readonly property real naturalTextWidth: Math.min(root.linesWidth, root.maximumTextWidth)
+    // Whether the sentences set a line each keep their lines: where the
+    // field column holds the longest whole.
+    readonly property bool keepsLines: root.width - root.indent >= root.linesWidth
 
     implicitWidth: root.indent + (root.inWideForm
         ? Math.min(root.naturalTextWidth, root.minimumTextWidth)
@@ -90,6 +103,7 @@ Item {
         textFormat: Text.PlainText
         x: root.mirrored ? 0 : root.indent
         width: Math.max(0, root.width - root.indent)
+        text: root.keepsLines ? root.text : root.text.replace(/\n/g, " ")
         // Set, so that it follows a mirrored layout, as the box's text does.
         horizontalAlignment: Text.AlignLeft
         wrapMode: Text.Wrap

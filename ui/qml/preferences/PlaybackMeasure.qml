@@ -21,11 +21,21 @@ Preferences.PageMeasure {
 
         Components.DialogComboBox {
             id: modeComboBox
+            uiPalette: root.uiPalette
             model: [
                 I18n.i18nc("@item:inlistbox ReplayGain mode", "Off"),
                 I18n.i18nc("@item:inlistbox ReplayGain mode", "Track gain"),
                 I18n.i18nc("@item:inlistbox ReplayGain mode", "Album gain"),
                 I18n.i18nc("@item:inlistbox ReplayGain mode", "Auto")
+            ]
+            descriptions: [
+                I18n.i18nc("@item:inlistbox what ReplayGain mode Off does", "Plays the files as they are"),
+                I18n.i18nc("@item:inlistbox what ReplayGain mode Track gain does",
+                    "Plays each track at a similar loudness"),
+                I18n.i18nc("@item:inlistbox what ReplayGain mode Album gain does",
+                    "Levels each album and keeps its tracks’ differences"),
+                I18n.i18nc("@item:inlistbox what ReplayGain mode Auto does",
+                    "Album gain, or track gain when shuffle picks the track")
             ]
         }
 
@@ -40,6 +50,7 @@ Preferences.PageMeasure {
     }
 
     Preferences.MeasureRow {
+        readonly property real listReach: modeComboBox.listReach
         Kirigami.FormData.label: I18n.i18nc("@label:listbox", "ReplayGain:")
         Layout.preferredWidth: root.comboWidth
         implicitWidth: modeComboBox.implicitWidth

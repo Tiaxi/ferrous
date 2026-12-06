@@ -56,8 +56,6 @@ ScrollView {
     // labels go above the fields, and only the widest field counts.
     readonly property real wideWidth: root.measures.wideWidth
     readonly property real minimumWidth: root.measures.minimumWidth
-    // Its width with its help texts' lines whole (FormMeasures).
-    readonly property real preferredWidth: root.measures.preferredWidth
     // The page's height with every row in view, whether or not it is.
     readonly property real wholeHeight: Math.ceil(pageContent.implicitHeight + root.topPadding + root.bottomPadding)
     // Where the room under the title starts, unscrolled: for what a page
