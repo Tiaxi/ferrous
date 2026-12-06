@@ -590,6 +590,8 @@ private slots:
     void seekStoppedShowsNoOtherTracksWaveform();
     void seekShowsNoOtherTracksWaveformInAnyState_data();
     void seekShowsNoOtherTracksWaveformInAnyState();
+    void seekEmptyLineReadsInEitherTheme_data();
+    void seekEmptyLineReadsInEitherTheme();
     void transportStaysTheTrackThroughATrackChange();
     void seekEmptyLineRunsPastAnEarlyEndingWaveform_data();
     void seekEmptyLineRunsPastAnEarlyEndingWaveform();
@@ -2627,7 +2629,10 @@ void TransportStatusTest::seekWithoutATrackIsALineAndNoTime() {
     QCOMPARE(emptyLine->height(), 1.0);
     QCOMPARE(emptyLine->width(), seek->width());
     QCOMPARE(sceneRect(emptyLine).top(), std::round(sceneRect(seek).center().y() - 0.5));
-    QVERIFY(sameColor(emptyLine->property("color").value<QColor>(), withAlpha(harness.token("text"), 0.18)));
+    QVERIFY(sameColor(emptyLine->property("color").value<QColor>(),
+                      withAlpha(harness.token("text"),
+                                harness.item(QStringLiteral("transportBar"))->property("themeIsDark").toBool()
+                                    ? 0.18 : 0.25)));
     for (const char *name : {"seekPlayhead", "seekUnplayed", "seekWaveform"}) {
         QVERIFY2(!harness.item(QString::fromLatin1(name))->isVisible(), name);
     }
@@ -2737,6 +2742,31 @@ void TransportStatusTest::seekStoppedShowsNoOtherTracksWaveform() {
     bridge->setProperty("durationSeconds", 0.0);
     QVERIFY(!waveform->isVisible());
     QVERIFY(emptyLine->isVisible());
+}
+
+void TransportStatusTest::seekEmptyLineReadsInEitherTheme_data() {
+    addThemeRows();
+}
+
+// The bar's line without a track, as drawn, reads as quietly in the light
+// theme as in the dark: 1.6:1 at least on the chrome, and well under the
+// waveform's 3:1 (at 18 % it was 1.4:1 on the light chrome, against 1.8:1
+// on the dark).
+void TransportStatusTest::seekEmptyLineReadsInEitherTheme() {
+    QFETCH(bool, dark);
+    Harness harness;
+    QVERIFY2(harness.load(breeze(dark)), qPrintable(harness.error));
+    harness.bridge->setProperty("playbackState", QStringLiteral("Stopped"));
+    QQuickItem *emptyLine = harness.item(QStringLiteral("seekEmptyLine"));
+    QVERIFY(emptyLine);
+    QTRY_VERIFY(emptyLine->isVisible());
+    const QRectF line = sceneRect(emptyLine);
+    const QColor chrome = harness.transportChrome();
+    qreal scale = 1;
+    const QImage image = grabbed(harness.window, &scale);
+    const QColor drawn = pixelAt(image, QPointF(line.center().x(), line.top() + 0.5), scale);
+    const double ratio = contrastRatio(drawn, chrome);
+    QVERIFY2(ratio >= 1.6 && ratio < 2.0, qPrintable(describeContrast(QStringLiteral("empty line"), drawn, chrome)));
 }
 
 void TransportStatusTest::seekShowsNoOtherTracksWaveformInAnyState_data() {

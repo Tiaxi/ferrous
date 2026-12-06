@@ -117,7 +117,11 @@ ToolBar {
         ? Qt.rgba(0, 0, 0, 0.6)
         : Qt.rgba(1, 1, 1, 0.85)
     readonly property color seekHoverLineColor: ColorUtils.withAlpha(root.uiPalette.text, 0.7)
-    readonly property color seekEmptyLineColor: ColorUtils.withAlpha(root.uiPalette.text, 0.18)
+    // The line of a bar with no waveform, and past a waveform's end: quiet,
+    // 1.8:1 on the dark chrome and 1.6:1 on the light (at the dark's 18 %,
+    // it was 1.4:1 on the light chrome, and all but vanished).
+    readonly property color seekEmptyLineColor: ColorUtils.withAlpha(root.uiPalette.text,
+                                                                     root.themeIsDark ? 0.18 : 0.25)
     // The band of the visualization's view: the view colour, of the panes
     // the window shows its content in, as a quiet well in the chrome (about
     // 1.28:1 on Breeze Dark's Header colour). It is darker than the dark
