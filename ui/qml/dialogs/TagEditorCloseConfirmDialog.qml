@@ -82,7 +82,9 @@ Components.CompactDialogWindow {
             text: root.forQuit || root.forReload
                 ? I18n.i18nc("@action:button", "Cancel")
                 : I18n.i18nc("@action:button", "Keep Editing")
-            icon.name: "dialog-cancel"
+            // Back to the edits, as Keep Waiting's glyph says what it
+            // does: the cancel glyph, a stop sign, is Cancel's.
+            icon.name: root.forQuit || root.forReload ? "dialog-cancel" : "document-edit"
             enabled: !root.tagEditorApi.saving
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             onClicked: root.reject()

@@ -628,15 +628,16 @@ Components.DialogWindow {
 
             // While there are no results, a line under the row, in the
             // results' frame's ink (the rows' hairline, drawn on the view,
-            // all but vanishes on the window's colour), from the text to
-            // the row's end: Preview,
-            // in the results' column with nothing after it, reads as the
-            // cover's (it floated 117 px in from the edge).
+            // all but vanishes on the window's colour), on the row's inset
+            // at both ends: Preview, in the results' column with nothing
+            // after it, reads as the cover's (it floated 117 px in from the
+            // edge). It began at the text, which left the cover apart from
+            // the row it heads.
             Rectangle {
                 objectName: "itunesArtworkCurrentRowHairline"
                 visible: !resultsFrame.framed
-                x: 1 + root.textX
-                width: parent.width - x - 1
+                x: 1 + root.sideInset
+                width: parent.width - 2 * x
                 anchors.bottom: parent.bottom
                 height: 1
                 color: root.uiPalette.seam
@@ -670,19 +671,52 @@ Components.DialogWindow {
 
         // What the search found, over the results it is about: on the rows'
         // inset, 8 px clear of the current art above and the results' frame
-        // below.
-        Label {
+        // below. The count is a label of its own, semibold in the text's
+        // colour, and after it, secondary, when the full-size images
+        // download (one secondary sentence held both, the count lost in it);
+        // under the count where the two don't fit on a line (beside it, the
+        // note wrapped to a narrow column).
+        GridLayout {
+            id: resultsHeading
             objectName: "itunesArtworkResultsHeading"
+            readonly property bool oneLine: Math.ceil(resultCount.implicitWidth) + Kirigami.Units.largeSpacing
+                + Math.ceil(downloadNote.implicitWidth) <= resultsHeading.width
+            columns: resultsHeading.oneLine ? 2 : 1
             Layout.fillWidth: true
             Layout.leftMargin: 1 + root.sideInset
             Layout.rightMargin: 1 + root.sideInset
             Layout.topMargin: Kirigami.Units.largeSpacing
             Layout.bottomMargin: Kirigami.Units.largeSpacing
-            visible: itunesArtworkResultsView.count > 0 && text.length > 0
-            textFormat: Text.PlainText
-            text: root.uiBridge.itunesArtworkStatusText || ""
-            color: root.uiPalette.textSecondary
-            wrapMode: Text.Wrap
+            visible: itunesArtworkResultsView.count > 0 && resultCount.text.length > 0
+            columnSpacing: Kirigami.Units.largeSpacing
+            rowSpacing: 0
+
+            Label {
+                id: resultCount
+                objectName: "itunesArtworkResultCount"
+                // On the note's first line, which starts on a whole pixel.
+                Layout.alignment: Qt.AlignLeft | Qt.AlignTop
+                Layout.preferredWidth: Math.ceil(implicitWidth)
+                textFormat: Text.PlainText
+                text: root.uiBridge.itunesArtworkStatusText || ""
+                font.weight: Font.DemiBold
+                color: root.uiPalette.text
+            }
+            Label {
+                id: downloadNote
+                objectName: "itunesArtworkDownloadNote"
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignLeft | Qt.AlignTop
+                textFormat: Text.PlainText
+                // Only the small previews come with the results, said in
+                // words rather than "loads on preview/apply".
+                text: I18n.i18ncp("@info after the count of suggestions",
+                    "Its full-size image downloads when you preview or apply it.",
+                    "Full-size images download when you preview or apply one.",
+                    itunesArtworkResultsView.count)
+                color: root.uiPalette.textSecondary
+                wrapMode: Text.Wrap
+            }
         }
 
         // The results: a flat list on the view colour, in the view's frame,

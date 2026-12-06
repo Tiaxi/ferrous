@@ -160,7 +160,10 @@ def itunes_status(kind, n=5):
     q = os.path.join(os.environ.get("SHOT_SRC", ""), "ui/src/BridgeClient.cpp")
     txt = open(q, encoding="utf-8").read()
     if kind == "found":
-        m = re.search(r'i18ncp\("@info:status",\s*"(Found %1 suggestion\.[^"]*)",\s*"(Found %1 suggestions\.[^"]*)"', txt)
+        # The count, as a label of its own ("%1 suggestions"), or in a sentence with the download note in an
+        # older source ("Found %1 suggestions. …").
+        m = re.search(r'i18ncp\("@info:status",\s*"((?:Found )?%1 suggestion(?:\.[^"]*)?)",\s*'
+                      r'"((?:Found )?%1 suggestions(?:\.[^"]*)?)"', txt)
         if m:
             return m.group(1 if n == 1 else 2).replace("%1", str(n))
     else:

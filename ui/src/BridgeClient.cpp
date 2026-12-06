@@ -421,14 +421,28 @@ QVariantMap readImageFileDetails(const QString &path) {
 } // namespace
 
 QString BridgeClient::itunesArtworkFoundText(int count) {
-    // Only the small previews are fetched with the results; a full-size
-    // image comes when the user previews or applies it, said in words rather
-    // than "loads on preview/apply". Short enough for one line in the dialog
-    // at 24 pt (a longer one wrapped "it." alone onto a second line).
-    return i18ncp("@info:status",
-                  "Found %1 suggestion. Its full-size image downloads when you preview or apply it.",
-                  "Found %1 suggestions. Full-size images download when you preview or apply one.",
-                  count);
+    // The count alone, a label of its own: the dialog says after it when
+    // the full-size images download (one sentence held both).
+    return i18ncp("@info:status", "%1 suggestion", "%1 suggestions", count);
+}
+
+QString BridgeClient::itunesSearchFailureText(QNetworkReply::NetworkError error, const QString &systemText) {
+    // The proxy's failures in words that say what refused or failed, not
+    // the transport's ("Proxy connection refused").
+    switch (error) {
+    case QNetworkReply::ProxyConnectionRefusedError:
+        return i18nc("@info:status", "The proxy refused the connection.");
+    case QNetworkReply::ProxyConnectionClosedError:
+        return i18nc("@info:status", "The proxy closed the connection.");
+    case QNetworkReply::ProxyNotFoundError:
+        return i18nc("@info:status", "The proxy server couldn’t be found.");
+    case QNetworkReply::ProxyTimeoutError:
+        return i18nc("@info:status", "The proxy didn’t respond in time.");
+    case QNetworkReply::ProxyAuthenticationRequiredError:
+        return i18nc("@info:status", "The proxy asks for a user name and password.");
+    default:
+        return systemText;
+    }
 }
 
 QString BridgeClient::itunesArtworkPendingDetailsText() {
@@ -4495,7 +4509,7 @@ void BridgeClient::searchCurrentTrackArtworkSuggestions() {
             m_itunesArtworkReplies.remove(reply);
             const bool stale = generation != m_itunesArtworkGeneration;
             const auto error = reply->error();
-            const QString errorText = reply->errorString();
+            const QString errorText = itunesSearchFailureText(error, reply->errorString());
             const QByteArray payload = reply->readAll();
             reply->deleteLater();
             if (stale) {

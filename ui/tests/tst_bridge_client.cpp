@@ -385,6 +385,7 @@ private slots:
     void itunesArtworkUrlRejectsUnexpectedSources_data();
     void itunesArtworkUrlRejectsUnexpectedSources();
     void itunesArtworkFoundTextIsPlainWords();
+    void itunesSearchFailuresAtAProxyArePlainWords();
     void itunesRectangularArtworkRowUsesNormalizedFileDetails();
     void testMutedChannelsMaskDecoding();
     void currentTrackChannelsExposesDecodedMetadata();
@@ -5345,7 +5346,8 @@ void BridgeClientTest::aFailedArtworkSearchSaysSoApartFromFindingNothing() {
     QVERIFY(client.itunesArtworkResults().isEmpty());
     QVERIFY(client.itunesArtworkFailed());
     const QString error = client.itunesArtworkErrorText();
-    QVERIFY(!error.isEmpty());
+    // In plain words: the proxy, on a port with nothing behind it, refused.
+    QCOMPARE(error, QStringLiteral("The proxy refused the connection."));
     QCOMPARE(client.itunesArtworkStatusText(), QStringLiteral("iTunes search failed: %1").arg(error));
 
     // A new search starts afresh.
@@ -8084,22 +8086,39 @@ void BridgeClientTest::itunesArtworkUrlRequestsLargestRendition() {
     QCOMPARE(BridgeClient::itunesArtworkUrl(thumbnail), expected);
 }
 
-// The line over the iTunes suggestions says in plain words when the
-// full-size images come, not "loads on preview/apply".
+// The label over the iTunes suggestions is their count alone, a label of
+// its own (the dialog says after it, in plain words, when the full-size
+// images download; one sentence held both).
 void BridgeClientTest::itunesArtworkFoundTextIsPlainWords() {
-    QCOMPARE(BridgeClient::itunesArtworkFoundText(1),
-             QStringLiteral("Found 1 suggestion. Its full-size image downloads when you preview or apply it."));
-    QCOMPARE(BridgeClient::itunesArtworkFoundText(5),
-             QStringLiteral("Found 5 suggestions. Full-size images download when you preview or apply one."));
-    QVERIFY(!BridgeClient::itunesArtworkFoundText(5).contains(QLatin1Char('/')));
-    // So does each suggestion's line before its image has come, with a
-    // one-character ellipsis while it downloads.
+    QCOMPARE(BridgeClient::itunesArtworkFoundText(1), QStringLiteral("1 suggestion"));
+    QCOMPARE(BridgeClient::itunesArtworkFoundText(5), QStringLiteral("5 suggestions"));
+    // Each suggestion's line before its image has come says so in plain
+    // words, not "loads on preview/apply", with a one-character ellipsis
+    // while it downloads.
     QCOMPARE(BridgeClient::itunesArtworkPendingDetailsText(),
              QStringLiteral("Its size and format show once you preview or apply it."));
-    // In the count line's term for the image, one term for it in the
-    // dialog, not "high-resolution artwork" beside "Full-size images".
+    // One term for the image in the dialog, not "high-resolution artwork"
+    // beside "Full-size images".
     QCOMPARE(BridgeClient::itunesArtworkLoadingDetailsText(), QStringLiteral("Loading full-size image\u2026"));
-    QVERIFY(BridgeClient::itunesArtworkFoundText(1).contains(QStringLiteral("full-size image")));
+}
+
+// A search that failed at a proxy says what refused or failed in plain
+// words ("Proxy connection refused" was the transport's), and any other
+// failure in the system's.
+void BridgeClientTest::itunesSearchFailuresAtAProxyArePlainWords() {
+    const QString system = QStringLiteral("Proxy connection refused");
+    QCOMPARE(BridgeClient::itunesSearchFailureText(QNetworkReply::ProxyConnectionRefusedError, system),
+             QStringLiteral("The proxy refused the connection."));
+    QCOMPARE(BridgeClient::itunesSearchFailureText(QNetworkReply::ProxyConnectionClosedError, system),
+             QStringLiteral("The proxy closed the connection."));
+    QCOMPARE(BridgeClient::itunesSearchFailureText(QNetworkReply::ProxyNotFoundError, system),
+             QStringLiteral("The proxy server couldn\u2019t be found."));
+    QCOMPARE(BridgeClient::itunesSearchFailureText(QNetworkReply::ProxyTimeoutError, system),
+             QStringLiteral("The proxy didn\u2019t respond in time."));
+    QCOMPARE(BridgeClient::itunesSearchFailureText(QNetworkReply::ProxyAuthenticationRequiredError, system),
+             QStringLiteral("The proxy asks for a user name and password."));
+    QCOMPARE(BridgeClient::itunesSearchFailureText(QNetworkReply::HostNotFoundError, QStringLiteral("Host not found")),
+             QStringLiteral("Host not found"));
 }
 
 void BridgeClientTest::itunesArtworkUrlRejectsUnexpectedSources_data() {

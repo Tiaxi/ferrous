@@ -3043,13 +3043,29 @@ void AlbumArtSmokeTest::itunesArtworkResultsAreAFlatList() {
     // The dialog's first line, with no space above it.
     QCOMPARE(sceneRectOf(currentRow).top(), sceneRectOf(content).top());
     // What the search found: between the current art and the results'
-    // frame, 8 px clear of each, its text on the thumbnails' inset.
+    // frame, 8 px clear of each, its text on the thumbnails' inset. The
+    // count is a label of its own, semibold in the text's colour, and 8 px
+    // after it on its first line's baseline, secondary, when the full-size
+    // images download (one secondary sentence held both).
     QQuickItem *heading = itemNamed(content, QStringLiteral("itunesArtworkResultsHeading"));
-    QVERIFY(heading != nullptr && heading->isVisible());
-    QCOMPARE(heading->property("text").toString(), QStringLiteral("Found 3 suggestions."));
+    QQuickItem *count = itemNamed(content, QStringLiteral("itunesArtworkResultCount"));
+    QQuickItem *note = itemNamed(content, QStringLiteral("itunesArtworkDownloadNote"));
+    QVERIFY(heading != nullptr && heading->isVisible() && count != nullptr && note != nullptr);
+    QCOMPARE(count->property("text").toString(), QStringLiteral("Found 3 suggestions."));
+    QCOMPARE(count->property("font").value<QFont>().weight(), QFont::DemiBold);
+    QObject *palette = qvariant_cast<QObject *>(dialog->property("uiPalette"));
+    QVERIFY(palette != nullptr);
+    QCOMPARE(count->property("color").value<QColor>().rgba(), palette->property("text").value<QColor>().rgba());
+    QCOMPARE(note->property("text").toString(),
+             QStringLiteral("Full-size images download when you preview or apply one."));
+    QCOMPARE(note->property("color").value<QColor>().rgba(), palette->property("textSecondary").value<QColor>().rgba());
+    // From the count's whole pixel on.
+    QCOMPARE(sceneRectOf(note).left() - std::ceil(sceneRectOf(count).right()), 8.0);
+    QCOMPARE(sceneRectOf(note).top() + note->baselineOffset(), sceneRectOf(count).top() + count->baselineOffset());
     QCOMPARE(sceneRectOf(heading).top() - sceneRectOf(currentRow).bottom(), 8.0);
     QCOMPARE(sceneRectOf(frame).top() - sceneRectOf(heading).bottom(), 8.0);
     QCOMPARE(sceneRectOf(heading).left(), sceneRectOf(firstThumbnail).left());
+    QCOMPARE(sceneRectOf(count).left(), sceneRectOf(firstThumbnail).left());
     // Nothing to search for or wait on.
     QVERIFY(visibleItemsNamed(content, QStringLiteral("itunesArtworkPlaceholder")).isEmpty());
 }
@@ -3273,10 +3289,11 @@ void AlbumArtSmokeTest::itunesArtworkDialogShowsAPlaceholderWhileSearchingAndWit
 // spinner draws (the error's ring stood larger, at three quarters), in one
 // ink, the secondary, but for the failure's, in the negative colour (the
 // spinner's cog was in the text's ink). While there are no results, a line
-// in the results' frame's ink under the current art's row, from its text
-// to the row's end, holds Preview in that row (with nothing after it, it
-// floated 117 px in from the edge); the results' frame takes its place
-// once they come.
+// in the results' frame's ink under the current art's row, from its
+// thumbnail's edge to as far from the row's end (it began at the text,
+// which left the cover apart from the row), holds Preview in that row
+// (with nothing after it, it floated 117 px in from the edge); the
+// results' frame takes its place once they come.
 void AlbumArtSmokeTest::itunesArtworkStateGlyphsAreOneSizeAndInk_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::newRow("10 pt") << 10.0;
@@ -3311,7 +3328,9 @@ void AlbumArtSmokeTest::itunesArtworkStateGlyphsAreOneSizeAndInk() {
     QQuickItem *hairline = itemNamed(content, QStringLiteral("itunesArtworkCurrentRowHairline"));
     QQuickItem *preview = itemNamed(currentRow, QStringLiteral("itunesArtworkCurrentPreviewButton"));
     QQuickItem *title = itemNamed(currentRow, QStringLiteral("itunesArtworkCurrentTitle"));
-    QVERIFY(slot != nullptr && currentRow != nullptr && hairline != nullptr && preview != nullptr && title != nullptr);
+    QQuickItem *thumbnail = itemNamed(currentRow, QStringLiteral("itunesArtworkCurrentThumbnail"));
+    QVERIFY(slot != nullptr && currentRow != nullptr && hairline != nullptr && preview != nullptr && title != nullptr
+            && thumbnail != nullptr);
     QObject *palette = qvariant_cast<QObject *>(dialog->property("uiPalette"));
     QVERIFY(palette != nullptr);
     const QColor background = palette->property("chrome").value<QColor>();
@@ -3382,13 +3401,16 @@ void AlbumArtSmokeTest::itunesArtworkStateGlyphsAreOneSizeAndInk() {
             QVERIFY(failure != nullptr && failure->isVisible());
             QCOMPARE(failure->property("color").value<QColor>(), negative);
         }
-        // The row's hairline while there are no results, from the text to
-        // the row's end, past Preview.
+        // The row's hairline while there are no results, from the
+        // thumbnail's edge (it began at the text) to as far from the row's
+        // end, past Preview.
         QVERIFY2(hairline->isVisible(), state.constData());
-        QCOMPARE(sceneRectOf(hairline).left(), sceneRectOf(title).left());
+        QCOMPARE(sceneRectOf(hairline).left(), sceneRectOf(thumbnail).left());
+        QVERIFY(sceneRectOf(hairline).left() < sceneRectOf(title).left());
         QCOMPARE(sceneRectOf(hairline).bottom(), sceneRectOf(currentRow).bottom());
         QVERIFY(sceneRectOf(hairline).right() >= sceneRectOf(preview).right() + 50);
-        QCOMPARE(sceneRectOf(hairline).right(), sceneRectOf(currentRow).right() - 1);
+        QCOMPARE(sceneRectOf(currentRow).right() - sceneRectOf(hairline).right(),
+                 sceneRectOf(thumbnail).left() - sceneRectOf(currentRow).left());
         QCOMPARE(hairline->property("color").value<QColor>(), palette->property("seam").value<QColor>());
     };
     checkGlyph("searching", secondary);
@@ -3790,8 +3812,7 @@ void AlbumArtSmokeTest::itunesArtworkCountLineHoldsAtLargeFonts() {
     QObject *bridge = qvariant_cast<QObject *>(opened.root->property("bridge"));
     QVERIFY(bridge != nullptr);
     // BridgeClient's words for five (itunesArtworkFoundTextIsPlainWords).
-    bridge->setProperty("itunesArtworkStatusText",
-                        QStringLiteral("Found 5 suggestions. Full-size images download when you preview or apply one."));
+    bridge->setProperty("itunesArtworkStatusText", QStringLiteral("5 suggestions"));
     // The width it opens at with a 24 pt font: its most, 1280 px, and as
     // much as its inset has grown on each side.
     const qreal gridUnit = evaluateOn(opened.content, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
@@ -3802,9 +3823,20 @@ void AlbumArtSmokeTest::itunesArtworkCountLineHoldsAtLargeFonts() {
     opened.dialogWindow->resize(widest, opened.dialogWindow->height());
     QTRY_COMPARE(opened.dialogWindow->width(), widest);
     QQuickItem *heading = itemNamed(opened.content, QStringLiteral("itunesArtworkResultsHeading"));
-    QVERIFY(heading != nullptr);
+    QQuickItem *note = itemNamed(opened.content, QStringLiteral("itunesArtworkDownloadNote"));
+    QVERIFY(heading != nullptr && note != nullptr);
     QTRY_VERIFY(heading->isVisible());
-    QTRY_COMPARE(heading->property("lineCount").toInt(), 1);
+    QTRY_COMPARE(note->property("lineCount").toInt(), 1);
+    QQuickItem *count = itemNamed(opened.content, QStringLiteral("itunesArtworkResultCount"));
+    QVERIFY(count != nullptr);
+    QCOMPARE(sceneRectOf(note).top(), sceneRectOf(count).top());
+    // In the narrowest window, the note under the count, at its left, as
+    // wide as the heading (beside it, it wrapped to a narrow column).
+    opened.dialogWindow->resize(opened.dialogWindow->minimumWidth(), opened.dialogWindow->height());
+    QTRY_COMPARE(opened.dialogWindow->width(), opened.dialogWindow->minimumWidth());
+    QTRY_COMPARE(sceneRectOf(note).left(), sceneRectOf(count).left());
+    QVERIFY(sceneRectOf(note).top() >= sceneRectOf(count).bottom() - 0.5);
+    QCOMPARE(note->width(), heading->width());
 }
 
 // The dialog counts as open with its results only once its rows are whole,

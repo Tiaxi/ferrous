@@ -635,18 +635,21 @@ Popup {
                                     rightPadding: Kirigami.Units.smallSpacing + 2
                                     // Link-coloured small text on a flat button: the style
                                     // draws the text of its own background, so both are
-                                    // drawn here, in the states Breeze gives the dialogs'
-                                    // other flat actions, Preview, Apply, the Reverts and
-                                    // this popup's own two: the accent's outline alone on
-                                    // hover (it was a grey fill of its own), and pressed,
-                                    // the accent at 30 % within it, at once, as theirs are.
-                                    // The link is darker or lighter where that fill takes
+                                    // drawn here, in three steps: hover the quietest, the
+                                    // accent at 8 % in a 1 px ring of the focus colour at
+                                    // half strength; keyboard focus the focus colour's
+                                    // 2 px ring; pressed the accent at 30 % in its outline,
+                                    // at once, as the dialogs' other flat actions are (hover
+                                    // was the accent's outline alone, which read as focus).
+                                    // The link is darker or lighter where a fill takes
                                     // it under 4.6:1 on the window colour, a margin over
                                     // 4.5:1 that the fill's rounding to pixels cannot take
                                     // away (at 4.5:1 it drew at 4.49:1 in Breeze Light).
                                     readonly property color tint: actionButton.down
                                         ? ColorUtils.withAlpha(root.uiPalette.accent, 0.3)
-                                        : "transparent"
+                                        : actionButton.hovered
+                                            ? ColorUtils.withAlpha(root.uiPalette.accent, 0.08)
+                                            : "transparent"
                                     contentItem: Label {
                                         textFormat: Text.PlainText
                                         text: actionButton.text
@@ -665,7 +668,9 @@ Popup {
                                             : (actionButton.down || actionButton.hovered ? 1 : 0)
                                         border.color: actionButton.visualFocus
                                             ? root.uiPalette.focusRing
-                                            : root.uiPalette.accent
+                                            : actionButton.down
+                                                ? root.uiPalette.accent
+                                                : ColorUtils.withAlpha(root.uiPalette.focusRing, 0.5)
                                     }
                                     onActiveFocusChanged: {
                                         if (activeFocus) {

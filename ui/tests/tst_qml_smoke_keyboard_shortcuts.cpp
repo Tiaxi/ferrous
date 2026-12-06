@@ -858,9 +858,11 @@ void KeyboardShortcutsSmokeTest::editorHasOneBaselineAndOneKeyButtonWidth_data()
     addFontAndStyleRows();
 }
 
-// Custom:, Shortcut: and the key on its button share a baseline (Custom:
-// was 5 px above the two beside it). The two key buttons are one width,
-// whatever keys they show, so the buttons that clear them share an x.
+// Custom: names the first key button, with no "Shortcut:" label between
+// them (the two read as a double label), and shares the key's baseline (it
+// was 5 px above it); Alternate: under it ends where it does. The two key
+// buttons are one width, whatever keys they show, so the buttons that
+// clear them share an x.
 void KeyboardShortcutsSmokeTest::editorHasOneBaselineAndOneKeyButtonWidth() {
     QFETCH(int, pointSize);
     QFETCH(QString, widgetStyle);
@@ -878,21 +880,24 @@ void KeyboardShortcutsSmokeTest::editorHasOneBaselineAndOneKeyButtonWidth() {
     QQuickItem *editor = fixture.item("keyboardShortcutsEditor");
     QQuickItem *shortcut = fixture.item("keyboardShortcutsShortcutEditor");
     QQuickItem *alternate = fixture.item("keyboardShortcutsAlternateEditor");
-    auto *customText = qvariant_cast<QQuickItem *>(
-        fixture.item("keyboardShortcutsCustomRadio")->property("contentItem"));
-    QQuickItem *label = visibleTextIn(editor, QStringLiteral("Shortcut:"));
+    QQuickItem *custom = fixture.item("keyboardShortcutsCustomRadio");
+    auto *customText = qvariant_cast<QQuickItem *>(custom->property("contentItem"));
+    QQuickItem *label = visibleTextIn(editor, QStringLiteral("Alternate:"));
     QQuickItem *key = keyButtonIn(shortcut, true);
     QVERIFY(customText != nullptr && label != nullptr && key != nullptr);
+    QCOMPARE(visibleTextIn(editor, QStringLiteral("Shortcut:")), nullptr);
+    QCOMPARE(sceneRect(label).right(), sceneRect(custom).right());
+    QVERIFY(sceneRect(custom).right() < sceneRect(shortcut).left());
+    QCOMPARE(sceneRect(alternate).left(), sceneRect(shortcut).left());
 
     const QImage shown = fixture.dialog->grabWindow();
     // Right of the radio's indicator, and of the key button's glyph.
-    const int custom = inkBottom(shown, sceneRect(customText).adjusted(customText->property("leftPadding").toReal(), 0, 0, 0));
-    const int named = inkBottom(shown, sceneRect(label));
+    const int named = inkBottom(shown, sceneRect(customText).adjusted(customText->property("leftPadding").toReal(), 0, 0, 0));
     const int drawn = inkBottom(shown, sceneRect(key).adjusted(key->width() * 0.4, 5, -6, -5));
-    QVERIFY(custom >= 0 && named >= 0 && drawn >= 0);
-    const QString baselines = QStringLiteral("Custom: %1, Shortcut: %2, key %3").arg(custom).arg(named).arg(drawn);
+    QVERIFY(named >= 0 && drawn >= 0);
+    const QString baselines = QStringLiteral("Custom: %1, key %2").arg(named).arg(drawn);
     // Breeze rounds the caption it draws to pixels of its own.
-    QVERIFY2(custom == named && qAbs(drawn - named) <= 1, qPrintable(baselines));
+    QVERIFY2(qAbs(drawn - named) <= 1, qPrintable(baselines));
 
     const qreal editorX = sceneRect(shortcut).left();
     for (const char *action : {"open_files", "stop"}) {
