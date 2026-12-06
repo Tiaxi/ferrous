@@ -530,7 +530,9 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
     QVERIFY2(sameColor(colorOf(spectrogram, "plotLink"), fromHex(QStringLiteral("#7cc8f0"))), qPrintable(colorOf(spectrogram, "plotLink").name(QColor::HexArgb) + QStringLiteral(" vs ") + fromHex(QStringLiteral("#7cc8f0")).name(QColor::HexArgb)));
     QVERIFY2(sameColor(colorOf(spectrogram, "meterTrough"), fromHex(QStringLiteral("#30244a"))), qPrintable(colorOf(spectrogram, "meterTrough").name(QColor::HexArgb) + QStringLiteral(" vs ") + fromHex(QStringLiteral("#2b1f43")).name(QColor::HexArgb)));
     QVERIFY2(sameColor(colorOf(spectrogram, "meterFill"), fromHex(QStringLiteral("#c149a0"))), qPrintable(colorOf(spectrogram, "meterFill").name(QColor::HexArgb) + QStringLiteral(" vs #c149a0")));
-    QVERIFY2(sameColor(colorOf(spectrogram, "meterPeak"), fromHex(QStringLiteral("#f4f4f6"))), qPrintable(colorOf(spectrogram, "meterPeak").name(QColor::HexArgb) + QStringLiteral(" vs ") + fromHex(QStringLiteral("#f4f4f6")).name(QColor::HexArgb)));
+    // The peak: a pale tint of the rungs' magenta (see the meter's checks
+    // in plotColorsFollowThePlot).
+    QVERIFY2(sameColor(colorOf(spectrogram, "meterPeak"), fromHex(QStringLiteral("#e6b4d8"))), qPrintable(colorOf(spectrogram, "meterPeak").name(QColor::HexArgb) + QStringLiteral(" vs #e6b4d8")));
     // A checked button: the accent, its glyph the floor; focus: the dark
     // theme's focus ring.
     QVERIFY(sameColor(colorOf(spectrogram, "checkedFill"), colorOf(tokens, "accent")));
@@ -686,6 +688,20 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
             const double edge = contrastRatio(keyline, plotTrough);
             QVERIFY2(edge >= 3.0 && edge < 3.4 && edge < marks,
                      qPrintable(describeContrast(QStringLiteral("keyline"), keyline, plotTrough)));
+            // The peak tick: the bar's own mark, in the rungs' hue at 8:1 on
+            // the trough, twice the reference ticks' contrast, so the two
+            // no longer read as one set of small marks (in near white, or the
+            // text colour, the peak beside the -6 dB tick read as one more).
+            const QColor peak = colorOf(plot, "meterPeak");
+            QCOMPARE(peak.alphaF(), 1.0f);
+            const double peakRatio = contrastRatio(peak, plotTrough);
+            QVERIFY2(peakRatio >= 8.0 && peakRatio < 8.6 && peakRatio >= 1.9 * marks,
+                     qPrintable(describeContrast(QStringLiteral("peak"), peak, plotTrough)));
+            const QColor rungs = colorOf(plot, "meterFill");
+            const int hueDistance = std::abs(peak.hslHue() - rungs.hslHue());
+            QVERIFY2(std::min(hueDistance, 360 - hueDistance) <= 12 && peak.hslSaturation() > tick.hslSaturation(),
+                     qPrintable(peak.name() + QStringLiteral(" vs the rungs' ") + rungs.name()
+                                + QStringLiteral(" and the ticks' ") + tick.name()));
         }
         // On the waveform, in the waveform's hue, as its rungs are, not the
         // queue scrollbar's grey; on the spectrogram, white as its marks.

@@ -5391,8 +5391,8 @@ void AccessibilityTest::plotLayerDrawsWithContrast() {
         // stops at the map's magenta, as its orange and yellow were
         // louder than the plot: 3:1 on the plot's floor around the column
         // and 2:1 on the trough, the track, which is 1.3:1 on the floor to
-        // show; the peak tick marks the level at full contrast (meterPeak,
-        // near white).
+        // show; the peak tick marks the level at 8:1 (meterPeak, a pale
+        // tint of the rungs' hue).
         const double onTrough = contrastRatio(meterFill, trough);
         const QColor floor = layer->property("plotColors").value<QObject *>()->property("plotBg").value<QColor>();
         const double onFloor = contrastRatio(meterFill, floor);

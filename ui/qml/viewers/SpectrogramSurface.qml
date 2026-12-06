@@ -588,10 +588,12 @@ Item {
                     readoutTextColor: root.uiPalette.spectrogramPlot.plotText
                     textScale: root.textScale
                     gridEnabled: root.uiBridge.showSpectrogramScale
-                    // Beside the meter's column, the kHz ticks end 8 px
-                    // clear of its edge, so they and the meter's marks
-                    // read as two scales, not one cluster.
-                    scaleEdgeClearance: root.plotWidth < root.width ? 8 : 0
+                    // Beside the meter's column, the kHz ticks end 16 px
+                    // clear of its edge, a gutter between the plot's scale
+                    // and the meter's references, so they read as two
+                    // scales (8 px clear, some 18 px from the meter's
+                    // ticks, they still read as one set).
+                    scaleEdgeClearance: root.plotWidth < root.width ? 16 : 0
                     // At rest, the scale's lines where a session will put
                     // its ticks.
                     analysisFftSize: root.uiBridge.fftSize || 0

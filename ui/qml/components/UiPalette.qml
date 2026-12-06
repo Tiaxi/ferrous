@@ -343,6 +343,20 @@ QtObject {
         return ColorUtils.drawnOver(color, background)
     }
 
+    // The meter's peak tick: the bar's own hue, lightened over a dark
+    // trough or deepened over a light one until it reads at `ratio` on it.
+    // The peak belongs to the bar, in its hue; the reference ticks beside
+    // it stay neutral, so the two no longer read as one set of small marks.
+    function _peakOf(hue, background, ratio) {
+        const toward = ColorUtils.relativeLuminance(background) < 0.18 ? Qt.rgba(1, 1, 1, 1) : Qt.rgba(0, 0, 0, 1)
+        for (let percent = 0; percent <= 100; ++percent) {
+            const peak = ColorUtils.mixColor(hue, toward, percent / 100)
+            if (ColorUtils.contrastRatio(peak, background) >= ratio)
+                return Qt.rgba(peak.r, peak.g, peak.b, 1)
+        }
+        return toward
+    }
+
     function _tintOf(color, background, ratio) {
         for (let percent = 5; percent < 30; ++percent) {
             const tint = ColorUtils.withAlpha(color, percent / 100)
@@ -626,7 +640,10 @@ QtObject {
         meterTrough: "#30244a"
         meterFill: "#c149a0"
         meterSeam: "#0a0318"
-        meterPeak: "#f4f4f6"
+        // A pale tint of the rungs' magenta, 8:1 on the trough: the bar's
+        // own mark, apart from the white reference ticks (in near white
+        // the two read as one set of small marks beside the kHz scale).
+        meterPeak: root._peakOf(spectrogramColors.meterFill, spectrogramColors.meterTrough, 8)
         meterClipOff: Qt.rgba(1, 1, 1, 0.2)
         // The marks: white over the trough, 4:1 on it, a step over the
         // rungs' 3.2:1, so the references read at a glance beside them (at
@@ -689,7 +706,11 @@ QtObject {
         meterFill: root._waveformMeterFill(ColorUtils.drawnOver(waveformColors.meterTrough, root.view),
                                            root.themeIsDark ? 4.2 : 4.4)
         meterSeam: root.view
-        meterPeak: ColorUtils.withAlpha(root.text, 0.95)
+        // The pane's waveform hue, lightened in a dark theme and deepened
+        // in a light one, 8:1 on the trough: the bar's own mark, apart from
+        // the neutral reference ticks (in the text colour the peak beside
+        // the -6 dB tick read as one more tick).
+        meterPeak: root._peakOf(root.paneWave, ColorUtils.drawnOver(waveformColors.meterTrough, root.view), 8)
         // The unlit clip lamp, over the trough: in a light theme text at
         // 27 %, some 1.7:1 on it (at 18 %, 1.4:1, the lamp all but vanished
         // and its gap read as a notch at the bar's top).

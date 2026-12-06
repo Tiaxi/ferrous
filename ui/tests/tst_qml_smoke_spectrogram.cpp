@@ -3887,7 +3887,7 @@ void SpectrogramSmokeTest::spectrogramScaleTicksAreOnTheLabelsOuterSide_data() {
     QTest::addColumn<int>("clearance");
     for (const double scale : {1.0, 2.0}) {
         QTest::addRow("%gx", scale) << scale << 0;
-        QTest::addRow("%gx, beside the meter", scale) << scale << 8;
+        QTest::addRow("%gx, beside the meter", scale) << scale << 16;
     }
 }
 
@@ -3895,9 +3895,9 @@ void SpectrogramSmokeTest::spectrogramScaleTicksAreOnTheLabelsOuterSide_data() {
 // outer side, and the label 8 px from the tick's end ("15 kHz -|"; a tick
 // on the label's plot side read as a minus sign, "- 15 kHz"). Without the
 // level meter the ticks end flush at the plot's right edge; beside it they
-// end 8 px clear of it, the labels moving with them (ticks that met the
-// meter's seam ran into its column and read as its marks, H27; 3 px clear
-// they still read with its marks as one cluster, H29). The crosshair's
+// end 16 px clear of it, the labels moving with them (ticks that met the
+// meter's seam ran into its column and read as its marks, H27; 3 px and
+// 8 px clear they still read with its marks as one set, H29). The crosshair's
 // readout keeps left of the labels; at rest, each line ends 6 px before its
 // label.
 void SpectrogramSmokeTest::spectrogramScaleTicksAreOnTheLabelsOuterSide() {
@@ -4118,7 +4118,8 @@ void SpectrogramSmokeTest::spectrogramScaleReadsOverHotData() {
 }
 
 // Beside the level meter, the pane's lanes end at the meter's seam, and the
-// frequency scale's ticks end 8 px clear of it; without the meter, the
+// frequency scale's ticks end 16 px clear of it, a gutter between the two
+// scales; without the meter, the
 // lanes end at the window's edge and the ticks flush at it.
 void SpectrogramSmokeTest::spectrogramScaleFollowsTheMeterInThePane() {
     LibraryTreeModel libraryModel;
@@ -4145,7 +4146,7 @@ void SpectrogramSmokeTest::spectrogramScaleFollowsTheMeterInThePane() {
         QVERIFY(!panes.isEmpty());
         for (QQuickItem *pane : panes) {
             QTRY_COMPARE(sceneRect(pane).right(), edge);
-            QTRY_COMPARE(pane->property("scaleEdgeClearance").toDouble(), meter ? 8.0 : 0.0);
+            QTRY_COMPARE(pane->property("scaleEdgeClearance").toDouble(), meter ? 16.0 : 0.0);
         }
     }
 }
