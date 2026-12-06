@@ -9996,11 +9996,24 @@ void UiMainWindowTest::viewersInTheWindowFadeAsTheStylesPopupsDo() {
         const int shortDuration = QQmlExpression(qmlContext(popup), popup,
                                                  QStringLiteral("Kirigami.Units.shortDuration"))
                                       .evaluate().toInt();
-        QCOMPARE(fadeDuration(popup, "enter"), qRound(shortDuration * 1.5));
-        QVERIFY2(fadeDuration(popup, "enter") < enterDuration || enterDuration == 0, popupName);
-        auto *enter = qvariant_cast<QObject *>(popup->property("enter"));
-        QQmlListReference enterAnimations(enter, "animations");
-        QCOMPARE(enterAnimations.at(0)->property("easing").value<QEasingCurve>().type(), QEasingCurve::OutCubic);
+        // The visualization's fade is its own animation, which starts once
+        // its plot is drawn at the viewer's size; the art's, the enter
+        // transition's.
+        QObject *fade = window->findChild<QObject *>(QStringLiteral("spectrogramViewerReveal"));
+        if (QLatin1String(popupName) == QLatin1String("spectrogramViewerPopup")) {
+            QVERIFY(fade != nullptr);
+            QCOMPARE(fade->property("property").toString(), QStringLiteral("opacity"));
+            QCOMPARE(fade->property("target").value<QObject *>(), popup);
+        } else {
+            auto *enter = qvariant_cast<QObject *>(popup->property("enter"));
+            QQmlListReference enterAnimations(enter, "animations");
+            fade = enterAnimations.count() > 0 ? enterAnimations.at(0) : nullptr;
+            QVERIFY(fade != nullptr);
+        }
+        const int fadeLength = fade->property("duration").toInt();
+        QCOMPARE(fadeLength, qRound(shortDuration * 1.5));
+        QVERIFY2(fadeLength < enterDuration || enterDuration == 0, popupName);
+        QCOMPARE(fade->property("easing").value<QEasingCurve>().type(), QEasingCurve::OutCubic);
         QCOMPARE(fadeDuration(popup, "exit"), exitDuration);
     }
 }

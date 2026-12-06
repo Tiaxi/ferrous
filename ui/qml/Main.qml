@@ -2126,6 +2126,12 @@ ApplicationWindow {
             ? spectrogramViewerShell.reservedCorner
             : Qt.size(plotLayer.reservedCorner.width - plotLayer.meterWidth, plotLayer.reservedCorner.height)
         readonly property bool spectrogramShown: viewerController.visualizationMode === 0
+        // Whether the shown plot draws nothing of another size: the
+        // spectrogram's canvas is rasterized for its size and zoom (its
+        // canvasCurrent); the waveform draws at its size at once. The viewer
+        // in the main window reveals the plot only then.
+        readonly property bool plotCurrent: !visualizationSurface.spectrogramShown
+            || spectrogramSurface.canvasCurrent
         // Whether the plot's ground is at rest, the indigo, or the black
         // floor: the lanes' (SpectrogramSurface's groundAtRest), which the
         // pane, the viewer and the level meter follow.

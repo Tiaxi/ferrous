@@ -1189,6 +1189,7 @@ private slots:
     void viewerControlsFadeWithTheStrip_data();
     void viewerPlatesAndGlyphsRevealOnOneLevel();
     void windowedViewerOpensOverThePanesLastFrame();
+    void windowedViewerRevealsTheSpectrogramAtItsSize();
     void viewerTakesTheVisualizationWholeIntoEitherWindow();
     void viewerTakesTheVisualizationWholeIntoEitherWindow_data();
     void viewerPlatesAndGlyphsRevealOnOneLevel_data();
@@ -6788,6 +6789,8 @@ void UiMotionTest::viewerPlatesAndGlyphsRevealOnOneLevel() {
     QObject *popup = window->findChild<QObject *>(QStringLiteral("spectrogramViewerPopup"));
     if (!wholeScreen) {
         QTRY_VERIFY(popup->property("opened").toBool());
+        // Its fade, once the plot is drawn at its size, is over.
+        QTRY_COMPARE(popup->property("opacity").toDouble(), 1.0);
     }
     QQuickItem *modeSwitch = itemNamed(host->contentItem(), QStringLiteral("visualizationModeSwitch"));
     QVERIFY(modeSwitch != nullptr);
@@ -7029,6 +7032,102 @@ void UiMotionTest::windowedViewerOpensOverThePanesLastFrame() {
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
     QTRY_VERIFY(!pane->isAncestorOf(surface));
     QVERIFY(lastFrame() != nullptr && lastFrame()->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+    QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+}
+
+// The viewer in the window shows the spectrogram only once it is drawn at
+// the viewer's size. Its canvas is rasterized for a new size on a worker,
+// and until then the pane's canvas, smaller, stays on screen: the viewer's
+// first visible frame showed it (up to 5 % darker than the next). In every
+// frame from the open, while any of the viewer's content shows, every
+// lane's frame drew its canvas at its size (SpectrogramItem's
+// canvasCurrent), which the move into the viewer made untrue at first; the
+// viewer comes in once it is, on its usual fade.
+void UiMotionTest::windowedViewerRevealsTheSpectrogramAtItsSize() {
+    Motion ui;
+    QVERIFY(ui.loaded());
+    const auto [window, bridge, panel, handover, units] = ui.parts();
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QQuickItem *spectrogram = named(window, "mainSpectrogramSurface");
+    auto *popup = window->findChild<QObject *>(QStringLiteral("spectrogramViewerPopup"));
+    QVERIFY(bridge && viewer && spectrogram && popup);
+    bridge->setProperty("viewerFullscreenMode", 0);
+    bridge->setProperty("durationSeconds", 60.0);
+    bridge->setProperty("currentTrackChannels", 2);
+    bridge->setProperty("waveformCoverageSeconds", 60.0);
+    bridge->setProperty("waveformComplete", true);
+    playQueueRow(bridge, 0);
+    QVERIFY(QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady", Q_ARG(int, 2),
+                                      Q_ARG(bool, true)));
+    QList<QQuickItem *> lanes;
+    QTRY_COMPARE((lanes = itemsNamed(spectrogram, QStringLiteral("spectrogramPaneItem"))).size(), 2);
+    feedFirstColumns(lanes, '\x80');
+    QList<SpectrogramItem *> items;
+    for (QQuickItem *lane : lanes) {
+        items.push_back(qobject_cast<SpectrogramItem *>(lane));
+        QVERIFY(items.last() != nullptr);
+    }
+    const auto allCurrent = [&]() {
+        return std::all_of(items.cbegin(), items.cend(), [](SpectrogramItem *item) { return item->canvasCurrent(); });
+    };
+    QTRY_VERIFY(!spectrogram->property("awaitingData").toBool());
+    // The first lane shows its columns: its canvas is the one to go stale.
+    QTRY_VERIFY(items.first()->columnsShown());
+    QTRY_VERIFY(allCurrent());
+    const QSizeF paneSize = items.first()->size();
+
+    QString failure;
+    bool sawStale = false;
+    int frames = 0;
+    FrameSampler connection(window, [&]() {
+        ++frames;
+        sawStale = sawStale || !allCurrent();
+        const bool shows = popup->property("visible").toBool() && popup->property("opacity").toReal() > 0.0;
+        if (failure.isEmpty() && shows && !allCurrent()) {
+            failure = QStringLiteral("frame %1: the viewer at %2 over a canvas of another size")
+                          .arg(frames).arg(popup->property("opacity").toReal());
+        }
+    });
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QTRY_VERIFY(popup->property("opened").toBool());
+    QTRY_COMPARE(popup->property("opacity").toReal(), 1.0);
+    connection.stop();
+    QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    // The lanes did take the viewer's size, and their canvas was the pane's
+    // for a while.
+    QVERIFY(items.first()->size() != paneSize);
+    QVERIFY(sawStale);
+    QVERIFY(allCurrent());
+
+    // Opened again, the same.
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+    QTRY_VERIFY(!popup->property("visible").toBool());
+    QTRY_VERIFY(allCurrent());
+    failure.clear();
+    sawStale = false;
+    FrameSampler again(window, [&]() {
+        ++frames;
+        sawStale = sawStale || !allCurrent();
+        if (failure.isEmpty() && popup->property("visible").toBool() && popup->property("opacity").toReal() > 0.0
+            && !allCurrent()) {
+            failure = QStringLiteral("reopened, frame %1: the viewer's content over a canvas of another size")
+                          .arg(frames);
+        }
+    });
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QTRY_COMPARE(popup->property("opacity").toReal(), 1.0);
+    again.stop();
+    QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    QVERIFY(sawStale);
+
+    // Opened again as it fades out, still shown: it comes back whole.
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+    QTRY_VERIFY(popup->property("opacity").toDouble() < 1.0);
+    QVERIFY(popup->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QTRY_COMPARE(popup->property("opacity").toDouble(), 1.0);
+    QVERIFY(popup->property("visible").toBool());
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
 }
@@ -7633,6 +7732,13 @@ void UiMotionTest::windowedViewersOpenOnAShortEasedFade() {
     {
         SteppedAnimationDriver driver;
         QVERIFY(QMetaObject::invokeMethod(viewer, open));
+        if (!art) {
+            // The visualization's fade starts once its plot is drawn at the
+            // viewer's size (windowedViewerRevealsTheSpectrogramAtItsSize),
+            // the frames that draws on real time.
+            QTRY_VERIFY((window->grabWindow(), popup->property("revealDue").toBool()));
+            QCOMPARE(popup->property("opacity").toDouble(), 0.0);
+        }
         int ended = -1;
         for (int ms = 16; ms <= 320 && ended < 0; ms += 16) {
             static_cast<void>(driver.step(16));
@@ -7643,7 +7749,7 @@ void UiMotionTest::windowedViewersOpenOnAShortEasedFade() {
             const double most = curve.valueForProgress(std::clamp(double(ms + 17) / duration, 0.0, 1.0));
             QVERIFY2(opacity >= least - 1e-6 && opacity <= most + 1e-6,
                      qPrintable(QStringLiteral("at %1 ms: %2, not %3 to %4").arg(ms).arg(opacity).arg(least).arg(most)));
-            if (popup->property("opened").toBool()) {
+            if (popup->property("opened").toBool() && opacity >= 1.0) {
                 ended = ms;
             }
         }
@@ -7658,7 +7764,7 @@ void UiMotionTest::windowedViewersOpenOnAShortEasedFade() {
     units->setShortDuration(0);
     QVERIFY(QMetaObject::invokeMethod(viewer, open));
     QTRY_VERIFY(popup->property("visible").toBool());
-    QCOMPARE(popup->property("opacity").toDouble(), 1.0);
+    QTRY_COMPARE(popup->property("opacity").toDouble(), 1.0);
     QVERIFY(QMetaObject::invokeMethod(viewer, close));
     QTRY_VERIFY(!popup->property("visible").toBool());
 }
@@ -7787,6 +7893,11 @@ void UiMotionTest::windowedViewersFadeAsOnePicture() {
             const char *act = opening ? (art ? "openAlbumArtViewer" : "openSpectrogramViewer")
                                       : (art ? "closeAlbumArtViewer" : "closeSpectrogramViewer");
             QVERIFY(QMetaObject::invokeMethod(viewer, act));
+            if (opening && !art) {
+                // The fade starts once the plot is drawn at the viewer's
+                // size, the frames that draws on real time.
+                QTRY_VERIFY((window->grabWindow(), popup->property("revealDue").toBool()));
+            }
             for (int ms = 16; ms <= 256; ms += 16) {
                 static_cast<void>(driver.step(16));
                 if (playing) {
@@ -7884,7 +7995,8 @@ void UiMotionTest::windowedViewerClosesOverItsLastFrame() {
         popupItem = popupItemOf(popup);
         QVERIFY(popupItem != nullptr && popupItem->isAncestorOf(surface));
         host = surface->parentItem();
-        QCOMPARE(drawnOpacity(popupItem), 1.0);
+        // Its fade, once the plot is drawn at its size, is over.
+        QTRY_COMPARE(drawnOpacity(popupItem), 1.0);
     };
 
     // What the viewer does not show at its opacity, or "".

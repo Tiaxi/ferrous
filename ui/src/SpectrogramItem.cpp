@@ -3677,6 +3677,21 @@ void SpectrogramItem::publishViewFilledLocked(bool filled) {
     QMetaObject::invokeMethod(this, [this] { emit viewFilledChanged(); }, Qt::QueuedConnection);
 }
 
+bool SpectrogramItem::canvasCurrent() const {
+    QMutexLocker lock(&m_stateMutex);
+    return m_canvasCurrent;
+}
+
+void SpectrogramItem::publishCanvasCurrentLocked(bool current) {
+    if (current == m_canvasCurrent) {
+        return;
+    }
+    m_canvasCurrent = current;
+    // Laid out on the render thread: the view's bindings read it on the GUI
+    // thread, once the mutex is free.
+    QMetaObject::invokeMethod(this, [this] { emit canvasCurrentChanged(); }, Qt::QueuedConnection);
+}
+
 bool SpectrogramItem::showTimeLabels() const {
     return m_showTimeLabels;
 }
@@ -6092,6 +6107,9 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
     bool reserveShown = false;
     // The reserve shows instead of the canvas (a centered zoom out).
     bool canvasHidden = false;
+    // Whether the frame draws no canvas of another size or zoom (see
+    // canvasCurrent).
+    bool canvasCurrentShown = true;
     QImage reserveImage;
     quint64 reserveSerial = 0;
     int reservePixels = 0;
@@ -6440,6 +6458,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                     scale, &zoomPreviewShown);
                 latestX = (m_canvasWriteX - 1 + canvasSize.width()) % canvasSize.width();
                 takeCanvasUpload();
+                canvasCurrentShown = canvasIsView;
             }
 
             // A view that scrolls moves by whole device pixels: the canvas
@@ -6950,6 +6969,8 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
             }
         }
 
+        publishCanvasCurrentLocked(canvasCurrentShown);
+
         // At rest, without columns to show (before any audio, with nothing
         // playing, or waiting for a session's first columns), the lane keeps
         // its floor and, while the scale shows, shows it faintly.
@@ -7301,10 +7322,18 @@ void SpectrogramItem::itemChange(ItemChange change, const ItemChangeData &value)
 void SpectrogramItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) {
     QQuickItem::geometryChange(newGeometry, oldGeometry);
     bool defaultChanged = false;
+    bool canvasWentStale = false;
     if (newGeometry.size() != oldGeometry.size()) {
         QMutexLocker lock(&m_stateMutex);
         invalidateMapping();
         markCanvasStaleLocked();
+        // The canvas on screen is of the size before until a frame shows
+        // its replacement: told now, on the GUI thread, before any frame
+        // at the new size, so a viewer opening waits for it.
+        if (m_canvasCurrent && !m_canvas.isNull() && m_canvasFilledCols > 0) {
+            m_canvasCurrent = false;
+            canvasWentStale = true;
+        }
         m_freqGridDirty = true;
         m_timeGridDirty = true;
         m_crosshairDirty = true;
@@ -7313,6 +7342,9 @@ void SpectrogramItem::geometryChange(const QRectF &newGeometry, const QRectF &ol
     }
     if (defaultChanged) {
         publishDefaultZoomChange();
+    }
+    if (canvasWentStale) {
+        emit canvasCurrentChanged();
     }
     const int newWidth = static_cast<int>(newGeometry.width());
     const int oldWidth = static_cast<int>(oldGeometry.width());

@@ -102,6 +102,18 @@ Item {
         }
         return true
     }
+    // Whether every lane's last frame drew its canvas at the lane's size
+    // and zoom, none of another (SpectrogramItem's canvasCurrent): a viewer
+    // that opens reveals the plot only then.
+    readonly property bool canvasCurrent: {
+        for (let i = 0; i < spectrogramRepeater.count; ++i) {
+            const pane = spectrogramRepeater.itemAt(i)
+            if (pane && pane.spectrogramItem && !pane.spectrogramItem.canvasCurrent) {
+                return false
+            }
+        }
+        return true
+    }
     property bool interactiveOverlaysVisible: true
     // The overlays as they fade with the viewer's controls, from 1 to 0:
     // the crosshair shows until they have faded out. Without a level of

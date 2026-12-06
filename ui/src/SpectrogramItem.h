@@ -408,6 +408,12 @@ class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client
     // in rolling mode and up to the view's end or the track's in centered
     // mode. False again until a new session's columns fill it.
     Q_PROPERTY(bool viewFilled READ viewFilled NOTIFY viewFilledChanged)
+    // Whether the last frame laid out drew no canvas of another size or
+    // zoom: false from a resize until a frame shows the canvas rasterized
+    // for the new one (until then the one before stays on screen, stretched
+    // to nothing, where it was). A viewer that opens reveals the lane only
+    // then, so its first frame is never the pane's canvas.
+    Q_PROPERTY(bool canvasCurrent READ canvasCurrent NOTIFY canvasCurrentChanged)
     Q_PROPERTY(bool showTimeLabels READ showTimeLabels WRITE setShowTimeLabels NOTIFY showTimeLabelsChanged)
     // Where the crosshair's line is, in logical x, for every lane of a plot
     // alike, the pointer's own too; -1 for none, where a lane on its own
@@ -545,6 +551,7 @@ public:
     bool frequencyCap() const;
     void setFrequencyCap(bool value);
     bool viewFilled() const;
+    bool canvasCurrent() const;
 
     bool showTimeLabels() const;
     void setShowTimeLabels(bool value);
@@ -664,6 +671,7 @@ signals:
     void analysisFftSizeChanged();
     void frequencyCapChanged();
     void viewFilledChanged();
+    void canvasCurrentChanged();
     void showTimeLabelsChanged();
     void crosshairSharedXChanged();
     void crosshairHoverChanged(double x);
@@ -1187,6 +1195,7 @@ private:
     // Sets whether the lane has shown its whole view since its columns
     // came, from either thread, and tells the GUI thread when it changes.
     void publishViewFilledLocked(bool filled);
+    void publishCanvasCurrentLocked(bool current);
     void setColumnsShown(bool shown);
     // A zoom's preview's time mapping, which the time scale is laid out on
     // while the preview shows: the continuous time at device pixel 0 of the
@@ -1895,6 +1904,9 @@ private:
     // Whether the lane has shown its whole view since its columns came:
     // set as the render thread lays a frame out, cleared with the columns.
     bool m_viewFilled{false};
+    // See canvasCurrent: cleared on the GUI thread as the item resizes,
+    // set as the render thread lays a frame out.
+    bool m_canvasCurrent{true};
     int m_freqGridCachedSampleRateHz{0};
     int m_freqGridCachedBinsPerColumn{0};
 
