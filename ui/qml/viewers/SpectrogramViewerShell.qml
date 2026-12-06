@@ -331,7 +331,20 @@ Item {
         padding: 0
         closePolicy: Popup.CloseOnEscape
         visible: root.viewerOpen && !root.useWholeScreenViewerMode
-        // The style's own transitions, of one picture: the content below.
+        // Of one picture, the content below. It opens on a short fade that
+        // eases out, 1.5 short durations (the style's S-curve left it under
+        // 5 % for its first 70 ms and mixed the two views for most of
+        // 230 ms), at once with Plasma's animations off; it closes on the
+        // style's own.
+        enter: Transition {
+            NumberAnimation {
+                property: "opacity"
+                from: 0
+                to: 1
+                duration: Math.round(Kirigami.Units.shortDuration * 1.5)
+                easing.type: Easing.OutCubic
+            }
+        }
         onClosed: {
             if (root.viewerOpen && !root.useWholeScreenViewerMode) {
                 root.closeViewer()

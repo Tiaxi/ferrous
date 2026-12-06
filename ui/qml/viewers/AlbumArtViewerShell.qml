@@ -241,7 +241,20 @@ Item {
         padding: 0
         closePolicy: Popup.CloseOnEscape
         visible: root.viewerOpen && !root.useWholeScreenViewerMode
-        // The style's own transitions.
+        // It opens on a short fade that eases out, 1.5 short durations
+        // (the style's S-curve left it under 5 % for its first 70 ms and
+        // mixed the two views for most of 250 ms), as the spectrogram
+        // viewer does, at once with Plasma's animations off; it closes on
+        // the style's own.
+        enter: Transition {
+            NumberAnimation {
+                property: "opacity"
+                from: 0
+                to: 1
+                duration: Math.round(Kirigami.Units.shortDuration * 1.5)
+                easing.type: Easing.OutCubic
+            }
+        }
 
         // Takes the keys of the viewer's items. During a preview, Escape goes
         // back to the results: closeViewer then leaves the viewer open if it

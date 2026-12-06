@@ -1200,6 +1200,8 @@ private slots:
     void windowedViewerClosesOverItsLastFrame();
     void windowedViewersFadeAsOnePicture_data();
     void windowedViewersFadeAsOnePicture();
+    void windowedViewersOpenOnAShortEasedFade_data();
+    void windowedViewersOpenOnAShortEasedFade();
     void albumArtViewerControlsFadeOnOneLevel_data();
     void albumArtViewerControlsFadeOnOneLevel();
     void viewerControlsHideAsAFadeAndShowQuicker_data();
@@ -7561,6 +7563,68 @@ void UiMotionTest::albumArtDetailsRestAsTheViewerOpens() {
 
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
     QTRY_VERIFY(!surface->isVisible());
+}
+
+void UiMotionTest::windowedViewersOpenOnAShortEasedFade_data() {
+    QTest::addColumn<bool>("art");
+    QTest::newRow("album art") << true;
+    QTest::newRow("visualization") << false;
+}
+
+// A windowed viewer opens on a fade of 1.5 short durations that eases out,
+// 150 ms at the default speed: the style's S-curve left it under 5 % for
+// its first 70 ms and mixed the two views for most of 250 ms. At once with
+// Plasma's animations off.
+void UiMotionTest::windowedViewersOpenOnAShortEasedFade() {
+    QFETCH(bool, art);
+    Covers covers;
+    Motion ui;
+    QVERIFY(ui.loaded());
+    const auto [window, bridge, panel, handover, units] = ui.parts();
+    units->setLongDuration(200);
+    units->setShortDuration(100);
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *popup = window->findChild<QObject *>(
+        art ? QStringLiteral("albumArtViewerPopup") : QStringLiteral("spectrogramViewerPopup"));
+    QVERIFY(viewer && popup);
+    bridge->setProperty("viewerFullscreenMode", 0);
+    showTrack(bridge, QStringLiteral("/music/0.flac"), QStringLiteral("Track"), QStringLiteral("Album"),
+              covers.first);
+    const char *open = art ? "openAlbumArtViewer" : "openSpectrogramViewer";
+    const char *close = art ? "closeAlbumArtViewer" : "closeSpectrogramViewer";
+    constexpr int duration = 150;
+    const QEasingCurve curve(QEasingCurve::OutCubic);
+    {
+        SteppedAnimationDriver driver;
+        QVERIFY(QMetaObject::invokeMethod(viewer, open));
+        int ended = -1;
+        for (int ms = 16; ms <= 320 && ended < 0; ms += 16) {
+            static_cast<void>(driver.step(16));
+            const double opacity = popup->property("opacity").toDouble();
+            // Within a frame of the curve: a third of the way in its first
+            // frame, and no frame under the one before.
+            const double least = curve.valueForProgress(std::clamp(double(ms - 17) / duration, 0.0, 1.0));
+            const double most = curve.valueForProgress(std::clamp(double(ms + 17) / duration, 0.0, 1.0));
+            QVERIFY2(opacity >= least - 1e-6 && opacity <= most + 1e-6,
+                     qPrintable(QStringLiteral("at %1 ms: %2, not %3 to %4").arg(ms).arg(opacity).arg(least).arg(most)));
+            if (popup->property("opened").toBool()) {
+                ended = ms;
+            }
+        }
+        QVERIFY2(ended > 0 && ended <= duration + 16, qPrintable(QString::number(ended)));
+        QCOMPARE(popup->property("opacity").toDouble(), 1.0);
+    }
+    QVERIFY(QMetaObject::invokeMethod(viewer, close));
+    QTRY_VERIFY(!popup->property("visible").toBool());
+
+    // With animations off, at once.
+    units->setLongDuration(0);
+    units->setShortDuration(0);
+    QVERIFY(QMetaObject::invokeMethod(viewer, open));
+    QTRY_VERIFY(popup->property("visible").toBool());
+    QCOMPARE(popup->property("opacity").toDouble(), 1.0);
+    QVERIFY(QMetaObject::invokeMethod(viewer, close));
+    QTRY_VERIFY(!popup->property("visible").toBool());
 }
 
 void UiMotionTest::windowedViewersFadeAsOnePicture_data() {
