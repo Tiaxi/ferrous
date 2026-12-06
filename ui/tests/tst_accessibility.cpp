@@ -4535,12 +4535,13 @@ void AccessibilityTest::checkModeSwitchIconFollowsTheMode(QQuickWindow *window) 
         // grid: filled outlines with every edge on a whole pixel and no
         // curve (drawn smooth it was the app's mark, which the idle row and
         // the stand-in cover use), inside the waveform's x 1 to 15 and
-        // y 1 to 15. A band of five 2 px cells in the waveform's five
-        // columns, a beat's pulses, under two 2 px traces that run the
-        // whole width and step up only at a column's edge, never down: a
-        // note's fundamental and its harmonic, rising twice as much, so
-        // they fan apart, with a clear row or more between each part and
-        // the next in every column (three ascending bars read as levels).
+        // y 1 to 15. A band of four 2 px cells 2 px apart, a beat's pulses,
+        // two clear rows under two 2 px traces that run the whole width and
+        // step up only at a column's edge, never down: a note's fundamental
+        // and its harmonic, rising twice as much, so they fan apart, with a
+        // clear row or more between the traces in every column (three
+        // ascending bars read as levels; five cells 1 px apart, a row under
+        // the fundamental, read as a hatch at 16 px).
         QFile file(QStringLiteral(FERROUS_UI_SOURCE_DIR "/qml/assets/spectrogram-symbolic.svg"));
         QVERIFY(file.open(QIODevice::ReadOnly));
         const QString svg = QString::fromUtf8(file.readAll());
@@ -4601,11 +4602,16 @@ void AccessibilityTest::checkModeSwitchIconFollowsTheMode(QQuickWindow *window) 
             return found;
         };
         const QList<int> slices{1, 4, 7, 10, 13};
+        const QList<int> cells{1, 5, 9, 13};
         for (int x = 0; x < 16; ++x) {
-            const bool inColumn = slices.contains(x) || slices.contains(x - 1);
-            // The band: one 2 px cell in each of the waveform's columns,
-            // rows 13 and 14, the waveform's foot.
-            QCOMPARE(rows(parts[2], x), inColumn ? (QList<int>{13, 14}) : QList<int>{});
+            const bool inCell = cells.contains(x) || cells.contains(x - 1);
+            // The band: four 2 px cells 2 px apart, rows 13 and 14, from
+            // the waveform's first column to its last.
+            QCOMPARE(rows(parts[2], x), inCell ? (QList<int>{13, 14}) : QList<int>{});
+            // Two clear rows over it.
+            if (x >= 1 && x <= 14) {
+                QVERIFY2(rows(parts[1], x).last() <= 10, qPrintable(QStringLiteral("x %1").arg(x)));
+            }
         }
         QList<QList<int>> tops(2);
         for (int trace = 0; trace < 2; ++trace) {

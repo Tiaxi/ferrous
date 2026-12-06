@@ -106,6 +106,10 @@ private slots:
     void fullscreenVisualizationStripHoldsTheModeSwitch();
     void viewerButtonsRingOnlyForTheKeyboard_data();
     void viewerButtonsRingOnlyForTheKeyboard();
+    void viewerModeGlyphsKeepTheirInkAsTheFontGrows_data();
+    void viewerModeGlyphsKeepTheirInkAsTheFontGrows();
+    void viewerModeSwitchIsTheMainPanesSwitch_data();
+    void viewerModeSwitchIsTheMainPanesSwitch();
     void albumArtViewerClickedDetailsLetTheControlsHide();
     void viewerCornerPlateClearsTheLevelMeter_data();
     void viewerCornerPlateClearsTheLevelMeter();
@@ -113,6 +117,8 @@ private slots:
     void viewerToolbarIsOneVocabularyWindowedAndInTheStrip();
     void fullscreenLaneHeadsAreOnTheStripsTypeScale_data();
     void fullscreenLaneHeadsAreOnTheStripsTypeScale();
+    void fullscreenLaneHeadsKeepTheStripsButtonsAtLargeFonts_data();
+    void fullscreenLaneHeadsKeepTheStripsButtonsAtLargeFonts();
     void fullscreenPlotTextIsOnTheStripsTypeScale_data();
     void fullscreenPlotTextIsOnTheStripsTypeScale();
     void viewerStripButtonsFollowItsType_data();
@@ -2129,10 +2135,11 @@ void TransportInputSmokeTest::viewerStripHoldsItsTextAtALargeFont() {
     }
 }
 
-// The album art's details start 12 px below the viewer's controls, which
-// grow with the font: in the main window, under the plate in its corner;
-// over the whole screen, under the title strip. At 24 pt the file's name
-// lay 8 px under the plate's buttons.
+// The album art's details start 12 px below the viewer's controls at the
+// default font, and both grow with the font: in the main window, under the
+// plate in its corner; over the whole screen, under the title strip. At
+// 24 pt the file's name lay 8 px under the plate's buttons, then an unscaled
+// 12 px under them.
 void TransportInputSmokeTest::albumArtDetailsKeepBelowTheViewerControls() {
     const ScopedApplicationFont font(24);
     QTemporaryDir dir;
@@ -2149,6 +2156,8 @@ void TransportInputSmokeTest::albumArtDetailsKeepBelowTheViewerControls() {
     QVERIFY(bridge != nullptr && viewer != nullptr && albumArt != nullptr);
     setPlayingTrack(bridge);
     bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(coverPath).toString());
+    // 12 px at 10 pt, 29 px at 24 pt.
+    const qreal gap = std::round(12 * 24 / 10.0);
 
     // In the main window.
     bridge->setProperty("viewerFullscreenMode", 0);
@@ -2161,7 +2170,7 @@ void TransportInputSmokeTest::albumArtDetailsKeepBelowTheViewerControls() {
     QTRY_VERIFY((title = visibleItemNamed(window, QStringLiteral("albumArtInfoTitle"))) != nullptr);
     const qreal plateBottom = sceneRectOf(controls).bottom();
     QTRY_COMPARE(albumArt->property("infoTopInset").toReal(), plateBottom);
-    QTRY_VERIFY2(std::abs(sceneRectOf(title).top() - (plateBottom + 12)) <= 0.5,
+    QTRY_VERIFY2(std::abs(sceneRectOf(title).top() - (plateBottom + gap)) <= 0.5,
                  qPrintable(QStringLiteral("title at %1, plate to %2")
                                 .arg(sceneRectOf(title).top()).arg(plateBottom)));
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
@@ -2180,7 +2189,7 @@ void TransportInputSmokeTest::albumArtDetailsKeepBelowTheViewerControls() {
     QQuickItem *strip = nullptr;
     QTRY_VERIFY((strip = visibleItemNamed(fullscreen, QStringLiteral("albumArtFullscreenStrip"))) != nullptr);
     QTRY_VERIFY((title = visibleItemNamed(fullscreen, QStringLiteral("albumArtInfoTitle"))) != nullptr);
-    QTRY_VERIFY2(std::abs(sceneRectOf(title).top() - (sceneRectOf(strip).bottom() + 12)) <= 0.5,
+    QTRY_VERIFY2(std::abs(sceneRectOf(title).top() - (sceneRectOf(strip).bottom() + gap)) <= 0.5,
                  qPrintable(QStringLiteral("title at %1, strip to %2")
                                 .arg(sceneRectOf(title).top()).arg(sceneRectOf(strip).bottom())));
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
@@ -3792,6 +3801,60 @@ void TransportInputSmokeTest::viewerControlsStayWhileOneHasFocus() {
 // divider with 4 px either side, then Close. The plot's corner has no plate.
 // They are radio buttons to assistive technology, Tab takes them in order,
 // and each one's tooltip is clear of the others.
+void TransportInputSmokeTest::viewerModeGlyphsKeepTheirInkAsTheFontGrows_data() {
+    QTest::addColumn<int>("fullscreenMode");
+    QTest::newRow("window") << 0;
+    QTest::newRow("whole screen") << 1;
+}
+
+// At 12 pt the window's plate draws the mode glyphs at 19 px: still the
+// glyphs drawn edge to edge, as at 16 px (the padded pair, drawn for 22 px
+// and more, had less ink there than at 10 pt); the strip's slot, 22 px and
+// more, takes the padded pair.
+void TransportInputSmokeTest::viewerModeGlyphsKeepTheirInkAsTheFontGrows() {
+    QFETCH(int, fullscreenMode);
+    const ScopedApplicationFont font(12);
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *autoHide =
+        window->findChild<QObject *>(QStringLiteral("spectrogramFullscreenControlsAutoHide"));
+    QVERIFY(bridge != nullptr && viewer != nullptr && autoHide != nullptr);
+    setPlayingTrack(bridge);
+    autoHide->setProperty("hideDelay", 600000);
+    bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QQuickWindow *host = window;
+    QString modeName = QStringLiteral("spectrogramPopupModeButton");
+    if (fullscreenMode == 1) {
+        host = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
+        QVERIFY(host != nullptr);
+        QVERIFY(QTest::qWaitForWindowActive(host));
+        modeName = QStringLiteral("spectrogramStripModeButton");
+    }
+    for (int mode = 0; mode < 2; ++mode) {
+        QQuickItem *button = nullptr;
+        QTRY_VERIFY((button = visibleItemNamed(host, modeName + QString::number(mode))) != nullptr);
+        QQuickItem *glyph = itemNamed(button, QStringLiteral("viewerToolButtonIcon"));
+        QVERIFY(glyph != nullptr);
+        const bool large = glyph->width() >= 22;
+        QCOMPARE(large, fullscreenMode == 1);
+        if (fullscreenMode == 0) {
+            QCOMPARE(glyph->width(), 19.0);
+        }
+        const QString source = glyph->property("source").toUrl().toString();
+        const QString asset = (mode == 0 ? QStringLiteral("/assets/spectrogram%1-symbolic.svg")
+                                         : QStringLiteral("/assets/waveform%1-symbolic.svg"))
+                                  .arg(large ? QStringLiteral("-large") : QString());
+        QVERIFY2(source.endsWith(asset), qPrintable(QStringLiteral("%1 at %2 px").arg(source).arg(glyph->width())));
+    }
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+    QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+}
+
 void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard_data() {
     QTest::addColumn<int>("fullscreenMode");
     QTest::newRow("window") << 0;
@@ -3840,15 +3903,19 @@ void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard() {
     QVERIFY(waveformButton != nullptr);
     // The viewer's switch draws the app's own glyph pair, as the pane's:
     // neither is a theme icon (Breeze's waveform read as an arrow with a
-    // diamond beside the spectrogram's trace).
+    // diamond beside the spectrogram's trace). In the strip's 22 px slot,
+    // the pair drawn with room around it (14 px of ink), as Close beside it
+    // has; on the window's plate, at 16 px, the pair drawn for 16 px.
     for (int mode = 0; mode < 2; ++mode) {
         QQuickItem *button = visibleItemNamed(host, modeName + QString::number(mode));
         QVERIFY(button != nullptr);
         QQuickItem *glyph = itemNamed(button, QStringLiteral("viewerToolButtonIcon"));
         QVERIFY(glyph != nullptr);
+        QCOMPARE(glyph->width(), fullscreenMode == 1 ? 22.0 : 16.0);
         const QString source = glyph->property("source").toUrl().toString();
-        const QString asset = mode == 0 ? QStringLiteral("/assets/spectrogram-symbolic.svg")
-                                        : QStringLiteral("/assets/waveform-symbolic.svg");
+        const QString large = fullscreenMode == 1 ? QStringLiteral("-large") : QString();
+        const QString asset = mode == 0 ? QStringLiteral("/assets/spectrogram%1-symbolic.svg").arg(large)
+                                        : QStringLiteral("/assets/waveform%1-symbolic.svg").arg(large);
         QVERIFY2(source.endsWith(asset), qPrintable(source));
         QTRY_VERIFY2(glyph->property("valid").toBool(), qPrintable(source));
     }
@@ -3889,6 +3956,190 @@ void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard() {
     QTRY_VERIFY(!autoHide->property("controlsVisible").toBool());
 
     autoHide->setProperty("hideDelay", 600000);
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+    QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+    if (fullscreenMode == 1) {
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+    }
+}
+
+void TransportInputSmokeTest::viewerModeSwitchIsTheMainPanesSwitch_data() {
+    QTest::addColumn<int>("fullscreenMode");
+    QTest::addColumn<int>("mode");
+    QTest::newRow("window, spectrogram") << 0 << 0;
+    QTest::newRow("window, waveform") << 0 << 1;
+    QTest::newRow("whole screen, spectrogram") << 1 << 0;
+    QTest::newRow("whole screen, waveform") << 1 << 1;
+}
+
+// The viewers' mode switch, on the window's corner plate and in the strip
+// over the whole screen, is the main pane's (PlotModeSwitch): the chosen
+// mode the same fill and edge as the pane's chosen segment, 3:1 or more on
+// a dark plate and 7:1 on the light waveform's, with its glyph in the plate's
+// colour there; the other's glyph at 72 %, and under the pointer a 1 px
+// outline rather than a fill. As a checked toggle, an 18 % tint, the chosen
+// mode was 1.4 to 1.6:1 on its plate and 1.14:1 from the hovered one, and
+// the two buttons were two Tab stops with no arrow keys. It is one Tab stop,
+// the chosen mode's, and Left and Right choose the mode before or after it,
+// the focus going with them; each button is a radio button.
+void TransportInputSmokeTest::viewerModeSwitchIsTheMainPanesSwitch() {
+    QFETCH(int, fullscreenMode);
+    QFETCH(int, mode);
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *autoHide =
+        window->findChild<QObject *>(QStringLiteral("spectrogramFullscreenControlsAutoHide"));
+    QVERIFY(bridge != nullptr && viewer != nullptr && autoHide != nullptr);
+    setPlayingTrack(bridge);
+    autoHide->setProperty("hideDelay", 600000);
+    viewer->setProperty("visualizationMode", mode);
+    // The main pane's switch, for the mode's plate, before the viewer takes
+    // the plot.
+    QQuickItem *paneChosen = nullptr;
+    QQuickItem *paneOther = nullptr;
+    QTRY_VERIFY((paneChosen = itemNamed(window->contentItem(),
+                                        QStringLiteral("visualizationModeButton%1").arg(mode))) != nullptr);
+    paneOther = itemNamed(window->contentItem(), QStringLiteral("visualizationModeButton%1").arg(1 - mode));
+    QVERIFY(paneOther != nullptr);
+    QTRY_VERIFY(paneChosen->property("checked").toBool());
+    const QColor paneFill = QColor::fromRgba(colorOf(paneChosen, "checkedColor"));
+    const QColor paneEdge = QColor::fromRgba(colorOf(paneChosen, "segmentEdgeColor"));
+    const QColor paneHoverEdge = QColor::fromRgba(colorOf(paneOther, "segmentHoverEdgeColor"));
+    const QColor paneGlyph = QColor::fromRgba(colorOf(paneChosen, "glyphColor"));
+    const bool lightPlate = paneChosen->property("lightPlate").toBool();
+    // The default palette's view is light: the waveform's plate is light, the
+    // spectrogram's dark.
+    QCOMPARE(lightPlate, mode == 1);
+
+    bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QQuickWindow *host = window;
+    QString modeName = QStringLiteral("spectrogramPopupModeButton");
+    if (fullscreenMode == 1) {
+        host = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
+        QVERIFY(host != nullptr);
+        QVERIFY(QTest::qWaitForWindowActive(host));
+        modeName = QStringLiteral("spectrogramStripModeButton");
+    } else {
+        QObject *popup = window->findChild<QObject *>(QStringLiteral("spectrogramViewerPopup"));
+        QVERIFY(popup != nullptr);
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QTRY_COMPARE(popup->property("opacity").toDouble(), 1.0);
+    }
+    QQuickItem *chosen = nullptr;
+    QTRY_VERIFY((chosen = visibleItemNamed(host, modeName + QString::number(mode))) != nullptr);
+    QQuickItem *other = visibleItemNamed(host, modeName + QString::number(1 - mode));
+    QVERIFY(other != nullptr);
+    QVERIFY(chosen->property("checked").toBool() && !other->property("checked").toBool());
+
+    // The chosen one: the pane's fill and edge, on the same plate.
+    const QColor plate = QColor::fromRgba(colorOf(chosen, "plateColor"));
+    QQuickItem *fill = itemNamed(chosen, QStringLiteral("viewerToolButtonChecked"));
+    QQuickItem *edge = itemNamed(chosen, QStringLiteral("viewerToolButtonCheckedEdge"));
+    QVERIFY(fill != nullptr && edge != nullptr);
+    QVERIFY(fill->isVisible() && edge->isVisible());
+    const QColor drawnFill = QColor::fromRgba(colorOf(fill, "color"));
+    QVERIFY2(sameColor(drawnFill, paneFill), qPrintable(hex(drawnFill) + QStringLiteral(" vs ") + hex(paneFill)));
+    QObject *border = qvariant_cast<QObject *>(edge->property("border"));
+    QVERIFY(border != nullptr);
+    QVERIFY(sameColor(QColor::fromRgba(colorOf(border, "color")), paneEdge));
+    QCOMPARE(chosen->property("lightPlate").toBool(), lightPlate);
+    const QColor opaqueFill = drawnOver(drawnFill, plate);
+    const double fillContrast = contrastRatio(opaqueFill, plate);
+    QVERIFY2(fillContrast >= (lightPlate ? 7.0 : 3.0),
+             qPrintable(describeContrast(QStringLiteral("the chosen fill"), opaqueFill, plate)));
+    QQuickItem *chosenGlyph = itemNamed(chosen, QStringLiteral("viewerToolButtonIcon"));
+    QQuickItem *otherGlyph = itemNamed(other, QStringLiteral("viewerToolButtonIcon"));
+    QVERIFY(chosenGlyph != nullptr && otherGlyph != nullptr);
+    QVERIFY(sameColor(QColor::fromRgba(colorOf(chosenGlyph, "color")), paneGlyph));
+    if (lightPlate) {
+        QVERIFY(sameColor(QColor::fromRgba(colorOf(chosenGlyph, "color")), plate));
+    }
+    QCOMPARE(chosenGlyph->opacity(), 1.0);
+    QCOMPARE(otherGlyph->opacity(), 0.72);
+
+    // The other one at rest: no fill, no outline.
+    QQuickItem *hoverEdge = itemNamed(other, QStringLiteral("viewerToolButtonHoverEdge"));
+    QQuickItem *hoverFill = itemNamed(other, QStringLiteral("viewerToolButtonHover"));
+    QQuickItem *pressedFill = itemNamed(other, QStringLiteral("viewerToolButtonPressed"));
+    QVERIFY(hoverEdge != nullptr && hoverFill != nullptr && pressedFill != nullptr);
+    QVERIFY(!hoverEdge->isVisible() && !itemNamed(other, QStringLiteral("viewerToolButtonChecked"))->isVisible());
+
+    // Under the pointer: the pane's outline, 4.5:1 on the plate, and the
+    // glyph at 85 %; never a fill like the chosen one's.
+    QTest::mouseMove(host, centerInWindow(other) - QPoint(4, 4));
+    QTest::mouseMove(host, centerInWindow(other));
+    QTRY_VERIFY(other->property("hovered").toBool());
+    QTRY_COMPARE(hoverEdge->opacity(), 1.0);
+    QVERIFY(hoverEdge->isVisible());
+    QVERIFY(!hoverFill->isVisible());
+    QObject *hoverBorder = qvariant_cast<QObject *>(hoverEdge->property("border"));
+    const QColor outline = QColor::fromRgba(colorOf(hoverBorder, "color"));
+    QVERIFY(sameColor(outline, paneHoverEdge));
+    QVERIFY2(contrastRatio(outline, plate) >= 4.5,
+             qPrintable(describeContrast(QStringLiteral("the hover outline"), outline, plate)));
+    QTRY_COMPARE(otherGlyph->opacity(), 0.85);
+    // Pressed: the glyph whole, and no fill.
+    const QPoint inside = centerInWindow(other);
+    QTest::mousePress(host, Qt::LeftButton, Qt::NoModifier, inside);
+    QTRY_VERIFY(other->property("down").toBool());
+    QCOMPARE(otherGlyph->opacity(), 1.0);
+    QVERIFY(!pressedFill->isVisible() && !hoverFill->isVisible());
+    QTest::mouseRelease(host, Qt::LeftButton, Qt::NoModifier, inside);
+    QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 1 - mode);
+    // The pointer away, the mode back as it was.
+    QTest::mouseMove(host, QPoint(host->width() / 2, host->height() / 2));
+    viewer->setProperty("visualizationMode", mode);
+    QTRY_VERIFY(chosen->property("checked").toBool());
+
+    // Radio buttons, both of them.
+    for (QQuickItem *button : {chosen, other}) {
+        QQuickItem *inButton = itemNamed(button, QStringLiteral("viewerToolButtonIcon"));
+        QCOMPARE(evaluateOn(inButton, QStringLiteral("root.Accessible.role")).toInt(), int(QAccessible::RadioButton));
+        QVERIFY(evaluateOn(inButton, QStringLiteral("root.Accessible.checkable")).toBool());
+    }
+
+    // One Tab stop: Tab round the viewer reaches the chosen one, never the
+    // other. From the view, as a click on it leaves the focus.
+    QQuickItem *viewFocus = host->findChild<QQuickItem *>(
+        fullscreenMode == 1 ? QStringLiteral("spectrogramFullscreenViewFocus")
+                            : QStringLiteral("spectrogramPopupViewFocus"));
+    QVERIFY(viewFocus != nullptr);
+    viewFocus->forceActiveFocus(Qt::MouseFocusReason);
+    QVERIFY(tabTo(host, chosen));
+    QCOMPARE(chosen->property("focusReason").toInt(), int(Qt::TabFocusReason));
+    bool otherReached = false;
+    for (int press = 0; press < 24; ++press) {
+        QTest::keyClick(host, Qt::Key_Tab);
+        otherReached = otherReached || other->hasActiveFocus();
+        if (chosen->hasActiveFocus()) {
+            break;
+        }
+    }
+    QVERIFY(chosen->hasActiveFocus());
+    QVERIFY(!otherReached);
+
+    // Left and Right choose the other mode and take the focus to it, and
+    // back.
+    const Qt::Key towardsOther = mode == 0 ? Qt::Key_Right : Qt::Key_Left;
+    QTest::keyClick(host, towardsOther);
+    QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 1 - mode);
+    QTRY_VERIFY(other->hasActiveFocus());
+    QVERIFY(other->property("checked").toBool());
+    QTest::keyClick(host, towardsOther == Qt::Key_Right ? Qt::Key_Left : Qt::Key_Right);
+    QTRY_COMPARE(viewer->property("visualizationMode").toInt(), mode);
+    QTRY_VERIFY(chosen->hasActiveFocus());
+    // A mode chosen elsewhere takes the focus with it.
+    viewer->setProperty("visualizationMode", 1 - mode);
+    QTRY_VERIFY(other->hasActiveFocus());
+    viewer->setProperty("visualizationMode", mode);
+    QTRY_VERIFY(chosen->hasActiveFocus());
+
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
     if (fullscreenMode == 1) {
@@ -4184,17 +4435,16 @@ void TransportInputSmokeTest::fullscreenVisualizationStripHoldsTheModeSwitch() {
     QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 0);
     QTRY_VERIFY(spectrogramButton->property("checked").toBool());
 
-    // Tab: Spectrogram, Waveform, Close.
+    // Tab: the chosen mode, one stop for the two as in the main pane, then
+    // Close; Right chooses the next mode, the focus going with it.
     spectrogramButton->forceActiveFocus(Qt::TabFocusReason);
-    QTest::keyClick(fullscreen, Qt::Key_Tab);
-    QTRY_COMPARE(fullscreen->activeFocusItem(), waveformButton);
     QTest::keyClick(fullscreen, Qt::Key_Tab);
     QTRY_COMPARE(fullscreen->activeFocusItem(), close);
     QTest::keyClick(fullscreen, Qt::Key_Tab, Qt::ShiftModifier);
-    QTRY_COMPARE(fullscreen->activeFocusItem(), waveformButton);
-    // Space chooses the focused one.
-    QTest::keyClick(fullscreen, Qt::Key_Space);
+    QTRY_COMPARE(fullscreen->activeFocusItem(), spectrogramButton);
+    QTest::keyClick(fullscreen, Qt::Key_Right);
     QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 1);
+    QTRY_COMPARE(fullscreen->activeFocusItem(), waveformButton);
     QQuickItem *viewFocus = fullscreen->findChild<QQuickItem *>(QStringLiteral("spectrogramFullscreenViewFocus"));
     QVERIFY(viewFocus != nullptr);
     viewFocus->forceActiveFocus(Qt::MouseFocusReason);
@@ -7730,9 +7980,9 @@ void TransportInputSmokeTest::viewerResetIsTheSameGlyphWindowedAndInTheStrip() {
 
 // The visualization viewer has one toolbar, windowed, in the title strip,
 // and on the plot with the strip turned off: [zoom] [warning] [modes]
-// [close], the chosen mode the plot's text at 18 % in its edge (in the
-// window it was a slab of 35 to 44 %), the other's glyph whole (in the
-// window at 72 %), and the warning in one colour (in the window it was the
+// [close], the chosen mode the main pane's segment, its fill and edge the
+// same in each (in the window it was a slab of 35 to 44 %, then an 18 %
+// tint), the other's glyph at the segment's 72 %, and the warning in one colour (in the window it was the
 // plot's text, right of the modes). A new warning moves neither the modes
 // nor Close. On both plots, rolling and centred.
 void TransportInputSmokeTest::viewerToolbarIsOneVocabularyWindowedAndInTheStrip() {
@@ -7771,6 +8021,8 @@ void TransportInputSmokeTest::viewerToolbarIsOneVocabularyWindowedAndInTheStrip(
     };
     // Where the modes and Close are from the window's right, by the case.
     QHash<QString, QList<double>> withoutWarning;
+    // The chosen mode's fill and edge, by plot.
+    QHash<QString, QList<QRgb>> segmentLooks;
     for (const bool warning : {false, true}) {
         if (warning) {
             // An error: its glyph, the status bar's ring with a cross.
@@ -7822,13 +8074,24 @@ void TransportInputSmokeTest::viewerToolbarIsOneVocabularyWindowedAndInTheStrip(
                     QVERIFY2(fill && edge && otherIcon, qPrintable(where));
                     const QColor text = plot->property("plotText").value<QColor>();
                     const QColor fillColor = fill->property("color").value<QColor>();
-                    QVERIFY2(std::abs(fillColor.alphaF() - 0.18) < 0.01,
+                    // The main pane's segment: the plot's text, well past the
+                    // old 18 % tint, in the same fill and edge windowed, in
+                    // the strip and on the plot.
+                    QVERIFY2(fillColor.alphaF() >= 0.24 - 1e-6,
                              qPrintable(QStringLiteral("%1: filled at %2").arg(where).arg(fillColor.alphaF())));
                     QCOMPARE(fillColor.rgb(), text.rgb());
                     QCOMPARE(QQmlProperty(edge, QStringLiteral("border.color")).read().value<QColor>().rgba(),
-                             colorOf(plot, "segmentEdge"));
+                             chosen->property("segmentEdgeColor").value<QColor>().rgba());
+                    const QString look = QStringLiteral("display %1, mode %2").arg(displayMode).arg(mode);
+                    const QList<QRgb> drawn{fillColor.rgba(),
+                                            chosen->property("segmentEdgeColor").value<QColor>().rgba()};
+                    if (!segmentLooks.contains(look)) {
+                        segmentLooks.insert(look, drawn);
+                    }
+                    QVERIFY2(segmentLooks.value(look) == drawn,
+                             qPrintable(where + QStringLiteral(": not drawn as elsewhere")));
                     QCOMPARE(otherIcon->property("color").value<QColor>(), text);
-                    QVERIFY2(otherIcon->opacity() == 1.0,
+                    QVERIFY2(std::abs(otherIcon->opacity() - 0.72) < 1e-6,
                              qPrintable(QStringLiteral("%1: the other glyph at %2").arg(where).arg(otherIcon->opacity())));
 
                     // Zoomed: the readout and Reset come before the modes.
@@ -8018,6 +8281,73 @@ void TransportInputSmokeTest::fullscreenLaneHeadsAreOnTheStripsTypeScale() {
     QTRY_VERIFY((head = firstHead()) != nullptr);
     QTRY_VERIFY(qAbs(labelPoints(head) - small) < 0.01);
     QTRY_COMPARE(sceneRectOf(head).left() - sceneRectOf(layer).left(), 5.0);
+}
+
+void TransportInputSmokeTest::fullscreenLaneHeadsKeepTheStripsButtonsAtLargeFonts_data() {
+    QTest::addColumn<bool>("strip");
+    QTest::newRow("whole screen") << true;
+    QTest::newRow("whole screen, no strip") << false;
+}
+
+// At 24 pt over the whole screen, the lane heads' Mute and Solo are the
+// strip's buttons' size, which stops growing at its title's line: grown
+// with the font alone, they were 61 px in plates 69 px tall beside the
+// strip's 52 px buttons; with the strip off, the head's plate is as tall as
+// the corner plate opposite it.
+void TransportInputSmokeTest::fullscreenLaneHeadsKeepTheStripsButtonsAtLargeFonts() {
+    QFETCH(bool, strip);
+    const ScopedApplicationFont font(24);
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *autoHide =
+        window->findChild<QObject *>(QStringLiteral("spectrogramFullscreenControlsAutoHide"));
+    auto *layer = window->findChild<QQuickItem *>(QStringLiteral("plotLayer"));
+    auto *spectrogramSurface = window->findChild<QQuickItem *>(QStringLiteral("mainSpectrogramSurface"));
+    QVERIFY(bridge && viewer && autoHide && layer && spectrogramSurface);
+    setPlayingTrack(bridge);
+    QVERIFY(bridge->setProperty("spectrogramViewMode", 1));
+    setChannelCount(bridge, spectrogramSurface, 2);
+    autoHide->setProperty("hideDelay", 600000);
+    bridge->setProperty("showFullscreenTitleStrip", strip);
+    bridge->setProperty("viewerFullscreenMode", 1);
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QQuickWindow *host = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
+    QVERIFY(host != nullptr);
+    QVERIFY(QTest::qWaitForWindowActive(host));
+    QTRY_COMPARE(layer->window(), host);
+    QQuickItem *stripItem = itemNamed(host->contentItem(), QStringLiteral("spectrogramFullscreenStrip"));
+    QVERIFY(stripItem != nullptr);
+    const qreal button = stripItem->property("buttonSize").toReal();
+    // The strip's cap holds at 24 pt: its buttons smaller than the font
+    // alone would make them.
+    QVERIFY2(button < std::round(22 * 2.4) + 8, qPrintable(QString::number(button)));
+    QTRY_COMPARE(visibleItemsNamed(layer, QStringLiteral("plotLaneHead")).size(), 2);
+    for (QQuickItem *head : visibleItemsNamed(layer, QStringLiteral("plotLaneHead"))) {
+        QQuickItem *mute = itemNamed(head, QStringLiteral("plotLaneMuteButton"));
+        QQuickItem *solo = itemNamed(head, QStringLiteral("plotLaneSoloButton"));
+        QVERIFY(mute != nullptr && solo != nullptr);
+        QTRY_COMPARE(mute->height(), button);
+        QCOMPARE(mute->width(), button);
+        QCOMPARE(solo->height(), button);
+        QCOMPARE(head->implicitHeight(), button + 2 * head->property("platePadding").toReal());
+    }
+    if (!strip) {
+        QQuickItem *corner = nullptr;
+        QTRY_VERIFY((corner = visibleItemNamed(host, QStringLiteral("spectrogramFullscreenCorner"))) != nullptr);
+        QQuickItem *close = visibleItemNamed(host, QStringLiteral("spectrogramFullscreenCornerCloseButton"));
+        QQuickItem *head = visibleItemsNamed(layer, QStringLiteral("plotLaneHead")).value(0);
+        QVERIFY(close != nullptr && head != nullptr);
+        QQuickItem *plate = itemNamed(head, QStringLiteral("plotLaneButtons"));
+        QVERIFY(plate != nullptr);
+        QCOMPARE(close->height(), button);
+        QTRY_COMPARE(sceneRectOf(plate).height(), sceneRectOf(corner).height());
+    }
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+    QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
 }
 
 void TransportInputSmokeTest::fullscreenPlotTextIsOnTheStripsTypeScale_data() {

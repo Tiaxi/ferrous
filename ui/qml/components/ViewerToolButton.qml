@@ -6,6 +6,7 @@ import org.kde.kirigami 2.20 as Kirigami
 import "." as Components
 import "../logic/ColorUtils.js" as ColorUtils
 import "../logic/KeyUtils.js" as KeyUtils
+import "../logic/PlotSegment.js" as PlotSegment
 
 // A flat 24 px tool button, larger with a larger font, or the size of the
 // ViewerControls it is among (a title strip's are larger), on the window's
@@ -23,23 +24,60 @@ import "../logic/KeyUtils.js" as KeyUtils
 // 2 px ring 1 px outside the button, so it never covers a checked edge.
 // With `plotColors` (UiPalette's PlotColors), it takes its colours from the
 // plot it sits on rather than the window, as on a viewer's title strip
-// over the view, and checked is the mode switch's chosen segment: the
-// plot's text colour at 18 % inside a 1 px edge of its segmentEdge, so the
-// plates have one way to show a choice that is on (not an accent tint).
+// over the view, and checked is a fill of the plot's text colour, 28 % on a
+// dark plot and 32 % on a light one, with no outline, which is keyboard
+// focus's alone (not an accent tint).
 // A checked toggle, which a click turns off, answers the pointer: its fill
-// goes to 26 % while hovered (at one fill it read as inert, though a click
-// changed it) and to 36 % on a dark plot, 34 % on a light one, while
-// pressed; a chosen segment of a choice, which a click leaves chosen,
-// stays as it is.
+// goes 6 % further while hovered (at one fill it read as inert, though a
+// click changed it) and 14 % further while pressed.
+// A `segment` on a plot, one of a choice of which one is always chosen, as
+// the visualization viewer's mode switch, is drawn as the main pane's mode
+// switch draws one (PlotToolButton's `segment`, colours from PlotSegment):
+// the chosen one a fill of the plot's text colour, 3.15:1 on a dark plate
+// inside a quiet edge, 7:1 on a light one with its glyph in the plate's
+// colour; the others' glyphs at 72 %, and under the pointer a 1 px outline,
+// 4.5:1 on the plate, with the glyph at 85 %, fading in over shortDuration;
+// whole while pressed. (As a checked toggle, an 18 % tint, the chosen mode
+// was 1.4 to 1.6:1 on the plate and 1.14:1 from the hovered one.) It is a
+// radio button to assistive technology, and choosing the chosen one again
+// leaves it chosen.
 ToolButton {
     id: root
 
     required property var uiPalette
     property var plotColors: null
     property string toolTipText: root.text
+    // One of a choice on a plot, as the mode switch's buttons.
+    property bool segment: false
+    readonly property bool _plotSegment: root.segment && root.plotColors !== null
     readonly property color baseTextColor: root.plotColors
         ? root.plotColors.plotText : root.uiPalette.text
-    property color glyphColor: root.baseTextColor
+    // A segment's colours on its plate, as the main pane's switch has them.
+    readonly property bool lightPlate: root._plotSegment && PlotSegment.isLightPlate(root.plotColors)
+    readonly property color plateColor: root.plotColors
+        ? PlotSegment.plateColor(root.plotColors) : "transparent"
+    readonly property color segmentFillColor: root._plotSegment
+        ? PlotSegment.fillColor(root.plotColors) : "transparent"
+    readonly property color segmentEdgeColor: root._plotSegment
+        ? PlotSegment.edgeColor(root.plotColors) : "transparent"
+    readonly property color segmentHoverEdgeColor: root._plotSegment
+        ? PlotSegment.hoverEdgeColor(root.plotColors) : "transparent"
+    // A segment's hover, 0 to 1 over shortDuration, OutCubic: its outline
+    // and its glyph's brightening together. Not while chosen.
+    property real segmentHoverProgress: root.hovered && !root.checked ? 1 : 0
+    Behavior on segmentHoverProgress {
+        enabled: Kirigami.Units.shortDuration > 0
+        NumberAnimation {
+            duration: Kirigami.Units.shortDuration
+            easing.type: Easing.OutCubic
+        }
+    }
+    property color glyphColor: root._plotSegment && root.checked && root.lightPlate
+        ? root.plateColor : root.baseTextColor
+    // A segment that is not the chosen one is quieter; whole while pressed.
+    readonly property real glyphOpacity: !root._plotSegment || root.checked || root.down ? 1
+        : PlotSegment.restGlyphOpacity
+            + (PlotSegment.hoverGlyphOpacity - PlotSegment.restGlyphOpacity) * root.segmentHoverProgress
     // On a plot, hover is a wash of its text colour that reads on the
     // strip and the plates: 14 % on a dark one, some 1.4:1, and 12 % on a
     // light one, where the same tint steps more (at 6.5 %, 1.15:1 on a
@@ -56,11 +94,17 @@ ToolButton {
         !root.plotColors ? 0.10 : root._plotIsDark ? 0.26 : 0.22)
     // Whether a click turns it off: checked, and not one of a choice.
     readonly property bool _togglesOff: root.checked && !root.autoExclusive
-    // On a plot, how much of its text colour the checked fill is: 18 %, and
-    // 26 % while the pointer is on a toggle that a click turns off. Only the
-    // amount fades, so a change of plot recolours it at once.
-    property real _checkedAmount: root._togglesOff && root.hovered ? 0.26 : 0.18
-    Behavior on _checkedAmount {
+    // On a plot, how much of its text colour the checked fill is: 28 % on a
+    // dark plot and 32 % on a light one, where the same tint steps less,
+    // some 2:1 on the strip and 1.5:1 from the hover's fill, so the fill
+    // alone says checked (at 18 % it was 1.14:1 from the hover, and a 1 px
+    // outline, which read as keyboard focus, carried it); 6 % more while
+    // the pointer is on a toggle that a click turns off. Only that step
+    // fades, so a change of plot recolours it at once.
+    readonly property real _checkedRest: root._plotIsDark ? 0.28 : 0.32
+    property real _checkedHoverStep: root._togglesOff && root.hovered ? 0.06 : 0
+    readonly property real _checkedAmount: root._checkedRest + root._checkedHoverStep
+    Behavior on _checkedHoverStep {
         enabled: Kirigami.Units.shortDuration > 0
         NumberAnimation {
             duration: Kirigami.Units.shortDuration
@@ -72,7 +116,7 @@ ToolButton {
     // A checked toggle while pressed, on a plot: a step past its hovered
     // fill, from the press's first frame (it showed no press at all).
     readonly property color checkedPressedColor: root.plotColors
-        ? ColorUtils.withAlpha(root.plotColors.plotText, root._plotIsDark ? 0.36 : 0.34) : root.pressedColor
+        ? ColorUtils.withAlpha(root.plotColors.plotText, root._checkedRest + 0.14) : root.pressedColor
     readonly property bool _checkedPressed: root.down && root._togglesOff
     readonly property color focusRingColor: root.plotColors
         ? root.plotColors.plotFocusRing : root.uiPalette.focusRing
@@ -93,12 +137,16 @@ ToolButton {
         ? root._controls.viewerIconSize : root.uiPalette.toolIconSize
     property real labelPointSize: root.uiPalette.smallPointSize
     readonly property bool _besideIcon: root.display === AbstractButton.TextBesideIcon
-    // Beside the glyph, the text starts 6 px after it and ends 8 px in.
+    // Beside the glyph, the text starts 6 px after it and ends as far in
+    // from the button's edge as the glyph starts from the other, so a
+    // divider after it stands as far from the text as from the next
+    // button's glyph (8 px in, the text stood 14 px from the issues'
+    // divider and the next glyph 10 px).
     readonly property real _glyphInset: Math.round((root.buttonSize - root.icon.width) / 2)
 
     implicitWidth: root.display === AbstractButton.TextOnly
         ? Math.max(root.buttonSize, label.implicitWidth + 2 * 6)
-        : root._besideIcon ? root._glyphInset + root.icon.width + 6 + Math.ceil(label.implicitWidth) + 8
+        : root._besideIcon ? 2 * root._glyphInset + root.icon.width + 6 + Math.ceil(label.implicitWidth)
         : root.buttonSize
     implicitHeight: root.buttonSize
     padding: 0
@@ -112,7 +160,14 @@ ToolButton {
     // alone, Close kept its ring while the pointer pressed Info).
     focusPolicy: Qt.StrongFocus
 
+    // A segment checks as a radio button does; its owner binds `checked`
+    // to what is chosen and chooses on a click.
+    checkable: root.segment
+    autoExclusive: root.segment
     Accessible.name: root.text
+    Accessible.role: root.segment ? Accessible.RadioButton : Accessible.Button
+    Accessible.checkable: root.checkable
+    Accessible.checked: root.checked
 
     // The focus ring reaches into the gap to the next button.
     z: root.visualFocus ? 1 : 0
@@ -185,6 +240,7 @@ ToolButton {
             // own beside them, and small in their buttons).
             roundToIconSize: root.icon.width <= Kirigami.Units.iconSizes.smallMedium
             color: root.glyphColor
+            opacity: root.glyphOpacity
             isMask: true
         }
 
@@ -215,7 +271,7 @@ ToolButton {
             radius: 3
             color: root.hoverColor
             opacity: root.hovered && !root.checked ? 1 : 0
-            visible: opacity > 0 && !root.down
+            visible: opacity > 0 && !root.down && !root._plotSegment
 
             Behavior on opacity {
                 enabled: Kirigami.Units.shortDuration > 0
@@ -226,20 +282,36 @@ ToolButton {
             }
         }
 
-        // Checked: the fill, and on a plot its edge; never the focus ring.
+        // A segment's hover: an outline on the button's bounds and corners,
+        // never the chosen one's filled shape.
+        Rectangle {
+            objectName: "viewerToolButtonHoverEdge"
+            anchors.fill: parent
+            radius: 3
+            color: "transparent"
+            border.width: 1
+            border.color: root.segmentHoverEdgeColor
+            opacity: root.segmentHoverProgress
+            visible: root._plotSegment && !root.checked && opacity > 0
+        }
+
+        // Checked: the fill, and a segment's edge on a plot; never an
+        // outline like the focus ring's.
         Rectangle {
             objectName: "viewerToolButtonChecked"
             anchors.fill: parent
             radius: 3
             visible: root.checked && !(root._checkedPressed && root.plotColors !== null)
-            color: root.checkedColor
+            color: root._plotSegment ? root.segmentFillColor : root.checkedColor
         }
 
+        // Pressed; a segment shows its press by its glyph alone, as the
+        // main pane's does.
         Rectangle {
             objectName: "viewerToolButtonPressed"
             anchors.fill: parent
             radius: 3
-            visible: root.down && (!root.checked || root._togglesOff)
+            visible: root.down && (!root.checked || root._togglesOff) && !root._plotSegment
             color: root.checked && root.plotColors !== null ? root.checkedPressedColor : root.pressedColor
         }
 
@@ -247,10 +319,10 @@ ToolButton {
             objectName: "viewerToolButtonCheckedEdge"
             anchors.fill: parent
             radius: 3
-            visible: root.checked && root.plotColors !== null
+            visible: root.checked && root._plotSegment
             color: "transparent"
             border.width: 1
-            border.color: root.plotColors ? root.plotColors.segmentEdge : "transparent"
+            border.color: root.segmentEdgeColor
         }
 
         // Outside the button, past a 1 px gap of what it sits on.

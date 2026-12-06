@@ -84,6 +84,31 @@ Item {
     // The image's details, from BridgeClient.cachedImageFileDetails: path,
     // fileName, width, height, fileSizeText, format, embeddedCover.
     property var fileInfo: ({})
+    // The file's size, as the details' fileSizeText says it whole, in two
+    // parts: rounded, such as "246 KiB", and the exact count, "(251,762
+    // bytes)", which goes under it where the row cannot hold both; from the
+    // size in bytes, as BridgeClient's formatBinaryFileSize words it. None
+    // under 1 KiB, where the size is the count.
+    function fileSizeParts(info) {
+        const bytes = Number(info ? info.fileSizeBytes : NaN)
+        if (!(bytes >= 1024)) {
+            return []
+        }
+        const units = ["B", "KiB", "MiB", "GiB", "TiB"]
+        let scaled = bytes
+        let unit = 0
+        while (scaled >= 1024 && unit < units.length - 1) {
+            scaled /= 1024
+            ++unit
+        }
+        return [
+            I18n.i18nc("@info file size: size, unit such as MiB", "%1 %2",
+                scaled.toLocaleString(Qt.locale(), "f", scaled >= 10 ? 0 : 1), units[unit]),
+            // 1,024 bytes or more, as formatBinaryFileSize's whole text says.
+            I18n.i18nc("@info the exact file size in bytes, after the rounded size", "(%1 bytes)",
+                bytes.toLocaleString(Qt.locale(), "f", 0))
+        ]
+    }
     // Where the image is from: "folder", "embedded" or "itunes".
     property string sourceKind: "folder"
     property var switchComparisonImage: function() {}
@@ -717,6 +742,10 @@ Item {
     // the path's longest folder, up to two fifths of the screen (at 320 px
     // a folder's path was cut beside the screen's room to spare; at 40
     // characters of a large font, it stood empty beside a smaller art).
+    // Either way it takes no more of the art's room than it needs: no more
+    // than a square art at the view's height leaves beside it, unless what
+    // it holds whole, with a file size's exact count under its rounded
+    // size, needs more.
     // During a preview, and over the whole screen whether a preview or
     // not, it is as wide as a candidate's two buttons side by side want
     // if two fifths of the view or its own width hold them; otherwise they
@@ -743,6 +772,18 @@ Item {
         // during a comparison it keeps one width for both images instead.
         readonly property real contentWidth: Math.ceil(Math.max(infoRows.widestRow,
             folderPathLabel.longestName)) + 2 * root.infoPadding
+        // The least they hold whole: the same with a file size's exact
+        // count under its rounded size.
+        readonly property real leastContentWidth: Math.ceil(Math.max(infoRows.narrowestRow,
+            folderPathLabel.longestName)) + 2 * root.infoPadding
+        // What a square art at the view's full height leaves beside it, with
+        // its 16 px gutters and the seam: the details take no more of the
+        // art's room than they must hold whole (at 24 pt, they kept the file
+        // size's exact count on its line, and the art was some 120 px
+        // smaller over the whole screen and 70 px in a window). From the
+        // view alone, not the art's shape, which is known only once it has
+        // loaded, so the column never moves as it does.
+        readonly property real besideArt: Math.max(0, Math.floor(root.width - root.height - 2 * 16 - 1))
         visible: root.infoReserve > 0
         // At the view's right edge once shown; past it, sliding in, while
         // they show or hide.
@@ -767,17 +808,28 @@ Item {
         // further right in one than in the other).
         readonly property real buttonsRow: !root.shownPreviewHasCandidate && !root.fullscreen ? 0
             : infoColumn.buttonsSideBySide
+        // The details' own width, outside a comparison: as wide as what
+        // they hold whole, or as the room beside the art if that is more,
+        // up to their width on one line (forty characters in a window), and
+        // up to two fifths of the view.
+        readonly property real detailsWidth: Math.min(Math.floor(root.width * 0.4),
+            root.fullscreen ? Math.max(infoColumn.leastContentWidth,
+                                       Math.min(infoColumn.contentWidth, infoColumn.besideArt))
+                            : Math.min(infoColumn.fortyCharacters,
+                                       Math.max(infoColumn.leastContentWidth, infoColumn.besideArt)))
+        // Its width settles before it shows and changes at once, with no
+        // animation, as the font or the details change.
         width: root.shownPreviewActive || root.fullscreen
             ? Math.max(infoColumn.minimumWidth,
                 // Comparing, not the text of the image on show: the current
                 // art's folder widened the column, and the comparison's
                 // button moved from under the pointer with its edge.
                 root.fullscreen ? (root.shownPreviewActive && root.shownComparisonModeAvailable ? 0
-                                   : Math.min(Math.floor(root.width * 0.4), infoColumn.contentWidth))
+                                   : infoColumn.detailsWidth)
                                 : Math.min(Math.floor(root.width / 2), infoColumn.fortyCharacters),
                 infoColumn.buttonsRow <= Math.floor(root.width * 0.4) ? infoColumn.buttonsRow : 0,
                 root.shownPreviewActive ? Math.min(Math.floor(root.width * 0.75), infoColumn.widestButton) : 0)
-            : Math.max(infoColumn.minimumWidth, Math.min(Math.floor(root.width * 0.4), infoColumn.fortyCharacters))
+            : Math.max(infoColumn.minimumWidth, infoColumn.detailsWidth)
 
         // The details' text: the body font, 1.2 times it over the whole
         // screen.
@@ -846,7 +898,7 @@ Item {
                         anchors.top: parent.top
                         anchors.leftMargin: root.infoPadding
                         anchors.rightMargin: root.infoPadding
-                        anchors.topMargin: 12 + root.infoTopInset
+                        anchors.topMargin: root.uiPalette.scaledSize(12) + root.infoTopInset
                         spacing: 0
 
                         // During a preview, which image shows, such as "iTunes
@@ -923,12 +975,18 @@ Item {
                             // wide as its widest label, and the widest value (of
                             // the rows the image has, whether the column shows or
                             // not, so it is as wide as it rests while it slides).
-                            readonly property real widestRow: {
+                            readonly property real widestRow: infoRows.rowFor(false)
+                            // The same with a file size's exact count under its
+                            // rounded size, where the row breaks it.
+                            readonly property real narrowestRow: infoRows.rowFor(true)
+                            // The values by their text's width, not the labels'
+                            // implicit widths: a value's text follows its width.
+                            function rowFor(broken) {
                                 let value = 0
                                 for (let i = 0; i < infoRows.count; ++i) {
                                     const row = infoRows.itemAt(i)
                                     if (row && row.modelData.value.length > 0) {
-                                        value = Math.max(value, row.valueImplicitWidth)
+                                        value = Math.max(value, broken ? row.valueBrokenWidth : row.valueWholeWidth)
                                     }
                                 }
                                 return value <= 0 ? 0
@@ -962,6 +1020,7 @@ Item {
                                       : "" },
                                 { name: I18n.i18nc("@label", "File size"),
                                   keepsLine: true,
+                                  parts: root.fileSizeParts(root.fileInfo),
                                   value: (root.fileInfo && root.fileInfo.fileSizeText) || "" },
                                 { name: I18n.i18nc("@label image file format", "Format"),
                                   keepsLine: true,
@@ -979,7 +1038,21 @@ Item {
                             delegate: RowLayout {
                                 required property var modelData
                                 readonly property real labelImplicitWidth: infoLabel.implicitWidth
-                                readonly property real valueImplicitWidth: infoValue.implicitWidth
+                                // A file size's two parts, its rounded size and the
+                                // exact count after it (root.fileSizeParts); any
+                                // other value is one part.
+                                readonly property var valueParts: modelData.parts && modelData.parts.length === 2
+                                    ? modelData.parts : [modelData.value]
+                                readonly property real valueWholeWidth: Math.ceil(valueMetrics.advanceWidth(modelData.value))
+                                // Its widest part, as wide as the value is with the
+                                // count on a line of its own.
+                                readonly property real valueBrokenWidth: {
+                                    let widest = 0
+                                    for (const part of valueParts) {
+                                        widest = Math.max(widest, valueMetrics.advanceWidth(part))
+                                    }
+                                    return Math.ceil(widest)
+                                }
                                 readonly property real labelWidestWord: {
                                     let widest = 0
                                     for (const word of infoLabel.text.split(/\s+/)) {
@@ -1025,17 +1098,29 @@ Item {
                                     }
                                 }
 
+                                // Where the row cannot hold a file size on one
+                                // line, its exact count goes under the rounded
+                                // size whole (wrapped as words, it broke inside
+                                // the brackets, "(251,762" over "bytes)"), so
+                                // the column need not widen for it.
                                 Label {
                                     id: infoValue
                                     objectName: "albumArtInfoValue"
+                                    readonly property bool broken: valueParts.length > 1
+                                        && valueWholeWidth > infoValue.width + 0.5
                                     Layout.fillWidth: true
                                     Layout.alignment: Qt.AlignBaseline
                                     textFormat: Text.PlainText
-                                    text: modelData.value
+                                    text: infoValue.broken ? valueParts[0] + "\n" + valueParts[1] : modelData.value
                                     font.pointSize: root.infoPointSize
                                     font.features: root.uiPalette.tabularFigures
                                     color: root.plot.plotText
                                     wrapMode: Text.Wrap
+
+                                    FontMetrics {
+                                        id: valueMetrics
+                                        font: infoValue.font
+                                    }
                                 }
                             }
                         }
@@ -1211,35 +1296,58 @@ Item {
                     }
 
                     // Which image shows: the current art or the iTunes artwork,
-                    // as a choice of two, the one on show chosen, as Left and
-                    // Right choose them, its words and its state the same (a
-                    // button that named the other image, drawn checked, said
-                    // the opposite of its caption). Neither moves nor changes
-                    // as the image changes, the choice alone does. Side by side
-                    // on the details' text edge; stacked where they do not fit.
+                    // as a choice of two under their group's label, "Preview:",
+                    // the one on show chosen, as Left and Right choose them,
+                    // its words and its state the same (a button that named
+                    // the other image, drawn checked, said the opposite of its
+                    // caption; without the label, beside Apply iTunes Artwork,
+                    // the choice read as what Apply would apply). Neither moves
+                    // nor changes as the image changes, the choice alone does.
+                    // Side by side on the details' text edge; stacked where
+                    // they do not fit.
                     Item {
                         id: compareSwitch
                         objectName: "albumArtCompareSwitch"
-                        readonly property real choiceGap: 2 * Kirigami.Units.largeSpacing
+                        readonly property real choiceGap: root.uiPalette.scaledSize(2 * Kirigami.Units.largeSpacing)
                         // Above the buttons: 12 px, more over the whole screen,
                         // twice the buttons' own gap (at 6 px, the choice read as
                         // crowded onto the buttons it decides for).
                         readonly property real buttonsGap: Math.round(12 * root.infoScale)
+                        // Between the label and the choices: the buttons' own
+                        // gap, so the label reads as theirs.
+                        readonly property real labelGap: previewButtons.spacing
+                        readonly property real choicesTop: Math.ceil(compareLabel.height) + compareSwitch.labelGap
                         readonly property bool oneRow: compareCurrentChoice.implicitWidth + compareSwitch.choiceGap
                             + compareItunesChoice.implicitWidth <= compareSwitch.width
                         visible: root.shownComparisonModeAvailable
                         x: root.infoPadding
                         y: 1 + root.infoPadding
                         width: previewButtons.width
-                        height: compareSwitch.oneRow
+                        height: compareSwitch.choicesTop + (compareSwitch.oneRow
                             ? Math.max(compareCurrentChoice.height, compareItunesChoice.height)
-                            : compareCurrentChoice.height + previewButtons.spacing + compareItunesChoice.height
+                            : compareCurrentChoice.height + previewButtons.spacing + compareItunesChoice.height)
                         Accessible.role: Accessible.Grouping
-                        Accessible.name: I18n.i18nc("@label which of two images the viewer shows", "Image Shown")
+                        Accessible.name: compareLabel.text
+
+                        // In the details' labels' size and secondary ink, as
+                        // "Folder" above the path.
+                        Label {
+                            id: compareLabel
+                            objectName: "albumArtCompareLabel"
+                            width: compareSwitch.width
+                            textFormat: Text.PlainText
+                            text: I18n.i18nc("@label which of two images the viewer shows", "Preview:")
+                            font.pointSize: root.infoLabelPointSize
+                            color: root.plot.plotTextSecondary
+                            wrapMode: Text.WordWrap
+                            // Its group says it.
+                            Accessible.ignored: true
+                        }
 
                         CompareChoice {
                             id: compareCurrentChoice
                             objectName: "albumArtCompareCurrentChoice"
+                            y: compareSwitch.choicesTop
                             width: Math.min(implicitWidth, compareSwitch.width)
                             chosen: root.sourceKind !== "itunes"
                             text: I18n.i18nc("@option:radio the album's art as it is now", "Current Album Art")
@@ -1249,7 +1357,8 @@ Item {
                             id: compareItunesChoice
                             objectName: "albumArtCompareItunesChoice"
                             x: compareSwitch.oneRow ? compareCurrentChoice.implicitWidth + compareSwitch.choiceGap : 0
-                            y: compareSwitch.oneRow ? 0 : compareCurrentChoice.height + previewButtons.spacing
+                            y: compareSwitch.choicesTop + (compareSwitch.oneRow ? 0
+                                : compareCurrentChoice.height + previewButtons.spacing)
                             width: Math.min(implicitWidth, compareSwitch.width)
                             chosen: root.sourceKind === "itunes"
                             text: I18n.i18nc("@option:radio artwork found on iTunes", "iTunes Artwork")

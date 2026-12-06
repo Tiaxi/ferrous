@@ -70,6 +70,12 @@ private slots:
     void albumArtDetailsLieOverTheArt();
     void albumArtDetailsLabelsStayWholeWithLargerFonts();
     void albumArtFolderPathTakesTheLinesItNeedsAtLargeFonts();
+    void albumArtDetailsLeaveTheArtItsRoomAtLargeFonts_data();
+    void albumArtComparisonSaysItIsAPreview_data();
+    void albumArtComparisonSaysItIsAPreview();
+    void albumArtComparisonChoicesSpaceWithTheFont_data();
+    void albumArtComparisonChoicesSpaceWithTheFont();
+    void albumArtDetailsLeaveTheArtItsRoomAtLargeFonts();
     void albumArtKeepsAGutterBesideTheDetails_data();
     void albumArtKeepsAGutterBesideTheDetails();
     void albumArtDetailsAreOnTheTypeScale_data();
@@ -1075,18 +1081,15 @@ void checkInfoButtonTintedOnlyWhileChecked(AlbumArtWindow &ui) {
     QTRY_VERIFY(ui.viewer->property("albumArtInfoVisible").toBool());
     QTRY_VERIFY(info->property("checked").toBool());
     QVERIFY(tint->isVisible());
-    // The mode switch's chosen segment: the plot's text at 18 %, inside a
-    // 1 px edge of segmentEdge, rather than an accent tint. Read with the
-    // pointer off the button: hovered, a checked toggle fades to 26 %.
+    // A fill of the plot's text at 28 %, with no outline, which belongs to
+    // keyboard focus, rather than an accent tint. Read with the pointer off
+    // the button: hovered, a checked toggle fades to 34 %.
     QTest::mouseMove(fullscreen, QPoint(fullscreen->width() / 3, fullscreen->height() / 2));
     QColor neutral = QColor::fromRgba(colorOf(plot, "plotText"));
-    neutral.setAlphaF(0.18);
+    neutral.setAlphaF(0.28);
     QTRY_VERIFY(std::abs(qAlpha(colorOf(tint, "color")) - neutral.alpha()) <= 1);
     QCOMPARE(colorOf(tint, "color") & 0xffffff, neutral.rgba() & 0xffffff);
-    QVERIFY(edge->isVisible());
-    QCOMPARE(QQmlProperty(edge, QStringLiteral("border.width")).read().toReal(), 1.0);
-    QCOMPARE(QQmlProperty(edge, QStringLiteral("border.color")).read().value<QColor>().rgba(),
-             colorOf(plot, "segmentEdge"));
+    QVERIFY(!edge->isVisible());
     QVERIFY(!ring->isVisible());
     QTRY_VERIFY(column->isVisible());
 
@@ -1569,10 +1572,15 @@ void AlbumArtSmokeTest::albumArtDetailsLabelsStayWholeWithLargerFonts() {
         QQuickItem *column = itemNamed(surface, QStringLiteral("albumArtInfoColumn"));
         QVERIFY2(column != nullptr, at.constData());
         // About 40 characters, 279 px and its seam at the default font, up
-        // to two fifths of the view.
+        // to two fifths of the view, and no wider than a square art at the
+        // view's height leaves unless the details need it to hold whole
+        // (see albumArtDetailsLeaveTheArtItsRoomAtLargeFonts).
         const qreal fortyCharacters = std::ceil(
             QFontMetricsF(qvariant_cast<QFont>(palette->property("baseFont"))).averageCharWidth() * 40) - 1;
-        const qreal columnWidth = qMax(279.0, qMin(std::floor(window->width() * 0.4), fortyCharacters));
+        const qreal besideArt = std::floor(window->width() - window->height() - 2 * 16 - 1);
+        QTRY_VERIFY2(column->property("leastContentWidth").toReal() > 0, at.constData());
+        const qreal columnWidth = qMax(279.0, qMin(std::floor(window->width() * 0.4),
+            qMin(fortyCharacters, qMax(column->property("leastContentWidth").toReal(), besideArt))));
         QTRY_COMPARE(column->width(), columnWidth);
         if (pointSize == 0.0) {
             QCOMPARE(column->width(), 279.0);
@@ -1809,6 +1817,154 @@ void AlbumArtSmokeTest::albumArtFolderPathTakesTheLinesItNeedsAtLargeFonts() {
     surface->setProperty("previewActive", false);
     QTRY_COMPARE(path->property("lineCount").toInt(), lines);
     QVERIFY(!path->property("elided").toBool());
+}
+
+void AlbumArtSmokeTest::albumArtDetailsLeaveTheArtItsRoomAtLargeFonts_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<bool>("fullscreen");
+    QTest::addColumn<QSize>("size");
+    QTest::newRow("10 pt") << 10.0 << false << QSize(1600, 1000);
+    QTest::newRow("24 pt") << 24.0 << false << QSize(1600, 1000);
+    QTest::newRow("24 pt, whole screen") << 24.0 << true << QSize(2000, 1400);
+}
+
+// At 24 pt the details' column kept the file size with its exact count on
+// one line, "246 KiB (251,762 bytes)", and took the art's room for it: 640 px
+// in a 1,600 px window, 742 px over a 2,000 px screen, most of it empty under
+// the rows. It now takes the room a square art at the view's height leaves,
+// or what the details hold whole if that is more, with the count under the
+// rounded size; the path still breaks only between its folders. At 10 pt
+// nothing changes. The column's width follows its text at once, with no
+// animation, and its first line keeps a font-scaled distance from the top.
+void AlbumArtSmokeTest::albumArtDetailsLeaveTheArtItsRoomAtLargeFonts() {
+    QFETCH(qreal, pointSize);
+    QFETCH(bool, fullscreen);
+    QFETCH(QSize, size);
+    const ScopedApplicationFont font(pointSize);
+    const DetailsSurface ui(size);
+    QVERIFY(ui.shown());
+    QQuickWindow *window = ui.window;
+    QQuickItem *surface = ui.surface;
+    QObject *palette = ui.palette;
+    QTRY_COMPARE(window->size(), size);
+    surface->setProperty("fullscreen", fullscreen);
+    const QString folder = QStringLiteral("/music/The Quiet Meridian/2005 - Small Hours");
+    const QString sizeText = QStringLiteral("246 KiB (251,762 bytes)");
+    surface->setProperty("fileInfo", QVariantMap{
+        {QStringLiteral("path"), folder + QStringLiteral("/cover.jpg")},
+        {QStringLiteral("fileName"), QStringLiteral("cover.jpg")},
+        {QStringLiteral("width"), 1200},
+        {QStringLiteral("height"), 1200},
+        {QStringLiteral("fileSizeText"), sizeText},
+        {QStringLiteral("fileSizeBytes"), 251762},
+        {QStringLiteral("format"), QStringLiteral("JPEG")},
+        {QStringLiteral("embeddedCover"), false},
+    });
+    QQuickItem *column = itemNamed(surface, QStringLiteral("albumArtInfoColumn"));
+    QQuickItem *seam = itemNamed(surface, QStringLiteral("albumArtInfoSeam"));
+    QQuickItem *image = itemNamed(surface, QStringLiteral("albumArtImage"));
+    QQuickItem *path = itemNamed(surface, QStringLiteral("albumArtFolderPath"));
+    QVERIFY(column && seam && image && path);
+    QTRY_VERIFY(seam->isVisible() && sceneRectOf(seam).left() > 0
+                && surface->property("infoReveal").toReal() == 1.0);
+    QTRY_COMPARE(visibleItemsNamed(column, QStringLiteral("albumArtInfoRow")).size(), 4);
+    QTRY_COMPARE(path->property("path").toString(), folder);
+    QQuickItem *sizeValue = nullptr;
+    for (QQuickItem *value : visibleItemsNamed(column, QStringLiteral("albumArtInfoValue"))) {
+        if (value->property("text").toString().startsWith(QStringLiteral("246 KiB"))) {
+            sizeValue = value;
+        }
+    }
+    QVERIFY(sizeValue != nullptr);
+    const QFont valueFont = qvariant_cast<QFont>(sizeValue->property("font"));
+    const qreal padding = surface->property("infoPadding").toReal();
+    const qreal width = column->width();
+    // What the old column was: forty characters in a window, all of the
+    // details on their lines over the whole screen, up to two fifths.
+    const qreal fortyCharacters = column->property("fortyCharacters").toReal();
+    const qreal oneLine = column->property("contentWidth").toReal();
+    const qreal before = std::max(column->property("minimumWidth").toReal(),
+                                  std::min(std::floor(size.width() * 0.4), fullscreen ? oneLine : fortyCharacters));
+    // A square art at the view's height, with its gutters and the seam.
+    const qreal besideArt = std::floor(size.width() - size.height() - 2 * 16 - 1);
+    const QString where = QStringLiteral("column %1 (was %2, %3 beside the art, %4 on one line)")
+                              .arg(width).arg(before).arg(besideArt).arg(oneLine);
+    const auto paintedArt = [image]() {
+        return QSizeF(image->property("paintedWidth").toReal(), image->property("paintedHeight").toReal());
+    };
+    if (pointSize == 10.0) {
+        // Unchanged: forty characters, and the size on its line.
+        QCOMPARE(width, before);
+        QTRY_COMPARE(sizeValue->property("text").toString(), sizeText);
+        QCOMPARE(sizeValue->property("lineCount").toInt(), 1);
+    } else {
+        // Narrower, and the art larger for it.
+        QVERIFY2(width < before - 40, qPrintable(where));
+        QVERIFY2(width >= std::min(besideArt, before), qPrintable(where));
+        QTRY_VERIFY2(paintedArt().width() >= size.width() - width - 1 - 32 - 1
+                         || paintedArt().height() >= size.height() - 1,
+                     qPrintable(where));
+        QVERIFY2(paintedArt().width() > size.width() - before - 1 - 32 + 40, qPrintable(where));
+        if (!fullscreen) {
+            // In the window, the art at the view's whole height.
+            QCOMPARE(width, besideArt);
+            QCOMPARE(paintedArt().height(), qreal(size.height()));
+        }
+        // The exact count under the rounded size, whole, not broken inside
+        // its brackets.
+        // The count in the locale's digits, whatever its grouping.
+        const QRegularExpression broken(QStringLiteral("^246 KiB\\n\\(251\\D?762 bytes\\)$"));
+        QTRY_VERIFY2(broken.match(sizeValue->property("text").toString()).hasMatch(),
+                     qPrintable(sizeValue->property("text").toString()));
+        QCOMPARE(sizeValue->property("lineCount").toInt(), 2);
+        QVERIFY2(QFontMetricsF(valueFont).horizontalAdvance(sizeText) > sizeValue->width(), qPrintable(where));
+    }
+    // Every value and the path whole, inside the column's padding, the path
+    // broken only between its folders.
+    const QRectF inside = sceneRectOf(column).adjusted(padding - 0.5, 0, -(padding - 0.5), 0);
+    for (QQuickItem *value : visibleItemsNamed(column, QStringLiteral("albumArtInfoValue"))) {
+        QVERIFY2(!value->property("truncated").toBool(), qPrintable(value->property("text").toString()));
+        QVERIFY2(value->property("contentWidth").toReal() <= value->width() + 0.5,
+                 qPrintable(value->property("text").toString() + QStringLiteral(" in ") + where));
+        QVERIFY2(inside.contains(sceneRectOf(value)), qPrintable(value->property("text").toString()));
+    }
+    QVERIFY(!path->property("elided").toBool());
+    QVERIFY2(path->property("lineCount").toInt() <= int(folder.count(QLatin1Char('/'))),
+             qPrintable(path->property("text").toString()));
+    const QFontMetricsF pathMetrics(qvariant_cast<QFont>(path->property("font")));
+    for (const QString &name : folder.split(QLatin1Char('/'), Qt::SkipEmptyParts)) {
+        QVERIFY2(pathMetrics.horizontalAdvance(name + QLatin1Char('/')) <= path->width(), qPrintable(name));
+    }
+
+    // The heading's distance from the top follows the font: 12 px at 10 pt.
+    QQuickItem *title = itemNamed(column, QStringLiteral("albumArtInfoTitle"));
+    QVERIFY(title != nullptr);
+    QCOMPARE(sceneRectOf(title).top() - sceneRectOf(column).top(),
+             pointSize > 10 ? std::round(12 * pointSize / 10) : 12.0);
+    QCOMPARE(palette->property("basePointSize").toReal(), pointSize);
+
+    // A folder whose name wants more: the column widens for it at once, in
+    // the same frame, with no animation of its width.
+    const QString wide = QStringLiteral("/music/The Quiet Meridian/Small Hours Remastered Deluxe Edition");
+    surface->setProperty("fileInfo", QVariantMap{
+        {QStringLiteral("path"), wide + QStringLiteral("/cover.jpg")},
+        {QStringLiteral("fileName"), QStringLiteral("cover.jpg")},
+        {QStringLiteral("width"), 1200},
+        {QStringLiteral("height"), 1200},
+        {QStringLiteral("fileSizeText"), sizeText},
+        {QStringLiteral("fileSizeBytes"), 251762},
+        {QStringLiteral("format"), QStringLiteral("JPEG")},
+        {QStringLiteral("embeddedCover"), false},
+    });
+    const qreal widened = column->width();
+    QCOMPARE(column->property("leastContentWidth").toReal() > width, pointSize > 10);
+    if (pointSize > 10) {
+        QVERIFY2(widened > width, qPrintable(QStringLiteral("%1 then %2").arg(width).arg(widened)));
+    }
+    for (int frame = 0; frame < 5; ++frame) {
+        QTest::qWait(16);
+        QCOMPARE(column->width(), widened);
+    }
 }
 
 void AlbumArtSmokeTest::albumArtDetailsAreOnTheTypeScale_data() {
@@ -2267,14 +2423,22 @@ void checkCompareSwitch(QQuickWindow *host, QQuickItem *buttons, const QByteArra
     const QRectF currentRect = sceneRectOf(current);
     const QRectF itunesRect = sceneRectOf(itunes);
     const QRectF switchRect = sceneRectOf(compare);
+    // Under their group's label (albumArtComparisonSaysItIsAPreview).
+    QQuickItem *label = visibleItemNamed(host, QStringLiteral("albumArtCompareLabel"));
+    QVERIFY2(label != nullptr, at.constData());
+    QCOMPARE(sceneRectOf(label).top(), switchRect.top());
     QCOMPARE(currentRect.left(), switchRect.left());
-    QCOMPARE(currentRect.top(), switchRect.top());
+    QCOMPARE(currentRect.top(), switchRect.top() + compare->property("choicesTop").toReal());
     QVERIFY2(switchRect.contains(itunesRect), at.constData());
+    // 16 px apart at the default font, more with a larger one (a fixed
+    // 16 px read as crowded beside 24 pt captions).
+    const qreal choiceGap = std::max(16.0, std::round(16 * QGuiApplication::font().pointSizeF() / 10));
+    QCOMPARE(compare->property("choiceGap").toReal(), choiceGap);
     if (compare->property("oneRow").toBool()) {
         QCOMPARE(itunesRect.top(), currentRect.top());
-        QCOMPARE(itunesRect.left() - currentRect.right(), 16.0);
+        QCOMPARE(itunesRect.left() - currentRect.right(), choiceGap);
     } else {
-        QVERIFY2(current->implicitWidth() + 16 + itunes->implicitWidth() > switchRect.width(), at.constData());
+        QVERIFY2(current->implicitWidth() + choiceGap + itunes->implicitWidth() > switchRect.width(), at.constData());
         QCOMPARE(itunesRect.left(), switchRect.left());
         QCOMPARE(itunesRect.top() - currentRect.bottom(), buttons->property("spacing").toReal());
     }
@@ -5582,6 +5746,135 @@ void showCandidate(QQuickItem *surface) {
 
 } // namespace
 
+void AlbumArtSmokeTest::albumArtComparisonSaysItIsAPreview_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<bool>("fullscreen");
+    QTest::newRow("10 pt") << 10.0 << false;
+    QTest::newRow("10 pt, whole screen") << 10.0 << true;
+    QTest::newRow("24 pt") << 24.0 << false;
+    QTest::newRow("24 pt, whole screen") << 24.0 << true;
+}
+
+// Beside Apply iTunes Artwork, the two choices "Current Album Art" and
+// "iTunes Artwork" read as what Apply would apply. A label over them,
+// "Preview:", in the details' labels' size and secondary ink, 6 px above
+// them, says they choose the image on show; it names their group for
+// assistive technology too. The footer and everything in it keep their
+// places whichever image shows.
+void AlbumArtSmokeTest::albumArtComparisonSaysItIsAPreview() {
+    QFETCH(qreal, pointSize);
+    QFETCH(bool, fullscreen);
+    const ScopedApplicationFont font(pointSize);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString coverPath = savedCover(dir, 300, 300);
+    QVERIFY(!coverPath.isEmpty());
+    QQmlApplicationEngine engine;
+    QString errorText;
+    QScopedPointer<QObject> root(
+        createThemedDetailsSurfaceWindow(engine, coverPath, kDetailsBreezeDark, fullscreen, &errorText));
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window != nullptr);
+    window->resize(1600, 1000);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto *surface = qvariant_cast<QQuickItem *>(root->property("surface"));
+    QObject *palette = qvariant_cast<QObject *>(root->property("tokens"));
+    QVERIFY(surface != nullptr && palette != nullptr);
+    showComparison(surface);
+    QQuickItem *compare = itemNamed(surface, QStringLiteral("albumArtCompareSwitch"));
+    QQuickItem *label = itemNamed(surface, QStringLiteral("albumArtCompareLabel"));
+    QQuickItem *current = itemNamed(surface, QStringLiteral("albumArtCompareCurrentChoice"));
+    QQuickItem *itunes = itemNamed(surface, QStringLiteral("albumArtCompareItunesChoice"));
+    QQuickItem *footer = itemNamed(surface, QStringLiteral("albumArtPreviewFooter"));
+    QQuickItem *back = itemNamed(surface, QStringLiteral("albumArtPreviewBackButton"));
+    QQuickItem *apply = itemNamed(surface, QStringLiteral("albumArtPreviewApplyButton"));
+    QQuickItem *column = itemNamed(surface, QStringLiteral("albumArtInfoColumn"));
+    QVERIFY(compare && label && current && itunes && footer && back && apply && column);
+    QTRY_VERIFY(compare->isVisible() && label->isVisible() && footer->isVisible()
+                && surface->property("infoReveal").toReal() == 1.0);
+    QSignalSpy frames(window, &QQuickWindow::frameSwapped);
+    window->update();
+    QVERIFY(frames.wait(5000));
+
+    // "Preview:", whole, in the labels' size and ink, at the switch's top.
+    QCOMPARE(label->property("text").toString(), QStringLiteral("Preview:"));
+    QCOMPARE(label->property("textFormat").toInt(), int(Qt::PlainText));
+    QVERIFY(!label->property("truncated").toBool());
+    QObject *plot = qvariant_cast<QObject *>(palette->property("mediaPlot"));
+    QVERIFY(plot != nullptr);
+    QCOMPARE(colorOf(label, "color"), colorOf(plot, "plotTextSecondary"));
+    QCOMPARE(qvariant_cast<QFont>(label->property("font")).pointSizeF(),
+             surface->property("infoLabelPointSize").toReal());
+    QCOMPARE(sceneRectOf(label).left(), sceneRectOf(compare).left());
+    QVERIFY(sceneRectOf(column).adjusted(surface->property("infoPadding").toReal() - 0.5, 0,
+                                         -(surface->property("infoPadding").toReal() - 0.5), 0)
+                .contains(sceneRectOf(label)));
+    // Over the choices, 6 px above them.
+    QCOMPARE(sceneRectOf(current).top() - sceneRectOf(label).bottom(), 6.0);
+    QVERIFY(sceneRectOf(itunes).top() >= sceneRectOf(current).top());
+    // The group named by the same words.
+    QAccessibleInterface *group = QAccessible::queryAccessibleInterface(compare);
+    QVERIFY(group != nullptr);
+    QCOMPARE(group->role(), QAccessible::Grouping);
+    QCOMPARE(group->text(QAccessible::Name), label->property("text").toString());
+
+    // Whichever image shows, nothing in the footer moves.
+    const auto places = [&]() {
+        return QList<QRectF>{sceneRectOf(footer), sceneRectOf(label), sceneRectOf(current), sceneRectOf(itunes),
+                             sceneRectOf(back), sceneRectOf(apply)};
+    };
+    const QList<QRectF> atCurrent = places();
+    QVERIFY(current->property("checked").toBool());
+    showCandidate(surface);
+    QTRY_VERIFY(itunes->property("checked").toBool());
+    window->update();
+    QVERIFY(frames.wait(5000));
+    QCOMPARE(places(), atCurrent);
+    QVERIFY(label->isVisible());
+}
+
+void AlbumArtSmokeTest::albumArtComparisonChoicesSpaceWithTheFont_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// The preview's two choices stand 16 px apart at the default font, and as
+// much further apart as the font is larger, as the rest of the footer's
+// spacing (a fixed 16 px crowded the 24 pt captions together).
+void AlbumArtSmokeTest::albumArtComparisonChoicesSpaceWithTheFont() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString coverPath = savedCover(dir, 300, 300);
+    QVERIFY(!coverPath.isEmpty());
+    QQmlApplicationEngine engine;
+    QString errorText;
+    QScopedPointer<QObject> root(
+        createThemedDetailsSurfaceWindow(engine, coverPath, kDetailsBreezeDark, false, &errorText));
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window != nullptr);
+    window->resize(1600, 1000);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto *surface = qvariant_cast<QQuickItem *>(root->property("surface"));
+    QVERIFY(surface != nullptr);
+    showComparison(surface);
+    QQuickItem *compare = itemNamed(surface, QStringLiteral("albumArtCompareSwitch"));
+    QQuickItem *current = itemNamed(surface, QStringLiteral("albumArtCompareCurrentChoice"));
+    QQuickItem *itunes = itemNamed(surface, QStringLiteral("albumArtCompareItunesChoice"));
+    QVERIFY(compare && current && itunes);
+    QTRY_VERIFY(compare->isVisible() && surface->property("infoReveal").toReal() == 1.0);
+    const qreal gap = pointSize > 10 ? std::round(16 * pointSize / 10) : 16.0;
+    QCOMPARE(compare->property("choiceGap").toReal(), gap);
+    // Side by side in a wide window, that far apart.
+    QTRY_VERIFY(compare->property("oneRow").toBool());
+    QCOMPARE(sceneRectOf(itunes).left() - sceneRectOf(current).right(), gap);
+    QCOMPARE(sceneRectOf(itunes).top(), sceneRectOf(current).top());
+}
+
 void AlbumArtSmokeTest::albumArtCompareChoicesAreDrawnInTheViewsColours_data() {
     QTest::addColumn<bool>("dark");
     QTest::addColumn<bool>("fullscreen");
@@ -5861,8 +6154,10 @@ void AlbumArtSmokeTest::albumArtWholeScreenDetailsFitTheirText_data() {
 // its text: its widest row on one line, and the path's longest folder whole
 // on a line, with the padding, up to two fifths of the screen (at 40
 // characters of the large text, 876 px of a 2000 px screen, it stood
-// empty beside a smaller art). At the default font, the least width and the
-// preview's buttons set it, as before.
+// empty beside a smaller art); but no wider than a square art at the
+// screen's height leaves, unless its text needs more with a file size's
+// exact count under its rounded size. At the default font, the least width
+// and the preview's buttons set it, as before.
 void AlbumArtSmokeTest::albumArtWholeScreenDetailsFitTheirText() {
     QFETCH(int, points);
     QFETCH(QString, folder);
@@ -5889,6 +6184,7 @@ void AlbumArtSmokeTest::albumArtWholeScreenDetailsFitTheirText() {
         {QStringLiteral("width"), 1200},
         {QStringLiteral("height"), 1200},
         {QStringLiteral("fileSizeText"), QStringLiteral("246 KiB (251,762 bytes)")},
+        {QStringLiteral("fileSizeBytes"), 251762},
         {QStringLiteral("format"), QStringLiteral("JPEG")},
     });
     QQuickItem *column = itemNamed(surface, QStringLiteral("albumArtInfoColumn"));
@@ -5917,7 +6213,10 @@ void AlbumArtSmokeTest::albumArtWholeScreenDetailsFitTheirText() {
     const QList<QQuickItem *> whole = visibleItemsNamed(column, QStringLiteral("albumArtInfoValue"));
     QCOMPARE(whole.size(), 4);
     for (QQuickItem *item : whole) {
-        widest = qMax(widest, sceneRectOf(item).left() - columnRect.left() + item->implicitWidth());
+        // On one line, whether the column breaks it or not.
+        const QString line = item->property("text").toString().replace(QLatin1Char('\n'), QLatin1Char(' '));
+        widest = qMax(widest, sceneRectOf(item).left() - columnRect.left()
+                                  + std::ceil(QFontMetricsF(item->property("font").value<QFont>()).horizontalAdvance(line)));
     }
     const QFontMetricsF pathMetrics(path->property("font").value<QFont>());
     qreal longestName = 0;
@@ -5931,17 +6230,40 @@ void AlbumArtSmokeTest::albumArtWholeScreenDetailsFitTheirText() {
         QVERIFY2(content < qMax(least, buttonsRow), qPrintable(at));
         QCOMPARE(column->width(), qMax(least, buttonsRow <= twoFifths ? buttonsRow : 0.0));
     } else {
-        // As wide as its text, up to two fifths of the screen (or the
-        // buttons side by side, where two fifths hold them).
+        // As wide as its text, up to the room beside the art, or what its
+        // text holds whole with the count broken (the size's widest part
+        // in place of its whole line), up to two fifths of the screen (or
+        // the buttons side by side, where two fifths hold them).
+        // The labels' column at its own width, the widest label's or its
+        // least, then the 12 px gap; at the narrower column it may take
+        // less, as a label then wraps.
+        const qreal besideArt = std::floor(surface->width() - surface->height() - 2 * 16 - 1);
+        qreal labels = surface->property("infoLabelColumnMinimum").toReal();
+        for (QQuickItem *label : visibleItemsNamed(column, QStringLiteral("albumArtInfoLabel"))) {
+            labels = qMax(labels, std::ceil(label->implicitWidth()));
+        }
+        qreal broken = padding + longestName;
+        for (QQuickItem *item : whole) {
+            const QString text = item->property("text").toString();
+            const QFontMetricsF metrics(item->property("font").value<QFont>());
+            qreal line = 0;
+            for (const QString &part : text.split(QLatin1Char('\n'))) {
+                line = qMax(line, metrics.horizontalAdvance(part));
+            }
+            broken = qMax(broken, padding + labels + 12 + std::ceil(line));
+        }
+        const qreal leastContent = std::ceil(broken - padding) + 2 * padding;
+        const qreal text = qMax(leastContent, qMin(content, besideArt));
         const qreal buttons = buttonsRow <= twoFifths ? buttonsRow : 0.0;
-        QVERIFY2(std::abs(column->width() - qMax(qMin(twoFifths, content), qMax(least, buttons))) <= 1.0,
-                 qPrintable(QStringLiteral("%1, its text %2 px, its buttons %3 px").arg(at).arg(content).arg(buttonsRow)));
+        QVERIFY2(std::abs(column->width() - qMax(qMin(twoFifths, text), qMax(least, buttons))) <= 1.0,
+                 qPrintable(QStringLiteral("%1, its text %2 px (%3 px broken), its buttons %4 px")
+                                .arg(at).arg(content).arg(leastContent).arg(buttonsRow)));
         QVERIFY2(column->width() < 876.0, qPrintable(at));
     }
     // Every value on one line where the column holds it, and the path never
     // cut short.
     for (QQuickItem *value : visibleItemsNamed(column, QStringLiteral("albumArtInfoValue"))) {
-        if (content <= twoFifths) {
+        if (content <= column->width() + 1) {
             QVERIFY2(value->property("lineCount").toInt() == 1,
                      qPrintable(QStringLiteral("%1: \"%2\" on %3 lines").arg(at, value->property("text").toString())
                                     .arg(value->property("lineCount").toInt())));

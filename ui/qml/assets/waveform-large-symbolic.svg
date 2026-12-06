@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Waveform glyph for 22 px and larger, such as a viewer's title strip: the 16 px glyph
+     (waveform-symbolic.svg) as it is, 3 px in from each edge of a 22 px square, so its ink is
+     14 px of the 22, as its Spectrogram partner's (spectrogram-large-symbolic.svg). Each 2 px
+     stroke fills two whole columns at 22 px. A one-colour mask, drawn in the plot's text colour. -->
+<svg width="22" height="22" viewBox="0 0 22 22" xmlns="http://www.w3.org/2000/svg">
+<path fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" d="M5 10V12"/>
+<path fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" d="M8 7V15"/>
+<path fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" d="M11 5V17"/>
+<path fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" d="M14 7V15"/>
+<path fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" d="M17 10V12"/>
+</svg>

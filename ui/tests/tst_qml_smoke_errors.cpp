@@ -1448,7 +1448,10 @@ ApplicationWindow {
     QCOMPARE(sceneRectOf(glyph).left() - sceneRectOf(issues).left(),
              (close->height() - glyph->width()) / 2);
     QCOMPARE(sceneRectOf(caption).left() - sceneRectOf(glyph).right(), 6.0);
-    QVERIFY(sceneRectOf(caption).right() <= sceneRectOf(issues).right() - 8.0);
+    // Its text ends as far in as its glyph starts.
+    const qreal glyphInset = sceneRectOf(glyph).left() - sceneRectOf(issues).left();
+    QVERIFY(sceneRectOf(caption).right() <= sceneRectOf(issues).right() - glyphInset + 0.5);
+    QVERIFY(sceneRectOf(caption).right() > sceneRectOf(issues).right() - glyphInset - 1);
     QVERIFY(std::abs(sceneRectOf(caption).center().y() - sceneRectOf(issues).center().y()) <= 0.5);
     QCOMPARE(caption->property("color").value<QColor>(), issues->property("baseTextColor").value<QColor>());
     // Nothing between it and Close: its divider sets Close off.
@@ -1456,6 +1459,14 @@ ApplicationWindow {
     QCOMPARE(sceneRectOf(divider).left() - sceneRectOf(issues).right(), 6.0);
     QCOMPARE(divider->width(), 1.0);
     QCOMPARE(sceneRectOf(close).left() - sceneRectOf(divider).right(), 6.0);
+    // So the divider stands midway between the count's text and Close's
+    // glyph (it stood 14 px from the text and 10 px from the glyph).
+    QQuickItem *closeGlyph = itemNamed(close, QStringLiteral("viewerToolButtonIcon"));
+    QVERIFY(closeGlyph != nullptr);
+    const qreal fromText = sceneRectOf(divider).left() - sceneRectOf(caption).right();
+    const qreal toGlyph = sceneRectOf(closeGlyph).left() - sceneRectOf(divider).right();
+    QVERIFY2(std::abs(fromText - toGlyph) <= 1.0,
+             qPrintable(QStringLiteral("%1 px from the text, %2 px to Close's glyph").arg(fromText).arg(toGlyph)));
     QCOMPARE(controls->implicitWidth(), sceneRectOf(close).right() - sceneRectOf(controls).left());
     QVERIFY(!itemNamed(controls, QStringLiteral("viewerControlsCloseDivider"))->isVisible());
     // The viewer's own button after the divider, then Close, which it

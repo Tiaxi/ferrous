@@ -142,10 +142,15 @@ Item {
     // with the default font; otherwise the design's small tool button, or
     // in a viewer over the whole screen the title strip's (ViewerStrip's
     // buttonSize, 30 px), so the heads' plates are as tall as the corner's
-    // plate opposite them (at 24 px they stood 6 px shorter, at one y).
+    // plate opposite them (at 24 px they stood 6 px shorter, at one y). As
+    // the strip's, they grow with the font only until they are as tall as
+    // its title's line (grown with the font alone, at 24 pt they were 61 px
+    // beside the strip's 52 px, in plates 69 px tall).
     readonly property real buttonSize: root.compact
         ? Math.max(16, Math.ceil(labelMetrics.height) + Math.round(root.uiPalette.fontScale)) + 4
-        : root.textScale > 1 ? root.uiPalette.scaledSize(Kirigami.Units.iconSizes.smallMedium) + 8
+        : root.textScale > 1 ? Math.max(Kirigami.Units.iconSizes.smallMedium,
+              Math.min(root.uiPalette.scaledSize(Kirigami.Units.iconSizes.smallMedium),
+                       Math.ceil(stripTitleMetrics.height) - 8)) + 8
         : root.uiPalette.toolButtonSize
     readonly property real glyphPointSize: (root.compact
         ? root.uiPalette.compactPointSize
@@ -181,13 +186,25 @@ Item {
     width: implicitWidth
     height: implicitHeight
 
+    // Where the label stays as a viewer's controls fade, the fade is in two
+    // parts, so Mute and Solo are never bare on the plot: they fade over its
+    // first half on the whole plate, and the backing goes back to the chip
+    // over its second, once they are gone; coming back, the backing grows
+    // first and they fade in on it. (On one level, the backing passed S
+    // while S was still a third there, and S stood on the plot for some
+    // 80 ms.) Where the label fades with the controls, the plate and its
+    // buttons fade as one at the plate's size.
+    readonly property real buttonsFadeLevel: root.labelFadesWithControls ? root.controlsLevel
+        : Math.max(0, Math.min(1, 2 * root.controlsLevel - 1))
+    readonly property real backingFadeLevel: root.labelFadesWithControls ? root.controlsLevel
+        : Math.min(1, 2 * root.controlsLevel)
     // How far the backing has grown from the chip's place to the plate's:
     // with the plate's reveal, and where the label stays as the plate fades
-    // with a viewer's controls, with that fade too, so that it goes back to
-    // the chip. Where the label fades with the controls as the plate does,
-    // the backing fades with them at the plate's size instead.
+    // with a viewer's controls, with that fade's second part too, so that it
+    // goes back to the chip. Where the label fades with the controls as the
+    // plate does, the backing fades with them at the plate's size instead.
     readonly property real plateProgress: !buttons.visible ? 0
-        : root.labelFadesWithControls ? buttons.revealLevel : buttons.opacity
+        : root.labelFadesWithControls ? buttons.revealLevel : buttons.revealLevel * root.backingFadeLevel
     readonly property real backingOpacity: root.shownFillLevel
         * (labelPlate.opacity + ((root.labelFadesWithControls ? buttons.fadeLevel : 1) - labelPlate.opacity)
            * root.plateProgress)
@@ -230,6 +247,15 @@ Item {
         font.weight: Font.DemiBold
     }
 
+    // The title strip's title's line, on the same type scale, which caps
+    // the buttons over the whole screen as it caps the strip's.
+    FontMetrics {
+        id: stripTitleMetrics
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.basePointSize * root.textScale
+        font.weight: Font.DemiBold
+    }
+
     Components.PlotPlate {
         id: labelPlate
         objectName: "plotLaneLabel"
@@ -263,7 +289,7 @@ Item {
         uiPalette: root.uiPalette
         visible: root.buttonsVisibility !== 0 && (root.controlsShown || root.controlsLevel > 0)
         revealed: root.buttonsRevealed
-        fadeLevel: root.controlsLevel
+        fadeLevel: root.buttonsFadeLevel
         // On the head's backing, with no fill or edge of its own.
         bare: true
         Accessible.name: I18n.i18nc("@label %1 is a channel", "Channel %1", root.label)
