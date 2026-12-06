@@ -965,6 +965,19 @@ Components.DialogWindow {
                 Layout.fillWidth: true
                 spacing: 2
 
+                // The thumbnail's role, small and secondary above its
+                // title: unlabelled, the image could be read as the art
+                // being replaced rather than the art Replace puts in.
+                Label {
+                    objectName: "replaceCoverChosenRole"
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: I18n.i18nc("@label the image below replaces the current album art", "New album art")
+                    font.pointSize: root.uiPalette.smallPointSize
+                    color: root.uiPalette.textSecondary
+                    wrapMode: Text.Wrap
+                }
+
                 Label {
                     objectName: "replaceCoverChosenTitle"
                     Layout.fillWidth: true
