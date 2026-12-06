@@ -1339,8 +1339,8 @@ private slots:
     void libraryTreeChevronsGrowWithALargeFont();
     void libraryThumbnailsFollowTheFont_data();
     void libraryThumbnailsFollowTheFont();
-    void libraryChevronsKeepBreezesStroke_data();
-    void libraryChevronsKeepBreezesStroke();
+    void libraryChevronsGrowWithTheFont_data();
+    void libraryChevronsGrowWithTheFont();
     void libraryTreeMarksThePlayingTrackAndItsCollapsedAncestors();
     void collapsedRowNameElidesBeforeTheYear();
     void libraryRowShowsItsCutTitleWholeInItsToolTip();
@@ -6817,7 +6817,7 @@ void UiMainWindowTest::libraryTreeChevronsGrowWithALargeFont() {
     // 2.4 times the default font's: 38 and 29 px.
     const qreal chevronSize = scaledSize(window, 16);
     QCOMPARE(chevronSize, std::round(16 * 2.4));
-    QCOMPARE(artistChevron->size(), QSizeF(22, 22));
+    QCOMPARE(artistChevron->size(), QSizeF(chevronSize, chevronSize));
     QCOMPARE(albumChevron->x() - artistChevron->x(), chevronSize);
     QTRY_VERIFY(state->isVisible());
     QCOMPARE(state->size(), QSizeF(scaledSize(window, 12), scaledSize(window, 12)));
@@ -6904,20 +6904,27 @@ void UiMainWindowTest::libraryThumbnailsFollowTheFont() {
     QCOMPARE(mark->property("smooth").toBool(), size != 20.0);
 }
 
-void UiMainWindowTest::libraryChevronsKeepBreezesStroke_data() {
+void UiMainWindowTest::libraryChevronsGrowWithTheFont_data() {
     QTest::addColumn<qreal>("points");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("14 pt") << 14.0;
-    QTest::newRow("24 pt") << 24.0;
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("10 pt") << 10.0 << false;
+    QTest::newRow("14 pt") << 14.0 << false;
+    QTest::newRow("24 pt") << 24.0 << false;
+    QTest::newRow("24 pt, dark") << 24.0 << true;
 }
 
-// The tree's chevrons are Breeze's arrows at one of Breeze's sizes, at most
-// its 22 px one, centred in their column, which grows with the font as the
-// indent step: Breeze draws its arrows in a 1 px stroke at every size, and
-// the 32 px arrow a 24 pt font rounded to was a wide hairline V beside text
-// of a heavier stroke. The default font's 16 px chevron is as it was.
-void UiMainWindowTest::libraryChevronsKeepBreezesStroke() {
+// The tree's chevrons fill their column, which grows with the font as the
+// indent step. At the default font each is Breeze's 16 px arrow, as it was;
+// at a larger one, the same arrow drawn at the column's size, with a stroke
+// that grows with the font as the text's does, so the chevron and its gap to
+// the name keep the default font's proportions: Breeze draws its arrows in a
+// 1 px stroke at every size, and capped at its 22 px arrow the 24 pt
+// chevron was a small, light hairline 34 px from the name, against 10 px at
+// the default font.
+void UiMainWindowTest::libraryChevronsGrowWithTheFont() {
     QFETCH(qreal, points);
+    QFETCH(bool, dark);
+    const auto restorePalette = useDarkPalette(dark);
     const ScopedApplicationFont font(points);
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
@@ -6928,49 +6935,89 @@ void UiMainWindowTest::libraryChevronsKeepBreezesStroke() {
     QTRY_VERIFY((artist = libraryRow(window, QStringLiteral("artist"))) != nullptr
                 && (album = libraryRow(window, QStringLiteral("album"))) != nullptr);
     const qreal column = scaledSize(window, 16);
-    const qreal glyph = std::min<qreal>(column, 22);
-    if (points == 24.0) QCOMPARE(glyph, 22.0);
+    const qreal unit = column / 16;
+    const bool drawn = points > 10.0;
+    const int stroke = std::max(1, int(std::lround(points / 10)));
     for (QQuickItem *row : {artist, album}) {
         QQuickItem *chevron = itemNamed(row, QStringLiteral("libraryRowChevron"));
-        QVERIFY(shown(chevron));
-        QCOMPARE(chevron->width(), glyph);
-        QCOMPARE(chevron->height(), glyph);
-        // A size Breeze draws, at that size.
-        QVERIFY(chevron->property("roundToIconSize").toBool());
-        const qreal columnX = row->property("chevronX").toReal();
-        QCOMPARE(xIn(row, "libraryRowChevron"), columnX + std::round((column - glyph) / 2));
-        QVERIFY(std::abs(chevron->mapToItem(row, QPointF(0, glyph / 2)).y() - row->height() / 2) <= 0.5);
-        if (points <= 10.0) QCOMPARE(xIn(row, "libraryRowChevron"), columnX);
+        QQuickItem *icon = itemNamed(row, QStringLiteral("libraryRowChevronIcon"));
+        QQuickItem *shape = itemNamed(row, QStringLiteral("libraryRowChevronDrawn"));
+        QVERIFY(shown(chevron) && icon && shape);
+        QCOMPARE(chevron->size(), QSizeF(column, column));
+        QCOMPARE(icon->isVisible(), !drawn);
+        QCOMPARE(shape->isVisible(), drawn);
+        // At the default font, Breeze's own arrow at its own size.
+        if (!drawn) {
+            QVERIFY(icon->property("roundToIconSize").toBool());
+            QCOMPARE(icon->property("source").toString(), QStringLiteral("arrow-down"));
+        }
+        // Expanded, it points down, as Breeze's arrow-down.
+        QCOMPARE(shape->rotation(), 90.0);
+        QCOMPARE(xIn(row, "libraryRowChevron"), row->property("chevronX").toReal());
+        QVERIFY(std::abs(chevron->mapToItem(row, QPointF(0, column / 2)).y() - row->height() / 2) <= 0.5);
     }
     // The indent step is still the column.
     QCOMPARE(album->property("chevronX").toReal() - artist->property("chevronX").toReal(), column);
 
-    // As drawn: the arrow's ink no wider than Breeze's 22 px drawing. (For
-    // a pointer user with tracks in the queue, so the first row carries no
-    // keyboard ring, whose edge runs through the chevron's column; with the
-    // queue empty, the row Enter plays is ringed.)
+    // As drawn, collapsed, pointing right: as tall as Breeze's arrow at
+    // the column's size, with as much ink, for the stroke's width, and as
+    // far from the name, in the column's sixteenths, as at the default
+    // font. (For a pointer user with tracks in the queue, so the first row
+    // carries no keyboard ring, whose edge runs through the chevron's
+    // column; with the queue empty, the row Enter plays is ringed.)
     usePointer();
     setQueue(bridgeOf(window), sampleQueueRows(1));
-    const auto inkWidth = [&]() {
+    showTree(fixture.libraryModel, {});
+    QTRY_VERIFY((artist = libraryRow(window, QStringLiteral("artist"))) != nullptr
+                && itemNamed(artist, QStringLiteral("libraryRowChevron"))->property("source").toString()
+                    == QStringLiteral("arrow-right"));
+    QCOMPARE(itemNamed(artist, QStringLiteral("libraryRowChevronDrawn"))->rotation(), 0.0);
+    const QColor ink(colorOf(itemNamed(artist, QStringLiteral("libraryRowChevron"))));
+    struct Ink {
+        QRectF box;
+        qreal coverage = 0;
+    };
+    const auto measure = [&]() {
         const QImage image = window->grabWindow();
         const qreal scale = qreal(image.width()) / window->width();
         const QRectF box = sceneRect(artist);
         const qreal columnLeft = artist->mapToScene(QPointF(artist->property("chevronX").toReal(), 0)).x();
         const QColor background = image.pixelColor(QPointF((box.right() - 30) * scale, (box.top() + 2) * scale).toPoint());
+        const qreal full = std::max(1, channelDistance(ink, background));
+        Ink seen;
         int left = image.width();
         int right = -1;
+        int top = image.height();
+        int bottom = -1;
         for (int y = qFloor(box.top() * scale); y < qFloor(box.bottom() * scale); ++y) {
             for (int x = qFloor(columnLeft * scale); x < qFloor((columnLeft + column) * scale); ++x) {
-                if (channelDistance(image.pixelColor(x, y), background) > 40) {
+                const int distance = channelDistance(image.pixelColor(x, y), background);
+                seen.coverage += std::min<qreal>(1, distance / full) / (scale * scale);
+                if (distance > 40) {
                     left = std::min(left, x);
                     right = std::max(right, x);
+                    top = std::min(top, y);
+                    bottom = std::max(bottom, y);
                 }
             }
         }
-        return right < left ? 0.0 : (right - left + 1) / scale;
+        if (right >= left) {
+            seen.box = QRectF(left / scale, top / scale, (right - left + 1) / scale, (bottom - top + 1) / scale);
+        }
+        return seen;
     };
-    QTRY_VERIFY(inkWidth() > 0);
-    QVERIFY2(inkWidth() <= glyph, qPrintable(QStringLiteral("%1 px of ink").arg(inkWidth())));
+    QTRY_VERIFY(!measure().box.isEmpty());
+    const Ink seen = measure();
+    QQuickItem *title = itemNamed(artist, QStringLiteral("libraryRowTitle"));
+    const qreal gap = sceneRect(title).left() - seen.box.right();
+    const QString what = QStringLiteral("ink %1 × %2 px, coverage %3 px², %4 px from the name")
+        .arg(seen.box.width()).arg(seen.box.height()).arg(seen.coverage).arg(gap);
+    // Breeze's arrow: 12 of 16 tall, its two strokes 8 of 16 long each.
+    QVERIFY2(std::abs(seen.box.height() - 12 * unit) <= stroke + 1, qPrintable(what));
+    QVERIFY2(seen.coverage >= 0.6 * stroke * 16 * unit, qPrintable(what));
+    QVERIFY2(seen.coverage <= 1.5 * stroke * 16 * unit, qPrintable(what));
+    // About 10 px from the name at the default font, and so in proportion.
+    QVERIFY2(std::abs(gap / unit - 10.3) <= 1.0, qPrintable(what));
 }
 
 void UiMainWindowTest::libraryTreeMarksThePlayingTrackAndItsCollapsedAncestors() {
