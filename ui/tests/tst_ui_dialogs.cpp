@@ -887,6 +887,8 @@ private slots:
     void editTagsDownBarStartsUnderTheHeader_data();
     void editTagsDownBarStartsUnderTheHeader();
     void editTagsRowsLeaveTheDownBarItsLane();
+    void editTagsSelectedRowsKeepTheirBoundaries_data();
+    void editTagsSelectedRowsKeepTheirBoundaries();
     void editTagsKeysShowTheLastRowWhole_data();
     void editTagsKeysShowTheLastRowWhole();
     void editTagsSetsChangedValuesInDemiBold_data();
@@ -9644,6 +9646,162 @@ void UiDialogsTest::editTagsRowsLeaveTheDownBarItsLane() {
     for (QQuickItem *cell : edgeCells) {
         QVERIFY2(sceneRect(cell).right() - cell->property("rightPadding").toReal() <= barLeft + 0.5,
                  qPrintable(describeItem(cell)));
+    }
+    QVERIFY(closeTagEditor(main));
+}
+
+void UiDialogsTest::editTagsSelectedRowsKeepTheirBoundaries_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<int>("width");
+    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
+    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
+    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
+}
+
+// A selected row under another selected row has a 1 px rule across its
+// top, inset 8 px from the row's ends, in its pinned cells as in the cells
+// that scroll: with wrapped titles, a run of selected rows had no gap of
+// text between them and read as one slab. A row alone in the selection,
+// the first of a run and rows not selected have none, so the table at rest
+// is as it was, and the current row's ring is the boundary beside it.
+void UiDialogsTest::editTagsSelectedRowsKeepTheirBoundaries() {
+    QFETCH(qreal, pointSize);
+    QFETCH(int, width);
+    const ScopedNotoSans font(pointSize);
+    DialogsWindow main(width, 1000);
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch());
+    QVERIFY(tags != nullptr);
+    tags->resize(width, tags->height());
+    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
+    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
+    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
+    QVERIFY(table != nullptr && dialog != nullptr);
+    for (int i = 0; i < retitledBatch().size(); ++i) {
+        main.editor.setCell(i, QStringLiteral("title"), retitledBatch().at(i).second);
+    }
+    main.editor.notifyRowMutation();
+    const qreal rowHeight = dialog->property("tableRowHeight").toReal();
+    const bool pins = dialog->property("pinsColumns").toBool();
+    const auto rows = [&]() {
+        QList<QQuickItem *> shown;
+        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
+            if (row->isVisible() && sceneRect(row).intersects(sceneRect(table))) {
+                shown.push_back(row);
+            }
+        }
+        return shown;
+    };
+    const auto ruleOf = [](QQuickItem *row, const QString &background) -> QQuickItem * {
+        QQuickItem *under = itemNamed(row, background);
+        return under == nullptr ? nullptr : itemNamed(under, QStringLiteral("rowBackgroundSelectionRule"));
+    };
+    // Each row in view has a rule where it and the row above it are both
+    // selected, and neither is the current row of a focused table; then
+    // in the image, at the rule's place, its colour, in the pinned cells
+    // and in those that scroll.
+    int ruled = 0;
+    int ruledWrapped = 0;
+    const auto check = [&](const QSet<int> &selected, const QString &when) {
+        ruled = 0;
+        ruledWrapped = 0;
+        QTRY_VERIFY(!layoutPendingUnder(table));
+        const QImage shown = tags->grabWindow().convertToFormat(QImage::Format_RGB32);
+        const qreal scale = shown.devicePixelRatio();
+        const int current = table->hasActiveFocus() ? table->property("currentIndex").toInt() : -1;
+        for (QQuickItem *row : rows()) {
+            const int index = row->property("index").toInt();
+            const QString where = when + QStringLiteral(", row %1").arg(index);
+            const bool expected = selected.contains(index) && selected.contains(index - 1) && current != index
+                && current != index - 1;
+            const QRectF at = sceneRect(row);
+            QQuickItem *rule = ruleOf(row, QStringLiteral("tagEditorRowBackground"));
+            QVERIFY2(rule != nullptr, qPrintable(where));
+            QCOMPARE(rule->isVisible(), expected);
+            QQuickItem *pinnedRule = ruleOf(row, QStringLiteral("tagEditorPinnedRowBackground"));
+            QVERIFY2(pinnedRule != nullptr, qPrintable(where));
+            QCOMPARE(pinnedRule->isVisible(), expected && pins);
+            if (!expected || at.top() < sceneRect(table).top() + rowHeight) {
+                continue;
+            }
+            ++ruled;
+            if (row->height() > rowHeight) {
+                ++ruledWrapped;
+            }
+            const QRectF line = sceneRect(rule);
+            QCOMPARE(line.top(), at.top());
+            QCOMPARE(line.height(), 1.0);
+            QQuickItem *background = itemNamed(row, QStringLiteral("tagEditorRowBackground"));
+            QCOMPARE(line.left(), sceneRect(background).left() + 8.0);
+            QCOMPARE(line.right(), sceneRect(background).right() - 8.0);
+            const QColor color = rule->property("color").value<QColor>();
+            const QColor tint = itemNamed(background, QStringLiteral("rowBackgroundTint"))->property("color").value<QColor>();
+            const auto pixel = [&](qreal x, qreal y) { return QColor(shown.pixel(QPoint(int(x * scale), int(y * scale)))); };
+            // Past the pinned cells, where the cells scroll, and under them.
+            // Short of the down bar, which lies over the rows' right end.
+            auto *down = qvariant_cast<QQuickItem *>(evaluate(table, QStringLiteral("ScrollBar.vertical")));
+            const qreal right = std::min({sceneRect(table).right(), line.right(),
+                                          down != nullptr && down->isVisible() ? sceneRect(down).left() : line.right()});
+            QList<qreal> xs{right - 4.0};
+            if (pins) {
+                QCOMPARE(sceneRect(pinnedRule).left(), at.left() + table->property("contentX").toReal() + 8.0);
+                xs.push_back(sceneRect(table).left() + 12.0);
+            }
+            for (const qreal x : xs) {
+                QVERIFY2(channelDistance(pixel(x, line.top()), color) <= 2,
+                         qPrintable(where + QStringLiteral(" at x %1: %2, not the rule's %3")
+                                        .arg(x).arg(hex(pixel(x, line.top())), hex(color))));
+                QVERIFY2(channelDistance(pixel(x, line.top() + 1), tint) <= 2,
+                         qPrintable(where + QStringLiteral(" at x %1 under the rule: %2, not the tint's %3")
+                                        .arg(x).arg(hex(pixel(x, line.top() + 1)), hex(tint))));
+            }
+        }
+    };
+
+    main.editor.selectAllRows();
+    QSet<int> all;
+    for (int i = 0; i < retitledBatch().size(); ++i) {
+        all.insert(i);
+    }
+    check(all, QStringLiteral("all selected"));
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QVERIFY2(ruled >= 2, qPrintable(QString::number(ruled)));
+    // A wrapped row keeps its rule at its top.
+    QVERIFY2(ruledWrapped >= 1, qPrintable(QString::number(ruledWrapped)));
+    // Scrolled sideways, the pinned cells keep it over those that scroll
+    // under them.
+    if (pins && dialog->property("tableScrolls").toBool()) {
+        table->setProperty("contentX", table->property("contentWidth").toReal() - table->width());
+        QVERIFY(table->property("contentX").toReal() > 0);
+        check(all, QStringLiteral("all selected, scrolled sideways"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        table->setProperty("contentX", 0);
+    }
+
+    // A row alone, and a run broken by a row not selected.
+    main.editor.setSelectedRows({2});
+    check({2}, QStringLiteral("one selected"));
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    main.editor.setSelectedRows({0, 1, 3});
+    check({0, 1, 3}, QStringLiteral("a run and a row"));
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    // The current row of a focused table has its ring, and the row under
+    // it no rule beside the ring.
+    main.editor.setSelectedRows({0, 1, 2, 3});
+    table->forceActiveFocus();
+    table->setProperty("currentIndex", 1);
+    QTRY_VERIFY(table->hasActiveFocus());
+    check({0, 1, 2, 3}, QStringLiteral("row 1 current"));
+    if (QTest::currentTestFailed()) {
+        return;
     }
     QVERIFY(closeTagEditor(main));
 }

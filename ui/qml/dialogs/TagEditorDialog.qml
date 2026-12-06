@@ -947,6 +947,18 @@ Components.DialogWindow {
         }
     }
 
+    // The selected rows, as a row's keys, which a row reads to know
+    // whether the row above it is selected too.
+    property var selectedRowSet: ({})
+    function refreshSelectedRowSet() {
+        const rows = root.tagEditorApi ? root.tagEditorApi.selectedRows() : []
+        const set = {}
+        for (let i = 0; i < rows.length; ++i) {
+            set[Number(rows[i])] = true
+        }
+        root.selectedRowSet = set
+    }
+
     function initializeSelection() {
         if (root.totalRows > 0 && root.selectedCount === 0) {
             root.selectOnlyRow(0)
@@ -1010,6 +1022,7 @@ Components.DialogWindow {
 
         function onSelectionChanged() {
             root.followSelection()
+            root.refreshSelectedRowSet()
         }
 
         // It shows once the files' tags have loaded (contentReady), and
@@ -1905,6 +1918,14 @@ Components.DialogWindow {
                     required property var extraValues
                     required property var changedFields
                     readonly property bool current: ListView.isCurrentItem && tagEditorTable.activeFocus
+                    // A selected row under another is set apart from it by
+                    // a rule across its top, in the pinned cells too: with
+                    // a wrapped title, a run of selected rows had no gap
+                    // between them and read as one. The current row's ring
+                    // is the boundary next to it.
+                    readonly property bool followsASelectedRow: tableRow.selected
+                        && root.selectedRowSet[tableRow.index - 1] === true
+                        && !(tagEditorTable.activeFocus && tagEditorTable.currentIndex === tableRow.index - 1)
                     // Unsaved edits, typed text included.
                     readonly property bool marked: tableRow.dirty || root.pendingEditRows[tableRow.index] === true
 
@@ -1947,6 +1968,7 @@ Components.DialogWindow {
                         selected: tableRow.selected
                         active: tagEditorTable.activeFocus
                         focused: tableRow.current
+                        selectionRule: tableRow.followsASelectedRow
                     }
 
                     // The row is under the pointer wherever the pointer is
@@ -2083,12 +2105,14 @@ Components.DialogWindow {
                                         height: parent.height
 
                                         Components.RowBackground {
+                                            objectName: "tagEditorPinnedRowBackground"
                                             uiPalette: root.uiPalette
                                             opaque: true
                                             hovered: rowHover.hovered
                                             selected: tableRow.selected
                                             active: tagEditorTable.activeFocus
                                             focused: tableRow.current
+                                            selectionRule: tableRow.followsASelectedRow
                                         }
                                     }
 

@@ -39,6 +39,13 @@ import "../logic/ColorUtils.js" as ColorUtils
 //   1 px rule in the hairline colour across the row's top, inside the row
 //   and as wide as its states, under them: the hover tints it, the
 //   selection covers it and the ring runs over it.
+//
+// - selectionRule (Edit Tags', on a selected row under another): a 1 px
+//   line across the row's top, inset selectionRuleInset at each end, in
+//   the tint mixed halfway toward the view, over the tint, so that two
+//   selected rows read as two where a wrapped title leaves no gap of text
+//   between them (a run of selected rows was one slab). The current row's
+//   ring is its boundary instead.
 Item {
     id: root
 
@@ -58,6 +65,8 @@ Item {
     property bool selectedHover: false
     property bool pressed: false
     property bool topRule: false
+    property bool selectionRule: false
+    property real selectionRuleInset: Kirigami.Units.largeSpacing
     // Whether the hover tint shows, while it fades out too: what the row's
     // text stands on, which a mark readable only off the hover would fall
     // short on until the fade ends.
@@ -121,5 +130,14 @@ Item {
         border.width: root.focused ? 1 : 0
         border.color: root.uiPalette.focusRing
         visible: root.selected || root.focused
+    }
+
+    Rectangle {
+        objectName: "rowBackgroundSelectionRule"
+        x: root.selectionRuleInset
+        width: parent.width - 2 * root.selectionRuleInset
+        height: 1
+        color: ColorUtils.mixColor(root.tintColor, root.uiPalette.view, 0.5)
+        visible: root.selectionRule && root.selected && !root.focused
     }
 }
