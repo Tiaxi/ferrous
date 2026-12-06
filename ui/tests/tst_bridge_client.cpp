@@ -10526,6 +10526,9 @@ void BridgeClientTest::mprisExportsNoArtOfTheTrackBeforeAfterTheRowEndsTheHold()
     QCOMPARE(client.currentTrackTextPath(), pathB);
     QCOMPARE(client.currentTrackCoverPath(), artOf(QStringLiteral("A")));
     QCOMPARE(client.currentTrackCoverTrackPath(), pathA);
+    // As the interface reads them, for the cover's accessible name.
+    QCOMPARE(client.property("currentTrackTextPath").toString(), pathB);
+    QCOMPARE(client.property("currentTrackCoverTrackPath").toString(), pathA);
     emit client.trackIdentityChanged();
     emit client.trackMetadataChanged();
     QVariantMap meta = controller.metadata();

@@ -272,6 +272,9 @@ ApplicationWindow {
         property string currentTrackPath: ""
         property real currentPlaySerial: 0
         property string currentTrackCoverPath: ""
+        // The tracks the text and the cover are of, as BridgeClient tells them.
+        property string currentTrackTextPath: ""
+        property string currentTrackCoverTrackPath: ""
         property string currentTrackTitle: ""
         property string currentTrackArtist: ""
         property string currentTrackAlbum: ""

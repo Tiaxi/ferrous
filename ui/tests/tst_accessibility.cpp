@@ -386,6 +386,9 @@ void AccessibilityTest::albumArtSaysWhatItsFocusStopDoes() {
     QVERIFY(iface != nullptr);
     QCOMPARE(iface->role(), QAccessible::ButtonMenu);
     QCOMPARE(iface->text(QAccessible::Name), QStringLiteral("No album art"));
+    // With the album, once the track has one: whose art it is.
+    QVERIFY(bridge->setProperty("currentTrackAlbum", QStringLiteral(" Low Tide ")));
+    QTRY_COMPARE(iface->text(QAccessible::Name), QStringLiteral("No album art for Low Tide"));
     QCOMPARE(iface->text(QAccessible::Description),
              QStringLiteral("Opens a menu of album art actions. Press Menu or Shift+F10 to open it."));
     QVERIFY(iface->state().focusable);
@@ -423,7 +426,23 @@ void AccessibilityTest::albumArtSaysWhatItsFocusStopDoes() {
     QVERIFY(cover.save(coverPath));
     QVERIFY(bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(coverPath).toString()));
     QTRY_COMPARE(iface->role(), QAccessible::Button);
-    QCOMPARE(iface->text(QAccessible::Name), QStringLiteral("Album art"));
+    QCOMPARE(iface->text(QAccessible::Name), QStringLiteral("Album art of Low Tide"));
+    QVERIFY(bridge->setProperty("currentTrackAlbum", QString()));
+    QTRY_COMPARE(iface->text(QAccessible::Name), QStringLiteral("Album art"));
+    QVERIFY(bridge->setProperty("currentTrackAlbum", QStringLiteral("Low Tide")));
+    QTRY_COMPARE(iface->text(QAccessible::Name), QStringLiteral("Album art of Low Tide"));
+    // Through a track change the bridge keeps the cover of the track before
+    // under the next one's text: the name leaves the next album out, which
+    // the picture is not of, until the cover is the track's own.
+    QVERIFY(bridge->setProperty("currentTrackCoverTrackPath", QStringLiteral("/fixture/track.flac")));
+    QVERIFY(bridge->setProperty("currentTrackTextPath", QStringLiteral("/fixture/next.flac")));
+    QVERIFY(bridge->setProperty("currentTrackAlbum", QStringLiteral("High Water")));
+    QTRY_COMPARE(iface->text(QAccessible::Name), QStringLiteral("Album art"));
+    QVERIFY(bridge->setProperty("currentTrackCoverTrackPath", QStringLiteral("/fixture/next.flac")));
+    QTRY_COMPARE(iface->text(QAccessible::Name), QStringLiteral("Album art of High Water"));
+    QVERIFY(bridge->setProperty("currentTrackTextPath", QStringLiteral("/fixture/track.flac")));
+    QVERIFY(bridge->setProperty("currentTrackCoverTrackPath", QStringLiteral("/fixture/track.flac")));
+    QVERIFY(bridge->setProperty("currentTrackAlbum", QStringLiteral("Low Tide")));
     QCOMPARE(iface->text(QAccessible::Description),
              QStringLiteral("Opens the album art viewer. Press Menu or Shift+F10 for more actions."));
     actions = iface->actionInterface();

@@ -97,6 +97,11 @@ class BridgeClient : public QObject {
     // pause or a queue edit that keeps the playing track leaves it.
     Q_PROPERTY(double currentPlaySerial READ currentPlaySerial NOTIFY trackIdentityChanged)
     Q_PROPERTY(QString currentTrackCoverPath READ currentTrackCoverPath NOTIFY trackMetadataChanged)
+    // The tracks the text and the cover are of (see their accessors): through
+    // a track change they differ, and the cover's accessible name then leaves
+    // the album out, which is the next track's.
+    Q_PROPERTY(QString currentTrackTextPath READ currentTrackTextPath NOTIFY trackMetadataChanged)
+    Q_PROPERTY(QString currentTrackCoverTrackPath READ currentTrackCoverTrackPath NOTIFY trackMetadataChanged)
     // Whether the cover is a folder image under a name that holds a cover,
     // such as cover.jpg, by the backend's rule: applying artwork overwrites
     // it, and adds a cover file beside another folder image. False also for

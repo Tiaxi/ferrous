@@ -100,6 +100,19 @@ Rectangle {
     // The cover it shows: the playing track's, unless the now-playing
     // panel shows another, as the one before while it shrinks away.
     property string coverPath: root.uiBridge.currentTrackCoverPath
+    // The track's album, which the cover's accessible name says: of a cover,
+    // only while the cover is of the track the text is of. Through a track
+    // change the bridge keeps the cover of the track before under the next
+    // one's text until the next one's own is known, and "Album art of" the
+    // next album named the picture before. A bridge that tells neither
+    // track has one track's text and cover.
+    readonly property string albumTitle: {
+        const album = (root.uiBridge.currentTrackAlbum || "").trim()
+        const textTrack = root.uiBridge.currentTrackTextPath
+        const coverTrack = root.uiBridge.currentTrackCoverTrackPath
+        return !root.hasCover || textTrack === undefined || coverTrack === undefined || textTrack === coverTrack
+            ? album : ""
+    }
     readonly property bool hasCover: !root.idle && root.coverPath.length > 0
     // Hovered by the pointer.
     readonly property bool hovered: tileMouseArea.containsMouse
@@ -376,9 +389,15 @@ Rectangle {
         enabled: !root.idle
         activeFocusOnTab: true
         Accessible.role: root.hasCover ? Accessible.Button : Accessible.ButtonMenu
-        Accessible.name: root.hasCover
-            ? I18n.i18nc("@info", "Album art")
-            : I18n.i18nc("@info", "No album art")
+        // With the album, where the track has one: of several covers a
+        // screen reader meets, "Album art" alone did not say whose.
+        Accessible.name: root.albumTitle.length > 0
+            ? (root.hasCover
+               ? I18n.i18nc("@info %1 is an album's title", "Album art of %1", root.albumTitle)
+               : I18n.i18nc("@info %1 is an album's title", "No album art for %1", root.albumTitle))
+            : (root.hasCover
+               ? I18n.i18nc("@info", "Album art")
+               : I18n.i18nc("@info", "No album art"))
         Accessible.description: root.hasCover
             ? I18n.i18nc("@info read by screen readers, of the playing track's album art; Menu and Shift+F10 are keys",
                          "Opens the album art viewer. Press Menu or Shift+F10 for more actions.")
