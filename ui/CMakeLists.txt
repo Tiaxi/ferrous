@@ -895,6 +895,13 @@ if(BUILD_TESTING)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=2"
         TIMEOUT 60
     )
+    # The split handles' grab, again at a fractional scale.
+    add_test(NAME ferrous_qml_smoke_split_grab_150
+        COMMAND ferrous_qml_smoke_tests -area window splitHandlesTakeThePointerAcrossTheirGrab)
+    set_tests_properties(ferrous_qml_smoke_split_grab_150 PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5"
+        TIMEOUT 60
+    )
     # Fails when the binary has an area that is not registered here.
     add_test(NAME ferrous_qml_smoke_areas
         COMMAND ferrous_qml_smoke_tests -check-areas ${ferrous_smoke_area_names}
