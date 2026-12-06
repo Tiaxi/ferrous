@@ -364,21 +364,23 @@ ToolBar {
     }
 
     // The bridge's playback state is a code, not text to show. With no
-    // track loaded, the now-playing panel's words: "Stopped" said the same
-    // state as its "Nothing playing" in other words, and is left to a
-    // loaded track that is stopped, as the queue and the transport show it.
+    // track loaded, nothing: the now-playing panel says "Nothing playing"
+    // in the same column, and "Stopped" said that state in other words.
+    // "Stopped" is left to a loaded track that is stopped, as the queue
+    // and the transport show it.
     function playbackStateText(state) {
         switch (state) {
         case "Playing":
-            return I18n.i18nc("@info:status playback state", "Playing")
+            return root.playingText
         case "Paused":
-            return I18n.i18nc("@info:status playback state", "Paused")
+            return root.pausedText
         default:
-            return root.trackLoaded
-                ? I18n.i18nc("@info:status playback state", "Stopped")
-                : I18n.i18nc("@info:status no track loaded", "Nothing playing")
+            return root.trackLoaded ? root.stoppedText : ""
         }
     }
+    readonly property string playingText: I18n.i18nc("@info:status playback state", "Playing")
+    readonly property string pausedText: I18n.i18nc("@info:status playback state", "Paused")
+    readonly property string stoppedText: I18n.i18nc("@info:status playback state", "Stopped")
 
     FontMetrics {
         id: smallMetrics
@@ -546,27 +548,56 @@ ToolBar {
         // both in the secondary text, as the format beside them: a routine
         // state, which the transport shows too, so that the text colour and
         // the negative one in the bar mean trouble only ("Playing" in the
-        // text colour was the bar's loudest word). With no track, the words
-        // alone: a stop mark beside "Nothing playing" said "Stopped".
-        Row {
+        // text colour was the bar's loudest word). With no track, the slot
+        // is empty: the now-playing panel above says "Nothing playing" (the
+        // bar said it too, in the same column). It keeps the room of its
+        // widest state in every state, so the groups after it stand still
+        // as a track loads and as it plays, pauses and stops (each word's
+        // own width moved them by a few pixels).
+        Item {
+            id: playbackStateSlot
             objectName: "statusBarPlaybackState"
             visible: root.showTrackSections
-            spacing: root.itemGap
             Layout.alignment: Qt.AlignVCenter
+            // The glyph, the gap and the widest of the words, in whole
+            // pixels: what the groups after it measure it by too. In the
+            // font as it is: advanceWidth() alone tells no binding that the
+            // font it measures in has changed.
+            implicitWidth: playbackGlyph.implicitWidth + playbackStateRow.spacing
+                + (playbackStateMetrics.font
+                    ? Math.ceil(Math.max(playbackStateMetrics.advanceWidth(root.playingText),
+                        playbackStateMetrics.advanceWidth(root.pausedText),
+                        playbackStateMetrics.advanceWidth(root.stoppedText)))
+                    : 0)
+            implicitHeight: playbackStateRow.implicitHeight
 
-            StatusGlyph {
-                objectName: "statusBarPlaybackGlyph"
-                anchors.verticalCenter: parent.verticalCenter
-                visible: root.trackLoaded
-                size: 11
-                source: root.playbackState === "Playing" ? "media-playback-start"
-                    : (root.playbackState === "Paused" ? "media-playback-pause" : "media-playback-stop")
+            FontMetrics {
+                id: playbackStateMetrics
+                font: playbackStateLabel.font
             }
 
-            StatusLabel {
-                objectName: "statusBarPlaybackStateLabel"
+            Row {
+                id: playbackStateRow
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.playbackStateText(root.playbackState)
+                spacing: root.itemGap
+
+                StatusGlyph {
+                    id: playbackGlyph
+                    objectName: "statusBarPlaybackGlyph"
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.trackLoaded
+                    size: 11
+                    source: root.playbackState === "Playing" ? "media-playback-start"
+                        : (root.playbackState === "Paused" ? "media-playback-pause" : "media-playback-stop")
+                }
+
+                StatusLabel {
+                    id: playbackStateLabel
+                    objectName: "statusBarPlaybackStateLabel"
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.trackLoaded
+                    text: root.playbackStateText(root.playbackState)
+                }
             }
         }
 

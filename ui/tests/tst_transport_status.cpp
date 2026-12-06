@@ -611,6 +611,8 @@ private slots:
     void volumeToolTipFollowsTheDrag();
     void volumeToolTipShowsAtOnceOnAPress();
     void statusBarShowsTheNeutralPlaybackState();
+    void statusBarPlaybackStateKeepsItsRoom_data();
+    void statusBarPlaybackStateKeepsItsRoom();
     void statusBarModeGlyphsAreDrawnAtTheirSize();
     void statusBarShowsRepeatAndShuffleInWords();
     void statusBarShowsTheFormatGroupWithoutThePosition();
@@ -3824,21 +3826,93 @@ void TransportStatusTest::statusBarShowsTheNeutralPlaybackState() {
     QVERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("textSecondary")));
     QTRY_COMPARE(sceneRect(label).left(), labelLeft);
     QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
-    // With nothing loaded, the now-playing panel's words, without the stop
-    // mark, from where the glyph starts ("Stopped" said that state in
-    // other words).
+    // With nothing loaded, the slot is empty: the now-playing panel above
+    // says "Nothing playing" in the same column, and the bar said it too.
+    QQuickItem *state = harness.item(QStringLiteral("statusBarPlaybackState"));
+    QVERIFY(state != nullptr);
+    const qreal stateWidth = state->width();
     harness.bridge->setProperty("queueLength", 0);
     harness.bridge->setProperty("currentTrackPath", QString());
-    QCOMPARE(label->property("text").toString(), QStringLiteral("Nothing playing"));
+    QCOMPARE(label->property("text").toString(), QString());
+    QVERIFY(!label->isVisible());
     QVERIFY(!glyph->isVisible());
-    QTRY_COMPARE(sceneRect(label).left(), 12.0);
-    QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
+    QVERIFY(state->isVisible());
+    // It keeps its room, so nothing after it moves as a track loads.
+    QTRY_COMPARE(state->width(), stateWidth);
     // A track loaded again brings back "Stopped" and its glyph.
     harness.bridge->setProperty("queueLength", 1);
     harness.bridge->setProperty("currentTrackPath", QStringLiteral("/music/track.flac"));
     QCOMPARE(label->property("text").toString(), QStringLiteral("Stopped"));
-    QVERIFY(glyph->isVisible());
+    QVERIFY(label->isVisible() && glyph->isVisible());
     QTRY_COMPARE(sceneRect(label).left(), labelLeft);
+}
+
+// The playback state's slot keeps the room of its widest state, at every
+// font, so the groups after it stand still between no track, Stopped,
+// Playing and Paused (each word's own width moved them by a few pixels, and
+// "Nothing playing" by a word's width as a track loaded).
+void TransportStatusTest::statusBarPlaybackStateKeepsItsRoom_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<int>("width");
+    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
+    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
+    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
+    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000;
+}
+
+void TransportStatusTest::statusBarPlaybackStateKeepsItsRoom() {
+    QFETCH(qreal, pointSize);
+    QFETCH(int, width);
+    const ScopedApplicationFont font(pointSize);
+    Harness harness;
+    QVERIFY2(harness.load(kBreezeDark, width), qPrintable(harness.error));
+    QQuickItem *status = harness.item(QStringLiteral("statusBar"));
+    QQuickItem *state = harness.item(QStringLiteral("statusBarPlaybackState"));
+    QQuickItem *label = harness.item(QStringLiteral("statusBarPlaybackStateLabel"));
+    QQuickItem *modes = harness.item(QStringLiteral("statusBarRepeatShuffle"));
+    QVERIFY(status && state && label && modes);
+    QObject *bridge = harness.bridge;
+    bridge->setProperty("repeatMode", 2);
+    bridge->setProperty("shuffleEnabled", true);
+    qreal scale = 1;
+    const auto laidOut = [&]() { grabbed(harness.window, &scale); };
+    // Stopped with a track: no format, so the modes follow the state.
+    bridge->setProperty("queueLength", 1);
+    bridge->setProperty("currentTrackPath", QStringLiteral("/music/track.flac"));
+    bridge->setProperty("playbackState", QStringLiteral("Stopped"));
+    laidOut();
+    QTRY_VERIFY(modes->isVisible());
+    const qreal statusHeight = status->height();
+    const qreal stateRight = sceneRect(state).right();
+    const qreal modesLeft = sceneRect(modes).left();
+    // The widest of the words is within the slot.
+    const QFontMetricsF metrics(label->property("font").value<QFont>());
+    for (const QString &word : {QStringLiteral("Playing"), QStringLiteral("Paused"), QStringLiteral("Stopped")}) {
+        QVERIFY2(sceneRect(label).left() + metrics.horizontalAdvance(word) <= stateRight + 0.5, qPrintable(word));
+    }
+    // No track: the slot empty, the modes where they were.
+    bridge->setProperty("queueLength", 0);
+    bridge->setProperty("currentTrackPath", QString());
+    laidOut();
+    QTRY_VERIFY(!label->isVisible());
+    QCOMPARE(sceneRect(state).right(), stateRight);
+    QCOMPARE(sceneRect(modes).left(), modesLeft);
+    QCOMPARE(status->height(), statusHeight);
+    // Playing and Paused: the format after the state, at one place.
+    bridge->setProperty("queueLength", 1);
+    bridge->setProperty("currentTrackPath", QStringLiteral("/music/track.flac"));
+    bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    laidOut();
+    QQuickItem *format = harness.item(QStringLiteral("statusBarFormat"));
+    QTRY_VERIFY(format != nullptr && format->isVisible());
+    const qreal formatLeft = sceneRect(format).left();
+    QCOMPARE(sceneRect(state).right(), stateRight);
+    bridge->setProperty("playbackState", QStringLiteral("Paused"));
+    laidOut();
+    QCOMPARE(label->property("text").toString(), QStringLiteral("Paused"));
+    QCOMPARE(sceneRect(state).right(), stateRight);
+    QCOMPARE(sceneRect(format).left(), formatLeft);
+    QCOMPARE(status->height(), statusHeight);
 }
 
 // Breeze draws Repeat and Shuffle for 16 px: they are drawn at that, on
