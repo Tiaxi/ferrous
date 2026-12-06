@@ -181,6 +181,9 @@ Item {
     }
     // Whether the details are headed by which image shows, over its file.
     readonly property bool headedByImage: root.shownPreviewActive && root.shownPreviewLabel.length > 0
+    // Whether the details are headed by a choice of the two images under
+    // "Artwork Preview", comparing the current art with a candidate.
+    readonly property bool comparing: root.headedByImage && root.shownComparisonModeAvailable
     // The art's pointer, which the area over it shows too: zoomed, an open
     // hand over the art, and a closed one while it is held to pan; the
     // arrow over the details and over the fitted art.
@@ -350,7 +353,7 @@ Item {
         ToolTip.delay: Kirigami.Units.toolTipDelay
     }
 
-    // One of the footer's choice of the two images: the style's radio
+    // One of the preview's choice of the two images: the style's radio
     // button, chosen while its image shows, on the details' type scale, in
     // the footer buttons' colours. Pressed, it shows its image. What shows
     // decides it, so a press binds it to that again.
@@ -902,20 +905,83 @@ Item {
                         spacing: 0
 
                         // During a preview, which image shows, such as "iTunes
-                        // Artwork", is the heading, and its file's name is under it
-                        // (the two images' files are often both "cover.jpg", which
-                        // headed the details of either). A longer translation wraps.
+                        // Artwork", is the heading, and its file's name is a row
+                        // of the details (the two images' files are often both
+                        // "cover.jpg", which headed the details of either).
+                        // Comparing the two, "Artwork Preview" heads the choice
+                        // of the two under it, whose chosen one names the image:
+                        // the heading stays the same, so the choice never moves
+                        // (an image's name over it, a translation that wrapped
+                        // for one name and not the other would move it). A
+                        // longer translation wraps.
                         Label {
+                            id: previewHeading
                             objectName: "albumArtPreviewLabel"
                             Layout.fillWidth: true
-                            Layout.bottomMargin: Math.round(12 * root.infoScale)
+                            // 8 px over the choice, which is the heading's own,
+                            // 12 px over the rows, more over the whole screen.
+                            Layout.bottomMargin: Math.round((root.comparing ? 8 : 12) * root.infoScale)
                             visible: root.headedByImage
                             textFormat: Text.PlainText
-                            text: root.shownPreviewLabel
+                            text: root.comparing
+                                ? I18n.i18nc("@title the viewer compares the current album art with artwork found on iTunes",
+                                             "Artwork Preview")
+                                : root.shownPreviewLabel
                             font.pointSize: root.infoTitlePointSize
                             font.weight: Font.DemiBold
                             color: root.plot.plotText
                             wrapMode: Text.WordWrap
+                        }
+
+                        // Which image shows: the current art or the iTunes artwork,
+                        // as a choice of two under the heading, with the details
+                        // it switches between (in the footer, beside Apply, it was
+                        // some 1,000 px below them over the whole screen), the one
+                        // on show chosen, as Left and Right choose them, its words
+                        // and its state the same (a button that named the other
+                        // image, drawn checked, said the opposite of its caption).
+                        // Neither moves nor changes as the image changes, the
+                        // choice alone does: nothing above it changes with the
+                        // image. Side by side on the details' text edge; stacked
+                        // where they do not fit. 12 px over the rows, as the
+                        // heading is elsewhere, more over the whole screen.
+                        Item {
+                            id: compareSwitch
+                            objectName: "albumArtCompareSwitch"
+                            readonly property real choiceGap: root.uiPalette.scaledSize(2 * Kirigami.Units.largeSpacing)
+                            // The text's width in the column, as the footer's
+                            // buttons have it from their anchors: the layout's
+                            // width for it, which its choices' widths fed back
+                            // into, looped.
+                            readonly property real availableWidth: previewButtons.width
+                            readonly property bool oneRow: compareCurrentChoice.implicitWidth + compareSwitch.choiceGap
+                                + compareItunesChoice.implicitWidth <= compareSwitch.availableWidth
+                            visible: root.comparing
+                            Layout.preferredWidth: compareSwitch.availableWidth
+                            Layout.bottomMargin: Math.round(12 * root.infoScale)
+                            implicitHeight: compareSwitch.oneRow
+                                ? Math.max(compareCurrentChoice.height, compareItunesChoice.height)
+                                : compareCurrentChoice.height + previewButtons.spacing + compareItunesChoice.height
+                            Accessible.role: Accessible.Grouping
+                            Accessible.name: previewHeading.text
+
+                            CompareChoice {
+                                id: compareCurrentChoice
+                                objectName: "albumArtCompareCurrentChoice"
+                                width: Math.min(implicitWidth, compareSwitch.availableWidth)
+                                chosen: root.sourceKind !== "itunes"
+                                text: I18n.i18nc("@option:radio the album's art as it is now", "Current Album Art")
+                            }
+
+                            CompareChoice {
+                                id: compareItunesChoice
+                                objectName: "albumArtCompareItunesChoice"
+                                x: compareSwitch.oneRow ? compareCurrentChoice.implicitWidth + compareSwitch.choiceGap : 0
+                                y: compareSwitch.oneRow ? 0 : compareCurrentChoice.height + previewButtons.spacing
+                                width: Math.min(implicitWidth, compareSwitch.availableWidth)
+                                chosen: root.sourceKind === "itunes"
+                                text: I18n.i18nc("@option:radio artwork found on iTunes", "iTunes Artwork")
+                            }
                         }
 
                         // The labels' column: as wide as the widest label, and 80 px
@@ -1260,17 +1326,8 @@ Item {
                 // were crammed under them): at the end of a row, the default
                 // one, Apply iTunes Artwork, last. When they do not fit side by
                 // side, with a larger font or a longer translation, they stack, each
-                // the column's width, Back to Results first. Which image shows,
-                // where there are two, is a switch of the two above them, so
-                // what decides and what applies are together, at a place no row
-                // of the details moves (under them, the current art's folder
-                // rows moved it some 75 px from under the pointer at each
-                // switch), and the image on show is said beside them (only the
-                // heading said it, some 1,000 px above Apply over the whole
-                // screen). Its buttons span the column, as its seam does, 6 px
-                // apart, and the choice is 12 px above them (the comparison's
-                // button stood half as wide over the buttons, 8 px above them,
-                // and the buttons 4 px apart).
+                // the column's width, Back to Results first. Its buttons span the
+                // column, as its seam does, 6 px apart (they were 4 px apart).
                 // Anchors and bindings place them, so they are in place the moment
                 // Apply shows or hides: a layout would place them only at its next
                 // polish, leaving Apply where it was laid out before, past the
@@ -1283,7 +1340,6 @@ Item {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     height: previewButtons.height + 2 * root.infoPadding + 1
-                        + (compareSwitch.visible ? compareSwitch.height + compareSwitch.buttonsGap : 0)
 
                     Rectangle {
                         objectName: "albumArtPreviewFooterSeam"
@@ -1295,83 +1351,13 @@ Item {
                         color: Qt.tint(root.plot.plotStrip, root.plot.plotPlateEdge)
                     }
 
-                    // Which image shows: the current art or the iTunes artwork,
-                    // as a choice of two under their group's label, "Preview:",
-                    // the one on show chosen, as Left and Right choose them,
-                    // its words and its state the same (a button that named
-                    // the other image, drawn checked, said the opposite of its
-                    // caption; without the label, beside Apply iTunes Artwork,
-                    // the choice read as what Apply would apply). Neither moves
-                    // nor changes as the image changes, the choice alone does.
-                    // Side by side on the details' text edge; stacked where
-                    // they do not fit.
-                    Item {
-                        id: compareSwitch
-                        objectName: "albumArtCompareSwitch"
-                        readonly property real choiceGap: root.uiPalette.scaledSize(2 * Kirigami.Units.largeSpacing)
-                        // Above the buttons: 12 px, more over the whole screen,
-                        // twice the buttons' own gap (at 6 px, the choice read as
-                        // crowded onto the buttons it decides for).
-                        readonly property real buttonsGap: Math.round(12 * root.infoScale)
-                        // Between the label and the choices: the buttons' own
-                        // gap, so the label reads as theirs.
-                        readonly property real labelGap: previewButtons.spacing
-                        readonly property real choicesTop: Math.ceil(compareLabel.height) + compareSwitch.labelGap
-                        readonly property bool oneRow: compareCurrentChoice.implicitWidth + compareSwitch.choiceGap
-                            + compareItunesChoice.implicitWidth <= compareSwitch.width
-                        visible: root.shownComparisonModeAvailable
-                        x: root.infoPadding
-                        y: 1 + root.infoPadding
-                        width: previewButtons.width
-                        height: compareSwitch.choicesTop + (compareSwitch.oneRow
-                            ? Math.max(compareCurrentChoice.height, compareItunesChoice.height)
-                            : compareCurrentChoice.height + previewButtons.spacing + compareItunesChoice.height)
-                        Accessible.role: Accessible.Grouping
-                        Accessible.name: compareLabel.text
-
-                        // In the details' labels' size and secondary ink, as
-                        // "Folder" above the path.
-                        Label {
-                            id: compareLabel
-                            objectName: "albumArtCompareLabel"
-                            width: compareSwitch.width
-                            textFormat: Text.PlainText
-                            text: I18n.i18nc("@label which of two images the viewer shows", "Preview:")
-                            font.pointSize: root.infoLabelPointSize
-                            color: root.plot.plotTextSecondary
-                            wrapMode: Text.WordWrap
-                            // Its group says it.
-                            Accessible.ignored: true
-                        }
-
-                        CompareChoice {
-                            id: compareCurrentChoice
-                            objectName: "albumArtCompareCurrentChoice"
-                            y: compareSwitch.choicesTop
-                            width: Math.min(implicitWidth, compareSwitch.width)
-                            chosen: root.sourceKind !== "itunes"
-                            text: I18n.i18nc("@option:radio the album's art as it is now", "Current Album Art")
-                        }
-
-                        CompareChoice {
-                            id: compareItunesChoice
-                            objectName: "albumArtCompareItunesChoice"
-                            x: compareSwitch.oneRow ? compareCurrentChoice.implicitWidth + compareSwitch.choiceGap : 0
-                            y: compareSwitch.choicesTop + (compareSwitch.oneRow ? 0
-                                : compareCurrentChoice.height + previewButtons.spacing)
-                            width: Math.min(implicitWidth, compareSwitch.width)
-                            chosen: root.sourceKind === "itunes"
-                            text: I18n.i18nc("@option:radio artwork found on iTunes", "iTunes Artwork")
-                        }
-                    }
-
                     Item {
                         id: previewButtons
                         objectName: "albumArtPreviewButtons"
                         readonly property real spacing: Kirigami.Units.mediumSpacing
                         // Side by side, the two share what the row has beyond
-                        // their own widths, so the row spans the column as the
-                        // switch over it does.
+                        // their own widths, so the row spans the column as its
+                        // seam does.
                         readonly property real share: previewApplyButton.visible
                             ? Math.max(0, (width - previewBackButton.implicitWidth - spacing
                                            - previewApplyButton.implicitWidth) / 2)
