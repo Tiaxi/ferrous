@@ -301,6 +301,14 @@ bool waitForDialogWindow(QObject *dialog) {
         && QTest::qWaitForWindowExposed(dialogWindow) && QTest::qWaitForWindowActive(dialogWindow);
 }
 
+// Whether the window's items have taken the size it was given. The window
+// has a new size as soon as it is set, but its items only once the resize
+// event the platform posts for it arrives: until then, what they lay out,
+// such as whether a dialog's content scrolls, is for the size before.
+bool waitForSceneSize(QQuickWindow *window) {
+    return QTest::qWaitFor([&]() { return window->contentItem()->size() == QSizeF(window->size()); });
+}
+
 // The preferences dialog, opened on `page`, in its window.
 QObject *openPreferences(QQuickWindow *window, int page) {
     QObject *dialog = object(window, QStringLiteral("preferencesDialog"));
@@ -5349,6 +5357,7 @@ void UiDialogsTest::compactDialogStaysWithinASmallScreenAsItGrows() {
     // It holds the short message whole, with nothing to scroll.
     QTRY_COMPARE(dialogWindow->height(), dialog->property("fittedHeight").toInt());
     QVERIFY(dialogWindow->height() <= room);
+    QVERIFY(waitForSceneSize(dialogWindow));
     QVERIFY(!view->property("interactive").toBool());
 
     // Within the screen, its content scrolling, and the default button on
@@ -13404,6 +13413,7 @@ void UiDialogsTest::quitFailureSetsEachSystemErrorApart() {
     // The window grew to hold them, buttons and all.
     QTRY_VERIFY(dialogWindow->height() >= closedHeight + qFloor(sceneRect(lines.at(1)).bottom()
                                                                 - sceneRect(button).bottom()));
+    QVERIFY(waitForSceneSize(dialogWindow));
     QVERIFY(!visibleNamed(dialogWindow, QStringLiteral("dialogBodyView"))->property("interactive").toBool());
 
     // Copy gives an error as it is, without the characters that only shape
