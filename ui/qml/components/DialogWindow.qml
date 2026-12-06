@@ -36,10 +36,17 @@ ApplicationWindow {
     // Whether it opens at its default size each time, for a dialog whose
     // default follows what it shows; otherwise it keeps the size it had.
     property bool sizesOnEachOpen: false
+    // With sizesOnEachOpen, whether a size the user gave it stays: it
+    // opens at its default only while it has the size it last opened at.
+    property bool keepsAGivenSize: false
     // Whether its default size follows its content as laid out at the
     // width it opens at. Content is laid out only once its window shows,
     // so such a window lays its content out before it takes its size.
     property bool sizesToLaidOutContent: false
+    // Whether what it shows is there to take its size from. Opened before
+    // then, it shows once it is, at that size: Edit Tags showed while its
+    // files' tags were still loading, at a size for none of them.
+    property bool contentReady: true
     // The content's inset from the window's edges, and the buttons': a
     // grid unit with the default font, and more with a larger one, up to
     // 32 px (18 px around 24 pt text crowded the window's edge).
@@ -54,6 +61,10 @@ ApplicationWindow {
     signal closeRequested()
 
     property bool _sized: false
+    // The size it last opened at.
+    property size _openedSize: Qt.size(0, 0)
+    // Asked to open before its content was ready.
+    property bool _openWhenReady: false
     // Set from the moment it hides until it opens again: the window system
     // may still deliver a click or a key that was on its way.
     property bool _gone: false
@@ -80,15 +91,23 @@ ApplicationWindow {
 
     function open() {
         if (!root.visible) {
+            if (!root.contentReady) {
+                root._openWhenReady = true
+                return
+            }
+            root._openWhenReady = false
             root._gone = false
             root.aboutToShow()
-            if (!root._sized || root.sizesOnEachOpen) {
+            const given = root._sized && root.keepsAGivenSize
+                && (root.width !== root._openedSize.width || root.height !== root._openedSize.height)
+            if (!root._sized || (root.sizesOnEachOpen && !given)) {
                 root._sized = true
                 root.width = root.openingWidth
                 if (root.sizesToLaidOutContent) {
                     root._layOutContent(root.openingWidth, root._roomHeight)
                 }
                 root.height = root.heightWithinScreen(root.defaultHeight)
+                root._openedSize = Qt.size(root.width, root.height)
             }
             root.show()
         }
@@ -145,6 +164,8 @@ ApplicationWindow {
     // Hides the window and gives the keyboard back to the window it is
     // for; whether it was shown.
     function _hide() {
+        // An open that waits for the content is called off too.
+        root._openWhenReady = false
         if (!root.visible) {
             return false
         }
@@ -163,6 +184,12 @@ ApplicationWindow {
             root.closeRequested()
         } else {
             root.reject()
+        }
+    }
+
+    onContentReadyChanged: {
+        if (root.contentReady && root._openWhenReady) {
+            root.open()
         }
     }
 

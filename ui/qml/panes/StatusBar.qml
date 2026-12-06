@@ -33,6 +33,37 @@ ToolBar {
     property var errorController: null
     // Whether the recent issues are open: the issues button shows it.
     property bool issuesOpen: false
+    // Whether Edit Tags is loading the tags it opens on, and is not
+    // showing yet: it shows once they have loaded. A screen reader hears
+    // it start, the focus staying in the main window.
+    property bool tagLoadPending: false
+    onTagLoadPendingChanged: {
+        if (root.tagLoadPending) {
+            tagLoadLabel.Accessible.announce(tagLoadLabel.text)
+        }
+    }
+    // Where the bar cannot hold both, the scan steps aside for the load
+    // while it lasts, a few seconds: the load is what the user has just
+    // asked for, and the scan goes on behind it (at 24 pt in a 1000 px
+    // window, with repeat and shuffle on, the two ran past the bar's end).
+    // Measured from the other groups, the format at its least.
+    readonly property bool scanGivesWayToTagLoad: {
+        if (!root.tagLoadPending || !root.scanning) {
+            return false
+        }
+        let needed = Math.ceil(scanGroup.implicitWidth) + leadingGroups.Layout.minimumWidth
+        let shown = 2
+        for (let i = 0; i < statusRow.children.length; ++i) {
+            const item = statusRow.children[i]
+            // The scan's own visibility follows from this: not read.
+            if (item === scanGroup || item === leadingGroups || !item.visible) {
+                continue
+            }
+            needed += Math.ceil(item.implicitWidth)
+            ++shown
+        }
+        return needed + (shown - 1) * statusRow.spacing > statusRow.width
+    }
 
     // The Last.fm slot asked for the Last.fm preferences.
     signal lastFmSettingsRequested()
@@ -792,6 +823,35 @@ ToolBar {
             }
         }
 
+        // Edit Tags' load, until the editor shows: "Loading tags…". It opens
+        // once the tags have loaded, at the size of what they hold, so a
+        // slow load (many files, a network share, a disk spinning up) left
+        // nothing in view for seconds after the choice. Still, as the scan
+        // is.
+        StatusLabel {
+            id: tagLoadLabel
+            objectName: "statusBarTagLoad"
+            visible: root.tagLoadPending
+            Layout.alignment: Qt.AlignVCenter
+            Layout.minimumWidth: Math.ceil(implicitWidth)
+            text: I18n.i18nc("@info:status", "Loading tags…")
+            readonly property string toolTipText: I18n.i18nc("@info:tooltip",
+                "Edit Tags opens once the tags have loaded")
+            Accessible.role: Accessible.StaticText
+            Accessible.name: tagLoadLabel.text
+            Accessible.description: tagLoadLabel.toolTipText
+
+            HoverHandler {
+                id: tagLoadHover
+            }
+            StatusToolTip {
+                objectName: "statusBarTagLoadToolTip"
+                owner: tagLoadLabel
+                message: tagLoadLabel.toolTipText
+                visible: tagLoadHover.hovered
+            }
+        }
+
         // The library scan: "Scanning “Music”…", a bar that moves with the
         // scan's batches, and "34%"; narrow: "Scanning… 34%". Its words say
         // what the bar is (a bare bar read as a twin of the
@@ -813,7 +873,7 @@ ToolBar {
         Row {
             id: scanGroup
             objectName: "statusBarScan"
-            visible: root.scanning && root.showTrackSections
+            visible: root.scanning && root.showTrackSections && !root.scanGivesWayToTagLoad
             spacing: Kirigami.Units.smallSpacing + 2
             Layout.alignment: Qt.AlignVCenter
             readonly property real fraction: root.scanTotalKnown

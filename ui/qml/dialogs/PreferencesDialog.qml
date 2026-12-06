@@ -188,14 +188,18 @@ Components.DialogWindow {
         font: root.uiPalette.baseFont
     }
 
-    // How large Configure opens, whatever the font: 62 by 45 of Kirigami's
-    // grid units, which do not follow it, about 1120 by 810 px. A larger
-    // font makes the window larger up to there; past it, the window is only
-    // as wide as its pages need, and its longer pages scroll: at 24 pt it
-    // opened as large as the screen, for its tallest page, with most of the
-    // shorter pages' room empty.
+    // How large Configure opens: 62 grid units wide, about 1120 px, whatever
+    // the font, past which the window is only as wide as its pages need
+    // with their labels beside their fields (at 24 pt it opened as large as
+    // the screen, with most of the shorter pages' room empty); and 45 grid
+    // units tall, about 810 px, scaled with the font, within the screen,
+    // past which its longer pages scroll. A large font spends height
+    // before width: capped at 810 px at 24 pt, Configure opened wider than
+    // a 1600 px main window, with two thirds of Visualization out of view
+    // and the screen's height unused, and from a narrow one its Library
+    // page cut its last setting at the buttons.
     readonly property real openingWidthLimit: Kirigami.Units.gridUnit * 62
-    readonly property real openingHeightLimit: Kirigami.Units.gridUnit * 45
+    readonly property real openingHeightLimit: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 45)
     // The pages' height within that, and within the screen, under the
     // buttons.
     readonly property real pagesHeightLimit: Math.min(root.openingHeightLimit, root._roomHeight)
@@ -203,14 +207,16 @@ Components.DialogWindow {
 
     // The pages' height as Configure opens, from each page's whole height:
     // the tallest page's, up to the limit, past which a page scrolls. A
-    // page that would scroll by less than a row has its whole height
+    // page that would scroll by less than two rows has its whole height
     // instead, where the screen has the room: one that scrolled by 8 px hid
-    // its last line for nothing. Where the screen hasn't, the pages' height
-    // leaves it a row to scroll. Each page fits, or scrolls by a row or
-    // more.
+    // its last line for nothing, and one that scrolled by a row and a bit
+    // cut its last control in half at the buttons. Where the screen hasn't
+    // the room, the pages' height leaves it two rows to scroll. Each page
+    // fits, or scrolls by two rows or more.
     function pagesOpeningHeight(heights, limit, screenRoom, rowHeight) {
         const sorted = heights.slice().sort(function(a, b) { return a - b })
-        const nearMiss = function(height, room) { return height > room && height < room + rowHeight }
+        const scroll = 2 * rowHeight
+        const nearMiss = function(height, room) { return height > room && height < room + scroll }
         let room = Math.min(sorted[sorted.length - 1], limit)
         for (let i = 0; i < sorted.length; ++i) {
             if (!nearMiss(sorted[i], room)) {
@@ -221,10 +227,10 @@ Components.DialogWindow {
                 continue
             }
             // Shorter, for this page and then each shorter one.
-            room = sorted[i] - rowHeight
+            room = sorted[i] - scroll
             for (let j = i - 1; j >= 0; --j) {
                 if (nearMiss(sorted[j], room)) {
-                    room = sorted[j] - rowHeight
+                    room = sorted[j] - scroll
                 }
             }
             break
@@ -234,9 +240,11 @@ Components.DialogWindow {
 
     // 49 grid units wide, or the page list and 39 of them for the pages
     // when the list is wider, scaled with the font, up to the limit above;
-    // or wider for every page's wide layout, with its help texts set a
-    // sentence a line whole (pagesStack's preferredWidth): the labels stay
-    // beside the fields, on every page, at one place.
+    // or wider for every page's wide layout (pagesStack's wideWidth): the
+    // labels stay beside the fields, on every page, at one place. A help
+    // text wraps in that width rather than widen the window to set it a
+    // sentence a line: at 24 pt Playback's help made Configure 1612 px
+    // wide, wider than the main window, while the height was spare.
     // As tall as its tallest page laid out at that width, whichever page it
     // opens on, up to the limit, with the buttons under it (pagesStack's
     // openingHeight): every page keeps its height while out of view (#585),
@@ -247,7 +255,7 @@ Components.DialogWindow {
         Math.min(Math.max(root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 49),
                 root.pageListWidth + 1 + root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 39)),
             root.openingWidthLimit),
-        root.pageListWidth + 1 + (pagesLoader.item ? pagesLoader.item.preferredWidth : 0))
+        root.pageListWidth + 1 + (pagesLoader.item ? pagesLoader.item.wideWidth : 0))
     defaultHeight: Math.ceil(Math.max(pageListPane.implicitHeight,
             pagesLoader.item ? pagesLoader.item.openingHeight : 0)
         + preferencesFooter.implicitHeight)
@@ -494,10 +502,9 @@ Components.DialogWindow {
                     readonly property var pageSlots: [generalSlot, librarySlot, playbackSlot,
                         visualizationSlot, lastFmSlot]
                     // The width that fits every page, and the width for
-                    // every page's wide layout, with the help texts set a
-                    // sentence a line whole.
+                    // every page's wide layout.
                     readonly property real minimumWidth: pagesStack.widest("minimumWidth")
-                    readonly property real preferredWidth: pagesStack.widest("preferredWidth")
+                    readonly property real wideWidth: pagesStack.widest("wideWidth")
                     // The tallest page, whole.
                     implicitHeight: pagesStack.widest("wholeHeight")
                     // The pages' height as Configure opens; see

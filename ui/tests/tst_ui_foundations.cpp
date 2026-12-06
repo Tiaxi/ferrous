@@ -227,6 +227,8 @@ private slots:
     void selectedQueueRowAnswersHover();
     void pressedQueueRowIntensifiesItsSelection_data();
     void pressedQueueRowIntensifiesItsSelection();
+    void selectedRowsKeepABoundary_data();
+    void selectedRowsKeepABoundary();
     void unreadableMarkReadsOnEveryRowBackground_data();
     void unreadableMarkReadsOnEveryRowBackground();
     void playNextPlaceReadsBesideTheRowNumber_data();
@@ -1334,6 +1336,72 @@ void UiFoundationsTest::pressedQueueRowIntensifiesItsSelection() {
     background->setProperty("selected", false);
     background->setProperty("pressed", true);
     QCOMPARE(colorOf(tintRect, "color").alphaF(), 0.0f);
+}
+
+void UiFoundationsTest::selectedRowsKeepABoundary_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("breeze dark") << true;
+    QTest::newRow("breeze light") << false;
+}
+
+// A selected row under another selected row can have a 1 px rule across its
+// top, so two selected rows read as two where a wrapped title leaves no gap
+// of text between them. The rule is the row's tint mixed halfway toward
+// the view: it reads on every selection tint, active, inactive and under
+// the pointer, and stays quieter on the view than the tint is, in both
+// themes. It is inset 8 px at each end, and only a selected row draws it:
+// on the current row the ring is the boundary.
+void UiFoundationsTest::selectedRowsKeepABoundary() {
+    QFETCH(bool, dark);
+    QQmlEngine engine;
+    QString errorText;
+    const std::unique_ptr<QObject> root =
+        createWindow(engine, themedWindowQml(dark ? kBreezeDark : kBreezeLight, kRowItems), &errorText);
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    QObject *tokens = root->property("tokens").value<QObject *>();
+    QQuickItem *background = itemNamed(root.get(), QStringLiteral("rowBackground"));
+    QVERIFY(tokens != nullptr && background != nullptr);
+    QQuickItem *rule = childNamed(background, QStringLiteral("rowBackgroundSelectionRule"));
+    QQuickItem *tintRect = childNamed(background, QStringLiteral("rowBackgroundTint"));
+    QVERIFY(rule != nullptr && tintRect != nullptr);
+    // At rest, a row has none, nor does an unselected row that asks for it.
+    QVERIFY(!rule->isVisible());
+    background->setProperty("selectionRule", true);
+    QVERIFY(!rule->isVisible());
+    background->setProperty("selected", true);
+    QVERIFY(rule->isVisible());
+    QCOMPARE(rule->y(), 0.0);
+    QCOMPARE(rule->height(), 1.0);
+    QCOMPARE(rule->x(), 8.0);
+    QCOMPARE(rule->x() + rule->width(), background->width() - 8.0);
+    QVERIFY(rule->z() >= tintRect->z());
+
+    const QColor view = colorOf(tokens, "view");
+    SteppedAnimationDriver animations;
+    for (const bool active : {true, false}) {
+        for (const bool hovered : {false, true}) {
+            background->setProperty("active", active);
+            background->setProperty("selectedHover", hovered);
+            background->setProperty("hovered", hovered);
+            (void)animations.step(1000);
+            const QString state = QStringLiteral("%1%2").arg(active ? QStringLiteral("active") : QStringLiteral("inactive"),
+                                                            hovered ? QStringLiteral(", hovered") : QString());
+            const QColor tint = colorOf(tintRect, "color");
+            const QColor line = colorOf(rule, "color");
+            QCOMPARE(line.alphaF(), 1.0f);
+            QVERIFY2(channelDistance(line, mixed(tint, view, 0.5)) <= 1, qPrintable(state + QStringLiteral(": ") + hex(line)));
+            QVERIFY2(contrastRatio(line, tint) >= 1.15,
+                     qPrintable(describeContrast(state + QStringLiteral(", the rule on its tint"), line, tint)));
+            QVERIFY2(contrastRatio(line, view) < contrastRatio(tint, view),
+                     qPrintable(describeContrast(state + QStringLiteral(", the rule on the view"), line, view)));
+        }
+    }
+    // The current row's ring is its boundary.
+    background->setProperty("focused", true);
+    QVERIFY(!rule->isVisible());
+    background->setProperty("focused", false);
+    background->setProperty("selectionRule", false);
+    QVERIFY(!rule->isVisible());
 }
 
 void UiFoundationsTest::unreadableMarkReadsOnEveryRowBackground_data() {

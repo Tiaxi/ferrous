@@ -5,6 +5,7 @@
 #include "TestColor.h"
 
 #include <QAccessible>
+#include <QFontMetricsF>
 #include <QJSValue>
 #include <QKeyEvent>
 #include <QQmlContext>
@@ -15,6 +16,7 @@
 #include <QTextLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 
 // The tag editor, renaming, and quitting with tag edits.
@@ -2953,10 +2955,20 @@ void TagEditorSmokeTest::renamePreviewShowsANameThatStaysWhole() {
     QTRY_VERIFY(staying->property("lineCount").toInt() > 1);
     QVERIFY(!staying->property("truncated").toBool());
     // A name that fits beside the new ones is not wrapped for it, on this
-    // screen's 800 px only where they fit it.
+    // screen's 800 px only where they fit it: in the list at its widest,
+    // which Edit Tags under it bounds, with the arrow and the widest new
+    // name. One that does not wraps, whole.
     const qreal column = previewDialog->property("oldNameColumnWidth").toReal();
     QVERIFY2(staying->width() <= column + 0.5, qPrintable(describeRect(sceneRectOf(staying))));
-    if (previewDialog->property("defaultWidth").toReal() <= previewDialog->property("openingWidth").toReal()) {
+    const qreal widestList = previewDialog->property("maximumDefaultWidth").toReal()
+        - 2 * previewDialog->property("contentPadding").toReal() - previewDialog->property("listGutter").toReal();
+    const qreal roomBeside = widestList - previewDialog->property("arrowColumnWidth").toReal()
+        - previewDialog->property("measuredRows").toMap().value(QStringLiteral("newName")).toReal();
+    const QFontMetricsF fittingMetrics(fitting->property("font").value<QFont>());
+    const bool fitsBeside = std::ceil(fittingMetrics.horizontalAdvance(fits)) + 2 <= roomBeside;
+    if (!fitsBeside) {
+        QVERIFY(!fitting->property("truncated").toBool());
+    } else if (previewDialog->property("defaultWidth").toReal() <= previewDialog->property("openingWidth").toReal()) {
         QCOMPARE(fitting->property("lineCount").toInt(), 1);
         // No wider than that needs: less than its limit.
         QVERIFY2(previewDialog->property("defaultWidth").toReal()
