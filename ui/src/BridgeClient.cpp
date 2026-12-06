@@ -6333,11 +6333,17 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
     if (snapshot.playback.present) {
         m_currentTrackToken = snapshot.playback.trackToken;
         m_lastTrackToken = std::max(m_lastTrackToken, m_currentTrackToken);
-        // The cut of the track before is not this one's; this track's
-        // comes with its analysis frame.
-        if (trackTokenChanged && m_waveformEndsEarly
-            && m_waveformTrackToken != m_currentTrackToken) {
+        // The cut, coverage and completeness of the track before are not
+        // this one's; this track's come with its analysis frame. Its peaks
+        // stay until then, covering none of it, so the seek bar shows its
+        // empty line, not the track before's waveform, in every state (the
+        // analysis drains apart from playback, and a new track could show
+        // the old one's waveform until its first frame came).
+        if (trackTokenChanged && m_waveformTrackToken != m_currentTrackToken
+            && (m_waveformEndsEarly || m_waveformComplete || m_waveformCoverageSeconds > 0.0)) {
             m_waveformEndsEarly = false;
+            m_waveformComplete = false;
+            m_waveformCoverageSeconds = 0.0;
             scheduleAnalysisChanged();
         }
     }

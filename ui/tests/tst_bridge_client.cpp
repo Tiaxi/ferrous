@@ -11402,19 +11402,34 @@ void BridgeClientTest::analysisFrameTellsAFileThatEndsEarly() {
     QVERIFY(!client.waveformEndsEarly());
     QCOMPARE(client.waveformCoverageSeconds(), 0.0);
 
-    // The track before's cut, sent before the bridge heard of the next
-    // track, is not the next one's, also when it plays the same file again.
+    // The track before's cut and coverage, sent before the bridge heard of
+    // the next track, are not the next one's, also when it plays the same
+    // file again: the next track covers nothing until its own frame comes
+    // (the seek bar drew the track before's waveform over it until then).
     client.processAnalysisBytes(frame(0x10, 242000, 3, 4));
     QVERIFY(client.waveformEndsEarly());
     playing(5);
     QVERIFY(!client.waveformEndsEarly());
+    QCOMPARE(client.waveformCoverageSeconds(), 0.0);
     client.processAnalysisBytes(frame(0x10, 242000, 4, 4));
     QVERIFY(!client.waveformEndsEarly());
-    QCOMPARE(client.waveformCoverageSeconds(), 242.0);
+    QCOMPARE(client.waveformCoverageSeconds(), 0.0);
     // The track's own frame tells of its own cut.
     client.processAnalysisBytes(frame(0x10, 100000, 5, 5));
     QVERIFY(client.waveformEndsEarly());
     QCOMPARE(client.waveformCoverageSeconds(), 100.0);
+    // A whole waveform is the track's own too: the next track, before its
+    // frame, has none.
+    client.processAnalysisBytes(frame(0x08, 0, 6, 5));
+    QVERIFY(client.waveformComplete());
+    playing(6);
+    QVERIFY(!client.waveformComplete());
+    QCOMPARE(client.waveformCoverageSeconds(), 0.0);
+    // The new track's frame that came before its playback did is kept.
+    client.processAnalysisBytes(frame(0x08, 0, 7, 7));
+    QVERIFY(client.waveformComplete());
+    playing(7);
+    QVERIFY(client.waveformComplete());
 }
 
 // The overview of a file its decoders cannot read ends whole and empty
