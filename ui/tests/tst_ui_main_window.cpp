@@ -7611,11 +7611,11 @@ void UiMainWindowTest::listsRingARowAsTheKeyboardComesIn() {
 
 // The current-row ring shows where the keyboard is, so it shows only
 // while the keyboard is in use: at launch, where the library has the
-// focus, its current row is ringed (with nothing marked, the first arrow
-// key acted on a row the user could not see), and the queue, without the
-// focus, rings none; after a click, which selects with the tint alone, no
-// list rings a row, the library's nor the queue's. Tab or a key press
-// brings it back.
+// focus, no row is ringed, as the user has chosen none (the library's
+// current row had a focus box at launch, a third row state beside the
+// selection and "now"), and the first arrow key rings the row it moves
+// to; after a click, which selects with the tint alone, no list rings a
+// row, the library's nor the queue's. Tab or a key press brings it back.
 void UiMainWindowTest::listsRingTheCurrentRowOnlyForTheKeyboard() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
@@ -7637,10 +7637,15 @@ void UiMainWindowTest::listsRingTheCurrentRowOnlyForTheKeyboard() {
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, sceneRect(target).center().toPoint());
     };
 
-    // At launch: the library has the focus, and its current row, the
-    // first, is ringed; the queue rings none.
+    // At launch: the library has the focus and a current row, the first,
+    // but neither list rings a row.
     QTRY_VERIFY(libraryView->hasActiveFocus());
-    QTRY_COMPARE(ringedRowsOf(libraryView), QList<int>{0});
+    QTRY_COMPARE(libraryView->property("currentIndex").toInt(), 0);
+    QCOMPARE(ringedRowsOf(libraryView), QList<int>{});
+    QCOMPARE(ringedRowsOf(queueView), QList<int>{});
+    // The first arrow key rings the row it moves to.
+    QTest::keyClick(window, Qt::Key_Down);
+    QTRY_COMPARE(ringedRowsOf(libraryView), QList<int>{1});
     QCOMPARE(ringedRowsOf(queueView), QList<int>{});
 
     // A click selects with the tint alone, and the ring goes.

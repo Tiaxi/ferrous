@@ -16,10 +16,11 @@ class QEvent;
 // over with a key press, other than a modifier alone, and with focus that
 // Tab, Backtab or a shortcut moved; the pointer takes over with a press.
 // Focus moved for another reason, as a window's activation or a popup's,
-// leaves it as it was. The app starts with the keyboard, so the window
-// opens showing where its keys act, the library's current row, until the
-// pointer is pressed (with nothing marked, the first arrow key acted on a
-// row the user could not see).
+// leaves it as it was. The app starts with neither marked, so the window
+// opens with no focus mark the user did not ask for: the library's current
+// row showed a focus box at launch, a row state beside the selection and
+// "now" that no one had chosen. The first key, such as an arrow or Tab,
+// shows where the keys act.
 //
 // One app-wide event filter that reads only the event types it follows.
 // QML has it as the FerrousUi singleton InputModality.
@@ -46,7 +47,7 @@ protected:
 private:
     void setKeyboard(bool keyboard);
 
-    bool m_keyboard = true;
+    bool m_keyboard = false;
 };
 
 // Whether a window's pointer is a finger on a touchscreen, for hover that
