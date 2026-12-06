@@ -49,9 +49,11 @@ Components.DialogWindow {
     // 48 px with the default font, and larger with a larger one, beside the
     // name and version it heads.
     readonly property real iconSize: root.uiPalette.scaledSize(Kirigami.Units.iconSizes.large)
-    // The icon's drawing starts where the pages' text does: Breeze's icons
+    // The icon's drawing starts on the pages' frame's edge, the window's
+    // one left edge with Copy Version Information's (it started where the
+    // pages' text does, a second edge in so small a window): Breeze's icons
     // of this size, and Ferrous's, keep a twelfth of it clear on each side.
-    readonly property real headingInset: Math.max(0, Math.round(root.pageInset - root.iconSize / 12))
+    readonly property real headingInset: -Math.round(root.iconSize / 12)
     // The pages' width, from the window's: their text wraps to it, so their
     // height is known as soon as the window's width is, before it shows.
     readonly property real pageWidth: Math.max(0, root.width - 2 * root.contentPadding - 2 * root.pageInset)

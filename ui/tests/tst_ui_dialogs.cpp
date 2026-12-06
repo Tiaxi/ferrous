@@ -6081,7 +6081,9 @@ void UiDialogsTest::checkAboutShowsTheIconVersionTabsAndCopiesTheVersion(QQuickW
 }
 
 // About KDE is laid out as About Ferrous: the 48 px icon, the name and the
-// line under it at the same places and in the same fonts and colours, the
+// line under it in the same fonts and colours, at the same heights and as
+// far from the icon (About's icon starts on its pages' frame, About KDE's,
+// with no frame, where its page's text does), the
 // page at the inset of About's pages, starting where About's tabs do, as it
 // has one page and so no tabs, and Close at the right of the button row, the
 // default button with the keyboard. It opens tall enough for its page, whose
@@ -6132,10 +6134,12 @@ void UiDialogsTest::checkAboutKdeHasAboutsHeadingAndPage(QQuickWindow *window, q
     QVERIFY(icon && name && motto && text && view && close);
     QTRY_VERIFY(!layoutPending(view));
     // The heading, as About's.
-    QCOMPARE(sceneRect(icon), aboutIcon);
+    QCOMPARE(sceneRect(icon).size(), aboutIcon.size());
+    QCOMPARE(sceneRect(icon).top(), aboutIcon.top());
     QCOMPARE(icon->width(), evaluate(kdeDialog, QStringLiteral("uiPalette.scaledSize(48)")).toReal());
-    QCOMPARE(sceneRect(name).topLeft(), aboutName.topLeft());
-    QCOMPARE(sceneRect(motto).left(), aboutVersion.left());
+    QCOMPARE(sceneRect(name).top(), aboutName.top());
+    QCOMPARE(sceneRect(name).left() - sceneRect(icon).left(), aboutName.left() - aboutIcon.left());
+    QCOMPARE(sceneRect(motto).left() - sceneRect(icon).left(), aboutVersion.left() - aboutIcon.left());
     QCOMPARE(name->property("font").value<QFont>().pointSizeF(), nameFont.pointSizeF());
     QCOMPARE(name->property("font").value<QFont>().weight(), nameFont.weight());
     QCOMPARE(name->property("text").toString(), QStringLiteral("KDE"));
@@ -6366,9 +6370,11 @@ void UiDialogsTest::aboutsPageInsetFollowsTheFont_data() {
 }
 
 // The page of About, and of About KDE, has 12 px inside its frame, as much
-// larger as a larger font (8 px stayed under 32 px text at 24 pt), and the
-// icon's drawing, a twelfth of the icon in, starts where the page's text
-// does.
+// larger as a larger font (8 px stayed under 32 px text at 24 pt). About's
+// icon's drawing, a twelfth of the icon in, starts on the frame's edge, as
+// Copy Version Information does, one left edge from the heading to the
+// buttons (it started where the page's text does, a second edge); About
+// KDE's, with no frame, where its text does.
 void UiDialogsTest::aboutsPageInsetFollowsTheFont() {
     QFETCH(qreal, pointSize);
     const ScopedNotoSans font(pointSize);
@@ -6388,8 +6394,11 @@ void UiDialogsTest::aboutsPageInsetFollowsTheFont() {
     QTRY_VERIFY(!layoutPending(frame) && !layoutPending(icon));
     QCOMPARE(sceneRect(text).left() - sceneRect(frame).left(), inset);
     QCOMPARE(sceneRect(text).top() - sceneRect(frame).top(), inset);
-    QVERIFY2(qAbs(sceneRect(icon).left() + icon->width() / 12 - sceneRect(text).left()) <= 1,
-             qPrintable(describeItem(icon)));
+    QQuickItem *copy = visibleNamed(about, QStringLiteral("aboutCopyVersionButton"));
+    QVERIFY(copy != nullptr);
+    QVERIFY2(qAbs(sceneRect(icon).left() + icon->width() / 12 - sceneRect(frame).left()) <= 0.5,
+             qPrintable(describeItem(icon) + QStringLiteral(" / ") + describeItem(frame)));
+    QCOMPARE(sceneRect(copy).left(), sceneRect(frame).left());
     QVERIFY(reject(dialog));
 
     QObject *kde = object(main.window, QStringLiteral("aboutKdeDialog"));
