@@ -21,10 +21,11 @@ import "../logic/BreakableText.js" as BreakableText
 // weight 500 in it); a failed one's is on a line of its own, with why under
 // it, in plain words in the same colour where that is known, the folder
 // it names on a line of its own, secondary, and the system's text under
-// that, secondary, as it gave it (the name ran straight into
-// the error, in one ink, after what succeeded; then the error was all that
-// said why, and read as a log). It opens as tall as they are, up to a
-// limit.
+// that, as it gave it, small and tertiary, 6 px further down (the name ran
+// straight into the error, in one ink, after what succeeded; then the error
+// was all that said why, and read as a log; then it sat 2 px under the
+// folder in its size and ink, and repeated its path as a second
+// explanation). It opens as tall as they are, up to a limit.
 Components.DialogWindow {
     id: root
 
@@ -52,12 +53,12 @@ Components.DialogWindow {
 
     // TagEditorController.statusDetailSections as rich text: each heading
     // a paragraph, each file's name one of its own and, where it failed,
-    // its cause if known and the error under it, 2 px apart, all indented;
-    // 8 px between failed
-    // files and 12 px before each section after the first (not a grid
-    // unit, 18 px). A path in an error breaks between its folders, those
-    // that fit on a line `width` wide whole, and an error's code stays
-    // whole (a line broke in "ferrous-tagsave").
+    // its cause if known and its folder, 2 px apart, and the system's
+    // error, 6 px under a cause or 2 px under the name, all indented; 8 px
+    // between failed files and 12 px before each section after the first
+    // (not a grid unit, 18 px). A path in an error breaks between its
+    // folders, those that fit on a line `width` wide whole, and an error's
+    // code stays whole (a line broke in "ferrous-tagsave").
     function detailsHtmlAt(width) {
         const sections = root.tagEditorApi.statusDetailSections || []
         const indent = root.itemIndent
@@ -65,11 +66,17 @@ Components.DialogWindow {
         const fits = function(name) {
             return detailsMetrics.advanceWidth(name) <= itemWidth
         }
+        const fitsSmall = function(name) {
+            return detailsSmallMetrics.advanceWidth(name) <= itemWidth
+        }
         const sectionGap = root.uiPalette.scaledSize(12)
         const fileGap = root.uiPalette.scaledSize(Kirigami.Units.largeSpacing)
         const errorGap = root.uiPalette.scaledSize(2)
+        const systemGap = root.uiPalette.scaledSize(6)
         const textColor = root.cssColor(root.uiPalette.text)
         const errorStyle = "font-weight:400; color:" + root.cssColor(root.uiPalette.textSecondary)
+        const systemStyle = "font-weight:400; font-size:" + root.uiPalette.smallPointSize + "pt; color:"
+            + root.cssColor(root.uiPalette.textTertiary)
         const causeStyle = "font-weight:400; color:" + textColor
         let html = ""
         for (let i = 0; i < sections.length; ++i) {
@@ -100,9 +107,12 @@ Components.DialogWindow {
                 if (cause.length > 0 && folder.length > 0) {
                     html += root.paragraph(BreakableText.breakablePath(folder, fits), errorGap, indent, errorStyle)
                 }
+                // The system's own words, for a bug report, set apart from
+                // the plain ones above them: small, tertiary, further down.
                 const error = String(file.error || "").trim()
                 if (error.length > 0) {
-                    html += root.paragraph(BreakableText.breakableMessage(error, fits), errorGap, indent, errorStyle)
+                    html += root.paragraph(BreakableText.breakableMessage(error, fitsSmall),
+                        cause.length > 0 ? systemGap : errorGap, indent, systemStyle)
                 }
             }
         }
@@ -195,6 +205,12 @@ Components.DialogWindow {
         FontMetrics {
             id: detailsMetrics
             font: detailsText.font
+        }
+
+        FontMetrics {
+            id: detailsSmallMetrics
+            font.family: detailsText.font.family
+            font.pointSize: root.uiPalette.smallPointSize
         }
 
         // Holds the text Copy puts on the clipboard.
