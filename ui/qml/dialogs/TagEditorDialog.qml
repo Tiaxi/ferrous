@@ -88,8 +88,9 @@ Components.DialogWindow {
     // typed over a short value, and Title 160 with no value yet to
     // measure. Artist, Album and Genre, which `fit`, are no wider than
     // their least whatever the room (see tableColumnBaseWidths). Folder,
-    // which may be `cut`, gives only what its values don't need at first,
-    // then on down to its `least`. A table that scrolls has each of
+    // which may be `cut`, has what its values need up to what it `holds`,
+    // and gives way, after File Name has given what its values don't
+    // need, on down to its `least`. A table that scrolls has each of
     // them at its least and none wider than the view, but Title, whose new
     // values are checked there before Save: it has all the room beside #,
     // File Name and Disc, which follows it, to the view's edge (it stayed
@@ -97,8 +98,9 @@ Components.DialogWindow {
     // that would be less than its `least`. Disc is beside it so that a
     // batch's new disc numbers are checked in the same view as its titles
     // (at 24 pt Title took the view to its edge, and a changed Disc was
-    // out of it); with too little room for both, Title has it all. A
-    // committed change is whole
+    // out of it): for that, Title gives way to what it keeps `leastBesideDisc`,
+    // and then File Name to what it does; with too little room for both,
+    // Title has it all. A committed change is whole
     // whatever its column's width: it wraps, and its row grows while that
     // column is in view. Where
     // the view is wider, Title, File Name and Folder, which `want` room,
@@ -114,16 +116,19 @@ Components.DialogWindow {
     readonly property var tableColumns: [
         // "Track", which says what it numbers: "#" read as the rows' own
         // numbering, in a batch numbered in order, beside a changed Disc.
-        { key: "trackNo", label: I18n.i18nc("@title:column track number", "Track"), width: 40, number: true, sample: "000" },
-        { key: "fileName", label: I18n.i18nc("@title:column", "File Name"), width: 220, give: 1, least: 140, holds: 220, wants: 480, stretch: true, path: true },
-        { key: "title", label: I18n.i18nc("@title:column", "Title"), width: 190, give: 2, least: 160, holds: 160, wants: 400, wantsAtLeast: 240 },
-        { key: "discNo", label: I18n.i18nc("@title:column", "Disc"), width: 40, sample: "00" },
+        // The numbers hold a total too, "12/12", and a disc's "2/12" ("of
+        // 12" showed only in the form, and the rows' new totals could not be
+        // checked).
+        { key: "trackNo", label: I18n.i18nc("@title:column track number", "Track"), width: 40, number: true, samples: ["000", root.numberWithTotal("00", "00")] },
+        { key: "fileName", label: I18n.i18nc("@title:column", "File Name"), width: 220, give: 1, least: 140, holds: 220, wants: 480, stretch: true, path: true, leastBesideDisc: 120 },
+        { key: "title", label: I18n.i18nc("@title:column", "Title"), width: 190, give: 2, least: 160, holds: 160, wants: 400, wantsAtLeast: 240, leastBesideDisc: 128 },
+        { key: "discNo", label: I18n.i18nc("@title:column", "Disc"), width: 40, samples: ["00", root.numberWithTotal("0", "00")] },
         { key: "artist", label: I18n.i18nc("@title:column", "Artist"), width: 170, give: 2, least: 100, holds: 160, fit: true },
         { key: "album", label: I18n.i18nc("@title:column", "Album"), width: 170, give: 2, least: 100, holds: 160, fit: true },
         { key: "genre", label: I18n.i18nc("@title:column", "Genre"), width: 100, give: 2, least: 70, holds: 160, fit: true },
         { key: "year", label: I18n.i18nc("@title:column", "Year"), width: 52, sample: "0000" },
         { key: "formatKind", label: I18n.i18nc("@title:column file format", "Format"), width: 56, sample: "FLAC" },
-        { key: "directory", label: I18n.i18nc("@title:column", "Folder"), width: 156, give: 1, least: 100, holds: 156, wants: 320, cut: true, stretch: true, path: true },
+        { key: "directory", label: I18n.i18nc("@title:column", "Folder"), width: 156, give: 1, least: 100, holds: 200, wants: 320, cut: true, stretch: true, path: true },
         { key: "status", label: I18n.i18nc("@title:column", "Status"), width: 120, give: 1, least: 0, samples: [root.modifiedText, root.notSavedText, root.notRenamedText], onlyWithStatus: true }
     ]
     // Whether a row has a status to read: a save or rename that failed for
@@ -166,17 +171,24 @@ Components.DialogWindow {
         // function, which they cannot follow.
         columnHeaderMetrics.font
         columnValueMetrics.font
+        columnChangedValueMetrics.font
         const padding = Kirigami.Units.largeSpacing
         const leading = column.number ? root.numberLeadingRoom : padding
         const header = columnHeaderMetrics.advanceWidth(column.label) + leading
             + (root.fieldAt(column.key) !== null ? root.columnRevertRoom : padding)
         const samples = column.samples || (column.sample ? [column.sample] : [])
+        // A field's value as a change shows it, DemiBold.
+        const metrics = root.fieldAt(column.key) !== null ? columnChangedValueMetrics : columnValueMetrics
+        // Track and Disc hold their rows' numbers and totals too, as the
+        // files loaded: "100/120" in a long audiobook, wider than "00/00".
         const value = samples.reduce(function(widest, sample) {
-            return Math.max(widest, columnValueMetrics.advanceWidth(sample))
-        }, 0)
-        // The label lays out up to a pixel wider than its advance.
+            return Math.max(widest, metrics.advanceWidth(sample))
+        }, root.measuredNumberWidths[column.key] || 0)
+        // The label lays out up to a pixel wider than its advance. The
+        // widest number keeps the small spacing clear of the row's mark
+        // ("10/12" met its dot).
         return Math.ceil(Math.max(header + 1, column.number
-            ? value + 1 + leading + root.columnRevertRoom
+            ? value + 1 + leading + Kirigami.Units.smallSpacing + root.columnRevertRoom
             : value + 2 * padding))
     }
     // Each column's width with room enough, or none for Status while no
@@ -217,26 +229,48 @@ Components.DialogWindow {
             return widest > 0 ? Math.ceil(widest) + 2 + 2 * Kirigami.Units.largeSpacing : 0
         })
     }
+    // How wide Track's and Disc's measured rows' numbers are, totals and
+    // all, as a change shows them.
+    readonly property var measuredNumberWidths: {
+        columnChangedValueMetrics.font
+        const rows = root.measuredRows || []
+        const widths = { trackNo: 0, discNo: 0 }
+        for (let i = 0; i < rows.length; ++i) {
+            for (const key of ["trackNo", "discNo"]) {
+                widths[key] = Math.max(widths[key], columnChangedValueMetrics.advanceWidth(root.cellText(key, rows[i])))
+            }
+        }
+        return widths
+    }
     // What the values of a column that `holds` them need, up to what it
     // holds, which it is with none to measure; a tag that `fit`s its
-    // values, measured and empty, needs none.
+    // values, measured and empty, needs none. Folder, at the view's edge,
+    // keeps its text clear of the vertical bar too (without that room, a
+    // batch's name lost 5 px to it where the rows scrolled, "…rous-
+    // renamebatch").
     readonly property var tableColumnContentWidths: root.tableColumns.map(function(column, index) {
         if (!column.holds) {
             return 0
         }
         const measured = root.tableColumnMeasuredWidths[index]
         const most = root.uiPalette.scaledSize(column.holds)
-        return measured > 0 ? Math.min(most, measured) : (column.fit && root.measuredRows !== null ? 0 : most)
+        const content = measured > 0 ? Math.min(most, measured) : (column.fit && root.measuredRows !== null ? 0 : most)
+        return content > 0 && column.cut ? content + root.scrollBarClearance : content
     })
     // What each column has before the room is shared out: its width, or,
     // for a tag that `fit`s its values (Artist, Album, Genre), what they
     // need as the files loaded, within its least and what it holds, and
-    // Folder, which may be `cut`, its least. The room that frees goes to
-    // the columns that `want` it (at their widths, Artist and Album were
-    // half empty beside new titles three lines tall and file names cut
-    // short).
+    // Folder, which may be `cut`, its values' names up to the 200 px it
+    // holds, scaled with the font, or its least. The room that frees goes
+    // to the columns that `want` it (at their widths, Artist and Album
+    // were half empty beside new titles three lines tall and file names
+    // cut short), and Folder has its names before they share any (at its
+    // least, 100 px, every row of a batch read "…amebatch", a name cut in
+    // the middle of a word, beside a File Name with room to spare).
     readonly property var tableColumnBaseWidths: root.tableColumns.map(function(column, index) {
-        return column.fit || column.cut ? root.tableColumnLeastWidths[index] : root.tableColumnWidths[index]
+        return column.cut
+            ? Math.max(root.tableColumnLeastWidths[index], root.tableColumnContentWidths[index])
+            : column.fit ? root.tableColumnLeastWidths[index] : root.tableColumnWidths[index]
     })
     // How wide a column that `wants` room would be, given it: what its
     // values need as the files loaded, or what it `wantsAtLeast`, up to
@@ -333,6 +367,13 @@ Components.DialogWindow {
         // no column wider than the view, which a change wraps within, so
         // that it is whole once scrolled to, clear of the vertical bar.
         if (over > 0) {
+            // Folder has its names back, as the table scrolls anyway:
+            // cut to its least, it was "…amebatch" once scrolled to.
+            root.tableColumns.forEach(function(column, i) {
+                if (column.cut) {
+                    widths[i] = Math.max(widths[i], values[i])
+                }
+            })
             const view = Math.floor(room - root.scrollBarClearance)
             // # and File Name, which stay in view as the rest scroll, take
             // no more than about half of it (at 24 pt from a 1000 px window
@@ -343,14 +384,30 @@ Components.DialogWindow {
             if (pins) {
                 widths[name] = Math.min(widths[name], pinnedMost - widths[number])
             }
-            const pinned = pins ? widths[number] + widths[name] : 0
             const title = root.tableColumns.findIndex(function(column) { return column.key === "title" })
             const disc = root.tableColumns.findIndex(function(column) { return column.key === "discNo" })
-            const beside = Math.floor(room - widths[number] - widths[name])
             const titleLeast = root.uiPalette.scaledSize(root.tableColumns[title].least)
+            // Disc in view beside Title, as the window opens, whether it
+            // changes or not, so an edit moves no column: Title down to
+            // what it keeps beside Disc, then File Name down to what it
+            // does, or its header, both wrapping further (at 24 pt on a
+            // 2000 px screen, Title kept its least and the changed Disc
+            // was out of view). With less room still, Title has it all.
+            if (pins && room - widths[number] - widths[name] - widths[disc] < titleLeast) {
+                const titleBesideDisc = root.uiPalette.scaledSize(root.tableColumns[title].leastBesideDisc)
+                const nameBesideDisc = Math.max(root.columnNeed(root.tableColumns[name]),
+                    root.uiPalette.scaledSize(root.tableColumns[name].leastBesideDisc))
+                const short = Math.ceil(titleBesideDisc - (room - widths[number] - widths[name] - widths[disc]))
+                if (short > 0 && widths[name] - short >= nameBesideDisc) {
+                    widths[name] -= short
+                }
+            }
+            const pinned = pins ? widths[number] + widths[name] : 0
+            const beside = Math.floor(room - widths[number] - widths[name])
+            const titleBesideDisc = pins ? root.uiPalette.scaledSize(root.tableColumns[title].leastBesideDisc) : titleLeast
             widths[title] = !pins && beside < titleLeast
                 ? root.uiPalette.scaledSize(root.tableColumns[title].holds)
-                : beside - widths[disc] >= titleLeast ? beside - widths[disc] : beside
+                : beside - widths[disc] >= titleBesideDisc ? beside - widths[disc] : beside
             // Every other column whole, once scrolled to, in the view or
             // beside the pinned columns.
             root.tableColumns.forEach(function(column, i) {
@@ -441,6 +498,14 @@ Components.DialogWindow {
         id: columnValueMetrics
         font.family: root.uiPalette.baseFont.family
         font.pointSize: root.uiPalette.basePointSize
+    }
+
+    FontMetrics {
+        id: columnChangedValueMetrics
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.basePointSize
+        font.weight: Font.DemiBold
+        font.features: root.uiPalette.tabularFigures
     }
 
     // The fields the edits changed, by their labels.
@@ -659,9 +724,19 @@ Components.DialogWindow {
         return root.pendingEditKey === key
             || (root.summaryRevision >= 0 && root.tagEditorApi.bulkFieldChanged(key))
     }
+    // The fields a column shows: its own, and in Track and Disc their
+    // totals', which have no column. Its header marks and reverts them
+    // all, as its cells show them ("of 12" changed alone marked the cells
+    // under a plain header, which could not revert it).
+    function columnFieldKeys(key) {
+        return key === "trackNo" ? ["trackNo", "totalTracks"]
+            : (key === "discNo" ? ["discNo", "totalDiscs"] : [key])
+    }
     function columnMarked(key) {
-        return root.pendingEditKey === key
-            || (root.summaryRevision >= 0 && root.tagEditorApi.fieldChanged(key))
+        return root.columnFieldKeys(key).some(function(fieldKey) {
+            return root.pendingEditKey === fieldKey
+                || (root.summaryRevision >= 0 && root.tagEditorApi.fieldChanged(fieldKey))
+        })
     }
     readonly property bool canSave: !root.tagEditorApi.loading && !root.tagEditorApi.saving
         && root.hasUnsavedChanges
@@ -975,6 +1050,21 @@ Components.DialogWindow {
         root.selectionAnchor = root.totalRows > 0 ? 0 : -1
     }
 
+    // A track's or disc's number with its total, as the cells show them.
+    function numberWithTotal(number, total) {
+        return I18n.i18nc("@item a track or disc number and how many there are, as a table cell shows them",
+            "%1/%2", number, total)
+    }
+
+    // A row's numbers and totals with the text typed in a field over the
+    // field's own, as its cells show it before it is applied.
+    function numbersWithTypedText(row, key, text) {
+        const numbers = { trackNo: row.trackNo, totalTracks: row.totalTracks,
+                          discNo: row.discNo, totalDiscs: row.totalDiscs }
+        numbers[key] = text
+        return numbers
+    }
+
     function cellText(columnKey, row) {
         switch (columnKey) {
         case "directory": return FormatUtils.basenameFromPath(row.directory || "")
@@ -993,9 +1083,23 @@ Components.DialogWindow {
             }
             return row.dirty ? root.modifiedText : ""
         case "trackNo":
-        case "discNo":
-            // As the queue shows a number: "1", whatever the tag pads it to.
-            return String(row[columnKey] || "").replace(/^0+(?=\d)/, "")
+        case "discNo": {
+            // As the queue shows a number: "1", whatever the tag pads it
+            // to, with its total where it has one: "1/12".
+            // A number tagged with its total, "7/12", as some files hold
+            // it beside a total of its own, shows its number with the
+            // total of its own, or else the one it holds (with the total
+            // again, it read "7/12/12"). Any other value with a slash
+            // shows as it is.
+            const unpadded = function(value) { return String(value || "").replace(/^0+(?=\d)/, "") }
+            const pair = String(row[columnKey] || "").match(/^\s*(\d+)\s*\/\s*(\d+)\s*$/)
+            const number = unpadded(pair ? pair[1] : row[columnKey])
+            if (!pair && number.indexOf("/") >= 0) {
+                return number
+            }
+            const total = unpadded(row[columnKey === "trackNo" ? "totalTracks" : "totalDiscs"]) || unpadded(pair ? pair[2] : "")
+            return total.length > 0 ? root.numberWithTotal(number, total) : number
+        }
         default:
             return row[columnKey] || ""
         }
@@ -1876,7 +1980,9 @@ Components.DialogWindow {
                                             ? I18n.i18nc("@action:button %1 is a tag field", "Revert %1 in Every File",
                                                 root.fieldAt(headerCell.modelData.key).label)
                                             : ""
-                                        onClicked: root.tagEditorApi.revertField(headerCell.modelData.key)
+                                        onClicked: root.columnFieldKeys(headerCell.modelData.key).forEach(function(fieldKey) {
+                                            root.tagEditorApi.revertField(fieldKey)
+                                        })
 
                                         RevertToolTip {
                                             button: columnRevert
@@ -1911,6 +2017,8 @@ Components.DialogWindow {
                     required property string year
                     required property string trackNo
                     required property string discNo
+                    required property string totalTracks
+                    required property string totalDiscs
                     required property bool dirty
                     required property bool selected
                     required property string errorText
@@ -2014,14 +2122,10 @@ Components.DialogWindow {
                                 // is cut, and grows its row alike (cut on
                                 // one line, it lost the name's end beside a
                                 // title that had made the row two lines).
-                                // The fields whose change the cell shows:
-                                // its own, and in Track and Disc their
-                                // totals', which have no column (a change of
-                                // "of 12" alone showed in no row, under a
-                                // marked header).
-                                readonly property var shownKeys: modelData.key === "trackNo"
-                                    ? ["trackNo", "totalTracks"]
-                                    : (modelData.key === "discNo" ? ["discNo", "totalDiscs"] : [modelData.key])
+                                // The fields whose change the cell shows
+                                // (a change of "of 12" alone showed in no
+                                // row).
+                                readonly property var shownKeys: root.columnFieldKeys(modelData.key)
                                 readonly property bool changed: tableCell.shownKeys.some(function(key) {
                                     return tableRow.changedFields.indexOf(key) >= 0
                                 })
@@ -2045,9 +2149,12 @@ Components.DialogWindow {
                                 textFormat: Text.PlainText
                                 readonly property bool typed: tableCell.shownKeys.indexOf(root.pendingEditKey) >= 0
                                     && root.pendingEditRows[tableRow.index] === true
-                                text: tableCell.typed && root.pendingEditKey === modelData.key
-                                    ? root.cellText(modelData.key, { [modelData.key]: root.pendingEditText })
-                                    : tableCell.committedText
+                                // A number with its total, either of
+                                // them typed.
+                                text: !tableCell.typed ? tableCell.committedText
+                                    : root.cellText(modelData.key, tableCell.shownKeys.length > 1
+                                        ? root.numbersWithTypedText(tableRow, root.pendingEditKey, root.pendingEditText)
+                                        : { [modelData.key]: root.pendingEditText })
                                 font.features: modelData.number ? root.uiPalette.tabularFigures : ({})
                                 // A change is DemiBold, as its field's
                                 // label is, and a kept value regular, in

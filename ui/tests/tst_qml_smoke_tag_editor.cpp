@@ -77,6 +77,7 @@ private slots:
     void renamePreviewShowsANameThatStaysWhole();
     void saveDetailsSetFailedFilesApart();
     void saveDetailsSetFileNamesAboveWhyTheyFailed();
+    void saveDetailsSetTheSystemsWordsApart();
 };
 
 namespace {
@@ -2128,9 +2129,9 @@ void TagEditorSmokeTest::saveDetailsReadAsAReport() {
     QCOMPARE(weightOf(0), int(QFont::DemiBold));
     QCOMPARE(colourOf(0), palette->property("negative").value<QColor>().rgb());
     // The files indented: the failed one's name semibold in the text's
-    // colour, why under it, regular in the same colour, the system's text
-    // under that secondary, the saved one's name regular in the text's
-    // colour.
+    // colour, why under it, regular in the same colour, its folder
+    // secondary, the system's text under that tertiary, the saved one's name
+    // regular in the text's colour.
     for (int index : {1, 2, 3, 4, 6}) {
         QCOMPARE(blockAt(index).blockFormat().leftMargin(), indent);
     }
@@ -2141,11 +2142,12 @@ void TagEditorSmokeTest::saveDetailsReadAsAReport() {
     QVERIFY(weightOf(3) < int(QFont::DemiBold));
     QCOMPARE(colourOf(3), palette->property("textSecondary").value<QColor>().rgb());
     QVERIFY(weightOf(4) < int(QFont::DemiBold));
-    QCOMPARE(colourOf(4), palette->property("textSecondary").value<QColor>().rgb());
+    QCOMPARE(colourOf(4), palette->property("textTertiary").value<QColor>().rgb());
     QCOMPARE(weightOf(6), int(QFont::Normal));
     QCOMPARE(colourOf(6), palette->property("text").value<QColor>().rgb());
-    // The folder close under its cause, as the error is under it.
-    QCOMPARE(blockAt(3).blockFormat().topMargin(), blockAt(4).blockFormat().topMargin());
+    // The folder close under its cause, and the system's text further
+    // down, set apart from them.
+    QVERIFY(blockAt(3).blockFormat().topMargin() < blockAt(4).blockFormat().topMargin());
     // 12 px between the sections, more with a larger font, not a grid
     // unit, 18 px.
     const qreal sectionGap = std::max(12.0, std::round(12.0 * std::max(1.0, palette->property("basePointSize").toReal() / 10.0)));
@@ -2400,7 +2402,7 @@ void checkRenamePreviewOpensAsTallAsItsList(TagEditorWindow &fixture, QObject *p
 // Rename Files opens as wide as its widest line: a file's old name, arrow
 // and new name in their columns, with the list's gutter, a sentence of the
 // summary, or the buttons, within its
-// minimum and 42 grid units scaled with the font, and no wider than Edit
+// minimum and 50 grid units scaled with the font, and no wider than Edit
 // Tags less an inset on either side, where longer names wrap in their
 // columns; each time it opens, so long names widen it and short ones bring
 // it back (a fixed 756 px held 390 px of lines at 10 pt, and 1814 px at
@@ -2443,11 +2445,12 @@ void checkRenamePreviewOpensAsWideAsItsLines(TagEditorWindow &fixture, QObject *
     const qreal gridUnit = QQmlExpression(qmlContext(previewDialog), previewDialog,
                                           QStringLiteral("Kirigami.Units.gridUnit")).evaluate().toReal();
     QVERIFY(gridUnit > 0);
-    // 42 grid units scaled with the font, and Edit Tags' width less a
+    // 50 grid units scaled with the font, and Edit Tags' width less a
     // 24 px inset on either side, scaled with the font too.
     const qreal parentInset = std::max(qreal(24), qreal(std::round(24 * fontScale)));
     QCOMPARE(previewDialog->property("parentInset").toReal(), parentInset);
-    const qreal limit = std::min(std::max(42 * gridUnit, qreal(std::round(42 * gridUnit * fontScale))),
+    QCOMPARE(previewDialog->property("widthLimitGridUnits").toInt(), 50);
+    const qreal limit = std::min(std::max(50 * gridUnit, qreal(std::round(50 * gridUnit * fontScale))),
                                  fixture.tags()->width() - 2 * parentInset);
     QCOMPARE(previewDialog->property("maximumDefaultWidth").toReal(), limit);
     const qreal gutter = previewDialog->property("listGutter").toReal();
@@ -2782,7 +2785,8 @@ void TagEditorSmokeTest::renamePreviewALongNameThatStaysCutsNoNewName() {
 }
 
 // Several failed files are 8 px apart, each error 2 px under its file's
-// name, and Copy keeps every message whole, in the order shown.
+// name, or 6 px under its cause, and Copy keeps every message whole, in the
+// order shown.
 void TagEditorSmokeTest::saveDetailsSetFailedFilesApart() {
     TagEditorWindow fixture;
     QVERIFY(fixture.open(3, true));
@@ -2818,7 +2822,7 @@ void TagEditorSmokeTest::saveDetailsSetFailedFilesApart() {
                                   QStringLiteral("permission denied (os error 13)"), QStringLiteral("Succeeded:"),
                                   QStringLiteral("01 Song.flac")}));
     const qreal scale = qMax(1.0, evaluateOn(text, QStringLiteral("root.uiPalette.fontScale")).toReal());
-    QCOMPARE(gaps, (QList<qreal>{0, 0, qMax(2.0, std::round(2 * scale)), qMax(2.0, std::round(2 * scale)),
+    QCOMPARE(gaps, (QList<qreal>{0, 0, qMax(2.0, std::round(2 * scale)), qMax(6.0, std::round(6 * scale)),
                                  qMax(8.0, std::round(8 * scale)),
                                  qMax(2.0, std::round(2 * scale)), qMax(12.0, std::round(12 * scale)), 0}));
     text->forceActiveFocus(Qt::OtherFocusReason);
@@ -2833,7 +2837,8 @@ void TagEditorSmokeTest::saveDetailsSetFailedFilesApart() {
 // In the details, a failed file's name ranks above the lines under it:
 // semibold, in the text's colour; why it failed regular in that colour, and
 // the system's text regular and secondary (a failed file's name and its
-// cause were alike). A saved file's name is regular in the text's colour:
+// cause were alike), and the system's text below it small and tertiary. A
+// saved file's name is regular in the text's colour:
 // the report has two weights, with no Medium (the names were weight 500,
 // the one Medium on the surface).
 void TagEditorSmokeTest::saveDetailsSetFileNamesAboveWhyTheyFailed() {
@@ -2859,7 +2864,7 @@ void TagEditorSmokeTest::saveDetailsSetFileNamesAboveWhyTheyFailed() {
     QVERIFY(quickDocument != nullptr);
     const QTextDocument *document = quickDocument->textDocument();
     const QRgb ink = palette->property("text").value<QColor>().rgb();
-    const QRgb secondary = palette->property("textSecondary").value<QColor>().rgb();
+    const QRgb tertiary = palette->property("textTertiary").value<QColor>().rgb();
     // Each block's text, weight and colour.
     QList<std::tuple<QString, int, QRgb>> blocks;
     for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
@@ -2885,8 +2890,75 @@ void TagEditorSmokeTest::saveDetailsSetFileNamesAboveWhyTheyFailed() {
     QCOMPARE(std::get<2>(blocks.at(2)), ink);
     for (const int error : {3, 5}) {
         QCOMPARE(std::get<1>(blocks.at(error)), int(QFont::Normal));
-        QCOMPARE(std::get<2>(blocks.at(error)), secondary);
+        QCOMPARE(std::get<2>(blocks.at(error)), tertiary);
     }
+    QVERIFY(clickVisibleButton(detailsWindow, QStringLiteral("tagEditorStatusDetailsCloseButton")));
+    QTRY_VERIFY(!details->property("visible").toBool());
+}
+
+// The system's own words under a failed file, kept for a bug report, are
+// set apart from the plain cause and folder above them: in the small font
+// and the tertiary ink, 6 px under the folder (scaled with the font), where
+// the cause and folder are 2 px apart in the body size. They sat 2 px under
+// the folder in its size and ink, and repeated its path as a second
+// explanation. They stay selectable, and Copy keeps them whole.
+void TagEditorSmokeTest::saveDetailsSetTheSystemsWordsApart() {
+    TagEditorWindow fixture;
+    QVERIFY(fixture.open(2, true));
+    const QString raw = QStringLiteral("failed to create temporary file in /fixture/Album 000: Permission denied "
+                                       "(os error 13)");
+    fixture.saves->setResponse(QJsonDocument(QJsonObject{{QStringLiteral("results"), QJsonArray{
+        QJsonObject{{QStringLiteral("path"), QStringLiteral("/fixture/Album 000/01 Song.flac")},
+                    {QStringLiteral("ok"), true}},
+        QJsonObject{{QStringLiteral("path"), QStringLiteral("/fixture/Album 000/02 Song.flac")},
+                    {QStringLiteral("ok"), false}, {QStringLiteral("error"), raw},
+                    {QStringLiteral("cause"), QStringLiteral("folderNotWritable")}}}}}).toJson(QJsonDocument::Compact));
+    QSignalSpy saved(&fixture.editor, &TagEditorController::saveFinished);
+    QVERIFY(fixture.editor.save());
+    QTRY_COMPARE(saved.size(), 1);
+    QObject *details = fixture.window->findChild<QObject *>(QStringLiteral("tagEditorStatusDetailsDialog"));
+    QObject *palette = qvariant_cast<QObject *>(fixture.window->property("uiPalette"));
+    QVERIFY(details != nullptr && palette != nullptr);
+    QTRY_VERIFY(clickVisibleButton(fixture.tags(), QStringLiteral("tagEditorDetailsButton")));
+    QTRY_VERIFY(details->property("opened").toBool());
+    QQuickWindow *detailsWindow = dialogWindowOf(details);
+    QVERIFY(QTest::qWaitForWindowExposed(detailsWindow));
+    QQuickItem *text = visibleItemNamed(detailsWindow, QStringLiteral("tagEditorStatusDetailsText"));
+    QVERIFY(text != nullptr);
+    auto *quickDocument = qvariant_cast<QQuickTextDocument *>(text->property("textDocument"));
+    QVERIFY(quickDocument != nullptr);
+    const QTextDocument *document = quickDocument->textDocument();
+    QStringList lines;
+    QList<qreal> gaps;
+    QList<QTextCharFormat> formats;
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        lines << block.text().remove(QChar(0x200b)).remove(QChar(0x2060)).replace(QChar(0x00a0), QLatin1Char(' '));
+        gaps << block.blockFormat().topMargin();
+        formats << block.begin().fragment().charFormat();
+    }
+    // Failed:, the name, the cause, its folder, the system's words, then
+    // what succeeded.
+    QVERIFY2(lines.size() == 7, qPrintable(lines.join(QLatin1Char('|'))));
+    QCOMPARE(lines.at(1), QStringLiteral("02 Song.flac"));
+    QCOMPARE(lines.at(3), QStringLiteral("/fixture/Album 000"));
+    QCOMPARE(lines.at(4), raw);
+    const qreal scale = qMax(1.0, evaluateOn(text, QStringLiteral("root.uiPalette.fontScale")).toReal());
+    QCOMPARE(gaps.at(3), qMax(2.0, std::round(2 * scale)));
+    QCOMPARE(gaps.at(4), qMax(6.0, std::round(6 * scale)));
+    const QFont body = text->property("font").value<QFont>();
+    const qreal smallPointSize = palette->property("smallPointSize").toReal();
+    QVERIFY(smallPointSize < body.pointSizeF());
+    // The folder in the body size and the secondary ink; the system's words
+    // smaller, in the tertiary ink, readable on the window.
+    QVERIFY(!formats.at(3).hasProperty(QTextFormat::FontPointSize)
+            || qFuzzyCompare(formats.at(3).fontPointSize(), body.pointSizeF()));
+    QCOMPARE(formats.at(3).foreground().color().rgb(), palette->property("textSecondary").value<QColor>().rgb());
+    QVERIFY2(qAbs(formats.at(4).fontPointSize() - smallPointSize) < 0.01,
+             qPrintable(QString::number(formats.at(4).fontPointSize())));
+    const QColor tertiary = palette->property("textTertiary").value<QColor>();
+    QCOMPARE(formats.at(4).foreground().color().rgb(), tertiary.rgb());
+    QVERIFY(contrastRatio(tertiary, palette->property("chrome").value<QColor>()) >= 4.5);
+    QVERIFY(text->property("selectByMouse").toBool());
     QVERIFY(clickVisibleButton(detailsWindow, QStringLiteral("tagEditorStatusDetailsCloseButton")));
     QTRY_VERIFY(!details->property("visible").toBool());
 }

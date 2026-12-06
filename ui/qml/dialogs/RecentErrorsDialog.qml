@@ -37,12 +37,26 @@ Popup {
     // Clear of the window's edges: 6 px from the right, and above the
     // status bar.
     readonly property real edgeMargin: Kirigami.Units.smallSpacing + 2
+    // The header's, the entries' and the footer's inset from the popup's
+    // left edge, and the entries' from its right: 12 px with the default
+    // font, scaled with a larger one, which the title, the entries' glyphs
+    // and Open Diagnostics…' glyph share (at 24 pt, 12 px left the title
+    // and Clear All on the popup's edges).
+    readonly property real contentInset: root.uiPalette.scaledSize(Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing)
     // Between an entry's glyph and its text, and Open Diagnostics…' too.
     readonly property real glyphTextGap: Kirigami.Units.largeSpacing + 2
     // The rules under the header and over the footer: the frame's colour.
     readonly property color ruleColor: Kirigami.ColorUtils.linearInterpolation(
         root.uiPalette.chrome, root.uiPalette.text, Kirigami.Theme.frameContrast)
-    readonly property real statusBarClearance: root.uiPalette.rowHeight + Kirigami.Units.smallSpacing + 2
+    // In the main window, over its status bar, at the edge margin above
+    // the bar's seam, whatever the bar's height (a row's height, which the
+    // bar outgrows with a large font, put the popup over the seam at
+    // 24 pt). A fullscreen viewer's window has no status bar.
+    readonly property var statusBar: root.parent === root.windowRoot.overlayHost
+        && root.windowRoot.footer && root.windowRoot.footer.visible ? root.windowRoot.footer : null
+    readonly property real statusBarClearance: root.statusBar
+        ? root.statusBar.height + root.edgeMargin
+        : root.uiPalette.rowHeight + Kirigami.Units.smallSpacing + 2
     // The files of the entries that are in the queue now, by path. It is
     // worked out again whenever the queue's rows change, whatever their
     // count, and whenever an entry arrives, only while the popup shows. The
@@ -323,14 +337,17 @@ Popup {
             objectName: "errorHistoryHeader"
             Layout.fillWidth: true
             // 32 px with the default font, and at a larger one as tall as
-            // the title with 4 px above and below, and Clear All: at 24 pt,
-            // the title ran into the first issue.
+            // the title with 4 px above and below, scaled, and Clear All:
+            // at 24 pt, the title ran into the first issue, and with 4 px
+            // the header was no taller than Clear All, on the popup's top.
+            // Its gaps scale too: at 24 pt, 8 px ran the title into how
+            // many are new, and 6 px put Clear All on the right edge.
             Layout.preferredHeight: Math.max(Kirigami.Units.gridUnit + 2 * Kirigami.Units.smallSpacing + 6,
-                Math.ceil(errorHistoryTitle.implicitHeight) + 2 * Kirigami.Units.smallSpacing,
+                Math.ceil(errorHistoryTitle.implicitHeight) + 2 * root.uiPalette.scaledSize(Kirigami.Units.smallSpacing),
                 Math.ceil(errorHistoryClearButton.implicitHeight))
-            Layout.leftMargin: Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing
-            Layout.rightMargin: Kirigami.Units.smallSpacing + 2
-            spacing: Kirigami.Units.largeSpacing
+            Layout.leftMargin: root.contentInset
+            Layout.rightMargin: root.uiPalette.scaledSize(Kirigami.Units.smallSpacing + 2)
+            spacing: root.uiPalette.scaledSize(Kirigami.Units.largeSpacing)
 
             Label {
                 id: errorHistoryTitle
@@ -468,8 +485,8 @@ Popup {
                             anchors.right: parent.right
                             anchors.top: parent.top
                             anchors.topMargin: Kirigami.Units.largeSpacing
-                            anchors.leftMargin: Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing
-                            anchors.rightMargin: Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing
+                            anchors.leftMargin: root.contentInset
+                            anchors.rightMargin: root.contentInset
                             spacing: root.glyphTextGap
 
                             // The entry's severity, as the status bar marks
@@ -509,8 +526,10 @@ Popup {
                                 spacing: 2
 
                                 // What the issue is about and when, as a
-                                // notification's header line: the quietest
-                                // text of the entry.
+                                // notification's header line: small, in
+                                // the secondary ink of the entry's other
+                                // small lines (a third grey, the tertiary,
+                                // set it apart from them for no reason).
                                 RowLayout {
                                     id: categoryLine
                                     Layout.fillWidth: true
@@ -524,7 +543,7 @@ Popup {
                                         textFormat: Text.PlainText
                                         elide: Text.ElideRight
                                         font.pointSize: root.uiPalette.smallPointSize
-                                        color: root.uiPalette.textTertiary
+                                        color: root.uiPalette.textSecondary
                                         Accessible.ignored: true
 
                                     }
@@ -536,7 +555,7 @@ Popup {
                                         text: historyRow.timeText
                                         font.pointSize: root.uiPalette.smallPointSize
                                         font.features: root.uiPalette.tabularFigures
-                                        color: root.uiPalette.textTertiary
+                                        color: root.uiPalette.textSecondary
                                         Accessible.ignored: true
                                     }
                                 }
@@ -578,8 +597,8 @@ Popup {
                                     textFormat: Text.PlainText
                                     elide: Text.ElideMiddle
                                     font.pointSize: root.uiPalette.smallPointSize
-                                    // What the action acts on: over the time
-                                    // and the category (it had their ink).
+                                    // What the action acts on, in the
+                                    // secondary ink (it was tertiary).
                                     color: root.uiPalette.textSecondary
                                     Accessible.ignored: true
                                 }
@@ -680,7 +699,7 @@ Popup {
         Components.TextToolButton {
             id: diagnosticsButton
             objectName: "errorHistoryDiagnosticsButton"
-            Layout.leftMargin: errorHistoryHeader.Layout.leftMargin - diagnosticsButton.leftPadding
+            Layout.leftMargin: root.contentInset - diagnosticsButton.leftPadding
             spacing: root.glyphTextGap
             flat: true
             text: I18n.i18nc("@action:button", "Open Diagnostics…")

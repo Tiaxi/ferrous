@@ -87,15 +87,18 @@ Components.DialogWindow {
     // As wide as its widest line, each time it opens: a file's old name,
     // arrow and new name in their columns, a sentence of the summary, the
     // message that nothing is renamed, or the buttons; no narrower than its
-    // minimum, and no wider than 42 grid units, which grow with a larger
+    // minimum, and no wider than 50 grid units, which grow with a larger
     // font, nor than Edit Tags under it less an inset on either side,
     // within the screen, where a longer name wraps in its column (a fixed
     // 756 px held 390 px of lines, and 1814 px at 24 pt; long new names
-    // opened it at 1691 px over a 1600 px Edit Tags). Only the first rows
-    // are measured: more scroll, and a list that long opens at its limit
-    // anyway.
+    // opened it at 1691 px over a 1600 px Edit Tags; at 42 grid units, a
+    // batch's longest old name wrapped beside its longest new one in a
+    // 707 px window, the first row the only ragged one). Only the first
+    // rows are measured: more scroll, and a list that long opens at its
+    // limit anyway.
     readonly property real parentInset: root.uiPalette.scaledSize(Kirigami.Units.largeSpacing * 3)
-    readonly property real maximumDefaultWidth: Math.min(root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 42),
+    readonly property int widthLimitGridUnits: 50
+    readonly property real maximumDefaultWidth: Math.min(root.uiPalette.scaledSize(Kirigami.Units.gridUnit * root.widthLimitGridUnits),
         root.windowRoot && root.windowRoot.width > 0
             ? root.windowRoot.width - 2 * root.parentInset : Number.POSITIVE_INFINITY)
     readonly property int measuredRowLimit: 400
@@ -192,7 +195,10 @@ Components.DialogWindow {
     // file's error's indent under its name.
     readonly property real listGutter: 12
     readonly property real errorIndent: 16
-    readonly property real listSpacing: 4
+    // Between the files' rows: 4 px with the default font, more with a
+    // larger one (at 24 pt, a wrapped name's lines ran into the next row's
+    // at the same 4 px as its own leading).
+    readonly property real listSpacing: root.uiPalette.scaledSize(4)
     readonly property real maximumHeight: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 29)
     // As tall as the summary and the list, or the message that nothing is
     // renamed, up to a limit, each time it opens. They are measured at the

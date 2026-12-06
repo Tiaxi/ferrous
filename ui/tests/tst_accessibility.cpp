@@ -4168,17 +4168,17 @@ ApplicationWindow {
         id: tableModel
         ListElement {
             fileName: "a.flac"; directory: "/music"; formatKind: "FLAC"; title: "A"
-            artist: "X"; album: "Y"; genre: ""; year: ""; trackNo: "1"; discNo: ""
+            artist: "X"; album: "Y"; genre: ""; year: ""; trackNo: "1"; discNo: ""; totalTracks: ""; totalDiscs: ""
             dirty: false; selected: true; errorText: ""; renameFailed: false; extraValues: ""; changedFields: ""
         }
         ListElement {
             fileName: "b.flac"; directory: "/music"; formatKind: "FLAC"; title: "B"
-            artist: "X"; album: "Y"; genre: ""; year: ""; trackNo: "2"; discNo: ""
+            artist: "X"; album: "Y"; genre: ""; year: ""; trackNo: "2"; discNo: ""; totalTracks: ""; totalDiscs: ""
             dirty: false; selected: false; errorText: ""; renameFailed: false; extraValues: ""; changedFields: ""
         }
         ListElement {
             fileName: "c.flac"; directory: "/music"; formatKind: "FLAC"; title: "C"
-            artist: "X"; album: "Y"; genre: ""; year: ""; trackNo: "3"; discNo: ""
+            artist: "X"; album: "Y"; genre: ""; year: ""; trackNo: "3"; discNo: ""; totalTracks: ""; totalDiscs: ""
             dirty: false; selected: false; errorText: ""; renameFailed: false; extraValues: ""; changedFields: ""
         }
     }

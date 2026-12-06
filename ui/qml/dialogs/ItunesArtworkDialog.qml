@@ -626,6 +626,22 @@ Components.DialogWindow {
                         : root.imageDetailsText(root.currentArtworkInfo))
             }
 
+            // While there are no results, a line under the row, in the
+            // results' frame's ink (the rows' hairline, drawn on the view,
+            // all but vanishes on the window's colour), from the text to
+            // the row's end: Preview,
+            // in the results' column with nothing after it, reads as the
+            // cover's (it floated 117 px in from the edge).
+            Rectangle {
+                objectName: "itunesArtworkCurrentRowHairline"
+                visible: !resultsFrame.framed
+                x: 1 + root.textX
+                width: parent.width - x - 1
+                anchors.bottom: parent.bottom
+                height: 1
+                color: root.uiPalette.seam
+            }
+
             // In the column of the results' Preview, before Apply's, whether
             // it has rows, searches, found nothing or failed: a button that
             // stays where it is as the search ends (with no rows it went to
@@ -841,7 +857,12 @@ Components.DialogWindow {
                 // The state's one glyph: 48 px with the default font and
                 // larger with a larger one, as the text under it (a fixed
                 // 32 px stood over 24 pt text, and 32 px was small for the
-                // window's whole answer).
+                // window's whole answer). Each draws two thirds of the
+                // slot across, as the style's spinner draws its cog, and
+                // only a failure is in the negative colour; searching and
+                // finding nothing are in the secondary ink, as their lines
+                // are (the error's ring stood larger, three quarters
+                // across, and the cog was in the text's ink).
                 Item {
                     id: glyphSlot
                     objectName: "itunesArtworkGlyphSlot"
@@ -849,22 +870,31 @@ Components.DialogWindow {
                     Layout.preferredWidth: root.uiPalette.scaledSize(Kirigami.Units.iconSizes.large)
                     Layout.preferredHeight: root.uiPalette.scaledSize(Kirigami.Units.iconSizes.large)
 
-                    // The style's spinner.
+                    // The style's spinner, its symbolic glyph in the
+                    // secondary ink.
                     BusyIndicator {
                         objectName: "itunesArtworkBusyIndicator"
                         anchors.fill: parent
                         running: placeholder.searching
                         visible: running
+                        Kirigami.Theme.inherit: false
+                        Kirigami.Theme.textColor: root.uiPalette.textSecondary
                     }
 
                     // A failed search's glyph, in the spinner's place and
-                    // size: an error's, the ring with a cross in the
+                    // drawn size: an error's, the ring with a cross in the
                     // negative colour, as the status bar and Recent Issues
                     // draw every error (the warning's triangle in that
-                    // colour told the two apart by colour alone).
+                    // colour told the two apart by colour alone). The ring
+                    // fills three quarters of its square, so the square is
+                    // eight ninths of the slot, around its middle (by
+                    // whole pixels on each side, so that it stays sharp).
                     Kirigami.Icon {
                         objectName: "itunesArtworkFailureIcon"
-                        anchors.fill: parent
+                        anchors.centerIn: parent
+                        width: parent.width - 2 * Math.round(parent.width / 18)
+                        height: width
+                        roundToIconSize: false
                         visible: placeholder.failed
                         source: Qt.resolvedUrl("../assets/" + ErrorUtils.glyphAsset(ErrorUtils.GlyphError))
                         isMask: true
