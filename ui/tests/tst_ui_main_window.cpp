@@ -3907,7 +3907,9 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     QCOMPARE(panel->height(), panel->property("largeHeaderHeight").toReal() + 12 + 1);
 
     // A long artist and album: the artist on one line, elided; the album
-    // cut off before its year, which shows whole after it on the line.
+    // has the first claim on its line, so its year goes before its words
+    // are cut off ("A Remarkably Long… (2024)" kept the year and lost the
+    // album), and the whole of both is in the tooltip.
     const QString longArtist = QStringLiteral("The Quiet Meridian Chamber Ensemble Of The North");
     bridge->setProperty("currentTrackArtist", longArtist);
     const QString longAlbum = QStringLiteral("A Remarkably Long Album Title That Runs On ").repeated(3).trimmed();
@@ -3917,18 +3919,51 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     QCOMPARE(artist->property("lineCount").toInt(), 1);
     QTRY_VERIFY(album->property("elided").toBool());
     QCOMPARE(album->property("lineCount").toInt(), 1);
+    QCOMPARE(album->property("wholeText").toString(), longAlbum + QStringLiteral(" (2024)"));
     // "Album (Year)" a step below the artist.
     QCOMPARE(colorOf(album), tokenHex(window, "textSecondary"));
-    QTRY_COMPARE(tail->property("text").toString(), QStringLiteral(" (2024)"));
-    QVERIFY(shown(tail));
-    QCOMPARE(sceneRect(tail).top(), sceneRect(album).top());
-    QVERIFY2(sceneRect(tail).right() <= panelRect.right() - 12 + 1,
-             qPrintable(QStringLiteral("%1 past %2").arg(sceneRect(tail).right()).arg(panelRect.right() - 12)));
-    QVERIFY(sceneRect(tail).left() > sceneRect(album).left() + album->width() / 2);
+    QTRY_VERIFY(!shown(tail));
+    QVERIFY(album->property("tailDropped").toBool());
+    // The album takes the whole line: cut off near the inset, not half a
+    // line before it.
+    const QFontMetricsF albumMetrics(album->property("font").value<QFont>());
+    QTRY_VERIFY2(album->property("contentWidth").toReal() > album->width() - albumMetrics.horizontalAdvance(QStringLiteral(" (2024)")),
+                 qPrintable(QStringLiteral("%1 of %2").arg(album->property("contentWidth").toReal()).arg(album->width())));
+    QVERIFY(sceneRect(album).left() + album->property("contentWidth").toReal() <= panelRect.right() - 12 + 1);
     QVERIFY(panel->property("textTruncated").toBool());
+    // Read whole: the album and its year.
+    QCOMPARE(QQmlProperty(album, QStringLiteral("Accessible.name"), qmlContext(album)).read().toString(),
+             longAlbum + QStringLiteral(" (2024)"));
     QVERIFY(settled(panel));
     QCOMPARE(geometry(), before);
     checkFootLines();
+
+    // An album that fits only without its year: whole, the year left out,
+    // and the whole line in the tooltip.
+    QString fitting = QStringLiteral("Harbour");
+    for (const QString &word : {QStringLiteral(" Harbour"), QStringLiteral(" i")}) {
+        while (albumMetrics.horizontalAdvance(fitting + word) < album->width() - 2) {
+            fitting += word;
+        }
+    }
+    QVERIFY(albumMetrics.horizontalAdvance(fitting + QStringLiteral(" (2024)")) > album->width());
+    bridge->setProperty("currentTrackArtist", QStringLiteral("Mira"));
+    bridge->setProperty("currentTrackAlbum", fitting);
+    QTRY_COMPARE(album->property("text").toString(), fitting);
+    QVERIFY(!shown(tail));
+    QVERIFY(album->property("elided").toBool());
+    QVERIFY(!album->property("truncated").toBool());
+    QTRY_VERIFY(panel->property("textTruncated").toBool());
+    // A shorter album keeps its year after it.
+    bridge->setProperty("currentTrackAlbum", QStringLiteral("Dusk"));
+    QTRY_COMPARE(album->property("text").toString(), QStringLiteral("Dusk"));
+    QTRY_VERIFY(shown(tail));
+    QCOMPARE(tail->property("text").toString(), QStringLiteral(" (2024)"));
+    QVERIFY(!album->property("elided").toBool());
+    bridge->setProperty("currentTrackArtist", longArtist);
+    bridge->setProperty("currentTrackAlbum", longAlbum);
+    QTRY_VERIFY(album->property("tailDropped").toBool());
+    QVERIFY(settled(panel));
 
     // Under a title on one line, a long artist stays on its own line under
     // the cover, elided, and the title's second line beside the cover stays

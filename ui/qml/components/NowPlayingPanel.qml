@@ -1029,7 +1029,8 @@ Item {
     // title and the artist leave, and beside it in the compact layout the
     // album with its year (at 24 pt a long album kept a fifth of its
     // text), but under the large-font header (largeHeader),
-    // where it has the whole width, one line, its year whole after it.
+    // where it has the whole width, one line, its year after it where both
+    // fit and left out where they do not (the album's claim comes first).
     // Beside the compact cover, and under the header, the artist takes one
     // line, elided, with the whole of it in the tooltip. The
     // album line fades whole wherever it shows, as its year stands apart
@@ -1696,6 +1697,37 @@ Item {
         return { text: laid.concat([metrics.elidedText(rest, Qt.ElideRight, lastWidth)]).join("\n"), elided: true }
     }
 
+    // Whether `text` fits whole on `lines` lines of `width` in the font of
+    // `metrics`, wrapped at its spaces, the last line `lastWidth` long: a
+    // word wider than a line does not.
+    function _fitsWhole(text, width, lines, lastWidth, metrics) {
+        // Read the font, for the answer to follow it.
+        metrics.font
+        if (width <= 0 || text.length === 0)
+            return true
+        const fits = (line, room) => metrics.advanceWidth(line) <= room
+        if (lines <= 1)
+            return fits(text, lastWidth)
+        const words = text.split(/\s+/).filter(word => word.length > 0)
+        let laid = 0
+        let current = ""
+        let index = 0
+        while (index < words.length && laid < lines - 1) {
+            const joined = current.length > 0 ? current + " " + words[index] : words[index]
+            if (fits(joined, width)) {
+                current = joined
+                ++index
+            } else if (current.length === 0) {
+                return false
+            } else {
+                ++laid
+                current = ""
+            }
+        }
+        const rest = [current].concat(words.slice(index)).filter(part => part.length > 0).join(" ")
+        return laid < lines - 1 || fits(rest, lastWidth)
+    }
+
     // `text`, elided on the right to `width` in the font of `metrics` after
     // the lines `before`, as {text, elided}, where Text would leave a space
     // before the ellipsis: "Long Track T…", "Title That…" rather than "Title
@@ -1734,7 +1766,10 @@ Item {
     // year, the rest is the Text's `text` and the tail is drawn after it,
     // on the last line, which is that much shorter, so what is cut off is
     // cut off before the tail; or, where the rest ends on a line before
-    // the last with no room after it, at the start of the next line.
+    // the last with no room after it, at the start of the next line. Where
+    // the tail gives way (the owner's tailGivesWay) and the text and the
+    // tail do not both fit, the tail goes, and the text keeps the room
+    // before it is cut off; the whole of both is in the tooltip.
     component LineText: Text {
         id: lineText
 
@@ -1750,9 +1785,13 @@ Item {
                 ? lineText.wholeText.slice(root.factsMark.length) : lineText.wholeText
         readonly property var parts: lineText.owner.keepsTail
             ? root._albumAndYear(lineText.shownText) : [lineText.shownText, ""]
-        readonly property string tail: lineText.parts[1]
-        readonly property real tailWidth: lineText.tail.length > 0
-            ? Math.ceil(tailMetrics.advanceWidth(lineText.tail)) : 0
+        readonly property real wholeTailWidth: lineText.parts[1].length > 0
+            ? Math.ceil(tailMetrics.advanceWidth(lineText.parts[1])) : 0
+        readonly property bool tailDropped: lineText.owner.tailGivesWay && lineText.parts[1].length > 0
+            && !root._fitsWhole(lineText.parts[0], lineText.width, lineText.owner.maximumLineCount,
+                                lineText.width - lineText.wholeTailWidth, tailMetrics)
+        readonly property string tail: lineText.tailDropped ? "" : lineText.parts[1]
+        readonly property real tailWidth: lineText.tail.length > 0 ? lineText.wholeTailWidth : 0
         // The last line as laid out: where it ends, its top and foot and
         // its number.
         property real lastLineEnd: 0
@@ -1772,8 +1811,9 @@ Item {
         readonly property var laidOut: root._laidOut(lineText.bodyText, lineText.width,
             lineText.owner.maximumLineCount, Math.max(0, lineText.width - lineText.tailWidth),
             lineText.owner.breaksLongWords, tailMetrics)
-        // Whether the text is cut off: by the panel, or by Text itself.
-        readonly property bool elided: lineText.laidOut.elided || lineText.truncated
+        // Whether the text is cut off: by the panel, or by Text itself, or
+        // its tail left out.
+        readonly property bool elided: lineText.laidOut.elided || lineText.truncated || lineText.tailDropped
         text: lineText.laidOut.text
         width: owner.width
         // In the middle of the line's seat, where it has one (see
@@ -1873,6 +1913,8 @@ Item {
         // Whether the line keeps the album's year whole after the album
         // (see LineText).
         property bool keepsTail: false
+        // Whether that tail goes before the text is cut off (see LineText).
+        property bool tailGivesWay: false
         readonly property bool collapsed: line.text.length === 0
         // More than one where the line wraps rather than be cut off: it
         // then fades whole, as no part of it stays in place for sure.
@@ -2422,6 +2464,11 @@ Item {
                 name: "NarrowAlbum"
                 text: root.shownLines.narrowAlbum
                 keepsTail: true
+                // Under the large-font header the album has the first claim
+                // on its line: its year goes before its words are cut off
+                // ("A Remarkably Long… (2024)" kept the year and lost the
+                // album's words).
+                tailGivesWay: root.largeHeader
                 pointSize: root.uiPalette.smallPointSize
                 // In every narrow layout a step below the artist and above
                 // the details (at the artist's size, weight and colour,
@@ -2431,7 +2478,8 @@ Item {
                 // onto a second line with the album's end where it needs
                 // to; under the cover too, in the line a title on one line
                 // leaves when the artist takes one; elsewhere one line, the
-                // album cut off before its year.
+                // album cut off before its year, but under the large-font
+                // header (tailGivesWay).
                 maximumLineCount: root.narrowLinesWrap ? 2 : 1
                 // Under the large-font header, at the panel's inset, its row
                 // kept for every track, so nothing under it moves.
