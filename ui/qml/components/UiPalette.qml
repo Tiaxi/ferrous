@@ -233,6 +233,12 @@ QtObject {
     readonly property color negative: root.themeIsDark
         ? root._withHslLightness(Kirigami.Theme.negativeTextColor, 1.18, 0.639)
         : root._withHslLightness(Kirigami.Theme.negativeTextColor, 0.96, 0.465)
+    // The theme's neutral (warning) colour, as a glyph draws it on the
+    // window's background and the view's: 3:1 on both, the least for a
+    // mark that is not text. Breeze's #f67400 as it is on dark, darkened on
+    // light. Recent Issues' warning triangle; never the main window, whose
+    // amber marks only what is playing.
+    readonly property color neutral: root.readableOn(Kirigami.Theme.neutralTextColor, [root.chrome, root.view], 3)
     // The seek bar's waveform. #b9e1f5 / #2c566c.
     readonly property color wave: ColorUtils.mixColor(root.text, root.accent, 0.35)
     // The visualization pane's waveform: in a light theme the seek bar's;
