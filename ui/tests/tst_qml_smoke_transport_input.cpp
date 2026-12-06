@@ -3628,7 +3628,7 @@ void TransportInputSmokeTest::viewerKeysWorkFromEveryControl() {
             return opened;
         }
         // As Replace from iTunes previews it: the comparison is the
-        // preview's, in its footer.
+        // preview's, over its buttons.
         return QMetaObject::invokeMethod(viewer, "previewSuggestion", Q_ARG(QVariant, QVariant(candidate)),
                                          Q_ARG(QVariant, bridge->property("currentTrackCoverPath")));
     };

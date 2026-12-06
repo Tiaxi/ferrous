@@ -24,9 +24,10 @@ import "../logic/WheelUtils.js" as WheelUtils
 // details leave of it), and keeps its zoom and pan; it glides there as
 // they slide in, and back as they slide out.
 // During a preview from Replace from iTunes, the details go on with what the
-// preview shows, and a footer at their bottom holds its buttons, as a
-// dialog's: Back to Results and, for a candidate, Apply. The art then keeps
-// 24 px clear of the view's edge and of the details' seam.
+// preview shows, and its buttons, as a dialog's, Back to Results and, for a
+// candidate, Apply, stand under the choice of the two images, over a rule
+// before the image's details. The art then keeps 24 px clear of the view's
+// edge and of the details' seam.
 Item {
     id: root
 
@@ -139,7 +140,7 @@ Item {
     // above while the viewer is open; closed, the state it closed with, as
     // it fades out, as with the art, which stays the image it showed. (Back
     // to Results ended the preview as the fade began: its heading, Show
-    // Current Album Art and its footer went on the fade's first frame, and
+    // Current Album Art and its buttons went on the fade's first frame, and
     // the column narrowed, while the art faded.)
     property bool shownPreviewActive: false
     property string shownPreviewLabel: ""
@@ -330,7 +331,7 @@ Item {
     readonly property real fitCenterX: root.fitLeft + root.fitWidth / 2
     onFitWidthChanged: root.clampPan()
 
-    // A button of the preview's footer: the style's own, as a dialog's
+    // A button of the preview's: the style's own, as a dialog's
     // button row has, so Apply, the default, is Breeze's default button
     // (a solid accent fill was unlike any other default button), its
     // caption and glyph on the details' type scale (CaptionButton: they
@@ -339,7 +340,7 @@ Item {
     // the complementary colours, Breeze's dark set in either. Space
     // presses it rather than playing or pausing, which the viewer's
     // shortcuts would take; keys with modifiers stay the shortcuts'.
-    component FooterButton: Components.CaptionButton {
+    component PreviewButton: Components.CaptionButton {
         property string toolTipText: ""
 
         Kirigami.Theme.inherit: false
@@ -358,7 +359,7 @@ Item {
 
     // One of the preview's choice of the two images: the style's radio
     // button, chosen while its image shows, on the details' type scale, in
-    // the footer buttons' colours. Pressed, it shows its image. What shows
+    // the preview buttons' colours. Pressed, it shows its image. What shows
     // decides it, so a press binds it to that again.
     // Its indicator is drawn in the view's own colours, dark in both
     // themes: a ring at rest, the details' glyph size, and the ring with a
@@ -725,7 +726,7 @@ Item {
         x: infoColumn.x - 1
         width: 1
         height: parent.height
-        // The one seam colour, solid, over any art: as the footer's seam and
+        // The one seam colour, solid, over any art: as the preview's rule and
         // the strip's rule, which it meets, the plates' edge on the details'
         // strip colour (on the floor's black it was #242424 between their
         // #333333, and nearly went against the black).
@@ -886,7 +887,7 @@ Item {
                 opacity: root.infoTextLevel
                 visible: opacity > 0
 
-                // The details above the footer, cut short there if a large font
+                // The details, cut short at the column's foot if a large font
                 // in a small view makes them taller than the room they have.
                 Item {
                     id: infoBody
@@ -894,7 +895,7 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.bottom: previewFooter.visible ? previewFooter.top : parent.bottom
+                    anchors.bottom: parent.bottom
                     clip: true
 
                     ColumnLayout {
@@ -922,7 +923,7 @@ Item {
                             objectName: "albumArtPreviewLabel"
                             Layout.fillWidth: true
                             // 8 px over the choice, which is the heading's own,
-                            // 12 px over the rows, more over the whole screen.
+                            // 12 px over the buttons, more over the whole screen.
                             Layout.bottomMargin: Math.round((root.comparing ? 8 : 12) * root.infoScale)
                             visible: root.headedByImage
                             textFormat: Text.PlainText
@@ -938,25 +939,25 @@ Item {
 
                         // Which image shows: the current art or the iTunes artwork,
                         // as a choice of two under the heading, with the details
-                        // it switches between (in the footer, beside Apply, it was
-                        // some 1,000 px below them over the whole screen), the one
+                        // it switches between (at the column's foot, beside Apply, it
+                        // was some 1,000 px below them over the whole screen), the one
                         // on show chosen, as Left and Right choose them, its words
                         // and its state the same (a button that named the other
                         // image, drawn checked, said the opposite of its caption).
                         // Neither moves nor changes as the image changes, the
                         // choice alone does: nothing above it changes with the
                         // image. Side by side on the details' text edge; stacked
-                        // where they do not fit. 12 px over the rows, as the
-                        // heading is elsewhere, more over the whole screen.
+                        // where they do not fit, as far apart as the buttons. 12 px
+                        // over the buttons that act on it, more over the whole
+                        // screen.
                         Item {
                             id: compareSwitch
                             objectName: "albumArtCompareSwitch"
                             readonly property real choiceGap: root.uiPalette.scaledSize(2 * Kirigami.Units.largeSpacing)
-                            // The text's width in the column, as the footer's
-                            // buttons have it from their anchors: the layout's
-                            // width for it, which its choices' widths fed back
-                            // into, looped.
-                            readonly property real availableWidth: previewButtons.width
+                            // The text's width in the column, from the layout's
+                            // anchors: the layout's width for the switch, which
+                            // its choices' widths fed back into, looped.
+                            readonly property real availableWidth: infoLayout.width
                             readonly property bool oneRow: compareCurrentChoice.implicitWidth + compareSwitch.choiceGap
                                 + compareItunesChoice.implicitWidth <= compareSwitch.availableWidth
                             visible: root.comparing
@@ -985,6 +986,104 @@ Item {
                                 chosen: root.sourceKind === "itunes"
                                 text: I18n.i18nc("@option:radio artwork found on iTunes", "iTunes Artwork")
                             }
+                        }
+
+                        // The preview's buttons, as a dialog's button row, under
+                        // the choice they act on (at the column's foot, over the
+                        // whole screen, some 1,100 px of empty column parted them
+                        // from it), or under the heading where there is no
+                        // choice: at the end of a row, the default one, Apply
+                        // iTunes Artwork, last, 8 px apart (6 px read pinched),
+                        // more over the whole screen. When they do not fit side
+                        // by side, with a larger font or a longer translation,
+                        // they stack, each the text's width, Back to Results
+                        // first. Nothing above them changes with the image on
+                        // show, so they never move from under the pointer as it
+                        // changes. Bindings place them in the row, so they are
+                        // in place the moment Apply shows or hides: a layout
+                        // would place them only at its next polish, leaving
+                        // Apply where it was laid out before, past the column's
+                        // end, until then.
+                        Item {
+                            id: previewButtons
+                            objectName: "albumArtPreviewButtons"
+                            readonly property real spacing: Math.round(Kirigami.Units.largeSpacing * root.infoScale)
+                            // The text's width, from the layout's anchors, which
+                            // is the row's at once: the row's own width is the
+                            // layout's to set at its next polish.
+                            readonly property real rowWidth: infoLayout.width
+                            // Side by side, the two share what the row has beyond
+                            // their own widths, so the row spans the text's width.
+                            readonly property real share: previewApplyButton.visible
+                                ? Math.max(0, (rowWidth - previewBackButton.implicitWidth - spacing
+                                               - previewApplyButton.implicitWidth) / 2)
+                                : 0
+                            readonly property bool oneRow: previewBackButton.implicitWidth
+                                + (previewApplyButton.visible
+                                    ? spacing + previewApplyButton.implicitWidth : 0) <= rowWidth
+                            visible: root.shownPreviewActive
+                            Layout.fillWidth: true
+                            implicitHeight: oneRow
+                                ? Math.max(previewBackButton.height,
+                                    previewApplyButton.visible ? previewApplyButton.height : 0)
+                                : previewBackButton.height + (previewApplyButton.visible
+                                    ? spacing + previewApplyButton.height : 0)
+
+                            PreviewButton {
+                                id: previewBackButton
+                                objectName: "albumArtPreviewBackButton"
+                                x: previewButtons.oneRow
+                                    ? (previewApplyButton.visible
+                                        ? previewApplyButton.x - previewButtons.spacing
+                                        : previewButtons.rowWidth) - width
+                                    : 0
+                                y: previewButtons.oneRow ? (previewButtons.implicitHeight - height) / 2 : 0
+                                width: previewButtons.oneRow ? Math.floor(implicitWidth + previewButtons.share)
+                                                             : previewButtons.rowWidth
+                                icon.name: "go-previous"
+                                text: I18n.i18nc("@action:button", "Back to Results")
+                                toolTipText: I18n.i18nc("@info:tooltip %1 is the key", "Back to Results (%1)", "Esc")
+                                onClicked: root.closeViewer()
+                            }
+
+                            PreviewButton {
+                                id: previewApplyButton
+                                objectName: "albumArtPreviewApplyButton"
+                                x: previewButtons.oneRow ? previewButtons.rowWidth - width : 0
+                                y: previewButtons.oneRow
+                                    ? (previewButtons.implicitHeight - height) / 2
+                                    : previewBackButton.height + previewButtons.spacing
+                                width: previewButtons.oneRow ? Math.ceil(implicitWidth + previewButtons.share)
+                                                             : previewButtons.rowWidth
+                                visible: root.shownPreviewHasCandidate
+                                enabled: root.shownPreviewCanApply
+                                // Breeze draws the button marked default as such.
+                                Accessible.defaultButton: true
+                                icon.name: "dialog-ok-apply"
+                                // Named, as it applies that artwork also while the
+                                // current art shows to compare ("Apply" read as applying
+                                // the image on show).
+                                text: I18n.i18nc("@action:button artwork found on iTunes; keep it short",
+                                                 "Apply iTunes Artwork")
+                                toolTipText: I18n.i18nc("@info:tooltip",
+                                                        "Replace the album art with the iTunes artwork")
+                                onClicked: root.applyPreview()
+                            }
+                        }
+
+                        // A quiet 1 px rule, in the details' seam colour, sets the
+                        // decision, the choice and its buttons, apart from the
+                        // image's details under it, 16 px clear of each, more over
+                        // the whole screen (at 12 px and no rule, the choice read
+                        // as pressed into the rows).
+                        Rectangle {
+                            objectName: "albumArtPreviewRule"
+                            visible: root.shownPreviewActive
+                            Layout.fillWidth: true
+                            Layout.topMargin: Math.round(16 * root.infoScale)
+                            Layout.bottomMargin: Math.round(16 * root.infoScale) - root.infoRowTopMargin
+                            implicitHeight: 1
+                            color: Qt.tint(root.plot.plotStrip, root.plot.plotPlateEdge)
                         }
 
                         // The labels' column: as wide as the widest label, and 80 px
@@ -1350,105 +1449,6 @@ Item {
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-
-                // The preview's footer, as a dialog's button row, at the bottom of
-                // the details under a seam (following the details, the buttons
-                // were crammed under them): at the end of a row, the default
-                // one, Apply iTunes Artwork, last. When they do not fit side by
-                // side, with a larger font or a longer translation, they stack, each
-                // the column's width, Back to Results first. Its buttons span the
-                // column, as its seam does, 6 px apart (they were 4 px apart).
-                // Anchors and bindings place them, so they are in place the moment
-                // Apply shows or hides: a layout would place them only at its next
-                // polish, leaving Apply where it was laid out before, past the
-                // column's end, until then.
-                Item {
-                    id: previewFooter
-                    objectName: "albumArtPreviewFooter"
-                    visible: root.shownPreviewActive
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: previewButtons.height + 2 * root.infoPadding + 1
-
-                    Rectangle {
-                        objectName: "albumArtPreviewFooterSeam"
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        height: 1
-                        // The details' seam, on their strip colour.
-                        color: Qt.tint(root.plot.plotStrip, root.plot.plotPlateEdge)
-                    }
-
-                    Item {
-                        id: previewButtons
-                        objectName: "albumArtPreviewButtons"
-                        readonly property real spacing: Kirigami.Units.mediumSpacing
-                        // Side by side, the two share what the row has beyond
-                        // their own widths, so the row spans the column as its
-                        // seam does.
-                        readonly property real share: previewApplyButton.visible
-                            ? Math.max(0, (width - previewBackButton.implicitWidth - spacing
-                                           - previewApplyButton.implicitWidth) / 2)
-                            : 0
-                        readonly property bool oneRow: previewBackButton.implicitWidth
-                            + (previewApplyButton.visible
-                                ? spacing + previewApplyButton.implicitWidth : 0) <= width
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        anchors.leftMargin: root.infoPadding
-                        anchors.rightMargin: root.infoPadding
-                        anchors.bottomMargin: root.infoPadding
-                        height: oneRow
-                            ? Math.max(previewBackButton.height,
-                                previewApplyButton.visible ? previewApplyButton.height : 0)
-                            : previewBackButton.height + (previewApplyButton.visible
-                                ? spacing + previewApplyButton.height : 0)
-
-                        FooterButton {
-                            id: previewBackButton
-                            objectName: "albumArtPreviewBackButton"
-                            x: previewButtons.oneRow
-                                ? (previewApplyButton.visible
-                                    ? previewApplyButton.x - previewButtons.spacing
-                                    : previewButtons.width) - width
-                                : 0
-                            y: previewButtons.oneRow ? (previewButtons.height - height) / 2 : 0
-                            width: previewButtons.oneRow ? Math.floor(implicitWidth + previewButtons.share)
-                                                         : previewButtons.width
-                            icon.name: "go-previous"
-                            text: I18n.i18nc("@action:button", "Back to Results")
-                            toolTipText: I18n.i18nc("@info:tooltip %1 is the key", "Back to Results (%1)", "Esc")
-                            onClicked: root.closeViewer()
-                        }
-
-                        FooterButton {
-                            id: previewApplyButton
-                            objectName: "albumArtPreviewApplyButton"
-                            x: previewButtons.oneRow ? previewButtons.width - width : 0
-                            y: previewButtons.oneRow
-                                ? (previewButtons.height - height) / 2
-                                : previewBackButton.height + previewButtons.spacing
-                            width: previewButtons.oneRow ? Math.ceil(implicitWidth + previewButtons.share)
-                                                         : previewButtons.width
-                            visible: root.shownPreviewHasCandidate
-                            enabled: root.shownPreviewCanApply
-                            // Breeze draws the button marked default as such.
-                            Accessible.defaultButton: true
-                            icon.name: "dialog-ok-apply"
-                            // Named, as it applies that artwork also while the
-                            // current art shows to compare ("Apply" read as applying
-                            // the image on show).
-                            text: I18n.i18nc("@action:button artwork found on iTunes; keep it short",
-                                             "Apply iTunes Artwork")
-                            toolTipText: I18n.i18nc("@info:tooltip",
-                                                    "Replace the album art with the iTunes artwork")
-                            onClicked: root.applyPreview()
                         }
                     }
                 }
