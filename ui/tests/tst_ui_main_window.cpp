@@ -6578,10 +6578,11 @@ void UiMainWindowTest::libraryAlbumWithoutACoverShowsAPlaceholderTile() {
     QVERIFY(mark->property("source").toUrl().toString().endsWith(QStringLiteral("/no-art-mark-20-light.svg")));
     QTRY_COMPARE(mark->property("status").toInt(), 1); // Image.Ready
     // As drawn: the edge, the floor inside it, the glide and the harmonic
-    // in the mark's colour, on their pixels (no-art-mark-20.svg); both run
-    // out to the tile's inner edge, as the app icon's traces run out to
-    // its tile's: the column inside the edge has them, crisp, on their
-    // rows.
+    // in the mark's colour, on their pixels (no-art-mark-20.svg), crisp on
+    // their rows; both end 2 px in from the tile's inner edge on the right,
+    // as they start 2 px in from it on the left (run out to the inner edge,
+    // the mark sat against the right border, centred at 0.53 of the tile):
+    // the two columns inside the right edge are floor.
     const QColor edge = tokenOf(window, "noCoverTileEdge");
     const auto markProblem = [&]() -> QString {
         const Drawn drawn(window);
@@ -6597,9 +6598,15 @@ void UiMainWindowTest::libraryAlbumWithoutACoverShowsAPlaceholderTile() {
             {10.5, 19.5, [&](const QColor &c) { return channelDistance(c, edge) <= 3; }},
             {2.5, 2.5, [&](const QColor &c) { return channelDistance(c, floor) <= 3; }},
             {13.5, 13.5, marked},
-            {15.5, 5.5, marked},
-            {18.5, 12.5, marked},
-            {18.5, 3.5, marked},
+            {14.5, 5.5, marked},
+            {16.5, 12.5, marked},
+            {16.5, 3.5, marked},
+            {3.5, 16.5, marked},
+            {2.5, 16.5, [&](const QColor &c) { return channelDistance(c, floor) <= 3; }},
+            {17.5, 12.5, [&](const QColor &c) { return channelDistance(c, floor) <= 3; }},
+            {18.5, 12.5, [&](const QColor &c) { return channelDistance(c, floor) <= 3; }},
+            {17.5, 3.5, [&](const QColor &c) { return channelDistance(c, floor) <= 3; }},
+            {18.5, 3.5, [&](const QColor &c) { return channelDistance(c, floor) <= 3; }},
         };
         for (const auto &pixel : pixels) {
             if (!pixel.is(at(pixel.x, pixel.y))) {
@@ -6686,6 +6693,8 @@ void UiMainWindowTest::libraryNoCoverMarkIsOneQuietColour() {
         const Drawn drawn(window);
         const QRectF box = sceneRect(tile);
         int marked = 0;
+        qreal inkLeft = box.width();
+        qreal inkRight = 0;
         for (qreal y = 2.5; y < box.height() - 2; ++y) {
             for (qreal x = 2.5; x < box.width() - 2; ++x) {
                 const QColor pixel = drawn.at(box.topLeft() + QPointF(x, y));
@@ -6695,7 +6704,17 @@ void UiMainWindowTest::libraryNoCoverMarkIsOneQuietColour() {
                     return QStringLiteral("%1 at %2, %3").arg(pixel.name()).arg(x).arg(y);
                 }
                 marked += channelDistance(pixel, markColor) <= 3 ? 1 : 0;
+                if (amount > 0.5) {
+                    inkLeft = std::min(inkLeft, x - 0.5);
+                    inkRight = std::max(inkRight, x + 0.5);
+                }
             }
+        }
+        // Whole in the tile and centred across it: the traces end as far in
+        // from its right edge as they start from its left (run out to the
+        // inner edge on the right, the mark sat against the right border).
+        if (std::abs(inkLeft - (box.width() - inkRight)) > 1.0 + box.width() / 40) {
+            return QStringLiteral("the mark's ink from %1 to %2 of %3 px").arg(inkLeft).arg(inkRight).arg(box.width());
         }
         return marked >= box.width() / 2 ? QString() : QStringLiteral("%1 pixels of the mark").arg(marked);
     };
