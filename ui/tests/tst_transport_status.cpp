@@ -5539,8 +5539,9 @@ void TransportStatusTest::lastFmSlotShowsEachState() {
     QCOMPARE(label->property("font").value<QFont>().weight(), QFont::Normal);
     QVERIFY2(contrastRatio(negative, harness.token("chrome")) >= 3.0,
              qPrintable(describeContrast(QStringLiteral("failed glyph"), negative, harness.token("chrome"))));
-    QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm didn't accept the scrobble.\nInvalid session key\n"
-                                               "Check your account in Last.fm Settings."));
+    QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm didn't accept the scrobble.\n"
+                                               "Last.fm replied: Invalid session key\n"
+                                               "Right-click for Last.fm Settings to check your account."));
 
     // Paused by the user: the glyph struck through, quieter, without the
     // bar, in the same place; a click resumes.

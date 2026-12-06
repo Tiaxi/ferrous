@@ -383,6 +383,23 @@ void TranslationTest::mainWindowShowsTranslatedText() {
     QCOMPARE(state->property("text").toString(), pseudo(QStringLiteral("Paused")));
     QVERIFY(bridge->setProperty("playbackState", QStringLiteral("Stopped")));
 
+    // A failed scrobble's tooltip: Last.fm's reason, as it is, labelled
+    // as its reply, and where to go about it.
+    QObject *scrobble = window->findChild<QObject *>(QStringLiteral("scrobbleIndicator"));
+    QVERIFY(scrobble != nullptr);
+    // The scrobbler runs in the engine: connected to it.
+    QVERIFY(bridge->setProperty("connected", true));
+    QVERIFY(bridge->setProperty("lastFmScrobbleMessage", QStringLiteral("Invalid session key")));
+    QVERIFY(bridge->setProperty("lastFmScrobbleState", 4));
+    QVERIFY(bridge->setProperty("lastFmScrobblingEnabled", true));
+    QVERIFY(bridge->setProperty("lastFmAuthState", 2));
+    QVERIFY(bridge->setProperty("lastFmShowScrobbleProgress", true));
+    QTRY_COMPARE(scrobble->property("look").toString(), QStringLiteral("failed"));
+    QCOMPARE(scrobble->property("toolTipText").toString(),
+             pseudo(QStringLiteral("Last.fm didn't accept the scrobble.")) + QLatin1Char('\n')
+                 + pseudo(QStringLiteral("Last.fm replied: Invalid session key")) + QLatin1Char('\n')
+                 + pseudo(QStringLiteral("Right-click for Last.fm Settings to check your account.")));
+
     // Repeat, in words.
     QObject *repeat = window->findChild<QObject *>(QStringLiteral("statusBarRepeatLabel"));
     QVERIFY(repeat != nullptr);
