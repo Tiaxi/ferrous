@@ -16,11 +16,15 @@ import "../logic/ColorUtils.js" as ColorUtils
 // - selected: the selection tint, or the inactive one while the list has
 //   no keyboard focus;
 // - focused (the current row of a list with keyboard focus, while the
-//   keyboard is in use): a 1 px ring;
-//   on a selected row, the tint and the ring are one rectangle; on an
-//   unselected row, the ring alone, as in Breeze. Both end at the lane:
-//   the thumb over the ring broke its end, and the tint going on alone
-//   under the lane was a tab on it.
+//   keyboard is in use): a ring, 1 px, and 2 px from a 15 pt font up, so
+//   it keeps its weight beside the text (at 24 pt a 1 px ring was a
+//   hairline), 1 px in from the row's left side and, with no scrollbar's
+//   lane, its right one, where a pane's divider or the window's edge meets
+//   it (on the row's edge it ran into the divider as one thick rule);
+//   on a selected row, the tint and the ring are one rectangle, both
+//   inset; on an unselected row, the ring alone, as in Breeze. Both end
+//   at the lane: the thumb over the ring broke its end, and the tint going
+//   on alone under the lane was a tab on it.
 // Selection and focus change at once.
 //
 // - selectedHover (the queue's): a selected row under the pointer steps
@@ -71,6 +75,10 @@ Item {
     // text stands on, which a mark readable only off the hover would fall
     // short on until the fade ends.
     readonly property bool hoverShown: hoverTint.visible
+    // The focus ring's stroke, and how far in from the row's sides it is
+    // (on the right, only where no scrollbar's lane keeps it clear).
+    readonly property int ringWidth: Math.max(1, Math.round(root.uiPalette.fontScale))
+    readonly property int ringInset: 1
 
     readonly property color selectionColor: root.active ? root.uiPalette.selection : root.uiPalette.selectionInactive
     // How far the selection has stepped toward its hovered colour: the
@@ -126,8 +134,10 @@ Item {
         id: tint
         objectName: "rowBackgroundTint"
         anchors.fill: parent
+        anchors.leftMargin: root.focused ? root.ringInset : 0
+        anchors.rightMargin: root.focused && root.scrollbarLane <= 0 ? root.ringInset : 0
         color: root.tintColor
-        border.width: root.focused ? 1 : 0
+        border.width: root.focused ? root.ringWidth : 0
         border.color: root.uiPalette.focusRing
         visible: root.selected || root.focused
     }

@@ -260,8 +260,9 @@ ToolBar {
     // the lane a third taller.
     readonly property real laneToolTipPadding: 2
     readonly property real laneBoxHeight: seekTimeBox.implicitHeight
-    // Between a box in the lane and the window's top edge.
+    // Between a box in the lane and the window's top edge, and its sides.
     readonly property int laneWindowTopMargin: 4
+    readonly property int laneWindowSideMargin: 4
     // The room above the band that the lane borrows: the menu bar's row,
     // while the window shows one.
     readonly property var windowMenuBar: ApplicationWindow.menuBar
@@ -585,23 +586,35 @@ ToolBar {
         // The menu bar in use first, whatever the boxes do as they give
         // way: gone at once, and not back as the pointer leaves a title
         // (fading out under it, it showed again over the titles with no box
-        // in the lane).
+        // in the lane). Let go by the box while the box still shows, as a
+        // seek released on the bar hands it to the hover, or as a hover's
+        // box leaves the titles, it is "settled". One binding chooses the
+        // state, reading both at once: a transition's own condition caught
+        // up only after the state had changed, and a box going out took
+        // the quick way.
+        state: root.windowMenuActive ? "givenWay"
+            : laneBackdrop.held ? "held"
+            : seekTimeBox.shown ? "settled" : ""
         states: [
             State {
                 name: "givenWay"
-                when: root.windowMenuActive
             },
             State {
                 name: "held"
-                when: laneBackdrop.held
                 PropertyChanges {
                     laneBackdrop.opacity: 1
                 }
+            },
+            State {
+                name: "settled"
             }
         ]
-        // In as quickly as the time box comes in, and out over the style's
-        // tooltips' fade, slowly at first, so that it stays while the
-        // pointer crosses the gap between two buttons.
+        // In as quickly as the time box comes in. Out, with the box still
+        // shown, as quickly (over the slow fade, the titles were still muted
+        // some 110 ms after a seek's release, the box long settled); with
+        // the box going out, over the style's tooltips' fade, slowly at
+        // first, so that it stays while the pointer crosses the gap between
+        // two buttons.
         transitions: [
             Transition {
                 to: "held"
@@ -613,7 +626,33 @@ ToolBar {
                 }
             },
             Transition {
+                objectName: "transportLaneBackdropQuickOut"
                 from: "held"
+                to: "settled"
+                enabled: Kirigami.Units.shortDuration > 0
+                NumberAnimation {
+                    objectName: "transportLaneBackdropQuickOutFade"
+                    property: "opacity"
+                    duration: Kirigami.Units.shortDuration
+                    easing.type: Easing.OutCubic
+                }
+            },
+            Transition {
+                objectName: "transportLaneBackdropSlowOut"
+                from: "held"
+                to: ""
+                enabled: Kirigami.Units.longDuration > 0
+                NumberAnimation {
+                    objectName: "transportLaneBackdropSlowOutFade"
+                    property: "opacity"
+                    duration: Kirigami.Units.longDuration
+                    easing.type: Easing.InOutCubic
+                }
+            },
+            // The box going out while the quick way out still runs: on from
+            // where it is, rather than at once.
+            Transition {
+                from: "settled"
                 to: ""
                 enabled: Kirigami.Units.longDuration > 0
                 NumberAnimation {
@@ -998,7 +1037,10 @@ ToolBar {
             // working there; Tab reaches the slider for keyboard seeking.
             focusPolicy: Qt.TabFocus
             Layout.fillWidth: true
-            Layout.leftMargin: 16
+            // 16 px from Next, growing with the font as the gaps after the
+            // bar do (fixed, at 24 pt the waveform began nearer Next than
+            // the time stood after it).
+            Layout.leftMargin: Math.round(16 * root.gapScale)
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredHeight: seekSlider.boxHeight
             topPadding: 0
@@ -1107,6 +1149,11 @@ ToolBar {
             // buttons' 3 px, the line's ends were 1 px from the ring, and at
             // the bar's start the line doubled the ring's side.
             readonly property int focusRingOutset: 4
+            // And at the bar's ends, 2 px further: the waveform runs to
+            // them, while above and below it the bar leaves 2 px, so the
+            // ring is 4 px clear of the waveform on every side (2 px at
+            // the ends, it hugged them).
+            readonly property int focusRingSideOutset: seekSlider.focusRingOutset + 2
             leftPadding: (playheadLineWidth - grabTargetWidth) / 2
             rightPadding: (playheadLineWidth - grabTargetWidth) / 2
 
@@ -1448,11 +1495,13 @@ ToolBar {
                 // with the time box over it: at the box's opacity while the
                 // box shows, or fades out, the hover's time, where that last
                 // was. A gesture shows its time at the playhead with no line.
-                // It is under the playhead and shows only with 4 px clear
-                // between it and the playhead's line: on it or nearer, the
-                // playhead alone marks the box's time (2 or 3 px beside it,
-                // after a click, the two drew as one doubled line under the
-                // box). After a click or a
+                // It is under the playhead and shows only with 6 px clear
+                // between it and the playhead's line, 4 px between their
+                // casings: on it or nearer, the playhead alone marks the
+                // box's time (2 or 3 px beside it, after a click, the two
+                // drew as one doubled line under the box, and so did 4 px,
+                // with 2 px between the casings, as playback took the
+                // playhead on after a release). After a click or a
                 // drag released on the bar it is the box's line as at any
                 // hover, at the pointer, so the box never stands beside a
                 // playhead that playback moves on with no line under it
@@ -1488,7 +1537,7 @@ ToolBar {
                     width: root.devicePixelLine
                     color: root.seekHoverLineColor
                     function atPlayhead() {
-                        const clear = 4
+                        const clear = 6
                         return seekPlayhead.visible
                             && x + width > seekSlider.playheadX - clear
                             && x < seekSlider.playheadX + seekSlider.playheadLineWidth + clear
@@ -1520,12 +1569,16 @@ ToolBar {
                     }
                 }
 
-                // Keyboard focus: one 2 px ring 2 px clear of the bar.
+                // Keyboard focus: one 2 px ring 2 px clear of the bar, and
+                // 4 px clear of the waveform all round.
                 Rectangle {
                     objectName: "seekFocusRing"
                     visible: seekSlider.visualFocus
                     anchors.fill: parent
-                    anchors.margins: -seekSlider.focusRingOutset
+                    anchors.topMargin: -seekSlider.focusRingOutset
+                    anchors.bottomMargin: -seekSlider.focusRingOutset
+                    anchors.leftMargin: -seekSlider.focusRingSideOutset
+                    anchors.rightMargin: -seekSlider.focusRingSideOutset
                     radius: 5
                     color: "transparent"
                     border.width: 2
@@ -1673,11 +1726,17 @@ ToolBar {
                         : seekSlider.pointerOnBar ? seekSlider.hoverX : seekTimeBox.anchorX
                     restoreMode: Binding.RestoreNone
                 }
-                // Centred on the line, within the bar at either end.
+                // Centred on the line at every point of the bar, its ends
+                // included: the lane is the menu bar's whole row, and the
+                // popup's margins keep it laneWindowSideMargin inside the
+                // window. (Kept within the bar, near either end it stood
+                // up to half its width off its line, 19 px at 24 pt.) The
+                // menu titles' proximity rule reads where it ends up.
                 readonly property real centredX: anchorX - width / 2
-                readonly property real placedX: root.snapped(Math.max(0,
-                    Math.min(seekSlider.width - width, centredX)))
+                readonly property real placedX: root.snapped(centredX)
                 x: placedX
+                leftMargin: root.laneWindowSideMargin
+                rightMargin: root.laneWindowSideMargin
                 // At the lane's bottom, clear of the bar's focus ring, at
                 // every point of the bar, over the menu's titles there:
                 // there is no other place to jump to (near the titles it
@@ -1961,16 +2020,25 @@ ToolBar {
                     color: root.volumeUnfilledColor
                 }
 
-                // Keyboard focus: the seek bar's ring, around the slider's
-                // box, the groove and the thumb, as far out as the seek
-                // bar's, so it stays 2 px clear of the thumb at either end.
+                // Keyboard focus: the seek bar's ring, around the groove and
+                // the thumb, as far out from the groove's ends as the seek
+                // bar's from the waveform's, and as far above and below the
+                // thumb, so the thumb has 4 px clear on every side at either
+                // end (around the slider's box, it had 2 px at the sides and
+                // 6 px above and below). The thumb is centred on the groove,
+                // so where the two differ in pixel parity (a 12 px thumb on
+                // a 3 px groove) it sits on a half pixel, and the ring takes
+                // a pixel more to be centred on it too: 4.5 px above and
+                // below rather than 3.5 above and 4.5 below.
                 Rectangle {
                     objectName: "volumeFocusRing"
+                    readonly property real parityPad: Math.abs(Math.round((volumeSlider.grooveHeight
+                        - volumeSlider.thumbSize) * root.windowDevicePixelRatio)) % 2 / root.windowDevicePixelRatio
                     visible: volumeSlider.visualFocus
-                    x: -seekSlider.focusRingOutset
-                    width: parent.width + 2 * seekSlider.focusRingOutset
-                    height: volumeSlider.boxHeight + 2 * seekSlider.focusRingOutset
-                    y: Math.round(volumeSlider.grooveY + volumeSlider.grooveHeight / 2 - height / 2)
+                    x: -seekSlider.focusRingSideOutset
+                    width: parent.width + 2 * seekSlider.focusRingSideOutset
+                    height: volumeSlider.thumbSize + 2 * seekSlider.focusRingSideOutset + parityPad
+                    y: root.snapped(volumeSlider.grooveY + volumeSlider.grooveHeight / 2 - height / 2)
                     radius: 5
                     color: "transparent"
                     border.width: 2

@@ -1663,13 +1663,25 @@ void UiFoundationsTest::rowBackgroundShowsEachState() {
         }
         QVERIFY2(border->property("width").toReal() == (state.focused ? 1.0 : 0.0), name.constData());
         QVERIFY2(channelDistance(colorOf(border, "color"), colorOf(tokens, "focusRing")) == 0, name.constData());
-        // The ring and the tint are one rectangle.
-        QVERIFY2(tintRect->size() == background->size(), name.constData());
+        // The ring and the tint are one rectangle: the row's, or, with the
+        // ring, 1 px in from its sides, apart from a pane's divider or the
+        // window's edge there; with a scrollbar's lane, which keeps it
+        // clear, on the right only up to the lane.
+        const qreal inset = state.focused ? 1.0 : 0.0;
+        QVERIFY2(tintRect->x() == inset && tintRect->y() == 0.0
+                     && tintRect->width() == background->width() - 2 * inset
+                     && tintRect->height() == background->height(),
+                 name.constData());
+        if (state.focused) {
+            background->setProperty("scrollbarLane", 8);
+            QVERIFY2(tintRect->x() == 1.0 && tintRect->width() == background->width() - 1.0, name.constData());
+            background->setProperty("scrollbarLane", 0);
+        }
     }
 }
 
-// The focused, selected row draws its 1 px ring on the edge of its tint,
-// and nothing beyond the row.
+// The focused, selected row draws its 1 px ring on the edge of its tint, 1 px
+// in from the row's sides, and nothing beyond the row.
 void UiFoundationsTest::rowBackgroundDrawsTheRingAndTintAsOneRectangle() {
     QQmlEngine engine;
     QString errorText;
@@ -1704,10 +1716,12 @@ void UiFoundationsTest::rowBackgroundDrawsTheRingAndTintAsOneRectangle() {
                                 .arg(point.y())
                                 .arg(actual.name(), wanted.name())));
     };
-    expectPixel(QPointF(topLeft.x() + 0.5, middle), ring, "the ring's left edge");
-    expectPixel(QPointF(topLeft.x() + width - 0.5, middle), ring, "the ring's right edge");
+    expectPixel(QPointF(topLeft.x() + 0.5 * scale, middle), view, "the row's left edge");
+    expectPixel(QPointF(topLeft.x() + 1.5 * scale, middle), ring, "the ring's left edge");
+    expectPixel(QPointF(topLeft.x() + width - 1.5 * scale, middle), ring, "the ring's right edge");
+    expectPixel(QPointF(topLeft.x() + width - 0.5 * scale, middle), view, "the row's right edge");
     expectPixel(QPointF(topLeft.x() + width / 2, topLeft.y() + 0.5), ring, "the ring's top edge");
-    expectPixel(QPointF(topLeft.x() + 1.5 * scale, middle), selection, "the tint inside the ring");
+    expectPixel(QPointF(topLeft.x() + 2.5 * scale, middle), selection, "the tint inside the ring");
     expectPixel(QPointF(topLeft.x() + width + 4 * scale, middle), view, "beyond the row");
 }
 
