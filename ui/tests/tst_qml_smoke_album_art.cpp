@@ -53,6 +53,8 @@ private slots:
     void itunesAppliedCoverGivesWayWhenTheSameTrackPlaysAgain();
     void itunesArtworkResultsAreAFlatList();
     void itunesArtworkDialogShowsAPlaceholderWhileSearchingAndWithNothingFound();
+    void itunesArtworkStateGlyphsAreOneSizeAndInk_data();
+    void itunesArtworkStateGlyphsAreOneSizeAndInk();
     void itunesArtworkHoldsStillBetweenItsStates_data();
     void itunesArtworkHoldsStillBetweenItsStates();
     void itunesArtworkActionsFollowTheTextFont();
@@ -2990,8 +2992,10 @@ void AlbumArtSmokeTest::itunesArtworkDialogShowsAPlaceholderWhileSearchingAndWit
             QVERIFY(failure->property("isMask").toBool());
             QCOMPARE(failure->property("color").value<QColor>().rgba(),
                      palette->property("negative").value<QColor>().rgba());
-            QTRY_COMPARE(sceneRectOf(failure).size(), QSizeF(48, 48));
-            QCOMPARE(sceneRectOf(failure).top(), sceneRectOf(placeholder).top());
+            // The ring's square is eight ninths of the slot, around its
+            // middle, so that it draws as wide as the others.
+            QTRY_COMPARE(sceneRectOf(failure).size(), QSizeF(42, 42));
+            QCOMPARE(sceneRectOf(failure).center(), sceneRectOf(failure->parentItem()).center());
             QCOMPARE(sceneRectOf(failure).center().x(), sceneRectOf(placeholder).center().x());
             QVERIFY2(sceneRectOf(failure).bottom() < sceneRectOf(heading).top(), at.constData());
         }
@@ -3098,6 +3102,145 @@ void AlbumArtSmokeTest::itunesArtworkDialogShowsAPlaceholderWhileSearchingAndWit
     QQuickItem *firstPreview = nullptr;
     QTRY_VERIFY((firstPreview = itemNamed(results, QStringLiteral("itunesArtworkPreviewButton"))) != nullptr);
     QTRY_COMPARE(sceneRectOf(firstPreview).left(), columnX);
+}
+
+// Searching, finding nothing and a failed search each have one glyph, of
+// one drawn size, two thirds of its 48 px slot across, as the style's
+// spinner draws (the error's ring stood larger, at three quarters), in one
+// ink, the secondary, but for the failure's, in the negative colour (the
+// spinner's cog was in the text's ink). While there are no results, a line
+// in the results' frame's ink under the current art's row, from its text
+// to the row's end, holds Preview in that row (with nothing after it, it
+// floated 117 px in from the edge); the results' frame takes its place
+// once they come.
+void AlbumArtSmokeTest::itunesArtworkStateGlyphsAreOneSizeAndInk_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+void AlbumArtSmokeTest::itunesArtworkStateGlyphsAreOneSizeAndInk() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString coverUrl = QUrl::fromLocalFile(savedCover(dir)).toString();
+    QQmlApplicationEngine engine;
+    QString errorText;
+    QScopedPointer<QObject> root(createItunesArtworkDialogWindow(engine, coverUrl, &errorText));
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window != nullptr && QTest::qWaitForWindowExposed(window));
+    QObject *dialog = qvariant_cast<QObject *>(root->property("dialog"));
+    QObject *bridge = qvariant_cast<QObject *>(root->property("bridge"));
+    QVERIFY(dialog != nullptr && bridge != nullptr);
+    bridge->setProperty("itunesArtworkLoading", true);
+    bridge->setProperty("itunesArtworkStatusText", QStringLiteral("Searching iTunes…"));
+    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    auto *dialogWindow = qobject_cast<QQuickWindow *>(dialog);
+    QVERIFY(dialogWindow != nullptr && QTest::qWaitForWindowExposed(dialogWindow));
+    QQuickItem *content = itemNamed(dialogWindow->contentItem(), QStringLiteral("itunesArtworkContent"));
+    QVERIFY(content != nullptr);
+    QQuickItem *slot = itemNamed(content, QStringLiteral("itunesArtworkGlyphSlot"));
+    QQuickItem *currentRow = itemNamed(content, QStringLiteral("itunesArtworkCurrentRow"));
+    QQuickItem *hairline = itemNamed(content, QStringLiteral("itunesArtworkCurrentRowHairline"));
+    QQuickItem *preview = itemNamed(currentRow, QStringLiteral("itunesArtworkCurrentPreviewButton"));
+    QQuickItem *title = itemNamed(currentRow, QStringLiteral("itunesArtworkCurrentTitle"));
+    QVERIFY(slot != nullptr && currentRow != nullptr && hairline != nullptr && preview != nullptr && title != nullptr);
+    QObject *palette = qvariant_cast<QObject *>(dialog->property("uiPalette"));
+    QVERIFY(palette != nullptr);
+    const QColor background = palette->property("chrome").value<QColor>();
+    // The glyph as drawn in its slot: the box of
+    // the pixels that differ from the window's colour, and the colour of
+    // the one that differs most, where the glyph's ink is whole.
+    const auto drawn = [&](QRect *box, QColor *ink) {
+        const QRectF area = sceneRectOf(slot);
+        const QImage image = dialogWindow->grabWindow();
+        const qreal dpr = image.devicePixelRatio();
+        const QRect pixels = QRectF(area.topLeft() * dpr, area.size() * dpr).toAlignedRect();
+        *box = QRect();
+        int strongest = 0;
+        for (int y = pixels.top(); y <= pixels.bottom(); ++y) {
+            for (int x = pixels.left(); x <= pixels.right(); ++x) {
+                const QColor pixel = image.pixelColor(x, y);
+                const int difference = std::abs(pixel.red() - background.red())
+                    + std::abs(pixel.green() - background.green()) + std::abs(pixel.blue() - background.blue());
+                if (difference > 60) {
+                    *box |= QRect(x, y, 1, 1);
+                }
+                if (difference > strongest) {
+                    strongest = difference;
+                    *ink = pixel;
+                }
+            }
+        }
+        *box = QRectF(QPointF(box->topLeft()) / dpr, QSizeF(box->size()) / dpr).toAlignedRect();
+    };
+    const auto near = [](const QColor &a, const QColor &b) {
+        return std::abs(a.red() - b.red()) <= 16 && std::abs(a.green() - b.green()) <= 16
+            && std::abs(a.blue() - b.blue()) <= 16;
+    };
+    const QColor secondary = palette->property("textSecondary").value<QColor>();
+    const QColor negative = palette->property("negative").value<QColor>();
+    const qreal fontScale = palette->property("fontScale").toReal();
+    QCOMPARE(slot->width(), std::max(48.0, qreal(std::round(48 * fontScale))));
+    const int across = qRound(slot->width() * 2 / 3);
+    const auto checkGlyph = [&](const QByteArray &state, const QColor &expected) {
+        QRect box;
+        QColor ink;
+        QTRY_VERIFY2((drawn(&box, &ink), box.width() >= across - 2), state.constData());
+        const QString at = QStringLiteral("%1: drawn %2x%3, ink %4").arg(QString::fromLatin1(state))
+                               .arg(box.width()).arg(box.height()).arg(ink.name());
+        // Two thirds of the slot across, give or take a pixel of the
+        // glyphs' own shapes and the spinner's turn.
+        QVERIFY2(std::abs(box.width() - across) <= 2, qPrintable(at));
+        QVERIFY2(std::abs(box.height() - across) <= 2, qPrintable(at));
+        // Offscreen, with no platform theme, the style's spinner draws its
+        // symbolic glyph untinted and the masked asset in its own black;
+        // there the colour each is given is what tells (the session tints
+        // them).
+        if (state == "searching") {
+            QQuickItem *busy = itemNamed(content, QStringLiteral("itunesArtworkBusyIndicator"));
+            QVERIFY(busy != nullptr);
+            QQuickItem *cog = nullptr;
+            for (QQuickItem *child : busy->property("contentItem").value<QQuickItem *>()->childItems()) {
+                if (QByteArray(child->metaObject()->className()).contains("Icon")) {
+                    cog = child;
+                }
+            }
+            QVERIFY(cog != nullptr);
+            QCOMPARE(evaluateOn(cog, QStringLiteral("Kirigami.Theme.textColor")).value<QColor>(), expected);
+        } else if (expected.isValid()) {
+            QVERIFY2(near(ink, expected), qPrintable(at + QStringLiteral(", expected ") + expected.name()));
+        } else {
+            QQuickItem *failure = itemNamed(content, QStringLiteral("itunesArtworkFailureIcon"));
+            QVERIFY(failure != nullptr && failure->isVisible());
+            QCOMPARE(failure->property("color").value<QColor>(), negative);
+        }
+        // The row's hairline while there are no results, from the text to
+        // the row's end, past Preview.
+        QVERIFY2(hairline->isVisible(), state.constData());
+        QCOMPARE(sceneRectOf(hairline).left(), sceneRectOf(title).left());
+        QCOMPARE(sceneRectOf(hairline).bottom(), sceneRectOf(currentRow).bottom());
+        QVERIFY(sceneRectOf(hairline).right() >= sceneRectOf(preview).right() + 50);
+        QCOMPARE(sceneRectOf(hairline).right(), sceneRectOf(currentRow).right() - 1);
+        QCOMPARE(hairline->property("color").value<QColor>(), palette->property("seam").value<QColor>());
+    };
+    checkGlyph("searching", secondary);
+    bridge->setProperty("itunesArtworkLoading", false);
+    bridge->setProperty("itunesArtworkStatusText", QStringLiteral("iTunes has no suggestions for this album."));
+    checkGlyph("nothing found", secondary);
+    bridge->setProperty("itunesArtworkStatusText", QStringLiteral("iTunes search failed: Connection refused"));
+    bridge->setProperty("itunesArtworkErrorText", QStringLiteral("Connection refused"));
+    bridge->setProperty("itunesArtworkFailed", true);
+    checkGlyph("failed", QColor());
+    // With results, their frame and hairlines, and none under the row.
+    bridge->setProperty("itunesArtworkFailed", false);
+    bridge->setProperty("itunesArtworkErrorText", QString());
+    bridge->setProperty("itunesArtworkResults", itunesArtworkFixture(dir, 2));
+    bridge->setProperty("itunesArtworkStatusText", QStringLiteral("Found 2 suggestions."));
+    QTRY_VERIFY(!hairline->isVisible());
 }
 
 void AlbumArtSmokeTest::itunesArtworkHoldsStillBetweenItsStates_data() {
@@ -3807,7 +3950,10 @@ void AlbumArtSmokeTest::itunesArtworkScalesAsAWholeWithTheFont() {
     QQuickItem *failure = itemNamed(opened.content, QStringLiteral("itunesArtworkFailureIcon"));
     QVERIFY(failure != nullptr);
     QTRY_VERIFY(failure->isVisible());
-    QTRY_COMPARE(failure->size(), QSizeF(stateGlyph, stateGlyph));
+    // The ring's square, eight ninths of the slot, so that it draws as
+    // wide as the others.
+    const qreal ring = stateGlyph - 2 * std::round(stateGlyph / 18);
+    QTRY_COMPARE(failure->size(), QSizeF(ring, ring));
 }
 
 void AlbumArtSmokeTest::itunesPreviewAppliesOrGoesBackToTheResults() {
