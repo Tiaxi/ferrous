@@ -54,6 +54,8 @@ private slots:
     void laneHeadIsOnePlate();
     void laneHeadRevealsAsOneShape();
     void laneHeadPlatesThinWhileThePlayheadCrossesThem();
+    void laneLabelLettersStayClearOfThePlayhead_data();
+    void laneLabelLettersStayClearOfThePlayhead();
     void laneHeadsAreOneSizeInAPane_data();
     void laneHeadsAreOneSizeInAPane();
     void crosshairReadoutLeavesAPlateOutInNarrowPlots_data();
@@ -148,6 +150,22 @@ Item {
         property int displayMode: 1
         property real visibleStartSeconds: 0
         property real visibleEndSeconds: 10
+    }
+
+    // The plot's floor and its playhead as the plot draws them, under the
+    // layer, for a test that grabs them: hidden otherwise.
+    Rectangle {
+        objectName: "testFloor"
+        anchors.fill: parent
+        visible: false
+        color: "#000000"
+    }
+    Rectangle {
+        objectName: "testPlayhead"
+        visible: false
+        width: 1
+        height: parent.height
+        color: "#e7e7e7"
     }
 
     Viewers.PlotLayer {
@@ -2558,6 +2576,144 @@ void SpectrogramSmokeTest::laneHeadPlatesThinWhileThePlayheadCrossesThem() {
     QVERIFY(std::isnan(layer->property("playheadX").toReal()));
     QTRY_COMPARE(plateFill->opacity(), 1.0);
     QVERIFY(lettersWhole());
+}
+
+void SpectrogramSmokeTest::laneLabelLettersStayClearOfThePlayhead_data() {
+    QTest::addColumn<int>("mode");
+    QTest::addColumn<int>("lanes");
+    QTest::newRow("spectrogram, stereo") << 0 << 2;
+    QTest::newRow("spectrogram, 7.1") << 0 << 8;
+    QTest::newRow("waveform, stereo") << 1 << 2;
+}
+
+// Through a lane head's thinned plate the playhead's line ran through the
+// channel's letter and joined its strokes, at each track's start in the
+// centred view. While the playhead crosses the letters, or comes within
+// the head's margin of them, they stand on an opaque backing of the plate's
+// colour, 2 px around their box and inside the chip: as drawn, no pixel of
+// the playhead shows inside it, at any x across it, and the playhead still
+// shows through the chip over and under it. The letter never dims, and the
+// backing goes once the playhead has passed.
+void SpectrogramSmokeTest::laneLabelLettersStayClearOfThePlayhead() {
+    QFETCH(int, mode);
+    QFETCH(int, lanes);
+    QQmlApplicationEngine engine;
+    QString error;
+    const QUrl baseUrl = QUrl::fromLocalFile(
+        QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/QmlSmokeHarness.qml"));
+    QScopedPointer<QObject> root(createQmlObjectFromSource(engine, kPlotLayerHarness, baseUrl, &error));
+    QVERIFY2(root != nullptr, qPrintable(error));
+    QQuickWindow window;
+    window.resize(640, 431);
+    auto *harness = qobject_cast<QQuickItem *>(root.data());
+    QVERIFY(harness != nullptr);
+    harness->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *layer = harness->findChild<QQuickItem *>(QStringLiteral("plotLayer"));
+    QObject *plot = harness->findChild<QObject *>(QStringLiteral("testPlot"));
+    auto *floor = harness->findChild<QQuickItem *>(QStringLiteral("testFloor"));
+    auto *playhead = harness->findChild<QQuickItem *>(QStringLiteral("testPlayhead"));
+    QVERIFY(layer != nullptr && plot != nullptr && floor != nullptr && playhead != nullptr);
+    QVERIFY(layer->setProperty("visualizationMode", mode));
+    QVERIFY(layer->setProperty("laneCount", lanes));
+    QVERIFY(layer->setProperty("laneLabels", plotLaneLabels(lanes)));
+    QVERIFY(layer->setProperty("playheadPlot", QVariant::fromValue(plot)));
+    QObject *colors = qvariant_cast<QObject *>(layer->property("plotColors"));
+    QVERIFY(colors != nullptr);
+    // The plot's floor under the layer, and its playhead in the plot's text
+    // colour, which is light on the spectrogram and dark on a light view.
+    QVERIFY(floor->setProperty("color", colors->property("plotBg")));
+    QVERIFY(playhead->setProperty("color", colors->property("plotText")));
+    floor->setVisible(true);
+    const QList<QQuickItem *> heads = itemsNamed(layer, QStringLiteral("plotLaneHead"));
+    QCOMPARE(heads.size(), lanes);
+    const auto rectIn = [layer](QQuickItem *item, const QRectF &rect) {
+        return item->mapRectToItem(layer, rect);
+    };
+    const qreal plotWidth = layer->property("plotWidth").toReal();
+    const auto playheadAt = [&](qreal x) {
+        QVERIFY(layer->setProperty("playheadSeconds", x / plotWidth * 10.0));
+        QCOMPARE(layer->property("playheadX").toReal(), x);
+        playhead->setX(x);
+    };
+    const qreal margin = heads.first()->property("crossingMargin").toReal();
+    QVERIFY(margin >= 2.0);
+
+    for (QQuickItem *head : heads) {
+        QQuickItem *label = itemsNamed(head, QStringLiteral("plotLaneLabel")).value(0);
+        QVERIFY(label != nullptr);
+        QQuickItem *backing = itemsNamed(label, QStringLiteral("plotPlateGlyphBacking")).value(0);
+        QQuickItem *letter = itemsNamed(label, QStringLiteral("plotPlateLabel")).value(0);
+        QVERIFY(backing != nullptr && letter != nullptr);
+        const auto chipRect = [&]() { return rectIn(label, QRectF(0, 0, label->width(), label->height())); };
+        const auto boxRect = [&]() { return rectIn(label, label->property("glyphBackingRect").toRectF()); };
+        const QString name = label->property("text").toString();
+        // Around the letters, on whole pixels, inside the chip, once the
+        // chip has laid its letters out.
+        const auto boxProblem = [&]() -> QString {
+            const QRectF chip = chipRect();
+            const QRectF box = boxRect();
+            const QRectF text = rectIn(letter, QRectF(0, 0, letter->width(), letter->height()));
+            // (The text's own box is a little wider than its letters.)
+            if (chip.contains(box) && box.left() <= text.left() - 1.0 && box.right() >= text.right() + 1.0
+                && box == QRectF(box.toAlignedRect()) && box.height() >= 8 && box.height() < chip.height()) {
+                return {};
+            }
+            return QStringLiteral("%1: %2,%3 %4x%5 in a chip %6,%7 %8x%9, letters %10 to %11")
+                .arg(name).arg(box.x()).arg(box.y()).arg(box.width()).arg(box.height())
+                .arg(chip.x()).arg(chip.y()).arg(chip.width()).arg(chip.height())
+                .arg(text.left()).arg(text.right());
+        };
+        QTRY_VERIFY2(boxProblem().isEmpty(), qPrintable(boxProblem()));
+        const QRectF chip = chipRect();
+        const QRectF box = boxRect();
+
+        // Away from the letters: no backing.
+        playheadAt(std::floor(box.right() + margin + 2));
+        QVERIFY2(!backing->isVisible(), qPrintable(name));
+        playheadAt(std::floor(plotWidth / 2));
+        QVERIFY(!backing->isVisible());
+
+        // At every column from the margin before the box to the margin
+        // after it: the backing shows, in the frame the playhead is there,
+        // and inside it the grab is the same with the playhead drawn and
+        // without it.
+        const QRect inside = box.toAlignedRect();
+        int through = 0;
+        for (int x = static_cast<int>(std::ceil(box.left() - margin)); x <= static_cast<int>(std::floor(box.right() + margin)); ++x) {
+            playheadAt(x);
+            QVERIFY2(backing->isVisible(), qPrintable(QStringLiteral("%1 at %2").arg(name).arg(x)));
+            QCOMPARE(backing->mapRectToItem(layer, QRectF(0, 0, backing->width(), backing->height())), box);
+            QCOMPARE(letter->opacity(), 1.0);
+            playhead->setVisible(false);
+            const QImage bare = window.grabWindow();
+            playhead->setVisible(true);
+            const QImage drawn = window.grabWindow();
+            playhead->setVisible(false);
+            QVERIFY(!bare.isNull() && bare.size() == drawn.size());
+            for (int y = inside.top(); y <= inside.bottom(); ++y) {
+                for (int column = inside.left(); column <= inside.right(); ++column) {
+                    QVERIFY2(bare.pixel(column, y) == drawn.pixel(column, y),
+                             qPrintable(QStringLiteral("%1: the playhead at %2 shows at %3,%4 in the letters' backing")
+                                            .arg(name).arg(x).arg(column).arg(y)));
+                }
+            }
+            // Through the chip over and under the backing, where it is in
+            // the chip's columns, and on the plot above the chip.
+            if (x >= inside.left() && x <= inside.right()) {
+                const int over = static_cast<int>(std::floor(chip.top())) + 1;
+                const int under = static_cast<int>(std::ceil(chip.bottom())) - 2;
+                QVERIFY(over < inside.top() && under > inside.bottom());
+                QVERIFY2(bare.pixel(x, over) != drawn.pixel(x, over) && bare.pixel(x, under) != drawn.pixel(x, under),
+                         qPrintable(QStringLiteral("%1: the playhead at %2 does not show through the chip").arg(name).arg(x)));
+                ++through;
+            }
+        }
+        QVERIFY2(through >= 8, qPrintable(QString::number(through)));
+        playheadAt(std::floor(plotWidth / 2));
+        QVERIFY(!backing->isVisible());
+    }
 }
 
 void SpectrogramSmokeTest::laneHeadsAreOneSizeInAPane_data() {

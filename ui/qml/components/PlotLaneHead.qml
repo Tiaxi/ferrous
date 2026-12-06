@@ -38,6 +38,12 @@ import "." as Components
 // at 35 %, every lane's letter fell to 2.76:1 at each track's start. A head
 // that says something the listener did keeps its fill whole: a checked Mute
 // or Solo, and a head the pointer or the keyboard is at.
+// While the playhead crosses the label's letters themselves, they stand on
+// a backing of their own, the plate's colour, opaque, a little larger than
+// they are (PlotPlate's glyphBacked): through the thinned plate the line
+// ran through the channel's letter, as through the R of a quiet lane, and
+// joined its strokes. The playhead still reads through the plate over and
+// under the letters.
 Item {
     id: root
 
@@ -100,6 +106,17 @@ Item {
         const left = root.x + (plateShows ? 0 : root.labelX)
         const right = plateShows ? root.x + root.plateWidth : left + root.labelWidth
         return root.playheadX >= left - root.crossingMargin && root.playheadX <= right + root.crossingMargin
+    }
+    // Whether the playhead crosses the label's letters, or comes within
+    // crossingMargin of their backing (PlotPlate's glyphBackingRect), which
+    // is at the same x at rest and on the plate: at once, with no fade, as
+    // the playhead is there within a frame or two of the margin.
+    readonly property bool glyphCrossed: {
+        if (!isFinite(root.playheadX) || !root.visible)
+            return false
+        const left = root.x + labelPlate.x + labelPlate.glyphBackingRect.x
+        return root.playheadX >= left - root.crossingMargin
+            && root.playheadX <= left + labelPlate.glyphBackingRect.width + root.crossingMargin
     }
     readonly property bool keepsWhole: root.muted || root.soloed || root.laneHovered
         || root.plateHovered || root.focusInside
@@ -272,6 +289,7 @@ Item {
         height: Math.min(implicitHeight, root.laneRoom - 2)
         // On the head's backing, with no fill or edge of its own.
         bare: true
+        glyphBacked: root.glyphCrossed
     }
 
     Components.PlotPlate {

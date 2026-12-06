@@ -62,6 +62,33 @@ Item {
     property real backgroundLevel: 1
     // How far the plate is revealed, from 0 to 1, as it fades in or out.
     property real revealLevel: root.revealed ? 1 : 0
+    // A label's own backing, right behind its letters: the plate's colour,
+    // opaque, glyphBackingMargin around the letters' box, from the top of
+    // the capitals to the baseline, inside the plate, with square corners
+    // (through a rounded one, a pixel of the playhead showed at the box's
+    // first column). It shows while what
+    // is under the plate would cross the letters, as the playhead does
+    // (PlotLaneHead's glyphCrossed): through the plate's own fill, which is
+    // translucent, the playhead's line ran through the channel's letter.
+    property bool glyphBacked: false
+    readonly property int glyphBackingMargin: 2
+    // The backing's box in the plate, also while it does not show: as wide
+    // as the text and as tall as its capitals, with the margin, and never
+    // past the plate.
+    readonly property rect glyphBackingRect: {
+        if (!root.isLabel)
+            return Qt.rect(0, 0, 0, 0)
+        // Read the font, for the box to follow it.
+        lineMetrics.font
+        const width = Math.min(root.width, Math.ceil(lineMetrics.advanceWidth(root.text)) + 2 * root.glyphBackingMargin)
+        const capitals = Math.ceil(capitalMetrics.tightBoundingRect.height)
+        const height = Math.min(root.height, capitals + 2 * root.glyphBackingMargin)
+        // The text's line is centred in the plate; its capitals stand on
+        // the baseline.
+        const baseline = (root.height - lineMetrics.height) / 2 + lineMetrics.ascent
+        const top = Math.max(0, Math.min(root.height - height, Math.round(baseline - capitals) - root.glyphBackingMargin))
+        return Qt.rect(Math.round((root.width - width) / 2), top, width, height)
+    }
 
     // In whole pixels: a plate anchored at its right, such as the zoom's,
     // had its left edge split across two pixel columns at most widths of
@@ -110,6 +137,17 @@ Item {
         anchors.fill: parent
         radius: root.radius
         color: root.plotColors.plotPlate
+    }
+
+    Rectangle {
+        objectName: "plotPlateGlyphBacking"
+        visible: root.isLabel && root.glyphBacked
+        x: root.glyphBackingRect.x
+        y: root.glyphBackingRect.y
+        width: root.glyphBackingRect.width
+        height: root.glyphBackingRect.height
+        color: Qt.tint(Qt.rgba(root.plotColors.plotBg.r, root.plotColors.plotBg.g, root.plotColors.plotBg.b, 1),
+                       root.plotColors.plotPlate)
     }
 
     Rectangle {

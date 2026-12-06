@@ -502,6 +502,9 @@ Item {
                 // Its fill thins with the head's while the playhead
                 // crosses it, its letter whole.
                 backgroundLevel: laneHead.shownFillLevel
+                // And its letter on its own backing while the playhead
+                // crosses it, as the head's.
+                glyphBacked: laneHead.glyphCrossed
                 plotColors: root.plotColors
                 uiPalette: root.uiPalette
                 text: laneHead.label
