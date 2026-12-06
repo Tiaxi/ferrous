@@ -901,6 +901,8 @@ private slots:
     void editTagsToolsButtonHasAGlyph();
     void editTagsFolderKeepsItsEnd_data();
     void editTagsFolderKeepsItsEnd();
+    void editTagsFolderShowsItsWholeName_data();
+    void editTagsFolderShowsItsWholeName();
     void editTagsPinsWhatIdentifiesARowAsItScrolls_data();
     void editTagsPinsWhatIdentifiesARowAsItScrolls();
     void editTagsTitleMeetsTheEdgeUnderAWideScrollBar();
@@ -8502,7 +8504,8 @@ void UiDialogsTest::checkEditTagsNumberPairsShowMultipleValuesWhole(DialogsWindo
 // Folder 100 px, and the tags only once they are at their least, Title,
 // Artist and Album to no less than 160 px (with the tags giving way first,
 // the artist was cut short in every row); narrower, all are at their least
-// before it scrolls. Status takes no room until a row
+// before it scrolls, and then Folder has its name back, up to the 200 px it
+// holds. Status takes no room until a row
 // has a status. Long file names and folders elide at the end, keeping the
 // track number and title, with the whole in a tooltip. In a wide window
 // the tags have their widths and File Name and Folder stretch.
@@ -8575,6 +8578,17 @@ void UiDialogsTest::editTagsFileColumnsGiveWayBeforeTheTags() {
                         sceneRect(named(tags, QStringLiteral("tagEditorColumn_title"))).left() + columnWidth(key);
                     const qreal disc = columnWidth(QStringLiteral("discNo"));
                     QVERIFY2((titleEnd + disc == edge && columnWidth(key) >= 160) || titleEnd == edge,
+                             qPrintable(at + describeColumns()));
+                    continue;
+                }
+                // Folder has its name, up to the 200 px it holds, as the
+                // table scrolls anyway: at its least, it was cut in the
+                // middle of a word once scrolled to.
+                if (key == QStringLiteral("directory")) {
+                    QQuickItem *folder = cellOf(key);
+                    QVERIFY(folder != nullptr);
+                    QVERIFY2(columnWidth(key) > least && columnWidth(key) <= 200
+                                 && (columnWidth(key) == 200 || !folder->property("truncated").toBool()),
                              qPrintable(at + describeColumns()));
                     continue;
                 }
@@ -10310,6 +10324,105 @@ void UiDialogsTest::editTagsFolderKeepsItsEnd() {
     QCOMPARE(name->property("elide").toInt(), int(Qt::ElideRight));
     QVERIFY2(name->property("truncated").toBool(), qPrintable(describeItem(name)));
     QCOMPARE(name->property("toolTipText").toString(), fileName);
+    QVERIFY(closeTagEditor(main));
+}
+
+void UiDialogsTest::editTagsFolderShowsItsWholeName_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// Folder holds a batch's folder name whole, where it is no wider than the
+// column holds, before Title and File Name share the room: on the reviews'
+// 2000 px screen, from a 1600 px main window, every row read "…amebatch",
+// "ferrous-renamebatch" cut in the middle of a word, while File Name had
+// room to spare. Where the table scrolls, the name is whole once scrolled
+// to.
+void UiDialogsTest::editTagsFolderShowsItsWholeName() {
+    QFETCH(qreal, pointSize);
+    QScreen *review = nullptr;
+    for (QScreen *screen : QGuiApplication::screens()) {
+        if (screen->name() == QLatin1String("Review")) {
+            review = screen;
+        }
+    }
+    if (review == nullptr) {
+        // main() adds it to the offscreen platform, which the tests run on.
+        QVERIFY(QGuiApplication::platformName() != QLatin1String("offscreen"));
+        QSKIP("needs the offscreen platform's review screen; see main()");
+    }
+    const ScopedNotoSans font(pointSize);
+    DialogsWindow main(1600, 1000);
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
+    QVERIFY(dialog != nullptr);
+    const qreal gridUnit = evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
+    for (QQuickWindow *on : {main.window, windowOf(dialog)}) {
+        on->setScreen(review);
+        on->setPosition(review->geometry().topLeft() + QPoint(qCeil(gridUnit), qCeil(gridUnit)));
+    }
+    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch());
+    QVERIFY(tags != nullptr);
+    QCOMPARE(tags->screen(), review);
+    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
+    QVERIFY(table != nullptr);
+    QTRY_VERIFY(!layoutPendingUnder(tags->contentItem()));
+    int shown = 0;
+    for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_directory"))) {
+        if (!cell->isVisible()) {
+            continue;
+        }
+        ++shown;
+        const QString at = describeItem(cell) + describeItem(table);
+        QCOMPARE(cell->property("text").toString(), QStringLiteral("ferrous-renamebatch"));
+        QVERIFY2(!cell->property("truncated").toBool(), qPrintable(at));
+        QCOMPARE(cell->property("lineCount").toInt(), 1);
+        QVERIFY2(cell->property("toolTipText").toString().isEmpty(), qPrintable(at));
+    }
+    QVERIFY(shown > 0);
+    // On a screen of the main window's size, where the window is shorter
+    // than its rows and the vertical bar shows, and in windows narrower
+    // than the batch's: while File Name has room to give, the name stays
+    // whole. It lost 5 px to the bar where Folder had no more than its
+    // name ("…rous-renamebatch"), and, both giving, Folder cut its name
+    // beside File Name's spare room.
+    if (pointSize == 10) {
+        // Breeze's bar, 21 px, which reaches 5 px past the table's inset
+        // and a cell's padding; the offscreen style's reaches none.
+        QQuickItem *downBar = nullptr;
+        for (QQuickItem *child : table->parentItem()->childItems()) {
+            if (QByteArray(child->metaObject()->className()).contains("ScrollBar")
+                && child->property("orientation").toInt() == Qt::Vertical) {
+                downBar = child;
+            }
+        }
+        QVERIFY(downBar != nullptr);
+        QVERIFY(downBar->setProperty("implicitWidth", 21.0));
+        QTRY_COMPARE(dialog->property("scrollBarClearance").toReal(), 5.0);
+        int checked = 0;
+        for (int width = 1600; width >= 1400; width -= 4) {
+            tags->resize(width, tags->minimumHeight());
+            QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
+            QTRY_VERIFY(!layoutPendingUnder(tags->contentItem()));
+            QTRY_VERIFY(dialog->property("downBarShows").toBool());
+            const qreal name = evaluate(dialog, QStringLiteral("shownColumnWidths[1]")).toReal();
+            const qreal nameLeast = evaluate(dialog, QStringLiteral("tableColumnLeastWidths[1]")).toReal();
+            QCOMPARE(evaluate(dialog, QStringLiteral("tableColumns[1].key")).toString(), QStringLiteral("fileName"));
+            if (name <= nameLeast) {
+                continue;
+            }
+            ++checked;
+            for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_directory"))) {
+                if (cell->isVisible()) {
+                    QVERIFY2(!cell->property("truncated").toBool(),
+                             qPrintable(QStringLiteral("%1 px, File Name %2 of at least %3: ")
+                                            .arg(width).arg(name).arg(nameLeast) + describeItem(cell)));
+                }
+            }
+        }
+        QVERIFY(checked > 10);
+    }
     QVERIFY(closeTagEditor(main));
 }
 

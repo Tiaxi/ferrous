@@ -88,8 +88,9 @@ Components.DialogWindow {
     // typed over a short value, and Title 160 with no value yet to
     // measure. Artist, Album and Genre, which `fit`, are no wider than
     // their least whatever the room (see tableColumnBaseWidths). Folder,
-    // which may be `cut`, gives only what its values don't need at first,
-    // then on down to its `least`. A table that scrolls has each of
+    // which may be `cut`, has what its values need up to what it `holds`,
+    // and gives way, after File Name has given what its values don't
+    // need, on down to its `least`. A table that scrolls has each of
     // them at its least and none wider than the view, but Title, whose new
     // values are checked there before Save: it has all the room beside #,
     // File Name and Disc, which follows it, to the view's edge (it stayed
@@ -123,7 +124,7 @@ Components.DialogWindow {
         { key: "genre", label: I18n.i18nc("@title:column", "Genre"), width: 100, give: 2, least: 70, holds: 160, fit: true },
         { key: "year", label: I18n.i18nc("@title:column", "Year"), width: 52, sample: "0000" },
         { key: "formatKind", label: I18n.i18nc("@title:column file format", "Format"), width: 56, sample: "FLAC" },
-        { key: "directory", label: I18n.i18nc("@title:column", "Folder"), width: 156, give: 1, least: 100, holds: 156, wants: 320, cut: true, stretch: true, path: true },
+        { key: "directory", label: I18n.i18nc("@title:column", "Folder"), width: 156, give: 1, least: 100, holds: 200, wants: 320, cut: true, stretch: true, path: true },
         { key: "status", label: I18n.i18nc("@title:column", "Status"), width: 120, give: 1, least: 0, samples: [root.modifiedText, root.notSavedText, root.notRenamedText], onlyWithStatus: true }
     ]
     // Whether a row has a status to read: a save or rename that failed for
@@ -219,24 +220,33 @@ Components.DialogWindow {
     }
     // What the values of a column that `holds` them need, up to what it
     // holds, which it is with none to measure; a tag that `fit`s its
-    // values, measured and empty, needs none.
+    // values, measured and empty, needs none. Folder, at the view's edge,
+    // keeps its text clear of the vertical bar too (without that room, a
+    // batch's name lost 5 px to it where the rows scrolled, "…rous-
+    // renamebatch").
     readonly property var tableColumnContentWidths: root.tableColumns.map(function(column, index) {
         if (!column.holds) {
             return 0
         }
         const measured = root.tableColumnMeasuredWidths[index]
         const most = root.uiPalette.scaledSize(column.holds)
-        return measured > 0 ? Math.min(most, measured) : (column.fit && root.measuredRows !== null ? 0 : most)
+        const content = measured > 0 ? Math.min(most, measured) : (column.fit && root.measuredRows !== null ? 0 : most)
+        return content > 0 && column.cut ? content + root.scrollBarClearance : content
     })
     // What each column has before the room is shared out: its width, or,
     // for a tag that `fit`s its values (Artist, Album, Genre), what they
     // need as the files loaded, within its least and what it holds, and
-    // Folder, which may be `cut`, its least. The room that frees goes to
-    // the columns that `want` it (at their widths, Artist and Album were
-    // half empty beside new titles three lines tall and file names cut
-    // short).
+    // Folder, which may be `cut`, its values' names up to the 200 px it
+    // holds, scaled with the font, or its least. The room that frees goes
+    // to the columns that `want` it (at their widths, Artist and Album
+    // were half empty beside new titles three lines tall and file names
+    // cut short), and Folder has its names before they share any (at its
+    // least, 100 px, every row of a batch read "…amebatch", a name cut in
+    // the middle of a word, beside a File Name with room to spare).
     readonly property var tableColumnBaseWidths: root.tableColumns.map(function(column, index) {
-        return column.fit || column.cut ? root.tableColumnLeastWidths[index] : root.tableColumnWidths[index]
+        return column.cut
+            ? Math.max(root.tableColumnLeastWidths[index], root.tableColumnContentWidths[index])
+            : column.fit ? root.tableColumnLeastWidths[index] : root.tableColumnWidths[index]
     })
     // How wide a column that `wants` room would be, given it: what its
     // values need as the files loaded, or what it `wantsAtLeast`, up to
@@ -333,6 +343,13 @@ Components.DialogWindow {
         // no column wider than the view, which a change wraps within, so
         // that it is whole once scrolled to, clear of the vertical bar.
         if (over > 0) {
+            // Folder has its names back, as the table scrolls anyway:
+            // cut to its least, it was "…amebatch" once scrolled to.
+            root.tableColumns.forEach(function(column, i) {
+                if (column.cut) {
+                    widths[i] = Math.max(widths[i], values[i])
+                }
+            })
             const view = Math.floor(room - root.scrollBarClearance)
             // # and File Name, which stay in view as the rest scroll, take
             // no more than about half of it (at 24 pt from a 1000 px window
