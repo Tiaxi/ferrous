@@ -908,6 +908,9 @@ private:
         // On a reset: whether the session's columns go where their column
         // puts them, as the worker's view was centered when it made it.
         bool placedByColumn{false};
+        // A hand-over: the columns of this token are trackToken's from now
+        // on, as the same file plays again (0: none).
+        quint64 replacesToken{0};
         qsizetype dataBytes{0};
     };
 

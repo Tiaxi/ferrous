@@ -9729,6 +9729,7 @@ mod tests {
             widget_width: 0,
             track_frames: 0,
             end_column: 0,
+            replaces_token: 0,
         };
         let second = crate::analysis::PrecomputedSpectrogramChunk {
             track_token: 7,
@@ -9750,6 +9751,7 @@ mod tests {
             widget_width: 0,
             track_frames: 0,
             end_column: 0,
+            replaces_token: 0,
         };
 
         analysis_tx
