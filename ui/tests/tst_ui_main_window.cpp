@@ -116,10 +116,12 @@ QString stateGlyphName(QQuickItem *glyph) {
     return source;
 }
 
-// Where the now-playing cover is: at the panel's corner, in every layout,
-// the large-font header's too.
+// Where the now-playing cover is: at the panel's corner, in every layout
+// but the large-font header, where it is the panel's 12 px inset in from
+// it, as every line of that block is.
 QPointF coverCorner(QQuickItem *panel) {
-    return panel->mapToScene(QPointF(0, 0));
+    const qreal inset = panel->property("largeHeader").toBool() ? 12.0 : 0.0;
+    return panel->mapToScene(QPointF(inset, inset));
 }
 
 // Whether `item` and every item above it are visible.
@@ -3478,14 +3480,14 @@ void UiMainWindowTest::nowPlayingNarrowShowsEveryLineAtAnyFontSize() {
     QCOMPARE(sceneRect(seam).bottom(), sceneRect(header).top());
     const qreal seamAt = sceneRect(seam).top();
     if (headerRow) {
-        // The cover in the panel's corner, as in every layout, the title
+        // The cover the panel's 12 px inset in from its corner, the title
         // within it, a title on one line halfway between its middle and
         // its foot (see nowPlayingLargeFontCompactIsAHeaderRow); the artist
-        // the panel's 12 px inset under the cover and at that inset, as
-        // under the wide and the stacked covers, the album 4 px under it,
-        // then 12 px.
+        // the panel's 12 px inset under the cover and at that inset, lined
+        // up with the cover, the album 4 px under it, then 12 px.
         const QRectF titleRect = sceneRect(title);
-        QCOMPARE(sceneRect(artist).left(), tile.left() + 12);
+        QCOMPARE(sceneRect(artist).left(), tile.left());
+        QCOMPARE(tile.topLeft(), block.topLeft() + QPointF(12, 12));
         const qreal seatedTop = tile.top()
             + std::floor(std::max(0.0, tile.height() - titleRect.height()) * titleSeatAlignment(title));
         QVERIFY2(std::abs(titleRect.top() - seatedTop) <= 1.0 && titleRect.top() >= tile.top()
@@ -3649,7 +3651,7 @@ void UiMainWindowTest::nowPlayingNarrowBlockIsOneHeightForEveryTrack() {
         QCOMPARE(named(window, "nowPlayingCover")->width(), side);
         const qreal smallLine = named(window, "nowPlayingNarrowAlbum")->height();
         const int lines = panel->property("headerDetails").toBool() ? 3 : 2;
-        QCOMPARE(panel->height(), side + 12 + lines * smallLine + (lines - 1) * 4 + 12 + 1);
+        QCOMPARE(panel->height(), 12 + side + 12 + lines * smallLine + (lines - 1) * 4 + 12 + 1);
         QCOMPARE(panel->height(), panel->property("largeHeaderHeight").toReal() + 12 + 1);
         QCOMPARE(details->isVisible(), lines == 3);
     }
@@ -3899,7 +3901,9 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow_data() {
 // With a large font, the narrow layouts are a header row and lines on the
 // whole width, in a narrow sidebar and in the compact layout alike (beside
 // the cover, the lines left up to 264 px of the panel empty, or cut the
-// artist off): the cover at the panel's corner, as in every layout, as high
+// artist off): the cover the panel's 12 px inset in from its corner, as
+// every line of the block is (flush with the corner, the 96 px cover stood
+// out of the block), as high
 // as two lines of the title, and the title, on up to two lines, beside it,
 // 12 px after it and centred on it; 12 px under the cover, at the 12 px
 // inset and on the whole width, the artist and "Album (Year)", the album
@@ -3993,10 +3997,10 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     QCOMPARE(cover->width(), side);
     QCOMPARE(cover->height(), side);
     const QRectF coverRect = sceneRect(cover);
-    // At the panel's corner, as in every layout (inset 12 px at 24 pt
-    // alone, it was a second treatment of one cover), and the title the
-    // inset after the cover, 12 px (8 px read cramped at 24 pt).
-    QCOMPARE(coverRect.topLeft(), panelRect.topLeft());
+    // The panel's inset in from its corner, as the lines under it are, and
+    // the title the inset after the cover, 12 px (8 px read cramped at
+    // 24 pt).
+    QCOMPARE(coverRect.topLeft(), panelRect.topLeft() + QPointF(12, 12));
     QTRY_COMPARE(sceneRect(title).left(), coverRect.right() + 12);
     // To 8 px from the panel's right side, a ragged edge.
     QCOMPARE(sceneRect(title).right(), panelRect.right() - 8);
@@ -4171,28 +4175,32 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     bridge->setProperty("currentTrackNumber", 0);
     QTRY_COMPARE(panel->property("narrowAlbumText").toString(), QString());
     QVERIFY(settled(panel));
-    QCOMPARE(geometry(), before);
+    // (The album's row, empty, is half a row down with no details, see
+    // below.)
+    QCOMPARE(geometry().mid(0, 3), before.mid(0, 3));
     QVERIFY2(seatedProblem(title).isEmpty(), qPrintable(seatedProblem(title)));
     clearTrackTags(bridge);
     QTRY_COMPARE(panel->property("artistAlbumText").toString(), QString());
     QVERIFY(settled(panel));
-    // (checkFootLines is a tagged track's: the album's row stays, empty.)
-    QCOMPARE(geometry(), before);
+    // (checkFootLines is a tagged track's: the album's row stays, empty,
+    // half a row down with no details, see below.)
+    QCOMPARE(geometry().mid(0, 3), before.mid(0, 3));
 
-    // A file without tags: its folder and its facts in the first two rows,
-    // where a tagged track's artist and album are, footGap under the cover
-    // and stackedLineGap apart, the block's two rows (with a spare row in
-    // the middle, the folder stood ~30 px under the cover and moved on a
-    // change to a tagged track); in a fade to a tagged track
-    // each keeps its place as it goes out, where the tagged track's line
-    // comes in.
+    // A file without tags: its folder and its facts in the rows of a tagged
+    // track's artist and album, stackedLineGap apart; where the block keeps
+    // a row for the details, which a file has none for, the two are half a
+    // row down, in the middle of the block's three rows, as far under the
+    // cover as over the seam (in the first two, some 60 px of the card were
+    // empty under them). In a fade to a tagged track each keeps its place
+    // as it goes out while the tagged track's line comes in at its own: no
+    // text slides.
     bridge->setProperty("currentTrackPath", QStringLiteral("/music/Unsorted/track07.flac"));
     bridge->setProperty("currentTrackTitle", QStringLiteral("track07"));
     bridge->setProperty("currentTrackFormatLabel", QStringLiteral("FLAC"));
     bridge->setProperty("durationSeconds", 40.0);
     QTRY_VERIFY(panel->property("untagged").toBool());
     QVERIFY(settled(panel));
-    QCOMPARE(geometry(), before);
+    QCOMPARE(geometry().mid(0, 3), before.mid(0, 3));
     QQuickItem *folderText = itemNamed(panel, QStringLiteral("nowPlayingNarrowArtist"));
     QQuickItem *factsText = itemNamed(panel, QStringLiteral("nowPlayingNarrowAlbum"));
     QVERIFY(folderText && factsText);
@@ -4204,14 +4212,13 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     QCOMPARE(colorOf(factsText), tokenHex(window, "textTertiary"));
     const QRectF folderRect = sceneRect(folderText);
     const QRectF factsRect = sceneRect(factsText);
-    const qreal over = folderRect.top() - (coverRect.bottom() + 12);
-    // Under them the details' row, where the header has it, which a file
-    // without tags has nothing for: kept, so the block is as high as a
-    // tagged track's.
+    // The details' row, where the header has it, kept, so the block is as
+    // high as a tagged track's, and shared out over and under the two.
     const qreal spare = detailsRow ? panel->property("headerDetailsRoom").toReal() : 0.0;
-    const qreal under = sceneRect(seam).top() - 12 - factsRect.bottom() - spare;
-    QVERIFY2(std::abs(over) <= 0.5 && std::abs(under) <= 0.5,
-             qPrintable(QStringLiteral("%1 over and %2 under").arg(over).arg(under)));
+    const qreal over = folderRect.top() - (coverRect.bottom() + 12);
+    const qreal under = sceneRect(seam).top() - 12 - factsRect.bottom();
+    QVERIFY2(std::abs(over - std::round(spare / 2)) <= 0.5 && std::abs(over + under - spare) <= 0.5,
+             qPrintable(QStringLiteral("%1 over and %2 under, of %3").arg(over).arg(under).arg(spare)));
     QVERIFY2(std::abs(factsRect.top() - folderRect.bottom() - 4) <= 1.5,
              qPrintable(QString::number(factsRect.top() - folderRect.bottom())));
     {
@@ -4225,9 +4232,10 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
         QVERIFY(goingFolder && goingFacts);
         QCOMPARE(sceneRect(goingFolder).top(), folderRect.top());
         QCOMPARE(sceneRect(goingFacts).top(), factsRect.top());
-        // The tagged track's artist and album come in where they went out.
-        QCOMPARE(sceneRect(folderText).top(), folderRect.top());
-        QCOMPARE(sceneRect(factsText).top(), factsRect.top());
+        // The tagged track's artist and album come in at their own rows,
+        // over the details.
+        QCOMPARE(sceneRect(folderText).top(), coverRect.bottom() + 12);
+        QCOMPARE(sceneRect(factsText).top(), factsRect.top() - std::round(spare / 2));
         // Whole inside the windows they go out through.
         for (QQuickItem *text : {goingFolder, goingFacts}) {
             const QRectF through = sceneRect(text->parentItem());
@@ -4238,6 +4246,65 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     QVERIFY(settled(panel));
     QCOMPARE(geometry(), before);
     checkFootLines();
+
+    // The next track has the same artist and album but no details: they go
+    // half a row down, the artist fading out in its row as it comes in
+    // there, whole, rather than staying still in the one place, so no text
+    // slides, and the block stays.
+    if (detailsRow) {
+        const QRectF artistRect = sceneRect(artist);
+        QObject *animation = panelAnimation(panel, "handoverAnimation");
+        bridge->setProperty("currentTrackPath", QStringLiteral("/music/Artist A/Album A/09.flac"));
+        bridge->setProperty("currentTrackGenre", QString());
+        bridge->setProperty("currentTrackNumber", 0);
+        bridge->setProperty("currentTrackTotal", 0);
+        QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QString());
+        QTRY_VERIFY(animation->property("running").toBool());
+        QVERIFY(QMetaObject::invokeMethod(animation, "pause"));
+        panel->setProperty("handover", 0.2);
+        QQuickItem *goingArtist = itemNamed(panel, QStringLiteral("nowPlayingOutgoingNarrowArtist"));
+        QVERIFY(goingArtist != nullptr);
+        QCOMPARE(goingArtist->property("wholeText").toString(), artist->property("text").toString());
+        QCOMPARE(sceneRect(goingArtist).top(), artistRect.top());
+        QCOMPARE(sceneRect(artist).top(), artistRect.top() + std::round(spare / 2));
+        QVERIFY(itemNamed(panel, QStringLiteral("nowPlayingStillNarrowArtist")) == nullptr);
+        QVERIFY(QMetaObject::invokeMethod(animation, "resume"));
+        QVERIFY(settled(panel));
+        QCOMPARE(sceneRect(artist).top(), artistRect.top() + std::round(spare / 2));
+        QCOMPARE(sceneRect(seam).top() - 12 - sceneRect(album).bottom(), spare - std::round(spare / 2));
+        QCOMPARE(geometry().mid(0, 3), before.mid(0, 3));
+    }
+
+    // A track change that brings details back, whose details then go again,
+    // late, in the fade: what had come in of the artist in its own row goes
+    // out there as the artist comes in again half a row down (it moved half
+    // a row as it came in).
+    if (detailsRow) {
+        const QRectF lowArtist = sceneRect(artist);
+        const qreal ownRow = lowArtist.top() - std::round(spare / 2);
+        QObject *animation = panelAnimation(panel, "handoverAnimation");
+        bridge->setProperty("currentTrackPath", QStringLiteral("/music/Artist A/Album A/10.flac"));
+        bridge->setProperty("currentTrackGenre", QStringLiteral("Classical"));
+        QTRY_VERIFY(!panel->property("narrowDetailsText").toString().isEmpty());
+        QTRY_VERIFY(animation->property("running").toBool());
+        QVERIFY(QMetaObject::invokeMethod(animation, "pause"));
+        panel->setProperty("handover", 0.5);
+        QCOMPARE(sceneRect(artist).top(), ownRow);
+        bridge->setProperty("currentTrackGenre", QString());
+        QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QString());
+        QVERIFY(QMetaObject::invokeMethod(animation, "pause"));
+        QCOMPARE(sceneRect(artist).top(), lowArtist.top());
+        bool goesOutInItsRow = false;
+        for (QQuickItem *going : itemsNamed(panel, QStringLiteral("nowPlayingOutgoingNarrowArtist"))) {
+            goesOutInItsRow = goesOutInItsRow
+                || (going->property("wholeText").toString() == artist->property("text").toString()
+                    && sceneRect(going).top() == ownRow);
+        }
+        QVERIFY(goesOutInItsRow);
+        QVERIFY(QMetaObject::invokeMethod(animation, "resume"));
+        QVERIFY(settled(panel));
+        QCOMPARE(sceneRect(artist).top(), lowArtist.top());
+    }
 }
 
 
@@ -4247,8 +4314,8 @@ void UiMainWindowTest::nowPlayingLargeFontHeaderLeavesTheLibraryFiveRows_data() 
     QTest::newRow("1600x1000") << QSize(1600, 1000);
 }
 
-// At 24 pt the large-font header is one block in every window: the cover in
-// the panel's corner, the base-size title beside it, the artist and the
+// At 24 pt the large-font header is one block in every window: the cover
+// 12 px in from the panel's corner, the base-size title beside it, the artist and the
 // album under it (273 px in the 1600x1000 window, with a heading-size title
 // beside a 108 px cover), and the details on a third line only where the
 // sidebar has the height for them, as in the 1600x1000 window. In the least
@@ -4273,15 +4340,15 @@ void UiMainWindowTest::nowPlayingLargeFontHeaderLeavesTheLibraryFiveRows() {
     QVERIFY(settled(panel));
     QVERIFY(panel->property("largeHeader").toBool());
     QTRY_COMPARE(panel->height(), panel->implicitHeight());
-    // The block: the cover, 12 px, two small lines 4 px apart, or three
-    // with the details in the taller window, 12 px and the seam.
+    // The block: 12 px, the cover, 12 px, two small lines 4 px apart, or
+    // three with the details in the taller window, 12 px and the seam.
     const bool detailsRow = windowSize.height() >= 1000;
     QCOMPARE(panel->property("headerDetails").toBool(), detailsRow);
     const int lines = detailsRow ? 3 : 2;
     const qreal side = panel->property("headerCoverSize").toReal();
     const qreal smallLine = named(window, "nowPlayingNarrowAlbum")->height();
-    QCOMPARE(panel->height(), side + 12 + lines * smallLine + (lines - 1) * 4 + 12 + 1);
-    QCOMPARE(sceneRect(cover).topLeft(), sceneRect(panel).topLeft());
+    QCOMPARE(panel->height(), 12 + side + 12 + lines * smallLine + (lines - 1) * 4 + 12 + 1);
+    QCOMPARE(sceneRect(cover).topLeft(), sceneRect(panel).topLeft() + QPointF(12, 12));
     // Five whole library rows or more under the library's header, and with
     // the details the six of its reserve.
     QCOMPARE(sceneRect(library).top(), sceneRect(header).bottom());
@@ -4303,7 +4370,7 @@ void UiMainWindowTest::nowPlayingTitleIsOneSizePerLayout_data() {
                               << QStringLiteral("A Remarkably");
     QTest::newRow("1600x1000") << QSize(1600, 1000)
                                << QStringLiteral("Morning Tide Field Over The Harbour At Night")
-                               << QStringLiteral("Morning Tide Field");
+                               << QStringLiteral("Morning Tide");
 }
 
 // The large-font header's title is one size for every track and every
@@ -4349,13 +4416,12 @@ void UiMainWindowTest::nowPlayingTitleIsOneSizePerLayout() {
     QCOMPARE(titleFont.weight(), QFont::DemiBold);
     const QFontMetricsF metrics(titleFont);
     const qreal width = title->width();
-    // 12 px after the cover, the panel's inset, and to 8 px from its right
-    // side: the 12 px take no room from the title, which keeps the room it
-    // had 8 px after the cover (with the inset on the right too, "A
+    // 12 px after the cover, itself 12 px in, the panel's inset, and to
+    // 8 px from its right side (with the inset on the right too, "A
     // Remarkably" no longer fitted the line, "A / Remarkably…").
     QCOMPARE(sceneRect(title).left(), sceneRect(cover).right() + 12);
     QCOMPARE(sceneRect(title).right(), sceneRect(panel).right() - 8);
-    QCOMPARE(width, panel->width() - cover->width() - 8 - 12);
+    QCOMPARE(width, panel->width() - 12 - cover->width() - 8 - 12);
     // The cover spans the title's two lines, and is never under 96 px.
     const qreal side = panel->property("headerCoverSize").toReal();
     QVERIFY2(side >= 96.0 && std::abs(side - std::max(96.0, 2 * metrics.height())) <= 6.0,
