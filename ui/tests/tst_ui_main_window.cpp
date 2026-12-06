@@ -1015,22 +1015,27 @@ QString standInProblem(QQuickWindow *window) {
             .arg(glide);
     }
     // The colours as drawn on the floor, one ladder in both themes: the
-    // amber some 5.1:1 (on the dark floor its value as at 68 %), but an
-    // amber, its hue and saturation the app icon's (#ab7a33, mixed toward
-    // the dark floor, read as ochre), the 3rd harmonic's magenta 3.6 to
-    // 3.9:1 on the floor, and the 2nd harmonic's rose a step lighter,
-    // between it and the amber, as in the app icon (at one value the two
-    // harmonics read as one); in a light theme the same hues darkened.
+    // amber the strongest, but an amber, its hue the app icon's and its
+    // saturation no less (#ab7a33, mixed toward the dark floor, read as
+    // ochre): on the dark floor some 5.1:1, its value as at 68 %; on the
+    // light one 4.5 to 4.7:1 (darkened to 5.1:1, #83590d, it read as
+    // brown). The 3rd harmonic's magenta 3.6 to 3.9:1 on the floor, and
+    // the 2nd harmonic's rose a step lighter, between it and the amber, as
+    // in the app icon (at one value the two harmonics read as one); in a
+    // light theme the same hues darkened.
     const QColor floor(dark ? QStringLiteral("#14062e") : QStringLiteral("#ebe7f4"));
     const QColor glideColour = cover->property("standInGlideColor").value<QColor>();
-    if (hex(glideColour) != (dark ? QStringLiteral("#ffb07a1a") : QStringLiteral("#ff83590d"))
+    if (hex(glideColour) != (dark ? QStringLiteral("#ffb07a1a") : QStringLiteral("#ff925d00"))
         || glideColour != tokenOf(window, "standInGlide")) {
         return QStringLiteral("the glide in %1").arg(hex(glideColour));
     }
     const QColor iconAmber(QStringLiteral("#f2b035"));
     const QColor ochre(QStringLiteral("#ab7a33"));
     const double glideRatio = contrastRatio(glideColour, floor);
-    if (std::abs(glideRatio - contrastRatio(ochre, QColor(QStringLiteral("#14062e")))) > 0.1
+    const bool glideAtItsRatio = dark
+        ? std::abs(glideRatio - contrastRatio(ochre, QColor(QStringLiteral("#14062e")))) <= 0.1
+        : glideRatio >= 4.5 && glideRatio <= 4.7;
+    if (!glideAtItsRatio
         || std::abs(glideColour.hsvHue() - iconAmber.hsvHue()) > 2
         || glideColour.hsvSaturationF() < iconAmber.hsvSaturationF() || ochre.hsvSaturationF() >= iconAmber.hsvSaturationF()) {
         return QStringLiteral("the glide at %1:1, hue %2, saturation %3").arg(glideRatio).arg(glideColour.hsvHue())
@@ -1041,7 +1046,9 @@ QString standInProblem(QQuickWindow *window) {
     if (highRatio < 3.6 || highRatio > 3.9) {
         return QStringLiteral("the 3rd harmonic at %1:1 on the floor").arg(highRatio);
     }
-    if (harmonicRatio < highRatio + 0.4 || harmonicRatio > glideRatio - 0.4) {
+    // A step under the amber in the dark; in the light, where the amber is
+    // lightened to read as one, under it still.
+    if (harmonicRatio < highRatio + 0.4 || harmonicRatio > glideRatio - (dark ? 0.4 : 0.1)) {
         return QStringLiteral("the 2nd harmonic at %1:1 on the floor, between %2 and %3").arg(harmonicRatio).arg(highRatio)
             .arg(glideRatio);
     }
