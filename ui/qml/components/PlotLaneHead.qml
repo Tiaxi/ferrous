@@ -26,6 +26,12 @@ import "." as Components
 // its buttons shown, compact or not, so the checked one says why the lane
 // is silent, or why the others are, and is there to undo it (a muted
 // lane and one silenced by another's Solo looked the same).
+// While the playhead crosses the head, as it does in the centred view at a
+// track's start, from the plot's left edge, the head dims to 35 %, so the
+// playhead reads through it and not behind it (it threaded through every
+// lane's plate, eight in 7.1, for about a second). A head that says
+// something the listener did keeps whole: a checked Mute or Solo, and a head
+// the pointer or the keyboard is at.
 Item {
     id: root
 
@@ -76,6 +82,30 @@ Item {
     // own, which would take it from the plot under it and its crosshair.
     property point pointerPosition: Qt.point(0, 0)
     property bool pointerKnown: false
+    // Where the playhead is drawn, in the head's parent's coordinates, NaN
+    // where none shows; and whether it crosses what of the head shows, the
+    // plate or the label's chip, or comes within crossingMargin of it.
+    property real playheadX: NaN
+    property real crossingMargin: 6
+    readonly property bool playheadCrossing: {
+        if (!isFinite(root.playheadX) || !root.visible)
+            return false
+        const plateShows = buttons.visible && buttons.revealLevel > 0
+        const left = root.x + (plateShows ? 0 : root.labelX)
+        const right = plateShows ? root.x + root.plateWidth : left + root.labelWidth
+        return root.playheadX >= left - root.crossingMargin && root.playheadX <= right + root.crossingMargin
+    }
+    readonly property bool keepsWhole: root.muted || root.soloed || root.laneHovered
+        || root.plateHovered || root.focusInside
+    readonly property real crossedLevel: 0.35
+    opacity: root.playheadCrossing && !root.keepsWhole ? root.crossedLevel : 1
+    Behavior on opacity {
+        enabled: Kirigami.Units.shortDuration > 0
+        NumberAnimation {
+            duration: Kirigami.Units.shortDuration
+            easing.type: Easing.OutCubic
+        }
+    }
     readonly property bool labelHovered: {
         if (!root.pointerKnown)
             return false

@@ -102,6 +102,18 @@ Item {
         }
         return true
     }
+    // Whether every lane's last frame drew its canvas at the lane's size
+    // and zoom, none of another (SpectrogramItem's canvasCurrent): a viewer
+    // that opens reveals the plot only then.
+    readonly property bool canvasCurrent: {
+        for (let i = 0; i < spectrogramRepeater.count; ++i) {
+            const pane = spectrogramRepeater.itemAt(i)
+            if (pane && pane.spectrogramItem && !pane.spectrogramItem.canvasCurrent) {
+                return false
+            }
+        }
+        return true
+    }
     property bool interactiveOverlaysVisible: true
     // The overlays as they fade with the viewer's controls, from 1 to 0:
     // the crosshair shows until they have faded out. Without a level of
@@ -588,10 +600,12 @@ Item {
                     readoutTextColor: root.uiPalette.spectrogramPlot.plotText
                     textScale: root.textScale
                     gridEnabled: root.uiBridge.showSpectrogramScale
-                    // Beside the meter's column, the kHz ticks end 8 px
-                    // clear of its edge, so they and the meter's marks
-                    // read as two scales, not one cluster.
-                    scaleEdgeClearance: root.plotWidth < root.width ? 8 : 0
+                    // Beside the meter's column, the kHz ticks end 16 px
+                    // clear of its edge, a gutter between the plot's scale
+                    // and the meter's references, so they read as two
+                    // scales (8 px clear, some 18 px from the meter's
+                    // ticks, they still read as one set).
+                    scaleEdgeClearance: root.plotWidth < root.width ? 16 : 0
                     // At rest, the scale's lines where a session will put
                     // its ticks.
                     analysisFftSize: root.uiBridge.fftSize || 0

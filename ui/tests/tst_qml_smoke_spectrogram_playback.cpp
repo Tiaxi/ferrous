@@ -59,6 +59,7 @@ private slots:
     void spectrogramCenteredViewShowsTheWholeTrackAtNinetyPercentOfTheDecodedColumns_data();
     void spectrogramCenteredViewShowsTheWholeTrackAtNinetyPercentOfTheDecodedColumns();
     void spectrogramSeekFreezeEndsWithTheSession();
+    void spectrogramFrozenCanvasCountsAsCurrent();
     void spectrogramCenteredFinalizeChunkIgnoredForStaleToken();
     void spectrogramCenteredClampsRightEdgeToMaxColNearEof();
     void spectrogramCenteredEofDetachmentDisablesSubpixelScrolling();
@@ -1862,6 +1863,37 @@ void SpectrogramPlaybackSmokeTest::spectrogramSeekFreezeEndsWithTheSession() {
     item.feedPrecomputedChunk({}, bins, 0, 0, end, end, 44100, 1024,
         true, false, token, false, 2);
     QVERIFY(item.m_zoomFillActive);
+}
+
+// A canvas frozen through a seek's refill is all the lane draws until the
+// session's columns come, which may never (a decode that fails). Resized
+// meanwhile, as when the viewer opens, the lane has no rasterization to wait
+// for: it counts its canvas as current, or the viewer, which comes in only
+// over a current canvas, stays transparent over the window.
+void SpectrogramPlaybackSmokeTest::spectrogramFrozenCanvasCountsAsCurrent() {
+    SpectrogramItem item;
+    item.setWidth(320);
+    item.setHeight(180);
+    item.setDisplayMode(1);
+    constexpr int bins = 4;
+    constexpr int estimate = 5000;
+    constexpr quint64 token = 7;
+    item.feedPrecomputedChunk(QByteArray(640 * bins, '\x30'), bins, 0, 640,
+        0, estimate, 44100, 1024, false, true, token, true, 1);
+    testClock(item).holdAt(300.0 * 1024.0 / 44100.0);
+    std::unique_ptr<QSGNode> node(paintSettled(item, nullptr));
+    QVERIFY(!item.m_canvas.isNull());
+    QVERIFY(item.canvasCurrent());
+
+    // A far seek's reset: the canvas stays, frozen.
+    item.feedPrecomputedChunk({}, 0, 0, 0, 0, 0, 0, 0,
+        false, true, token, true, 2);
+    QVERIFY(item.m_zoomFillActive);
+    item.setWidth(480);
+    QVERIFY(!item.canvasCurrent());
+    node.reset(paintSettled(item, node.release()));
+    QVERIFY(item.m_zoomFillActive);
+    QVERIFY(item.canvasCurrent());
 }
 
 void SpectrogramPlaybackSmokeTest::spectrogramCenteredFinalizeChunkShrinksTotalEstimate() {

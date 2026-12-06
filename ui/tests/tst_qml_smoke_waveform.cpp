@@ -4080,15 +4080,17 @@ void WaveformSmokeTest::modeSwitchKeepsTheSpectrogramUntilTheWaveformHasItsPictu
     QVERIFY(soon([&]() { return waveform->pictureReady(); }));
     QVERIFY(fade->property("running").toBool() || !surface->property("modeSwitching").toBool());
     if (!animated) {
-        // At once, whole.
+        // At once, whole, over the spectrogram, which stays whole under it.
         QVERIFY(!surface->property("modeSwitching").toBool());
         QCOMPARE(waveformSurface->opacity(), 1.0);
-        QCOMPARE(spectrogramSurface->opacity(), 0.0);
+        QCOMPARE(spectrogramSurface->opacity(), 1.0);
     }
     settle();
     QVERIFY(!surface->property("modeSwitching").toBool());
     QCOMPARE(waveformSurface->opacity(), 1.0);
-    QTRY_COMPARE(spectrogramSurface->opacity(), 0.0);
+    QTRY_VERIFY(spectrogramSurface->property("standby").toBool());
+    QCOMPARE(spectrogramSurface->opacity(), 1.0);
+    QVERIFY(waveformSurface->z() > spectrogramSurface->z());
     messages = logged("to the waveform");
     QVERIFY2(messages.isEmpty(), qPrintable(messages));
     QVERIFY(waitFrames(2));
@@ -4275,7 +4277,7 @@ void WaveformSmokeTest::modeSwitchSettlesOnAnOverviewThatEndsEmpty() {
     settle();
     QTRY_VERIFY(!surface->property("modeSwitching").toBool());
     QCOMPARE(waveformSurface->opacity(), 1.0);
-    QTRY_COMPARE(spectrogramSurface->opacity(), 0.0);
+    QTRY_VERIFY(spectrogramSurface->property("standby").toBool());
     // Well past the moment "Analysing…" waits before it shows (PlotLayer).
     QTest::qWait(500);
     QVERIFY(!analysing->isVisible());

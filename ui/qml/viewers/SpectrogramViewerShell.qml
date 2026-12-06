@@ -335,16 +335,43 @@ Item {
         // eases out, 1.5 short durations (the style's S-curve left it under
         // 5 % for its first 70 ms and mixed the two views for most of
         // 230 ms), at once with Plasma's animations off; it closes on the
-        // style's own.
-        enter: Transition {
-            NumberAnimation {
-                property: "opacity"
-                from: 0
-                to: 1
-                duration: Math.round(Kirigami.Units.shortDuration * 1.5)
-                easing.type: Easing.OutCubic
+        // style's own. The fade starts once the visualization is in the
+        // viewer and draws at the viewer's size (its plotCurrent), at 0
+        // until then: the spectrogram's canvas is rasterized for a new size
+        // on a worker, and its first frames showed the pane's canvas,
+        // smaller, in the viewer. The pane keeps its last frame meanwhile,
+        // so nothing goes blank. Closed before it is due, it starts no fade
+        // as it closes (`opened` is false from aboutToHide on).
+        readonly property bool revealDue: spectrogramViewer.opened
+            && (root.visualization === null
+                || (root.visualization.parent === spectrogramPopupHost && root.visualization.plotCurrent))
+        function revealIfDue() {
+            if (spectrogramViewer.revealDue && spectrogramViewer.opacity === 0 && !viewerReveal.running) {
+                viewerReveal.start()
             }
         }
+        onRevealDueChanged: spectrogramViewer.revealIfDue()
+        // Opened again as it closes, it is still shown, and may be due at
+        // once.
+        onAboutToShow: {
+            viewerReveal.stop()
+            spectrogramViewer.opacity = 0
+            spectrogramViewer.revealIfDue()
+        }
+        // The exit is the style's; the fade in gives way to it.
+        onAboutToHide: viewerReveal.stop()
+        NumberAnimation {
+            id: viewerReveal
+            objectName: "spectrogramViewerReveal"
+            target: spectrogramViewer
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: Math.round(Kirigami.Units.shortDuration * 1.5)
+            easing.type: Easing.OutCubic
+        }
+        // The fade is viewerReveal's.
+        enter: Transition {}
         onClosed: {
             if (root.viewerOpen && !root.useWholeScreenViewerMode) {
                 root.closeViewer()

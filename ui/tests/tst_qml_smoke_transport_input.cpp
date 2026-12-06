@@ -1250,9 +1250,10 @@ void TransportInputSmokeTest::visualizationModeSwitchShowsBeforeAnyAudio() {
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, sceneRectOf(waveformButton).center().toPoint());
     QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 1);
     QTRY_VERIFY(waveform->isVisible());
-    // The spectrogram stays live under the waveform once that has faded
-    // in over it: at 0, taking no input.
-    QTRY_COMPARE(spectrogram->opacity(), 0.0);
+    // The spectrogram stays live and whole under the opaque waveform once
+    // that has faded in over it, taking no input.
+    QTRY_VERIFY(spectrogram->property("standby").toBool());
+    QCOMPARE(spectrogram->opacity(), 1.0);
     QVERIFY(!spectrogram->isEnabled());
     QVERIFY(spectrogram->z() < waveform->z());
     QVERIFY(waveformButton->property("checked").toBool());
