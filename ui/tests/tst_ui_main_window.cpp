@@ -959,18 +959,23 @@ QString standInProblem(QQuickWindow *window) {
     if (!shown(standIn) || cover->property("idle").toBool() || cover->property("hasCover").toBool()) {
         return QStringLiteral("the stand-in does not show, or the tile at rest or a cover does");
     }
-    // The mark: its paths' square box over the whole tile, clipped to it;
-    // the small tile's of three curves. Its paths run on past the tile's right
-    // side, cut flush there (standInMarkRunsOut).
+    // The mark: its paths' square box over the whole tile; the small
+    // tile's of three curves. Its traces end inside the tile, as far in from
+    // its right side as they start from its left (standInMarkSitsWhole).
+    // The edge is drawn over it, so no stroke paints over the edge.
     const QRectF tile = sceneRect(cover);
     const QRectF markRect = sceneRect(mark);
     const QSizeF box = mark->property("box").toSizeF();
     if (box != QSizeF(1000, 1000)) {
         return QStringLiteral("the mark's paths in a %1 by %2 box").arg(box.width()).arg(box.height());
     }
-    if (!shown(mark) || !mark->clip() || markRect != tile) {
+    if (!shown(mark) || markRect != tile) {
         return QStringLiteral("the mark %1 by %2 at %3, %4").arg(markRect.width()).arg(markRect.height())
             .arg(markRect.x()).arg(markRect.y());
+    }
+    if (edge->parentItem() != mark->parentItem()
+        || edge->parentItem()->childItems().indexOf(edge) < mark->parentItem()->childItems().indexOf(mark)) {
+        return QStringLiteral("the edge is drawn under the mark");
     }
     const bool small = cover->property("standInCompact").toBool();
     if (small != (side < 180)) {
@@ -1103,37 +1108,23 @@ QString standInProblem(QQuickWindow *window) {
                 .arg(hex(drawn.at(side.inside))).arg(sceneRect(line).x()).arg(sceneRect(line).y());
         }
     }
-    // Under the mark: where a trace runs out through an edged side, the
-    // side's pixel is not the edge's colour (drawn over the mark, the edge
-    // capped the traces' ends on the right with a 1 px bar). Each pixel
-    // along the side with a trace solid 1 px inside it; the narrow and
-    // header tiles' right sides have some.
-    const QColor floorColour = tokenOf(window, "noCoverTile");
-    int crossings = 0;
+    // Over the mark, and whole: every pixel along each edged side is the
+    // edge's colour (under the mark, at 96 px the traces' ends cut the right
+    // side into stubs).
     for (const auto &side : sides) {
         if (!side.meetsView) {
             continue;
         }
         const bool across = side.line.width() > side.line.height();
-        const QPointF inward = across ? QPointF(0, side.line.top() <= tileRect.top() + 0.5 ? 1 : -1)
-                                      : QPointF(side.line.left() <= tileRect.left() + 0.5 ? 1 : -1, 0);
         const qreal length = across ? side.line.width() : side.line.height();
-        for (qreal along = 2.5; along < length - 2; along += 1) {
+        for (qreal along = 0.5; along < length; along += 1) {
             const QPointF onLine = side.line.topLeft() + (across ? QPointF(along, 0.5) : QPointF(0.5, along));
-            const QColor inside = drawn.at(onLine + inward);
-            if (channelDistance(inside, floorColour) < 80 || channelDistance(inside, edgeColour) < 80) {
-                continue;
-            }
-            ++crossings;
             const QColor atEdge = drawn.at(onLine);
-            if (channelDistance(atEdge, edgeColour) <= 8) {
-                return QStringLiteral("the %1 edge %2 over the trace %3 at %4 in the %5 layout")
-                    .arg(QLatin1String(side.side), hex(atEdge), hex(inside)).arg(along).arg(layout);
+            if (channelDistance(atEdge, edgeColour) > 8) {
+                return QStringLiteral("the %1 edge %2 at %3 in the %4 layout")
+                    .arg(QLatin1String(side.side), hex(atEdge)).arg(along).arg(layout);
             }
         }
-    }
-    if (crossings == 0 && sides[2].meetsView) {
-        return QStringLiteral("no trace runs out through the right side in the %1 layout").arg(layout);
     }
     // The wide tileRect edges its foot alone, in both themes.
     if (wide && (!shown(itemNamed(cover, QStringLiteral("albumArtStandInEdge_bottom")))
@@ -1168,20 +1159,16 @@ qreal standInMarkInk(QQuickWindow *window) {
     return static_cast<qreal>(ink) / std::max(1, rect.width() * rect.height());
 }
 
-// Why the stand-in's mark does not run out to the tile's right edge, cut
-// flush there, as the app icon's traces run out to its tile's edge, or ""
-// (ending in round caps inside the mark, the series read as a line chart):
-// as grabbed, the column just inside the tile's right edge crosses each of
-// every one of its curves, and a column at 30 % crosses them all, the wide
-// mark's four or the small mark's three. None leaves through the top
-// edge, so the crop reads as meant (the wide mark's 4th alone did): the row
-// just inside it is floor. And the mark sits balanced in the tile
-// (standInMarkInset): its ink starts on the lines' left axis, 12 px in on
-// the wide tile, and a twelfth of the side on a small one, so its box is
-// about centred on the tile (from a quarter of the way in, 86 px of 360,
-// to the right edge, the left quarter stood empty and the box's middle was
-// at 62 % of the width: right-heavy).
-QString standInMarkRunsOut(QQuickWindow *window) {
+// Why the stand-in's mark is not drawn whole and balanced in its tile, or
+// "": as grabbed, its ink starts on the lines' left axis
+// (standInMarkInset: 12 px in on the wide tile, a twelfth of the side on a
+// small one) and ends as far in from the tile's right side, on round caps,
+// with no ink along any side (run out to the right edge and cut flush
+// there, at 1:1 the 360 px tile read as a crop of a chart of rising
+// curves, and at 96 px the strokes painted over the tile's edge); a column
+// at its middle crosses each of its curves, the wide mark's four or the
+// small mark's three; and its ink is centred in the tile's height.
+QString standInMarkSitsWhole(QQuickWindow *window) {
     QQuickItem *cover = named(window, "nowPlayingCover");
     QQuickItem *mark = cover ? itemNamed(cover, QStringLiteral("albumArtStandInMark")) : nullptr;
     if (mark == nullptr) {
@@ -1191,11 +1178,10 @@ QString standInMarkRunsOut(QQuickWindow *window) {
     const qreal scale = static_cast<qreal>(image.width()) / window->width();
     const QRectF rect = sceneRect(cover);
     // Inside the light theme's 1 px edge.
-    const int top = static_cast<int>(std::floor(rect.top() * scale)) + 2;
-    const int bottom = static_cast<int>(std::ceil(rect.bottom() * scale)) - 2;
-    const int left = static_cast<int>(std::floor(rect.left() * scale));
-    const int right = static_cast<int>(std::ceil(rect.right() * scale));
-    const int width = right - left;
+    const int top = static_cast<int>(std::floor(rect.top() * scale)) + 1;
+    const int bottom = static_cast<int>(std::ceil(rect.bottom() * scale)) - 1;
+    const int left = static_cast<int>(std::floor(rect.left() * scale)) + 1;
+    const int right = static_cast<int>(std::ceil(rect.right() * scale)) - 1;
     const QColor floor = tokenOf(window, "noCoverTile");
     const auto inked = [&](int x, int y) {
         const QColor pixel = image.pixelColor(x, y);
@@ -1213,46 +1199,45 @@ QString standInMarkRunsOut(QQuickWindow *window) {
         }
         return count;
     };
-    const bool small = cover->property("standInCompact").toBool();
-    const int curves = small ? 3 : 4;
-    if (runs(right - 2) != curves) {
-        return QStringLiteral("%1 curves at the tile's right edge, not %2").arg(runs(right - 2)).arg(curves);
-    }
-    // The row just inside the top edge.
-    int first = -1;
-    int last = -1;
-    int topRuns = 0;
-    for (int x = left + 2; x < right - 2; ++x) {
-        if (inked(x, top)) {
-            topRuns += last == x - 1 ? 0 : 1;
-            first = first < 0 ? x : first;
-            last = x;
+    // The ink's box, inside the edge.
+    int inkLeft = right;
+    int inkRight = left - 1;
+    int inkTop = bottom;
+    int inkBottom = top - 1;
+    for (int y = top; y < bottom; ++y) {
+        for (int x = left; x < right; ++x) {
+            if (inked(x, y)) {
+                inkLeft = std::min(inkLeft, x);
+                inkRight = std::max(inkRight, x);
+                inkTop = std::min(inkTop, y);
+                inkBottom = std::max(inkBottom, y);
+            }
         }
     }
-    if (topRuns != 0) {
-        return QStringLiteral("%1 runs in the top row, from %2 to %3 of %4 px").arg(topRuns).arg(first - left).arg(last - left).arg(width);
-    }
-    if (runs(left + width * 3 / 10) != curves) {
-        return QStringLiteral("%1 curves at 30 %% of the tile").arg(runs(left + width * 3 / 10));
-    }
-    // The first column with ink, inside any left edge.
-    int inkLeft = -1;
-    for (int x = left + 2; x < right && inkLeft < 0; ++x) {
-        inkLeft = runs(x) > 0 ? x : -1;
+    if (inkRight < inkLeft) {
+        return QStringLiteral("no ink");
     }
     const qreal side = rect.width();
     const qreal inset = std::min(12.0, side / 12.0);
     if (cover->property("standInMarkInset").toReal() != inset) {
         return QStringLiteral("the mark's inset %1 on a %2 px tile").arg(cover->property("standInMarkInset").toReal()).arg(side);
     }
-    const qreal start = (inkLeft - left) / scale;
-    if (inkLeft < 0 || std::abs(start - inset) > 1.5) {
-        return QStringLiteral("the mark's ink starts %1 px into the %2 px tile, not %3").arg(start).arg(side).arg(inset);
+    const qreal start = (inkLeft - rect.left() * scale) / scale;
+    const qreal end = (rect.right() * scale - (inkRight + 1)) / scale;
+    if (std::abs(start - inset) > 1.5 || std::abs(end - inset) > 1.5) {
+        return QStringLiteral("the mark's ink %1 px in from the %2 px tile's left and %3 px from its right, not %4")
+            .arg(start).arg(side).arg(end).arg(inset);
     }
-    // Its box, from there to the right edge, about the tile's middle.
-    const qreal middle = (start + side) / 2 / side;
-    if (middle > 0.55) {
-        return QStringLiteral("the mark's box is centred at %1 of the tile's width").arg(middle);
+    const qreal above = (inkTop - rect.top() * scale) / scale;
+    const qreal below = (rect.bottom() * scale - (inkBottom + 1)) / scale;
+    if (std::abs(above - below) > 2.5 || above < inset) {
+        return QStringLiteral("the mark's ink %1 px under the tile's top and %2 px over its foot").arg(above).arg(below);
+    }
+    const bool small = cover->property("standInCompact").toBool();
+    const int curves = small ? 3 : 4;
+    const int middle = (inkLeft + inkRight) / 2;
+    if (runs(middle) != curves) {
+        return QStringLiteral("%1 curves at the mark's middle, not %2").arg(runs(middle)).arg(curves);
     }
     return {};
 }
@@ -4919,7 +4904,7 @@ void UiMainWindowTest::nowPlayingWithoutCoverOrTagsLeavesNoBlankLines() {
     QCOMPARE(geometry(), withCover);
     const qreal ink = standInMarkInk(window);
     QVERIFY2(ink > 0.02 && ink < 0.5, qPrintable(QString::number(ink)));
-    QVERIFY2(standInMarkRunsOut(window).isEmpty(), qPrintable(standInMarkRunsOut(window)));
+    QVERIFY2(standInMarkSitsWhole(window).isEmpty(), qPrintable(standInMarkSitsWhole(window)));
 
     // A long album, an album named as the track, and none: the same mark
     // for every one, and never text.
