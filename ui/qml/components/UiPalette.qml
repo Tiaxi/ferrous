@@ -506,10 +506,14 @@ QtObject {
         required property color meterPeak
         required property color meterClipOff
         required property color meterTick
-        // The meter's own edge: a 1 px keyline down the column beside the
-        // plot's seam, 3:1 on the trough, so the meter reads as an
-        // instrument of its own beside the plot (with the seam alone the
-        // waveform's tips and the kHz ticks ran into its column).
+        // The 1 px of the meter's column between the plot's seam and the
+        // trough: the plot's floor, in every mode, so the column is the
+        // seam, a breath of the floor and the trough, which its own step
+        // off the floor sets apart (the waveform's tips and the kHz ticks
+        // ran into a column with the seam alone). A line there, 3:1 on the
+        // trough and some 5:1 on the floor, stood beside the seam as a
+        // double-ruled wire down the pane's edge, louder than any seam of
+        // the window.
         required property color meterKeyline
         // The meter before any audio, while the pane is at rest: its track
         // in the plot's floor and its marks in the rest lines' colour, so
@@ -678,8 +682,8 @@ QtObject {
         // rungs' 3.2:1, so the references read at a glance beside them (at
         // 40 % they were 2.4:1 and receded behind the ladder, H26).
         meterTick: root._drawnAt(Qt.rgba(1, 1, 1, 1), spectrogramColors.meterTrough, 4)
-        // White as the marks are, over the violet trough: a muted lavender.
-        meterKeyline: root._drawnAt(Qt.rgba(1, 1, 1, 1), spectrogramColors.meterTrough, 3)
+        // None: the floor.
+        meterKeyline: root.plotFloor
         // The pane's ground while no track is loaded, and on it marks in
         // white 20 %, #433858, 1.78:1: a step over the rest lines' 13 %, as
         // a mark a few pixels long needs more than a line across the lane
@@ -748,15 +752,12 @@ QtObject {
         // step over the rungs' 3:1 (at 30 % they were 1.8:1 in a light
         // theme and all but vanished, H26).
         meterTick: root._drawnAt(root.text, ColorUtils.drawnOver(waveformColors.meterTrough, root.view), 4)
-        // In the waveform's hue, as the rungs are, so the edge is the
-        // meter's and not the queue scrollbar's grey. In a light theme
-        // none, the view: there the blue line down the window's edge beside
-        // the plot's grey seam read as the queue scrollbar's groove
-        // continued, and the trough's step off the white view sets the
-        // column apart, inset in the view as above and below it.
-        meterKeyline: root.themeIsDark
-            ? root._drawnAt(root.paneWave, ColorUtils.drawnOver(waveformColors.meterTrough, root.view), 3)
-            : root.view
+        // None, the view, in both themes: the trough's step off the view
+        // sets the column apart, inset in the view as above and below it
+        // (a line in the waveform's hue down the window's edge beside the
+        // plot's grey seam read as the queue scrollbar's groove continued
+        // in a light theme, and as a double rule in a dark one).
+        meterKeyline: root.view
         // The view, and on it marks a step over the waveform's rest lines
         // (1.3:1), at 1.7:1 as the spectrogram's are: the marks are 3 px
         // ticks, which in the rest lines' colour all but vanished.

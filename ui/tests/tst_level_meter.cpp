@@ -855,14 +855,17 @@ void LevelMeterTest::sceneGraphDrawsAColumnPerLane() {
             QCOMPARE(pixel(0, top + height / 2), 0x20);
             QCOMPARE(pixel(mid, top + 1), 0x10);
             QCOMPARE(pixel(mid, bottom - 1), 0x10);
-            // Beside the seam the meter's keyline, its own edge, the lane's
-            // whole height, over its floor too (with the seam alone, the
-            // plot's traces and ticks ran into the column).
+            // Beside the seam the meter's keyline, the trough's height
+            // and no more: over and under the trough the column is the
+            // lane's floor (the lane's height, a keyline of its own colour
+            // stood 3 px proud of each trough, into the lanes' seams).
             QCOMPARE(LevelMeterItem::kKeylineLeft, 1.0);
             QCOMPARE(LevelMeterItem::kTrackLeft, 2.0);
-            for (const double y : {top + 0.5, top + 4, top + height / 2, bottom - 0.5}) {
+            for (const double y : {top + 0.5, top + 2.5, top + 3.5, top + height / 2, bottom - 3.5, bottom - 2.5,
+                                   bottom - 0.5}) {
                 QCOMPARE(pixel(0.5, y), 0x20);
-                QCOMPARE(pixel(1.5, y), 0xb0);
+                const bool besideTrough = y > top + 3 && y < bottom - 3;
+                QCOMPARE(pixel(1.5, y), besideTrough ? 0xb0 : 0x10);
             }
             // A rung of the fill, at -40 dB or just under it.
             const double rung = meterBottom - rungAtOrUnder(int(meterBottom - at(-40)), 1.0) - 0.5;
@@ -1012,10 +1015,11 @@ void LevelMeterTest::topSeamCrossesTheColumnOnlyWhenSet() {
         }
         return found;
     };
-    // None: the left seam, the keyline and the lane's floor at the top.
+    // None: the left seam and the lane's floor at the top (the keyline is
+    // beside the trough alone, which starts 3 px down).
     QCOMPARE(item.property("topSeamColor").value<QColor>().alpha(), 0);
     for (const auto &[first, second] : rows()) {
-        QVERIFY(first == 0x10 || first == 0x20 || first == 0xb0);
+        QVERIFY(first == 0x10 || first == 0x20);
         QCOMPARE(first, second);
     }
     // Set: the top row across the column, the next as before.
@@ -1024,7 +1028,7 @@ void LevelMeterTest::topSeamCrossesTheColumnOnlyWhenSet() {
     const QList<QPair<int, int>> withSeam = rows();
     for (qsizetype x = 0; x < withSeam.size(); ++x) {
         QCOMPARE(withSeam[x].first, 0xa0);
-        QCOMPARE(withSeam[x].second, x == 0 ? 0x20 : x == 1 ? 0xb0 : 0x10);
+        QCOMPARE(withSeam[x].second, x == 0 ? 0x20 : 0x10);
     }
     // And gone again with a transparent colour.
     item.setTopSeamColor(Qt::transparent);

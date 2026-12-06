@@ -20,9 +20,11 @@
 
 // The level meter of the visualization: a column at the right end of each
 // lane, with a 1 px seam on its left and beside it, on the meter's side, a
-// 1 px keyline the lane's height, out to the pane's edge: the keyline is
-// the meter's own edge, so it reads as an instrument beside the plot (with
-// the seam alone, the waveform's tips and the kHz ticks ran into it). Each column
+// 1 px keyline the trough's height, then the track out to the pane's edge:
+// the keyline sets the meter off the plot, in the plot's floor (with the
+// seam alone, the waveform's tips and the kHz ticks ran into it; as a line
+// of its own colour the lane's height it stood beside the seam as a double
+// rule, 3 px proud of each trough at the lanes' seams). Each column
 // is a vertical meter from -60 to 0 dBFS, with its listed levels evenly
 // spaced (-6, -12, -24 and -48 dB at 4/5 to 1/5 of the height): a 12 px
 // track the lane's height, and on it the meter's three readings, each of
