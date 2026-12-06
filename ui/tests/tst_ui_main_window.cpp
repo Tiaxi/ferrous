@@ -327,9 +327,12 @@ QString nameMarksNow(QQuickWindow *window, QQuickItem *row, bool paused) {
         return QStringLiteral("no title");
     }
     QObject *palette = paletteOf(window);
-    QColor expected = palette->property("now").value<QColor>();
+    // A selected row's amber is made readable on the selection.
+    const bool selected = row->property("rowSelected").toBool();
+    QColor expected = palette->property(selected ? "nowSelected" : "now").value<QColor>();
     if (paused) {
-        expected.setAlphaF(static_cast<float>(palette->property("nowPausedOpacity").toReal()));
+        expected.setAlphaF(static_cast<float>(
+            palette->property(selected ? "nowSelectedPausedOpacity" : "nowPausedOpacity").toReal()));
     }
     const QColor color = title->property("color").value<QColor>();
     if (hex(color) != hex(expected)) {
@@ -345,8 +348,11 @@ QString nameMarksNow(QQuickWindow *window, QQuickItem *row, bool paused) {
     if (shown(state)) {
         return QStringLiteral("the row shows a state glyph");
     }
-    // 4.5:1 on every background the row can have.
-    for (const char *background : {"view", "hoveredRow", "selection", "selectionInactive"}) {
+    // 4.5:1 on every background the row can have, selected or not.
+    const QList<const char *> backgrounds =
+        selected ? QList<const char *>{"selection", "selectionInactive", "selectionHovered", "selectionInactiveHovered"}
+                 : QList<const char *>{"view", "hoveredRow"};
+    for (const char *background : backgrounds) {
         const QColor under = palette->property(background).value<QColor>();
         const double ratio = contrastRatio(drawnOver(color, under), under);
         if (ratio < 4.5) {
@@ -6856,6 +6862,13 @@ void UiMainWindowTest::libraryTreeMarksThePlayingTrackAndItsCollapsedAncestors()
     QTRY_VERIFY(shown(itemNamed(album, QStringLiteral("rowBackgroundHover"))));
     QTRY_VERIFY(shown(itemNamed(album, QStringLiteral("rowBackgroundTint"))));
     checkName(album, false);
+    // Paused there, quieter by the selection's own opacity, still 4.5:1
+    // on the hovered selection.
+    bridge->setProperty("playbackState", QStringLiteral("Paused"));
+    QTRY_VERIFY(colorOf(title(album)) != tokenHex(window, "nowSelected"));
+    checkName(album, true);
+    bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    QTRY_COMPARE(colorOf(title(album)), tokenHex(window, "nowSelected"));
     // The row's drawing, under the clip it has while it folds.
     const QList<QQuickItem *> children = itemNamed(album, QStringLiteral("libraryRowContent"))->childItems();
     QVERIFY(children.indexOf(title(album))

@@ -43,7 +43,7 @@ import "../logic/KeyUtils.js" as KeyUtils
 //   before any listening too.
 // - Not scrobbled: once playback has stopped, by the end of the queue or
 //   a stop, after a play that ended before its scrobble point. The glyph
-//   in the tertiary colour, and before it, where the bar ends, a small
+//   in the tertiary colour, and before it, 4 px off it, a small
 //   solid square in the same ink, the shape Ferrous stops with, and no
 //   trough; the tooltip says it was not scrobbled and how far the play
 //   got. So it differs from scrobbled, the glyph alone, by shape (by its
@@ -76,7 +76,10 @@ import "../logic/KeyUtils.js" as KeyUtils
 // Without words, the slot keeps the bar's room before the glyph in every
 // state, empty where there is no bar, so that its width stays as it is
 // when a play is scrobbled, ends short or is paused, and nothing beside it
-// moves.
+// moves. Its hover and press fill, its focus ring, its tooltip and where
+// the pointer reaches it hug what it draws, not that room: the glyph, the
+// stop square and the glyph, or the bar and the glyph (a 58 px box around
+// a 16 px glyph read as a button with its label missing).
 // - Otherwise (not eligible, skipped, signed out): nothing; nor while the
 //   playback engine has stopped or is not running, as the status bar's
 //   other track sections: the scrobbler runs in it, so what the slot
@@ -184,6 +187,17 @@ AbstractButton {
     // From the slot's top up to the status bar's, which the keyboard's menu
     // stays above: the status bar sets it.
     property real roomToBarTop: 0
+    // The empty part of the bar's room, from the slot's left, where there
+    // are no words: all of it beside the glyph alone, and before the stop
+    // square, the room it leaves. The slot's box starts after it.
+    readonly property int emptyRoom: {
+        if (root.labelText.length > 0 || root.barShown) {
+            return 0
+        }
+        return root.stopMarkShown
+            ? root.troughWidth + root.barGap - root.stopMarkGap - root.stopMarkSize
+            : root.troughWidth + root.barGap
+    }
     // Last.fm accepted the scrobble.
     readonly property bool scrobbleAccepted: root.look === "scrobbled" && root.scrobbleState === 3
     // The trough and the bar in it: while listening, and while the
@@ -210,11 +224,14 @@ AbstractButton {
     readonly property color troughColor: root.uiPalette.statusBarTrough
     readonly property color troughFrameColor: root.uiPalette.statusBarTroughFrame
     // After a play that ended short: a solid square in the glyph's tertiary
-    // ink, where the bar ends, a bar's gap before the glyph, centred on its
-    // ink. 6 px at the default font, larger with a larger one, on the ink's
+    // ink, before the glyph, centred on its ink. 6 px at the default font, larger with a larger one, on the ink's
     // whole pixels: under half the ink's height, a mark beside the glyph
     // rather than a second glyph.
     readonly property bool stopMarkShown: root.look === "notScrobbled"
+    // The square's gap before the glyph: 4 px at the default font, nearer
+    // than the bar's, so the square reads as the glyph's own mark (a bar's
+    // 6 px left it looking apart from the glyph at 1x).
+    readonly property int stopMarkGap: root.uiPalette.scaledSize(4)
     readonly property int stopMarkSize: {
         const size = Math.round(root.glyphSize * 6 / 16)
         return (root.unitHeight - size) % 2 === 0 ? size : size + 1
@@ -286,15 +303,35 @@ AbstractButton {
         }
     }
 
+    // After a failure, what to do about it: Configure's Last.fm page says
+    // what went wrong in words and reconnects the account (Last.fm's reason
+    // alone, such as "Invalid session key", left the user with a protocol
+    // term and nowhere to go).
+    readonly property string recoveryText: root.look === "failed"
+        ? I18n.i18nc("@info:tooltip after a failed scrobble; Last.fm Settings is the menu item's name",
+            "Check your account in Last.fm Settings.")
+        : ""
+
     // The tooltip: what the slot says, and after a play that ended short,
     // on two lines, the state and how far the play got (on one, it wrapped
-    // to three lines and left "needed." alone on the last).
-    readonly property string toolTipText: root.look === "notScrobbled"
-        ? I18n.i18nc("@info:tooltip %1 and %2 are durations; keep the line break",
-            "Last.fm: not scrobbled\nPlayed %1 of the %2 needed.",
-            FormatUtils.formatClockTime(root.listenedSeconds),
-            FormatUtils.formatClockTime(root.thresholdSeconds))
-        : root.stateText
+    // to three lines and left "needed." alone on the last). After a
+    // failure, the failure, Last.fm's reason on a line of its own, and what
+    // to do.
+    readonly property string toolTipText: {
+        switch (root.look) {
+        case "notScrobbled":
+            return I18n.i18nc("@info:tooltip %1 and %2 are durations; keep the line break",
+                "Last.fm: not scrobbled\nPlayed %1 of the %2 needed.",
+                FormatUtils.formatClockTime(root.listenedSeconds),
+                FormatUtils.formatClockTime(root.thresholdSeconds))
+        case "failed":
+            return [I18n.i18nc("@info:tooltip", "Last.fm didn't accept the scrobble."),
+                root.uiBridge.lastFmScrobbleMessage, root.recoveryText]
+                .filter(line => line.length > 0).join("\n")
+        default:
+            return root.stateText
+        }
+    }
 
     readonly property string glyphSource: {
         switch (root.look) {
@@ -359,15 +396,19 @@ AbstractButton {
     // (1 px, the ring ran against the bar's ends).
     leftPadding: root.labelText.length > 0 ? 6 : root.focusRingWidth + root.focusRingClearance
     rightPadding: root.focusRingWidth + root.focusRingClearance
+    // The box from the ink, with the same clear space before it.
+    leftInset: root.emptyRoom
+    // The pointer reaches the slot where its box is.
+    containmentMask: slotBackground
     topPadding: 0
     bottomPadding: 0
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
     Accessible.role: Accessible.Button
     Accessible.name: root.stateText
-    Accessible.description: root.paused
+    Accessible.description: [root.recoveryText, root.paused
         ? I18n.i18nc("@info", "Press to resume scrobbling.")
-        : I18n.i18nc("@info", "Press to pause scrobbling.")
+        : I18n.i18nc("@info", "Press to pause scrobbling.")].filter(line => line.length > 0).join(" ")
 
     // How far above the status bar the tooltip ends, as the bar's other
     // items' do: the status bar sets it.
@@ -377,6 +418,8 @@ AbstractButton {
     // (Last.fm's reasons are in some), over the status bar.
     Components.PlainToolTip {
         objectName: "scrobbleIndicatorToolTip"
+        // Centred over the box.
+        x: Math.round(root.leftInset + (root.width - root.leftInset - root.rightInset - width) / 2)
         y: -root.roomToBarTop - height - root.toolTipClearance
         message: root.toolTipText
         visible: (root.hovered || root.visualFocus) && !menu.visible && root.toolTipText.length > 0
@@ -427,6 +470,7 @@ AbstractButton {
     }
 
     background: Rectangle {
+        id: slotBackground
         objectName: "scrobbleIndicatorBackground"
         radius: 3
         color: root.down
@@ -504,11 +548,11 @@ AbstractButton {
                     }
                 }
 
-                // A play that ended short: the stop square, where the bar
-                // ends, centred on the glyph's ink.
+                // A play that ended short: the stop square, its gap before
+                // the glyph, centred on the glyph's ink.
                 Rectangle {
                     objectName: "scrobbleIndicatorStopMark"
-                    x: barRoom.width - width
+                    x: barRoom.width + root.barGap - root.stopMarkGap - width
                     y: glyphBox.y + root.inkTop + (root.unitHeight - height) / 2
                     width: root.stopMarkSize
                     height: root.stopMarkSize

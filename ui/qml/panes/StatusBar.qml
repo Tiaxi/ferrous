@@ -146,6 +146,11 @@ ToolBar {
     readonly property bool isDisconnected: !root.uiBridge.connected && !root.backendStopped
     readonly property bool showTrackSections: !root.isDisconnected && !root.backendStopped
     readonly property string playbackState: root.uiBridge.playbackState || "Stopped"
+    // Whether a track is loaded: playing, paused, or stopped with the
+    // engine keeping it current, which it does until the queue is empty
+    // (as the transport tells a stopped track from none).
+    readonly property bool trackLoaded: root.playbackState !== "Stopped"
+        || (Number(root.uiBridge.queueLength) > 0 && (root.uiBridge.currentTrackPath || "").length > 0)
 
     readonly property string channelText: (root.uiBridge.currentTrackChannelLayoutText || "").trim()
     readonly property string formatLabel: (root.uiBridge.currentTrackFormatLabel || "").trim()
@@ -358,7 +363,10 @@ ToolBar {
         return Number(count).toLocaleString(Qt.locale(), "f", 0)
     }
 
-    // The bridge's playback state is a code, not text to show.
+    // The bridge's playback state is a code, not text to show. With no
+    // track loaded, the now-playing panel's words: "Stopped" said the same
+    // state as its "Nothing playing" in other words, and is left to a
+    // loaded track that is stopped, as the queue and the transport show it.
     function playbackStateText(state) {
         switch (state) {
         case "Playing":
@@ -366,7 +374,9 @@ ToolBar {
         case "Paused":
             return I18n.i18nc("@info:status playback state", "Paused")
         default:
-            return I18n.i18nc("@info:status playback state", "Stopped")
+            return root.trackLoaded
+                ? I18n.i18nc("@info:status playback state", "Stopped")
+                : I18n.i18nc("@info:status no track loaded", "Nothing playing")
         }
     }
 
@@ -415,6 +425,11 @@ ToolBar {
     // parts of a group (a fixed 16 px at 24 pt was narrower than that, and
     // "Playing" read as the format's first part).
     readonly property int groupGap: root.uiPalette.scaledSize(16)
+    // The room inside a group, between a glyph and its words and between
+    // the scan's words, bar and count: 6 px, growing with the font as the
+    // glyphs and the words do (a fixed 6 px at 24 pt pressed the words
+    // against a 38 px glyph and the scan's 173 px bar).
+    readonly property int itemGap: root.uiPalette.scaledSize(6)
 
     // A tooltip of one of the bar's items, `owner`, a child of its row: its
     // text as it is, never as markup (a folder's name or Last.fm's words
@@ -495,7 +510,7 @@ ToolBar {
                 Row {
                     id: engineErrorRow
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6
+                    spacing: root.itemGap
 
                     StatusGlyph {
                         objectName: "statusBarEngineErrorGlyph"
@@ -527,16 +542,22 @@ ToolBar {
         }
 
         // The neutral playback state: the play, pause or stop glyph and the
-        // word, which starts at the same place in every state.
+        // word, which starts at the same place in every state with a track,
+        // both in the secondary text, as the format beside them: a routine
+        // state, which the transport shows too, so that the text colour and
+        // the negative one in the bar mean trouble only ("Playing" in the
+        // text colour was the bar's loudest word). With no track, the words
+        // alone: a stop mark beside "Nothing playing" said "Stopped".
         Row {
             objectName: "statusBarPlaybackState"
             visible: root.showTrackSections
-            spacing: 6
+            spacing: root.itemGap
             Layout.alignment: Qt.AlignVCenter
 
             StatusGlyph {
                 objectName: "statusBarPlaybackGlyph"
                 anchors.verticalCenter: parent.verticalCenter
+                visible: root.trackLoaded
                 size: 11
                 source: root.playbackState === "Playing" ? "media-playback-start"
                     : (root.playbackState === "Paused" ? "media-playback-pause" : "media-playback-stop")
@@ -546,7 +567,6 @@ ToolBar {
                 objectName: "statusBarPlaybackStateLabel"
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.playbackStateText(root.playbackState)
-                color: root.playbackState === "Stopped" ? root.uiPalette.textSecondary : root.uiPalette.text
             }
         }
 
@@ -780,7 +800,7 @@ ToolBar {
 
                 Row {
                     visible: root.uiBridge.repeatMode === 1 || root.uiBridge.repeatMode === 2
-                    spacing: 6
+                    spacing: root.itemGap
                     anchors.verticalCenter: parent.verticalCenter
 
                     StatusGlyph {
@@ -804,7 +824,7 @@ ToolBar {
                 Row {
                     objectName: "statusBarShuffle"
                     visible: root.uiBridge.shuffleEnabled === true
-                    spacing: 6
+                    spacing: root.itemGap
                     anchors.verticalCenter: parent.verticalCenter
 
                     StatusGlyph {
@@ -874,7 +894,7 @@ ToolBar {
             id: scanGroup
             objectName: "statusBarScan"
             visible: root.scanning && root.showTrackSections && !root.scanGivesWayToTagLoad
-            spacing: Kirigami.Units.smallSpacing + 2
+            spacing: root.itemGap
             Layout.alignment: Qt.AlignVCenter
             readonly property real fraction: root.scanTotalKnown
                 ? Math.min(1, root.scanProcessed / root.scanTotal)

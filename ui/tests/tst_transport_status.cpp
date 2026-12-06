@@ -346,6 +346,12 @@ struct Harness {
         return tokens->property(name).value<QColor>();
     }
 
+    // The seek playhead's amber, a mark's: on dark the map's, on light 3:1
+    // on the transport's chrome.
+    QColor playhead() const {
+        return item(QStringLiteral("transportBar"))->property("seekPlayheadColor").value<QColor>();
+    }
+
     // The transport's chrome: its Header colour set's background.
     QColor transportChrome() const {
         return item(QStringLiteral("transportBar"))->property("chromeColor").value<QColor>();
@@ -560,6 +566,8 @@ private slots:
     void seekReleaseHandsTheTimeBoxToTheHover();
     void seekReleaseOffTheBarHidesTheTimeBox();
     void seekHoverLineLeavesThePlayheadWhole_data();
+    void seekHoverLineReadsOverThePlayedPart_data();
+    void seekHoverLineReadsOverThePlayedPart();
     void seekHoverLineLeavesThePlayheadWhole();
     void seekHoverLineStaysWithTheBoxAfterASeek_data();
     void seekHoverLineStaysWithTheBoxAfterASeek();
@@ -671,6 +679,8 @@ private slots:
     void statusGroupsAfterTheScanKeepTheBarsRhythm();
     void statusBarHasNoDividers();
     void transportAndStatusBarGrowWithALargeFont();
+    void smallGapsGrowWithTheFont_data();
+    void smallGapsGrowWithTheFont();
     void statusBarPaddingGrowsWithTheFont_data();
     void statusBarPaddingGrowsWithTheFont();
 };
@@ -1370,7 +1380,26 @@ void TransportStatusTest::seekWaveformMeetsItsContrastAsDrawn() {
     } else {
         QVERIFY2(unplayedOpacity > 0.5 && unplayedOpacity < 0.75, qPrintable(QString::number(unplayedOpacity)));
     }
-    QVERIFY(sameColor(line->property("color").value<QColor>(), harness.token("now")));
+    // The playhead's amber: on dark the map's, which the playing rows have
+    // too; on light a mark's, 3:1 on the chrome and the view's band, and
+    // brighter than the rows' text amber (that read as a brown tick).
+    const QColor playheadColor = line->property("color").value<QColor>();
+    QVERIFY(sameColor(playheadColor, harness.playhead()));
+    if (dark) {
+        QVERIFY(sameColor(playheadColor, harness.token("now")));
+    } else {
+        const QColor band = transport->property("seekViewBandColor").value<QColor>();
+        for (const QColor &under : {chrome, band}) {
+            QVERIFY2(contrastRatio(playheadColor, under) >= 3.0,
+                     qPrintable(describeContrast(QStringLiteral("light playhead"), playheadColor, under)));
+        }
+        // No darker than that needs.
+        QVERIFY2(std::min(contrastRatio(playheadColor, chrome), contrastRatio(playheadColor, band)) < 3.2,
+                 qPrintable(describeContrast(QStringLiteral("light playhead"), playheadColor, chrome)));
+        QVERIFY2(playheadColor.lightnessF() > harness.token("now").lightnessF(),
+                 qPrintable(playheadColor.name() + QStringLiteral(" vs ") + harness.token("now").name()));
+        QVERIFY2(std::abs(playheadColor.hslHueF() * 360 - 39) < 3, qPrintable(playheadColor.name()));
+    }
     QVERIFY(sameColor(casing->property("color").value<QColor>(),
                       dark ? QColor::fromRgbF(0, 0, 0, 0.6f) : QColor::fromRgbF(1, 1, 1, 0.85f)));
     QCOMPARE(line->height(), 28.0);
@@ -1395,7 +1424,7 @@ void TransportStatusTest::seekWaveformMeetsItsContrastAsDrawn() {
     const QColor expectedUnplayed = mixed(chrome, expectedPlayed, unplayedOpacity);
     QVERIFY2(channelDistance(drawnUnplayed, expectedUnplayed) <= 2,
              qPrintable(drawnUnplayed.name() + QStringLiteral(" vs ") + expectedUnplayed.name()));
-    QVERIFY2(channelDistance(drawnLine, harness.token("now")) <= 1, qPrintable(drawnLine.name()));
+    QVERIFY2(channelDistance(drawnLine, harness.playhead()) <= 1, qPrintable(drawnLine.name()));
     // Full-scale peaks reach the waveform's top and bottom rows, played
     // and unplayed, and the bar is the chrome just outside them.
     for (const qreal y : {wave_.top() + 0.5, wave_.bottom() - 0.5}) {
@@ -1555,7 +1584,7 @@ void TransportStatusTest::seekViewBandMarksTheViewBehindTheWaveform() {
              qPrintable(unplayedOutside.name()));
     // The playhead is drawn over it as ever.
     QVERIFY2(channelDistance(pixelAt(image, QPointF(lineRect.left() + 0.5, wave.top() + 0.5), scale),
-                             harness.token("now")) <= 1,
+                             harness.playhead()) <= 1,
              "playhead");
 
     // Faint: a quiet step from the chrome, well under the waveform's, and
@@ -1918,6 +1947,70 @@ void TransportStatusTest::seekReleaseOffTheBarHidesTheTimeBox() {
     QTRY_VERIFY(!tip->property("visible").toBool());
 }
 
+void TransportStatusTest::seekHoverLineReadsOverThePlayedPart_data() {
+    addThemeRows();
+}
+
+// The hover's 1 px line reads over the played part as over the unplayed
+// one: within the waveform's height a 1 px line of the chrome cases it on
+// each side, as the playhead's casing does, so it stands at least 3:1 off
+// what is beside it (over the bright played part alone it was some 1.4:1).
+// Above and below the waveform it is the line alone, and it stays 1 px.
+void TransportStatusTest::seekHoverLineReadsOverThePlayedPart() {
+    QFETCH(bool, dark);
+    Harness harness;
+    QVERIFY2(harness.load(breeze(dark)), qPrintable(harness.error));
+    harness.bridge->setProperty("waveformPeaksPacked", fullScalePeaks());
+    harness.bridge->setProperty("waveformComplete", true);
+    harness.bridge->setProperty("waveformCoverageSeconds", 229.0);
+    harness.root->setProperty("positionSeconds", 229.0 * 0.75);
+    QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));
+    QQuickItem *waveform = harness.item(QStringLiteral("seekWaveform"));
+    QQuickItem *hoverLine = harness.item(QStringLiteral("seekHoverLine"));
+    QQuickItem *casing = harness.item(QStringLiteral("seekHoverLineCasing"));
+    QObject *tip = harness.root->findChild<QObject *>(QStringLiteral("seekTimeBox"));
+    QVERIFY(seek && waveform && hoverLine && casing && tip);
+    QTRY_VERIFY(waveform->isVisible());
+    QVERIFY(!casing->isVisible());
+
+    // Over the played part, a third of the way along, from elsewhere: a
+    // move to where the pointer last was is no move.
+    const QRectF bar = sceneRect(seek);
+    QTest::mouseMove(harness.window, QPoint(10, harness.window->height() - 10));
+    QTest::mouseMove(harness.window, QPoint(qRound(bar.left() + bar.width() / 3), qRound(bar.center().y())));
+    QTRY_VERIFY(hoverLine->isVisible() && casing->isVisible());
+    QTRY_VERIFY(tip->property("opened").toBool());
+    QTRY_COMPARE(casing->opacity(), hoverLine->opacity());
+    const QRectF line = sceneRect(hoverLine);
+    const QRectF cased = sceneRect(casing);
+    const QRectF wave = sceneRect(waveform);
+    QCOMPARE(hoverLine->width(), 1.0);
+    QCOMPARE(cased.left(), line.left() - 1);
+    QCOMPARE(cased.right(), line.right() + 1);
+    QCOMPARE(cased.top(), wave.top());
+    QCOMPARE(cased.bottom(), wave.bottom());
+    QVERIFY(sameColor(casing->property("color").value<QColor>(), harness.transportChrome()));
+    const QList<QQuickItem *> layers = hoverLine->parentItem()->childItems();
+    QVERIFY(layers.indexOf(casing) < layers.indexOf(hoverLine));
+
+    // As drawn, in the middle of the full-scale waveform: the line, its
+    // casing, and the played part beyond it.
+    qreal scale = 1;
+    const QImage image = grabbed(harness.window, &scale);
+    QVERIFY(!image.isNull());
+    const qreal y = wave.center().y();
+    const QColor drawnLine = pixelAt(image, QPointF(line.left() + 0.5, y), scale);
+    const QColor drawnCasing = pixelAt(image, QPointF(line.left() - 0.5, y), scale);
+    const QColor drawnPlayed = pixelAt(image, QPointF(line.left() - 4.5, y), scale);
+    const QString colours = drawnLine.name() + QLatin1Char(' ') + drawnCasing.name() + QLatin1Char(' ') + drawnPlayed.name();
+    QVERIFY2(channelDistance(drawnPlayed, harness.item(QStringLiteral("transportBar"))
+                                              ->property("seekPlayedColor").value<QColor>())
+                 <= 2,
+             qPrintable(colours));
+    QVERIFY2(contrastRatio(drawnLine, drawnCasing) >= 3.0, qPrintable(colours));
+    QVERIFY2(contrastRatio(drawnCasing, drawnPlayed) >= 3.0, qPrintable(colours));
+}
+
 void TransportStatusTest::seekHoverLineLeavesThePlayheadWhole_data() {
     addThemeRows();
 }
@@ -1968,7 +2061,7 @@ void TransportStatusTest::seekHoverLineLeavesThePlayheadWhole() {
     const QImage image = grabbed(harness.window, &scale);
     QVERIFY(!image.isNull());
     QVERIFY(channelDistance(pixelAt(image, QPointF(sceneRect(line).left() + 0.5, y), scale),
-                            harness.token("now")) <= 1);
+                            harness.playhead()) <= 1);
 
     // It comes back as playback takes the playhead on from under it, and
     // goes as the playhead reaches it, as after a click there.
@@ -3029,7 +3122,7 @@ void TransportStatusTest::seekPlayheadMovesAcrossAShortTrack() {
     QVERIFY(!image.isNull());
     const QRectF lineRect = sceneRect(line);
     const QColor drawn = pixelAt(image, QPointF(lineRect.left() + 0.5, sceneRect(waveform).center().y()), scale);
-    QVERIFY2(channelDistance(drawn, harness.token("now")) <= 1, qPrintable(drawn.name()));
+    QVERIFY2(channelDistance(drawn, harness.playhead()) <= 1, qPrintable(drawn.name()));
 
     // The keys seek within the short track.
     seek->forceActiveFocus(Qt::TabFocusReason);
@@ -3083,7 +3176,7 @@ void TransportStatusTest::seekPlayheadWaitsAtTheStartWithoutALength() {
     const QImage image = grabbed(harness.window, &scale);
     QVERIFY(!image.isNull());
     const QColor drawn = pixelAt(image, QPointF(sceneRect(line).left() + 0.5, sceneRect(waveform).center().y()), scale);
-    QVERIFY2(channelDistance(drawn, harness.token("now")) <= 1, qPrintable(drawn.name()));
+    QVERIFY2(channelDistance(drawn, harness.playhead()) <= 1, qPrintable(drawn.name()));
 
     // The length comes: a 2 s track, 1 s in.
     harness.bridge->setProperty("durationSeconds", 2.0);
@@ -3708,15 +3801,21 @@ void TransportStatusTest::statusBarShowsTheNeutralPlaybackState() {
     QCOMPARE(glyph->width(), 11.0);
     const qreal playingGlyphWidth = glyph->width();
     QCOMPARE(glyph->property("source").toString(), QStringLiteral("media-playback-start"));
-    // Neutral: never amber or the accent.
+    // Neutral and quiet: never amber or the accent, and the words in the
+    // secondary text too, as the format's, so that the text colour in the
+    // bar means trouble only ("Playing" was its loudest word).
     QVERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("textSecondary")));
+    QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
     const qreal labelLeft = sceneRect(label).left();
     harness.bridge->setProperty("playbackState", QStringLiteral("Paused"));
     QCOMPARE(label->property("text").toString(), QStringLiteral("Paused"));
     QCOMPARE(glyph->property("source").toString(), QStringLiteral("media-playback-pause"));
+    QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
     QCOMPARE(sceneRect(label).left(), labelLeft);
-    // Stopped has its glyph too, so the word starts at the same place in
-    // every state.
+    // A stopped track, which the engine keeps loaded, has its glyph too, so
+    // the word starts at the same place in every state.
+    harness.bridge->setProperty("queueLength", 3);
+    harness.bridge->setProperty("currentTrackPath", QStringLiteral("/music/track.flac"));
     harness.bridge->setProperty("playbackState", QStringLiteral("Stopped"));
     QCOMPARE(label->property("text").toString(), QStringLiteral("Stopped"));
     QVERIFY(glyph->isVisible());
@@ -3725,6 +3824,21 @@ void TransportStatusTest::statusBarShowsTheNeutralPlaybackState() {
     QVERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("textSecondary")));
     QTRY_COMPARE(sceneRect(label).left(), labelLeft);
     QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
+    // With nothing loaded, the now-playing panel's words, without the stop
+    // mark, from where the glyph starts ("Stopped" said that state in
+    // other words).
+    harness.bridge->setProperty("queueLength", 0);
+    harness.bridge->setProperty("currentTrackPath", QString());
+    QCOMPARE(label->property("text").toString(), QStringLiteral("Nothing playing"));
+    QVERIFY(!glyph->isVisible());
+    QTRY_COMPARE(sceneRect(label).left(), 12.0);
+    QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
+    // A track loaded again brings back "Stopped" and its glyph.
+    harness.bridge->setProperty("queueLength", 1);
+    harness.bridge->setProperty("currentTrackPath", QStringLiteral("/music/track.flac"));
+    QCOMPARE(label->property("text").toString(), QStringLiteral("Stopped"));
+    QVERIFY(glyph->isVisible());
+    QTRY_COMPARE(sceneRect(label).left(), labelLeft);
 }
 
 // Breeze draws Repeat and Shuffle for 16 px: they are drawn at that, on
@@ -5282,7 +5396,8 @@ void TransportStatusTest::lastFmSlotShowsEachState() {
     QCOMPARE(label->property("font").value<QFont>().weight(), QFont::Normal);
     QVERIFY2(contrastRatio(negative, harness.token("chrome")) >= 3.0,
              qPrintable(describeContrast(QStringLiteral("failed glyph"), negative, harness.token("chrome"))));
-    QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm didn't accept the scrobble: Invalid session key"));
+    QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm didn't accept the scrobble.\nInvalid session key\n"
+                                               "Check your account in Last.fm Settings."));
 
     // Paused by the user: the glyph struck through, quieter, without the
     // bar, in the same place; a click resumes.
@@ -5294,7 +5409,7 @@ void TransportStatusTest::lastFmSlotShowsEachState() {
     QVERIFY(!bar->isVisible());
     QCOMPARE(box->size(), QSizeF(16, 16));
     QCOMPARE(glyph->position(), QPointF(0, 0));
-    QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier, sceneCentre(slot));
+    QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier, sceneCentre(glyph));
     QTRY_VERIFY(!bridge->property("lastFmScrobblingPaused").toBool());
 
     // Signed out or turned off: empty.
@@ -5359,7 +5474,7 @@ void TransportStatusTest::lastFmNotScrobbledShowsAStopSquare() {
     const auto inkBeforeGlyph = [&]() {
         qreal scale = 1.0;
         const QImage image = grabbed(harness.window, &scale);
-        const QRectF room(sceneRect(box).left() - gap - troughWidth, sceneRect(box).top(), troughWidth,
+        const QRectF room(sceneRect(box).left() - gap - troughWidth, sceneRect(box).top(), troughWidth + gap,
                           sceneRect(box).height());
         QRectF ink;
         for (qreal y = room.top() + 0.5; y < room.bottom(); ++y) {
@@ -5406,15 +5521,16 @@ void TransportStatusTest::lastFmNotScrobbledShowsAStopSquare() {
     // The slot's width, as in every state without words.
     QCOMPARE(slot->width(), width);
     // No trough and no bar: a solid square, 6 px at 10 pt, larger with
-    // the font, the bar's gap before the glyph, centred on its ink, on
-    // whole pixels.
+    // the font, 4 px before the glyph, more with the font, nearer than the
+    // bar so it reads as the glyph's mark, centred on its ink, on whole
+    // pixels.
     QVERIFY(!trough->isVisible() && !bar->isVisible());
     QVERIFY(stopMark->isVisible());
     const QRectF square = sceneRect(stopMark);
     const QRectF glyphBox = sceneRect(box);
     QCOMPARE(square.width(), square.height());
     QVERIFY2(square.width() >= 6 && square.width() <= 0.45 * glyphSize, qPrintable(describeRect(square)));
-    QCOMPARE(glyphBox.left() - square.right(), gap);
+    QCOMPARE(glyphBox.left() - square.right(), static_cast<qreal>(std::max(4L, std::lround(4 * pointSize / 10))));
     const int inkTop = static_cast<int>(std::lround(glyphSize * 3.0 / 16));
     const int inkBottom = static_cast<int>(std::lround(glyphSize * 13.0 / 16));
     QCOMPARE(square.top() - glyphBox.top() - inkTop, glyphBox.top() + inkBottom - square.bottom());
@@ -7014,6 +7130,67 @@ void TransportStatusTest::newIssuesStandOnAQuietPlate() {
     QCOMPARE(borderWidth(), 0);
 }
 
+void TransportStatusTest::smallGapsGrowWithTheFont_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// The small gaps grow with the font, as what they part does, and are as
+// they were at 10 pt: in the status bar, 6 px between a glyph and its words
+// and between the scan's words, bar and count, as much larger as the font
+// (a fixed 6 px at 24 pt pressed the words against a 38 px glyph and the
+// scan's bar); in the transport, 16 px from the seek bar to the time and
+// 24 px from it to the volume glyph, up to half again larger, as the volume
+// slider grows, so the waveform keeps its length (fixed, a 24 pt time stood
+// pressed between them).
+void TransportStatusTest::smallGapsGrowWithTheFont() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    Harness harness;
+    QVERIFY2(harness.load(kBreezeDark, 1600), qPrintable(harness.error));
+    const qreal scale = std::max(1.0, pointSize / 10);
+    const qreal itemGap = std::max(6.0, std::round(6 * scale));
+    QCOMPARE(harness.item(QStringLiteral("statusBar"))->property("itemGap").toReal(), itemGap);
+    harness.bridge->setProperty("repeatMode", 2);
+    harness.bridge->setProperty("shuffleEnabled", true);
+    harness.bridge->setProperty("libraryScanProcessed", 31);
+    harness.bridge->setProperty("libraryScanTotal", 100);
+    harness.bridge->setProperty("libraryScanInProgress", true);
+    QQuickItem *scanBar = harness.item(QStringLiteral("statusBarScanBar"));
+    QVERIFY(scanBar != nullptr);
+    QTRY_VERIFY(scanBar->isVisible());
+    const std::pair<const char *, const char *> pairs[] = {
+        {"statusBarPlaybackGlyph", "statusBarPlaybackStateLabel"},
+        {"statusBarRepeatGlyph", "statusBarRepeatLabel"},
+        {"statusBarShuffleGlyph", "statusBarShuffleLabel"},
+        {"statusBarScanLabel", "statusBarScanBar"},
+        {"statusBarScanBar", "statusBarScanCount"},
+    };
+    for (const auto &[before, after] : pairs) {
+        QQuickItem *first = harness.item(QString::fromLatin1(before));
+        QQuickItem *second = harness.item(QString::fromLatin1(after));
+        QVERIFY2(first && second && first->isVisible() && second->isVisible(), before);
+        QTRY_VERIFY2(std::abs(sceneRect(second).left() - sceneRect(first).right() - itemGap) < 0.5,
+                     qPrintable(QStringLiteral("%1 to %2: %3")
+                                    .arg(QLatin1String(before), QLatin1String(after))
+                                    .arg(sceneRect(second).left() - sceneRect(first).right())));
+    }
+
+    // The transport's, between what is drawn.
+    QQuickItem *transport = harness.item(QStringLiteral("transportBar"));
+    QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));
+    QQuickItem *time = harness.item(QStringLiteral("transportTime"));
+    QQuickItem *mute = harness.item(QStringLiteral("muteButton"));
+    QVERIFY(transport && seek && time && mute);
+    const qreal gapScale = std::min(1.5, scale);
+    QCOMPARE(transport->property("seekToTimeGap").toReal(), std::round(16 * gapScale));
+    QCOMPARE(transport->property("timeToVolumeGap").toReal(), std::round(24 * gapScale));
+    QCOMPARE(sceneRect(time).left() - sceneRect(seek).right(), std::round(16 * gapScale));
+    const qreal muteGlyphLeft = sceneRect(mute).left() + transport->property("smallGlyphInset").toReal();
+    QCOMPARE(muteGlyphLeft - sceneRect(time).right(), std::round(24 * gapScale));
+}
+
 // Groups are set apart by space alone: no "|" labels, no 1 px rules other
 // than the seam along the top.
 void TransportStatusTest::statusBarHasNoDividers() {
@@ -7280,9 +7457,11 @@ void TransportStatusTest::statusItemsShareOneToolTipLineAndTheScanIsOneUnit() {
     harness.bridge->setProperty("connected", true);
 
     // The scan as one unit: its words, then its bar, then its percent, 6 px
-    // apart, the percent at the bar's end whatever its digits.
+    // apart, more with a larger font, the percent at the bar's end whatever
+    // its digits.
     const qreal gap = scan->property("spacing").toReal();
-    QCOMPARE(gap, 6.0);
+    QCOMPARE(gap, status->property("itemGap").toReal());
+    QCOMPARE(gap, std::max(6.0, std::round(6 * pointSize / 10)));
     QTRY_COMPARE(sceneRect(bar).left() - sceneRect(label).right(), gap);
     QCOMPARE(sceneRect(count).left() - sceneRect(bar).right(), gap);
     QCOMPARE(count->property("horizontalAlignment").toInt(), int(Qt::AlignLeft));

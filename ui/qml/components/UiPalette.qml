@@ -255,30 +255,45 @@ QtObject {
     // it.
     readonly property color paneWave: root.themeIsDark ? root._withHslLightness(root.accent, 0.55, 0.61) : root.wave
     // Fixed: the spectrogram colour map's amber. It marks only what is
-    // playing: the playing row's glyph and title, the playing tree row, the
-    // name of a collapsed tree row that holds it, and the seek playhead.
-    // The light one is darkened to be 4.5:1 on a hovered and a selected
-    // row as well, and on a selected queue row under the pointer.
-    // #f2b035 / #7c4600.
+    // playing: the playing row's glyph and title, the playing tree row and
+    // the name of a collapsed tree row that holds it, on a row that is not
+    // selected (a selected one takes `nowSelected`). The light one is the
+    // map's amber darkened to be 4.5:1 on the view and on a hovered row, a
+    // list's or another item's. #f2b035 / #905200 (darkened for the
+    // selection too, as it was, every playing row on white read brown,
+    // #7c4600).
     readonly property color now: root.themeIsDark
         ? root._nowDark
-        : root.readableOn(root._nowLight, [root.view, root.hoveredRow].concat(root._selectedRows), 4.5)
+        : root.readableOn(root._nowLight,
+            [root.view, root.hoveredRow, ColorUtils.drawnOver(root.hover, root.view)], 4.5)
     readonly property color _nowDark: "#f2b035"
     readonly property color _nowLight: "#955500"
-    // The amber of a selected playing queue row: `now`, lightened on dark
-    // where it is under 4.5:1 on a selected row, as under the pointer,
-    // whose step the amber no longer holds back. The playhead and every
-    // other row keep the map's amber. #f4b94d / #7c4600.
+    // The amber of a selected playing row: `now`, made 4.5:1 on every
+    // selection tint, lighter on dark (under the pointer too, whose step
+    // the amber no longer holds back), darker on light. #f4b94d / #7c4600.
     readonly property color nowSelected: root.readableOn(root.now, root._selectedRows, 4.5)
+    // The amber of a mark that is not text, the seek playhead's, on the
+    // opaque `backgrounds` it is drawn on: the map's amber, or on light ones
+    // as much darker as reaching 3:1 on them needs, the least for a mark
+    // (the text's #7c4600 read as a brown tick on the light transport).
+    // #f2b035 / #ac740b on Breeze's Header colours.
+    function nowMarkOn(backgrounds) {
+        return root.readableOn(root._nowDark, backgrounds, 3)
+    }
     // The opacity of the amber name of a collapsed tree row that holds the
     // playing track while it is paused: 70%, or more where that is under
-    // 4.5:1 on a row's background, plain, hovered or selected, so the name
-    // stays as readable as the queue's amber title.
-    readonly property real nowPausedOpacity: {
-        const backgrounds = [root.view, root.hoveredRow, root.selection, root.selectionInactive]
+    // 4.5:1 on the row's background, plain or hovered, so the name stays as
+    // readable as the queue's amber title. `now` on an unselected row;
+    // `nowSelected` on a selected one, under the pointer too, whose own
+    // opacity spares unselected rows its higher one (`nowSelected` is just
+    // 4.5:1 on a hovered selection, so hardly fades there).
+    readonly property real nowPausedOpacity: root._pausedOpacity(root.now,
+        [root.view, root.hoveredRow, ColorUtils.drawnOver(root.hover, root.view)])
+    readonly property real nowSelectedPausedOpacity: root._pausedOpacity(root.nowSelected, root._selectedRows)
+    function _pausedOpacity(color, backgrounds) {
         let opacity = 0.7
         for (let i = 0; i < backgrounds.length; ++i) {
-            opacity = Math.max(opacity, ColorUtils.opacityForContrast(root.now, backgrounds[i], 0.7, 4.5))
+            opacity = Math.max(opacity, ColorUtils.opacityForContrast(color, backgrounds[i], 0.7, 4.5))
         }
         return opacity
     }

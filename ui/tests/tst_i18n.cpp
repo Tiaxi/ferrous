@@ -372,10 +372,11 @@ void TranslationTest::mainWindowShowsTranslatedText() {
     QVERIFY(libraryProperties != nullptr);
     QCOMPARE(libraryProperties->property("text").toString(), pseudo(QStringLiteral("Library P&roperties")));
 
-    // The bridge's playback state is a code; the status bar shows its text.
+    // The bridge's playback state is a code; the status bar shows its text,
+    // and with no track loaded, the now-playing panel's.
     QObject *state = window->findChild<QObject *>(QStringLiteral("statusBarPlaybackStateLabel"));
     QVERIFY(state != nullptr);
-    QCOMPARE(state->property("text").toString(), pseudo(QStringLiteral("Stopped")));
+    QCOMPARE(state->property("text").toString(), pseudo(QStringLiteral("Nothing playing")));
     QVERIFY(bridge->setProperty("playbackState", QStringLiteral("Playing")));
     QCOMPARE(state->property("text").toString(), pseudo(QStringLiteral("Playing")));
     QVERIFY(bridge->setProperty("playbackState", QStringLiteral("Paused")));

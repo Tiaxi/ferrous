@@ -106,10 +106,11 @@ ToolBar {
     // opacity on the chrome.
     readonly property color seekUnplayedCover: ColorUtils.withAlpha(
         root.chromeColor, 1 - root.seekUnplayedOpacity)
-    // The playhead: the amber of `now`, cased by a line of the opposite
-    // brightness on each side, so it stands apart from the played part by
-    // its brightness and not only by its hue.
-    readonly property color seekPlayheadColor: root.uiPalette.now
+    // The playhead: the amber of a mark, 3:1 on the chrome and the view's
+    // band, cased by a line of the opposite brightness on each side, so it
+    // stands apart from the played part by its brightness and not only by
+    // its hue.
+    readonly property color seekPlayheadColor: root.uiPalette.nowMarkOn([root.chromeColor, root.seekViewBandColor])
     readonly property color seekPlayheadCasing: root.themeIsDark
         ? Qt.rgba(0, 0, 0, 0.6)
         : Qt.rgba(1, 1, 1, 0.85)
@@ -221,8 +222,13 @@ ToolBar {
     // between the buttons' frames; and the volume's groove 6 px from the
     // mute button's frame, 3 px clear of its focus ring (8 px from the
     // glyph, the groove met the hover's fill and went through the ring).
-    readonly property real seekToTimeGap: 2 * Kirigami.Units.largeSpacing
-    readonly property real timeToVolumeGap: 3 * Kirigami.Units.largeSpacing
+    // The gaps either side of the time grow with the font, as the time
+    // does, up to half again, as the volume slider does, so the waveform
+    // keeps its length in a narrow window (fixed, a 24 pt time stood
+    // pressed between the waveform and the volume glyph).
+    readonly property real gapScale: Math.min(1.5, root.fontScale)
+    readonly property real seekToTimeGap: Math.round(2 * Kirigami.Units.largeSpacing * root.gapScale)
+    readonly property real timeToVolumeGap: Math.round(3 * Kirigami.Units.largeSpacing * root.gapScale)
     readonly property real muteButtonToSliderGap: 2 * root.buttonFocusRingOutset
 
     implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
@@ -1451,6 +1457,21 @@ ToolBar {
                 // playhead that playback moves on with no line under it
                 // (the line waited for the pointer to move, and the box
                 // stayed without it).
+                // Within the waveform's height it is cased by a line of the
+                // chrome on each side, as the playhead is, so it reads over
+                // the played part as over the unplayed one (over the bright
+                // played part alone it was some 1.4:1).
+                Rectangle {
+                    objectName: "seekHoverLineCasing"
+                    visible: seekHoverLine.visible && waveformItem.visible
+                    opacity: seekHoverLine.opacity
+                    antialiasing: false
+                    x: seekHoverLine.x - root.devicePixelLine
+                    width: seekHoverLine.width + 2 * root.devicePixelLine
+                    y: waveformItem.y
+                    height: waveformItem.height
+                    color: root.chromeColor
+                }
                 Rectangle {
                     id: seekHoverLine
                     objectName: "seekHoverLine"

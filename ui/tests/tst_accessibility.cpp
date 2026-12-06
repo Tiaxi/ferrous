@@ -3090,11 +3090,15 @@ void AccessibilityTest::seekBarPlayheadContrastsWithTheBar() {
     }
     QVERIFY(waveform != nullptr);
 
-    // The line is the amber of `now`, cased in black on a dark theme and in
-    // white on a light one.
+    // The line is the amber of a mark on the chrome, `now` on a dark theme,
+    // cased in black on a dark theme and in white on a light one.
     const QColor lineColor = line->property("color").value<QColor>();
     const QColor casing = outline->property("color").value<QColor>();
-    QCOMPARE(lineColor, palette->property("now").value<QColor>());
+    if (dark) {
+        QCOMPARE(lineColor, palette->property("now").value<QColor>());
+    }
+    QVERIFY2(contrastRatio(lineColor, background->property("color").value<QColor>()) >= 3.0,
+             qPrintable(lineColor.name()));
     QCOMPARE(casing.rgb() & 0xffffff, dark ? 0x000000u : 0xffffffu);
     QVERIFY(casing.alphaF() > 0.5f && casing.alphaF() < 1.0f);
 
@@ -4263,7 +4267,8 @@ void AccessibilityTest::lightPaletteLeavesNoFixedColours() {
     QQuickItem *playhead = visibleItemNamed(window, QStringLiteral("seekPlayhead"));
     QQuickItem *playheadLine = visibleItemNamed(window, QStringLiteral("seekPlayheadLine"));
     QVERIFY(playhead != nullptr && playheadLine != nullptr);
-    QCOMPARE(playheadLine->property("color").value<QColor>(), paletteColor("now"));
+    QCOMPARE(playheadLine->property("color").value<QColor>(), transport->property("seekPlayheadColor").value<QColor>());
+    QVERIFY(contrastRatio(playheadLine->property("color").value<QColor>(), header) >= 3.0);
     QVERIFY(sameRgb(playhead->property("color").value<QColor>(), QColor(Qt::white)));
     QList<WaveformItem *> waveforms;
     const std::function<void(QQuickItem *)> findWaveforms = [&](QQuickItem *item) {

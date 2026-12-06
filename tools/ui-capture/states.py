@@ -6354,7 +6354,7 @@ STATES = [
     ) for line in (
         ("statusbar", "statusbar", f"lastfm-{look}", f"away | macro lastfm {over}",
          f"Last.fm indicator: {look} (state injected: no network)"),
-        ("statusbar", "statusbar", f"lastfm-{look}-tooltip", "hover scrobbleIndicator 1.4", f"Last.fm indicator: {look}, hovered"),
+        ("statusbar", "statusbar", f"lastfm-{look}-tooltip", "hover scrobbleIndicatorBox 1.4", f"Last.fm indicator: {look}, hovered"),
     )
 ] + [
     ("statusbar", "_", "_glyphline", 'away | macro lastfm {"lastFmScrobbleListenedMs":60000} | wait 0.3 | macro glyphline', ""),
