@@ -217,13 +217,24 @@ Rectangle {
     readonly property real sharedAlbumColumnWidth: root.defaultTextColumnWidth(root.defaultAlbumColumnShare)
     readonly property real defaultAlbumColumnWidth: root.sharedAlbumColumnWidth - root.albumClaim
     // Length: its longest value and two characters' room before it, apart
-    // from the album; about 56 px at the default font. The compact
-    // columns give Length its least width.
+    // from the album; about 56 px at the default font. The widths that
+    // decide which columns show, and the window's minimum, count it so.
     readonly property real measuredLengthColumnWidth: Math.max(root.minimumLengthColumnWidth,
         Math.ceil(lengthValueMetrics.advanceWidth + 2 * columnFontMetrics.averageCharacterWidth))
-    readonly property real unclaimedLengthColumnWidth: root.compactColumns
-        ? root.minimumLengthColumnWidth : root.measuredLengthColumnWidth
-    readonly property real defaultLengthColumnWidth: root.unclaimedLengthColumnWidth - root.lengthClaim
+    // Shown, Length has its least width: its heading or its longest value.
+    // The gap before it, which holds its resize handle's focus mark, keeps
+    // it apart from the album (its two characters' room besides put the
+    // divider about 28 px from the right-aligned heading, against 8 px for
+    // the other columns' left-aligned ones).
+    readonly property real unclaimedLengthColumnWidth: root.minimumLengthColumnWidth
+    // How far Length's divider is from the column's left edge: as far as
+    // its right-aligned heading is from it at the least width, so the
+    // divider is half a gap from the heading, as the others are from
+    // theirs, and moves with the edge as the column is dragged wider.
+    readonly property real lengthHandleLead: Math.max(0,
+        root.minimumLengthColumnWidth - Math.ceil(lengthHeaderMetrics.advanceWidth))
+    // At its least width already, Length gives the summary nothing.
+    readonly property real defaultLengthColumnWidth: root.unclaimedLengthColumnWidth
     readonly property real artistColumnWidth: root.columnWidths.artist
     readonly property real albumColumnWidth: root.columnWidths.album
     readonly property real lengthColumnWidth: root.columnWidths.length
@@ -232,9 +243,13 @@ Rectangle {
     // width, the gaps before the title and Length, and the right padding,
     // before the header's summary claims any of it, so that what it claims
     // goes to the title and not to Artist's and Album's shares.
+    // Length counts with its two characters' room, which it no longer
+    // shows: that goes to the title, as the summary's claim on it did,
+    // and not to Artist's and Album's shares.
     readonly property real reservedColumnsWidth: root.indicatorColumnWidth
         + root.orderColumnWidth + root.unclaimedTitleGap + root.unclaimedColumnGap
-        + root.unclaimedLengthColumnWidth + root.rightPadding
+        + (root.compactColumns ? root.minimumLengthColumnWidth : root.measuredLengthColumnWidth)
+        + root.rightPadding
 
     // The header's summary, "Queue 50 tracks · 1:05:52", has the first
     // claim on the room the columns pad themselves with, so that the queue's
@@ -245,16 +260,16 @@ Rectangle {
     // summary, it takes the difference: first from the gaps where they are
     // wider than 20 px, or the handles' gutter, between columns and 18 px
     // before the title, evenly;
-    // then from Length's default room beyond its longest value and its
-    // heading; then from Album's default width, down to sixteen characters.
+    // then from Album's default width, down to sixteen characters (Length
+    // is at its least width already).
     // A width the user gives a column replaces its default and is left out
     // of the claims, so they stay put while a column is dragged and once its
     // width is kept (counted, the gaps changed after the drag ended). Where
     // that is not enough, the summary drops its parts as before. The
     // summary is measured for no fewer than 100 tracks and no less than an
     // hour, so a smaller or shorter queue claims what one of that size
-    // would. At the default font the gaps and Length have no such room, and
-    // the summary fits.
+    // would. At the default font the gaps have no such room, and the
+    // summary fits.
     readonly property real summaryWidth: Math.ceil(summaryTitleMetrics.advanceWidth)
         + Kirigami.Units.largeSpacing + Math.ceil(summaryTotalsMetrics.advanceWidth)
     // The title column with the gaps and the columns' defaults unclaimed.
@@ -279,10 +294,8 @@ Rectangle {
     readonly property real columnGapClaim: Math.ceil(root.columnGapSlack * root.gapClaimShare)
     readonly property real shortfallAfterGaps: Math.max(0, root.summaryShortfall - root.titleGapClaim
         - root.resizableColumns.length * root.columnGapClaim)
-    readonly property real lengthClaim: Math.min(root.shortfallAfterGaps,
-        Math.max(0, root.unclaimedLengthColumnWidth - root.minimumLengthColumnWidth))
     readonly property real albumClaim: !root.albumColumnVisible ? 0
-        : Math.min(root.shortfallAfterGaps - root.lengthClaim,
+        : Math.min(root.shortfallAfterGaps,
                    Math.max(0, root.sharedAlbumColumnWidth - root.minimumArtistColumnWidth))
 
     TextMetrics {
@@ -1924,7 +1937,8 @@ Rectangle {
                 visible: modelData.header.visible
                 // On whole pixels, the divider's pixel in the middle of
                 // the gap.
-                x: Math.round(queueHeaderRow.x + modelData.header.x - root.columnGap / 2 - 0.5)
+                x: Math.round(queueHeaderRow.x + modelData.header.x - root.columnGap / 2 - 0.5
+                              + (modelData.column === "length" ? root.lengthHandleLead : 0))
                     - resizeHandle.lineX
                 width: Kirigami.Units.largeSpacing
                 height: parent.height

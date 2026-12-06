@@ -1399,6 +1399,8 @@ private slots:
     void queueHeaderKeepsItsWholeSummary();
     void focusedColumnHandleShowsAResizeMarkAndSaysItsKeys_data();
     void focusedColumnHandleShowsAResizeMarkAndSaysItsKeys();
+    void lengthDividerSitsByItsHeading_data();
+    void lengthDividerSitsByItsHeading();
     void columnHandlesShowAQuietMarkAtRest_data();
     void columnHandlesShowAQuietMarkAtRest();
     void transportStartsAndEndsAtTheContentInset();
@@ -9411,7 +9413,7 @@ void UiMainWindowTest::narrowQueueDropsAlbumBeforeTitle() {
     QVERIFY(std::abs(queue->property("minimumWithArtistWidth").toReal()
                      - (queue->property("minimumTitleOnlyWidth").toReal()
                         - queue->property("minimumLengthColumnWidth").toReal()
-                        + queue->property("defaultLengthColumnWidth").toReal())
+                        + queue->property("measuredLengthColumnWidth").toReal())
                          / (1 - minimumShare)) < 0.01);
     // Artist has what the title's minimum leaves, about a quarter of the
     // text columns' room: the share the window's minimum width is counted
@@ -9430,7 +9432,7 @@ void UiMainWindowTest::narrowQueueDropsAlbumBeforeTitle() {
 }
 
 // The queue's columns at 1600 and 1000 px: Length has a fixed room from the
-// font, about 56 px; of what is left for the text, the title has a little
+// font, its heading or its longest value; of what is left for the text, the title has a little
 // under half, Artist a little over a quarter and Album a little less (half
 // the room left a gap after short titles, and Artist about 24 px narrower
 // at 1600 px). In the 1000 px window Album drops before Artist, and Length
@@ -9449,10 +9451,14 @@ void UiMainWindowTest::queueColumnsGiveTheirSlackToTheTitle() {
     QVERIFY(queue && title && artist && album && length);
     QTRY_VERIFY(shown(album));
 
+    // Length shows at its least width, its heading or its longest value; the
+    // text columns are shared out of the room counted with its measured
+    // width, two characters wider, which the title takes.
     const qreal lengthWidth = queue->property("defaultLengthColumnWidth").toReal();
-    QVERIFY2(lengthWidth >= 48 && lengthWidth <= 64, qPrintable(QString::number(lengthWidth)));
+    QCOMPARE(lengthWidth, queue->property("minimumLengthColumnWidth").toReal());
     QCOMPARE(length->width(), lengthWidth);
-    QVERIFY(lengthWidth >= queue->property("minimumLengthColumnWidth").toReal());
+    const qreal lengthSlack = queue->property("measuredLengthColumnWidth").toReal() - lengthWidth;
+    QVERIFY2(lengthSlack >= 8 && lengthSlack <= 24, qPrintable(QString::number(lengthSlack)));
     const qreal gap = queue->property("columnGap").toReal();
     const qreal room = queue->width() - queue->property("reservedColumnsWidth").toReal() - 2 * gap;
     const QString widths = QStringLiteral("title %1, artist %2, album %3, length %4 of %5 (room %6)")
@@ -9460,7 +9466,7 @@ void UiMainWindowTest::queueColumnsGiveTheirSlackToTheTitle() {
         .arg(queue->width()).arg(room);
     QVERIFY2(std::abs(artist->width() - 0.283 * room) <= 1, qPrintable(widths));
     QVERIFY2(std::abs(album->width() - 0.263 * room) <= 1, qPrintable(widths));
-    QVERIFY2(std::abs(title->width() - 0.454 * room) <= 2, qPrintable(widths));
+    QVERIFY2(std::abs(title->width() - lengthSlack - 0.454 * room) <= 2, qPrintable(widths));
     // About 24 px more each than half the room for the title gave them.
     QVERIFY2(artist->width() - 0.26 * room >= 20 && album->width() - 0.24 * room >= 20, qPrintable(widths));
     QVERIFY2(title->width() > artist->width() && title->width() > album->width(), qPrintable(widths));
@@ -10193,8 +10199,14 @@ void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest() {
                                 .arg(QLatin1String(column))
                                 .arg(mark.center().y())
                                 .arg(sceneRect(label).center().y())));
-        // Left of the label it belongs to.
-        QVERIFY(mark.right() < sceneRect(label).left());
+        // Left of the label it belongs to: of its words, for Length, whose
+        // right-aligned heading can be narrower than its longest value.
+        const qreal labelLeft = qstrcmp(column, "length") == 0
+            ? sceneRect(label).right() - label->property("contentWidth").toReal()
+            : sceneRect(label).left();
+        QVERIFY2(mark.right() < labelLeft,
+                 qPrintable(QStringLiteral("%1: mark %2..%3, label from %4")
+                                .arg(QLatin1String(column)).arg(mark.left()).arg(mark.right()).arg(labelLeft)));
     }
 
     // Under the pointer, the divider alone.
@@ -10339,9 +10351,13 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
                  qPrintable(boxText));
         QVERIFY2(box.top() >= sceneRect(header).top() + 1 && box.bottom() <= sceneRect(header).bottom() - 2,
                  qPrintable(boxText));
-        // 4 px clear of the label after it and of the column before it,
-        // which ends a gap before that label.
-        QVERIFY2(box.right() <= sceneRect(label).left() - 4, qPrintable(boxText));
+        // 4 px clear of the label after it, to its ink for Length's
+        // right-aligned heading, and of the column before it, which ends a
+        // gap before that label's column.
+        const qreal inkLeft = QLatin1String(column) == QLatin1String("length")
+            ? sceneRect(label).right() - label->property("contentWidth").toReal()
+            : sceneRect(label).left();
+        QVERIFY2(box.right() <= inkLeft - 4, qPrintable(boxText));
         QVERIFY2(box.left() >= sceneRect(label).left() - columnGap + 4, qPrintable(boxText));
         // Drawn: the bar and each head in the focus colour, the header in
         // the 1 px between them, and between the mark and the label.
@@ -10395,6 +10411,66 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
     const QColor hoverInk(colorOf(line));
     QVERIFY2(contrastRatio(hoverInk, view) >= 3.0,
              qPrintable(describeContrast(QStringLiteral("hover divider"), hoverInk, view)));
+}
+
+void UiMainWindowTest::lengthDividerSitsByItsHeading_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<int>("windowWidth");
+    QTest::newRow("10 pt") << 10.0 << 1600;
+    QTest::newRow("10 pt, narrow") << 10.0 << 1000;
+    QTest::newRow("24 pt") << 24.0 << 1600;
+    QTest::newRow("24 pt, compact") << 24.0 << 1100;
+}
+
+// Length's divider is as far from its right-aligned heading as the other
+// dividers are from their left-aligned ones, half a gap (it sat about 28 px
+// from "Length", at the column's left edge, against 8 px for Artist and
+// Album), and still moves with the column's edge as the column is made
+// wider.
+void UiMainWindowTest::lengthDividerSitsByItsHeading() {
+    QFETCH(qreal, pointSize);
+    QFETCH(int, windowWidth);
+    const ScopedApplicationFont font(pointSize);
+    MainWindowFixture fixture(sized(windowWidth));
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    setQueue(bridgeOf(window), sampleQueueRows(3));
+    QQuickItem *queuePane = named(window, "mainQueuePane");
+    QVERIFY(queuePane);
+    const auto restX = [&](const char *column) {
+        QQuickItem *handle = named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column));
+        return sceneRect(itemNamed(handle, QStringLiteral("queueColumnHandleRest"))).left();
+    };
+    QQuickItem *artist = named(window, "queueHeader_artist");
+    QQuickItem *length = named(window, "queueHeader_length");
+    QVERIFY(artist && length);
+    QTRY_VERIFY(artist->isVisible() && length->isVisible());
+    // Length is as wide as its heading or its longest value, no wider.
+    QCOMPARE(length->width(), queuePane->property("minimumLengthColumnWidth").toReal());
+    const qreal artistDistance = sceneRect(artist).left() - restX("artist");
+    const auto lengthInk = [&] { return sceneRect(length).right() - length->property("contentWidth").toReal(); };
+    const qreal lengthDistance = lengthInk() - restX("length");
+    QVERIFY2(std::abs(lengthDistance - artistDistance) <= 1.0,
+             qPrintable(QStringLiteral("Length's divider %1 px from its heading, Artist's %2 px")
+                            .arg(lengthDistance).arg(artistDistance)));
+
+    // Made wider from the keyboard, the column takes its divider with its
+    // edge (the compact columns' title is at its minimum, which stops it).
+    if (queuePane->property("compactColumns").toBool())
+        return;
+    QQuickItem *handle = named(window, "queueColumnHandle_length");
+    const qreal edge = sceneRect(length).left();
+    const qreal divider = restX("length");
+    handle->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(handle->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Left);
+    QTRY_VERIFY(sceneRect(length).left() < edge);
+    const qreal moved = edge - sceneRect(length).left();
+    named(window, "playlistView")->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(itemNamed(handle, QStringLiteral("queueColumnHandleRest"))->isVisible());
+    QCOMPARE(divider - restX("length"), moved);
+    // The heading stays where it was, at the column's right end.
+    QCOMPARE(lengthInk() - restX("length"), lengthDistance + moved);
 }
 
 // The transport's first glyph starts at the content's 12 px inset, where
