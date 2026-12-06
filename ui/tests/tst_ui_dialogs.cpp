@@ -895,8 +895,8 @@ private slots:
     void editTagsSetsTypedValuesInDemiBold();
     void editTagsToolsButtonHasAGlyph_data();
     void editTagsToolsButtonHasAGlyph();
-    void editTagsFolderKeepsBothEnds_data();
-    void editTagsFolderKeepsBothEnds();
+    void editTagsFolderKeepsItsEnd_data();
+    void editTagsFolderKeepsItsEnd();
     void editTagsPinsWhatIdentifiesARowAsItScrolls_data();
     void editTagsPinsWhatIdentifiesARowAsItScrolls();
     void editTagsTitleMeetsTheEdgeUnderAWideScrollBar();
@@ -8523,12 +8523,13 @@ void UiDialogsTest::editTagsFileColumnsGiveWayBeforeTheTags() {
         }
         // The long file name wraps to a second line, and past its last
         // elides at the end, keeping the track number and the title; the
-        // folder elides in the middle. Either is whole in a tooltip.
+        // folder elides at its start, keeping its name's end ("ferro…batch"
+        // in the middle read as no name). Either is whole in a tooltip.
         QQuickItem *fileName = cellOf(QStringLiteral("fileName"));
         QQuickItem *folder = cellOf(QStringLiteral("directory"));
         QVERIFY(fileName != nullptr && folder != nullptr);
         QCOMPARE(fileName->property("elide").toInt(), int(Qt::ElideRight));
-        QCOMPARE(folder->property("elide").toInt(), int(Qt::ElideMiddle));
+        QCOMPARE(folder->property("elide").toInt(), int(Qt::ElideLeft));
         QTRY_VERIFY2(fileName->property("lineCount").toInt() == 2, qPrintable(at + describeColumns()));
         QCOMPARE(fileName->property("toolTipText").toString(),
                  fileName->property("truncated").toBool()
@@ -9984,7 +9985,7 @@ void UiDialogsTest::editTagsToolsButtonHasAGlyph() {
     QVERIFY(closeTagEditor(main));
 }
 
-void UiDialogsTest::editTagsFolderKeepsBothEnds_data() {
+void UiDialogsTest::editTagsFolderKeepsItsEnd_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::addColumn<int>("width");
     QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
@@ -9992,12 +9993,13 @@ void UiDialogsTest::editTagsFolderKeepsBothEnds_data() {
     QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
 }
 
-// A folder too long for its column is cut in the middle, so its start and
-// its end both stay, where folders of one batch often differ: cut at the
-// end, every row of a batch read "ferrous-ren…". A file name is still cut
-// at its end, keeping the track number and title, and either reads whole
-// in its tooltip.
-void UiDialogsTest::editTagsFolderKeepsBothEnds() {
+// A folder too long for its column is cut at its start, so the end of its
+// name stays, where folders of one batch differ ("…Disc 1)", "…Disc 2)"):
+// cut at the end, every row of a batch read "ferrous-ren…", and cut in the
+// middle, the column held neither the album nor the disc. A file name is
+// still cut at its end, keeping the track number and title, and either
+// reads whole in its tooltip.
+void UiDialogsTest::editTagsFolderKeepsItsEnd() {
     QFETCH(qreal, pointSize);
     QFETCH(int, width);
     const ScopedNotoSans font(pointSize);
@@ -10028,7 +10030,9 @@ void UiDialogsTest::editTagsFolderKeepsBothEnds() {
     QQuickItem *name = visibleNamed(tags, QStringLiteral("tagEditorCell_fileName"));
     QVERIFY(folder != nullptr && name != nullptr);
     QCOMPARE(folder->property("text").toString(), QStringLiteral("Orchid Static - Loose Ends (Deluxe Edition, Disc 2)"));
-    QCOMPARE(folder->property("elide").toInt(), int(Qt::ElideMiddle));
+    // Cut at its start, the folder keeps the end of its name, "…Disc 2)",
+    // where a batch's folders differ.
+    QCOMPARE(folder->property("elide").toInt(), int(Qt::ElideLeft));
     QVERIFY2(folder->property("truncated").toBool(), qPrintable(describeItem(folder)));
     QCOMPARE(folder->property("lineCount").toInt(), 1);
     QCOMPARE(folder->property("toolTipText").toString(), directory);

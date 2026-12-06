@@ -2054,13 +2054,15 @@ Components.DialogWindow {
                                 // A file name keeps its start: the track
                                 // number and title, rather than an
                                 // extension that Format shows. A folder
-                                // keeps its start and its end, where the
-                                // folders of a batch often differ (cut at
-                                // the end, each read "ferrous-ren…"). The
+                                // keeps its end, where its own name ends and
+                                // the folders of a batch often differ ("CD 1"
+                                // and "CD 2"): cut at the end, each read
+                                // "ferrous-ren…", and in the middle
+                                // "ferro…batch", neither the name. The
                                 // whole of any cell is in its tooltip while
                                 // it is cut short.
                                 elide: tableCell.changed && !tableCell.typed ? Text.ElideNone
-                                    : (modelData.key === "directory" ? Text.ElideMiddle : Text.ElideRight)
+                                    : (modelData.key === "directory" ? Text.ElideLeft : Text.ElideRight)
 
                                 // Under the pinned cells, from the row's edge
                                 // to the seam, the row as it is drawn there,
