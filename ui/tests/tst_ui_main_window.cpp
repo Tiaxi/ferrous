@@ -4175,32 +4175,27 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     bridge->setProperty("currentTrackNumber", 0);
     QTRY_COMPARE(panel->property("narrowAlbumText").toString(), QString());
     QVERIFY(settled(panel));
-    // (The album's row, empty, is half a row down with no details, see
-    // below.)
-    QCOMPARE(geometry().mid(0, 3), before.mid(0, 3));
+    QCOMPARE(geometry(), before);
     QVERIFY2(seatedProblem(title).isEmpty(), qPrintable(seatedProblem(title)));
     clearTrackTags(bridge);
     QTRY_COMPARE(panel->property("artistAlbumText").toString(), QString());
     QVERIFY(settled(panel));
-    // (checkFootLines is a tagged track's: the album's row stays, empty,
-    // half a row down with no details, see below.)
-    QCOMPARE(geometry().mid(0, 3), before.mid(0, 3));
+    QCOMPARE(geometry(), before);
 
     // A file without tags: its folder and its facts in the rows of a tagged
-    // track's artist and album, stackedLineGap apart; where the block keeps
-    // a row for the details, which a file has none for, the two are half a
-    // row down, in the middle of the block's three rows, as far under the
-    // cover as over the seam (in the first two, some 60 px of the card were
-    // empty under them). In a fade to a tagged track each keeps its place
-    // as it goes out while the tagged track's line comes in at its own: no
-    // text slides.
+    // track's artist and album, stackedLineGap apart, the first 12 px under
+    // the cover; where the block keeps a row for the details, which a file
+    // has none for, that row is the card's foot. (Half a row down, in the
+    // middle of the block, the two opened a gap under the cover that read
+    // as a missing artist, and the album's line went over the details'.)
+    // In a fade to a tagged track each line stays in its row.
     bridge->setProperty("currentTrackPath", QStringLiteral("/music/Unsorted/track07.flac"));
     bridge->setProperty("currentTrackTitle", QStringLiteral("track07"));
     bridge->setProperty("currentTrackFormatLabel", QStringLiteral("FLAC"));
     bridge->setProperty("durationSeconds", 40.0);
     QTRY_VERIFY(panel->property("untagged").toBool());
     QVERIFY(settled(panel));
-    QCOMPARE(geometry().mid(0, 3), before.mid(0, 3));
+    QCOMPARE(geometry(), before);
     QQuickItem *folderText = itemNamed(panel, QStringLiteral("nowPlayingNarrowArtist"));
     QQuickItem *factsText = itemNamed(panel, QStringLiteral("nowPlayingNarrowAlbum"));
     QVERIFY(folderText && factsText);
@@ -4212,15 +4207,17 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     QCOMPARE(colorOf(factsText), tokenHex(window, "textTertiary"));
     const QRectF folderRect = sceneRect(folderText);
     const QRectF factsRect = sceneRect(factsText);
-    // The details' row, where the header has it, kept, so the block is as
-    // high as a tagged track's, and shared out over and under the two.
-    const qreal spare = detailsRow ? panel->property("headerDetailsRoom").toReal() : 0.0;
-    const qreal over = folderRect.top() - (coverRect.bottom() + 12);
-    const qreal under = sceneRect(seam).top() - 12 - factsRect.bottom();
-    QVERIFY2(std::abs(over - std::round(spare / 2)) <= 0.5 && std::abs(over + under - spare) <= 0.5,
-             qPrintable(QStringLiteral("%1 over and %2 under, of %3").arg(over).arg(under).arg(spare)));
+    QCOMPARE(folderRect.top(), coverRect.bottom() + 12);
+    // The album's row of the tagged track before.
+    QCOMPARE(factsRect.top(), before.at(3).top());
     QVERIFY2(std::abs(factsRect.top() - folderRect.bottom() - 4) <= 1.5,
              qPrintable(QString::number(factsRect.top() - folderRect.bottom())));
+    // The details' row, where the header has it, kept under them as the
+    // card's foot, so the block is as high as a tagged track's.
+    const qreal spare = detailsRow ? panel->property("headerDetailsRoom").toReal() : 0.0;
+    QVERIFY2(std::abs(sceneRect(seam).top() - 12 - factsRect.bottom() - spare) <= 0.5,
+             qPrintable(QStringLiteral("%1 under, of %2")
+                            .arg(sceneRect(seam).top() - 12 - factsRect.bottom()).arg(spare)));
     {
         playTrack(bridge);
         QObject *animation = panelAnimation(panel, "handoverAnimation");
@@ -4232,10 +4229,9 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
         QVERIFY(goingFolder && goingFacts);
         QCOMPARE(sceneRect(goingFolder).top(), folderRect.top());
         QCOMPARE(sceneRect(goingFacts).top(), factsRect.top());
-        // The tagged track's artist and album come in at their own rows,
-        // over the details.
-        QCOMPARE(sceneRect(folderText).top(), coverRect.bottom() + 12);
-        QCOMPARE(sceneRect(factsText).top(), factsRect.top() - std::round(spare / 2));
+        // The tagged track's artist and album come in at the same rows.
+        QCOMPARE(sceneRect(folderText).top(), folderRect.top());
+        QCOMPARE(sceneRect(factsText).top(), factsRect.top());
         // Whole inside the windows they go out through.
         for (QQuickItem *text : {goingFolder, goingFacts}) {
             const QRectF through = sceneRect(text->parentItem());
@@ -4247,63 +4243,20 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     QCOMPARE(geometry(), before);
     checkFootLines();
 
-    // The next track has the same artist and album but no details: they go
-    // half a row down, the artist fading out in its row as it comes in
-    // there, whole, rather than staying still in the one place, so no text
-    // slides, and the block stays.
+    // The next track has the same artist and album but no details: the two
+    // stay still in their rows, and the block stays.
     if (detailsRow) {
         const QRectF artistRect = sceneRect(artist);
-        QObject *animation = panelAnimation(panel, "handoverAnimation");
+        const QRectF albumRect = sceneRect(album);
         bridge->setProperty("currentTrackPath", QStringLiteral("/music/Artist A/Album A/09.flac"));
         bridge->setProperty("currentTrackGenre", QString());
         bridge->setProperty("currentTrackNumber", 0);
         bridge->setProperty("currentTrackTotal", 0);
         QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QString());
-        QTRY_VERIFY(animation->property("running").toBool());
-        QVERIFY(QMetaObject::invokeMethod(animation, "pause"));
-        panel->setProperty("handover", 0.2);
-        QQuickItem *goingArtist = itemNamed(panel, QStringLiteral("nowPlayingOutgoingNarrowArtist"));
-        QVERIFY(goingArtist != nullptr);
-        QCOMPARE(goingArtist->property("wholeText").toString(), artist->property("text").toString());
-        QCOMPARE(sceneRect(goingArtist).top(), artistRect.top());
-        QCOMPARE(sceneRect(artist).top(), artistRect.top() + std::round(spare / 2));
-        QVERIFY(itemNamed(panel, QStringLiteral("nowPlayingStillNarrowArtist")) == nullptr);
-        QVERIFY(QMetaObject::invokeMethod(animation, "resume"));
         QVERIFY(settled(panel));
-        QCOMPARE(sceneRect(artist).top(), artistRect.top() + std::round(spare / 2));
-        QCOMPARE(sceneRect(seam).top() - 12 - sceneRect(album).bottom(), spare - std::round(spare / 2));
-        QCOMPARE(geometry().mid(0, 3), before.mid(0, 3));
-    }
-
-    // A track change that brings details back, whose details then go again,
-    // late, in the fade: what had come in of the artist in its own row goes
-    // out there as the artist comes in again half a row down (it moved half
-    // a row as it came in).
-    if (detailsRow) {
-        const QRectF lowArtist = sceneRect(artist);
-        const qreal ownRow = lowArtist.top() - std::round(spare / 2);
-        QObject *animation = panelAnimation(panel, "handoverAnimation");
-        bridge->setProperty("currentTrackPath", QStringLiteral("/music/Artist A/Album A/10.flac"));
-        bridge->setProperty("currentTrackGenre", QStringLiteral("Classical"));
-        QTRY_VERIFY(!panel->property("narrowDetailsText").toString().isEmpty());
-        QTRY_VERIFY(animation->property("running").toBool());
-        QVERIFY(QMetaObject::invokeMethod(animation, "pause"));
-        panel->setProperty("handover", 0.5);
-        QCOMPARE(sceneRect(artist).top(), ownRow);
-        bridge->setProperty("currentTrackGenre", QString());
-        QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QString());
-        QVERIFY(QMetaObject::invokeMethod(animation, "pause"));
-        QCOMPARE(sceneRect(artist).top(), lowArtist.top());
-        bool goesOutInItsRow = false;
-        for (QQuickItem *going : itemsNamed(panel, QStringLiteral("nowPlayingOutgoingNarrowArtist"))) {
-            goesOutInItsRow = goesOutInItsRow
-                || (going->property("wholeText").toString() == artist->property("text").toString()
-                    && sceneRect(going).top() == ownRow);
-        }
-        QVERIFY(goesOutInItsRow);
-        QVERIFY(QMetaObject::invokeMethod(animation, "resume"));
-        QVERIFY(settled(panel));
-        QCOMPARE(sceneRect(artist).top(), lowArtist.top());
+        QCOMPARE(sceneRect(artist).top(), artistRect.top());
+        QCOMPARE(sceneRect(album).top(), albumRect.top());
+        QCOMPARE(geometry(), before);
     }
 }
 

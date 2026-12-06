@@ -747,9 +747,10 @@ Item {
         artist: root._folderLine(root.artistText),
         // A file's facts in the album's row, which it has nothing for, right
         // under its folder in the artist's, so the lines of a tagged track
-        // and an untagged file are in the same rows (under the large-font
-        // header, where it keeps a row for the details, the two are half a
-        // row down, see _lineShift).
+        // and an untagged file are in the same rows, and under the
+        // large-font header the row kept for the details is the card's foot
+        // (two lines half a row down, centred in the card, opened a gap
+        // under the cover that read as a missing artist).
         narrowAlbum: root.fileFactsText.length > 0 ? root.factsMark + root.fileFactsText : root.narrowAlbumText,
         narrowDetails: root.untagged ? "" : root.shownNarrowDetailsText
     })
@@ -916,24 +917,9 @@ Item {
     // in order, the first at 0). A part runs from the middle of the gap
     // after the first `at` characters of `text` (from the line's start for
     // 0) to where the next one starts. A part at 0 draws nothing. Where the
-    // line stays still, the playing track's text draws instead. It goes out
-    // as far down its row as it showed (`shift`, see _lineShift).
-    function _layer(text, parts, shift) {
-        return { text: text, parts: parts, shift: shift }
-    }
-
-    // How far down its row the line of `key` shows a track's `lines`: under
-    // the large-font header, where the block keeps a row for the details
-    // (headerDetails), the artist's and the album's lines of a track that
-    // has no details, as a file without tags, are half a row down, so the
-    // two are in the middle of the three rows rather than over an empty one
-    // (some 60 px of the 1600 by 1000 window's card were empty under a
-    // file's folder and facts). The block keeps its height; in a fade a
-    // line that goes from one place to the other fades out where it showed
-    // as the next comes in at its own, so nothing slides.
-    function _lineShift(key, lines) {
-        return (key === "artist" || key === "narrowAlbum") && root.largeHeader && root.headerDetails
-            && (lines.narrowDetails || "").length === 0 ? Math.round(root.headerDetailsRoom / 2) : 0
+    // line stays still, the playing track's text draws instead.
+    function _layer(text, parts) {
+        return { text: text, parts: parts }
     }
 
     // The line before of `key` as it fades out, or null.
@@ -1207,28 +1193,21 @@ Item {
     // again from nothing.
     // `newTrack`: the fade is another track's, whose lines are still the
     // track before's.
-    // A line that shows somewhere else in its row (`shiftBefore` to
-    // `shiftAfter`) changes even with the same text, and none of it stays
-    // still; the playing track's own too, which goes out where it was as
-    // far as it had come in, and comes in again at its place (late details
-    // in a fade moved it half a row as it came in).
-    function _nextLine(key, before, after, track, newTrack, shiftBefore, shiftAfter) {
-        const moves = shiftBefore !== shiftAfter
-        const changes = before !== after || moves
+    function _nextLine(key, before, after, track, newTrack) {
+        const changes = before !== after
         const line = root._shownLine(key)
         if (line === null) {
             if (!track || !changes)
                 return null
             const whole = [[0, Math.max(before.length, after.length)]]
-            return root._fadingLine(moves ? [] : root._keptStill(key, whole, before, after),
-                                    [root._layer(before, [{ at: 0, from: 1 }], shiftBefore)], 1, true)
+            return root._fadingLine(root._keptStill(key, whole, before, after),
+                                    [root._layer(before, [{ at: 0, from: 1 }])], 1, true)
         }
         const level = root._lineOutLevel(line)
-        const still = moves ? [] : root._keptStill(key, line.still, before, after)
+        const still = root._keptStill(key, line.still, before, after)
         const givenUp = root._givenUp(line.still, still, before)
         let layers = line.layers
-            .map(layer => root._layer(layer.text, layer.parts.map(part => ({ at: part.at, from: part.from * level })),
-                                      layer.shift))
+            .map(layer => root._layer(layer.text, layer.parts.map(part => ({ at: part.at, from: part.from * level }))))
             .filter(layer => root._layerFrom(layer) > 0)
         const own = !newTrack && line.own
         let incomingFrom = root._incomingLineRest(key)
@@ -1236,15 +1215,15 @@ Item {
         // the playing track's text there must come in from nothing, not
         // from where the rest of it has come in to.
         const givesUp = givenUp.length > 0 && (incomingFrom < 1 || layers.length === 0)
-        if (changes && (!own || givesUp || moves) && layers.length < root.maxOutgoingLayers) {
-            layers.push(root._layer(before, [{ at: 0, from: 1 - incomingFrom }], shiftBefore))
+        if (changes && (!own || givesUp) && layers.length < root.maxOutgoingLayers) {
+            layers.push(root._layer(before, [{ at: 0, from: 1 - incomingFrom }]))
             incomingFrom = 1
         }
         // Every layer had what was still in common with the playing track's
         // text: the newest draws it, the others nothing there.
         layers = layers.map((layer, index) => root._layer(layer.text, root._mergedParts(givenUp.reduce(
             (parts, span) => root._withFrom(parts, span[0], span[1], index === layers.length - 1 ? 1 : 0),
-            layer.parts)), layer.shift))
+            layer.parts))))
             .filter(layer => root._layerFrom(layer) > 0)
         // A line with nothing before it left to go out may still be coming
         // in: it goes on from where it is.
@@ -1346,14 +1325,13 @@ Item {
     // Whether a line changed from `was` to `next` that does not change in
     // place: one that does not fade, one that fades but shows the track
     // before's text, or one that no longer has all that stayed still of it
-    // in place, as one that shows somewhere else in its row.
+    // in place.
     function _linesJoin(was, next) {
         for (const key in next.lines) {
-            const moves = root._lineShift(key, was.lines) !== root._lineShift(key, next.lines)
-            if (was.lines[key] === next.lines[key] && !moves)
+            if (was.lines[key] === next.lines[key])
                 continue
             const line = root._shownLine(key)
-            if (line === null || !line.own || moves)
+            if (line === null || !line.own)
                 return true
             const still = root._keptStill(key, line.still, was.lines[key], next.lines[key])
             if (!root._sameRuns(still, line.still))
@@ -1371,8 +1349,7 @@ Item {
     function handOver(was, next, track, newTrack) {
         const lines = {}
         for (const key in next.lines) {
-            const line = root._nextLine(key, was.lines[key], next.lines[key], track, newTrack,
-                                        root._lineShift(key, was.lines), root._lineShift(key, next.lines))
+            const line = root._nextLine(key, was.lines[key], next.lines[key], track, newTrack)
             if (line !== null)
                 lines[key] = line
         }
@@ -1932,7 +1909,7 @@ Item {
         // panel's top; and so how much of it shows as the panel grows or
         // shrinks (_lineLevel).
         property real roomNeeded: -1
-        readonly property real footInColumn: line.y + line.textShift
+        readonly property real footInColumn: line.y
             + stillText.y + stillText.height + stillText.tailLineHeight
         readonly property real foot: (line.parent ? line.parent.y : 0) + line.footInColumn
         readonly property real placedFoot: root.narrowColumnTop + line.footInColumn
@@ -1958,13 +1935,6 @@ Item {
         // Whether the line keeps its row when a track has no text for it,
         // as under the wide cover; otherwise it then takes no room.
         property bool keepsRow: false
-        // How far down its row the playing track's text shows (see
-        // _lineShift): the whole line goes down, and the lines before it
-        // that fade out stay where they showed.
-        property real textShift: 0
-        transform: Translate {
-            y: line.textShift
-        }
         // Whether the line keeps the album's year whole after the album
         // (see LineText).
         property bool keepsTail: false
@@ -2182,7 +2152,6 @@ Item {
                 readonly property string text: lineBefore.modelData.text
 
                 objectName: "nowPlayingOutgoing" + line.name + "Layer"
-                y: (lineBefore.modelData.shift || 0) - line.textShift
                 width: line.width
                 height: line.height
 
@@ -2528,7 +2497,6 @@ Item {
                 x: root.largeHeader ? root.textInset - narrowColumn.x : 0
                 width: root.largeHeader ? root.footLineWidth : narrowColumn.width
                 keepsRow: root.largeHeader
-                textShift: root._lineShift("artist", root.shownLines)
             }
             FadingLine {
                 id: narrowAlbum
@@ -2558,7 +2526,6 @@ Item {
                 x: root.largeHeader ? root.textInset - narrowColumn.x : 0
                 width: root.largeHeader ? root.footLineWidth : narrowColumn.width
                 keepsRow: root.largeHeader
-                textShift: root._lineShift("narrowAlbum", root.shownLines)
 
                 HoverHandler {
                     id: albumHover
