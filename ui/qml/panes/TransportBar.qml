@@ -178,12 +178,17 @@ ToolBar {
         && (root.uiBridge.currentTrackPath || "").length > 0
 
     // Whether the seek bar has a waveform to draw: peaks of the current
-    // track, which the bridge sends as bytes. Stopped, only what it holds
-    // of that track: the bridge keeps the peaks of the track before until
-    // the next one's come, and covers none of it until then.
+    // track, which the bridge sends as bytes, and only what it holds of
+    // that track, in every state: the bridge keeps the peaks of the track
+    // before until the next one's come, and covers none of it until then.
+    // Until then the bar is the empty line (playing, the peaks it held,
+    // stretched over the new track, showed for a frame as a coarse
+    // ribbon, which fell back to the line as the first coverage came).
     readonly property bool hasWaveform: {
-        if (root.stopped && !(root.stoppedTrack
-                && (root.uiBridge.waveformCoverageSeconds > 0 || root.uiBridge.waveformComplete))) {
+        if (root.stopped && !root.stoppedTrack) {
+            return false
+        }
+        if (!(root.uiBridge.waveformCoverageSeconds > 0 || root.uiBridge.waveformComplete)) {
             return false
         }
         const peaks = root.uiBridge.waveformPeaksPacked
@@ -1376,9 +1381,7 @@ ToolBar {
                     // Only with peaks: it lets what is under it show, the
                     // empty line too.
                     visible: root.hasWaveform
-                    peaksData: root.stopped && !root.hasWaveform
-                        ? ""
-                        : root.uiBridge.waveformPeaksPacked
+                    peaksData: root.hasWaveform ? root.uiBridge.waveformPeaksPacked : ""
                     generatedSeconds: root.uiBridge.waveformCoverageSeconds
                     waveformComplete: root.uiBridge.waveformComplete
                     positionSeconds: root.displayedPositionSeconds
