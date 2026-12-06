@@ -241,18 +241,19 @@ Item {
         padding: 0
         closePolicy: Popup.CloseOnEscape
         visible: root.viewerOpen && !root.useWholeScreenViewerMode
-        // It opens on a short fade that eases out, 1.5 short durations
-        // (the style's S-curve left it under 5 % for its first 70 ms and
-        // mixed the two views for most of 250 ms), as the spectrogram
-        // viewer does, and closes on the same fade from where it is
-        // (on the style's S-curve, Escape had no visible answer for its
-        // first 50 to 70 ms); at once with Plasma's animations off.
+        // It opens on a short fade that eases out, 0.9 short durations,
+        // as the spectrogram viewer does, and closes on the same fade from
+        // where it is; at once with Plasma's animations off. Over 1.5 short
+        // durations the queue's rows read through the cover for some 75 ms,
+        // as two views over each other; the style's S-curve left it under
+        // 5 % for its first 70 ms, and Escape had no visible answer for its
+        // first 50 to 70 ms.
         enter: Transition {
             NumberAnimation {
                 property: "opacity"
                 from: 0
                 to: 1
-                duration: Math.round(Kirigami.Units.shortDuration * 1.5)
+                duration: Math.round(Kirigami.Units.shortDuration * 0.9)
                 easing.type: Easing.OutCubic
             }
         }
@@ -260,7 +261,7 @@ Item {
             NumberAnimation {
                 property: "opacity"
                 to: 0
-                duration: Math.round(Kirigami.Units.shortDuration * 1.5)
+                duration: Math.round(Kirigami.Units.shortDuration * 0.9)
                 easing.type: Easing.OutCubic
             }
         }

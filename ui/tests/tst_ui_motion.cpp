@@ -7738,8 +7738,8 @@ void UiMotionTest::albumArtViewerFadesWithItsArt() {
 
     if (opening) {
         FrameSampler connection = sampleFade(false);
-        // Every step of the fade, on the test's time: it opens over 150 ms
-        // that ease out, which leave it between 0.2 and 0.8 for some 50 ms,
+        // Every step of the fade, on the test's time: it opens over 90 ms
+        // that ease out, which leave it between 0.2 and 0.8 for some 30 ms,
         // and a poll on real time steps over that on a slow machine. Each
         // step is drawn, as the window would draw it.
         int halfway = 0;
@@ -7781,18 +7781,31 @@ void UiMotionTest::albumArtViewerFadesWithItsArt() {
     units->setLongDuration(400);
 
     FrameSampler connection = sampleFade(true);
-    QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
-    QVERIFY(!viewer->property("albumArtViewerOpen").toBool());
-    // At once, the art is still in the viewer, which goes on showing.
-    QVERIFY2(apart(true).isEmpty(), qPrintable(apart(true)));
-    // Halfway, the art and the details are there, at the viewer's opacity.
-    QTRY_VERIFY(drawnOpacity(popupItem) > 0.2 && drawnOpacity(popupItem) < 0.8);
-    QVERIFY2(apart(true).isEmpty(), qPrintable(apart(true)));
-    QVERIFY(drawnOpacity(image) > 0.2 && drawnOpacity(column) > 0.2);
+    // Every step of the close, on the test's time, as when opening: its
+    // 90 ms fade is between 0.2 and 0.8 for some 25 ms.
+    int halfway = 0;
+    {
+        SteppedAnimationDriver driver;
+        QSignalSpy swapped(window, &QQuickWindow::frameSwapped);
+        QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
+        QVERIFY(!viewer->property("albumArtViewerOpen").toBool());
+        // At once, the art is still in the viewer, which goes on showing.
+        QVERIFY2(apart(true).isEmpty(), qPrintable(apart(true)));
+        for (int ms = 0; popupItem->isVisible(); ms += 16) {
+            QVERIFY2(ms < 2000, qPrintable(QString::number(drawnOpacity(popupItem))));
+            static_cast<void>(driver.step(16));
+            window->update();
+            QVERIFY(swapped.wait(2000));
+            QVERIFY2(apart(true).isEmpty(), qPrintable(apart(true)));
+            // Halfway, the art and the details are there, at the viewer's opacity.
+            const double shown = drawnOpacity(popupItem);
+            halfway += shown > 0.2 && shown < 0.8 && drawnOpacity(image) > 0.2 && drawnOpacity(column) > 0.2;
+        }
+    }
     // Faded out, the art leaves the viewer.
-    QTRY_VERIFY(!popupItem->isVisible());
     connection.stop();
     QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    QVERIFY(halfway > 0);
     QVERIFY2(fadingFrames >= 3, qPrintable(QString::number(fadingFrames)));
     QTRY_VERIFY(surface->parentItem() == mainHost);
     QVERIFY(!surface->isVisible());
@@ -8103,10 +8116,11 @@ void UiMotionTest::windowedViewersOpenOnAShortEasedFade_data() {
     QTest::newRow("visualization") << false;
 }
 
-// A windowed viewer opens on a fade of 1.5 short durations that eases out,
-// 150 ms at the default speed: the style's S-curve left it under 5 % for
-// its first 70 ms and mixed the two views for most of 250 ms. At once with
-// Plasma's animations off.
+// A windowed viewer opens on a fade of 0.9 short durations that eases out,
+// 90 ms at the default speed: the style's S-curve left it under 5 % for its
+// first 70 ms and mixed the two views for most of 250 ms, and over 1.5
+// short durations the window still read through the media, as a second
+// view, for some 75 ms. At once with Plasma's animations off.
 void UiMotionTest::windowedViewersOpenOnAShortEasedFade() {
     QFETCH(bool, art);
     Covers covers;
@@ -8124,7 +8138,7 @@ void UiMotionTest::windowedViewersOpenOnAShortEasedFade() {
               covers.first);
     const char *open = art ? "openAlbumArtViewer" : "openSpectrogramViewer";
     const char *close = art ? "closeAlbumArtViewer" : "closeSpectrogramViewer";
-    constexpr int duration = 150;
+    constexpr int duration = 90;
     const QEasingCurve curve(QEasingCurve::OutCubic);
     {
         SteppedAnimationDriver driver;
@@ -8172,8 +8186,8 @@ void UiMotionTest::windowedViewersCloseOnAShortEasedFade_data() {
     QTest::newRow("visualization") << false;
 }
 
-// A windowed viewer closes on the fade it opens on, 1.5 short durations
-// that ease out, 150 ms at the default speed, from the first frame after
+// A windowed viewer closes on the fade it opens on, 0.9 short durations
+// that ease out, 90 ms at the default speed, from the first frame after
 // Escape: on the style's S-curve it was still at 95 % 50 ms in, so Escape
 // had no visible answer for its first 50 to 70 ms. At once with Plasma's
 // animations off. The visualization goes back to the pane after it.
@@ -8196,7 +8210,7 @@ void UiMotionTest::windowedViewersCloseOnAShortEasedFade() {
               covers.first);
     const char *open = art ? "openAlbumArtViewer" : "openSpectrogramViewer";
     const char *isOpen = art ? "albumArtViewerOpen" : "spectrogramViewerOpen";
-    constexpr int duration = 150;
+    constexpr int duration = 90;
     const QEasingCurve curve(QEasingCurve::OutCubic);
     QVERIFY(QMetaObject::invokeMethod(viewer, open));
     QTRY_VERIFY(popup->property("opened").toBool());
@@ -8453,7 +8467,7 @@ void UiMotionTest::windowedViewerClosesOverItsLastFrame() {
     feedFirstColumns(lanes, '\x80');
     QTRY_VERIFY(!spectrogram->property("awaitingData").toBool());
 
-    // The exit is 1.5 short durations; the open's fade too.
+    // The exit is 0.9 short durations; the open's fade too.
     const int shortDuration = units->shortDuration();
     QQuickItem *popupItem = nullptr;
     QQuickItem *host = nullptr;
@@ -8740,7 +8754,7 @@ void UiMotionTest::windowedViewerGivesThePlotBackOnEveryClose() {
     } else {
         const bool opening = how == QLatin1String("escapeOpening");
         if (opening) {
-            // The fade in, 1.5 short durations: held at its start.
+            // The fade in, 0.9 short durations: held at its start.
             units->setShortDuration(600000);
         }
         openInWindow(!opening);
@@ -8750,7 +8764,7 @@ void UiMotionTest::windowedViewerGivesThePlotBackOnEveryClose() {
         if (opening) {
             QVERIFY(drawnOpacity(popupItemOf(popup)) < 1.0);
         }
-        // The exit: 1.5 short durations.
+        // The exit: 0.9 short durations.
         units->setShortDuration(exitDuration);
         if (how == QLatin1String("close")) {
             clickClose();

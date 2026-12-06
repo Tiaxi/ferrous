@@ -10590,11 +10590,12 @@ void UiMainWindowTest::firstRunsButtonIsThePrimaryOne() {
 }
 
 // The viewers in the main window open on a shorter fade than the controls
-// style's popup transition, one that eases out, 1.5 short durations (the
-// style's S-curve left them under 5 % for their first 70 ms), and close on
-// the same fade (on the style's, Escape had no visible answer for its first
-// 50 to 70 ms); both instant with animations off. They show at once rather
-// than after a delay.
+// style's popup transition, one that eases out, 0.9 short durations (the
+// style's S-curve left them under 5 % for their first 70 ms, and over 1.5
+// short durations the window read through the media as a second view), and
+// close on the same fade (on the style's, Escape had no visible answer for
+// its first 50 to 70 ms); both instant with animations off. They show at
+// once rather than after a delay.
 void UiMainWindowTest::viewersInTheWindowFadeAsTheStylesPopupsDo() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -10666,7 +10667,7 @@ void UiMainWindowTest::viewersInTheWindowFadeAsTheStylesPopupsDo() {
             QVERIFY(fade != nullptr);
         }
         const int fadeLength = fade->property("duration").toInt();
-        QCOMPARE(fadeLength, qRound(shortDuration * 1.5));
+        QCOMPARE(fadeLength, qRound(shortDuration * 0.9));
         QVERIFY2(fadeLength < enterDuration || enterDuration == 0, popupName);
         QCOMPARE(fade->property("easing").value<QEasingCurve>().type(), QEasingCurve::OutCubic);
         // It closes on the same short fade from where it is, not the
