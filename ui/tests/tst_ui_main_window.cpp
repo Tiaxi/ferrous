@@ -795,19 +795,17 @@ QString detailsColourProblem(QQuickWindow *window, QQuickItem *details) {
 // Why the details line of playTrack()'s track, of `genre`, is cut off, or
 // "": where it has no room for all of its details it leaves out what
 // matters least rather than be cut off (not "Classical · Track 2 o…"): the
-// word "Track" after the genre, then the genre, keeping the album position,
-// then the album's track total, then the year; the tooltip has the whole,
-// as it has every line's that is cut off (`lines`). Under the wide
-// cover the details have the year; the narrow lines have it with the
-// album, and their details are in the wide layout's words, "Genre · Track
-// n of m", "Track" going only where the line has no room for it. The panel
-// measures them with tabular figures, every digit as wide as the widest.
+// genre, keeping the album position in the same words, then the album's
+// track total, then the year; the tooltip has the whole, as it has every
+// line's that is cut off (`lines`). Under the wide cover the details have
+// the year; the narrow lines have it with the album, and their details are
+// in the wide layout's words, "Genre · Track n of m". The panel measures
+// them with tabular figures, every digit as wide as the widest.
 QString detailsCutProblem(QQuickItem *panel, QQuickItem *details, bool wide, const QString &genre,
                           const QList<QQuickItem *> &lines) {
     const QString year = wide ? QStringLiteral("2005 · ") : QString();
     const QString whole = year + genre + QStringLiteral(" · Track 2 of 8");
-    QStringList candidates{whole, year + genre + QStringLiteral(" · 2 of 8"),
-                           year + QStringLiteral("Track 2 of 8"), year + QStringLiteral("Track 2"),
+    QStringList candidates{whole, year + QStringLiteral("Track 2 of 8"), year + QStringLiteral("Track 2"),
                            QStringLiteral("Track 2")};
     candidates.removeDuplicates();
     const QString wholeText = panel->property(wide ? "detailsText" : "narrowDetailsText").toString();
@@ -4299,15 +4297,15 @@ void UiMainWindowTest::nowPlayingTitleIsOneSizePerLayout() {
 // within a word is elided as Text elides it, "Long Track T…".
 // The narrow details keep the track's place on its album before they drop
 // its total ("Classical · Track 1" lost it in the narrow sidebar, with the
-// room for "Classical · 1 of 4"): the whole, then "Genre · n of m", then
-// "Track n of m", then "Track n", each where the one before does not fit;
-// "n of m" only after a genre and with a total. The narrow and compact
+// room for "Classical · 1 of 4"): the whole, then "Track n of m", then
+// "Track n", each where the one before does not fit. The narrow and compact
 // layouts' whole is the wide layout's wording, "Genre · Track n of m" (as
 // "Jazz · 1 of 8" on every track, the narrow window worded the wide one's
 // facts another way, and "1 of 8" alone was not plainly the track's place
-// on its album), "Track" going only as the first step of elision. In the
-// narrow sidebar, without a cover, the line shows the longest of them that
-// fits.
+// on its album), and the genre gives way before the word "Track" does, so
+// the place reads one way on every track (dropping "Track" first put
+// "Classical · 1 of 4" beside "Jazz · Track 1 of 8"). In the narrow
+// sidebar, without a cover, the line shows the longest of them that fits.
 void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
@@ -4341,8 +4339,8 @@ void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
                                                       Q_ARG(QVariant, width));
         return called ? result.toString() : QStringLiteral("(no call)");
     };
-    const QStringList candidates{QStringLiteral("Classical · Track 2 of 8"), QStringLiteral("Classical · 2 of 8"),
-                                 QStringLiteral("Track 2 of 8"), QStringLiteral("Track 2")};
+    const QStringList candidates{QStringLiteral("Classical · Track 2 of 8"), QStringLiteral("Track 2 of 8"),
+                                 QStringLiteral("Track 2")};
     for (qsizetype index = 0; index < candidates.size(); ++index) {
         const double width = tabular(candidates.at(index));
         QCOMPARE(fitting(width), candidates.at(index));
@@ -4370,8 +4368,8 @@ void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
     QVERIFY(!panel->property("textTruncated").toBool());
 
     // In the narrow sidebar, a genre whose line with "Track" would not fit,
-    // but does without: "Track" goes first, the album position kept, and
-    // the tooltip has the whole.
+    // but does without: the genre goes, "Track" and the album position
+    // stay, never "Genre · 2 of 8", and the tooltip has the whole.
     const double width = details->width();
     QString genre;
     for (const QString &each : {QStringLiteral("Ambient"), QStringLiteral("Classical"), QStringLiteral("Chamber Music"),
@@ -4386,7 +4384,7 @@ void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
     bridge->setProperty("currentTrackGenre", genre);
     QTRY_COMPARE(panel->property("narrowDetailsText").toString(), genre + QStringLiteral(" · Track 2 of 8"));
     QVERIFY(settled(panel));
-    QCOMPARE(details->property("text").toString(), genre + QStringLiteral(" · 2 of 8"));
+    QCOMPARE(details->property("text").toString(), QStringLiteral("Track 2 of 8"));
     QVERIFY(!details->property("elided").toBool());
     QVERIFY(panel->property("textTruncated").toBool());
 }
