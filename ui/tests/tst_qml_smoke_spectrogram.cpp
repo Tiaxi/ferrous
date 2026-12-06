@@ -143,6 +143,7 @@ Item {
     // A plot's view, for the layer's playheadPlot.
     QtObject {
         objectName: "testPlot"
+        property int displayMode: 1
         property real visibleStartSeconds: 0
         property real visibleEndSeconds: 10
     }
@@ -2400,6 +2401,18 @@ void SpectrogramSmokeTest::laneHeadsDimWhileThePlayheadCrossesThem() {
     QTRY_COMPARE(opacities(), dimmed);
     // Past the plot's half, where the centred view holds it: whole.
     playheadAt(plotWidth / 2);
+    QTRY_COMPARE(opacities(), whole);
+    // A view away from the position, or the rolling spectrogram, draws no
+    // playhead: none dims the heads.
+    playheadAt(chip.center().x());
+    QTRY_COMPARE(opacities(), dimmed);
+    QVERIFY(plot->setProperty("visibleStartSeconds", 1.0));
+    QVERIFY(std::isnan(layer->property("playheadX").toReal()));
+    QTRY_COMPARE(opacities(), whole);
+    QVERIFY(plot->setProperty("visibleStartSeconds", 0.0));
+    QTRY_COMPARE(opacities(), dimmed);
+    QVERIFY(plot->setProperty("displayMode", 0));
+    QVERIFY(std::isnan(layer->property("playheadX").toReal()));
     QTRY_COMPARE(opacities(), whole);
 }
 

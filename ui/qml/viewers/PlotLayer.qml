@@ -68,16 +68,18 @@ Item {
     // visibleEndSeconds give the part of the track it shows, or null; and
     // the playing position, in seconds. Where the playhead is drawn across
     // the plot, `playheadX`, NaN where none shows on it: the lane heads
-    // dim while it crosses them (PlotLaneHead's playheadX).
+    // dim while it crosses them (PlotLaneHead's playheadX). The rolling
+    // spectrogram (its displayMode 0) draws none, nor does a plot whose
+    // view is away from the position.
     property QtObject playheadPlot: null
     property real playheadSeconds: NaN
     readonly property real playheadX: {
         const plot = root.playheadPlot
-        if (plot === null || !root.trackLoaded || !isFinite(root.playheadSeconds))
+        if (plot === null || plot.displayMode === 0 || !root.trackLoaded || !isFinite(root.playheadSeconds))
             return NaN
         const start = plot.visibleStartSeconds
         const end = plot.visibleEndSeconds
-        if (!(end > start))
+        if (!(end > start) || root.playheadSeconds < start || root.playheadSeconds > end)
             return NaN
         return (root.playheadSeconds - start) / (end - start) * root.plotWidth
     }
