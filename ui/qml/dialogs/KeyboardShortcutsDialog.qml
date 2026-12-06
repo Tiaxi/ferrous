@@ -897,12 +897,14 @@ Components.DialogWindow {
                 }
             }
 
-            // Custom, the shortcut and the alternate, one key combination
+            // Custom and its key, then the alternate, one key combination
             // each, in one grid: a row's texts share the middle of its key
-            // button, and so one baseline.
+            // button, and so one baseline. The choice names the first key
+            // button, as in KDE's shortcut editors (a "Shortcut:" label
+            // between them read as a second name for it).
             GridLayout {
                 Layout.fillWidth: false
-                columns: 3
+                columns: 2
                 columnSpacing: Kirigami.Units.largeSpacing
                 rowSpacing: Kirigami.Units.smallSpacing
 
@@ -910,22 +912,19 @@ Components.DialogWindow {
                     id: customRadio
                     objectName: "keyboardShortcutsCustomRadio"
                     autoExclusive: false
+                    // Its column's width, so it ends where Alternate: under
+                    // it does, whichever is longer.
+                    Layout.fillWidth: true
                     // Whole pixels above and below its caption, as the label
                     // beside it has: a fraction set its baseline 1 px lower.
-                    Layout.preferredHeight: shortcutLabel.implicitHeight
-                        + 2 * Math.ceil((customRadio.implicitHeight - shortcutLabel.implicitHeight) / 2)
+                    Layout.preferredHeight: alternateLabel.implicitHeight
+                        + 2 * Math.ceil((customRadio.implicitHeight - alternateLabel.implicitHeight) / 2)
                     checked: !root.currentAtDefaults || root.customChosen
                     text: I18n.i18nc("@option:radio", "Custom:")
                     onClicked: {
                         root.chooseCustom()
                         checked = Qt.binding(function() { return !root.currentAtDefaults || root.customChosen })
                     }
-                }
-                Label {
-                    id: shortcutLabel
-                    textFormat: Text.PlainText
-                    text: I18n.i18nc("@label:chooser", "Shortcut:")
-                    Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                 }
                 KQuickControls.KeySequenceItem {
                     id: shortcutEditor
@@ -937,8 +936,9 @@ Components.DialogWindow {
                     onKeySequenceModified: root.takeKey(0, shortcutEditor)
                 }
                 Label {
+                    id: alternateLabel
                     Layout.row: 1
-                    Layout.column: 1
+                    Layout.column: 0
                     textFormat: Text.PlainText
                     text: I18n.i18nc("@label:chooser", "Alternate:")
                     Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
