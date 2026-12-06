@@ -708,25 +708,17 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
             // The lit rungs read on the trough they are on, at 3:1 or more.
             QVERIFY2(contrastRatio(colorOf(plot, "meterFill"), plotTrough) >= 3.0,
                      qPrintable(describeContrast(QStringLiteral("rungs"), colorOf(plot, "meterFill"), plotTrough)));
-            // The meter's keyline, its own edge beside the plot's seam: 3:1
-            // on the trough, a step under the marks, so the column reads as
-            // an instrument beside the plot rather than its continuation
-            // (H27: the waveform's tips and the kHz ticks ran into it).
-            // In a light theme the waveform's meter has none: there, in
-            // the waveform's blue down the window's edge beside the plot's
-            // grey seam, it read as a scrollbar's groove continued down
-            // the window, and the trough's step off the view sets the
-            // column apart; its column is the view, as above and below the
-            // trough.
+            // The 1 px of the meter's column beside the plot's seam is the
+            // plot's floor, in every mode and theme: no line of its own. A
+            // keyline 3:1 on the trough, some 5:1 on the floor, stood beside
+            // the seam as a double-ruled wire, louder than any seam of the
+            // window; in a light theme the waveform's had none already.
+            // The trough's step off the floor sets the column apart.
             const QColor keyline = colorOf(plot, "meterKeyline");
             QCOMPARE(keyline.alphaF(), 1.0f);
-            if (plot == waveform && !dark) {
-                QVERIFY2(sameColor(keyline, view), qPrintable(keyline.name()));
-            } else {
-                const double edge = contrastRatio(keyline, plotTrough);
-                QVERIFY2(edge >= 3.0 && edge < 3.4 && edge < marks,
-                         qPrintable(describeContrast(QStringLiteral("keyline"), keyline, plotTrough)));
-            }
+            QVERIFY2(sameColor(keyline, colorOf(plot, "plotBg")), qPrintable(keyline.name()));
+            QVERIFY2(contrastRatio(plotTrough, keyline) >= 1.15,
+                     qPrintable(describeContrast(QStringLiteral("trough on the floor"), plotTrough, keyline)));
             // The peak tick: the bar's own mark, in the rungs' hue at 8:1 on
             // the trough, twice the reference ticks' contrast, so the two
             // no longer read as one set of small marks (in near white, or the
@@ -742,10 +734,6 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
                      qPrintable(peak.name() + QStringLiteral(" vs the rungs' ") + rungs.name()
                                 + QStringLiteral(" and the ticks' ") + tick.name()));
         }
-        // On the waveform, in the waveform's hue, as its rungs are, not the
-        // queue scrollbar's grey; on the spectrogram, white as its marks.
-        QVERIFY2(!dark || std::abs(colorOf(waveform, "meterKeyline").hslHue() - wave.hslHue()) <= 6,
-                 qPrintable(colorOf(waveform, "meterKeyline").name() + QStringLiteral(" vs ") + wave.name()));
         QVERIFY(sameColor(colorOf(media, "meterKeyline"), colorOf(spectrogram, "meterKeyline")));
         QVERIFY2(contrastRatio(colorOf(waveform, "meterFill"), trough) >= rungRatio,
                  qPrintable(describeContrast(QStringLiteral("rungs on the trough"), colorOf(waveform, "meterFill"), trough)));

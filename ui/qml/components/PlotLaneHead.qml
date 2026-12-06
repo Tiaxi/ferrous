@@ -4,6 +4,7 @@ import QtQuick 2.15
 import org.kde.kirigami 2.20 as Kirigami
 import FerrousUi 1.0
 import "." as Components
+import "../logic/ChannelLabels.js" as ChannelLabels
 
 // A lane's head: one plate, as the mode switch's and as tall, with the
 // lane's label in a cell of its own, a 1 px divider, and Mute and Solo (a
@@ -38,12 +39,21 @@ import "." as Components
 // at 35 %, every lane's letter fell to 2.76:1 at each track's start. A head
 // that says something the listener did keeps its fill whole: a checked Mute
 // or Solo, and a head the pointer or the keyboard is at.
+// While the playhead crosses the label's letters themselves, they stand on
+// a backing of their own, the plate's colour, opaque, a little larger than
+// they are (PlotPlate's glyphBacked): through the thinned plate the line
+// ran through the channel's letter, as through the R of a quiet lane, and
+// joined its strokes. The playhead still reads through the plate over and
+// under the letters.
 Item {
     id: root
 
     required property var plotColors
     required property var uiPalette
     required property string label
+    // The channel by name, for what Mute and Solo say and are called: "Mute
+    // Left", not "Mute L", which a screen reader spelled out.
+    readonly property string channelName: ChannelLabels.name(root.label)
     required property int channelIndex
     property bool muted: false
     property bool soloed: false
@@ -100,6 +110,17 @@ Item {
         const left = root.x + (plateShows ? 0 : root.labelX)
         const right = plateShows ? root.x + root.plateWidth : left + root.labelWidth
         return root.playheadX >= left - root.crossingMargin && root.playheadX <= right + root.crossingMargin
+    }
+    // Whether the playhead crosses the label's letters, or comes within
+    // crossingMargin of their backing (PlotPlate's glyphBackingRect), which
+    // is at the same x at rest and on the plate: at once, with no fade, as
+    // the playhead is there within a frame or two of the margin.
+    readonly property bool glyphCrossed: {
+        if (!isFinite(root.playheadX) || !root.visible)
+            return false
+        const left = root.x + labelPlate.x + labelPlate.glyphBackingRect.x
+        return root.playheadX >= left - root.crossingMargin
+            && root.playheadX <= left + labelPlate.glyphBackingRect.width + root.crossingMargin
     }
     readonly property bool keepsWhole: root.muted || root.soloed || root.laneHovered
         || root.plateHovered || root.focusInside
@@ -272,6 +293,7 @@ Item {
         height: Math.min(implicitHeight, root.laneRoom - 2)
         // On the head's backing, with no fill or edge of its own.
         bare: true
+        glyphBacked: root.glyphCrossed
     }
 
     Components.PlotPlate {
@@ -311,6 +333,7 @@ Item {
         Components.PlotToolButton {
             id: muteButton
             plate: buttons
+            quietAtRest: true
             objectName: "plotLaneMuteButton"
             plotColors: root.plotColors
             uiPalette: root.uiPalette
@@ -318,11 +341,11 @@ Item {
             implicitHeight: root.buttonSize
             glyphPointSize: root.glyphPointSize
             glyphText: I18n.i18nc("@action:button one-letter abbreviation of mute", "M")
-            text: I18n.i18nc("@action:button %1 is a channel", "Mute %1", root.label)
+            text: I18n.i18nc("@action:button %1 is a channel", "Mute %1", root.channelName)
             toolTipBounds: root.toolTipBounds
             // Checked, the tooltip says what a press does now.
             toolTipText: root.muted
-                ? I18n.i18nc("@info:tooltip %1 is a channel", "Unmute %1", root.label) : text
+                ? I18n.i18nc("@info:tooltip %1 is a channel", "Unmute %1", root.channelName) : text
             // Checkable, so that assistive technology hears it is a toggle
             // and whether it is on (the accessible state's checkable alone,
             // set over a button that is not, was lost).
@@ -338,6 +361,7 @@ Item {
         Components.PlotToolButton {
             id: soloButton
             plate: buttons
+            quietAtRest: true
             objectName: "plotLaneSoloButton"
             plotColors: root.plotColors
             uiPalette: root.uiPalette
@@ -345,10 +369,10 @@ Item {
             implicitHeight: root.buttonSize
             glyphPointSize: root.glyphPointSize
             glyphText: I18n.i18nc("@action:button one-letter abbreviation of solo", "S")
-            text: I18n.i18nc("@action:button %1 is a channel", "Solo %1", root.label)
+            text: I18n.i18nc("@action:button %1 is a channel", "Solo %1", root.channelName)
             toolTipBounds: root.toolTipBounds
             toolTipText: root.soloed
-                ? I18n.i18nc("@info:tooltip %1 is a channel", "Unsolo %1", root.label) : text
+                ? I18n.i18nc("@info:tooltip %1 is a channel", "Unsolo %1", root.channelName) : text
             // Checkable, so that assistive technology hears it is a toggle
             // and whether it is on (the accessible state's checkable alone,
             // set over a button that is not, was lost).

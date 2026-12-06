@@ -386,6 +386,9 @@ void AccessibilityTest::albumArtSaysWhatItsFocusStopDoes() {
     QVERIFY(iface != nullptr);
     QCOMPARE(iface->role(), QAccessible::ButtonMenu);
     QCOMPARE(iface->text(QAccessible::Name), QStringLiteral("No album art"));
+    // With the album, once the track has one: whose art it is.
+    QVERIFY(bridge->setProperty("currentTrackAlbum", QStringLiteral(" Low Tide ")));
+    QTRY_COMPARE(iface->text(QAccessible::Name), QStringLiteral("No album art for Low Tide"));
     QCOMPARE(iface->text(QAccessible::Description),
              QStringLiteral("Opens a menu of album art actions. Press Menu or Shift+F10 to open it."));
     QVERIFY(iface->state().focusable);
@@ -423,7 +426,23 @@ void AccessibilityTest::albumArtSaysWhatItsFocusStopDoes() {
     QVERIFY(cover.save(coverPath));
     QVERIFY(bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(coverPath).toString()));
     QTRY_COMPARE(iface->role(), QAccessible::Button);
-    QCOMPARE(iface->text(QAccessible::Name), QStringLiteral("Album art"));
+    QCOMPARE(iface->text(QAccessible::Name), QStringLiteral("Album art of Low Tide"));
+    QVERIFY(bridge->setProperty("currentTrackAlbum", QString()));
+    QTRY_COMPARE(iface->text(QAccessible::Name), QStringLiteral("Album art"));
+    QVERIFY(bridge->setProperty("currentTrackAlbum", QStringLiteral("Low Tide")));
+    QTRY_COMPARE(iface->text(QAccessible::Name), QStringLiteral("Album art of Low Tide"));
+    // Through a track change the bridge keeps the cover of the track before
+    // under the next one's text: the name leaves the next album out, which
+    // the picture is not of, until the cover is the track's own.
+    QVERIFY(bridge->setProperty("currentTrackCoverTrackPath", QStringLiteral("/fixture/track.flac")));
+    QVERIFY(bridge->setProperty("currentTrackTextPath", QStringLiteral("/fixture/next.flac")));
+    QVERIFY(bridge->setProperty("currentTrackAlbum", QStringLiteral("High Water")));
+    QTRY_COMPARE(iface->text(QAccessible::Name), QStringLiteral("Album art"));
+    QVERIFY(bridge->setProperty("currentTrackCoverTrackPath", QStringLiteral("/fixture/next.flac")));
+    QTRY_COMPARE(iface->text(QAccessible::Name), QStringLiteral("Album art of High Water"));
+    QVERIFY(bridge->setProperty("currentTrackTextPath", QStringLiteral("/fixture/track.flac")));
+    QVERIFY(bridge->setProperty("currentTrackCoverTrackPath", QStringLiteral("/fixture/track.flac")));
+    QVERIFY(bridge->setProperty("currentTrackAlbum", QStringLiteral("Low Tide")));
     QCOMPARE(iface->text(QAccessible::Description),
              QStringLiteral("Opens the album art viewer. Press Menu or Shift+F10 for more actions."));
     actions = iface->actionInterface();
@@ -483,8 +502,8 @@ void AccessibilityTest::plotLayerShowsThePaneStatesAndTheMeter() {
 }
 
 // The lanes' Mute and Solo, from the keyboard and to assistive technology.
-// Before playback, as the Tab order reaches them from the mode switch,
-// which hides once playback has run a while.
+// Before playback, with the mode switch shown, which the Tab order reaches
+// after them and which hides once playback has run a while.
 void AccessibilityTest::laneButtonsAreTogglesTheKeyboardReaches() {
     MainWindowFixture main;
     QVERIFY2(main.window != nullptr, "Main.qml failed to show");
@@ -5120,13 +5139,17 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
         QVERIFY(plate->isVisible());
         QCOMPARE(plate->opacity(), 0.0);
     }
-    QCOMPARE(accessibleText(mutes[0], QAccessible::Name), QStringLiteral("Mute L"));
-    QCOMPARE(accessibleText(solos[1], QAccessible::Name), QStringLiteral("Solo R"));
+    // Named by the channel in full, which a screen reader says ("Mute L"
+    // it spelled), and so is the tooltip, the tool button's text.
+    QCOMPARE(accessibleText(mutes[0], QAccessible::Name), QStringLiteral("Mute Left"));
+    QCOMPARE(accessibleText(solos[1], QAccessible::Name), QStringLiteral("Solo Right"));
     QCOMPARE(accessibleRole(mutes[0]), QAccessible::CheckBox);
-    // The tool button's text is its tooltip.
-    QCOMPARE(solos[0]->property("text").toString(), QStringLiteral("Solo L"));
-    // After the mode switch, its one stop the chosen mode's button, each
-    // lane's Mute and Solo, in order.
+    QCOMPARE(solos[0]->property("text").toString(), QStringLiteral("Solo Left"));
+    QCOMPARE(mutes[1]->property("toolTipText").toString(), QStringLiteral("Mute Right"));
+    // Each lane's Mute and Solo, down the lanes, and then the mode switch,
+    // its one stop the chosen mode's button: from the plot's left to the
+    // corner at its right (the switch came first, so Tab went from the far
+    // right to the first lane's Mute at the far left).
     QQuickItem *chosenModeButton = nullptr;
     for (int mode = 0; mode < 2; ++mode) {
         QQuickItem *button = visibleItemNamed(window, QStringLiteral("visualizationModeButton%1").arg(mode));
@@ -5135,9 +5158,8 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
         }
     }
     QVERIFY(chosenModeButton != nullptr);
-    QVERIFY(tabTo(window, chosenModeButton));
-    QTest::keyClick(window, Qt::Key_Tab);
-    QTRY_VERIFY(mutes[0]->hasActiveFocus());
+    QVERIFY(tabTo(window, mutes[0]));
+    QVERIFY2(!chosenModeButton->hasActiveFocus(), "the mode switch had the focus before the lanes");
     // Focus in the lane shows its buttons, and only its.
     QTRY_COMPARE(plates[0]->opacity(), 1.0);
     QCOMPARE(plates[1]->opacity(), 0.0);
@@ -5148,11 +5170,58 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
     QTRY_VERIFY(mutes[1]->hasActiveFocus());
     QTRY_COMPARE(plates[0]->opacity(), 0.0);
     QTRY_COMPARE(plates[1]->opacity(), 1.0);
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(solos[1]->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY2(chosenModeButton->hasActiveFocus(),
+                 qPrintable(QStringLiteral("Tab went to %1")
+                                .arg(window->activeFocusItem() != nullptr ? window->activeFocusItem()->objectName()
+                                                                          : QStringLiteral("nothing"))));
+    QTRY_COMPARE(plates[1]->opacity(), 0.0);
+    // And back the same way.
+    QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+    QTRY_VERIFY(solos[1]->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(chosenModeButton->hasActiveFocus());
+    QTRY_COMPARE(plates[1]->opacity(), 0.0);
+    // Zoomed in, the zoom's Reset, left of the switch, is the stop between
+    // the last lane and the switch.
+    QVERIFY(layer->setProperty("zoomLevel", 2.0));
+    QQuickItem *reset = nullptr;
+    QTRY_VERIFY((reset = visibleItemNamed(window, QStringLiteral("plotZoomResetButton"))) != nullptr);
+    QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+    QTRY_VERIFY(reset->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+    QTRY_VERIFY(solos[1]->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(reset->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(chosenModeButton->hasActiveFocus());
+    QVERIFY(layer->setProperty("zoomLevel", 1.0));
     // The pointer on a lane shows its buttons too.
     QVERIFY(layer->setProperty("hoveredLane", 0));
     QTRY_COMPARE(plates[0]->opacity(), 1.0);
     QVERIFY(layer->setProperty("hoveredLane", -1));
     QTRY_COMPARE(plates[0]->opacity(), 0.0);
+    // Past stereo, a channel's position by name too, and a label with no
+    // name, as a number or a position past 7.1, as it is.
+    const QList<QPair<QString, QString>> names{
+        {QStringLiteral("M"), QStringLiteral("Mono")},
+        {QStringLiteral("C"), QStringLiteral("Center")},
+        {QStringLiteral("LFE"), QStringLiteral("Low-Frequency Effects")},
+        {QStringLiteral("RL"), QStringLiteral("Rear Left")},
+        {QStringLiteral("SR"), QStringLiteral("Side Right")},
+        {QStringLiteral("FLC"), QStringLiteral("Front Left of Center")},
+        {QStringLiteral("3"), QStringLiteral("3")},
+        {QStringLiteral("TFL"), QStringLiteral("TFL")},
+    };
+    for (const auto &[label, name] : names) {
+        QVERIFY(layer->setProperty("laneLabels", QVariantList{label, QStringLiteral("R")}));
+        QTRY_COMPARE(accessibleText(mutes[0], QAccessible::Name), QStringLiteral("Mute %1").arg(name));
+        QCOMPARE(accessibleText(solos[0], QAccessible::Name), QStringLiteral("Solo %1").arg(name));
+    }
+    QVERIFY(showStereoLanes(layer));
+    QTRY_COMPARE(accessibleText(mutes[0], QAccessible::Name), QStringLiteral("Mute Left"));
     // With the buttons set never to show, they are no Tab stops either.
     QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
     QVERIFY(bridge->setProperty("channelButtonsVisibility", 0));

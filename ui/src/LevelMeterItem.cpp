@@ -737,10 +737,12 @@ QSGNode *LevelMeterItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
     for (int lane = 0; lane < m_laneCount; ++lane) {
         const auto [top, bottom] = laneRows(lane, m_laneCount, height());
         next(QRectF(kKeylineLeft, top, std::max(0.0, width() - kKeylineLeft), bottom - top), m_backgroundColor);
-        // The meter's own edge, the lane's height, beside the seam.
-        const QRectF keyline(kKeylineLeft, top, kKeylineWidth, bottom - top);
         const double meterTop = top + kInset;
         const double meterBottom = std::max(meterTop, bottom - kInset);
+        // The column beside the seam, the trough's height: an edge in a
+        // colour of its own never runs past the trough into the lanes'
+        // seams (the lane's height, it stood 3 px proud of each trough).
+        const QRectF keyline(kKeylineLeft, meterTop, kKeylineWidth, meterBottom - meterTop);
         next(track(meterTop, meterBottom - meterTop), m_troughColor);
         const Painted &shown = m_painted[static_cast<std::size_t>(lane)];
         const double scaleTop = meterTop + kLampHeight + 1.0;
