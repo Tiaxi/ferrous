@@ -719,10 +719,12 @@ Item {
     }
     readonly property string shownDetailsText: root._fittingDetails(
         root.yearText, root.lineSeparators.details, Math.max(0, root.width - 2 * root.textInset))
-    // None under the large-font header, where they give way to the library
-    // (see largeHeader); the tooltip has them.
-    readonly property string shownNarrowDetailsText: root.largeHeader ? ""
-        : root._fittingDetails("", root.lineSeparators.narrowDetails, narrowColumn.width)
+    // Under the large-font header, on the whole width, where the sidebar
+    // has the height for them (headerDetails); where it has not, none: they
+    // give way to the library, and the tooltip has them.
+    readonly property string shownNarrowDetailsText: root.largeHeader && !root.headerDetails ? ""
+        : root._fittingDetails("", root.lineSeparators.narrowDetails,
+                               root.largeHeader ? root.footLineWidth : narrowColumn.width)
 
     // The lines the panel shows, wide and narrow.
     readonly property var trackLines: ({
@@ -1464,7 +1466,11 @@ Item {
     // it), at the panel's inset on the whole width, as under the wide and
     // the stacked covers, the artist and "Album (Year)", the album cut off
     // before its year, in textSecondary, a line each, elided,
-    // stackedLineGap apart. The details, what matters least, give way to
+    // stackedLineGap apart. The details, what matters least, are a third
+    // line under them where the sidebar has the height for it and the
+    // library's reserve (headerDetails), as in a 1000 px high window (left
+    // out there too, the card dropped the genre and the track's place with
+    // some nine library rows under it); where it has not, they give way to
     // the library and are in the lines' tooltip: with them on a third line,
     // the 1000 by 720 window at 24 pt showed four library rows. The block
     // is one height for every track (largeHeaderHeight): a line a track has
@@ -1485,8 +1491,20 @@ Item {
     readonly property int footGap: root.textInset
     readonly property int titleGapBeside: root.largeHeader ? root.besideGap : root.textInset
     readonly property real footLineWidth: Math.max(0, root.width - 2 * root.textInset)
-    readonly property real largeHeaderHeight: root.headerCoverSize + root.footGap
+    // The header with the artist's and the album's rows, and the room a
+    // row of details takes under them.
+    readonly property real headerLinesHeight: root.headerCoverSize + root.footGap
         + 2 * narrowLineProbe.implicitHeight + root.stackedLineGap
+    readonly property real headerDetailsRoom: narrowLineProbe.implicitHeight + root.stackedLineGap
+    // Whether the header has its row of details: where the sidebar, as high
+    // as it is, keeps the library's reserve under the header with it. From
+    // the font and the sidebar's height alone, as shortHeight is, so neither
+    // a track nor the row itself switches it.
+    readonly property bool headerDetails: root.largeHeader && root.availableHeight > 0
+        && root.availableHeight - (root.headerLinesHeight + root.headerDetailsRoom + root.textInset
+                                   + root.seamHeight) >= root.libraryReserve
+    readonly property real largeHeaderHeight: root.headerLinesHeight
+        + (root.headerDetails ? root.headerDetailsRoom : 0)
     // The lines go under the cover, on the whole width, where the room
     // beside it is under narrowLineMinimum, or where, in a narrow sidebar,
     // they would run well past the cover and the large-font header has no
@@ -2500,9 +2518,13 @@ Item {
                 text: root.shownLines.narrowDetails
                 pointSize: root.uiPalette.smallPointSize
                 color: root.uiPalette.textTertiary
-                // Never under the large-font header (largeHeader), where it
-                // has no text and takes no room.
-                width: narrowColumn.width
+                // Under the large-font header, at the panel's inset, its
+                // row kept for every track, where the header has the row
+                // (headerDetails); where it has not, it has no text and
+                // takes no room.
+                x: root.largeHeader ? root.textInset - narrowColumn.x : 0
+                width: root.largeHeader ? root.footLineWidth : narrowColumn.width
+                keepsRow: root.headerDetails
 
                 HoverHandler {
                     id: detailsHover
