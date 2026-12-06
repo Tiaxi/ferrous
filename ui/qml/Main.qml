@@ -2662,7 +2662,6 @@ ApplicationWindow {
             : albumArtViewerShell.popupControlsBottom
         controlsAxisInset: albumArtViewerShell.closeAxisInset
         controlsButtonSize: albumArtViewerShell.closeButtonSize
-        controlsIconSize: albumArtViewerShell.closeIconSize
         previewActive: viewerController.albumArtPreviewActive
         previewLabel: viewerController.comparisonLabel
         previewHasCandidate: itunesArtworkDialog.previewShown && itunesArtworkDialog.previewIndex >= 0

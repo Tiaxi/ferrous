@@ -1396,10 +1396,11 @@ void AlbumArtSmokeTest::albumArtDetailsLieOverTheArt() {
     QCOMPARE(path->property("maximumLineCount").toInt(), 8);
     QTRY_COMPARE(path->property("lineCount").toInt(), 3);
     QVERIFY(!path->property("elided").toBool());
-    // Copy Path's glyph is centred on the folder's label's line, the button
-    // clear of the label's text and of the path;
-    // over the whole screen, the button and its glyph are a step larger, as
-    // the details' text is: 24 and 16 px in a window, 29 and 19 px there.
+    // Copy Path's glyph is centred on the folder's label's capitals, which
+    // are on the middle of its line within a pixel, the button clear of the
+    // label's text and of the path; over the whole screen, the button and
+    // its glyph are a step larger, as the details' text is: 24 and 16 px in
+    // a window, 29 and 19 px there.
     QQuickItem *copyGlyph = itemNamed(copy, QStringLiteral("viewerToolButtonIcon"));
     QVERIFY(copyGlyph != nullptr);
     const auto checkCopyOnTheLabelsLine = [&](qreal buttonSize, qreal glyphSize, const QString &where) {
@@ -1407,10 +1408,10 @@ void AlbumArtSmokeTest::albumArtDetailsLieOverTheArt() {
                      qPrintable(QStringLiteral("%1: %2 x %3").arg(where).arg(boxOf(copy).width()).arg(boxOf(copy).height())));
         QCOMPARE(boxOf(copyGlyph).size(), QSizeF(glyphSize, glyphSize));
         QTRY_COMPARE(path->property("lineCount").toInt(), 3);
-        const qreal labelsLine = boxOf(folderLabel).center().y();
-        QTRY_VERIFY2(qAbs(boxOf(copyGlyph).center().y() - labelsLine) <= 0.51,
+        const auto labelsLine = [&]() { return boxOf(folderLabel).center().y(); };
+        QTRY_VERIFY2(qAbs(boxOf(copyGlyph).center().y() - labelsLine()) <= 1.01,
                      qPrintable(QStringLiteral("%1: the glyph's centre at %2, the label's at %3")
-                                    .arg(where).arg(boxOf(copyGlyph).center().y()).arg(labelsLine)));
+                                    .arg(where).arg(boxOf(copyGlyph).center().y()).arg(labelsLine())));
         QVERIFY2(boxOf(folderLabel).left() + folderLabel->property("contentWidth").toReal() < boxOf(copy).left(),
                  qPrintable(where + QStringLiteral(": over the folder's label")));
         QTRY_COMPARE(boxOf(copy).right(), boxOf(folderRow).right());
@@ -6407,7 +6408,11 @@ void AlbumArtSmokeTest::albumArtCopyPathIsOnTheFoldersLineUnderClose_data() {
 // Copy Path is attached to what it copies: on the "Folder" label's line, on
 // one axis with Close above it, and the path has the column's width under
 // them, clear of the button (it floated at the path's first line's end,
-// 9 px off Close's axis).
+// 9 px off Close's axis). It has Close's size, its glyph the details' own,
+// centred on the label's capitals (over the whole screen, Close's 22 px
+// glyph, centred on the label's line, hung below its letters), and the
+// path stands 4 px under the label, a step more over the whole screen, as
+// the text is (the button had set the gap, wider over the whole screen).
 void AlbumArtSmokeTest::albumArtCopyPathIsOnTheFoldersLineUnderClose() {
     QFETCH(int, viewerMode);
     QFETCH(int, points);
@@ -6449,31 +6454,50 @@ void AlbumArtSmokeTest::albumArtCopyPathIsOnTheFoldersLineUnderClose() {
     // read as one column.
     QCOMPARE(colorOf(copy, "glyphColor"), colorOf(close, "glyphColor"));
     QCOMPARE(colorOf(copy, "glyphColor"), colorOf(ui.plot(), "plotText"));
-    // Close's size and its glyph's, the title strip's over the whole
-    // screen (its 16 px glyph beside the larger text there read as a stray
-    // mark), and Close's hover, so it reads as a button.
+    // Close's size, the title strip's over the whole screen, and Close's
+    // hover, so it reads as a button; its glyph the details' 16 px, 19 px
+    // over the whole screen at the default font, Close's in a window.
     QCOMPARE(copy->width(), close->width());
     QCOMPARE(copy->height(), close->height());
     QQuickItem *copyGlyph = itemNamed(copy, QStringLiteral("viewerToolButtonIcon"));
     QQuickItem *closeGlyph = itemNamed(close, QStringLiteral("viewerToolButtonIcon"));
     QVERIFY(copyGlyph && closeGlyph);
-    QCOMPARE(copyGlyph->width(), closeGlyph->width());
+    const qreal infoScale = viewerMode == 1 ? 1.2 : 1.0;
+    const qreal fontScale = std::max(1.0, points / 10.0);
+    const qreal detailsGlyph = std::max(std::round(16 * infoScale), std::round(std::round(16 * infoScale) * fontScale));
+    QCOMPARE(copyGlyph->width(), detailsGlyph);
+    if (viewerMode == 0) {
+        QCOMPARE(copyGlyph->width(), closeGlyph->width());
+    } else if (points == 10) {
+        QCOMPARE(copyGlyph->width(), 19.0);
+        QVERIFY(copyGlyph->width() < closeGlyph->width());
+    }
     QCOMPARE(colorOf(copy, "hoverColor"), colorOf(close, "hoverColor"));
-    // Above 22 px, with a larger font, the theme's glyphs are drawn at the
-    // button's size from the vector rather than snapped down to 22 or 32 px;
-    // at 16 and 22 px they stay on the theme's pixel grid.
+    // At any size but 16 and 22 px, such as the details' 19 px or with a
+    // larger font, the theme's glyphs are drawn at the button's size from
+    // the vector rather than snapped down to 16, 22 or 32 px (19 px drew at
+    // 16); at 16 and 22 px they stay on the theme's pixel grid.
     for (QQuickItem *glyph : {copyGlyph, closeGlyph}) {
-        const bool snapped = glyph->width() <= 22;
+        const bool snapped = glyph->width() == 16 || glyph->width() == 22;
         QCOMPARE(glyph->property("roundToIconSize").toBool(), snapped);
         if (!snapped) {
             QTRY_COMPARE(glyph->property("paintedWidth").toReal(), glyph->width());
         }
     }
-    QTRY_VERIFY2(qAbs(boxOf(copy).center().y() - boxOf(label).center().y()) <= 0.51, qPrintable(describe()));
+    // The glyph's middle on the capitals' middle, rounded up, never under it
+    // (in Noto Sans, within a pixel of the line's middle).
+    const QFont labelFont = qvariant_cast<QFont>(label->property("font"));
+    const QRectF capital = QFontMetricsF(labelFont).tightBoundingRect(QStringLiteral("H"));
+    const qreal capitalsMiddle = boxOf(label).top() + label->property("baselineOffset").toReal() + capital.top()
+        + capital.height() / 2;
+    const auto glyphMiddle = [&]() { return boxOf(copyGlyph).center().y(); };
+    QTRY_VERIFY2(glyphMiddle() <= capitalsMiddle + 0.01 && glyphMiddle() > capitalsMiddle - 1.01,
+                 qPrintable(describe() + QStringLiteral(", the capitals' middle %1").arg(capitalsMiddle)));
     QVERIFY2(boxOf(label).right() < boxOf(copy).left(), qPrintable(describe()));
     QVERIFY2(boxOf(column).contains(boxOf(copy)), qPrintable(describe()));
     QTRY_COMPARE(boxOf(path).width(), boxOf(row).width());
     QVERIFY2(boxOf(path).top() >= boxOf(copy).bottom() - 0.01, qPrintable(describe()));
+    QCOMPARE(boxOf(path).top() - boxOf(label).bottom(), std::round(4 * infoScale));
     QVERIFY(!path->property("elided").toBool());
     // Not among the viewer's controls, its tooltip is where the style puts
     // it, above it (with the default font, where the hover opens it here).

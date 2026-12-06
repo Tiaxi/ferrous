@@ -301,11 +301,12 @@ ToolButton {
             // A theme icon by name, or the app's own glyph by its URL.
             source: root.icon.name.length > 0 ? root.icon.name : root.icon.source
             // Pixel-snapped at the sizes the themes draw for small buttons,
-            // 16 and 22 px; larger, with a larger font, drawn from the
-            // vector at the button's size (snapped down to 22 or 32 px, the
-            // theme's glyphs, such as Close, stood smaller than the app's
-            // own beside them, and small in their buttons).
-            roundToIconSize: root.icon.width <= Kirigami.Units.iconSizes.smallMedium
+            // 16 and 22 px; any other size, as with a larger font, drawn from
+            // the vector at the button's size (snapped down to 16, 22 or
+            // 32 px, the theme's glyphs, such as Close, stood smaller than
+            // the app's own beside them, and small in their buttons).
+            roundToIconSize: root.icon.width === Kirigami.Units.iconSizes.small
+                || root.icon.width === Kirigami.Units.iconSizes.smallMedium
             color: root.glyphColor
             opacity: root.glyphOpacity
             isMask: true

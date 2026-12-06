@@ -121,11 +121,9 @@ Item {
     // Close is, over the details, whose Copy Path shares its axis; -1 where
     // there is none, and Copy Path ends with the details.
     property real controlsAxisInset: -1
-    // The size of that Close and of its glyph, which Copy Path takes, so the
-    // column's edge has one size of buttons: at the details' scale where
-    // there is no Close.
+    // The size of that Close, which Copy Path takes, so the column's edge has
+    // one size of buttons: at the details' scale where there is no Close.
     property int controlsButtonSize: Math.round(root.uiPalette.toolButtonSize * root.infoScale)
-    property int controlsIconSize: root.detailsIconSize
     // A preview from Replace from iTunes: what it shows, such as "iTunes
     // Artwork", and Back to Results, which closeViewer does then. With a
     // candidate, Apply iTunes Artwork calls applyPreview while
@@ -1331,27 +1329,47 @@ Item {
                             Layout.fillWidth: true
                             Layout.topMargin: root.infoRowTopMargin
                             Layout.bottomMargin: root.infoRowBottomMargin
-                            // The label and the path as close as the button, which
-                            // is taller than the label's line, lets them be.
-                            spacing: Math.max(Math.round(2 * root.infoScale),
-                                Math.ceil((copyPathButton.implicitHeight - folderHead.implicitHeight) / 2))
+                            // The label and the path 4 px apart, a step more over
+                            // the whole screen, as the text is (centred on the
+                            // label's line, the button set the gap, and over the
+                            // whole screen the path stood further from its label
+                            // than in a window); more only where the button would
+                            // reach into the path.
+                            spacing: Math.max(Math.round(Kirigami.Units.smallSpacing * root.infoScale),
+                                Math.ceil(copyPathButton.y + copyPathButton.implicitHeight
+                                          - folderHead.implicitHeight))
 
-                            // The label, and Copy Path centred on it, on one axis
+                            // The label, and Copy Path on its line, on one axis
                             // with the viewer's Close above, so that the column has
                             // one line of buttons at its edge. The button reaches
-                            // out into the column's padding there; it and its glyph
-                            // are Close's size, larger over the whole screen, where
-                            // Close is the title strip's (at 16 px beside the
-                            // larger text there, it read as a stray mark). Its glyph
-                            // is in Close's ink and it has Close's hover, so the
-                            // two read as one column of buttons (in the labels'
-                            // secondary ink, it read fainter and smaller than Close
-                            // above it).
+                            // out into the column's padding there; it is Close's
+                            // size, its target, and its glyph the details' own,
+                            // a step larger over the whole screen (Close's, the
+                            // title strip's 22 px there, stood half again as tall
+                            // as the label's letters and hung below them; at
+                            // 16 px beside the larger text, it read as a stray
+                            // mark). The glyph is centred on the label's capitals,
+                            // where the eye finds the word's middle, rather than on
+                            // its line, whose descent below the letters drew it
+                            // low. Its glyph is in Close's ink and it has Close's
+                            // hover, so the two read as one column of buttons (in
+                            // the labels' secondary ink, it read fainter and
+                            // smaller than Close above it).
                             Item {
                                 id: folderHead
                                 objectName: "albumArtFolderHead"
                                 Layout.fillWidth: true
                                 implicitHeight: Math.ceil(folderLabel.implicitHeight)
+
+                                // The label's capitals, measured on a capital H:
+                                // their middle over the line's top.
+                                TextMetrics {
+                                    id: folderCapitals
+                                    font: folderLabel.font
+                                    text: "H"
+                                }
+                                readonly property real capitalsMiddle: folderLabel.baselineOffset
+                                    + folderCapitals.tightBoundingRect.y + folderCapitals.tightBoundingRect.height / 2
 
                                 Label {
                                     id: folderLabel
@@ -1370,11 +1388,14 @@ Item {
                                     objectName: "albumArtCopyPathButton"
                                     x: root.controlsAxisInset < 0 ? folderHead.width - width
                                         : Math.round(folderHead.width + root.infoPadding - root.controlsAxisInset - width / 2)
-                                    y: Math.round((folderHead.height - height) / 2)
+                                    // The glyph's middle, where the button puts it,
+                                    // on the capitals' middle, rounded up.
+                                    y: Math.floor(folderHead.capitalsMiddle - Math.round((height - icon.height) / 2)
+                                                  - icon.height / 2)
                                     implicitWidth: root.controlsButtonSize
                                     implicitHeight: root.controlsButtonSize
-                                    icon.width: root.controlsIconSize
-                                    icon.height: root.controlsIconSize
+                                    icon.width: root.detailsIconSize
+                                    icon.height: root.detailsIconSize
                                     uiPalette: root.uiPalette
                                     plotColors: root.plot
                                     text: I18n.i18nc("@action:button", "Copy Path")
