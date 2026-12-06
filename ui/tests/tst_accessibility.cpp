@@ -739,10 +739,15 @@ void AccessibilityTest::checkScrobbleIndicatorIsNamedAndWorksByKeyboard(QQuickWi
 
 namespace {
 
-// The text of a transport button's or Mute's own tooltip.
+// The text of a transport button's or Mute's own tooltip: the action and,
+// after it, its shortcut, as "Stop | Ctrl+Shift+Space".
 QString transportToolTip(QQuickItem *button) {
     QObject *tip = button->findChild<QObject *>(QStringLiteral("transportButtonToolTip"));
-    return tip != nullptr ? tip->property("message").toString() : QString();
+    if (tip == nullptr) {
+        return {};
+    }
+    const QString shortcut = tip->property("shortcut").toString();
+    return tip->property("message").toString() + (shortcut.isEmpty() ? QString() : QStringLiteral(" | ") + shortcut);
 }
 
 } // namespace
@@ -771,9 +776,9 @@ void AccessibilityTest::checkSlidersAndIconButtonsHaveNamesAndTooltips(QQuickWin
     }
     // The tooltips name the shortcuts too.
     QCOMPARE(transportToolTip(visibleItemNamed(window, QStringLiteral("transportButton_stop"))),
-             QStringLiteral("Stop · Ctrl+Shift+Space"));
+             QStringLiteral("Stop | Ctrl+Shift+Space"));
     QCOMPARE(transportToolTip(visibleItemNamed(window, QStringLiteral("muteButton"))),
-             QStringLiteral("Mute · Ctrl+Shift+M"));
+             QStringLiteral("Mute | Ctrl+Shift+M"));
 
     // Tab reaches the buttons, and Space presses the focused one instead
     // of playing or pausing.
@@ -799,7 +804,7 @@ void AccessibilityTest::checkSlidersAndIconButtonsHaveNamesAndTooltips(QQuickWin
     QTRY_COMPARE(accessibleText(mute, QAccessible::Name), QStringLiteral("Mute"));
     QVERIFY(QMetaObject::invokeMethod(mute, "clicked"));
     QTRY_COMPARE(accessibleText(mute, QAccessible::Name), QStringLiteral("Unmute"));
-    QCOMPARE(transportToolTip(mute), QStringLiteral("Unmute · Ctrl+Shift+M"));
+    QCOMPARE(transportToolTip(mute), QStringLiteral("Unmute | Ctrl+Shift+M"));
     QVERIFY(QMetaObject::invokeMethod(mute, "clicked"));
     QTRY_COMPARE(accessibleText(mute, QAccessible::Name), QStringLiteral("Mute"));
 

@@ -141,8 +141,10 @@ ToolBar {
     // The volume slider, in the seek bar's language: its groove filled up
     // to the thumb in the played colour and the rest in the unplayed one,
     // opaque, and a solid thumb in the played colour. While muted, the
-    // filled part and the thumb at rest dim to the unplayed
-    // colour together, and the thumb stays at the volume a mute put aside.
+    // filled part dims to the unplayed colour, and the thumb at rest stays
+    // at the volume a mute put aside, outlined in the played colour around
+    // the chrome: still a handle to move (dimmed solid with the groove, it
+    // read as a slider that was off).
     readonly property color volumeFilledColor: root.seekPlayedColor
     readonly property color volumeUnfilledColor: ColorUtils.mixColor(
         root.chromeColor, root.seekPlayedColor, root.seekUnplayedOpacity)
@@ -223,13 +225,6 @@ ToolBar {
     readonly property real timeToVolumeGap: 3 * Kirigami.Units.largeSpacing
     readonly property real muteButtonToSliderGap: 2 * root.buttonFocusRingOutset
 
-    // A text of the transport's tooltips: the action and its shortcut.
-    function actionToolTip(label, shortcutText) {
-        return shortcutText.length > 0
-            ? I18n.i18nc("@info:tooltip action, shortcut", "%1 · %2", label, shortcutText)
-            : label
-    }
-
     implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
     // The row of controls: 48 px, or the buttons and 8 px above and below
     // them, or the seek bar's focus ring and 3 px above and below it, so
@@ -308,13 +303,18 @@ ToolBar {
     // the row's centre line, or, in the menu bar's row, higher where that
     // centres the box on the row, its text on the titles' line (over the
     // rings, it sat 4 px under their line at 10 pt and 2 px at 24 pt, as a
-    // row of its own).
+    // row of its own), but never nearer the window's top than
+    // laneWindowTopMargin: at 24 pt, where the box is all but the menu
+    // bar's height, centring it there left 1 px above it. laneGrowth keeps
+    // that place clear of the rings.
     readonly property real laneBottom: {
         const overTheRings = root.laneGrowth + root.rowHeight / 2 - root.laneClearance
         const onTheMenuRow = root.popupHeadroomAbove > 0
             ? root.laneGrowth - root.popupHeadroomAbove / 2 + root.laneBoxHeight / 2
             : overTheRings
-        return root.snapped(Math.min(overTheRings, onTheMenuRow))
+        const belowWindowTop = Math.ceil((root.laneWindowTopMargin + root.laneBoxHeight
+            - root.popupHeadroomAbove) * root.windowDevicePixelRatio) / root.windowDevicePixelRatio
+        return Math.max(belowWindowTop, root.snapped(Math.min(overTheRings, onTheMenuRow)))
     }
     // The y of `rowItem`, an item of the row or of a group in it, in the
     // transport's coordinates.
@@ -515,6 +515,14 @@ ToolBar {
     // The text of a box: the tooltip's, at least 4.5:1 on the fill, which
     // the lift brings nearer to it.
     readonly property color laneBoxText: root.uiPalette.readableOn(root.toolTipText, [root.laneBoxFill], 4.5)
+    // A shortcut after its action in a band tooltip: the tooltip's
+    // secondary text, mixed as the window's is, at least 4.5:1 on the
+    // tooltip's fill, so that it reads as a note to the action rather than
+    // as a second name (in the action's colour, behind a middle dot, it
+    // competed with it).
+    readonly property color toolTipShortcutText: root.uiPalette.readableOn(ColorUtils.mixColor(
+        laneBoxColors.Kirigami.Theme.disabledTextColor, root.toolTipText, root.themeIsDark ? 0.15 : 0.41),
+        [root.toolTipFill], 4.5)
     readonly property color laneBoxEdge: root.uiPalette.readableOn(
         ColorUtils.mixColor(root.laneBoxFill, laneBoxColors.Kirigami.Theme.textColor,
             laneBoxColors.Kirigami.Theme.frameContrast),
@@ -542,16 +550,17 @@ ToolBar {
     // delay between them, none showed for most of a second at each button.
     readonly property bool popupsWarm: root.transportPopups.some(popup => popup.background.visible)
 
-    // Over the menu bar's row, while the time box covers or comes
-    // within laneBackdropReach of a menu title, all of the titles go under
-    // a backdrop in the menu bar's colour, together: with only the titles
-    // near the box hidden, the others stood beside it ("File [Next ·
-    // Ctrl+Right] Settings Help") and dropped out one at a time as the box
-    // went along the bar, and with part of one hidden, a fragment of a
-    // word joined the box ("Edit[Next · Ctrl+Right]k"). The backdrop comes
-    // in with the box, goes after it, gives way to the menu bar at once,
-    // and takes no input, so a click there opens the menu under it. Over
-    // empty chrome there is none.
+    // Over the menu bar's row, for the whole of a seek gesture, and while a
+    // hover's time box covers or comes within laneBackdropReach of a menu
+    // title, all of the titles go under a backdrop in the menu bar's
+    // colour, together: with only the titles near the box hidden, the
+    // others stood beside it ("File [Next · Ctrl+Right] Settings Help") and
+    // dropped out one at a time as the box went along the bar, and with
+    // part of one hidden, a fragment of a word joined the box
+    // ("Edit[Next · Ctrl+Right]k"). The backdrop comes in with the box,
+    // goes after it, gives way to the menu bar at once, and takes no input,
+    // so a click there opens the menu under it. A hover over empty chrome
+    // brings none.
     readonly property Rectangle laneBackdrop: Rectangle {
         id: laneBackdrop
         objectName: "transportLaneBackdrop"
@@ -609,36 +618,18 @@ ToolBar {
             }
         ]
     }
-    // Whether the time box, shown and not on its way out, reaches a menu
-    // title, or did so earlier in the gesture that still moves the seek
-    // bar: a scrub keeps the titles hidden from where the box first met
-    // them to its end (as the box crossed the last title, the titles faded
-    // back in, and out again on its way back, which drew the eye from the
-    // playhead). A hover keeps them hidden only while the box reaches them.
+    // Whether the time box, shown and not on its way out, puts the titles
+    // under the backdrop: for the whole of a gesture that moves the seek
+    // bar, a drag or held arrow keys, from its start to its release,
+    // wherever it starts, and otherwise, for a hover, while the box reaches
+    // a title. With the titles hidden only from where the box first met
+    // them, a scrub that started past them left them standing beside the box
+    // and took them away mid-drag, so the menu row looked two ways
+    // depending on where the scrub began.
     readonly property bool laneBackdropHeld: seekTimeBox.shown
-        && (root.seekBoxReachesMenuTitle || root.gestureHoldsBackdrop)
+        && (seekSlider.adjusting || root.seekBoxReachesMenuTitle)
     readonly property bool seekBoxReachesMenuTitle: seekTimeBox.shown
         && root.reachesMenuTitle(seekTimeBox.background)
-    // Whether the box, where a gesture places it, over the playhead, reaches
-    // a title: from the playhead rather than the box as drawn, which at a
-    // gesture's start can still be over the hovering pointer.
-    readonly property bool gestureBoxReachesMenuTitle: seekSlider.adjusting
-        && root.rectReachesMenuTitle(seekSlider,
-            root.snapped(Math.max(0, Math.min(seekSlider.width - seekTimeBox.width,
-                seekSlider.playheadX + seekSlider.playheadLineWidth / 2 - seekTimeBox.width / 2))),
-            seekTimeBox.y, seekTimeBox.width, seekTimeBox.height)
-    // Whether the box has reached a title in the gesture that moves the bar
-    // now: set as it does, and cleared as the gesture ends.
-    property bool gestureHoldsBackdrop: false
-    function followGestureBackdrop() {
-        root.gestureHoldsBackdrop = seekSlider.adjusting
-            && (root.gestureHoldsBackdrop || root.gestureBoxReachesMenuTitle)
-    }
-    onGestureBoxReachesMenuTitleChanged: root.followGestureBackdrop()
-    Connections {
-        target: seekSlider
-        function onAdjustingChanged() { root.followGestureBackdrop() }
-    }
     // How near the box a title goes under the backdrop.
     readonly property int laneBackdropReach: 4
     // What the menu bar paints under its titles: its background's colour,
@@ -747,17 +738,35 @@ ToolBar {
                 }
             }
         }
+        // The action's shortcut, after the action's name, if it has one.
+        property string shortcut: ""
         parent: rowItem
         y: root.underBandY(rowItem)
         // One line: the style's label wraps at a width of its own, which at
-        // a large font split "Stop · Ctrl+Shift+Space" after the dot.
-        contentItem: Label {
-            Kirigami.Theme.colorSet: bandToolTip.Kirigami.Theme.colorSet
-            Kirigami.Theme.inherit: false
-            textFormat: Text.PlainText
-            text: bandToolTip.text
-            font: bandToolTip.font
-            color: Kirigami.Theme.textColor
+        // a large font split "Stop · Ctrl+Shift+Space" after the dot. The
+        // action in the tooltip's text, and its shortcut after it in the
+        // tooltip's secondary text, 12 px on, as a menu sets a shortcut
+        // apart from its item, with no dot between.
+        contentItem: Row {
+            spacing: bandToolTip.shortcut.length > 0 ? root.uiPalette.scaledSize(12) : 0
+
+            Label {
+                objectName: "bandToolTipAction"
+                Kirigami.Theme.colorSet: bandToolTip.Kirigami.Theme.colorSet
+                Kirigami.Theme.inherit: false
+                textFormat: Text.PlainText
+                text: bandToolTip.text
+                font: bandToolTip.font
+                color: Kirigami.Theme.textColor
+            }
+            Label {
+                objectName: "bandToolTipShortcut"
+                visible: bandToolTip.shortcut.length > 0
+                textFormat: Text.PlainText
+                text: bandToolTip.shortcut
+                font: bandToolTip.font
+                color: root.toolTipShortcutText
+            }
         }
     }
 
@@ -822,7 +831,6 @@ ToolBar {
         // Space still plays or pauses after a click.
         focusPolicy: Qt.TabFocus
         Accessible.name: transportButton.label
-        readonly property string toolTipText: root.actionToolTip(transportButton.label, transportButton.shortcutText)
         // Not while the button is held down.
         readonly property alias toolTip: buttonToolTip
         BandToolTip {
@@ -831,7 +839,8 @@ ToolBar {
             rowItem: transportButton
             wanted: (transportButton.hovered || transportButton.visualFocus) && !transportButton.down
                 && root.toolTipFreeFor(transportButton)
-            message: transportButton.toolTipText
+            message: transportButton.label
+            shortcut: transportButton.shortcutText
         }
         // Space presses the focused button rather than playing or pausing;
         // keys with modifiers stay the shortcuts'.
@@ -1817,9 +1826,6 @@ ToolBar {
             icon.color: root.uiPalette.text
             icon.width: root.smallGlyphSize
             icon.height: root.smallGlyphSize
-            // "Mute · Ctrl+Shift+M", as the other buttons name theirs.
-            readonly property string toolTipText: root.actionToolTip(muteButton.text,
-                KeyUtils.shownShortcut(root.muteAction))
             // As the other buttons' are, not while held down.
             BandToolTip {
                 id: muteToolTip
@@ -1827,7 +1833,9 @@ ToolBar {
                 rowItem: muteButton
                 wanted: (muteButton.hovered || muteButton.visualFocus) && !muteButton.down
                     && root.toolTipFreeFor(muteButton)
-                message: muteButton.toolTipText
+                // "Mute", and its shortcut, as the other buttons name theirs.
+                message: muteButton.text
+                shortcut: KeyUtils.shownShortcut(root.muteAction)
             }
             focusPolicy: Qt.TabFocus
             Keys.onShortcutOverride: function(event) {
@@ -1983,10 +1991,25 @@ ToolBar {
                 implicitWidth: volumeSlider.thumbSize
                 implicitHeight: volumeSlider.thumbSize
                 radius: width / 2
+                // Muted at rest it is hollow: its inside fades to the chrome
+                // within its 2 px edge (growing with the font, as the thumb),
+                // which stays in the played colour. The edge is always
+                // there, in the thumb's colour otherwise, so a mute empties
+                // the thumb rather than swapping it for another.
+                readonly property bool hollow: root.volumeMuted && !tinted
                 color: tinted
                     ? root.volumeThumbActiveColor
-                    : (root.volumeMuted ? root.volumeUnfilledColor : root.volumeFilledColor)
-                border.width: 0
+                    : (hollow ? root.chromeColor : root.volumeFilledColor)
+                border.width: root.scaled(2)
+                border.color: tinted ? root.volumeThumbActiveColor : root.volumeFilledColor
+
+                Behavior on border.color {
+                    enabled: Kirigami.Units.shortDuration > 0
+                    ColorAnimation {
+                        duration: Kirigami.Units.shortDuration
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
                 Behavior on color {
                     enabled: Kirigami.Units.shortDuration > 0

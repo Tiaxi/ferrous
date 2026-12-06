@@ -1780,7 +1780,9 @@ void UiMainWindowTest::seekTimeStaysOverItsLine() {
             boxTop = box.top();
         }
         QVERIFY2(std::abs(box.top() - *boxTop) <= 0.5, qPrintable(where));
-        QVERIFY2(box.top() >= 0 && box.top() < band.top() && box.bottom() < bar.top(), qPrintable(where));
+        // 4 px under the window's top at least (centred on the menu row at
+        // 24 pt, it came within 1 px of it).
+        QVERIFY2(box.top() >= 4 - 0.5 && box.top() < band.top() && box.bottom() < bar.top(), qPrintable(where));
         QVERIFY2(!box.intersects(sceneRect(waveform)), qPrintable(where));
         QVERIFY2(box.left() >= 0.0 && box.right() <= windowWidth, qPrintable(where));
         if (backdrop->property("held").toBool()) {
@@ -1817,8 +1819,15 @@ void UiMainWindowTest::seekTimeStaysOverItsLine() {
     const QRectF box = sceneRect(tipBox);
     // Centred on the menu bar's row, its text on the titles' line (over
     // the rings, it sat 4 px under it at 10 pt and 2 px at 24 pt, as if a
-    // row of its own).
+    // row of its own), or, where centred it would come within 4 px of the
+    // window's top, 4 px under it, and lower than the titles' line by as
+    // much.
     {
+        const qreal centredTop = menuRow.top() + (menuRow.height() - box.height()) / 2;
+        const qreal pushedDown = std::max(0.0, 4 - centredTop);
+        QVERIFY2(std::abs(box.top() - std::max(centredTop, 4.0)) <= 0.5,
+                 qPrintable(QStringLiteral("the box %1, the menu row %2")
+                                .arg(describeRect(box), describeRect(menuRow))));
         QQuickItem *boxText = named(window, "seekDragTime");
         QQuickItem *firstTitle = nullptr;
         QVERIFY(QMetaObject::invokeMethod(menuBar, "itemAt", Q_RETURN_ARG(QQuickItem *, firstTitle), Q_ARG(int, 0)));
@@ -1827,7 +1836,7 @@ void UiMainWindowTest::seekTimeStaysOverItsLine() {
         QVERIFY(titleText != nullptr);
         const qreal boxLine = sceneRect(boxText).center().y();
         const qreal titleLine = sceneRect(titleText).center().y();
-        QVERIFY2(std::abs(boxLine - titleLine) <= 1.0,
+        QVERIFY2(std::abs(boxLine - titleLine - pushedDown) <= 1.0,
                  qPrintable(QStringLiteral("the box's text %1 on %2, the titles' %3 on %4")
                                 .arg(describeRect(sceneRect(boxText))).arg(boxLine)
                                 .arg(describeRect(sceneRect(titleText))).arg(titleLine)));
@@ -2425,15 +2434,15 @@ void UiMainWindowTest::menuTitlesStayHiddenForAWholeSeekDrag_data() {
     QTest::newRow("24 pt, light") << 24.0 << false;
 }
 
-// A drag of the seek bar that starts under the menu's titles keeps them
-// hidden, whole, for the rest of the drag: past the last title and back
-// again, the backdrop neither fades nor goes (it faded out as the time box
+// A drag of the seek bar hides the menu's titles, whole, from its start
+// to its release, wherever it starts: past the last title and back again,
+// the backdrop neither fades nor goes (it faded out as the time box
 // crossed the last title, and in again on its way back). Let go past the
 // titles, the hover's box stays and the backdrop goes, as a hover there has
-// none; a drag that starts past the titles brings none until its box meets
-// them, and keeps it from there. So does a held arrow key, from where the
-// box goes, over the playhead: with the pointer's box under the titles and
-// the playhead past them, a key brings none.
+// none. A drag that starts at the bar's far right, its box nowhere near a
+// title, hides them at once (it brought none until the box met them, so the
+// titles stood beside the box and went mid-drag). So does a held arrow
+// key, a gesture as a drag is, wherever the box over the playhead is.
 void UiMainWindowTest::menuTitlesStayHiddenForAWholeSeekDrag() {
     QFETCH(qreal, pointSize);
     QFETCH(bool, dark);
@@ -2524,23 +2533,25 @@ void UiMainWindowTest::menuTitlesStayHiddenForAWholeSeekDrag() {
     QVERIFY(!backdrop->property("held").toBool());
     QTRY_VERIFY(!backdrop->isVisible());
 
-    // A drag past the titles brings none, until its box meets them; from
-    // there it keeps the backdrop, back out past them too.
-    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPointF(pastTitles, bar.center().y()).toPoint());
-    QVERIFY(seek->property("pressed").toBool());
-    for (qreal x = pastTitles; x < std::min(bar.right() - 2, pastTitles + 100); x += 9) {
-        QTest::mouseMove(window, QPointF(x, bar.center().y()).toPoint());
-        QTest::qWait(16);
-        QVERIFY(!backdrop->property("held").toBool());
-        QVERIFY(!backdrop->isVisible());
-    }
-    QTest::mouseMove(window, QPointF(bar.left() + 2, bar.center().y()).toPoint());
-    QTRY_VERIFY(backdrop->property("held").toBool());
-    letGo = dragTo(pastTitles);
-    QVERIFY2(letGo.isEmpty(), qPrintable(letGo));
+    // A drag from the bar's far right, its box nowhere near a title: the
+    // titles go at once, and stay hidden to the release.
+    const qreal farRight = bar.right() - 2;
+    QTest::mouseMove(window, QPointF(farRight, bar.center().y()).toPoint());
+    QTRY_VERIFY(tip->property("opened").toBool());
     QTRY_VERIFY(sceneRect(tipBox).left() > titlesEnd + 4);
-    QTest::qWait(2 * 200);
-    QVERIFY(backdrop->property("held").toBool());
+    QVERIFY(!backdrop->property("held").toBool());
+    QTRY_VERIFY(!backdrop->isVisible());
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPointF(farRight, bar.center().y()).toPoint());
+    QVERIFY(seek->property("pressed").toBool());
+    QVERIFY2(backdrop->property("held").toBool(),
+             qPrintable(QStringLiteral("not held at the press, the box %1").arg(describeRect(sceneRect(tipBox)))));
+    QTRY_COMPARE(backdrop->opacity(), 1.0);
+    QVERIFY(backdrop->isVisible());
+    for (int step = 1; step <= 4; ++step) {
+        letGo = dragTo(farRight + (pastTitles - farRight) * step / 4);
+        QVERIFY2(letGo.isEmpty(), qPrintable(letGo));
+    }
+    QVERIFY(sceneRect(tipBox).left() > titlesEnd + 4);
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPointF(pastTitles, bar.center().y()).toPoint());
     QTRY_VERIFY(!seek->property("pressed").toBool());
     QTRY_VERIFY(!backdrop->property("held").toBool());
@@ -2548,7 +2559,7 @@ void UiMainWindowTest::menuTitlesStayHiddenForAWholeSeekDrag() {
 
     // A held arrow key, with the pointer's box under the titles and the
     // playhead past them: the key's box goes to the playhead, and the
-    // backdrop with the pointer's box.
+    // backdrop stays for the gesture, to the key's release.
     // Playback at `seconds`, as the transport shows it and steps from it.
     const auto playAt = [&](double seconds) {
         evaluateOn(transport, QStringLiteral("displayedPositionSeconds = %1; positionSecond = %2; "
@@ -2562,8 +2573,9 @@ void UiMainWindowTest::menuTitlesStayHiddenForAWholeSeekDrag() {
     seek->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyPress(window, Qt::Key_Right);
     QTRY_VERIFY(sceneRect(tipBox).left() > titlesEnd + 4);
-    QTRY_VERIFY(!backdrop->property("held").toBool());
-    QTRY_VERIFY(!backdrop->isVisible());
+    QTest::qWait(2 * 200);
+    QVERIFY(backdrop->property("held").toBool());
+    QCOMPARE(backdrop->opacity(), 1.0);
     QTest::keyRelease(window, Qt::Key_Right);
 
     // With the pointer away and the playhead under the titles, a held key
