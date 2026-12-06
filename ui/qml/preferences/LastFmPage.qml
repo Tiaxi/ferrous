@@ -134,8 +134,8 @@ Preferences.PreferencesPage {
         text: root.authState === 1
             ? I18n.i18nc("@info", "Allow Ferrous in the browser, then complete the connection.")
             : (root.connected
-                ? I18n.i18nc("@info", "Connected as %1", root.uiBridge.lastFmUsername)
-                : I18n.i18nc("@info", "Not connected"))
+                ? I18n.i18nc("@info %1 is the Last.fm account's name", "Connected as %1.", root.uiBridge.lastFmUsername)
+                : I18n.i18nc("@info", "Not connected."))
     }
 
     // Only the buttons that apply now, their glyphs at the size of the
@@ -215,7 +215,7 @@ Preferences.PreferencesPage {
             ? 0
             : Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing - pendingLabel.rowSpacing
         visible: root.showsPending
-        text: I18n.i18ncp("@info", "%1 scrobble waiting to be sent", "%1 scrobbles waiting to be sent",
+        text: I18n.i18ncp("@info", "%1 scrobble is waiting to be sent.", "%1 scrobbles are waiting to be sent.",
             root.uiBridge.lastFmPendingScrobbleCount || 0)
     }
 
@@ -229,7 +229,7 @@ Preferences.PreferencesPage {
         objectName: "lastFmDroppedLabel"
         uiPalette: root.uiPalette
         visible: root.showsDropped
-        text: I18n.i18ncp("@info", "%1 old scrobble was discarded unsent",
-            "%1 old scrobbles were discarded unsent", root.uiBridge.lastFmDroppedScrobbleCount || 0)
+        text: I18n.i18ncp("@info", "%1 old scrobble was discarded unsent.",
+            "%1 old scrobbles were discarded unsent.", root.uiBridge.lastFmDroppedScrobbleCount || 0)
     }
 }

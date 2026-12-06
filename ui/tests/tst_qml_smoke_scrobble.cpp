@@ -862,8 +862,8 @@ void ScrobbleSmokeTest::lastFmPageHidesTheScrobbleQueueWithoutLastFm() {
     bridge->setProperty("lastFmBuildConfigured", true);
     QTRY_VERIFY(pending->isVisible());
     QTRY_VERIFY(dropped->isVisible());
-    QCOMPARE(pending->property("text").toString(), QStringLiteral("3 scrobbles waiting to be sent"));
-    QCOMPARE(dropped->property("text").toString(), QStringLiteral("2 old scrobbles were discarded unsent"));
+    QCOMPARE(pending->property("text").toString(), QStringLiteral("3 scrobbles are waiting to be sent."));
+    QCOMPARE(dropped->property("text").toString(), QStringLiteral("2 old scrobbles were discarded unsent."));
 }
 
 void ScrobbleSmokeTest::scrobbleIndicatorPausesScrobbling() {

@@ -5707,6 +5707,9 @@ void UiDialogsTest::checkLastFmStatusCountsDroppedScrobbles(QQuickWindow *window
     QQuickItem *pending = nullptr;
     QTRY_VERIFY((pending = visibleNamed(prefs, QStringLiteral("lastFmPendingLabel"))) != nullptr);
     QVERIFY(visibleNamed(prefs, QStringLiteral("lastFmDroppedLabel")) == nullptr);
+    // A sentence, as the status line over it is (without its period it
+    // read as a heading under one).
+    QCOMPARE(pending->property("text").toString(), QStringLiteral("2 scrobbles are waiting to be sent."));
     // The account's buttons hold still as its status comes, goes and wraps:
     // they are over it (under it, Disconnect moved with every line).
     QQuickItem *stack = visibleNamed(prefs, QStringLiteral("preferencesPages"));
@@ -5728,9 +5731,9 @@ void UiDialogsTest::checkLastFmStatusCountsDroppedScrobbles(QQuickWindow *window
     QQuickItem *dropped = nullptr;
     QTRY_VERIFY((dropped = visibleNamed(prefs, QStringLiteral("lastFmDroppedLabel"))) != nullptr);
     // Worded without "queue", which elsewhere is the play queue.
-    QCOMPARE(dropped->property("text").toString(), QStringLiteral("1 old scrobble was discarded unsent"));
+    QCOMPARE(dropped->property("text").toString(), QStringLiteral("1 old scrobble was discarded unsent."));
     QVERIFY(bridge->setProperty("lastFmDroppedScrobbleCount", 12));
-    QTRY_COMPARE(dropped->property("text").toString(), QStringLiteral("12 old scrobbles were discarded unsent"));
+    QTRY_COMPARE(dropped->property("text").toString(), QStringLiteral("12 old scrobbles were discarded unsent."));
     QVERIFY(!dropped->property("text").toString().contains(QStringLiteral("queue")));
     // It goes on from the waiting scrobbles' line, as one status.
     QTRY_VERIFY(sceneRect(dropped).top() >= sceneRect(pending).bottom() - 1);
@@ -5766,6 +5769,10 @@ void UiDialogsTest::checkLastFmPageShowsOnlyTheButtonsThatApply(QQuickWindow *wi
         return shown;
     };
     QTRY_COMPARE(shownButtons(), QStringList{QStringLiteral("lastFmConnectButton")});
+    // The account's line is a sentence in each state, as the status lines
+    // under it are.
+    QCOMPARE(visibleNamed(prefs, QStringLiteral("lastFmAccountLabel"))->property("text").toString(),
+             QStringLiteral("Not connected."));
     QVERIFY(!visibleNamed(prefs, QStringLiteral("lastFmShowScrobbleProgressCheckBox")));
     QVERIFY(visibleNamed(prefs, QStringLiteral("lastFmScrobblingCheckBox"))->isEnabled());
     QVERIFY(bridge->setProperty("lastFmAuthState", 1));
@@ -5777,7 +5784,7 @@ void UiDialogsTest::checkLastFmPageShowsOnlyTheButtonsThatApply(QQuickWindow *wi
                                               QStringLiteral("lastFmDisconnectButton")}));
     QVERIFY(visibleNamed(prefs, QStringLiteral("lastFmShowScrobbleProgressCheckBox")));
     QQuickItem *account = visibleNamed(prefs, QStringLiteral("lastFmAccountLabel"));
-    QCOMPARE(account->property("text").toString(), QStringLiteral("Connected as listener"));
+    QCOMPARE(account->property("text").toString(), QStringLiteral("Connected as listener."));
     // Reconnecting keeps the account until it completes: the line asks for
     // the approval, which the status no longer repeats.
     QVERIFY(bridge->setProperty("lastFmAuthState", 1));
@@ -5786,7 +5793,7 @@ void UiDialogsTest::checkLastFmPageShowsOnlyTheButtonsThatApply(QQuickWindow *wi
     QTRY_COMPARE(shownButtons(), (QStringList{QStringLiteral("lastFmCompleteButton"),
                                               QStringLiteral("lastFmDisconnectButton")}));
     QVERIFY(bridge->setProperty("lastFmAuthState", 2));
-    QTRY_COMPARE(account->property("text").toString(), QStringLiteral("Connected as listener"));
+    QTRY_COMPARE(account->property("text").toString(), QStringLiteral("Connected as listener."));
     QVERIFY(reject(dialog));
 }
 
