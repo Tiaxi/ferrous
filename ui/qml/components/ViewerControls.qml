@@ -182,13 +182,15 @@ Item {
         rightPadding: 0
     }
 
-    // The plot's Reset Zoom (PlotZoomPlate), its glyph as far from the
-    // readout (as the word "Reset" in the strip, it was another control
-    // than the glyph in the window).
+    // The plot's Reset Zoom (PlotZoomPlate) (as the word "Reset" in the
+    // strip, it was another control than the glyph in the window), the
+    // buttons' spacing after the readout's text, so its hover fill and its
+    // focus ring, 3 px outside it, stand clear of the text (2 px after it,
+    // the fill crowded the "%" and the ring ran 1 px over it).
     Components.ViewerToolButton {
         id: resetButton
         objectName: "viewerResetButton"
-        x: readout.x + (root.readoutShown ? readout.width + 2 : 0)
+        x: readout.x + (root.readoutShown ? readout.width + root.spacing : 0)
         visible: root.resetShown
         uiPalette: root.uiPalette
         plotColors: root.plotColors

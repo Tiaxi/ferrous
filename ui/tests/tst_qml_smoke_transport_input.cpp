@@ -2773,8 +2773,21 @@ void TransportInputSmokeTest::viewerZoomShowsAReadoutAndAResetButton() {
                 // set off by 1 px dividers that keep 8 px from the mode
                 // switch, whose chosen segment has an edge, and the
                 // buttons' 4 px from Reset and Close; Close at the strip's
-                // 8 px inset or 4 px inside the corner's plate.
+                // 8 px inset or 4 px inside the corner's plate. Reset the
+                // buttons' 4 px after the readout's text, which ends its
+                // item, so its focus ring, 3 px outside it, clears the
+                // text (2 px after it, the ring ran 1 px over the "%").
                 QTRY_VERIFY(sceneRectOf(shownReadout).right() <= sceneRectOf(shownReset).left());
+                // (A Text's bounding rectangle leaves out its padding.)
+                const QRectF readoutRect = shownReadout->mapRectToScene(
+                    QRectF(0, 0, shownReadout->width(), shownReadout->height()));
+                QCOMPARE(sceneRectOf(shownReset).left() - readoutRect.right(), 4.0);
+                QCOMPARE(shownReadout->property("rightPadding").toDouble(), 0.0);
+                QVERIFY(shownReadout->property("leftPadding").toDouble() + shownReadout->property("contentWidth").toDouble()
+                        <= shownReadout->width());
+                QQuickItem *resetRing = itemNamed(shownReset, QStringLiteral("viewerToolButtonFocusRing"));
+                QVERIFY(resetRing != nullptr);
+                QVERIFY(sceneRectOf(resetRing).left() > readoutRect.right());
                 QCOMPARE(sceneRectOf(shownSwitch).left() - sceneRectOf(shownReset).right(), 13.0);
                 QCOMPARE(sceneRectOf(close).left() - sceneRectOf(shownSwitch).right(), 13.0);
                 QCOMPARE(sceneRectOf(close).right(), inStrip ? host->width() - 8.0 : sceneRectOf(controls).right() - 4.0);
@@ -3322,8 +3335,11 @@ void TransportInputSmokeTest::mainPaneZoomShowsAReadoutBesideTheModeSwitch() {
              plot->property("plotTextSecondary").value<QColor>().rgba());
     QCOMPARE(viewerReset->property("display").toInt(), 0); // AbstractButton.IconOnly
     QVERIFY(!viewerReset->property("checked").toBool());
-    // The readout 6 px in from the plate, and 6 px from Reset's glyph box,
-    // and less than a pixel more as the readout is whole pixels wide.
+    // The readout 6 px in from the plate, and 8 px from Reset's glyph box,
+    // the buttons' 4 px spacing after it, which keeps Reset's hover fill
+    // and focus ring clear of the text (2 px after it, the ring ran 1 px
+    // over the "%"), and less than a pixel more as the readout is whole
+    // pixels wide.
     QQuickItem *resetGlyph = itemNamed(viewerReset, QStringLiteral("viewerToolButtonIcon"));
     QVERIFY(resetGlyph != nullptr);
     const double textLeft = viewerReadout->mapToScene(QPointF()).x()
@@ -3331,7 +3347,7 @@ void TransportInputSmokeTest::mainPaneZoomShowsAReadoutBesideTheModeSwitch() {
     const double textRight = textLeft + viewerReadout->property("contentWidth").toDouble();
     QCOMPARE(textLeft - sceneRectOf(cornerPlate).left(), 6.0);
     const double toReset = sceneRectOf(resetGlyph).left() - textRight;
-    QVERIFY2(toReset >= 6.0 && toReset < 7.0, qPrintable(QString::number(toReset)));
+    QVERIFY2(toReset >= 8.0 && toReset < 9.0, qPrintable(QString::number(toReset)));
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
 }
