@@ -999,7 +999,10 @@ ToolBar {
             // working there; Tab reaches the slider for keyboard seeking.
             focusPolicy: Qt.TabFocus
             Layout.fillWidth: true
-            Layout.leftMargin: 16
+            // 16 px from Next, growing with the font as the gaps after the
+            // bar do (fixed, at 24 pt the waveform began nearer Next than
+            // the time stood after it).
+            Layout.leftMargin: Math.round(16 * root.gapScale)
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredHeight: seekSlider.boxHeight
             topPadding: 0
@@ -1108,6 +1111,11 @@ ToolBar {
             // buttons' 3 px, the line's ends were 1 px from the ring, and at
             // the bar's start the line doubled the ring's side.
             readonly property int focusRingOutset: 4
+            // And at the bar's ends, 2 px further: the waveform runs to
+            // them, while above and below it the bar leaves 2 px, so the
+            // ring is 4 px clear of the waveform on every side (2 px at
+            // the ends, it hugged them).
+            readonly property int focusRingSideOutset: seekSlider.focusRingOutset + 2
             leftPadding: (playheadLineWidth - grabTargetWidth) / 2
             rightPadding: (playheadLineWidth - grabTargetWidth) / 2
 
@@ -1523,12 +1531,16 @@ ToolBar {
                     }
                 }
 
-                // Keyboard focus: one 2 px ring 2 px clear of the bar.
+                // Keyboard focus: one 2 px ring 2 px clear of the bar, and
+                // 4 px clear of the waveform all round.
                 Rectangle {
                     objectName: "seekFocusRing"
                     visible: seekSlider.visualFocus
                     anchors.fill: parent
-                    anchors.margins: -seekSlider.focusRingOutset
+                    anchors.topMargin: -seekSlider.focusRingOutset
+                    anchors.bottomMargin: -seekSlider.focusRingOutset
+                    anchors.leftMargin: -seekSlider.focusRingSideOutset
+                    anchors.rightMargin: -seekSlider.focusRingSideOutset
                     radius: 5
                     color: "transparent"
                     border.width: 2
@@ -1970,16 +1982,25 @@ ToolBar {
                     color: root.volumeUnfilledColor
                 }
 
-                // Keyboard focus: the seek bar's ring, around the slider's
-                // box, the groove and the thumb, as far out as the seek
-                // bar's, so it stays 2 px clear of the thumb at either end.
+                // Keyboard focus: the seek bar's ring, around the groove and
+                // the thumb, as far out from the groove's ends as the seek
+                // bar's from the waveform's, and as far above and below the
+                // thumb, so the thumb has 4 px clear on every side at either
+                // end (around the slider's box, it had 2 px at the sides and
+                // 6 px above and below). The thumb is centred on the groove,
+                // so where the two differ in pixel parity (a 12 px thumb on
+                // a 3 px groove) it sits on a half pixel, and the ring takes
+                // a pixel more to be centred on it too: 4.5 px above and
+                // below rather than 3.5 above and 4.5 below.
                 Rectangle {
                     objectName: "volumeFocusRing"
                     visible: volumeSlider.visualFocus
-                    x: -seekSlider.focusRingOutset
-                    width: parent.width + 2 * seekSlider.focusRingOutset
-                    height: volumeSlider.boxHeight + 2 * seekSlider.focusRingOutset
-                    y: Math.round(volumeSlider.grooveY + volumeSlider.grooveHeight / 2 - height / 2)
+                    x: -seekSlider.focusRingSideOutset
+                    readonly property real parityPad: Math.abs(Math.round((volumeSlider.grooveHeight
+                        - volumeSlider.thumbSize) * root.windowDevicePixelRatio)) % 2 / root.windowDevicePixelRatio
+                    width: parent.width + 2 * seekSlider.focusRingSideOutset
+                    height: volumeSlider.thumbSize + 2 * seekSlider.focusRingSideOutset + parityPad
+                    y: root.snapped(volumeSlider.grooveY + volumeSlider.grooveHeight / 2 - height / 2)
                     radius: 5
                     color: "transparent"
                     border.width: 2

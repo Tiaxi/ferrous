@@ -2721,7 +2721,7 @@ void UiMainWindowTest::transportRowSitsBalancedInItsBand() {
     seek->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(seekRing->isVisible());
     const QRectF ring = sceneRect(seekRing);
-    QCOMPARE(ring, sceneRect(seek).adjusted(-4, -4, 4, 4));
+    QCOMPARE(ring, sceneRect(seek).adjusted(-6, -4, 6, 4));
     QCOMPARE(seekRing->property("border").value<QObject *>()->property("width").toReal(), 2.0);
     QQuickItem *playhead = named(window, "seekPlayheadLine");
     QVERIFY(playhead != nullptr);

@@ -2185,12 +2185,22 @@ void TransportStatusTest::seekFocusDrawsOneRingAroundTheBar() {
     QVERIFY(!ring->isVisible());
     seek->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(ring->isVisible());
-    // A 2 px ring whose inside is 2 px clear of the bar: of the playhead,
-    // which spans the bar's height.
+    // A 2 px ring whose inside is 2 px clear of the bar above and below it:
+    // of the playhead, which spans the bar's height, and 4 px clear of the
+    // waveform, 2 px inside the bar. At the ends, where the waveform runs to
+    // the bar's, 4 px clear of them too (2 px there, it hugged them).
     QCOMPARE(evaluateOn(ring, QStringLiteral("border.width")).toInt(), 2);
     const QRectF bar = sceneRect(seek);
     const QRectF outer = sceneRect(ring);
-    QCOMPARE(outer, bar.adjusted(-4, -4, 4, 4));
+    QCOMPARE(outer, bar.adjusted(-6, -4, 6, 4));
+    QQuickItem *waveform = harness.item(QStringLiteral("seekWaveform"));
+    QVERIFY(waveform != nullptr);
+    const QRectF inner = outer.adjusted(2, 2, -2, -2);
+    const QRectF wave = sceneRect(waveform);
+    QCOMPARE(wave.left() - inner.left(), 4.0);
+    QCOMPARE(inner.right() - wave.right(), 4.0);
+    QCOMPARE(wave.top() - inner.top(), 4.0);
+    QCOMPARE(inner.bottom() - wave.bottom(), 4.0);
     const QColor ringColor = evaluateOn(ring, QStringLiteral("border.color")).value<QColor>();
     QVERIFY(sameColor(ringColor, harness.token("focusRing")));
     QVERIFY2(contrastRatio(ringColor, harness.transportChrome()) >= 3.0,
@@ -3443,16 +3453,38 @@ void TransportStatusTest::volumeDrawsGrooveHoverAndFocus() {
     QCOMPARE(evaluateOn(ring, QStringLiteral("border.width")).toInt(), 2);
     QQuickItem *seekRing = harness.item(QStringLiteral("seekFocusRing"));
     QVERIFY(seekRing != nullptr);
-    const qreal outset = harness.item(QStringLiteral("seekSlider"))->property("focusRingOutset").toReal();
-    QCOMPARE(outset, 4.0);
+    // As far out from the groove's ends as the seek bar's ring from the
+    // waveform's, and as far above and below the thumb: 4 px clear of the
+    // thumb on every side at either end (it had 2 px at the sides, 6 px
+    // above and below).
+    const qreal outset = harness.item(QStringLiteral("seekSlider"))->property("focusRingSideOutset").toReal();
+    QCOMPARE(outset, 6.0);
     const QRectF ringRect = sceneRect(ring);
     QCOMPARE(ringRect.left(), sceneRect(groove).left() - outset);
     QCOMPARE(ringRect.right(), sceneRect(groove).right() + outset);
-    QCOMPARE(ringRect.height(), volume->property("boxHeight").toReal() + 2 * outset);
-    QVERIFY2(std::abs(ringRect.center().y() - sceneRect(groove).center().y()) <= 0.5, qPrintable(describeRect(ringRect)));
+    // Centred on the thumb, which is centred on the groove: a 12 px thumb
+    // on the 3 px groove sits on a half pixel, so the whole-pixel ring takes
+    // a pixel more (rounded as one, it had 3.5 px above and 4.5 below).
+    const QRectF thumbNow = sceneRect(thumb);
+    QCOMPARE(thumbNow.height(), 12.0);
+    QCOMPARE(ringRect.height(), volume->property("thumbSize").toReal() + 2 * outset + 1);
+    QCOMPARE(ringRect.center().y(), thumbNow.center().y());
     QCOMPARE(ringRect.top(), std::floor(ringRect.top()));
-    // Clear of the thumb, whose ends are the groove's.
-    QVERIFY(ringRect.adjusted(2, 2, -2, -2).contains(sceneRect(thumb)));
+    // Clear of the thumb, whose ends are the groove's, by 4 px inside the
+    // 2 px ring at the thumb's sides, and the same above as below it.
+    const QRectF ringInside = ringRect.adjusted(2, 2, -2, -2);
+    QCOMPARE(thumbNow.top() - ringInside.top(), 4.5);
+    QCOMPARE(ringInside.bottom() - thumbNow.bottom(), 4.5);
+    QVERIFY2(thumbNow.left() - ringInside.left() >= 4.0 && ringInside.right() - thumbNow.right() >= 4.0,
+             qPrintable(describeRect(thumbNow) + QLatin1Char(' ') + describeRect(ringInside)));
+    for (const double volumeAt : {0.0, 1.0}) {
+        harness.bridge->setProperty("volume", volumeAt);
+        QTRY_COMPARE(volume->property("value").toDouble(), volumeAt * 100);
+        const QRectF at = sceneRect(thumb);
+        QCOMPARE(std::min(at.left() - ringInside.left(), ringInside.right() - at.right()), 4.0);
+    }
+    harness.bridge->setProperty("volume", 0.8);
+    QTRY_COMPARE(volume->property("value").toDouble(), 80.0);
     QCOMPARE(evaluateOn(ring, QStringLiteral("radius")).toReal(), evaluateOn(seekRing, QStringLiteral("radius")).toReal());
     QCOMPARE(evaluateOn(ring, QStringLiteral("border.width")).toInt(),
              evaluateOn(seekRing, QStringLiteral("border.width")).toInt());
@@ -7387,6 +7419,12 @@ void TransportStatusTest::smallGapsGrowWithTheFont() {
     QQuickItem *mute = harness.item(QStringLiteral("muteButton"));
     QVERIFY(transport && seek && time && mute);
     const qreal gapScale = std::min(1.5, scale);
+    // The gap before the seek bar, from Next, grows as the ones after it
+    // (fixed at 16 px, at 24 pt the waveform began nearer Next than the
+    // time stood after it).
+    QQuickItem *next = harness.item(QStringLiteral("transportButton_next"));
+    QVERIFY(next != nullptr);
+    QCOMPARE(sceneRect(seek).left() - sceneRect(next).right(), std::round(16 * gapScale));
     QCOMPARE(transport->property("seekToTimeGap").toReal(), std::round(16 * gapScale));
     QCOMPARE(transport->property("timeToVolumeGap").toReal(), std::round(24 * gapScale));
     QCOMPARE(sceneRect(time).left() - sceneRect(seek).right(), std::round(16 * gapScale));
