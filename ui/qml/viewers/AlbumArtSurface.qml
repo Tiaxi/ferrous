@@ -104,9 +104,11 @@ Item {
         return [
             I18n.i18nc("@info file size: size, unit such as MiB", "%1 %2",
                 scaled.toLocaleString(Qt.locale(), "f", scaled >= 10 ? 0 : 1), units[unit]),
-            // 1,024 bytes or more, as formatBinaryFileSize's whole text says.
-            I18n.i18nc("@info the exact file size in bytes, after the rounded size", "(%1 bytes)",
-                bytes.toLocaleString(Qt.locale(), "f", 0))
+            // On a line of its own under the rounded size, where the row
+            // cannot hold the two on one: 1,024 bytes or more, as
+            // formatBinaryFileSize's whole text says.
+            I18n.i18ncp("@info the exact file size in bytes, on a line under the rounded size",
+                "%2 byte", "%2 bytes", bytes, bytes.toLocaleString(Qt.locale(), "f", 0))
         ]
     }
     // Where the image is from: "folder", "embedded" or "itunes".
@@ -1165,10 +1167,14 @@ Item {
                                 }
 
                                 // Where the row cannot hold a file size on one
-                                // line, its exact count goes under the rounded
-                                // size whole (wrapped as words, it broke inside
-                                // the brackets, "(251,762" over "bytes)"), so
-                                // the column need not widen for it.
+                                // line, its exact count goes on a line of its
+                                // own under the rounded size, whole and in the
+                                // labels' secondary ink, as a detail of it
+                                // (wrapped as words, it broke inside the
+                                // brackets, "(251,762" over "bytes)"; under it
+                                // in brackets and the value's ink, it read as a
+                                // second value), so the column need not widen
+                                // for it.
                                 Label {
                                     id: infoValue
                                     objectName: "albumArtInfoValue"
@@ -1177,7 +1183,9 @@ Item {
                                     Layout.fillWidth: true
                                     Layout.alignment: Qt.AlignBaseline
                                     textFormat: Text.PlainText
-                                    text: infoValue.broken ? valueParts[0] + "\n" + valueParts[1] : modelData.value
+                                    text: infoValue.broken ? valueParts[0] : modelData.value
+                                    // Room under its line for the count's.
+                                    bottomPadding: infoValue.broken ? Math.ceil(exactCount.implicitHeight) : 0
                                     font.pointSize: root.infoPointSize
                                     font.features: root.uiPalette.tabularFigures
                                     color: root.plot.plotText
@@ -1186,6 +1194,21 @@ Item {
                                     FontMetrics {
                                         id: valueMetrics
                                         font: infoValue.font
+                                    }
+
+                                    Label {
+                                        id: exactCount
+                                        objectName: "albumArtInfoValueDetail"
+                                        visible: infoValue.broken
+                                        x: infoValue.leftPadding
+                                        y: infoValue.topPadding + Math.ceil(infoValue.contentHeight)
+                                        width: Math.max(0, infoValue.width - infoValue.leftPadding
+                                                               - infoValue.rightPadding)
+                                        textFormat: Text.PlainText
+                                        text: valueParts.length > 1 ? valueParts[1] : ""
+                                        font: infoValue.font
+                                        color: root.plot.plotTextSecondary
+                                        wrapMode: Text.Wrap
                                     }
                                 }
                             }
@@ -1302,13 +1325,22 @@ Item {
                                     font.pointSize: root.infoPointSize
                                     color: root.plot.plotText
                                     Accessible.name: folderPathLabel.path
-                                    // The whole path, however it is elided.
-                                    ToolTip.text: root.folderPath
-                                    ToolTip.visible: folderPathHover.hovered
-                                    ToolTip.delay: Kirigami.Units.toolTipDelay
 
                                     HoverHandler {
                                         id: folderPathHover
+                                    }
+
+                                    // The whole path, however it is elided, as
+                                    // it is, in the details' dark colours in a
+                                    // light theme too, as the viewer's buttons'
+                                    // tooltips are (the style's light tooltip
+                                    // flashed over the dark column).
+                                    Components.PlainToolTip {
+                                        objectName: "albumArtFolderPathToolTip"
+                                        message: root.folderPath
+                                        visible: folderPathHover.hovered && root.folderPath.length > 0
+                                        delay: Kirigami.Units.toolTipDelay
+                                        Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
                                     }
 
                                     FontMetrics {

@@ -1431,7 +1431,9 @@ void AlbumArtSmokeTest::albumArtDetailsLieOverTheArt() {
     // Its accessible name is the path itself.
     QCOMPARE(QAccessible::queryAccessibleInterface(path)->text(QAccessible::Name), folder);
     // Where the tooltip shows, not after how long: at once.
-    QVERIFY(evaluateOn(path, QStringLiteral("ToolTip.delay = 0")).isValid());
+    QObject *pathTip = path->findChild<QObject *>(QStringLiteral("albumArtFolderPathToolTip"));
+    QVERIFY(pathTip != nullptr);
+    pathTip->setProperty("delay", 0);
     QTest::mouseMove(window, centerInWindow(path));
     QTRY_COMPARE(visibleTextItems(window->contentItem(), folder).size(), 1);
 
@@ -1906,6 +1908,7 @@ void AlbumArtSmokeTest::albumArtDetailsLeaveTheArtItsRoomAtLargeFonts() {
         QCOMPARE(width, before);
         QTRY_COMPARE(sizeValue->property("text").toString(), sizeText);
         QCOMPARE(sizeValue->property("lineCount").toInt(), 1);
+        QVERIFY(!itemNamed(sizeValue, QStringLiteral("albumArtInfoValueDetail"))->isVisible());
     } else {
         // Narrower, and the art larger for it.
         QVERIFY2(width < before - 40, qPrintable(where));
@@ -1919,13 +1922,35 @@ void AlbumArtSmokeTest::albumArtDetailsLeaveTheArtItsRoomAtLargeFonts() {
             QCOMPARE(width, besideArt);
             QCOMPARE(paintedArt().height(), qreal(size.height()));
         }
-        // The exact count under the rounded size, whole, not broken inside
-        // its brackets.
+        // The exact count on a line of its own under the rounded size,
+        // whole, not broken inside its brackets, and in the labels'
+        // secondary ink, as a detail of the size (in brackets and the
+        // value's ink, it read as a second value).
+        QTRY_COMPARE(sizeValue->property("text").toString(), QStringLiteral("246 KiB"));
+        QCOMPARE(sizeValue->property("lineCount").toInt(), 1);
+        QQuickItem *count = itemNamed(sizeValue, QStringLiteral("albumArtInfoValueDetail"));
+        QVERIFY(count != nullptr && count->isVisible());
         // The count in the locale's digits, whatever its grouping.
-        const QRegularExpression broken(QStringLiteral("^246 KiB\\n\\(251\\D?762 bytes\\)$"));
-        QTRY_VERIFY2(broken.match(sizeValue->property("text").toString()).hasMatch(),
-                     qPrintable(sizeValue->property("text").toString()));
-        QCOMPARE(sizeValue->property("lineCount").toInt(), 2);
+        const QRegularExpression exact(QStringLiteral("^251\\D?762 bytes$"));
+        QVERIFY2(exact.match(count->property("text").toString()).hasMatch(),
+                 qPrintable(count->property("text").toString()));
+        QCOMPARE(count->property("lineCount").toInt(), 1);
+        QCOMPARE(count->property("textFormat").toInt(), int(Qt::PlainText));
+        QCOMPARE(colorOf(count, "color"), colorOf(qvariant_cast<QObject *>(surface->property("plot")),
+                                                  "plotTextSecondary"));
+        QCOMPARE(qvariant_cast<QFont>(count->property("font")).pointSizeF(), valueFont.pointSizeF());
+        // Under the size's line, on its edge, within the row.
+        const QRectF sizeBox = sizeValue->mapRectToScene(QRectF(0, 0, sizeValue->width(), sizeValue->height()));
+        const QRectF countBox = count->mapRectToScene(QRectF(0, 0, count->width(), count->height()));
+        QCOMPARE(countBox.left(), sizeBox.left() + sizeValue->property("leftPadding").toReal());
+        QCOMPARE(countBox.top(), sizeBox.top() + sizeValue->property("topPadding").toReal()
+                                     + std::ceil(sizeValue->property("contentHeight").toReal()));
+        // As wide as the value's text, and no wider.
+        QCOMPARE(countBox.right(), sizeBox.right() - sizeValue->property("rightPadding").toReal());
+        QVERIFY(count->property("contentWidth").toReal() <= count->width() + 0.5);
+        QVERIFY2(countBox.bottom() <= sizeBox.bottom() + 0.5,
+                 qPrintable(QStringLiteral("the count ends at %1, its row at %2")
+                                .arg(countBox.bottom()).arg(sizeBox.bottom())));
         QVERIFY2(QFontMetricsF(valueFont).horizontalAdvance(sizeText) > sizeValue->width(), qPrintable(where));
     }
     // Every value and the path whole, inside the column's padding, the path
@@ -6284,9 +6309,17 @@ void AlbumArtSmokeTest::albumArtWholeScreenDetailsFitTheirText() {
     qreal widest = 0;
     const QList<QQuickItem *> whole = visibleItemsNamed(column, QStringLiteral("albumArtInfoValue"));
     QCOMPARE(whole.size(), 4);
+    // A value's text, and a file size's exact count where the column puts
+    // it on a line of its own.
+    const auto countOf = [](QQuickItem *item) {
+        QQuickItem *count = itemNamed(item, QStringLiteral("albumArtInfoValueDetail"));
+        return count != nullptr && count->isVisible() ? count->property("text").toString() : QString();
+    };
     for (QQuickItem *item : whole) {
         // On one line, whether the column breaks it or not.
-        const QString line = item->property("text").toString().replace(QLatin1Char('\n'), QLatin1Char(' '));
+        const QString line = countOf(item).isEmpty()
+            ? item->property("text").toString()
+            : item->property("text").toString() + QStringLiteral(" (") + countOf(item) + QStringLiteral(")");
         widest = qMax(widest, sceneRectOf(item).left() - columnRect.left()
                                   + std::ceil(QFontMetricsF(item->property("font").value<QFont>()).horizontalAdvance(line)));
     }
@@ -6318,9 +6351,9 @@ void AlbumArtSmokeTest::albumArtWholeScreenDetailsFitTheirText() {
         for (QQuickItem *item : whole) {
             const QString text = item->property("text").toString();
             const QFontMetricsF metrics(item->property("font").value<QFont>());
-            qreal line = 0;
-            for (const QString &part : text.split(QLatin1Char('\n'))) {
-                line = qMax(line, metrics.horizontalAdvance(part));
+            qreal line = metrics.horizontalAdvance(text);
+            if (!countOf(item).isEmpty()) {
+                line = qMax(line, metrics.horizontalAdvance(countOf(item)));
             }
             broken = qMax(broken, padding + labels + 12 + std::ceil(line));
         }
@@ -6439,6 +6472,24 @@ void AlbumArtSmokeTest::albumArtCopyPathIsOnTheFoldersLineUnderClose() {
     auto *copyTipBackground = qvariant_cast<QQuickItem *>(copyTip->property("background"));
     QVERIFY(copyTipBackground != nullptr && copyTipBackground->parentItem() != nullptr);
     QCOMPARE(boxOf(copyTipBackground->parentItem()).bottom(), boxOf(copy).top() - 3);
+    // The details are dark in a light theme too, and so are their
+    // tooltips, Copy Path's and the folder path's, as the viewer's buttons'
+    // over the art are: in Breeze Light, the style's light tooltips flashed
+    // over the dark column under the viewer's dark ones.
+    const auto complementary = [](QObject *toolTip) {
+        return QQmlExpression(qmlContext(toolTip), toolTip,
+                              QStringLiteral("Kirigami.Theme.colorSet === Kirigami.Theme.Complementary"))
+            .evaluate().toBool();
+    };
+    QVERIFY(complementary(copyTip));
+    // The path's shows the whole path, as it is.
+    QObject *pathTip = path->findChild<QObject *>(QStringLiteral("albumArtFolderPathToolTip"));
+    QVERIFY(pathTip != nullptr);
+    QTest::mouseMove(host, boxOf(path).center().toPoint());
+    QTRY_VERIFY(pathTip->property("opened").toBool());
+    QVERIFY(complementary(pathTip));
+    QCOMPARE(pathTip->property("message").toString(),
+             QStringLiteral("/mnt/fixtures/library/The Quiet Meridian/2005 - Small Hours"));
     QVERIFY(ui.closeViewer(host));
 }
 

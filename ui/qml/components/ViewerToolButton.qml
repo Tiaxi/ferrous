@@ -249,10 +249,12 @@ ToolButton {
         // or strip's edge rather than the button's; elsewhere, where the
         // style puts it.
         y: root._controls ? root.height + root._edgeBelow + 3 : -toolTip.implicitHeight - 3
-        // Over the dark media surfaces, in their dark colours in a light
-        // theme too, as the footer's buttons there are (a white tooltip
-        // flashed over the art and the spectrogram); elsewhere, the style's.
-        Kirigami.Theme.colorSet: (root._controls && root._plotIsDark)
+        // On a dark plot, such as the media surfaces, in its dark colours in
+        // a light theme too, as the footer's buttons there are, among the
+        // viewer's controls or not, as Copy Path in the art's details (a
+        // white tooltip flashed over the art, the spectrogram and the dark
+        // details); elsewhere, the style's.
+        Kirigami.Theme.colorSet: root._plotIsDark
                 || root.Kirigami.Theme.colorSet === Kirigami.Theme.Complementary
             ? Kirigami.Theme.Complementary : Kirigami.Theme.Tooltip
     }
