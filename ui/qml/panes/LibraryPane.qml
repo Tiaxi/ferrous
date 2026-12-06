@@ -536,9 +536,19 @@ Rectangle {
                         : root.uiPalette.now
                     // The row the keyboard is on, in a list with focus,
                     // while the keyboard is in use: a click selects with the
-                    // tint alone, and nothing is ringed at launch.
+                    // tint alone.
                     readonly property bool rowCurrent: libraryAlbumView.activeFocus
                         && root.keyboardInUse
+                        && selectionKeyResolved.length > 0
+                        && selectionKeyResolved === root.controller.currentRowKey
+                    // Ringed: the keyboard's row, and while the queue is
+                    // empty, whose hint says to press Enter to play the
+                    // library's selection, the row Enter plays, from the
+                    // launch, as the library has the keyboard (nothing
+                    // showed which row it was). Its reason's tooltip stays
+                    // the keyboard's.
+                    readonly property bool rowRinged: libraryAlbumView.activeFocus
+                        && (root.keyboardInUse || root.uiBridge.queueLength === 0)
                         && selectionKeyResolved.length > 0
                         && selectionKeyResolved === root.controller.currentRowKey
                     readonly property string rowKindText: isTrackRow
@@ -739,7 +749,7 @@ Rectangle {
                                 // A rule between library folders.
                                 topRule: libraryRow.isRootRow && index > 0
                                 active: libraryAlbumView.activeFocus
-                                focused: libraryRow.rowCurrent
+                                focused: libraryRow.rowRinged
                                 // Every state ends clear of the scrollbar's
                                 // lane while it shows, and of its thumb.
                                 scrollbarLane: libraryAlbumView.rowStatesEnd

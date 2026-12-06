@@ -1356,6 +1356,7 @@ private slots:
     void rowStatesShareOneRightEdge();
     void rowFocusRingStandsApartFromThePanesSides_data();
     void rowFocusRingStandsApartFromThePanesSides();
+    void libraryRingsTheEnterTargetWhileTheQueueIsEmpty();
     void transportIsWindowChromeInTheHeaderColours();
     void listsRingARowAsTheKeyboardComesIn();
     void tabIntoTheQueueFocusesItsCurrentRow();
@@ -5966,7 +5967,9 @@ void UiMainWindowTest::libraryFoldersAfterTheFirstHaveARuleOnTop() {
         QCOMPARE(viewRowAt(view, index)->y(), index * rowHeight);
     }
     // As drawn, at the row's left end, where it has no text: the rule, and
-    // the view under it.
+    // the view under it. With tracks in the queue, so no row is ringed as
+    // the one Enter plays.
+    setQueue(bridge, sampleQueueRows(1));
     const QPointF onRule = sceneRect(shelf).topLeft() + QPointF(4.5, 0.5);
     QTRY_VERIFY2(near(Drawn(window).at(onRule), tokenOf(window, "hairline")),
                  qPrintable(Drawn(window).at(onRule).name()));
@@ -6943,9 +6946,11 @@ void UiMainWindowTest::libraryChevronsKeepBreezesStroke() {
     QCOMPARE(album->property("chevronX").toReal() - artist->property("chevronX").toReal(), column);
 
     // As drawn: the arrow's ink no wider than Breeze's 22 px drawing. (For
-    // a pointer user, so the first row carries no keyboard ring, whose edge
-    // runs through the chevron's column.)
+    // a pointer user with tracks in the queue, so the first row carries no
+    // keyboard ring, whose edge runs through the chevron's column; with the
+    // queue empty, the row Enter plays is ringed.)
     usePointer();
+    setQueue(bridgeOf(window), sampleQueueRows(1));
     const auto inkWidth = [&]() {
         const QImage image = window->grabWindow();
         const qreal scale = qreal(image.width()) / window->width();
@@ -7648,6 +7653,47 @@ void UiMainWindowTest::rowFocusRingStandsApartFromThePanesSides() {
     }
     QVERIFY2(!near(drawn.at(ring.left() - 0.5, y), ringColor), qPrintable(drawn.at(ring.left() - 0.5, y).name()));
     QVERIFY2(!near(drawn.at(pane.right() - 0.5, y), ringColor), qPrintable(drawn.at(pane.right() - 0.5, y).name()));
+}
+
+// While the queue is empty, its hint says to press Enter to play the
+// library's selection, and the library has the keyboard from the start:
+// the row Enter plays is ringed then, with the pointer in use too (nothing
+// showed which row it was). With tracks in the queue, a pointer user's
+// library rings nothing, as before.
+void UiMainWindowTest::libraryRingsTheEnterTargetWhileTheQueueIsEmpty() {
+    MainWindowFixture fixture(sized());
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    bridge->setProperty("libraryRootCount", 1);
+    QQuickItem *view = named(window, "libraryView");
+    QVERIFY(view != nullptr);
+    fixture.libraryModel.setLibraryTreeFromBinary(manyArtistsTree(3));
+    QTRY_COMPARE(view->property("count").toInt(), 3);
+    QTRY_VERIFY(view->hasActiveFocus());
+    QQuickItem *library = named(window, "libraryPane");
+    QVERIFY(library != nullptr);
+    QVERIFY(!library->property("keyboardInUse").toBool());
+    QTRY_VERIFY(shown(named(window, "queueEmptyExplanation")));
+    QTRY_COMPARE(ringedRowsOf(view).size(), 1);
+    // Enter plays the ringed row.
+    const QList<int> ringed = ringedRowsOf(view);
+    QQuickItem *enterRow = viewRowAt(view, ringed.first());
+    QVERIFY(enterRow->property("rowRinged").toBool());
+    // It is not the keyboard's row: an unreadable track's reason stays off
+    // until the pointer or the keyboard asks for it.
+    QVERIFY(!enterRow->property("rowCurrent").toBool());
+
+    setQueue(bridge, sampleQueueRows(3));
+    QTRY_VERIFY(ringedRowsOf(view).isEmpty());
+    QVERIFY(view->hasActiveFocus());
+
+    setQueue(bridge, {});
+    QTRY_COMPARE(ringedRowsOf(view), ringed);
+
+    // Elsewhere, the library's row is not where Enter acts: no ring.
+    named(window, "playlistView")->forceActiveFocus(Qt::OtherFocusReason);
+    QTRY_VERIFY(ringedRowsOf(view).isEmpty());
 }
 
 void UiMainWindowTest::transportIsWindowChromeInTheHeaderColours() {
