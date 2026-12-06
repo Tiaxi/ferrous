@@ -5884,6 +5884,21 @@ void AlbumArtSmokeTest::albumArtCopyPathIsOnTheFoldersLineUnderClose() {
     QTRY_COMPARE(boxOf(path).width(), boxOf(row).width());
     QVERIFY2(boxOf(path).top() >= boxOf(copy).bottom() - 0.01, qPrintable(describe()));
     QVERIFY(!path->property("elided").toBool());
+    // Not among the viewer's controls, its tooltip is where the style puts
+    // it, above it (with the default font, where the hover opens it here).
+    if (points != 10) {
+        QVERIFY(ui.closeViewer(host));
+        return;
+    }
+    QObject *copyTip = copy->findChild<QObject *>(QStringLiteral("viewerToolButtonToolTip"));
+    QVERIFY(copyTip != nullptr);
+    const QPoint copyCenter = boxOf(copy).center().toPoint();
+    QTest::mouseMove(host, copyCenter + QPoint(0, 1));
+    QTest::mouseMove(host, copyCenter);
+    QTRY_VERIFY(copyTip->property("opened").toBool());
+    auto *copyTipBackground = qvariant_cast<QQuickItem *>(copyTip->property("background"));
+    QVERIFY(copyTipBackground != nullptr && copyTipBackground->parentItem() != nullptr);
+    QCOMPARE(boxOf(copyTipBackground->parentItem()).bottom(), boxOf(copy).top() - 3);
     QVERIFY(ui.closeViewer(host));
 }
 

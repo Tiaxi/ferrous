@@ -61,6 +61,12 @@ Item {
     // What a plate under the controls has around them: the readout's text
     // and the dividers are 6 px in from a plate's edge, as on the plot's.
     property real platePadding: 2
+    // How far below the controls the outer edge of the plate or strip they
+    // are on is, which the buttons' tooltips stand clear of.
+    property real edgeBelow: 0
+    // The button among them the pointer is on, whose tooltip shows rather
+    // than the one of the button the keyboard focused (the two overlapped).
+    property Item hoveredButton: null
 
     readonly property bool zoomed: Math.abs(root.zoomLevel - 1.0) > 0.001
     readonly property int unseenIssueCount: root.errorController ? root.errorController.unseenCount : 0

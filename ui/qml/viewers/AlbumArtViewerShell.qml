@@ -442,6 +442,8 @@ Item {
                 closeButtonName: "albumArtPopupCloseButton"
                 plotColors: root.uiPalette.mediaPlot
                 platePadding: albumArtPopupControls.padding
+                // The plate's 1 px edge is outside it.
+                edgeBelow: albumArtPopupControls.padding + 1
                 dividers: true
                 closeDivided: true
                 zoomLevel: root.zoomLevel

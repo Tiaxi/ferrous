@@ -238,6 +238,8 @@ Rectangle {
         // the screen's corner).
         anchors.rightMargin: Kirigami.Units.largeSpacing
         y: Math.round((root.bandHeight - height) / 2)
+        // Down to the hairline's lower edge.
+        edgeBelow: root.implicitHeight - y - height
         uiPalette: root.uiPalette
         plotColors: root.plotColors
         viewerButtonSize: root.buttonSize

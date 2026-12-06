@@ -3,6 +3,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import org.kde.kirigami 2.20 as Kirigami
+import "." as Components
 import "../logic/ColorUtils.js" as ColorUtils
 import "../logic/KeyUtils.js" as KeyUtils
 
@@ -14,8 +15,11 @@ import "../logic/KeyUtils.js" as KeyUtils
 // the glyph with its text beside it in the words' colour with
 // `AbstractButton.TextBesideIcon`, the glyph where it would be alone, the
 // text `labelPointSize`. Its `text` is the tooltip and the accessible
-// name; `toolTipText` replaces the tooltip. Checked is the selection tint
-// alone on the window's colours. Keyboard focus is a
+// name; `toolTipText` replaces the tooltip. Among a viewer's controls, the
+// tooltip stands below their plate or strip, 3 px clear of its edge (at the
+// button's own edge, it ran 2 px over the plate's and the strip's hairline),
+// and one shows at a time. Checked is
+// the selection tint alone on the window's colours. Keyboard focus is a
 // 2 px ring 1 px outside the button, so it never covers a checked edge.
 // With `plotColors` (UiPalette's PlotColors), it takes its colours from the
 // plot it sits on rather than the window, as on a viewer's title strip
@@ -121,9 +125,47 @@ ToolButton {
         event.accepted = root.focusReason !== Qt.MouseFocusReason && KeyUtils.isPlainSpace(event)
     }
 
-    ToolTip.text: root.toolTipText
-    ToolTip.visible: (root.hovered || root.visualFocus) && root.toolTipText.length > 0
-    ToolTip.delay: Kirigami.Units.toolTipDelay
+    // How far below the button the outer edge of what it sits on is: the
+    // ViewerControls' plate or strip (their `edgeBelow`), none elsewhere.
+    readonly property real _edgeBelow: root._controls && root._controls.edgeBelow !== undefined
+        ? root._controls.edgeBelow : 0
+
+    onHoveredChanged: {
+        if (!root._controls) {
+            return
+        }
+        if (root.hovered) {
+            root._controls.hoveredButton = root
+        } else if (root._controls.hoveredButton === root) {
+            root._controls.hoveredButton = null
+        }
+    }
+    Component.onDestruction: {
+        if (root._controls && root._controls.hoveredButton === root) {
+            root._controls.hoveredButton = null
+        }
+    }
+
+    Components.PlainToolTip {
+        id: toolTip
+        objectName: "viewerToolButtonToolTip"
+        message: root.toolTipText
+        // One at a time among the controls: the pointer's over the focus's.
+        visible: (root.hovered || (root.visualFocus
+                && (!root._controls || root._controls.hoveredButton === null)))
+            && root.toolTipText.length > 0
+        delay: Kirigami.Units.toolTipDelay
+        // Among the controls, below them, the style's 3 px past the plate's
+        // or strip's edge rather than the button's; elsewhere, where the
+        // style puts it.
+        y: root._controls ? root.height + root._edgeBelow + 3 : -toolTip.implicitHeight - 3
+        // Over the dark media surfaces, in their dark colours in a light
+        // theme too, as the footer's buttons there are (a white tooltip
+        // flashed over the art and the spectrogram); elsewhere, the style's.
+        Kirigami.Theme.colorSet: (root._controls && root._plotIsDark)
+                || root.Kirigami.Theme.colorSet === Kirigami.Theme.Complementary
+            ? Kirigami.Theme.Complementary : Kirigami.Theme.Tooltip
+    }
 
     contentItem: Item {
         Kirigami.Icon {

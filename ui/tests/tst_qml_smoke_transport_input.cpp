@@ -115,6 +115,7 @@ private slots:
     void fullscreenPlotTextIsOnTheStripsTypeScale();
     void viewerStripButtonsFollowItsType_data();
     void viewerStripButtonsFollowItsType();
+    void viewerToolTipsClearTheirChrome();
     void viewerStripIsOnOneTypeScale_data();
     void viewerDragsCountAsPointerActivity_data();
     void viewerDragsCountAsPointerActivity();
@@ -8082,6 +8083,90 @@ void TransportInputSmokeTest::fullscreenPlotTextIsOnTheStripsTypeScale() {
     }
     QTRY_COMPARE(layer->window(), window);
     checkScale(1.0);
+}
+
+// A viewer button's tooltip stands 3 px clear of the outer edge of what the
+// button is on: the windowed viewer's corner plate, whose 1 px edge is
+// outside it, and over the whole screen the title strip's hairline (at the
+// button's own edge, it started 2 px over them, as the plot's buttons'
+// tooltips no longer do). Over the spectrogram, dark in either theme, it
+// is in the dark colours (a white tooltip flashed over it in a light theme).
+// One shows at a time: the pointer's rather than the keyboard focus's (the
+// two overlapped).
+void TransportInputSmokeTest::viewerToolTipsClearTheirChrome() {
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    auto *spectrogram = window->findChild<QQuickItem *>(QStringLiteral("mainSpectrogramSurface"));
+    QVERIFY(bridge && viewer && spectrogram);
+    setPlayingTrack(bridge);
+    for (const bool wholeScreen : {false, true}) {
+        bridge->setProperty("viewerFullscreenMode", wholeScreen ? 1 : 0);
+        QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+        QQuickWindow *host = window;
+        if (wholeScreen) {
+            QTRY_VERIFY(spectrogram->window() != nullptr && spectrogram->window() != window);
+            host = spectrogram->window();
+            QVERIFY(QTest::qWaitForWindowExposed(host));
+        }
+        const QString chromeName = wholeScreen ? QStringLiteral("spectrogramFullscreenStrip")
+                                               : QStringLiteral("spectrogramPopupControls");
+        QQuickItem *chrome = nullptr;
+        QTRY_VERIFY((chrome = visibleItemNamed(host, chromeName)) != nullptr);
+        QQuickItem *close = visibleItemNamed(host, wholeScreen ? QStringLiteral("spectrogramFullscreenCloseButton")
+                                                               : QStringLiteral("spectrogramPopupCloseButton"));
+        QVERIFY(close != nullptr);
+        QObject *toolTip = close->findChild<QObject *>(QStringLiteral("viewerToolButtonToolTip"));
+        QVERIFY(toolTip != nullptr);
+        // Another of the controls, focused from the keyboard.
+        QQuickItem *focused = nullptr;
+        QList<QQuickItem *> pending{chrome};
+        while (!pending.isEmpty() && focused == nullptr) {
+            QQuickItem *item = pending.takeFirst();
+            if (item != close && item->isVisible() && item->property("toolTipText").isValid()
+                && item->findChild<QObject *>(QStringLiteral("viewerToolButtonToolTip")) != nullptr) {
+                focused = item;
+            }
+            pending.append(item->childItems());
+        }
+        QVERIFY(focused != nullptr);
+        QObject *focusedTip = focused->findChild<QObject *>(QStringLiteral("viewerToolButtonToolTip"));
+        focused->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(focused->property("visualFocus").toBool());
+        QTRY_VERIFY(focusedTip->property("visible").toBool());
+        const QPoint center = close->mapToScene(QPointF(close->width() / 2, close->height() / 2)).toPoint();
+        QTest::mouseMove(host, center + QPoint(0, 1));
+        QTest::mouseMove(host, center);
+        QTRY_VERIFY(close->property("hovered").toBool());
+        QTRY_VERIFY(toolTip->property("opened").toBool());
+        auto *background = qvariant_cast<QQuickItem *>(toolTip->property("background"));
+        QVERIFY(background != nullptr && background->parentItem() != nullptr);
+        const QRectF tip = sceneRectOf(background->parentItem());
+        // The plate's edge is the row under it; the strip's hairline is its
+        // own last row.
+        const qreal edge = wholeScreen ? sceneRectOf(chrome).bottom() : sceneRectOf(chrome).bottom() + 1;
+        QVERIFY2(qAbs(tip.top() - (edge + 3)) < 0.5,
+                 qPrintable(QStringLiteral("%1: the tooltip at %2, the edge at %3")
+                                .arg(chromeName).arg(tip.top()).arg(edge)));
+        QVERIFY(QQmlExpression(qmlContext(toolTip), toolTip,
+                               QStringLiteral("Kirigami.Theme.colorSet === Kirigami.Theme.Complementary"))
+                    .evaluate().toBool());
+        QVERIFY(!focusedTip->property("visible").toBool());
+        // The pointer off the controls: the focus's shows again.
+        QTest::mouseMove(host, QPoint(host->width() / 2, host->height() / 2));
+        QTRY_VERIFY(!close->property("hovered").toBool());
+        QTRY_VERIFY(focusedTip->property("visible").toBool());
+        QVERIFY(!toolTip->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+        QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+        if (wholeScreen) {
+            window->requestActivate();
+            QVERIFY(QTest::qWaitForWindowActive(window));
+        }
+    }
 }
 
 void TransportInputSmokeTest::viewerStripButtonsFollowItsType_data() {
