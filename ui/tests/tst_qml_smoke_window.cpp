@@ -984,8 +984,12 @@ void WindowSmokeTest::lockedPanesKeepTheirSeamsFromDragging() {
 // passed over the handle outside its 1 px before it asked its mask (#985).
 // Locked, no pixel of it shows the cursor or drags. Run at 1.5x too.
 void WindowSmokeTest::splitHandlesTakeThePointerAcrossTheirGrab() {
+    const QTemporaryDir music;
+    QVERIFY(music.isValid());
+    BridgeClient bridge;
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
     QQuickWindow *window = loadMainWindowShown(engine, libraryModel);
     QVERIFY2(window != nullptr, "Main.qml failed to show");
     const MainSplits splits(window);
@@ -996,9 +1000,16 @@ void WindowSmokeTest::splitHandlesTakeThePointerAcrossTheirGrab() {
     QTRY_COMPARE(splits.main->width(), 1400.0);
     QTRY_VERIFY(splits.laidOut());
 
-    // The divider before the queue's Album column, across the header.
-    QQuickItem *divider = shownItemNamed(window->contentItem(), QStringLiteral("queueColumnHandle_album"));
-    QVERIFY(divider != nullptr);
+    // The divider before the queue's Album column, across the header. The
+    // first run's header has none: a library folder, empty, ends it.
+    QQuickItem *queue = window->findChild<QQuickItem *>(QStringLiteral("mainQueuePane"));
+    QVERIFY(queue != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(queue->property("libraryLoaded").toBool(), kSlowBuildTimeoutMs);
+    bridge.addLibraryRoot(music.path());
+    QQuickItem *divider = nullptr;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        (divider = shownItemNamed(window->contentItem(), QStringLiteral("queueColumnHandle_album"))) != nullptr,
+        kSlowBuildTimeoutMs);
     const QRectF dividerRect = divider->mapRectToScene(QRectF(0, 0, divider->width(), divider->height()));
     const int dividerZone = cursorPoints(
         window,
