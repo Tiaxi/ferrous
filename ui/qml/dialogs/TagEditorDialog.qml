@@ -115,10 +115,13 @@ Components.DialogWindow {
     readonly property var tableColumns: [
         // "Track", which says what it numbers: "#" read as the rows' own
         // numbering, in a batch numbered in order, beside a changed Disc.
-        { key: "trackNo", label: I18n.i18nc("@title:column track number", "Track"), width: 40, number: true, sample: "000" },
+        // The numbers hold a total too, "12/12", and a disc's "2/12" ("of
+        // 12" showed only in the form, and the rows' new totals could not be
+        // checked).
+        { key: "trackNo", label: I18n.i18nc("@title:column track number", "Track"), width: 40, number: true, samples: ["000", root.numberWithTotal("00", "00")] },
         { key: "fileName", label: I18n.i18nc("@title:column", "File Name"), width: 220, give: 1, least: 140, holds: 220, wants: 480, stretch: true, path: true },
         { key: "title", label: I18n.i18nc("@title:column", "Title"), width: 190, give: 2, least: 160, holds: 160, wants: 400, wantsAtLeast: 240 },
-        { key: "discNo", label: I18n.i18nc("@title:column", "Disc"), width: 40, sample: "00" },
+        { key: "discNo", label: I18n.i18nc("@title:column", "Disc"), width: 40, samples: ["00", root.numberWithTotal("0", "00")] },
         { key: "artist", label: I18n.i18nc("@title:column", "Artist"), width: 170, give: 2, least: 100, holds: 160, fit: true },
         { key: "album", label: I18n.i18nc("@title:column", "Album"), width: 170, give: 2, least: 100, holds: 160, fit: true },
         { key: "genre", label: I18n.i18nc("@title:column", "Genre"), width: 100, give: 2, least: 70, holds: 160, fit: true },
@@ -167,17 +170,24 @@ Components.DialogWindow {
         // function, which they cannot follow.
         columnHeaderMetrics.font
         columnValueMetrics.font
+        columnChangedValueMetrics.font
         const padding = Kirigami.Units.largeSpacing
         const leading = column.number ? root.numberLeadingRoom : padding
         const header = columnHeaderMetrics.advanceWidth(column.label) + leading
             + (root.fieldAt(column.key) !== null ? root.columnRevertRoom : padding)
         const samples = column.samples || (column.sample ? [column.sample] : [])
+        // A field's value as a change shows it, DemiBold.
+        const metrics = root.fieldAt(column.key) !== null ? columnChangedValueMetrics : columnValueMetrics
+        // Track and Disc hold their rows' numbers and totals too, as the
+        // files loaded: "100/120" in a long audiobook, wider than "00/00".
         const value = samples.reduce(function(widest, sample) {
-            return Math.max(widest, columnValueMetrics.advanceWidth(sample))
-        }, 0)
-        // The label lays out up to a pixel wider than its advance.
+            return Math.max(widest, metrics.advanceWidth(sample))
+        }, root.measuredNumberWidths[column.key] || 0)
+        // The label lays out up to a pixel wider than its advance. The
+        // widest number keeps the small spacing clear of the row's mark
+        // ("10/12" met its dot).
         return Math.ceil(Math.max(header + 1, column.number
-            ? value + 1 + leading + root.columnRevertRoom
+            ? value + 1 + leading + Kirigami.Units.smallSpacing + root.columnRevertRoom
             : value + 2 * padding))
     }
     // Each column's width with room enough, or none for Status while no
@@ -217,6 +227,19 @@ Components.DialogWindow {
             // advance (349.5 px for 349 at 24 pt), and elided it.
             return widest > 0 ? Math.ceil(widest) + 2 + 2 * Kirigami.Units.largeSpacing : 0
         })
+    }
+    // How wide Track's and Disc's measured rows' numbers are, totals and
+    // all, as a change shows them.
+    readonly property var measuredNumberWidths: {
+        columnChangedValueMetrics.font
+        const rows = root.measuredRows || []
+        const widths = { trackNo: 0, discNo: 0 }
+        for (let i = 0; i < rows.length; ++i) {
+            for (const key of ["trackNo", "discNo"]) {
+                widths[key] = Math.max(widths[key], columnChangedValueMetrics.advanceWidth(root.cellText(key, rows[i])))
+            }
+        }
+        return widths
     }
     // What the values of a column that `holds` them need, up to what it
     // holds, which it is with none to measure; a tag that `fit`s its
@@ -458,6 +481,14 @@ Components.DialogWindow {
         id: columnValueMetrics
         font.family: root.uiPalette.baseFont.family
         font.pointSize: root.uiPalette.basePointSize
+    }
+
+    FontMetrics {
+        id: columnChangedValueMetrics
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.basePointSize
+        font.weight: Font.DemiBold
+        font.features: root.uiPalette.tabularFigures
     }
 
     // The fields the edits changed, by their labels.
@@ -992,6 +1023,21 @@ Components.DialogWindow {
         root.selectionAnchor = root.totalRows > 0 ? 0 : -1
     }
 
+    // A track's or disc's number with its total, as the cells show them.
+    function numberWithTotal(number, total) {
+        return I18n.i18nc("@item a track or disc number and how many there are, as a table cell shows them",
+            "%1/%2", number, total)
+    }
+
+    // A row's numbers and totals with the text typed in a field over the
+    // field's own, as its cells show it before it is applied.
+    function numbersWithTypedText(row, key, text) {
+        const numbers = { trackNo: row.trackNo, totalTracks: row.totalTracks,
+                          discNo: row.discNo, totalDiscs: row.totalDiscs }
+        numbers[key] = text
+        return numbers
+    }
+
     function cellText(columnKey, row) {
         switch (columnKey) {
         case "directory": return FormatUtils.basenameFromPath(row.directory || "")
@@ -1010,9 +1056,23 @@ Components.DialogWindow {
             }
             return row.dirty ? root.modifiedText : ""
         case "trackNo":
-        case "discNo":
-            // As the queue shows a number: "1", whatever the tag pads it to.
-            return String(row[columnKey] || "").replace(/^0+(?=\d)/, "")
+        case "discNo": {
+            // As the queue shows a number: "1", whatever the tag pads it
+            // to, with its total where it has one: "1/12".
+            // A number tagged with its total, "7/12", as some files hold
+            // it beside a total of its own, shows its number with the
+            // total of its own, or else the one it holds (with the total
+            // again, it read "7/12/12"). Any other value with a slash
+            // shows as it is.
+            const unpadded = function(value) { return String(value || "").replace(/^0+(?=\d)/, "") }
+            const pair = String(row[columnKey] || "").match(/^\s*(\d+)\s*\/\s*(\d+)\s*$/)
+            const number = unpadded(pair ? pair[1] : row[columnKey])
+            if (!pair && number.indexOf("/") >= 0) {
+                return number
+            }
+            const total = unpadded(row[columnKey === "trackNo" ? "totalTracks" : "totalDiscs"]) || unpadded(pair ? pair[2] : "")
+            return total.length > 0 ? root.numberWithTotal(number, total) : number
+        }
         default:
             return row[columnKey] || ""
         }
@@ -1928,6 +1988,8 @@ Components.DialogWindow {
                     required property string year
                     required property string trackNo
                     required property string discNo
+                    required property string totalTracks
+                    required property string totalDiscs
                     required property bool dirty
                     required property bool selected
                     required property string errorText
@@ -2062,9 +2124,12 @@ Components.DialogWindow {
                                 textFormat: Text.PlainText
                                 readonly property bool typed: tableCell.shownKeys.indexOf(root.pendingEditKey) >= 0
                                     && root.pendingEditRows[tableRow.index] === true
-                                text: tableCell.typed && root.pendingEditKey === modelData.key
-                                    ? root.cellText(modelData.key, { [modelData.key]: root.pendingEditText })
-                                    : tableCell.committedText
+                                // A number with its total, either of
+                                // them typed.
+                                text: !tableCell.typed ? tableCell.committedText
+                                    : root.cellText(modelData.key, tableCell.shownKeys.length > 1
+                                        ? root.numbersWithTypedText(tableRow, root.pendingEditKey, root.pendingEditText)
+                                        : { [modelData.key]: root.pendingEditText })
                                 font.features: modelData.number ? root.uiPalette.tabularFigures : ({})
                                 // A change is DemiBold, as its field's
                                 // label is, and a kept value regular, in

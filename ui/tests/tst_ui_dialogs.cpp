@@ -863,6 +863,10 @@ private slots:
     void editTagsOpensAtTheSizeOfItsBatch_data();
     void editTagsOpensAtTheSizeOfItsBatch();
     void editTagsShowsANumbersChangeInItsRows();
+    void editTagsShowsTheTotalsInTheNumbersRows_data();
+    void editTagsShowsTheTotalsInTheNumbersRows();
+    void editTagsShowsTheNumbersAsTheirFilesHoldThem_data();
+    void editTagsShowsTheNumbersAsTheirFilesHoldThem();
     void editTagsFileColumnsGiveWayBeforeTheTags();
     void editTagsColumnsHoldTheirValuesBeforeTheTableScrolls_data();
     void editTagsColumnsHoldTheirValuesBeforeTheTableScrolls();
@@ -7739,12 +7743,13 @@ void UiDialogsTest::editTagsColumnsFitTheDefaultWindowAndFollowTheFont() {
     };
     // The numbers and Format: about the widths the reviews asked for, or
     // a few pixels wider for their headers, whole, and their widest values,
-    // with the cells' 8 px padding; a field's also for its header's Revert,
-    // whose room is always there, and in # after the digits too.
+    // a track's or disc's with its total, with the cells' 8 px padding; a
+    // field's also for its header's Revert, whose room is always there, and
+    // in # after the digits too.
     const QFont valueFont = paletteOf(window)->property("baseFont").value<QFont>();
     const QList<std::tuple<QString, QString, qreal>> narrow{
-        {QStringLiteral("trackNo"), QStringLiteral("000"), 40}, {QStringLiteral("year"), QStringLiteral("0000"), 52},
-        {QStringLiteral("discNo"), QStringLiteral("00"), 40}, {QStringLiteral("formatKind"), QStringLiteral("FLAC"), 56}};
+        {QStringLiteral("trackNo"), QStringLiteral("00/00"), 40}, {QStringLiteral("year"), QStringLiteral("0000"), 52},
+        {QStringLiteral("discNo"), QStringLiteral("0/00"), 40}, {QStringLiteral("formatKind"), QStringLiteral("FLAC"), 56}};
     for (const auto &[key, sample, width] : narrow) {
         const QString at = key + QStringLiteral(": ") + describeColumns();
         QQuickItem *label = itemsNamed(named(tags, QStringLiteral("tagEditorColumn_") + key),
@@ -7752,8 +7757,12 @@ void UiDialogsTest::editTagsColumnsFitTheDefaultWindowAndFollowTheFont() {
         const qreal header = label->implicitWidth()
             + (key == QStringLiteral("trackNo") ? dialog->property("numberLeadingRoom").toReal() : 8)
             + (key == QStringLiteral("formatKind") ? 8 : dialog->property("columnRevertRoom").toReal());
-        const qreal after = key == QStringLiteral("trackNo") ? dialog->property("columnRevertRoom").toReal() : 8;
-        const qreal value = QFontMetricsF(valueFont).horizontalAdvance(sample) + 8 + after;
+        // Track's numbers have the marks' room before them, and 4 px clear
+        // of it.
+        const bool track = key == QStringLiteral("trackNo");
+        const qreal before = track ? dialog->property("numberLeadingRoom").toReal() + 1 + 4 : 8;
+        const qreal after = track ? dialog->property("columnRevertRoom").toReal() : 8;
+        const qreal value = QFontMetricsF(valueFont).horizontalAdvance(sample) + before + after;
         QVERIFY2(columnWidth(key) >= width && columnWidth(key) <= std::max({width, header, value}) + 4, qPrintable(at));
         QVERIFY2(!label->property("truncated").toBool(), qPrintable(at));
         QVERIFY2(value <= columnWidth(key), qPrintable(at));
@@ -7793,7 +7802,10 @@ void UiDialogsTest::editTagsColumnsFitTheDefaultWindowAndFollowTheFont() {
     QVERIFY2(columnWidth(QStringLiteral("directory")) <= std::max(100.0, std::ceil(folderValue) + 2 + 16) + 18,
              qPrintable(describeColumns()));
     QVERIFY2(columnWidth(QStringLiteral("fileName")) <= 220 + 18, qPrintable(describeColumns()));
-    QVERIFY2(tags->width() <= 1600, qPrintable(describeColumns()));
+    // Within a 1600 px window's width, or less than 2 grid units past it,
+    // which a window that wide opens it at (editTagsOpensAtTheSizeOfItsBatch).
+    QVERIFY2(tags->width() < 1600 + 2 * evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal(),
+             qPrintable(describeColumns()));
     QCOMPARE(qreal(tags->width()), dialog->property("fittedWidth").toReal());
     // "of" is the form's small spacing, 4 px, from the field on either side
     // of it, the number as far from its label as the other fields are from
@@ -8191,11 +8203,11 @@ void UiDialogsTest::editTagsShowsANumbersChangeInItsRows() {
     checkCell(1, true);
     checkCell(2, false);
     // The total alone, in the third and fourth rows: their numbers as they
-    // were, marked.
+    // were, with the new total, marked.
     editor.setCell(2, QStringLiteral("totalTracks"), QStringLiteral("12"));
     editor.setCell(3, QStringLiteral("totalTracks"), QStringLiteral("12"));
     QTRY_VERIFY(rowCell(2, QStringLiteral("trackNo"))->property("font").value<QFont>().weight() == QFont::DemiBold);
-    QCOMPARE(rowCell(2, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("3"));
+    QCOMPARE(rowCell(2, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("3/12"));
     checkCell(0, false);
     checkCell(1, true);
     checkCell(2, true);
@@ -8207,6 +8219,186 @@ void UiDialogsTest::editTagsShowsANumbersChangeInItsRows() {
     for (int index = 0; index < 4; ++index) {
         checkCell(index, false);
     }
+    QVERIFY(closeTagEditor(main));
+}
+
+void UiDialogsTest::editTagsShowsTheTotalsInTheNumbersRows_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// Track and Disc show a row's total after its number, "1/4", where it has
+// one, so the totals Save writes are checked in the rows as the numbers
+// are: the form showed "of 12", and the rows only the numbers. A new total,
+// committed or still being typed, shows at once, DemiBold as a changed
+// number is, and the columns hold a track's two-digit pair whole, and a
+// disc's number with a two-digit total.
+void UiDialogsTest::editTagsShowsTheNumbersAsTheirFilesHoldThem_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// A number tagged with its total, "7/12", beside a total of its own shows
+// with that total once (it read "7/12/12"), and Track and Disc hold the pairs their
+// files have as they load, "100/120" in a long audiobook, whole (sized for
+// "00/00", the total was cut).
+void UiDialogsTest::editTagsShowsTheNumbersAsTheirFilesHoldThem() {
+    QFETCH(qreal, pointSize);
+    const ScopedNotoSans font(pointSize);
+    DialogsWindow main(1600, 1000);
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QJsonObject response = QJsonDocument::fromJson(tagRowsOfAnAlbum(4)).object();
+    QJsonArray rows = response.value(QStringLiteral("rows")).toArray();
+    const QList<std::array<QString, 4>> numbers{
+        {QStringLiteral("7/12"), QStringLiteral("12"), QStringLiteral("1"), QStringLiteral("2")},
+        {QStringLiteral("100"), QStringLiteral("120"), QStringLiteral("10"), QStringLiteral("12")},
+        {QStringLiteral("101"), QStringLiteral("120"), QStringLiteral("10"), QStringLiteral("12")},
+        {QStringLiteral("4/"), QStringLiteral("12"), QString(), QString()}};
+    for (int i = 0; i < numbers.size(); ++i) {
+        QJsonObject row = rows.at(i).toObject();
+        row.insert(QStringLiteral("trackNo"), numbers.at(i)[0]);
+        row.insert(QStringLiteral("totalTracks"), numbers.at(i)[1]);
+        row.insert(QStringLiteral("discNo"), numbers.at(i)[2]);
+        row.insert(QStringLiteral("totalDiscs"), numbers.at(i)[3]);
+        rows.replace(i, row);
+    }
+    response.insert(QStringLiteral("rows"), rows);
+    QQuickWindow *tags = openTagEditor(main, QJsonDocument(response).toJson(QJsonDocument::Compact));
+    QVERIFY(tags != nullptr);
+    const auto rowCell = [&](int index, const QString &key) -> QQuickItem * {
+        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
+            if (row->property("index").toInt() == index) {
+                return itemNamed(row, QStringLiteral("tagEditorCell_") + key);
+            }
+        }
+        return nullptr;
+    };
+    QTRY_VERIFY(rowCell(3, QStringLiteral("trackNo")) != nullptr);
+    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
+    QVERIFY(table != nullptr);
+    QTRY_VERIFY(!layoutPendingUnder(table));
+    // Any other value with a slash shows as it is (not "4//12").
+    const QStringList tracks{QStringLiteral("7/12"), QStringLiteral("100/120"), QStringLiteral("101/120"),
+                             QStringLiteral("4/")};
+    const QStringList discs{QStringLiteral("1/2"), QStringLiteral("10/12"), QStringLiteral("10/12"), QString()};
+    for (int index = 0; index < 4; ++index) {
+        QQuickItem *track = rowCell(index, QStringLiteral("trackNo"));
+        QQuickItem *disc = rowCell(index, QStringLiteral("discNo"));
+        QVERIFY(track != nullptr && disc != nullptr);
+        QCOMPARE(track->property("text").toString(), tracks.at(index));
+        QCOMPARE(disc->property("text").toString(), discs.at(index));
+        for (QQuickItem *cell : {track, disc}) {
+            QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell)));
+        }
+    }
+    // Its own total changed, the number shows with the new one; without
+    // one, with the total it holds.
+    main.editor.setCell(0, QStringLiteral("totalTracks"), QStringLiteral("13"));
+    QTRY_COMPARE(rowCell(0, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("7/13"));
+    main.editor.setCell(0, QStringLiteral("totalTracks"), QString());
+    QTRY_COMPARE(rowCell(0, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("7/12"));
+    QVERIFY(closeTagEditor(main));
+}
+
+void UiDialogsTest::editTagsShowsTheTotalsInTheNumbersRows() {
+    QFETCH(qreal, pointSize);
+    const ScopedNotoSans font(pointSize);
+    DialogsWindow main(1600, 1000);
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    TagEditorController &editor = main.editor;
+    QJsonObject response = QJsonDocument::fromJson(tagRowsOfAnAlbum(4)).object();
+    QJsonArray rows = response.value(QStringLiteral("rows")).toArray();
+    for (int i = 0; i < 3; ++i) {
+        QJsonObject row = rows.at(i).toObject();
+        row.insert(QStringLiteral("totalTracks"), QStringLiteral("04"));
+        row.insert(QStringLiteral("discNo"), QStringLiteral("1"));
+        row.insert(QStringLiteral("totalDiscs"), QStringLiteral("2"));
+        rows.replace(i, row);
+    }
+    response.insert(QStringLiteral("rows"), rows);
+    QQuickWindow *tags = openTagEditor(main, QJsonDocument(response).toJson(QJsonDocument::Compact));
+    QVERIFY(tags != nullptr);
+    const auto rowCell = [&](int index, const QString &key) -> QQuickItem * {
+        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
+            if (row->property("index").toInt() == index) {
+                return itemNamed(row, QStringLiteral("tagEditorCell_") + key);
+            }
+        }
+        return nullptr;
+    };
+    const auto texts = [&](const QString &key) {
+        QStringList all;
+        for (int index = 0; index < 4; ++index) {
+            QQuickItem *cell = rowCell(index, key);
+            all << (cell != nullptr ? cell->property("text").toString() : QStringLiteral("?"));
+        }
+        return all;
+    };
+    QTRY_VERIFY(rowCell(3, QStringLiteral("trackNo")) != nullptr);
+    // Unpadded, as the numbers are; a row with no total shows its number.
+    QCOMPARE(texts(QStringLiteral("trackNo")),
+             (QStringList{QStringLiteral("1/4"), QStringLiteral("2/4"), QStringLiteral("3/4"), QStringLiteral("4")}));
+    QCOMPARE(texts(QStringLiteral("discNo")),
+             (QStringList{QStringLiteral("1/2"), QStringLiteral("1/2"), QStringLiteral("1/2"), QString()}));
+    for (int index = 0; index < 4; ++index) {
+        QCOMPARE(rowCell(index, QStringLiteral("trackNo"))->property("font").value<QFont>().weight(), int(QFont::Normal));
+    }
+
+    // A total committed to every row: each number with it, DemiBold.
+    editor.selectAllRows();
+    editor.applyBulkField(QStringLiteral("totalTracks"), QStringLiteral("12"));
+    editor.applyBulkField(QStringLiteral("discNo"), QStringLiteral("2"));
+    editor.applyBulkField(QStringLiteral("totalDiscs"), QStringLiteral("12"));
+    editor.setCell(3, QStringLiteral("trackNo"), QStringLiteral("12"));
+    QTRY_COMPARE(texts(QStringLiteral("trackNo")), (QStringList{QStringLiteral("1/12"), QStringLiteral("2/12"),
+                                                               QStringLiteral("3/12"), QStringLiteral("12/12")}));
+    QTRY_COMPARE(texts(QStringLiteral("discNo")), (QStringList{QStringLiteral("2/12"), QStringLiteral("2/12"),
+                                                              QStringLiteral("2/12"), QStringLiteral("2/12")}));
+    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
+    QVERIFY(table != nullptr);
+    QTRY_VERIFY(!layoutPendingUnder(table));
+    for (int index = 0; index < 4; ++index) {
+        for (const QString &key : {QStringLiteral("trackNo"), QStringLiteral("discNo")}) {
+            QQuickItem *cell = rowCell(index, key);
+            QCOMPARE(cell->property("font").value<QFont>().weight(), int(QFont::DemiBold));
+            // Whole in its column, under its header's label, clear of the
+            // Revert's room.
+            QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell)));
+            QVERIFY2(cell->property("contentWidth").toReal()
+                         <= cell->width() - cell->property("leftPadding").toReal()
+                                - cell->property("rightPadding").toReal() + 0.5,
+                     qPrintable(describeItem(cell)));
+        }
+    }
+
+    // The widest pair keeps 4 px clear of its row's mark ("10/12" met its
+    // dot).
+    QQuickItem *widest = rowCell(3, QStringLiteral("trackNo"));
+    QQuickItem *mark = itemNamed(widest->parentItem()->parentItem(), QStringLiteral("tagEditorRowModifiedMark"));
+    QVERIFY(mark != nullptr && mark->isVisible());
+    const qreal textLeft = sceneRect(widest).right() - widest->property("rightPadding").toReal()
+        - widest->property("contentWidth").toReal();
+    QVERIFY2(textLeft >= sceneRect(mark).right() + 4 - 0.5,
+             qPrintable(describeItem(widest) + describeItem(mark)));
+
+    // A total being typed shows in the rows it goes to before it is
+    // applied.
+    editor.setSelectedRows({1});
+    auto *total = qobject_cast<QQuickItem *>(named(tags, QStringLiteral("tagEditorField_totalTracks")));
+    QVERIFY(total != nullptr);
+    total->forceActiveFocus();
+    QTRY_VERIFY(total->hasActiveFocus());
+    QTest::keyClick(tags, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClick(tags, '9');
+    QTRY_COMPARE(texts(QStringLiteral("trackNo")), (QStringList{QStringLiteral("1/12"), QStringLiteral("2/9"),
+                                                               QStringLiteral("3/12"), QStringLiteral("12/12")}));
+    QCOMPARE(rowCell(1, QStringLiteral("trackNo"))->property("font").value<QFont>().weight(), int(QFont::DemiBold));
+    // Erased, the number alone.
+    QTest::keyClick(tags, Qt::Key_Backspace);
+    QTRY_COMPARE(rowCell(1, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("2"));
+    QTest::keyClick(tags, Qt::Key_Escape);
     QVERIFY(closeTagEditor(main));
 }
 
@@ -10949,8 +11141,8 @@ void UiDialogsTest::editTagsTrackColumnSaysWhatItNumbers_data() {
 
 // The track numbers' column reads "Track" ("#" read as the rows' own
 // numbering in a batch numbered in order), whole, with its Revert's room
-// after it, and as wide as that: the header sets its width, which the
-// Revert, shown as the numbers change, doesn't move.
+// after it, and as wide as that or a number with its total, "00/00", needs:
+// the Revert, shown as the numbers change, doesn't move it.
 void UiDialogsTest::editTagsTrackColumnSaysWhatItNumbers() {
     QFETCH(qreal, pointSize);
     const ScopedNotoSans font(pointSize);
@@ -10972,8 +11164,13 @@ void UiDialogsTest::editTagsTrackColumnSaysWhatItNumbers() {
     QFont demiBold = label->property("font").value<QFont>();
     demiBold.setWeight(QFont::DemiBold);
     const qreal header = QFontMetricsF(demiBold).horizontalAdvance(QStringLiteral("Track")) + leading + revertRoom;
-    const QString at = describeItem(column) + describeItem(label) + QStringLiteral(" header %1").arg(header);
-    QVERIFY2(column->width() >= header && column->width() <= std::ceil(header) + 2, qPrintable(at));
+    const qreal smallSpacing = evaluate(dialog, QStringLiteral("Kirigami.Units.smallSpacing")).toReal();
+    const qreal pair = QFontMetricsF(paletteOf(main.window)->property("baseFont").value<QFont>())
+                           .horizontalAdvance(QStringLiteral("00/00")) + leading + smallSpacing + revertRoom;
+    const QString at = describeItem(column) + describeItem(label)
+        + QStringLiteral(" header %1, pair %2").arg(header).arg(pair);
+    QVERIFY2(column->width() >= std::max(header, pair) - 0.5
+                 && column->width() <= std::ceil(std::max(header, pair)) + 3, qPrintable(at));
     QVERIFY2(!label->property("truncated").toBool(), qPrintable(at));
     QVERIFY(!revert->isVisible());
     const qreal width = column->width();
