@@ -3265,11 +3265,14 @@ void UiMotionTest::nowPlayingGrowsFromTheCompactRowOnTheFirstPlay() {
 // The first Play under the wide cover names the track in the move's first
 // part, while the cover is still opening (the title was at nothing 276 ms
 // into the 450): at two fifths of it the title is nine tenths in, and by
-// three fifths every line. Each is drawn only where it has room, its
-// capitals whole over the seam and the library (it waited for its whole
-// height, a band of some 25 px of nothing under the growing cover) and
-// under the band of the cover, never a dip on the way, and the band never
-// turns back nor starts with a jolt.
+// three fifths every line. The lines come in as one group, on one frame
+// (the title, the artist and the details came in three beats, 33 ms apart,
+// and the first Play read as several arrivals), as the last one's baseline
+// clears the seam: each is drawn only where it has room, its capitals whole
+// over the seam and the library (it waited for its whole height, a band of
+// some 25 px of nothing under the growing cover) and under the band of the
+// cover, never a dip on the way, and the band never turns back nor starts
+// with a jolt.
 void UiMotionTest::nowPlayingFirstPlayShowsTheTitleEarly() {
     Covers covers;
     Motion ui;
@@ -3323,9 +3326,10 @@ void UiMotionTest::nowPlayingFirstPlayShowsTheTitleEarly() {
                                         .arg(sceneRectOf(seam).top()).arg(where)));
                 if (starts.at(index) < 0) {
                     starts[index] = progress * duration;
-                    // It comes in as its baseline clears the seam, within a
-                    // frame's travel, not once its whole height has.
-                    QVERIFY2(baselineOf(lines.at(index)) >= sceneRectOf(seam).top() - 24.0,
+                    // The last comes in as its baseline clears the seam,
+                    // within a frame's travel, not once its whole height
+                    // has.
+                    QVERIFY2(index < lines.size() - 1 || baselineOf(lines.at(index)) >= sceneRectOf(seam).top() - 24.0,
                              qPrintable(QStringLiteral("line %1 came in with its baseline %2 over the seam at %3")
                                             .arg(index).arg(sceneRectOf(seam).top() - baselineOf(lines.at(index)))
                                             .arg(where)));
@@ -3339,8 +3343,12 @@ void UiMotionTest::nowPlayingFirstPlayShowsTheTitleEarly() {
             break;
         }
     }
-    // The title starts to come in within the move's first 60 ms.
-    QVERIFY2(starts.first() >= 0 && starts.first() <= 60.0, qPrintable(QString::number(starts.first())));
+    // All on one frame, within the move's first 85 ms, as the compact row
+    // has gone (in three beats, the details came in some 117 ms in).
+    QVERIFY2(starts.first() >= 0 && starts.first() <= 85.0, qPrintable(QString::number(starts.first())));
+    for (const double start : starts) {
+        QCOMPARE(start, starts.first());
+    }
     QVERIFY(finish(growth));
 }
 

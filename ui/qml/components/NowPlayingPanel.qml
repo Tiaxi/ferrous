@@ -311,7 +311,9 @@ Item {
     // was still empty), but not all of it: wideRoomShare of the seam's
     // travel at the start, so the band of the cover grows from the first
     // frame too (with all of it, the band held at the row's height for
-    // some 100 ms, a strip, and then swept). The room's share eases out to
+    // some 100 ms, a strip, and then swept), and the lines, which come in
+    // as one group, have room for all of them some 80 ms in (with 0.6 of
+    // it, the details had room only some 117 ms in). The room's share eases out to
     // nothing as it is whole, by wideRoomSpan of the way, so the band's
     // growth takes the seam's over with no jolt.
     // Closing, the cover's foot goes up with the seam from the first frame,
@@ -320,7 +322,7 @@ Item {
     // until "Nothing playing" comes back (closing the room first, the lines
     // went in the move's first part and a cover alone shrank for some
     // 180 ms, naming nothing).
-    readonly property real wideRoomShare: 0.6
+    readonly property real wideRoomShare: 0.85
     readonly property real wideRoomWhole: Math.max(0, root.movedHeight - root.seamHeight - root.coverSize)
     readonly property real wideRoomSpan: root.moveTravel > 0
         ? Math.min(1 - root.moveFrom.presence,
@@ -337,9 +339,10 @@ Item {
         const rest = 1 - Math.min(1, Math.max(0, root.presence - root.moveFrom.presence) / root.wideRoomSpan)
         return root.wideRoomWhole - (root.wideRoomWhole - root.moveFrom.room) * rest * rest
     }
-    // The room under the wide cover of its last line, which closing keeps
-    // until the lines have gone (see _lineLevel): from the fonts alone, so
-    // a track that has no details does not move it.
+    // The room under the wide cover of its last line, which the lines come
+    // in as one group from (see _lineLevel): from the fonts alone, so a
+    // track that has no details, or the bridge clearing a line as the move
+    // turns back, does not move it.
     readonly property real openGroupRoom: wideDetails.roomNeeded
     // Where the seam is as the compact row starts to come back, which
     // every line is gone by, so that no two texts show at once.
@@ -348,9 +351,15 @@ Item {
     // panel's top and `placedFoot` once in place, and which under the wide
     // cover needs `room` under the cover, down to its baseline, -1 in the
     // narrow layouts. Opening, it fades in over shortDuration, OutCubic,
-    // from when there is room for it and the compact row has gone: under
-    // the wide cover its capitals never cut by the seam, beside and under
-    // the narrow one the whole line over it, never over the library.
+    // once the compact row has gone: under the wide cover the lines as one
+    // group, from when there is room for the last of them (openGroupRoom),
+    // no capitals cut by the seam (each from when it had
+    // room, the title, the artist and the details came in three beats,
+    // 33 ms apart, and the first Play read as several arrivals); beside and
+    // under the narrow one each from when the whole line is over the seam,
+    // never over the library (in the large-font header the lines under the
+    // cover clear the seam only at the end of the 200 ms move, which the
+    // title beside it would wait for as one group).
     // Closing, it fades
     // out as the seam comes up to its foot: under the wide cover, which the
     // lines go up with, as their room closes to what the line needs. Read
@@ -381,7 +390,8 @@ Item {
         let start = 0
         if (room >= 0) {
             const opening = root.wideRoomWhole - root.moveFrom.room
-            const share = opening > 0 ? Math.min(1, Math.max(0, room - root.moveFrom.room) / opening) : 0
+            const share = opening > 0
+                ? Math.min(1, Math.max(0, root.openGroupRoom - root.moveFrom.room) / opening) : 0
             start = Math.max(root.moveFrom.presence + root.wideRoomSpan * (1 - Math.sqrt(1 - share)),
                              root.rowGonePresence)
         } else {
