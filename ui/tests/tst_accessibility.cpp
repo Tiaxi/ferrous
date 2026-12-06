@@ -4914,8 +4914,10 @@ void AccessibilityTest::checkModeSwitchStatesStayApart(QQuickWindow *window, int
     QVERIFY2(std::abs(otherGlyph->opacity() - 0.72) < 0.005, qPrintable(QString::number(otherGlyph->opacity())));
 
     // Under the pointer: a 1 px outline on the button's bounds, its glyph at
-    // 85 %, and no wash; as drawn, the outline reads on the plate, 3:1 or
-    // more, with the plate inside it where the chosen one is its fill (a
+    // 85 %, and no wash; as drawn, the outline reads on the plate, 4.5:1
+    // in both themes (at 3.15:1 on the dark plates it was a faint edge
+    // beside the light one's), with the plate inside it where the chosen
+    // one is its fill (a
     // wash took the chosen one's silhouette, and both read as chosen for the
     // hover).
     QTest::mouseMove(window, rectOf(other).center().toPoint() + QPoint(0, 1));
@@ -4947,7 +4949,7 @@ void AccessibilityTest::checkModeSwitchStatesStayApart(QQuickWindow *window, int
         drawnAt(image, window, plate, QPointF(mode == 0 ? 1.5 : plate->width() - 1.5, plate->height() / 2));
     const QString drawnText = QStringLiteral("outline %1, inside %2, chosen %3 on plate %4")
                                   .arg(drawnLine.name(), drawnInside.name(), drawnFill.name(), drawnPlate.name());
-    QVERIFY2(contrastRatio(drawnLine, drawnPlate) >= 3.0, qPrintable(drawnText));
+    QVERIFY2(contrastRatio(drawnLine, drawnPlate) >= 4.3, qPrintable(drawnText));
     QVERIFY2(contrastRatio(drawnInside, drawnPlate) <= 1.05, qPrintable(drawnText));
     QVERIFY2(contrastRatio(drawnFill, drawnPlate) >= 3.0, qPrintable(drawnText));
 }

@@ -24,8 +24,9 @@ import "../logic/KeyUtils.js" as KeyUtils
 // 72 %, whole only while pressed.
 // Under the pointer one of the others is drawn as a different shape from
 // the chosen one: a 1 px outline on the button's own bounds and corners,
-// 3 px clear of a 16 px glyph, the text colour 3.15:1 on a dark plate (as
-// the chosen fill is) and 4.5:1 on a light one, and its glyph at 85 %, the
+// 3 px clear of a 16 px glyph, the text colour 4.5:1 on the plate in both
+// themes (at 3.15:1 on the dark plates it read as a faint edge beside the
+// light one's), and its glyph at 85 %, the
 // two fading in and out together over shortDuration, OutCubic. A wash
 // gave the hovered one the chosen one's filled silhouette, so for the whole
 // hover both read as chosen (2:1 apart; 14 % on 18 % was 1.14:1), and a
@@ -129,12 +130,13 @@ ToolButton {
     readonly property real segmentRestOpacity: 0.72
     readonly property real segmentHoverGlyphOpacity: 0.85
     // The hovered segment's outline: the plot's text over the plate, the
-    // least in whole percent 3.15:1 on a dark plate, the chosen fill's
-    // step, so the two differ by shape and not by brightness; 4.5:1 on a
-    // light one, halfway to the chosen fill's 7:1, as a 1 px line at 3:1
-    // on white is a faint grey.
+    // least in whole percent 4.5:1 on it, on a dark plate as on a light
+    // one, where it is halfway to the chosen fill's 7:1. A 1 px line at
+    // 3:1 is a faint grey: at 3.15:1, the dark chosen fill's step, the
+    // dark plates' hover read well under the light one's. It stays an
+    // outline, so it differs from the chosen fill by shape.
     readonly property color segmentHoverEdgeColor: ColorUtils.drawnOver(
-        ColorUtils.withAlpha(root.plotColors.plotText, root._tintFor(0.01, root.plateColor, root.lightPlate ? 4.5 : 3.15)),
+        ColorUtils.withAlpha(root.plotColors.plotText, root._tintFor(0.01, root.plateColor, 4.5)),
         root.plateColor)
     // The pointer's reveal, 0 to 1 over shortDuration, OutCubic: a
     // button's wash, and a segment's outline and its glyph's brightening

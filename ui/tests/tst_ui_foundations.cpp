@@ -2050,8 +2050,9 @@ void UiFoundationsTest::plotSegmentHoverIsAnOutlineNotTheChosenFill_data() {
 // silhouette, so for the whole hover both read as chosen (2.03:1 apart on
 // the spectrogram, H28), and fainter ones told the target only by the
 // glyph's brightening. As drawn, in both themes and on both plots: the
-// outline the text colour 3.15:1 on a dark plate, as the chosen fill is,
-// 4.5:1 on a light one, with the plate inside it, where the chosen one is
+// outline the text colour 4.5:1 on the plate, dark or light (at 3.15:1 on
+// the dark plates, the chosen fill's step, it read as a faint edge beside
+// the light one's), with the plate inside it, where the chosen one is
 // its fill. The chosen fill is 3:1 on a dark plate with room to spare (3:1
 // as reckoned came to 2.98:1 over the spectrogram, where the translucent
 // plate is a step lighter), so the choice reads by its fill rather than
@@ -2182,11 +2183,11 @@ void UiFoundationsTest::plotSegmentHoverIsAnOutlineNotTheChosenFill() {
                  qPrintable(QStringLiteral("inside %1 and %2, outside %3, plate %4")
                                 .arg(drawnInside.name(), drawnCorner.name(), drawnOutside.name(), plate.name())));
     }
-    // The outline toward the text colour: 3.15:1 on a dark plate, the
-    // chosen fill's step, and 4.5:1 on the light one, under its fill's 7:1.
+    // The outline toward the text colour: 4.5:1 on the plate in both
+    // themes, under the light chosen fill's 7:1.
     const qreal lineStep = contrastRatio(drawnLine, plate);
     const qreal chosenStep = contrastRatio(drawnChosen, plate);
-    QVERIFY2(lightPlate ? lineStep >= 4.4 && lineStep <= 4.9 : lineStep >= 3.05 && lineStep <= 3.45,
+    QVERIFY2(lineStep >= 4.4 && lineStep <= 4.9,
              qPrintable(describeContrast(QStringLiteral("the hover outline"), drawnLine, plate)));
     QVERIFY2((relativeLuminance(drawnLine) > relativeLuminance(plate)) == !lightPlate,
              qPrintable(drawnLine.name()));
