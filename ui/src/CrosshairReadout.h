@@ -8,9 +8,11 @@
 #include <QFont>
 #include <QFontMetrics>
 #include <QFontMetricsF>
+#include <QList>
 #include <QPainter>
 #include <QPen>
 #include <QRect>
+#include <QRegion>
 #include <QSize>
 #include <QSizeF>
 #include <QString>
@@ -334,6 +336,57 @@ inline std::pair<QRect, QRect> plateRects(
             timeTop, timePlate.width(), timePlate.height());
     }
     return {value, time};
+}
+
+// How long the tick at the line's end is, in logical pixels.
+constexpr int kLinkTick = 4;
+// Between the value's plate and the link's run down the axis beside it.
+constexpr int kLinkGap = 2;
+
+// Where the value's plate is clamped away from the horizontal line, as below
+// the corner's controls, the link from the line to it: a tick at the line's
+// end on the axis, `y`, a run down (or up) the axis kLinkGap right of the
+// plate to its middle, and a stub into its right edge, each `line` thick.
+// Clamped ~18 px under its line with nothing between them, the plate read
+// as the value of something else. A plate on its line has none.
+// In pixels `scale` to a logical one, as `plate` and `y` are.
+inline QList<QRect> plateLink(const QRect &plate, int y, int line = 1, double scale = 1.0) {
+    if (plate.isEmpty() || (y + line > plate.top() && y <= plate.bottom())) {
+        return {};
+    }
+    const int gap = std::max(1, static_cast<int>(std::lround(kLinkGap * scale)));
+    const int tick = std::max(line, static_cast<int>(std::lround(kLinkTick * scale)));
+    const int x = plate.right() + 1 + gap;
+    const int middle = plate.top() + (plate.height() - line) / 2;
+    const int top = std::min(y, middle);
+    const int bottom = std::max(y, middle) + line;
+    return {QRect(x + line - tick, y, tick, line), QRect(x, top, line, bottom - top),
+            QRect(plate.right() + 1, middle, gap, line)};
+}
+
+// Draws plateLink's lines, at one pixel to a logical one, in `lineColor`,
+// cased 1 px around in `casing`.
+inline void drawPlateLink(QPainter &painter, const QList<QRect> &link, const QColor &lineColor,
+                          const QColor &casing) {
+    if (link.isEmpty()) {
+        return;
+    }
+    // Each pixel once, as the colours can be translucent.
+    QRegion lines;
+    QRegion cased;
+    for (const QRect &rect : link) {
+        lines += rect;
+        cased += rect.adjusted(-1, -1, 1, 1);
+    }
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    for (const QRect &rect : cased - lines) {
+        painter.fillRect(rect, casing);
+    }
+    for (const QRect &rect : lines) {
+        painter.fillRect(rect, lineColor);
+    }
+    painter.restore();
 }
 
 // Draws a plate at `rect`, plateSize's for `text` in `font`, with the text

@@ -321,9 +321,13 @@ struct SpectrogramOverlayFrame {
     QVector<SpectrogramPlacedOverlayImage> images;
 
     // Takes its images of `part` out of it, in their order, into a frame
-    // of their own.
-    SpectrogramOverlayFrame takePart(SpectrogramOverlayImage::Part part) {
+    // of their own, and with `withLines` its lines and their casings too.
+    SpectrogramOverlayFrame takePart(SpectrogramOverlayImage::Part part, bool withLines = false) {
         SpectrogramOverlayFrame taken;
+        if (withLines) {
+            taken.lines = std::exchange(lines, {});
+            taken.casings = std::exchange(casings, {});
+        }
         QVector<SpectrogramPlacedOverlayImage> kept;
         kept.reserve(images.size());
         for (SpectrogramPlacedOverlayImage &image : images) {
@@ -7299,13 +7303,15 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
     node->showOverlay(node->timeGridLayer, timeGridFrame, kScaleTickColor, currentWindow, kScaleOutlineColor);
     // The crosshair in its layers, laid out as one: its value's fades on
     // its own as well.
+    // The crosshair's lines are the link to its value's plate, which fades
+    // with it.
     const SpectrogramOverlayFrame crosshairValueFrame =
-        crosshairFrame.takePart(SpectrogramOverlayImage::CrosshairValue);
+        crosshairFrame.takePart(SpectrogramOverlayImage::CrosshairValue, true);
     const SpectrogramOverlayFrame crosshairTimeFrame =
         crosshairFrame.takePart(SpectrogramOverlayImage::CrosshairTime);
     const auto showCrosshair = [&](SpectrogramOverlayLayer &layer,
                                    const SpectrogramOverlayFrame &frame, double opacity) {
-        node->showOverlay(layer, frame, QColor(), currentWindow);
+        node->showOverlay(layer, frame, kScaleTextColor, currentWindow, kScaleOutlineColor);
         if (layer.opacity->opacity() != opacity) {
             layer.opacity->setOpacity(opacity);
         }
@@ -8293,6 +8299,15 @@ void SpectrogramItem::updateCrosshairOverlayLocked(
         m_crosshair.images.push_back({SpectrogramOverlayImage::ReadoutPlate, valueText, 0,
             QRectF(valueRect), QString(), SpectrogramOverlayImage::CrosshairValue});
         readout.push_back(valueText);
+        // Where the plate is clamped away from the line, the link to it, in
+        // the device pixels the plate's image is placed on, the scale's
+        // ink cased in its outline.
+        const QRect devicePlate(QPoint(static_cast<int>(std::lround(valueRect.x() * scale)),
+                                       static_cast<int>(std::lround(valueRect.y() * scale))),
+            QSize(static_cast<int>(std::ceil(valueRect.width() * scale - 1e-6)),
+                  static_cast<int>(std::ceil(valueRect.height() * scale - 1e-6))));
+        m_crosshair.lines = CrosshairReadout::plateLink(devicePlate, deviceY, lineWidth, scale);
+        m_crosshair.casing = lineWidth;
     }
     if (timeRect.isValid()) {
         m_crosshair.images.push_back({SpectrogramOverlayImage::ReadoutPlate, timeText, 0,
