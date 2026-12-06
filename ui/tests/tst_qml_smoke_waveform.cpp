@@ -3194,16 +3194,41 @@ void WaveformSmokeTest::waveformOverlaysKeepClearOfTheReservedCorner() {
     const QSizeF reserved(120.0, 40.0);
     const QRect corner(width - 120, 0, 120, 40);
 
-    // The readout leaves the corner, only while it would be under it, and
-    // keeps a group's gap from its plates.
+    // The readout leaves the corner, only while it would be under it, down
+    // its axis, a label's gap below the plates: moved left of them, it read
+    // as a plate of their row.
     const auto [topValue, topTime] = WaveformEditorItem::crosshairLabelRects(
         width, height, 100, 5, 42, 48, 12, reserved);
     QVERIFY(!topValue.intersects(corner));
-    QCOMPARE(topValue.right(), corner.left() - 1 - CrosshairReadout::kCornerGap);
+    QCOMPARE(topValue.right(), width - 5);
+    QCOMPARE(topValue.top(), corner.bottom() + 1 + ViewCorner::kLabelGap);
     const auto [lowValue, lowTime] = WaveformEditorItem::crosshairLabelRects(
         width, height, 100, 100, 42, 48, 12, reserved);
     QCOMPARE(lowValue.right(), width - 5);
     QCOMPARE(lowTime, topTime);
+    // Over a top lane too short for it below the plates (5.1's lanes in a
+    // 180 px plot), it moves left of them on its row, not into the next
+    // lane; a top lane with room keeps it on the axis.
+    const int shortLane = height / 6;
+    const auto [shortLaneValue, shortLaneTime] = WaveformEditorItem::crosshairLabelRects(
+        width, height, 100, 5, 42, 48, 12, reserved, QRect(), 0, 0, CrosshairReadout::Colors(), 1.0, shortLane);
+    QVERIFY(!shortLaneValue.intersects(corner));
+    QVERIFY2(shortLaneValue.bottom() < shortLane, qPrintable(QString::number(shortLaneValue.bottom())));
+    QVERIFY(shortLaneValue.right() < corner.left());
+    const auto [roomyLaneValue, roomyLaneTime] = WaveformEditorItem::crosshairLabelRects(
+        width, height, 100, 5, 42, 48, 12, reserved, QRect(), 0, 0, CrosshairReadout::Colors(), 1.0, height / 2);
+    QCOMPARE(roomyLaneValue, topValue);
+    // To the seam as drawn: a top lane with just the room keeps it on the
+    // axis, one row less moves it left (the seam rounds, so in a 419 px
+    // plot of six lanes the first is 70 px, not the 69 px of its floor).
+    QCOMPARE(WaveformEditorItem::laneSeamY(419, 6, 1), 70);
+    const int justRoom = topValue.bottom() + 1 + CrosshairReadout::kEdgeMargin;
+    const auto [fitValue, fitTime] = WaveformEditorItem::crosshairLabelRects(
+        width, height, 100, 5, 42, 48, 12, reserved, QRect(), 0, 0, CrosshairReadout::Colors(), 1.0, justRoom);
+    QCOMPARE(fitValue, topValue);
+    const auto [tightValue, tightTime] = WaveformEditorItem::crosshairLabelRects(
+        width, height, 100, 5, 42, 48, 12, reserved, QRect(), 0, 0, CrosshairReadout::Colors(), 1.0, justRoom - 1);
+    QVERIFY(tightValue.right() < corner.left());
 
     WaveformEditorItem item;
     item.setWidth(width);

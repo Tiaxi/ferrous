@@ -67,10 +67,10 @@ Item {
     // The plot whose playhead shows, whose visibleStartSeconds and
     // visibleEndSeconds give the part of the track it shows, or null; and
     // the playing position, in seconds. Where the playhead is drawn across
-    // the plot, `playheadX`, NaN where none shows on it: the lane heads
-    // dim while it crosses them (PlotLaneHead's playheadX). The rolling
-    // spectrogram (its displayMode 0) draws none, nor does a plot whose
-    // view is away from the position.
+    // the plot, `playheadX`, NaN where none shows on it: the lane heads'
+    // plates thin while it crosses them (PlotLaneHead's playheadX). The
+    // rolling spectrogram (its displayMode 0) draws none, nor does a plot
+    // whose view is away from the position.
     property QtObject playheadPlot: null
     property real playheadSeconds: NaN
     readonly property real playheadX: {
@@ -499,6 +499,9 @@ Item {
                 width: laneHead.labelWidth
                 visible: laneHead.atRest > 0
                 fadeLevel: laneHead.atRest
+                // Its fill thins with the head's while the playhead
+                // crosses it, its letter whole.
+                backgroundLevel: laneHead.shownFillLevel
                 plotColors: root.plotColors
                 uiPalette: root.uiPalette
                 text: laneHead.label

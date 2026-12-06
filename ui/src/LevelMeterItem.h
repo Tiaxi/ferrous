@@ -24,7 +24,7 @@
 // the meter's own edge, so it reads as an instrument beside the plot (with
 // the seam alone, the waveform's tips and the kHz ticks ran into it). Each column
 // is a vertical meter from -60 to 0 dBFS, with its listed levels evenly
-// spaced (-6, -12, -24 and -48 dB at 4/5 to 1/5 of the height): an 11 px
+// spaced (-6, -12, -24 and -48 dB at 4/5 to 1/5 of the height): a 12 px
 // track the lane's height, and on it the meter's three readings, each of
 // its own shape (when they shared one, a line across the track, the
 // marks and the held peak took a second look to tell apart). The body, a
@@ -46,9 +46,12 @@
 // apart in the dark waveform) and the live level took a second look. The
 // meter's marks, at -6, -12 and -24 dB (only -6 and -24 in a lane under
 // 64 px), are 1 px ticks at their levels in their column, at 4:1 on the
-// trough, which no rung is beside; -6 dB is 3 px long, the others 2 px, so
+// trough, which no rung is beside; -6 dB is 4 px long, the others 3 px, so
 // the column has one anchor to read without figures (as gaps in the ladder
-// with 4 x 2 px ticks beside them the references read as notches in it).
+// with 4 x 2 px ticks beside them the references read as notches in it),
+// and -12 and -24 dB read as a scale's ticks at 1:1 (at 2 px, beside a
+// 3 px -6 dB, they read as texture and comparing a lane's peak with them
+// took a second look).
 // The rungs are of one colour, fillColor: on the
 // spectrogram the app icon's harmonic magenta, at 3:1 on the trough. The
 // held peak is a 2 px line across the body, at full brightness, with a
@@ -108,7 +111,7 @@ public:
     static constexpr double kClipDb = -0.001;
     // The column: a 1 px seam, the meter's 1 px keyline and the track out
     // to its right edge.
-    static constexpr double kColumnWidth = 13.0;
+    static constexpr double kColumnWidth = 14.0;
     static constexpr double kKeylineLeft = 1.0;
     static constexpr double kKeylineWidth = 1.0;
     static constexpr double kTrackLeft = kKeylineLeft + kKeylineWidth;

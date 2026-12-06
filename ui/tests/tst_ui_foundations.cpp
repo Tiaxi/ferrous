@@ -708,11 +708,21 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
             // on the trough, a step under the marks, so the column reads as
             // an instrument beside the plot rather than its continuation
             // (H27: the waveform's tips and the kHz ticks ran into it).
+            // In a light theme the waveform's meter has none: there, in
+            // the waveform's blue down the window's edge beside the plot's
+            // grey seam, it read as a scrollbar's groove continued down
+            // the window, and the trough's step off the view sets the
+            // column apart; its column is the view, as above and below the
+            // trough.
             const QColor keyline = colorOf(plot, "meterKeyline");
             QCOMPARE(keyline.alphaF(), 1.0f);
-            const double edge = contrastRatio(keyline, plotTrough);
-            QVERIFY2(edge >= 3.0 && edge < 3.4 && edge < marks,
-                     qPrintable(describeContrast(QStringLiteral("keyline"), keyline, plotTrough)));
+            if (plot == waveform && !dark) {
+                QVERIFY2(sameColor(keyline, view), qPrintable(keyline.name()));
+            } else {
+                const double edge = contrastRatio(keyline, plotTrough);
+                QVERIFY2(edge >= 3.0 && edge < 3.4 && edge < marks,
+                         qPrintable(describeContrast(QStringLiteral("keyline"), keyline, plotTrough)));
+            }
             // The peak tick: the bar's own mark, in the rungs' hue at 8:1 on
             // the trough, twice the reference ticks' contrast, so the two
             // no longer read as one set of small marks (in near white, or the
@@ -730,7 +740,7 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
         }
         // On the waveform, in the waveform's hue, as its rungs are, not the
         // queue scrollbar's grey; on the spectrogram, white as its marks.
-        QVERIFY2(std::abs(colorOf(waveform, "meterKeyline").hslHue() - wave.hslHue()) <= 6,
+        QVERIFY2(!dark || std::abs(colorOf(waveform, "meterKeyline").hslHue() - wave.hslHue()) <= 6,
                  qPrintable(colorOf(waveform, "meterKeyline").name() + QStringLiteral(" vs ") + wave.name()));
         QVERIFY(sameColor(colorOf(media, "meterKeyline"), colorOf(spectrogram, "meterKeyline")));
         QVERIFY2(contrastRatio(colorOf(waveform, "meterFill"), trough) >= rungRatio,

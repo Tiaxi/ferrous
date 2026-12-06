@@ -17,7 +17,11 @@ import "." as Components
 // place, as far in from the plate's left as from its top, so that it sits
 // in the lane's corner as far from the top as from the side (centred in
 // the plate's height, it sat 6 px lower than in, H26), and nothing moves as
-// Mute and Solo show.
+// Mute and Solo show. The chip and the plate are one shape, the head's
+// backing, which grows from the chip's place to the plate's as Mute and
+// Solo come in, and back as they go: with a fill and an edge each, the chip
+// cross-fading into the plate, the reveal showed the chip's box nested in
+// the plate's for its middle frames.
 // A `compact` head, in a short lane, such as each of 5.1's in the main
 // window, has a 16 px label with 11 px text and 20 px buttons,
 // larger with a larger font, and its buttons show only on the pointer or
@@ -27,11 +31,13 @@ import "." as Components
 // is silent, or why the others are, and is there to undo it (a muted
 // lane and one silenced by another's Solo looked the same).
 // While the playhead crosses the head, as it does in the centred view at a
-// track's start, from the plot's left edge, the head dims to 35 %, so the
-// playhead reads through it and not behind it (it threaded through every
-// lane's plate, eight in 7.1, for about a second). A head that says
-// something the listener did keeps whole: a checked Mute or Solo, and a head
-// the pointer or the keyboard is at.
+// track's start, from the plot's left edge, the plate's fill and edge thin
+// to `crossedFillLevel`, so the playhead reads through them and not behind
+// them (it threaded through every lane's plate, eight in 7.1, for about a
+// second). The label and the M and S glyphs never dim: with the whole head
+// at 35 %, every lane's letter fell to 2.76:1 at each track's start. A head
+// that says something the listener did keeps its fill whole: a checked Mute
+// or Solo, and a head the pointer or the keyboard is at.
 Item {
     id: root
 
@@ -97,9 +103,15 @@ Item {
     }
     readonly property bool keepsWhole: root.muted || root.soloed || root.laneHovered
         || root.plateHovered || root.focusInside
-    readonly property real crossedLevel: 0.35
-    opacity: root.playheadCrossing && !root.keepsWhole ? root.crossedLevel : 1
-    Behavior on opacity {
+    // The least of the plate's fill that keeps the label 4.5:1 over the
+    // brightest the plot draws behind it: #ececec on the spectrogram's
+    // plate at 75 % over the colour map's white is 5.0:1 (at 35 %, 1.7:1),
+    // and the playhead's core shows through at a third of its strength.
+    readonly property real crossedFillLevel: 0.75
+    // How much of the plate's fill and edge shows: never the text's.
+    readonly property real fillLevel: root.playheadCrossing && !root.keepsWhole ? root.crossedFillLevel : 1
+    property real shownFillLevel: root.fillLevel
+    Behavior on shownFillLevel {
         enabled: Kirigami.Units.shortDuration > 0
         NumberAnimation {
             duration: Kirigami.Units.shortDuration
@@ -169,6 +181,48 @@ Item {
     width: implicitWidth
     height: implicitHeight
 
+    // How far the backing has grown from the chip's place to the plate's:
+    // with the plate's reveal, and where the label stays as the plate fades
+    // with a viewer's controls, with that fade too, so that it goes back to
+    // the chip. Where the label fades with the controls as the plate does,
+    // the backing fades with them at the plate's size instead.
+    readonly property real plateProgress: !buttons.visible ? 0
+        : root.labelFadesWithControls ? buttons.revealLevel : buttons.opacity
+    readonly property real backingOpacity: root.shownFillLevel
+        * (labelPlate.opacity + ((root.labelFadesWithControls ? buttons.fadeLevel : 1) - labelPlate.opacity)
+           * root.plateProgress)
+    function _towardsPlate(chip, plate) {
+        return chip + (plate - chip) * root.plateProgress
+    }
+
+    // The backing's edge, 1 px outside its fill, as PlotPlate draws one.
+    Rectangle {
+        objectName: "plotLaneBackingEdge"
+        visible: root.backingOpacity > 0
+        opacity: root.backingOpacity
+        x: backingFill.x - 1
+        y: backingFill.y - 1
+        width: backingFill.width + 2
+        height: backingFill.height + 2
+        radius: backingFill.radius + 1
+        color: "transparent"
+        border.width: 1
+        border.color: root.plotColors.plotPlateEdge
+    }
+
+    Rectangle {
+        id: backingFill
+        objectName: "plotLaneBackingFill"
+        visible: root.backingOpacity > 0
+        opacity: root.backingOpacity
+        x: root._towardsPlate(root.labelX, 0)
+        y: root._towardsPlate(root.labelY, root.plateShift)
+        width: root._towardsPlate(root.labelWidth, root.plateWidth)
+        height: root._towardsPlate(labelPlate.height, root.height)
+        radius: root._towardsPlate(labelPlate.radius, buttons.radius)
+        color: root.plotColors.plotPlate
+    }
+
     FontMetrics {
         id: labelMetrics
         font.family: root.uiPalette.baseFont.family
@@ -190,13 +244,8 @@ Item {
         y: root.labelY
         width: root.labelWidth
         height: Math.min(implicitHeight, root.laneRoom - 2)
-        // Its own fill and edge give way to the shared plate's as that
-        // comes in, the plate never thinner between them; not as the plate
-        // fades with the controls where the label fades with it, which
-        // drew an edge coming in behind the label as both went.
-        backgroundLevel: !buttons.visible ? 1
-            : root.labelFadesWithControls ? 1 - buttons.revealLevel * buttons.revealLevel
-            : 1 - buttons.opacity * buttons.opacity
+        // On the head's backing, with no fill or edge of its own.
+        bare: true
     }
 
     Components.PlotPlate {
@@ -215,6 +264,8 @@ Item {
         visible: root.buttonsVisibility !== 0 && (root.controlsShown || root.controlsLevel > 0)
         revealed: root.buttonsRevealed
         fadeLevel: root.controlsLevel
+        // On the head's backing, with no fill or edge of its own.
+        bare: true
         Accessible.name: I18n.i18nc("@label %1 is a channel", "Channel %1", root.label)
 
         HoverHandler {

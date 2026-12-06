@@ -874,6 +874,14 @@ QList<QQuickItem *> shownLines(QQuickWindow *window) {
     return lines;
 }
 
+// Where in the large-font header's cover a text of the title sits, of the
+// room it leaves: on two lines in its middle, on one halfway between the
+// cover's middle and its foot (NowPlayingPanel's seatAlignment).
+qreal titleSeatAlignment(QQuickItem *text) {
+    const int lines = std::max(text->property("lineCount").toInt(), text->property("textLineCount").toInt());
+    return lines > 1 ? 0.5 : 0.75;
+}
+
 // Why the now-playing panel does not show the stand-in for a cover, or "":
 // the cover's place as for a cover, whole, in the stand-in's colour, the
 // library's no-cover tile (noCoverTile): the app icon's indigo, #14062e, in
@@ -1005,7 +1013,7 @@ QString standInProblem(QQuickWindow *window) {
     // harmonics read as one); in a light theme the same hues darkened.
     const QColor floor(dark ? QStringLiteral("#14062e") : QStringLiteral("#ebe7f4"));
     const QColor glideColour = cover->property("standInGlideColor").value<QColor>();
-    if (hex(glideColour) != (dark ? QStringLiteral("#ffb07a1a") : QStringLiteral("#ff7c5b1b"))
+    if (hex(glideColour) != (dark ? QStringLiteral("#ffb07a1a") : QStringLiteral("#ff83590d"))
         || glideColour != tokenOf(window, "standInGlide")) {
         return QStringLiteral("the glide in %1").arg(hex(glideColour));
     }
@@ -3381,12 +3389,19 @@ void UiMainWindowTest::nowPlayingNarrowShowsEveryLineAtAnyFontSize() {
     const qreal seamAt = sceneRect(seam).top();
     if (headerRow) {
         // The cover in the panel's corner, as in every layout, the title
-        // centred on it, within it; the artist the panel's 12 px inset
-        // under the cover and at that inset, as under the wide and the
-        // stacked covers, the album 4 px under it, then 12 px.
+        // within it, a title on one line halfway between its middle and
+        // its foot (see nowPlayingLargeFontCompactIsAHeaderRow); the artist
+        // the panel's 12 px inset under the cover and at that inset, as
+        // under the wide and the stacked covers, the album 4 px under it,
+        // then 12 px.
         const QRectF titleRect = sceneRect(title);
         QCOMPARE(sceneRect(artist).left(), tile.left() + 12);
-        QVERIFY(std::abs(titleRect.center().y() - tile.center().y()) <= 1.0 && titleRect.top() >= tile.top());
+        const qreal seatedTop = tile.top()
+            + std::floor(std::max(0.0, tile.height() - titleRect.height()) * titleSeatAlignment(title));
+        QVERIFY2(std::abs(titleRect.top() - seatedTop) <= 1.0 && titleRect.top() >= tile.top()
+                     && titleRect.bottom() <= tile.bottom(),
+                 qPrintable(QStringLiteral("%1 to %2 by %3 to %4").arg(titleRect.top()).arg(titleRect.bottom())
+                                .arg(tile.top()).arg(tile.bottom())));
         QTRY_COMPARE(sceneRect(artist).top(), tile.bottom() + 12);
         QCOMPARE(sceneRect(album).top(), sceneRect(artist).bottom() + 4);
         QCOMPARE(seamAt - sceneRect(album).bottom(), 12.0);
@@ -3868,21 +3883,20 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     // inset after the cover, 12 px (8 px read cramped at 24 pt).
     QCOMPARE(coverRect.topLeft(), panelRect.topLeft());
     QTRY_COMPARE(sceneRect(title).left(), coverRect.right() + 12);
-    // Its two lines span the cover, or, at the base size beside a 96 px
-    // cover, are centred on it.
-    QVERIFY2(std::abs(sceneRect(title).top() - (coverRect.top() + std::max(0.0, side - sceneRect(title).height()) / 2))
-                 <= 1.0,
-             qPrintable(QStringLiteral("the title from %1, %2 px high").arg(sceneRect(title).top())
-                            .arg(sceneRect(title).height())));
     // To 8 px from the panel's right side, a ragged edge.
     QCOMPARE(sceneRect(title).right(), panelRect.right() - 8);
-    // A text of the title, on one line or two, is centred on the cover (a
-    // title on one line hung on the cover's foot, with some 60 px empty
-    // over it).
+    // A text of the title, on two lines, is centred on the cover (at 24 pt
+    // it spans it); on one, it sits halfway between the cover's middle and
+    // its foot, grouped with the artist under the cover (centred, some 55 px parted the two at 24 pt;
+    // on the cover's foot it hung, with some 60 px empty over it).
+    const auto seatedTop = [&](const QRectF &rect, qreal alignment) {
+        return coverRect.top() + std::floor(std::max(0.0, side - rect.height()) * alignment);
+    };
     const auto seatedProblem = [&](QQuickItem *text) -> QString {
         const QRectF rect = sceneRect(text);
-        if (rect.left() != coverRect.right() + 12 || std::abs(rect.center().y() - coverRect.center().y()) > 1.0
-            || rect.top() < coverRect.top()) {
+        if (rect.left() != coverRect.right() + 12
+            || std::abs(rect.top() - seatedTop(rect, titleSeatAlignment(text))) > 1.0
+            || rect.top() < coverRect.top() || rect.bottom() > coverRect.bottom()) {
             return QStringLiteral("\"%1\" on %2 line(s) at %3,%4 to %5, the cover %6 to %7")
                 .arg(text->property("text").toString()).arg(text->property("lineCount").toInt())
                 .arg(rect.left()).arg(rect.top()).arg(rect.bottom()).arg(coverRect.top()).arg(coverRect.bottom());
@@ -4165,7 +4179,7 @@ void UiMainWindowTest::nowPlayingTitleIsOneSizePerLayout_data() {
 // title that stepped down to the base size on its own ranked over the
 // artist by its weight alone). The cover spans its two lines, 96 px or
 // more. A short, a medium and a long title, and a title going out in a fade,
-// are at that size, centred on the cover, the panel's height and the
+// are at that size, in the cover's height, the panel's height and the
 // library's place the same. A long title wraps between words; a single
 // word wider than the line breaks with a hyphen, U+2010, at least 4
 // characters before it and 3 after, the first line full; never anywhere.
@@ -4219,9 +4233,14 @@ void UiMainWindowTest::nowPlayingTitleIsOneSizePerLayout() {
     const QRectF coverRect = sceneRect(cover);
     const qreal panelHeight = panel->height();
     const qreal headerTop = sceneRect(header).top();
+    // On two lines it spans the cover; on one it sits halfway between the
+    // cover's middle and its foot, grouped with the artist under it.
     const auto seatedProblem = [&](QQuickItem *text) -> QString {
         const QRectF rect = sceneRect(text);
-        if (std::abs(rect.center().y() - coverRect.center().y()) > 1.0 || rect.top() < coverRect.top()) {
+        const qreal seatedTop = coverRect.top()
+            + std::floor(std::max(0.0, side - rect.height()) * titleSeatAlignment(text));
+        if (std::abs(rect.top() - seatedTop) > 1.0 || rect.top() < coverRect.top()
+            || rect.bottom() > coverRect.bottom()) {
             return QStringLiteral("\"%1\" on %2 line(s) from %3 to %4, the cover to %5")
                 .arg(text->property("text").toString()).arg(text->property("lineCount").toInt())
                 .arg(rect.top()).arg(rect.bottom()).arg(coverRect.bottom());
@@ -5094,12 +5113,18 @@ void UiMainWindowTest::nowPlayingTakesTheNarrowLayoutWhereTheLibraryWouldBeShort
         lowest = std::max(lowest, sceneRect(line).bottom());
     }
     QQuickItem *narrowTitle = named(window, "nowPlayingNarrowTitle");
-    // Beside the large-font header's cover, centred on it, a title on one
-    // line too; beside the narrow cover, from its top.
+    // Beside the large-font header's cover, within it, a title on one line
+    // halfway between its middle and its foot (see
+    // nowPlayingLargeFontCompactIsAHeaderRow); beside the narrow cover,
+    // from its top.
     if (pointSize > 0) {
-        QVERIFY(sceneRect(narrowTitle).top() >= sceneRect(panel).top());
-        QVERIFY2(std::abs(sceneRect(narrowTitle).center().y() - tile.center().y()) <= 1.0,
-                 qPrintable(QStringLiteral("%1 to %2").arg(sceneRect(narrowTitle).bottom()).arg(tile.bottom())));
+        const QRectF titleRect = sceneRect(narrowTitle);
+        QVERIFY(titleRect.top() >= sceneRect(panel).top());
+        const qreal seatedTop = tile.top()
+            + std::floor(std::max(0.0, tile.height() - titleRect.height()) * titleSeatAlignment(narrowTitle));
+        QVERIFY2(std::abs(titleRect.top() - seatedTop) <= 1.0 && titleRect.bottom() <= tile.bottom(),
+                 qPrintable(QStringLiteral("%1 to %2 by %3 to %4").arg(titleRect.top()).arg(titleRect.bottom())
+                                .arg(tile.top()).arg(tile.bottom())));
     } else {
         QCOMPARE(sceneRect(narrowTitle).top(), sceneRect(panel).top() + panel->property("narrowTextTop").toReal());
     }

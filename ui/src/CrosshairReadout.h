@@ -224,8 +224,11 @@ inline Rows rowsClearOf(const Rows &rows, const QRect &head, int plateHeight) {
 // out. Each follows its own line and nothing else, so neither jumps:
 // - The value's plate is centred on the horizontal line at the right edge,
 //   or left of the scale along it, and keeps out from under the corner's
-//   controls, kCornerGap from them (see ViewCorner). Where the lane is tall enough, it stays
-//   above the time's.
+//   controls, kCornerGap from them (see ViewCorner): down its axis, below
+//   them, where the lane has room for it there, and otherwise left of them
+//   (moved left, ~80 px in from the axis, it read as a plate of the corner's
+//   row rather than the axis's readout). Where the lane is tall enough, it
+//   stays above the time's.
 // - The time's plate is centred on the vertical line at the bottom edge,
 //   kEdgeMargin in from the plot's ends as from that edge. It
 //   stops left of the scale where one of its labels is beside it, right of
@@ -244,7 +247,8 @@ inline std::pair<QRect, QRect> plateRects(
     int width, int height, int x, int y,
     const QSize &valuePlate, const QSize &timePlate,
     const QSizeF &reservedCorner = QSizeF(), const RightScale &scale = RightScale(),
-    const QRect &laneHead = QRect(), int widestValue = 0, int widestTime = 0) {
+    const QRect &laneHead = QRect(), int widestValue = 0, int widestTime = 0,
+    int cornerLaneBottom = 0) {
     const int leftOfScale = width - scale.width - kGap;
     const int valueRoom = std::max(valuePlate.width(), widestValue);
     const int timeRoom = std::max(timePlate.width(), widestTime);
@@ -274,10 +278,28 @@ inline std::pair<QRect, QRect> plateRects(
         // the corner: the leftmost spot of any, which places the time, so
         // that doesn't move as the pointer moves.
         const int widestHome = right - valueRoom;
-        const int leftmost = ViewCorner::labelXClearOfCorner(
-            widestHome, kEdgeMargin, valueRoom, valuePlate.height(), width, reservedCorner, kCornerGap);
+        // The first row clear below the corner's controls, where the plate
+        // on its axis would be under them, and whether the lane under them
+        // (to cornerLaneBottom, where the plot holds more lanes than this
+        // one, else to the plot's foot) has room for the plate there: then
+        // it keeps to its axis. A label's gap
+        // below them: in a column with them, on the axis, it reads as apart
+        // from their row, and 5.1's lanes in the main window have room.
+        const int belowCorner = reservedCorner.isEmpty() ? 0
+            : static_cast<int>(std::ceil(reservedCorner.height())) + ViewCorner::kLabelGap;
+        const bool axisUnderCorner = belowCorner > 0
+            && widestHome + valueRoom + kCornerGap > width - static_cast<int>(std::ceil(reservedCorner.width()));
+        const bool underCornerOnAxis = axisUnderCorner
+            && (cornerLaneBottom > 0 ? cornerLaneBottom : height) - kEdgeMargin - valuePlate.height()
+                >= belowCorner;
+        const int leftmost = underCornerOnAxis ? widestHome
+            : ViewCorner::labelXClearOfCorner(
+                widestHome, kEdgeMargin, valueRoom, valuePlate.height(), width, reservedCorner, kCornerGap);
         const bool besideHead = laneHead.isValid() && leftmost < laneHead.right() + 1 + kGap;
-        const auto clearOfHead = [&](const Rows &rows) {
+        const auto clearOfHead = [&](Rows rows) {
+            if (underCornerOnAxis) {
+                rows.first = std::max(rows.first, belowCorner);
+            }
             return besideHead ? rowsClearOf(rows, laneHead, valuePlate.height()) : rows;
         };
         // Above the time where there is room, beside it where the time
@@ -294,9 +316,10 @@ inline std::pair<QRect, QRect> plateRects(
         if (widestHome >= 0 && !rows.isEmpty()) {
             const int top = std::clamp(y - valuePlate.height() / 2, rows.first, rows.last);
             value = QRect(
-                std::max(0, ViewCorner::labelXClearOfCorner(
-                    home, top, valuePlate.width(), valuePlate.height(), width, reservedCorner,
-                    kCornerGap)),
+                underCornerOnAxis ? std::max(0, home)
+                                  : std::max(0, ViewCorner::labelXClearOfCorner(
+                                        home, top, valuePlate.width(), valuePlate.height(), width,
+                                        reservedCorner, kCornerGap)),
                 top, valuePlate.width(), valuePlate.height());
             if (hasTime && beside) {
                 timeRight = std::min(timeRight, leftmost - kGap);

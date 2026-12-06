@@ -6810,7 +6810,6 @@ void UiMotionTest::viewerPlatesAndGlyphsRevealOnOneLevel() {
          itemNamed(itemNamed(controls, wholeScreen ? QStringLiteral("spectrogramStripModeButton0")
                                                    : QStringLiteral("spectrogramPopupModeButton0")),
                    QStringLiteral("viewerToolButtonIcon"))},
-        {QStringLiteral("the lane's plate"), itemNamed(laneButtons, QStringLiteral("plotPlateFill"))},
         {QStringLiteral("the lane's M"), itemNamed(laneButtons, QStringLiteral("plotToolButtonGlyph"))},
         {QStringLiteral("the viewer's controls"), controls},
         {QStringLiteral("the viewer's Close"),
@@ -6839,6 +6838,11 @@ void UiMotionTest::viewerPlatesAndGlyphsRevealOnOneLevel() {
     int fadingFrames = 0;
     double popupOpacity = 1.0;
     // Where a plate or a glyph is not at the level, or "".
+    // The lane's plate is one shape with its label's chip (PlotLaneHead's
+    // backing): where the label stays, it goes back to the chip on the
+    // controls' level rather than fading out over it.
+    QQuickItem *laneHead = laneButtons->parentItem();
+    QVERIFY(laneHead != nullptr && laneHead->objectName() == QStringLiteral("plotLaneHead"));
     const auto apart = [&]() -> QString {
         const double level = autoHide->property("level").toDouble() * popupOpacity;
         for (const auto &[what, item] : drawn) {
@@ -6846,6 +6850,14 @@ void UiMotionTest::viewerPlatesAndGlyphsRevealOnOneLevel() {
             if (std::abs(opacity - level) > 1e-9) {
                 return QStringLiteral("%1 at %2, the level at %3").arg(what).arg(opacity).arg(level);
             }
+        }
+        // Under the strip, where the label fades with the controls too,
+        // it fades with them at the plate's size.
+        const double plate = laneHead->property("labelFadesWithControls").toBool()
+            ? drawnOpacity(itemNamed(laneHead, QStringLiteral("plotLaneBackingFill")))
+            : laneHead->property("plateProgress").toDouble() * drawnOpacity(laneHead);
+        if (std::abs(plate - level) > 1e-9) {
+            return QStringLiteral("the lane's plate at %1, the level at %2").arg(plate).arg(level);
         }
         return {};
     };
