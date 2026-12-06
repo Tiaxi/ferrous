@@ -13272,7 +13272,9 @@ void UiDialogsTest::quitFailureSaysWhatQuittingLosesAndWhere() {
              QStringLiteral("The system reported an error while saving."));
 
     // As the dialog shows them: each folder and cause once, in order, each
-    // sentence over its folder, all in the secondary ink under the lead.
+    // sentence over its folder, all in the secondary ink under the lead,
+    // which names both failures with "and" ("or" could be read as one of
+    // the two).
     QVariantMap two = quitSaveFailure(QStringLiteral("a: denied\nb: busy"), QStringLiteral("permission"),
                                       QStringLiteral("/fixture/configuration/ferrous"));
     two.insert(QStringLiteral("scrobbles"), true);
@@ -13289,7 +13291,7 @@ void UiDialogsTest::quitFailureSaysWhatQuittingLosesAndWhere() {
     QVERIFY(heading != nullptr && consequence != nullptr);
     QTRY_VERIFY(!layoutPendingUnder(consequence->parentItem()));
     QCOMPARE(heading->property("text").toString(),
-             QStringLiteral("Ferrous couldn’t save its settings or unsent Last.fm scrobbles."));
+             QStringLiteral("Ferrous couldn’t save its settings and unsent Last.fm scrobbles."));
     QVERIFY(visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedCause")) == nullptr);
     QList<QQuickItem *> texts;
     QList<QQuickItem *> folders;
@@ -13316,6 +13318,15 @@ void UiDialogsTest::quitFailureSaysWhatQuittingLosesAndWhere() {
     QVERIFY(sceneRect(folders.at(0)).top() >= sceneRect(texts.at(0)).bottom());
     QVERIFY(sceneRect(texts.at(1)).top() > sceneRect(folders.at(0)).bottom());
     QVERIFY(sceneRect(consequence).top() > sceneRect(texts.at(1)).bottom());
+    // The reasons sit the dialog's spacing under the lead, as a
+    // confirmation's body does (2 px under it, the first read as its
+    // subtitle), and as far over what Quit Anyway loses; each keeps its
+    // folder close.
+    const qreal spacing = quit->property("contentSpacing").toReal();
+    QVERIFY(spacing >= 8);
+    QCOMPARE(sceneRect(texts.at(0)).top() - sceneRect(heading).bottom(), spacing);
+    QCOMPARE(sceneRect(consequence).top() - sceneRect(texts.at(1)).bottom(), spacing);
+    QCOMPARE(sceneRect(folders.at(0)).top() - sceneRect(texts.at(0)).bottom(), 2.0);
     for (QQuickItem *item : {texts.at(0), folders.at(0), texts.at(1), consequence}) {
         QCOMPARE(hex(item->property("color").value<QColor>()), secondary);
         QCOMPARE(item->property("textFormat").toInt(), int(Qt::PlainText));

@@ -563,7 +563,7 @@ void ErrorsSmokeTest::failedSaveBeforeQuitShowsTheErrorAndRetrySaves() {
     QVERIFY(!messageItem->isVisible());
     QVERIFY(!named(dialogWindow, "quitSaveFailedCause")->isVisible());
     const QString headingText = heading->property("text").toString();
-    QCOMPARE(headingText, QStringLiteral("Ferrous couldn’t save its settings or the queue."));
+    QCOMPARE(headingText, QStringLiteral("Ferrous couldn’t save its settings and queue."));
     QCOMPARE(reason->property("text").toString(), QStringLiteral("The disk that holds this folder is full:"));
     QCOMPARE(folder->property("path").toString(), QStringLiteral("/config/ferrous"));
     QCOMPARE(reason->property("textFormat").toInt(), int(Qt::PlainText));

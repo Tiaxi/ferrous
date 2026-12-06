@@ -20,6 +20,8 @@ Components.CompactDialogWindow {
     // "engineStopped".
     property var failure: ({})
 
+    // Each of these names only what failed, with "and": all of it failed
+    // ("its settings or the queue" could be read as one of the two).
     readonly property string leadText: {
         const failure = root.failure || {}
         if (failure.cause === "notAnswered") {
@@ -29,16 +31,16 @@ Components.CompactDialogWindow {
         const queue = failure.queue === true
         const scrobbles = failure.scrobbles === true
         if (settings && queue && scrobbles) {
-            return I18n.i18nc("@info", "Ferrous couldn\u2019t save its settings, the queue or unsent Last.fm scrobbles.")
+            return I18n.i18nc("@info", "Ferrous couldn\u2019t save its settings, queue and unsent Last.fm scrobbles.")
         }
         if (settings && queue) {
-            return I18n.i18nc("@info", "Ferrous couldn\u2019t save its settings or the queue.")
+            return I18n.i18nc("@info", "Ferrous couldn\u2019t save its settings and queue.")
         }
         if (settings && scrobbles) {
-            return I18n.i18nc("@info", "Ferrous couldn\u2019t save its settings or unsent Last.fm scrobbles.")
+            return I18n.i18nc("@info", "Ferrous couldn\u2019t save its settings and unsent Last.fm scrobbles.")
         }
         if (queue && scrobbles) {
-            return I18n.i18nc("@info", "Ferrous couldn\u2019t save the queue or unsent Last.fm scrobbles.")
+            return I18n.i18nc("@info", "Ferrous couldn\u2019t save the queue and unsent Last.fm scrobbles.")
         }
         if (settings) {
             return I18n.i18nc("@info", "Ferrous couldn\u2019t save its settings.")
@@ -212,23 +214,28 @@ Components.CompactDialogWindow {
     // cause, each in plain words over its folder, in the secondary ink,
     // as a confirmation's path and explanation are (the system's two
     // near-identical texts filled the dialog, between the cause and what
-    // quitting loses; then three inks).
-    ColumnLayout {
+    // quitting loses; then three inks). The reasons are the lead's body,
+    // the dialog's spacing below it as under every confirmation's lead
+    // (2 px under it, the first reason read as its subtitle); a reason
+    // keeps its folder close, as a question keeps its path.
+    Label {
+        id: quitSaveFailedHeading
+        objectName: "quitSaveFailedHeading"
         Layout.fillWidth: true
-        spacing: 2
+        wrapMode: Text.WordWrap
+        // The lead, semibold, as every dialog's first sentence is. It
+        // names what wasn't saved ("Some recent changes weren't saved."
+        // left that to the system's text under it).
+        font.weight: Font.DemiBold
+        textFormat: Text.PlainText
+        text: root.leadText
+    }
 
-        Label {
-            id: quitSaveFailedHeading
-            objectName: "quitSaveFailedHeading"
-            Layout.fillWidth: true
-            wrapMode: Text.WordWrap
-            // The lead, semibold, as every dialog's first sentence is. It
-            // names what wasn't saved ("Some recent changes weren't saved."
-            // left that to the system's text under it).
-            font.weight: Font.DemiBold
-            textFormat: Text.PlainText
-            text: root.leadText
-        }
+    ColumnLayout {
+        objectName: "quitSaveFailedReasons"
+        Layout.fillWidth: true
+        visible: root.causeText.length > 0 || root.shownReasons.length > 0
+        spacing: 2
 
         Label {
             objectName: "quitSaveFailedCause"
