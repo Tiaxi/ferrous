@@ -639,6 +639,11 @@ Rectangle {
     readonly property bool firstRun: root.libraryLoaded
         && root.uiBridge.queueLength === 0
         && root.uiBridge.libraryRootCount === 0
+    // The header's column labels and their handles head the rows: they show
+    // but at the first run, with no rows to head. Hidden, the labels keep
+    // their room, so the header lays out as ever and nothing moves when they
+    // come but the labels themselves.
+    readonly property bool columnLabelsShown: !root.firstRun || playlistView.count > 0
 
     // A track change: the row that was now fades its amber out as the row
     // that becomes now fades it in, over the same time on the same curve,
@@ -737,6 +742,10 @@ Rectangle {
                 // nothing changes in the header when tracks arrive but the
                 // count (the labels and dividers only came with the first
                 // track, and "Queue" read as a lone title over nothing).
+                // The first run has "Queue" alone, where it always is: the
+                // labels and their handles come with the library or the
+                // first tracks (over the welcome message they made it an
+                // empty spreadsheet).
 
                 Item {
                     id: indicatorHeader
@@ -747,6 +756,7 @@ Rectangle {
                     // Both of the column's marks: what plays, and the
                     // places of the tracks marked to play next.
                     Accessible.name: I18n.i18nc("@title:column", "Playing and Play Next")
+                    Accessible.ignored: !root.columnLabelsShown
 
                     // While any track is marked, the places' label: two
                     // columns of numbers sit side by side then, and this
@@ -793,6 +803,7 @@ Rectangle {
                     Layout.fillHeight: true
                     Accessible.role: Accessible.ColumnHeader
                     Accessible.name: I18n.i18nc("@title:column", "Number")
+                    Accessible.ignored: !root.columnLabelsShown
                 }
 
                 // The title column, which the region's name and totals fill.
@@ -804,12 +815,15 @@ Rectangle {
                     Layout.fillHeight: true
                     Accessible.role: Accessible.ColumnHeader
                     Accessible.name: I18n.i18nc("@title:column", "Title")
+                    Accessible.ignored: !root.columnLabelsShown
                 }
 
                 Label {
                     id: artistHeader
                     objectName: "queueHeader_artist"
                     visible: root.artistColumnVisible
+                    opacity: root.columnLabelsShown ? 1 : 0
+                    Accessible.ignored: !root.columnLabelsShown
                     textFormat: Text.PlainText
                     text: I18n.i18nc("@title:column", "Artist")
                     Layout.leftMargin: root.columnGap
@@ -824,6 +838,8 @@ Rectangle {
                     id: albumHeader
                     objectName: "queueHeader_album"
                     visible: root.albumColumnVisible
+                    opacity: root.columnLabelsShown ? 1 : 0
+                    Accessible.ignored: !root.columnLabelsShown
                     textFormat: Text.PlainText
                     text: I18n.i18nc("@title:column", "Album")
                     Layout.leftMargin: root.columnGap
@@ -837,6 +853,8 @@ Rectangle {
                 Label {
                     id: lengthHeader
                     objectName: "queueHeader_length"
+                    opacity: root.columnLabelsShown ? 1 : 0
+                    Accessible.ignored: !root.columnLabelsShown
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
                     text: I18n.i18nc("@title:column", "Length")
@@ -1934,7 +1952,7 @@ Rectangle {
                 // pane, which stays put as the columns move.
                 property real pressX: 0
 
-                visible: modelData.header.visible
+                visible: modelData.header.visible && root.columnLabelsShown
                 // On whole pixels, the divider's pixel in the middle of
                 // the gap.
                 x: Math.round(queueHeaderRow.x + modelData.header.x - root.columnGap / 2 - 0.5
