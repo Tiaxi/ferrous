@@ -1165,9 +1165,7 @@ ToolBar {
             readonly property int glyph: root.unseenIncludesError
                 ? ErrorUtils.GlyphError
                 : ErrorUtils.GlyphWarning
-            readonly property color glyphColor: issuesButton.glyph === ErrorUtils.GlyphWarning
-                ? root.uiPalette.text
-                : ErrorUtils.glyphColor(issuesButton.glyph, root.uiPalette)
+            readonly property color glyphColor: ErrorUtils.glyphColor(issuesButton.glyph, root.uiPalette)
             // New issues stand on a quiet plate at rest, a button's shape,
             // so they read as something to open rather than as status like
             // "Playing" beside them; no banner, and no warning colour.
