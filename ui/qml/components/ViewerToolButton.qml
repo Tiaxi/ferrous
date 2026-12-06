@@ -24,12 +24,19 @@ import "../logic/PlotSegment.js" as PlotSegment
 // 2 px ring 1 px outside the button, so it never covers a checked edge.
 // With `plotColors` (UiPalette's PlotColors), it takes its colours from the
 // plot it sits on rather than the window, as on a viewer's title strip
-// over the view, and checked is a fill of the plot's text colour, 28 % on a
-// dark plot and 32 % on a light one, with no outline, which is keyboard
-// focus's alone (not an accent tint).
-// A checked toggle, which a click turns off, answers the pointer: its fill
-// goes 6 % further while hovered (at one fill it read as inert, though a
-// click changed it) and 14 % further while pressed.
+// over the view, and checked is a fill of the plot's text colour (not an
+// accent tint): on a dark plot the chosen segment's, 3.15:1 on the plate
+// inside its quiet 1 px edge, so the album art's Image Details weighs what
+// the visualization's chosen mode does (at 28 % and no edge it was 2.29:1,
+// dimmer than the mode beside it, and 1.09:1 from a press); on a light one
+// 32 %, with no outline, which is keyboard focus's alone.
+// A checked toggle, which a click turns off, answers the pointer: on a dark
+// plot its fill goes 2 % further while hovered, and its edge brightens to
+// a hovered segment's outline, so its glyph stays 4.5:1 on the fill;
+// pressed, its fill gives way to 30 % inside the edge, on the way to the
+// unchecked button the release leaves. On a light plot its fill goes 6 %
+// further while hovered and 14 % further while pressed. (At one fill it
+// read as inert, though a click changed it.)
 // A `segment` on a plot, one of a choice of which one is always chosen, as
 // the visualization viewer's mode switch, is drawn as the main pane's mode
 // switch draws one (PlotToolButton's `segment`, colours from PlotSegment):
@@ -58,9 +65,9 @@ ToolButton {
         ? PlotSegment.plateColor(root.plotColors) : "transparent"
     readonly property color segmentFillColor: root._plotSegment
         ? PlotSegment.fillColor(root.plotColors) : "transparent"
-    readonly property color segmentEdgeColor: root._plotSegment
+    readonly property color segmentEdgeColor: root._segmentLook
         ? PlotSegment.edgeColor(root.plotColors) : "transparent"
-    readonly property color segmentHoverEdgeColor: root._plotSegment
+    readonly property color segmentHoverEdgeColor: root._segmentLook
         ? PlotSegment.hoverEdgeColor(root.plotColors) : "transparent"
     // A segment's hover, 0 to 1 over shortDuration, OutCubic: its outline
     // and its glyph's brightening together. Not while chosen.
@@ -81,28 +88,39 @@ ToolButton {
     // On a plot, hover is a wash of its text colour that reads on the
     // strip and the plates: 14 % on a dark one, some 1.4:1, and 12 % on a
     // light one, where the same tint steps more (at 6.5 %, 1.15:1 on a
-    // 24 px target, it hardly showed). Pressed is a clear step further: on
-    // a dark plot 26 %, some 2.1:1 (at 22 %, 1.86:1, it read as the hover
-    // and the checked fill), on a light one 22 %. On the window's colours,
-    // its hover tint.
+    // 24 px target, it hardly showed). Pressed is a step of its own between
+    // the hover and checked: on a dark plot 20 %, some 1.75:1 (at 26 %,
+    // 2.1:1, a press already looked checked; at 22 %, 1.86:1, it read as
+    // the hover), on a light one 22 %. On the window's colours, its hover
+    // tint.
     readonly property bool _plotIsDark: root.plotColors !== null
         && ColorUtils.colorLuma(root.plotColors.plotBg) < 0.45
     readonly property color hoverColor: root.plotColors
         ? ColorUtils.withAlpha(root.baseTextColor, root._plotIsDark ? 0.14 : 0.12)
         : root.uiPalette.hover
     readonly property color pressedColor: ColorUtils.withAlpha(root.baseTextColor,
-        !root.plotColors ? 0.10 : root._plotIsDark ? 0.26 : 0.22)
+        !root.plotColors ? 0.10 : root._plotIsDark ? 0.20 : 0.22)
+    // A toggle on a dark plot, which takes the chosen segment's checked
+    // fill and edge.
+    readonly property bool _darkToggle: root._plotIsDark && !root.segment
+    readonly property bool _segmentLook: root._plotSegment || root._darkToggle
+    readonly property color _segmentFill: root._segmentLook
+        ? PlotSegment.fillColor(root.plotColors) : "transparent"
     // Whether a click turns it off: checked, and not one of a choice.
     readonly property bool _togglesOff: root.checked && !root.autoExclusive
-    // On a plot, how much of its text colour the checked fill is: 28 % on a
-    // dark plot and 32 % on a light one, where the same tint steps less,
-    // some 2:1 on the strip and 1.5:1 from the hover's fill, so the fill
-    // alone says checked (at 18 % it was 1.14:1 from the hover, and a 1 px
-    // outline, which read as keyboard focus, carried it); 6 % more while
-    // the pointer is on a toggle that a click turns off. Only that step
-    // fades, so a change of plot recolours it at once.
-    readonly property real _checkedRest: root._plotIsDark ? 0.28 : 0.32
-    property real _checkedHoverStep: root._togglesOff && root.hovered ? 0.06 : 0
+    // On a plot, how much of its text colour the checked fill is: on a dark
+    // plot the chosen segment's, 3.15:1 on the plate (some 38 %), and 32 %
+    // on a light one, where the same tint steps less, some 2:1 on the strip
+    // and 1.5:1 from the hover's fill, so the fill alone says checked (at
+    // 18 % it was 1.14:1 from the hover, and a 1 px outline, which read as
+    // keyboard focus, carried it). While the pointer is on a toggle that a
+    // click turns off, 2 % more on a dark plot, where more would take its
+    // glyph under 4.5:1, and its edge brightens; 6 % more on a light one.
+    // Only that step fades, so a change of plot recolours it at once.
+    readonly property real _checkedRest: root._darkToggle ? root._segmentFill.a
+        : root._plotIsDark ? 0.28 : 0.32
+    readonly property bool _checkedHovered: root._togglesOff && root.hovered
+    property real _checkedHoverStep: root._checkedHovered ? (root._darkToggle ? 0.02 : 0.06) : 0
     readonly property real _checkedAmount: root._checkedRest + root._checkedHoverStep
     Behavior on _checkedHoverStep {
         enabled: Kirigami.Units.shortDuration > 0
@@ -111,12 +129,29 @@ ToolButton {
             easing.type: Easing.OutCubic
         }
     }
+    // A dark toggle's edge, from the segment's quiet one at rest to a
+    // hovered segment's outline under the pointer, on the fill's fade.
+    property real _checkedEdgeHover: root._checkedHovered ? 1 : 0
+    Behavior on _checkedEdgeHover {
+        enabled: Kirigami.Units.shortDuration > 0
+        NumberAnimation {
+            duration: Kirigami.Units.shortDuration
+            easing.type: Easing.OutCubic
+        }
+    }
+    readonly property color checkedEdgeColor: root._darkToggle
+        ? ColorUtils.mixColor(root.segmentEdgeColor, root.segmentHoverEdgeColor, root._checkedEdgeHover)
+        : root.segmentEdgeColor
     readonly property color checkedColor: root.plotColors
         ? ColorUtils.withAlpha(root.plotColors.plotText, root._checkedAmount) : root.uiPalette.selection
-    // A checked toggle while pressed, on a plot: a step past its hovered
-    // fill, from the press's first frame (it showed no press at all).
+    // A checked toggle while pressed, on a plot, from the press's first
+    // frame (it showed no press at all): on a dark plot its fill gives way
+    // to 30 %, inside its edge, toward the unchecked button the release
+    // leaves (a step past the hover took the glyph under 4.5:1); on a light
+    // one a step past its hovered fill.
     readonly property color checkedPressedColor: root.plotColors
-        ? ColorUtils.withAlpha(root.plotColors.plotText, root._checkedRest + 0.14) : root.pressedColor
+        ? ColorUtils.withAlpha(root.plotColors.plotText, root._darkToggle ? 0.30 : root._checkedRest + 0.14)
+        : root.pressedColor
     readonly property bool _checkedPressed: root.down && root._togglesOff
     readonly property color focusRingColor: root.plotColors
         ? root.plotColors.plotFocusRing : root.uiPalette.focusRing
@@ -214,10 +249,12 @@ ToolButton {
         // or strip's edge rather than the button's; elsewhere, where the
         // style puts it.
         y: root._controls ? root.height + root._edgeBelow + 3 : -toolTip.implicitHeight - 3
-        // Over the dark media surfaces, in their dark colours in a light
-        // theme too, as the footer's buttons there are (a white tooltip
-        // flashed over the art and the spectrogram); elsewhere, the style's.
-        Kirigami.Theme.colorSet: (root._controls && root._plotIsDark)
+        // On a dark plot, such as the media surfaces, in its dark colours in
+        // a light theme too, as the footer's buttons there are, among the
+        // viewer's controls or not, as Copy Path in the art's details (a
+        // white tooltip flashed over the art, the spectrogram and the dark
+        // details); elsewhere, the style's.
+        Kirigami.Theme.colorSet: root._plotIsDark
                 || root.Kirigami.Theme.colorSet === Kirigami.Theme.Complementary
             ? Kirigami.Theme.Complementary : Kirigami.Theme.Tooltip
     }
@@ -271,7 +308,9 @@ ToolButton {
             radius: 3
             color: root.hoverColor
             opacity: root.hovered && !root.checked ? 1 : 0
-            visible: opacity > 0 && !root.down && !root._plotSegment
+            // Checked on a dark plot, it goes at once: fading under the
+            // checked fill, it took the glyph under 4.5:1 for a moment.
+            visible: opacity > 0 && !root.down && !root._plotSegment && !(root.checked && root._darkToggle)
 
             Behavior on opacity {
                 enabled: Kirigami.Units.shortDuration > 0
@@ -295,8 +334,8 @@ ToolButton {
             visible: root._plotSegment && !root.checked && opacity > 0
         }
 
-        // Checked: the fill, and a segment's edge on a plot; never an
-        // outline like the focus ring's.
+        // Checked: the fill, and on a plot a segment's edge, which a toggle
+        // on a dark one has too; never an outline like the focus ring's.
         Rectangle {
             objectName: "viewerToolButtonChecked"
             anchors.fill: parent
@@ -319,10 +358,10 @@ ToolButton {
             objectName: "viewerToolButtonCheckedEdge"
             anchors.fill: parent
             radius: 3
-            visible: root.checked && root._plotSegment
+            visible: root.checked && root._segmentLook
             color: "transparent"
             border.width: 1
-            border.color: root.segmentEdgeColor
+            border.color: root.checkedEdgeColor
         }
 
         // Outside the button, past a 1 px gap of what it sits on.

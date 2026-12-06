@@ -7738,8 +7738,8 @@ void UiMotionTest::albumArtViewerFadesWithItsArt() {
 
     if (opening) {
         FrameSampler connection = sampleFade(false);
-        // Every step of the fade, on the test's time: it opens over 150 ms
-        // that ease out, which leave it between 0.2 and 0.8 for some 50 ms,
+        // Every step of the fade, on the test's time: it opens over 90 ms
+        // that ease out, which leave it between 0.2 and 0.8 for some 30 ms,
         // and a poll on real time steps over that on a slow machine. Each
         // step is drawn, as the window would draw it.
         int halfway = 0;
@@ -7781,18 +7781,31 @@ void UiMotionTest::albumArtViewerFadesWithItsArt() {
     units->setLongDuration(400);
 
     FrameSampler connection = sampleFade(true);
-    QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
-    QVERIFY(!viewer->property("albumArtViewerOpen").toBool());
-    // At once, the art is still in the viewer, which goes on showing.
-    QVERIFY2(apart(true).isEmpty(), qPrintable(apart(true)));
-    // Halfway, the art and the details are there, at the viewer's opacity.
-    QTRY_VERIFY(drawnOpacity(popupItem) > 0.2 && drawnOpacity(popupItem) < 0.8);
-    QVERIFY2(apart(true).isEmpty(), qPrintable(apart(true)));
-    QVERIFY(drawnOpacity(image) > 0.2 && drawnOpacity(column) > 0.2);
+    // Every step of the close, on the test's time, as when opening: its
+    // 90 ms fade is between 0.2 and 0.8 for some 25 ms.
+    int halfway = 0;
+    {
+        SteppedAnimationDriver driver;
+        QSignalSpy swapped(window, &QQuickWindow::frameSwapped);
+        QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
+        QVERIFY(!viewer->property("albumArtViewerOpen").toBool());
+        // At once, the art is still in the viewer, which goes on showing.
+        QVERIFY2(apart(true).isEmpty(), qPrintable(apart(true)));
+        for (int ms = 0; popupItem->isVisible(); ms += 16) {
+            QVERIFY2(ms < 2000, qPrintable(QString::number(drawnOpacity(popupItem))));
+            static_cast<void>(driver.step(16));
+            window->update();
+            QVERIFY(swapped.wait(2000));
+            QVERIFY2(apart(true).isEmpty(), qPrintable(apart(true)));
+            // Halfway, the art and the details are there, at the viewer's opacity.
+            const double shown = drawnOpacity(popupItem);
+            halfway += shown > 0.2 && shown < 0.8 && drawnOpacity(image) > 0.2 && drawnOpacity(column) > 0.2;
+        }
+    }
     // Faded out, the art leaves the viewer.
-    QTRY_VERIFY(!popupItem->isVisible());
     connection.stop();
     QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    QVERIFY(halfway > 0);
     QVERIFY2(fadingFrames >= 3, qPrintable(QString::number(fadingFrames)));
     QTRY_VERIFY(surface->parentItem() == mainHost);
     QVERIFY(!surface->isVisible());
@@ -8103,10 +8116,11 @@ void UiMotionTest::windowedViewersOpenOnAShortEasedFade_data() {
     QTest::newRow("visualization") << false;
 }
 
-// A windowed viewer opens on a fade of 1.5 short durations that eases out,
-// 150 ms at the default speed: the style's S-curve left it under 5 % for
-// its first 70 ms and mixed the two views for most of 250 ms. At once with
-// Plasma's animations off.
+// A windowed viewer opens on a fade of 0.9 short durations that eases out,
+// 90 ms at the default speed: the style's S-curve left it under 5 % for its
+// first 70 ms and mixed the two views for most of 250 ms, and over 1.5
+// short durations the window still read through the media, as a second
+// view, for some 75 ms. At once with Plasma's animations off.
 void UiMotionTest::windowedViewersOpenOnAShortEasedFade() {
     QFETCH(bool, art);
     Covers covers;
@@ -8124,7 +8138,7 @@ void UiMotionTest::windowedViewersOpenOnAShortEasedFade() {
               covers.first);
     const char *open = art ? "openAlbumArtViewer" : "openSpectrogramViewer";
     const char *close = art ? "closeAlbumArtViewer" : "closeSpectrogramViewer";
-    constexpr int duration = 150;
+    constexpr int duration = 90;
     const QEasingCurve curve(QEasingCurve::OutCubic);
     {
         SteppedAnimationDriver driver;
@@ -8172,8 +8186,8 @@ void UiMotionTest::windowedViewersCloseOnAShortEasedFade_data() {
     QTest::newRow("visualization") << false;
 }
 
-// A windowed viewer closes on the fade it opens on, 1.5 short durations
-// that ease out, 150 ms at the default speed, from the first frame after
+// A windowed viewer closes on the fade it opens on, 0.9 short durations
+// that ease out, 90 ms at the default speed, from the first frame after
 // Escape: on the style's S-curve it was still at 95 % 50 ms in, so Escape
 // had no visible answer for its first 50 to 70 ms. At once with Plasma's
 // animations off. The visualization goes back to the pane after it.
@@ -8196,7 +8210,7 @@ void UiMotionTest::windowedViewersCloseOnAShortEasedFade() {
               covers.first);
     const char *open = art ? "openAlbumArtViewer" : "openSpectrogramViewer";
     const char *isOpen = art ? "albumArtViewerOpen" : "spectrogramViewerOpen";
-    constexpr int duration = 150;
+    constexpr int duration = 90;
     const QEasingCurve curve(QEasingCurve::OutCubic);
     QVERIFY(QMetaObject::invokeMethod(viewer, open));
     QTRY_VERIFY(popup->property("opened").toBool());
@@ -8453,7 +8467,7 @@ void UiMotionTest::windowedViewerClosesOverItsLastFrame() {
     feedFirstColumns(lanes, '\x80');
     QTRY_VERIFY(!spectrogram->property("awaitingData").toBool());
 
-    // The exit is 1.5 short durations; the open's fade too.
+    // The exit is 0.9 short durations; the open's fade too.
     const int shortDuration = units->shortDuration();
     QQuickItem *popupItem = nullptr;
     QQuickItem *host = nullptr;
@@ -8740,7 +8754,7 @@ void UiMotionTest::windowedViewerGivesThePlotBackOnEveryClose() {
     } else {
         const bool opening = how == QLatin1String("escapeOpening");
         if (opening) {
-            // The fade in, 1.5 short durations: held at its start.
+            // The fade in, 0.9 short durations: held at its start.
             units->setShortDuration(600000);
         }
         openInWindow(!opening);
@@ -8750,7 +8764,7 @@ void UiMotionTest::windowedViewerGivesThePlotBackOnEveryClose() {
         if (opening) {
             QVERIFY(drawnOpacity(popupItemOf(popup)) < 1.0);
         }
-        // The exit: 1.5 short durations.
+        // The exit: 0.9 short durations.
         units->setShortDuration(exitDuration);
         if (how == QLatin1String("close")) {
             clickClose();
@@ -9174,11 +9188,13 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
 // stopped short), both ways, and instant with animations off. Its frames
 // stay under a fifth of the way each, so the art never moves in one. The
 // details' text never slides through the view's edge, which cut it for
-// most of the slide: it stays where it rests and fades with the slide's
-// tail, never showing where the backing is not under its first letters, so
-// it lands as the art settles; hiding, it fades at once and the slide
-// follows when it is nearly gone. Each way ends within 250 ms (in sequence,
-// the column stood empty for most of 350 ms before its text came).
+// most of the slide: it stays where it rests, never showing where the
+// backing is not under its first letters, and fades in over 55 ms from the
+// frame the backing is under them, so it is there as the panel is (over the
+// slide's last 100 ms, the panel stood in place with its rows barely
+// there); hiding, it fades at once and the slide follows when it is nearly
+// gone. Each way ends within 250 ms (in sequence, the column stood empty
+// for most of 350 ms before its text came).
 void UiMotionTest::albumArtDetailsToggleGlides() {
     Covers covers;
     Motion ui;
@@ -9256,15 +9272,52 @@ void UiMotionTest::albumArtDetailsToggleGlides() {
             QCOMPARE(reveal(), shows ? 1.0 : 0.0);
             QCOMPARE(content->isVisible(), shows);
         }
-        // Showing, the text fades in over the slide's tail: some of it shows
-        // while the art still moves.
+        // Showing, the text fades in from the frame the backing is under it,
+        // over 55 ms: whole while the art still moves.
         QVERIFY(toggle());
-        bool overlapped = false;
+        const double restX = sceneRectOf(surface).right() - column->width();
+        int covered = -1;
+        int whole = -1;
         for (int ms = 16; ms <= 400 && reveal() < 1.0; ms += 16) {
             static_cast<void>(driver.step(16));
-            overlapped = overlapped || (textLevel() > 0.0 && reveal() < 1.0);
+            if (covered < 0 && sceneRectOf(column).left() <= restX + inset) {
+                covered = ms;
+            }
+            if (whole < 0 && textLevel() >= 1.0) {
+                whole = ms;
+            }
         }
-        QVERIFY(overlapped);
+        QVERIFY2(covered > 0 && whole > 0 && whole - covered <= 55 + 16,
+                 qPrintable(QStringLiteral("covered at %1 ms, the text whole at %2 ms").arg(covered).arg(whole)));
+        QCOMPARE(surface->property("infoTextFadeDuration").toInt(), 55);
+        for (int ms = 0; ms <= 64 && textLevel() < 1.0; ms += 16) {
+            static_cast<void>(driver.step(16));
+        }
+        // Turned back as they hide, with a trace of the text left and the
+        // backing already off its first letters: the text comes back only
+        // once the backing is under them again.
+        QVERIFY(toggle());
+        bool turned = false;
+        for (int ms = 4; ms <= 200 && !turned; ms += 4) {
+            static_cast<void>(driver.step(4));
+            turned = sceneRectOf(column).left() > restX + inset + 24 && textLevel() > 0.0;
+        }
+        QVERIFY(turned);
+        QVERIFY(toggle());
+        double trace = textLevel();
+        int uncovered = 0;
+        for (int ms = 4; ms <= 400 && reveal() < 1.0; ms += 4) {
+            static_cast<void>(driver.step(4));
+            if (sceneRectOf(column).left() > restX + inset) {
+                ++uncovered;
+                QVERIFY2(textLevel() <= trace,
+                         qPrintable(QStringLiteral("at %1 ms, %2 px off the text: %3, from %4")
+                                        .arg(ms).arg(sceneRectOf(column).left() - restX).arg(textLevel()).arg(trace)));
+            }
+            trace = std::min(trace, textLevel());
+        }
+        // The check above saw the backing off the text.
+        QVERIFY(uncovered > 0);
         for (int ms = 0; ms <= 64 && textLevel() < 1.0; ms += 16) {
             static_cast<void>(driver.step(16));
         }

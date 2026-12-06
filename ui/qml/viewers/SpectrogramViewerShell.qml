@@ -403,13 +403,14 @@ Item {
         closePolicy: Popup.CloseOnEscape
         visible: root.viewerOpen && !root.useWholeScreenViewerMode
         // Of one picture, the content below. It opens on a short fade that
-        // eases out, 1.5 short durations (the style's S-curve left it under
-        // 5 % for its first 70 ms and mixed the two views for most of
-        // 230 ms), and closes on the same fade from where it is (on the
-        // style's S-curve, Escape had no visible answer for its first 50 to
-        // 70 ms); at once with Plasma's animations off. The fade starts once the visualization is in the
-        // viewer and draws at the viewer's size (its plotCurrent), at 0
-        // until then: the spectrogram's canvas is rasterized for a new size
+        // eases out, 0.9 short durations, and closes on the same fade from
+        // where it is; at once with Plasma's animations off. Over 1.5 short
+        // durations the pane's plot and the viewer's, their seams and
+        // playheads apart, read as two views over each other for some
+        // 75 ms; the style's S-curve mixed them for most of 230 ms, and
+        // Escape had no visible answer for its first 50 to 70 ms. The fade
+        // starts once the visualization is in the viewer and draws at the
+        // viewer's size (its plotCurrent), at 0 until then: the spectrogram's canvas is rasterized for a new size
         // on a worker, and its first frames showed the pane's canvas,
         // smaller, in the viewer. The pane keeps its last frame meanwhile,
         // so nothing goes blank. Closed before it is due, it starts no fade
@@ -439,7 +440,7 @@ Item {
             property: "opacity"
             from: 0
             to: 1
-            duration: Math.round(Kirigami.Units.shortDuration * 1.5)
+            duration: Math.round(Kirigami.Units.shortDuration * 0.9)
             easing.type: Easing.OutCubic
         }
         // The fade is viewerReveal's.
@@ -448,7 +449,7 @@ Item {
             NumberAnimation {
                 property: "opacity"
                 to: 0
-                duration: Math.round(Kirigami.Units.shortDuration * 1.5)
+                duration: Math.round(Kirigami.Units.shortDuration * 0.9)
                 easing.type: Easing.OutCubic
             }
         }

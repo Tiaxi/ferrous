@@ -706,7 +706,11 @@ QtObject {
         id: waveformColors
         plotBg: root.view
         plotPlate: ColorUtils.withAlpha(root.view, 0.94)
-        plotPlateEdge: root.seam
+        // The plates' 1 px edge: in a light theme the line between chrome
+        // and content, 1.6:1 on white, as the plates are white on the
+        // white plot and their edge is all that outlines them (the seam,
+        // 1.42:1, left them ghostly); in a dark one the seam.
+        plotPlateEdge: root.themeIsDark ? root.seam : root.chromeLine
         plotStrip: root.view
         plotText: root.text
         plotTextSecondary: root.textSecondary
