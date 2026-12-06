@@ -329,6 +329,12 @@ Item {
     // button, chosen while its image shows, on the details' type scale, in
     // the footer buttons' colours. Pressed, it shows its image. What shows
     // decides it, so a press binds it to that again.
+    // Its indicator is drawn in the view's own colours, dark in both
+    // themes: a ring at rest, the details' glyph size, and the ring with a
+    // filled centre in the text colour when chosen. The style's indicator
+    // took the window's palette, so in a light theme the choice that was
+    // not on show was a solid white disc on the dark column, brighter than
+    // the chosen one. The style's label keeps its focus frame.
     component CompareChoice: RadioButton {
         id: choice
 
@@ -341,6 +347,39 @@ Item {
         font.pointSize: root.infoPointSize
         autoExclusive: false
         checked: choice.chosen
+        spacing: Kirigami.Units.mediumSpacing
+        // The ring and the space after it, which the style's label is set
+        // off by.
+        indicator: Item {
+            objectName: "albumArtCompareIndicator"
+            x: choice.mirrored ? choice.width - width - choice.rightPadding : choice.leftPadding
+            y: choice.topPadding + Math.round((choice.availableHeight - height) / 2)
+            implicitWidth: ring.width + choice.spacing
+            implicitHeight: ring.height
+
+            Rectangle {
+                id: ring
+                objectName: "albumArtCompareRing"
+                x: choice.mirrored ? parent.width - width : 0
+                width: root.detailsIconSize
+                height: width
+                radius: width / 2
+                color: "transparent"
+                border.width: 1
+                // Brighter under the pointer, whole when chosen.
+                border.color: choice.checked || choice.hovered ? root.plot.plotText : root.plot.segmentEdge
+
+                Rectangle {
+                    objectName: "albumArtCompareDot"
+                    anchors.centerIn: parent
+                    width: Math.round(parent.width * 3 / 8)
+                    height: width
+                    radius: width / 2
+                    visible: choice.checked
+                    color: root.plot.plotText
+                }
+            }
+        }
         Keys.onShortcutOverride: function(event) {
             event.accepted = KeyUtils.isPlainSpace(event)
         }

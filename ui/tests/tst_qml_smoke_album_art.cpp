@@ -74,6 +74,8 @@ private slots:
     void albumArtDetailsAreOnTheTypeScale();
     void albumArtPreviewFooterIsOnTheTypeScale_data();
     void albumArtPreviewFooterIsOnTheTypeScale();
+    void albumArtCompareChoicesAreDrawnInTheViewsColours_data();
+    void albumArtCompareChoicesAreDrawnInTheViewsColours();
     void albumArtViewerShowsWhenItsImageCannotBeRead();
     void albumArtDetailsAreOnThePlotStripInEitherTheme_data();
     void albumArtDetailsAreOnThePlotStripInEitherTheme();
@@ -5404,6 +5406,144 @@ void AlbumArtSmokeTest::albumArtDetailsAreOnThePlotStripInEitherTheme() {
     surface->setProperty("sourceKind", QStringLiteral("folder"));
     surface->setProperty("previewLabel", QStringLiteral("Current Album Art"));
     surface->setProperty("previewActive", false);
+}
+
+namespace {
+
+// Shows a preview of the current art with an iTunes candidate in the
+// details surface `surface`, the current art shown.
+void showComparison(QQuickItem *surface) {
+    surface->setProperty("fileInfo", QVariantMap{
+        {QStringLiteral("path"), QStringLiteral("/music/Small Hours/cover.jpg")},
+        {QStringLiteral("fileName"), QStringLiteral("cover.jpg")},
+        {QStringLiteral("width"), 1400},
+        {QStringLiteral("height"), 1400},
+        {QStringLiteral("fileSizeText"), QStringLiteral("412 KiB")},
+        {QStringLiteral("format"), QStringLiteral("JPEG")},
+        {QStringLiteral("embeddedCover"), false},
+    });
+    surface->setProperty("sourceKind", QStringLiteral("folder"));
+    surface->setProperty("previewLabel", QStringLiteral("Current Album Art"));
+    surface->setProperty("previewHasCandidate", true);
+    surface->setProperty("previewCanApply", true);
+    surface->setProperty("previewActive", true);
+}
+
+// Shows the candidate in that comparison, as the bridge's details of it.
+void showCandidate(QQuickItem *surface) {
+    surface->setProperty("fileInfo", QVariantMap{
+        {QStringLiteral("fileName"), QStringLiteral("cover.jpg")},
+        {QStringLiteral("width"), 1200},
+        {QStringLiteral("height"), 1200},
+        {QStringLiteral("fileSizeText"), QStringLiteral("245 KiB")},
+        {QStringLiteral("format"), QStringLiteral("JPEG")},
+    });
+    surface->setProperty("sourceKind", QStringLiteral("itunes"));
+    surface->setProperty("previewLabel", QStringLiteral("iTunes Artwork"));
+}
+
+} // namespace
+
+void AlbumArtSmokeTest::albumArtCompareChoicesAreDrawnInTheViewsColours_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<bool>("fullscreen");
+    QTest::newRow("breeze light, window") << false << false;
+    QTest::newRow("breeze light, whole screen") << false << true;
+    QTest::newRow("breeze dark, window") << true << false;
+}
+
+// The preview's choice of the two images draws its indicators in the view's
+// own colours, dark in either theme: a ring at rest, open onto the details'
+// strip colour, and the chosen one's ring with a filled centre in the text
+// colour, so the chosen one is the brighter. In Breeze Light, the style's
+// indicator took the window's palette: the choice not on show was a solid
+// white disc on the dark column, brighter than the chosen one. The ring is
+// the details' glyph size; the radio buttons' keys and accessible state
+// stay the style's.
+void AlbumArtSmokeTest::albumArtCompareChoicesAreDrawnInTheViewsColours() {
+    QFETCH(bool, dark);
+    QFETCH(bool, fullscreen);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString coverPath = savedCover(dir, 300, 300);
+    QVERIFY(!coverPath.isEmpty());
+    QQmlApplicationEngine engine;
+    QString errorText;
+    QScopedPointer<QObject> root(createThemedDetailsSurfaceWindow(
+        engine, coverPath, dark ? kDetailsBreezeDark : kDetailsBreezeLight, fullscreen, &errorText));
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window != nullptr);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto *surface = qvariant_cast<QQuickItem *>(root->property("surface"));
+    QVERIFY(surface != nullptr);
+    QObject *plot = qvariant_cast<QObject *>(surface->property("plot"));
+    QVERIFY(plot != nullptr);
+    showComparison(surface);
+    QQuickItem *showCurrent = itemNamed(surface, QStringLiteral("albumArtCompareCurrentChoice"));
+    QQuickItem *showItunes = itemNamed(surface, QStringLiteral("albumArtCompareItunesChoice"));
+    QVERIFY(showCurrent != nullptr && showItunes != nullptr);
+    QTRY_VERIFY(showCurrent->isVisible() && showItunes->isVisible());
+    QTRY_VERIFY(!layoutPending(showCurrent));
+    QTRY_COMPARE(surface->property("infoTextLevel").toReal(), 1.0);
+    const QRgb strip = colorOf(plot, "plotStrip");
+    const QRgb text = colorOf(plot, "plotText");
+    const QRgb edge = colorOf(plot, "segmentEdge");
+    const int glyph = surface->property("detailsIconSize").toInt();
+
+    // Where the ring and its centre are drawn, in the window's pixels.
+    const auto drawn = [&](QQuickItem *choice) {
+        QQuickItem *ring = itemNamed(choice, QStringLiteral("albumArtCompareRing"));
+        const QImage image = window->grabWindow().convertToFormat(QImage::Format_RGB32);
+        const qreal scale = qreal(image.width()) / window->width();
+        const QRectF rect = sceneRectOf(ring);
+        const auto at = [&](QPointF point) {
+            return image.pixel((point * scale).toPoint());
+        };
+        // The ring: its brightest pixel, as a 1 px circle is antialiased.
+        QRgb ringPixel = at(rect.center());
+        const qreal radius = rect.width() / 2;
+        for (qreal y = rect.top() + 0.5; y < rect.bottom(); y += 1) {
+            for (qreal x = rect.left() + 0.5; x < rect.right(); x += 1) {
+                const qreal off = std::hypot(x - rect.center().x(), y - rect.center().y());
+                const QRgb pixel = at(QPointF(x, y));
+                if (off >= radius - 1.5 && off <= radius && qGray(pixel) > qGray(ringPixel)) {
+                    ringPixel = pixel;
+                }
+            }
+        }
+        return std::pair{ringPixel, at(rect.center())};
+    };
+    for (bool candidateShown : {false, true}) {
+        if (candidateShown) {
+            showCandidate(surface);
+        }
+        QQuickItem *chosen = candidateShown ? showItunes : showCurrent;
+        QQuickItem *other = candidateShown ? showCurrent : showItunes;
+        const QByteArray at = candidateShown ? "the candidate shown" : "the current art shown";
+        QVERIFY2(chosen->property("checked").toBool() && !other->property("checked").toBool(), at.constData());
+        QCOMPARE(itemNamed(chosen, QStringLiteral("albumArtCompareRing"))->width(), qreal(glyph));
+        const auto [chosenRing, chosenCentre] = drawn(chosen);
+        const auto [otherRing, otherCentre] = drawn(other);
+        // The one not on show: a ring in the plot's edge colour, open onto
+        // the strip, never a light disc.
+        QVERIFY2(qAbs(qRed(otherCentre) - qRed(strip)) <= 3 && qAbs(qGreen(otherCentre) - qGreen(strip)) <= 3
+                     && qAbs(qBlue(otherCentre) - qBlue(strip)) <= 3,
+                 qPrintable(QStringLiteral("%1: the centre of the choice not on show is #%2")
+                                .arg(QString::fromUtf8(at)).arg(otherCentre & 0xffffff, 6, 16, QLatin1Char('0'))));
+        QVERIFY2(qAbs(qRed(otherRing) - qRed(edge)) <= 24 && contrastOn(otherRing, strip) >= 3.0,
+                 qPrintable(QStringLiteral("%1: its ring is #%2")
+                                .arg(QString::fromUtf8(at)).arg(otherRing & 0xffffff, 6, 16, QLatin1Char('0'))));
+        // The chosen one: its centre filled in the text colour, the
+        // brightest of the two.
+        QVERIFY2(qAbs(qRed(chosenCentre) - qRed(text)) <= 3 && qAbs(qGreen(chosenCentre) - qGreen(text)) <= 3,
+                 qPrintable(QStringLiteral("%1: the chosen centre is #%2")
+                                .arg(QString::fromUtf8(at)).arg(chosenCentre & 0xffffff, 6, 16, QLatin1Char('0'))));
+        QVERIFY2(contrastOn(chosenCentre, strip) > contrastOn(otherCentre, strip) + 10, at.constData());
+        QVERIFY2(contrastOn(chosenRing, strip) >= contrastOn(otherRing, strip), at.constData());
+        // Still the style's radio buttons.
+        QVERIFY(chosen->inherits("QQuickRadioButton") && other->inherits("QQuickRadioButton"));
+    }
 }
 
 // Over the whole screen, the details' column is as wide as a preview's, so
