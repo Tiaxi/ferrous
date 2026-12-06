@@ -5951,13 +5951,18 @@ void UiMotionTest::visualizationModeSwitchKeepsAPlotOnScreen_data() {
 
 // The visualization mode switch (with no black frame on the way back to the
 // spectrogram): in every frame, a plot that has its data shows whole. The
-// chosen plot fades in over the one before, which stays whole under it, over
-// shortDuration on OutCubic, as one picture, and the plot before goes. The
-// spectrogram stays live under the waveform, at 0 and taking no input, so
-// that switching back while playing comes in at the click with its whole view
-// drawn (not some 250 ms later, with a fresh session's columns): the first
-// frame after the click shows it, and no frame is darker than both plots.
-// With animations off the chosen plot shows at once, with no blank frame.
+// waveform is always over the spectrogram: it fades in over it, and back to
+// the spectrogram it fades out from over it, over shortDuration on OutCubic,
+// as one picture, and goes. The spectrogram stays live and whole under the
+// waveform, taking no input, so that switching back while playing shows it at
+// the click with its whole view drawn (not some 250 ms later, with a fresh
+// session's columns): the first frame after the click shows it, and no frame
+// is darker than both plots. Whole, and never faded itself, it is drawn under
+// the waveform on every frame and needs no layer of its own, so the click
+// starts nothing for it: at 0 its whole tree was left out of the rendering,
+// and the fade's first frame took it in again and drew it into a new layer,
+// the frame that held the plot 80 to 140 ms on a busy machine. With
+// animations off the chosen plot shows at once, with no blank frame.
 void UiMotionTest::visualizationModeSwitchKeepsAPlotOnScreen() {
     QFETCH(int, displayMode);
     QFETCH(int, channels);
@@ -6021,12 +6026,20 @@ void UiMotionTest::visualizationModeSwitchKeepsAPlotOnScreen() {
         return plot->isVisible() && plot->opacity() == 1.0 && !plot->property("awaitingData").toBool();
     };
     // The playheads drawn: those of the plots that show, at any opacity, and
-    // draw theirs. Every spectrogram lane draws the same one.
+    // draw theirs; the spectrogram's only where the waveform over it is not
+    // whole. Every spectrogram lane draws the same one.
     QQuickItem *waveformItem = itemNamed(waveform, QStringLiteral("waveformEditorItem"));
     QVERIFY(waveformItem != nullptr);
+    const auto spectrogramShows = [&]() {
+        return spectrogram->isVisible() && spectrogram->opacity() > 0.0
+            && !(waveform->isVisible() && waveform->opacity() == 1.0);
+    };
+    // The spectrogram's own layer: none, ever.
+    QObject *spectrogramLayer = spectrogram->property("layer").value<QObject *>();
+    QVERIFY(spectrogramLayer != nullptr);
     const auto playheads = [&]() {
         int drawn = 0;
-        if (spectrogram->isVisible() && spectrogram->opacity() > 0.0) {
+        if (spectrogramShows()) {
             bool lanesDraw = false;
             for (SpectrogramItem *pane : panes()) {
                 lanesDraw = lanesDraw || pane->playheadVisible();
@@ -6052,13 +6065,21 @@ void UiMotionTest::visualizationModeSwitchKeepsAPlotOnScreen() {
         if (failure.isEmpty() && playheads() != 1) {
             failure = QStringLiteral("%1 playheads at frame %2").arg(playheads()).arg(frames);
         }
-        // A spectrogram that comes in over the waveform shows its whole
+        // A spectrogram that the waveform goes out from shows its whole
         // view, never its black floor or part of its columns.
-        if (failure.isEmpty() && waveform->isVisible() && spectrogram->isVisible()
-            && spectrogram->opacity() > 0.0 && spectrogram->z() > waveform->z()
+        if (failure.isEmpty() && waveform->isVisible() && waveform->opacity() < 1.0
+            && viewer->property("visualizationMode").toInt() == 0
             && !spectrogram->property("viewFilled").toBool()) {
-            failure = QStringLiteral("the spectrogram came in at %1 before it filled its view, at frame %2")
-                          .arg(spectrogram->opacity()).arg(frames);
+            failure = QStringLiteral("the waveform went out at %1 before the spectrogram filled its view, at frame %2")
+                          .arg(waveform->opacity()).arg(frames);
+        }
+        // The spectrogram whole, under the waveform, with no layer of its
+        // own, in every frame: nothing of it starts at a switch.
+        if (failure.isEmpty() && (spectrogram->opacity() != 1.0 || spectrogram->z() >= waveform->z()
+                                  || spectrogramLayer->property("enabled").toBool())) {
+            failure = QStringLiteral("the spectrogram at %1, z %2 under the waveform's %3, layer %4, at frame %5")
+                          .arg(spectrogram->opacity()).arg(spectrogram->z()).arg(waveform->z())
+                          .arg(spectrogramLayer->property("enabled").toBool()).arg(frames);
         }
     });
     const auto check = [&](const char *where) {
@@ -6073,7 +6094,7 @@ void UiMotionTest::visualizationModeSwitchKeepsAPlotOnScreen() {
     std::optional<bool> nextFrameShowed;
     FrameSampler shownConnection(window, [&]() {
         if (nextFrameAfter >= 0 && frames > nextFrameAfter) {
-            nextFrameShowed = spectrogram->isVisible() && spectrogram->opacity() > 0.0;
+            nextFrameShowed = spectrogramShows();
             nextFrameAfter = -1;
         }
     });
@@ -6086,16 +6107,17 @@ void UiMotionTest::visualizationModeSwitchKeepsAPlotOnScreen() {
             return frames >= before + count;
         }, 5000);
     };
-    // The spectrogram live under the waveform: shown, so that its
-    // analysis runs and each lane draws its view, at 0, and taking no
-    // input; assistive technology skips it.
+    // The spectrogram live under the waveform: shown and whole, so that its
+    // analysis runs and each lane draws its view, under the opaque
+    // waveform, taking no input; assistive technology skips it.
     const auto standing = [&]() {
         bool lanesShown = true;
         for (SpectrogramItem *pane : panes()) {
             lanesShown = lanesShown && pane->isVisible() && !pane->storageReleased();
         }
-        return spectrogram->isVisible() && spectrogram->opacity() == 0.0 && !spectrogram->isEnabled()
-            && spectrogram->property("standby").toBool() && lanesShown;
+        return spectrogram->isVisible() && spectrogram->opacity() == 1.0 && !spectrogram->isEnabled()
+            && spectrogram->property("standby").toBool() && lanesShown
+            && waveform->isVisible() && waveform->opacity() == 1.0 && waveform->z() > spectrogram->z();
     };
 
     for (int round = 0; round < 2; ++round) {
@@ -6144,18 +6166,20 @@ void UiMotionTest::visualizationModeSwitchKeepsAPlotOnScreen() {
         QVERIFY(standing());
         check("the spectrogram under the waveform");
 
-        // Back to the spectrogram: it comes in at the click, whole, with
-        // nothing to wait for: its view is drawn, and the fade starts with
-        // the click. The fade runs on the test's time, a frame at a time, so
-        // that how fast the machine draws changes nothing of what a frame
-        // shows.
+        // Back to the spectrogram: it shows at the click, whole, with
+        // nothing to wait for: its view is drawn, and the waveform's fade out
+        // starts with the click, leaving the pointer to the spectrogram. The
+        // fade runs on the test's time, a frame at a time, so that how fast
+        // the machine draws changes nothing of what a frame shows.
         QVERIFY(spectrogram->property("viewFilled").toBool());
         SteppedAnimationDriver driver;
         QVERIFY(QMetaObject::invokeMethod(viewer, "setVisualizationMode", Q_ARG(QVariant, 0)));
         QVERIFY(spectrogram->isEnabled());
+        QCOMPARE(spectrogram->opacity(), 1.0);
         if (animated) {
             QVERIFY(fade->property("running").toBool());
-            QVERIFY(spectrogram->z() > waveform->z());
+            QVERIFY(waveform->z() > spectrogram->z());
+            QVERIFY(!waveform->isEnabled());
         } else {
             QVERIFY(!fade->property("running").toBool());
             QVERIFY(!waveform->isVisible());
@@ -6181,8 +6205,11 @@ void UiMotionTest::visualizationModeSwitchKeepsAPlotOnScreen() {
             if (round == 0) {
                 QVERIFY(QMetaObject::invokeMethod(fade, "pause"));
                 surface->setProperty("modeFade", 0.5);
-                QCOMPARE(spectrogram->opacity(), 0.5);
-                QVERIFY(whole(waveform));
+                QCOMPARE(waveform->opacity(), 0.5);
+                QVERIFY(whole(spectrogram));
+                // Its floor and its lanes go out as one picture.
+                QObject *layer = waveform->property("layer").value<QObject *>();
+                QVERIFY(layer != nullptr && layer->property("enabled").toBool());
                 QVERIFY(!waveformItem->property("playheadVisible").toBool());
                 for (SpectrogramItem *pane : panes()) {
                     QVERIFY(pane->playheadVisible());
@@ -6239,7 +6266,8 @@ void UiMotionTest::visualizationModeSwitchKeepsAPlotOnScreen() {
     QVERIFY(finish(fade));
     QTRY_COMPARE(waveform->opacity(), 1.0);
     QTRY_VERIFY(spectrogram->property("standby").toBool());
-    QCOMPARE(spectrogram->opacity(), 0.0);
+    QCOMPARE(spectrogram->opacity(), 1.0);
+    QVERIFY(waveform->z() > spectrogram->z());
 }
 
 void UiMotionTest::visualizationPaneFloorFollowsTheMode_data() {
@@ -6399,8 +6427,10 @@ void UiMotionTest::visualizationPaneFloorFollowsTheMode() {
         }
         QTRY_VERIFY(!surface->property("modeSwitching").toBool());
         if (mode == 1) {
-            // The spectrogram stays live under the waveform, at 0.
-            QTRY_COMPARE(spectrogram->opacity(), 0.0);
+            // The spectrogram stays live and whole under the waveform.
+            QTRY_VERIFY(spectrogram->property("standby").toBool());
+            QCOMPARE(spectrogram->opacity(), 1.0);
+            QVERIFY(waveform->z() > spectrogram->z());
             QVERIFY(!spectrogram->isEnabled());
         } else {
             QTRY_VERIFY(!waveform->isVisible());

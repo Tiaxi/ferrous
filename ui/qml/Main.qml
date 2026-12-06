@@ -2131,16 +2131,25 @@ ApplicationWindow {
         // pane, the viewer and the level meter follow.
         readonly property bool groundAtRest: spectrogramSurface.groundAtRest
 
-        // The mode switch (#373 Motion): the plot that shows whole stays on
-        // screen, under the chosen one, and the chosen one fades in over it
-        // over shortDuration from the click; the labels, the switch and the
-        // meter stay put. The plot before goes once the chosen one shows
-        // whole. With animations off the chosen one shows at once.
-        // The spectrogram stays live under the waveform, at 0 and taking no
-        // input: hidden, it gave its analysis and columns up, so
-        // that shown again it waited about 250 ms for a fresh session's
-        // columns to fill its view. Kept live, its view is drawn when it is
-        // chosen, and it comes in at the click. The waveform comes in once
+        // The mode switch (#373 Motion): a cross-fade over shortDuration
+        // from the click, the plot that shows whole staying on screen until
+        // the chosen one does; the labels, the switch and the meter stay
+        // put. With animations off the chosen one shows at once.
+        // The waveform is always over the spectrogram: it fades in over it,
+        // and back to the spectrogram it fades out from over it. The
+        // spectrogram stays live and whole under the waveform, taking no
+        // input: hidden, it gave its analysis and columns up, so that shown
+        // again it waited about 250 ms for a fresh session's columns to
+        // fill its view. Kept live, its view is drawn when it is chosen,
+        // and it shows at the click. Kept whole too, it is drawn on every
+        // frame under the opaque waveform, so the click starts nothing for
+        // it: at 0 under the waveform its whole tree was left out of the
+        // scene's rendering, and the first frame of the fade back had to
+        // take it in again and draw it into a layer of its own, the one
+        // frame that, on a busy machine, held the plot 80 to 140 ms after
+        // the switch had changed. The two ways blend alike: the
+        // spectrogram coming in at x over the waveform is the waveform
+        // going out to 1 - x over it. The waveform comes in once
         // it has drawn its first frame of the track's detail
         // (`pictureReady`), at 0 over the spectrogram until then (it
         // faded in from the click, and its per-channel lanes, which wait
@@ -2238,11 +2247,12 @@ ApplicationWindow {
         function plotShown(mode) {
             return visualizationSurface.chosenMode === mode || visualizationSurface.settledMode === mode
         }
-        // The chosen plot over the settled one, at how far it has come in.
-        function plotOpacity(mode) {
-            return visualizationSurface.settledMode === mode || !visualizationSurface.modeSwitching
-                ? 1 : visualizationSurface.modeFade
-        }
+        // The waveform over the spectrogram: coming in at how far the fade
+        // has come, or going out from it as the spectrogram comes in; whole
+        // when it is settled. (The spectrogram is always whole under it.)
+        readonly property real waveformOpacity: !visualizationSurface.modeSwitching ? 1
+            : (visualizationSurface.chosenMode === 1 ? visualizationSurface.modeFade
+                                                     : 1 - visualizationSurface.modeFade)
         // One playhead through the switch (both showed at once): the settled
         // plot's goes once the chosen one, with its own, has come in at all.
         // Until then, the chosen plot is at 0, and the settled one keeps it.
@@ -2356,19 +2366,17 @@ ApplicationWindow {
             anchors.fill: parent
             plotWidth: plotLayer.plotWidth
             textScale: plotLayer.textScale
-            // Live while the waveform shows, at 0, so that its analysis runs
-            // and its view is drawn for the switch back; then it takes no
-            // pointer or keys, and assistive technology skips it.
+            // Live and whole under the waveform while it shows, so that its
+            // analysis runs and its view is drawn for the switch back, and
+            // nothing of it is to start at the click; then it takes no
+            // pointer or keys, and assistive technology skips it. Never
+            // faded itself: the waveform fades over it.
             readonly property bool standby: !visualizationSurface.plotShown(0)
-            opacity: spectrogramSurface.standby ? 0 : visualizationSurface.plotOpacity(0)
             enabled: !spectrogramSurface.standby
             Accessible.ignored: spectrogramSurface.standby
             playheadVisible: visualizationSurface.playheadShown(0)
-            // Under the waveform while it stands by, so that the waveform
-            // has the pointer and its hover.
-            z: spectrogramSurface.standby ? -1 : (visualizationSurface.settledMode === 0 ? 0 : 1)
-            // Its lanes, floors and seams fade in as one picture.
-            layer.enabled: opacity > 0 && opacity < 1
+            // Under the waveform, always.
+            z: 0
             viewerMode: visualizationSurface.inViewer
             interactiveOverlaysVisible: spectrogramViewerShell.fullscreenControlsVisible
             interactiveOverlaysLevel: spectrogramViewerShell.fullscreenControlsLevel
@@ -2395,10 +2403,15 @@ ApplicationWindow {
             plotWidth: plotLayer.plotWidth
             textScale: plotLayer.textScale
             visible: visualizationSurface.plotShown(1)
-            opacity: visualizationSurface.plotOpacity(1)
+            opacity: visualizationSurface.waveformOpacity
+            // Going out, it leaves the pointer and its hover to the
+            // spectrogram under it.
+            enabled: visualizationSurface.chosenMode === 1
             playheadVisible: visualizationSurface.playheadShown(1)
             viewerMode: visualizationSurface.inViewer
-            z: visualizationSurface.settledMode === 1 ? 0 : 1
+            // Over the spectrogram, always.
+            z: 1
+            // Its floor and lanes fade as one picture.
             layer.enabled: opacity > 0 && opacity < 1
             interactiveOverlaysVisible: spectrogramViewerShell.fullscreenControlsVisible
             interactiveOverlaysLevel: spectrogramViewerShell.fullscreenControlsLevel
