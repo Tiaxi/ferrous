@@ -2078,8 +2078,16 @@ ApplicationWindow {
                     visualization: visualizationSurface
                     // Under the viewer in this window, which fades in over
                     // the pane; the one over the whole screen covers it.
+                    // Only while that viewer is in the window: a popup that
+                    // closes on its own, as on Escape, leaves the window
+                    // before the viewer is closed, and the frame, still
+                    // referring to the visualization in it, kept it in this
+                    // window by Qt's count alone. Taken back to the pane,
+                    // it then had no window once the frame let it go, and
+                    // the pane drew nothing (#978).
                     keepsLastFrame: viewerController.spectrogramViewerOpen
                         && !root.useWholeScreenViewerMode
+                        && spectrogramViewerShell.popupInWindow
                         && spectrogramPane.canKeepLastFrame
                 }
             }

@@ -35,9 +35,11 @@ Rectangle {
     // Whether the pane keeps the visualization's last frame, while a viewer
     // in this window shows it.
     property bool keepsLastFrame: false
-    // Whether the frame is kept, so the visualization can go.
-    readonly property bool lastFrameKept: root.keepsLastFrame && lastFrameLoader.item !== null
-        && lastFrameLoader.item.grabbed
+    // Whether the frame is kept, so the visualization can go. Of the frame
+    // alone, not of `keepsLastFrame`: it turns false only once the frame has
+    // let the visualization go, so the visualization is never taken back
+    // here while the frame still holds it in this window (#978).
+    readonly property bool lastFrameKept: lastFrameLoader.item !== null && lastFrameLoader.item.grabbed
     // Whether the kept frame refers to the visualization, which then stays
     // in this window.
     readonly property bool holdsVisualization: lastFrameLoader.item !== null
