@@ -3,12 +3,16 @@
 import QtQuick 2.15
 import FerrousUi 1.0
 import "." as Components
+import "../logic/KeyUtils.js" as KeyUtils
 import "../logic/VisualizationModes.js" as VisualizationModes
 
 // The visualization's mode switch: two tool buttons on one plate,
 // Spectrogram and Waveform, the current one checked, as a neutral plate
 // (PlotToolButton's `segment`). Set `revealed` from the pane's pointer and
-// `focusInside`: hidden, the buttons stay Tab stops. The buttons are 4 px
+// `focusInside`: hidden, the switch stays a Tab stop. It is one stop, as a
+// group of radio buttons is: Tab reaches the chosen mode's button, and Left
+// and Right choose the mode before or after it, the focus going with them
+// (each button was a stop of its own). The buttons are 4 px
 // apart with 4 px around them, so a button's focus ring, 3 px out from it,
 // stays inside the plate with 1 px of the plate outside it, and 1 px clear
 // of the other button, whose checked edge it never touches (2 px apart
@@ -38,6 +42,50 @@ Components.PlotPlate {
     }
 
     Accessible.name: I18n.i18nc("@label", "Visualization")
+
+    // The button with the keyboard's focus, or -1.
+    function focusedIndex() {
+        for (let i = 0; i < buttons.count; ++i) {
+            const button = buttons.itemAt(i)
+            if (button && button.activeFocus) {
+                return i
+            }
+        }
+        return -1
+    }
+    function isStepKey(event) {
+        return KeyUtils.isUnmodified(event) && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)
+    }
+    // From the focused button, as the chosen mode follows the backend.
+    function stepMode(step) {
+        const from = root.focusedIndex()
+        if (from < 0 || buttons.count < 2) {
+            return
+        }
+        const next = (from + step + buttons.count) % buttons.count
+        // The focus first, so the button it leaves is no longer focused
+        // when it stops being a Tab stop.
+        buttons.itemAt(next).forceActiveFocus(Qt.TabFocusReason)
+        root.setMode(next)
+    }
+    // A mode chosen elsewhere (the menu, its shortcut) takes the focus to
+    // its button, so the switch stays one Tab stop.
+    onSelectedModeChanged: {
+        const chosen = buttons.itemAt(root.selectedMode)
+        if (chosen && !chosen.activeFocus && root.focusedIndex() >= 0) {
+            chosen.forceActiveFocus(Qt.TabFocusReason)
+        }
+    }
+    // Left and Right move between the modes rather than go to a shortcut.
+    Keys.onShortcutOverride: function(event) {
+        event.accepted = root.focusInside && root.isStepKey(event)
+    }
+    Keys.onPressed: function(event) {
+        if (root.focusInside && root.isStepKey(event)) {
+            root.stepMode(event.key === Qt.Key_Left ? -1 : 1)
+            event.accepted = true
+        }
+    }
 
     HoverHandler {
         id: switchHover
@@ -70,6 +118,10 @@ Components.PlotPlate {
             plate: root
             toolTipBounds: root.toolTipBounds
             checked: root.selectedMode === index
+            // Only the chosen mode's button is a Tab stop. One with the
+            // focus stays one until the focus has gone to the chosen one
+            // (Qt warns when the focused item stops taking Tab).
+            focusPolicy: checked || activeFocus ? Qt.TabFocus : Qt.NoFocus
             Accessible.onPressAction: root.setMode(index)
             onClicked: root.setMode(index)
         }

@@ -309,6 +309,7 @@ private:
     void checkQueueColumnTextStaysInsideItsColumnAtTheMinimum(QQuickWindow *window);
     void checkModeSwitchSegmentsAreCheckableRadioButtons(QQuickWindow *window);
     void checkModeSwitchIconFollowsTheMode(QQuickWindow *window);
+    void checkModeSwitchIsOneTabStopThatArrowsMove(QQuickWindow *window);
     void checkModeSwitchStatesStayApart(QQuickWindow *window, int mode);
     void checkPlotToolTipsClearTheirPlates(QQuickWindow *window);
     void checkPlotLayerShowsThePaneStates(QQuickWindow *window);
@@ -466,6 +467,7 @@ void AccessibilityTest::modeSwitchIsTwoRadioButtons() {
     QVERIFY2(main.window != nullptr, "Main.qml failed to show");
     runInTurn({[&] { checkModeSwitchSegmentsAreCheckableRadioButtons(main.window); },
                [&] { checkModeSwitchIconFollowsTheMode(main.window); },
+               [&] { checkModeSwitchIsOneTabStopThatArrowsMove(main.window); },
                [&] { checkModeSwitchStatesStayApart(main.window, 0); },
                [&] { checkModeSwitchStatesStayApart(main.window, 1); },
                [&] { checkPlotToolTipsClearTheirPlates(main.window); }});
@@ -867,7 +869,8 @@ struct TransportFixture {
         mute = visibleItemNamed(window, QStringLiteral("muteButton"));
         seek = visibleItemNamed(window, QStringLiteral("seekSlider"));
         volume = visibleItemNamed(window, QStringLiteral("volumeSlider"));
-        modeButton = visibleItemNamed(window, QStringLiteral("visualizationModeButton1"));
+        // The chosen mode's button, the switch's one Tab stop.
+        modeButton = visibleItemNamed(window, QStringLiteral("visualizationModeButton0"));
         viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
         library = qvariant_cast<QQuickItem *>(window->property("libraryViewRef"));
         if (!next || !mute || !seek || !volume || !modeButton || !viewer || !library) {
@@ -4374,6 +4377,80 @@ void AccessibilityTest::checkModeSwitchSegmentsAreCheckableRadioButtons(QQuickWi
     QTRY_VERIFY2(problem(0).isEmpty(), qPrintable(problem(0)));
 }
 
+// The mode switch is one Tab stop, as a group of radio buttons is: Tab
+// reaches the chosen mode's button and goes on past the other one (each
+// was a stop of its own), and Left and Right choose the mode before or
+// after it, the focus going with them, wrapping at either end. Shift+Tab
+// from past it comes back to the chosen one.
+void AccessibilityTest::checkModeSwitchIsOneTabStopThatArrowsMove(QQuickWindow *window) {
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QQuickItem *spectrogramButton = visibleItemNamed(window, QStringLiteral("visualizationModeButton0"));
+    QQuickItem *waveformButton = visibleItemNamed(window, QStringLiteral("visualizationModeButton1"));
+    QVERIFY(viewer != nullptr && spectrogramButton != nullptr && waveformButton != nullptr);
+    QVERIFY(QMetaObject::invokeMethod(viewer, "setVisualizationMode", Q_ARG(QVariant, 0)));
+    QTRY_VERIFY(spectrogramButton->property("checked").toBool());
+    const auto focusName = [window]() {
+        return window->activeFocusItem() != nullptr ? window->activeFocusItem()->objectName() : QStringLiteral("nothing");
+    };
+
+    // Only the chosen one takes Tab.
+    QVERIFY(spectrogramButton->activeFocusOnTab());
+    QVERIFY(!waveformButton->activeFocusOnTab());
+    QVERIFY(tabTo(window, spectrogramButton));
+    QTRY_VERIFY(spectrogramButton->property("visualFocus").toBool());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY2(!spectrogramButton->hasActiveFocus() && !waveformButton->hasActiveFocus(),
+                 qPrintable(QStringLiteral("Tab went to %1").arg(focusName())));
+    QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+    QTRY_VERIFY2(spectrogramButton->hasActiveFocus(),
+                 qPrintable(QStringLiteral("Shift+Tab went to %1").arg(focusName())));
+
+    // Right chooses the next mode and takes the focus to it, as a keyboard
+    // focus that shows its ring; then only that one takes Tab.
+    QTest::keyClick(window, Qt::Key_Right);
+    QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 1);
+    QTRY_VERIFY(waveformButton->hasActiveFocus());
+    QVERIFY(waveformButton->property("visualFocus").toBool());
+    QTRY_VERIFY(waveformButton->property("checked").toBool());
+    QVERIFY(waveformButton->activeFocusOnTab());
+    QVERIFY(!spectrogramButton->activeFocusOnTab());
+    // Past the last, it wraps to the first, and Left goes back.
+    QTest::keyClick(window, Qt::Key_Right);
+    QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 0);
+    QTRY_VERIFY(spectrogramButton->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Left);
+    QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 1);
+    QTRY_VERIFY(waveformButton->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Left);
+    QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 0);
+    QTRY_VERIFY(spectrogramButton->hasActiveFocus());
+    // With a modifier, the keys stay the shortcuts': Shift+Right seeks, and
+    // leaves the mode as it was.
+    QTest::keyClick(window, Qt::Key_Right, Qt::ShiftModifier);
+    QTest::qWait(50);
+    QCOMPARE(viewer->property("visualizationMode").toInt(), 0);
+    QVERIFY(spectrogramButton->hasActiveFocus());
+    // The mode changed from the menu while a button has the focus: the
+    // focus goes to the chosen one, and the switch stays one stop either
+    // way (the test's message handler fails on Qt's warning for a focused
+    // item that stops taking Tab).
+    QVERIFY(QMetaObject::invokeMethod(viewer, "setVisualizationMode", Q_ARG(QVariant, 1)));
+    QTRY_VERIFY(waveformButton->property("checked").toBool());
+    QTRY_VERIFY2(waveformButton->hasActiveFocus(), qPrintable(QStringLiteral("the focus is on %1").arg(focusName())));
+    QVERIFY(!spectrogramButton->activeFocusOnTab());
+    QVERIFY(waveformButton->activeFocusOnTab());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY2(!spectrogramButton->hasActiveFocus() && !waveformButton->hasActiveFocus(),
+                 qPrintable(QStringLiteral("Tab went to %1").arg(focusName())));
+    QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+    QTRY_VERIFY2(waveformButton->hasActiveFocus(), qPrintable(QStringLiteral("Shift+Tab went to %1").arg(focusName())));
+    QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+    QTRY_VERIFY2(!spectrogramButton->hasActiveFocus() && !waveformButton->hasActiveFocus(),
+                 qPrintable(QStringLiteral("Shift+Tab went to %1").arg(focusName())));
+    QVERIFY(QMetaObject::invokeMethod(viewer, "setVisualizationMode", Q_ARG(QVariant, 0)));
+    QTRY_VERIFY(spectrogramButton->property("checked").toBool());
+}
+
 void AccessibilityTest::checkModeSwitchIconFollowsTheMode(QQuickWindow *window) {
     QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
     QQuickItem *spectrogramButton = visibleItemNamed(window, QStringLiteral("visualizationModeButton0"));
@@ -4673,8 +4750,11 @@ void AccessibilityTest::checkModeSwitchIconFollowsTheMode(QQuickWindow *window) 
                  qPrintable(neutralPlate(waveformButton, spectrogramButton, 1)));
     QTRY_VERIFY2(edgeProblem(waveformButton, spectrogramButton).isEmpty(),
                  qPrintable(edgeProblem(waveformButton, spectrogramButton)));
-    // Space on the focused button sets the mode rather than playing.
-    QVERIFY(tabTo(window, spectrogramButton));
+    // Space on the focused button sets the mode rather than playing. (Tab
+    // reaches only the chosen one; the other takes the focus as from the
+    // arrow keys, without choosing it.)
+    spectrogramButton->forceActiveFocus(Qt::TabFocusReason);
+    QVERIFY(spectrogramButton->hasActiveFocus());
     QTest::keyClick(window, Qt::Key_Space);
     QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 0);
     QVERIFY(spectrogramButton->property("checked").toBool());
@@ -4872,9 +4952,11 @@ void AccessibilityTest::checkModeSwitchStatesStayApart(QQuickWindow *window, int
     QCOMPARE(plateRect.bottom() - rectOf(second).bottom(), inset);
     QCOMPARE(rectOf(second).left() - rectOf(first).right(), inset);
 
-    // The other one focused from the keyboard: its ring inside the plate,
-    // 1 px or more clear of the chosen one's edge, with its gap.
-    QVERIFY(tabTo(window, other));
+    // The other one focused from the keyboard, as when the mode changes
+    // from the menu while it has the focus: its ring inside the plate, 1 px
+    // or more clear of the chosen one's edge, with its gap.
+    other->forceActiveFocus(Qt::TabFocusReason);
+    QVERIFY(other->hasActiveFocus());
     QTRY_VERIFY(other->property("visualFocus").toBool());
     QQuickItem *ring = part(other, "plotToolButtonFocusRing");
     QQuickItem *gap = part(other, "plotToolButtonFocusGap");
@@ -5021,9 +5103,17 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
     QCOMPARE(accessibleRole(mutes[0]), QAccessible::CheckBox);
     // The tool button's text is its tooltip.
     QCOMPARE(solos[0]->property("text").toString(), QStringLiteral("Solo L"));
-    // After the mode switch, each lane's Mute and Solo, in order.
-    QQuickItem *waveformButton = visibleItemNamed(window, QStringLiteral("visualizationModeButton1"));
-    QVERIFY(tabTo(window, waveformButton));
+    // After the mode switch, its one stop the chosen mode's button, each
+    // lane's Mute and Solo, in order.
+    QQuickItem *chosenModeButton = nullptr;
+    for (int mode = 0; mode < 2; ++mode) {
+        QQuickItem *button = visibleItemNamed(window, QStringLiteral("visualizationModeButton%1").arg(mode));
+        if (button != nullptr && button->property("checked").toBool()) {
+            chosenModeButton = button;
+        }
+    }
+    QVERIFY(chosenModeButton != nullptr);
+    QVERIFY(tabTo(window, chosenModeButton));
     QTest::keyClick(window, Qt::Key_Tab);
     QTRY_VERIFY(mutes[0]->hasActiveFocus());
     // Focus in the lane shows its buttons, and only its.
@@ -5279,7 +5369,9 @@ void AccessibilityTest::plotLayerDrawsWithContrast() {
         QQuickItem *unchecked = visibleItemNamed(
             window, QStringLiteral("visualizationModeButton%1").arg(mode == 0 ? 1 : 0));
         QQuickItem *checked = visibleItemNamed(window, QStringLiteral("visualizationModeButton%1").arg(mode));
-        QVERIFY(tabTo(window, unchecked));
+        // As the arrow keys give it, without choosing it: Tab reaches only
+        // the chosen one.
+        unchecked->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(unchecked->property("visualFocus").toBool());
         QQuickItem *label = nullptr;
         for (QQuickItem *candidate : itemsNamed(layer, QStringLiteral("plotLaneLabel"))) {
