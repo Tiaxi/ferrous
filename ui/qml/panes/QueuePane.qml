@@ -1827,20 +1827,23 @@ Rectangle {
                     color: resizeMouseArea.pressed ? root.uiPalette.focusRing : root.uiPalette.textTertiary
                 }
 
-                // At rest: a short stroke in the seam colour where the
-                // divider is, centred on the labels, so a pointer user can
-                // see where to resize (the boundary had nothing to aim at).
-                // It gives way to the divider
-                // under the pointer, while dragged and with focus.
+                // At rest: a short stroke where the divider is, 12 px at
+                // the default font, centred on the labels, so a pointer user
+                // can find where to resize before crossing it (the boundary
+                // had nothing to aim at, and a 10 px stroke in the seam
+                // colour, 1.6:1, read as a faint table rule). Its own
+                // colour, 3.2:1 on the view, stays well under the labels'.
+                // It gives way to the divider under the pointer, while
+                // dragged and with focus.
                 Rectangle {
                     objectName: "queueColumnHandleRest"
                     x: resizeHandle.lineX
                     // Centred above the header's 1 px hairline.
                     y: Math.round((resizeHandle.height - 1 - height) / 2)
                     width: 1
-                    height: root.uiPalette.scaledSize(10)
+                    height: root.uiPalette.scaledSize(12)
                     visible: !resizeHandle.highlighted
-                    color: root.uiPalette.seam
+                    color: root.uiPalette.columnHandleRest
                 }
 
                 // With keyboard focus, the divider itself in the focus

@@ -9662,9 +9662,11 @@ void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest_data() {
 }
 
 // In a populated header, each column's resize boundary shows a quiet mark at
-// rest, so a pointer user can see where to resize (it showed nothing until
-// hovered): a 1 px stroke in the seam colour, 10 px at 10 pt and growing with
-// the font, centred on the labels, where the divider is. It gives way to the
+// rest, so a pointer user can find where to resize before crossing it (it
+// showed nothing until hovered, then a 10 px stroke in the seam colour,
+// 1.6:1, that read as a faint table rule): a 1 px stroke 3.2:1 on the view
+// and well under the labels' contrast, 12 px at 10 pt and growing with the
+// font, centred on the labels, where the divider is. It gives way to the
 // divider under the pointer and with focus. An empty queue's header, with
 // its labels, shows it too.
 void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest() {
@@ -9698,8 +9700,14 @@ void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest() {
         QTRY_VERIFY2(rest->isVisible(), column);
         QVERIFY(!line->isVisible());
         QCOMPARE(rest->width(), 1.0);
-        QCOMPARE(rest->height(), qreal(scaledSize(window, 10)));
-        QCOMPARE(colorOf(rest), tokenHex(window, "seam"));
+        QCOMPARE(rest->height(), qreal(scaledSize(window, 12)));
+        QCOMPARE(colorOf(rest), tokenHex(window, "columnHandleRest"));
+        const QColor restInk(colorOf(rest));
+        const QColor view(tokenHex(window, "view"));
+        QVERIFY2(contrastRatio(restInk, view) >= 3.0 && contrastRatio(restInk, view) < 3.6,
+                 qPrintable(describeContrast(QStringLiteral("rest mark"), restInk, view)));
+        QVERIFY2(contrastRatio(restInk, view) < contrastRatio(QColor(colorOf(label)), view) - 1.0,
+                 qPrintable(describeContrast(QStringLiteral("label"), QColor(colorOf(label)), view)));
         const QRectF mark = sceneRect(rest);
         QCOMPARE(mark.left(), std::round(mark.left()));
         QCOMPARE(mark.top(), std::round(mark.top()));

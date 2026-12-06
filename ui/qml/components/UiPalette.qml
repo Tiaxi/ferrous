@@ -99,6 +99,11 @@ QtObject {
     // no louder than the glyph beside it. #6e7378 / #80868d.
     readonly property color statusBarTroughFrame: root._drawnAt(root.text, root.chrome, 3.2)
     readonly property color statusBarTrough: root.view
+    // A queue column's resize handle at rest: a short stroke 3.2:1 on the
+    // view, a margin over 3:1, so a pointer user finds it before crossing
+    // it (in the seam colour, 1.6:1 / 1.4:1, it read as a faint rule), and
+    // well under the column labels it stands beside. #666b70 / #8b9095.
+    readonly property color columnHandleRest: root._drawnAt(root.text, root.view, 3.2)
     // Text over the row: the hover tint. The least of it, in whole
     // percent, that is 1.3:1 on the view, so a hovered row stands out in
     // any theme: 10% (#2b2d2f) / 14% (#e0e1e1). It stays nearer to the view
