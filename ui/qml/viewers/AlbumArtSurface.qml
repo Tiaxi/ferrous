@@ -325,6 +325,36 @@ Item {
         ToolTip.delay: Kirigami.Units.toolTipDelay
     }
 
+    // One of the footer's choice of the two images: the style's radio
+    // button, chosen while its image shows, on the details' type scale, in
+    // the footer buttons' colours. Pressed, it shows its image. What shows
+    // decides it, so a press binds it to that again.
+    component CompareChoice: RadioButton {
+        id: choice
+
+        property bool chosen: false
+        property string toolTipText: I18n.i18nc("@info:tooltip", "Left or Right switches between the two images")
+
+        Kirigami.Theme.inherit: false
+        Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
+        focusPolicy: Qt.TabFocus
+        font.pointSize: root.infoPointSize
+        autoExclusive: false
+        checked: choice.chosen
+        Keys.onShortcutOverride: function(event) {
+            event.accepted = KeyUtils.isPlainSpace(event)
+        }
+        ToolTip.text: choice.toolTipText
+        ToolTip.visible: (choice.hovered || choice.visualFocus) && choice.toolTipText.length > 0
+        ToolTip.delay: Kirigami.Units.toolTipDelay
+        onClicked: {
+            if (!choice.chosen) {
+                root.switchComparisonImage()
+            }
+            choice.checked = Qt.binding(function() { return choice.chosen })
+        }
+    }
+
     FontMetrics {
         id: infoValueMetrics
         font.family: root.uiPalette.baseFont.family
@@ -685,7 +715,9 @@ Item {
         // only once its slide had ended, and the backing and art jumped.
         readonly property real widestButton: Math.ceil(Math.max(previewBackButton.implicitWidth,
             root.shownPreviewHasCandidate ? previewApplyButton.implicitWidth : 0,
-            root.shownComparisonModeAvailable ? compareButton.steadyWidth : 0)) + 2 * root.infoPadding
+            root.shownComparisonModeAvailable
+                ? Math.max(compareCurrentChoice.implicitWidth, compareItunesChoice.implicitWidth) : 0))
+            + 2 * root.infoPadding
         // A candidate's preview's two buttons side by side, with the
         // padding: what its column is as wide as, in a wide view.
         readonly property real buttonsSideBySide: Math.ceil(previewBackButton.implicitWidth
@@ -1088,11 +1120,17 @@ Item {
                 // were crammed under them): at the end of a row, the default
                 // one, Apply iTunes Artwork, last. When they do not fit side by
                 // side, with a larger font or a longer translation, they stack, each
-                // the column's width, Back to Results first. Comparing the two
-                // images is on a row of its own above them, so what decides and
-                // what applies are together, at a place no row of the details
-                // moves (under them, the current art's folder rows moved it some
-                // 75 px from under the pointer at each switch).
+                // the column's width, Back to Results first. Which image shows,
+                // where there are two, is a switch of the two above them, so
+                // what decides and what applies are together, at a place no row
+                // of the details moves (under them, the current art's folder
+                // rows moved it some 75 px from under the pointer at each
+                // switch), and the image on show is said beside them (only the
+                // heading said it, some 1,000 px above Apply over the whole
+                // screen). Its buttons span the column, as its seam does, 6 px
+                // apart, and the choice is 6 px above them (the comparison's
+                // button stood half as wide over the buttons, 8 px above them,
+                // and the buttons 4 px apart).
                 // Anchors and bindings place them, so they are in place the moment
                 // Apply shows or hides: a layout would place them only at its next
                 // polish, leaving Apply where it was laid out before, past the
@@ -1105,10 +1143,7 @@ Item {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     height: previewButtons.height + 2 * root.infoPadding + 1
-                        + (compareButton.visible ? compareButton.height + previewFooter.compareGap : 0)
-                    // Between the comparison's row and the buttons: twice the
-                    // buttons' own spacing, so it reads as a row of its own.
-                    readonly property real compareGap: Kirigami.Units.largeSpacing
+                        + (compareSwitch.visible ? compareSwitch.height + previewButtons.spacing : 0)
 
                     Rectangle {
                         objectName: "albumArtPreviewFooterSeam"
@@ -1120,62 +1155,59 @@ Item {
                         color: Qt.tint(root.plot.plotStrip, root.plot.plotPlateEdge)
                     }
 
-                    // The other image to compare: a button of the footer, as
-                    // wide whichever image shows, so it never changes under the
-                    // pointer. It says what it does; it is no toggle (drawn checked
-                    // while its caption named the other image, its state and its
-                    // words disagreed). On the details' text edge, or the column's
-                    // width where the buttons under it stack.
-                    FooterButton {
-                        id: compareButton
-                        objectName: "albumArtCompareButton"
-                        readonly property string showCurrentText: I18n.i18nc("@action:button", "Show Current Album Art")
-                        readonly property string showItunesText: I18n.i18nc("@action:button artwork found on iTunes",
-                                                                            "Show iTunes Artwork")
-                        // Its width with the longer of its two captions, measured as
-                        // its caption is drawn.
-                        readonly property real steadyWidth: compareButton.implicitWidth
-                            - Math.ceil(compareButton.text === compareButton.showCurrentText
-                                ? compareCurrentCaption.implicitWidth : compareItunesCaption.implicitWidth)
-                            + Math.ceil(Math.max(compareCurrentCaption.implicitWidth, compareItunesCaption.implicitWidth))
+                    // Which image shows: the current art or the iTunes artwork,
+                    // as a choice of two, the one on show chosen, as Left and
+                    // Right choose them, its words and its state the same (a
+                    // button that named the other image, drawn checked, said
+                    // the opposite of its caption). Neither moves nor changes
+                    // as the image changes, the choice alone does. Side by side
+                    // on the details' text edge; stacked where they do not fit.
+                    Item {
+                        id: compareSwitch
+                        objectName: "albumArtCompareSwitch"
+                        readonly property real choiceGap: 2 * Kirigami.Units.largeSpacing
+                        readonly property bool oneRow: compareCurrentChoice.implicitWidth + compareSwitch.choiceGap
+                            + compareItunesChoice.implicitWidth <= compareSwitch.width
                         visible: root.shownComparisonModeAvailable
                         x: root.infoPadding
                         y: 1 + root.infoPadding
-                        width: previewButtons.oneRow ? Math.min(compareButton.steadyWidth, previewButtons.width)
-                                                     : previewButtons.width
-                        // Two views side by side, drawn for 16 px in both Breeze
-                        // themes in 1 px lines, as the footer's chevron: the two
-                        // images compared (swap-panels' panes and arrows, in
-                        // 16 px, read as a smudge; view-refresh said reload,
-                        // exchange-positions is drawn for 22 px, and
-                        // document-swap's one sheet said replace, as Apply does).
-                        icon.name: "view-dual-symbolic"
-                        text: root.sourceKind === "itunes" ? compareButton.showCurrentText : compareButton.showItunesText
-                        toolTipText: I18n.i18nc("@info:tooltip", "Left or Right switches between the two images")
-                        onClicked: root.switchComparisonImage()
+                        width: previewButtons.width
+                        height: compareSwitch.oneRow
+                            ? Math.max(compareCurrentChoice.height, compareItunesChoice.height)
+                            : compareCurrentChoice.height + previewButtons.spacing + compareItunesChoice.height
+                        Accessible.role: Accessible.Grouping
+                        Accessible.name: I18n.i18nc("@label which of two images the viewer shows", "Image Shown")
 
-                        Label {
-                            id: compareCurrentCaption
-                            visible: false
-                            textFormat: Text.PlainText
-                            text: compareButton.showCurrentText
-                            font: compareButton.font
-                            Accessible.ignored: true
+                        CompareChoice {
+                            id: compareCurrentChoice
+                            objectName: "albumArtCompareCurrentChoice"
+                            width: Math.min(implicitWidth, compareSwitch.width)
+                            chosen: root.sourceKind !== "itunes"
+                            text: I18n.i18nc("@option:radio the album's art as it is now", "Current Album Art")
                         }
-                        Label {
-                            id: compareItunesCaption
-                            visible: false
-                            textFormat: Text.PlainText
-                            text: compareButton.showItunesText
-                            font: compareButton.font
-                            Accessible.ignored: true
+
+                        CompareChoice {
+                            id: compareItunesChoice
+                            objectName: "albumArtCompareItunesChoice"
+                            x: compareSwitch.oneRow ? compareCurrentChoice.implicitWidth + compareSwitch.choiceGap : 0
+                            y: compareSwitch.oneRow ? 0 : compareCurrentChoice.height + previewButtons.spacing
+                            width: Math.min(implicitWidth, compareSwitch.width)
+                            chosen: root.sourceKind === "itunes"
+                            text: I18n.i18nc("@option:radio artwork found on iTunes", "iTunes Artwork")
                         }
                     }
 
                     Item {
                         id: previewButtons
                         objectName: "albumArtPreviewButtons"
-                        readonly property real spacing: Kirigami.Units.smallSpacing
+                        readonly property real spacing: Kirigami.Units.mediumSpacing
+                        // Side by side, the two share what the row has beyond
+                        // their own widths, so the row spans the column as the
+                        // switch over it does.
+                        readonly property real share: previewApplyButton.visible
+                            ? Math.max(0, (width - previewBackButton.implicitWidth - spacing
+                                           - previewApplyButton.implicitWidth) / 2)
+                            : 0
                         readonly property bool oneRow: previewBackButton.implicitWidth
                             + (previewApplyButton.visible
                                 ? spacing + previewApplyButton.implicitWidth : 0) <= width
@@ -1200,7 +1232,8 @@ Item {
                                     : previewButtons.width) - width
                                 : 0
                             y: previewButtons.oneRow ? (previewButtons.height - height) / 2 : 0
-                            width: previewButtons.oneRow ? implicitWidth : previewButtons.width
+                            width: previewButtons.oneRow ? Math.floor(implicitWidth + previewButtons.share)
+                                                         : previewButtons.width
                             icon.name: "go-previous"
                             text: I18n.i18nc("@action:button", "Back to Results")
                             toolTipText: I18n.i18nc("@info:tooltip %1 is the key", "Back to Results (%1)", "Esc")
@@ -1214,7 +1247,8 @@ Item {
                             y: previewButtons.oneRow
                                 ? (previewButtons.height - height) / 2
                                 : previewBackButton.height + previewButtons.spacing
-                            width: previewButtons.oneRow ? implicitWidth : previewButtons.width
+                            width: previewButtons.oneRow ? Math.ceil(implicitWidth + previewButtons.share)
+                                                         : previewButtons.width
                             visible: root.shownPreviewHasCandidate
                             enabled: root.shownPreviewCanApply
                             // Breeze draws the button marked default as such.

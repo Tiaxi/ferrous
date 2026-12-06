@@ -3639,7 +3639,8 @@ void TransportInputSmokeTest::viewerKeysWorkFromEveryControl() {
                 QVERIFY2(stops.contains(visibleItemNamed(host, QStringLiteral("albumArtCopyPathButton"))),
                          qPrintable(where));
             } else if (shown == Shown::Comparison) {
-                QVERIFY2(stops.contains(visibleItemNamed(host, QStringLiteral("albumArtCompareButton"))),
+                QVERIFY2(stops.contains(visibleItemNamed(host, QStringLiteral("albumArtCompareCurrentChoice")))
+                             && stops.contains(visibleItemNamed(host, QStringLiteral("albumArtCompareItunesChoice"))),
                          qPrintable(where));
             }
             QTest::keyClick(host, Qt::Key_Escape);
