@@ -2450,6 +2450,13 @@ void checkRenamePreviewOpensAsWideAsItsLines(TagEditorWindow &fixture, QObject *
     const qreal gridUnit = QQmlExpression(qmlContext(previewDialog), previewDialog,
                                           QStringLiteral("Kirigami.Units.gridUnit")).evaluate().toReal();
     QVERIFY(gridUnit > 0);
+    // With a large font, Edit Tags as wide as a desktop's screen gives it:
+    // on the offscreen one, 800 px wide, it opens at its least width, whose
+    // room holds less than the short names' lines at 24 pt.
+    if (fontScale > 1) {
+        fixture.tags()->resize(std::max(fixture.tags()->width(), 1280), fixture.tags()->height());
+        QTRY_VERIFY(fixture.tags()->width() >= 1280);
+    }
     // 50 grid units scaled with the font, and Edit Tags' width less a
     // 24 px inset on either side, scaled with the font too.
     const qreal parentInset = std::max(qreal(24), qreal(std::round(24 * fontScale)));
@@ -2457,7 +2464,7 @@ void checkRenamePreviewOpensAsWideAsItsLines(TagEditorWindow &fixture, QObject *
     QCOMPARE(previewDialog->property("widthLimitGridUnits").toInt(), 50);
     const qreal limit = std::min(std::max(50 * gridUnit, qreal(std::round(50 * gridUnit * fontScale))),
                                  fixture.tags()->width() - 2 * parentInset);
-    QCOMPARE(previewDialog->property("maximumDefaultWidth").toReal(), limit);
+    QTRY_COMPARE(previewDialog->property("maximumDefaultWidth").toReal(), limit);
     const qreal gutter = previewDialog->property("listGutter").toReal();
 
     int shortWidth = 0;

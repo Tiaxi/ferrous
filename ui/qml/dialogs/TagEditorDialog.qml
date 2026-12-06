@@ -509,6 +509,12 @@ Components.DialogWindow {
     // The room above a cell's first line and under its last, in a row as
     // tall as one line as in one that wraps, so that all start on one line.
     readonly property real cellLineInset: (root.tableRowHeight - columnValueMetrics.height) / 2
+    // Under the last line of a cell that wraps, the room grows with the
+    // font, 10 px at 24 pt, so a wrapped value's last line stands clear of
+    // the current row's ring, 2 px there (4 px left it touching it), and of
+    // the next row; its first line stays level with the row's others.
+    readonly property real cellWrapEndInset: Math.max(root.cellLineInset,
+        root.uiPalette.scaledSize(Kirigami.Units.smallSpacing))
     // The lines a file name takes before it is cut: three, as a title
     // wrapped at 24 pt takes, so a long name keeps its extension (on two
     // it read "and a Distant Thunderst…" beside a three-line title).
@@ -2197,7 +2203,8 @@ Components.DialogWindow {
                                         && tableCell.implicitWidth > tableCell.width
                                     readonly property string committedText: root.cellText(modelData.key, tableRow)
                                     height: committedValue.item !== null && committedValue.item.lineCount > 1
-                                        ? Math.ceil(committedValue.item.contentHeight + 2 * root.cellLineInset)
+                                        ? Math.ceil(committedValue.item.contentHeight + root.cellLineInset
+                                            + root.cellWrapEndInset)
                                         : root.tableRowHeight
                                     visible: width > 0
                                     topPadding: tableCell.wraps ? root.cellLineInset : 0
@@ -2441,11 +2448,17 @@ Components.DialogWindow {
     readonly property real fieldRevertWidth: root.uiPalette.labelIconSize + 2 * Kirigami.Units.smallSpacing
 
     // The least the fields' column takes: the labels and a field that shows
-    // about 16 characters, so a large font doesn't squeeze the fields, and
-    // Track and Disc whole. The table has the rest.
+    // a name such as an artist's, some 12 characters (the metrics' average
+    // is wider than a word's), so a large font doesn't squeeze the fields,
+    // and Track and Disc whole, their totals on a line of their own where
+    // the column is narrower than the pair. The table has the rest: at
+    // 24 pt, a field of 16 such characters, the pair on one line beside
+    // it, took 540 px of a 1600 px window, Title had 329 and its titles
+    // took four lines. With the default font, the fields' width is wider
+    // still (fieldsWidth).
     readonly property real fieldsMinimumWidth: Math.max(Math.ceil(root.fieldLabelWidth
         + Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing
-        + 16 * fieldMetrics.averageCharacterWidth + 2 * Kirigami.Units.largeSpacing),
+        + 11 * fieldMetrics.averageCharacterWidth + 2 * Kirigami.Units.largeSpacing),
         trackPair.leastWidth, discPair.leastWidth)
 
     FontMetrics {
@@ -2495,8 +2508,12 @@ Components.DialogWindow {
     // the field on either side of it, so the three read as one value
     // (at the form's 12 px it stood apart from both). The two fields share
     // what is left of the row equally, so the pair ends where the other
-    // fields do (otherwise it ended 35 px short of them).
-    component NumberPair: RowLayout {
+    // fields do (otherwise it ended 35 px short of them). Where the fields'
+    // column is narrower than the pair, as at large fonts, the total is on
+    // a line of its own under the number, as wide, 4 px under it, so the
+    // two still read as one value, with "of" before it where the labels
+    // end: the fields' column need not be as wide as the pair on one line.
+    component NumberPair: GridLayout {
         id: pair
         required property var first
         required property var second
@@ -2505,11 +2522,20 @@ Components.DialogWindow {
         readonly property real fieldLeastWidth: Math.ceil(firstField.leftPadding
             + fieldMetrics.advanceWidth(root.keepText)
             + root.fieldRevertWidth + Kirigami.Units.smallSpacing)
-        // The pair at its narrowest: the label, the fields and "of".
+        // The pair on one line at its narrowest: the label, the fields and
+        // "of".
+        readonly property real oneLineWidth: Math.ceil(root.fieldLabelWidth + Kirigami.Units.largeSpacing
+            + 3 * pair.columnSpacing + ofLabel.implicitWidth + 2 * pair.fieldLeastWidth)
+        // The pair at its narrowest: the total under the number.
         readonly property real leastWidth: Math.ceil(root.fieldLabelWidth + Kirigami.Units.largeSpacing
-            + 3 * pair.spacing + ofLabel.implicitWidth + 2 * pair.fieldLeastWidth)
+            + pair.columnSpacing + pair.fieldLeastWidth)
+        // Whether the total is on a line of its own: where the fields'
+        // column, as laid out, is narrower than the pair on one line.
+        readonly property bool stacked: fieldsColumn.width > 0 && fieldsColumn.width < pair.oneLineWidth
         Layout.fillWidth: true
-        spacing: Kirigami.Units.smallSpacing
+        columns: pair.stacked ? 2 : 4
+        columnSpacing: Kirigami.Units.smallSpacing
+        rowSpacing: Kirigami.Units.smallSpacing
         property alias firstEditor: firstField
         property alias secondEditor: secondField
 
@@ -2528,6 +2554,9 @@ Components.DialogWindow {
         Label {
             id: ofLabel
             objectName: "tagEditorOf_" + pair.first.key
+            // Under the label, at its end, before the total.
+            Layout.alignment: pair.stacked ? Qt.AlignRight | Qt.AlignVCenter : Qt.AlignLeft | Qt.AlignVCenter
+            Layout.rightMargin: pair.stacked ? Kirigami.Units.largeSpacing : 0
             textFormat: Text.PlainText
             text: I18n.i18nc("@label track or disc number of the total", "of")
             color: root.uiPalette.textSecondary

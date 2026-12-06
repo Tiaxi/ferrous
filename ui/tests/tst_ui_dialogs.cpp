@@ -915,6 +915,8 @@ private slots:
     void editTagsWrapsChangesOfOnlyTheRowsInView();
     void editTagsGivesTheTagsRoomToTitleAndFileName_data();
     void editTagsGivesTheTagsRoomToTitleAndFileName();
+    void editTagsGivesTheTableRoomAtLargeFonts_data();
+    void editTagsGivesTheTableRoomAtLargeFonts();
     void editTagsFileNameWrapsBeforeItIsCut_data();
     void editTagsFileNameWrapsBeforeItIsCut();
     void editTagsFileNameKeepsItsEndAtLargeFonts_data();
@@ -9841,6 +9843,121 @@ void UiDialogsTest::editTagsGivesTheTagsRoomToTitleAndFileName() {
     QVERIFY(closeTagEditor(main));
 }
 
+void UiDialogsTest::editTagsGivesTheTableRoomAtLargeFonts_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<int>("width");
+    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
+    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
+    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
+    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000;
+}
+
+// At large fonts the fields' column is as narrow as its labels, a field
+// that shows a name of some 12 characters, and Track and Disc with
+// "Mixed" whole need, so the table has the rest: at 24 pt it took 540 px
+// of a 1600 px window, Title had 329 px and its titles took four lines.
+// Where the column is narrower than a pair on one line, the total is on a
+// line of its own under the number, as wide and 4 px under it, with "of"
+// before it where the labels end, and Tab still goes from the number to
+// its total. A wrapped value's last line has room under it that grows with
+// the font, clear of the current row's ring. With the default font,
+// nothing changes: the fields are 19 grid units wide, each pair on one
+// line.
+void UiDialogsTest::editTagsGivesTheTableRoomAtLargeFonts() {
+    QFETCH(qreal, pointSize);
+    QFETCH(int, width);
+    const ScopedNotoSans font(pointSize);
+    DialogsWindow main(width, 1000);
+    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch());
+    QVERIFY(tags != nullptr);
+    tags->resize(width, tags->height());
+    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
+    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
+    QVERIFY(table != nullptr);
+    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
+    main.editor.selectAllRows();
+    for (int i = 0; i < retitledBatch().size(); ++i) {
+        main.editor.setCell(i, QStringLiteral("title"), retitledBatch().at(i).second);
+    }
+    main.editor.notifyRowMutation();
+    QTRY_VERIFY(!layoutPendingUnder(tags->contentItem()));
+    QQuickItem *fields = visibleNamed(tags, QStringLiteral("tagEditorFields"));
+    QVERIFY(fields != nullptr);
+    const qreal gridUnit = evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
+    const qreal smallSpacing = evaluate(dialog, QStringLiteral("Kirigami.Units.smallSpacing")).toReal();
+    const auto field = [&](const QString &key) { return visibleNamed(tags, QStringLiteral("tagEditorField_") + key); };
+    QQuickItem *titleField = field(QStringLiteral("title"));
+    QVERIFY(titleField != nullptr);
+    const QString at = QStringLiteral("fields %1 wide, table %2").arg(fields->width()).arg(table->width());
+    if (pointSize <= 10) {
+        QCOMPARE(fields->width(), 19 * gridUnit);
+    } else {
+        // 435 px with the test's font, from 540.
+        QVERIFY2(fields->width() <= 440, qPrintable(at));
+        QVERIFY2(table->width() >= width - 2 * dialog->property("contentPadding").toReal() - 440
+                                       - dialog->property("contentSpacing").toReal() - 2.5,
+                 qPrintable(at));
+        if (width == 1600) {
+            QQuickItem *title = named(tags, QStringLiteral("tagEditorColumn_title"));
+            QVERIFY2(title->width() >= 370, qPrintable(at + QStringLiteral(", Title %1").arg(title->width())));
+        }
+        // An artist's name whole in its field.
+        QQuickItem *artist = field(QStringLiteral("artist"));
+        QVERIFY(artist != nullptr);
+        QVERIFY2(artist->property("contentWidth").toReal()
+                     <= artist->width() - artist->property("leftPadding").toReal()
+                            - artist->property("rightPadding").toReal() + 0.5,
+                 qPrintable(describeItem(artist)));
+    }
+    for (const auto &[number, total] : {std::pair{QStringLiteral("trackNo"), QStringLiteral("totalTracks")},
+                                        std::pair{QStringLiteral("discNo"), QStringLiteral("totalDiscs")}}) {
+        QQuickItem *of = visibleNamed(tags, QStringLiteral("tagEditorOf_") + number);
+        QQuickItem *numberField = field(number);
+        QQuickItem *totalField = field(total);
+        QQuickItem *label = visibleNamed(tags, QStringLiteral("tagEditorLabel_") + number);
+        QVERIFY2(of && numberField && totalField && label, qPrintable(number));
+        const QRectF numberAt = sceneRect(numberField);
+        const QRectF totalAt = sceneRect(totalField);
+        // The number where the other fields are.
+        QCOMPARE(numberAt.left(), sceneRect(titleField).left());
+        if (pointSize <= 10) {
+            QCOMPARE(totalAt.top(), numberAt.top());
+            QCOMPARE(sceneRect(of).left() - numberAt.right(), smallSpacing);
+            QCOMPARE(totalAt.right(), sceneRect(titleField).right());
+            continue;
+        }
+        QCOMPARE(totalAt.left(), numberAt.left());
+        QCOMPARE(totalAt.right(), numberAt.right());
+        QCOMPARE(numberAt.right(), sceneRect(titleField).right());
+        QCOMPARE(totalAt.top() - numberAt.bottom(), smallSpacing);
+        QVERIFY2(std::abs(sceneRect(of).right() - sceneRect(label).right()) <= 1.0,
+                 qPrintable(describeItem(of) + describeItem(label)));
+        QVERIFY2(std::abs(sceneRect(of).center().y() - totalAt.center().y()) <= 1.0, qPrintable(describeItem(of)));
+        QVERIFY(sceneRect(of).right() < totalAt.left());
+        // Tab goes on from the number to its total.
+        numberField->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(tags, Qt::Key_Tab);
+        QTRY_VERIFY2(totalField->hasActiveFocus(), qPrintable(number));
+    }
+    // A wrapped title's last line: 4 px over the row's foot with the
+    // default font, 10 px at 24 pt, where the ring is 2 px.
+    int wrapped = 0;
+    for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_title"))) {
+        if (!cell->isVisible() || cell->property("lineCount").toInt() < 2) {
+            continue;
+        }
+        ++wrapped;
+        const qreal under = cell->height() - cell->property("topPadding").toReal()
+            - cell->property("contentHeight").toReal();
+        QVERIFY2(std::abs(under - (pointSize <= 10 ? 4.0 : 10.0)) <= 1.0,
+                 qPrintable(QStringLiteral("%1 px under: ").arg(under) + describeItem(cell)));
+        QCOMPARE(cell->property("topPadding").toReal(), dialog->property("cellLineInset").toReal());
+    }
+    QVERIFY(wrapped > 0);
+    QVERIFY(closeTagEditor(main));
+}
+
 void UiDialogsTest::editTagsFileNameWrapsBeforeItIsCut_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::addColumn<int>("width");
@@ -11463,7 +11580,9 @@ void UiDialogsTest::editTagsKeepsDiscInViewWhereTheRoomAllows() {
                                      evaluate(dialog, QStringLiteral("columnNeed(tableColumns[1])")).toReal());
     int besideDisc = 0;
     int titleAlone = 0;
-    for (int width = 1400; width <= 1640; width += 10) {
+    // From narrower than the fields at large fonts leave Title alone (they
+    // took 540 px, and the crossing was past 1400 px).
+    for (int width = 1200; width <= 1640; width += 10) {
         tags->resize(width, tags->height());
         QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
         QTRY_VERIFY(!layoutPendingUnder(table));
@@ -12806,13 +12925,14 @@ void UiDialogsTest::checkDialogsHoldTheirContents(DialogsWindow &main) {
     QVERIFY(!QTest::currentTestFailed());
     QVERIFY(reject(preferences));
 
-    // Edit Tags: the fields' column holds its labels and a field of about
-    // 16 characters, and the table starts after it.
+    // Edit Tags: the fields' column holds its labels and a field of 11
+    // average characters, a name of about 12, and the table starts after
+    // it (with 16, the column took 540 px of a 1600 px window).
     QQuickWindow *tags = openTagEditor(main, tagRowsOfAnAlbum(12));
     QVERIFY(tags != nullptr);
     QQuickItem *title = nullptr;
     QTRY_VERIFY((title = visibleNamed(tags, QStringLiteral("tagEditorField_title"))) != nullptr);
-    const qreal sixteen = 16 * QFontMetricsF(title->property("font").value<QFont>()).averageCharWidth();
+    const qreal eleven = 11 * QFontMetricsF(title->property("font").value<QFont>()).averageCharWidth();
     QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
     QVERIFY(table != nullptr);
     for (const QString &key : {QStringLiteral("title"), QStringLiteral("artist"), QStringLiteral("album"),
@@ -12821,7 +12941,7 @@ void UiDialogsTest::checkDialogsHoldTheirContents(DialogsWindow &main) {
         QQuickItem *field = visibleNamed(tags, QStringLiteral("tagEditorField_") + key);
         QQuickItem *label = visibleNamed(tags, QStringLiteral("tagEditorLabel_") + key);
         QVERIFY2(field != nullptr && label != nullptr, qPrintable(key));
-        QVERIFY2(field->width() >= sixteen, qPrintable(QStringLiteral("%1: %2 < %3").arg(key).arg(field->width()).arg(sixteen)));
+        QVERIFY2(field->width() >= eleven, qPrintable(QStringLiteral("%1: %2 < %3").arg(key).arg(field->width()).arg(eleven)));
         QVERIFY2(!label->property("truncated").toBool(), qPrintable(describeItem(label)));
         QVERIFY2(sceneRect(label).right() <= sceneRect(field).left(), qPrintable(key));
         QVERIFY2(sceneRect(field).right() < sceneRect(table).left(), qPrintable(key));
