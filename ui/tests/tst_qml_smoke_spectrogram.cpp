@@ -52,6 +52,7 @@ private slots:
     void waveformEndsEarlyNoticeIsCentredPastTheCut();
     void laneHeadIsOnePlate_data();
     void laneHeadIsOnePlate();
+    void mixedLaneIsNamed();
     void laneHeadRevealsAsOneShape();
     void laneHeadPlatesThinWhileThePlayheadCrossesThem();
     void laneLabelLettersStayClearOfThePlayhead_data();
@@ -2239,6 +2240,81 @@ void SpectrogramSmokeTest::laneHeadIsOnePlate_data() {
     QTest::newRow("stereo, 24 pt") << 2 << 24.0 << 900;
     QTest::newRow("5.1, 24 pt") << 6 << 24.0 << 431;
     QTest::newRow("7.1, 24 pt, lanes shorter than the plate") << 8 << 24.0 << 205;
+}
+
+// A track of more than one channel shown as one lane, its channels mixed,
+// names that lane "Mixed" (unnamed, its one trace read as one channel's or
+// a mono file's): on the lane heads' plate, in their place, with no Mute
+// or Solo, which are a channel's, also with the pointer on the lane. A mono
+// track's one lane and the lanes per channel keep their own labels.
+void SpectrogramSmokeTest::mixedLaneIsNamed() {
+    QQmlApplicationEngine engine;
+    QString error;
+    const QUrl baseUrl = QUrl::fromLocalFile(
+        QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/QmlSmokeHarness.qml"));
+    QScopedPointer<QObject> root(createQmlObjectFromSource(engine, kPlotLayerHarness, baseUrl, &error));
+    QVERIFY2(root != nullptr, qPrintable(error));
+    QQuickWindow window;
+    window.resize(640, 431);
+    auto *harness = qobject_cast<QQuickItem *>(root.data());
+    QVERIFY(harness != nullptr);
+    harness->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *layer = harness->findChild<QQuickItem *>(QStringLiteral("plotLayer"));
+    QObject *bridge = harness->findChild<QObject *>(QStringLiteral("testBridge"));
+    QVERIFY(layer != nullptr && bridge != nullptr);
+    const auto rectIn = [layer](QQuickItem *item) {
+        return item->mapRectToItem(layer, QRectF(0, 0, item->width(), item->height()));
+    };
+    const auto part = [](QQuickItem *head, const char *name) {
+        return itemsNamed(head, QString::fromLatin1(name)).value(0);
+    };
+    const auto shownHeads = [layer]() { return visibleItemsNamed(layer, QStringLiteral("plotLaneHead")); };
+
+    // A mono track's one lane, named by its channel: where a lane's label is.
+    QVERIFY(bridge->setProperty("currentTrackChannels", 1));
+    QVERIFY(layer->setProperty("laneCount", 1));
+    QVERIFY(layer->setProperty("laneLabels", QStringList{QStringLiteral("M")}));
+    QTRY_COMPARE(shownHeads().size(), 1);
+    QVERIFY(!window.grabWindow().isNull());
+    const QRectF monoChip = rectIn(part(shownHeads().first(), "plotLaneLabel"));
+    QCOMPARE(part(shownHeads().first(), "plotLaneLabel")->property("text").toString(), QStringLiteral("M"));
+
+    // Mixed, a mono track's lane has no name.
+    QVERIFY(layer->setProperty("laneLabels", QStringList{QString()}));
+    QTRY_VERIFY(shownHeads().isEmpty());
+    QVERIFY(!layer->property("mixedLane").toBool());
+
+    // Mixed, a stereo or a 5.1 track's lane is "Mixed", at the lane heads'
+    // inset, with no buttons.
+    for (const int channels : {2, 6}) {
+        QVERIFY(bridge->setProperty("currentTrackChannels", channels));
+        QTRY_COMPARE(shownHeads().size(), 1);
+        QQuickItem *head = shownHeads().first();
+        QVERIFY(layer->property("mixedLane").toBool());
+        QQuickItem *chip = part(head, "plotLaneLabel");
+        QCOMPARE(chip->property("text").toString(), QStringLiteral("Mixed"));
+        QVERIFY(!window.grabWindow().isNull());
+        QCOMPARE(rectIn(chip).topLeft(), monoChip.topLeft());
+        QCOMPARE(rectIn(chip).height(), monoChip.height());
+        QVERIFY(rectIn(chip).width() > monoChip.width());
+        QVERIFY(!part(head, "plotLaneButtons")->isVisible());
+        QVERIFY(itemsNamed(head, QStringLiteral("plotLaneMuteButton")).value(0) == nullptr
+                || !itemsNamed(head, QStringLiteral("plotLaneMuteButton")).first()->isVisible());
+        QVERIFY(layer->setProperty("hoveredLane", 0));
+        QVERIFY(!window.grabWindow().isNull());
+        QVERIFY(!part(head, "plotLaneButtons")->isVisible());
+        QVERIFY(layer->setProperty("hoveredLane", -1));
+    }
+
+    // Per channel, each lane keeps its channel's label.
+    QVERIFY(layer->setProperty("laneCount", 2));
+    QVERIFY(layer->setProperty("laneLabels", plotLaneLabels(2)));
+    QTRY_COMPARE(shownHeads().size(), 2);
+    QVERIFY(!layer->property("mixedLane").toBool());
+    QCOMPARE(part(shownHeads().at(0), "plotLaneLabel")->property("text").toString(), QStringLiteral("L"));
+    QCOMPARE(part(shownHeads().at(1), "plotLaneLabel")->property("text").toString(), QStringLiteral("R"));
 }
 
 // A lane's head is one plate: the label's cell, a divider, then Mute and

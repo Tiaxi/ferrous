@@ -25,6 +25,15 @@ Item {
     // The lanes of the plot, and each one's label ("" for none).
     property int laneCount: 1
     property var laneLabels: []
+    // A track of more than one channel shown as one lane, its channels
+    // mixed: the lane is named "Mixed", on the lane heads' plate, so the one
+    // trace says what it maps (unnamed, it read as one channel's or a mono
+    // file's). It has no Mute or Solo, which are a channel's.
+    readonly property bool mixedLane: root.laneCount === 1 && (root.laneLabels[0] || "").length === 0
+        && root.uiBridge.currentTrackChannels > 1
+    readonly property var shownLaneLabels: root.mixedLane
+        ? [I18n.i18nc("@label the plot's one lane, all of a track's channels mixed together", "Mixed")]
+        : root.laneLabels
     // The lane under the pointer, from the plot, which takes hover; or -1.
     property int hoveredLane: -1
     // Whether the pointer is on the plot, from the plot itself (its
@@ -188,7 +197,7 @@ Item {
         laneLabelMetrics.font
         let widest = 0
         for (let index = 0; index < root.laneCount; ++index) {
-            widest = Math.max(widest, laneLabelMetrics.advanceWidth(root.laneLabels[index] || ""))
+            widest = Math.max(widest, laneLabelMetrics.advanceWidth(root.shownLaneLabels[index] || ""))
         }
         return widest
     }
@@ -393,15 +402,15 @@ Item {
             visible: label.length > 0
             plotColors: root.plotColors
             uiPalette: root.uiPalette
-            label: root.laneLabels[index] || ""
+            label: root.shownLaneLabels[index] || ""
             channelIndex: index
             compact: root.headsCompact()
             textScale: root.textScale
             muted: (root.uiBridge.mutedChannels || [])[index] === true
             soloed: (root.uiBridge.soloedChannels || [])[index] === true
             // Before any audio the lanes at rest are named, with nothing
-            // to mute or solo yet.
-            buttonsVisibility: root.beforeAudio ? 0 : root.uiBridge.channelButtonsVisibility
+            // to mute or solo yet, and the mixed lane has no channel's.
+            buttonsVisibility: root.beforeAudio || root.mixedLane ? 0 : root.uiBridge.channelButtonsVisibility
             controlsShown: root.controlsVisible
             controlsLevel: root.controlsLevel
             revealedWithControls: root.controlsAutoHide
