@@ -509,8 +509,10 @@ Popup {
                                 spacing: 2
 
                                 // What the issue is about and when, as a
-                                // notification's header line: the quietest
-                                // text of the entry.
+                                // notification's header line: small, in
+                                // the secondary ink of the entry's other
+                                // small lines (a third grey, the tertiary,
+                                // set it apart from them for no reason).
                                 RowLayout {
                                     id: categoryLine
                                     Layout.fillWidth: true
@@ -524,7 +526,7 @@ Popup {
                                         textFormat: Text.PlainText
                                         elide: Text.ElideRight
                                         font.pointSize: root.uiPalette.smallPointSize
-                                        color: root.uiPalette.textTertiary
+                                        color: root.uiPalette.textSecondary
                                         Accessible.ignored: true
 
                                     }
@@ -536,7 +538,7 @@ Popup {
                                         text: historyRow.timeText
                                         font.pointSize: root.uiPalette.smallPointSize
                                         font.features: root.uiPalette.tabularFigures
-                                        color: root.uiPalette.textTertiary
+                                        color: root.uiPalette.textSecondary
                                         Accessible.ignored: true
                                     }
                                 }
@@ -578,8 +580,8 @@ Popup {
                                     textFormat: Text.PlainText
                                     elide: Text.ElideMiddle
                                     font.pointSize: root.uiPalette.smallPointSize
-                                    // What the action acts on: over the time
-                                    // and the category (it had their ink).
+                                    // What the action acts on, in the
+                                    // secondary ink (it was tertiary).
                                     color: root.uiPalette.textSecondary
                                     Accessible.ignored: true
                                 }

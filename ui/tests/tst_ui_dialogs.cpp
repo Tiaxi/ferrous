@@ -6523,9 +6523,11 @@ void UiDialogsTest::checkRecentIssuesRowsSplitTheMessageAndOfferOneAction(QQuick
     QCOMPARE(description->property("font").value<QFont>().pointSizeF(), small);
     QQuickItem *time = itemsNamed(first, QStringLiteral("errorHistoryTime")).at(0);
     QVERIFY(QRegularExpression(QStringLiteral("^\\d\\d:\\d\\d$")).match(time->property("text").toString()).hasMatch());
-    QCOMPARE(hex(time->property("color").value<QColor>()), hex(tokenOf(window, "textTertiary")));
-    // The title names the problem, in the body size; the category is the
-    // quietest line, small and tertiary, above it with the time.
+    QCOMPARE(hex(time->property("color").value<QColor>()), hex(tokenOf(window, "textSecondary")));
+    // The title names the problem, in the body size; the category is a
+    // small line above it with the time, in the secondary ink of the
+    // entry's other small lines (in the tertiary, a third grey beside
+    // them).
     QCOMPARE(heading->property("font").value<QFont>().pointSizeF(),
              paletteOf(window)->property("basePointSize").toReal());
     QCOMPARE(hex(heading->property("color").value<QColor>()), hex(tokenOf(window, "text")));
@@ -6533,7 +6535,7 @@ void UiDialogsTest::checkRecentIssuesRowsSplitTheMessageAndOfferOneAction(QQuick
     QCOMPARE(category->property("text").toString(), QStringLiteral("Playback"));
     QCOMPARE(category->property("font").value<QFont>().pointSizeF(), small);
     QCOMPARE(category->property("font").value<QFont>().weight(), QFont::Normal);
-    QCOMPARE(hex(category->property("color").value<QColor>()), hex(tokenOf(window, "textTertiary")));
+    QCOMPARE(hex(category->property("color").value<QColor>()), hex(tokenOf(window, "textSecondary")));
     QVERIFY(sceneRect(category).bottom() <= sceneRect(heading).top() + 0.5);
     QVERIFY(std::abs(sceneRect(time).top() - sceneRect(category).top()) <= 0.5);
     QVERIFY(sceneRect(time).right() > sceneRect(category).right() - 0.5);
@@ -6641,15 +6643,15 @@ void UiDialogsTest::recentIssuesActionsShowTheFileOrOpenTheSettings() {
     QVERIFY(openIssues(window));
     QTRY_VERIFY((action = visibleNamed(window, QStringLiteral("errorHistoryActionButton"))) != nullptr);
     QCOMPARE(action->property("text").toString(), QStringLiteral("Show in Library"));
-    // Its path, which the action acts on, is secondary, over the time and
-    // the category (it had their tertiary ink).
+    // Its path, which the action acts on, is secondary, as the time and
+    // the category are (it was tertiary).
     const auto inkOf = [&](const char *name) {
         return visibleNamed(window, QString::fromLatin1(name))->property("color").value<QColor>();
     };
     QVERIFY(visibleNamed(window, QStringLiteral("errorHistorySubject")) != nullptr);
     QCOMPARE(hex(inkOf("errorHistorySubject")), hex(tokenOf(window, "textSecondary")));
-    QCOMPARE(hex(inkOf("errorHistoryTime")), hex(tokenOf(window, "textTertiary")));
-    QCOMPARE(hex(inkOf("errorHistoryCategory")), hex(tokenOf(window, "textTertiary")));
+    QCOMPARE(hex(inkOf("errorHistoryTime")), hex(tokenOf(window, "textSecondary")));
+    QCOMPARE(hex(inkOf("errorHistoryCategory")), hex(tokenOf(window, "textSecondary")));
     click(window, action);
     QTRY_VERIFY(!popup->property("visible").toBool());
     QCOMPARE(bridge->property("shownInLibrary").toStringList(), QStringList{QStringLiteral("/music/gone.flac")});
