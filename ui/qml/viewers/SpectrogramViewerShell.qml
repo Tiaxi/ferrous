@@ -317,7 +317,14 @@ Item {
                 plotColors: modeSwitch.plotColors
                 text: modelData.name
                 icon.name: modelData.iconName
-                icon.source: modelData.iconSource
+                // The glyph drawn for its size: in the strip's 22 px slot,
+                // and larger, the one with room around it, 14 px of ink as
+                // Breeze's Close beside it has room around its own; under
+                // it, as the plate's 16 px slot grows with the font, the one
+                // drawn edge to edge (padded, at 18 px it had less ink than
+                // at 16).
+                icon.source: glyphSize >= Kirigami.Units.iconSizes.smallMedium
+                    ? modelData.largeIconSource : modelData.iconSource
                 // Its owner binds `checked` to the mode and chooses on a
                 // click; choosing the chosen one again leaves it chosen.
                 segment: true

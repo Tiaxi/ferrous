@@ -106,6 +106,8 @@ private slots:
     void fullscreenVisualizationStripHoldsTheModeSwitch();
     void viewerButtonsRingOnlyForTheKeyboard_data();
     void viewerButtonsRingOnlyForTheKeyboard();
+    void viewerModeGlyphsKeepTheirInkAsTheFontGrows_data();
+    void viewerModeGlyphsKeepTheirInkAsTheFontGrows();
     void viewerModeSwitchIsTheMainPanesSwitch_data();
     void viewerModeSwitchIsTheMainPanesSwitch();
     void albumArtViewerClickedDetailsLetTheControlsHide();
@@ -3794,6 +3796,60 @@ void TransportInputSmokeTest::viewerControlsStayWhileOneHasFocus() {
 // divider with 4 px either side, then Close. The plot's corner has no plate.
 // They are radio buttons to assistive technology, Tab takes them in order,
 // and each one's tooltip is clear of the others.
+void TransportInputSmokeTest::viewerModeGlyphsKeepTheirInkAsTheFontGrows_data() {
+    QTest::addColumn<int>("fullscreenMode");
+    QTest::newRow("window") << 0;
+    QTest::newRow("whole screen") << 1;
+}
+
+// At 12 pt the window's plate draws the mode glyphs at 19 px: still the
+// glyphs drawn edge to edge, as at 16 px (the padded pair, drawn for 22 px
+// and more, had less ink there than at 10 pt); the strip's slot, 22 px and
+// more, takes the padded pair.
+void TransportInputSmokeTest::viewerModeGlyphsKeepTheirInkAsTheFontGrows() {
+    QFETCH(int, fullscreenMode);
+    const ScopedApplicationFont font(12);
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *autoHide =
+        window->findChild<QObject *>(QStringLiteral("spectrogramFullscreenControlsAutoHide"));
+    QVERIFY(bridge != nullptr && viewer != nullptr && autoHide != nullptr);
+    setPlayingTrack(bridge);
+    autoHide->setProperty("hideDelay", 600000);
+    bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QQuickWindow *host = window;
+    QString modeName = QStringLiteral("spectrogramPopupModeButton");
+    if (fullscreenMode == 1) {
+        host = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
+        QVERIFY(host != nullptr);
+        QVERIFY(QTest::qWaitForWindowActive(host));
+        modeName = QStringLiteral("spectrogramStripModeButton");
+    }
+    for (int mode = 0; mode < 2; ++mode) {
+        QQuickItem *button = nullptr;
+        QTRY_VERIFY((button = visibleItemNamed(host, modeName + QString::number(mode))) != nullptr);
+        QQuickItem *glyph = itemNamed(button, QStringLiteral("viewerToolButtonIcon"));
+        QVERIFY(glyph != nullptr);
+        const bool large = glyph->width() >= 22;
+        QCOMPARE(large, fullscreenMode == 1);
+        if (fullscreenMode == 0) {
+            QCOMPARE(glyph->width(), 19.0);
+        }
+        const QString source = glyph->property("source").toUrl().toString();
+        const QString asset = (mode == 0 ? QStringLiteral("/assets/spectrogram%1-symbolic.svg")
+                                         : QStringLiteral("/assets/waveform%1-symbolic.svg"))
+                                  .arg(large ? QStringLiteral("-large") : QString());
+        QVERIFY2(source.endsWith(asset), qPrintable(QStringLiteral("%1 at %2 px").arg(source).arg(glyph->width())));
+    }
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+    QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+}
+
 void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard_data() {
     QTest::addColumn<int>("fullscreenMode");
     QTest::newRow("window") << 0;
@@ -3842,15 +3898,19 @@ void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard() {
     QVERIFY(waveformButton != nullptr);
     // The viewer's switch draws the app's own glyph pair, as the pane's:
     // neither is a theme icon (Breeze's waveform read as an arrow with a
-    // diamond beside the spectrogram's trace).
+    // diamond beside the spectrogram's trace). In the strip's 22 px slot,
+    // the pair drawn with room around it (14 px of ink), as Close beside it
+    // has; on the window's plate, at 16 px, the pair drawn for 16 px.
     for (int mode = 0; mode < 2; ++mode) {
         QQuickItem *button = visibleItemNamed(host, modeName + QString::number(mode));
         QVERIFY(button != nullptr);
         QQuickItem *glyph = itemNamed(button, QStringLiteral("viewerToolButtonIcon"));
         QVERIFY(glyph != nullptr);
+        QCOMPARE(glyph->width(), fullscreenMode == 1 ? 22.0 : 16.0);
         const QString source = glyph->property("source").toUrl().toString();
-        const QString asset = mode == 0 ? QStringLiteral("/assets/spectrogram-symbolic.svg")
-                                        : QStringLiteral("/assets/waveform-symbolic.svg");
+        const QString large = fullscreenMode == 1 ? QStringLiteral("-large") : QString();
+        const QString asset = mode == 0 ? QStringLiteral("/assets/spectrogram%1-symbolic.svg").arg(large)
+                                        : QStringLiteral("/assets/waveform%1-symbolic.svg").arg(large);
         QVERIFY2(source.endsWith(asset), qPrintable(source));
         QTRY_VERIFY2(glyph->property("valid").toBool(), qPrintable(source));
     }

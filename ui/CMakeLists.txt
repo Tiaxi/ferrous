@@ -387,6 +387,8 @@ qt_add_qml_module(ferrous_ui_qml
         qml/assets/no-art-mark-light.svg
         qml/assets/spectrogram-symbolic.svg
         qml/assets/waveform-symbolic.svg
+        qml/assets/spectrogram-large-symbolic.svg
+        qml/assets/waveform-large-symbolic.svg
         qml/assets/ferrous-mark-small-symbolic.svg
         qml/assets/ferrous-mark-symbolic.svg
         qml/assets/volume.svg
@@ -723,7 +725,7 @@ if(BUILD_TESTING)
     # The mode switch's glyphs fill whole device pixels: again at 2x.
     add_test(NAME ferrous_ui_foundations_glyph_2x
         COMMAND ferrous_ui_foundations_tests modeSwitchWaveformGlyphFillsWholePixels
-            modeSwitchSpectrogramGlyphFillsWholePixels)
+            modeSwitchSpectrogramGlyphFillsWholePixels modeSwitchLargeGlyphsLeaveRoomAround)
     set_tests_properties(ferrous_ui_foundations_glyph_2x PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=2"
         TIMEOUT 60

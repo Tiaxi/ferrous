@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Spectrogram glyph for 22 px and larger, such as a viewer's title strip: the 16 px glyph
+     (spectrogram-symbolic.svg) as it is, 3 px in from each edge of a 22 px square, so its ink is
+     14 px of the 22, as Breeze's glyphs leave room around theirs in a 22 px slot (the 16 px
+     drawing scaled to 22 px was 18 px of ink, heavier than Close beside it, and off the pixel
+     grid). Every edge on a whole pixel at 22 px. A one-colour mask, drawn in the plot's text
+     colour. -->
+<svg width="22" height="22" viewBox="0 0 22 22" xmlns="http://www.w3.org/2000/svg">
+<path fill="#000" d="M4 8H7V7H10V6H13V5H16V4H18V6H16V7H13V8H10V9H7V10H4Z"/>
+<path fill="#000" d="M4 12H10V11H16V10H18V12H16V13H10V14H4Z"/>
+<path fill="#000" d="M4 16H6V18H4ZM8 16H10V18H8ZM12 16H14V18H12ZM16 16H18V18H16Z"/>
+</svg>
