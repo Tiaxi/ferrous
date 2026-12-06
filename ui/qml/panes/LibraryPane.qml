@@ -529,6 +529,11 @@ Rectangle {
                     readonly property color secondaryTextColor: rowSelected
                         ? root.uiPalette.textSecondarySelected
                         : root.uiPalette.textSecondary
+                    // The amber of what plays, made readable on the
+                    // selection as well, as the queue's.
+                    readonly property color nowColor: rowSelected
+                        ? root.uiPalette.nowSelected
+                        : root.uiPalette.now
                     // The row the keyboard is on, in a list with focus,
                     // while the keyboard is in use: a click selects with the
                     // tint alone, and nothing is ringed at launch.
@@ -775,7 +780,7 @@ Rectangle {
                                 source: glyph
                                 isMask: true
                                 color: libraryRow.isNow
-                                    ? root.uiPalette.now
+                                    ? libraryRow.nowColor
                                     : !libraryRow.showsError ? libraryRow.secondaryTextColor
                                     : libraryRow.rowSelected ? root.uiPalette.negativeSelected
                                     : root.uiPalette.negative
@@ -840,7 +845,7 @@ Rectangle {
                                 height: root.stateGlyphSize
                                 source: visible ? treeNowFade.target.glyph : ""
                                 isMask: true
-                                color: root.uiPalette.now
+                                color: libraryRow.nowColor
                                 opacity: libraryRow.amberLeft
                             }
 
@@ -922,10 +927,13 @@ Rectangle {
                                     ? 1 : libraryRow.amberLeft
                                 // The amber of a collapsed row that holds the
                                 // playing track while it is paused: quieter, yet
-                                // still 4.5:1 on the row (UiPalette.nowPausedOpacity).
+                                // still 4.5:1 on the row (UiPalette.nowPausedOpacity,
+                                // nowSelectedPausedOpacity).
                                 readonly property color nowColor: libraryRow.holdsNow && root.playbackState === "Paused"
-                                    ? ColorUtils.withAlpha(root.uiPalette.now, root.uiPalette.nowPausedOpacity)
-                                    : root.uiPalette.now
+                                    ? ColorUtils.withAlpha(libraryRow.nowColor, libraryRow.rowSelected
+                                        ? root.uiPalette.nowSelectedPausedOpacity
+                                        : root.uiPalette.nowPausedOpacity)
+                                    : libraryRow.nowColor
                                 font.weight: amber >= 0.5 || libraryRow.isRootRow ? Font.DemiBold : Font.Normal
                                 color: amber >= 1
                                     ? nowColor

@@ -331,10 +331,13 @@ void UiFoundationsTest::tokensFollowTheBreezeColours() {
         {"link", QStringLiteral("#3daee9"), QStringLiteral("#1b73a1")},
         {"negative", QStringLiteral("#ed5a6a"), QStringLiteral("#c4293b")},
         {"wave", QStringLiteral("#b9e1f5"), QStringLiteral("#2c566c")},
-        // Light: darkened from #955500 to be 4.5:1 on a hovered list row,
-        // on the selection (#864c00 on the 1.44:1 hover), and on a selected
-        // queue row under the pointer.
-        {"now", QStringLiteral("#f2b035"), QStringLiteral("#7c4600")},
+        // Light: the map's amber made 4.5:1 on the view and a hovered row;
+        // the selection takes nowSelected (darkened for it too, every
+        // playing row on white read brown, #7c4600).
+        {"now", QStringLiteral("#f2b035"), QStringLiteral("#905200")},
+        // Light: darkened to be 4.5:1 on the selection, and on a selected
+        // row under the pointer.
+        {"nowSelected", QStringLiteral("#f4b94d"), QStringLiteral("#7c4600")},
     };
     for (const Expected &entry : expected) {
         const QColor actual = colorOf(tokens, entry.token);
@@ -458,8 +461,9 @@ void UiFoundationsTest::tokensMeetTheirContrast() {
         {QStringLiteral("text on the selection"), colorOf(tokens, "text"), selection, 4.5},
         {QStringLiteral("playing title on view"), colorOf(tokens, "now"), view, 4.5},
         {QStringLiteral("playing title on a hovered row"), colorOf(tokens, "now"), hovered, 4.5},
-        {QStringLiteral("playing title on the selection"), colorOf(tokens, "now"), selection, 4.5},
-        {QStringLiteral("playing title on the inactive selection"), colorOf(tokens, "now"), selectionInactive, 4.5},
+        {QStringLiteral("playing title on the selection"), colorOf(tokens, "nowSelected"), selection, 4.5},
+        {QStringLiteral("playing title on the inactive selection"), colorOf(tokens, "nowSelected"),
+         selectionInactive, 4.5},
         {QStringLiteral("link on view"), colorOf(tokens, "link"), view, 4.5},
         // The dialogs' links: About, About KDE and Recent Issues.
         {QStringLiteral("link on chrome"), colorOf(tokens, "link"), chrome, 4.5},
@@ -475,15 +479,32 @@ void UiFoundationsTest::tokensMeetTheirContrast() {
 
     // The paused amber name of a collapsed tree row that holds the playing
     // track is at least 70% and 4.5:1 on every background a row can have,
-    // as the queue's amber title is.
-    const double pausedOpacity = tokens->property("nowPausedOpacity").toDouble();
-    QVERIFY2(pausedOpacity >= 0.7 && pausedOpacity <= 1.0, qPrintable(QString::number(pausedOpacity)));
-    for (const QColor &background : {view, hovered, selection, selectionInactive}) {
-        QColor name = colorOf(tokens, "now");
-        name.setAlphaF(static_cast<float>(pausedOpacity));
-        const QColor drawn = drawnOver(name, background);
-        QVERIFY2(contrastRatio(drawn, background) >= 4.5,
-                 qPrintable(describeContrast(QStringLiteral("the tree's paused amber name"), drawn, background)));
+    // hovered too, as the queue's amber title is: `now` on an unselected
+    // row, `nowSelected` on a selected one.
+    struct PausedName {
+        const char *token;
+        const char *opacity;
+        QList<QColor> backgrounds;
+    };
+    const PausedName pausedNames[] = {
+        {"now", "nowPausedOpacity", {view, hovered, drawnOver(colorOf(tokens, "hover"), view)}},
+        {"nowSelected",
+         "nowSelectedPausedOpacity",
+         {selection, selectionInactive, colorOf(tokens, "selectionHovered"),
+          colorOf(tokens, "selectionInactiveHovered")}},
+    };
+    for (const auto &[token, opacityName, backgrounds] : pausedNames) {
+        const double pausedOpacity = tokens->property(opacityName).toDouble();
+        QVERIFY2(pausedOpacity >= 0.7 && pausedOpacity <= 1.0,
+                 qPrintable(QStringLiteral("%1 %2").arg(QLatin1String(opacityName)).arg(pausedOpacity)));
+        for (const QColor &background : backgrounds) {
+            QColor name = colorOf(tokens, token);
+            name.setAlphaF(static_cast<float>(pausedOpacity));
+            const QColor drawn = drawnOver(name, background);
+            QVERIFY2(contrastRatio(drawn, background) >= 4.5,
+                     qPrintable(describeContrast(QStringLiteral("the tree's paused %1 name").arg(QLatin1String(token)),
+                                                 drawn, background)));
+        }
     }
 
     // A hovered row stands out from the view at 1.3:1, yet is nearer to it
@@ -1003,7 +1024,7 @@ void UiFoundationsTest::selectionOutweighsRowHover() {
         {QStringLiteral("text"), colorOf(tokens, "text")},
         {QStringLiteral("secondary"), colorOf(tokens, "textSecondary")},
         {QStringLiteral("column"), colorOf(tokens, "textColumn")},
-        {QStringLiteral("now"), colorOf(tokens, "now")},
+        {QStringLiteral("now"), colorOf(tokens, "nowSelected")},
         {QStringLiteral("selected number"), number.value<QColor>()},
     };
     for (const QColor &selected : {selection, selectionInactive}) {
@@ -1096,7 +1117,10 @@ void UiFoundationsTest::rowStatesStepApartInWeight() {
         const double share = tokens->property("_selectionHoverShare").toDouble();
         const QColor more = mixed(selection, colorOf(tokens, "text"), share + 0.01);
         QVERIFY(contrastRatio(colorOf(tokens, "focusRing"), more) < 3.0);
-        QVERIFY(sameColor(colorOf(tokens, "nowSelected"), colorOf(tokens, "now")));
+        // The amber of a playing row on white stays the map's amber made
+        // readable there; only a selected one is darker.
+        QVERIFY(channelDistance(colorOf(tokens, "now"), fromHex(QStringLiteral("#905200"))) <= 2);
+        QVERIFY(contrastRatio(colorOf(tokens, "nowSelected"), selectionHovered) >= 4.5);
     }
 }
 

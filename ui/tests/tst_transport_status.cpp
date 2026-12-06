@@ -346,6 +346,12 @@ struct Harness {
         return tokens->property(name).value<QColor>();
     }
 
+    // The seek playhead's amber, a mark's: on dark the map's, on light 3:1
+    // on the transport's chrome.
+    QColor playhead() const {
+        return item(QStringLiteral("transportBar"))->property("seekPlayheadColor").value<QColor>();
+    }
+
     // The transport's chrome: its Header colour set's background.
     QColor transportChrome() const {
         return item(QStringLiteral("transportBar"))->property("chromeColor").value<QColor>();
@@ -1370,7 +1376,26 @@ void TransportStatusTest::seekWaveformMeetsItsContrastAsDrawn() {
     } else {
         QVERIFY2(unplayedOpacity > 0.5 && unplayedOpacity < 0.75, qPrintable(QString::number(unplayedOpacity)));
     }
-    QVERIFY(sameColor(line->property("color").value<QColor>(), harness.token("now")));
+    // The playhead's amber: on dark the map's, which the playing rows have
+    // too; on light a mark's, 3:1 on the chrome and the view's band, and
+    // brighter than the rows' text amber (that read as a brown tick).
+    const QColor playheadColor = line->property("color").value<QColor>();
+    QVERIFY(sameColor(playheadColor, harness.playhead()));
+    if (dark) {
+        QVERIFY(sameColor(playheadColor, harness.token("now")));
+    } else {
+        const QColor band = transport->property("seekViewBandColor").value<QColor>();
+        for (const QColor &under : {chrome, band}) {
+            QVERIFY2(contrastRatio(playheadColor, under) >= 3.0,
+                     qPrintable(describeContrast(QStringLiteral("light playhead"), playheadColor, under)));
+        }
+        // No darker than that needs.
+        QVERIFY2(std::min(contrastRatio(playheadColor, chrome), contrastRatio(playheadColor, band)) < 3.2,
+                 qPrintable(describeContrast(QStringLiteral("light playhead"), playheadColor, chrome)));
+        QVERIFY2(playheadColor.lightnessF() > harness.token("now").lightnessF(),
+                 qPrintable(playheadColor.name() + QStringLiteral(" vs ") + harness.token("now").name()));
+        QVERIFY2(std::abs(playheadColor.hslHueF() * 360 - 39) < 3, qPrintable(playheadColor.name()));
+    }
     QVERIFY(sameColor(casing->property("color").value<QColor>(),
                       dark ? QColor::fromRgbF(0, 0, 0, 0.6f) : QColor::fromRgbF(1, 1, 1, 0.85f)));
     QCOMPARE(line->height(), 28.0);
@@ -1395,7 +1420,7 @@ void TransportStatusTest::seekWaveformMeetsItsContrastAsDrawn() {
     const QColor expectedUnplayed = mixed(chrome, expectedPlayed, unplayedOpacity);
     QVERIFY2(channelDistance(drawnUnplayed, expectedUnplayed) <= 2,
              qPrintable(drawnUnplayed.name() + QStringLiteral(" vs ") + expectedUnplayed.name()));
-    QVERIFY2(channelDistance(drawnLine, harness.token("now")) <= 1, qPrintable(drawnLine.name()));
+    QVERIFY2(channelDistance(drawnLine, harness.playhead()) <= 1, qPrintable(drawnLine.name()));
     // Full-scale peaks reach the waveform's top and bottom rows, played
     // and unplayed, and the bar is the chrome just outside them.
     for (const qreal y : {wave_.top() + 0.5, wave_.bottom() - 0.5}) {
@@ -1555,7 +1580,7 @@ void TransportStatusTest::seekViewBandMarksTheViewBehindTheWaveform() {
              qPrintable(unplayedOutside.name()));
     // The playhead is drawn over it as ever.
     QVERIFY2(channelDistance(pixelAt(image, QPointF(lineRect.left() + 0.5, wave.top() + 0.5), scale),
-                             harness.token("now")) <= 1,
+                             harness.playhead()) <= 1,
              "playhead");
 
     // Faint: a quiet step from the chrome, well under the waveform's, and
@@ -1968,7 +1993,7 @@ void TransportStatusTest::seekHoverLineLeavesThePlayheadWhole() {
     const QImage image = grabbed(harness.window, &scale);
     QVERIFY(!image.isNull());
     QVERIFY(channelDistance(pixelAt(image, QPointF(sceneRect(line).left() + 0.5, y), scale),
-                            harness.token("now")) <= 1);
+                            harness.playhead()) <= 1);
 
     // It comes back as playback takes the playhead on from under it, and
     // goes as the playhead reaches it, as after a click there.
@@ -3029,7 +3054,7 @@ void TransportStatusTest::seekPlayheadMovesAcrossAShortTrack() {
     QVERIFY(!image.isNull());
     const QRectF lineRect = sceneRect(line);
     const QColor drawn = pixelAt(image, QPointF(lineRect.left() + 0.5, sceneRect(waveform).center().y()), scale);
-    QVERIFY2(channelDistance(drawn, harness.token("now")) <= 1, qPrintable(drawn.name()));
+    QVERIFY2(channelDistance(drawn, harness.playhead()) <= 1, qPrintable(drawn.name()));
 
     // The keys seek within the short track.
     seek->forceActiveFocus(Qt::TabFocusReason);
@@ -3083,7 +3108,7 @@ void TransportStatusTest::seekPlayheadWaitsAtTheStartWithoutALength() {
     const QImage image = grabbed(harness.window, &scale);
     QVERIFY(!image.isNull());
     const QColor drawn = pixelAt(image, QPointF(sceneRect(line).left() + 0.5, sceneRect(waveform).center().y()), scale);
-    QVERIFY2(channelDistance(drawn, harness.token("now")) <= 1, qPrintable(drawn.name()));
+    QVERIFY2(channelDistance(drawn, harness.playhead()) <= 1, qPrintable(drawn.name()));
 
     // The length comes: a 2 s track, 1 s in.
     harness.bridge->setProperty("durationSeconds", 2.0);

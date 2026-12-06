@@ -106,10 +106,11 @@ ToolBar {
     // opacity on the chrome.
     readonly property color seekUnplayedCover: ColorUtils.withAlpha(
         root.chromeColor, 1 - root.seekUnplayedOpacity)
-    // The playhead: the amber of `now`, cased by a line of the opposite
-    // brightness on each side, so it stands apart from the played part by
-    // its brightness and not only by its hue.
-    readonly property color seekPlayheadColor: root.uiPalette.now
+    // The playhead: the amber of a mark, 3:1 on the chrome and the view's
+    // band, cased by a line of the opposite brightness on each side, so it
+    // stands apart from the played part by its brightness and not only by
+    // its hue.
+    readonly property color seekPlayheadColor: root.uiPalette.nowMarkOn([root.chromeColor, root.seekViewBandColor])
     readonly property color seekPlayheadCasing: root.themeIsDark
         ? Qt.rgba(0, 0, 0, 0.6)
         : Qt.rgba(1, 1, 1, 0.85)
