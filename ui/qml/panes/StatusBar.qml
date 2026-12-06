@@ -1162,6 +1162,21 @@ ToolBar {
             // so they read as something to open rather than as status like
             // "Playing" beside them; no banner, and no warning colour.
             readonly property bool plated: root.hasUnseenError
+            // The plate: the least whole percent of the text colour, from
+            // 6 %, that steps 1.19:1 off the status bar, the step 6 % makes
+            // on Breeze Dark (#2d3033 on #202326). 6 % / 10 % in Breeze: at
+            // 6 % a light plate stood 1.12:1 off the bar (#e3e4e5 on
+            // #eff0f1) and all but vanished. Under the hover tint in both.
+            readonly property color plateColor: {
+                const bar = root.uiPalette.chrome
+                for (let percent = 6; percent < 20; ++percent) {
+                    const tint = ColorUtils.withAlpha(root.uiPalette.text, percent / 100)
+                    if (ColorUtils.contrastRatio(ColorUtils.drawnOver(tint, bar), bar) >= 1.19) {
+                        return tint
+                    }
+                }
+                return ColorUtils.withAlpha(root.uiPalette.text, 0.2)
+            }
             readonly property color labelColor: root.hasUnseenError
                 ? root.uiPalette.text
                 : root.uiPalette.textSecondary
@@ -1198,13 +1213,12 @@ ToolBar {
                 radius: 3
                 // The pressed tint while pressed, a text-10% one while the
                 // issues are open, and the hover tint under the pointer.
-                // At rest, new issues' plate: a text-6% tint, under the
-                // hover's, in a 1 px frame of the seam colour; seen ones
-                // have none.
+                // At rest, new issues' plate, under the hover's tint, in a
+                // 1 px frame of the seam colour; seen ones have none.
                 color: issuesButton.down ? root.uiPalette.pressed
                     : root.issuesOpen ? ColorUtils.withAlpha(root.uiPalette.text, 0.10)
                     : issuesButton.hovered ? root.uiPalette.hover
-                    : issuesButton.plated ? ColorUtils.withAlpha(root.uiPalette.text, 0.06)
+                    : issuesButton.plated ? issuesButton.plateColor
                     : "transparent"
                 border.width: issuesButton.visualFocus ? 2 : (issuesButton.plated ? 1 : 0)
                 border.color: issuesButton.visualFocus ? root.uiPalette.focusRing : root.uiPalette.seam

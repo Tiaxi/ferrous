@@ -7163,8 +7163,10 @@ void TransportStatusTest::newIssuesStandOnAQuietPlate_data() {
 }
 
 // New issues read as something to open, not as status like "Playing": at
-// rest the button stands on a quiet plate, a text-6% tint in a 1 px frame
-// of the seam colour, with a warning's glyph in the text colour, never
+// rest the button stands on a quiet plate, a tint of the text 1.19:1 off
+// the status bar in both themes, in a 1 px frame of the seam colour (at
+// 6 % in both, light's plate was 1.12:1 and all but vanished, dark's
+// 1.19:1), with a warning's glyph in the text colour, never
 // amber or red (a named warning such as "File ends early" had the weight
 // of the playback state beside it). The plate is no banner: it is the
 // button's own hover room, 6 px around the words. The hover tint is
@@ -7182,7 +7184,9 @@ void TransportStatusTest::newIssuesStandOnAQuietPlate() {
     QTest::mouseMove(harness.window, QPoint(2, 2));
     const QColor chrome = harness.token("chrome");
     const QColor text = harness.token("text");
-    const QColor plate = withAlpha(text, 0.06);
+    // The least whole percent from 6 % that steps 1.19:1 off the bar:
+    // 6 % on Breeze Dark, 10 % on Breeze Light.
+    const QColor plate = withAlpha(text, dark ? 0.06 : 0.10);
     const auto borderWidth = [background] { return evaluateOn(background, QStringLiteral("border.width")).toInt(); };
     const auto borderColor = [background] {
         return evaluateOn(background, QStringLiteral("border.color")).value<QColor>();
@@ -7201,8 +7205,11 @@ void TransportStatusTest::newIssuesStandOnAQuietPlate() {
     QTRY_VERIFY(sameColor(fill(), plate));
     QCOMPARE(borderWidth(), 1);
     QVERIFY(sameColor(borderColor(), harness.token("seam")));
-    // Quieter than the hover tint, and the words keep their contrast on it.
+    // The same step in both themes, quieter than the hover tint, and the
+    // words keep their contrast on it.
     const QColor onPlate = drawnOver(plate, chrome);
+    QVERIFY2(contrastRatio(onPlate, chrome) >= 1.19 && contrastRatio(onPlate, chrome) < 1.25,
+             qPrintable(describeContrast(QStringLiteral("the plate"), onPlate, chrome)));
     const QColor onHover = drawnOver(harness.token("hover"), chrome);
     QVERIFY(contrastRatio(onPlate, chrome) < contrastRatio(onHover, chrome));
     QVERIFY2(contrastRatio(text, onPlate) >= 4.5,
