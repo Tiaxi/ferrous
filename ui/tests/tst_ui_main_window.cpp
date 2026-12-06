@@ -799,13 +799,13 @@ QString detailsColourProblem(QQuickWindow *window, QQuickItem *details) {
 // then the album's track total, then the year; the tooltip has the whole,
 // as it has every line's that is cut off (`lines`). Under the wide
 // cover the details have the year; the narrow lines have it with the
-// album, and their details are "Genre · n of m" on every track, never with
-// "Track" after the genre. The panel measures them with tabular figures,
-// every digit as wide as the widest.
+// album, and their details are in the wide layout's words, "Genre · Track
+// n of m", "Track" going only where the line has no room for it. The panel
+// measures them with tabular figures, every digit as wide as the widest.
 QString detailsCutProblem(QQuickItem *panel, QQuickItem *details, bool wide, const QString &genre,
                           const QList<QQuickItem *> &lines) {
     const QString year = wide ? QStringLiteral("2005 · ") : QString();
-    const QString whole = year + genre + (wide ? QStringLiteral(" · Track 2 of 8") : QStringLiteral(" · 2 of 8"));
+    const QString whole = year + genre + QStringLiteral(" · Track 2 of 8");
     QStringList candidates{whole, year + genre + QStringLiteral(" · 2 of 8"),
                            year + QStringLiteral("Track 2 of 8"), year + QStringLiteral("Track 2"),
                            QStringLiteral("Track 2")};
@@ -870,8 +870,10 @@ QList<QQuickItem *> shownLines(QQuickWindow *window) {
 }
 
 // Why the now-playing panel does not show the stand-in for a cover, or "":
-// the cover's place as for a cover, whole, in the stand-in's colour
-// (coverStandIn), #14062e in both themes, with one static mark, the app icon's curves at
+// the cover's place as for a cover, whole, in the stand-in's colour, the
+// library's no-cover tile (noCoverTile): the app icon's indigo, #14062e, in
+// a dark theme and a light indigo, #ebe7f4, in a light one (a near-black
+// square was the heaviest mass of the white sidebar), with one static mark, the app icon's curves at
 // its own aspect, not stretched to 2:1, from a quarter of the way in to the
 // tile's right edge, the wide tile's of four curves (with the faint 4th
 // harmonic, as the icon's 128 and 256 px drawings) and the small one's of
@@ -933,7 +935,9 @@ QString standInProblem(QQuickWindow *window) {
         return QStringLiteral("the cover's place %1 by %2 at %3").arg(cover->width()).arg(cover->height())
             .arg(cover->opacity());
     }
-    if (colorOf(cover) != QStringLiteral("#ff14062e") || colorOf(cover) != tokenHex(window, "coverStandIn")) {
+    const bool dark = palette->property("themeIsDark").toBool();
+    if (colorOf(cover) != (dark ? QStringLiteral("#ff14062e") : QStringLiteral("#ffebe7f4"))
+        || colorOf(cover) != tokenHex(window, "noCoverTile")) {
         return QStringLiteral("the stand-in in %1").arg(colorOf(cover));
     }
     if (!shown(standIn) || cover->property("idle").toBool() || cover->property("hasCover").toBool()) {
@@ -987,21 +991,24 @@ QString standInProblem(QQuickWindow *window) {
         return QStringLiteral("the 4th harmonic %1 px beside the glide's %2").arg(mark->property("fourthHarmonicStroke").toReal())
             .arg(glide);
     }
-    // The colours as drawn on the floor: the amber at its value as at 68 %,
-    // some 5.1:1, but an amber, its hue and saturation the app icon's
-    // (#ab7a33, mixed toward the floor, read as ochre), the 3rd
-    // harmonic's magenta 3.6 to 3.9:1 on the floor, and the 2nd harmonic's
-    // rose a step lighter, between it and the amber, as in the app icon
-    // (at one value the two harmonics read as one).
-    const QColor floor(QStringLiteral("#14062e"));
+    // The colours as drawn on the floor, one ladder in both themes: the
+    // amber some 5.1:1 (on the dark floor its value as at 68 %), but an
+    // amber, its hue and saturation the app icon's (#ab7a33, mixed toward
+    // the dark floor, read as ochre), the 3rd harmonic's magenta 3.6 to
+    // 3.9:1 on the floor, and the 2nd harmonic's rose a step lighter,
+    // between it and the amber, as in the app icon (at one value the two
+    // harmonics read as one); in a light theme the same hues darkened.
+    const QColor floor(dark ? QStringLiteral("#14062e") : QStringLiteral("#ebe7f4"));
     const QColor glideColour = cover->property("standInGlideColor").value<QColor>();
-    if (hex(glideColour) != QStringLiteral("#ffb07a1a")) {
+    if (hex(glideColour) != (dark ? QStringLiteral("#ffb07a1a") : QStringLiteral("#ff7c5b1b"))
+        || glideColour != tokenOf(window, "standInGlide")) {
         return QStringLiteral("the glide in %1").arg(hex(glideColour));
     }
     const QColor iconAmber(QStringLiteral("#f2b035"));
     const QColor ochre(QStringLiteral("#ab7a33"));
     const double glideRatio = contrastRatio(glideColour, floor);
-    if (std::abs(glideRatio - contrastRatio(ochre, floor)) > 0.1 || std::abs(glideColour.hsvHue() - iconAmber.hsvHue()) > 2
+    if (std::abs(glideRatio - contrastRatio(ochre, QColor(QStringLiteral("#14062e")))) > 0.1
+        || std::abs(glideColour.hsvHue() - iconAmber.hsvHue()) > 2
         || glideColour.hsvSaturationF() < iconAmber.hsvSaturationF() || ochre.hsvSaturationF() >= iconAmber.hsvSaturationF()) {
         return QStringLiteral("the glide at %1:1, hue %2, saturation %3").arg(glideRatio).arg(glideColour.hsvHue())
             .arg(glideColour.hsvSaturationF());
@@ -1021,11 +1028,28 @@ QString standInProblem(QQuickWindow *window) {
     if (fourthRatio < 3.1 || fourthRatio > 3.25 || fourthRatio > highRatio - 0.5) {
         return QStringLiteral("the 4th harmonic at %1:1 on the floor").arg(fourthRatio);
     }
-    // A 1 px edge of coverStandInEdge on each side that meets the view, none
-    // on the others, as drawn.
-    const QColor edgeColour = tokenOf(window, "coverStandInEdge");
+    // A 1 px edge of standInEdge on each side that meets the view, none
+    // on the others, as drawn. In a dark theme the plot's muted seam violet,
+    // seen on the view but of low chroma (the library thumbnail's edge,
+    // #3b2577, read as a saturated violet fringe at this size), which the
+    // thumbnail keeps; in a light one the library tile's darker rim.
+    const QColor edgeColour = tokenOf(window, "standInEdge");
     if (edgeColour.alpha() != 255) {
-        return QStringLiteral("the edge colour is %1").arg(tokenHex(window, "coverStandInEdge"));
+        return QStringLiteral("the edge colour is %1").arg(tokenHex(window, "standInEdge"));
+    }
+    const QColor view = tokenOf(window, "view");
+    const int edgeChroma = std::max({edgeColour.red(), edgeColour.green(), edgeColour.blue()})
+        - std::min({edgeColour.red(), edgeColour.green(), edgeColour.blue()});
+    if (dark ? (hex(edgeColour) != QStringLiteral("#ff382d50") || edgeChroma > 40
+                || contrastRatio(edgeColour, view) < 1.35 || tokenHex(window, "noCoverTileEdge") != QStringLiteral("#ff3b2577"))
+             : (hex(edgeColour) != QStringLiteral("#ffc9c2dc") || edgeColour != tokenOf(window, "noCoverTileEdge"))) {
+        return QStringLiteral("the edge in %1, chroma %2, %3:1 on the view").arg(hex(edgeColour)).arg(edgeChroma)
+            .arg(contrastRatio(edgeColour, view));
+    }
+    // The light tile is a light ground, no heavier than the view's own
+    // regions around it.
+    if (!dark && contrastRatio(floor, view) > 1.3) {
+        return QStringLiteral("the light stand-in at %1:1 on the view").arg(contrastRatio(floor, view));
     }
     QQuickItem *seam = named(window, "nowPlayingSeam");
     if (!shown(edge) || seam == nullptr) {
@@ -1068,7 +1092,7 @@ QString standInProblem(QQuickWindow *window) {
     // capped the traces' ends on the right with a 1 px bar). Each pixel
     // along the side with a trace solid 1 px inside it; the narrow and
     // header tiles' right sides have some.
-    const QColor floorColour = tokenOf(window, "coverStandIn");
+    const QColor floorColour = tokenOf(window, "noCoverTile");
     int crossings = 0;
     for (const auto &side : sides) {
         if (!side.meetsView) {
@@ -1114,7 +1138,7 @@ qreal standInMarkInk(QQuickWindow *window) {
     const QImage image = window->grabWindow();
     const qreal scale = static_cast<qreal>(image.width()) / window->width();
     const QRect rect = QRectF(sceneRect(mark).topLeft() * scale, sceneRect(mark).size() * scale).toRect();
-    const QColor floor(QStringLiteral("#14062e"));
+    const QColor floor = tokenOf(window, "noCoverTile");
     int ink = 0;
     for (int y = rect.top(); y <= rect.bottom(); ++y) {
         for (int x = rect.left(); x <= rect.right(); ++x) {
@@ -1152,7 +1176,7 @@ QString standInMarkRunsOut(QQuickWindow *window) {
     const int left = static_cast<int>(std::floor(rect.left() * scale));
     const int right = static_cast<int>(std::ceil(rect.right() * scale));
     const int width = right - left;
-    const QColor floor(QStringLiteral("#14062e"));
+    const QColor floor = tokenOf(window, "noCoverTile");
     const auto inked = [&](int x, int y) {
         const QColor pixel = image.pixelColor(x, y);
         return std::max({std::abs(pixel.red() - floor.red()), std::abs(pixel.green() - floor.green()),
@@ -3002,7 +3026,7 @@ void UiMainWindowTest::nowPlayingHasItsWideNarrowAndEmptyLayouts() {
     bridge->setProperty("currentTrackGenre", QStringLiteral("Classical"));
     bridge->setProperty("currentTrackYear", 2005);
     QTRY_COMPARE(panel->property("narrowDetailsText").toString(),
-                 QStringLiteral("Classical · 2 of 8"));
+                 QStringLiteral("Classical · Track 2 of 8"));
     QCOMPARE(panel->property("narrowAlbumText").toString(), QStringLiteral("Small Hours (2005)"));
     bridge->setProperty("currentTrackTotal", 0);
     QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · Track 2"));
@@ -3789,20 +3813,20 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     // No details line: they are in the lines' tooltip, whole, with what
     // the lines show. "Morning Tide Field" beside the cover, whole on up
     // to two lines.
-    QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · 2 of 8"));
+    QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · Track 2 of 8"));
     QVERIFY(!details->isVisible());
     QCOMPARE(details->height(), 0.0);
     QCOMPARE(panel->property("shownNarrowDetailsText").toString(), QString());
     QVERIFY(panel->property("textTruncated").toBool());
     QObject *linesTip = nullptr;
     for (QObject *tip : panel->findChildren<QObject *>()) {
-        if (tip->property("message").toString().contains(QStringLiteral("Classical · 2 of 8"))) {
+        if (tip->property("message").toString().contains(QStringLiteral("Classical · Track 2 of 8"))) {
             linesTip = tip;
         }
     }
     QVERIFY(linesTip != nullptr);
     QCOMPARE(linesTip->property("message").toString(),
-             QStringLiteral("Morning Tide Field\nThe Quiet Meridian\nSmall Hours (2005)\nClassical · 2 of 8"));
+             QStringLiteral("Morning Tide Field\nThe Quiet Meridian\nSmall Hours (2005)\nClassical · Track 2 of 8"));
     QVERIFY(settled(panel));
     QVERIFY2(!title->property("elided").toBool(), qPrintable(title->property("text").toString()));
     QVERIFY(title->property("lineCount").toInt() <= 2);
@@ -4266,11 +4290,12 @@ void UiMainWindowTest::nowPlayingTitleIsOneSizePerLayout() {
 // room for "Classical · 1 of 4"): the whole, then "Genre · n of m", then
 // "Track n of m", then "Track n", each where the one before does not fit;
 // "n of m" only after a genre and with a total. The narrow and compact
-// layouts' whole is "Genre · n of m" on every track, "Track n of m" with
-// no genre (dropping "Track" by width alone, the line read "Jazz · Track 1
-// of 8" on one track and "Classical · 1 of 4" on the next); the wide
-// layout's keeps "Track". In the narrow sidebar, without a cover, the line
-// shows the longest of them that fits.
+// layouts' whole is the wide layout's wording, "Genre · Track n of m" (as
+// "Jazz · 1 of 8" on every track, the narrow window worded the wide one's
+// facts another way, and "1 of 8" alone was not plainly the track's place
+// on its album), "Track" going only as the first step of elision. In the
+// narrow sidebar, without a cover, the line shows the longest of them that
+// fits.
 void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
@@ -4285,7 +4310,7 @@ void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
     QVERIFY(grown(window));
     QTRY_COMPARE(panel->property("layoutMode").toString(), QStringLiteral("narrow"));
     QVERIFY(settled(panel));
-    QCOMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · 2 of 8"));
+    QCOMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · Track 2 of 8"));
 
     const QFontMetricsF metrics(details->property("font").value<QFont>());
     QChar widest = QLatin1Char('0');
@@ -4301,7 +4326,7 @@ void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
         QVariant result;
         const bool called = QMetaObject::invokeMethod(panel, "_fittingDetails", Q_RETURN_ARG(QVariant, result),
                                                       Q_ARG(QVariant, QString()), Q_ARG(QVariant, QStringLiteral(" · ")),
-                                                      Q_ARG(QVariant, width), Q_ARG(QVariant, false));
+                                                      Q_ARG(QVariant, width));
         return called ? result.toString() : QStringLiteral("(no call)");
     };
     const QStringList candidates{QStringLiteral("Classical · Track 2 of 8"), QStringLiteral("Classical · 2 of 8"),
@@ -4321,22 +4346,20 @@ void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
     QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · Track 2"));
     QCOMPARE(fitting(tabular(QStringLiteral("Classical · Track 2")) - 1.0), QStringLiteral("Track 2"));
 
-    // One grammar on every track: a short genre, whose line would fit
-    // with "Track", is as a long one's, "Genre · n of m".
+    // A short genre whose line fits with "Track" keeps it, as the wide
+    // layout words it.
     bridge->setProperty("currentTrackTotal", 8);
-    for (const QString &each : {QStringLiteral("Jazz"), QStringLiteral("Classical")}) {
-        bridge->setProperty("currentTrackGenre", each);
-        QTRY_COMPARE(panel->property("narrowDetailsText").toString(), each + QStringLiteral(" · 2 of 8"));
-        QVERIFY(settled(panel));
-        QCOMPARE(details->property("text").toString(), each + QStringLiteral(" · 2 of 8"));
-    }
+    bridge->setProperty("currentTrackGenre", QStringLiteral("Jazz"));
+    QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Jazz · Track 2 of 8"));
+    QVERIFY(settled(panel));
     QVERIFY(tabular(QStringLiteral("Jazz · Track 2 of 8")) <= details->width());
+    QCOMPARE(details->property("text").toString(), QStringLiteral("Jazz · Track 2 of 8"));
     QCOMPARE(panel->property("shownNarrowDetailsText").toString(), panel->property("narrowDetailsText").toString());
+    QVERIFY(!panel->property("textTruncated").toBool());
 
     // In the narrow sidebar, a genre whose line with "Track" would not fit,
-    // but does without: the same line, the album position kept.
-    QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · 2 of 8"));
-    QVERIFY(settled(panel));
+    // but does without: "Track" goes first, the album position kept, and
+    // the tooltip has the whole.
     const double width = details->width();
     QString genre;
     for (const QString &each : {QStringLiteral("Ambient"), QStringLiteral("Classical"), QStringLiteral("Chamber Music"),
@@ -4349,12 +4372,11 @@ void UiMainWindowTest::nowPlayingNarrowDetailsKeepTheAlbumPosition() {
     }
     QVERIFY2(!genre.isEmpty(), qPrintable(QString::number(width)));
     bridge->setProperty("currentTrackGenre", genre);
-    QTRY_COMPARE(panel->property("narrowDetailsText").toString(), genre + QStringLiteral(" · 2 of 8"));
+    QTRY_COMPARE(panel->property("narrowDetailsText").toString(), genre + QStringLiteral(" · Track 2 of 8"));
     QVERIFY(settled(panel));
     QCOMPARE(details->property("text").toString(), genre + QStringLiteral(" · 2 of 8"));
     QVERIFY(!details->property("elided").toBool());
-    // Nothing of them left out.
-    QCOMPARE(panel->property("shownNarrowDetailsText").toString(), panel->property("narrowDetailsText").toString());
+    QVERIFY(panel->property("textTruncated").toBool());
 }
 
 void UiMainWindowTest::nowPlayingEllipsisFollowsTheTextWithoutASpace() {
@@ -4681,7 +4703,7 @@ void UiMainWindowTest::nowPlayingWithoutCoverOrTagsLeavesNoBlankLines() {
         QTRY_COMPARE(panel->property("albumText").toString(), album);
         QVERIFY(settled(panel));
         QTRY_VERIFY2(standIn().isEmpty(), qPrintable(standIn()));
-        QCOMPARE(colorOf(cover), tokenHex(window, "coverStandIn"));
+        QCOMPARE(colorOf(cover), tokenHex(window, "noCoverTile"));
         QCOMPARE(standInMarkInk(window), ink);
     }
 
@@ -6295,9 +6317,11 @@ void UiMainWindowTest::libraryNoCoverMarkIsOneQuietColour() {
     const QColor edge = QQmlProperty(tile, QStringLiteral("border.color")).read().value<QColor>();
     const QColor view = tokenOf(window, "view");
     if (dark) {
-        // As it was: the plot's floor and edge.
+        // As it was: the plot's floor and the icon's rim mixed in, not the
+        // now-playing stand-in's quieter edge.
         QCOMPARE(hex(floor), tokenHex(window, "coverStandIn"));
         QCOMPARE(hex(edge), tokenHex(window, "coverStandInEdge"));
+        QCOMPARE(hex(edge), QStringLiteral("#ff3b2577"));
     } else {
         QCOMPARE(hex(floor), QStringLiteral("#ffebe7f4"));
         QCOMPARE(hex(edge), QStringLiteral("#ffc9c2dc"));
