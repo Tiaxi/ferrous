@@ -76,7 +76,10 @@ import "../logic/KeyUtils.js" as KeyUtils
 // Without words, the slot keeps the bar's room before the glyph in every
 // state, empty where there is no bar, so that its width stays as it is
 // when a play is scrobbled, ends short or is paused, and nothing beside it
-// moves.
+// moves. Its hover and press fill, its focus ring, its tooltip and where
+// the pointer reaches it hug what it draws, not that room: the glyph, the
+// stop square and the glyph, or the bar and the glyph (a 58 px box around
+// a 16 px glyph read as a button with its label missing).
 // - Otherwise (not eligible, skipped, signed out): nothing; nor while the
 //   playback engine has stopped or is not running, as the status bar's
 //   other track sections: the scrobbler runs in it, so what the slot
@@ -184,6 +187,15 @@ AbstractButton {
     // From the slot's top up to the status bar's, which the keyboard's menu
     // stays above: the status bar sets it.
     property real roomToBarTop: 0
+    // The empty part of the bar's room, from the slot's left, where there
+    // are no words: all of it beside the glyph alone, and before the stop
+    // square, the room it leaves. The slot's box starts after it.
+    readonly property int emptyRoom: {
+        if (root.labelText.length > 0 || root.barShown) {
+            return 0
+        }
+        return root.stopMarkShown ? root.troughWidth - root.stopMarkSize : root.troughWidth + root.barGap
+    }
     // Last.fm accepted the scrobble.
     readonly property bool scrobbleAccepted: root.look === "scrobbled" && root.scrobbleState === 3
     // The trough and the bar in it: while listening, and while the
@@ -359,6 +371,10 @@ AbstractButton {
     // (1 px, the ring ran against the bar's ends).
     leftPadding: root.labelText.length > 0 ? 6 : root.focusRingWidth + root.focusRingClearance
     rightPadding: root.focusRingWidth + root.focusRingClearance
+    // The box from the ink, with the same clear space before it.
+    leftInset: root.emptyRoom
+    // The pointer reaches the slot where its box is.
+    containmentMask: slotBackground
     topPadding: 0
     bottomPadding: 0
     hoverEnabled: true
@@ -377,6 +393,8 @@ AbstractButton {
     // (Last.fm's reasons are in some), over the status bar.
     Components.PlainToolTip {
         objectName: "scrobbleIndicatorToolTip"
+        // Centred over the box.
+        x: Math.round(root.leftInset + (root.width - root.leftInset - root.rightInset - width) / 2)
         y: -root.roomToBarTop - height - root.toolTipClearance
         message: root.toolTipText
         visible: (root.hovered || root.visualFocus) && !menu.visible && root.toolTipText.length > 0
@@ -427,6 +445,7 @@ AbstractButton {
     }
 
     background: Rectangle {
+        id: slotBackground
         objectName: "scrobbleIndicatorBackground"
         radius: 3
         color: root.down

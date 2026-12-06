@@ -5294,7 +5294,7 @@ void TransportStatusTest::lastFmSlotShowsEachState() {
     QVERIFY(!bar->isVisible());
     QCOMPARE(box->size(), QSizeF(16, 16));
     QCOMPARE(glyph->position(), QPointF(0, 0));
-    QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier, sceneCentre(slot));
+    QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier, sceneCentre(glyph));
     QTRY_VERIFY(!bridge->property("lastFmScrobblingPaused").toBool());
 
     // Signed out or turned off: empty.

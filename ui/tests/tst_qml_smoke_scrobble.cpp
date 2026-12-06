@@ -18,6 +18,7 @@ public:
 private slots:
     void scrobbleIndicatorShowsEveryState();
     void scrobbleIndicatorGlyphIsCentredOnItsBlock();
+    void scrobbleIndicatorBoxHugsWhatItDraws();
     void scrobbleIndicatorBarMovesBySecondsWhileListening();
     void scrobbleIndicatorFillsTheBarWithoutAWaitingFrame();
     void scrobbleIndicatorClickAndMenuPauseScrobbling();
@@ -455,6 +456,81 @@ void ScrobbleSmokeTest::scrobbleIndicatorGlyphIsCentredOnItsBlock() {
     QVERIFY2(marked == int(std::round(3 * scale)), qPrintable(where + QStringLiteral(", %1 px marked").arg(marked)));
 }
 
+// The slot keeps one width in every state without words, and its box, the
+// hover fill and the focus ring, hugs what it draws, 4 px clear of it: the
+// bar and the glyph, the glyph alone, or the stop square and the glyph (a
+// 58 px box around a 16 px glyph read as a button with its label missing).
+// The tooltip is centred over the box, and the pointer finds the slot only
+// there: over the empty room before it, nothing lights.
+void ScrobbleSmokeTest::scrobbleIndicatorBoxHugsWhatItDraws() {
+    ScrobbleHarness harness;
+    QString error;
+    QVERIFY2(makeScrobbleHarness(harness, &error), qPrintable(error));
+    QQuickItem *indicator = harness.indicator;
+    QObject *bridge = harness.bridge;
+    QQuickWindow *window = harness.window;
+    bridge->setProperty("lastFmScrobbleListenedMs", 60000);
+    QTRY_VERIFY(indicator->isVisible());
+    QQuickItem *background = findQuickItemByObjectName(indicator, QStringLiteral("scrobbleIndicatorBackground"));
+    QQuickItem *glyphBox = findQuickItemByObjectName(indicator, QStringLiteral("scrobbleIndicatorBox"));
+    QQuickItem *glyph = findQuickItemByObjectName(indicator, QStringLiteral("scrobbleIndicatorGlyph"));
+    QQuickItem *trough = findQuickItemByObjectName(indicator, QStringLiteral("scrobbleIndicatorTrough"));
+    QQuickItem *stopMark = findQuickItemByObjectName(indicator, QStringLiteral("scrobbleIndicatorStopMark"));
+    QObject *toolTip = indicator->findChild<QObject *>(QStringLiteral("scrobbleIndicatorToolTip"));
+    QVERIFY(background && glyphBox && glyph && trough && stopMark && toolTip);
+    QTRY_VERIFY(trough->isVisible());
+    const qreal slotWidth = indicator->width();
+    const auto leftIn = [indicator](QQuickItem *item) { return item->mapToItem(indicator, QPointF(0, 0)).x(); };
+
+    struct Case {
+        const char *name;
+        int state;
+        int reason;
+        bool paused;
+        // What the box starts 4 px before.
+        QQuickItem *firstInk;
+    };
+    const QList<Case> cases{
+        {"listening", 1, 0, false, trough},
+        {"scrobbled", 3, 0, false, glyphBox},
+        {"ended early", 6, 3, false, stopMark},
+        {"paused", 1, 0, true, glyphBox},
+    };
+    for (const Case &c : cases) {
+        bridge->setProperty("lastFmScrobblingPaused", c.paused);
+        bridge->setProperty("lastFmScrobbleIneligibility", c.reason);
+        bridge->setProperty("lastFmScrobbleState", c.state);
+        QTRY_VERIFY2(c.firstInk->isVisible(), c.name);
+        QCOMPARE(indicator->width(), slotWidth);
+        const qreal inkLeft = leftIn(c.firstInk);
+        QVERIFY2(std::abs(background->x() - (inkLeft - 4)) < 0.01,
+                 qPrintable(QStringLiteral("%1: box at %2, ink at %3").arg(c.name).arg(background->x()).arg(inkLeft)));
+        QCOMPARE(background->x() + background->width(), slotWidth);
+        QCOMPARE(background->height(), indicator->height());
+
+        // Over the room before the box, the slot doesn't light; over the
+        // glyph it does.
+        const QPointF slotTopLeft = indicator->mapToScene(QPointF(0, 0));
+        const qreal middle = slotTopLeft.y() + indicator->height() / 2;
+        if (background->x() >= 2) {
+            QTest::mouseMove(window, QPoint(int(slotTopLeft.x() + background->x() / 2), int(middle)));
+            QTRY_VERIFY2(!indicator->property("hovered").toBool(), c.name);
+        }
+        QTest::mouseMove(window, centerInWindow(glyph));
+        QTRY_VERIFY2(indicator->property("hovered").toBool(), c.name);
+        QTRY_VERIFY2(toolTip->property("opened").toBool(), c.name);
+        // The tooltip over the box's middle, unless the window's right
+        // edge, near the slot, pushes it left of that.
+        const qreal tipWidth = toolTip->property("width").toReal();
+        const qreal tipCentre = toolTip->property("x").toReal() + tipWidth / 2;
+        const qreal boxCentre = background->x() + background->width() / 2;
+        const bool fits = slotTopLeft.x() + boxCentre + tipWidth / 2 + 24 < window->width();
+        QVERIFY2(fits ? std::abs(tipCentre - boxCentre) <= 0.5 : tipCentre <= boxCentre + 0.5, c.name);
+        QTest::mouseMove(window, QPoint(int(slotTopLeft.x()) - 40, int(middle)));
+        QTRY_VERIFY2(!indicator->property("hovered").toBool(), c.name);
+    }
+}
+
 // The bar and the tooltip move by whole seconds of listening: of the
 // snapshots of the listened time, which arrive every 40 ms while the track
 // plays, at most one a second draws anything. The bar also moves only by
@@ -606,11 +682,14 @@ void ScrobbleSmokeTest::scrobbleIndicatorClickAndMenuPauseScrobbling() {
     QQuickWindow *window = harness.window;
     QTRY_VERIFY(indicator->isVisible());
 
-    // A click pauses scrobbling, and another resumes it.
+    // A click pauses scrobbling, and another on the glyph, where the
+    // paused slot is, resumes it.
+    QQuickItem *glyph = findQuickItemByObjectName(indicator, QStringLiteral("scrobbleIndicatorGlyph"));
+    QVERIFY(glyph != nullptr);
     QTest::mouseClick(window, Qt::LeftButton, {}, centerInWindow(indicator));
     QTRY_VERIFY(bridge->property("lastFmScrobblingPaused").toBool());
     QCOMPARE(indicator->property("look").toString(), QStringLiteral("paused"));
-    QTest::mouseClick(window, Qt::LeftButton, {}, centerInWindow(indicator));
+    QTest::mouseClick(window, Qt::LeftButton, {}, centerInWindow(glyph));
     QTRY_VERIFY(!bridge->property("lastFmScrobblingPaused").toBool());
     QCOMPARE(bridge->property("pauseRequests").toInt(), 2);
 
@@ -621,7 +700,7 @@ void ScrobbleSmokeTest::scrobbleIndicatorClickAndMenuPauseScrobbling() {
         QQuickItem *content = qvariant_cast<QQuickItem *>(menu->property("contentItem"));
         return content != nullptr ? findQuickItemByObjectName(content, name) : nullptr;
     };
-    QTest::mouseClick(window, Qt::RightButton, {}, centerInWindow(indicator));
+    QTest::mouseClick(window, Qt::RightButton, {}, centerInWindow(glyph));
     QTRY_VERIFY(menu->property("opened").toBool());
     QQuickItem *pauseItem = menuItem(QStringLiteral("scrobbleIndicatorPauseItem"));
     QQuickItem *settingsItem = menuItem(QStringLiteral("scrobbleIndicatorSettingsItem"));
@@ -641,7 +720,7 @@ void ScrobbleSmokeTest::scrobbleIndicatorClickAndMenuPauseScrobbling() {
     QTRY_VERIFY(bridge->property("lastFmScrobblingPaused").toBool());
     QTRY_VERIFY(!menu->property("visible").toBool());
 
-    QTest::mouseClick(window, Qt::RightButton, {}, centerInWindow(indicator));
+    QTest::mouseClick(window, Qt::RightButton, {}, centerInWindow(glyph));
     QTRY_VERIFY(menu->property("opened").toBool());
     QVERIFY(pauseItem->property("checked").toBool());
     QTest::mouseClick(settingsItem->window(), Qt::LeftButton, {}, centerInWindow(settingsItem));
