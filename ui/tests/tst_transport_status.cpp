@@ -5927,8 +5927,8 @@ void TransportStatusTest::lastFmSlotBarFillsItsTrough_data() {
 }
 
 // The bar beside the glyph, as drawn at 1x: a trough 28 by 5 px, 6 px
-// before the glyph's box and centred on its ink, framed by 1 px at least
-// 3:1 on the chrome with the view inside, and in it from the left the
+// before the glyph's box and centred on its ink, framed by 1 px 4:1 on the
+// chrome (at 3.2:1 the frame read faint on a dark bar) with the view inside, and in it from the left the
 // listening done, in the glyph's own ink, the secondary text: so that it
 // reads as a share of a whole (a bar with no trough, that started 6 px long
 // and was brighter than its glyph, did not read as progress; 16 px under
@@ -5964,7 +5964,13 @@ void TransportStatusTest::lastFmSlotBarFillsItsTrough() {
     QCOMPARE(trough.alphaF(), 1.0F);
     QCOMPARE(frame.alphaF(), 1.0F);
     QVERIFY2(contrastRatio(fill, chrome) >= 4.5, qPrintable(describeContrast(QStringLiteral("bar"), fill, chrome)));
-    QVERIFY2(contrastRatio(frame, chrome) >= 3.0, qPrintable(describeContrast(QStringLiteral("frame"), frame, chrome)));
+    // The frame 4:1, and still well under the fill, the bar's strongest
+    // mark; as drawn, the frame's pixels below are this colour.
+    QVERIFY2(contrastRatio(frame, chrome) >= 4.0, qPrintable(describeContrast(QStringLiteral("frame"), frame, chrome)));
+    QVERIFY2(contrastRatio(frame, chrome) < 4.3, qPrintable(describeContrast(QStringLiteral("frame"), frame, chrome)));
+    QVERIFY2(contrastRatio(fill, chrome) > contrastRatio(frame, chrome) + 2,
+             qPrintable(describeContrast(QStringLiteral("fill"), fill, chrome)
+                        + describeContrast(QStringLiteral(", frame"), frame, chrome)));
     QVERIFY2(contrastRatio(fill, trough) >= 4.5, qPrintable(describeContrast(QStringLiteral("bar on trough"), fill, trough)));
 
     // The trough's 5 rows and the rows over and under them, from 1 px

@@ -87,8 +87,9 @@ QtObject {
     // trough, it was the brightest mark of the Last.fm slot, over its
     // glyph's letters).
     readonly property color statusBarFill: root.textSecondary
-    // The trough is framed: its 1 px frame 3.2:1 on the status bar, a
-    // margin over 3:1, so that the whole reads as a shape of its own, and
+    // The trough is framed: its 1 px frame 4:1 on the status bar, so that
+    // the whole reads as a shape of its own at 1x (at 3.2:1 the 1 px frame
+    // of the Last.fm slot's 5 px trough read faint on a dark bar), and
     // inside it the view, which the fill stands out on at its full
     // contrast (9.3:1 / 7.1:1), so that the share done and the share to
     // come read apart however much of it is filled. A solid trough could
@@ -96,8 +97,8 @@ QtObject {
     // it was 2.7:1 / 2.5:1 on each, and listening at 0 % and almost done
     // were hard to tell from the trough's end at 1x. The frame stays well
     // under the fill, so the fill is still the bar's strongest mark and
-    // no louder than the glyph beside it. #6e7378 / #80868d.
-    readonly property color statusBarTroughFrame: root._drawnAt(root.text, root.chrome, 3.2)
+    // no louder than the glyph beside it. #818284 / #737577.
+    readonly property color statusBarTroughFrame: root._drawnAt(root.text, root.chrome, 4.0)
     readonly property color statusBarTrough: root.view
     // A queue column's resize handle at rest: a short stroke 3.2:1 on the
     // view, a margin over 3:1, so a pointer user finds it before crossing
