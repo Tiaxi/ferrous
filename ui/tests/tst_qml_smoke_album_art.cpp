@@ -6272,7 +6272,8 @@ void AlbumArtSmokeTest::viewerReopenedInTheOtherModeTakesTheKeys() {
         QTest::keyClick(windowed, Qt::Key_Escape);
         switch (stage) {
         case FadeStage::Start:
-            QVERIFY(popupVisible());
+            // With animations off, the popup's exit takes no time.
+            QVERIFY(pace == FadePace::Off || popupVisible());
             break;
         case FadeStage::Middle:
             QVERIFY(framesUntil([&]() { return !popupVisible() || popupOpacity() <= 0.5; }));

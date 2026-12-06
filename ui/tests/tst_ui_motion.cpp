@@ -1205,6 +1205,8 @@ private slots:
     void windowedViewersFadeAsOnePicture();
     void windowedViewersOpenOnAShortEasedFade_data();
     void windowedViewersOpenOnAShortEasedFade();
+    void windowedViewersCloseOnAShortEasedFade_data();
+    void windowedViewersCloseOnAShortEasedFade();
     void albumArtViewerControlsFadeOnOneLevel_data();
     void albumArtViewerControlsFadeOnOneLevel();
     void viewerControlsHideAsAFadeAndShowQuicker_data();
@@ -7854,6 +7856,80 @@ void UiMotionTest::windowedViewersOpenOnAShortEasedFade() {
     QTRY_VERIFY(!popup->property("visible").toBool());
 }
 
+void UiMotionTest::windowedViewersCloseOnAShortEasedFade_data() {
+    QTest::addColumn<bool>("art");
+    QTest::newRow("album art") << true;
+    QTest::newRow("visualization") << false;
+}
+
+// A windowed viewer closes on the fade it opens on, 1.5 short durations
+// that ease out, 150 ms at the default speed, from the first frame after
+// Escape: on the style's S-curve it was still at 95 % 50 ms in, so Escape
+// had no visible answer for its first 50 to 70 ms. At once with Plasma's
+// animations off. The visualization goes back to the pane after it.
+void UiMotionTest::windowedViewersCloseOnAShortEasedFade() {
+    QFETCH(bool, art);
+    Covers covers;
+    Motion ui;
+    QVERIFY(ui.loaded());
+    const auto [window, bridge, panel, handover, units] = ui.parts();
+    units->setLongDuration(200);
+    units->setShortDuration(100);
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *popup = window->findChild<QObject *>(
+        art ? QStringLiteral("albumArtViewerPopup") : QStringLiteral("spectrogramViewerPopup"));
+    QQuickItem *pane = named(window, "spectrogramPane");
+    QQuickItem *surface = named(window, "visualizationSurface");
+    QVERIFY(viewer && popup && pane && surface);
+    bridge->setProperty("viewerFullscreenMode", 0);
+    showTrack(bridge, QStringLiteral("/music/0.flac"), QStringLiteral("Track"), QStringLiteral("Album"),
+              covers.first);
+    const char *open = art ? "openAlbumArtViewer" : "openSpectrogramViewer";
+    const char *isOpen = art ? "albumArtViewerOpen" : "spectrogramViewerOpen";
+    constexpr int duration = 150;
+    const QEasingCurve curve(QEasingCurve::OutCubic);
+    QVERIFY(QMetaObject::invokeMethod(viewer, open));
+    QTRY_VERIFY(popup->property("opened").toBool());
+    QTRY_COMPARE(popup->property("opacity").toDouble(), 1.0);
+    {
+        SteppedAnimationDriver driver;
+        QTest::keyClick(window, Qt::Key_Escape);
+        int ended = -1;
+        for (int ms = 16; ms <= 320 && ended < 0; ms += 16) {
+            static_cast<void>(driver.step(16));
+            const bool visible = popup->property("visible").toBool();
+            const double opacity = visible ? popup->property("opacity").toDouble() : 0.0;
+            // Within a frame of the curve: a third of the way out in its
+            // first frame, and no frame over the one before.
+            const double most = 1.0 - curve.valueForProgress(std::clamp(double(ms - 17) / duration, 0.0, 1.0));
+            const double least = 1.0 - curve.valueForProgress(std::clamp(double(ms + 17) / duration, 0.0, 1.0));
+            QVERIFY2(opacity >= least - 1e-6 && opacity <= most + 1e-6,
+                     qPrintable(QStringLiteral("at %1 ms: %2, not %3 to %4").arg(ms).arg(opacity).arg(least).arg(most)));
+            if (!visible) {
+                ended = ms;
+            }
+        }
+        QVERIFY2(ended > 0 && ended <= duration + 16, qPrintable(QString::number(ended)));
+    }
+    QTRY_VERIFY(!viewer->property(isOpen).toBool());
+    if (!art) {
+        QTRY_VERIFY(pane->isAncestorOf(surface));
+    }
+
+    // With animations off, at once.
+    units->setLongDuration(0);
+    units->setShortDuration(0);
+    QVERIFY(QMetaObject::invokeMethod(viewer, open));
+    QTRY_VERIFY(popup->property("visible").toBool());
+    QTRY_COMPARE(popup->property("opacity").toDouble(), 1.0);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QVERIFY(!popup->property("visible").toBool());
+    QTRY_VERIFY(!viewer->property(isOpen).toBool());
+    if (!art) {
+        QTRY_VERIFY(pane->isAncestorOf(surface));
+    }
+}
+
 void UiMotionTest::windowedViewersFadeAsOnePicture_data() {
     QTest::addColumn<QString>("shows");
     QTest::addColumn<bool>("dark");
@@ -8067,6 +8143,8 @@ void UiMotionTest::windowedViewerClosesOverItsLastFrame() {
     feedFirstColumns(lanes, '\x80');
     QTRY_VERIFY(!spectrogram->property("awaitingData").toBool());
 
+    // The exit is 1.5 short durations; the open's fade too.
+    const int shortDuration = units->shortDuration();
     QQuickItem *popupItem = nullptr;
     QQuickItem *host = nullptr;
     const auto closingFrame = [&]() {
@@ -8074,6 +8152,7 @@ void UiMotionTest::windowedViewerClosesOverItsLastFrame() {
     };
     const auto openInWindow = [&]() {
         units->setLongDuration(0);
+        units->setShortDuration(shortDuration);
         QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
         QTRY_VERIFY(popup->property("opened").toBool());
         QTRY_VERIFY(!pane->isAncestorOf(surface));
@@ -8118,7 +8197,7 @@ void UiMotionTest::windowedViewerClosesOverItsLastFrame() {
         return;
     }
     QVERIFY(closingFrame() == nullptr);
-    units->setLongDuration(400);
+    units->setShortDuration(400);
     QString failure;
     int fadingFrames = 0;
     FrameSampler connection(window, [&]() {
@@ -8179,7 +8258,7 @@ void UiMotionTest::windowedViewerClosesOverItsLastFrame() {
         }
     }
     QVERIFY2(drawn > 1000, qPrintable(QString::number(drawn)));
-    units->setLongDuration(600000);
+    units->setShortDuration(600000);
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(pane->isAncestorOf(surface));
     QVERIFY(closingFrame() != nullptr && closingFrame()->isVisible());
@@ -8218,13 +8297,15 @@ void UiMotionTest::windowedViewerClosesOverItsLastFrame() {
     QVERIFY(!shell->property("holdsVisualization").toBool());
     QVERIFY(!pane->property("holdsVisualization").toBool());
     units->setLongDuration(0);
+    units->setShortDuration(0);
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(pane->isAncestorOf(surface));
 }
 
 void UiMotionTest::windowedViewerGivesThePlotBackOnEveryClose_data() {
     QTest::addColumn<QString>("how");
-    // The style's exit: at once, as with Plasma's animations off, or a fade.
+    // The exit's short duration: at once, as with Plasma's animations off,
+    // or a fade.
     QTest::addColumn<int>("exitDuration");
     QTest::newRow("Close") << QStringLiteral("close") << 0;
     QTest::newRow("Close, fading out") << QStringLiteral("close") << 400;
@@ -8359,7 +8440,8 @@ void UiMotionTest::windowedViewerGivesThePlotBackOnEveryClose() {
         if (opening) {
             QVERIFY(drawnOpacity(popupItemOf(popup)) < 1.0);
         }
-        units->setLongDuration(exitDuration);
+        // The exit: 1.5 short durations.
+        units->setShortDuration(exitDuration);
         if (how == QLatin1String("close")) {
             clickClose();
         } else if (how == QLatin1String("popup")) {
