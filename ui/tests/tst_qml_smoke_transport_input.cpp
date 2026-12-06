@@ -7880,8 +7880,9 @@ void TransportInputSmokeTest::fullscreenLaneHeadsAreOnTheStripsTypeScale_data() 
 // 1.2 times the window's (they were the window's 12 px under the strip's
 // 16 px, two scales on one screen), and under the strip their left edge is
 // on its title's, the first lane's label at rest too, so its cross-fade
-// between its two places has no sideways step. In the window, and in the
-// main window, they keep the window's size and the plates' 5 px inset.
+// between its two places has no sideways step; their buttons are the
+// strip's size. In the window, and in the main window, they keep the
+// window's size and the plates' 5 px inset.
 void TransportInputSmokeTest::fullscreenLaneHeadsAreOnTheStripsTypeScale() {
     QFETCH(int, where);
     LibraryTreeModel libraryModel;
@@ -7959,6 +7960,26 @@ void TransportInputSmokeTest::fullscreenLaneHeadsAreOnTheStripsTypeScale() {
     } else {
         // A viewer's plates are 8 px in, as its corner plate is.
         QTRY_COMPARE(sceneRectOf(head).left() - sceneRectOf(layer).left(), 8.0);
+    }
+    // Mute and Solo are the window's small tool buttons in the window, and
+    // over the whole screen the strip's, so with the strip turned off the
+    // head's plate is as tall as the corner plate opposite it, at its y
+    // (its 24 px buttons made a 32 px plate beside the corner's 38 px one).
+    const qreal button = where == 0
+        ? palette->property("toolButtonSize").toReal()
+        : itemNamed(host->contentItem(), QStringLiteral("spectrogramFullscreenStrip"))->property("buttonSize").toReal();
+    QCOMPARE(mute->height(), button);
+    QCOMPARE(mute->width(), button);
+    if (where == 2) {
+        QQuickItem *corner = nullptr;
+        QTRY_VERIFY((corner = visibleItemNamed(host, QStringLiteral("spectrogramFullscreenCorner"))) != nullptr);
+        QQuickItem *plate = itemNamed(head, QStringLiteral("plotLaneButtons"));
+        QQuickItem *close = visibleItemNamed(host, QStringLiteral("spectrogramFullscreenCornerCloseButton"));
+        QVERIFY(plate != nullptr && close != nullptr);
+        QCOMPARE(mute->height(), close->height());
+        QCOMPARE(sceneRectOf(plate).height(), sceneRectOf(corner).height());
+        QTRY_COMPARE(sceneRectOf(plate).top(), sceneRectOf(corner).top());
+        QCOMPARE(sceneRectOf(mute).center().y(), sceneRectOf(close).center().y());
     }
 
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));

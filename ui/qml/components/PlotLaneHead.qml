@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick 2.15
+import org.kde.kirigami 2.20 as Kirigami
 import FerrousUi 1.0
 import "." as Components
 
@@ -92,9 +93,13 @@ Item {
             && ((root.revealedWithControls && !root.compact) || root.laneHovered
                 || buttonsHover.hovered || root.focusInside || root.muted || root.soloed))
     // The buttons' size: compact, the small label's line and 5 px, 20 px
-    // with the default font; otherwise the design's small tool button.
+    // with the default font; otherwise the design's small tool button, or
+    // in a viewer over the whole screen the title strip's (ViewerStrip's
+    // buttonSize, 30 px), so the heads' plates are as tall as the corner's
+    // plate opposite them (at 24 px they stood 6 px shorter, at one y).
     readonly property real buttonSize: root.compact
         ? Math.max(16, Math.ceil(labelMetrics.height) + Math.round(root.uiPalette.fontScale)) + 4
+        : root.textScale > 1 ? root.uiPalette.scaledSize(Kirigami.Units.iconSizes.smallMedium) + 8
         : root.uiPalette.toolButtonSize
     readonly property real glyphPointSize: (root.compact
         ? root.uiPalette.compactPointSize
