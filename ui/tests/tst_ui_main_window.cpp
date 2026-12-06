@@ -9074,13 +9074,13 @@ void UiMainWindowTest::queueHeaderLabelsOnlyArtistAlbumAndLength() {
     QQuickItem *line = itemNamed(handle, QStringLiteral("queueColumnHandleLine"));
     QVERIFY(line != nullptr && !line->isVisible());
     handle->forceActiveFocus(Qt::TabFocusReason);
-    // With focus, a bar the header row's height, not a short tick, down to
-    // its hairline.
+    // With focus, a bar the header row's height, not a short tick, 1 px
+    // clear of the seam above and of the hairline below.
     QQuickItem *frame = itemNamed(handle, QStringLiteral("queueColumnHandleFocus"));
     QVERIFY(frame != nullptr);
     QTRY_VERIFY(frame->isVisible());
-    QCOMPARE(sceneRect(frame).top(), sceneRect(queueHeader).top());
-    QCOMPARE(sceneRect(frame).height(), sceneRect(queueHeader).height() - 1);
+    QCOMPARE(sceneRect(frame).top(), sceneRect(queueHeader).top() + 1);
+    QCOMPARE(sceneRect(frame).height(), sceneRect(queueHeader).height() - 3);
 }
 
 // A queue row held down by the pointer takes the pressed selection, apart
@@ -10009,33 +10009,45 @@ void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest() {
 void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::addColumn<bool>("dark");
-    QTest::newRow("10 pt, light") << 10.0 << false;
-    QTest::newRow("10 pt, dark") << 10.0 << true;
-    QTest::newRow("24 pt, light") << 24.0 << false;
-    QTest::newRow("24 pt, dark") << 24.0 << true;
+    QTest::addColumn<int>("windowWidth");
+    QTest::newRow("10 pt, light") << 10.0 << false << 1600;
+    QTest::newRow("10 pt, dark") << 10.0 << true << 1600;
+    QTest::newRow("24 pt, light") << 24.0 << false << 1600;
+    QTest::newRow("24 pt, dark") << 24.0 << true << 1600;
+    QTest::newRow("10 pt, narrow") << 10.0 << false << 1000;
+    QTest::newRow("24 pt, compact") << 24.0 << false << 1100;
 }
 
-// A focused column handle draws its divider as a solid 2 px bar in the app's
-// focus ring colour, the header row's height down to its hairline, over the
-// divider and centred in the handle, clear of the label after it (a 2 px
-// ring around the 1 px divider read as a "‖" glyph rather than focus; a
-// 12 px box with no divider in it read as an empty checkbox), with a resize
-// mark on it, as the ring around the header cell read as a sort button. Its tooltip
-// says what it is and its keys. The pointer's hover is the divider alone,
-// in the tertiary text colour, which reads on the header (the seam colour,
-// 1.5:1, barely showed).
+// A focused column handle draws its divider as a solid bar in the app's
+// focus ring colour, twice the ring's stroke (2 px at 10 pt), the header
+// row's height 1 px clear of the transport's seam and of the header's
+// hairline (from the top it ran along the seam), over the divider and
+// centred in the handle, clear of the label after it (a 2 px ring around
+// the 1 px divider read as a "‖" glyph rather than focus; a 12 px box with
+// no divider in it read as an empty checkbox). It is the thick left side of
+// a ring around the header cell, unbroken, with an arrowhead on either side
+// of it, across a gap, "◂|▸", as the ring alone read as a sort button; the
+// mark keeps 4 px clear of the labels either side (a "↔" on a plate came
+// within 2 px of the next label, read as "↔Artist", and cut the ring's side;
+// heads on the bar joined it into a diamond). Its tooltip says what
+// it is and its keys. The pointer's hover is the divider alone, in the
+// tertiary text colour, which reads on the header (the seam colour, 1.5:1,
+// barely showed).
 void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
     QFETCH(qreal, pointSize);
     QFETCH(bool, dark);
     const auto restorePalette = useDarkPalette(dark);
     const ScopedApplicationFont font(pointSize);
-    MainWindowFixture fixture(sized());
+    MainWindowFixture fixture(sized(windowWidth));
     QQuickWindow *window = fixture.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
     QCOMPARE(paletteOf(window)->property("themeIsDark").toBool(), dark);
     setQueue(bridgeOf(window), sampleQueueRows(3));
     QQuickItem *header = named(window, "queueHeader");
     QVERIFY(header);
+    // The ring's stroke: 1 px, and 2 px at 24 pt, as the rows' ring.
+    const qreal ringWidth = pointSize >= 24.0 ? 2.0 : 1.0;
+    QFETCH(int, windowWidth);
     for (const char *column : {"artist", "album", "length"}) {
         QQuickItem *handle = named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column));
         QQuickItem *label = named(window, QStringLiteral("queueHeader_") + QLatin1String(column));
@@ -10047,6 +10059,15 @@ void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
         }
         QTRY_VERIFY(handle->activeFocusOnTab());
         QQuickItem *frame = itemNamed(handle, QStringLiteral("queueColumnHandleFocus"));
+    // The compact columns' 12 px gap has no room for the resize mark 4 px
+    // clear of the labels at 24 pt (its heads came 1 px from "Artist"), so
+    // there the bar and the ring show the focus alone.
+    QQuickItem *queuePane = named(window, "mainQueuePane");
+    QVERIFY(queuePane);
+    const bool compact = queuePane->property("compactColumns").toBool();
+    QCOMPARE(compact, windowWidth == 1100);
+    if (compact)
+        QCOMPARE(queuePane->property("columnGap").toReal(), 12.0);
         QQuickItem *line = itemNamed(handle, QStringLiteral("queueColumnHandleLine"));
         QVERIFY(frame && line);
         QVERIFY(!frame->isVisible());
@@ -10060,29 +10081,30 @@ void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
         QCOMPARE(colorOf(frame), tokenHex(window, "focusRing"));
         QCOMPARE(frame->property("radius").toReal(), 0.0);
         const QRectF bar = sceneRect(frame);
-        // 2 px wide, on whole pixels, over the divider's pixel, centred in
-        // the handle.
-        QCOMPARE(bar.width(), 2.0);
+        // Twice the ring's stroke, on whole pixels, over the divider's
+        // pixel, centred in the handle.
+        QCOMPARE(bar.width(), 2 * ringWidth);
         QCOMPARE(bar.left(), std::round(bar.left()));
         QVERIFY2(bar.left() <= dividerX && bar.right() >= dividerX + 1,
                  qPrintable(QStringLiteral("%1: the bar %2 to %3, the divider at %4")
                                 .arg(QLatin1String(column)).arg(bar.left()).arg(bar.right()).arg(dividerX)));
         QCOMPARE(bar.center().x(), sceneRect(handle).center().x());
-        // The header row's height, down to its hairline, which stays whole.
-        QCOMPARE(bar.top(), sceneRect(header).top());
-        QCOMPARE(bar.bottom(), sceneRect(header).bottom() - 1);
+        // The header row's height, 1 px clear of the seam above it and of
+        // the hairline, which stays whole, below it.
+        QCOMPARE(bar.top(), sceneRect(header).top() + 1);
+        QCOMPARE(bar.bottom(), sceneRect(header).bottom() - 2);
         // Clear of the label after it.
         QVERIFY2(bar.right() <= sceneRect(label).left() - 3,
                  qPrintable(QStringLiteral("%1: the bar ends at %2, the label at %3")
                                 .arg(QLatin1String(column)).arg(bar.right()).arg(sceneRect(label).left())));
         // The bar is the divider: the hover line gives way to it.
         QVERIFY2(!line->isVisible(), column);
-        // And the left side of a 1 px ring in the focus colour around the
-        // header cell of the column it resizes, as tall as the bar: focus is
-        // a box, as on every other stop (the bar alone read as a table rule).
+        // And the left side of a ring in the focus colour around the header
+        // cell of the column it resizes, as tall as the bar: focus is a box,
+        // as on every other stop (the bar alone read as a table rule).
         QQuickItem *cell = itemNamed(handle, QStringLiteral("queueColumnHandleFocusCell"));
         QVERIFY2(cell != nullptr && cell->isVisible(), column);
-        QCOMPARE(evaluateOn(cell, QStringLiteral("border.width")).toInt(), 1);
+        QCOMPARE(evaluateOn(cell, QStringLiteral("border.width")).toReal(), ringWidth);
         QCOMPARE(evaluateOn(cell, QStringLiteral("border.color")).value<QColor>().name(QColor::HexArgb), tokenHex(window, "focusRing"));
         QCOMPARE(cell->property("color").value<QColor>().alpha(), 0);
         const QRectF box = sceneRect(cell);
@@ -10112,57 +10134,74 @@ void UiMainWindowTest::focusedColumnHandleShowsAFocusBarAndSaysItsKeys() {
         const QColor ink(colorOf(frame));
         const QColor view(tokenHex(window, "view"));
         QVERIFY2(contrastRatio(ink, view) >= 3.0, qPrintable(describeContrast(QStringLiteral("focus bar"), ink, view)));
-        // And a resize mark, "↔" in the focus colour, centred on the bar on
-        // a plate of the view's colour, so the focused stop reads as a
-        // divider to drag and not as a sort button: 12 × 8 px arrows on a
-        // 14 × 12 px plate at 10 pt, growing with the font as far as the gap
-        // allows, inside the header and above its hairline.
+        // And the resize mark, an arrowhead on either side of the bar,
+        // across a gap, centred on it and on the header's line, 2 px long and
+        // 1 px off the bar at 10 pt, a little taller than long, inside the
+        // header and above its hairline.
         QQuickItem *mark = itemNamed(handle, QStringLiteral("queueColumnHandleResizeMark"));
-        QQuickItem *markPlate = itemNamed(handle, QStringLiteral("queueColumnHandleResizeMarkPlate"));
-        QQuickItem *glyph = itemNamed(handle, QStringLiteral("queueColumnHandleResizeMarkGlyph"));
-        QVERIFY2(mark && markPlate && glyph, column);
-        QVERIFY2(mark->isVisible(), column);
-        if (pointSize == 10.0) {
-            QCOMPARE(glyph->width(), qreal(scaledSize(window, 12)));
-            QCOMPARE(glyph->height(), qreal(scaledSize(window, 8)));
-        } else {
-            QVERIFY2(glyph->width() >= 6.0 && glyph->width() <= scaledSize(window, 12), column);
-        }
-        QCOMPARE(markPlate->width(), glyph->width() + 2);
-        QCOMPARE(markPlate->height(), glyph->height() + 4);
-        QCOMPARE(colorOf(markPlate), tokenHex(window, "view"));
-        const QRectF markRect = sceneRect(markPlate);
-        QCOMPARE(markRect.left(), std::round(markRect.left()));
-        QCOMPARE(markRect.top(), std::round(markRect.top()));
+        QVERIFY2(mark != nullptr, column);
+        QVERIFY(itemNamed(handle, QStringLiteral("queueColumnHandleResizeMarkPlate")) == nullptr);
+        const QRectF markRect = sceneRect(mark);
         QVERIFY2(std::abs(markRect.center().x() - bar.center().x()) <= 0.5,
                  qPrintable(QStringLiteral("%1: the mark centred at %2, the bar at %3")
                                 .arg(QLatin1String(column)).arg(markRect.center().x()).arg(bar.center().x())));
-        QVERIFY(std::abs(sceneRect(glyph).center().x() - markRect.center().x()) <= 0.5);
-        QVERIFY(std::abs(sceneRect(glyph).center().y() - markRect.center().y()) <= 0.5);
-        QVERIFY2(markRect.top() > sceneRect(header).top() && markRect.bottom() < sceneRect(header).bottom() - 1,
-                 column);
-        // Clear of the label after it and of the column before it, which ends
-        // a gap before that label (at 24 pt the plate covered the label's
-        // first letter).
+        const qreal head = mark->property("head").toReal();
+        const qreal headGap = mark->property("gap").toReal();
+        QCOMPARE(markRect.width(), bar.width() + 2 * (head + headGap));
+        QVERIFY2(markRect.height() > head && markRect.height() <= 2 * head + 1,
+                 qPrintable(QStringLiteral("%1: %2 px heads, %3 px tall").arg(QLatin1String(column)).arg(head)
+                                .arg(markRect.height())));
+        if (pointSize == 10.0) {
+        if (compact) {
+            QVERIFY2(!mark->isVisible(), column);
+            continue;
+        }
+        QVERIFY2(mark->isVisible(), column);
+            QCOMPARE(head, 2.0);
+            QCOMPARE(headGap, 1.0);
+        } else {
+            // The queue's summary narrows the gap to 20 px, which leaves
+            // 3 px heads beside the 2 px bar.
+            QCOMPARE(head, 3.0);
+            QCOMPARE(headGap, 1.0);
+        }
+        QVERIFY2(markRect.top() > bar.top() && markRect.bottom() < bar.bottom(), column);
+        // 4 px clear of the label after it and of the column before it,
+        // which ends a gap before that label.
         const qreal columnGap = named(window, "mainQueuePane")->property("columnGap").toReal();
         const QString markText = QStringLiteral("%1: the mark %2 to %3, the label from %4, the gap %5")
             .arg(QLatin1String(column)).arg(markRect.left()).arg(markRect.right())
             .arg(sceneRect(label).left()).arg(columnGap);
-        QVERIFY2(markRect.right() <= sceneRect(label).left() - 1, qPrintable(markText));
-        QVERIFY2(markRect.left() >= sceneRect(label).left() - columnGap + 1, qPrintable(markText));
-        // Drawn: the focus colour at the arrows' middle, over the bar, and
-        // the plate beside the shaft.
+        QVERIFY2(markRect.right() <= sceneRect(label).left() - 4, qPrintable(markText));
+        QVERIFY2(markRect.left() >= sceneRect(label).left() - columnGap + 4, qPrintable(markText));
+        // Drawn: the focus colour down the whole of the ring's left side,
+        // across the mark too, and at each head's base; the header between
+        // the heads and the bar, and between the mark and the label.
         const QImage shot = window->grabWindow();
         const qreal dpr = shot.devicePixelRatio();
         const auto pixelAt = [&](QPointF point) {
             return shot.pixelColor(int(point.x() * dpr), int(point.y() * dpr));
         };
-        const QPointF middle = sceneRect(glyph).center();
-        QVERIFY2(channelDistance(pixelAt(middle - QPointF(0.5, 0.5)), ink) <= 24,
-                 qPrintable(QStringLiteral("%1: %2 at the mark's middle").arg(QLatin1String(column),
-                                                                            pixelAt(middle).name())));
-        QVERIFY2(channelDistance(pixelAt(QPointF(middle.x() - 0.5, markRect.top() + 0.5)), view) <= 8,
-                 qPrintable(QStringLiteral("%1: the plate over the bar").arg(QLatin1String(column))));
+        for (qreal y = bar.top() + 0.5; y < bar.bottom(); y += 1.0) {
+            const QColor seen = pixelAt(QPointF(bar.left() + 0.5, y));
+            QVERIFY2(channelDistance(seen, ink) <= 8,
+                     qPrintable(QStringLiteral("%1: %2 on the ring's side at y %3")
+                                    .arg(QLatin1String(column), seen.name()).arg(y)));
+        }
+        const qreal middleY = markRect.center().y();
+        for (const qreal x : {markRect.left() + head - 0.5, markRect.right() - head + 0.5}) {
+            const QColor seen = pixelAt(QPointF(x, middleY - 0.5));
+            QVERIFY2(channelDistance(seen, ink) <= 24,
+                     qPrintable(QStringLiteral("%1: %2 in a head at x %3").arg(QLatin1String(column), seen.name()).arg(x)));
+        }
+        for (const qreal x : {bar.left() - 0.5, bar.right() + 0.5}) {
+            const QColor seen = pixelAt(QPointF(x, middleY - 0.5));
+            QVERIFY2(channelDistance(seen, view) <= 8,
+                     qPrintable(QStringLiteral("%1: %2 beside the bar at x %3").arg(QLatin1String(column), seen.name()).arg(x)));
+        }
+        const QColor gap = pixelAt(QPointF(markRect.right() + 1.5, middleY - 0.5));
+        QVERIFY2(channelDistance(gap, view) <= 8,
+                 qPrintable(QStringLiteral("%1: %2 after the mark").arg(QLatin1String(column), gap.name())));
     }
 
     QQuickItem *handle = named(window, "queueColumnHandle_length");
