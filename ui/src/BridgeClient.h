@@ -11,6 +11,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QPointer>
 #include <QString>
 #include <QStringList>
@@ -39,7 +40,6 @@ struct FerrousFfiBridge;
 struct FerrousFfiRenameGate;
 class ItunesPreviewStore;
 class KLocalizedString;
-class QNetworkReply;
 class QSocketNotifier;
 class QTemporaryDir;
 class QQuickWindow;
@@ -974,8 +974,11 @@ private:
     // Fetches suggestion `index`'s preview of search `generation` for the
     // store, once at a time; the store asks when the engine first shows it.
     void fetchItunesArtworkPreview(quint64 generation, int index);
-    // The line over `count` iTunes artwork suggestions, in plain words.
+    // The count of iTunes artwork suggestions, the label over them.
     static QString itunesArtworkFoundText(int count);
+    // Why an iTunes search request failed: plain words where the cause is
+    // known, otherwise the system's text.
+    static QString itunesSearchFailureText(QNetworkReply::NetworkError error, const QString &systemText);
     // A suggestion's details before its full-size image has come, and while
     // it downloads.
     static QString itunesArtworkPendingDetailsText();
