@@ -13286,11 +13286,12 @@ void UiDialogsTest::checkDialogGlyphsAndMeasuresFollowTheFont(DialogsWindow &mai
     QVERIFY(closeTagEditor(main));
 }
 
-// A Recent Issues link's states are the other flat actions', as Preview,
-// Apply and the Reverts show them: the accent's outline alone on hover (it
-// was a grey fill, pressed a darker grey), Breeze's pressed fill, the
-// accent at 30 %, within it on the first frame of the press, and the focus
-// ring. The link's ink reads on each.
+// A Recent Issues link's states are three steps: hover the quietest, a
+// faint accent fill in a half-strength ring of the focus colour (the
+// accent's outline alone read as the keyboard's focus); Breeze's pressed
+// fill, the accent at 30 %, within the accent's outline on the first frame
+// of the press, as the other flat actions have it; and the focus ring. The
+// link's ink reads on each.
 void UiDialogsTest::checkRecentIssuesLinkPressShowsAtOnce(QQuickWindow *window) {
     clearIssues(window);
     report(window, 1, 0, kStaticPath, kEndsEarly);
@@ -13328,14 +13329,27 @@ void UiDialogsTest::checkRecentIssuesLinkPressShowsAtOnce(QQuickWindow *window) 
     QCOMPARE(fill().alpha(), 0);
     QCOMPARE(outline(), 0.0);
     QVERIFY(inkReadsOn(chrome));
-    // Hovered: the outline alone.
+    // Hovered: the quietest step, the accent at 8 % in a 1 px ring of the
+    // focus colour at half strength (the accent's outline alone read as the
+    // keyboard's focus).
+    const QColor focusRing = tokenOf(window, "focusRing");
+    const auto ring = [&]() { return QQmlProperty(background, QStringLiteral("border.color")).read().value<QColor>(); };
     QTest::mouseMove(window, centre);
     QTRY_VERIFY(action->property("hovered").toBool());
-    QCOMPARE(fill().alpha(), 0);
+    QCOMPARE(fill().rgb(), accent.rgb());
+    QVERIFY2(qAbs(fill().alphaF() - 0.08F) < 0.01F, qPrintable(hex(fill())));
     QCOMPARE(outline(), 1.0);
-    QCOMPARE(outlineColor(), hex(accent));
-    QVERIFY(inkReadsOn(chrome));
-    // Pressed: the fill at once, within the outline, apart from the hover.
+    QCOMPARE(ring().rgb(), focusRing.rgb());
+    QVERIFY2(qAbs(ring().alphaF() - 0.5F) < 0.01F, qPrintable(hex(ring())));
+    QVERIFY(inkReadsOn(drawnOver(fill(), chrome)));
+    const QImage hoverFrame = window->grabWindow().convertToFormat(QImage::Format_RGB32);
+    const QColor hoverDrawn(hoverFrame.pixel(
+        (action->mapToScene(QPointF(3, action->height() / 2)) * hoverFrame.devicePixelRatio()).toPoint()));
+    const int hoverStep = qAbs(hoverDrawn.red() - chrome.red()) + qAbs(hoverDrawn.green() - chrome.green())
+        + qAbs(hoverDrawn.blue() - chrome.blue());
+    QVERIFY2(hoverStep > 0, qPrintable(QStringLiteral("%1 on %2").arg(hex(hoverDrawn), hex(chrome))));
+    // Pressed: the fill at once, within the accent's outline, a clear step
+    // from the hover.
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, centre);
     QVERIFY(action->property("down").toBool());
     QColor pressed = accent;
@@ -13343,6 +13357,7 @@ void UiDialogsTest::checkRecentIssuesLinkPressShowsAtOnce(QQuickWindow *window) 
     const QColor expected = drawnOver(pressed, chrome);
     QVERIFY2(qAbs(fill().alphaF() - 0.3F) < 0.01F, qPrintable(hex(fill())));
     QCOMPARE(outline(), 1.0);
+    QCOMPARE(outlineColor(), hex(accent));
     const QImage frame = window->grabWindow().convertToFormat(QImage::Format_RGB32);
     const QPointF inside = action->mapToScene(QPointF(3, action->height() / 2)) * frame.devicePixelRatio();
     // Drawn in that first frame, give or take the blend's rounding.
@@ -13350,10 +13365,10 @@ void UiDialogsTest::checkRecentIssuesLinkPressShowsAtOnce(QQuickWindow *window) 
     QVERIFY2(qAbs(drawn.red() - expected.red()) <= 3 && qAbs(drawn.green() - expected.green()) <= 3
                  && qAbs(drawn.blue() - expected.blue()) <= 3,
              qPrintable(QStringLiteral("%1, not %2").arg(hex(drawn), hex(expected))));
-    // A clear step from the hover, whose inside is the window's colour.
-    const int step = qAbs(drawn.red() - chrome.red()) + qAbs(drawn.green() - chrome.green())
-        + qAbs(drawn.blue() - chrome.blue());
-    QVERIFY2(step >= 60, qPrintable(QStringLiteral("%1 on %2").arg(hex(drawn), hex(chrome))));
+    // A clear step from the hover's faint fill.
+    const int step = qAbs(drawn.red() - hoverDrawn.red()) + qAbs(drawn.green() - hoverDrawn.green())
+        + qAbs(drawn.blue() - hoverDrawn.blue());
+    QVERIFY2(step >= 45, qPrintable(QStringLiteral("%1 on %2").arg(hex(drawn), hex(hoverDrawn))));
     QVERIFY(inkReadsOn(drawn));
     // With a margin that rounding to pixels cannot take away.
     QVERIFY(contrastRatio(caption->property("color").value<QColor>(), expected) >= 4.55);
@@ -13369,7 +13384,7 @@ void UiDialogsTest::checkRecentIssuesLinkPressShowsAtOnce(QQuickWindow *window) 
     action->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(action->property("visualFocus").toBool());
     QCOMPARE(outline(), 2.0);
-    QCOMPARE(outlineColor(), hex(tokenOf(window, "focusRing")));
+    QCOMPARE(ring().rgba(), focusRing.rgba());
     QTest::keyClick(window, Qt::Key_Escape);
     QTRY_VERIFY(!object(window, QStringLiteral("recentErrorsDialog"))->property("visible").toBool());
 }
