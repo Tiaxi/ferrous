@@ -1697,37 +1697,6 @@ Item {
         return { text: laid.concat([metrics.elidedText(rest, Qt.ElideRight, lastWidth)]).join("\n"), elided: true }
     }
 
-    // Whether `text` fits whole on `lines` lines of `width` in the font of
-    // `metrics`, wrapped at its spaces, the last line `lastWidth` long: a
-    // word wider than a line does not.
-    function _fitsWhole(text, width, lines, lastWidth, metrics) {
-        // Read the font, for the answer to follow it.
-        metrics.font
-        if (width <= 0 || text.length === 0)
-            return true
-        const fits = (line, room) => metrics.advanceWidth(line) <= room
-        if (lines <= 1)
-            return fits(text, lastWidth)
-        const words = text.split(/\s+/).filter(word => word.length > 0)
-        let laid = 0
-        let current = ""
-        let index = 0
-        while (index < words.length && laid < lines - 1) {
-            const joined = current.length > 0 ? current + " " + words[index] : words[index]
-            if (fits(joined, width)) {
-                current = joined
-                ++index
-            } else if (current.length === 0) {
-                return false
-            } else {
-                ++laid
-                current = ""
-            }
-        }
-        const rest = [current].concat(words.slice(index)).filter(part => part.length > 0).join(" ")
-        return laid < lines - 1 || fits(rest, lastWidth)
-    }
-
     // `text`, elided on the right to `width` in the font of `metrics` after
     // the lines `before`, as {text, elided}, where Text would leave a space
     // before the ellipsis: "Long Track T…", "Title That…" rather than "Title
@@ -1787,9 +1756,14 @@ Item {
             ? root._albumAndYear(lineText.shownText) : [lineText.shownText, ""]
         readonly property real wholeTailWidth: lineText.parts[1].length > 0
             ? Math.ceil(tailMetrics.advanceWidth(lineText.parts[1])) : 0
-        readonly property bool tailDropped: lineText.owner.tailGivesWay && lineText.parts[1].length > 0
-            && !root._fitsWhole(lineText.parts[0], lineText.width, lineText.owner.maximumLineCount,
-                                lineText.width - lineText.wholeTailWidth, tailMetrics)
+        // (A line whose tail gives way is one line long: the large-font
+        // header's album.)
+        readonly property bool tailDropped: {
+            // Read the font, for the answer to follow it.
+            tailMetrics.font
+            return lineText.owner.tailGivesWay && lineText.parts[1].length > 0 && lineText.width > 0
+                && tailMetrics.advanceWidth(lineText.parts[0]) > lineText.width - lineText.wholeTailWidth
+        }
         readonly property string tail: lineText.tailDropped ? "" : lineText.parts[1]
         readonly property real tailWidth: lineText.tail.length > 0 ? lineText.wholeTailWidth : 0
         // The last line as laid out: where it ends, its top and foot and
