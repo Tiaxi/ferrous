@@ -3708,15 +3708,21 @@ void TransportStatusTest::statusBarShowsTheNeutralPlaybackState() {
     QCOMPARE(glyph->width(), 11.0);
     const qreal playingGlyphWidth = glyph->width();
     QCOMPARE(glyph->property("source").toString(), QStringLiteral("media-playback-start"));
-    // Neutral: never amber or the accent.
+    // Neutral and quiet: never amber or the accent, and the words in the
+    // secondary text too, as the format's, so that the text colour in the
+    // bar means trouble only ("Playing" was its loudest word).
     QVERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("textSecondary")));
+    QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
     const qreal labelLeft = sceneRect(label).left();
     harness.bridge->setProperty("playbackState", QStringLiteral("Paused"));
     QCOMPARE(label->property("text").toString(), QStringLiteral("Paused"));
     QCOMPARE(glyph->property("source").toString(), QStringLiteral("media-playback-pause"));
+    QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
     QCOMPARE(sceneRect(label).left(), labelLeft);
-    // Stopped has its glyph too, so the word starts at the same place in
-    // every state.
+    // A stopped track, which the engine keeps loaded, has its glyph too, so
+    // the word starts at the same place in every state.
+    harness.bridge->setProperty("queueLength", 3);
+    harness.bridge->setProperty("currentTrackPath", QStringLiteral("/music/track.flac"));
     harness.bridge->setProperty("playbackState", QStringLiteral("Stopped"));
     QCOMPARE(label->property("text").toString(), QStringLiteral("Stopped"));
     QVERIFY(glyph->isVisible());
@@ -3725,6 +3731,21 @@ void TransportStatusTest::statusBarShowsTheNeutralPlaybackState() {
     QVERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("textSecondary")));
     QTRY_COMPARE(sceneRect(label).left(), labelLeft);
     QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
+    // With nothing loaded, the now-playing panel's words, without the stop
+    // mark, from where the glyph starts ("Stopped" said that state in
+    // other words).
+    harness.bridge->setProperty("queueLength", 0);
+    harness.bridge->setProperty("currentTrackPath", QString());
+    QCOMPARE(label->property("text").toString(), QStringLiteral("Nothing playing"));
+    QVERIFY(!glyph->isVisible());
+    QTRY_COMPARE(sceneRect(label).left(), 12.0);
+    QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
+    // A track loaded again brings back "Stopped" and its glyph.
+    harness.bridge->setProperty("queueLength", 1);
+    harness.bridge->setProperty("currentTrackPath", QStringLiteral("/music/track.flac"));
+    QCOMPARE(label->property("text").toString(), QStringLiteral("Stopped"));
+    QVERIFY(glyph->isVisible());
+    QTRY_COMPARE(sceneRect(label).left(), labelLeft);
 }
 
 // Breeze draws Repeat and Shuffle for 16 px: they are drawn at that, on
