@@ -52,8 +52,6 @@ Components.DialogWindow {
     // The icon's drawing starts where the pages' text does: Breeze's icons
     // of this size, and Ferrous's, keep a twelfth of it clear on each side.
     readonly property real headingInset: Math.max(0, Math.round(root.pageInset - root.iconSize / 12))
-    // The room between the pages' frame and the buttons.
-    readonly property real pageBottomGap: Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing
     // The pages' width, from the window's: their text wraps to it, so their
     // height is known as soon as the window's width is, before it shows.
     readonly property real pageWidth: Math.max(0, root.width - 2 * root.contentPadding - 2 * root.pageInset)
@@ -86,7 +84,7 @@ Components.DialogWindow {
     // The heading, the tabs, the pages' frame and the room around it.
     readonly property real chromeHeight: 2 * root.contentPadding + aboutHeading.implicitHeight
         + aboutTabs.Layout.topMargin + aboutTabs.implicitHeight + aboutPagesFrame.Layout.topMargin
-        + aboutPagesFrame.topPadding + aboutPagesFrame.bottomPadding + root.pageBottomGap
+        + aboutPagesFrame.topPadding + aboutPagesFrame.bottomPadding
         + aboutFooter.implicitHeight
     minimumWidth: root.contentMinimumWidth
     // The heading, the tabs and three lines of a page, which scrolls.
@@ -156,9 +154,11 @@ Components.DialogWindow {
     ColumnLayout {
         id: aboutContent
         anchors.fill: parent
+        // The pages' frame ends the content inset above the buttons, as
+        // the content starts that far below the window's top and in from
+        // its sides (12 px more above the buttons set them apart from the
+        // frame, 30 px against 18 px around it).
         anchors.margins: root.contentPadding
-        // The pages' frame ends this far above the buttons.
-        anchors.bottomMargin: root.contentPadding + root.pageBottomGap
 
         // Enter presses the default button, as in KDE's dialogs.
         Keys.onPressed: function(event) { dialogButtons.handleEnter(event, Window.activeFocusItem, root.visible) }

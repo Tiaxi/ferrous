@@ -801,8 +801,9 @@ void TransportInputSmokeTest::visualizationModeSwitchTakesKeyboardFocus() {
     QQuickItem *waveformButton =
         visibleItemNamed(window, QStringLiteral("visualizationModeButton1"));
     QVERIFY(spectrogramButton != nullptr && waveformButton != nullptr);
+    // One Tab stop, the chosen mode's button, as a group of radio buttons.
     QVERIFY(spectrogramButton->activeFocusOnTab());
-    QVERIFY(waveformButton->activeFocusOnTab());
+    QVERIFY(!waveformButton->activeFocusOnTab());
     // The plate, round the buttons' row.
     QQuickItem *modeSwitch = waveformButton->parentItem()->parentItem();
     QVERIFY(modeSwitch != nullptr);
@@ -811,7 +812,7 @@ void TransportInputSmokeTest::visualizationModeSwitchTakesKeyboardFocus() {
     QVERIFY(modeSwitch->isVisible());
     QTRY_COMPARE(modeSwitch->opacity(), 0.0);
 
-    // Tab reaches the switch.
+    // Tab reaches the switch, and the next Tab leaves it.
     QQuickItem *beforeSwitch = spectrogramButton->nextItemInFocusChain(false);
     QVERIFY(beforeSwitch != nullptr);
     beforeSwitch->forceActiveFocus(Qt::TabFocusReason);
@@ -819,17 +820,27 @@ void TransportInputSmokeTest::visualizationModeSwitchTakesKeyboardFocus() {
     QTRY_VERIFY(spectrogramButton->hasActiveFocus());
     QTRY_COMPARE(modeSwitch->opacity(), 1.0);
     QTest::keyClick(window, Qt::Key_Tab);
-    QTRY_VERIFY(waveformButton->hasActiveFocus());
-
-    // Space picks the focused mode instead of playing or pausing.
-    QTest::keyClick(window, Qt::Key_Space);
-    QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 1);
-    QCOMPARE(toggled.count(), 0);
+    QTRY_VERIFY(!spectrogramButton->hasActiveFocus() && !waveformButton->hasActiveFocus());
     QTest::keyClick(window, Qt::Key_Tab, Qt::ShiftModifier);
     QTRY_VERIFY(spectrogramButton->hasActiveFocus());
-    // A tool button: Space presses it.
+
+    // Right picks the next mode and takes the focus to it.
+    QTest::keyClick(window, Qt::Key_Right);
+    QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 1);
+    QTRY_VERIFY(waveformButton->hasActiveFocus());
+    QCOMPARE(toggled.count(), 0);
+    // Space presses the focused button instead of playing or pausing.
     QTest::keyClick(window, Qt::Key_Space);
+    QTest::qWait(20);
+    QCOMPARE(viewer->property("visualizationMode").toInt(), 1);
+    QCOMPARE(toggled.count(), 0);
+    // Left goes back.
+    QTest::keyClick(window, Qt::Key_Left);
     QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 0);
+    QTRY_VERIFY(spectrogramButton->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Space);
+    QTest::qWait(20);
+    QCOMPARE(viewer->property("visualizationMode").toInt(), 0);
     QCOMPARE(toggled.count(), 0);
 }
 
@@ -1091,12 +1102,12 @@ void TransportInputSmokeTest::visualizationModeSwitchShowsOnlyWithThePointerOrFo
     const auto settle = [&animations]() { (void)animations->step(1000); };
 
     // The pointer away: nothing on the plot's newest edge, but the switch is
-    // still a Tab stop with its name.
+    // still a Tab stop with its name: the chosen mode's button, its one stop.
     QTest::mouseMove(window, away);
     settle();
     QCOMPARE(modeSwitch->opacity(), 0.0);
     QVERIFY(modeSwitch->isVisible());
-    QVERIFY(spectrogramButton->activeFocusOnTab() && waveformButton->activeFocusOnTab());
+    QVERIFY(spectrogramButton->activeFocusOnTab() && !waveformButton->activeFocusOnTab());
     QAccessible::setActive(true);
     const QScopeGuard stopAccessibility([]() { QAccessible::setActive(false); });
     QAccessibleInterface *switchAccessible = QAccessible::queryAccessibleInterface(modeSwitch);
@@ -1139,7 +1150,7 @@ void TransportInputSmokeTest::visualizationModeSwitchShowsOnlyWithThePointerOrFo
     settle();
     QCOMPARE(modeSwitch->opacity(), 1.0);
     QVERIFY(!switchAccessible->state().invisible);
-    QTest::keyClick(window, Qt::Key_Tab);
+    waveformButton->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(waveformButton->hasActiveFocus());
     settle();
     QCOMPARE(modeSwitch->opacity(), 1.0);

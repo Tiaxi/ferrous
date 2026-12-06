@@ -685,6 +685,9 @@ Rectangle {
 
                     Accessible.role: Accessible.TreeItem
                     Accessible.name: rowTitle
+                    // A row takes the keyboard's focus, as the tree's
+                    // current row, as every other stop says it can.
+                    Accessible.focusable: true
                     // QML cannot set the expanded state, so the description
                     // tells it, why an unreadable track is marked, and, for
                     // a collapsed row whose name is amber, that it holds the
