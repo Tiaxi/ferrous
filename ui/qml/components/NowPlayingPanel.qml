@@ -315,10 +315,11 @@ Item {
     // nothing as it is whole, by wideRoomSpan of the way, so the band's
     // growth takes the seam's over with no jolt.
     // Closing, the cover's foot goes up with the seam from the first frame,
-    // the lines with it, and the room closes on a smooth step, at most
-    // that share of the seam's travel, over wideCloseSpan (closed the
-    // faster at first, as it opens, its empty end, the title gone, trailed
-    // the cover for some 100 ms).
+    // the lines with it, in all the room they had, which closes only once
+    // the cover has gone, with the seam, so the lines read as the track's
+    // until "Nothing playing" comes back (closing the room first, the lines
+    // went in the move's first part and a cover alone shrank for some
+    // 180 ms, naming nothing).
     readonly property real wideRoomShare: 0.6
     readonly property real wideRoomWhole: Math.max(0, root.movedHeight - root.seamHeight - root.coverSize)
     readonly property real wideRoomSpan: root.moveTravel > 0
@@ -326,28 +327,23 @@ Item {
                    2 * Math.max(0, root.wideRoomWhole - root.moveFrom.room)
                        / (root.wideRoomShare * root.moveTravel))
         : 1
-    readonly property real wideCloseSpan: root.moveTravel > 0
-        ? Math.min(root.moveFrom.presence,
-                   1.25 * Math.max(0, root.moveFrom.room) / (root.wideRoomShare * root.moveTravel))
-        : root.moveFrom.presence
     readonly property real wideTextRoom: {
         if (root.presence >= 1)
             return root.wideRoomWhole
-        if (root.moveFrom.closing) {
-            if (root.wideCloseSpan <= 0)
-                return 0
-            const closed = Math.min(1, Math.max(0, root.moveFrom.presence - root.presence) / root.wideCloseSpan)
-            return root.moveFrom.room * (1 - closed * closed * (3 - 2 * closed))
-        }
+        if (root.moveFrom.closing)
+            return Math.min(root.moveFrom.room, Math.max(0, root.moveSeam))
         if (root.wideRoomSpan <= 0)
             return root.wideRoomWhole
         const rest = 1 - Math.min(1, Math.max(0, root.presence - root.moveFrom.presence) / root.wideRoomSpan)
         return root.wideRoomWhole - (root.wideRoomWhole - root.moveFrom.room) * rest * rest
     }
+    // The room under the wide cover of its last line, which closing keeps
+    // until the lines have gone (see _lineLevel): from the fonts alone, so
+    // a track that has no details does not move it.
+    readonly property real openGroupRoom: wideDetails.roomNeeded
     // Where the seam is as the compact row starts to come back, which
     // every line is gone by, so that no two texts show at once.
     readonly property real rowBackPresence: root.rowGonePresence
-    readonly property real rowBackSeam: root.idleRowHeight + root.moveTravel * root.rowBackPresence
     // The opacity of the line `name`, whose text's foot is `foot` from the
     // panel's top and `placedFoot` once in place, and which under the wide
     // cover needs `room` under the cover, down to its baseline, -1 in the
@@ -368,21 +364,19 @@ Item {
             return 0
         const from = root.moveFrom.levels[name] || 0
         if (root.moveFrom.closing) {
-            if (room >= 0) {
-                // Where the room is down to what the line needs: the smooth
-                // step's inverse (wideTextRoom).
-                const roomFrom = root.moveFrom.room
-                const reached = roomFrom > room
-                    ? root.moveFrom.presence - root.wideCloseSpan
-                        * (0.5 - Math.sin(Math.asin(2 * room / roomFrom - 1) / 3))
-                    : root.moveFrom.presence
-                const goneAt = Math.max(reached, root.rowBackPresence)
-                const awayFor = root.moveFrom.presence - goneAt
-                return awayFor > 0 ? from * Math.min(1, Math.max(0, root.presence - goneAt) / awayFor) : 0
-            }
-            const gone = Math.max(foot, root.rowBackSeam)
-            const away = root.idleRowHeight + root.moveTravel * root.moveFrom.presence - gone
-            return away > 0 ? from * Math.min(1, Math.max(0, root.moveSeam - gone) / away) : 0
+            // Gone as the seam comes up to the foot of the line, or under
+            // the wide cover, whose room closes with the seam once the
+            // cover has gone, to the last line's baseline, and never
+            // before the compact row starts back: whole until then, going
+            // out over the shortDuration before it, the opening's fade
+            // backwards.
+            const reach = room >= 0 ? root.openGroupRoom + wideDetailsProbe.baselineOffset : foot
+            const goneAt = Math.max(root.rowBackPresence, root.moveTravel > 0
+                ? (reach - root.idleRowHeight) / root.moveTravel : 0)
+            const goneTime = root._moveTime(goneAt) * root.moveDuration
+            const time = Math.min(Kirigami.Units.shortDuration,
+                                  root._moveTime(root.moveFrom.presence) * root.moveDuration - goneTime)
+            return time > 0 ? from * root._eased((root.moveElapsed - goneTime) / time) : 0
         }
         let start = 0
         if (room >= 0) {
