@@ -1375,6 +1375,8 @@ void TagEditorSmokeTest::switchingTheTagEditorQuestionsKeepsEveryButton() {
         QVERIFY(!save->isVisible());
         // Discarding drops the edits, so Cancel is the default button.
         QVERIFY(isDefaultButton(keepEditing));
+        QCOMPARE(keepEditing->property("text").toString(), QStringLiteral("Cancel"));
+        QCOMPARE(evaluateOn(keepEditing, QStringLiteral("icon.name")).toString(), QStringLiteral("dialog-cancel"));
         QVERIFY(!isDefaultButton(discard));
         QVERIFY(!isDefaultButton(save));
         QVERIFY(clickButton(fixture.window, keepEditingName));
@@ -1391,6 +1393,10 @@ void TagEditorSmokeTest::switchingTheTagEditorQuestionsKeepsEveryButton() {
         QCOMPARE(fixture.confirmButtonShown(keepEditingName), keepEditing.data());
         QVERIFY(isDefaultButton(save));
         QVERIFY(!isDefaultButton(discard));
+        // Keep Editing goes back to the edits: its glyph says so, as Keep
+        // Waiting's does, rather than Cancel's stop sign.
+        QCOMPARE(keepEditing->property("text").toString(), QStringLiteral("Keep Editing"));
+        QCOMPARE(evaluateOn(keepEditing, QStringLiteral("icon.name")).toString(), QStringLiteral("document-edit"));
         QVERIFY(clickButton(fixture.window, keepEditingName));
         QTRY_VERIFY(!fixture.confirmShown());
         fixture.settleDeletions();
