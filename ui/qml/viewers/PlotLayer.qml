@@ -134,7 +134,8 @@ Item {
     // The mode's plot colours, also while the plot is bare, before any
     // audio and while it waits for its data: the floor is the mode's own
     // then too, so the first data never changes it.
-    readonly property var plotColors: root.uiPalette.plotColors(root.visualizationMode)
+    readonly property var plotColors: root.controlsInViewer ? root.uiPalette.viewerPlotColors(root.visualizationMode)
+                                                            : root.uiPalette.plotColors(root.visualizationMode)
     readonly property bool meterShown: root.uiBridge.showLevelMeter
     // The meter takes its column of the plot's width while it is shown,
     // also when nothing plays: the plot narrows only when the option

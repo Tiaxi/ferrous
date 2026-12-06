@@ -2552,9 +2552,13 @@ void TransportInputSmokeTest::fullscreenStripHidesWhatTheViewDrawsUnderIt() {
         // The view under the strip, the whole window.
         QTRY_COMPARE(sceneRectOf(host), QRectF(0, 0, fullscreen->width(), fullscreen->height()));
         QObject *plotColors = qvariant_cast<QObject *>(palette->property(mode == 0 ? "spectrogramPlot"
-                                                                                      : "waveformPlot"));
+                                                                                      : "viewerWaveformPlot"));
         const QColor stripColor = plotColors->property("plotStrip").value<QColor>();
         QCOMPARE(stripColor.alphaF(), 1.0f);
+        // The viewer is dark in a light theme, the waveform as the
+        // spectrogram (the waveform's whole screen went white).
+        QVERIFY(!palette->property("themeIsDark").toBool());
+        QVERIFY2(stripColor.lightnessF() < 0.3f, qPrintable(where + " strip " + stripColor.name()));
 
         // A line in the view, as the playhead, from its top to its bottom,
         // between the strip's text and its buttons, clear of both.
@@ -2586,8 +2590,10 @@ void TransportInputSmokeTest::fullscreenStripHidesWhatTheViewDrawsUnderIt() {
                      qPrintable(QStringLiteral("%1: %2 at y %3, the strip %4")
                                     .arg(QLatin1String(where), at.name(), QString::number(y), stripColor.name())));
         }
-        // Below it, the line shows.
+        // Below it, the line shows, on the view's dark floor.
         QCOMPARE(pixel(x, strip->height() + 20).name(), QStringLiteral("#ff00ff"));
+        const QColor floor = pixel(x + 40, strip->height() + 20);
+        QVERIFY2(floor.lightnessF() < 0.3f, qPrintable(where + " floor " + floor.name()));
         line.reset();
         QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
         QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
@@ -3991,9 +3997,9 @@ void TransportInputSmokeTest::viewerModeSwitchIsTheMainPanesSwitch_data() {
 
 // The viewers' mode switch, on the window's corner plate and in the strip
 // over the whole screen, is the main pane's (PlotModeSwitch): the chosen
-// mode the same fill and edge as the pane's chosen segment, 3:1 or more on
-// a dark plate and 7:1 on the light waveform's, with its glyph in the plate's
-// colour there; the other's glyph at 72 %, and under the pointer a 1 px
+// mode the same fill and edge as the pane's chosen segment on the viewer's
+// plot, which is dark in a light theme too, 3:1 or more on its dark plate;
+// the other's glyph at 72 %, and under the pointer a 1 px
 // outline rather than a fill. As a checked toggle, an 18 % tint, the chosen
 // mode was 1.4 to 1.6:1 on its plate and 1.14:1 from the hovered one, and
 // the two buttons were two Tab stops with no arrow keys. It is one Tab stop,
@@ -4023,14 +4029,31 @@ void TransportInputSmokeTest::viewerModeSwitchIsTheMainPanesSwitch() {
     paneOther = itemNamed(window->contentItem(), QStringLiteral("visualizationModeButton%1").arg(1 - mode));
     QVERIFY(paneOther != nullptr);
     QTRY_VERIFY(paneChosen->property("checked").toBool());
+    // The default palette's view is light: the pane's waveform plate is
+    // light, the spectrogram's dark.
+    QCOMPARE(paneChosen->property("lightPlate").toBool(), mode == 1);
+    // The viewers' plot is dark in both themes, the waveform's too
+    // (UiPalette's viewerWaveformPlot): the pane's switch as it draws a
+    // segment on that plot.
+    QObject *palette = qvariant_cast<QObject *>(window->property("uiPalette"));
+    QVERIFY(palette != nullptr);
+    QVERIFY(!palette->property("themeIsDark").toBool());
+    QObject *viewerPlot = qvariant_cast<QObject *>(palette->property(mode == 0 ? "spectrogramPlot"
+                                                                               : "viewerWaveformPlot"));
+    QVERIFY(viewerPlot != nullptr);
+    const QVariant panePlot = paneChosen->property("plotColors");
+    for (QQuickItem *button : {paneChosen, paneOther}) {
+        QVERIFY(button->setProperty("plotColors", QVariant::fromValue(viewerPlot)));
+    }
     const QColor paneFill = QColor::fromRgba(colorOf(paneChosen, "checkedColor"));
     const QColor paneEdge = QColor::fromRgba(colorOf(paneChosen, "segmentEdgeColor"));
     const QColor paneHoverEdge = QColor::fromRgba(colorOf(paneOther, "segmentHoverEdgeColor"));
     const QColor paneGlyph = QColor::fromRgba(colorOf(paneChosen, "glyphColor"));
     const bool lightPlate = paneChosen->property("lightPlate").toBool();
-    // The default palette's view is light: the waveform's plate is light, the
-    // spectrogram's dark.
-    QCOMPARE(lightPlate, mode == 1);
+    QVERIFY(!lightPlate);
+    for (QQuickItem *button : {paneChosen, paneOther}) {
+        QVERIFY(button->setProperty("plotColors", panePlot));
+    }
 
     bridge->setProperty("viewerFullscreenMode", fullscreenMode);
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
@@ -8081,7 +8104,7 @@ void TransportInputSmokeTest::viewerToolbarIsOneVocabularyWindowedAndInTheStrip(
                                      && chosen->property("checked").toBool(),
                                  qPrintable(where));
                     QObject *plot = qvariant_cast<QObject *>(
-                        palette->property(mode == 0 ? "spectrogramPlot" : "waveformPlot"));
+                        palette->property(mode == 0 ? "spectrogramPlot" : "viewerWaveformPlot"));
                     QVERIFY(plot != nullptr);
 
                     QQuickItem *fill = partOf(chosen, QStringLiteral("Checked"));

@@ -740,7 +740,8 @@ QtObject {
         // a step off the view, so the column reads as an instrument and not
         // as the waveform's tail (at 1.2:1 it did not show).
         meterTrough: root.themeIsDark ? "#2b2d2f" : "#e8e9ea"
-        meterFill: root._waveformMeterFill(ColorUtils.drawnOver(waveformColors.meterTrough, root.view),
+        meterFill: root._waveformMeterFill(root.paneWave, root.view,
+                                           ColorUtils.drawnOver(waveformColors.meterTrough, root.view),
                                            root.themeIsDark ? 4.2 : 4.4)
         meterSeam: root.view
         // The pane's waveform hue, lightened in a dark theme and deepened
@@ -776,21 +777,27 @@ QtObject {
         plotNegative: root.negative
     }
 
-    // The waveform's colour toward the view: 35 %, or by 5 % steps less,
+    // A waveform's colour toward its view: 35 %, or by 5 % steps less,
     // the most of it that is `ratio`:1 on `trough`.
-    function _waveformMeterFill(trough, ratio) {
+    function _waveformMeterFill(wave, view, trough, ratio) {
         for (let amount = 0.35; amount > 0; amount -= 0.05) {
-            const fill = ColorUtils.mixColor(root.paneWave, root.view, amount)
+            const fill = ColorUtils.mixColor(wave, view, amount)
             if (ColorUtils.contrastRatio(fill, trough) >= ratio)
                 return fill
         }
-        return root.paneWave
+        return wave
     }
 
     // The plot set for a visualization mode: 0 is the spectrogram, 1 the
     // waveform.
     function plotColors(visualizationMode) {
         return visualizationMode === 1 ? root.waveformPlot : root.spectrogramPlot
+    }
+
+    // The plot set for a mode in a viewer: the spectrogram's, or the
+    // viewers' waveform, dark in either theme.
+    function viewerPlotColors(visualizationMode) {
+        return visualizationMode === 1 ? root.viewerWaveformPlot : root.spectrogramPlot
     }
 
     // The visualization's ground for a mode, with or without a track
@@ -802,6 +809,13 @@ QtObject {
             return root.waveformPlot.plotBg
         }
         return trackLoaded ? root.plotFloor : root.plotRestFloor
+    }
+
+    // The ground in a viewer: as visualizationFloor, with the viewers'
+    // dark waveform.
+    function viewerFloor(visualizationMode, trackLoaded) {
+        return visualizationMode === 1 ? root.viewerWaveformPlot.plotBg
+            : root.visualizationFloor(visualizationMode, trackLoaded)
     }
 
     // A media surface, such as the album art viewer: dark in both themes,
@@ -836,6 +850,70 @@ QtObject {
         segmentEdge: spectrogramColors.segmentEdge
         plotFocusRing: spectrogramColors.plotFocusRing
         plotNegative: spectrogramColors.plotNegative
+    }
+
+    // The viewers' waveform: a media surface too, dark in both themes, as
+    // the spectrogram and album art viewers are (in a light theme, the
+    // waveform viewer was some 72 % white over the whole screen, and
+    // switching it to the spectrogram flipped the screen from white to
+    // black). The same plot, overlays and sizes as the main pane's, in the
+    // dark theme's colours: in a dark theme its own waveform's, and in a
+    // light one Breeze Dark's, as drawn there (a test keeps the two
+    // equal). The main pane's waveform follows the theme.
+    readonly property PlotColors viewerWaveformPlot: root.themeIsDark ? root.waveformPlot : root.darkWaveformPlot
+    // Its wave, and before any audio its lanes' centre lines and the seam
+    // between them, as the pane's paneWave, waveformRestLine and
+    // waveformRestSeam.
+    readonly property color viewerPaneWave: root.themeIsDark ? root.paneWave : root._darkPaneWave
+    readonly property color viewerWaveformRestLine: root.themeIsDark ? root.waveformRestLine
+        : ColorUtils.drawnOver(root._tintOf(root._darkText, root._darkView, 1.3), root._darkView)
+    readonly property color viewerWaveformRestSeam: root.themeIsDark ? root.waveformRestSeam
+        : root._drawnAt(root._darkText, root._darkView, 2)
+
+    // Breeze Dark's view, text, inactive text and window colours, which the
+    // dark waveform is drawn from in a light theme, and what the dark theme
+    // mixes from them, as the tokens above do.
+    readonly property color _darkView: "#141618"
+    readonly property color _darkText: "#fcfcfc"
+    readonly property color _darkInactiveText: "#a1a9b1"
+    readonly property color _darkChrome: "#202326"
+    readonly property color _darkTextSecondary: ColorUtils.mixColor(root._darkInactiveText, root._darkText, 0.15)
+    readonly property color _darkSeam: ColorUtils.mixColor(root._darkChrome, root._darkInactiveText, 0.18)
+    readonly property color _darkTextTertiary: root.readableOn(
+        ColorUtils.mixColor(root._darkInactiveText, root._darkView, 0.134),
+        [root._darkView, ColorUtils.drawnOver(root._tintOf(root._darkText, root._darkView, 1.3), root._darkView)], 4.6)
+    readonly property color _darkPaneWave: root._withHslLightness(root.accent, 0.55, 0.61)
+
+    // The waveform's set as a dark theme draws it (waveformPlot there).
+    readonly property PlotColors darkWaveformPlot: PlotColors {
+        id: darkWaveformColors
+        plotBg: root._darkView
+        plotPlate: ColorUtils.withAlpha(root._darkView, 0.94)
+        plotPlateEdge: root._darkSeam
+        plotStrip: root._darkView
+        plotText: root._darkText
+        plotTextSecondary: root._darkTextSecondary
+        plotOutline: root._darkView
+        plotLaneSeam: root._drawnAt(root._darkText, root._darkView, 1.5)
+        plotTick: root._darkTextSecondary
+        plotLink: root.readableOn(root.accent, [root._darkChrome, root._darkView], 4.5)
+        meterTrough: "#2b2d2f"
+        meterFill: root._waveformMeterFill(root._darkPaneWave, root._darkView,
+                                           ColorUtils.drawnOver(darkWaveformColors.meterTrough, root._darkView), 4.2)
+        meterSeam: root._darkView
+        meterPeak: root._peakOf(root._darkPaneWave,
+                                ColorUtils.drawnOver(darkWaveformColors.meterTrough, root._darkView), 8)
+        meterClipOff: ColorUtils.withAlpha(root._darkText, 0.18)
+        meterTick: root._drawnAt(root._darkText,
+                                 ColorUtils.drawnOver(darkWaveformColors.meterTrough, root._darkView), 4)
+        meterKeyline: root._darkView
+        meterRestTrough: root._darkView
+        meterRestTick: ColorUtils.drawnOver(root._tintOf(root._darkText, root._darkView, 1.7), root._darkView)
+        checkedFill: root.accent
+        checkedGlyph: root._darkView
+        segmentEdge: root._darkTextTertiary
+        plotFocusRing: root._withHslLightness(root.accent, 1.03, 0.686)
+        plotNegative: root._withHslLightness(Kirigami.Theme.negativeTextColor, 1.18, 0.639)
     }
 
     // The colours before #373's tokens. They stay until every user has

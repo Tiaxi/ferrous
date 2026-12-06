@@ -214,6 +214,7 @@ private slots:
     void tokensMeetTheirContrast_data();
     void tokensMeetTheirContrast();
     void plotColorsFollowThePlot_data();
+    void viewerWaveformIsDarkInEitherTheme();
     void plotColorsFollowThePlot();
     void listRowHoverStandsOutAndApart_data();
     void listRowHoverStandsOutAndApart();
@@ -522,6 +523,95 @@ void UiFoundationsTest::tokensMeetTheirContrast() {
                             .arg(labDistance(hovered, view))
                             .arg(selection.name())
                             .arg(labDistance(selection, view))));
+}
+
+// The viewers' waveform is a media surface, dark in both themes, as the
+// spectrogram and album art viewers are: in a light theme the waveform
+// viewer was some 72 % white over the whole screen, and switching it to the
+// spectrogram flipped the screen from white to black. In a dark theme it is
+// the pane's own set; in a light one Breeze Dark's, every colour of it as a
+// dark theme draws it (the two kept equal here, so neither drifts). The
+// main pane's waveform still follows the theme.
+void UiFoundationsTest::viewerWaveformIsDarkInEitherTheme() {
+    QQmlEngine engine;
+    QString errorText;
+    const std::unique_ptr<QObject> darkRoot = createWindow(engine, themedWindowQml(kBreezeDark, QString()), &errorText);
+    QVERIFY2(darkRoot != nullptr, qPrintable(errorText));
+    const std::unique_ptr<QObject> lightRoot =
+        createWindow(engine, themedWindowQml(kBreezeLight, QString()), &errorText);
+    QVERIFY2(lightRoot != nullptr, qPrintable(errorText));
+    QObject *dark = darkRoot->property("tokens").value<QObject *>();
+    QObject *light = lightRoot->property("tokens").value<QObject *>();
+    QVERIFY(dark != nullptr && light != nullptr);
+    QVERIFY(dark->property("themeIsDark").toBool() && !light->property("themeIsDark").toBool());
+    const auto set = [](QObject *tokens, const char *name) { return tokens->property(name).value<QObject *>(); };
+    const auto plotColorsFor = [](QObject *tokens, int mode, bool inViewer) {
+        QVariant chosen;
+        const bool called =
+            QMetaObject::invokeMethod(tokens, inViewer ? "viewerPlotColors" : "plotColors",
+                                      Q_RETURN_ARG(QVariant, chosen), Q_ARG(QVariant, mode));
+        return called ? chosen.value<QObject *>() : nullptr;
+    };
+    const auto floorFor = [](QObject *tokens, int mode, bool inViewer) {
+        QVariant floor;
+        const bool called =
+            QMetaObject::invokeMethod(tokens, inViewer ? "viewerFloor" : "visualizationFloor",
+                                      Q_RETURN_ARG(QVariant, floor), Q_ARG(QVariant, mode), Q_ARG(QVariant, true));
+        return called ? floor.value<QColor>() : QColor();
+    };
+    // Every colour of two plot sets, the same within rounding.
+    const auto sameSet = [](QObject *a, QObject *b) -> QString {
+        const QMetaObject *meta = a->metaObject();
+        int compared = 0;
+        for (int i = meta->propertyOffset(); i < meta->propertyCount(); ++i) {
+            const QMetaProperty property = meta->property(i);
+            if (property.metaType() != QMetaType::fromType<QColor>()) {
+                continue;
+            }
+            ++compared;
+            const QColor first = property.read(a).value<QColor>();
+            const QColor second = b->property(property.name()).value<QColor>();
+            if (channelDistance(first, second) > 1 || std::abs(first.alpha() - second.alpha()) > 1) {
+                return QStringLiteral("%1: %2 vs %3").arg(QString::fromLatin1(property.name()),
+                                                          first.name(QColor::HexArgb), second.name(QColor::HexArgb));
+            }
+        }
+        return compared >= 24 ? QString() : QStringLiteral("only %1 colours").arg(compared);
+    };
+
+    // A dark theme: the viewers' waveform is the pane's, and Breeze Dark's
+    // fixed set is the same.
+    QObject *darkPane = set(dark, "waveformPlot");
+    QCOMPARE(set(dark, "viewerWaveformPlot"), darkPane);
+    QCOMPARE(plotColorsFor(dark, 1, true), darkPane);
+    QString unlike = sameSet(set(dark, "darkWaveformPlot"), darkPane);
+    QVERIFY2(unlike.isEmpty(), qPrintable(unlike));
+    for (const char *pair : {"paneWave", "waveformRestLine", "waveformRestSeam"}) {
+        const QByteArray viewerName = "viewer" + QByteArray(pair).left(1).toUpper() + QByteArray(pair).mid(1);
+        QCOMPARE(dark->property(viewerName.constData()).value<QColor>(), dark->property(pair).value<QColor>());
+    }
+
+    // A light theme: the pane's waveform is light, the viewers' the dark
+    // theme's, every colour of it, its wave and its rest lines too.
+    QObject *lightPane = set(light, "waveformPlot");
+    QObject *lightViewer = set(light, "viewerWaveformPlot");
+    QVERIFY(lightViewer != nullptr && lightViewer != lightPane);
+    QCOMPARE(lightPane->property("plotBg").value<QColor>(), QColor(QStringLiteral("#ffffff")));
+    QCOMPARE(plotColorsFor(light, 1, false), lightPane);
+    QCOMPARE(plotColorsFor(light, 1, true), lightViewer);
+    QCOMPARE(plotColorsFor(light, 0, true), set(light, "spectrogramPlot"));
+    unlike = sameSet(lightViewer, darkPane);
+    QVERIFY2(unlike.isEmpty(), qPrintable(unlike));
+    QCOMPARE(floorFor(light, 1, true), QColor(QStringLiteral("#141618")));
+    QCOMPARE(floorFor(light, 1, false), QColor(QStringLiteral("#ffffff")));
+    for (const char *pair : {"paneWave", "waveformRestLine", "waveformRestSeam"}) {
+        const QByteArray viewerName = "viewer" + QByteArray(pair).left(1).toUpper() + QByteArray(pair).mid(1);
+        const QColor viewerColor = light->property(viewerName.constData()).value<QColor>();
+        const QColor darkColor = dark->property(pair).value<QColor>();
+        QVERIFY2(channelDistance(viewerColor, darkColor) <= 1,
+                 qPrintable(QStringLiteral("%1: %2 vs %3").arg(QString::fromLatin1(viewerName), viewerColor.name(),
+                                                               darkColor.name())));
+    }
 }
 
 void UiFoundationsTest::plotColorsFollowThePlot_data() {

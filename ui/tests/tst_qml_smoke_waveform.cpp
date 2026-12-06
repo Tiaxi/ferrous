@@ -476,11 +476,25 @@ Item {
     QCOMPARE(waveform->backgroundColor(), palette->property("view").value<QColor>());
     QCOMPARE(waveform->waveformColor(), palette->property("paneWave").value<QColor>());
     QCOMPARE(waveform->laneSeamColor(), plotColors->property("plotLaneSeam").value<QColor>());
-    // In a viewer, the pane's seam: one line between the lanes.
+    // In a viewer, the viewers' set, dark in a light theme too (the
+    // waveform viewer was white over the whole screen), and its plot's
+    // seam: one line between the lanes.
+    QVERIFY(!palette->property("themeIsDark").toBool());
     QVERIFY(surface->setProperty("viewerMode", true));
-    QCOMPARE(waveform->laneSeamColor(), plotColors->property("plotLaneSeam").value<QColor>());
+    QObject *viewerColors = surface->property("plotColors").value<QObject *>();
+    QCOMPARE(viewerColors, palette->property("viewerWaveformPlot").value<QObject *>());
+    QVERIFY(viewerColors != plotColors);
+    QCOMPARE(waveform->backgroundColor(), viewerColors->property("plotBg").value<QColor>());
+    QVERIFY(waveform->backgroundColor().lightnessF() < 0.3f);
+    QCOMPARE(waveform->waveformColor(), palette->property("viewerPaneWave").value<QColor>());
+    QCOMPARE(waveform->laneSeamColor(), viewerColors->property("plotLaneSeam").value<QColor>());
+    QCOMPARE(waveform->readoutTextColor(), viewerColors->property("plotText").value<QColor>());
+    QCOMPARE(waveform->playheadColor(), QColor(QStringLiteral("#e8e8e8")));
     QVERIFY(palette->metaObject()->indexOfProperty("viewerWaveformLaneSeam") < 0);
     QVERIFY(surface->setProperty("viewerMode", false));
+    QCOMPARE(surface->property("plotColors").value<QObject *>(), plotColors);
+    QCOMPARE(waveform->backgroundColor(), palette->property("view").value<QColor>());
+    QCOMPARE(waveform->playheadColor(), QColor(QStringLiteral("#202326")));
     QCOMPARE(waveform->laneSeamColor(), plotColors->property("plotLaneSeam").value<QColor>());
     QCOMPARE(waveform->playheadColor().alpha(), 255);
     // The crosshair's readout on the plot's plates, as the spectrogram's
