@@ -1356,6 +1356,8 @@ private slots:
     void firstRunShowsOneMessage();
     void nothingSaysFirstRunBeforeTheLibraryLoads();
     void tabGoesThroughTheQueueRowsBeforeItsHeadersHandles();
+    void queueHeaderKeepsItsWholeSummary_data();
+    void queueHeaderKeepsItsWholeSummary();
     void focusedColumnHandleShowsAFocusBarAndSaysItsKeys_data();
     void focusedColumnHandleShowsAFocusBarAndSaysItsKeys();
     void columnHandlesShowAQuietMarkAtRest_data();
@@ -6066,6 +6068,128 @@ void UiMainWindowTest::libraryHeaderShortensToItsTrackTotal() {
              qPrintable(accessible->text(QAccessible::Name)));
 }
 
+void UiMainWindowTest::queueHeaderKeepsItsWholeSummary_data() {
+    QTest::addColumn<qreal>("points");
+    QTest::addColumn<int>("width");
+    QTest::newRow("10 pt, wide") << 10.0 << 1600;
+    QTest::newRow("10 pt, narrow") << 10.0 << 1000;
+    QTest::newRow("24 pt, wide") << 24.0 << 1600;
+    QTest::newRow("24 pt, narrow") << 24.0 << 1000;
+    // Where the summary claims part of the gaps' room.
+    QTest::newRow("24 pt, 1650 px") << 24.0 << 1650;
+}
+
+// The queue's header shows its whole summary, the track count and the
+// total length, at the default font and at 24 pt, in the wide and the
+// narrow window: at 24 pt the wide window showed the count alone, its
+// columns' padding holding the room the length needed, while the narrow
+// one showed both. The summary has the first claim on that padding, the
+// gaps beyond 20 px between columns and 18 px before the title: they give
+// way, no further, and every column stays. At the default font the gaps
+// are the design's. The columns stay put as the queue grows, from none to
+// 99 tracks, and as the length passes an hour. A column's handle dragged
+// where the summary claims room follows the pointer, and the columns stay
+// as they are when the drag ends.
+void UiMainWindowTest::queueHeaderKeepsItsWholeSummary() {
+    QFETCH(qreal, points);
+    QFETCH(int, width);
+    const ScopedApplicationFont font(points);
+    MainWindowFixture fixture(sized(width, 1000));
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    QQuickItem *header = named(window, "queueRegionHeader");
+    QQuickItem *pane = named(window, "queueHeader");
+    QVERIFY(header != nullptr && pane != nullptr);
+    QQuickItem *totals = itemNamed(header, QStringLiteral("regionHeaderTotals"));
+    QQuickItem *title = itemNamed(header, QStringLiteral("regionHeaderTitle"));
+    QQuickItem *length = named(window, "queueHeader_length");
+    QQuickItem *artist = named(window, "queueHeader_artist");
+    QQuickItem *album = named(window, "queueHeader_album");
+    QVERIFY(totals && title && length && artist && album);
+    QQuickItem *queuePane = pane->parentItem()->parentItem();
+    QVERIFY(queuePane != nullptr);
+    const auto columnEdges = [&] {
+        QList<qreal> edges;
+        for (QQuickItem *column : {artist, album, length}) {
+            edges << (column->isVisible() ? sceneRect(column).left() : -1.0)
+                  << (column->isVisible() ? column->width() : -1.0);
+        }
+        return edges;
+    };
+    QTRY_VERIFY(!layoutPending(pane));
+    const QList<qreal> empty = columnEdges();
+
+    bridge->setProperty("queueDurationText", QStringLiteral("58:10"));
+    setQueue(bridge, sampleQueueRows(9));
+    QTRY_COMPARE(totals->property("text").toString(), QStringLiteral("9 tracks · 58:10"));
+    QTRY_VERIFY(!layoutPending(pane));
+    QCOMPARE(columnEdges(), empty);
+
+    bridge->setProperty("queueDurationText", QStringLiteral("1:05:52"));
+    setQueue(bridge, sampleQueueRows(50));
+    QTRY_COMPARE(totals->property("text").toString(), QStringLiteral("50 tracks · 1:05:52"));
+    QTRY_VERIFY(!layoutPending(pane));
+    QVERIFY(shown(totals));
+    QVERIFY(!totals->property("truncated").toBool());
+    QVERIFY(!title->property("truncated").toBool());
+    QCOMPARE(columnEdges(), empty);
+    // Clear of the next column's label.
+    QQuickItem *next = artist->isVisible() ? artist : length;
+    QVERIFY2(sceneRect(totals).left() + totals->property("contentWidth").toReal() < sceneRect(next).left(),
+             qPrintable(describeRect(sceneRect(totals))));
+
+    setQueue(bridge, sampleQueueRows(99));
+    QTRY_COMPARE(totals->property("text").toString(), QStringLiteral("99 tracks · 1:05:52"));
+    QTRY_VERIFY(!layoutPending(pane));
+    QCOMPARE(columnEdges(), empty);
+
+    const qreal columnGap = queuePane->property("columnGap").toReal();
+    const qreal titleGap = queuePane->property("titleGap").toReal();
+    if (points <= 10.0) {
+        QCOMPARE(columnGap, 16.0);
+        QCOMPARE(titleGap, 12.0);
+        QVERIFY(album->isVisible() == (width > 1000));
+    } else {
+        QVERIFY2(columnGap >= std::min(20.0, queuePane->property("unclaimedColumnGap").toReal()),
+                 qPrintable(QString::number(columnGap)));
+        QVERIFY2(titleGap >= std::min(18.0, queuePane->property("unclaimedTitleGap").toReal()),
+                 qPrintable(QString::number(titleGap)));
+    }
+    if (width > 1000) {
+        QVERIFY(artist->isVisible() && album->isVisible());
+    }
+
+    // Artist dragged narrower, which gives the title room: the claims are
+    // the defaults', so the handle follows the pointer, and nothing moves
+    // once the width is kept (the claims counted the kept width, and the
+    // gaps widened after the drag ended).
+    if (points > 10.0 && width > 1000) {
+        QVERIFY(queuePane->property("gapClaimShare").toReal() > 0);
+        QQuickItem *handle = named(window, "queueColumnHandle_artist");
+        QVERIFY(handle != nullptr && handle->isVisible());
+        const auto handleX = [&] { return sceneRect(handle).left(); };
+        const qreal startX = handleX();
+        const qreal startGap = queuePane->property("columnGap").toReal();
+        QPoint at = sceneRect(handle).center().toPoint();
+        QTest::mouseMove(window, at);
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, at);
+        for (int step = 0; step < 4; ++step) {
+            at += QPoint(10, 0);
+            QTest::mouseMove(window, at);
+        }
+        QTRY_COMPARE(handleX(), startX + 40);
+        QTRY_VERIFY(!layoutPending(pane));
+        const QList<qreal> dragged = columnEdges();
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, at);
+        QTRY_VERIFY(bridge->property("queueColumnWidths").toMap().value(QStringLiteral("artist")).toInt() > 0);
+        QTRY_VERIFY(!layoutPending(pane));
+        QCOMPARE(columnEdges(), dragged);
+        QCOMPARE(handleX(), startX + 40);
+        QCOMPARE(queuePane->property("columnGap").toReal(), startGap);
+    }
+}
+
 void UiMainWindowTest::selectedQueueRowsNumberIsReadableAsDrawn_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("light") << false;
@@ -9258,10 +9382,20 @@ void UiMainWindowTest::narrowQueueAtALargeFontGivesTheNamesTheRoom() {
         QVERIFY2(std::abs(sceneRect(length).left() - sceneRect(artist).right() - gap) <= 1, qPrintable(widths()));
     } else {
         QTRY_VERIFY(shown(artist));
-        QCOMPARE(gap, std::round(16 * scale));
+        // The font's gaps and Length, less what the header's summary
+        // claims of them at 24 pt (queueHeaderKeepsItsWholeSummary): the
+        // gaps no narrower than 20 px.
+        QCOMPARE(queue->property("unclaimedColumnGap").toReal(), std::round(16 * scale));
+        QVERIFY2(gap <= std::round(16 * scale) && gap >= std::min(20.0, std::round(16 * scale)),
+                 qPrintable(widths()));
+        if (pointSize <= 10) {
+            QCOMPARE(gap, std::round(16 * scale));
+        }
         QCOMPARE(indicator->width(), queue->property("playlistIndicatorColumnWidth").toReal());
         QCOMPARE(order->width(), queue->property("playlistOrderColumnWidth").toReal());
-        QCOMPARE(length->width(), queue->property("measuredLengthColumnWidth").toReal());
+        QCOMPARE(length->width(), queue->property("defaultLengthColumnWidth").toReal());
+        QVERIFY(length->width() <= queue->property("measuredLengthColumnWidth").toReal());
+        QVERIFY(length->width() >= queue->property("minimumLengthColumnWidth").toReal());
         QVERIFY2(title->width() >= titleMinimum - 1, qPrintable(widths()));
         QVERIFY2(std::abs(sceneRect(artist).left() - sceneRect(title).right() - gap) <= 1, qPrintable(widths()));
     }

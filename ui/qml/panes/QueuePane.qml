@@ -63,8 +63,12 @@ Rectangle {
     readonly property string errorGlyph: Qt.resolvedUrl("../assets/status-error.svg")
     readonly property int errorGlyphSize: root.uiPalette.scaledSize(16)
     // Between the number and the title, and between the other columns.
-    readonly property real titleGap: root.compactColumns ? root.compactGap : root.standardTitleGap
-    readonly property real columnGap: root.compactColumns ? root.compactGap : root.standardColumnGap
+    // Less the room the header's summary claims from them (see
+    // summaryClaim).
+    readonly property real titleGap: root.unclaimedTitleGap - root.titleGapClaim
+    readonly property real columnGap: root.unclaimedColumnGap - root.columnGapClaim
+    readonly property real unclaimedTitleGap: root.compactColumns ? root.compactGap : root.standardTitleGap
+    readonly property real unclaimedColumnGap: root.compactColumns ? root.compactGap : root.standardColumnGap
     readonly property real standardTitleGap: Math.round(12 * root.sizeScale)
     readonly property real standardColumnGap: Math.round(16 * root.sizeScale)
     // The state glyph's and the number's columns, which the header and the
@@ -165,7 +169,7 @@ Rectangle {
     // What Title, Artist and Album share: the table, less the columns that
     // have their room first and the gaps before Artist and Album.
     readonly property real defaultTextColumnsRoom: Math.max(0,
-        root.width - root.reservedColumnsWidth - 2 * root.columnGap)
+        root.width - root.reservedColumnsWidth - 2 * root.unclaimedColumnGap)
     // Artist by default: its share, or, where that is narrower, as with a
     // large font, minimumArtistColumnWidth, which the title gives way to
     // as far as its own minimum (at 24 pt Artist showed eleven
@@ -183,25 +187,93 @@ Rectangle {
     // What the title leaves Artist at the title's minimum, with Album and
     // Length at their defaults.
     readonly property real artistRoomAtTitleMinimum: Math.floor(root.width - root.reservedColumnsWidth
-        - root.minimumTitleColumnWidth - root.columnGap
-        - (root.albumColumnVisible ? root.columnGap + root.defaultAlbumColumnWidth : 0))
-    readonly property real defaultAlbumColumnWidth: root.defaultTextColumnWidth(root.defaultAlbumColumnShare)
+        - root.minimumTitleColumnWidth - root.unclaimedColumnGap
+        - (root.albumColumnVisible ? root.unclaimedColumnGap + root.sharedAlbumColumnWidth : 0))
+    // Album by default: its share, less what the header's summary claims.
+    readonly property real sharedAlbumColumnWidth: root.defaultTextColumnWidth(root.defaultAlbumColumnShare)
+    readonly property real defaultAlbumColumnWidth: root.sharedAlbumColumnWidth - root.albumClaim
     // Length: its longest value and two characters' room before it, apart
     // from the album; about 56 px at the default font. The compact
     // columns give Length its least width.
     readonly property real measuredLengthColumnWidth: Math.max(root.minimumLengthColumnWidth,
         Math.ceil(lengthValueMetrics.advanceWidth + 2 * columnFontMetrics.averageCharacterWidth))
-    readonly property real defaultLengthColumnWidth: root.compactColumns
+    readonly property real unclaimedLengthColumnWidth: root.compactColumns
         ? root.minimumLengthColumnWidth : root.measuredLengthColumnWidth
+    readonly property real defaultLengthColumnWidth: root.unclaimedLengthColumnWidth - root.lengthClaim
     readonly property real artistColumnWidth: root.columnWidths.artist
     readonly property real albumColumnWidth: root.columnWidths.album
     readonly property real lengthColumnWidth: root.columnWidths.length
     // What the columns other than Title, Artist and Album take, which they
     // have first: the glyph and number columns, Length at its measured
-    // width, the gaps before the title and Length, and the right padding.
+    // width, the gaps before the title and Length, and the right padding,
+    // before the header's summary claims any of it, so that what it claims
+    // goes to the title and not to Artist's and Album's shares.
     readonly property real reservedColumnsWidth: root.indicatorColumnWidth
-        + root.orderColumnWidth + root.titleGap + root.columnGap
-        + root.defaultLengthColumnWidth + root.rightPadding
+        + root.orderColumnWidth + root.unclaimedTitleGap + root.unclaimedColumnGap
+        + root.unclaimedLengthColumnWidth + root.rightPadding
+
+    // The header's summary, "Queue 50 tracks · 1:05:52", has the first
+    // claim on the room the columns pad themselves with, so that the queue's
+    // length is not dropped where the columns' padding would hold it (at
+    // 24 pt the wide window showed the track count alone while the narrow
+    // one, without Artist and Album, showed both). Where the title column,
+    // with the columns at their default widths, is narrower than the
+    // summary, it takes the difference: first from the gaps where they are
+    // wider than 20 px between columns and 18 px before the title, evenly;
+    // then from Length's default room beyond its longest value and its
+    // heading; then from Album's default width, down to sixteen characters.
+    // A width the user gives a column replaces its default and is left out
+    // of the claims, so they stay put while a column is dragged and once its
+    // width is kept (counted, the gaps changed after the drag ended). Where
+    // that is not enough, the summary drops its parts as before. The
+    // summary is measured for no fewer than 100 tracks and no less than an
+    // hour, so a smaller or shorter queue claims what one of that size
+    // would. At the default font the gaps and Length have no such room, and
+    // the summary fits.
+    readonly property real summaryWidth: Math.ceil(summaryTitleMetrics.advanceWidth)
+        + Kirigami.Units.largeSpacing + Math.ceil(summaryTotalsMetrics.advanceWidth)
+    // The title column with the gaps and the columns' defaults unclaimed.
+    readonly property real unclaimedTitleColumnWidth: {
+        let width = root.width - root.rightPadding - root.indicatorColumnWidth - root.orderColumnWidth
+            - root.unclaimedTitleGap
+        for (const column of root.resizableColumns) {
+            width -= root.unclaimedColumnGap + root.unclaimedColumnWidth(column)
+        }
+        return width
+    }
+    readonly property real summaryShortfall: Math.max(0, root.summaryWidth - root.unclaimedTitleColumnWidth)
+    readonly property real summaryGapCap: 20
+    readonly property real summaryTitleGapCap: 18
+    readonly property real columnGapSlack: Math.max(0, root.unclaimedColumnGap - root.summaryGapCap)
+    readonly property real titleGapSlack: Math.max(0, root.unclaimedTitleGap - root.summaryTitleGapCap)
+    readonly property real gapSlack: root.titleGapSlack + root.resizableColumns.length * root.columnGapSlack
+    readonly property real gapClaimShare: root.gapSlack > 0
+        ? Math.min(1, root.summaryShortfall / root.gapSlack) : 0
+    readonly property real titleGapClaim: Math.ceil(root.titleGapSlack * root.gapClaimShare)
+    readonly property real columnGapClaim: Math.ceil(root.columnGapSlack * root.gapClaimShare)
+    readonly property real shortfallAfterGaps: Math.max(0, root.summaryShortfall - root.titleGapClaim
+        - root.resizableColumns.length * root.columnGapClaim)
+    readonly property real lengthClaim: Math.min(root.shortfallAfterGaps,
+        Math.max(0, root.unclaimedLengthColumnWidth - root.minimumLengthColumnWidth))
+    readonly property real albumClaim: !root.albumColumnVisible ? 0
+        : Math.min(root.shortfallAfterGaps - root.lengthClaim,
+                   Math.max(0, root.sharedAlbumColumnWidth - root.minimumArtistColumnWidth))
+
+    TextMetrics {
+        id: summaryTitleMetrics
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.smallPointSize
+        font.weight: Font.DemiBold
+        text: root.regionTitle
+    }
+    TextMetrics {
+        id: summaryTotalsMetrics
+        font.family: root.uiPalette.baseFont.family
+        font.pointSize: root.uiPalette.smallPointSize
+        font.features: root.uiPalette.tabularFigures
+        text: root.queueTotalsText(Math.max(100, root.uiBridge.queueLength),
+            (root.uiBridge.queueDurationText || "").length >= 7 ? root.uiBridge.queueDurationText : "0:00:00")
+    }
     // The same with the gaps and Length of the font, which decide which
     // columns show.
     readonly property real standardReservedColumnsWidth: root.playlistIndicatorColumnWidth
@@ -269,6 +341,15 @@ Rectangle {
     property real resizeStartEdge: 0
     property real resizeDelta: 0
     property bool resizeStartedCompressed: false
+
+    // The default width of `column` before the header's summary claims any
+    // room.
+    function unclaimedColumnWidth(column) {
+        if (column === "artist") {
+            return root.defaultArtistColumnWidth
+        }
+        return column === "album" ? root.sharedAlbumColumnWidth : root.unclaimedLengthColumnWidth
+    }
 
     function defaultColumnWidth(column) {
         if (column === "artist") {
@@ -505,9 +586,13 @@ Rectangle {
 
     // The queue's totals, for its region header.
     readonly property string totalsText: root.uiBridge.queueLength > 0
-        ? I18n.i18ncp("@info queue length and total duration", "%1 track · %2", "%1 tracks · %2",
-                      root.uiBridge.queueLength, root.uiBridge.queueDurationText || "0:00")
+        ? root.queueTotalsText(root.uiBridge.queueLength, root.uiBridge.queueDurationText || "0:00")
         : ""
+    readonly property string regionTitle: I18n.i18nc("@title queue region", "Queue")
+    function queueTotalsText(count, duration) {
+        return I18n.i18ncp("@info queue length and total duration", "%1 track · %2", "%1 tracks · %2",
+                           count, duration)
+    }
     // No library folder and nothing queued: the queue shows the first steps.
     // Until the backend has read the library, no folder is not yet known,
     // and the queue shows neither message.
@@ -597,7 +682,7 @@ Rectangle {
                 // Play).
                 leftInset: queueHeaderRow.x + titleHeader.x
                 rightInset: Math.max(0, parent.width - (queueHeaderRow.x + titleHeader.x + titleHeader.width))
-                title: I18n.i18nc("@title queue region", "Queue")
+                title: root.regionTitle
                 totals: root.totalsText
             }
 
