@@ -3265,11 +3265,14 @@ void UiMotionTest::nowPlayingGrowsFromTheCompactRowOnTheFirstPlay() {
 // The first Play under the wide cover names the track in the move's first
 // part, while the cover is still opening (the title was at nothing 276 ms
 // into the 450): at two fifths of it the title is nine tenths in, and by
-// three fifths every line. Each is drawn only where it has room, its
-// capitals whole over the seam and the library (it waited for its whole
-// height, a band of some 25 px of nothing under the growing cover) and
-// under the band of the cover, never a dip on the way, and the band never
-// turns back nor starts with a jolt.
+// three fifths every line. The lines come in as one group, on one frame
+// (the title, the artist and the details came in three beats, 33 ms apart,
+// and the first Play read as several arrivals), as the last one's baseline
+// clears the seam: each is drawn only where it has room, its capitals whole
+// over the seam and the library (it waited for its whole height, a band of
+// some 25 px of nothing under the growing cover) and under the band of the
+// cover, never a dip on the way, and the band never turns back nor starts
+// with a jolt.
 void UiMotionTest::nowPlayingFirstPlayShowsTheTitleEarly() {
     Covers covers;
     Motion ui;
@@ -3323,9 +3326,10 @@ void UiMotionTest::nowPlayingFirstPlayShowsTheTitleEarly() {
                                         .arg(sceneRectOf(seam).top()).arg(where)));
                 if (starts.at(index) < 0) {
                     starts[index] = progress * duration;
-                    // It comes in as its baseline clears the seam, within a
-                    // frame's travel, not once its whole height has.
-                    QVERIFY2(baselineOf(lines.at(index)) >= sceneRectOf(seam).top() - 24.0,
+                    // The last comes in as its baseline clears the seam,
+                    // within a frame's travel, not once its whole height
+                    // has.
+                    QVERIFY2(index < lines.size() - 1 || baselineOf(lines.at(index)) >= sceneRectOf(seam).top() - 24.0,
                              qPrintable(QStringLiteral("line %1 came in with its baseline %2 over the seam at %3")
                                             .arg(index).arg(sceneRectOf(seam).top() - baselineOf(lines.at(index)))
                                             .arg(where)));
@@ -3339,8 +3343,12 @@ void UiMotionTest::nowPlayingFirstPlayShowsTheTitleEarly() {
             break;
         }
     }
-    // The title starts to come in within the move's first 60 ms.
-    QVERIFY2(starts.first() >= 0 && starts.first() <= 60.0, qPrintable(QString::number(starts.first())));
+    // All on one frame, within the move's first 85 ms, as the compact row
+    // has gone (in three beats, the details came in some 117 ms in).
+    QVERIFY2(starts.first() >= 0 && starts.first() <= 85.0, qPrintable(QString::number(starts.first())));
+    for (const double start : starts) {
+        QCOMPARE(start, starts.first());
+    }
     QVERIFY(finish(growth));
 }
 
@@ -3464,7 +3472,9 @@ void UiMotionTest::nowPlayingBandMovesFromTheFirstFrame_data() {
 // lines' room taking all of the seam's first travel, it held at the
 // compact row's 26 to 28 px from +107 to +204 ms, then swept), and its
 // first steps are no more than the seam's on the move's curve, a start
-// rather than a jump (OutCubic jumped some 100 px).
+// rather than a jump (OutCubic jumped some 100 px). Closing under the wide
+// cover it goes all the way up, the lines under it in their room, to the
+// panel's top.
 void UiMotionTest::nowPlayingBandMovesFromTheFirstFrame() {
     QFETCH(bool, narrow);
     QFETCH(bool, closing);
@@ -3513,7 +3523,7 @@ void UiMotionTest::nowPlayingBandMovesFromTheFirstFrame() {
         return std::abs(travel) * (movePresenceAt((index + 1) * 16.0 / duration) - movePresenceAt(index * 16.0 / duration));
     };
     const double start = closing ? side : std::min(side, rowHeight);
-    const double end = closing ? std::min(side, rowHeight) : side;
+    const double end = closing ? 0.0 : side;
     QString steps;
     for (qsizetype index = 0; index < bands.size(); ++index) {
         steps += QStringLiteral(" %1").arg(bands.at(index));
@@ -4056,10 +4066,14 @@ void UiMotionTest::nowPlayingGoingIdleClosesWithoutATrailingBand_data() {
 // cover stays until the seam comes up to its foot and then goes up with it,
 // each line staying where it was until then; under the wide one the
 // cover's foot goes up from the first frame, the seam less the lines' room,
-// the lines with it. Each line is gone as the seam reaches it (under the
-// wide cover, its baseline), never under it, and no more than three
-// frames, some 50 ms, show a gap between the cover and the seam with no
-// line in it, shrinking. The time is as it was.
+// the lines with it, in all their room until the cover has gone. Each line
+// is gone as the seam reaches it (under the wide cover, its baseline),
+// never under it, and no more than three frames, some 50 ms, show a gap
+// between the cover and the seam with no line in it, shrinking; under the
+// wide cover five, the last of the move, in which "Nothing playing" comes
+// back over it, as the lines stay until then (they went in the move's
+// first part, and the cover alone shrank for some 180 ms, naming nothing).
+// The time is as it was.
 void UiMotionTest::nowPlayingGoingIdleClosesWithoutATrailingBand() {
     QFETCH(bool, narrow);
     Covers covers;
@@ -4125,6 +4139,11 @@ void UiMotionTest::nowPlayingGoingIdleClosesWithoutATrailingBand() {
             QQuickItem *line = lines.at(index).line();
             const double shown = opacityUpTo(line, panel);
             QVERIFY2(shown <= before.at(index), qPrintable(where));
+            // Under the wide cover the lines name the track until the move's
+            // last part, where "Nothing playing" comes back (they faded from
+            // the first frame, some 0.2 at three tenths of the way).
+            QVERIFY2(narrow || panel->property("presence").toDouble() < 0.3 || shown >= 0.9,
+                     qPrintable(QStringLiteral("line %1 at %2 at %3").arg(index).arg(shown).arg(where)));
             before[index] = shown;
             if (shown > 0.0) {
                 QVERIFY2((narrow ? sceneRectOf(line).bottom() : baselineOf(lines.at(index))) <= seamTop + 1.5
@@ -4137,7 +4156,7 @@ void UiMotionTest::nowPlayingGoingIdleClosesWithoutATrailingBand() {
         }
         blankFrames += seamTop - band.bottom() > 1.5 && shownMost < 0.05 ? 1 : 0;
     }
-    QVERIFY2(blankFrames <= (narrow ? 2 : 3), qPrintable(QStringLiteral("%1 frames of a blank band").arg(blankFrames)));
+    QVERIFY2(blankFrames <= (narrow ? 2 : 5), qPrintable(QStringLiteral("%1 frames of a blank band").arg(blankFrames)));
     QVERIFY(finish(growth));
 }
 

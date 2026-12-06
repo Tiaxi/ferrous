@@ -3863,12 +3863,15 @@ Window {
     QVERIFY(soon([&]() { return !controlsChanged.isEmpty(); }));
     keepControlsShown();
 
-    // Mixed, there are no channel rows over the waveform.
+    // Mixed, there are no channel rows over the waveform: its one lane is
+    // named "Mixed", with no Mute or Solo.
     bridge->setProperty("showSpectrogramCrosshair", true);
     bridge->setProperty("spectrogramViewMode", 0);
     QVERIFY(soon([&]() { return waveform->channelCount() == 1; }));
-    QTRY_VERIFY(firstVisibleItemNamed(
-                    window->contentItem(), QStringLiteral("plotLaneLabel")) == nullptr);
+    QTRY_COMPARE(visibleItemsNamed(window->contentItem(), QStringLiteral("plotLaneLabel")).size(), 1);
+    QCOMPARE(firstVisibleItemNamed(window->contentItem(), QStringLiteral("plotLaneLabel"))->property("text").toString(),
+             QStringLiteral("Mixed"));
+    QVERIFY(firstVisibleItemNamed(window->contentItem(), QStringLiteral("plotLaneMuteButton")) == nullptr);
     hideThenMoveTo(view.center().toPoint() + QPoint(9, 0));
     if (QTest::currentTestFailed()) {
         return;

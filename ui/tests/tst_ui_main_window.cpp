@@ -116,10 +116,12 @@ QString stateGlyphName(QQuickItem *glyph) {
     return source;
 }
 
-// Where the now-playing cover is: at the panel's corner, in every layout,
-// the large-font header's too.
+// Where the now-playing cover is: at the panel's corner, in every layout
+// but the large-font header, where it is the panel's 12 px inset in from
+// it, as every line of that block is.
 QPointF coverCorner(QQuickItem *panel) {
-    return panel->mapToScene(QPointF(0, 0));
+    const qreal inset = panel->property("largeHeader").toBool() ? 12.0 : 0.0;
+    return panel->mapToScene(QPointF(inset, inset));
 }
 
 // Whether `item` and every item above it are visible.
@@ -959,18 +961,23 @@ QString standInProblem(QQuickWindow *window) {
     if (!shown(standIn) || cover->property("idle").toBool() || cover->property("hasCover").toBool()) {
         return QStringLiteral("the stand-in does not show, or the tile at rest or a cover does");
     }
-    // The mark: its paths' square box over the whole tile, clipped to it;
-    // the small tile's of three curves. Its paths run on past the tile's right
-    // side, cut flush there (standInMarkRunsOut).
+    // The mark: its paths' square box over the whole tile; the small
+    // tile's of three curves. Its traces end inside the tile, as far in from
+    // its right side as they start from its left (standInMarkSitsWhole).
+    // The edge is drawn over it, so no stroke paints over the edge.
     const QRectF tile = sceneRect(cover);
     const QRectF markRect = sceneRect(mark);
     const QSizeF box = mark->property("box").toSizeF();
     if (box != QSizeF(1000, 1000)) {
         return QStringLiteral("the mark's paths in a %1 by %2 box").arg(box.width()).arg(box.height());
     }
-    if (!shown(mark) || !mark->clip() || markRect != tile) {
+    if (!shown(mark) || markRect != tile) {
         return QStringLiteral("the mark %1 by %2 at %3, %4").arg(markRect.width()).arg(markRect.height())
             .arg(markRect.x()).arg(markRect.y());
+    }
+    if (edge->parentItem() != mark->parentItem()
+        || edge->parentItem()->childItems().indexOf(edge) < mark->parentItem()->childItems().indexOf(mark)) {
+        return QStringLiteral("the edge is drawn under the mark");
     }
     const bool small = cover->property("standInCompact").toBool();
     if (small != (side < 180)) {
@@ -1103,37 +1110,23 @@ QString standInProblem(QQuickWindow *window) {
                 .arg(hex(drawn.at(side.inside))).arg(sceneRect(line).x()).arg(sceneRect(line).y());
         }
     }
-    // Under the mark: where a trace runs out through an edged side, the
-    // side's pixel is not the edge's colour (drawn over the mark, the edge
-    // capped the traces' ends on the right with a 1 px bar). Each pixel
-    // along the side with a trace solid 1 px inside it; the narrow and
-    // header tiles' right sides have some.
-    const QColor floorColour = tokenOf(window, "noCoverTile");
-    int crossings = 0;
+    // Over the mark, and whole: every pixel along each edged side is the
+    // edge's colour (under the mark, at 96 px the traces' ends cut the right
+    // side into stubs).
     for (const auto &side : sides) {
         if (!side.meetsView) {
             continue;
         }
         const bool across = side.line.width() > side.line.height();
-        const QPointF inward = across ? QPointF(0, side.line.top() <= tileRect.top() + 0.5 ? 1 : -1)
-                                      : QPointF(side.line.left() <= tileRect.left() + 0.5 ? 1 : -1, 0);
         const qreal length = across ? side.line.width() : side.line.height();
-        for (qreal along = 2.5; along < length - 2; along += 1) {
+        for (qreal along = 0.5; along < length; along += 1) {
             const QPointF onLine = side.line.topLeft() + (across ? QPointF(along, 0.5) : QPointF(0.5, along));
-            const QColor inside = drawn.at(onLine + inward);
-            if (channelDistance(inside, floorColour) < 80 || channelDistance(inside, edgeColour) < 80) {
-                continue;
-            }
-            ++crossings;
             const QColor atEdge = drawn.at(onLine);
-            if (channelDistance(atEdge, edgeColour) <= 8) {
-                return QStringLiteral("the %1 edge %2 over the trace %3 at %4 in the %5 layout")
-                    .arg(QLatin1String(side.side), hex(atEdge), hex(inside)).arg(along).arg(layout);
+            if (channelDistance(atEdge, edgeColour) > 8) {
+                return QStringLiteral("the %1 edge %2 at %3 in the %4 layout")
+                    .arg(QLatin1String(side.side), hex(atEdge)).arg(along).arg(layout);
             }
         }
-    }
-    if (crossings == 0 && sides[2].meetsView) {
-        return QStringLiteral("no trace runs out through the right side in the %1 layout").arg(layout);
     }
     // The wide tileRect edges its foot alone, in both themes.
     if (wide && (!shown(itemNamed(cover, QStringLiteral("albumArtStandInEdge_bottom")))
@@ -1168,20 +1161,16 @@ qreal standInMarkInk(QQuickWindow *window) {
     return static_cast<qreal>(ink) / std::max(1, rect.width() * rect.height());
 }
 
-// Why the stand-in's mark does not run out to the tile's right edge, cut
-// flush there, as the app icon's traces run out to its tile's edge, or ""
-// (ending in round caps inside the mark, the series read as a line chart):
-// as grabbed, the column just inside the tile's right edge crosses each of
-// every one of its curves, and a column at 30 % crosses them all, the wide
-// mark's four or the small mark's three. None leaves through the top
-// edge, so the crop reads as meant (the wide mark's 4th alone did): the row
-// just inside it is floor. And the mark sits balanced in the tile
-// (standInMarkInset): its ink starts on the lines' left axis, 12 px in on
-// the wide tile, and a twelfth of the side on a small one, so its box is
-// about centred on the tile (from a quarter of the way in, 86 px of 360,
-// to the right edge, the left quarter stood empty and the box's middle was
-// at 62 % of the width: right-heavy).
-QString standInMarkRunsOut(QQuickWindow *window) {
+// Why the stand-in's mark is not drawn whole and balanced in its tile, or
+// "": as grabbed, its ink starts on the lines' left axis
+// (standInMarkInset: 12 px in on the wide tile, a twelfth of the side on a
+// small one) and ends as far in from the tile's right side, on round caps,
+// with no ink along any side (run out to the right edge and cut flush
+// there, at 1:1 the 360 px tile read as a crop of a chart of rising
+// curves, and at 96 px the strokes painted over the tile's edge); a column
+// at its middle crosses each of its curves, the wide mark's four or the
+// small mark's three; and its ink is centred in the tile's height.
+QString standInMarkSitsWhole(QQuickWindow *window) {
     QQuickItem *cover = named(window, "nowPlayingCover");
     QQuickItem *mark = cover ? itemNamed(cover, QStringLiteral("albumArtStandInMark")) : nullptr;
     if (mark == nullptr) {
@@ -1191,11 +1180,10 @@ QString standInMarkRunsOut(QQuickWindow *window) {
     const qreal scale = static_cast<qreal>(image.width()) / window->width();
     const QRectF rect = sceneRect(cover);
     // Inside the light theme's 1 px edge.
-    const int top = static_cast<int>(std::floor(rect.top() * scale)) + 2;
-    const int bottom = static_cast<int>(std::ceil(rect.bottom() * scale)) - 2;
-    const int left = static_cast<int>(std::floor(rect.left() * scale));
-    const int right = static_cast<int>(std::ceil(rect.right() * scale));
-    const int width = right - left;
+    const int top = static_cast<int>(std::floor(rect.top() * scale)) + 1;
+    const int bottom = static_cast<int>(std::ceil(rect.bottom() * scale)) - 1;
+    const int left = static_cast<int>(std::floor(rect.left() * scale)) + 1;
+    const int right = static_cast<int>(std::ceil(rect.right() * scale)) - 1;
     const QColor floor = tokenOf(window, "noCoverTile");
     const auto inked = [&](int x, int y) {
         const QColor pixel = image.pixelColor(x, y);
@@ -1213,46 +1201,45 @@ QString standInMarkRunsOut(QQuickWindow *window) {
         }
         return count;
     };
-    const bool small = cover->property("standInCompact").toBool();
-    const int curves = small ? 3 : 4;
-    if (runs(right - 2) != curves) {
-        return QStringLiteral("%1 curves at the tile's right edge, not %2").arg(runs(right - 2)).arg(curves);
-    }
-    // The row just inside the top edge.
-    int first = -1;
-    int last = -1;
-    int topRuns = 0;
-    for (int x = left + 2; x < right - 2; ++x) {
-        if (inked(x, top)) {
-            topRuns += last == x - 1 ? 0 : 1;
-            first = first < 0 ? x : first;
-            last = x;
+    // The ink's box, inside the edge.
+    int inkLeft = right;
+    int inkRight = left - 1;
+    int inkTop = bottom;
+    int inkBottom = top - 1;
+    for (int y = top; y < bottom; ++y) {
+        for (int x = left; x < right; ++x) {
+            if (inked(x, y)) {
+                inkLeft = std::min(inkLeft, x);
+                inkRight = std::max(inkRight, x);
+                inkTop = std::min(inkTop, y);
+                inkBottom = std::max(inkBottom, y);
+            }
         }
     }
-    if (topRuns != 0) {
-        return QStringLiteral("%1 runs in the top row, from %2 to %3 of %4 px").arg(topRuns).arg(first - left).arg(last - left).arg(width);
-    }
-    if (runs(left + width * 3 / 10) != curves) {
-        return QStringLiteral("%1 curves at 30 %% of the tile").arg(runs(left + width * 3 / 10));
-    }
-    // The first column with ink, inside any left edge.
-    int inkLeft = -1;
-    for (int x = left + 2; x < right && inkLeft < 0; ++x) {
-        inkLeft = runs(x) > 0 ? x : -1;
+    if (inkRight < inkLeft) {
+        return QStringLiteral("no ink");
     }
     const qreal side = rect.width();
     const qreal inset = std::min(12.0, side / 12.0);
     if (cover->property("standInMarkInset").toReal() != inset) {
         return QStringLiteral("the mark's inset %1 on a %2 px tile").arg(cover->property("standInMarkInset").toReal()).arg(side);
     }
-    const qreal start = (inkLeft - left) / scale;
-    if (inkLeft < 0 || std::abs(start - inset) > 1.5) {
-        return QStringLiteral("the mark's ink starts %1 px into the %2 px tile, not %3").arg(start).arg(side).arg(inset);
+    const qreal start = (inkLeft - rect.left() * scale) / scale;
+    const qreal end = (rect.right() * scale - (inkRight + 1)) / scale;
+    if (std::abs(start - inset) > 1.5 || std::abs(end - inset) > 1.5) {
+        return QStringLiteral("the mark's ink %1 px in from the %2 px tile's left and %3 px from its right, not %4")
+            .arg(start).arg(side).arg(end).arg(inset);
     }
-    // Its box, from there to the right edge, about the tile's middle.
-    const qreal middle = (start + side) / 2 / side;
-    if (middle > 0.55) {
-        return QStringLiteral("the mark's box is centred at %1 of the tile's width").arg(middle);
+    const qreal above = (inkTop - rect.top() * scale) / scale;
+    const qreal below = (rect.bottom() * scale - (inkBottom + 1)) / scale;
+    if (std::abs(above - below) > 2.5 || above < inset) {
+        return QStringLiteral("the mark's ink %1 px under the tile's top and %2 px over its foot").arg(above).arg(below);
+    }
+    const bool small = cover->property("standInCompact").toBool();
+    const int curves = small ? 3 : 4;
+    const int middle = (inkLeft + inkRight) / 2;
+    if (runs(middle) != curves) {
+        return QStringLiteral("%1 curves at the mark's middle, not %2").arg(runs(middle)).arg(curves);
     }
     return {};
 }
@@ -3493,14 +3480,14 @@ void UiMainWindowTest::nowPlayingNarrowShowsEveryLineAtAnyFontSize() {
     QCOMPARE(sceneRect(seam).bottom(), sceneRect(header).top());
     const qreal seamAt = sceneRect(seam).top();
     if (headerRow) {
-        // The cover in the panel's corner, as in every layout, the title
+        // The cover the panel's 12 px inset in from its corner, the title
         // within it, a title on one line halfway between its middle and
         // its foot (see nowPlayingLargeFontCompactIsAHeaderRow); the artist
-        // the panel's 12 px inset under the cover and at that inset, as
-        // under the wide and the stacked covers, the album 4 px under it,
-        // then 12 px.
+        // the panel's 12 px inset under the cover and at that inset, lined
+        // up with the cover, the album 4 px under it, then 12 px.
         const QRectF titleRect = sceneRect(title);
-        QCOMPARE(sceneRect(artist).left(), tile.left() + 12);
+        QCOMPARE(sceneRect(artist).left(), tile.left());
+        QCOMPARE(tile.topLeft(), block.topLeft() + QPointF(12, 12));
         const qreal seatedTop = tile.top()
             + std::floor(std::max(0.0, tile.height() - titleRect.height()) * titleSeatAlignment(title));
         QVERIFY2(std::abs(titleRect.top() - seatedTop) <= 1.0 && titleRect.top() >= tile.top()
@@ -3664,7 +3651,7 @@ void UiMainWindowTest::nowPlayingNarrowBlockIsOneHeightForEveryTrack() {
         QCOMPARE(named(window, "nowPlayingCover")->width(), side);
         const qreal smallLine = named(window, "nowPlayingNarrowAlbum")->height();
         const int lines = panel->property("headerDetails").toBool() ? 3 : 2;
-        QCOMPARE(panel->height(), side + 12 + lines * smallLine + (lines - 1) * 4 + 12 + 1);
+        QCOMPARE(panel->height(), 12 + side + 12 + lines * smallLine + (lines - 1) * 4 + 12 + 1);
         QCOMPARE(panel->height(), panel->property("largeHeaderHeight").toReal() + 12 + 1);
         QCOMPARE(details->isVisible(), lines == 3);
     }
@@ -3914,7 +3901,9 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow_data() {
 // With a large font, the narrow layouts are a header row and lines on the
 // whole width, in a narrow sidebar and in the compact layout alike (beside
 // the cover, the lines left up to 264 px of the panel empty, or cut the
-// artist off): the cover at the panel's corner, as in every layout, as high
+// artist off): the cover the panel's 12 px inset in from its corner, as
+// every line of the block is (flush with the corner, the 96 px cover stood
+// out of the block), as high
 // as two lines of the title, and the title, on up to two lines, beside it,
 // 12 px after it and centred on it; 12 px under the cover, at the 12 px
 // inset and on the whole width, the artist and "Album (Year)", the album
@@ -4008,10 +3997,10 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     QCOMPARE(cover->width(), side);
     QCOMPARE(cover->height(), side);
     const QRectF coverRect = sceneRect(cover);
-    // At the panel's corner, as in every layout (inset 12 px at 24 pt
-    // alone, it was a second treatment of one cover), and the title the
-    // inset after the cover, 12 px (8 px read cramped at 24 pt).
-    QCOMPARE(coverRect.topLeft(), panelRect.topLeft());
+    // The panel's inset in from its corner, as the lines under it are, and
+    // the title the inset after the cover, 12 px (8 px read cramped at
+    // 24 pt).
+    QCOMPARE(coverRect.topLeft(), panelRect.topLeft() + QPointF(12, 12));
     QTRY_COMPARE(sceneRect(title).left(), coverRect.right() + 12);
     // To 8 px from the panel's right side, a ragged edge.
     QCOMPARE(sceneRect(title).right(), panelRect.right() - 8);
@@ -4186,28 +4175,32 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     bridge->setProperty("currentTrackNumber", 0);
     QTRY_COMPARE(panel->property("narrowAlbumText").toString(), QString());
     QVERIFY(settled(panel));
-    QCOMPARE(geometry(), before);
+    // (The album's row, empty, is half a row down with no details, see
+    // below.)
+    QCOMPARE(geometry().mid(0, 3), before.mid(0, 3));
     QVERIFY2(seatedProblem(title).isEmpty(), qPrintable(seatedProblem(title)));
     clearTrackTags(bridge);
     QTRY_COMPARE(panel->property("artistAlbumText").toString(), QString());
     QVERIFY(settled(panel));
-    // (checkFootLines is a tagged track's: the album's row stays, empty.)
-    QCOMPARE(geometry(), before);
+    // (checkFootLines is a tagged track's: the album's row stays, empty,
+    // half a row down with no details, see below.)
+    QCOMPARE(geometry().mid(0, 3), before.mid(0, 3));
 
-    // A file without tags: its folder and its facts in the first two rows,
-    // where a tagged track's artist and album are, footGap under the cover
-    // and stackedLineGap apart, the block's two rows (with a spare row in
-    // the middle, the folder stood ~30 px under the cover and moved on a
-    // change to a tagged track); in a fade to a tagged track
-    // each keeps its place as it goes out, where the tagged track's line
-    // comes in.
+    // A file without tags: its folder and its facts in the rows of a tagged
+    // track's artist and album, stackedLineGap apart; where the block keeps
+    // a row for the details, which a file has none for, the two are half a
+    // row down, in the middle of the block's three rows, as far under the
+    // cover as over the seam (in the first two, some 60 px of the card were
+    // empty under them). In a fade to a tagged track each keeps its place
+    // as it goes out while the tagged track's line comes in at its own: no
+    // text slides.
     bridge->setProperty("currentTrackPath", QStringLiteral("/music/Unsorted/track07.flac"));
     bridge->setProperty("currentTrackTitle", QStringLiteral("track07"));
     bridge->setProperty("currentTrackFormatLabel", QStringLiteral("FLAC"));
     bridge->setProperty("durationSeconds", 40.0);
     QTRY_VERIFY(panel->property("untagged").toBool());
     QVERIFY(settled(panel));
-    QCOMPARE(geometry(), before);
+    QCOMPARE(geometry().mid(0, 3), before.mid(0, 3));
     QQuickItem *folderText = itemNamed(panel, QStringLiteral("nowPlayingNarrowArtist"));
     QQuickItem *factsText = itemNamed(panel, QStringLiteral("nowPlayingNarrowAlbum"));
     QVERIFY(folderText && factsText);
@@ -4219,14 +4212,13 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     QCOMPARE(colorOf(factsText), tokenHex(window, "textTertiary"));
     const QRectF folderRect = sceneRect(folderText);
     const QRectF factsRect = sceneRect(factsText);
-    const qreal over = folderRect.top() - (coverRect.bottom() + 12);
-    // Under them the details' row, where the header has it, which a file
-    // without tags has nothing for: kept, so the block is as high as a
-    // tagged track's.
+    // The details' row, where the header has it, kept, so the block is as
+    // high as a tagged track's, and shared out over and under the two.
     const qreal spare = detailsRow ? panel->property("headerDetailsRoom").toReal() : 0.0;
-    const qreal under = sceneRect(seam).top() - 12 - factsRect.bottom() - spare;
-    QVERIFY2(std::abs(over) <= 0.5 && std::abs(under) <= 0.5,
-             qPrintable(QStringLiteral("%1 over and %2 under").arg(over).arg(under)));
+    const qreal over = folderRect.top() - (coverRect.bottom() + 12);
+    const qreal under = sceneRect(seam).top() - 12 - factsRect.bottom();
+    QVERIFY2(std::abs(over - std::round(spare / 2)) <= 0.5 && std::abs(over + under - spare) <= 0.5,
+             qPrintable(QStringLiteral("%1 over and %2 under, of %3").arg(over).arg(under).arg(spare)));
     QVERIFY2(std::abs(factsRect.top() - folderRect.bottom() - 4) <= 1.5,
              qPrintable(QString::number(factsRect.top() - folderRect.bottom())));
     {
@@ -4240,9 +4232,10 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
         QVERIFY(goingFolder && goingFacts);
         QCOMPARE(sceneRect(goingFolder).top(), folderRect.top());
         QCOMPARE(sceneRect(goingFacts).top(), factsRect.top());
-        // The tagged track's artist and album come in where they went out.
-        QCOMPARE(sceneRect(folderText).top(), folderRect.top());
-        QCOMPARE(sceneRect(factsText).top(), factsRect.top());
+        // The tagged track's artist and album come in at their own rows,
+        // over the details.
+        QCOMPARE(sceneRect(folderText).top(), coverRect.bottom() + 12);
+        QCOMPARE(sceneRect(factsText).top(), factsRect.top() - std::round(spare / 2));
         // Whole inside the windows they go out through.
         for (QQuickItem *text : {goingFolder, goingFacts}) {
             const QRectF through = sceneRect(text->parentItem());
@@ -4253,6 +4246,65 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     QVERIFY(settled(panel));
     QCOMPARE(geometry(), before);
     checkFootLines();
+
+    // The next track has the same artist and album but no details: they go
+    // half a row down, the artist fading out in its row as it comes in
+    // there, whole, rather than staying still in the one place, so no text
+    // slides, and the block stays.
+    if (detailsRow) {
+        const QRectF artistRect = sceneRect(artist);
+        QObject *animation = panelAnimation(panel, "handoverAnimation");
+        bridge->setProperty("currentTrackPath", QStringLiteral("/music/Artist A/Album A/09.flac"));
+        bridge->setProperty("currentTrackGenre", QString());
+        bridge->setProperty("currentTrackNumber", 0);
+        bridge->setProperty("currentTrackTotal", 0);
+        QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QString());
+        QTRY_VERIFY(animation->property("running").toBool());
+        QVERIFY(QMetaObject::invokeMethod(animation, "pause"));
+        panel->setProperty("handover", 0.2);
+        QQuickItem *goingArtist = itemNamed(panel, QStringLiteral("nowPlayingOutgoingNarrowArtist"));
+        QVERIFY(goingArtist != nullptr);
+        QCOMPARE(goingArtist->property("wholeText").toString(), artist->property("text").toString());
+        QCOMPARE(sceneRect(goingArtist).top(), artistRect.top());
+        QCOMPARE(sceneRect(artist).top(), artistRect.top() + std::round(spare / 2));
+        QVERIFY(itemNamed(panel, QStringLiteral("nowPlayingStillNarrowArtist")) == nullptr);
+        QVERIFY(QMetaObject::invokeMethod(animation, "resume"));
+        QVERIFY(settled(panel));
+        QCOMPARE(sceneRect(artist).top(), artistRect.top() + std::round(spare / 2));
+        QCOMPARE(sceneRect(seam).top() - 12 - sceneRect(album).bottom(), spare - std::round(spare / 2));
+        QCOMPARE(geometry().mid(0, 3), before.mid(0, 3));
+    }
+
+    // A track change that brings details back, whose details then go again,
+    // late, in the fade: what had come in of the artist in its own row goes
+    // out there as the artist comes in again half a row down (it moved half
+    // a row as it came in).
+    if (detailsRow) {
+        const QRectF lowArtist = sceneRect(artist);
+        const qreal ownRow = lowArtist.top() - std::round(spare / 2);
+        QObject *animation = panelAnimation(panel, "handoverAnimation");
+        bridge->setProperty("currentTrackPath", QStringLiteral("/music/Artist A/Album A/10.flac"));
+        bridge->setProperty("currentTrackGenre", QStringLiteral("Classical"));
+        QTRY_VERIFY(!panel->property("narrowDetailsText").toString().isEmpty());
+        QTRY_VERIFY(animation->property("running").toBool());
+        QVERIFY(QMetaObject::invokeMethod(animation, "pause"));
+        panel->setProperty("handover", 0.5);
+        QCOMPARE(sceneRect(artist).top(), ownRow);
+        bridge->setProperty("currentTrackGenre", QString());
+        QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QString());
+        QVERIFY(QMetaObject::invokeMethod(animation, "pause"));
+        QCOMPARE(sceneRect(artist).top(), lowArtist.top());
+        bool goesOutInItsRow = false;
+        for (QQuickItem *going : itemsNamed(panel, QStringLiteral("nowPlayingOutgoingNarrowArtist"))) {
+            goesOutInItsRow = goesOutInItsRow
+                || (going->property("wholeText").toString() == artist->property("text").toString()
+                    && sceneRect(going).top() == ownRow);
+        }
+        QVERIFY(goesOutInItsRow);
+        QVERIFY(QMetaObject::invokeMethod(animation, "resume"));
+        QVERIFY(settled(panel));
+        QCOMPARE(sceneRect(artist).top(), lowArtist.top());
+    }
 }
 
 
@@ -4262,8 +4314,8 @@ void UiMainWindowTest::nowPlayingLargeFontHeaderLeavesTheLibraryFiveRows_data() 
     QTest::newRow("1600x1000") << QSize(1600, 1000);
 }
 
-// At 24 pt the large-font header is one block in every window: the cover in
-// the panel's corner, the base-size title beside it, the artist and the
+// At 24 pt the large-font header is one block in every window: the cover
+// 12 px in from the panel's corner, the base-size title beside it, the artist and the
 // album under it (273 px in the 1600x1000 window, with a heading-size title
 // beside a 108 px cover), and the details on a third line only where the
 // sidebar has the height for them, as in the 1600x1000 window. In the least
@@ -4288,15 +4340,15 @@ void UiMainWindowTest::nowPlayingLargeFontHeaderLeavesTheLibraryFiveRows() {
     QVERIFY(settled(panel));
     QVERIFY(panel->property("largeHeader").toBool());
     QTRY_COMPARE(panel->height(), panel->implicitHeight());
-    // The block: the cover, 12 px, two small lines 4 px apart, or three
-    // with the details in the taller window, 12 px and the seam.
+    // The block: 12 px, the cover, 12 px, two small lines 4 px apart, or
+    // three with the details in the taller window, 12 px and the seam.
     const bool detailsRow = windowSize.height() >= 1000;
     QCOMPARE(panel->property("headerDetails").toBool(), detailsRow);
     const int lines = detailsRow ? 3 : 2;
     const qreal side = panel->property("headerCoverSize").toReal();
     const qreal smallLine = named(window, "nowPlayingNarrowAlbum")->height();
-    QCOMPARE(panel->height(), side + 12 + lines * smallLine + (lines - 1) * 4 + 12 + 1);
-    QCOMPARE(sceneRect(cover).topLeft(), sceneRect(panel).topLeft());
+    QCOMPARE(panel->height(), 12 + side + 12 + lines * smallLine + (lines - 1) * 4 + 12 + 1);
+    QCOMPARE(sceneRect(cover).topLeft(), sceneRect(panel).topLeft() + QPointF(12, 12));
     // Five whole library rows or more under the library's header, and with
     // the details the six of its reserve.
     QCOMPARE(sceneRect(library).top(), sceneRect(header).bottom());
@@ -4318,7 +4370,7 @@ void UiMainWindowTest::nowPlayingTitleIsOneSizePerLayout_data() {
                               << QStringLiteral("A Remarkably");
     QTest::newRow("1600x1000") << QSize(1600, 1000)
                                << QStringLiteral("Morning Tide Field Over The Harbour At Night")
-                               << QStringLiteral("Morning Tide Field");
+                               << QStringLiteral("Morning Tide");
 }
 
 // The large-font header's title is one size for every track and every
@@ -4364,13 +4416,12 @@ void UiMainWindowTest::nowPlayingTitleIsOneSizePerLayout() {
     QCOMPARE(titleFont.weight(), QFont::DemiBold);
     const QFontMetricsF metrics(titleFont);
     const qreal width = title->width();
-    // 12 px after the cover, the panel's inset, and to 8 px from its right
-    // side: the 12 px take no room from the title, which keeps the room it
-    // had 8 px after the cover (with the inset on the right too, "A
+    // 12 px after the cover, itself 12 px in, the panel's inset, and to
+    // 8 px from its right side (with the inset on the right too, "A
     // Remarkably" no longer fitted the line, "A / Remarkably…").
     QCOMPARE(sceneRect(title).left(), sceneRect(cover).right() + 12);
     QCOMPARE(sceneRect(title).right(), sceneRect(panel).right() - 8);
-    QCOMPARE(width, panel->width() - cover->width() - 8 - 12);
+    QCOMPARE(width, panel->width() - 12 - cover->width() - 8 - 12);
     // The cover spans the title's two lines, and is never under 96 px.
     const qreal side = panel->property("headerCoverSize").toReal();
     QVERIFY2(side >= 96.0 && std::abs(side - std::max(96.0, 2 * metrics.height())) <= 6.0,
@@ -4919,7 +4970,7 @@ void UiMainWindowTest::nowPlayingWithoutCoverOrTagsLeavesNoBlankLines() {
     QCOMPARE(geometry(), withCover);
     const qreal ink = standInMarkInk(window);
     QVERIFY2(ink > 0.02 && ink < 0.5, qPrintable(QString::number(ink)));
-    QVERIFY2(standInMarkRunsOut(window).isEmpty(), qPrintable(standInMarkRunsOut(window)));
+    QVERIFY2(standInMarkSitsWhole(window).isEmpty(), qPrintable(standInMarkSitsWhole(window)));
 
     // A long album, an album named as the track, and none: the same mark
     // for every one, and never text.
@@ -6593,10 +6644,11 @@ void UiMainWindowTest::libraryAlbumWithoutACoverShowsAPlaceholderTile() {
     QVERIFY(mark->property("source").toUrl().toString().endsWith(QStringLiteral("/no-art-mark-20-light.svg")));
     QTRY_COMPARE(mark->property("status").toInt(), 1); // Image.Ready
     // As drawn: the edge, the floor inside it, the glide and the harmonic
-    // in the mark's colour, on their pixels (no-art-mark-20.svg); both run
-    // out to the tile's inner edge, as the app icon's traces run out to
-    // its tile's: the column inside the edge has them, crisp, on their
-    // rows.
+    // in the mark's colour, on their pixels (no-art-mark-20.svg), crisp on
+    // their rows; both end 2 px in from the tile's inner edge on the right,
+    // as they start 2 px in from it on the left (run out to the inner edge,
+    // the mark sat against the right border, centred at 0.53 of the tile):
+    // the two columns inside the right edge are floor.
     const QColor edge = tokenOf(window, "noCoverTileEdge");
     const auto markProblem = [&]() -> QString {
         const Drawn drawn(window);
@@ -6612,9 +6664,15 @@ void UiMainWindowTest::libraryAlbumWithoutACoverShowsAPlaceholderTile() {
             {10.5, 19.5, [&](const QColor &c) { return channelDistance(c, edge) <= 3; }},
             {2.5, 2.5, [&](const QColor &c) { return channelDistance(c, floor) <= 3; }},
             {13.5, 13.5, marked},
-            {15.5, 5.5, marked},
-            {18.5, 12.5, marked},
-            {18.5, 3.5, marked},
+            {14.5, 5.5, marked},
+            {16.5, 12.5, marked},
+            {16.5, 3.5, marked},
+            {3.5, 16.5, marked},
+            {2.5, 16.5, [&](const QColor &c) { return channelDistance(c, floor) <= 3; }},
+            {17.5, 12.5, [&](const QColor &c) { return channelDistance(c, floor) <= 3; }},
+            {18.5, 12.5, [&](const QColor &c) { return channelDistance(c, floor) <= 3; }},
+            {17.5, 3.5, [&](const QColor &c) { return channelDistance(c, floor) <= 3; }},
+            {18.5, 3.5, [&](const QColor &c) { return channelDistance(c, floor) <= 3; }},
         };
         for (const auto &pixel : pixels) {
             if (!pixel.is(at(pixel.x, pixel.y))) {
@@ -6701,6 +6759,8 @@ void UiMainWindowTest::libraryNoCoverMarkIsOneQuietColour() {
         const Drawn drawn(window);
         const QRectF box = sceneRect(tile);
         int marked = 0;
+        qreal inkLeft = box.width();
+        qreal inkRight = 0;
         for (qreal y = 2.5; y < box.height() - 2; ++y) {
             for (qreal x = 2.5; x < box.width() - 2; ++x) {
                 const QColor pixel = drawn.at(box.topLeft() + QPointF(x, y));
@@ -6710,7 +6770,17 @@ void UiMainWindowTest::libraryNoCoverMarkIsOneQuietColour() {
                     return QStringLiteral("%1 at %2, %3").arg(pixel.name()).arg(x).arg(y);
                 }
                 marked += channelDistance(pixel, markColor) <= 3 ? 1 : 0;
+                if (amount > 0.5) {
+                    inkLeft = std::min(inkLeft, x - 0.5);
+                    inkRight = std::max(inkRight, x + 0.5);
+                }
             }
+        }
+        // Whole in the tile and centred across it: the traces end as far in
+        // from its right edge as they start from its left (run out to the
+        // inner edge on the right, the mark sat against the right border).
+        if (std::abs(inkLeft - (box.width() - inkRight)) > 1.0 + box.width() / 40) {
+            return QStringLiteral("the mark's ink from %1 to %2 of %3 px").arg(inkLeft).arg(inkRight).arg(box.width());
         }
         return marked >= box.width() / 2 ? QString() : QStringLiteral("%1 pixels of the mark").arg(marked);
     };

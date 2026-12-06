@@ -52,6 +52,7 @@ private slots:
     void waveformEndsEarlyNoticeIsCentredPastTheCut();
     void laneHeadIsOnePlate_data();
     void laneHeadIsOnePlate();
+    void mixedLaneIsNamed();
     void laneHeadRevealsAsOneShape();
     void laneHeadPlatesThinWhileThePlayheadCrossesThem();
     void laneLabelLettersStayClearOfThePlayhead_data();
@@ -93,6 +94,7 @@ private slots:
     void spectrogramAtRestHasWholeRegularLines();
     void spectrogramAtRestDrawsLabelsOnlyWithTheScale();
     void spectrogramRestGridShowsOnlyWhileTheLaneIsEmpty();
+    void spectrogramOnTheRestGroundKeepsItsRestLinesAndNoPlayhead();
     void spectrogramRollingViewFillsUpToThePlayhead();
     void spectrogramTimeScaleOfAStretchedShortTrackShowsTenths();
     void spectrogramOverlayDisabledProducesNullImage();
@@ -2239,6 +2241,81 @@ void SpectrogramSmokeTest::laneHeadIsOnePlate_data() {
     QTest::newRow("stereo, 24 pt") << 2 << 24.0 << 900;
     QTest::newRow("5.1, 24 pt") << 6 << 24.0 << 431;
     QTest::newRow("7.1, 24 pt, lanes shorter than the plate") << 8 << 24.0 << 205;
+}
+
+// A track of more than one channel shown as one lane, its channels mixed,
+// names that lane "Mixed" (unnamed, its one trace read as one channel's or
+// a mono file's): on the lane heads' plate, in their place, with no Mute
+// or Solo, which are a channel's, also with the pointer on the lane. A mono
+// track's one lane and the lanes per channel keep their own labels.
+void SpectrogramSmokeTest::mixedLaneIsNamed() {
+    QQmlApplicationEngine engine;
+    QString error;
+    const QUrl baseUrl = QUrl::fromLocalFile(
+        QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/QmlSmokeHarness.qml"));
+    QScopedPointer<QObject> root(createQmlObjectFromSource(engine, kPlotLayerHarness, baseUrl, &error));
+    QVERIFY2(root != nullptr, qPrintable(error));
+    QQuickWindow window;
+    window.resize(640, 431);
+    auto *harness = qobject_cast<QQuickItem *>(root.data());
+    QVERIFY(harness != nullptr);
+    harness->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *layer = harness->findChild<QQuickItem *>(QStringLiteral("plotLayer"));
+    QObject *bridge = harness->findChild<QObject *>(QStringLiteral("testBridge"));
+    QVERIFY(layer != nullptr && bridge != nullptr);
+    const auto rectIn = [layer](QQuickItem *item) {
+        return item->mapRectToItem(layer, QRectF(0, 0, item->width(), item->height()));
+    };
+    const auto part = [](QQuickItem *head, const char *name) {
+        return itemsNamed(head, QString::fromLatin1(name)).value(0);
+    };
+    const auto shownHeads = [layer]() { return visibleItemsNamed(layer, QStringLiteral("plotLaneHead")); };
+
+    // A mono track's one lane, named by its channel: where a lane's label is.
+    QVERIFY(bridge->setProperty("currentTrackChannels", 1));
+    QVERIFY(layer->setProperty("laneCount", 1));
+    QVERIFY(layer->setProperty("laneLabels", QStringList{QStringLiteral("M")}));
+    QTRY_COMPARE(shownHeads().size(), 1);
+    QVERIFY(!window.grabWindow().isNull());
+    const QRectF monoChip = rectIn(part(shownHeads().first(), "plotLaneLabel"));
+    QCOMPARE(part(shownHeads().first(), "plotLaneLabel")->property("text").toString(), QStringLiteral("M"));
+
+    // Mixed, a mono track's lane has no name.
+    QVERIFY(layer->setProperty("laneLabels", QStringList{QString()}));
+    QTRY_VERIFY(shownHeads().isEmpty());
+    QVERIFY(!layer->property("mixedLane").toBool());
+
+    // Mixed, a stereo or a 5.1 track's lane is "Mixed", at the lane heads'
+    // inset, with no buttons.
+    for (const int channels : {2, 6}) {
+        QVERIFY(bridge->setProperty("currentTrackChannels", channels));
+        QTRY_COMPARE(shownHeads().size(), 1);
+        QQuickItem *head = shownHeads().first();
+        QVERIFY(layer->property("mixedLane").toBool());
+        QQuickItem *chip = part(head, "plotLaneLabel");
+        QCOMPARE(chip->property("text").toString(), QStringLiteral("Mixed"));
+        QVERIFY(!window.grabWindow().isNull());
+        QCOMPARE(rectIn(chip).topLeft(), monoChip.topLeft());
+        QCOMPARE(rectIn(chip).height(), monoChip.height());
+        QVERIFY(rectIn(chip).width() > monoChip.width());
+        QVERIFY(!part(head, "plotLaneButtons")->isVisible());
+        QVERIFY(itemsNamed(head, QStringLiteral("plotLaneMuteButton")).value(0) == nullptr
+                || !itemsNamed(head, QStringLiteral("plotLaneMuteButton")).first()->isVisible());
+        QVERIFY(layer->setProperty("hoveredLane", 0));
+        QVERIFY(!window.grabWindow().isNull());
+        QVERIFY(!part(head, "plotLaneButtons")->isVisible());
+        QVERIFY(layer->setProperty("hoveredLane", -1));
+    }
+
+    // Per channel, each lane keeps its channel's label.
+    QVERIFY(layer->setProperty("laneCount", 2));
+    QVERIFY(layer->setProperty("laneLabels", plotLaneLabels(2)));
+    QTRY_COMPARE(shownHeads().size(), 2);
+    QVERIFY(!layer->property("mixedLane").toBool());
+    QCOMPARE(part(shownHeads().at(0), "plotLaneLabel")->property("text").toString(), QStringLiteral("L"));
+    QCOMPARE(part(shownHeads().at(1), "plotLaneLabel")->property("text").toString(), QStringLiteral("R"));
 }
 
 // A lane's head is one plate: the label's cell, a divider, then Mute and
@@ -4389,31 +4466,31 @@ Window {
 
 void SpectrogramSmokeTest::spectrogramScaleTicksAreOnTheLabelsOuterSide_data() {
     QTest::addColumn<double>("scale");
-    QTest::addColumn<int>("clearance");
+    QTest::addColumn<bool>("ticks");
     for (const double scale : {1.0, 2.0}) {
-        QTest::addRow("%gx", scale) << scale << 0;
-        QTest::addRow("%gx, beside the meter", scale) << scale << 16;
+        QTest::addRow("%gx", scale) << scale << true;
+        QTest::addRow("%gx, beside the meter", scale) << scale << false;
     }
 }
 
 // The frequency scale: each label's 4 px tick on its row, on the label's
-// outer side, and the label 8 px from the tick's end ("15 kHz -|"; a tick
-// on the label's plot side read as a minus sign, "- 15 kHz"). Without the
-// level meter the ticks end flush at the plot's right edge; beside it they
-// end 16 px clear of it, the labels moving with them (ticks that met the
-// meter's seam ran into its column and read as its marks, H27; 3 px and
-// 8 px clear they still read with its marks as one set, H29). The crosshair's
-// readout keeps left of the labels; at rest, each line ends 6 px before its
-// label.
+// outer side, flush at the plot's right edge, and the label 8 px from the
+// edge ("15 kHz -|"; a tick on the label's plot side read as a minus sign,
+// "- 15 kHz"). Beside the level meter the labels have no ticks, and end as
+// far from its seam, so the meter's reference ticks are the one ladder at
+// the edge (ticks that met the meter's seam ran into its column and read as
+// its marks, H27; 3 to 16 px clear they still read with its marks as one
+// ladder, H29). The crosshair's readout keeps left of the labels; at rest,
+// each line ends 6 px before its label.
 void SpectrogramSmokeTest::spectrogramScaleTicksAreOnTheLabelsOuterSide() {
     QFETCH(double, scale);
-    QFETCH(int, clearance);
+    QFETCH(bool, ticks);
     SpectrogramItem item;
     item.setSampleRateHz(48'000);
     item.setAnalysisFftSize(4'096);
     item.setGridEnabled(true);
-    item.setScaleEdgeClearance(clearance);
-    QCOMPARE(item.scaleEdgeClearance(), double(clearance));
+    item.setScaleTicksShown(ticks);
+    QCOMPARE(item.scaleTicksShown(), ticks);
     const int width = qRound(600 * scale);
     const int height = qRound(240 * scale);
     constexpr int bins = 2'049;
@@ -4437,45 +4514,49 @@ void SpectrogramSmokeTest::spectrogramScaleTicksAreOnTheLabelsOuterSide() {
         scaleWidth = item.m_freqScaleWidth;
     }
     QVERIFY(scaleShown.images.size() >= 2);
-    QCOMPARE(scaleShown.lines.size(), scaleShown.images.size());
+    QCOMPARE(scaleShown.lines.size(), ticks ? scaleShown.images.size() : 0);
     // Each tick cased in the labels' 1 px outline; the lines at rest not.
     QCOMPARE(scaleShown.casing, qRound(scale));
     QCOMPARE(rest.casing, 0);
     double widest = 0.0;
     for (qsizetype index = 0; index < scaleShown.images.size(); ++index) {
         const QRectF label = scaleShown.images.at(index).rect;
-        QCOMPARE(label.right(), 592.0 - clearance);
+        QCOMPARE(label.right(), 592.0);
         widest = std::max(widest, label.width());
+        if (!ticks) {
+            continue;
+        }
         const QRect tick = scaleShown.lines.at(index);
         QCOMPARE(tick.width(), qRound(4 * scale));
-        QCOMPARE(tick.x() + tick.width(), width - qRound(clearance * scale));
+        QCOMPARE(tick.x() + tick.width(), width);
         // On the label's row, and past its end.
         QVERIFY(tick.y() >= qRound(label.top() * scale) && tick.y() < qRound(label.bottom() * scale));
         QCOMPARE(tick.x(), qRound((label.right() + 4) * scale));
     }
-    // The crosshair's readout keeps clear of the clearance too.
-    QCOMPARE(double(scaleWidth), 8.0 + clearance + widest);
+    // The crosshair's readout keeps clear of the labels and their gap.
+    QCOMPARE(double(scaleWidth), 8.0 + widest);
     QVERIFY(!rest.images.isEmpty());
     QCOMPARE(rest.lines.size(), rest.images.size());
     for (qsizetype index = 0; index < rest.images.size(); ++index) {
         const QRectF label = rest.images.at(index).rect;
-        QCOMPARE(label.right(), 592.0 - clearance);
+        QCOMPARE(label.right(), 592.0);
         QCOMPARE(rest.lines.at(index).x() + rest.lines.at(index).width(), qRound((label.left() - 6) * scale));
     }
 }
 
 void SpectrogramSmokeTest::spectrogramScaleTickIsDrawnOnTheLabelsOuterSide_data() {
-    QTest::addColumn<int>("clearance");
-    QTest::newRow("at the edge") << 0;
-    QTest::newRow("beside the meter") << 8;
+    QTest::addColumn<bool>("ticks");
+    QTest::newRow("at the edge") << true;
+    QTest::newRow("beside the meter") << false;
 }
 
 // As drawn: each kHz label's 4 px tick in the scale's ink at 60 %, on the
-// label's row, from 4 px past its end to the plot's edge, or beside the
-// meter to 8 px short of it, the plot's floor between, and nothing before
-// the label, where a tick read as a minus sign.
+// label's row, from 4 px past its end to the plot's edge, the plot's floor
+// between, and nothing before the label, where a tick read as a minus sign.
+// Beside the meter, no tick: the floor from the label's end to the edge,
+// 8 px.
 void SpectrogramSmokeTest::spectrogramScaleTickIsDrawnOnTheLabelsOuterSide() {
-    QFETCH(int, clearance);
+    QFETCH(bool, ticks);
     QQuickWindow window;
     window.resize(400, 200);
     auto *item = new SpectrogramItem(window.contentItem());
@@ -4483,7 +4564,7 @@ void SpectrogramSmokeTest::spectrogramScaleTickIsDrawnOnTheLabelsOuterSide() {
     item->setSampleRateHz(48'000);
     item->setDisplayMode(1);
     item->setGridEnabled(true);
-    item->setScaleEdgeClearance(clearance);
+    item->setScaleTicksShown(ticks);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     // Columns of silence, the floor, under the scale.
@@ -4502,12 +4583,26 @@ void SpectrogramSmokeTest::spectrogramScaleTickIsDrawnOnTheLabelsOuterSide() {
         QMutexLocker lock(&item->m_stateMutex);
         return item->m_freqGrid;
     }()).images.size() >= 2);
-    QCOMPARE(scaleShown.lines.size(), scaleShown.images.size());
+    QCOMPARE(scaleShown.lines.size(), ticks ? scaleShown.images.size() : 0);
     const auto grab = [&window]() { return window.grabWindow().convertToFormat(QImage::Format_RGB32); };
     // plotTick, the scale's ink at 60 %, over its 1 px casing of black.
     const QColor tickColor(142, 142, 142);
-    const QRect firstTick = scaleShown.lines.constFirst();
-    QTRY_VERIFY(std::abs(grab().pixelColor(firstTick.x(), firstTick.y()).red() - 142) <= 1);
+    // The first label drawn: ink across its middle row.
+    const QRectF firstLabel = scaleShown.images.constFirst().rect;
+    const auto labelDrawn = [&]() {
+        const QImage drawn = grab();
+        for (int x = qRound(firstLabel.left()); x < qRound(firstLabel.right()); ++x) {
+            if (!unlit(drawn.pixelColor(x, qRound(firstLabel.center().y())))) {
+                return true;
+            }
+        }
+        return false;
+    };
+    QTRY_VERIFY(labelDrawn());
+    if (ticks) {
+        const QRect firstTick = scaleShown.lines.constFirst();
+        QTRY_VERIFY(std::abs(grab().pixelColor(firstTick.x(), firstTick.y()).red() - 142) <= 1);
+    }
     const QImage image = grab();
     QCOMPARE(image.width(), 400);
     const auto near = [](const QColor &drawn, const QColor &expected) {
@@ -4516,18 +4611,17 @@ void SpectrogramSmokeTest::spectrogramScaleTickIsDrawnOnTheLabelsOuterSide() {
     };
     for (qsizetype index = 0; index < scaleShown.images.size(); ++index) {
         const QRectF label = scaleShown.images.at(index).rect;
-        const int row = scaleShown.lines.at(index).y();
+        QCOMPARE(label.right(), 392.0);
+        const int row = ticks ? scaleShown.lines.at(index).y() : qRound(label.center().y());
         const auto at = [&](int x) {
             return qPrintable(QStringLiteral("x %1, row %2: %3").arg(x).arg(row).arg(image.pixelColor(x, row).name()));
         };
-        const int tickEnd = 400 - clearance;
-        for (int x = tickEnd - 4; x < tickEnd; ++x) {
+        // The tick, at the edge, or beside the meter none.
+        const int tickStart = ticks ? 400 - 4 : 400;
+        for (int x = tickStart; x < 400; ++x) {
             QVERIFY2(near(image.pixelColor(x, row), tickColor), at(x));
         }
-        for (int x = qRound(label.right()); x < tickEnd - 4; ++x) {
-            QVERIFY2(unlit(image.pixelColor(x, row)), at(x));
-        }
-        for (int x = tickEnd; x < 400; ++x) {
+        for (int x = qRound(label.right()); x < tickStart; ++x) {
             QVERIFY2(unlit(image.pixelColor(x, row)), at(x));
         }
         for (int x = qRound(label.left()) - 10; x < qRound(label.left()); ++x) {
@@ -4550,7 +4644,6 @@ void SpectrogramSmokeTest::spectrogramScaleReadsOverHotData() {
     item->setSampleRateHz(48'000);
     item->setDisplayMode(1);
     item->setGridEnabled(true);
-    item->setScaleEdgeClearance(8);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     // One hot level everywhere: the colour map's orange.
@@ -4588,9 +4681,8 @@ void SpectrogramSmokeTest::spectrogramScaleReadsOverHotData() {
             QVERIFY2(image.pixelColor(x, row + 1) == QColor(Qt::black), describe(x, row + 1));
         }
         QVERIFY2(image.pixelColor(tick.left() - 1, row) == QColor(Qt::black), describe(tick.left() - 1, row));
-        QVERIFY2(image.pixelColor(tick.right() + 1, row) == QColor(Qt::black), describe(tick.right() + 1, row));
-        // Past the casing, toward the meter, the data.
-        QVERIFY2(near(image.pixelColor(tick.right() + 2, row), data), describe(tick.right() + 2, row));
+        // The tick runs to the plot's edge, where nothing is beside it.
+        QCOMPARE(tick.right(), image.width() - 1);
         QVERIFY2(near(image.pixelColor(tick.left(), row - 2), data), describe(tick.left(), row - 2));
 
         // The label's shade: round its outlined text, between its digits
@@ -4623,10 +4715,9 @@ void SpectrogramSmokeTest::spectrogramScaleReadsOverHotData() {
 }
 
 // Beside the level meter, the pane's lanes end at the meter's seam, and the
-// frequency scale's ticks end 4 px clear of it, on the plot's edge and
-// clear of the meter's column (16 px in, they floated in the plot as
-// detached hyphens); without the meter, the lanes end at the window's edge
-// and the ticks flush at it.
+// frequency scale's labels have no ticks there, so the meter's reference
+// ticks are the one ladder at the edge; without the meter, the lanes end
+// at the window's edge and the labels' ticks flush at it.
 void SpectrogramSmokeTest::spectrogramScaleFollowsTheMeterInThePane() {
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
@@ -4652,7 +4743,7 @@ void SpectrogramSmokeTest::spectrogramScaleFollowsTheMeterInThePane() {
         QVERIFY(!panes.isEmpty());
         for (QQuickItem *pane : panes) {
             QTRY_COMPARE(sceneRect(pane).right(), edge);
-            QTRY_COMPARE(pane->property("scaleEdgeClearance").toDouble(), meter ? 4.0 : 0.0);
+            QTRY_COMPARE(pane->property("scaleTicksShown").toBool(), !meter);
         }
     }
 }
@@ -4892,6 +4983,98 @@ void SpectrogramSmokeTest::spectrogramAtRestDrawsLabelsOnlyWithTheScale() {
     item->setGridEnabled(false);
     QTRY_COMPARE(brightest(grab()), line.red());
     QCOMPARE(litRows(grab(), 100), rest.lines.size());
+}
+
+// A session from nothing that has started but drawn no columns yet, its
+// pane's ground still the indigo of rest (groundAtRest): the lane keeps its
+// rest lines and draws no playhead until the frame its columns turn the
+// floor black (with the session's start the lines went and the white
+// playhead came over the indigo, some 33 ms before the black).
+void SpectrogramSmokeTest::spectrogramOnTheRestGroundKeepsItsRestLinesAndNoPlayhead() {
+    QQuickWindow window;
+    window.resize(400, 200);
+    auto *item = new SpectrogramItem(window.contentItem());
+    item->setSize(QSizeF(400, 200));
+    item->setSampleRateHz(48'000);
+    item->setDisplayMode(1);
+    item->setGridEnabled(false);
+    item->setGroundAtRest(true);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    SpectrogramOverlayLayout rest;
+    QTRY_VERIFY(!(rest = [item]() {
+        QMutexLocker lock(&item->m_stateMutex);
+        return item->m_restGrid;
+    }()).lines.isEmpty());
+    const int row = rest.lines.constFirst().y();
+    const auto grab = [&window]() { return window.grabWindow().convertToFormat(QImage::Format_RGB32); };
+    const QColor floor(SpectrogramColorMap::kFloor);
+    const QColor line(28, 28, 28);
+    // The brightest pixel drawn: the playhead's white, or the rest lines'.
+    const auto brightest = [](const QImage &image) {
+        int value = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                value = std::max(value, image.pixelColor(x, y).red());
+            }
+        }
+        return value;
+    };
+    QTRY_COMPARE(grab().pixelColor(100, row), line);
+
+    // The session starts: ready, with no columns yet.
+    item->feedPrecomputedChunk(QByteArray(), 4'097, 0, 0, 0, 1'000, 48'000, 1'024, false, true, 1, false);
+    QTRY_VERIFY(item->precomputedReady());
+    QVERIFY(!item->columnsShown());
+    for (int frame = 0; frame < 3; ++frame) {
+        item->update();
+        QVERIFY(QTest::qWaitFor([&]() { return true; }, 20));
+        const QImage image = grab();
+        QCOMPARE(image.pixelColor(100, row), line);
+        QCOMPARE(image.pixelColor(100, row + 3), floor);
+        QCOMPARE(brightest(image), line.red());
+    }
+
+    // Off the rest ground, as columns come: the session's own, no rest
+    // lines, and its playhead.
+    item->setGroundAtRest(false);
+    QTRY_COMPARE(grab().pixelColor(100, row), floor);
+    QTRY_VERIFY(brightest(grab()) > 200);
+
+    // With the scale shown, the rest pane is its lines and their labels,
+    // and the session's own frequency and time scales stay off it until its
+    // columns come (they went over the rest pane's labels, doubling them).
+    QQuickWindow scaled;
+    scaled.resize(400, 200);
+    auto *withScale = new SpectrogramItem(scaled.contentItem());
+    withScale->setSize(QSizeF(400, 200));
+    // At the rate a session's empty first chunk leaves the lane at, so that
+    // the rest pane's scale stays where it was.
+    withScale->setSampleRateHz(44'100);
+    withScale->setDisplayMode(1);
+    withScale->setGridEnabled(true);
+    withScale->setGroundAtRest(true);
+    scaled.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&scaled));
+    QTRY_VERIFY([withScale]() {
+        QMutexLocker lock(&withScale->m_stateMutex);
+        return withScale->m_restGrid.valid && !withScale->m_restGrid.images.isEmpty();
+    }());
+    const auto grabScaled = [&scaled]() {
+        return scaled.grabWindow().convertToFormat(QImage::Format_RGB32);
+    };
+    const QImage restPane = grabScaled();
+    withScale->feedPrecomputedChunk(
+        QByteArray(), 4'097, 0, 0, 0, 1'000, 44'100, 1'024, false, true, 1, false);
+    QTRY_VERIFY(withScale->precomputedReady());
+    QVERIFY(!withScale->columnsShown());
+    for (int frame = 0; frame < 3; ++frame) {
+        withScale->update();
+        QVERIFY(QTest::qWaitFor([&]() { return true; }, 20));
+        QCOMPARE(grabScaled(), restPane);
+    }
+    withScale->setGroundAtRest(false);
+    QTRY_VERIFY(grabScaled() != restPane);
 }
 
 // As drawn: in white 11% on the floor, with labels in plotTextSecondary,

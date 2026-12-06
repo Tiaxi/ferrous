@@ -166,14 +166,14 @@ Item {
     // colour, which the stand-in edges, rather than the panel's top, the
     // window's edge, the sidebar's seam or the panel's (an edge all round
     // doubled them, a purple frame inside the flush narrow tile and a 2 px
-    // seam under it): the wide tile's foot alone, and the sides of the
-    // narrow one and the large-font header's that face the lines, with its
-    // foot where the block runs on under it.
+    // seam under it): the wide tile's foot alone, the sides of the narrow
+    // one that face the lines, with its foot where the block runs on under
+    // it, and all four of the large-font header's, inset in the block.
     readonly property var standInEdgeSides: ({
-        top: false,
-        left: false,
-        right: root.coverSize < root.width - 0.5,
-        bottom: root.coverSize < root.layoutHeight - root.seamHeight - 0.5
+        top: root.coverInset > 0,
+        left: root.coverInset > 0,
+        right: root.coverInset + root.coverSize < root.width - 0.5,
+        bottom: root.coverFoot < root.layoutHeight - root.seamHeight - 0.5
     })
     // The cover of the narrow layout: the large-font header's, the one that
     // fills the block beside the narrow lines, or 96 px.
@@ -183,10 +183,11 @@ Item {
     function _roomBeside(side) {
         return root.width - side - 2 * root.textInset
     }
-    // The same beside the large-font header's cover, whose title ends
-    // headerTitleEnd from the panel's right side.
+    // The same beside the large-font header's cover, inset textInset in
+    // the block, whose title ends headerTitleEnd from the panel's right
+    // side.
     function _roomBesideHeader(side) {
-        return root.width - side - root.besideGap - root.headerTitleEnd
+        return root.width - root.textInset - side - root.besideGap - root.headerTitleEnd
     }
 
     readonly property bool hasTrack: root._bridgeHasTrack()
@@ -310,50 +311,55 @@ Item {
     // was still empty), but not all of it: wideRoomShare of the seam's
     // travel at the start, so the band of the cover grows from the first
     // frame too (with all of it, the band held at the row's height for
-    // some 100 ms, a strip, and then swept). The room's share eases out to
+    // some 100 ms, a strip, and then swept), and the lines, which come in
+    // as one group, have room for all of them some 80 ms in (with 0.6 of
+    // it, the details had room only some 117 ms in). The room's share eases out to
     // nothing as it is whole, by wideRoomSpan of the way, so the band's
     // growth takes the seam's over with no jolt.
     // Closing, the cover's foot goes up with the seam from the first frame,
-    // the lines with it, and the room closes on a smooth step, at most
-    // that share of the seam's travel, over wideCloseSpan (closed the
-    // faster at first, as it opens, its empty end, the title gone, trailed
-    // the cover for some 100 ms).
-    readonly property real wideRoomShare: 0.6
+    // the lines with it, in all the room they had, which closes only once
+    // the cover has gone, with the seam, so the lines read as the track's
+    // until "Nothing playing" comes back (closing the room first, the lines
+    // went in the move's first part and a cover alone shrank for some
+    // 180 ms, naming nothing).
+    readonly property real wideRoomShare: 0.85
     readonly property real wideRoomWhole: Math.max(0, root.movedHeight - root.seamHeight - root.coverSize)
     readonly property real wideRoomSpan: root.moveTravel > 0
         ? Math.min(1 - root.moveFrom.presence,
                    2 * Math.max(0, root.wideRoomWhole - root.moveFrom.room)
                        / (root.wideRoomShare * root.moveTravel))
         : 1
-    readonly property real wideCloseSpan: root.moveTravel > 0
-        ? Math.min(root.moveFrom.presence,
-                   1.25 * Math.max(0, root.moveFrom.room) / (root.wideRoomShare * root.moveTravel))
-        : root.moveFrom.presence
     readonly property real wideTextRoom: {
         if (root.presence >= 1)
             return root.wideRoomWhole
-        if (root.moveFrom.closing) {
-            if (root.wideCloseSpan <= 0)
-                return 0
-            const closed = Math.min(1, Math.max(0, root.moveFrom.presence - root.presence) / root.wideCloseSpan)
-            return root.moveFrom.room * (1 - closed * closed * (3 - 2 * closed))
-        }
+        if (root.moveFrom.closing)
+            return Math.min(root.moveFrom.room, Math.max(0, root.moveSeam))
         if (root.wideRoomSpan <= 0)
             return root.wideRoomWhole
         const rest = 1 - Math.min(1, Math.max(0, root.presence - root.moveFrom.presence) / root.wideRoomSpan)
         return root.wideRoomWhole - (root.wideRoomWhole - root.moveFrom.room) * rest * rest
     }
+    // The room under the wide cover of its last line, which the lines come
+    // in as one group from (see _lineLevel): from the fonts alone, so a
+    // track that has no details, or the bridge clearing a line as the move
+    // turns back, does not move it.
+    readonly property real openGroupRoom: wideDetails.roomNeeded
     // Where the seam is as the compact row starts to come back, which
     // every line is gone by, so that no two texts show at once.
     readonly property real rowBackPresence: root.rowGonePresence
-    readonly property real rowBackSeam: root.idleRowHeight + root.moveTravel * root.rowBackPresence
     // The opacity of the line `name`, whose text's foot is `foot` from the
     // panel's top and `placedFoot` once in place, and which under the wide
     // cover needs `room` under the cover, down to its baseline, -1 in the
     // narrow layouts. Opening, it fades in over shortDuration, OutCubic,
-    // from when there is room for it and the compact row has gone: under
-    // the wide cover its capitals never cut by the seam, beside and under
-    // the narrow one the whole line over it, never over the library.
+    // once the compact row has gone: under the wide cover the lines as one
+    // group, from when there is room for the last of them (openGroupRoom),
+    // no capitals cut by the seam (each from when it had
+    // room, the title, the artist and the details came in three beats,
+    // 33 ms apart, and the first Play read as several arrivals); beside and
+    // under the narrow one each from when the whole line is over the seam,
+    // never over the library (in the large-font header the lines under the
+    // cover clear the seam only at the end of the 200 ms move, which the
+    // title beside it would wait for as one group).
     // Closing, it fades
     // out as the seam comes up to its foot: under the wide cover, which the
     // lines go up with, as their room closes to what the line needs. Read
@@ -367,26 +373,25 @@ Item {
             return 0
         const from = root.moveFrom.levels[name] || 0
         if (root.moveFrom.closing) {
-            if (room >= 0) {
-                // Where the room is down to what the line needs: the smooth
-                // step's inverse (wideTextRoom).
-                const roomFrom = root.moveFrom.room
-                const reached = roomFrom > room
-                    ? root.moveFrom.presence - root.wideCloseSpan
-                        * (0.5 - Math.sin(Math.asin(2 * room / roomFrom - 1) / 3))
-                    : root.moveFrom.presence
-                const goneAt = Math.max(reached, root.rowBackPresence)
-                const awayFor = root.moveFrom.presence - goneAt
-                return awayFor > 0 ? from * Math.min(1, Math.max(0, root.presence - goneAt) / awayFor) : 0
-            }
-            const gone = Math.max(foot, root.rowBackSeam)
-            const away = root.idleRowHeight + root.moveTravel * root.moveFrom.presence - gone
-            return away > 0 ? from * Math.min(1, Math.max(0, root.moveSeam - gone) / away) : 0
+            // Gone as the seam comes up to the foot of the line, or under
+            // the wide cover, whose room closes with the seam once the
+            // cover has gone, to the last line's baseline, and never
+            // before the compact row starts back: whole until then, going
+            // out over the shortDuration before it, the opening's fade
+            // backwards.
+            const reach = room >= 0 ? root.openGroupRoom + wideDetailsProbe.baselineOffset : foot
+            const goneAt = Math.max(root.rowBackPresence, root.moveTravel > 0
+                ? (reach - root.idleRowHeight) / root.moveTravel : 0)
+            const goneTime = root._moveTime(goneAt) * root.moveDuration
+            const time = Math.min(Kirigami.Units.shortDuration,
+                                  root._moveTime(root.moveFrom.presence) * root.moveDuration - goneTime)
+            return time > 0 ? from * root._eased((root.moveElapsed - goneTime) / time) : 0
         }
         let start = 0
         if (room >= 0) {
             const opening = root.wideRoomWhole - root.moveFrom.room
-            const share = opening > 0 ? Math.min(1, Math.max(0, room - root.moveFrom.room) / opening) : 0
+            const share = opening > 0
+                ? Math.min(1, Math.max(0, root.openGroupRoom - root.moveFrom.room) / opening) : 0
             start = Math.max(root.moveFrom.presence + root.wideRoomSpan * (1 - Math.sqrt(1 - share)),
                              root.rowGonePresence)
         } else {
@@ -471,6 +476,14 @@ Item {
     // sidebar's width in the wide layout, and in the narrow one
     // narrowLayoutCoverSize, whether the track has a cover or its stand-in.
     readonly property real coverSize: root.wideRoom ? root.width : root.narrowLayoutCoverSize
+    // How far in the cover's square is from the panel's top and left side:
+    // the panel's inset in the large-font header, where the lines all start
+    // at it (flush with the corner, the 96 px cover stood out of the block
+    // whose every line was 12 px in); nothing in the other layouts, whose
+    // cover fills the block's height or its width.
+    readonly property real coverInset: root.largeHeader ? root.textInset : 0
+    // Where the cover's square ends, from the panel's top.
+    readonly property real coverFoot: root.coverInset + root.coverSize
     // How far the playing track's layout has grown from the compact row:
     // 0 with nothing loaded, 1 with a track, between while it grows or
     // shrinks. The cover's place, the panel's height and, by the move's
@@ -733,9 +746,10 @@ Item {
         details: root.untagged ? root.fileFactsText : root.shownDetailsText,
         artist: root._folderLine(root.artistText),
         // A file's facts in the album's row, which it has nothing for, right
-        // under its folder in the artist's, so the large-font header keeps
-        // its spare row at its foot, and the lines of a tagged track and an
-        // untagged file are in the same rows.
+        // under its folder in the artist's, so the lines of a tagged track
+        // and an untagged file are in the same rows (under the large-font
+        // header, where it keeps a row for the details, the two are half a
+        // row down, see _lineShift).
         narrowAlbum: root.fileFactsText.length > 0 ? root.factsMark + root.fileFactsText : root.narrowAlbumText,
         narrowDetails: root.untagged ? "" : root.shownNarrowDetailsText
     })
@@ -902,9 +916,24 @@ Item {
     // in order, the first at 0). A part runs from the middle of the gap
     // after the first `at` characters of `text` (from the line's start for
     // 0) to where the next one starts. A part at 0 draws nothing. Where the
-    // line stays still, the playing track's text draws instead.
-    function _layer(text, parts) {
-        return { text: text, parts: parts }
+    // line stays still, the playing track's text draws instead. It goes out
+    // as far down its row as it showed (`shift`, see _lineShift).
+    function _layer(text, parts, shift) {
+        return { text: text, parts: parts, shift: shift }
+    }
+
+    // How far down its row the line of `key` shows a track's `lines`: under
+    // the large-font header, where the block keeps a row for the details
+    // (headerDetails), the artist's and the album's lines of a track that
+    // has no details, as a file without tags, are half a row down, so the
+    // two are in the middle of the three rows rather than over an empty one
+    // (some 60 px of the 1600 by 1000 window's card were empty under a
+    // file's folder and facts). The block keeps its height; in a fade a
+    // line that goes from one place to the other fades out where it showed
+    // as the next comes in at its own, so nothing slides.
+    function _lineShift(key, lines) {
+        return (key === "artist" || key === "narrowAlbum") && root.largeHeader && root.headerDetails
+            && (lines.narrowDetails || "").length === 0 ? Math.round(root.headerDetailsRoom / 2) : 0
     }
 
     // The line before of `key` as it fades out, or null.
@@ -1178,21 +1207,28 @@ Item {
     // again from nothing.
     // `newTrack`: the fade is another track's, whose lines are still the
     // track before's.
-    function _nextLine(key, before, after, track, newTrack) {
-        const changes = before !== after
+    // A line that shows somewhere else in its row (`shiftBefore` to
+    // `shiftAfter`) changes even with the same text, and none of it stays
+    // still; the playing track's own too, which goes out where it was as
+    // far as it had come in, and comes in again at its place (late details
+    // in a fade moved it half a row as it came in).
+    function _nextLine(key, before, after, track, newTrack, shiftBefore, shiftAfter) {
+        const moves = shiftBefore !== shiftAfter
+        const changes = before !== after || moves
         const line = root._shownLine(key)
         if (line === null) {
             if (!track || !changes)
                 return null
             const whole = [[0, Math.max(before.length, after.length)]]
-            return root._fadingLine(root._keptStill(key, whole, before, after),
-                                    [root._layer(before, [{ at: 0, from: 1 }])], 1, true)
+            return root._fadingLine(moves ? [] : root._keptStill(key, whole, before, after),
+                                    [root._layer(before, [{ at: 0, from: 1 }], shiftBefore)], 1, true)
         }
         const level = root._lineOutLevel(line)
-        const still = root._keptStill(key, line.still, before, after)
+        const still = moves ? [] : root._keptStill(key, line.still, before, after)
         const givenUp = root._givenUp(line.still, still, before)
         let layers = line.layers
-            .map(layer => root._layer(layer.text, layer.parts.map(part => ({ at: part.at, from: part.from * level }))))
+            .map(layer => root._layer(layer.text, layer.parts.map(part => ({ at: part.at, from: part.from * level })),
+                                      layer.shift))
             .filter(layer => root._layerFrom(layer) > 0)
         const own = !newTrack && line.own
         let incomingFrom = root._incomingLineRest(key)
@@ -1200,15 +1236,15 @@ Item {
         // the playing track's text there must come in from nothing, not
         // from where the rest of it has come in to.
         const givesUp = givenUp.length > 0 && (incomingFrom < 1 || layers.length === 0)
-        if (changes && (!own || givesUp) && layers.length < root.maxOutgoingLayers) {
-            layers.push(root._layer(before, [{ at: 0, from: 1 - incomingFrom }]))
+        if (changes && (!own || givesUp || moves) && layers.length < root.maxOutgoingLayers) {
+            layers.push(root._layer(before, [{ at: 0, from: 1 - incomingFrom }], shiftBefore))
             incomingFrom = 1
         }
         // Every layer had what was still in common with the playing track's
         // text: the newest draws it, the others nothing there.
         layers = layers.map((layer, index) => root._layer(layer.text, root._mergedParts(givenUp.reduce(
             (parts, span) => root._withFrom(parts, span[0], span[1], index === layers.length - 1 ? 1 : 0),
-            layer.parts))))
+            layer.parts)), layer.shift))
             .filter(layer => root._layerFrom(layer) > 0)
         // A line with nothing before it left to go out may still be coming
         // in: it goes on from where it is.
@@ -1310,15 +1346,17 @@ Item {
     // Whether a line changed from `was` to `next` that does not change in
     // place: one that does not fade, one that fades but shows the track
     // before's text, or one that no longer has all that stayed still of it
-    // in place.
+    // in place, as one that shows somewhere else in its row.
     function _linesJoin(was, next) {
         for (const key in next.lines) {
-            if (was.lines[key] === next.lines[key])
+            const moves = root._lineShift(key, was.lines) !== root._lineShift(key, next.lines)
+            if (was.lines[key] === next.lines[key] && !moves)
                 continue
             const line = root._shownLine(key)
-            if (line === null || !line.own)
+            if (line === null || !line.own || moves)
                 return true
-            if (!root._sameRuns(root._keptStill(key, line.still, was.lines[key], next.lines[key]), line.still))
+            const still = root._keptStill(key, line.still, was.lines[key], next.lines[key])
+            if (!root._sameRuns(still, line.still))
                 return true
         }
         return false
@@ -1333,7 +1371,8 @@ Item {
     function handOver(was, next, track, newTrack) {
         const lines = {}
         for (const key in next.lines) {
-            const line = root._nextLine(key, was.lines[key], next.lines[key], track, newTrack)
+            const line = root._nextLine(key, was.lines[key], next.lines[key], track, newTrack,
+                                        root._lineShift(key, was.lines), root._lineShift(key, next.lines))
             if (line !== null)
                 lines[key] = line
         }
@@ -1405,7 +1444,7 @@ Item {
     // The top of the lines beside the narrow cover; beside the large-font
     // header's cover, at its top (besideTextTop).
     readonly property int narrowTextTop: 10
-    readonly property int besideTextTop: root.largeHeader ? 0
+    readonly property int besideTextTop: root.largeHeader ? root.textInset
         : root.narrowBeside ? root.centredTextTop : root.narrowTextTop
     // The top of the lines beside a cover that fills the block, one for
     // every track, from the room they keep (narrowReservedHeight): a
@@ -1425,7 +1464,7 @@ Item {
     // place, and while the track's layout grows from the compact
     // row, or shrinks into it, never above the row's foot, so the lines do
     // not show where the row's text does.
-    readonly property real footTop: Math.max(coverArea.height,
+    readonly property real footTop: Math.max(coverArea.y + coverArea.height,
         Math.round(root.lineShift * root.idleRowHeight))
     // The least width of the lines beside the narrow cover: about 12
     // characters of the font.
@@ -1450,10 +1489,9 @@ Item {
     // (at 24 pt the narrow sidebar stood a 96 px cover alone on a row,
     // some 264 px of it empty beside it, and the compact one cut the artist
     // off beside a 152 px cover). The cover, as high as two lines of the
-    // title (headerCoverSize), in the panel's corner, flush with the
-    // window's edge and the panel's top as in the other layouts (inset
-    // 12 px at 24 pt alone, it was a second treatment of one cover, and
-    // 12 px more of the sidebar's height); beside it, besideGap after it,
+    // title (headerCoverSize), the panel's inset in from its corner
+    // (coverInset), as every line of the block is (flush with the corner,
+    // the 96 px cover stood out of the block); beside it, besideGap after it,
     // the panel's inset (8 px read cramped against the cover at 24 pt,
     // tighter than every other gap in the block), the title, to
     // headerTitleEnd from the panel's right side, so it keeps the room it
@@ -1493,7 +1531,7 @@ Item {
     readonly property real footLineWidth: Math.max(0, root.width - 2 * root.textInset)
     // The header with the artist's and the album's rows, and the room a
     // row of details takes under them.
-    readonly property real headerLinesHeight: root.headerCoverSize + root.footGap
+    readonly property real headerLinesHeight: root.textInset + root.headerCoverSize + root.footGap
         + 2 * narrowLineProbe.implicitHeight + root.stackedLineGap
     readonly property real headerDetailsRoom: narrowLineProbe.implicitHeight + root.stackedLineGap
     // Whether the header has its row of details: where the sidebar, as high
@@ -1894,7 +1932,7 @@ Item {
         // panel's top; and so how much of it shows as the panel grows or
         // shrinks (_lineLevel).
         property real roomNeeded: -1
-        readonly property real footInColumn: line.y
+        readonly property real footInColumn: line.y + line.textShift
             + stillText.y + stillText.height + stillText.tailLineHeight
         readonly property real foot: (line.parent ? line.parent.y : 0) + line.footInColumn
         readonly property real placedFoot: root.narrowColumnTop + line.footInColumn
@@ -1920,6 +1958,13 @@ Item {
         // Whether the line keeps its row when a track has no text for it,
         // as under the wide cover; otherwise it then takes no room.
         property bool keepsRow: false
+        // How far down its row the playing track's text shows (see
+        // _lineShift): the whole line goes down, and the lines before it
+        // that fade out stay where they showed.
+        property real textShift: 0
+        transform: Translate {
+            y: line.textShift
+        }
         // Whether the line keeps the album's year whole after the album
         // (see LineText).
         property bool keepsTail: false
@@ -2137,6 +2182,7 @@ Item {
                 readonly property string text: lineBefore.modelData.text
 
                 objectName: "nowPlayingOutgoing" + line.name + "Layer"
+                y: (lineBefore.modelData.shift || 0) - line.textShift
                 width: line.width
                 height: line.height
 
@@ -2205,17 +2251,20 @@ Item {
     // leaves but that room, and in the narrow ones what it showed, until
     // the seam comes up to its foot, which then goes with it, so no band of
     // nothing trails the cover.
+    // As far down from the panel's top as the place's foot is, so with the
+    // large-font header's cover, inset, the band shows from its top down
+    // to there.
     readonly property real coverBand: {
         if (root.presence >= 1)
-            return root.coverSize
+            return root.coverFoot
         const from = root.moveFrom
-        const band = from.band >= 0 ? Math.min(root.coverSize, from.band)
-                                    : Math.min(root.coverSize, root.idleRowHeight)
+        const band = from.band >= 0 ? Math.min(root.coverFoot, from.band)
+                                    : Math.min(root.coverFoot, root.idleRowHeight)
         if (from.closing)
             return Math.min(band, Math.max(0, root.moveSeam - (root.wideRoom ? root.wideTextRoom : 0)))
         if (!root.wideRoom)
-            return band + (root.coverSize - band) * root.openProgress
-        return Math.min(root.coverSize, Math.max(band, root.moveSeam - root.wideTextRoom))
+            return band + (root.coverFoot - band) * root.openProgress
+        return Math.min(root.coverFoot, Math.max(band, root.moveSeam - root.wideTextRoom))
     }
     // The cover's place: the square, or, while the track's layout grows
     // from the compact row or shrinks back into it, a band of it from the
@@ -2226,10 +2275,10 @@ Item {
     Item {
         id: coverArea
         objectName: "nowPlayingCoverArea"
-        x: 0
-        y: 0
+        x: root.coverInset
+        y: root.coverInset
         width: root.coverSize
-        height: root._whileGrowing(root.coverBand)
+        height: Math.max(0, root._whileGrowing(root.coverBand) - root.coverInset)
         visible: root.presence > 0 && root.coverSize > 0
         clip: coverArea.height < root.coverSize
 
@@ -2408,7 +2457,7 @@ Item {
             // Beside the cover or under it; in the large-font header, the
             // title beside it and the rest under it.
             x: root.narrowStacked ? root.textInset
-                : root.narrowLayoutCoverSize + root.titleGapBeside
+                : root.coverInset + root.narrowLayoutCoverSize + root.titleGapBeside
             // Under the cover's place, with which it moves while that grows;
             // beside it, from under the compact row up into place, so its
             // text does not show where the row's does.
@@ -2479,6 +2528,7 @@ Item {
                 x: root.largeHeader ? root.textInset - narrowColumn.x : 0
                 width: root.largeHeader ? root.footLineWidth : narrowColumn.width
                 keepsRow: root.largeHeader
+                textShift: root._lineShift("artist", root.shownLines)
             }
             FadingLine {
                 id: narrowAlbum
@@ -2508,6 +2558,7 @@ Item {
                 x: root.largeHeader ? root.textInset - narrowColumn.x : 0
                 width: root.largeHeader ? root.footLineWidth : narrowColumn.width
                 keepsRow: root.largeHeader
+                textShift: root._lineShift("narrowAlbum", root.shownLines)
 
                 HoverHandler {
                     id: albumHover

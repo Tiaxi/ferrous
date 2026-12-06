@@ -1666,7 +1666,8 @@ constexpr double kRestLineLabelGap = 6.0;
 constexpr double kFrequencyScaleTickLength = 4.0;
 
 // The logical pixels from the scale's edge to a frequency label's end: its
-// tick, at the edge, and 4 px between the tick and the label.
+// tick, at the edge, and 4 px between the tick and the label; beside the
+// level meter, without the tick, 8 px from the meter's seam.
 constexpr int kFrequencyScaleLabelGap = 8;
 
 // The logical size of a scale label of `text` at `textScale`, with its
@@ -3485,25 +3486,21 @@ void SpectrogramItem::setRestTopClearance(double value) {
     update();
 }
 
-double SpectrogramItem::scaleEdgeClearance() const {
+bool SpectrogramItem::scaleTicksShown() const {
     QMutexLocker lock(&m_stateMutex);
-    return m_scaleEdgeClearance;
+    return m_scaleTicksShown;
 }
 
-void SpectrogramItem::setScaleEdgeClearance(double value) {
-    const int clearance = std::isfinite(value) ? std::max(0, static_cast<int>(std::lround(value))) : 0;
+void SpectrogramItem::setScaleTicksShown(bool shown) {
     {
         QMutexLocker lock(&m_stateMutex);
-        if (m_scaleEdgeClearance == clearance) {
+        if (m_scaleTicksShown == shown) {
             return;
         }
-        m_scaleEdgeClearance = clearance;
-        // The scale's ticks and labels move, and the crosshair's readout
-        // keeps clear of them.
+        m_scaleTicksShown = shown;
         m_freqGridDirty = true;
-        m_crosshairDirty = true;
     }
-    emit scaleEdgeClearanceChanged();
+    emit scaleTicksShownChanged();
     update();
 }
 
@@ -3762,6 +3759,20 @@ void SpectrogramItem::setPlayheadVisible(bool value) {
     // the canvas under the playhead keeps.
     m_playheadVisible = value;
     emit playheadVisibleChanged();
+    update();
+}
+
+bool SpectrogramItem::groundAtRest() const {
+    return m_groundAtRest;
+}
+
+void SpectrogramItem::setGroundAtRest(bool value) {
+    if (m_groundAtRest == value) {
+        return;
+    }
+    // Read while the scene graph synchronizes, with the GUI thread blocked.
+    m_groundAtRest = value;
+    emit groundAtRestChanged();
     update();
 }
 
@@ -6830,8 +6841,10 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
             }
 
             // Frequency grid — only depends on static parameters.
-            // Never laid out again during normal playback.
-            if (m_gridEnabled && m_binsPerColumn > 1) {
+            // Never laid out again during normal playback. On the rest
+            // ground the rest pane shows the scale, faintly, and neither
+            // the frequency nor the time scale goes over it.
+            if (m_gridEnabled && m_binsPerColumn > 1 && !m_groundAtRest) {
                 const bool freqStale = m_freqGridDirty
                     || !m_freqGrid.valid
                     || m_freqGrid.size != QSize(cw, ch)
@@ -6851,7 +6864,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
             // with it, on the preview's mapping: left out until the zoom's
             // data came, it blinked out at every wheel notch and on Reset
             // Zoom (H21).
-            if (m_gridEnabled && m_showTimeLabels && m_binsPerColumn > 1) {
+            if (m_gridEnabled && m_showTimeLabels && m_binsPerColumn > 1 && !m_groundAtRest) {
                 const int timeGridPadding = devicePixels(400.0, scale);
                 const bool onPreview = zoomPreviewShown && m_zoomPreviewPixelsPerSecond > 0.0;
                 // The preview's mapping, as clicks and the crosshair read it.
@@ -6947,7 +6960,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                 // as the hover line, and the landing didn't show. Within a
                 // pixel of it the vertical line gives way; the time stays.
                 placeOverlay(m_crosshair, 0, crosshairFrame, QRectF(),
-                    showPlayhead && m_playheadVisible
+                    showPlayhead && m_playheadVisible && !m_groundAtRest
                         ? playheadRect.left() : std::numeric_limits<double>::quiet_NaN());
             }
         } else if (!m_columns.empty() && m_binsPerColumn > 0) {
@@ -6977,8 +6990,11 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
 
         // At rest, without columns to show (before any audio, with nothing
         // playing, or waiting for a session's first columns), the lane keeps
-        // its floor and, while the scale shows, shows it faintly.
-        if (!usePrecomputed && !hasCanvas) {
+        // its floor and, while the scale shows, shows it faintly; on the rest
+        // ground too while a session from nothing waits for its first
+        // columns (with the session's start the lines went and the
+        // playhead came, some 33 ms over the indigo before its black).
+        if (!hasCanvas && (!usePrecomputed || m_groundAtRest)) {
             updateRestGridOverlayLocked(cw, ch);
             placeOverlay(m_restGrid, 0, restGridFrame);
         }
@@ -7168,7 +7184,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
             node->tileFragments[i], nullptr, QRectF(), QRect(), canvasPlaceholder));
     }
 
-    if (showPlayhead && m_playheadVisible) {
+    if (showPlayhead && m_playheadVisible && !m_groundAtRest) {
         // The casing: a line as wide as the core on each side of it, within
         // the item.
         const double casingLeft = std::max(0.0, playheadRect.left() - playheadRect.width());
@@ -8289,19 +8305,17 @@ void SpectrogramItem::updateFreqGridOverlayLocked(int width, int height) {
     m_freqGrid.valid = true;
 
     // The frequency scale, inside the plot on its right: for each label a
-    // 4 px tick on the label's outer side, and the label
-    // kFrequencyScaleLabelGap before the tick's end, centred on its tick:
-    // "15 kHz -|". The ticks end flush at the plot's edge; beside the level
-    // meter they end scaleEdgeClearance short of it, the labels moving
-    // with them (ticks 3 px from the meter's seam still read with its
-    // marks as one cluster of white ticks, H29; a tick on the label's plot
-    // side read as a minus sign, "- 15 kHz"). Ticks on the canvas's device
-    // rows; labels laid out in logical pixels.
+    // 4 px tick on the label's outer side, flush at the plot's edge, and the
+    // label kFrequencyScaleLabelGap before the edge, centred on its tick:
+    // "15 kHz -|" (a tick on the label's plot side read as a minus sign,
+    // "- 15 kHz"). Beside the level meter the labels have no ticks, so the
+    // meter's reference ticks are the one ladder at the edge (the kHz
+    // ticks, 4 to 16 px clear of its seam, still read with its marks as one
+    // ladder, H29). Ticks on the canvas's device rows; labels laid out in
+    // logical pixels.
     const double scale = m_canvasScale;
     const int lineWidth = deviceLineWidth(scale);
     const int tickWidth = devicePixels(kFrequencyScaleTickLength, scale);
-    const int tickEnd = std::max(
-        0, width - (m_scaleEdgeClearance > 0 ? devicePixels(m_scaleEdgeClearance, scale) : 0));
     const int labelGap = frequencyScaleLabelGapLocked();
     // Each tick cased in the labels' outline, so it reads over hot data as
     // they do (bare, it vanished into a bright broadband field, H29).
@@ -8331,8 +8345,10 @@ void SpectrogramItem::updateFreqGridOverlayLocked(int width, int height) {
     }
     for (const FrequencyScaleTick &tick : std::as_const(ticks)) {
         m_freqScaleWidth = std::max(m_freqScaleWidth, labelGap + static_cast<int>(tick.labelRect.width()));
-        m_freqGrid.lines.push_back(
-            QRect(std::max(0, tickEnd - tickWidth), tick.pixelY, std::min(tickWidth, tickEnd), lineWidth));
+        if (m_scaleTicksShown) {
+            m_freqGrid.lines.push_back(
+                QRect(std::max(0, width - tickWidth), tick.pixelY, std::min(tickWidth, width), lineWidth));
+        }
         m_freqGrid.images.push_back(
             {SpectrogramOverlayImage::ScaleLabel, tick.label, 0, tick.labelRect, QString()});
     }
@@ -8363,7 +8379,7 @@ int SpectrogramItem::frequencyScaleShortLaneTopClearanceLocked() const {
 }
 
 int SpectrogramItem::frequencyScaleLabelGapLocked() const {
-    return kFrequencyScaleLabelGap + m_scaleEdgeClearance;
+    return kFrequencyScaleLabelGap;
 }
 
 void SpectrogramItem::updateRestGridOverlayLocked(int width, int height) {

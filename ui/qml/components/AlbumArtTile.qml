@@ -83,8 +83,9 @@ Rectangle {
     // How far in from the tile's left side the mark's ink starts: the
     // inset of the lines under the wide tile (`standInInset`, which the
     // now-playing panel passes), so the traces start on the text's left
-    // axis and span the tile to its right side; on a small tile a twelfth
-    // of its side, 8 px of 96, where 12 px would be an eighth of it.
+    // axis, and end as far in from the tile's right side; on a small tile
+    // a twelfth of its side, 8 px of 96, where 12 px would be an eighth of
+    // it.
     property real standInInset: 12
     readonly property real standInMarkInset: Math.min(root.standInInset, root.layoutSize / 12)
     // The veil the pointer lays on the tile, and the keyboard focus ring.
@@ -165,19 +166,14 @@ Rectangle {
     // rising 1 : 2 : 3 : 4 from a common start at the lower left, or in a
     // small tile the glide and its 2nd and 3rd harmonics, as the icon's 32
     // to 64 px drawings have them (the glide and 3rd harmonic alone read as
-    // two hairlines). They start at the tile's left, standInMarkInset in,
-    // on round caps, as the icon's do near its tile's left edge, and, as in
-    // the icon, run out to the tile's right edge, cut flush there: a crop
-    // of a spectrogram, not a chart's series ending in round caps, nor
-    // ending in the tile's free air, as at three quarters of its width.
-    // So the mark spans the tile and sits balanced in it (from a quarter of
-    // the way in, 86 px of the 360 px tile, with the right end on the edge,
-    // the tile's left quarter stood empty and the mark hung to the right,
-    // its box centred at 62 % of the width). All four
-    // leave by that edge on the wide tile, the 4th some 8 % down, and the
-    // group about centred in its height (with the 4th out through the top
-    // and the others out on the right, at 360 px the crop read as an
-    // accident).
+    // two hairlines). Drawn whole, an emblem in the tile: they start at the
+    // tile's left, standInMarkInset in, on round caps, and end as far in
+    // from its right, on round caps too, the group centred in the tile's
+    // height. (Run out to the right edge and cut flush there, as the icon's
+    // run out to its tile's, the ink started on the left and left by the
+    // right, and at 1:1 the 360 px tile read as a crop of a chart of rising
+    // curves; from a quarter of the way in, 86 px of 360, the tile's left
+    // quarter stood empty and the mark hung to the right.)
     // Drawn as shapes, so their strokes keep the width set for the tile's
     // size (standInStroke) as the curves scale to it. Assistive technology
     // hears "No album art" from the keyboard stop over it.
@@ -192,82 +188,57 @@ Rectangle {
 
     component StandInMark: Item {
 
-        // Under the mark, which runs out to the right side and exits the
-        // tile clean there (over it, the edge capped the traces' ends).
-        Item {
-            objectName: "albumArtStandInEdge"
-            anchors.fill: parent
-            visible: root.standInEdgeColor.a > 0
-
-            EdgeSide {
-                side: "top"
-                width: parent.width
-                height: 1
-            }
-            EdgeSide {
-                side: "bottom"
-                y: parent.height - 1
-                width: parent.width
-                height: 1
-            }
-            EdgeSide {
-                side: "left"
-                width: 1
-                height: parent.height
-            }
-            EdgeSide {
-                side: "right"
-                x: parent.width - 1
-                width: 1
-                height: parent.height
-            }
-        }
-
         Shape {
             id: mark
             objectName: "albumArtStandInMark"
             // The paths' own box, the whole tile, 1000 units a side: the
-            // icon's 64-unit drawing at 18.4 units to the icon's one, drawn
-            // from a start 240 units in, the ink of its lower three traces 20 units
-            // over the tile's middle, the small mark's three too, the 4th
-            // harmonic above them, a true one, as in the icon: as far above the
-            // 3rd as the 3rd is above the 2nd at every point, flattening as
-            // they do (at 16 units it rose 1.25 times its share and bent up
-            // at its end). The wide tile draws the four a tenth flatter and
-            // lower (placed), so that the 4th too reaches the right edge
-            // inside the tile. The paths run on past the tile's right side,
-            // and the clip cuts them there. The drawing's x, from its start
-            // (drawnStart) to its end past the tile (drawnEnd), is spread
-            // from `start` to that end, so the traces keep their heights,
-            // each other's multiples at every x, and their right ends, and
-            // rise that much more gently.
+            // icon's 64-unit drawing at 18.4 units to the icon's one, the 4th
+            // harmonic above the others, a true one, as in the icon: as far
+            // above the 3rd as the 3rd is above the 2nd at every point,
+            // flattening as they do (at 16 units it rose 1.25 times its share
+            // and bent up at its end). The drawing's x, from its start
+            // (drawnStart) to its end (drawnEnd), is spread from `start` to
+            // `end`, and its heights scaled by `rise` and moved down by
+            // `lift`, so the traces stay each other's multiples at every x.
             readonly property size box: Qt.size(1000, 1000)
             readonly property real drawnStart: 240.35
             readonly property real drawnEnd: 1030
             // Where the paths start, in the box's units: the glide's round
-            // cap, the widest, standInMarkInset in from the tile's left.
+            // cap, the widest, standInMarkInset in from the tile's left; and
+            // where they end, its cap as far in from the right.
             readonly property real start: mark.width > 0
                 ? (root.standInMarkInset + mark.glideStroke / 2) * mark.box.width / mark.width
                 : mark.drawnStart
+            readonly property real end: mark.box.width - mark.start
             // The stroke the harmonics taper from.
             readonly property real baseStroke: root.standInCompact ? 4 : root.standInStroke
             readonly property real glideStroke: mark.baseStroke * 1.3
             readonly property real harmonicStroke: root.standInCompact ? 3.5 : root.standInStroke * 0.875
             readonly property real highHarmonicStroke: root.standInCompact ? 3 : root.standInStroke * 0.75
             readonly property real fourthHarmonicStroke: mark.baseStroke * 0.645
-            // The small tile's paths are the drawing's; the wide one's its
-            // points at `rise` of their height, `lift` units down, so the
-            // curves stay each other's multiples.
-            readonly property real rise: root.standInCompact ? 1 : 0.9
-            readonly property real lift: root.standInCompact ? 0 : 146
+            // The fan's angle: the slope the traces had run out to the
+            // drawing's end past the tile's right side, the wide mark's a
+            // tenth flatter than the drawing's (`fanRise`), kept as they end
+            // inside it, so `rise` is that much less as they are shorter.
+            readonly property real fanRise: root.standInCompact ? 1 : 0.9
+            readonly property real rise: mark.fanRise * (mark.end - mark.start)
+                / Math.max(1, mark.drawnEnd - mark.start)
+            // The drawing's highest point, the end of its top trace (the 4th
+            // harmonic, or on the small mark the 3rd), and its lowest, the
+            // glide's start; `lift` centres their ink, with the strokes'
+            // halves, in the tile's height.
+            readonly property real drawnTop: root.standInCompact ? 159.98 : -84.41
+            readonly property real drawnBottom: 791.76
+            readonly property real topStroke: root.standInCompact ? mark.highHarmonicStroke : mark.fourthHarmonicStroke
+            readonly property real lift: mark.box.height / 2 - mark.rise * (mark.drawnTop + mark.drawnBottom) / 2
+                - (mark.height > 0 ? (mark.glideStroke - mark.topStroke) / 4 * mark.box.height / mark.height : 0)
             function placed(path) {
-                const spread = (mark.drawnEnd - mark.start) / (mark.drawnEnd - mark.drawnStart)
+                const spread = (mark.end - mark.start) / (mark.drawnEnd - mark.drawnStart)
                 return path.replace(/(-?[0-9.]+) (-?[0-9.]+)/g, (point, x, y) =>
                     (mark.start + (Number(x) - mark.drawnStart) * spread).toFixed(2)
                     + " " + (mark.lift + mark.rise * Number(y)).toFixed(2))
             }
             anchors.fill: parent
-            clip: true
             preferredRendererType: Shape.CurveRenderer
             antialiasing: true
             Accessible.ignored: true
@@ -318,6 +289,38 @@ Rectangle {
                 PathSvg {
                     path: mark.placed("M240.35 791.76 C245.70 789.37 251.05 787.08 256.39 784.87 C264.41 781.55 272.43 778.42 280.45 775.43 C293.82 770.46 307.18 765.90 320.55 761.63 C339.26 755.66 357.97 750.28 376.68 745.31 C400.74 738.91 424.80 733.19 448.86 727.92 C480.93 720.90 513.01 714.69 545.09 709.00 C582.51 702.37 619.94 696.46 657.36 691.04 C705.48 684.06 753.59 677.88 801.71 672.23 C855.17 665.95 908.63 660.31 962.10 655.12 C984.73 652.92 1007.37 650.81 1030.00 648.76")
                 }
+            }
+        }
+
+        // Over the mark, so that no stroke ever paints over the tile's
+        // edge (under it, at 96 px the traces' ends cut the right side
+        // into stubs).
+        Item {
+            objectName: "albumArtStandInEdge"
+            anchors.fill: parent
+            visible: root.standInEdgeColor.a > 0
+
+            EdgeSide {
+                side: "top"
+                width: parent.width
+                height: 1
+            }
+            EdgeSide {
+                side: "bottom"
+                y: parent.height - 1
+                width: parent.width
+                height: 1
+            }
+            EdgeSide {
+                side: "left"
+                width: 1
+                height: parent.height
+            }
+            EdgeSide {
+                side: "right"
+                x: parent.width - 1
+                width: 1
+                height: parent.height
             }
         }
     }
