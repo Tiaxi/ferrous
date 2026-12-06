@@ -408,9 +408,9 @@ class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client
     // in rolling mode and up to the view's end or the track's in centered
     // mode. False again until a new session's columns fill it.
     Q_PROPERTY(bool viewFilled READ viewFilled NOTIFY viewFilledChanged)
-    // Whether the last frame laid out drew no canvas of another size or
-    // zoom: false from a resize until a frame shows the canvas rasterized
-    // for the new one (until then the one before stays on screen, stretched
+    // Whether the frames from now on draw no canvas of another size or
+    // zoom: false from a resize until the canvas rasterized for the new one
+    // replaces the one before (until then that stays on screen, stretched
     // to nothing, where it was). A viewer that opens reveals the lane only
     // then, so its first frame is never the pane's canvas.
     Q_PROPERTY(bool canvasCurrent READ canvasCurrent NOTIFY canvasCurrentChanged)
@@ -1089,6 +1089,10 @@ private:
     // Whether the canvas is the view's, with a rasterization pending or not.
     bool canvasIsViewLocked(bool rasterPending, int width, int height, bool rollingMode,
         double canvasZoom, double columnsPerSecond) const;
+    // Whether the next frame draws the canvas as the view's and asks for no
+    // other: canvasIsViewLocked, and no rasterization from canvasStepLocked,
+    // for the view as the frame reckons it.
+    bool nextFrameShowsCanvasAsViewLocked();
     // How a frame shows its canvas, drawn at `canvasDrawX`: as the zoom's
     // preview (`zoomPreviewShown`), aligned to a view it is not of, or at
     // the frame's scale; not active if as it is.
@@ -1904,8 +1908,9 @@ private:
     // Whether the lane has shown its whole view since its columns came:
     // set as the render thread lays a frame out, cleared with the columns.
     bool m_viewFilled{false};
-    // See canvasCurrent: cleared on the GUI thread as the item resizes,
-    // set as the render thread lays a frame out.
+    // See canvasCurrent: cleared on the GUI thread as the item resizes, set
+    // there as the canvas of the view replaces the one before, and as the
+    // render thread lays a frame out.
     bool m_canvasCurrent{true};
     int m_freqGridCachedSampleRateHz{0};
     int m_freqGridCachedBinsPerColumn{0};

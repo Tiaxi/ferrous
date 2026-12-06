@@ -60,6 +60,8 @@ private slots:
     void spectrogramCenteredViewShowsTheWholeTrackAtNinetyPercentOfTheDecodedColumns();
     void spectrogramSeekFreezeEndsWithTheSession();
     void spectrogramFrozenCanvasCountsAsCurrent();
+    void spectrogramCanvasCountsAsCurrentOnceItReplacesTheOldOne_data();
+    void spectrogramCanvasCountsAsCurrentOnceItReplacesTheOldOne();
     void spectrogramCenteredFinalizeChunkIgnoredForStaleToken();
     void spectrogramCenteredClampsRightEdgeToMaxColNearEof();
     void spectrogramCenteredEofDetachmentDisablesSubpixelScrolling();
@@ -1894,6 +1896,91 @@ void SpectrogramPlaybackSmokeTest::spectrogramFrozenCanvasCountsAsCurrent() {
     node.reset(paintSettled(item, node.release()));
     QVERIFY(item.m_zoomFillActive);
     QVERIFY(item.canvasCurrent());
+}
+
+// Resized, as when the viewer opens, the lane's canvas is current as soon as
+// the one rasterized for the new size replaces the old one, which no frame
+// draws from then on: told only as the next frame laid it out, the viewer,
+// which comes in over a current canvas, started its fade a frame after the
+// canvas showed. A canvas of a size the lane no longer has is never current,
+// nor one the next frame rasterizes again (the lane resized away and back
+// while it was on its way).
+void SpectrogramPlaybackSmokeTest::spectrogramCanvasCountsAsCurrentOnceItReplacesTheOldOne_data() {
+    QTest::addColumn<int>("displayMode");
+    QTest::newRow("rolling") << 0;
+    QTest::newRow("centered") << 1;
+}
+
+void SpectrogramPlaybackSmokeTest::spectrogramCanvasCountsAsCurrentOnceItReplacesTheOldOne() {
+    QFETCH(int, displayMode);
+    SpectrogramItem item;
+    item.setWidth(320);
+    item.setHeight(180);
+    item.setDisplayMode(displayMode);
+    constexpr int bins = 4;
+    constexpr int estimate = 5000;
+    constexpr quint64 token = 7;
+    item.feedPrecomputedChunk(QByteArray(640 * bins, '\x30'), bins, 0, 640,
+        0, estimate, 44100, 1024, false, true, token, true, 1);
+    testClock(item).holdAt(300.0 * 1024.0 / 44100.0);
+    std::unique_ptr<QSGNode> node(paintSettled(item, nullptr));
+    QVERIFY(!item.m_canvas.isNull());
+    QVERIFY(item.canvasCurrent());
+    int currentOfAnotherSize = 0;
+    connect(&item, &SpectrogramItem::canvasCurrentChanged, &item, [&item, &currentOfAnotherSize]() {
+        QMutexLocker lock(&item.m_stateMutex);
+        if (item.m_canvasCurrent && item.m_canvas.width() != item.canvasWidthLocked()) {
+            ++currentOfAnotherSize;
+        }
+    });
+
+    // The frame after the resize asks for the new size's canvas.
+    item.setWidth(480);
+    item.setHeight(200);
+    QVERIFY(!item.canvasCurrent());
+    node.reset(item.updatePaintNode(node.release(), nullptr));
+    QVERIFY(spectrogramRasterPending(item));
+    QVERIFY(!item.canvasCurrent());
+
+    // Installed, before any frame lays it out.
+    QVERIFY(QTest::qWaitFor([&item]() { return !spectrogramRasterPending(item); }, 5000));
+    QCOMPARE(item.m_canvas.size(), QSize(480, 200));
+    QVERIFY(item.canvasCurrent());
+
+    // The frame that lays it out agrees, and asks for nothing more.
+    node.reset(item.updatePaintNode(node.release(), nullptr));
+    QVERIFY(item.canvasCurrent());
+    QVERIFY(!spectrogramRasterPending(item));
+
+    // Resized again while a canvas is on its way: the one for the size
+    // before never counts.
+    item.setWidth(360);
+    node.reset(item.updatePaintNode(node.release(), nullptr));
+    QVERIFY(spectrogramRasterPending(item));
+    item.setWidth(440);
+    QVERIFY(QTest::qWaitFor([&item]() { return !spectrogramRasterPending(item); }, 5000));
+    QCOMPARE(item.m_canvas.width(), 360);
+    QVERIFY(!item.canvasCurrent());
+    node.reset(paintSettled(item, node.release()));
+    QCOMPARE(item.m_canvas.width(), 440);
+    QVERIFY(item.canvasCurrent());
+
+    // Resized away and back while a canvas is on its way: it has the size,
+    // but the frame rasterizes again, so it does not count.
+    item.setWidth(520);
+    node.reset(item.updatePaintNode(node.release(), nullptr));
+    QVERIFY(spectrogramRasterPending(item));
+    item.setWidth(560);
+    item.setWidth(520);
+    QVERIFY(QTest::qWaitFor([&item]() { return !spectrogramRasterPending(item); }, 5000));
+    QCOMPARE(item.m_canvas.width(), 520);
+    QVERIFY(!item.canvasCurrent());
+    node.reset(item.updatePaintNode(node.release(), nullptr));
+    QVERIFY(spectrogramRasterPending(item));
+    QVERIFY(!item.canvasCurrent());
+    node.reset(paintSettled(item, node.release()));
+    QVERIFY(item.canvasCurrent());
+    QCOMPARE(currentOfAnotherSize, 0);
 }
 
 void SpectrogramPlaybackSmokeTest::spectrogramCenteredFinalizeChunkShrinksTotalEstimate() {
