@@ -88,18 +88,43 @@ ToolButton {
     // On a plot, hover is a wash of its text colour that reads on the
     // strip and the plates: 14 % on a dark one, some 1.4:1, and 12 % on a
     // light one, where the same tint steps more (at 6.5 %, 1.15:1 on a
-    // 24 px target, it hardly showed). Pressed is a step of its own between
-    // the hover and checked: on a dark plot 20 %, some 1.75:1 (at 26 %,
-    // 2.1:1, a press already looked checked; at 22 %, 1.86:1, it read as
-    // the hover), on a light one 22 %. On the window's colours, its hover
-    // tint.
+    // 24 px target, it hardly showed). Pressed keeps the hover's wash and
+    // dims the glyph instead (pressedGlyphOpacity): a fill between the
+    // hover and checked could not be both (at 20 %, 1.75:1, it read as the
+    // hover once the tooltip went; at 26 %, 2.1:1, a press already looked
+    // checked), and a dimmed glyph cannot read as checked. On the window's
+    // colours, its hover tint, and pressed the text at 10 %.
     readonly property bool _plotIsDark: root.plotColors !== null
         && ColorUtils.colorLuma(root.plotColors.plotBg) < 0.45
     readonly property color hoverColor: root.plotColors
         ? ColorUtils.withAlpha(root.baseTextColor, root._plotIsDark ? 0.14 : 0.12)
         : root.uiPalette.hover
-    readonly property color pressedColor: ColorUtils.withAlpha(root.baseTextColor,
-        !root.plotColors ? 0.10 : root._plotIsDark ? 0.20 : 0.22)
+    readonly property color pressedColor: root.plotColors
+        ? root.hoverColor : ColorUtils.withAlpha(root.baseTextColor, 0.10)
+    // While a button on a plot is held down, its glyph and text dim, to
+    // 55 % on a dark plot and 60 % on a light one, on the press's first
+    // frame, and come back over shortDuration, OutCubic, as it is let go (at
+    // once with Plasma's animations off). Not a segment's, whose glyph is
+    // whole while pressed, nor a checked toggle's, whose fill gives way
+    // under its whole glyph (checkedPressedColor).
+    readonly property real pressedGlyphOpacity: root.plotColors === null || root._plotSegment
+        || root.checked ? 1
+        : root._plotIsDark ? 0.55 : 0.6
+    property real pressGlyphLevel: root.down ? root.pressedGlyphOpacity : 1
+    Behavior on pressGlyphLevel {
+        id: pressGlyphMotion
+        // Eased only on the way back: a write toward the press bypasses it,
+        // and stops a release still under way. Not a checkable toggle's:
+        // its click turns it on, whole on the checked fill (contentItem),
+        // with no ease left to show if it goes off again at once, or off,
+        // from a press that kept the glyph whole.
+        enabled: Kirigami.Units.shortDuration > 0 && !root.checkable
+            && pressGlyphMotion.targetValue >= 1
+        NumberAnimation {
+            duration: Kirigami.Units.shortDuration
+            easing.type: Easing.OutCubic
+        }
+    }
     // A toggle on a dark plot, which takes the chosen segment's checked
     // fill and edge.
     readonly property bool _darkToggle: root._plotIsDark && !root.segment
@@ -260,6 +285,11 @@ ToolButton {
     }
 
     contentItem: Item {
+        // Whole on a checked fill as soon as it shows, however the button
+        // turns checked: by its own click, or by a binding its click sets,
+        // as Image Details' (the release's ease ran on under the new fill).
+        opacity: root.checked ? 1 : root.pressGlyphLevel
+
         Kirigami.Icon {
             id: glyph
             objectName: "viewerToolButtonIcon"
@@ -344,8 +374,9 @@ ToolButton {
             color: root._plotSegment ? root.segmentFillColor : root.checkedColor
         }
 
-        // Pressed; a segment shows its press by its glyph alone, as the
-        // main pane's does.
+        // Pressed: on a plot the hover's wash, under the dimmed glyph; a
+        // segment shows its press by its glyph alone, as the main pane's
+        // does.
         Rectangle {
             objectName: "viewerToolButtonPressed"
             anchors.fill: parent
