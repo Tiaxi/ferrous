@@ -336,64 +336,6 @@ Item {
             root._notice = 0
     }
 
-    // The mode switch comes first in the Tab order, then each lane's Mute
-    // and Solo. It shows while the pointer is over the pane or keyboard
-    // focus is on it, as Mute and Solo do: in rolling mode, its corner is
-    // the newest part of the plot. Before any audio the plot has nothing
-    // to cover, and the switch shows, so a mode can be picked first. A
-    // viewer has a switch of its own.
-    Components.PlotModeSwitch {
-        id: modeSwitch
-        z: 2
-        anchors.top: parent.top
-        anchors.right: parent.right
-        // 5 px in, as the lane heads are, their plates' tops on one line
-        // with its own.
-        anchors.topMargin: root.topInset + root.plateInset
-        anchors.rightMargin: (root.meterShown ? root.meterWidth : 0) + root.plateInset
-        // Not in a viewer, which has it in its own controls. It comes back
-        // to the pane at the level of those; hidden, it takes no pointer.
-        visible: !root.controlsInViewer && (root.controlsVisible || root.controlsLevel > 0)
-        revealed: root.cornerWanted || root.viewMoved
-        fadeLevel: root.controlsLevel
-        plotColors: root.plotColors
-        uiPalette: root.uiPalette
-        selectedMode: root.visualizationMode
-        setMode: root.setVisualizationMode
-        pointerActivity: root.pointerActivity
-        toolTipBounds: root
-    }
-
-    // The zoom, left of the mode switch, their edges 6 px apart, so that
-    // the corner's plates read as one row: while the plot is zoomed, it
-    // shows and hides with the switch (shown without it, it floated 68 px
-    // from the corner). At rest the seek bar's band is the zoom's cue, and
-    // the wheel zooms with the pointer on the pane, where the readout
-    // shows as it changes. It keeps its place and its Tab stop while it is
-    // hidden. "Not following" grows it to the left, so Reset never moves
-    // from under the pointer.
-    Components.PlotZoomPlate {
-        id: zoomPlate
-        z: 2
-        anchors.top: modeSwitch.top
-        anchors.right: modeSwitch.left
-        // Each plate's 1 px edge is outside it: at 4 px between the plates,
-        // their edges were 2 px apart, pinched together (H19).
-        anchors.rightMargin: 6 + 2
-        available: !root.controlsInViewer && (root.controlsVisible || root.controlsLevel > 0)
-        revealed: modeSwitch.revealed
-        fadeLevel: root.controlsLevel
-        plotColors: root.plotColors
-        uiPalette: root.uiPalette
-        zoomLevel: root.zoomLevel
-        resetView: root.resetZoom
-        notice: root._notice
-        onNoticeLeft: root._notice = 0
-        followShortcut: root.followShortcut
-        pointerActivity: root.pointerActivity
-        toolTipBounds: root
-    }
-
     // What the lowest lane's head takes of that lane, from its top left,
     // for the plot's crosshair time to keep clear of; empty while it shows
     // none.
@@ -422,7 +364,7 @@ Item {
         return foot
     }
 
-    // The lane labels, with Mute and Solo.
+    // The lane labels, with Mute and Solo: the plot's first Tab stops.
     Repeater {
         id: laneHeads
         model: root.laneCount
@@ -514,6 +456,68 @@ Item {
                 Accessible.ignored: true
             }
         }
+    }
+
+    // The zoom, left of the mode switch, their edges 6 px apart, so that
+    // the corner's plates read as one row: while the plot is zoomed, it
+    // shows and hides with the switch (shown without it, it floated 68 px
+    // from the corner). At rest the seek bar's band is the zoom's cue, and
+    // the wheel zooms with the pointer on the pane, where the readout
+    // shows as it changes. It keeps its place and its Tab stop while it is
+    // hidden. "Not following" grows it to the left, so Reset never moves
+    // from under the pointer.
+    Components.PlotZoomPlate {
+        id: zoomPlate
+        z: 2
+        anchors.top: modeSwitch.top
+        anchors.right: modeSwitch.left
+        // Each plate's 1 px edge is outside it: at 4 px between the plates,
+        // their edges were 2 px apart, pinched together (H19).
+        anchors.rightMargin: 6 + 2
+        available: !root.controlsInViewer && (root.controlsVisible || root.controlsLevel > 0)
+        revealed: modeSwitch.revealed
+        fadeLevel: root.controlsLevel
+        plotColors: root.plotColors
+        uiPalette: root.uiPalette
+        zoomLevel: root.zoomLevel
+        resetView: root.resetZoom
+        notice: root._notice
+        onNoticeLeft: root._notice = 0
+        followShortcut: root.followShortcut
+        pointerActivity: root.pointerActivity
+        toolTipBounds: root
+    }
+
+    // The mode switch, last in the plot's Tab order, after each lane's
+    // Mute and Solo and the zoom's Reset, which are declared before it: the
+    // order goes down the lanes at the left, then along the corner's row to
+    // the right (with the switch first, Tab went from the far right to the
+    // first lane's Mute at the far left, and on down the lanes).
+    // It shows while the pointer is over the pane or keyboard
+    // focus is on it, as Mute and Solo do: in rolling mode, its corner is
+    // the newest part of the plot. Before any audio the plot has nothing
+    // to cover, and the switch shows, so a mode can be picked first. A
+    // viewer has a switch of its own.
+    Components.PlotModeSwitch {
+        id: modeSwitch
+        z: 2
+        anchors.top: parent.top
+        anchors.right: parent.right
+        // 5 px in, as the lane heads are, their plates' tops on one line
+        // with its own.
+        anchors.topMargin: root.topInset + root.plateInset
+        anchors.rightMargin: (root.meterShown ? root.meterWidth : 0) + root.plateInset
+        // Not in a viewer, which has it in its own controls. It comes back
+        // to the pane at the level of those; hidden, it takes no pointer.
+        visible: !root.controlsInViewer && (root.controlsVisible || root.controlsLevel > 0)
+        revealed: root.cornerWanted || root.viewMoved
+        fadeLevel: root.controlsLevel
+        plotColors: root.plotColors
+        uiPalette: root.uiPalette
+        selectedMode: root.visualizationMode
+        setMode: root.setVisualizationMode
+        pointerActivity: root.pointerActivity
+        toolTipBounds: root
     }
 
     // Analysing…: before the plot has the track's first data. Data that

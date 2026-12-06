@@ -483,8 +483,8 @@ void AccessibilityTest::plotLayerShowsThePaneStatesAndTheMeter() {
 }
 
 // The lanes' Mute and Solo, from the keyboard and to assistive technology.
-// Before playback, as the Tab order reaches them from the mode switch,
-// which hides once playback has run a while.
+// Before playback, with the mode switch shown, which the Tab order reaches
+// after them and which hides once playback has run a while.
 void AccessibilityTest::laneButtonsAreTogglesTheKeyboardReaches() {
     MainWindowFixture main;
     QVERIFY2(main.window != nullptr, "Main.qml failed to show");
@@ -5135,9 +5135,8 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
         }
     }
     QVERIFY(chosenModeButton != nullptr);
-    QVERIFY(tabTo(window, chosenModeButton));
-    QTest::keyClick(window, Qt::Key_Tab);
-    QTRY_VERIFY(mutes[0]->hasActiveFocus());
+    QVERIFY(tabTo(window, mutes[0]));
+    QVERIFY2(!chosenModeButton->hasActiveFocus(), "the mode switch had the focus before the lanes");
     // Focus in the lane shows its buttons, and only its.
     QTRY_COMPARE(plates[0]->opacity(), 1.0);
     QCOMPARE(plates[1]->opacity(), 0.0);
@@ -5148,6 +5147,34 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
     QTRY_VERIFY(mutes[1]->hasActiveFocus());
     QTRY_COMPARE(plates[0]->opacity(), 0.0);
     QTRY_COMPARE(plates[1]->opacity(), 1.0);
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(solos[1]->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY2(chosenModeButton->hasActiveFocus(),
+                 qPrintable(QStringLiteral("Tab went to %1")
+                                .arg(window->activeFocusItem() != nullptr ? window->activeFocusItem()->objectName()
+                                                                          : QStringLiteral("nothing"))));
+    QTRY_COMPARE(plates[1]->opacity(), 0.0);
+    // And back the same way.
+    QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+    QTRY_VERIFY(solos[1]->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(chosenModeButton->hasActiveFocus());
+    QTRY_COMPARE(plates[1]->opacity(), 0.0);
+    // Zoomed in, the zoom's Reset, left of the switch, is the stop between
+    // the last lane and the switch.
+    QVERIFY(layer->setProperty("zoomLevel", 2.0));
+    QQuickItem *reset = nullptr;
+    QTRY_VERIFY((reset = visibleItemNamed(window, QStringLiteral("plotZoomResetButton"))) != nullptr);
+    QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+    QTRY_VERIFY(reset->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+    QTRY_VERIFY(solos[1]->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(reset->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(chosenModeButton->hasActiveFocus());
+    QVERIFY(layer->setProperty("zoomLevel", 1.0));
     // The pointer on a lane shows its buttons too.
     QVERIFY(layer->setProperty("hoveredLane", 0));
     QTRY_COMPARE(plates[0]->opacity(), 1.0);
