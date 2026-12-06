@@ -2131,13 +2131,12 @@ QByteArray BridgeClient::waveformPeaksPacked() const {
 // track's: playback and analysis are drained apart, so a frame can come
 // before the playback that tells of its track, or a track change before
 // the new track's first frame. It is the current track's only while their
-// tokens match (or either is not known); otherwise the current track covers
-// nothing yet, and the seek bar shows its empty line rather than another
-// track's waveform. The frame is kept, for when its track's playback comes:
+// tokens match (or the frame's is not known); otherwise the current track
+// covers nothing yet, or no track plays (token 0, the queue emptied), and
+// the seek bar shows its empty line rather than another track's waveform. The frame is kept, for when its track's playback comes:
 // a whole waveform read from the cache is sent once.
 bool BridgeClient::analysisIsCurrentTrack() const {
-    return m_waveformTrackToken == 0 || m_currentTrackToken == 0
-        || m_waveformTrackToken == m_currentTrackToken;
+    return m_waveformTrackToken == 0 || m_waveformTrackToken == m_currentTrackToken;
 }
 
 double BridgeClient::waveformCoverageSeconds() const {

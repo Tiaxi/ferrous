@@ -11433,10 +11433,21 @@ void BridgeClientTest::analysisFrameTellsAFileThatEndsEarly() {
     QVERIFY(!client.waveformComplete());
     playing(7);
     QVERIFY(!client.waveformComplete());
+    // Notices already queued are delivered first, so that the one counted
+    // is the track change's.
+    QCoreApplication::sendPostedEvents(&client, QEvent::MetaCall);
     QSignalSpy analysisChanged(&client, &BridgeClient::analysisChanged);
     playing(8);
     QVERIFY(client.waveformComplete());
     QTRY_VERIFY(analysisChanged.count() > 0);
+    // Once the queue empties, no track plays (token 0): the last track's
+    // waveform is not told before the analysis is reset.
+    BinaryBridgeCodec::DecodedSnapshot emptied;
+    emptied.playback.present = true;
+    emptied.playback.state = 0;
+    emptied.playback.trackToken = 0;
+    QVERIFY(client.processBinarySnapshot(emptied));
+    QVERIFY(!client.waveformComplete());
 }
 
 // The overview of a file its decoders cannot read ends whole and empty
