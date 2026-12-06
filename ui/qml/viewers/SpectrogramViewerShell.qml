@@ -340,8 +340,9 @@ Item {
         // until then: the spectrogram's canvas is rasterized for a new size
         // on a worker, and its first frames showed the pane's canvas,
         // smaller, in the viewer. The pane keeps its last frame meanwhile,
-        // so nothing goes blank.
-        readonly property bool revealDue: spectrogramViewer.visible
+        // so nothing goes blank. Closed before it is due, it starts no fade
+        // as it closes (`opened` is false from aboutToHide on).
+        readonly property bool revealDue: spectrogramViewer.opened
             && (root.visualization === null
                 || (root.visualization.parent === spectrogramPopupHost && root.visualization.plotCurrent))
         function revealIfDue() {

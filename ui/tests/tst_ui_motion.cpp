@@ -7136,11 +7136,15 @@ void UiMotionTest::windowedViewerRevealsTheSpectrogramAtItsSize() {
     QObject *reveal = window->findChild<QObject *>(QStringLiteral("spectrogramViewerReveal"));
     QVERIFY(reveal != nullptr);
     QTRY_VERIFY(allCurrent());
+    // A fade long enough to be caught running.
+    const int shortDuration = units->shortDuration();
+    units->setShortDuration(2000);
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
     QTRY_VERIFY(reveal->property("running").toBool());
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QVERIFY(!reveal->property("running").toBool());
     QTRY_VERIFY(!popup->property("visible").toBool());
+    units->setShortDuration(shortDuration);
     QTRY_VERIFY(allCurrent());
 
     // Opened as the waveform comes in over the spectrogram, which shows
@@ -7167,6 +7171,34 @@ void UiMotionTest::windowedViewerRevealsTheSpectrogramAtItsSize() {
     QVERIFY2(plotCurrentChanges.size() >= 2, "the plot was never stale for the viewer");
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+
+    // Closed with Escape before it is due, no fade starts through the
+    // style's exit, though the canvas is drawn at its size meanwhile and
+    // the visualization stays in the viewer until it has closed.
+    const int longDuration = units->longDuration();
+    units->setLongDuration(1000);
+    bool revealedClosing = false;
+    bool closedStale = false;
+    FrameSampler closing(window, [&]() {
+        revealedClosing = revealedClosing || reveal->property("running").toBool()
+            || (closedStale && popup->property("revealDue").toBool());
+    });
+    const QMetaObject::Connection closeOnStale =
+        connect(items.first(), &SpectrogramItem::canvasCurrentChanged, popup, [&]() {
+            if (!closedStale && !items.first()->canvasCurrent() && popup->property("visible").toBool()) {
+                closedStale = QMetaObject::invokeMethod(popup, "close");
+            }
+        });
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QTRY_VERIFY(closedStale);
+    disconnect(closeOnStale);
+    QTRY_VERIFY(allCurrent());
+    QVERIFY(popup->property("visible").toBool());
+    QTRY_VERIFY(!popup->property("visible").toBool());
+    closing.stop();
+    QVERIFY(!revealedClosing);
+    QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+    units->setLongDuration(longDuration);
 }
 
 // The viewer takes the visualization whole into its window, whichever
