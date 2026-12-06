@@ -425,6 +425,11 @@ ToolBar {
     // parts of a group (a fixed 16 px at 24 pt was narrower than that, and
     // "Playing" read as the format's first part).
     readonly property int groupGap: root.uiPalette.scaledSize(16)
+    // The room inside a group, between a glyph and its words and between
+    // the scan's words, bar and count: 6 px, growing with the font as the
+    // glyphs and the words do (a fixed 6 px at 24 pt pressed the words
+    // against a 38 px glyph and the scan's 173 px bar).
+    readonly property int itemGap: root.uiPalette.scaledSize(6)
 
     // A tooltip of one of the bar's items, `owner`, a child of its row: its
     // text as it is, never as markup (a folder's name or Last.fm's words
@@ -505,7 +510,7 @@ ToolBar {
                 Row {
                     id: engineErrorRow
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6
+                    spacing: root.itemGap
 
                     StatusGlyph {
                         objectName: "statusBarEngineErrorGlyph"
@@ -546,7 +551,7 @@ ToolBar {
         Row {
             objectName: "statusBarPlaybackState"
             visible: root.showTrackSections
-            spacing: 6
+            spacing: root.itemGap
             Layout.alignment: Qt.AlignVCenter
 
             StatusGlyph {
@@ -795,7 +800,7 @@ ToolBar {
 
                 Row {
                     visible: root.uiBridge.repeatMode === 1 || root.uiBridge.repeatMode === 2
-                    spacing: 6
+                    spacing: root.itemGap
                     anchors.verticalCenter: parent.verticalCenter
 
                     StatusGlyph {
@@ -819,7 +824,7 @@ ToolBar {
                 Row {
                     objectName: "statusBarShuffle"
                     visible: root.uiBridge.shuffleEnabled === true
-                    spacing: 6
+                    spacing: root.itemGap
                     anchors.verticalCenter: parent.verticalCenter
 
                     StatusGlyph {
@@ -889,7 +894,7 @@ ToolBar {
             id: scanGroup
             objectName: "statusBarScan"
             visible: root.scanning && root.showTrackSections && !root.scanGivesWayToTagLoad
-            spacing: Kirigami.Units.smallSpacing + 2
+            spacing: root.itemGap
             Layout.alignment: Qt.AlignVCenter
             readonly property real fraction: root.scanTotalKnown
                 ? Math.min(1, root.scanProcessed / root.scanTotal)

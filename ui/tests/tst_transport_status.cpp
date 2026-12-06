@@ -677,6 +677,8 @@ private slots:
     void statusGroupsAfterTheScanKeepTheBarsRhythm();
     void statusBarHasNoDividers();
     void transportAndStatusBarGrowWithALargeFont();
+    void smallGapsGrowWithTheFont_data();
+    void smallGapsGrowWithTheFont();
     void statusBarPaddingGrowsWithTheFont_data();
     void statusBarPaddingGrowsWithTheFont();
 };
@@ -7061,6 +7063,67 @@ void TransportStatusTest::newIssuesStandOnAQuietPlate() {
     QCOMPARE(borderWidth(), 0);
 }
 
+void TransportStatusTest::smallGapsGrowWithTheFont_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// The small gaps grow with the font, as what they part does, and are as
+// they were at 10 pt: in the status bar, 6 px between a glyph and its words
+// and between the scan's words, bar and count, as much larger as the font
+// (a fixed 6 px at 24 pt pressed the words against a 38 px glyph and the
+// scan's bar); in the transport, 16 px from the seek bar to the time and
+// 24 px from it to the volume glyph, up to half again larger, as the volume
+// slider grows, so the waveform keeps its length (fixed, a 24 pt time stood
+// pressed between them).
+void TransportStatusTest::smallGapsGrowWithTheFont() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    Harness harness;
+    QVERIFY2(harness.load(kBreezeDark, 1600), qPrintable(harness.error));
+    const qreal scale = std::max(1.0, pointSize / 10);
+    const qreal itemGap = std::max(6.0, std::round(6 * scale));
+    QCOMPARE(harness.item(QStringLiteral("statusBar"))->property("itemGap").toReal(), itemGap);
+    harness.bridge->setProperty("repeatMode", 2);
+    harness.bridge->setProperty("shuffleEnabled", true);
+    harness.bridge->setProperty("libraryScanProcessed", 31);
+    harness.bridge->setProperty("libraryScanTotal", 100);
+    harness.bridge->setProperty("libraryScanInProgress", true);
+    QQuickItem *scanBar = harness.item(QStringLiteral("statusBarScanBar"));
+    QVERIFY(scanBar != nullptr);
+    QTRY_VERIFY(scanBar->isVisible());
+    const std::pair<const char *, const char *> pairs[] = {
+        {"statusBarPlaybackGlyph", "statusBarPlaybackStateLabel"},
+        {"statusBarRepeatGlyph", "statusBarRepeatLabel"},
+        {"statusBarShuffleGlyph", "statusBarShuffleLabel"},
+        {"statusBarScanLabel", "statusBarScanBar"},
+        {"statusBarScanBar", "statusBarScanCount"},
+    };
+    for (const auto &[before, after] : pairs) {
+        QQuickItem *first = harness.item(QString::fromLatin1(before));
+        QQuickItem *second = harness.item(QString::fromLatin1(after));
+        QVERIFY2(first && second && first->isVisible() && second->isVisible(), before);
+        QTRY_VERIFY2(std::abs(sceneRect(second).left() - sceneRect(first).right() - itemGap) < 0.5,
+                     qPrintable(QStringLiteral("%1 to %2: %3")
+                                    .arg(QLatin1String(before), QLatin1String(after))
+                                    .arg(sceneRect(second).left() - sceneRect(first).right())));
+    }
+
+    // The transport's, between what is drawn.
+    QQuickItem *transport = harness.item(QStringLiteral("transportBar"));
+    QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));
+    QQuickItem *time = harness.item(QStringLiteral("transportTime"));
+    QQuickItem *mute = harness.item(QStringLiteral("muteButton"));
+    QVERIFY(transport && seek && time && mute);
+    const qreal gapScale = std::min(1.5, scale);
+    QCOMPARE(transport->property("seekToTimeGap").toReal(), std::round(16 * gapScale));
+    QCOMPARE(transport->property("timeToVolumeGap").toReal(), std::round(24 * gapScale));
+    QCOMPARE(sceneRect(time).left() - sceneRect(seek).right(), std::round(16 * gapScale));
+    const qreal muteGlyphLeft = sceneRect(mute).left() + transport->property("smallGlyphInset").toReal();
+    QCOMPARE(muteGlyphLeft - sceneRect(time).right(), std::round(24 * gapScale));
+}
+
 // Groups are set apart by space alone: no "|" labels, no 1 px rules other
 // than the seam along the top.
 void TransportStatusTest::statusBarHasNoDividers() {
@@ -7327,9 +7390,11 @@ void TransportStatusTest::statusItemsShareOneToolTipLineAndTheScanIsOneUnit() {
     harness.bridge->setProperty("connected", true);
 
     // The scan as one unit: its words, then its bar, then its percent, 6 px
-    // apart, the percent at the bar's end whatever its digits.
+    // apart, more with a larger font, the percent at the bar's end whatever
+    // its digits.
     const qreal gap = scan->property("spacing").toReal();
-    QCOMPARE(gap, 6.0);
+    QCOMPARE(gap, status->property("itemGap").toReal());
+    QCOMPARE(gap, std::max(6.0, std::round(6 * pointSize / 10)));
     QTRY_COMPARE(sceneRect(bar).left() - sceneRect(label).right(), gap);
     QCOMPARE(sceneRect(count).left() - sceneRect(bar).right(), gap);
     QCOMPARE(count->property("horizontalAlignment").toInt(), int(Qt::AlignLeft));

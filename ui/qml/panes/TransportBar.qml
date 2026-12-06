@@ -222,8 +222,13 @@ ToolBar {
     // between the buttons' frames; and the volume's groove 6 px from the
     // mute button's frame, 3 px clear of its focus ring (8 px from the
     // glyph, the groove met the hover's fill and went through the ring).
-    readonly property real seekToTimeGap: 2 * Kirigami.Units.largeSpacing
-    readonly property real timeToVolumeGap: 3 * Kirigami.Units.largeSpacing
+    // The gaps either side of the time grow with the font, as the time
+    // does, up to half again, as the volume slider does, so the waveform
+    // keeps its length in a narrow window (fixed, a 24 pt time stood
+    // pressed between the waveform and the volume glyph).
+    readonly property real gapScale: Math.min(1.5, root.fontScale)
+    readonly property real seekToTimeGap: Math.round(2 * Kirigami.Units.largeSpacing * root.gapScale)
+    readonly property real timeToVolumeGap: Math.round(3 * Kirigami.Units.largeSpacing * root.gapScale)
     readonly property real muteButtonToSliderGap: 2 * root.buttonFocusRingOutset
 
     implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
