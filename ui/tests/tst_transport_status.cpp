@@ -2776,10 +2776,10 @@ void TransportStatusTest::seekShowsNoOtherTracksWaveformInAnyState_data() {
 }
 
 // Playing or paused as well as stopped, the bar keeps the empty line until
-// the new track's peaks come: the bridge holds the peaks of the track before
-// with no coverage until then, which, playing, were drawn over the whole bar
-// for a frame as a coarse ribbon on the first Play, and fell back to the line
-// as the first coverage came.
+// the new track's peaks come and can be placed: the bridge holds the peaks of
+// the track before with no coverage until then, and a track's first peaks
+// have no place before its length comes (the waveform item would spread them
+// over the whole bar).
 void TransportStatusTest::seekShowsNoOtherTracksWaveformInAnyState() {
     QFETCH(QString, state);
     Harness harness;
@@ -2822,7 +2822,16 @@ void TransportStatusTest::seekShowsNoOtherTracksWaveformInAnyState() {
     };
     QTRY_VERIFY(lineAlone());
 
-    // The track's first coverage: its waveform.
+    // The track's first coverage before its length: nowhere to place it
+    // (the item would stretch it over the whole bar).
+    bridge->setProperty("durationSeconds", 0.0);
+    bridge->setProperty("waveformCoverageSeconds", 2.0);
+    QVERIFY(!waveform->isVisible());
+    QVERIFY(emptyLine->isVisible());
+    QTRY_VERIFY(lineAlone());
+
+    // With the length: its waveform, as far as it goes.
+    bridge->setProperty("durationSeconds", 229.0);
     bridge->setProperty("waveformCoverageSeconds", 30.0);
     QVERIFY(waveform->isVisible());
     QVERIFY(!emptyLine->isVisible());
@@ -2834,7 +2843,9 @@ void TransportStatusTest::seekShowsNoOtherTracksWaveformInAnyState() {
     QVERIFY(emptyLine->isVisible());
     QTRY_VERIFY(lineAlone());
 
-    // A waveform read whole from the cache has no coverage of its own.
+    // A waveform read whole from the cache has no coverage of its own, and
+    // spans the track whatever its length.
+    bridge->setProperty("durationSeconds", 0.0);
     bridge->setProperty("waveformComplete", true);
     QVERIFY(waveform->isVisible());
     QVERIFY(!emptyLine->isVisible());

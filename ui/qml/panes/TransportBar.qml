@@ -185,14 +185,15 @@ ToolBar {
     // track, which the bridge sends as bytes, and only what it holds of
     // that track, in every state: the bridge keeps the peaks of the track
     // before until the next one's come, and covers none of it until then.
-    // Until then the bar is the empty line (playing, the peaks it held,
-    // stretched over the new track, showed for a frame as a coarse
-    // ribbon, which fell back to the line as the first coverage came).
+    // Until then the bar is the empty line. A waveform not yet whole has
+    // its place only against the track's length: without it, the waveform
+    // item spreads the covered peaks over the whole bar.
     readonly property bool hasWaveform: {
         if (root.stopped && !root.stoppedTrack) {
             return false
         }
-        if (!(root.uiBridge.waveformCoverageSeconds > 0 || root.uiBridge.waveformComplete)) {
+        if (!root.uiBridge.waveformComplete
+                && !(root.uiBridge.waveformCoverageSeconds > 0 && root.uiBridge.durationSeconds > 0)) {
             return false
         }
         const peaks = root.uiBridge.waveformPeaksPacked
