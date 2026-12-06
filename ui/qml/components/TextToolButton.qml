@@ -25,6 +25,9 @@ ToolButton {
     bottomPadding: Kirigami.Units.smallSpacing
     // Between the icon and the caption.
     spacing: Kirigami.Units.smallSpacing
+    // The caption's ink while the button is enabled; the icon takes
+    // `icon.color`, which, transparent by default, leaves it the theme's.
+    property color textColor: Kirigami.Theme.textColor
 
     contentItem: RowLayout {
         spacing: root.spacing
@@ -33,6 +36,7 @@ ToolButton {
             objectName: "textToolButtonIcon"
             visible: root.icon.name.length > 0
             source: root.icon.name
+            color: root.icon.color
             // As large as the caption's font calls for: 16 px with the
             // default font, larger with a larger one.
             Layout.preferredWidth: Kirigami.Units.iconSizes.sizeForLabels
@@ -45,7 +49,7 @@ ToolButton {
             objectName: "textToolButtonCaption"
             textFormat: Text.PlainText
             text: root.text
-            color: root.enabled ? Kirigami.Theme.textColor : Kirigami.Theme.disabledTextColor
+            color: root.enabled ? root.textColor : Kirigami.Theme.disabledTextColor
             Layout.alignment: Qt.AlignVCenter
             Accessible.ignored: true
         }

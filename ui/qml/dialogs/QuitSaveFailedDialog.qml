@@ -314,6 +314,13 @@ Components.CompactDialogWindow {
             // Its glyph on the text's edge, as the disclosure of KDE's
             // detailed errors is; the frame of hover and focus around it.
             Layout.leftMargin: -detailsButton.leftPadding
+            // Closed, in the secondary ink, under the consequence it
+            // follows; in the text's when it is wanted: under the pointer,
+            // pressed, with keyboard focus or open.
+            readonly property bool quiet: !root.detailsShown && !detailsButton.hovered
+                && !detailsButton.down && !detailsButton.visualFocus
+            textColor: detailsButton.quiet ? root.uiPalette.textSecondary : root.uiPalette.text
+            icon.color: detailsButton.quiet ? root.uiPalette.textSecondary : "transparent"
             text: I18n.i18nc("@action:button show or hide the system's error messages", "Details")
             icon.name: root.detailsShown
                 ? "arrow-down"

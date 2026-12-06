@@ -814,6 +814,7 @@ private slots:
     void quitFailureSaysWhatQuittingLosesAndWhere();
     void quitFailureSetsEachSystemErrorApart_data();
     void quitFailureSetsEachSystemErrorApart();
+    void quitFailureDetailsStaysQuietUntilWanted();
     void compactDialogsSpaceParagraphsWithTheFont_data();
     void compactDialogsSpaceParagraphsWithTheFont();
     void compactDialogStaysWithinASmallScreenAsItGrows();
@@ -14723,6 +14724,71 @@ void UiDialogsTest::quitFailureSetsEachSystemErrorApart() {
     QVERIFY(QMetaObject::invokeMethod(quit, "dismiss"));
 }
 
+
+// Details, closed, is in the secondary ink, caption and glyph, under the
+// consequence it follows, as the system's errors behind it are (in the
+// text's ink it read as a second action beside the dialog's buttons); in
+// the text's ink under the pointer and while open.
+void UiDialogsTest::quitFailureDetailsStaysQuietUntilWanted() {
+    DialogsWindow main;
+    QQuickWindow *window = main.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *quit = object(window, QStringLiteral("quitSaveFailedDialog"));
+    QVERIFY(quit != nullptr);
+    const QVariantMap failure = quitSaveFailure(
+        QStringLiteral("failed to create a temporary file for /fixture/configuration/ferrous/settings.txt: "
+                       "Permission denied (os error 13)\n"),
+        QStringLiteral("permission"), QStringLiteral("/fixture/configuration/ferrous"));
+    QVERIFY(QMetaObject::invokeMethod(window, "showQuitSaveFailedDialog", Q_ARG(QVariant, failure)));
+    QVERIFY(waitForDialogWindow(quit));
+    QQuickWindow *dialogWindow = windowOf(quit);
+    QQuickItem *button = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedDetailsButton"));
+    QVERIFY(button != nullptr);
+    QQuickItem *caption = itemsNamed(button, QStringLiteral("textToolButtonCaption")).value(0);
+    QQuickItem *glyph = itemsNamed(button, QStringLiteral("textToolButtonIcon")).value(0);
+    QVERIFY(caption != nullptr && glyph != nullptr);
+    const QString secondary = hex(tokenOf(window, "textSecondary"));
+    const QString text = hex(tokenOf(window, "text"));
+    QVERIFY(secondary != text);
+    // As in a desktop's session, whose platform theme asks for hover
+    // effects; the offscreen platform has none.
+    QVERIFY(button->setProperty("hoverEnabled", true));
+    const auto inks = [&] {
+        return QStringList{hex(caption->property("color").value<QColor>()),
+                           hex(glyph->property("color").value<QColor>())};
+    };
+    // Away from the pointer, closed.
+    QTest::mouseMove(dialogWindow, QPoint(1, 1));
+    QTRY_COMPARE(inks(), QStringList({secondary, secondary}));
+    // Under the pointer: the caption in the text's ink and the glyph the
+    // theme's, as any tool button's.
+    QTest::mouseMove(dialogWindow, sceneRect(button).center().toPoint());
+    QTRY_VERIFY(button->property("hovered").toBool());
+    QTRY_COMPARE(hex(caption->property("color").value<QColor>()), text);
+    QCOMPARE(glyph->property("color").value<QColor>().alpha(), 0);
+    // Open, with the pointer away again.
+    click(dialogWindow, button);
+    QTRY_VERIFY(quit->property("detailsShown").toBool());
+    QTest::mouseMove(dialogWindow, QPoint(1, 1));
+    QTRY_VERIFY(!button->property("hovered").toBool());
+    QCOMPARE(hex(caption->property("color").value<QColor>()), text);
+    QCOMPARE(glyph->property("color").value<QColor>().alpha(), 0);
+    // Closed again, quiet again (by the keyboard: a second click this
+    // soon would be a double click).
+    QTest::keyClick(dialogWindow, Qt::Key_Tab);
+    QTRY_VERIFY(!button->hasActiveFocus());
+    QVERIFY(tabTo(dialogWindow, button, 20));
+    QVERIFY(button->property("visualFocus").toBool());
+    QTest::keyClick(dialogWindow, Qt::Key_Space);
+    QTRY_VERIFY(!quit->property("detailsShown").toBool());
+    // Keyboard focus shows on it, in the text's ink, until it moves on.
+    QTRY_COMPARE(hex(caption->property("color").value<QColor>()), text);
+    QTest::keyClick(dialogWindow, Qt::Key_Tab);
+    QTRY_VERIFY(!button->property("visualFocus").toBool());
+    QTest::mouseMove(dialogWindow, QPoint(1, 1));
+    QTRY_COMPARE(inks(), QStringList({secondary, secondary}));
+    QVERIFY(QMetaObject::invokeMethod(quit, "dismiss"));
+}
 
 int main(int argc, char **argv) {
     useOffscreenPlatformByDefault(argc, argv);
