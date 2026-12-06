@@ -44,8 +44,11 @@ import "../logic/PathUtils.js" as PathUtils
 // - Nothing loaded, wide or narrow: one compact row of the list's row
 //   height, Ferrous's 16 px mark at the 12 px inset and "Nothing playing"
 //   where a library row has its text, both in the secondary colour; the
-//   library gets the height (an empty square took 360 px). The first
-//   track grows the cover's place from the row to its full size over
+//   library gets the height (an empty square took 360 px). A track that
+//   comes to show without playing, as the one the session before left,
+//   which the backend opens stopped as the window shows, is there at once,
+//   whole (see _bridgePlays). The first
+//   track to play grows the cover's place from the row to its full size over
 //   moveDuration, on the move's curve (moveCurve), uncovering the cover, which lies at its full
 //   size in place all along (a cover scaled up from a square in the middle
 //   of the band read as a zoom, with empty flanks), fading in as the row
@@ -514,6 +517,18 @@ Item {
         return root.growing ? Math.round(size) : size
     }
 
+    // Whether the track that comes to show plays, as the bridge tells it
+    // with the track: the first Play, which the layout grows for, with the
+    // queue and the plot. A track that shows without playing is the one the
+    // session before left, which the backend opens stopped, or paused where
+    // it was, a moment after the window shows: it was there before the
+    // window, so nothing grows into it (it grew from the compact row as
+    // the first Play does, and moved the library some 400 px down in a
+    // window that had only just opened).
+    function _bridgePlays() {
+        return (root.uiBridge.playbackState || "") === "Playing"
+    }
+
     function followIdle() {
         const to = root.idle ? 0 : 1
         if (root.idle && root.presence > 0) {
@@ -524,7 +539,7 @@ Item {
         }
         root.moveFrom = root._moveFromHere(root.idle)
         root.presenceAnimation.stop()
-        if (root.moveDuration <= 0 || root.presence === to) {
+        if (root.moveDuration <= 0 || root.presence === to || (!root.idle && !root._bridgePlays())) {
             root.presence = to
             return
         }

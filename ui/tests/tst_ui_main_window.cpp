@@ -396,7 +396,11 @@ QString testCoverUrl() {
     return url;
 }
 
+// The state first, as BridgeClient tells a snapshot's changes once all of
+// them are in: a track that plays never shows as stopped, which the
+// now-playing panel takes for one that was there before the window.
 void playTrack(QObject *bridge, const QString &state = QStringLiteral("Playing")) {
+    bridge->setProperty("playbackState", state);
     bridge->setProperty("currentTrackPath", kTrackPath);
     bridge->setProperty("currentTrackCoverPath", testCoverUrl());
     bridge->setProperty("currentTrackTitle", QStringLiteral("Morning Tide Field"));
@@ -408,7 +412,6 @@ void playTrack(QObject *bridge, const QString &state = QStringLiteral("Playing")
     bridge->setProperty("currentTrackTotal", 8);
     // The rows that hold it, as the backend names them.
     bridge->setProperty("currentTrackTreeKeys", QStringList{QStringLiteral("root|/music"), kArtistKey, kAlbumKey});
-    bridge->setProperty("playbackState", state);
 }
 
 // The playing track's tags all gone, as for a file without them.

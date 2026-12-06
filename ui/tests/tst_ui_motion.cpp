@@ -357,9 +357,12 @@ QString steadyCover() {
 enum class Order { PathFirst, CoverFirst };
 
 // Plays a track for the now-playing panel, by default in BridgeClient's
-// order.
+// order. The state first: BridgeClient tells a snapshot's changes once all
+// of them are in, so a track that plays never shows as stopped, which the
+// panel takes for one that was there before (see showStoppedTrack).
 void showTrack(QObject *bridge, const QString &path, const QString &title, const QString &album,
                const QString &cover = steadyCover(), Order order = Order::PathFirst) {
+    bridge->setProperty("playbackState", QStringLiteral("Playing"));
     if (order == Order::CoverFirst) {
         bridge->setProperty("currentTrackCoverPath", cover);
     }
@@ -367,7 +370,17 @@ void showTrack(QObject *bridge, const QString &path, const QString &title, const
     bridge->setProperty("currentTrackTitle", title);
     bridge->setProperty("currentTrackAlbum", album);
     bridge->setProperty("currentTrackCoverPath", cover);
-    bridge->setProperty("playbackState", QStringLiteral("Playing"));
+}
+
+// Shows a track that does not play, as the backend tells the one the
+// session before left: its path and its text, stopped.
+void showStoppedTrack(QObject *bridge, const QString &path, const QString &title, const QString &album,
+                      const QString &cover = steadyCover()) {
+    bridge->setProperty("playbackState", QStringLiteral("Stopped"));
+    bridge->setProperty("currentTrackPath", path);
+    bridge->setProperty("currentTrackTitle", title);
+    bridge->setProperty("currentTrackAlbum", album);
+    bridge->setProperty("currentTrackCoverPath", cover);
 }
 
 QString textOf(QQuickItem *panel, const char *name) {
@@ -1134,6 +1147,8 @@ private slots:
     void nowPlayingGrowsFromTheCompactRowOnTheFirstPlay_data();
     void nowPlayingGrowsFromTheCompactRowOnTheFirstPlay();
     void nowPlayingGrowsAtOnceWithAnimationsOff();
+    void nowPlayingShowsATrackThatDoesNotPlayAtOnce_data();
+    void nowPlayingShowsATrackThatDoesNotPlayAtOnce();
     void nowPlayingLibrarySlidesWithTheCoversPlace_data();
     void nowPlayingLibrarySlidesWithTheCoversPlace();
     void nowPlayingCoverAndStandInCrossFadeInPlace_data();
@@ -3668,6 +3683,85 @@ void UiMotionTest::nowPlayingGrowsAtOnceWithAnimationsOff() {
     QTRY_VERIFY(libraryFollows(panel, header));
     QVERIFY(named(window, "nowPlayingIdleRow")->isVisible());
     QVERIFY(!named(window, "nowPlayingCoverArea")->isVisible());
+}
+
+void UiMotionTest::nowPlayingShowsATrackThatDoesNotPlayAtOnce_data() {
+    QTest::addColumn<bool>("narrow");
+    QTest::newRow("wide") << false;
+    QTest::newRow("narrow") << true;
+}
+
+// The track the session before left comes from the backend after the window
+// has loaded, stopped: it shows at once, whole, with Kirigami's durations
+// too, the cover, the lines and the library in place and nothing moving (it
+// grew from the compact row as the first Play does, and pushed the library
+// some 400 px down in a window that had only just opened). Clearing the
+// queue still shrinks it into the compact row, and the first Play after
+// that still grows from it.
+void UiMotionTest::nowPlayingShowsATrackThatDoesNotPlayAtOnce() {
+    QFETCH(bool, narrow);
+    Covers covers;
+    Motion ui(narrow);
+    QVERIFY(ui.loaded());
+    const auto [window, bridge, panel, handover, units] = ui.parts();
+    QQuickItem *header = named(window, "libraryHeader");
+    QQuickItem *area = named(window, "nowPlayingCoverArea");
+    QQuickItem *cover = named(window, "nowPlayingCover");
+    QQuickItem *row = named(window, "nowPlayingIdleRow");
+    QVERIFY(header && area && cover && row);
+    auto *growth = qvariant_cast<QObject *>(panel->property("presenceAnimation"));
+    QVERIFY(growth != nullptr);
+    QVERIFY(units->longDuration() > 0 && units->veryLongDuration() > 0);
+    QTRY_VERIFY(libraryFollows(panel, header));
+    QVERIFY(panel->property("idle").toBool());
+    QCOMPARE(panel->property("presence").toDouble(), 0.0);
+    QCOMPARE(panel->height(), panel->property("restHeight").toDouble());
+    QSignalSpy started(growth, SIGNAL(started()));
+
+    showStoppedTrack(bridge, kTrackA1, QStringLiteral("First"), QStringLiteral("Album A"), covers.first);
+    QVERIFY(!panel->property("idle").toBool());
+    // In the frame the backend told it: no move runs, and none did.
+    QVERIFY(!growth->property("running").toBool());
+    QCOMPARE(started.count(), 0);
+    QCOMPARE(panel->property("presence").toDouble(), 1.0);
+    QCOMPARE(panel->implicitHeight(), panel->property("layoutHeight").toDouble());
+    QVERIFY(!row->isVisible());
+    QVERIFY(area->isVisible());
+    QCOMPARE(area->height(), panel->property("coverSize").toDouble());
+    QCOMPARE(cover->opacity(), 1.0);
+    for (const QString &name : narrow ? kNarrowLines : kWideLines) {
+        QQuickItem *text = itemNamed(panel, QStringLiteral("nowPlaying") + name);
+        QVERIFY2(text != nullptr, qPrintable(name));
+        if (text->isVisible()) {
+            QCOMPARE(text->parentItem()->parentItem()->opacity(), 1.0);
+        }
+    }
+    QCOMPARE(textOf(panel, narrow ? "nowPlayingNarrowTitle" : "nowPlayingTitle"), QStringLiteral("First"));
+    QTRY_VERIFY(libraryFollows(panel, header));
+    QCOMPARE(panel->height(), panel->property("layoutHeight").toDouble());
+    QCOMPARE(started.count(), 0);
+
+    // Its Play changes nothing of the layout.
+    bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    QVERIFY(!growth->property("running").toBool());
+    QCOMPARE(panel->property("presence").toDouble(), 1.0);
+    QCOMPARE(started.count(), 0);
+
+    // The queue cleared: the move back to the compact row.
+    clearPlayback(bridge);
+    QVERIFY(panel->property("idle").toBool());
+    QVERIFY(growth->property("running").toBool());
+    QCOMPARE(growth->property("to").toDouble(), 0.0);
+    QVERIFY(finish(growth));
+    QCOMPARE(panel->property("presence").toDouble(), 0.0);
+
+    // And the first Play after it: the move from the row.
+    showTrack(bridge, kTrackA2, QStringLiteral("Second"), QStringLiteral("Album A"), covers.first);
+    QVERIFY(growth->property("running").toBool());
+    QCOMPARE(growth->property("from").toDouble(), 0.0);
+    QCOMPARE(growth->property("to").toDouble(), 1.0);
+    QVERIFY(finish(growth));
+    QVERIFY(finish(handover));
 }
 
 void UiMotionTest::nowPlayingCoverAndStandInCrossFadeInPlace_data() {
