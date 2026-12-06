@@ -1251,7 +1251,7 @@ def _edge_facts(im, rect, sc):
     out[max(0, y0 - 1):y1 + 1, max(0, x0 - 1):x1 + 1] = False
     around = _colours(a[out], n=1)[0][0]
     return dict(edge=_hexs(edge), fill=_hexs(fill), around=_hexs(around), edge_vs_fill=round(_contrast(edge, fill), 2),
-                edge_vs_around=round(_contrast(edge, around), 2))
+                edge_vs_around=round(_contrast(edge, around), 2), fill_vs_around=round(_contrast(fill, around), 2))
 
 
 def _switch_measure(im, sc, btns, sw, ring_hex, base_im=None, edge_rect=None, pane_rect=None):
@@ -2209,7 +2209,7 @@ def m_infoedge(r, arg):
     time.sleep(0.4)
     sc = r.s.scale
     c = im.crop(tuple(int(round(v * sc)) for v in (rect[0] - 4, rect[1] - 4, rect[0] + rect[2] + 4, rect[1] + rect[3] + 4)))
-    txt = (f"fill {m['fill']}, around {m['around']}: the fill {m['edge_vs_around']}:1 to the surround "
+    txt = (f"fill {m['fill']}, around {m['around']}: the fill {m['fill_vs_around']}:1 to the surround "
            f"(rim {m['edge']}, {m['edge_vs_fill']}:1 to the fill)")
     S = Image.new("RGB", (max(c.width * 5 + 30, 520), c.height * 4 + 64), (78, 82, 88))
     d = ImageDraw.Draw(S)
