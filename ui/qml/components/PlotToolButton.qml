@@ -11,7 +11,8 @@ import "../logic/KeyUtils.js" as KeyUtils
 // icon (`icon.name`) or a symbolic mask of the app's own (`icon.source`),
 // or short text such as the M and S of a lane. Its `text` is the tooltip and the
 // accessible name. Checked is a solid fill with the glyph in the plot's
-// checked glyph colour: a state that is on, as a lane's Mute.
+// checked glyph colour: a state that is on, as a lane's Mute. Off, a
+// `quietAtRest` one's glyph is in the secondary text colour.
 //
 // A `segment`, one of a plate's choices of which one is always checked,
 // as the visualization's mode switch, shows the chosen one as a neutral
@@ -59,6 +60,12 @@ ToolButton {
     property real glyphPointSize: root.uiPalette.smallPointSize
     // One of a plate's choices rather than a state that is on or off.
     property bool segment: false
+    // A toggle beside a label on its plate, as a lane's M and S beside the
+    // channel's letter: off, its glyph is in the plot's secondary text
+    // colour, the text colour as the pointer comes over it and while
+    // pressed, so the label reads as the label and the buttons as buttons
+    // (in one ink, "L M S" read as three letters of a row).
+    property bool quietAtRest: false
     // The PlotPlate it sits on, in whose row it is.
     property Item plate: null
     // How far above the button the plate's outer edge is: its place in the
@@ -170,9 +177,20 @@ ToolButton {
     // fill; a segment has its outline instead.
     readonly property color hoverColor: Qt.rgba(root.plotColors.plotText.r, root.plotColors.plotText.g,
                                                 root.plotColors.plotText.b, 0.12)
+    // A quiet toggle's glyph while off: from the secondary text colour to
+    // the text colour with the pointer's reveal, the text colour while
+    // pressed.
+    readonly property color quietGlyphColor: {
+        const from = root.plotColors.plotTextSecondary
+        const to = root.plotColors.plotText
+        const level = root.down ? 1 : root.hoverProgress
+        return Qt.rgba(from.r + (to.r - from.r) * level, from.g + (to.g - from.g) * level,
+                       from.b + (to.b - from.b) * level, from.a + (to.a - from.a) * level)
+    }
     readonly property color glyphColor: root.segment
         ? (root.checked && root.lightPlate ? root.plateColor : root.plotColors.plotText)
-        : (root.checked ? root.plotColors.checkedGlyph : root.plotColors.plotText)
+        : (root.checked ? root.plotColors.checkedGlyph
+           : root.quietAtRest ? root.quietGlyphColor : root.plotColors.plotText)
     // A segment that is not the chosen one is quieter, with the keyboard's
     // focus too, which the focus ring shows, and a little less so under
     // the pointer, as its outline shows; whole only while pressed.

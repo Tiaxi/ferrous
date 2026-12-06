@@ -329,6 +329,7 @@ Item {
         Components.PlotToolButton {
             id: muteButton
             plate: buttons
+            quietAtRest: true
             objectName: "plotLaneMuteButton"
             plotColors: root.plotColors
             uiPalette: root.uiPalette
@@ -356,6 +357,7 @@ Item {
         Components.PlotToolButton {
             id: soloButton
             plate: buttons
+            quietAtRest: true
             objectName: "plotLaneSoloButton"
             plotColors: root.plotColors
             uiPalette: root.uiPalette

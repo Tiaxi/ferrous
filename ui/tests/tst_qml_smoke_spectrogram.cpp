@@ -56,6 +56,8 @@ private slots:
     void laneHeadPlatesThinWhileThePlayheadCrossesThem();
     void laneLabelLettersStayClearOfThePlayhead_data();
     void laneLabelLettersStayClearOfThePlayhead();
+    void laneButtonsRestQuieterThanTheLabel_data();
+    void laneButtonsRestQuieterThanTheLabel();
     void laneHeadsAreOneSizeInAPane_data();
     void laneHeadsAreOneSizeInAPane();
     void crosshairReadoutLeavesAPlateOutInNarrowPlots_data();
@@ -2713,6 +2715,104 @@ void SpectrogramSmokeTest::laneLabelLettersStayClearOfThePlayhead() {
         QVERIFY2(through >= 8, qPrintable(QString::number(through)));
         playheadAt(std::floor(plotWidth / 2));
         QVERIFY(!backing->isVisible());
+    }
+}
+
+void SpectrogramSmokeTest::laneButtonsRestQuieterThanTheLabel_data() {
+    QTest::addColumn<int>("mode");
+    QTest::newRow("spectrogram") << 0;
+    QTest::newRow("waveform") << 1;
+}
+
+// On a lane's plate the channel's letter and the M and S stood in one ink,
+// three letters of a row ("L M S"). Off, Mute and Solo are in the plot's
+// secondary text colour, still 4.5:1 on the plate, and the label in the
+// text colour; under the pointer a button's letter comes to the text
+// colour, and checked it is the checked glyph on its fill, as before.
+void SpectrogramSmokeTest::laneButtonsRestQuieterThanTheLabel() {
+    QFETCH(int, mode);
+    QQmlApplicationEngine engine;
+    QString error;
+    const QUrl baseUrl = QUrl::fromLocalFile(
+        QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/QmlSmokeHarness.qml"));
+    QScopedPointer<QObject> root(createQmlObjectFromSource(engine, kPlotLayerHarness, baseUrl, &error));
+    QVERIFY2(root != nullptr, qPrintable(error));
+    QQuickWindow window;
+    window.resize(640, 431);
+    auto *harness = qobject_cast<QQuickItem *>(root.data());
+    QVERIFY(harness != nullptr);
+    harness->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *layer = harness->findChild<QQuickItem *>(QStringLiteral("plotLayer"));
+    QVERIFY(layer != nullptr);
+    QVERIFY(layer->setProperty("visualizationMode", mode));
+    QVERIFY(layer->setProperty("laneCount", 2));
+    QVERIFY(layer->setProperty("laneLabels", plotLaneLabels(2)));
+    QObject *colors = qvariant_cast<QObject *>(layer->property("plotColors"));
+    QVERIFY(colors != nullptr);
+    // As 8-bit ARGB: the same colour read from a binding and from a token
+    // differs in QColor's own representation.
+    const auto colorOf = [](QObject *object, const char *name) {
+        return QColor::fromRgba(object->property(name).value<QColor>().rgba());
+    };
+    const QColor text = colorOf(colors, "plotText");
+    const QColor quiet = colorOf(colors, "plotTextSecondary");
+    QVERIFY(text != quiet);
+    const QList<QQuickItem *> heads = itemsNamed(layer, QStringLiteral("plotLaneHead"));
+    QCOMPARE(heads.size(), 2);
+    QQuickItem *head = heads.first();
+    QQuickItem *mute = itemsNamed(head, QStringLiteral("plotLaneMuteButton")).value(0);
+    QQuickItem *solo = itemsNamed(head, QStringLiteral("plotLaneSoloButton")).value(0);
+    QQuickItem *label = itemsNamed(head, QStringLiteral("plotLaneLabel")).value(0);
+    QVERIFY(mute != nullptr && solo != nullptr && label != nullptr);
+    QQuickItem *labelText = itemsNamed(label, QStringLiteral("plotPlateLabel")).value(0);
+    QQuickItem *muteLetter = itemsNamed(mute, QStringLiteral("plotToolButtonGlyph")).value(0);
+    QQuickItem *soloLetter = itemsNamed(solo, QStringLiteral("plotToolButtonGlyph")).value(0);
+    QVERIFY(labelText != nullptr && muteLetter != nullptr && soloLetter != nullptr);
+
+    // At rest: the label whole, the buttons a step under it, both whole
+    // items (no opacity over the letter, which the plate's fade has).
+    QCOMPARE(colorOf(labelText, "color"), text);
+    for (QQuickItem *letter : {muteLetter, soloLetter}) {
+        QCOMPARE(colorOf(letter, "color"), quiet);
+        QCOMPARE(letter->opacity(), 1.0);
+    }
+    // Still text on the plate: 4.5:1 on it, drawn over the plot's floor.
+    const QColor floor = colorOf(colors, "plotBg");
+    const QColor plate = drawnOver(colorOf(colors, "plotPlate"),
+                                                 QColor(floor.red(), floor.green(), floor.blue()));
+    const QColor quietDrawn = drawnOver(quiet, plate);
+    const qreal quietStep = contrastRatio(quietDrawn, plate);
+    const qreal textStep = contrastRatio(drawnOver(text, plate), plate);
+    QVERIFY2(quietStep >= 4.5 && quietStep < textStep,
+             qPrintable(QStringLiteral("quiet %1:1, text %2:1").arg(quietStep).arg(textStep)));
+
+    // Under the pointer the button's letter is the text's; the other's
+    // stays quiet.
+    SteppedAnimationDriver animations;
+    QVERIFY(layer->setProperty("hoveredLane", 0));
+    QTest::mouseMove(&window, QPoint(2, window.height() - 2));
+    QTest::mouseMove(&window, mute->mapToScene(QPointF(mute->width() / 2, mute->height() / 2)).toPoint());
+    QTRY_VERIFY(mute->property("hovered").toBool());
+    (void)animations.step(1000);
+    QCOMPARE(colorOf(muteLetter, "color"), text);
+    QCOMPARE(colorOf(soloLetter, "color"), quiet);
+    QTest::mouseMove(&window, QPoint(2, window.height() - 2));
+    QTRY_VERIFY(!mute->property("hovered").toBool());
+    (void)animations.step(1000);
+    QCOMPARE(colorOf(muteLetter, "color"), quiet);
+
+    // Checked: the checked glyph on its fill, whatever the pointer does.
+    QVERIFY(head->setProperty("muted", true));
+    QTRY_COMPARE(colorOf(muteLetter, "color"), colorOf(colors, "checkedGlyph"));
+    QCOMPARE(colorOf(soloLetter, "color"), quiet);
+    QVERIFY(head->setProperty("muted", false));
+    QTRY_COMPARE(colorOf(muteLetter, "color"), quiet);
+
+    // The mode switch's buttons are segments, with their own steps.
+    for (QQuickItem *button : itemsNamed(layer, QStringLiteral("visualizationModeButton0"))) {
+        QVERIFY(!button->property("quietAtRest").toBool());
     }
 }
 
