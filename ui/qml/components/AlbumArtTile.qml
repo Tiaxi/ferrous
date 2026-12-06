@@ -80,6 +80,13 @@ Rectangle {
     // A tile under ten grid units, such as the narrow layout's 96 px, has
     // the small mark, of three curves.
     readonly property bool standInCompact: root.layoutSize < 10 * Kirigami.Units.gridUnit
+    // How far in from the tile's left side the mark's ink starts: the
+    // inset of the lines under the wide tile (`standInInset`, which the
+    // now-playing panel passes), so the traces start on the text's left
+    // axis and span the tile to its right side; on a small tile a twelfth
+    // of its side, 8 px of 96, where 12 px would be an eighth of it.
+    property real standInInset: 12
+    readonly property real standInMarkInset: Math.min(root.standInInset, root.layoutSize / 12)
     // The veil the pointer lays on the tile, and the keyboard focus ring.
     property color hoverVeilColor: "transparent"
     property color focusRingColor: Kirigami.Theme.focusColor
@@ -145,10 +152,15 @@ Rectangle {
     // rising 1 : 2 : 3 : 4 from a common start at the lower left, or in a
     // small tile the glide and its 2nd and 3rd harmonics, as the icon's 32
     // to 64 px drawings have them (the glide and 3rd harmonic alone read as
-    // two hairlines). They start a quarter of the way in and, as in the
-    // icon, run out to the tile's right edge, cut flush there: a crop of a
-    // spectrogram, not a chart's series ending in round caps, nor ending in
-    // the tile's free air, as at three quarters of its width. All four
+    // two hairlines). They start at the tile's left, standInMarkInset in,
+    // on round caps, as the icon's do near its tile's left edge, and, as in
+    // the icon, run out to the tile's right edge, cut flush there: a crop
+    // of a spectrogram, not a chart's series ending in round caps, nor
+    // ending in the tile's free air, as at three quarters of its width.
+    // So the mark spans the tile and sits balanced in it (from a quarter of
+    // the way in, 86 px of the 360 px tile, with the right end on the edge,
+    // the tile's left quarter stood empty and the mark hung to the right,
+    // its box centred at 62 % of the width). All four
     // leave by that edge on the wide tile, the 4th some 8 % down, and the
     // group about centred in its height (with the 4th out through the top
     // and the others out on the right, at 360 px the crop read as an
@@ -202,8 +214,8 @@ Rectangle {
             id: mark
             objectName: "albumArtStandInMark"
             // The paths' own box, the whole tile, 1000 units a side: the
-            // icon's 64-unit drawing at 18.4 units to the icon's one, from a
-            // start 240 units in, the ink of its lower three traces 20 units
+            // icon's 64-unit drawing at 18.4 units to the icon's one, drawn
+            // from a start 240 units in, the ink of its lower three traces 20 units
             // over the tile's middle, the small mark's three too, the 4th
             // harmonic above them, a true one, as in the icon: as far above the
             // 3rd as the 3rd is above the 2nd at every point, flattening as
@@ -211,8 +223,19 @@ Rectangle {
             // at its end). The wide tile draws the four a tenth flatter and
             // lower (placed), so that the 4th too reaches the right edge
             // inside the tile. The paths run on past the tile's right side,
-            // and the clip cuts them there.
+            // and the clip cuts them there. The drawing's x, from its start
+            // (drawnStart) to its end past the tile (drawnEnd), is spread
+            // from `start` to that end, so the traces keep their heights,
+            // each other's multiples at every x, and their right ends, and
+            // rise that much more gently.
             readonly property size box: Qt.size(1000, 1000)
+            readonly property real drawnStart: 240.35
+            readonly property real drawnEnd: 1030
+            // Where the paths start, in the box's units: the glide's round
+            // cap, the widest, standInMarkInset in from the tile's left.
+            readonly property real start: mark.width > 0
+                ? (root.standInMarkInset + mark.glideStroke / 2) * mark.box.width / mark.width
+                : mark.drawnStart
             // The stroke the harmonics taper from.
             readonly property real baseStroke: root.standInCompact ? 4 : root.standInStroke
             readonly property real glideStroke: mark.baseStroke * 1.3
@@ -225,8 +248,10 @@ Rectangle {
             readonly property real rise: root.standInCompact ? 1 : 0.9
             readonly property real lift: root.standInCompact ? 0 : 146
             function placed(path) {
+                const spread = (mark.drawnEnd - mark.start) / (mark.drawnEnd - mark.drawnStart)
                 return path.replace(/(-?[0-9.]+) (-?[0-9.]+)/g, (point, x, y) =>
-                    x + " " + (mark.lift + mark.rise * Number(y)).toFixed(2))
+                    (mark.start + (Number(x) - mark.drawnStart) * spread).toFixed(2)
+                    + " " + (mark.lift + mark.rise * Number(y)).toFixed(2))
             }
             anchors.fill: parent
             clip: true

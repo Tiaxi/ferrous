@@ -890,8 +890,8 @@ qreal titleSeatAlignment(QQuickItem *text) {
 // library's no-cover tile (noCoverTile): the app icon's indigo, #14062e, in
 // a dark theme and a light indigo, #ebe7f4, in a light one (a near-black
 // square was the heaviest mass of the white sidebar), with one static mark, the app icon's curves at
-// its own aspect, not stretched to 2:1, from a quarter of the way in to the
-// tile's right edge, the wide tile's of four curves (with the faint 4th
+// its own aspect, not stretched to 2:1, from the lines' inset at the tile's
+// left to its right edge, the wide tile's of four curves (with the faint 4th
 // harmonic, as the icon's 128 and 256 px drawings) and the small one's of
 // two, and no text at all (the lines under it give the album); a 1 px edge
 // in both themes on the sides where the tile meets the sidebar's view
@@ -1172,11 +1172,15 @@ qreal standInMarkInk(QQuickWindow *window) {
 // flush there, as the app icon's traces run out to its tile's edge, or ""
 // (ending in round caps inside the mark, the series read as a line chart):
 // as grabbed, the column just inside the tile's right edge crosses each of
-// every one of its curves, and they start some 24 % in: the columns before
-// a fifth of the tile are floor, and a column at 30 % crosses them all, the
-// wide mark's four or the small mark's three. None leaves through the top
+// every one of its curves, and a column at 30 % crosses them all, the wide
+// mark's four or the small mark's three. None leaves through the top
 // edge, so the crop reads as meant (the wide mark's 4th alone did): the row
-// just inside it is floor.
+// just inside it is floor. And the mark sits balanced in the tile
+// (standInMarkInset): its ink starts on the lines' left axis, 12 px in on
+// the wide tile, and a twelfth of the side on a small one, so its box is
+// about centred on the tile (from a quarter of the way in, 86 px of 360,
+// to the right edge, the left quarter stood empty and the box's middle was
+// at 62 % of the width: right-heavy).
 QString standInMarkRunsOut(QQuickWindow *window) {
     QQuickItem *cover = named(window, "nowPlayingCover");
     QQuickItem *mark = cover ? itemNamed(cover, QStringLiteral("albumArtStandInMark")) : nullptr;
@@ -1228,13 +1232,27 @@ QString standInMarkRunsOut(QQuickWindow *window) {
     if (topRuns != 0) {
         return QStringLiteral("%1 runs in the top row, from %2 to %3 of %4 px").arg(topRuns).arg(first - left).arg(last - left).arg(width);
     }
-    for (int x = left + 2; x < left + width / 5; ++x) {
-        if (runs(x) != 0) {
-            return QStringLiteral("a curve %1 px into the tile").arg(x - left);
-        }
-    }
     if (runs(left + width * 3 / 10) != curves) {
         return QStringLiteral("%1 curves at 30 %% of the tile").arg(runs(left + width * 3 / 10));
+    }
+    // The first column with ink, inside any left edge.
+    int inkLeft = -1;
+    for (int x = left + 2; x < right && inkLeft < 0; ++x) {
+        inkLeft = runs(x) > 0 ? x : -1;
+    }
+    const qreal side = rect.width();
+    const qreal inset = std::min(12.0, side / 12.0);
+    if (cover->property("standInMarkInset").toReal() != inset) {
+        return QStringLiteral("the mark's inset %1 on a %2 px tile").arg(cover->property("standInMarkInset").toReal()).arg(side);
+    }
+    const qreal start = (inkLeft - left) / scale;
+    if (inkLeft < 0 || std::abs(start - inset) > 1.5) {
+        return QStringLiteral("the mark's ink starts %1 px into the %2 px tile, not %3").arg(start).arg(side).arg(inset);
+    }
+    // Its box, from there to the right edge, about the tile's middle.
+    const qreal middle = (start + side) / 2 / side;
+    if (middle > 0.55) {
+        return QStringLiteral("the mark's box is centred at %1 of the tile's width").arg(middle);
     }
     return {};
 }

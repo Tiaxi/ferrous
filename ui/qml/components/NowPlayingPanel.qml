@@ -2243,6 +2243,8 @@ Item {
             standInColor: root.uiPalette.noCoverTile
             standInEdgeColor: root.uiPalette.standInEdge
             standInEdgeSides: root.standInEdgeSides
+            // The mark starts on the lines' left axis.
+            standInInset: root.textInset
             standInGlideColor: root.uiPalette.standInGlide
             standInHarmonicColor: root.uiPalette.standInHarmonic
             standInHighHarmonicColor: root.uiPalette.standInHighHarmonic
