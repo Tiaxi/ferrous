@@ -1065,8 +1065,8 @@ ToolBar {
 
         // The issues: "2 new issues" in the text colour beside a 16 px
         // glyph on a quiet plate until the user has seen them, then
-        // "3 issues" in the secondary colour with a small chevron after
-        // it, which says it still opens them. The glyph is the shape
+        // "3 issues" in the secondary colour. A small chevron after the
+        // words in both says the button opens them. The glyph is the shape
         // of the most severe new issue: an error's ring with a cross in the
         // negative colour, or for warnings alone the warning's triangle in
         // the text colour, never amber or red (every new issue was red, so
@@ -1133,11 +1133,18 @@ ToolBar {
                 }
                 return statusRow.width - others - leadingGroups.Layout.preferredWidth
                     - (shown - 1) * statusRow.spacing - issuesButton.leftPadding - issuesButton.rightPadding
-                    - issuesGlyph.implicitWidth - issuesRow.spacing
+                    - issuesGlyph.implicitWidth - issuesChevron.width - 2 * issuesRow.spacing
             }
+            // The name as the label lays it out: its advance, or as far as
+            // its last glyph reaches past it (by the advance alone, a name
+            // 0.3 px wider as laid out fitted, and cost the format a part).
             function nameFits(name) {
-                return name.length > 0 && !!issuesLabelMetrics.font
-                    && Math.ceil(issuesLabelMetrics.advanceWidth(name)) <= issuesButton.roomForName
+                if (name.length === 0 || !issuesLabelMetrics.font) {
+                    return false
+                }
+                const ink = issuesLabelMetrics.boundingRect(name)
+                const width = Math.max(issuesLabelMetrics.advanceWidth(name), ink.x + ink.width)
+                return Math.ceil(width) <= issuesButton.roomForName
             }
             readonly property bool namesEndsAt: root.currentFileEndsEarlyAlone
                 && issuesButton.nameFits(issuesButton.endsAtText)
@@ -1263,18 +1270,19 @@ ToolBar {
                         Accessible.ignored: true
                     }
 
-                    // Seen issues: a small chevron after the count, pointing
-                    // up to where Recent Issues opens, in the count's
-                    // secondary colour, so the count still reads as a button
-                    // that opens them, not as passive status like the scan's
-                    // count beside it, and stays quieter than new issues'
-                    // plate. 8 by 5 px with a 1 px stroke at the default
-                    // font, growing with it.
+                    // A small chevron after the words, pointing up to where
+                    // Recent Issues opens, in the secondary colour, new
+                    // issues or seen, so the button reads as one that opens
+                    // them from the first issue on (on new issues it came
+                    // only once they were seen, and the first, most
+                    // important state read as a badge); seen, the count
+                    // still reads as a button, not as passive status like
+                    // the scan's count beside it. 8 by 5 px with a 1 px
+                    // stroke at the default font, growing with it.
                     Shape {
-                        id: seenChevron
-                        objectName: "statusBarErrorsSeenChevron"
+                        id: issuesChevron
+                        objectName: "statusBarErrorsChevron"
                         anchors.verticalCenter: parent.verticalCenter
-                        visible: !root.hasUnseenError
                         width: root.uiPalette.scaledSize(8)
                         height: root.uiPalette.scaledSize(5)
                         preferredRendererType: Shape.CurveRenderer
@@ -1284,17 +1292,17 @@ ToolBar {
                         readonly property color color: root.uiPalette.textSecondary
 
                         ShapePath {
-                            strokeColor: seenChevron.color
-                            strokeWidth: seenChevron.stroke
+                            strokeColor: issuesChevron.color
+                            strokeWidth: issuesChevron.stroke
                             fillColor: "transparent"
                             capStyle: ShapePath.RoundCap
                             joinStyle: ShapePath.RoundJoin
-                            startX: seenChevron.stroke / 2
-                            startY: seenChevron.height - seenChevron.stroke / 2
-                            PathLine { x: seenChevron.width / 2; y: seenChevron.stroke / 2 }
+                            startX: issuesChevron.stroke / 2
+                            startY: issuesChevron.height - issuesChevron.stroke / 2
+                            PathLine { x: issuesChevron.width / 2; y: issuesChevron.stroke / 2 }
                             PathLine {
-                                x: seenChevron.width - seenChevron.stroke / 2
-                                y: seenChevron.height - seenChevron.stroke / 2
+                                x: issuesChevron.width - issuesChevron.stroke / 2
+                                y: issuesChevron.height - issuesChevron.stroke / 2
                             }
                         }
                     }

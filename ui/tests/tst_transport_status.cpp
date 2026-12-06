@@ -675,8 +675,8 @@ private slots:
     void issuesGlyphTakesTheMostSevereNewIssue();
     void newIssuesStandOnAQuietPlate_data();
     void newIssuesStandOnAQuietPlate();
-    void seenIssuesKeepAChevron_data();
-    void seenIssuesKeepAChevron();
+    void issuesKeepAChevron_data();
+    void issuesKeepAChevron();
     void statusItemsShareOneToolTipLineAndTheScanIsOneUnit_data();
     void statusItemsShareOneToolTipLineAndTheScanIsOneUnit();
     void statusGroupsAfterTheScanKeepTheBarsRhythm_data();
@@ -7120,7 +7120,7 @@ void TransportStatusTest::issuesButtonShowsNewSeenAndOpen() {
 
     // Seen: "3 issues" in the secondary colour, without a glyph (a grey
     // ring with a cross beside the count read as "dismiss") but with the
-    // chevron after it (seenIssuesKeepAChevron), in the same plate, 6 px
+    // chevron after it (issuesKeepAChevron), in the same plate, 6 px
     // outside them: an inset on the left, after the group gap, and padding
     // on the right.
     QVERIFY(QMetaObject::invokeMethod(harness.errors, "markSeen"));
@@ -7131,7 +7131,7 @@ void TransportStatusTest::issuesButtonShowsNewSeenAndOpen() {
     QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
     QTRY_COMPARE(sceneRect(label).left() - sceneRect(background).left(), 6.0);
     QCOMPARE(sceneRect(label).left(), sceneRect(button).left());
-    QQuickItem *chevron = harness.item(QStringLiteral("statusBarErrorsSeenChevron"));
+    QQuickItem *chevron = harness.item(QStringLiteral("statusBarErrorsChevron"));
     QVERIFY(chevron != nullptr && chevron->isVisible());
     QVERIFY(std::abs(button->width() - (label->width() + 6.0 + chevron->width() + 6.0)) <= 1.0);
     QVERIFY(std::abs(background->width() - (label->width() + 6.0 + chevron->width() + 12.0)) <= 1.0);
@@ -7267,7 +7267,10 @@ void TransportStatusTest::newIssuesStandOnAQuietPlate() {
              qPrintable(describeContrast(QStringLiteral("issues on the plate"), text, onPlate)));
     // The button's own room, 6 px around the words, as tall as the button.
     QVERIFY(std::abs(sceneRect(glyph).left() - sceneRect(background).left() - 6.0) <= 0.5);
-    QVERIFY(std::abs(sceneRect(background).right() - sceneRect(label).right() - 6.0) <= 1.0);
+    // and after the chevron that ends them.
+    QQuickItem *chevron = harness.item(QStringLiteral("statusBarErrorsChevron"));
+    QVERIFY(chevron != nullptr && chevron->isVisible());
+    QVERIFY(std::abs(sceneRect(background).right() - sceneRect(chevron).right() - 6.0) <= 1.0);
     QCOMPARE(background->height(), button->height());
 
     // The keyboard's focus ring in the frame's place.
@@ -7289,7 +7292,7 @@ void TransportStatusTest::newIssuesStandOnAQuietPlate() {
     QCOMPARE(borderWidth(), 0);
 }
 
-void TransportStatusTest::seenIssuesKeepAChevron_data() {
+void TransportStatusTest::issuesKeepAChevron_data() {
     QTest::addColumn<bool>("dark");
     QTest::addColumn<qreal>("pointSize");
     QTest::newRow("breeze dark") << true << 10.0;
@@ -7297,12 +7300,14 @@ void TransportStatusTest::seenIssuesKeepAChevron_data() {
     QTest::newRow("breeze dark, 24 pt") << true << 24.0;
 }
 
-// Seen issues keep a cue that the count opens them: a small chevron after
-// it, pointing up to where Recent Issues opens, in the count's secondary
-// colour, the bar's item gap after the words ("2 issues" alone read as a
-// passive count beside the scan's). New issues have their glyph and plate
-// instead, and the chevron, with no plate, stays quieter than they are.
-void TransportStatusTest::seenIssuesKeepAChevron() {
+// Issues, new or seen, keep a cue that the button opens them: a small
+// chevron after the words, pointing up to where Recent Issues opens, in the
+// secondary colour, the bar's item gap after them ("2 issues" alone read as
+// a passive count beside the scan's; new issues had no chevron, and the
+// first, most important state read as a badge). New issues have their glyph
+// and plate besides, with the chevron on the plate; seen ones the chevron
+// alone, quieter than new ones.
+void TransportStatusTest::issuesKeepAChevron() {
     QFETCH(bool, dark);
     QFETCH(qreal, pointSize);
     const ScopedApplicationFont font(pointSize);
@@ -7312,23 +7317,37 @@ void TransportStatusTest::seenIssuesKeepAChevron() {
     QQuickItem *button = harness.item(QStringLiteral("statusBarErrorsButton"));
     QQuickItem *label = harness.item(QStringLiteral("statusBarErrorsLabel"));
     QQuickItem *glyph = harness.item(QStringLiteral("statusBarErrorsGlyph"));
-    QQuickItem *chevron = harness.item(QStringLiteral("statusBarErrorsSeenChevron"));
+    QQuickItem *chevron = harness.item(QStringLiteral("statusBarErrorsChevron"));
     QQuickItem *background = harness.item(QStringLiteral("statusBarErrorsBackground"));
     QVERIFY(status && button && label && glyph && chevron && background);
     QTest::mouseMove(harness.window, QPoint(2, 2));
     QVERIFY(harness.reportIssue(1, 0, QStringLiteral("first")));
     QVERIFY(harness.reportIssue(2, 1, QStringLiteral("second")));
     QTRY_VERIFY(button->isVisible());
-    // New: the glyph and the plate, no chevron.
+    const qreal itemGap = status->property("itemGap").toReal();
+    // New: the glyph, the plate, and the chevron on the plate, after the
+    // words, the bar's item gap from them and from the plate's end.
     QVERIFY(glyph->isVisible());
-    QVERIFY(!chevron->isVisible());
+    QVERIFY(chevron->isVisible());
+    QTRY_VERIFY(background->property("color").value<QColor>().alpha() > 0);
+    QVERIFY(sameColor(chevron->property("color").value<QColor>(), harness.token("textSecondary")));
+    {
+        const QRectF words = sceneRect(label);
+        const QRectF mark = sceneRect(chevron);
+        QVERIFY2(std::abs(mark.left() - words.right() - itemGap) < 1.0,
+                 qPrintable(describeRect(words) + QLatin1Char(' ') + describeRect(mark)));
+        QVERIFY2(std::abs(mark.center().y() - words.center().y()) <= 1.0,
+                 qPrintable(describeRect(words) + QLatin1Char(' ') + describeRect(mark)));
+        QVERIFY(within(mark, sceneRect(background)));
+        QVERIFY2(std::abs(sceneRect(background).right() - mark.right() - itemGap) < 1.0,
+                 qPrintable(describeRect(sceneRect(background)) + QLatin1Char(' ') + describeRect(mark)));
+    }
 
     QVERIFY(QMetaObject::invokeMethod(harness.errors, "markSeen"));
     QTRY_COMPARE(label->property("text").toString(), QStringLiteral("2 issues"));
     QVERIFY(!glyph->isVisible());
     QVERIFY(chevron->isVisible());
     QTRY_COMPARE(background->property("color").value<QColor>().alpha(), 0);
-    const qreal itemGap = status->property("itemGap").toReal();
     const qreal scale = std::max(1.0, pointSize / 10.0);
     QCOMPARE(chevron->width(), std::max(8.0, std::round(8 * scale)));
     QCOMPARE(chevron->height(), std::max(5.0, std::round(5 * scale)));
@@ -7359,10 +7378,10 @@ void TransportStatusTest::seenIssuesKeepAChevron() {
     QVERIFY2(inked(mark.right() - 0.5, mark.bottom() - 0.5), "right foot");
     QVERIFY2(!inked(mark.center().x(), mark.bottom() - 0.5), "open below");
 
-    // A new issue again: the chevron gives way to the glyph.
+    // A new issue again: the glyph comes back, and the chevron stays.
     QVERIFY(harness.reportIssue(1, 0, QStringLiteral("third")));
     QTRY_VERIFY(glyph->isVisible());
-    QVERIFY(!chevron->isVisible());
+    QVERIFY(chevron->isVisible());
 }
 
 void TransportStatusTest::smallGapsGrowWithTheFont_data() {
@@ -7779,9 +7798,16 @@ void TransportStatusTest::statusGroupsAfterTheScanKeepTheBarsRhythm() {
     QQuickItem *issuesBackground = harness.item(QStringLiteral("statusBarErrorsBackground"));
     QVERIFY(issuesBackground != nullptr);
     QCOMPARE(sceneRect(issuesGlyph).left() - sceneRect(issuesBackground).left(), itemGap);
-    QVERIFY2(std::abs(sceneRect(issuesBackground).right() - sceneRect(issuesLabel).right() - itemGap) < 1.0,
+    // After the words, the chevron that gap on, and the plate that gap
+    // after it.
+    QQuickItem *issuesChevron = harness.item(QStringLiteral("statusBarErrorsChevron"));
+    QVERIFY(issuesChevron != nullptr && issuesChevron->isVisible());
+    QVERIFY2(std::abs(sceneRect(issuesChevron).left() - sceneRect(issuesLabel).right() - itemGap) < 1.0,
+             qPrintable(describeRect(sceneRect(issuesLabel)) + QLatin1Char(' ')
+                        + describeRect(sceneRect(issuesChevron))));
+    QVERIFY2(std::abs(sceneRect(issuesBackground).right() - sceneRect(issuesChevron).right() - itemGap) < 1.0,
              qPrintable(describeRect(sceneRect(issuesBackground)) + QLatin1Char(' ')
-                        + describeRect(sceneRect(issuesLabel))));
+                        + describeRect(sceneRect(issuesChevron))));
     QVERIFY2(std::abs(sceneRect(issuesLabel).left() - sceneRect(issuesGlyph).right() - itemGap) < 1.0,
              qPrintable(describeRect(sceneRect(issuesGlyph)) + QLatin1Char(' ')
                         + describeRect(sceneRect(issuesLabel))));
