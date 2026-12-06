@@ -9188,11 +9188,13 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
 // stopped short), both ways, and instant with animations off. Its frames
 // stay under a fifth of the way each, so the art never moves in one. The
 // details' text never slides through the view's edge, which cut it for
-// most of the slide: it stays where it rests and fades with the slide's
-// tail, never showing where the backing is not under its first letters, so
-// it lands as the art settles; hiding, it fades at once and the slide
-// follows when it is nearly gone. Each way ends within 250 ms (in sequence,
-// the column stood empty for most of 350 ms before its text came).
+// most of the slide: it stays where it rests, never showing where the
+// backing is not under its first letters, and fades in over 55 ms from the
+// frame the backing is under them, so it is there as the panel is (over the
+// slide's last 100 ms, the panel stood in place with its rows barely
+// there); hiding, it fades at once and the slide follows when it is nearly
+// gone. Each way ends within 250 ms (in sequence, the column stood empty
+// for most of 350 ms before its text came).
 void UiMotionTest::albumArtDetailsToggleGlides() {
     Covers covers;
     Motion ui;
@@ -9270,15 +9272,52 @@ void UiMotionTest::albumArtDetailsToggleGlides() {
             QCOMPARE(reveal(), shows ? 1.0 : 0.0);
             QCOMPARE(content->isVisible(), shows);
         }
-        // Showing, the text fades in over the slide's tail: some of it shows
-        // while the art still moves.
+        // Showing, the text fades in from the frame the backing is under it,
+        // over 55 ms: whole while the art still moves.
         QVERIFY(toggle());
-        bool overlapped = false;
+        const double restX = sceneRectOf(surface).right() - column->width();
+        int covered = -1;
+        int whole = -1;
         for (int ms = 16; ms <= 400 && reveal() < 1.0; ms += 16) {
             static_cast<void>(driver.step(16));
-            overlapped = overlapped || (textLevel() > 0.0 && reveal() < 1.0);
+            if (covered < 0 && sceneRectOf(column).left() <= restX + inset) {
+                covered = ms;
+            }
+            if (whole < 0 && textLevel() >= 1.0) {
+                whole = ms;
+            }
         }
-        QVERIFY(overlapped);
+        QVERIFY2(covered > 0 && whole > 0 && whole - covered <= 55 + 16,
+                 qPrintable(QStringLiteral("covered at %1 ms, the text whole at %2 ms").arg(covered).arg(whole)));
+        QCOMPARE(surface->property("infoTextFadeDuration").toInt(), 55);
+        for (int ms = 0; ms <= 64 && textLevel() < 1.0; ms += 16) {
+            static_cast<void>(driver.step(16));
+        }
+        // Turned back as they hide, with a trace of the text left and the
+        // backing already off its first letters: the text comes back only
+        // once the backing is under them again.
+        QVERIFY(toggle());
+        bool turned = false;
+        for (int ms = 4; ms <= 200 && !turned; ms += 4) {
+            static_cast<void>(driver.step(4));
+            turned = sceneRectOf(column).left() > restX + inset + 24 && textLevel() > 0.0;
+        }
+        QVERIFY(turned);
+        QVERIFY(toggle());
+        double trace = textLevel();
+        int uncovered = 0;
+        for (int ms = 4; ms <= 400 && reveal() < 1.0; ms += 4) {
+            static_cast<void>(driver.step(4));
+            if (sceneRectOf(column).left() > restX + inset) {
+                ++uncovered;
+                QVERIFY2(textLevel() <= trace,
+                         qPrintable(QStringLiteral("at %1 ms, %2 px off the text: %3, from %4")
+                                        .arg(ms).arg(sceneRectOf(column).left() - restX).arg(textLevel()).arg(trace)));
+            }
+            trace = std::min(trace, textLevel());
+        }
+        // The check above saw the backing off the text.
+        QVERIFY(uncovered > 0);
         for (int ms = 0; ms <= 64 && textLevel() < 1.0; ms += 16) {
             static_cast<void>(driver.step(16));
         }

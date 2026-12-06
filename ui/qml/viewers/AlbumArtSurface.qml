@@ -207,17 +207,19 @@ Item {
     // edge, the values and Copy Path were cut by it for most of the slide)
     // and fade with the slide, never more than a trace of them off the
     // backing: showing, the fade starts as the backing passes their inset,
-    // or later, so the text lands as the art settles; hiding, it starts at
-    // once and the slide follows when the text is nearly gone. Each way
-    // takes some 240–255 ms (in sequence, the column stood empty for most
-    // of 350 ms before the text came). Only showing or hiding them in the
+    // some 140 ms in, and takes 0.55 short durations, so the text is there
+    // as the panel is (over the slide's last 100 ms, the panel stood in
+    // place with its rows barely there); hiding, it starts at once and the
+    // slide follows when the text is nearly gone. Each way takes some
+    // 200–255 ms (in sequence, the column stood empty for most of 350 ms
+    // before the text came). Only showing or hiding them in the
     // open viewer is eased: the reserve follows the view's size at once, as the zoom and
     // the pan are, and a viewer that opens with them shown or hidden (the
     // controller sets them before it opens it) has them at rest from its
     // first frame. (They slid in as it opened, hidden, and so out of the
     // Tab order, until the slide's first step.)
     readonly property int infoRevealDuration: Math.round(Kirigami.Units.shortDuration * 2.3)
-    readonly property int infoTextFadeDuration: Kirigami.Units.shortDuration
+    readonly property int infoTextFadeDuration: Math.round(Kirigami.Units.shortDuration * 0.55)
     // Hiding, the text's fade is twice as quick, and the slide waits for
     // half of it.
     readonly property int infoTextHideDuration: Math.round(Kirigami.Units.shortDuration / 2)
@@ -252,10 +254,9 @@ Item {
             const fade = Math.round(root.infoTextFadeDuration * (1 - root.infoTextLevel))
             infoShowSlide.duration = slide
             infoShowFade.duration = fade
-            // Ending with the slide, but not before the backing is under
-            // the text.
-            infoShowFadeDelay.duration = root.infoTextLevel > 0 ? 0
-                : Math.max(slide - fade, root.outCubicTimeTo(root.infoReveal, root.infoTextCovered, slide))
+            // As soon as the backing is under the text, from wherever it is
+            // (turned back as it hides, a trace of text may still show).
+            infoShowFadeDelay.duration = root.outCubicTimeTo(root.infoReveal, root.infoTextCovered, slide)
             infoShowMotion.start()
         } else {
             infoHideFade.duration = Math.round(root.infoTextHideDuration * root.infoTextLevel)
