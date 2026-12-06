@@ -367,11 +367,11 @@ class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client
     // and labels at rest keep under.
     Q_PROPERTY(int restLineCount READ restLineCount WRITE setRestLineCount NOTIFY restLineCountChanged)
     Q_PROPERTY(double restTopClearance READ restTopClearance WRITE setRestTopClearance NOTIFY restTopClearanceChanged)
-    // How far clear of the plot's right edge the frequency scale's ticks
-    // end, in logical pixels, its labels moving with them: beside a column
-    // there, as the level meter's, so the ticks don't run into its edge; 0
-    // without one, the ticks then flush at the edge.
-    Q_PROPERTY(double scaleEdgeClearance READ scaleEdgeClearance WRITE setScaleEdgeClearance NOTIFY scaleEdgeClearanceChanged)
+    // Whether each frequency label has its tick, at the plot's right edge:
+    // not beside a column there with marks of its own, as the level meter's
+    // reference ticks, whose ladder the kHz ticks joined; the labels then
+    // end as far from the edge without them.
+    Q_PROPERTY(bool scaleTicksShown READ scaleTicksShown WRITE setScaleTicksShown NOTIFY scaleTicksShownChanged)
     // How much larger than the window's its text is, the crosshair's readout
     // and the scale's labels: in a viewer over the whole screen, its strip's
     // type scale (UiPalette.fullscreenTextScale), as its lane heads'; 1
@@ -520,8 +520,8 @@ public:
     void setRestLineCount(int value);
     double restTopClearance() const;
     void setRestTopClearance(double value);
-    double scaleEdgeClearance() const;
-    void setScaleEdgeClearance(double value);
+    bool scaleTicksShown() const;
+    void setScaleTicksShown(bool shown);
     double textScale() const;
     void setTextScale(double value);
     QColor floorColor() const;
@@ -660,7 +660,7 @@ signals:
     void laneHeadBoundsChanged();
     void restLineCountChanged();
     void restTopClearanceChanged();
-    void scaleEdgeClearanceChanged();
+    void scaleTicksShownChanged();
     void textScaleChanged();
     void readoutColorsChanged();
     void floorColorChanged();
@@ -1186,7 +1186,7 @@ private:
     int frequencyScaleTopClearanceLocked() const;
     int frequencyScaleShortLaneTopClearanceLocked() const;
     // The logical pixels from the plot's right edge to a frequency label's
-    // end: its tick's 4 px and the gap, past scaleEdgeClearance.
+    // end: its tick's 4 px and the gap, or as far without the tick.
     int frequencyScaleLabelGapLocked() const;
     // The lane at rest, without columns: faint lines across it, evenly
     // spaced, or with the scale shown at each of its ticks, where a session
@@ -1863,8 +1863,7 @@ private:
     QRectF m_laneHeadBounds;
     int m_restLineCount{3};
     double m_restTopClearance{0.0};
-    // scaleEdgeClearance, whole logical pixels.
-    int m_scaleEdgeClearance{0};
+    bool m_scaleTicksShown{true};
     // textScale, under the state mutex.
     double m_textScale{1.0};
     // UiPalette's spectrogramPlot plates, until QML sets them.

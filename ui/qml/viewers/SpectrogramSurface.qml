@@ -600,12 +600,12 @@ Item {
                     readoutTextColor: root.uiPalette.spectrogramPlot.plotText
                     textScale: root.textScale
                     gridEnabled: root.uiBridge.showSpectrogramScale
-                    // Beside the meter's column, the kHz ticks end 4 px
-                    // clear of its seam: on the plot's edge, and with the
-                    // meter's keyline and track, some 14 px from its marks.
-                    // 16 px in, they floated in the plot as detached
-                    // hyphens.
-                    scaleEdgeClearance: root.plotWidth < root.width ? 4 : 0
+                    // Beside the meter's column the kHz labels have no
+                    // ticks and end 8 px from its seam, so the meter's
+                    // reference ticks are the one ladder at the edge (4 px
+                    // from its seam, the kHz ticks read with its dB marks
+                    // as one ladder; 16 px in, as detached hyphens).
+                    scaleTicksShown: root.plotWidth >= root.width
                     // At rest, the scale's lines where a session will put
                     // its ticks.
                     analysisFftSize: root.uiBridge.fftSize || 0
