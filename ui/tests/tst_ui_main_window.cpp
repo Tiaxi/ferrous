@@ -882,7 +882,7 @@ QList<QQuickItem *> shownLines(QQuickWindow *window) {
 // cover's middle and its foot (NowPlayingPanel's seatAlignment).
 qreal titleSeatAlignment(QQuickItem *text) {
     const int lines = std::max(text->property("lineCount").toInt(), text->property("textLineCount").toInt());
-    return lines > 1 ? 0.5 : 0.75;
+    return lines > 1 ? 0.5 : 0.65;
 }
 
 // Why the now-playing panel does not show the stand-in for a cover, or "":

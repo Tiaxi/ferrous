@@ -2437,12 +2437,14 @@ Item {
                 // line or two, so the header reads as one block (on the
                 // cover's foot it hung, with some 60 px empty over it; at
                 // its top it left some 54 px empty under it). A title on one
-                // line sits halfway between the cover's middle and its foot,
-                // so that it groups with the artist under the cover: centred,
-                // some 55 px of the 24 pt header's height parted the two,
-                // against some 20 px between the artist and the album.
+                // line sits under the cover's middle, 65 % of the way down
+                // the room it leaves, so that it groups with the artist
+                // under the cover: centred, some 55 px of the 24 pt header's
+                // height parted the two, against some 20 px between the
+                // artist and the album; halfway between the middle and the
+                // foot, it hung low beside the cover, off its picture.
                 seatHeight: root.largeHeader ? root.headerCoverSize : 0
-                seatAlignment: 0.75
+                seatAlignment: 0.65
                 width: narrowColumn.width
                 // In the large-font header, the cover's height and footGap
                 // with the column's spacing under it, so the lines under the
