@@ -60,6 +60,12 @@ Item {
     property string followShortcut: ""
 
     property alias popupHost: spectrogramPopupHost
+    // Whether the viewer in the main window is in it: from when it opens
+    // until it has closed, however it closes. A closing popup leaves the
+    // window before it says it is hidden or closed, and a frame of the
+    // visualization kept elsewhere in the window must let it go by then
+    // (see Main.qml's spectrogramPane).
+    readonly property bool popupInWindow: spectrogramPopupHost.Window.window !== null
     // The visualization, whose last frame the viewer in the main window
     // keeps as it fades out after it closes (the visualization went
     // back to the pane the moment the viewer closed, and the viewer's black

@@ -1199,6 +1199,8 @@ private slots:
     void albumArtDetailsRestAsTheViewerOpens_data();
     void albumArtDetailsRestAsTheViewerOpens();
     void windowedViewerClosesOverItsLastFrame();
+    void windowedViewerGivesThePlotBackOnEveryClose_data();
+    void windowedViewerGivesThePlotBackOnEveryClose();
     void windowedViewersFadeAsOnePicture_data();
     void windowedViewersFadeAsOnePicture();
     void windowedViewersOpenOnAShortEasedFade_data();
@@ -8218,6 +8220,178 @@ void UiMotionTest::windowedViewerClosesOverItsLastFrame() {
     units->setLongDuration(0);
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(pane->isAncestorOf(surface));
+}
+
+void UiMotionTest::windowedViewerGivesThePlotBackOnEveryClose_data() {
+    QTest::addColumn<QString>("how");
+    // The style's exit: at once, as with Plasma's animations off, or a fade.
+    QTest::addColumn<int>("exitDuration");
+    QTest::newRow("Close") << QStringLiteral("close") << 0;
+    QTest::newRow("Close, fading out") << QStringLiteral("close") << 400;
+    QTest::newRow("Escape") << QStringLiteral("escape") << 0;
+    QTest::newRow("Escape, fading out") << QStringLiteral("escape") << 400;
+    QTest::newRow("the popup's own close") << QStringLiteral("popup") << 0;
+    QTest::newRow("Escape while it fades in") << QStringLiteral("escapeOpening") << 0;
+    QTest::newRow("closed with the window hidden") << QStringLiteral("hidden") << 0;
+    QTest::newRow("Escape over the whole screen") << QStringLiteral("wholeScreen") << 0;
+}
+
+// However the viewer closes, the visualization goes back to the pane, in
+// the main window, and the pane draws it; and the viewer gives it back the
+// next time too. A popup that closed on its own, as on Escape, left it
+// with no window, and the pane black, until the viewer opened again (#978).
+void UiMotionTest::windowedViewerGivesThePlotBackOnEveryClose() {
+    QFETCH(QString, how);
+    QFETCH(int, exitDuration);
+    Motion ui;
+    QVERIFY(ui.loaded());
+    const auto [window, bridge, panel, handover, units] = ui.parts();
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *popup = window->findChild<QObject *>(QStringLiteral("spectrogramViewerPopup"));
+    QObject *shell = window->findChild<QObject *>(QStringLiteral("spectrogramViewerShell"));
+    QQuickItem *pane = named(window, "spectrogramPane");
+    QQuickItem *surface = named(window, "visualizationSurface");
+    QQuickItem *spectrogram = named(window, "mainSpectrogramSurface");
+    QVERIFY(bridge && viewer && popup && shell && pane && surface && spectrogram);
+    const bool wholeScreen = how == QLatin1String("wholeScreen");
+    bridge->setProperty("viewerFullscreenMode", wholeScreen ? 1 : 0);
+    bridge->setProperty("durationSeconds", 60.0);
+    bridge->setProperty("currentTrackChannels", 2);
+    bridge->setProperty("waveformCoverageSeconds", 60.0);
+    bridge->setProperty("waveformComplete", true);
+    // With its scale, lanes draw their lines and labels on any floor.
+    bridge->setProperty("showSpectrogramScale", true);
+    playQueueRow(bridge, 0, QStringLiteral("Paused"));
+    QVERIFY(QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady", Q_ARG(int, 2),
+                                      Q_ARG(bool, true)));
+    QList<QQuickItem *> lanes;
+    QTRY_COMPARE((lanes = itemsNamed(spectrogram, QStringLiteral("spectrogramPaneItem"))).size(), 2);
+    feedFirstColumns(lanes, '\x80');
+    QTRY_VERIFY(!spectrogram->property("awaitingData").toBool());
+    // The viewer's controls stay while it is open, however slowly the test
+    // runs.
+    QVERIFY(shell->setProperty("fullscreenControlsHideDelay", 600000));
+
+    // Whether the pane draws the visualization: more than its floor, the
+    // commonest colour in it.
+    const auto paneDraws = [&]() {
+        window->update();
+        QSignalSpy swapped(window, &QQuickWindow::frameSwapped);
+        if (!swapped.wait(2000)) {
+            return false;
+        }
+        const QImage shot = window->grabWindow().convertToFormat(QImage::Format_RGB32);
+        const qreal dpr = window->effectiveDevicePixelRatio();
+        const QRect area = pane->mapRectToScene(QRectF(0, 0, pane->width(), pane->height()))
+                               .toAlignedRect()
+                               .intersected(QRect(QPoint(0, 0), window->size()));
+        QHash<QRgb, int> counts;
+        for (int y = area.top(); y <= area.bottom(); y += 2) {
+            for (int x = area.left(); x <= area.right(); x += 2) {
+                ++counts[shot.pixel(qRound(x * dpr), qRound(y * dpr))];
+            }
+        }
+        QRgb floor = 0;
+        for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+            if (it.value() > counts.value(floor)) {
+                floor = it.key();
+            }
+        }
+        int drawn = 0;
+        for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+            const QRgb at = it.key();
+            const int off = std::abs(qRed(at) - qRed(floor)) + std::abs(qGreen(at) - qGreen(floor))
+                + std::abs(qBlue(at) - qBlue(floor));
+            drawn += off > 24 ? it.value() : 0;
+        }
+        return drawn > 500;
+    };
+    const auto openInWindow = [&](bool waitForReveal) {
+        QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QTRY_VERIFY(!pane->isAncestorOf(surface));
+        if (waitForReveal) {
+            QTRY_COMPARE(drawnOpacity(popupItemOf(popup)), 1.0);
+        }
+    };
+    // Closes the viewer in the window with its Close button.
+    const auto clickClose = [&]() {
+        QQuickItem *close = itemNamed(popupItemOf(popup), QStringLiteral("spectrogramPopupCloseButton"));
+        QVERIFY(close != nullptr);
+        QTRY_COMPARE(drawnOpacity(close), 1.0);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          close->mapToScene(QPointF(close->width() / 2, close->height() / 2)).toPoint());
+    };
+    const auto backInThePane = [&]() {
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        QVERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+        QTRY_VERIFY(pane->isAncestorOf(surface));
+        QCOMPARE(surface->window(), window);
+        QVERIFY(surface->isVisible());
+        // The spectrogram's canvas is rasterized again for the pane's size
+        // on a worker.
+        QTRY_VERIFY(paneDraws());
+    };
+
+    QVERIFY(paneDraws());
+    units->setLongDuration(0);
+    const int shortDuration = units->shortDuration();
+    if (wholeScreen) {
+        QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+        QTRY_VERIFY(surface->window() != nullptr && surface->window() != window);
+        QVERIFY(QTest::qWaitForWindowExposed(surface->window()));
+        QTest::keyClick(surface->window(), Qt::Key_Escape);
+        backInThePane();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        bridge->setProperty("viewerFullscreenMode", 0);
+    } else {
+        const bool opening = how == QLatin1String("escapeOpening");
+        if (opening) {
+            // The fade in, 1.5 short durations: held at its start.
+            units->setShortDuration(600000);
+        }
+        openInWindow(!opening);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (opening) {
+            QVERIFY(drawnOpacity(popupItemOf(popup)) < 1.0);
+        }
+        units->setLongDuration(exitDuration);
+        if (how == QLatin1String("close")) {
+            clickClose();
+        } else if (how == QLatin1String("popup")) {
+            QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+        } else if (how == QLatin1String("hidden")) {
+            window->hide();
+            QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+            QTRY_VERIFY(!popup->property("visible").toBool());
+            window->show();
+            QVERIFY(QTest::qWaitForWindowExposed(window));
+        } else {
+            QTest::keyClick(window, Qt::Key_Escape);
+        }
+        backInThePane();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        units->setShortDuration(shortDuration);
+    }
+
+    // Opened in the window again and closed with Close, it gives the
+    // visualization back too.
+    units->setLongDuration(0);
+    openInWindow(true);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    clickClose();
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    backInThePane();
 }
 
 void UiMotionTest::albumArtViewerControlsFadeOnOneLevel_data() {
