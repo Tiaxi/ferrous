@@ -1457,6 +1457,21 @@ ToolBar {
                 // playhead that playback moves on with no line under it
                 // (the line waited for the pointer to move, and the box
                 // stayed without it).
+                // Within the waveform's height it is cased by a line of the
+                // chrome on each side, as the playhead is, so it reads over
+                // the played part as over the unplayed one (over the bright
+                // played part alone it was some 1.4:1).
+                Rectangle {
+                    objectName: "seekHoverLineCasing"
+                    visible: seekHoverLine.visible && waveformItem.visible
+                    opacity: seekHoverLine.opacity
+                    antialiasing: false
+                    x: seekHoverLine.x - root.devicePixelLine
+                    width: seekHoverLine.width + 2 * root.devicePixelLine
+                    y: waveformItem.y
+                    height: waveformItem.height
+                    color: root.chromeColor
+                }
                 Rectangle {
                     id: seekHoverLine
                     objectName: "seekHoverLine"

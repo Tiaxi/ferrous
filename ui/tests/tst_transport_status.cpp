@@ -566,6 +566,8 @@ private slots:
     void seekReleaseHandsTheTimeBoxToTheHover();
     void seekReleaseOffTheBarHidesTheTimeBox();
     void seekHoverLineLeavesThePlayheadWhole_data();
+    void seekHoverLineReadsOverThePlayedPart_data();
+    void seekHoverLineReadsOverThePlayedPart();
     void seekHoverLineLeavesThePlayheadWhole();
     void seekHoverLineStaysWithTheBoxAfterASeek_data();
     void seekHoverLineStaysWithTheBoxAfterASeek();
@@ -1943,6 +1945,70 @@ void TransportStatusTest::seekReleaseOffTheBarHidesTheTimeBox() {
     QVERIFY(!tip->property("shown").toBool());
     QVERIFY(std::abs(sceneRect(tipBox).center().x() - draggedTo) <= 1.0);
     QTRY_VERIFY(!tip->property("visible").toBool());
+}
+
+void TransportStatusTest::seekHoverLineReadsOverThePlayedPart_data() {
+    addThemeRows();
+}
+
+// The hover's 1 px line reads over the played part as over the unplayed
+// one: within the waveform's height a 1 px line of the chrome cases it on
+// each side, as the playhead's casing does, so it stands at least 3:1 off
+// what is beside it (over the bright played part alone it was some 1.4:1).
+// Above and below the waveform it is the line alone, and it stays 1 px.
+void TransportStatusTest::seekHoverLineReadsOverThePlayedPart() {
+    QFETCH(bool, dark);
+    Harness harness;
+    QVERIFY2(harness.load(breeze(dark)), qPrintable(harness.error));
+    harness.bridge->setProperty("waveformPeaksPacked", fullScalePeaks());
+    harness.bridge->setProperty("waveformComplete", true);
+    harness.bridge->setProperty("waveformCoverageSeconds", 229.0);
+    harness.root->setProperty("positionSeconds", 229.0 * 0.75);
+    QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));
+    QQuickItem *waveform = harness.item(QStringLiteral("seekWaveform"));
+    QQuickItem *hoverLine = harness.item(QStringLiteral("seekHoverLine"));
+    QQuickItem *casing = harness.item(QStringLiteral("seekHoverLineCasing"));
+    QObject *tip = harness.root->findChild<QObject *>(QStringLiteral("seekTimeBox"));
+    QVERIFY(seek && waveform && hoverLine && casing && tip);
+    QTRY_VERIFY(waveform->isVisible());
+    QVERIFY(!casing->isVisible());
+
+    // Over the played part, a third of the way along, from elsewhere: a
+    // move to where the pointer last was is no move.
+    const QRectF bar = sceneRect(seek);
+    QTest::mouseMove(harness.window, QPoint(10, harness.window->height() - 10));
+    QTest::mouseMove(harness.window, QPoint(qRound(bar.left() + bar.width() / 3), qRound(bar.center().y())));
+    QTRY_VERIFY(hoverLine->isVisible() && casing->isVisible());
+    QTRY_VERIFY(tip->property("opened").toBool());
+    QTRY_COMPARE(casing->opacity(), hoverLine->opacity());
+    const QRectF line = sceneRect(hoverLine);
+    const QRectF cased = sceneRect(casing);
+    const QRectF wave = sceneRect(waveform);
+    QCOMPARE(hoverLine->width(), 1.0);
+    QCOMPARE(cased.left(), line.left() - 1);
+    QCOMPARE(cased.right(), line.right() + 1);
+    QCOMPARE(cased.top(), wave.top());
+    QCOMPARE(cased.bottom(), wave.bottom());
+    QVERIFY(sameColor(casing->property("color").value<QColor>(), harness.transportChrome()));
+    const QList<QQuickItem *> layers = hoverLine->parentItem()->childItems();
+    QVERIFY(layers.indexOf(casing) < layers.indexOf(hoverLine));
+
+    // As drawn, in the middle of the full-scale waveform: the line, its
+    // casing, and the played part beyond it.
+    qreal scale = 1;
+    const QImage image = grabbed(harness.window, &scale);
+    QVERIFY(!image.isNull());
+    const qreal y = wave.center().y();
+    const QColor drawnLine = pixelAt(image, QPointF(line.left() + 0.5, y), scale);
+    const QColor drawnCasing = pixelAt(image, QPointF(line.left() - 0.5, y), scale);
+    const QColor drawnPlayed = pixelAt(image, QPointF(line.left() - 4.5, y), scale);
+    const QString colours = drawnLine.name() + QLatin1Char(' ') + drawnCasing.name() + QLatin1Char(' ') + drawnPlayed.name();
+    QVERIFY2(channelDistance(drawnPlayed, harness.item(QStringLiteral("transportBar"))
+                                              ->property("seekPlayedColor").value<QColor>())
+                 <= 2,
+             qPrintable(colours));
+    QVERIFY2(contrastRatio(drawnLine, drawnCasing) >= 3.0, qPrintable(colours));
+    QVERIFY2(contrastRatio(drawnCasing, drawnPlayed) >= 3.0, qPrintable(colours));
 }
 
 void TransportStatusTest::seekHoverLineLeavesThePlayheadWhole_data() {
