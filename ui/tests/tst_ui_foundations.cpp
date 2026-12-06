@@ -668,7 +668,21 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
     QVERIFY2(sameColor(colorOf(waveform, "plotOutline"), view), qPrintable(colorOf(waveform, "plotOutline").name(QColor::HexArgb) + QStringLiteral(" vs ") + view.name(QColor::HexArgb)));
     QVERIFY2(sameColor(colorOf(waveform, "plotText"), colorOf(tokens, "text")), qPrintable(colorOf(waveform, "plotText").name(QColor::HexArgb) + QStringLiteral(" vs ") + colorOf(tokens, "text").name(QColor::HexArgb)));
     QVERIFY2(sameColor(colorOf(waveform, "plotTextSecondary"), colorOf(tokens, "textSecondary")), qPrintable(colorOf(waveform, "plotTextSecondary").name(QColor::HexArgb) + QStringLiteral(" vs ") + colorOf(tokens, "textSecondary").name(QColor::HexArgb)));
-    QVERIFY2(sameColor(colorOf(waveform, "plotPlateEdge"), colorOf(tokens, "seam")), qPrintable(colorOf(waveform, "plotPlateEdge").name(QColor::HexArgb) + QStringLiteral(" vs ") + colorOf(tokens, "seam").name(QColor::HexArgb)));
+    // The plates' edge: in a light theme the chrome line, 1.5:1 or more on
+    // the white plot, where the plates are white too and their edge is all
+    // that outlines them (the seam, 1.42:1, left them ghostly); in a dark
+    // one the seam.
+    {
+        const char *edgeToken = dark ? "seam" : "chromeLine";
+        QVERIFY2(sameColor(colorOf(waveform, "plotPlateEdge"), colorOf(tokens, edgeToken)),
+                 qPrintable(colorOf(waveform, "plotPlateEdge").name(QColor::HexArgb) + QStringLiteral(" vs ")
+                            + colorOf(tokens, edgeToken).name(QColor::HexArgb)));
+        if (!dark) {
+            QVERIFY2(contrastRatio(colorOf(waveform, "plotPlateEdge"), view) >= 1.5,
+                     qPrintable(describeContrast(QStringLiteral("the plates' edge"),
+                                                 colorOf(waveform, "plotPlateEdge"), view)));
+        }
+    }
     QVERIFY2(sameColor(colorOf(waveform, "plotLink"), colorOf(tokens, "link")), qPrintable(colorOf(waveform, "plotLink").name(QColor::HexArgb) + QStringLiteral(" vs ") + colorOf(tokens, "link").name(QColor::HexArgb)));
     QVERIFY(std::abs(colorOf(waveform, "plotPlate").alphaF() - 0.94) < 0.002);
     QVERIFY(sameColor(colorOf(waveform, "plotStrip"), view));
