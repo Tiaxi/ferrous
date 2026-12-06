@@ -3,6 +3,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+import QtQuick.Shapes
 import org.kde.kirigami 2.20 as Kirigami
 import FerrousUi 1.0
 import "../logic/ColorUtils.js" as ColorUtils
@@ -1064,15 +1065,17 @@ ToolBar {
 
         // The issues: "2 new issues" in the text colour beside a 16 px
         // glyph on a quiet plate until the user has seen them, then
-        // "3 issues" alone in the secondary colour. The glyph is the shape
+        // "3 issues" in the secondary colour with a small chevron after
+        // it, which says it still opens them. The glyph is the shape
         // of the most severe new issue: an error's ring with a cross in the
         // negative colour, or for warnings alone the warning's triangle in
         // the text colour, never amber or red (every new issue was red, so
         // a scan's notice raised the alarm of a stopped engine; in the
         // secondary colour, a named warning such as "File ends early" read
         // as passive status beside "Playing"). Once all are seen there is
-        // no glyph and no plate: a grey ring with a cross beside a count
-        // read as "dismiss these", so a glyph here always means new.
+        // no severity glyph and no plate: a grey ring with a cross beside a
+        // count read as "dismiss these", so a severity glyph here always
+        // means new; the chevron only says where the button opens.
         // It opens Recent Issues; with none there is nothing to show.
         ToolButton {
             id: issuesButton
@@ -1258,6 +1261,42 @@ ToolBar {
                         text: issuesButton.text
                         color: issuesButton.labelColor
                         Accessible.ignored: true
+                    }
+
+                    // Seen issues: a small chevron after the count, pointing
+                    // up to where Recent Issues opens, in the count's
+                    // secondary colour, so the count still reads as a button
+                    // that opens them, not as passive status like the scan's
+                    // count beside it, and stays quieter than new issues'
+                    // plate. 8 by 5 px with a 1 px stroke at the default
+                    // font, growing with it.
+                    Shape {
+                        id: seenChevron
+                        objectName: "statusBarErrorsSeenChevron"
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: !root.hasUnseenError
+                        width: root.uiPalette.scaledSize(8)
+                        height: root.uiPalette.scaledSize(5)
+                        preferredRendererType: Shape.CurveRenderer
+                        antialiasing: true
+                        Accessible.ignored: true
+                        readonly property real stroke: Math.max(1, Math.round(root.uiPalette.fontScale))
+                        readonly property color color: root.uiPalette.textSecondary
+
+                        ShapePath {
+                            strokeColor: seenChevron.color
+                            strokeWidth: seenChevron.stroke
+                            fillColor: "transparent"
+                            capStyle: ShapePath.RoundCap
+                            joinStyle: ShapePath.RoundJoin
+                            startX: seenChevron.stroke / 2
+                            startY: seenChevron.height - seenChevron.stroke / 2
+                            PathLine { x: seenChevron.width / 2; y: seenChevron.stroke / 2 }
+                            PathLine {
+                                x: seenChevron.width - seenChevron.stroke / 2
+                                y: seenChevron.height - seenChevron.stroke / 2
+                            }
+                        }
                     }
                 }
 
