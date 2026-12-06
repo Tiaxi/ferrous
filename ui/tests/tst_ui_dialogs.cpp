@@ -7379,7 +7379,8 @@ void UiDialogsTest::checkEditTagsMarksAChangedFieldAndColumnAndReverts(DialogsWi
     QVERIFY(revert->isVisible());
     auto *revertTip = revert->findChild<QObject *>(QStringLiteral("tagEditorRevertToolTip"));
     QVERIFY(revertTip != nullptr);
-    QTRY_COMPARE(revertTip->property("text").toString(), QStringLiteral("Revert to Classical"));
+    // The value it reverts to in quotes, as the dialogs quote a name.
+    QTRY_COMPARE(revertTip->property("text").toString(), QStringLiteral("Revert to \u201cClassical\u201d"));
     QCOMPARE(columnLabel->property("font").value<QFont>().weight(), QFont::DemiBold);
     QCOMPARE(hex(columnLabel->property("color").value<QColor>()), hex(tokenOf(window, "text")));
     QVERIFY(columnRevert->isVisible());

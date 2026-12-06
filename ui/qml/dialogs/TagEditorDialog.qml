@@ -513,12 +513,13 @@ Components.DialogWindow {
         return root.summaryText()
     }
 
-    // The tooltip of a field's revert button: "Revert to Classical".
+    // The tooltip of a field's revert button: "Revert to “Classical”", the
+    // value in quotes, as the dialogs quote a name they act on.
     function revertToolTip(key) {
         root.summaryRevision
         const original = root.tagEditorApi.bulkOriginalValueMixed(key) ? "" : root.tagEditorApi.bulkOriginalValue(key)
         return original.length > 0
-            ? I18n.i18nc("@info:tooltip value the field had", "Revert to %1", original)
+            ? I18n.i18nc("@info:tooltip %1 is the value the field had", "Revert to \u201c%1\u201d", original)
             : I18n.i18nc("@info:tooltip", "Revert")
     }
 
