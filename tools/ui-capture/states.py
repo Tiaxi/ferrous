@@ -2185,8 +2185,9 @@ def m_cardgeom(r, arg):
 
 
 def m_infoedge(r, arg):
-    """infoedge: the windowed album art viewer with its info shown: the info toggle's checked edge
-    (viewerToolButtonCheckedEdge) sampled, and the toggle at 1:1 and 4x as details/info-toggle; the viewer closed again."""
+    """infoedge: the windowed album art viewer with its info shown: the info toggle's checked fill
+    (viewerToolButtonChecked; checked is a fill with no edge since #995) sampled against what it sits on, and the
+    toggle at 1:1 and 4x as details/info-toggle; the viewer closed again."""
     from PIL import Image, ImageDraw, ImageFont
     was = r.s.ev("JSON.stringify([root.uiBridge.viewerFullscreenMode, viewerController.albumArtInfoVisible])")
     mode0, info0 = json.loads(was)
@@ -2194,13 +2195,13 @@ def m_infoedge(r, arg):
     time.sleep(0.6)
     r.s.ev("(function(){if(!viewerController.albumArtInfoVisible)viewerController.toggleAlbumArtInfoVisible(null);return true})()")
     end = time.time() + 4.0
-    while not r.s.visible_rects("viewerToolButtonCheckedEdge"):
+    while not r.s.visible_rects("viewerToolButtonChecked"):
         if time.time() > end:
-            raise LookupError("infoedge: no viewerToolButtonCheckedEdge shown with the info on")
+            raise LookupError("infoedge: no viewerToolButtonChecked shown with the info on")
         time.sleep(0.1)
     r.s.settle(timeout=1.5)
     im = _grab_window(r, "infoedge")
-    rect = r.s.visible_rects("viewerToolButtonCheckedEdge")[0][1:]
+    rect = r.s.visible_rects("viewerToolButtonChecked")[0][1:]
     m = _edge_facts(im, rect, r.s.scale)
     r.s.ev(f"(function(){{if(viewerController.albumArtInfoVisible!=={'true' if info0 else 'false'})"
            f"viewerController.toggleAlbumArtInfoVisible(null);"
@@ -2208,8 +2209,8 @@ def m_infoedge(r, arg):
     time.sleep(0.4)
     sc = r.s.scale
     c = im.crop(tuple(int(round(v * sc)) for v in (rect[0] - 4, rect[1] - 4, rect[0] + rect[2] + 4, rect[1] + rect[3] + 4)))
-    txt = (f"edge {m['edge']}, fill {m['fill']}, around {m['around']}: edge {m['edge_vs_fill']}:1 to the fill, "
-           f"{m['edge_vs_around']}:1 to the surround")
+    txt = (f"fill {m['fill']}, around {m['around']}: the fill {m['edge_vs_around']}:1 to the surround "
+           f"(rim {m['edge']}, {m['edge_vs_fill']}:1 to the fill)")
     S = Image.new("RGB", (max(c.width * 5 + 30, 520), c.height * 4 + 64), (78, 82, 88))
     d = ImageDraw.Draw(S)
     d.text((10, 4), f"Album art viewer: the info toggle, checked, 1:1 and 4x ({r.s.tag})", fill=(255, 220, 120),
