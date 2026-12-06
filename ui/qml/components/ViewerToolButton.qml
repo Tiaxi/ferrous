@@ -15,7 +15,8 @@ import "../logic/KeyUtils.js" as KeyUtils
 // `AbstractButton.TextBesideIcon`, the glyph where it would be alone, the
 // text `labelPointSize`. Its `text` is the tooltip and the accessible
 // name; `toolTipText` replaces the tooltip. Checked is the selection tint
-// alone on the window's colours; the 2 px ring is for keyboard focus only.
+// alone on the window's colours. Keyboard focus is a
+// 2 px ring 1 px outside the button, so it never covers a checked edge.
 // With `plotColors` (UiPalette's PlotColors), it takes its colours from the
 // plot it sits on rather than the window, as on a viewer's title strip
 // over the view, and checked is the mode switch's chosen segment: the
@@ -23,7 +24,8 @@ import "../logic/KeyUtils.js" as KeyUtils
 // plates have one way to show a choice that is on (not an accent tint).
 // A checked toggle, which a click turns off, answers the pointer: its fill
 // goes to 26 % while hovered (at one fill it read as inert, though a click
-// changed it); a chosen segment of a choice, which a click leaves chosen,
+// changed it) and to 36 % on a dark plot, 34 % on a light one, while
+// pressed; a chosen segment of a choice, which a click leaves chosen,
 // stays as it is.
 ToolButton {
     id: root
@@ -37,15 +39,17 @@ ToolButton {
     // On a plot, hover is a wash of its text colour that reads on the
     // strip and the plates: 14 % on a dark one, some 1.4:1, and 12 % on a
     // light one, where the same tint steps more (at 6.5 %, 1.15:1 on a
-    // 24 px target, it hardly showed); pressed is 22 %. On the window's
-    // colours, its hover tint.
+    // 24 px target, it hardly showed). Pressed is a clear step further: on
+    // a dark plot 26 %, some 2.1:1 (at 22 %, 1.86:1, it read as the hover
+    // and the checked fill), on a light one 22 %. On the window's colours,
+    // its hover tint.
     readonly property bool _plotIsDark: root.plotColors !== null
         && ColorUtils.colorLuma(root.plotColors.plotBg) < 0.45
     readonly property color hoverColor: root.plotColors
         ? ColorUtils.withAlpha(root.baseTextColor, root._plotIsDark ? 0.14 : 0.12)
         : root.uiPalette.hover
     readonly property color pressedColor: ColorUtils.withAlpha(root.baseTextColor,
-        root.plotColors ? 0.22 : 0.10)
+        !root.plotColors ? 0.10 : root._plotIsDark ? 0.26 : 0.22)
     // Whether a click turns it off: checked, and not one of a choice.
     readonly property bool _togglesOff: root.checked && !root.autoExclusive
     // On a plot, how much of its text colour the checked fill is: 18 %, and
@@ -61,6 +65,11 @@ ToolButton {
     }
     readonly property color checkedColor: root.plotColors
         ? ColorUtils.withAlpha(root.plotColors.plotText, root._checkedAmount) : root.uiPalette.selection
+    // A checked toggle while pressed, on a plot: a step past its hovered
+    // fill, from the press's first frame (it showed no press at all).
+    readonly property color checkedPressedColor: root.plotColors
+        ? ColorUtils.withAlpha(root.plotColors.plotText, root._plotIsDark ? 0.36 : 0.34) : root.pressedColor
+    readonly property bool _checkedPressed: root.down && root._togglesOff
     readonly property color focusRingColor: root.plotColors
         ? root.plotColors.plotFocusRing : root.uiPalette.focusRing
     // The ViewerControls it is among, whose size it takes, or null: the
@@ -100,6 +109,9 @@ ToolButton {
     focusPolicy: Qt.StrongFocus
 
     Accessible.name: root.text
+
+    // The focus ring reaches into the gap to the next button.
+    z: root.visualFocus ? 1 : 0
 
     // Space presses the button the keyboard focused rather than playing or
     // pausing; one a click focused leaves it to the shortcut, as it did
@@ -151,8 +163,10 @@ ToolButton {
 
     background: Item {
         // Only the hover fades. It steps aside while the button is down,
-        // so the pressed fill below shows alone and whole from the first
-        // frame, from the keyboard as from the pointer.
+        // so the pressed fill shows alone and whole from the first frame,
+        // from the keyboard as from the pointer; on a plot, a pressed
+        // checked toggle's fill takes the checked fill's place, inside its
+        // edge.
         Rectangle {
             objectName: "viewerToolButtonHover"
             anchors.fill: parent
@@ -170,21 +184,21 @@ ToolButton {
             }
         }
 
-        Rectangle {
-            objectName: "viewerToolButtonPressed"
-            anchors.fill: parent
-            radius: 3
-            visible: root.down && !root.checked
-            color: root.pressedColor
-        }
-
         // Checked: the fill, and on a plot its edge; never the focus ring.
         Rectangle {
             objectName: "viewerToolButtonChecked"
             anchors.fill: parent
             radius: 3
-            visible: root.checked
+            visible: root.checked && !(root._checkedPressed && root.plotColors !== null)
             color: root.checkedColor
+        }
+
+        Rectangle {
+            objectName: "viewerToolButtonPressed"
+            anchors.fill: parent
+            radius: 3
+            visible: root.down && (!root.checked || root._togglesOff)
+            color: root.checked && root.plotColors !== null ? root.checkedPressedColor : root.pressedColor
         }
 
         Rectangle {
@@ -197,10 +211,12 @@ ToolButton {
             border.color: root.plotColors ? root.plotColors.segmentEdge : "transparent"
         }
 
+        // Outside the button, past a 1 px gap of what it sits on.
         Rectangle {
             objectName: "viewerToolButtonFocusRing"
             anchors.fill: parent
-            radius: 3
+            anchors.margins: -3
+            radius: 6
             visible: root.visualFocus
             color: "transparent"
             border.width: 2
