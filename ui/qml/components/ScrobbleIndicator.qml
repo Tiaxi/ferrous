@@ -298,15 +298,35 @@ AbstractButton {
         }
     }
 
+    // After a failure, what to do about it: Configure's Last.fm page says
+    // what went wrong in words and reconnects the account (Last.fm's reason
+    // alone, such as "Invalid session key", left the user with a protocol
+    // term and nowhere to go).
+    readonly property string recoveryText: root.look === "failed"
+        ? I18n.i18nc("@info:tooltip after a failed scrobble; Last.fm Settings is the menu item's name",
+            "Check your account in Last.fm Settings.")
+        : ""
+
     // The tooltip: what the slot says, and after a play that ended short,
     // on two lines, the state and how far the play got (on one, it wrapped
-    // to three lines and left "needed." alone on the last).
-    readonly property string toolTipText: root.look === "notScrobbled"
-        ? I18n.i18nc("@info:tooltip %1 and %2 are durations; keep the line break",
-            "Last.fm: not scrobbled\nPlayed %1 of the %2 needed.",
-            FormatUtils.formatClockTime(root.listenedSeconds),
-            FormatUtils.formatClockTime(root.thresholdSeconds))
-        : root.stateText
+    // to three lines and left "needed." alone on the last). After a
+    // failure, the failure, Last.fm's reason on a line of its own, and what
+    // to do.
+    readonly property string toolTipText: {
+        switch (root.look) {
+        case "notScrobbled":
+            return I18n.i18nc("@info:tooltip %1 and %2 are durations; keep the line break",
+                "Last.fm: not scrobbled\nPlayed %1 of the %2 needed.",
+                FormatUtils.formatClockTime(root.listenedSeconds),
+                FormatUtils.formatClockTime(root.thresholdSeconds))
+        case "failed":
+            return [I18n.i18nc("@info:tooltip", "Last.fm didn't accept the scrobble."),
+                root.uiBridge.lastFmScrobbleMessage, root.recoveryText]
+                .filter(line => line.length > 0).join("\n")
+        default:
+            return root.stateText
+        }
+    }
 
     readonly property string glyphSource: {
         switch (root.look) {
@@ -381,9 +401,9 @@ AbstractButton {
     focusPolicy: Qt.TabFocus
     Accessible.role: Accessible.Button
     Accessible.name: root.stateText
-    Accessible.description: root.paused
+    Accessible.description: [root.recoveryText, root.paused
         ? I18n.i18nc("@info", "Press to resume scrobbling.")
-        : I18n.i18nc("@info", "Press to pause scrobbling.")
+        : I18n.i18nc("@info", "Press to pause scrobbling.")].filter(line => line.length > 0).join(" ")
 
     // How far above the status bar the tooltip ends, as the bar's other
     // items' do: the status bar sets it.

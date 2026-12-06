@@ -19,6 +19,7 @@ private slots:
     void scrobbleIndicatorShowsEveryState();
     void scrobbleIndicatorGlyphIsCentredOnItsBlock();
     void scrobbleIndicatorBoxHugsWhatItDraws();
+    void scrobbleIndicatorFailureSaysWhatToDo();
     void scrobbleIndicatorBarMovesBySecondsWhileListening();
     void scrobbleIndicatorFillsTheBarWithoutAWaitingFrame();
     void scrobbleIndicatorClickAndMenuPauseScrobbling();
@@ -256,7 +257,8 @@ void ScrobbleSmokeTest::scrobbleIndicatorShowsEveryState() {
         {"accepted", 3, 0, false, 0, "scrobbled", QString(), "/lastfm.svg", secondary,
          QStringLiteral("Last.fm: scrobbled")},
         {"failed", 4, 0, false, 0, "failed", QStringLiteral("Scrobble failed"), "/lastfm.svg", negative,
-         QStringLiteral("Last.fm didn't accept the scrobble: refused for testing")},
+         QStringLiteral("Last.fm didn't accept the scrobble.\nrefused for testing\n"
+                        "Check your account in Last.fm Settings.")},
         {"waiting", 5, 0, false, 2, "queued", QStringLiteral("2 scrobbles waiting (offline)"), "/lastfm.svg",
          secondary,
          QStringLiteral("Last.fm can't be reached (refused for testing). 2 scrobbles are waiting to be sent.")},
@@ -276,6 +278,7 @@ void ScrobbleSmokeTest::scrobbleIndicatorShowsEveryState() {
     // tooltip has two.
     const QHash<QString, QString> names{
         {QStringLiteral("ended early"), QStringLiteral("Last.fm: not scrobbled. Played 0:00 of the 2:00 needed.")},
+        {QStringLiteral("failed"), QStringLiteral("Last.fm didn't accept the scrobble: refused for testing")},
     };
     bridge->setProperty("lastFmScrobbleListenedMs", 0);
     bridge->setProperty("lastFmScrobbleMessage", QStringLiteral("refused for testing"));
@@ -529,6 +532,38 @@ void ScrobbleSmokeTest::scrobbleIndicatorBoxHugsWhatItDraws() {
         QTest::mouseMove(window, QPoint(int(slotTopLeft.x()) - 40, int(middle)));
         QTRY_VERIFY2(!indicator->property("hovered").toBool(), c.name);
     }
+}
+
+// A failed scrobble's tooltip says what failed, Last.fm's reason on a line
+// of its own, and where to go about it: Last.fm Settings, which words the
+// failure and reconnects the account ("Invalid session key" alone was a
+// protocol term with nowhere to go). Without a reason, the failure and what
+// to do. Accessibility hears what to do too.
+void ScrobbleSmokeTest::scrobbleIndicatorFailureSaysWhatToDo() {
+    ScrobbleHarness harness;
+    QString error;
+    QVERIFY2(makeScrobbleHarness(harness, &error), qPrintable(error));
+    QQuickItem *indicator = harness.indicator;
+    QObject *bridge = harness.bridge;
+    QObject *toolTip = indicator->findChild<QObject *>(QStringLiteral("scrobbleIndicatorToolTip"));
+    QVERIFY(toolTip != nullptr);
+    const QString recovery = QStringLiteral("Check your account in Last.fm Settings.");
+    bridge->setProperty("lastFmScrobbleMessage", QStringLiteral("Invalid session key"));
+    bridge->setProperty("lastFmScrobbleState", 4);
+    QTRY_COMPARE(indicator->property("look").toString(), QStringLiteral("failed"));
+    QCOMPARE(toolTip->property("message").toString(),
+             QStringLiteral("Last.fm didn't accept the scrobble.\nInvalid session key\n") + recovery);
+    QCOMPARE(QAccessible::queryAccessibleInterface(indicator)->text(QAccessible::Description),
+             recovery + QStringLiteral(" Press to pause scrobbling."));
+    bridge->setProperty("lastFmScrobbleMessage", QString());
+    QCOMPARE(toolTip->property("message").toString(),
+             QStringLiteral("Last.fm didn't accept the scrobble.\n") + recovery);
+    // Only a failure has it.
+    bridge->setProperty("lastFmScrobbleState", 1);
+    QTRY_COMPARE(indicator->property("look").toString(), QStringLiteral("listening"));
+    QVERIFY(!toolTip->property("message").toString().contains(recovery));
+    QCOMPARE(QAccessible::queryAccessibleInterface(indicator)->text(QAccessible::Description),
+             QStringLiteral("Press to pause scrobbling."));
 }
 
 // The bar and the tooltip move by whole seconds of listening: of the
