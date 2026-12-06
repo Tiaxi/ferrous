@@ -663,6 +663,8 @@ private slots:
     void issuesGlyphTakesTheMostSevereNewIssue();
     void statusItemsShareOneToolTipLineAndTheScanIsOneUnit_data();
     void statusItemsShareOneToolTipLineAndTheScanIsOneUnit();
+    void statusGroupsAfterTheScanKeepTheBarsRhythm_data();
+    void statusGroupsAfterTheScanKeepTheBarsRhythm();
     void statusBarHasNoDividers();
     void transportAndStatusBarGrowWithALargeFont();
     void statusBarPaddingGrowsWithTheFont_data();
@@ -4812,9 +4814,11 @@ void TransportStatusTest::statusBarScanBarFillsOnlyOnceTheRescanEnds() {
 }
 
 // The scan's words and its bar keep their places while it counts: the
-// percent keeps the room of "100%", in tabular figures, so the status bar's
-// groups do not move as it goes from 0% to 9% to 10% to 100%, at 10 and at
-// 24 pt, wide and narrow.
+// percent keeps the room of "99%", in tabular figures, so the status bar's
+// groups do not move as it goes from 0% to 9% to 10% to 99%, at 10 and at
+// 24 pt, wide and narrow. At 100%, the scan's last step, the percent's
+// room grows by the third digit, once (with the room of "100%" throughout,
+// a running percent left a digit's hole before the next group).
 void TransportStatusTest::statusBarScanKeepsItsPlaceWhileItCounts_data() {
     QTest::addColumn<int>("width");
     QTest::addColumn<int>("pointSize");
@@ -4847,7 +4851,7 @@ void TransportStatusTest::statusBarScanKeepsItsPlaceWhileItCounts() {
     const QRectF countRect = sceneRect(count);
     // The percent is in tabular figures.
     QVERIFY(count->property("font").value<QFont>().featureValue(QFont::Tag("tnum")) == 1);
-    for (const int processed : {5, 90, 100, 555, 999, 1000}) {
+    for (const int processed : {5, 90, 100, 555, 999}) {
         harness.bridge->setProperty("libraryScanProcessed", processed);
         QTRY_COMPARE(count->property("text").toString(), QStringLiteral("%1%").arg(processed / 10));
         // The percent is whole, never cut.
@@ -4857,6 +4861,14 @@ void TransportStatusTest::statusBarScanKeepsItsPlaceWhileItCounts() {
         QCOMPARE(sceneRect(label), labelRect);
         QCOMPARE(sceneRect(count), countRect);
     }
+    // 100%: one step, by the third digit, the percent whole.
+    const qreal twoDigits = count->width();
+    harness.bridge->setProperty("libraryScanProcessed", 1000);
+    QTRY_COMPARE(count->property("text").toString(), QStringLiteral("100%"));
+    QVERIFY(count->property("implicitWidth").toReal() <= count->width() + 0.01);
+    const qreal step = count->width() - twoDigits;
+    QVERIFY2(step > 0 && step < twoDigits / 2, qPrintable(QString::number(step)));
+    QCOMPARE(label->width(), labelRect.width());
 }
 
 // The first scan of a folder counts the files it has scanned, which keep
@@ -6758,15 +6770,18 @@ void TransportStatusTest::issuesButtonShowsNewSeenAndOpen() {
 
     // Seen: "3 issues" alone in the secondary colour, without a glyph (a
     // grey ring with a cross beside the count read as "dismiss"), in the
-    // same plate and 6 px padding.
+    // same plate, 6 px outside the words: an inset on the left, after the
+    // group gap, and padding on the right.
     QVERIFY(QMetaObject::invokeMethod(harness.errors, "markSeen"));
     harness.root->property("statusBar").value<QObject *>()->setProperty("issuesOpen", false);
     QTRY_COMPARE(label->property("text").toString(), QStringLiteral("3 issues"));
     QVERIFY(!glyph->isVisible());
     QVERIFY(label->isVisible());
     QVERIFY(sameColor(label->property("color").value<QColor>(), harness.token("textSecondary")));
-    QTRY_COMPARE(sceneRect(label).left() - sceneRect(button).left(), 6.0);
-    QVERIFY(std::abs(button->width() - (label->width() + 12.0)) <= 1.0);
+    QTRY_COMPARE(sceneRect(label).left() - sceneRect(background).left(), 6.0);
+    QCOMPARE(sceneRect(label).left(), sceneRect(button).left());
+    QVERIFY(std::abs(button->width() - (label->width() + 6.0)) <= 1.0);
+    QVERIFY(std::abs(background->width() - (label->width() + 12.0)) <= 1.0);
     QCOMPARE(button->height(), 22.0);
     QTRY_COMPARE(sceneRect(status).right() - sceneRect(button).right(), 6.0);
     QVERIFY2(contrastRatio(harness.token("textSecondary"), chrome) >= 4.5,
@@ -7038,7 +7053,7 @@ void TransportStatusTest::statusItemsShareOneToolTipLineAndTheScanIsOneUnit_data
 // seam (the engine's floated over it and the others sat on it), and shows
 // its text as plain text. The scan's words, bar and percent are one unit,
 // 6 px apart, the percent after the bar and left-aligned in the room of
-// "100%" (right-aligned after the words, it stood some 16 px off them).
+// "99%" (right-aligned after the words, it stood some 16 px off them).
 void TransportStatusTest::statusItemsShareOneToolTipLineAndTheScanIsOneUnit() {
     QFETCH(qreal, pointSize);
     const ScopedApplicationFont font(pointSize);
@@ -7120,6 +7135,71 @@ void TransportStatusTest::statusItemsShareOneToolTipLineAndTheScanIsOneUnit() {
     QTRY_COMPARE(count->property("text").toString(), QStringLiteral("7%"));
     QCOMPARE(sceneRect(count).left(), countLeft);
     QCOMPARE(sceneRect(scan).right(), scanRight);
+}
+
+void TransportStatusTest::statusGroupsAfterTheScanKeepTheBarsRhythm_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// The groups after the scan keep the status bar's rhythm, in the default
+// window: the scan's count at its own width, then each group a group gap
+// after the one before, the issues included (the room of "100%" after a
+// running percent and the issues button's 6 px of padding on top of the gap
+// made it ~30 px at 10 pt and ~58 px at 24 pt), the issues' hover and focus
+// ring 6 px outside their glyph and words, as the engine's error's are.
+void TransportStatusTest::statusGroupsAfterTheScanKeepTheBarsRhythm() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    Harness harness;
+    QVERIFY2(harness.load(kBreezeDark, 1600), qPrintable(harness.error));
+    QQuickItem *status = harness.item(QStringLiteral("statusBar"));
+    QQuickItem *scan = harness.item(QStringLiteral("statusBarScan"));
+    QQuickItem *slot = harness.item(QStringLiteral("scrobbleIndicator"));
+    QQuickItem *issues = harness.item(QStringLiteral("statusBarErrorsButton"));
+    QQuickItem *count = harness.item(QStringLiteral("statusBarScanCount"));
+    QVERIFY(status && scan && slot && issues && count);
+    harness.bridge->setProperty("libraryRootEntries",
+                                QVariantList{QVariantMap{{QStringLiteral("name"), QStringLiteral("Music")}}});
+    harness.bridge->setProperty("libraryScanProcessed", 31);
+    harness.bridge->setProperty("libraryScanTotal", 100);
+    harness.bridge->setProperty("libraryScanInProgress", true);
+    harness.bridge->setProperty("lastFmScrobbleThresholdMs", 120000);
+    harness.bridge->setProperty("lastFmScrobbleListenedMs", 60000);
+    harness.bridge->setProperty("lastFmScrobbleState", 1);
+    QVERIFY(harness.reportIssue(2, 0, QStringLiteral("notice")));
+    QTRY_VERIFY(scan->isVisible() && slot->isVisible() && issues->isVisible());
+    QTRY_COMPARE(count->property("text").toString(), QStringLiteral("31%"));
+    // The rhythm after it: the count at its own width, then the Last.fm
+    // slot a group gap on, then the issues' glyph and words a group gap
+    // after that; without the slot, the issues a group gap after the count.
+    const qreal groupGap = status->property("groupGap").toReal();
+    QCOMPARE(groupGap, std::max(16.0, std::round(16 * pointSize / 10)));
+    QQuickItem *issuesLabel = harness.item(QStringLiteral("statusBarErrorsLabel"));
+    QQuickItem *issuesGlyph = harness.item(QStringLiteral("statusBarErrorsGlyph"));
+    QVERIFY(issuesLabel != nullptr && issuesGlyph != nullptr);
+    // A new issue: its glyph first.
+    QVERIFY(issuesGlyph->isVisible());
+    QVERIFY2(count->width() - count->property("implicitWidth").toReal() < 1.0,
+             qPrintable(QStringLiteral("%1 in %2").arg(count->property("implicitWidth").toReal()).arg(count->width())));
+    // Within a pixel: the layout puts the groups on whole pixels.
+    const auto gapIs = [groupGap](qreal gap) { return std::abs(gap - groupGap) < 1.0; };
+    QTRY_VERIFY2(gapIs(sceneRect(slot).left() - sceneRect(count).right()),
+                 qPrintable(QString::number(sceneRect(slot).left() - sceneRect(count).right())));
+    QVERIFY2(gapIs(sceneRect(issuesGlyph).left() - sceneRect(slot).right()),
+             qPrintable(QString::number(sceneRect(issuesGlyph).left() - sceneRect(slot).right())));
+    harness.bridge->setProperty("lastFmScrobbleState", 0);
+    QTRY_VERIFY(!slot->isVisible());
+    QTRY_VERIFY2(gapIs(sceneRect(issuesGlyph).left() - sceneRect(count).right()),
+                 qPrintable(QString::number(sceneRect(issuesGlyph).left() - sceneRect(count).right())));
+    // The hover and the focus ring 6 px outside the glyph and the words.
+    QQuickItem *issuesBackground = harness.item(QStringLiteral("statusBarErrorsBackground"));
+    QVERIFY(issuesBackground != nullptr);
+    QCOMPARE(sceneRect(issuesGlyph).left() - sceneRect(issuesBackground).left(), 6.0);
+    QVERIFY2(std::abs(sceneRect(issuesBackground).right() - sceneRect(issuesLabel).right() - 6) < 1.0,
+             qPrintable(describeRect(sceneRect(issuesBackground)) + QLatin1Char(' ')
+                        + describeRect(sceneRect(issuesLabel))));
 }
 
 

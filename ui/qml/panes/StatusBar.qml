@@ -800,11 +800,14 @@ ToolBar {
         // to fill it against. The parts are one unit, 6 px apart, as a glyph
         // and its words are (the percent, right-aligned in the room of
         // "100%" after the words, stood some 16 px off them). The percent
-        // keeps the width of "100%" after it, and the count without a total
-        // that of the widest count of its digits, at least "999 files", in
-        // tabular figures, so nothing in the status bar moves as it counts
-        // but at 1,000 and 10,000 files (the count's own width moved the
-        // words left at 10, 100 and 1,000 files).
+        // keeps the width of "99%" after it, and "100%" once the scan is
+        // done, and the count without a total that of the widest count of
+        // its digits, at least "999 files", in tabular figures, so nothing in
+        // the status bar moves as it counts but at the scan's last step to
+        // 100% and at 1,000 and 10,000 files (the count's own width moved the
+        // words left at 10, 100 and 1,000 files; the room of "100%" for the
+        // whole scan left a digit's hole before the next group, which then
+        // stood half again the bar's group gap off it).
         // Nothing in it moves on its own (#373: no indeterminate
         // animation), so it is still with the desktop's animations off.
         Row {
@@ -877,8 +880,9 @@ ToolBar {
                 text: root.scanCountText
                 // The count keeps the room of the widest after it, the
                 // bar and the words before it staying where they are: a
-                // percent that of "100%", the files scanned that of the
-                // widest count of their digits, from "999 files".
+                // percent that of "99%" until it is 100, the files scanned
+                // that of the widest count of their digits, from "999
+                // files".
                 width: Math.max(Math.ceil(implicitWidth), Math.ceil(widestCountMetrics.advanceWidth))
                 horizontalAlignment: Text.AlignLeft
 
@@ -886,7 +890,7 @@ ToolBar {
                     id: widestCountMetrics
                     font: scanCount.font
                     text: root.scanTotalKnown
-                        ? root.percentText(100)
+                        ? root.percentText(root.scanPercent >= 100 ? 100 : 99)
                         : root.scannedFilesText(root.scanCountReserve)
                 }
             }
@@ -958,7 +962,15 @@ ToolBar {
             implicitWidth: leftPadding + issuesRow.implicitWidth + rightPadding
             implicitHeight: root.barHeight - 2
             padding: 0
-            leftPadding: 6
+            // Its words a group gap after the group before them, its hover
+            // and focus ring 6 px outside them, as the engine's error's
+            // are (6 px of padding on top of the gap stood it half again
+            // the bar's group gap off the scan's count). On the right, 6 px
+            // of padding, which with the status bar's own 6 px ends its
+            // words 12 px from the window's edge, as its text starts 12 px
+            // from the left one.
+            leftPadding: 0
+            leftInset: -6
             rightPadding: 6
             flat: true
             focusPolicy: Qt.TabFocus
