@@ -2094,14 +2094,18 @@ void TagEditorSmokeTest::saveDetailsReadAsAReport() {
     for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
         blocks << block.text();
     }
-    QCOMPARE(blocks.size(), 6);
+    QCOMPARE(blocks.size(), 7);
     QCOMPARE(blocks.mid(0, 2), (QStringList{QStringLiteral("Failed:"), QStringLiteral("03 Long Exhale.flac")}));
-    // Why, in plain words, then the system's text as it gave it (the only
+    // Why, in plain words, over the folder it names, on a line of its own
+    // as the quit failure has it ("this folder" named none but in the
+    // system's text), then the system's text as it gave it (the only
     // explanation was the system's, which read as a log).
-    QCOMPARE(blocks[2], QStringLiteral("You don’t have permission to write in this folder."));
-    QVERIFY2(blocks[3].contains(QStringLiteral("ermission denied")), qPrintable(blocks[3]));
-    QVERIFY2(!blocks[3].contains(QStringLiteral("03 Long Exhale.flac: ")), qPrintable(blocks[3]));
-    QCOMPARE(blocks.mid(4), (QStringList{QStringLiteral("Succeeded:"), QStringLiteral("01 Brief Signal.flac")}));
+    QCOMPARE(blocks[2], QStringLiteral("You don’t have permission to write in this folder:"));
+    QCOMPARE(QString(blocks[3]).remove(QChar(0x200b)).remove(QChar(0x2060)).replace(QChar(0x00a0), QLatin1Char(' ')),
+             readOnlyFolder);
+    QVERIFY2(blocks[4].contains(QStringLiteral("ermission denied")), qPrintable(blocks[4]));
+    QVERIFY2(!blocks[4].contains(QStringLiteral("03 Long Exhale.flac: ")), qPrintable(blocks[4]));
+    QCOMPARE(blocks.mid(5), (QStringList{QStringLiteral("Succeeded:"), QStringLiteral("01 Brief Signal.flac")}));
     const qreal indent = std::max(16.0, std::round(16.0 * std::max(1.0, palette->property("basePointSize").toReal() / 10.0)));
     const auto blockAt = [&](int index) { return document->findBlockByNumber(index); };
     // The headings on the summary's edge: what succeeded regular, in the
@@ -2114,18 +2118,18 @@ void TagEditorSmokeTest::saveDetailsReadAsAReport() {
     const auto weightOf = [&](int index) {
         return blockAt(index).begin().fragment().charFormat().fontWeight();
     };
-    for (int index : {0, 4}) {
+    for (int index : {0, 5}) {
         QCOMPARE(blockAt(index).blockFormat().leftMargin(), 0.0);
     }
-    QVERIFY(weightOf(4) < int(QFont::DemiBold));
-    QCOMPARE(colourOf(4), palette->property("textSecondary").value<QColor>().rgb());
+    QVERIFY(weightOf(5) < int(QFont::DemiBold));
+    QCOMPARE(colourOf(5), palette->property("textSecondary").value<QColor>().rgb());
     QCOMPARE(weightOf(0), int(QFont::DemiBold));
     QCOMPARE(colourOf(0), palette->property("negative").value<QColor>().rgb());
     // The files indented: the failed one's name semibold in the text's
     // colour, why under it, regular in the same colour, the system's text
     // under that secondary, the saved one's name regular in the text's
     // colour.
-    for (int index : {1, 2, 3, 5}) {
+    for (int index : {1, 2, 3, 4, 6}) {
         QCOMPARE(blockAt(index).blockFormat().leftMargin(), indent);
     }
     QCOMPARE(weightOf(1), int(QFont::DemiBold));
@@ -2134,25 +2138,30 @@ void TagEditorSmokeTest::saveDetailsReadAsAReport() {
     QCOMPARE(colourOf(2), palette->property("text").value<QColor>().rgb());
     QVERIFY(weightOf(3) < int(QFont::DemiBold));
     QCOMPARE(colourOf(3), palette->property("textSecondary").value<QColor>().rgb());
-    QCOMPARE(weightOf(5), int(QFont::Normal));
-    QCOMPARE(colourOf(5), palette->property("text").value<QColor>().rgb());
+    QVERIFY(weightOf(4) < int(QFont::DemiBold));
+    QCOMPARE(colourOf(4), palette->property("textSecondary").value<QColor>().rgb());
+    QCOMPARE(weightOf(6), int(QFont::Normal));
+    QCOMPARE(colourOf(6), palette->property("text").value<QColor>().rgb());
+    // The folder close under its cause, as the error is under it.
+    QCOMPARE(blockAt(3).blockFormat().topMargin(), blockAt(4).blockFormat().topMargin());
     // 12 px between the sections, more with a larger font, not a grid
     // unit, 18 px.
     const qreal sectionGap = std::max(12.0, std::round(12.0 * std::max(1.0, palette->property("basePointSize").toReal() / 10.0)));
     QCOMPARE(blockAt(0).blockFormat().topMargin(), 0.0);
-    QCOMPARE(blockAt(4).blockFormat().topMargin(), sectionGap);
+    QCOMPARE(blockAt(5).blockFormat().topMargin(), sectionGap);
     // The error wraps, and its lines start under the file's name, the
     // indent right of the heading.
-    const QTextLayout *errorLayout = blockAt(3).layout();
+    const QTextLayout *errorLayout = blockAt(4).layout();
     QVERIFY2(errorLayout->lineCount() > 1, qPrintable(QString::number(errorLayout->lineCount())));
     const auto lineLeft = [](const QTextBlock &block, int line) {
         return block.layout()->position().x() + block.layout()->lineAt(line).x();
     };
     for (int line = 0; line < errorLayout->lineCount(); ++line) {
-        QCOMPARE(lineLeft(blockAt(3), line), lineLeft(blockAt(0), 0) + indent);
+        QCOMPARE(lineLeft(blockAt(4), line), lineLeft(blockAt(0), 0) + indent);
     }
     QCOMPARE(lineLeft(blockAt(1), 0), lineLeft(blockAt(0), 0) + indent);
-    QCOMPARE(lineLeft(blockAt(5), 0), lineLeft(blockAt(0), 0) + indent);
+    QCOMPARE(lineLeft(blockAt(3), 0), lineLeft(blockAt(0), 0) + indent);
+    QCOMPARE(lineLeft(blockAt(6), 0), lineLeft(blockAt(0), 0) + indent);
     // As drawn too: each line of the long error, the first and those it
     // wraps to, starts its ink at the file's indent, with nothing drawn
     // between the headings' edge and it (a review read the wrapped line as
@@ -2197,7 +2206,7 @@ void TagEditorSmokeTest::saveDetailsReadAsAReport() {
             > sceneRectOf(view).bottom()) {
             break;
         }
-        const qreal ink = inkLeft(blockAt(3), line);
+        const qreal ink = inkLeft(blockAt(4), line);
         QVERIFY2(ink >= expectedInk - 0.5 && ink <= expectedInk + 3,
                  qPrintable(QStringLiteral("line %1 of the error drawn from %2, the indent at %3")
                                 .arg(line).arg(ink).arg(expectedInk)));
@@ -2296,7 +2305,7 @@ void TagEditorSmokeTest::saveDetailsReadAsAReport() {
                                       QStringLiteral("root.lineWidth - root.itemIndent"));
     const auto breakProblem = [&]() -> QString {
         const qreal nameRoom = nameRoomExpression.evaluate().toReal();
-        const QTextBlock block = blockAt(3);
+        const QTextBlock block = blockAt(4);
         const QTextLayout *layout = block.layout();
         QStringList lines;
         for (int line = 0; line < layout->lineCount(); ++line) {

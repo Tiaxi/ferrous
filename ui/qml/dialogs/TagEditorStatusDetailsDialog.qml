@@ -19,8 +19,9 @@ import "../logic/BreakableText.js" as BreakableText
 // text's colour, semibold under what failed and regular under what
 // succeeded, so the report has two weights (both were Medium, the one
 // weight 500 in it); a failed one's is on a line of its own, with why under
-// it, in plain words in the same colour where that is known, and the
-// system's text under that, secondary, as it gave it (the name ran straight into
+// it, in plain words in the same colour where that is known, the folder
+// it names on a line of its own, secondary, and the system's text under
+// that, secondary, as it gave it (the name ran straight into
 // the error, in one ink, after what succeeded; then the error was all that
 // said why, and read as a log). It opens as tall as they are, up to a
 // limit.
@@ -91,6 +92,13 @@ Components.DialogWindow {
                 const cause = String(file.cause || "")
                 if (cause.length > 0) {
                     html += root.paragraph(cause, errorGap, indent, causeStyle)
+                }
+                // The folder a cause is about, on a line of its own under
+                // it in the secondary ink, as the quit failure names it
+                // ("this folder" named none but in the system's text).
+                const folder = String(file.folder || "")
+                if (cause.length > 0 && folder.length > 0) {
+                    html += root.paragraph(BreakableText.breakablePath(folder, fits), errorGap, indent, errorStyle)
                 }
                 const error = String(file.error || "").trim()
                 if (error.length > 0) {

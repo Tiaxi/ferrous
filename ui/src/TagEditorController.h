@@ -22,6 +22,9 @@ struct TagEditorFailure {
     QString name;
     QString error;
     QString cause;
+    // The folder of the file that failed, which a cause about the folder
+    // names.
+    QString folder;
 };
 
 class TagEditorController final : public QObject {

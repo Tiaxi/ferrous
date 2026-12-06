@@ -40,14 +40,25 @@ QString fileLine(const QString &name, const QString &error) {
     return error.isEmpty() ? name : QStringLiteral("%1: %2").arg(name, error);
 }
 
+// Whether a cause code is about the file's folder, which the details then
+// name on a line of their own under it.
+bool causeNamesFolder(const QString &code) {
+    return code == QLatin1String("folderNotWritable");
+}
+
 // A failed save's or rename's cause in plain words, from the code the
 // backend sends beside the error (FailureCause in src/edit_failure.rs);
 // empty without a code or for one not known here. The error's own words are
 // never read for it. A batch's rename stops at the file that failed, which
 // gets the system's cause, and the others say what became of them (#741).
-QString failureCauseText(const QString &code) {
+// A cause about the folder leads in to it, where `hasFolder`, as the quit
+// failure's does.
+QString failureCauseText(const QString &code, bool hasFolder) {
     if (code == QLatin1String("folderNotWritable")) {
-        return i18nc("@info why a file could not be saved", "You don’t have permission to write in this folder.");
+        return hasFolder
+            ? i18nc("@info why files could not be saved, before the folder's path",
+                    "You don’t have permission to write in this folder:")
+            : i18nc("@info why a file could not be saved", "You don’t have permission to write in this folder.");
     }
     if (code == QLatin1String("fileNotWritable")) {
         return i18nc("@info why a file could not be saved", "You don’t have permission to change this file.");
@@ -101,13 +112,18 @@ void sortFailures(QVector<TagEditorFailure> &failures) {
 // The details of an action: a section of the files it failed for, which
 // comes first, as whoever opens the details wants that, and one of the
 // files it did; each a heading, its files, each by name with the error
-// apart and, where it is known, its cause in plain words, and whether it
-// lists failures, which the Details window sets apart.
+// apart and, where it is known, its cause in plain words, with the folder
+// where the cause is about it, and whether it lists failures, which the
+// Details window sets apart.
 QVariantList buildActionDetails(const QStringList &successLines, const QVector<TagEditorFailure> &failures) {
-    const auto item = [](const QString &name, const QString &error, const QString &cause) {
+    const auto item = [](const QString &name, const QString &error, const QString &cause, const QString &folder) {
         QVariantMap values{{QStringLiteral("name"), name}, {QStringLiteral("error"), error}};
-        if (const QString text = failureCauseText(cause); !text.isEmpty()) {
+        const bool namesFolder = causeNamesFolder(cause) && !folder.isEmpty();
+        if (const QString text = failureCauseText(cause, namesFolder); !text.isEmpty()) {
             values.insert(QStringLiteral("cause"), text);
+            if (namesFolder) {
+                values.insert(QStringLiteral("folder"), folder);
+            }
         }
         return values;
     };
@@ -116,7 +132,7 @@ QVariantList buildActionDetails(const QStringList &successLines, const QVector<T
         QVariantList items;
         items.reserve(failures.size());
         for (const TagEditorFailure &failure : failures) {
-            items.push_back(item(failure.name, failure.error, failure.cause));
+            items.push_back(item(failure.name, failure.error, failure.cause, failure.folder));
         }
         sections.push_back(QVariantMap{{QStringLiteral("heading"), i18nc("@title list of files", "Failed:")},
                                        {QStringLiteral("items"), items},
@@ -126,7 +142,7 @@ QVariantList buildActionDetails(const QStringList &successLines, const QVector<T
         QVariantList items;
         items.reserve(successLines.size());
         for (const QString &line : successLines) {
-            items.push_back(item(line, QString(), QString()));
+            items.push_back(item(line, QString(), QString(), QString()));
         }
         sections.push_back(QVariantMap{{QStringLiteral("heading"), i18nc("@title list of files", "Succeeded:")},
                                        {QStringLiteral("items"), items},
@@ -653,7 +669,7 @@ TagEditorController::LoadResult TagEditorController::parseLoadResponse(const QBy
         const QJsonArray failures = root.value(QStringLiteral("failures")).toArray();
         for (const QJsonValue &value : failures) {
             const QJsonObject failure = value.toObject();
-            failed.push_back({displayNameForPath(readString(failure, "path")), readString(failure, "error"), {}});
+            failed.push_back({displayNameForPath(readString(failure, "path")), readString(failure, "error"), {}, {}});
         }
     } else {
         errorText = i18nc("@info:status", "failed to parse tag load response");
@@ -775,7 +791,7 @@ void TagEditorController::applySaveResult(const QByteArray &response) {
                 const QString targetName = targetPath.isEmpty() ? QString() : displayNameForPath(targetPath);
                 failures.push_back({targetName.isEmpty() ? oldName
                                                          : QStringLiteral("%1 -> %2").arg(oldName, targetName),
-                                    error, readString(item, "cause")});
+                                    error, readString(item, "cause"), QFileInfo(path).absolutePath()});
             }
         }
     } else {
@@ -998,7 +1014,8 @@ void TagEditorController::applyRenameResult(const QByteArray &response) {
             } else {
                 const QString error = item.value(QStringLiteral("error")).toString();
                 errorsByPath.insert(path, error);
-                failures.push_back({displayNameForPath(path), error, readString(item, "cause")});
+                // A rename has no cause about the folder to name.
+                failures.push_back({displayNameForPath(path), error, readString(item, "cause"), {}});
             }
         }
     } else {

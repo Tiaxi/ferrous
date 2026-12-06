@@ -8357,7 +8357,7 @@ void UiDialogsTest::editTagsGoesByOneName() {
                      [&reported](const QString &message) { reported = message; });
     QVector<TagEditorFailure> failures;
     for (int i = 0; i < 12; ++i) {
-        failures.push_back({QStringLiteral("%1.flac").arg(i), QStringLiteral("Permission denied"), {}});
+        failures.push_back({QStringLiteral("%1.flac").arg(i), QStringLiteral("Permission denied"), {}, {}});
     }
     main.editor.reportFailures(QStringLiteral("Saved 0 files; 12 failed."), failures);
     QVERIFY2(reported.endsWith(QStringLiteral("Edit Tags lists them all.")), qPrintable(reported));
