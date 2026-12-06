@@ -6737,10 +6737,10 @@ void UiDialogsTest::checkRecentIssuesRowsSplitTheMessageAndOfferOneAction(QQuick
     // There is no system's text for it.
     QVERIFY(!itemsNamed(first, QStringLiteral("errorHistoryDetail")).at(0)->isVisible());
     // The severity glyph as large as a line of text holds: a warning's,
-    // in the neutral colour.
+    // in the text colour, as the status bar's.
     QQuickItem *glyph = itemsNamed(first, QStringLiteral("errorHistoryGlyph")).at(0);
     QCOMPARE(glyph->width(), paletteOf(window)->property("labelIconSize").toReal());
-    QCOMPARE(hex(glyph->property("color").value<QColor>()), hex(tokenOf(window, "neutral")));
+    QCOMPARE(hex(glyph->property("color").value<QColor>()), hex(tokenOf(window, "text")));
     QQuickItem *action = itemsNamed(first, QStringLiteral("errorHistoryActionButton")).at(0);
     QVERIFY(action->isVisible());
     QCOMPARE(action->property("text").toString(), QStringLiteral("Show in Queue"));
@@ -7287,7 +7287,7 @@ void UiDialogsTest::recentIssuesOpenWithTheirFocusShown() {
     DialogsWindow main;
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
-    report(window, 2, 0, QStringLiteral("Fixtures"), QStringLiteral("Could not read 2 files during the scan"));
+    report(window, 2, 0, QStringLiteral("Fixtures"), QStringLiteral("Couldn’t read 2 files during the scan"));
     QObject *popup = object(window, QStringLiteral("recentErrorsDialog"));
     QObject *preferences = object(window, QStringLiteral("preferencesDialog"));
     QQuickItem *button = nullptr;
@@ -7403,9 +7403,9 @@ void UiDialogsTest::thePanesEndsEarlyLinkOpensItsIssue() {
              QStringLiteral("04 - Static.flac ends early"));
     QCOMPARE(itemsNamed(rows[0], QStringLiteral("errorHistoryMessage")).at(0)->property("text").toString(),
              QStringLiteral("The last FLAC frame is cut off, so playback stops at 4:02."));
-    // A warning: the triangle in the neutral colour.
+    // A warning: the triangle in the text colour, as the status bar's.
     QCOMPARE(hex(itemsNamed(rows[0], QStringLiteral("errorHistoryGlyph")).at(0)->property("color").value<QColor>()),
-             hex(tokenOf(window, "neutral")));
+             hex(tokenOf(window, "text")));
     // One action.
     QList<QQuickItem *> actions;
     for (QQuickItem *action : itemsNamed(rows[0], QStringLiteral("errorHistoryActionButton"))) {
@@ -13639,10 +13639,13 @@ void UiDialogsTest::dialogListNumbersReadAsDrawn() {
 }
 
 // Severity is one system: an error's ring with a cross in the negative
-// colour, a warning's triangle in the neutral one, so that shape and colour
-// both tell them apart (the triangle in two colours told them apart by
-// colour alone, the status bar's red and grey for new and seen; a grey
-// triangle beside a red ring read as an ordinary icon). Scrobbles that wait
+// colour, a warning's triangle in the text colour, as the status bar's
+// issues button draws it, so that shape and colour both tell them apart and
+// one issue has one colour wherever it shows (the triangle in two colours
+// told them apart by colour alone, the status bar's red and grey for new and
+// seen; a grey triangle beside a red ring read as an ordinary icon; Breeze's
+// neutral orange here beside the button's text colour gave one warning two
+// colours). Scrobbles that wait
 // keep the Last.fm slot's offline glyph, in the secondary colour. Each glyph sits beside the entry's title, centred on its
 // lowercase, not beside the quiet category line over it; and a hairline
 // sets the header apart from the list, as one sets the footer apart. A
@@ -13656,13 +13659,13 @@ void UiDialogsTest::recentIssuesMarkSeverityByShapeAndColour() {
     QVERIFY2(window != nullptr, "Main.qml failed to show");
     // Category, severity, glyph, colour.
     const QList<std::tuple<int, int, QString, const char *>> issues{
-        {2, 0, QStringLiteral("status-warning.svg"), "neutral"},
+        {2, 0, QStringLiteral("status-warning.svg"), "text"},
         {2, 1, QStringLiteral("status-error.svg"), "negative"},
-        {1, 0, QStringLiteral("status-warning.svg"), "neutral"},
+        {1, 0, QStringLiteral("status-warning.svg"), "text"},
         {1, 1, QStringLiteral("status-error.svg"), "negative"},
         {5, 0, QStringLiteral("status-offline.svg"), "textSecondary"},
         {5, 1, QStringLiteral("status-error.svg"), "negative"},
-        {6, 0, QStringLiteral("status-warning.svg"), "neutral"},
+        {6, 0, QStringLiteral("status-warning.svg"), "text"},
     };
     for (qsizetype i = 0; i < issues.size(); ++i) {
         report(window, std::get<0>(issues[i]), std::get<1>(issues[i]), QString(),
@@ -13687,13 +13690,13 @@ void UiDialogsTest::recentIssuesMarkSeverityByShapeAndColour() {
     }
     // The warning's colour is apart from the error's and the secondary ink,
     // and a mark's 3:1 on the popup and the view.
-    const QColor neutral = tokenOf(window, "neutral");
-    QVERIFY(hex(neutral) != hex(tokenOf(window, "negative")));
-    QVERIFY(hex(neutral) != hex(tokenOf(window, "textSecondary")));
+    const QColor warning = tokenOf(window, "text");
+    QVERIFY(hex(warning) != hex(tokenOf(window, "negative")));
+    QVERIFY(hex(warning) != hex(tokenOf(window, "textSecondary")));
     for (const char *background : {"chrome", "view"}) {
-        QVERIFY2(contrastRatio(neutral, tokenOf(window, background)) >= 3.0,
-                 qPrintable(QStringLiteral("%1 on %2: %3").arg(hex(neutral), QLatin1String(background))
-                                .arg(contrastRatio(neutral, tokenOf(window, background)))));
+        QVERIFY2(contrastRatio(warning, tokenOf(window, background)) >= 3.0,
+                 qPrintable(QStringLiteral("%1 on %2: %3").arg(hex(warning), QLatin1String(background))
+                                .arg(contrastRatio(warning, tokenOf(window, background)))));
     }
     // Beside the title, centred on its lowercase, in every row.
     for (QQuickItem *row : std::as_const(rows)) {

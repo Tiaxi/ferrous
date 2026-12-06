@@ -6367,7 +6367,7 @@ STATES = [
      "Last.fm indicator menu (Shift+F10)"),
     ("statusbar", "_", "_lastfm-off", '''esc | macro lastfm {"lastFmShowScrobbleProgress":false}''', ""),
     ("statusbar", "statusbar", "issues-new",
-     "away | js errorController.report(1, 1, '/music/Some Artist/Some Album/01 - Missing.flac', 'The file couldn\\u2019t be opened', 'No such file or directory') | js errorController.report(2, 0, 'Fixtures', 'Could not read 2 files during the scan') | wait 0.8",
+     "away | js errorController.report(1, 1, '/music/Some Artist/Some Album/01 - Missing.flac', 'The file couldn\\u2019t be opened', 'No such file or directory') | js errorController.report(2, 0, 'Fixtures', 'Couldn\\u2019t read 2 files during the scan') | wait 0.8",
      "Status bar: two new (unseen) issues"),
     ("statusbar", "statusbar", "issues-hover", "hover statusBarErrorsButton 1.4", "Issues button hovered (tooltip)"),
     # opened as a user does: a pointer click on the status bar's issues button (its focus as opened in dlg-*)

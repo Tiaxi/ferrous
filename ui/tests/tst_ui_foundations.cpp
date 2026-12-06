@@ -235,7 +235,7 @@ private slots:
     void playNextPlaceReadsBesideTheRowNumber();
     void rowBackgroundShowsEachState_data();
     void rowBackgroundShowsEachState();
-    void rowBackgroundDrawsTheRingAndTintAsOneRectangle();
+    void rowBackgroundKeepsTheFocusedRowsTintFlush();
     void regionHeaderLaysOutNameTotalsAndHairline();
     void regionHeaderGivesUpTheTotalsBeforeTheName_data();
     void regionHeaderGivesUpTheTotalsBeforeTheName();
@@ -1672,9 +1672,11 @@ void UiFoundationsTest::rowBackgroundShowsEachState() {
     }
 }
 
-// The focused, selected row draws its 1 px ring on the edge of its tint, 1 px
-// in from the row's sides, and nothing beyond the row.
-void UiFoundationsTest::rowBackgroundDrawsTheRingAndTintAsOneRectangle() {
+// The focused, selected row draws its 1 px ring 1 px in from the row's
+// sides, over its tint, which stays flush with the row's sides as on the
+// selected rows beside it (inset with the ring, the current row of a run of
+// selected rows stepped its tint 1 px in), and nothing beyond the row.
+void UiFoundationsTest::rowBackgroundKeepsTheFocusedRowsTintFlush() {
     QQmlEngine engine;
     QString errorText;
     const std::unique_ptr<QObject> root = createWindow(engine, themedWindowQml(kBreezeDark, kRowItems), &errorText);
@@ -1708,10 +1710,10 @@ void UiFoundationsTest::rowBackgroundDrawsTheRingAndTintAsOneRectangle() {
                                 .arg(point.y())
                                 .arg(actual.name(), wanted.name())));
     };
-    expectPixel(QPointF(topLeft.x() + 0.5 * scale, middle), view, "the row's left edge");
+    expectPixel(QPointF(topLeft.x() + 0.5 * scale, middle), selection, "the tint at the row's left edge");
     expectPixel(QPointF(topLeft.x() + 1.5 * scale, middle), ring, "the ring's left edge");
     expectPixel(QPointF(topLeft.x() + width - 1.5 * scale, middle), ring, "the ring's right edge");
-    expectPixel(QPointF(topLeft.x() + width - 0.5 * scale, middle), view, "the row's right edge");
+    expectPixel(QPointF(topLeft.x() + width - 0.5 * scale, middle), selection, "the tint at the row's right edge");
     expectPixel(QPointF(topLeft.x() + width / 2, topLeft.y() + 0.5), ring, "the ring's top edge");
     expectPixel(QPointF(topLeft.x() + 2.5 * scale, middle), selection, "the tint inside the ring");
     expectPixel(QPointF(topLeft.x() + width + 4 * scale, middle), view, "beyond the row");

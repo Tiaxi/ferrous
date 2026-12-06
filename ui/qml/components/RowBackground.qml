@@ -21,10 +21,12 @@ import "../logic/ColorUtils.js" as ColorUtils
 //   hairline), 1 px in from the row's left side and, with no scrollbar's
 //   lane, its right one, where a pane's divider or the window's edge meets
 //   it (on the row's edge it ran into the divider as one thick rule);
-//   on a selected row, the tint and the ring are one rectangle, both
-//   inset; on an unselected row, the ring alone, as in Breeze. Both end
-//   at the lane: the thumb over the ring broke its end, and the tint going
-//   on alone under the lane was a tab on it.
+//   on a selected row, the tint stays flush with the row's sides, as on
+//   the selected rows beside it, and the ring alone is inset over it (inset
+//   with the ring, the current row of a run of selected rows stepped its
+//   tint 1 px in); on an unselected row, the ring alone, as in Breeze. Both
+//   end at the lane: the thumb over the ring broke its end, and the tint
+//   going on alone under the lane was a tab on it.
 // Selection and focus change at once.
 //
 // - selectedHover (the queue's): a selected row under the pointer steps
@@ -128,6 +130,15 @@ Item {
                 easing.type: Easing.OutCubic
             }
         }
+    }
+
+    // The selected, focused row's tint where the ring's inset leaves the
+    // row's sides.
+    Rectangle {
+        objectName: "rowBackgroundFocusedFill"
+        anchors.fill: parent
+        color: root.tintColor
+        visible: root.selected && root.focused
     }
 
     Rectangle {

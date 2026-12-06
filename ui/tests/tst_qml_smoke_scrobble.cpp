@@ -257,8 +257,8 @@ void ScrobbleSmokeTest::scrobbleIndicatorShowsEveryState() {
         {"accepted", 3, 0, false, 0, "scrobbled", QString(), "/lastfm.svg", secondary,
          QStringLiteral("Last.fm: scrobbled")},
         {"failed", 4, 0, false, 0, "failed", QStringLiteral("Scrobble failed"), "/lastfm.svg", negative,
-         QStringLiteral("Last.fm didn't accept the scrobble.\nrefused for testing\n"
-                        "Check your account in Last.fm Settings.")},
+         QStringLiteral("Last.fm didn't accept the scrobble.\nLast.fm replied: refused for testing\n"
+                        "Right-click for Last.fm Settings to check your account.")},
         {"waiting", 5, 0, false, 2, "queued", QStringLiteral("2 scrobbles waiting (offline)"), "/lastfm.svg",
          secondary,
          QStringLiteral("Last.fm can't be reached (refused for testing). 2 scrobbles are waiting to be sent.")},
@@ -535,7 +535,9 @@ void ScrobbleSmokeTest::scrobbleIndicatorBoxHugsWhatItDraws() {
 }
 
 // A failed scrobble's tooltip says what failed, Last.fm's reason on a line
-// of its own, and where to go about it: Last.fm Settings, which words the
+// of its own labelled as its reply (unlabelled, it read as a line of the
+// app's own between the failure and the advice), and where to go about it:
+// Last.fm Settings, in the indicator's right-click menu, which words the
 // failure and reconnects the account ("Invalid session key" alone was a
 // protocol term with nowhere to go). Without a reason, the failure and what
 // to do. Accessibility hears what to do too.
@@ -547,12 +549,12 @@ void ScrobbleSmokeTest::scrobbleIndicatorFailureSaysWhatToDo() {
     QObject *bridge = harness.bridge;
     QObject *toolTip = indicator->findChild<QObject *>(QStringLiteral("scrobbleIndicatorToolTip"));
     QVERIFY(toolTip != nullptr);
-    const QString recovery = QStringLiteral("Check your account in Last.fm Settings.");
+    const QString recovery = QStringLiteral("Right-click for Last.fm Settings to check your account.");
     bridge->setProperty("lastFmScrobbleMessage", QStringLiteral("Invalid session key"));
     bridge->setProperty("lastFmScrobbleState", 4);
     QTRY_COMPARE(indicator->property("look").toString(), QStringLiteral("failed"));
     QCOMPARE(toolTip->property("message").toString(),
-             QStringLiteral("Last.fm didn't accept the scrobble.\nInvalid session key\n") + recovery);
+             QStringLiteral("Last.fm didn't accept the scrobble.\nLast.fm replied: Invalid session key\n") + recovery);
     QCOMPARE(QAccessible::queryAccessibleInterface(indicator)->text(QAccessible::Description),
              recovery + QStringLiteral(" Press to pause scrobbling."));
     bridge->setProperty("lastFmScrobbleMessage", QString());
