@@ -71,6 +71,8 @@ private slots:
     void albumArtDetailsLabelsStayWholeWithLargerFonts();
     void albumArtFolderPathTakesTheLinesItNeedsAtLargeFonts();
     void albumArtDetailsLeaveTheArtItsRoomAtLargeFonts_data();
+    void albumArtComparisonSaysItIsAPreview_data();
+    void albumArtComparisonSaysItIsAPreview();
     void albumArtDetailsLeaveTheArtItsRoomAtLargeFonts();
     void albumArtKeepsAGutterBesideTheDetails_data();
     void albumArtKeepsAGutterBesideTheDetails();
@@ -2422,8 +2424,12 @@ void checkCompareSwitch(QQuickWindow *host, QQuickItem *buttons, const QByteArra
     const QRectF currentRect = sceneRectOf(current);
     const QRectF itunesRect = sceneRectOf(itunes);
     const QRectF switchRect = sceneRectOf(compare);
+    // Under their group's label (albumArtComparisonSaysItIsAPreview).
+    QQuickItem *label = visibleItemNamed(host, QStringLiteral("albumArtCompareLabel"));
+    QVERIFY2(label != nullptr, at.constData());
+    QCOMPARE(sceneRectOf(label).top(), switchRect.top());
     QCOMPARE(currentRect.left(), switchRect.left());
-    QCOMPARE(currentRect.top(), switchRect.top());
+    QCOMPARE(currentRect.top(), switchRect.top() + compare->property("choicesTop").toReal());
     QVERIFY2(switchRect.contains(itunesRect), at.constData());
     if (compare->property("oneRow").toBool()) {
         QCOMPARE(itunesRect.top(), currentRect.top());
@@ -5736,6 +5742,94 @@ void showCandidate(QQuickItem *surface) {
 }
 
 } // namespace
+
+void AlbumArtSmokeTest::albumArtComparisonSaysItIsAPreview_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<bool>("fullscreen");
+    QTest::newRow("10 pt") << 10.0 << false;
+    QTest::newRow("10 pt, whole screen") << 10.0 << true;
+    QTest::newRow("24 pt") << 24.0 << false;
+    QTest::newRow("24 pt, whole screen") << 24.0 << true;
+}
+
+// Beside Apply iTunes Artwork, the two choices "Current Album Art" and
+// "iTunes Artwork" read as what Apply would apply. A label over them,
+// "Preview:", in the details' labels' size and secondary ink, 6 px above
+// them, says they choose the image on show; it names their group for
+// assistive technology too. The footer and everything in it keep their
+// places whichever image shows.
+void AlbumArtSmokeTest::albumArtComparisonSaysItIsAPreview() {
+    QFETCH(qreal, pointSize);
+    QFETCH(bool, fullscreen);
+    const ScopedApplicationFont font(pointSize);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString coverPath = savedCover(dir, 300, 300);
+    QVERIFY(!coverPath.isEmpty());
+    QQmlApplicationEngine engine;
+    QString errorText;
+    QScopedPointer<QObject> root(
+        createThemedDetailsSurfaceWindow(engine, coverPath, kDetailsBreezeDark, fullscreen, &errorText));
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window != nullptr);
+    window->resize(1600, 1000);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto *surface = qvariant_cast<QQuickItem *>(root->property("surface"));
+    QObject *palette = qvariant_cast<QObject *>(root->property("tokens"));
+    QVERIFY(surface != nullptr && palette != nullptr);
+    showComparison(surface);
+    QQuickItem *compare = itemNamed(surface, QStringLiteral("albumArtCompareSwitch"));
+    QQuickItem *label = itemNamed(surface, QStringLiteral("albumArtCompareLabel"));
+    QQuickItem *current = itemNamed(surface, QStringLiteral("albumArtCompareCurrentChoice"));
+    QQuickItem *itunes = itemNamed(surface, QStringLiteral("albumArtCompareItunesChoice"));
+    QQuickItem *footer = itemNamed(surface, QStringLiteral("albumArtPreviewFooter"));
+    QQuickItem *back = itemNamed(surface, QStringLiteral("albumArtPreviewBackButton"));
+    QQuickItem *apply = itemNamed(surface, QStringLiteral("albumArtPreviewApplyButton"));
+    QQuickItem *column = itemNamed(surface, QStringLiteral("albumArtInfoColumn"));
+    QVERIFY(compare && label && current && itunes && footer && back && apply && column);
+    QTRY_VERIFY(compare->isVisible() && label->isVisible() && footer->isVisible()
+                && surface->property("infoReveal").toReal() == 1.0);
+    QSignalSpy frames(window, &QQuickWindow::frameSwapped);
+    window->update();
+    QVERIFY(frames.wait(5000));
+
+    // "Preview:", whole, in the labels' size and ink, at the switch's top.
+    QCOMPARE(label->property("text").toString(), QStringLiteral("Preview:"));
+    QCOMPARE(label->property("textFormat").toInt(), int(Qt::PlainText));
+    QVERIFY(!label->property("truncated").toBool());
+    QObject *plot = qvariant_cast<QObject *>(palette->property("mediaPlot"));
+    QVERIFY(plot != nullptr);
+    QCOMPARE(colorOf(label, "color"), colorOf(plot, "plotTextSecondary"));
+    QCOMPARE(qvariant_cast<QFont>(label->property("font")).pointSizeF(),
+             surface->property("infoLabelPointSize").toReal());
+    QCOMPARE(sceneRectOf(label).left(), sceneRectOf(compare).left());
+    QVERIFY(sceneRectOf(column).adjusted(surface->property("infoPadding").toReal() - 0.5, 0,
+                                         -(surface->property("infoPadding").toReal() - 0.5), 0)
+                .contains(sceneRectOf(label)));
+    // Over the choices, 6 px above them.
+    QCOMPARE(sceneRectOf(current).top() - sceneRectOf(label).bottom(), 6.0);
+    QVERIFY(sceneRectOf(itunes).top() >= sceneRectOf(current).top());
+    // The group named by the same words.
+    QAccessibleInterface *group = QAccessible::queryAccessibleInterface(compare);
+    QVERIFY(group != nullptr);
+    QCOMPARE(group->role(), QAccessible::Grouping);
+    QCOMPARE(group->text(QAccessible::Name), label->property("text").toString());
+
+    // Whichever image shows, nothing in the footer moves.
+    const auto places = [&]() {
+        return QList<QRectF>{sceneRectOf(footer), sceneRectOf(label), sceneRectOf(current), sceneRectOf(itunes),
+                             sceneRectOf(back), sceneRectOf(apply)};
+    };
+    const QList<QRectF> atCurrent = places();
+    QVERIFY(current->property("checked").toBool());
+    showCandidate(surface);
+    QTRY_VERIFY(itunes->property("checked").toBool());
+    window->update();
+    QVERIFY(frames.wait(5000));
+    QCOMPARE(places(), atCurrent);
+    QVERIFY(label->isVisible());
+}
 
 void AlbumArtSmokeTest::albumArtCompareChoicesAreDrawnInTheViewsColours_data() {
     QTest::addColumn<bool>("dark");

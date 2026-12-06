@@ -1296,12 +1296,15 @@ Item {
                     }
 
                     // Which image shows: the current art or the iTunes artwork,
-                    // as a choice of two, the one on show chosen, as Left and
-                    // Right choose them, its words and its state the same (a
-                    // button that named the other image, drawn checked, said
-                    // the opposite of its caption). Neither moves nor changes
-                    // as the image changes, the choice alone does. Side by side
-                    // on the details' text edge; stacked where they do not fit.
+                    // as a choice of two under their group's label, "Preview:",
+                    // the one on show chosen, as Left and Right choose them,
+                    // its words and its state the same (a button that named
+                    // the other image, drawn checked, said the opposite of its
+                    // caption; without the label, beside Apply iTunes Artwork,
+                    // the choice read as what Apply would apply). Neither moves
+                    // nor changes as the image changes, the choice alone does.
+                    // Side by side on the details' text edge; stacked where
+                    // they do not fit.
                     Item {
                         id: compareSwitch
                         objectName: "albumArtCompareSwitch"
@@ -1310,21 +1313,41 @@ Item {
                         // twice the buttons' own gap (at 6 px, the choice read as
                         // crowded onto the buttons it decides for).
                         readonly property real buttonsGap: Math.round(12 * root.infoScale)
+                        // Between the label and the choices: the buttons' own
+                        // gap, so the label reads as theirs.
+                        readonly property real labelGap: previewButtons.spacing
+                        readonly property real choicesTop: Math.ceil(compareLabel.height) + compareSwitch.labelGap
                         readonly property bool oneRow: compareCurrentChoice.implicitWidth + compareSwitch.choiceGap
                             + compareItunesChoice.implicitWidth <= compareSwitch.width
                         visible: root.shownComparisonModeAvailable
                         x: root.infoPadding
                         y: 1 + root.infoPadding
                         width: previewButtons.width
-                        height: compareSwitch.oneRow
+                        height: compareSwitch.choicesTop + (compareSwitch.oneRow
                             ? Math.max(compareCurrentChoice.height, compareItunesChoice.height)
-                            : compareCurrentChoice.height + previewButtons.spacing + compareItunesChoice.height
+                            : compareCurrentChoice.height + previewButtons.spacing + compareItunesChoice.height)
                         Accessible.role: Accessible.Grouping
-                        Accessible.name: I18n.i18nc("@label which of two images the viewer shows", "Image Shown")
+                        Accessible.name: compareLabel.text
+
+                        // In the details' labels' size and secondary ink, as
+                        // "Folder" above the path.
+                        Label {
+                            id: compareLabel
+                            objectName: "albumArtCompareLabel"
+                            width: compareSwitch.width
+                            textFormat: Text.PlainText
+                            text: I18n.i18nc("@label which of two images the viewer shows", "Preview:")
+                            font.pointSize: root.infoLabelPointSize
+                            color: root.plot.plotTextSecondary
+                            wrapMode: Text.WordWrap
+                            // Its group says it.
+                            Accessible.ignored: true
+                        }
 
                         CompareChoice {
                             id: compareCurrentChoice
                             objectName: "albumArtCompareCurrentChoice"
+                            y: compareSwitch.choicesTop
                             width: Math.min(implicitWidth, compareSwitch.width)
                             chosen: root.sourceKind !== "itunes"
                             text: I18n.i18nc("@option:radio the album's art as it is now", "Current Album Art")
@@ -1334,7 +1357,8 @@ Item {
                             id: compareItunesChoice
                             objectName: "albumArtCompareItunesChoice"
                             x: compareSwitch.oneRow ? compareCurrentChoice.implicitWidth + compareSwitch.choiceGap : 0
-                            y: compareSwitch.oneRow ? 0 : compareCurrentChoice.height + previewButtons.spacing
+                            y: compareSwitch.choicesTop + (compareSwitch.oneRow ? 0
+                                : compareCurrentChoice.height + previewButtons.spacing)
                             width: Math.min(implicitWidth, compareSwitch.width)
                             chosen: root.sourceKind === "itunes"
                             text: I18n.i18nc("@option:radio artwork found on iTunes", "iTunes Artwork")
