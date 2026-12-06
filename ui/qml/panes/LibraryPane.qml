@@ -3,6 +3,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+import QtQuick.Shapes
 import QtQuick.Window 2.15
 import org.kde.kirigami 2.20 as Kirigami
 import FerrousUi 1.0
@@ -53,11 +54,15 @@ Rectangle {
     readonly property int rowInset: 12
     readonly property int indentStep: root.chevronSize
     readonly property int chevronSize: root.uiPalette.scaledSize(16)
-    // The chevron as drawn, centred in its column: as large as the column,
-    // up to Breeze's 22 px arrow. Breeze draws its arrows in a 1 px stroke
-    // at every size (16, 22, 24 and 32 px), so the 32 px one a larger font
-    // rounded to was a wide hairline beside text of a heavier stroke.
-    readonly property int chevronGlyphSize: Math.min(root.chevronSize, 22)
+    // The chevron fills its column. At the default font it is Breeze's
+    // 16 px arrow; at a larger one, the same arrow drawn at the column's
+    // size, its stroke growing with the font as the text's does: Breeze
+    // draws its arrows in a 1 px stroke at every size, so its 32 px arrow
+    // was a wide hairline beside text of a heavier stroke, and its 22 px
+    // one, capped at that, a small, light mark 34 px from the name at
+    // 24 pt, against 10 px at the default font.
+    readonly property bool chevronDrawn: root.uiPalette.fontScale > 1
+    readonly property int chevronStroke: Math.max(1, Math.round(root.uiPalette.fontScale))
     readonly property int chevronGap: root.uiPalette.scaledSize(6)
     readonly property int thumbnailSize: 2 * Math.floor(Math.max(20,
         Math.min(root.uiPalette.scaledSize(20), root.uiPalette.rowHeight - 6)) / 2)
@@ -755,24 +760,67 @@ Rectangle {
                                 scrollbarLane: libraryAlbumView.rowStatesEnd
                             }
 
-                            Kirigami.Icon {
+                            Item {
                                 id: expanderIcon
                                 objectName: "libraryRowChevron"
-                                visible: libraryRow.hasChildren
-                                x: libraryRow.chevronX + Math.round((root.chevronSize - width) / 2)
-                                y: Math.round((libraryRow.height - height) / 2)
-                                width: root.chevronGlyphSize
-                                height: root.chevronGlyphSize
-                                source: !libraryRow.hasChildren
+                                // Breeze's arrow's name, which the drawn
+                                // one points as.
+                                readonly property string source: !libraryRow.hasChildren
                                     ? ""
                                     : (libraryRow.isExpanded
                                         ? "arrow-down"
                                         : (Qt.application.layoutDirection === Qt.RightToLeft
                                             ? "arrow-left" : "arrow-right"))
-                                isMask: true
                                 // Stepped up on a selected row, with its
                                 // other secondary marks.
-                                color: libraryRow.secondaryTextColor
+                                readonly property color color: libraryRow.secondaryTextColor
+                                visible: libraryRow.hasChildren
+                                x: libraryRow.chevronX
+                                y: Math.round((libraryRow.height - height) / 2)
+                                width: root.chevronSize
+                                height: root.chevronSize
+
+                                Kirigami.Icon {
+                                    objectName: "libraryRowChevronIcon"
+                                    anchors.fill: parent
+                                    visible: !root.chevronDrawn
+                                    source: root.chevronDrawn ? "" : expanderIcon.source
+                                    isMask: true
+                                    color: expanderIcon.color
+                                }
+
+                                // Breeze's 16 px arrow-right at the column's
+                                // size: its stroke's middle from (5.35,
+                                // 2.35) to the tip at (11, 8) and back to
+                                // (5.35, 13.65), turned to point down or
+                                // left as Breeze's other arrows are. Made
+                                // only where it shows.
+                                Loader {
+                                    anchors.fill: parent
+                                    active: root.chevronDrawn && libraryRow.hasChildren
+
+                                    sourceComponent: Shape {
+                                        id: drawnChevron
+                                        objectName: "libraryRowChevronDrawn"
+                                        readonly property real unit: width / 16
+                                        rotation: expanderIcon.source === "arrow-down" ? 90
+                                            : expanderIcon.source === "arrow-left" ? 180 : 0
+                                        preferredRendererType: Shape.CurveRenderer
+                                        antialiasing: true
+
+                                        ShapePath {
+                                            strokeColor: expanderIcon.color
+                                            strokeWidth: root.chevronStroke
+                                            fillColor: "transparent"
+                                            capStyle: ShapePath.FlatCap
+                                            joinStyle: ShapePath.MiterJoin
+                                            startX: 5.35 * drawnChevron.unit
+                                            startY: 2.35 * drawnChevron.unit
+                                            PathLine { x: 11 * drawnChevron.unit; y: 8 * drawnChevron.unit }
+                                            PathLine { x: 5.35 * drawnChevron.unit; y: 13.65 * drawnChevron.unit }
+                                        }
+                                    }
+                                }
                             }
 
                             // A track's state: playing, paused or stopped, or

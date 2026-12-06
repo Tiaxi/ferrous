@@ -11402,19 +11402,52 @@ void BridgeClientTest::analysisFrameTellsAFileThatEndsEarly() {
     QVERIFY(!client.waveformEndsEarly());
     QCOMPARE(client.waveformCoverageSeconds(), 0.0);
 
-    // The track before's cut, sent before the bridge heard of the next
-    // track, is not the next one's, also when it plays the same file again.
+    // The track before's cut and coverage, sent before the bridge heard of
+    // the next track, are not the next one's, also when it plays the same
+    // file again: the next track covers nothing until its own frame comes
+    // (the seek bar drew the track before's waveform over it until then).
     client.processAnalysisBytes(frame(0x10, 242000, 3, 4));
     QVERIFY(client.waveformEndsEarly());
     playing(5);
     QVERIFY(!client.waveformEndsEarly());
+    QCOMPARE(client.waveformCoverageSeconds(), 0.0);
     client.processAnalysisBytes(frame(0x10, 242000, 4, 4));
     QVERIFY(!client.waveformEndsEarly());
-    QCOMPARE(client.waveformCoverageSeconds(), 242.0);
+    QCOMPARE(client.waveformCoverageSeconds(), 0.0);
     // The track's own frame tells of its own cut.
     client.processAnalysisBytes(frame(0x10, 100000, 5, 5));
     QVERIFY(client.waveformEndsEarly());
     QCOMPARE(client.waveformCoverageSeconds(), 100.0);
+    // A whole waveform is the track's own too: the next track, before its
+    // frame, has none.
+    client.processAnalysisBytes(frame(0x08, 0, 6, 5));
+    QVERIFY(client.waveformComplete());
+    playing(6);
+    QVERIFY(!client.waveformComplete());
+    QCOMPARE(client.waveformCoverageSeconds(), 0.0);
+    // A frame of a track whose playback has not come yet, as when Next is
+    // pressed twice quickly, is not the playing track's, nor the one between,
+    // but is kept for its own: a whole waveform read from the cache is sent
+    // once.
+    client.processAnalysisBytes(frame(0x08, 0, 7, 8));
+    QVERIFY(!client.waveformComplete());
+    playing(7);
+    QVERIFY(!client.waveformComplete());
+    // Notices already queued are delivered first, so that the one counted
+    // is the track change's.
+    QCoreApplication::sendPostedEvents(&client, QEvent::MetaCall);
+    QSignalSpy analysisChanged(&client, &BridgeClient::analysisChanged);
+    playing(8);
+    QVERIFY(client.waveformComplete());
+    QTRY_VERIFY(analysisChanged.count() > 0);
+    // Once the queue empties, no track plays (token 0): the last track's
+    // waveform is not told before the analysis is reset.
+    BinaryBridgeCodec::DecodedSnapshot emptied;
+    emptied.playback.present = true;
+    emptied.playback.state = 0;
+    emptied.playback.trackToken = 0;
+    QVERIFY(client.processBinarySnapshot(emptied));
+    QVERIFY(!client.waveformComplete());
 }
 
 // The overview of a file its decoders cannot read ends whole and empty

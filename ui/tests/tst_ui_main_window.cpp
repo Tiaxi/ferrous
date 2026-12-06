@@ -1339,8 +1339,8 @@ private slots:
     void libraryTreeChevronsGrowWithALargeFont();
     void libraryThumbnailsFollowTheFont_data();
     void libraryThumbnailsFollowTheFont();
-    void libraryChevronsKeepBreezesStroke_data();
-    void libraryChevronsKeepBreezesStroke();
+    void libraryChevronsGrowWithTheFont_data();
+    void libraryChevronsGrowWithTheFont();
     void libraryTreeMarksThePlayingTrackAndItsCollapsedAncestors();
     void collapsedRowNameElidesBeforeTheYear();
     void libraryRowShowsItsCutTitleWholeInItsToolTip();
@@ -6817,7 +6817,7 @@ void UiMainWindowTest::libraryTreeChevronsGrowWithALargeFont() {
     // 2.4 times the default font's: 38 and 29 px.
     const qreal chevronSize = scaledSize(window, 16);
     QCOMPARE(chevronSize, std::round(16 * 2.4));
-    QCOMPARE(artistChevron->size(), QSizeF(22, 22));
+    QCOMPARE(artistChevron->size(), QSizeF(chevronSize, chevronSize));
     QCOMPARE(albumChevron->x() - artistChevron->x(), chevronSize);
     QTRY_VERIFY(state->isVisible());
     QCOMPARE(state->size(), QSizeF(scaledSize(window, 12), scaledSize(window, 12)));
@@ -6904,20 +6904,27 @@ void UiMainWindowTest::libraryThumbnailsFollowTheFont() {
     QCOMPARE(mark->property("smooth").toBool(), size != 20.0);
 }
 
-void UiMainWindowTest::libraryChevronsKeepBreezesStroke_data() {
+void UiMainWindowTest::libraryChevronsGrowWithTheFont_data() {
     QTest::addColumn<qreal>("points");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("14 pt") << 14.0;
-    QTest::newRow("24 pt") << 24.0;
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("10 pt") << 10.0 << false;
+    QTest::newRow("14 pt") << 14.0 << false;
+    QTest::newRow("24 pt") << 24.0 << false;
+    QTest::newRow("24 pt, dark") << 24.0 << true;
 }
 
-// The tree's chevrons are Breeze's arrows at one of Breeze's sizes, at most
-// its 22 px one, centred in their column, which grows with the font as the
-// indent step: Breeze draws its arrows in a 1 px stroke at every size, and
-// the 32 px arrow a 24 pt font rounded to was a wide hairline V beside text
-// of a heavier stroke. The default font's 16 px chevron is as it was.
-void UiMainWindowTest::libraryChevronsKeepBreezesStroke() {
+// The tree's chevrons fill their column, which grows with the font as the
+// indent step. At the default font each is Breeze's 16 px arrow, as it was;
+// at a larger one, the same arrow drawn at the column's size, with a stroke
+// that grows with the font as the text's does, so the chevron and its gap to
+// the name keep the default font's proportions: Breeze draws its arrows in a
+// 1 px stroke at every size, and capped at its 22 px arrow the 24 pt
+// chevron was a small, light hairline 34 px from the name, against 10 px at
+// the default font.
+void UiMainWindowTest::libraryChevronsGrowWithTheFont() {
     QFETCH(qreal, points);
+    QFETCH(bool, dark);
+    const auto restorePalette = useDarkPalette(dark);
     const ScopedApplicationFont font(points);
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
@@ -6928,49 +6935,94 @@ void UiMainWindowTest::libraryChevronsKeepBreezesStroke() {
     QTRY_VERIFY((artist = libraryRow(window, QStringLiteral("artist"))) != nullptr
                 && (album = libraryRow(window, QStringLiteral("album"))) != nullptr);
     const qreal column = scaledSize(window, 16);
-    const qreal glyph = std::min<qreal>(column, 22);
-    if (points == 24.0) QCOMPARE(glyph, 22.0);
+    const qreal unit = column / 16;
+    const bool drawn = points > 10.0;
+    const int stroke = std::max(1, int(std::lround(points / 10)));
     for (QQuickItem *row : {artist, album}) {
         QQuickItem *chevron = itemNamed(row, QStringLiteral("libraryRowChevron"));
-        QVERIFY(shown(chevron));
-        QCOMPARE(chevron->width(), glyph);
-        QCOMPARE(chevron->height(), glyph);
-        // A size Breeze draws, at that size.
-        QVERIFY(chevron->property("roundToIconSize").toBool());
-        const qreal columnX = row->property("chevronX").toReal();
-        QCOMPARE(xIn(row, "libraryRowChevron"), columnX + std::round((column - glyph) / 2));
-        QVERIFY(std::abs(chevron->mapToItem(row, QPointF(0, glyph / 2)).y() - row->height() / 2) <= 0.5);
-        if (points <= 10.0) QCOMPARE(xIn(row, "libraryRowChevron"), columnX);
+        QQuickItem *icon = itemNamed(row, QStringLiteral("libraryRowChevronIcon"));
+        QVERIFY(shown(chevron) && icon);
+        QCOMPARE(chevron->size(), QSizeF(column, column));
+        QCOMPARE(icon->isVisible(), !drawn);
+        // The drawn arrow is made only where it shows.
+        QTRY_COMPARE(itemNamed(row, QStringLiteral("libraryRowChevronDrawn")) != nullptr, drawn);
+        if (drawn) {
+            QQuickItem *shape = itemNamed(row, QStringLiteral("libraryRowChevronDrawn"));
+            QVERIFY(shown(shape));
+            QCOMPARE(sceneRect(shape), sceneRect(chevron));
+            // Expanded, it points down, as Breeze's arrow-down.
+            QCOMPARE(shape->rotation(), 90.0);
+        } else {
+            // At the default font, Breeze's own arrow at its own size.
+            QVERIFY(icon->property("roundToIconSize").toBool());
+            QCOMPARE(icon->property("source").toString(), QStringLiteral("arrow-down"));
+        }
+        QCOMPARE(xIn(row, "libraryRowChevron"), row->property("chevronX").toReal());
+        QVERIFY(std::abs(chevron->mapToItem(row, QPointF(0, column / 2)).y() - row->height() / 2) <= 0.5);
     }
     // The indent step is still the column.
     QCOMPARE(album->property("chevronX").toReal() - artist->property("chevronX").toReal(), column);
 
-    // As drawn: the arrow's ink no wider than Breeze's 22 px drawing. (For
-    // a pointer user with tracks in the queue, so the first row carries no
-    // keyboard ring, whose edge runs through the chevron's column; with the
-    // queue empty, the row Enter plays is ringed.)
+    // As drawn, collapsed, pointing right: as tall as Breeze's arrow at
+    // the column's size, with as much ink, for the stroke's width, and as
+    // far from the name, in the column's sixteenths, as at the default
+    // font. (For a pointer user with tracks in the queue, so the first row
+    // carries no keyboard ring, whose edge runs through the chevron's
+    // column; with the queue empty, the row Enter plays is ringed.)
     usePointer();
     setQueue(bridgeOf(window), sampleQueueRows(1));
-    const auto inkWidth = [&]() {
+    showTree(fixture.libraryModel, {});
+    QTRY_VERIFY((artist = libraryRow(window, QStringLiteral("artist"))) != nullptr
+                && itemNamed(artist, QStringLiteral("libraryRowChevron"))->property("source").toString()
+                    == QStringLiteral("arrow-right"));
+    if (drawn)
+        QCOMPARE(itemNamed(artist, QStringLiteral("libraryRowChevronDrawn"))->rotation(), 0.0);
+    const QColor ink(colorOf(itemNamed(artist, QStringLiteral("libraryRowChevron"))));
+    struct Ink {
+        QRectF box;
+        qreal coverage = 0;
+    };
+    const auto measure = [&]() {
         const QImage image = window->grabWindow();
         const qreal scale = qreal(image.width()) / window->width();
         const QRectF box = sceneRect(artist);
         const qreal columnLeft = artist->mapToScene(QPointF(artist->property("chevronX").toReal(), 0)).x();
         const QColor background = image.pixelColor(QPointF((box.right() - 30) * scale, (box.top() + 2) * scale).toPoint());
+        const qreal full = std::max(1, channelDistance(ink, background));
+        Ink seen;
         int left = image.width();
         int right = -1;
+        int top = image.height();
+        int bottom = -1;
         for (int y = qFloor(box.top() * scale); y < qFloor(box.bottom() * scale); ++y) {
             for (int x = qFloor(columnLeft * scale); x < qFloor((columnLeft + column) * scale); ++x) {
-                if (channelDistance(image.pixelColor(x, y), background) > 40) {
+                const int distance = channelDistance(image.pixelColor(x, y), background);
+                seen.coverage += std::min<qreal>(1, distance / full) / (scale * scale);
+                if (distance > 40) {
                     left = std::min(left, x);
                     right = std::max(right, x);
+                    top = std::min(top, y);
+                    bottom = std::max(bottom, y);
                 }
             }
         }
-        return right < left ? 0.0 : (right - left + 1) / scale;
+        if (right >= left) {
+            seen.box = QRectF(left / scale, top / scale, (right - left + 1) / scale, (bottom - top + 1) / scale);
+        }
+        return seen;
     };
-    QTRY_VERIFY(inkWidth() > 0);
-    QVERIFY2(inkWidth() <= glyph, qPrintable(QStringLiteral("%1 px of ink").arg(inkWidth())));
+    QTRY_VERIFY(!measure().box.isEmpty());
+    const Ink seen = measure();
+    QQuickItem *title = itemNamed(artist, QStringLiteral("libraryRowTitle"));
+    const qreal gap = sceneRect(title).left() - seen.box.right();
+    const QString what = QStringLiteral("ink %1 × %2 px, coverage %3 px², %4 px from the name")
+        .arg(seen.box.width()).arg(seen.box.height()).arg(seen.coverage).arg(gap);
+    // Breeze's arrow: 12 of 16 tall, its two strokes 8 of 16 long each.
+    QVERIFY2(std::abs(seen.box.height() - 12 * unit) <= stroke + 1, qPrintable(what));
+    QVERIFY2(seen.coverage >= 0.6 * stroke * 16 * unit, qPrintable(what));
+    QVERIFY2(seen.coverage <= 1.5 * stroke * 16 * unit, qPrintable(what));
+    // About 10 px from the name at the default font, and so in proportion.
+    QVERIFY2(std::abs(gap / unit - 10.3) <= 1.0, qPrintable(what));
 }
 
 void UiMainWindowTest::libraryTreeMarksThePlayingTrackAndItsCollapsedAncestors() {
@@ -9334,9 +9386,9 @@ void UiMainWindowTest::queueHeaderLabelsOnlyArtistAlbumAndLength() {
     QQuickItem *line = itemNamed(handle, QStringLiteral("queueColumnHandleLine"));
     QVERIFY(line != nullptr && !line->isVisible());
     handle->forceActiveFocus(Qt::TabFocusReason);
-    // With focus, the resize mark, inside the header row, clear of the seam
-    // above and of the hairline below.
-    QQuickItem *frame = itemNamed(handle, QStringLiteral("queueColumnHandleResizeMark"));
+    // With focus, the resize mark's frame, inside the header row, clear of
+    // the seam above and of the hairline below.
+    QQuickItem *frame = itemNamed(handle, QStringLiteral("queueColumnHandleFocusFrame"));
     QVERIFY(frame != nullptr);
     QTRY_VERIFY(frame->isVisible());
     QVERIFY(sceneRect(frame).top() >= sceneRect(queueHeader).top() + 1);
@@ -9983,7 +10035,8 @@ void UiMainWindowTest::emptyQueueHintWrapsCleanly_data() {
 
 // The empty queue's hint wraps cleanly at every size: a sentence a line,
 // and no line of it holds a single word (at 24 pt in a 1000 x 720 window,
-// "here." stood alone on its last line).
+// "here." stood alone on its last line), nor ends between "press" and
+// "Enter", which the keyboard's way needs together (it did there next).
 void UiMainWindowTest::emptyQueueHintWrapsCleanly() {
     QFETCH(qreal, pointSize);
     QFETCH(bool, narrow);
@@ -10018,7 +10071,10 @@ void UiMainWindowTest::emptyQueueHintWrapsCleanly() {
     QCOMPARE(lines.size(), hint->property("lineCount").toInt());
     for (const QString &line : lines) {
         QVERIFY2(line.split(QLatin1Char(' '), Qt::SkipEmptyParts).size() > 1, qPrintable(drawn));
+        QVERIFY2(!line.endsWith(QStringLiteral(" press")), qPrintable(drawn));
     }
+    // A sentence a line, at every size.
+    QVERIFY2(lines.size() == 2, qPrintable(drawn));
 }
 
 void UiMainWindowTest::firstRunShowsOneMessage() {
@@ -10118,7 +10174,7 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QVERIFY(shown(queueEmptyExplanation));
     QCOMPARE(queueEmpty->property("text").toString(), QStringLiteral("The queue is empty"));
     QCOMPARE(queueEmptyExplanation->property("text").toString(),
-             QStringLiteral("Double-click a library item or press Enter to play it.\nYou can also drag it here."));
+             QStringLiteral("Double-click or press Enter to play.\nDrag a library item here to queue it."));
     QCOMPARE(queueEmpty->property("font").value<QFont>().weight(), QFont::DemiBold);
     QCOMPARE(queueEmpty->property("font").value<QFont>().pointSizeF(),
              title->property("font").value<QFont>().pointSizeF());
@@ -10299,7 +10355,8 @@ void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest() {
     QTest::mouseMove(window, QPoint(window->width() / 2, window->height() - 60));
     QTRY_VERIFY(!line->isVisible());
     QVERIFY(restOf("length")->isVisible());
-    // With keyboard focus, the resize mark alone, over the divider's place.
+    // With keyboard focus, the resize mark in its frame, over the divider's
+    // place.
     handle->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(itemNamed(handle, QStringLiteral("queueColumnHandleResizeMark"))->isVisible());
     QVERIFY(!line->isVisible());
@@ -10326,17 +10383,19 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys_data() 
 
 // A focused column handle shows a resize mark on its divider, the shape of
 // the pointer over it: a short bar in the app's focus ring colour with a
-// filled arrowhead on either side across a 1 px gap, "◂|▸", 11 px wide with
-// 4 px heads at 10 pt and 15 px with 5 px heads at 24 pt, centred on the
-// divider and on the header's line (a ring around the whole header cell
-// with 2 px arrowheads read as a focused column label; a 2 px ring around
-// the divider read as a "‖" glyph, a solid bar as a table rule, and heads on
-// the bar as a diamond). The gap before each column holds it 4 px clear of
-// the labels on either side, so nothing in the header moves when it shows,
-// at either font and in the compact columns too. Its tooltip says what it
-// is and its keys. The pointer's hover is the divider alone, in the
-// tertiary text colour, which reads on the header (the seam colour, 1.5:1,
-// barely showed).
+// filled 4 px arrowhead on either side across a 1 px gap, "◂|▸", 11 px wide
+// at 10 pt and 13 px at 24 pt, in a frame of the rows' focus ring, 1 px
+// clear of it, 15 × 21 px at 10 pt and 19 × 27 px at 24 pt, both centred on
+// the divider and on the header's line (the mark alone was easy to lose at
+// the size of the window; a ring around the whole header cell with 2 px
+// arrowheads read as a focused column label; a 2 px ring around the divider
+// read as a "‖" glyph, a solid bar as a table rule, and heads on the bar as
+// a diamond). The gap before each column holds the frame 2 px clear of the
+// labels on either side, so nothing in the header moves when it shows, at
+// either font and in the compact columns too. Its tooltip says what it is
+// and its keys. The pointer's hover is the divider alone, in the tertiary
+// text colour, which reads on the header (the seam colour, 1.5:1, barely
+// showed).
 void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
     QFETCH(qreal, pointSize);
     QFETCH(bool, dark);
@@ -10351,14 +10410,17 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
     QQuickItem *header = named(window, "queueHeader");
     QVERIFY(header);
     const bool large = pointSize >= 24.0;
-    const qreal head = large ? 5.0 : 4.0;
+    const qreal head = 4.0;
+    const qreal ring = large ? 2.0 : 1.0;
     const qreal barWidth = large ? 3.0 : 1.0;
     const qreal markWidth = 2 * head + 2 + barWidth;
+    const QSizeF frameSize = large ? QSizeF(19, 27) : QSizeF(15, 21);
     QQuickItem *queuePane = named(window, "mainQueuePane");
     QVERIFY(queuePane);
     QCOMPARE(queuePane->property("compactColumns").toBool(), windowWidth == 1100);
     const qreal columnGap = queuePane->property("columnGap").toReal();
-    QVERIFY2(columnGap >= markWidth + 8, qPrintable(QString::number(columnGap)));
+    QCOMPARE(markWidth + 2 * (1 + ring), frameSize.width());
+    QVERIFY2(columnGap >= frameSize.width() + 4, qPrintable(QString::number(columnGap)));
     const QColor ink(tokenHex(window, "focusRing"));
     const QColor view(tokenHex(window, "view"));
     // 3:1 at least on the header, as a focus indicator.
@@ -10387,8 +10449,10 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
         QQuickItem *bar = itemNamed(handle, QStringLiteral("queueColumnHandleFocus"));
         QQuickItem *line = itemNamed(handle, QStringLiteral("queueColumnHandleLine"));
         QQuickItem *rest = itemNamed(handle, QStringLiteral("queueColumnHandleRest"));
-        QVERIFY(mark && bar && line && rest);
+        QQuickItem *frame = itemNamed(handle, QStringLiteral("queueColumnHandleFocusFrame"));
+        QVERIFY(mark && bar && line && rest && frame);
         QVERIFY(!mark->isVisible());
+        QVERIFY(!frame->isVisible());
         QVERIFY(!line->isVisible());
         QVERIFY(rest->isVisible());
         // The ring around the header cell is gone.
@@ -10399,6 +10463,7 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
         const QList<QRectF> before = headerPlaces();
         handle->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(mark->isVisible());
+        QVERIFY(frame->isVisible());
         // Nothing in the header moves.
         QCOMPARE(headerPlaces(), before);
         // The mark stands for the divider: the hover line and the rest
@@ -10406,10 +10471,12 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
         QVERIFY2(!line->isVisible() && !rest->isVisible(), column);
         const QRectF box = sceneRect(mark);
         const QRectF barRect = sceneRect(bar);
-        const QString boxText = QStringLiteral("%1: the mark %2 to %3 (%4 to %5), the divider at %6, the label "
-                                               "from %7, the gap %8")
+        const QRectF frameRect = sceneRect(frame);
+        const QString boxText = QStringLiteral("%1: the mark %2 to %3 (%4 to %5), the frame %9 to %10 (%11 to "
+                                               "%12), the divider at %6, the label from %7, the gap %8")
             .arg(QLatin1String(column)).arg(box.left()).arg(box.right()).arg(box.top()).arg(box.bottom())
-            .arg(dividerX).arg(sceneRect(label).left()).arg(columnGap);
+            .arg(dividerX).arg(sceneRect(label).left()).arg(columnGap)
+            .arg(frameRect.left()).arg(frameRect.right()).arg(frameRect.top()).arg(frameRect.bottom());
         // On whole pixels, centred on the divider's pixel; the bar in the
         // middle, taller than the heads.
         QCOMPARE(box.width(), markWidth);
@@ -10429,14 +10496,27 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
                  qPrintable(boxText));
         QVERIFY2(box.top() >= sceneRect(header).top() + 1 && box.bottom() <= sceneRect(header).bottom() - 2,
                  qPrintable(boxText));
-        // 4 px clear of the label after it, to its ink for Length's
+        // The frame: the rows' ring, around the mark with 1 px between, on
+        // whole pixels, centred with it, clear of the seam above the header
+        // and of its hairline below.
+        QCOMPARE(frameRect.size(), frameSize);
+        QCOMPARE(frame->property("border").value<QObject *>()->property("width").toReal(), ring);
+        QCOMPARE(frame->property("border").value<QObject *>()->property("color").value<QColor>().name(), ink.name());
+        QCOMPARE(frameRect.left(), std::round(frameRect.left()));
+        QCOMPARE(frameRect.top(), std::round(frameRect.top()));
+        QCOMPARE(frameRect.center(), box.center());
+        QCOMPARE(box.left() - frameRect.left(), ring + 1);
+        QVERIFY2(frameRect.top() >= sceneRect(header).top() + 1
+                     && frameRect.bottom() <= sceneRect(header).bottom() - 2,
+                 qPrintable(boxText));
+        // 2 px clear of the label after it, to its ink for Length's
         // right-aligned heading, and of the column before it, which ends a
         // gap before that label's column.
         const qreal inkLeft = QLatin1String(column) == QLatin1String("length")
             ? sceneRect(label).right() - label->property("contentWidth").toReal()
             : sceneRect(label).left();
-        QVERIFY2(box.right() <= inkLeft - 4, qPrintable(boxText));
-        QVERIFY2(box.left() >= sceneRect(label).left() - columnGap + 4, qPrintable(boxText));
+        QVERIFY2(frameRect.right() <= inkLeft - 2, qPrintable(boxText));
+        QVERIFY2(frameRect.left() >= sceneRect(label).left() - columnGap + 2, qPrintable(boxText));
         // Drawn: the bar and each head in the focus colour, the header in
         // the 1 px between them, and between the mark and the label.
         const QImage shot = window->grabWindow();
@@ -10460,12 +10540,21 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
         expect(QPointF(barRect.left() - 0.5, middle), view, 8, "between the left head and the bar");
         expect(QPointF(barRect.right() + 0.5, middle), view, 8, "between the bar and the right head");
         expect(QPointF(box.left() + 0.5, box.top() + 0.5), view, 8, "above the left head");
-        expect(QPointF(box.right() + 1.5, middle), view, 8, "after the mark");
+        expect(QPointF(box.right() + 0.5, middle), view, 8, "between the mark and the frame");
+        // The frame's sides and its top and bottom in the focus colour, and
+        // the header clear around it.
+        expect(QPointF(frameRect.left() + ring / 2, middle), ink, 8, "the frame's left side");
+        expect(QPointF(frameRect.right() - ring / 2, middle), ink, 8, "the frame's right side");
+        expect(QPointF(barRect.center().x(), frameRect.top() + ring / 2), ink, 8, "the frame's top");
+        expect(QPointF(barRect.center().x(), frameRect.bottom() - ring / 2), ink, 8, "the frame's bottom");
+        expect(QPointF(barRect.center().x(), frameRect.top() + ring + 0.5), view, 8, "inside the frame");
+        expect(QPointF(frameRect.right() + 0.5, middle), view, 8, "after the frame");
+        expect(QPointF(frameRect.left() - 0.5, middle), view, 8, "before the frame");
     }
     QVERIFY(shownHandles >= 2);
 
     QQuickItem *handle = named(window, "queueColumnHandle_length");
-    QQuickItem *frame = itemNamed(handle, QStringLiteral("queueColumnHandleResizeMark"));
+    QQuickItem *frame = itemNamed(handle, QStringLiteral("queueColumnHandleFocusFrame"));
     QQuickItem *line = itemNamed(handle, QStringLiteral("queueColumnHandleLine"));
     handle->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(frame->isVisible());

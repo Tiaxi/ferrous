@@ -71,29 +71,36 @@ Rectangle {
     readonly property real unclaimedColumnGap: root.compactColumns ? root.handleGutter : root.standardColumnGap
     readonly property real standardTitleGap: Math.round(12 * root.sizeScale)
     // A gap before a column that has a resize handle holds the handle's
-    // focus mark 4 px clear of the column's label and of the column before
+    // focus frame 2 px clear of the column's label and of the column before
     // it, so the columns stay put when focus arrives (handleGutter).
     readonly property real standardColumnGap: Math.max(Math.round(16 * root.sizeScale), root.handleGutter)
 
     // The focus ring's stroke: 1 px, 2 px from a 15 pt font up, as the
     // rows' ring (RowBackground).
     readonly property int ringWidth: Math.max(1, Math.round(root.uiPalette.fontScale))
-    // A focused resize handle's mark: the shape of the pointer over a
-    // divider, a short bar in the focus ring's colour with a filled
-    // arrowhead on either side of it across a 1 px gap, "◂|▸", centred on
-    // the divider: 11 px wide at the default font with 4 px heads, 15 px at
-    // 24 pt with 5 px heads. Odd sizes, so it centres on the 1 px divider.
-    // (A ring around the whole header cell with 2 px arrowheads read as a
-    // focused column label; before it, a 2 px pill around the divider read
-    // as a "‖" glyph, a solid bar as a table rule, and heads on the bar
-    // joined it into a diamond.)
-    readonly property int resizeArrowHead: 3 + root.ringWidth
+    // A focused resize handle: its resize mark, the shape of the pointer
+    // over a divider, a short bar in the focus ring's colour with a filled
+    // 4 px arrowhead on either side of it across a 1 px gap, "◂|▸", in a
+    // frame of the rows' focus ring, 1 px clear of the mark, both centred
+    // on the divider: 15 × 21 px at the default font with an 11 px mark,
+    // 19 × 27 px at 24 pt, where the ring and the bar are 2 px and 3 px.
+    // Odd sizes, so they centre on the 1 px divider. The frame gives the
+    // handle the queue's focus ring, as the rows have it (the mark alone, 11
+    // px, was easy to lose at the size of the window after a row's ring;
+    // before it, a ring around the whole header cell with 2 px arrowheads
+    // read as a focused column label, a 2 px pill around the divider as a
+    // "‖" glyph, a solid bar as a table rule, and heads on the bar joined it
+    // into a diamond).
+    readonly property int resizeArrowHead: 4
     readonly property int resizeArrowHeadHeight: 2 * root.resizeArrowHead - 1
     readonly property int resizeBarWidth: 2 * root.ringWidth - 1
     readonly property int resizeMarkWidth: 2 * root.resizeArrowHead + 2 + root.resizeBarWidth
     readonly property int resizeMarkHeight: root.resizeArrowHeadHeight + 4 * root.ringWidth
-    // The gap the mark needs: the mark and 4 px either side of it.
-    readonly property int handleGutter: root.resizeMarkWidth + 2 * 4
+    readonly property int resizeFrameWidth: root.resizeMarkWidth + 2 * (1 + root.ringWidth)
+    // About 1.4 times as tall as it is wide, and odd.
+    readonly property int resizeFrameHeight: 2 * Math.floor(0.7 * root.resizeFrameWidth) + 1
+    // The gap the frame needs: the frame and 2 px either side of it.
+    readonly property int handleGutter: root.resizeFrameWidth + 2 * 2
     // The state glyph's and the number's columns, which the header and the
     // rows share.
     //
@@ -150,7 +157,7 @@ Rectangle {
     // state glyph's column is the error mark's, the largest, with 2 px at
     // either side; the number's is its widest, of at least two digits,
     // with 6 px before it; the gap before the title is 12 px, those before
-    // the other columns hold the resize handles' marks (handleGutter), and
+    // the other columns hold the resize handles' frames (handleGutter), and
     // Length has its least width. The title keeps its usual minimum, and Artist shows where
     // what is left holds ten characters of a name, and no fewer than
     // 120 px; otherwise the title has the row (at 120 px Artist showed
@@ -1770,12 +1777,13 @@ Rectangle {
                     textFormat: Text.PlainText
                     // The keyboard's way too: Enter plays the library's
                     // selection, as a double-click does. Two short
-                    // sentences, a line each, as the first run's are, so
-                    // they wrap cleanly in a narrow queue at a large font
-                    // (one long sentence left "here." alone on a line at
-                    // 24 pt in a 1000 px window).
+                    // sentences, a line each, as the first run's are, one
+                    // for each way, so they wrap cleanly in a narrow queue
+                    // at a large font (one long sentence left "here." alone
+                    // on a line at 24 pt in a 1000 px window, and then the
+                    // first broke between "press" and "Enter").
                     text: I18n.i18nc("@info:placeholder",
-                        "Double-click a library item or press Enter to play it.\nYou can also drag it here.")
+                        "Double-click or press Enter to play.\nDrag a library item here to queue it.")
                     font: root.uiPalette.baseFont
                     color: root.uiPalette.textSecondary
                 }
@@ -2010,11 +2018,26 @@ Rectangle {
                     color: root.uiPalette.columnHandleRest
                 }
 
-                // With keyboard focus, the resize mark (resizeMarkWidth)
-                // over the divider's place, centred on the header's line. The
-                // divider gives way to it. The gap before the column
-                // (handleGutter) keeps it 4 px clear of the labels, so
-                // nothing moves when it shows.
+                // With keyboard focus, the focus frame and the resize mark in
+                // it, over the divider's place, centred on the header's
+                // line. The divider gives way to the mark. The gap before
+                // the column (handleGutter) keeps the frame 2 px clear of
+                // the labels, so nothing moves when it shows.
+                Rectangle {
+                    objectName: "queueColumnHandleFocusFrame"
+                    width: root.resizeFrameWidth
+                    height: root.resizeFrameHeight
+                    x: resizeHandle.lineX - (width - 1) / 2
+                    y: Math.max(0, Math.round((resizeHandle.height - 1 - height) / 2))
+                    visible: resizeHandle.activeFocus
+                    radius: 2 * root.ringWidth
+                    color: "transparent"
+                    border.width: root.ringWidth
+                    border.color: root.uiPalette.focusRing
+                    antialiasing: true
+                    Accessible.ignored: true
+                }
+
                 Item {
                     id: resizeMark
                     objectName: "queueColumnHandleResizeMark"

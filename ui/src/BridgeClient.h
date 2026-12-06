@@ -1059,6 +1059,7 @@ private:
     void scheduleLibraryScanChanged();
     void scheduleLastFmScrobbleChanged();
     void scheduleAnalysisChanged();
+    bool analysisIsCurrentTrack() const;
     void shutdownBridgeGracefully();
     void setBackendFailure(const QString &message);
     static QString detectFileBrowserNameHeuristic();

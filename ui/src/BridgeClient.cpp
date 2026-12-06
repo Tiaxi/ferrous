@@ -2127,16 +2127,28 @@ QByteArray BridgeClient::waveformPeaksPacked() const {
     return m_waveformPeaksPacked;
 }
 
+// The waveform state held is that of the last analysis frame, whichever
+// track's: playback and analysis are drained apart, so a frame can come
+// before the playback that tells of its track, or a track change before
+// the new track's first frame. It is the current track's only while their
+// tokens match (or the frame's is not known); otherwise the current track
+// covers nothing yet, or no track plays (token 0, the queue emptied), and
+// the seek bar shows its empty line rather than another track's waveform. The frame is kept, for when its track's playback comes:
+// a whole waveform read from the cache is sent once.
+bool BridgeClient::analysisIsCurrentTrack() const {
+    return m_waveformTrackToken == 0 || m_waveformTrackToken == m_currentTrackToken;
+}
+
 double BridgeClient::waveformCoverageSeconds() const {
-    return m_waveformCoverageSeconds;
+    return analysisIsCurrentTrack() ? m_waveformCoverageSeconds : 0.0;
 }
 
 bool BridgeClient::waveformComplete() const {
-    return m_waveformComplete;
+    return analysisIsCurrentTrack() && m_waveformComplete;
 }
 
 bool BridgeClient::waveformEndsEarly() const {
-    return m_waveformEndsEarly;
+    return analysisIsCurrentTrack() && m_waveformEndsEarly;
 }
 
 int BridgeClient::sampleRateHz() const {
@@ -5531,7 +5543,10 @@ void BridgeClient::processAnalysisBytes(const QByteArray &chunk) {
             && waveformTrackToken < m_currentTrackToken) {
             continue;
         }
-        m_waveformTrackToken = waveformTrackToken;
+        if (m_waveformTrackToken != waveformTrackToken) {
+            m_waveformTrackToken = waveformTrackToken;
+            changed = true;
+        }
 
         if (sampleRate > 0 && m_sampleRateHz != static_cast<int>(sampleRate)) {
             m_sampleRateHz = static_cast<int>(sampleRate);
@@ -6333,11 +6348,9 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
     if (snapshot.playback.present) {
         m_currentTrackToken = snapshot.playback.trackToken;
         m_lastTrackToken = std::max(m_lastTrackToken, m_currentTrackToken);
-        // The cut of the track before is not this one's; this track's
-        // comes with its analysis frame.
-        if (trackTokenChanged && m_waveformEndsEarly
-            && m_waveformTrackToken != m_currentTrackToken) {
-            m_waveformEndsEarly = false;
+        // The waveform state held may be this track's, or no longer be
+        // (analysisIsCurrentTrack).
+        if (trackTokenChanged && m_waveformTrackToken != 0) {
             scheduleAnalysisChanged();
         }
     }

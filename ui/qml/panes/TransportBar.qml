@@ -117,7 +117,11 @@ ToolBar {
         ? Qt.rgba(0, 0, 0, 0.6)
         : Qt.rgba(1, 1, 1, 0.85)
     readonly property color seekHoverLineColor: ColorUtils.withAlpha(root.uiPalette.text, 0.7)
-    readonly property color seekEmptyLineColor: ColorUtils.withAlpha(root.uiPalette.text, 0.18)
+    // The line of a bar with no waveform, and past a waveform's end: quiet,
+    // 1.8:1 on the dark chrome and 1.6:1 on the light (at the dark's 18 %,
+    // it was 1.4:1 on the light chrome, and all but vanished).
+    readonly property color seekEmptyLineColor: ColorUtils.withAlpha(root.uiPalette.text,
+                                                                     root.themeIsDark ? 0.18 : 0.25)
     // The band of the visualization's view: the view colour, of the panes
     // the window shows its content in, as a quiet well in the chrome (about
     // 1.28:1 on Breeze Dark's Header colour). It is darker than the dark
@@ -178,12 +182,18 @@ ToolBar {
         && (root.uiBridge.currentTrackPath || "").length > 0
 
     // Whether the seek bar has a waveform to draw: peaks of the current
-    // track, which the bridge sends as bytes. Stopped, only what it holds
-    // of that track: the bridge keeps the peaks of the track before until
-    // the next one's come, and covers none of it until then.
+    // track, which the bridge sends as bytes, and only what it holds of
+    // that track, in every state: the bridge keeps the peaks of the track
+    // before until the next one's come, and covers none of it until then.
+    // Until then the bar is the empty line. A waveform not yet whole has
+    // its place only against the track's length: without it, the waveform
+    // item spreads the covered peaks over the whole bar.
     readonly property bool hasWaveform: {
-        if (root.stopped && !(root.stoppedTrack
-                && (root.uiBridge.waveformCoverageSeconds > 0 || root.uiBridge.waveformComplete))) {
+        if (root.stopped && !root.stoppedTrack) {
+            return false
+        }
+        if (!root.uiBridge.waveformComplete
+                && !(root.uiBridge.waveformCoverageSeconds > 0 && root.uiBridge.durationSeconds > 0)) {
             return false
         }
         const peaks = root.uiBridge.waveformPeaksPacked
@@ -1376,9 +1386,7 @@ ToolBar {
                     // Only with peaks: it lets what is under it show, the
                     // empty line too.
                     visible: root.hasWaveform
-                    peaksData: root.stopped && !root.hasWaveform
-                        ? ""
-                        : root.uiBridge.waveformPeaksPacked
+                    peaksData: root.hasWaveform ? root.uiBridge.waveformPeaksPacked : ""
                     generatedSeconds: root.uiBridge.waveformCoverageSeconds
                     waveformComplete: root.uiBridge.waveformComplete
                     positionSeconds: root.displayedPositionSeconds

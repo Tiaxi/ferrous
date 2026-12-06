@@ -588,6 +588,10 @@ private slots:
     void seekStoppedWithATrackKeepsItsLengthAndWaveform_data();
     void seekStoppedWithATrackKeepsItsLengthAndWaveform();
     void seekStoppedShowsNoOtherTracksWaveform();
+    void seekShowsNoOtherTracksWaveformInAnyState_data();
+    void seekShowsNoOtherTracksWaveformInAnyState();
+    void seekEmptyLineReadsInEitherTheme_data();
+    void seekEmptyLineReadsInEitherTheme();
     void transportStaysTheTrackThroughATrackChange();
     void seekEmptyLineRunsPastAnEarlyEndingWaveform_data();
     void seekEmptyLineRunsPastAnEarlyEndingWaveform();
@@ -2625,7 +2629,10 @@ void TransportStatusTest::seekWithoutATrackIsALineAndNoTime() {
     QCOMPARE(emptyLine->height(), 1.0);
     QCOMPARE(emptyLine->width(), seek->width());
     QCOMPARE(sceneRect(emptyLine).top(), std::round(sceneRect(seek).center().y() - 0.5));
-    QVERIFY(sameColor(emptyLine->property("color").value<QColor>(), withAlpha(harness.token("text"), 0.18)));
+    QVERIFY(sameColor(emptyLine->property("color").value<QColor>(),
+                      withAlpha(harness.token("text"),
+                                harness.item(QStringLiteral("transportBar"))->property("themeIsDark").toBool()
+                                    ? 0.18 : 0.25)));
     for (const char *name : {"seekPlayhead", "seekUnplayed", "seekWaveform"}) {
         QVERIFY2(!harness.item(QString::fromLatin1(name))->isVisible(), name);
     }
@@ -2735,6 +2742,113 @@ void TransportStatusTest::seekStoppedShowsNoOtherTracksWaveform() {
     bridge->setProperty("durationSeconds", 0.0);
     QVERIFY(!waveform->isVisible());
     QVERIFY(emptyLine->isVisible());
+}
+
+void TransportStatusTest::seekEmptyLineReadsInEitherTheme_data() {
+    addThemeRows();
+}
+
+// The bar's line without a track, as drawn, reads as quietly in the light
+// theme as in the dark: 1.6:1 at least on the chrome, and well under the
+// waveform's 3:1 (at 18 % it was 1.4:1 on the light chrome, against 1.8:1
+// on the dark).
+void TransportStatusTest::seekEmptyLineReadsInEitherTheme() {
+    QFETCH(bool, dark);
+    Harness harness;
+    QVERIFY2(harness.load(breeze(dark)), qPrintable(harness.error));
+    harness.bridge->setProperty("playbackState", QStringLiteral("Stopped"));
+    QQuickItem *emptyLine = harness.item(QStringLiteral("seekEmptyLine"));
+    QVERIFY(emptyLine);
+    QTRY_VERIFY(emptyLine->isVisible());
+    const QRectF line = sceneRect(emptyLine);
+    const QColor chrome = harness.transportChrome();
+    qreal scale = 1;
+    const QImage image = grabbed(harness.window, &scale);
+    const QColor drawn = pixelAt(image, QPointF(line.center().x(), line.top() + 0.5), scale);
+    const double ratio = contrastRatio(drawn, chrome);
+    QVERIFY2(ratio >= 1.6 && ratio < 2.0, qPrintable(describeContrast(QStringLiteral("empty line"), drawn, chrome)));
+}
+
+void TransportStatusTest::seekShowsNoOtherTracksWaveformInAnyState_data() {
+    QTest::addColumn<QString>("state");
+    QTest::newRow("playing") << QStringLiteral("Playing");
+    QTest::newRow("paused") << QStringLiteral("Paused");
+}
+
+// Playing or paused as well as stopped, the bar keeps the empty line until
+// the new track's peaks come and can be placed: the bridge holds the peaks of
+// the track before with no coverage until then, and a track's first peaks
+// have no place before its length comes (the waveform item would spread them
+// over the whole bar).
+void TransportStatusTest::seekShowsNoOtherTracksWaveformInAnyState() {
+    QFETCH(QString, state);
+    Harness harness;
+    QVERIFY2(harness.load(), qPrintable(harness.error));
+    QObject *bridge = harness.bridge;
+    bridge->setProperty("playbackState", state);
+    bridge->setProperty("currentTrackPath", QStringLiteral("/music/first.flac"));
+    bridge->setProperty("queueLength", 2);
+    QQuickItem *waveform = harness.item(QStringLiteral("seekWaveform"));
+    QQuickItem *emptyLine = harness.item(QStringLiteral("seekEmptyLine"));
+    QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));
+    QVERIFY(waveform && emptyLine && seek);
+
+    // Peaks with no coverage yet, as on the first Play: not this track's.
+    bridge->setProperty("waveformPeaksPacked", fullScalePeaks());
+    QVERIFY(!waveform->isVisible());
+    QVERIFY(emptyLine->isVisible());
+    // As drawn: the bar's line alone, nothing above or below the middle.
+    const QColor chrome = harness.transportChrome();
+    const QRectF bar = sceneRect(seek);
+    qreal scale = 1;
+    QQuickItem *playhead = harness.item(QStringLiteral("seekPlayhead"));
+    QVERIFY(playhead);
+    const auto lineAlone = [&]() {
+        const QImage image = grabbed(harness.window, &scale);
+        // Clear of the playhead.
+        const QRectF head = sceneRect(playhead).adjusted(-2, 0, 2, 0);
+        for (qreal x = std::floor(bar.left()) + 0.5; x < std::floor(bar.right()); x += 4.0) {
+            if (playhead->isVisible() && x >= head.left() && x <= head.right()) {
+                continue;
+            }
+            for (const qreal dy : {-6.0, -3.0, 3.0, 6.0}) {
+                const QColor pixel = pixelAt(image, QPointF(x, std::floor(bar.center().y()) + 0.5 + dy), scale);
+                if (channelDistance(pixel, chrome) > 3) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    QTRY_VERIFY(lineAlone());
+
+    // The track's first coverage before its length: nowhere to place it
+    // (the item would stretch it over the whole bar).
+    bridge->setProperty("durationSeconds", 0.0);
+    bridge->setProperty("waveformCoverageSeconds", 2.0);
+    QVERIFY(!waveform->isVisible());
+    QVERIFY(emptyLine->isVisible());
+    QTRY_VERIFY(lineAlone());
+
+    // With the length: its waveform, as far as it goes.
+    bridge->setProperty("durationSeconds", 229.0);
+    bridge->setProperty("waveformCoverageSeconds", 30.0);
+    QVERIFY(waveform->isVisible());
+    QVERIFY(!emptyLine->isVisible());
+
+    // The next track: its peaks are not here yet, and the held ones go.
+    bridge->setProperty("currentTrackPath", QStringLiteral("/music/second.flac"));
+    bridge->setProperty("waveformCoverageSeconds", 0.0);
+    QVERIFY(!waveform->isVisible());
+    QVERIFY(emptyLine->isVisible());
+    QTRY_VERIFY(lineAlone());
+
+    // A waveform read whole from the cache has no coverage of its own, and
+    // spans the track whatever its length.
+    bridge->setProperty("durationSeconds", 0.0);
+    bridge->setProperty("waveformComplete", true);
+    QVERIFY(waveform->isVisible());
+    QVERIFY(!emptyLine->isVisible());
 }
 
 // Gapless and Repeat One never stop, so they never take the stopped look:
