@@ -75,10 +75,12 @@ Item {
     readonly property bool wholeScreenVisible: root.fullscreenWindow !== null
         && root.fullscreenWindow.visibility === Window.FullScreen
     readonly property bool wholeScreenOpen: root.viewerOpen && root.useWholeScreenViewerMode
-    // The title strip's height over the whole screen, which it takes of the
-    // art's top edge while it shows; none while it is turned off.
-    readonly property real stripHeight: root.fullscreenWindow && root.stripEnabled
-        ? root.fullscreenWindow.strip.implicitHeight : 0
+    // How far down the controls reach over the whole screen, which the
+    // details keep below: the title strip's height while it can show, or
+    // with it turned off the corner plate's bottom, as in the window.
+    readonly property real wholeScreenControlsBottom: !root.fullscreenWindow ? 0
+        : root.stripEnabled ? root.fullscreenWindow.strip.implicitHeight
+        : root.fullscreenWindow.corner.y + root.fullscreenWindow.corner.height
     // How far down the controls' plate in the main window reaches, from the
     // top of the art: its margin and its height, which follows the font.
     readonly property real popupControlsBottom: albumArtPopupControls.y + albumArtPopupControls.height
@@ -87,9 +89,13 @@ Item {
     readonly property real closeAxisInset: !root.useWholeScreenViewerMode
         ? albumArtPopupControls.anchors.rightMargin + albumArtPopupControls.padding
             + root.uiPalette.toolButtonSize / 2
-        : (root.fullscreenWindow ? root.fullscreenWindow.strip.closeAxisInset : -1)
-    // The size of Close and of its glyph, on the plate or in the strip,
-    // which Copy Path under it takes too.
+        : !root.fullscreenWindow ? -1
+        : root.stripEnabled ? root.fullscreenWindow.strip.closeAxisInset
+        : root.fullscreenWindow.corner.anchors.rightMargin + root.fullscreenWindow.corner.padding
+            + root.fullscreenWindow.strip.buttonSize / 2
+    // The size of Close and of its glyph, on the plate or in the strip (the
+    // corner plate over the whole screen has the strip's), which Copy Path
+    // under it takes too.
     readonly property int closeButtonSize: root.useWholeScreenViewerMode && root.fullscreenWindow
         ? root.fullscreenWindow.strip.buttonSize : root.uiPalette.toolButtonSize
     readonly property int closeIconSize: root.useWholeScreenViewerMode && root.fullscreenWindow
@@ -119,7 +125,10 @@ Item {
         objectName: "albumArtFullscreenControlsAutoHide"
         active: root.viewerOpen
         held: root.wholeScreenOpen
-            ? root.fullscreenWindow !== null && root.fullscreenWindow.strip.focusInside
+            ? root.fullscreenWindow !== null && (root.fullscreenWindow.strip.focusInside
+                || root.fullscreenWindow.corner.visible
+                    && root.isInside(root.fullscreenWindow.activeFocusItem, root.fullscreenWindow.corner)
+                    && root.fullscreenWindow.activeFocusItem.focusReason !== Qt.MouseFocusReason)
             : albumArtViewer.visible && root.windowRoot !== null
                 && root.isInside(root.windowRoot.activeFocusItem, albumArtPopupControls)
                 // Focus from a click doesn't hold them, as in the
@@ -448,6 +457,7 @@ Item {
                 readonly property Item focusSink: albumArtFullscreenFocusSink
                 readonly property Item viewFocus: albumArtFullscreenViewFocus
                 readonly property Item strip: albumArtStrip
+                readonly property Item corner: albumArtFullscreenCorner
                 screen: root.windowRoot.screen
                 transientParent: root.windowRoot
                 modality: Qt.ApplicationModal
@@ -557,6 +567,45 @@ Item {
                             }
 
                             DragWatch {}
+                        }
+                    }
+
+                    // With the strip turned off, Image Details, the zoom
+                    // and Close are on a plate in the corner, the strip's
+                    // own buttons on its scale, as the visualization
+                    // viewer's are (without it, a pointer had no way out
+                    // in sight, and no way to the details). Over the
+                    // details' column, which is its colour, it draws no
+                    // box, as the plate in the window.
+                    Components.ViewerCornerControls {
+                        id: albumArtFullscreenCorner
+                        objectName: "albumArtFullscreenCorner"
+                        readonly property bool overColumn:
+                            albumArtFullscreenCorner.width + albumArtFullscreenCorner.anchors.rightMargin <= root.infoWidth
+                        z: 1
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.margins: Kirigami.Units.largeSpacing
+                        available: !root.stripEnabled
+                        closeButtonName: "albumArtFullscreenCornerCloseButton"
+                        viewerIconSize: albumArtStrip.iconSize
+                        viewerButtonSize: albumArtStrip.buttonSize
+                        readoutPointSize: albumArtStrip.textPointSize
+                        plotColors: root.uiPalette.mediaPlot
+                        uiPalette: root.uiPalette
+                        plateLevel: overColumn ? 1 - root.infoReveal : 1
+                        controlsVisible: root.fullscreenControlsVisible
+                        controlsLevel: root.fullscreenControlsLevel
+                        pointerActivity: fullscreenControlsAutoHide.pointerMoved
+                        zoomLevel: root.zoomLevel
+                        resetView: root.resetView
+                        resetToolTip: I18n.i18nc("@info:tooltip", "Fit the Image to the Screen")
+                        errorController: root.errorController
+                        closeViewer: root.closeViewer
+
+                        InfoButton {
+                            objectName: "albumArtFullscreenCornerInfoButton"
+                            plotColors: albumArtFullscreenCorner.plotColors
                         }
                     }
 

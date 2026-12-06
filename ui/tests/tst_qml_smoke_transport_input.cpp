@@ -100,6 +100,7 @@ private slots:
     void viewerKeysWorkFromEveryControl();
     void viewerControlsStayWhileOneHasFocus();
     void fullscreenViewersCanKeepTheirTitleStripHidden();
+    void albumArtWholeScreenKeepsItsControlsWithoutTheStrip();
     void fullscreenVisualizationStripHoldsTheModeSwitch();
     void viewerButtonsRingOnlyForTheKeyboard_data();
     void viewerButtonsRingOnlyForTheKeyboard();
@@ -4284,7 +4285,12 @@ void TransportInputSmokeTest::fullscreenViewersCanKeepTheirTitleStripHidden() {
     QTest::mouseMove(albumArtWindow, QPoint(220, 240));
     QCoreApplication::processEvents();
     QVERIFY(!albumArtStrip->isVisible());
-    QCOMPARE(albumArt->property("infoTopInset").toReal(), 0.0);
+    // Its controls are on a plate in the corner, which the details keep
+    // below (see albumArtWholeScreenKeepsItsControlsWithoutTheStrip).
+    QQuickItem *albumArtCorner = nullptr;
+    QTRY_VERIFY((albumArtCorner = visibleItemNamed(albumArtWindow, QStringLiteral("albumArtFullscreenCorner")))
+                != nullptr);
+    QCOMPARE(albumArt->property("infoTopInset").toReal(), sceneRectOf(albumArtCorner).bottom());
     QTest::keyClick(albumArtWindow, Qt::Key_I);
     QTRY_VERIFY(viewer->property("albumArtInfoVisible").toBool());
     QTRY_VERIFY(visibleItemNamed(albumArtWindow, QStringLiteral("albumArtInfoColumn")) != nullptr);
@@ -4298,6 +4304,103 @@ void TransportInputSmokeTest::fullscreenViewersCanKeepTheirTitleStripHidden() {
     QTRY_VERIFY(albumArtStrip->isVisible());
     QTest::keyClick(albumArtWindow, Qt::Key_Escape);
     QTRY_VERIFY(!viewer->property("albumArtViewerOpen").toBool());
+}
+
+// Over the whole screen with its title strip turned off, the album art
+// viewer keeps Image Details and Close in sight on a plate in the corner, on
+// the strip's scale, as the visualization viewer does (it showed none: a
+// pointer had no way out in sight, nor to the details). The details keep
+// below the plate, Copy Path stays on Close's axis, the plate hides as the
+// pointer rests, and its Close closes the viewer.
+void TransportInputSmokeTest::albumArtWholeScreenKeepsItsControlsWithoutTheStrip() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString coverPath = savedCover(dir, 400, 400);
+    QVERIFY(!coverPath.isEmpty());
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *autoHide = window->findChild<QObject *>(QStringLiteral("albumArtFullscreenControlsAutoHide"));
+    auto *albumArt = window->findChild<QQuickItem *>(QStringLiteral("albumArtSurface"));
+    QVERIFY(bridge != nullptr && viewer != nullptr && autoHide != nullptr && albumArt != nullptr);
+    setPlayingTrack(bridge);
+    bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(coverPath).toString());
+    bridge->setProperty("viewerFullscreenMode", 1);
+    QVERIFY(bridge->setProperty("showFullscreenTitleStrip", false));
+    autoHide->setProperty("hideDelay", 600000);
+
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openAlbumArtViewer"));
+    QTRY_VERIFY(viewer->property("albumArtViewerOpen").toBool());
+    QQuickWindow *fullscreen = viewerWindowNamed(engine, QStringLiteral("albumArtFullscreenWindow"));
+    QVERIFY(fullscreen != nullptr);
+    QVERIFY(QTest::qWaitForWindowActive(fullscreen));
+    QQuickItem *strip = itemNamed(fullscreen->contentItem(), QStringLiteral("albumArtFullscreenStrip"));
+    QVERIFY(strip != nullptr);
+    QTest::mouseMove(fullscreen, QPoint(200, 200));
+    QTest::mouseMove(fullscreen, QPoint(220, 240));
+    QQuickItem *corner = nullptr;
+    QTRY_VERIFY((corner = visibleItemNamed(fullscreen, QStringLiteral("albumArtFullscreenCorner"))) != nullptr);
+    QTRY_COMPARE(corner->opacity(), 1.0);
+    QVERIFY(!strip->isVisible());
+    QQuickItem *info = visibleItemNamed(fullscreen, QStringLiteral("albumArtFullscreenCornerInfoButton"));
+    QQuickItem *close = visibleItemNamed(fullscreen, QStringLiteral("albumArtFullscreenCornerCloseButton"));
+    QVERIFY(info != nullptr && close != nullptr);
+    QVERIFY(corner->isAncestorOf(info) && corner->isAncestorOf(close));
+    // 8 px in from the corner, the strip's inset, with the strip's buttons.
+    QCOMPARE(sceneRectOf(corner).right(), fullscreen->width() - 8.0);
+    QCOMPARE(sceneRectOf(corner).top(), 8.0);
+    const qreal button = strip->property("buttonSize").toReal();
+    QCOMPARE(sceneRectOf(close).size(), QSizeF(button, button));
+    QCOMPARE(sceneRectOf(info).size(), QSizeF(button, button));
+    QVERIFY(sceneRectOf(info).right() < sceneRectOf(close).left());
+    QCOMPARE(albumArt->property("infoTopInset").toReal(), sceneRectOf(corner).bottom());
+
+    // Image Details opens from it, and Copy Path is on Close's axis.
+    QTest::mouseClick(fullscreen, Qt::LeftButton, Qt::NoModifier, centerInWindow(info));
+    QTRY_VERIFY(viewer->property("albumArtInfoVisible").toBool());
+    viewer->setProperty("albumArtViewerFileInfo", QVariantMap{
+        {QStringLiteral("path"), QStringLiteral("/mnt/fixtures/library/The Quiet Meridian/cover.jpg")},
+        {QStringLiteral("fileName"), QStringLiteral("cover.jpg")},
+        {QStringLiteral("embeddedCover"), false},
+    });
+    QQuickItem *copyPath = nullptr;
+    QTRY_VERIFY((copyPath = visibleItemNamed(fullscreen, QStringLiteral("albumArtCopyPathButton"))) != nullptr);
+    QTRY_VERIFY2(std::abs(sceneRectOf(copyPath).center().x() - sceneRectOf(close).center().x()) <= 0.5,
+                 qPrintable(QStringLiteral("Copy Path at %1, Close at %2")
+                                .arg(sceneRectOf(copyPath).center().x())
+                                .arg(sceneRectOf(close).center().x())));
+    QVERIFY(sceneRectOf(copyPath).top() >= sceneRectOf(corner).bottom());
+
+    // The plate hides as the pointer rests and comes back with it.
+    autoHide->setProperty("hideDelay", 50);
+    QTRY_VERIFY(!corner->isVisible());
+    autoHide->setProperty("hideDelay", 600000);
+    QTest::mouseMove(fullscreen, QPoint(300, 300));
+    QTRY_VERIFY(corner->isVisible() && corner->opacity() == 1.0);
+    QVERIFY(!strip->isVisible());
+    // Keyboard focus on it holds it past the hide; focus elsewhere lets it
+    // go.
+    close->forceActiveFocus(Qt::TabFocusReason);
+    QVERIFY(close->hasActiveFocus());
+    autoHide->setProperty("hideDelay", 50);
+    QTest::qWait(300);
+    QVERIFY(corner->isVisible() && corner->opacity() == 1.0);
+    QQuickItem *viewFocus = itemNamed(fullscreen->contentItem(), QStringLiteral("albumArtFullscreenViewFocus"));
+    QVERIFY(viewFocus != nullptr);
+    viewFocus->forceActiveFocus(Qt::OtherFocusReason);
+    QTRY_VERIFY(!corner->isVisible());
+    autoHide->setProperty("hideDelay", 600000);
+    QTest::mouseMove(fullscreen, QPoint(320, 320));
+    QTRY_VERIFY(corner->isVisible() && corner->opacity() == 1.0);
+
+    QTest::mouseClick(fullscreen, Qt::LeftButton, Qt::NoModifier, centerInWindow(close));
+    QTRY_VERIFY(!viewer->property("albumArtViewerOpen").toBool());
+    QTRY_VERIFY(!fullscreen->isVisible());
+    window->requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(window));
 }
 
 void TransportInputSmokeTest::menuMnemonicsOpenTheMenusAndShowShortcuts() {

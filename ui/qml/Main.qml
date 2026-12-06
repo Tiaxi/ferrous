@@ -2598,9 +2598,10 @@ ApplicationWindow {
         fileInfo: viewerController.albumArtViewerFileInfo
         sourceKind: viewerController.albumArtSourceKind
         // Clear of the viewer's controls over the art, at any font: the plate
-        // in the main window, or the title strip over the whole screen.
+        // in the main window, or over the whole screen the title strip or,
+        // with it turned off, the corner plate.
         infoTopInset: root.useWholeScreenViewerMode
-            ? albumArtViewerShell.stripHeight
+            ? albumArtViewerShell.wholeScreenControlsBottom
             : albumArtViewerShell.popupControlsBottom
         controlsAxisInset: albumArtViewerShell.closeAxisInset
         controlsButtonSize: albumArtViewerShell.closeButtonSize
