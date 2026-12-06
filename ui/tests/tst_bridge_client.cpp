@@ -11425,11 +11425,18 @@ void BridgeClientTest::analysisFrameTellsAFileThatEndsEarly() {
     playing(6);
     QVERIFY(!client.waveformComplete());
     QCOMPARE(client.waveformCoverageSeconds(), 0.0);
-    // The new track's frame that came before its playback did is kept.
-    client.processAnalysisBytes(frame(0x08, 0, 7, 7));
-    QVERIFY(client.waveformComplete());
+    // A frame of a track whose playback has not come yet, as when Next is
+    // pressed twice quickly, is not the playing track's, nor the one between,
+    // but is kept for its own: a whole waveform read from the cache is sent
+    // once.
+    client.processAnalysisBytes(frame(0x08, 0, 7, 8));
+    QVERIFY(!client.waveformComplete());
     playing(7);
+    QVERIFY(!client.waveformComplete());
+    QSignalSpy analysisChanged(&client, &BridgeClient::analysisChanged);
+    playing(8);
     QVERIFY(client.waveformComplete());
+    QTRY_VERIFY(analysisChanged.count() > 0);
 }
 
 // The overview of a file its decoders cannot read ends whole and empty
