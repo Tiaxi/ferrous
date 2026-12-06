@@ -151,9 +151,16 @@ function glyphAsset(glyph) {
 }
 
 // The colour of a glyph from `palette` (a UiPalette): an error's the
-// negative colour, the others the secondary one.
+// negative colour; a warning's the text colour, wherever it shows, the
+// status bar's issues button, Recent Issues and the seek bar's mark alike
+// (Recent Issues drew it in Breeze's neutral orange while the button drew
+// it in the text colour, one issue in two colours; orange in the status bar
+// would read as amber, the colour of what plays now, and raise an alarm the
+// plate already gives new issues quietly); the others the secondary one.
 function glyphColor(glyph, palette) {
-    return glyph === GlyphError ? palette.negative : palette.textSecondary
+    return glyph === GlyphError ? palette.negative
+        : glyph === GlyphWarning ? palette.text
+        : palette.textSecondary
 }
 
 // A file that ends early: a playback warning, as the bridge records it

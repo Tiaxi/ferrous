@@ -70,8 +70,8 @@ private slots:
     void nowPlayingFollowsBridgeClientsSnapshots();
     void theQueuesMessageAndTotalsChangeWithItsRows();
     void theQueueRowsStateMarkChangesWithItsSnapshot();
-    void theEmptyQueuesHeaderKeepsItsColumns_data();
-    void theEmptyQueuesHeaderKeepsItsColumns();
+    void theIdleQueuesHeaderKeepsItsColumns_data();
+    void theIdleQueuesHeaderKeepsItsColumns();
     void aBackendThatCannotStartShowsWhyInRecentErrorsAndTheStatusBar();
 };
 
@@ -952,6 +952,8 @@ void WindowSmokeTest::windowLayoutSurvivesARestart() {
     QVERIFY(writeSavedSettings("window_geometry=100200,150,1500,820\n"
                                "queue_column_widths=artist:260,genre:99,album:9\nfuture_key=1\n"));
     const auto restoreQuit = keepRunningWhenTheWindowCloses();
+    const QTemporaryDir music;
+    QVERIFY(music.isValid());
     qreal sidebarShare = 0;
     qreal queueShare = 0;
     qreal album = 0;
@@ -971,8 +973,20 @@ void WindowSmokeTest::windowLayoutSurvivesARestart() {
         // The album's width was out of range: its default.
         const qreal defaultAlbum = albumHeader->width();
         QVERIFY(defaultAlbum > 100);
-        QQuickItem *handle = shownItemNamed(window->contentItem(), QStringLiteral("queueColumnHandle_album"));
-        QVERIFY(handle != nullptr);
+        // The library loads with no folder: the first run, whose header has
+        // no handles, but keeps the columns' widths. A library folder, empty,
+        // ends it.
+        QQuickItem *queue = window->findChild<QQuickItem *>(QStringLiteral("mainQueuePane"));
+        QVERIFY(queue != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(queue->property("firstRun").toBool(), kSlowBuildTimeoutMs);
+        QCOMPARE(shownItemNamed(window->contentItem(), QStringLiteral("queueColumnHandle_album")), nullptr);
+        QCOMPARE(albumHeader->width(), defaultAlbum);
+        bridge.addLibraryRoot(music.path());
+        QQuickItem *handle = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (handle = shownItemNamed(window->contentItem(), QStringLiteral("queueColumnHandle_album"))) != nullptr,
+            kSlowBuildTimeoutMs);
+        QCOMPARE(albumHeader->width(), defaultAlbum);
         QPoint at = handle->mapToScene(QPointF(handle->width() / 2, handle->height() / 2)).toPoint();
         QTest::mouseMove(window, at);
         QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, at);
@@ -1957,7 +1971,7 @@ void WindowSmokeTest::theQueueRowsStateMarkChangesWithItsSnapshot() {
     QCOMPARE(markAt(1), QStringLiteral("media-playback-start"));
 }
 
-void WindowSmokeTest::theEmptyQueuesHeaderKeepsItsColumns_data() {
+void WindowSmokeTest::theIdleQueuesHeaderKeepsItsColumns_data() {
     QTest::addColumn<int>("rootCount");
     QTest::addColumn<qreal>("pointSize");
     QTest::newRow("first run") << 0 << 10.0;
@@ -1965,13 +1979,16 @@ void WindowSmokeTest::theEmptyQueuesHeaderKeepsItsColumns_data() {
     QTest::newRow("idle, 24 pt") << 1 << 24.0;
 }
 
-// An empty queue's header, at the first run and idle, has the column labels
-// and dividers of a full one, so "Queue" heads its column as in every other
+// An idle queue's header, empty with a library, has the column labels and
+// dividers of a full one, so "Queue" heads its column as in every other
 // state, and only its count is left out. The labels and dividers came only
 // with the first track, so "Queue" read as a lone title over nothing. The
 // first tracks change nothing in the header but the count, in the frame
-// that draws them.
-void WindowSmokeTest::theEmptyQueuesHeaderKeepsItsColumns() {
+// that draws them. At the first run, with no library, "Queue" is alone
+// where it always is (the labels and handles over the welcome message made
+// it an empty spreadsheet), and the first tracks bring the labels and
+// handles and the count, and move nothing.
+void WindowSmokeTest::theIdleQueuesHeaderKeepsItsColumns() {
     QFETCH(int, rootCount);
     QFETCH(qreal, pointSize);
     const ScopedApplicationFont font(pointSize);
@@ -2012,10 +2029,17 @@ void WindowSmokeTest::theEmptyQueuesHeaderKeepsItsColumns() {
         return shown;
     };
     const QStringList before = columns();
+    const QRectF titleBefore =
+        sceneRectOf(header->findChild<QQuickItem *>(QStringLiteral("regionHeaderTitle")));
     for (const QByteArray &column : {QByteArray("artist"), QByteArray("album"), QByteArray("length")}) {
         QQuickItem *label = ui.item(("queueHeader_" + column).constData());
         QQuickItem *handle = ui.item(("queueColumnHandle_" + column).constData());
         QVERIFY2(label && handle, column.constData());
+        if (rootCount == 0) {
+            QVERIFY2(label->opacity() == 0.0 && !handle->isVisible() && !handle->activeFocusOnTab(),
+                     column.constData());
+            continue;
+        }
         // A narrow queue drops Album, and at a large font Artist.
         if (column != "length" && !label->isVisible()) {
             QVERIFY2(!handle->activeFocusOnTab(), column.constData());
@@ -2047,6 +2071,15 @@ void WindowSmokeTest::theEmptyQueuesHeaderKeepsItsColumns() {
     QCOMPARE(ui.item("playlistView")->property("count").toInt(), 3);
     QVERIFY2(header->property("totals").toString().startsWith(QStringLiteral("3 tracks")),
              qPrintable(header->property("totals").toString()));
+    if (rootCount == 0) {
+        QCOMPARE(sceneRectOf(header->findChild<QQuickItem *>(QStringLiteral("regionHeaderTitle"))), titleBefore);
+        for (const QByteArray &column : {QByteArray("artist"), QByteArray("album"), QByteArray("length")}) {
+            QQuickItem *label = ui.item(("queueHeader_" + column).constData());
+            QVERIFY2(label->isVisible() && label->opacity() == 1.0, column.constData());
+            QVERIFY2(ui.item(("queueColumnHandle_" + column).constData())->activeFocusOnTab(), column.constData());
+        }
+        return;
+    }
     QCOMPARE(columns(), before);
 }
 

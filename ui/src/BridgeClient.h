@@ -1014,6 +1014,9 @@ private:
     void applyDeferredTreeFrame(quint64 appliedSequence, bool all);
     void resetPollChanges();
     void schedulePollChanges();
+    // Emits now the playback, track identity and track metadata changes
+    // scheduled for later, in that order, as the scheduled calls run.
+    void emitScheduledNowPlayingChanges();
     void processAnalysisBytes(const QByteArray &chunk);
     PrecomputedDispatchStats parsePrecomputedSpectrogramFrame(const QByteArray &raw);
     void routePrecomputedSpectrogramFrame(

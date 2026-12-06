@@ -328,6 +328,8 @@ private slots:
     void queueDeltasChangeOnlyTheirRowsWithoutAReset();
     void queueCountAndTotalsAreToldInThePollThatChangesTheRows();
     void playingRowIsToldInThePollThatChangesTheRows();
+    void whatPlaysIsToldWithThePlayingRow();
+    void firstPlayTellsWhatPlaysWithThePlayingRowThroughTheBackend();
     void queueRowRangeMovesDecodeAndMoveTheirRowsOnce();
     void movedQueueRowsTravelAsOneCommandWithTheRustLayout();
     void libraryItemsTravelAsOneCommandWithTheRustLayout();
@@ -5183,6 +5185,57 @@ void BridgeClientTest::anUndoOfAClearWhileStoppedKeepsTheStoppedRowOfARepeatedTr
     isolateBridgeClient(bridge);
 }
 
+// First Play through the GStreamer backend, from an empty, stopped queue:
+// whenever the queue tells a playing row, the playback state and the track
+// that bindings were last told are the ones it plays, so the queue's amber
+// row never comes before the sidebar's track and the status bar's state
+// (whatPlaysIsToldWithThePlayingRow).
+void BridgeClientTest::firstPlayTellsWhatPlaysWithThePlayingRowThroughTheBackend() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = QFileInfo(dir.path()).canonicalFilePath();
+    QStringList paths;
+    for (const char *name : {"one.wav", "two.wav", "three.wav"}) {
+        paths.push_back(base + QLatin1Char('/') + QLatin1String(name));
+        QVERIFY(writeTestWav(paths.back(), 20000));
+    }
+    BridgeClient bridge;
+    QVERIFY(bridge.m_ffiBridge != nullptr);
+    QSignalSpy errors(&bridge, &BridgeClient::bridgeError);
+    bridge.stop();
+    bridge.clearQueue();
+    QTRY_VERIFY_WITH_TIMEOUT(bridge.queueLength() == 0 && bridge.playbackState() == QStringLiteral("Stopped"),
+                             10000);
+
+    QString toldState = bridge.playbackState();
+    QString toldPath = bridge.currentTrackPath();
+    connect(&bridge, &BridgeClient::playbackChanged, &bridge, [&]() { toldState = bridge.playbackState(); });
+    connect(&bridge, &BridgeClient::trackIdentityChanged, &bridge, [&]() { toldPath = bridge.currentTrackPath(); });
+    bool playingRowTold = false;
+    QStringList apart;
+    connect(&bridge, &BridgeClient::queueChanged, &bridge, [&]() {
+        if (bridge.playingQueueIndex() < 0 || bridge.playbackState() == QStringLiteral("Stopped")) {
+            return;
+        }
+        playingRowTold = true;
+        if (toldState != bridge.playbackState() || toldPath != bridge.currentTrackPath()) {
+            apart.push_back(QStringLiteral("row %1 told with \"%2\" and %3 told, \"%4\" and %5 playing")
+                                .arg(bridge.playingQueueIndex())
+                                .arg(toldState, QFileInfo(toldPath).fileName(), bridge.playbackState(),
+                                     QFileInfo(bridge.currentTrackPath()).fileName()));
+        }
+    });
+    bridge.replaceWithPaths(paths);
+    QTRY_VERIFY_WITH_TIMEOUT(playingRowTold, 10000);
+    QVERIFY2(apart.isEmpty(), qPrintable(apart.join(QStringLiteral("; "))));
+    QVERIFY2(errors.isEmpty(), qPrintable(errors.isEmpty() ? QString() : errors.first().first().toString()));
+
+    bridge.stop();
+    bridge.clearQueue();
+    QTRY_COMPARE_WITH_TIMEOUT(bridge.queueLength(), 0, 10000);
+    isolateBridgeClient(bridge);
+}
+
 // Find in Queue through the backend: the rows a query finds, again as the
 // queue grows while the query stands, and Enter's jump, which plays the row
 // found and leaves the queue as it is.
@@ -5667,7 +5720,8 @@ void BridgeClientTest::queueCountAndTotalsAreToldInThePollThatChangesTheRows() {
 // that came with it were made reading the row before it, and drew a frame
 // without the playing row's mark (on First Play, the first row; after a
 // track put before the playing one, the mark on the row it left). A burst
-// tells it once, and trackIdentityChanged still follows for its handlers.
+// tells it once, and trackIdentityChanged with it
+// (whatPlaysIsToldWithThePlayingRow).
 void BridgeClientTest::playingRowIsToldInThePollThatChangesTheRows() {
     BridgeClient client;
     isolateBridgeClient(client);
@@ -5708,8 +5762,7 @@ void BridgeClientTest::playingRowIsToldInThePollThatChangesTheRows() {
     QCOMPARE(model->rowCount(), 3);
     QCOMPARE(told.size(), 1);
     QCOMPARE(toldPlaying, 0);
-    QCOMPARE(identityTold.size(), 0);
-    QTRY_COMPARE(identityTold.size(), 1);
+    QCOMPARE(identityTold.size(), 1);
 
     // A track put before the playing one: the playing row moves down with
     // the rows, in the same poll.
@@ -5730,6 +5783,86 @@ void BridgeClientTest::playingRowIsToldInThePollThatChangesTheRows() {
     // A poll that leaves the playing row tells nothing.
     poll({playing(BinaryBridgeCodec::DecodedSnapshot{}, 3, paths[2])});
     QCOMPARE(told.size(), 3);
+}
+
+// On First Play, the poll that brings the rows and their playing row also
+// says what plays: the playback, the track and its tags are told before the
+// queue, in the same pass, so that the queue's amber row, the sidebar's
+// track and the status bar's "Playing" come in one frame (the queue's
+// amber came while the sidebar still said "Nothing playing" and the status
+// bar nothing, a pass or two before them). Each is told once, in the
+// scheduled calls' order: the playback before the track, as the stopped
+// track's spectrogram reset compares the track before the identity handler
+// records it.
+void BridgeClientTest::whatPlaysIsToldWithThePlayingRow() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    client.m_snapshotNotifyTimer.stop();
+    client.m_snapshotChangedPending = false;
+    QSignalSpy playbackTold(&client, &BridgeClient::playbackChanged);
+    QSignalSpy identityTold(&client, &BridgeClient::trackIdentityChanged);
+    QSignalSpy metadataTold(&client, &BridgeClient::trackMetadataChanged);
+    QSignalSpy queueTold(&client, &BridgeClient::queueChanged);
+    // What a binding that the queue's signal re-evaluates finds the other
+    // regions told.
+    struct Seen {
+        qsizetype playback = -1;
+        qsizetype identity = -1;
+        qsizetype metadata = -1;
+        QString state;
+        QString path;
+        QString title;
+    } seen;
+    connect(&client, &BridgeClient::queueChanged, &client, [&]() {
+        seen = {playbackTold.size(), identityTold.size(), metadataTold.size(),
+                client.playbackState(), client.currentTrackPath(), client.currentTrackTitle()};
+    });
+    QStringList told;
+    connect(&client, &BridgeClient::playbackChanged, &client, [&]() { told.append(QStringLiteral("playback")); });
+    connect(&client, &BridgeClient::trackIdentityChanged, &client, [&]() { told.append(QStringLiteral("identity")); });
+    connect(&client, &BridgeClient::trackMetadataChanged, &client, [&]() { told.append(QStringLiteral("metadata")); });
+    connect(&client, &BridgeClient::queueChanged, &client, [&]() { told.append(QStringLiteral("queue")); });
+    const QStringList paths = numberedPaths(3);
+    BinaryBridgeCodec::DecodedSnapshot snapshot = fullQueueSnapshot(1, paths);
+    snapshot.playback.present = true;
+    snapshot.playback.state = 1;
+    snapshot.playback.currentQueueIndex = 0;
+    snapshot.playback.currentPath = paths[0];
+    snapshot.playback.trackToken = 1;
+    snapshot.metadata.present = true;
+    snapshot.metadata.sourcePath = paths[0];
+    snapshot.metadata.title = QStringLiteral("First");
+
+    client.resetPollChanges();
+    client.processBinarySnapshot(snapshot);
+    client.schedulePollChanges();
+    QCOMPARE(queueTold.size(), 1);
+    QCOMPARE(seen.playback, 1);
+    QCOMPARE(seen.identity, 1);
+    QCOMPARE(seen.metadata, 1);
+    QCOMPARE(seen.state, QStringLiteral("Playing"));
+    QCOMPARE(seen.path, paths[0]);
+    QCOMPARE(seen.title, QStringLiteral("First"));
+    QCOMPARE(told, (QStringList{QStringLiteral("playback"), QStringLiteral("identity"),
+                                QStringLiteral("metadata"), QStringLiteral("queue")}));
+    // The scheduled calls find them told.
+    QCoreApplication::processEvents();
+    QCOMPARE(playbackTold.size(), 1);
+    QCOMPARE(identityTold.size(), 1);
+    QCOMPARE(metadataTold.size(), 1);
+
+    // A poll that changes what plays but not the queue still tells it on
+    // the schedule.
+    BinaryBridgeCodec::DecodedSnapshot paused;
+    paused.playback = snapshot.playback;
+    paused.playback.state = 2;
+    client.resetPollChanges();
+    client.processBinarySnapshot(paused);
+    client.schedulePollChanges();
+    QCOMPARE(queueTold.size(), 1);
+    QCOMPARE(playbackTold.size(), 1);
+    QTRY_COMPARE(playbackTold.size(), 2);
+    QCOMPARE(client.playbackState(), QStringLiteral("Paused"));
 }
 
 void BridgeClientTest::queueRowRangeMovesDecodeAndMoveTheirRowsOnce() {

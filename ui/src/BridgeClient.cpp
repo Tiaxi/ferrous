@@ -1813,6 +1813,29 @@ void BridgeClient::resetPollChanges() {
     m_pollLastFmScrobbleChanged = false;
 }
 
+void BridgeClient::emitScheduledNowPlayingChanges() {
+    // Each scheduled call finds its change told and does nothing. In the
+    // scheduled calls' order: the playback state first, as the stopped
+    // track's spectrogram reset compares the track before the identity
+    // handler records it.
+    if (m_playbackChangedPending) {
+        m_playbackChangedPending = false;
+        emit playbackChanged();
+    }
+    if (m_trackIdentityChangedPending) {
+        m_trackIdentityChangedPending = false;
+        emit trackIdentityChanged();
+    }
+    if (m_trackMetadataChangedPending) {
+        m_trackMetadataChangedPending = false;
+        // As the scheduled call does (scheduleTrackMetadataChanged).
+        if (auto *engine = qmlEngine(this)) {
+            engine->collectGarbage();
+        }
+        emit trackMetadataChanged();
+    }
+}
+
 void BridgeClient::schedulePollChanges() {
     if (m_pollPlaybackChanged) {
         schedulePlaybackChanged();
@@ -1829,8 +1852,14 @@ void BridgeClient::schedulePollChanges() {
     // The rows changed in this poll, and its views draw them at the next
     // frame, so the count, totals and playing row that go with them are
     // told now. A burst of snapshots in one poll still tells them once.
+    // What plays changed with them is the same state: the playback, the
+    // track and its tags are told with them, before them, so that no frame
+    // shows the queue's playing row beside a sidebar that still says
+    // "Nothing playing" and a status bar that still says nothing plays (on
+    // First Play, the queue's amber came a pass or two before them).
     if (m_pollQueueChanged) {
         m_pollQueueChanged = false;
+        emitScheduledNowPlayingChanges();
         emit queueChanged();
     }
     if (m_pollLibraryChanged) {

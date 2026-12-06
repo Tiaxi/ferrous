@@ -303,19 +303,26 @@ AbstractButton {
         }
     }
 
-    // After a failure, what to do about it: Configure's Last.fm page says
-    // what went wrong in words and reconnects the account (Last.fm's reason
-    // alone, such as "Invalid session key", left the user with a protocol
-    // term and nowhere to go).
+    // After a failure, what to do about it, and where: Configure's Last.fm
+    // page says what went wrong in words and reconnects the account
+    // (Last.fm's reason alone, such as "Invalid session key", left the user
+    // with a protocol term and nowhere to go), and the slot's own menu opens
+    // it (the item's name alone left the user to find where it was).
     readonly property string recoveryText: root.look === "failed"
-        ? I18n.i18nc("@info:tooltip after a failed scrobble; Last.fm Settings is the menu item's name",
-            "Check your account in Last.fm Settings.")
+        ? I18n.i18nc("@info:tooltip after a failed scrobble; Last.fm Settings is the name of an item in the "
+            + "indicator's context menu", "Right-click for Last.fm Settings to check your account.")
+        : ""
+    // Last.fm's reason, labelled as its reply, so it reads apart from the
+    // summary over it and the advice under it.
+    readonly property string replyText: root.uiBridge.lastFmScrobbleMessage.length > 0
+        ? I18n.i18nc("@info:tooltip %1 is Last.fm's reason, such as \"Invalid session key\"",
+            "Last.fm replied: %1", root.uiBridge.lastFmScrobbleMessage)
         : ""
 
     // The tooltip: what the slot says, and after a play that ended short,
     // on two lines, the state and how far the play got (on one, it wrapped
     // to three lines and left "needed." alone on the last). After a
-    // failure, the failure, Last.fm's reason on a line of its own, and what
+    // failure, the failure, Last.fm's reply on a line of its own, and what
     // to do.
     readonly property string toolTipText: {
         switch (root.look) {
@@ -326,7 +333,7 @@ AbstractButton {
                 FormatUtils.formatClockTime(root.thresholdSeconds))
         case "failed":
             return [I18n.i18nc("@info:tooltip", "Last.fm didn't accept the scrobble."),
-                root.uiBridge.lastFmScrobbleMessage, root.recoveryText]
+                root.replyText, root.recoveryText]
                 .filter(line => line.length > 0).join("\n")
         default:
             return root.stateText

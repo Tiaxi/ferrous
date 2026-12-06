@@ -91,9 +91,11 @@ ToolBar {
 
     // The seek bar's colours. The waveform is `wave`, a little quieter on
     // the chrome (dark) or a little darker (light); the unplayed part is the
-    // same at 50% (dark) or 62% (light), raised where that is under 3.2:1
-    // on the chrome, a margin over 3:1 that rendering cannot round away
-    // (unraised, the tones were 2.99:1 / 2.72:1 on the Header colours). In
+    // same at 50% (dark) or 62% (light), raised where that is under 3.7:1
+    // on the chrome, so its quiet passages stay traceable at 1:1 (at 3.2:1,
+    // a margin over 3:1, they read as a thin rule in dark), and still well
+    // apart from the played part (unraised, the tones were 2.99:1 / 2.72:1
+    // on the Header colours). Before the lift, at 3.2:1: in
     // Breeze, played is 8.2:1 / 7.4:1 and unplayed 3.2:1 /
     // 3.3:1 on the active Header colours, about 2.5:1 / 2.3:1 apart.
     readonly property bool themeIsDark: root.uiPalette.themeIsDark
@@ -101,7 +103,7 @@ ToolBar {
         ? ColorUtils.mixColor(root.uiPalette.wave, root.chromeColor, 0.12)
         : ColorUtils.mixColor(root.uiPalette.wave, root.uiPalette.text, 0.3)
     readonly property real seekUnplayedOpacity: ColorUtils.opacityForContrast(
-        root.seekPlayedColor, root.chromeColor, root.themeIsDark ? 0.5 : 0.62, 3.2)
+        root.seekPlayedColor, root.chromeColor, root.themeIsDark ? 0.5 : 0.62, 3.7)
     // The chrome over the unplayed part, which leaves the waveform at that
     // opacity on the chrome.
     readonly property color seekUnplayedCover: ColorUtils.withAlpha(
@@ -217,18 +219,24 @@ ToolBar {
     readonly property real buttonSize: Math.max(32, root.playPauseGlyphSize + 12)
     // The clear space around a 16 px glyph in its button.
     readonly property real smallGlyphInset: (root.buttonSize - root.smallGlyphSize) / 2
-    // The right of the transport on one rhythm: the seek bar, 16 px, the
-    // time, 24 px, the volume glyph, measured between what is drawn, not
-    // between the buttons' frames; and the volume's groove 6 px from the
-    // mute button's frame, 3 px clear of its focus ring (8 px from the
-    // glyph, the groove met the hover's fill and went through the ring).
-    // The gaps either side of the time grow with the font, as the time
+    // The transport in three groups, measured between what is drawn, not
+    // between the buttons' frames: the controls; the seek bar, with the
+    // same room on either side, 24 px from Next's glyph and 24 px to the
+    // time at the default font; and the time with the volume, 16 px from
+    // the time to the volume glyph (17 px before the time and 24 px after
+    // it set the time apart from its own group, nearer the waveform). The
+    // volume's groove 6 px from the mute button's frame, 3 px clear of its
+    // focus ring (8 px from the glyph, the groove met the hover's fill and
+    // went through the ring). The gaps grow with the font, as the time
     // does, up to half again, as the volume slider does, so the waveform
     // keeps its length in a narrow window (fixed, a 24 pt time stood
     // pressed between the waveform and the volume glyph).
     readonly property real gapScale: Math.min(1.5, root.fontScale)
+    // Next's glyph to the seek bar: the bar's margin and the glyph's inset
+    // in its button.
     readonly property real seekToTimeGap: Math.round(2 * Kirigami.Units.largeSpacing * root.gapScale)
-    readonly property real timeToVolumeGap: Math.round(3 * Kirigami.Units.largeSpacing * root.gapScale)
+        + root.smallGlyphInset
+    readonly property real timeToVolumeGap: Math.round(2 * Kirigami.Units.largeSpacing * root.gapScale)
     readonly property real muteButtonToSliderGap: 2 * root.buttonFocusRingOutset
 
     implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
@@ -1037,10 +1045,11 @@ ToolBar {
             // working there; Tab reaches the slider for keyboard seeking.
             focusPolicy: Qt.TabFocus
             Layout.fillWidth: true
-            // 16 px from Next, growing with the font as the gaps after the
-            // bar do (fixed, at 24 pt the waveform began nearer Next than
-            // the time stood after it).
-            Layout.leftMargin: Math.round(16 * root.gapScale)
+            // 16 px from Next's frame, its glyph's inset more from the
+            // glyph, the room the time has after the bar (seekToTimeGap),
+            // growing with the font as it does (fixed, at 24 pt the
+            // waveform began nearer Next than the time stood after it).
+            Layout.leftMargin: Math.round(2 * Kirigami.Units.largeSpacing * root.gapScale)
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredHeight: seekSlider.boxHeight
             topPadding: 0
