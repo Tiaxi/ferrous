@@ -779,7 +779,9 @@ void TransportStatusTest::transportLaysOutFlatButtonsSeekTimeAndVolume() {
     QCOMPARE(sceneRect(waveform).top() - seekRect.top(), 2.0);
     QCOMPARE(sceneRect(waveform).width(), seekRect.width());
     const QRectF timeRect = sceneRect(time);
-    QCOMPARE(timeRect.left(), seekRect.right() + 16.0);
+    // The seek bar's room on either side: Next's glyph inset more than its
+    // 16 px from Next's frame (smallGapsGrowWithTheFont).
+    QCOMPARE(timeRect.left(), seekRect.right() + 16.0 + transport->property("smallGlyphInset").toReal());
     // The time's text ends where its box does: the box is as wide as a time
     // in minutes in the label's font.
     QQuickItem *position = harness.item(QStringLiteral("transportTimePosition"));
@@ -799,7 +801,8 @@ void TransportStatusTest::transportLaysOutFlatButtonsSeekTimeAndVolume() {
     const QRectF muteGlyphRect = sceneRect(muteGlyph);
     QCOMPARE(muteGlyphRect.size(), QSizeF(glyphs.first(), glyphs.first()));
     QCOMPARE(muteGlyphRect.center(), muteRect.center());
-    QCOMPARE(muteGlyphRect.left() - timeRect.right(), 24.0);
+    // The time goes with the volume: 16 px to its glyph.
+    QCOMPARE(muteGlyphRect.left() - timeRect.right(), 16.0);
     const QRectF volumeRect = sceneRect(volume);
     QQuickItem *groove = harness.item(QStringLiteral("volumeGroove"));
     QVERIFY(groove != nullptr);
@@ -1335,15 +1338,16 @@ void TransportStatusTest::seekWaveformMeetsItsContrastAsDrawn_data() {
     QTest::addColumn<double>("measured");
     // On the Header colours (the tones before were 2.99:1 and 2.72:1 on
     // them).
-    QTest::newRow("breeze dark") << 0 << 0.5 << 3.21;
-    QTest::newRow("breeze light") << 1 << 0.65 << 3.26;
-    // Not measured by the design: the opacity rises to keep 3.2:1.
+    QTest::newRow("breeze dark") << 0 << 0.57 << 3.7;
+    QTest::newRow("breeze light") << 1 << 0.71 << 3.7;
+    // Not measured by the design: the opacity rises to keep 3.7:1.
     QTest::newRow("dark, purple accent") << 2 << 0.0 << 0.0;
 }
 
 // The played part is `wave` mixed 12% toward the chrome (dark) or 30%
 // toward the text (light); the unplayed part is it at 50% or 62%, raised
-// to be 3.2:1 on the chrome, a margin over 3:1. The chrome is the
+// to be 3.7:1 on the chrome, so its quiet passages stay traceable (at 3.2:1
+// they read as a thin rule in dark). The chrome is the
 // transport's Header colour. The playhead is a 2 px amber line across the
 // 28 px bar, past the ±12 px waveform, with a casing on each side that
 // stands apart from the played part. Measured in the drawn window.
@@ -1443,12 +1447,11 @@ void TransportStatusTest::seekWaveformMeetsItsContrastAsDrawn() {
         QVERIFY2(channelDistance(outside, chrome) <= 1, qPrintable(outside.name()));
     }
 
-    // The unplayed part is at least 3:1 on the chrome (3.21:1 dark, 3.26:1
-    // light on the Header colours), and the played part more, a clear step
-    // apart, so the two tones stay two.
+    // The unplayed part is about 3.7:1 on the chrome (it was 3.2:1), and
+    // the played part more, a clear step apart, so the two tones stay two.
     const double unplayedContrast = contrastRatio(drawnUnplayed, drawnChrome);
-    QVERIFY2(unplayedContrast >= 3.15, qPrintable(describeContrast(QStringLiteral("unplayed"), drawnUnplayed, drawnChrome)));
-    QVERIFY2(measured <= 0 || contrastRatio(drawnPlayed, drawnUnplayed) >= 2.2,
+    QVERIFY2(unplayedContrast >= 3.65, qPrintable(describeContrast(QStringLiteral("unplayed"), drawnUnplayed, drawnChrome)));
+    QVERIFY2(measured <= 0 || contrastRatio(drawnPlayed, drawnUnplayed) >= 1.95,
              qPrintable(describeContrast(QStringLiteral("played on unplayed"), drawnPlayed, drawnUnplayed)));
     QVERIFY2(measured <= 0 || std::abs(unplayedContrast - measured) < 0.1,
              qPrintable(describeContrast(QStringLiteral("unplayed"), drawnUnplayed, drawnChrome)));
@@ -2337,9 +2340,9 @@ void TransportStatusTest::transportGlyphsDrawOnOneScale_data() {
 
 // The transport's glyphs on one scale (Play/Pause 22, Previous and Next 16
 // and Stop 14 read as three weights): Previous, Stop, Next and the volume
-// 16 px, their ink 12 px tall, Stop's 10 px, and Play/Pause a step above at
-// 20 px, Pause's ink 14 px tall; Stop's and Pause's ink at most 1.4 times
-// Next's, and Stop's no more than Play's. Play weighs as much as Pause,
+// 16 px, their ink 12 px tall, and Play/Pause a step above at 20 px, Pause's
+// ink 14 px tall; Stop's and Pause's ink at most 1.4 times Next's, and
+// Stop's as much as Pause's. Play weighs as much as Pause,
 // within a tenth, its tips a pixel past Pause's rows, and sits about a
 // pixel right of Pause's centre, as a triangle needs to look centred and
 // as heavy as two bars. They grow
@@ -2370,7 +2373,7 @@ void TransportStatusTest::transportGlyphsDrawOnOneScale() {
     const QList<Glyph> glyphs{
         {"previous", glyphOfButton("previous"), small, small * 12 / 16},
         {"pause", pause, large, large * 14 / 20},
-        {"stop", glyphOfButton("stop"), small, small * 10 / 16},
+        {"stop", glyphOfButton("stop"), small, small * 12 / 16},
         {"next", glyphOfButton("next"), small, small * 12 / 16},
         {"volume", harness.item(QStringLiteral("muteButtonGlyph")), small, small * 12 / 16},
     };
@@ -2427,11 +2430,12 @@ void TransportStatusTest::transportGlyphsDrawOnOneScale() {
     QCOMPARE(playInk.left, pauseInk.left);
     const qreal offset = (playInk.left + playInk.right) / 2.0 - (pauseInk.left + pauseInk.right) / 2.0;
     QVERIFY2(offset >= 0.25 * pixel && offset <= 1.5 * pixel, qPrintable(both));
-    // Stop, a 10 px square, has no more ink than Play beside it, give or
-    // take the triangle's soft edges, and less than Pause (as a 12 px square
-    // it matched Pause and outweighed Play by half).
+    // Stop, a 12 px square, weighs as much as Pause beside it, within a
+    // tenth (as a 10 px square it read a step lighter and smaller than
+    // Pause).
     const int stop = inks.value(QStringLiteral("stop")).pixels;
-    QVERIFY2(stop * 100 <= playInk.pixels * 105 && stop < inks.value(QStringLiteral("pause")).pixels,
+    const int pausePixels = inks.value(QStringLiteral("pause")).pixels;
+    QVERIFY2(std::abs(stop - pausePixels) * 10 <= pausePixels,
              qPrintable(QStringLiteral("Stop %1 px of ink, Play %2, Pause %3")
                             .arg(stop).arg(playInk.pixels).arg(inks.value(QStringLiteral("pause")).pixels)));
 }
@@ -7395,10 +7399,10 @@ void TransportStatusTest::smallGapsGrowWithTheFont_data() {
 // they were at 10 pt: in the status bar, 6 px between a glyph and its words
 // and between the scan's words, bar and count, as much larger as the font
 // (a fixed 6 px at 24 pt pressed the words against a 38 px glyph and the
-// scan's bar); in the transport, 16 px from the seek bar to the time and
-// 24 px from it to the volume glyph, up to half again larger, as the volume
-// slider grows, so the waveform keeps its length (fixed, a 24 pt time stood
-// pressed between them).
+// scan's bar); in the transport, the seek bar's room on either side and
+// 16 px from the time to the volume glyph, up to half again larger, as the
+// volume slider grows, so the waveform keeps its length (fixed, a 24 pt time
+// stood pressed between them).
 void TransportStatusTest::smallGapsGrowWithTheFont() {
     QFETCH(qreal, pointSize);
     const ScopedApplicationFont font(pointSize);
@@ -7445,11 +7449,26 @@ void TransportStatusTest::smallGapsGrowWithTheFont() {
     QQuickItem *next = harness.item(QStringLiteral("transportButton_next"));
     QVERIFY(next != nullptr);
     QCOMPARE(sceneRect(seek).left() - sceneRect(next).right(), std::round(16 * gapScale));
-    QCOMPARE(transport->property("seekToTimeGap").toReal(), std::round(16 * gapScale));
-    QCOMPARE(transport->property("timeToVolumeGap").toReal(), std::round(24 * gapScale));
-    QCOMPARE(sceneRect(time).left() - sceneRect(seek).right(), std::round(16 * gapScale));
-    const qreal muteGlyphLeft = sceneRect(mute).left() + transport->property("smallGlyphInset").toReal();
-    QCOMPARE(muteGlyphLeft - sceneRect(time).right(), std::round(24 * gapScale));
+    // The seek bar has the same room on either side, between what is
+    // drawn: from Next's glyph, 24 px at 10 pt, and to the time (17 px to
+    // the time against 24 from Next, it stood nearer the time than its
+    // controls). The time goes with the volume, 16 px from its glyph (24
+    // px set it apart from its own group).
+    const qreal glyphInset = transport->property("smallGlyphInset").toReal();
+    const qreal nextGlyphRight = sceneRect(next).right() - glyphInset;
+    const qreal seekInset = sceneRect(seek).left() - nextGlyphRight;
+    if (pointSize == 10.0) {
+        QCOMPARE(seekInset, 24.0);
+    }
+    QCOMPARE(transport->property("seekToTimeGap").toReal(), seekInset);
+    QCOMPARE(sceneRect(time).left() - sceneRect(seek).right(), seekInset);
+    QCOMPARE(transport->property("timeToVolumeGap").toReal(), std::round(16 * gapScale));
+    const qreal muteGlyphLeft = sceneRect(mute).left() + glyphInset;
+    QCOMPARE(muteGlyphLeft - sceneRect(time).right(), std::round(16 * gapScale));
+    QVERIFY2(muteGlyphLeft - sceneRect(time).right() < seekInset,
+             qPrintable(QStringLiteral("time to volume %1, seek inset %2")
+                            .arg(muteGlyphLeft - sceneRect(time).right())
+                            .arg(seekInset)));
 }
 
 // Groups are set apart by space alone: no "|" labels, no 1 px rules other
