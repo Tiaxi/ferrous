@@ -962,6 +962,7 @@ private:
     void checkAboutShowsTheIconVersionTabsAndCopiesTheVersion(QQuickWindow *window);
     void checkAboutKdeHasAboutsHeadingAndPage(QQuickWindow *window, qreal pointSize);
     void checkAboutPagesSitOnAFrameJoinedToTheTabs(QQuickWindow *window);
+    void checkAboutFrameEndsTheInsetAboveTheButtons(QQuickWindow *window);
     void checkAboutPagesNeverRunUnderTheButtons(QQuickWindow *window);
     void checkRecentIssuesIsAPopupAboveTheStatusBar(QQuickWindow *window);
     void checkRecentIssuesLinkPressShowsAtOnce(QQuickWindow *window);
@@ -5932,6 +5933,7 @@ void UiDialogsTest::aboutDialogsLayOutTheirPages() {
                },
                [&] { checkAboutKdeHasAboutsHeadingAndPage(window, pointSize); },
                [&] { checkAboutPagesSitOnAFrameJoinedToTheTabs(window); },
+               [&] { checkAboutFrameEndsTheInsetAboveTheButtons(window); },
                [&] { checkAboutPagesNeverRunUnderTheButtons(window); }});
 }
 
@@ -6158,6 +6160,30 @@ void UiDialogsTest::checkAboutPagesSitOnAFrameJoinedToTheTabs(QQuickWindow *wind
             }
         }
     }
+    QVERIFY(reject(dialog));
+}
+
+// About's pages' frame ends the dialog's content inset above the buttons,
+// as it starts that far in from the window's sides: an extra 12 px there
+// made a 30 px gap against the 18 px around everything else.
+void UiDialogsTest::checkAboutFrameEndsTheInsetAboveTheButtons(QQuickWindow *window) {
+    QObject *dialog = object(window, QStringLiteral("aboutDialog"));
+    QVERIFY(dialog != nullptr);
+    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+    QVERIFY(waitForDialogWindow(dialog));
+    QQuickWindow *about = windowOf(dialog);
+    QQuickItem *frame = visibleNamed(about, QStringLiteral("aboutPagesFrame"));
+    QQuickItem *copy = visibleNamed(about, QStringLiteral("aboutCopyVersionButton"));
+    QQuickItem *close = visibleNamed(about, QStringLiteral("aboutCloseButton"));
+    QVERIFY(frame != nullptr && copy != nullptr && close != nullptr);
+    QTRY_VERIFY(!layoutPending(frame) && !layoutPending(copy) && !layoutPending(close));
+    const qreal inset = dialog->property("contentPadding").toReal();
+    QVERIFY(inset > 0);
+    QCOMPARE(sceneRect(frame).left(), inset);
+    const qreal buttonsTop = qMin(sceneRect(copy).top(), sceneRect(close).top());
+    QVERIFY2(qAbs(buttonsTop - sceneRect(frame).bottom() - inset) <= 0.5,
+             qPrintable(QStringLiteral("the frame ends at %1, the buttons start at %2, the inset is %3")
+                            .arg(sceneRect(frame).bottom()).arg(buttonsTop).arg(inset)));
     QVERIFY(reject(dialog));
 }
 
