@@ -613,17 +613,20 @@ Item {
                                                           root.lineSeparators.artistAlbum)
     readonly property string detailsText: root._joined(
         [root.yearText, root.genreText, root.trackNumberText], root.lineSeparators.details)
+    // The narrow layouts' album line, "Album · Year", in the separator the
+    // details and the search use for the year ("Album (Year)" gave the
+    // one year a third form beside "2005 · Folk" and "· 2005").
     readonly property string narrowAlbumText: root.albumText.length > 0 && root.yearText.length > 0
-        ? I18n.i18nc("@info album and its year", "%1 (%2)", root.albumText, root.yearText)
+        ? I18n.i18nc("@info album and its year in the narrow now playing", "%1 · %2", root.albumText, root.yearText)
         : (root.albumText.length > 0 ? root.albumText : root.yearText)
-    // "Album (Year)" as the album and its year, [album, " (Year)"], or
+    // "Album · Year" as the album and its year, [album, " · Year"], or
     // [text, ""] for a text without both: the album line draws the year
     // whole after the album, which is cut off before it where the two do
-    // not fit, "A Remarkabl… (2024)" (at 24 pt the year was lost to the
+    // not fit, "A Remarkabl… · 2024" (at 24 pt the year was lost to the
     // ellipsis). The parts are read from the line's own
     // format, so a translation that puts the year first has none.
     readonly property var albumYearFormat: {
-        const format = I18n.i18nc("@info album and its year", "%1 (%2)", "\u0001", "\u0002")
+        const format = I18n.i18nc("@info album and its year in the narrow now playing", "%1 · %2", "\u0001", "\u0002")
         const year = format.indexOf("\u0002")
         return format.indexOf("\u0001") === 0 && year > 1
             ? { between: format.slice(1, year), after: format.slice(year + 1) } : null
@@ -636,6 +639,15 @@ Item {
         const at = text.lastIndexOf(format.between, end - 1)
         return at > 0 && /^[0-9]+$/.test(text.slice(at + format.between.length, end))
             ? [text.slice(0, at), text.slice(at)] : [text, ""]
+    }
+    // The year's tail where it starts a line of its own: without the
+    // separator before it, "2024" (a line that starts "· 2024" reads as a
+    // stray mark), or, where the format closes after the year, from its
+    // opening, "(2024)".
+    function _tailStartingALine(tail) {
+        const format = root.albumYearFormat
+        return format !== null && format.after.length === 0
+            ? tail.slice(format.between.length) : tail.replace(/^\s+/, "")
     }
     // The narrow and compact layouts' details: the genre and the track's
     // place in the wide layout's words, "Classical · Track 2 of 8", the
@@ -1504,7 +1516,7 @@ Item {
     // nothing over the title); then, footGap, the panel's inset, under the
     // cover (8 px there read tight under the 24 pt title and the cover over
     // it), at the panel's inset on the whole width, as under the wide and
-    // the stacked covers, the artist and "Album (Year)", the album cut off
+    // the stacked covers, the artist and "Album · Year", the album cut off
     // before its year (which goes to the details where they show, see
     // yearInHeaderDetails), in textSecondary, a line each, elided,
     // stackedLineGap apart. The details, what matters least, are a third
@@ -1920,8 +1932,8 @@ Item {
             x: lineText.tailOnItsOwnLine ? 0 : lineText.lastLineEnd
             y: lineText.tailOnItsOwnLine ? lineText.lastLineBottom : lineText.lastLineTop
             visible: lineText.tail.length > 0
-            // At a line's start without the space before it.
-            text: lineText.tailOnItsOwnLine ? lineText.tail.replace(/^\s+/, "") : lineText.tail
+            // At a line's start without what parts it from the album.
+            text: lineText.tailOnItsOwnLine ? root._tailStartingALine(lineText.tail) : lineText.tail
             textFormat: Text.PlainText
             font: lineText.font
             color: lineText.color
@@ -2541,10 +2553,12 @@ Item {
                 keepsTail: true
                 // Under the large-font header the album has the first claim
                 // on its line: its year goes before its words are cut off
-                // ("A Remarkably Long… (2024)" kept the year and lost the
+                // ("A Remarkably Long… · 2024" kept the year and lost the
                 // album's words), to the details' line where the header has
-                // one (yearInHeaderDetails).
-                tailGivesWay: root.largeHeader
+                // one (yearInHeaderDetails), which takes a year that does
+                // not fit, so there the line keeps what it shows of its own
+                // (an album named "Name · 1975" lost its " · 1975").
+                tailGivesWay: root.largeHeader && !root.headerDetails
                 pointSize: root.uiPalette.smallPointSize
                 // In every narrow layout a step below the artist and above
                 // the details (at the artist's size, weight and colour,

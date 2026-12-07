@@ -3163,7 +3163,7 @@ void UiMainWindowTest::nowPlayingHasItsWideNarrowAndEmptyLayouts() {
     bridge->setProperty("currentTrackYear", 2005);
     QTRY_COMPARE(panel->property("narrowDetailsText").toString(),
                  QStringLiteral("Classical · Track 2 of 8"));
-    QCOMPARE(panel->property("narrowAlbumText").toString(), QStringLiteral("Small Hours (2005)"));
+    QCOMPARE(panel->property("narrowAlbumText").toString(), QStringLiteral("Small Hours · 2005"));
     bridge->setProperty("currentTrackTotal", 0);
     QTRY_COMPARE(panel->property("narrowDetailsText").toString(), QStringLiteral("Classical · Track 2"));
     // Nor is a total below the number shown.
@@ -3579,7 +3579,7 @@ void UiMainWindowTest::nowPlayingNarrowShowsEveryLineAtAnyFontSize() {
     bridge->setProperty("currentTrackAlbum", QStringLiteral("Small Hours at the Harbour"));
     QTRY_COMPARE(lineText(album)->property("lineCount").toInt(), 2);
     QTRY_VERIFY(!album->property("elided").toBool());
-    QVERIFY(lineText(album)->property("wholeText").toString().endsWith(QStringLiteral("(2005)")));
+    QVERIFY(lineText(album)->property("wholeText").toString().endsWith(QStringLiteral(" · 2005")));
     blockKept();
     // A title too long even for two lines is cut off at the second's end.
     bridge->setProperty("currentTrackTitle", QStringLiteral("A Remarkably Long Track Title ").repeated(4));
@@ -3844,11 +3844,11 @@ void UiMainWindowTest::nowPlayingCompactKeepsTheAlbumAndItsYear() {
     // its second line, within the inset.
     QTRY_VERIFY(album->property("elided").toBool());
     QCOMPARE(album->property("text").toString(), longAlbum);
-    QCOMPARE(album->property("wholeText").toString(), longAlbum + QStringLiteral(" (2024)"));
+    QCOMPARE(album->property("wholeText").toString(), longAlbum + QStringLiteral(" · 2024"));
     QQuickItem *tail = itemNamed(album, QStringLiteral("nowPlayingLineTail"));
     QVERIFY(tail != nullptr);
     QTRY_VERIFY(shown(tail));
-    QCOMPARE(tail->property("text").toString(), QStringLiteral(" (2024)"));
+    QCOMPARE(tail->property("text").toString(), QStringLiteral(" · 2024"));
     const QRectF tailRect = sceneRect(tail);
     const QRectF albumRect = sceneRect(album);
     QVERIFY2(tailRect.right() <= sceneRect(panel).right() - 12 + 1,
@@ -3859,12 +3859,12 @@ void UiMainWindowTest::nowPlayingCompactKeepsTheAlbumAndItsYear() {
     QCOMPARE(tailRect.top(), albumRect.top() + albumRect.height() / 2);
     // Read whole: the album and its year.
     QCOMPARE(QQmlProperty(album, QStringLiteral("Accessible.name"), qmlContext(album)).read().toString(),
-             longAlbum + QStringLiteral(" (2024)"));
+             longAlbum + QStringLiteral(" · 2024"));
 
     // An album that fits with its year: the year right after it.
     const QFontMetricsF metrics(album->property("font").value<QFont>());
     bridge->setProperty("currentTrackAlbum", QStringLiteral("Dusk"));
-    QTRY_COMPARE(album->property("wholeText").toString(), QStringLiteral("Dusk (2024)"));
+    QTRY_COMPARE(album->property("wholeText").toString(), QStringLiteral("Dusk · 2024"));
     QCOMPARE(album->property("text").toString(), QStringLiteral("Dusk"));
     QVERIFY(shown(tail) && !album->property("elided").toBool());
     QCOMPARE(album->property("lineCount").toInt(), 1);
@@ -3874,7 +3874,8 @@ void UiMainWindowTest::nowPlayingCompactKeepsTheAlbumAndItsYear() {
     QCOMPARE(sceneRect(tail).top(), sceneRect(album).top());
 
     // An album that fills its first line: the year at the start of the
-    // next, as a wrapped "Album (Year)" would have it.
+    // next, without the separator before it (a line that started "· 2024"
+    // read as a stray mark).
     const qreal width = album->width();
     QString filling = QStringLiteral("Harbour");
     for (const QString &word : {QStringLiteral(" Harbour"), QStringLiteral(" i")}) {
@@ -3882,12 +3883,12 @@ void UiMainWindowTest::nowPlayingCompactKeepsTheAlbumAndItsYear() {
             filling += word;
         }
     }
-    QVERIFY(metrics.horizontalAdvance(filling + QStringLiteral(" (2024)")) > width);
+    QVERIFY(metrics.horizontalAdvance(filling + QStringLiteral(" · 2024")) > width);
     bridge->setProperty("currentTrackAlbum", filling);
     QTRY_COMPARE(album->property("text").toString(), filling);
     QTRY_COMPARE(album->property("lineCount").toInt(), 1);
     QVERIFY(!album->property("elided").toBool());
-    QTRY_COMPARE(tail->property("text").toString(), QStringLiteral("(2024)"));
+    QTRY_COMPARE(tail->property("text").toString(), QStringLiteral("2024"));
     QCOMPARE(sceneRect(tail).left(), sceneRect(album).left());
     QTRY_VERIFY(sceneRect(tail).top() >= sceneRect(album).bottom() - 1);
     // The line counts its second row; the details are under it.
@@ -3921,7 +3922,7 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow_data() {
 // out of the block), as high
 // as two lines of the title, and the title, on up to two lines, beside it,
 // 12 px after it and centred on it; 12 px under the cover, at the 12 px
-// inset and on the whole width, the artist and "Album (Year)", the album
+// inset and on the whole width, the artist and "Album · Year", the album
 // cut off before its year, a line each, 4 px apart (the year then starts
 // the details, where they show). The details, what
 // matters least, are a third line under them where the sidebar has the
@@ -3997,7 +3998,7 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     }
     QVERIFY(linesTip != nullptr);
     QCOMPARE(linesTip->property("message").toString(),
-             QStringLiteral("Morning Tide Field\nThe Quiet Meridian\nSmall Hours (2005)\nClassical · Track 2 of 8"));
+             QStringLiteral("Morning Tide Field\nThe Quiet Meridian\nSmall Hours · 2005\nClassical · Track 2 of 8"));
     QVERIFY(settled(panel));
     QVERIFY2(!title->property("elided").toBool(), qPrintable(title->property("text").toString()));
     QVERIFY(title->property("lineCount").toInt() <= 2);
@@ -4063,7 +4064,7 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
         }
     };
     checkFootLines();
-    QTRY_COMPARE(album->property("wholeText").toString(), QStringLiteral("Small Hours (2005)"));
+    QTRY_COMPARE(album->property("wholeText").toString(), QStringLiteral("Small Hours · 2005"));
     QCOMPARE(album->property("lineCount").toInt(), 1);
     QQuickItem *tail = itemNamed(album, QStringLiteral("nowPlayingLineTail"));
     QVERIFY(tail != nullptr && shown(tail));
@@ -4076,7 +4077,7 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
 
     // A long artist and album: the artist on one line, elided; the album
     // has the first claim on its line, so its year goes before its words
-    // are cut off ("A Remarkably Long… (2024)" kept the year and lost the
+    // are cut off ("A Remarkably Long… · 2024" kept the year and lost the
     // album), and the whole of both is in the tooltip. Where the header has
     // its details' row, the year goes to the start of the details, in the
     // wide layout's order (at 24 pt an edition's year was lost with the
@@ -4092,8 +4093,8 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     QTRY_VERIFY(album->property("elided").toBool());
     QCOMPARE(album->property("lineCount").toInt(), 1);
     QCOMPARE(panel->property("yearInHeaderDetails").toBool(), detailsRow);
-    QCOMPARE(album->property("wholeText").toString(), detailsRow ? longAlbum : longAlbum + QStringLiteral(" (2024)"));
-    // "Album (Year)" a step below the artist.
+    QCOMPARE(album->property("wholeText").toString(), detailsRow ? longAlbum : longAlbum + QStringLiteral(" · 2024"));
+    // "Album · Year" a step below the artist.
     QCOMPARE(colorOf(album), tokenHex(window, "textSecondary"));
     QTRY_VERIFY(!shown(tail));
     QCOMPARE(album->property("tailDropped").toBool(), !detailsRow);
@@ -4107,14 +4108,14 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     // The album takes the whole line: cut off near the inset, not half a
     // line before it.
     const QFontMetricsF albumMetrics(album->property("font").value<QFont>());
-    QTRY_VERIFY2(album->property("contentWidth").toReal() > album->width() - albumMetrics.horizontalAdvance(QStringLiteral(" (2024)")),
+    QTRY_VERIFY2(album->property("contentWidth").toReal() > album->width() - albumMetrics.horizontalAdvance(QStringLiteral(" · 2024")),
                  qPrintable(QStringLiteral("%1 of %2").arg(album->property("contentWidth").toReal()).arg(album->width())));
     QVERIFY(sceneRect(album).left() + album->property("contentWidth").toReal() <= panelRect.right() - 12 + 1);
     QVERIFY(panel->property("textTruncated").toBool());
     // Read whole: the album and its year, or the album where the details
     // have the year.
     QCOMPARE(QQmlProperty(album, QStringLiteral("Accessible.name"), qmlContext(album)).read().toString(),
-             detailsRow ? longAlbum : longAlbum + QStringLiteral(" (2024)"));
+             detailsRow ? longAlbum : longAlbum + QStringLiteral(" · 2024"));
     QVERIFY(settled(panel));
     QCOMPARE(geometry(), before);
     checkFootLines();
@@ -4128,7 +4129,7 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
             fitting += word;
         }
     }
-    QVERIFY(albumMetrics.horizontalAdvance(fitting + QStringLiteral(" (2024)")) > album->width());
+    QVERIFY(albumMetrics.horizontalAdvance(fitting + QStringLiteral(" · 2024")) > album->width());
     bridge->setProperty("currentTrackArtist", QStringLiteral("Mira"));
     bridge->setProperty("currentTrackAlbum", fitting);
     QTRY_COMPARE(album->property("text").toString(), fitting);
@@ -4149,7 +4150,7 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     bridge->setProperty("currentTrackAlbum", QStringLiteral("Dusk"));
     QTRY_COMPARE(album->property("text").toString(), QStringLiteral("Dusk"));
     QTRY_VERIFY(shown(tail));
-    QCOMPARE(tail->property("text").toString(), QStringLiteral(" (2024)"));
+    QCOMPARE(tail->property("text").toString(), QStringLiteral(" · 2024"));
     QVERIFY(!album->property("elided").toBool());
     QVERIFY(!panel->property("yearInHeaderDetails").toBool());
     if (detailsRow) {
@@ -4163,6 +4164,25 @@ void UiMainWindowTest::nowPlayingLargeFontCompactIsAHeaderRow() {
     bridge->setProperty("currentTrackAlbum", longAlbum);
     QTRY_COMPARE(panel->property("yearInHeaderDetails").toBool(), detailsRow);
     QVERIFY(settled(panel));
+    if (detailsRow) {
+        // An album whose own name ends in a number after the separator, with
+        // its year in the details: the line keeps the end of the name whole
+        // after the cut, as it keeps a year (it dropped " · 1975", the
+        // name's own).
+        const QString numbered = longAlbum + QStringLiteral(" · 1975");
+        bridge->setProperty("currentTrackAlbum", numbered);
+        QTRY_COMPARE(album->property("wholeText").toString(), numbered);
+        QVERIFY(panel->property("yearInHeaderDetails").toBool());
+        QTRY_VERIFY(shown(tail));
+        QCOMPARE(tail->property("text").toString(), QStringLiteral(" · 1975"));
+        QVERIFY(!album->property("tailDropped").toBool());
+        QCOMPARE(details->property("text").toString(), QStringLiteral("2024 · Classical · Track 2 of 8"));
+        QVERIFY(settled(panel));
+        QCOMPARE(geometry(), before);
+        bridge->setProperty("currentTrackAlbum", longAlbum);
+        QTRY_COMPARE(album->property("wholeText").toString(), longAlbum);
+        QVERIFY(settled(panel));
+    }
 
     // Under a title on one line, a long artist stays on its own line under
     // the cover, elided, and the title's second line beside the cover stays

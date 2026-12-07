@@ -2326,7 +2326,7 @@ void UiMotionTest::nowPlayingAlbumCutOffKeepsItsYearThroughATrackChange() {
     QTRY_VERIFY(line.stillText()->property("elided").toBool());
     QQuickItem *tail = itemNamed(line.stillText(), QStringLiteral("nowPlayingLineTail"));
     QVERIFY(tail != nullptr && tail->isVisible());
-    QCOMPARE(tail->property("text").toString(), QStringLiteral(" (2005)"));
+    QCOMPARE(tail->property("text").toString(), QStringLiteral(" · 2005"));
     QCOMPARE(line.text(), album);
 
     bridge->setProperty("currentTrackPath", kTrackA2);
@@ -2334,9 +2334,9 @@ void UiMotionTest::nowPlayingAlbumCutOffKeepsItsYearThroughATrackChange() {
     bridge->setProperty("currentTrackYear", 2006);
     QVERIFY(handover->property("running").toBool());
     QVERIFY(panelLine(panel, QStringLiteral("NarrowTitle")).fades());
-    QCOMPARE(line.outgoingText(), album + QStringLiteral(" (2005)"));
+    QCOMPARE(line.outgoingText(), album + QStringLiteral(" · 2005"));
     QVERIFY(line.fades());
-    QCOMPARE(tail->property("text").toString(), QStringLiteral(" (2006)"));
+    QCOMPARE(tail->property("text").toString(), QStringLiteral(" · 2006"));
     QVERIFY(finish(handover));
     QVERIFY(allLinesStill(panel));
     QVERIFY(tail->isVisible());
@@ -2368,8 +2368,8 @@ void UiMotionTest::nowPlayingStillRunsAreFieldsAndWordsInPlace() {
         {"a field that gets wider", "2005 · Rock · Track 2", "2005 · Electronic · Track 2", dot, true, {"2005 ·"}},
         {"a field more", "2005 · Rock", "2005 · Rock · Track 2", dot, true, {"2005 · Rock"}},
         {"a field fewer", "2005 · Rock · Track 1", "2005 · Rock", dot, true, {"2005 · Rock"}},
-        {"a word that is not a number", "Album A (2005)", "Album B (2005)", "", true, {}},
-        {"the year with the album", "Album A (2005)", "Album A (2007)", "", true, {"Album A"}},
+        {"a word that is not a number", "Album A · 2005", "Album B · 2005", "", true, {}},
+        {"the year with the album", "Album A · 2005", "Album A · 2007", "", true, {"Album A ·"}},
         {"the artist", "Artist — Album A", "Artist — Album B", " — ", false, {"Artist —"}},
         {"the same", "2005 · Rock", "2005 · Rock", dot, true, {"2005 · Rock"}},
         {"one field, the same", "First", "First", "", false, {"First"}},
@@ -5698,7 +5698,7 @@ void UiMotionTest::nowPlayingLineFadesWholeUnlessOnlyAWordChanges() {
         // alone.
         {"the total goes", "narrowDetails", "Classical · Track 1 of 4", "Classical · Track 8", {}},
         {"the total comes", "narrowDetails", "Classical · Track 8", "Classical · Track 8 of 8", {}},
-        {"the year with the album", "narrowAlbum", "Album A (2005)", "Album A (2007)", {"Album A"}},
+        {"the year with the album", "narrowAlbum", "Album A · 2005", "Album A · 2007", {"Album A ·"}},
         {"the same", "details", "2005 · Rock", "2005 · Rock", {"2005 · Rock"}},
     };
     Motion ui;
