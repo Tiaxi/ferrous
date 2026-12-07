@@ -5224,8 +5224,9 @@ void TransportStatusTest::statusBarScanBarGrowsWithTheFont() {
     QCOMPARE(bar->width(), 173.0);
     const int lastFm = slot->property("troughHeight").toInt();
     const int frame = slot->property("troughFrame").toInt();
-    QVERIFY(lastFm > 5 && frame >= 1);
-    QVERIFY2(bar->height() > lastFm && bar->height() <= 2 * lastFm, qPrintable(QString::number(bar->height())));
+    QVERIFY(lastFm > 6 && frame >= 1);
+    // As thick as the Last.fm trough beside it.
+    QCOMPARE(bar->height(), qreal(lastFm));
     QCOMPARE(evaluateOn(bar, QStringLiteral("border.width")).toInt(), frame);
     QCOMPARE(bar->property("radius").toReal(), bar->height() / 2);
     QCOMPARE(fill->height(), bar->height() - 2 * frame);
@@ -5525,17 +5526,17 @@ void TransportStatusTest::lastFmSlotShowsEachState() {
     QTRY_VERIFY(slot->isVisible());
     QVERIFY(!label->isVisible());
     // A 16 px glyph (10 px inside a ring was a smudge at 1x), and a 28 by
-    // 5 px trough 6 px before it, centred on its ink (16 px under the ink,
+    // 6 px trough 6 px before it, centred on its ink (16 px under the ink,
     // it read as the glyph's underline), which the bar fills from the left
     // inside its 1 px frame by whole pixels.
     QCOMPARE(box->size(), QSizeF(16, 16));
     QCOMPARE(glyph->size(), QSizeF(16, 16));
     QCOMPARE(glyph->position(), QPointF(0, 0));
     QVERIFY(trough->isVisible());
-    QCOMPARE(trough->size(), QSizeF(28, 5));
+    QCOMPARE(trough->size(), QSizeF(28, 6));
     QTRY_COMPARE(sceneRect(box).left() - sceneRect(trough).right(), 6.0);
-    // The ink's rows 3 to 12, the trough's 6 to 10 and the bar's 7 to 9.
-    QCOMPARE(sceneRect(trough).top() - sceneRect(box).top(), 6.0);
+    // The ink's rows 3 to 12, the trough's 5 to 10 and the bar's 6 to 9.
+    QCOMPARE(sceneRect(trough).top() - sceneRect(box).top(), 5.0);
     const QColor troughColor = trough->property("color").value<QColor>();
     const QColor frameColor = evaluateOn(trough, QStringLiteral("border.color")).value<QColor>();
     QCOMPARE(troughColor.alphaF(), 1.0F);
@@ -5544,7 +5545,7 @@ void TransportStatusTest::lastFmSlotShowsEachState() {
              qPrintable(describeContrast(QStringLiteral("frame"), frameColor, harness.token("chrome"))));
     QVERIFY(bar->isVisible());
     QCOMPARE(bar->position(), QPointF(1, 1));
-    QCOMPARE(bar->height(), 3.0);
+    QCOMPARE(bar->height(), 4.0);
     QCOMPARE(bar->opacity(), 1.0);
     QCOMPARE(slot->property("barWidth").toInt(), 26);
     QCOMPARE(progress(), std::floor(77.0 / 115.0 * 26) / 26);
@@ -5603,7 +5604,7 @@ void TransportStatusTest::lastFmSlotShowsEachState() {
     QVERIFY(bar->isVisible());
     QCOMPARE(progress(), 1.0);
     QCOMPARE(bar->width(), 26.0);
-    QCOMPARE(bar->height(), 3.0);
+    QCOMPARE(bar->height(), 4.0);
     QCOMPARE(bar->opacity(), 1.0);
     QVERIFY(sameColor(bar->property("color").value<QColor>(), harness.token("statusBarFill")));
     QVERIFY(sameColor(glyph->property("color").value<QColor>(), harness.token("textSecondary")));
@@ -6085,7 +6086,7 @@ void TransportStatusTest::lastFmSlotBarFillsItsTrough_data() {
     addThemeRows();
 }
 
-// The bar beside the glyph, as drawn at 1x: a trough 28 by 5 px, 6 px
+// The bar beside the glyph, as drawn at 1x: a trough 28 by 6 px, 6 px
 // before the glyph's box and centred on its ink, framed by 1 px 4:1 on the
 // chrome (at 3.2:1 the frame read faint on a dark bar) with the view inside, and in it from the left the
 // listening done, in the glyph's own ink, the secondary text: so that it
@@ -6152,26 +6153,32 @@ void TransportStatusTest::lastFmSlotBarFillsItsTrough() {
         const QImage image = grabbed(harness.window, &scale);
         const QRectF glyphBox = sceneRect(box);
         Drawn result;
-        for (int y = -1; y < 6; ++y) {
+        // The trough's rows: its frame's top and bottom, and between them
+        // the inside, read along its upper middle row.
+        const int rows = int(where.height());
+        for (int y = -1; y <= rows; ++y) {
             bool ended = false;
             for (int x = -1; where.left() + x < glyphBox.left(); ++x) {
                 const QColor pixel = pixelAt(image, where.topLeft() + QPointF(x + 0.5, y + 0.5), scale);
-                if (y < 0 || y > 4 || x < 0 || x >= 28 || !shown) {
+                if (y < 0 || y >= rows || x < 0 || x >= 28 || !shown) {
                     result.stray += channelDistance(pixel, chrome) <= 2 ? 0 : 1;
-                } else if (y == 0 || y == 4) {
+                } else if (y == 0 || y == rows - 1) {
                     // The straight part of the frame, clear of the round
                     // ends.
                     if (x >= 3 && x < 25) {
                         result.frame += channelDistance(pixel, frame) <= 2 ? 1 : 0;
                         result.stray += channelDistance(pixel, frame) <= 2 ? 0 : 1;
                     }
-                } else if (y == 2) {
+                } else if (y == (rows - 1) / 2) {
                     const int toFill = channelDistance(pixel, fill);
                     const int toTrough = channelDistance(pixel, trough);
                     const int toFrame = channelDistance(pixel, frame);
+                    // The round ends, which the 6 px trough's middle rows
+                    // cross in part: nearer the frame than the chrome.
                     if (x == 0 || x == 27) {
-                        result.frame += toFrame <= 2 ? 1 : 0;
-                        result.stray += toFrame <= 2 ? 0 : 1;
+                        const bool framed = toFrame < channelDistance(pixel, chrome);
+                        result.frame += framed ? 1 : 0;
+                        result.stray += framed ? 0 : 1;
                     } else if (toFill < toTrough && toFill < toFrame) {
                         result.bar += 1;
                         result.fromTheLeft = result.fromTheLeft && !ended;
@@ -6189,9 +6196,9 @@ void TransportStatusTest::lastFmSlotBarFillsItsTrough() {
     QTRY_VERIFY(sceneRect(slot).left() > harness.window->width() / 2.0);
     QTRY_COMPARE(sceneRect(box).left() - sceneRect(troughItem).right(), 6.0);
     const QRectF place = sceneRect(troughItem);
-    QCOMPARE(place.size(), QSizeF(28, 5));
+    QCOMPARE(place.size(), QSizeF(28, 6));
     // Round ends, the scan bar's shape.
-    QCOMPARE(troughItem->property("radius").toReal(), 2.5);
+    QCOMPARE(troughItem->property("radius").toReal(), 3.0);
     // The frame: the straight part of 2 rows, and the middle row's 2 ends.
     const int framePixels = 2 * 22 + 2;
     for (const auto &[done, columns] :
@@ -6280,9 +6287,16 @@ void TransportStatusTest::lastFmSlotSendingAndScrobbledLookApart() {
         }
         return result;
     };
-    const auto count = [](const QList<QColor> &row, const QColor &colour) {
-        return int(std::count_if(row.cbegin(), row.cend(),
-                                 [&colour](const QColor &pixel) { return channelDistance(pixel, colour) <= 2; }));
+    // The pixels of `row` nearest `colour` of the slot's colours: the round
+    // ends of the 6 px trough and of the fill cross its middle rows in
+    // part, so they are partly the colours either side.
+    const auto count = [&](const QList<QColor> &row, const QColor &colour) {
+        const QList<QColor> colours{fill, trough, frame, chrome};
+        return int(std::count_if(row.cbegin(), row.cend(), [&](const QColor &pixel) {
+            const QColor nearest = *std::min_element(colours.cbegin(), colours.cend(),
+                [&pixel](const QColor &a, const QColor &b) { return channelDistance(pixel, a) < channelDistance(pixel, b); });
+            return nearest == colour;
+        }));
     };
 
     // Listening, 15 s short of the scrobble point: the bar short of full,
@@ -6298,8 +6312,10 @@ void TransportStatusTest::lastFmSlotSendingAndScrobbledLookApart() {
     place = sceneRect(troughItem);
     Drawn listening;
     QTRY_VERIFY((listening = drawn(), count(listening.bar, fill) == 22));
-    QCOMPARE(count(listening.bar, trough), 4);
-    QCOMPARE(count(listening.bar, frame), 2);
+    // The trough's inside after it, but for the column its round end
+    // crosses, and the frame's ends.
+    QCOMPARE(count(listening.bar, trough), 3);
+    QVERIFY(count(listening.bar, frame) >= 1);
     QVERIFY2(channelDistance(fill, trough) >= 96 && channelDistance(frame, chrome) >= 48,
              qPrintable(fill.name() + QStringLiteral(" on ") + trough.name() + QStringLiteral(", frame ")
                         + frame.name() + QStringLiteral(" on ") + chrome.name()));
@@ -6433,12 +6449,12 @@ void TransportStatusTest::lastFmGlyphIsCentredOnItsBlock() {
     const int length = slot->property("troughWidth").toInt();
     const int frame = slot->property("troughFrame").toInt();
     if (pointSize == 10.0) {
-        QCOMPARE(thickness, 5);
+        QCOMPARE(thickness, 6);
         QCOMPARE(length, 28);
         QCOMPARE(frame, 1);
         QCOMPARE(glyphRect.left() - listening.bar.right(), 6.0);
     } else {
-        QVERIFY(thickness > 5 && length > 28 && frame >= 1);
+        QVERIFY(thickness > 6 && length > 28 && frame >= 1);
         QVERIFY(glyphRect.left() - listening.bar.right() > 6.0);
     }
     QCOMPARE(listening.bar.height(), qreal(thickness));
@@ -6613,8 +6629,9 @@ void TransportStatusTest::lastFmBarReadsApartFromTheScanBar_data() {
 
 // The Last.fm bar is the glyph's, not a second scan or a download, with a
 // scan running beside it: right against the glyph, centred on its ink,
-// under half the scan bar's length and thinner, and without the scan's
-// words and percent. Its ends are round as the scan bar's, the status
+// under half the scan bar's length, and without the scan's words and
+// percent. It is as thick as the scan bar, 4 px of fill in a 6 px trough
+// (3 px in 5 px, thinner, was slower to read at 1x). Its ends are round as the scan bar's, the status
 // bar's one shape of a bar (square beside the scan's round ones, the two
 // looked to come from two toolkits). It has a trough, as the scan bar has
 // (without one it did not read as progress).
@@ -6651,17 +6668,18 @@ void TransportStatusTest::lastFmBarReadsApartFromTheScanBar() {
     QCOMPARE(barRect.topLeft(), troughRect.topLeft() + QPointF(1, 1));
     QCOMPARE(barRect.width(), 13.0);
     QVERIFY2(troughRect.width() * 2 < scanBar->width(), qPrintable(QString::number(scanBar->width())));
-    // 3 px of fill in a 5 px trough to the scan bar's 4 in 6 (at 2 px its
-    // proportions did not read at 1x), round ends as the scan bar's, and
-    // the scan bar has its percent beside it.
-    QCOMPARE(bar->height(), 3.0);
-    QCOMPARE(trough->height(), 5.0);
+    // 4 px of fill in a 6 px trough, as the scan bar's (at 2 px its
+    // proportions did not read at 1x, and at 3 in 5 they read slower than
+    // the scan's beside it), round ends as the scan bar's, and the scan bar
+    // has its percent beside it.
+    QCOMPARE(bar->height(), 4.0);
+    QCOMPARE(trough->height(), 6.0);
     QCOMPARE(scanBar->height(), 6.0);
     QCOMPARE(scanFill->height(), 4.0);
     QQuickItem *scanCount = harness.item(QStringLiteral("statusBarScanCount"));
     QVERIFY(scanCount != nullptr && scanCount->isVisible());
     QCOMPARE(scanCount->property("text").toString(), QStringLiteral("34%"));
-    QVERIFY2(trough->height() < scanBar->height(), qPrintable(QString::number(scanBar->height())));
+    QCOMPARE(trough->height(), scanBar->height());
     for (QQuickItem *rounded : {bar, trough, scanBar, scanFill}) {
         QCOMPARE(rounded->property("radius").toReal(), rounded->height() / 2);
     }
@@ -6671,7 +6689,8 @@ void TransportStatusTest::lastFmBarReadsApartFromTheScanBar() {
     const QImage image = grabbed(harness.window, &scale);
     const QPointF scanTrough(sceneRect(scanBar).right() - 2, sceneRect(scanBar).center().y());
     QVERIFY(!sameColor(pixelAt(image, scanTrough, scale), chrome));
-    const QPointF barToCome(troughRect.right() - 1.5, troughRect.center().y());
+    // Clear of the trough's round end.
+    const QPointF barToCome(troughRect.right() - 3.5, troughRect.center().y());
     const QColor troughColor = drawnOver(trough->property("color").value<QColor>(), chrome);
     QVERIFY2(channelDistance(pixelAt(image, barToCome, scale), troughColor) <= 2,
              qPrintable(pixelAt(image, barToCome, scale).name() + QStringLiteral(" for ") + troughColor.name()));
