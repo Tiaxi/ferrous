@@ -1802,9 +1802,12 @@ Rectangle {
                     // for each way, so they wrap cleanly in a narrow queue
                     // at a large font (one long sentence left "here." alone
                     // on a line at 24 pt in a 1000 px window, and then the
-                    // first broke between "press" and "Enter").
+                    // first broke between "press" and "Enter"). The first
+                    // names what to use, a library item ("Double-click or
+                    // press Enter to play." didn't say on what), and the
+                    // second goes on from it.
                     text: I18n.i18nc("@info:placeholder",
-                        "Double-click or press Enter to play.\nDrag a library item here to queue it.")
+                        "Drag a library item here to queue it.\nDouble-click it or press Enter to play it.")
                     font: root.uiPalette.baseFont
                     color: root.uiPalette.textSecondary
                 }

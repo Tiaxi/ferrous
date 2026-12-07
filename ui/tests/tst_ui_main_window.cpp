@@ -10224,7 +10224,7 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QVERIFY(shown(queueEmptyExplanation));
     QCOMPARE(queueEmpty->property("text").toString(), QStringLiteral("The queue is empty"));
     QCOMPARE(queueEmptyExplanation->property("text").toString(),
-             QStringLiteral("Double-click or press Enter to play.\nDrag a library item here to queue it."));
+             QStringLiteral("Drag a library item here to queue it.\nDouble-click it or press Enter to play it."));
     QCOMPARE(queueEmpty->property("font").value<QFont>().weight(), QFont::DemiBold);
     QCOMPARE(queueEmpty->property("font").value<QFont>().pointSizeF(),
              title->property("font").value<QFont>().pointSizeF());
