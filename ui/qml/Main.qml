@@ -203,7 +203,12 @@ ApplicationWindow {
         queueController: queueController
     }
 
-    readonly property int visualizationMinimumHeight: 220
+    // The visualization's least height: two stereo lanes of about 100 px,
+    // and eight of 24 px. At 24 pt in the least window, 1000 by 720 px, it
+    // leaves the queue its header and five whole rows by default (at 220 px
+    // the queue missed the fifth by a pixel and kept four, the plot taking
+    // a row's room over its minimum).
+    readonly property int visualizationMinimumHeight: 200
     // The narrowest window the design is drawn for: at a large font, the
     // panes give up columns rather than make the window's minimum wider.
     readonly property int narrowWindowWidth: 1000

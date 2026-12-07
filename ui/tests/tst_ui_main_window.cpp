@@ -9927,9 +9927,12 @@ void UiMainWindowTest::visualizationTakesNearlyHalfTheRightColumn_data() {
 // column (at 42% the pane read as a footer under a playlist): 411 px at
 // 1600 by 1000, where the queue keeps 16 rows and more with the default
 // font. The queue keeps its header and six rows first, and each pane its
-// minimum, the queue's its header and four rows: at 24 pt in a 720 px
-// window the visualization has its minimum and the queue the rest, and the
-// window's least height still fits 720 px. The queue's list is a whole
+// minimum, the queue's its header and four rows, the visualization's
+// 200 px: at 24 pt in a 720 px window the queue has its header and five
+// whole rows (at a 220 px minimum it missed the fifth by a pixel, the
+// visualization taking a row's room over its minimum), the visualization
+// the rest, and the window's least height still fits 720 px. The queue's
+// list is a whole
 // number of its rows, the visualization taking the rest (not a row cut at
 // the seam). A split the user dragged wins, exactly where it was put, on
 // the grid or not.
@@ -9958,7 +9961,11 @@ void UiMainWindowTest::visualizationTakesNearlyHalfTheRightColumn() {
         .arg(split->height()).arg(queue->height()).arg(pane->height()).arg(rowHeight);
     QCOMPARE(QQmlProperty(queue, QStringLiteral("SplitView.minimumHeight"), qmlContext(queue)).read().toReal(),
              queueMinimum);
-    QVERIFY2(queue->height() >= queueMinimum - 0.5 && pane->height() >= 220 - 0.5, qPrintable(heights));
+    const qreal visualizationMinimum = 200;
+    QCOMPARE(QQmlProperty(pane, QStringLiteral("SplitView.minimumHeight"), qmlContext(pane)).read().toReal(),
+             visualizationMinimum);
+    QVERIFY2(queue->height() >= queueMinimum - 0.5 && pane->height() >= visualizationMinimum - 0.5,
+             qPrintable(heights));
     const qreal share = pane->height() / split->height();
     // The queue's list on the grid of its rows, as tall as a delegate is.
     QQuickItem *list = named(window, "playlistView");
@@ -9970,8 +9977,10 @@ void UiMainWindowTest::visualizationTakesNearlyHalfTheRightColumn() {
              qPrintable(heights + QStringLiteral(", list %1").arg(list->height())));
     if (pointSize > 0 && windowHeight == 720) {
         // The visualization at its minimum, and what the grid leaves over;
-        // the queue the rest.
-        QVERIFY2(pane->height() >= 220 - 0.5 && pane->height() < 220 + rowHeight, qPrintable(heights));
+        // the queue the rest: its header and five whole rows.
+        QVERIFY2(pane->height() >= visualizationMinimum - 0.5 && pane->height() < visualizationMinimum + rowHeight,
+                 qPrintable(heights));
+        QVERIFY2(std::round(rows) == 5, qPrintable(heights));
     } else {
         // Its share, and what the grid leaves over.
         const qreal wanted = std::round(split->height() * 0.46);
@@ -9993,16 +10002,17 @@ void UiMainWindowTest::visualizationTakesNearlyHalfTheRightColumn() {
     QVERIFY(QMetaObject::invokeMethod(layout, "noteQueueHeight", Q_ARG(QVariant, dragged),
                                       Q_ARG(QVariant, split->height())));
     // As a share of the split.
-    const auto expected = [&]() { return std::min(split->height() * 0.7, split->height() - 220 - 1); };
+    const auto expected = [&]() {
+        return std::min(split->height() * 0.7, split->height() - visualizationMinimum - 1);
+    };
     QTRY_VERIFY2(std::abs(queue->height() - expected()) <= 1,
                  qPrintable(QStringLiteral("%1, not %2").arg(queue->height()).arg(expected())));
 
-    // One off the grid stays exactly there. The least window, at 24 pt in
-    // 720 px, has no room for one: the transport's band takes what the
-    // panes' minimums leave over, the queue at its least on the grid.
+    // One off the grid stays exactly there. A split with no room for one
+    // has the panes at their minimums, the queue's on the grid.
     const qreal gridRows = std::ceil((queueMinimum - header->height()) / rowHeight);
-    if (split->height() < header->height() + gridRows * rowHeight + 7 + 220 + 1) {
-        QCOMPARE(split->height(), queueMinimum + 220 + 1);
+    if (split->height() < header->height() + gridRows * rowHeight + 7 + visualizationMinimum + 1) {
+        QCOMPARE(split->height(), queueMinimum + visualizationMinimum + 1);
         QCOMPARE(queueMinimum, header->height() + gridRows * rowHeight);
         return;
     }

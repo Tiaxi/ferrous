@@ -707,8 +707,9 @@ Rectangle {
     SplitView.fillWidth: true
     SplitView.preferredHeight: root.preferredHeight
     // Its header and four rows, and never under 220 px: about eight rows
-    // with the default font, and five at 24 pt, where the window's least
-    // height, 720 px, still has room for the visualization's minimum.
+    // with the default font, and five at 24 pt. By default the least window
+    // at 24 pt, 720 px high, gives it its header and five rows over the
+    // visualization's minimum (Main's visualizationMinimumHeight).
     SplitView.minimumHeight: Math.max(220, 5 * root.uiPalette.rowHeight)
 
     ColumnLayout {
