@@ -2002,6 +2002,15 @@ void TransportInputSmokeTest::viewersShowTheTrackInATitleStripOverTheWholeScreen
         QCOMPARE(sceneRectOf(close).size(), QSizeF(30, 30));
         QCOMPARE(sceneRectOf(close).right(), fullscreen->width() - 8.0);
         QCOMPARE(sceneRectOf(close).center().y(), band / 2);
+        // Its keyboard focus ring on its edge, 2 px outside it, stands 2 px
+        // clear of the screen's top and of the strip's hairline (3 px out,
+        // it came 1 px from either), in a band no taller.
+        QCOMPARE(band, 38.0);
+        QQuickItem *closeRing = itemNamed(close, QStringLiteral("viewerToolButtonFocusRing"));
+        QVERIFY(closeRing != nullptr);
+        QCOMPARE(sceneRectOf(closeRing), sceneRectOf(close).adjusted(-2, -2, 2, 2));
+        QCOMPARE(sceneRectOf(closeRing).top(), 2.0);
+        QCOMPARE(sceneRectOf(closeRing).bottom(), band - 2.0);
         QQuickItem *closeIcon = itemNamed(close, QStringLiteral("viewerToolButtonIcon"));
         QVERIFY(closeIcon != nullptr);
         QCOMPARE(colorOf(closeIcon, "color"), colorOf(plotColors, "plotText"));
@@ -2117,6 +2126,24 @@ void TransportInputSmokeTest::viewerStripHoldsItsTextAtALargeFont() {
         // Close, centred in the band, 8 px in from the right.
         QCOMPARE(sceneRectOf(close).right(), fullscreen->width() - 8.0);
         QVERIFY(std::abs(sceneRectOf(close).center().y() - band / 2) <= 0.5);
+        // The controls' spacing grows with the font, 4 to 8 px, and the
+        // room on either side of a divider, 6 to 10 px (fixed, they read
+        // tight between 24 pt's buttons): Close set off from the viewer's
+        // own controls by 10 px on either side of the divider, and the mode
+        // switch's buttons 8 px apart.
+        QQuickItem *controls = itemNamed(strip, QStringLiteral("viewerStripControls"));
+        QQuickItem *closeDivider = itemNamed(strip, QStringLiteral("viewerControlsCloseDivider"));
+        QVERIFY2(controls != nullptr && closeDivider != nullptr && closeDivider->isVisible(), name.constData());
+        QCOMPARE(controls->property("spacing").toReal(), 8.0);
+        QCOMPARE(controls->property("dividerGap").toReal(), 10.0);
+        QCOMPARE(sceneRectOf(close).left() - sceneRectOf(closeDivider).right(), 10.0);
+        if (shown.surfaceName != QStringLiteral("albumArtSurface")) {
+            const QList<QQuickItem *> modes{itemNamed(strip, QStringLiteral("spectrogramStripModeButton0")),
+                                            itemNamed(strip, QStringLiteral("spectrogramStripModeButton1"))};
+            QVERIFY(modes.at(0) != nullptr && modes.at(1) != nullptr);
+            QCOMPARE(sceneRectOf(closeDivider).left() - sceneRectOf(modes.at(1)).right(), 10.0);
+            QCOMPARE(sceneRectOf(modes.at(1)).left() - sceneRectOf(modes.at(0)).right(), 8.0);
+        }
         // Over the view, which keeps the whole window.
         auto *surface = window->findChild<QQuickItem *>(shown.surfaceName);
         if (surface == nullptr) {
@@ -7169,7 +7196,8 @@ void TransportInputSmokeTest::movedViewSaysSoInTheViewers() {
 
     // At the default zoom, the notice alone: the divider after it 6 px
     // from its text, as from the readout's, and 6 px before what follows
-    // (it was 10 px from the text, the notice's plate inset counted).
+    // (it was 10 px from the text, the notice's plate inset counted); as
+    // much more as the font is larger, to 10 px (the controls' dividerGap).
     // In the window the whole track fits at the default zoom, and the view
     // follows again.
     waveform->setZoomLevel(1.0);
@@ -7183,7 +7211,9 @@ void TransportInputSmokeTest::movedViewSaysSoInTheViewers() {
         const qreal textEnd = text->mapToScene(QPointF(text->property("leftPadding").toReal()
                                                            + text->property("contentWidth").toReal(), 0)).x();
         const qreal gap = sceneRectOf(divider).left() - textEnd;
-        QVERIFY2(gap >= 6.0 && gap < 7.0, qPrintable(QString::number(gap)));
+        const qreal dividerGap = divider->parentItem()->property("dividerGap").toReal();
+        QCOMPARE(dividerGap, points >= 24 ? 10.0 : 6.0);
+        QVERIFY2(gap >= dividerGap && gap < dividerGap + 1, qPrintable(QString::number(gap)));
         QQuickItem *next = nullptr;
         for (QQuickItem *button : itemsNamed(controls, QStringLiteral("spectrogramPopupModeButton0"))
                  + itemsNamed(controls, QStringLiteral("spectrogramFullscreenCornerModeButton0"))
@@ -7193,7 +7223,7 @@ void TransportInputSmokeTest::movedViewSaysSoInTheViewers() {
             }
         }
         if (next != nullptr) {
-            QCOMPARE(sceneRectOf(next).left() - sceneRectOf(divider).right(), 6.0);
+            QCOMPARE(sceneRectOf(next).left() - sceneRectOf(divider).right(), dividerGap);
         }
     }
     waveform->setZoomLevel(4.0);

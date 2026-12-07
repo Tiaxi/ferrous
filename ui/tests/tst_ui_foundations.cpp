@@ -2523,11 +2523,13 @@ void UiFoundationsTest::viewerToolButtonHoverReadsOnThePlot_data() {
 // viewer's info and close buttons: the pointer over it washes it in the
 // plot's text colour, 14 % on a dark plot and 12 % on a light one, which
 // read on the strip as drawn, some 1.4:1 and 1.25:1, as a plate's hovered
-// segment (at 6.5 %, 1.15:1 on a 24 px target, it hardly showed). Pressed
-// keeps that wash and dims the glyph, to 55 % on a dark plot and 60 % on a
-// light one, at once, and back over 100 ms as it is let go: a fill of its
-// own between the hover and checked read as the hover once the tooltip went
-// (20 %, 1.75:1) or as checked (26 %, 2.1:1).
+// segment (at 6.5 %, 1.15:1 on a 24 px target, it hardly showed). Held
+// down, it sinks in: a fill of its own, a step back from the hover's toward
+// the strip (on a dark plot darker than the hover, never toward the brighter
+// checked fill), inside a 1 px edge, with its glyph whole, crisp and 1 px
+// lower, on the press's first frame, and gone with the release. (The
+// hover's wash under a glyph shrunk to 88 % at 85 % ink blurred its 1 px
+// strokes, and a pointer press barely showed.)
 void UiFoundationsTest::viewerToolButtonHoverReadsOnThePlot() {
     QFETCH(bool, dark);
     QFETCH(int, plotMode);
@@ -2599,101 +2601,100 @@ void UiFoundationsTest::viewerToolButtonHoverReadsOnThePlot() {
     QVERIFY2(hoverStep >= (darkPlot ? 1.35 : 1.25),
              qPrintable(describeContrast(QStringLiteral("the hover wash"), drawnHover, surface)));
 
-    // Pressed: the hover's wash still, and the glyph pressed in on the
-    // press's first frame, 88 % of its size about its centre and 85 % of its
-    // ink (a stronger wash read as the hover once the tooltip went, or as
-    // checked; a glyph dimmed to 55 % read as disabled).
+    // Pressed: a fill of its own, a step back from the hover's, inside a
+    // 1 px edge, and the glyph whole and 1 px lower, on the press's first
+    // frame.
     QQuickItem *pressedFill = childNamed(button, QStringLiteral("viewerToolButtonPressed"));
+    QQuickItem *pressedEdge = childNamed(button, QStringLiteral("viewerToolButtonPressedEdge"));
     QQuickItem *glyph = childNamed(button, QStringLiteral("viewerToolButtonIcon"));
-    QVERIFY(pressedFill != nullptr && glyph != nullptr);
+    QVERIFY(pressedFill != nullptr && pressedEdge != nullptr && glyph != nullptr);
     auto *content = qvariant_cast<QQuickItem *>(button->property("contentItem"));
     QVERIFY(content != nullptr && content->isAncestorOf(glyph));
-    QCOMPARE(content->opacity(), 1.0);
-    QCOMPARE(glyph->scale(), 1.0);
-    constexpr qreal dimmed = 0.85;
-    constexpr qreal smaller = 0.88;
+    QVERIFY(!pressedFill->isVisible() && !pressedEdge->isVisible());
     const QRectF glyphAtRestBox = glyph->mapRectToScene(QRectF(0, 0, glyph->width(), glyph->height()));
-    // The glyph's middle, as drawn.
-    const auto drawnGlyph = [&] {
-        const QImage drawn = window->grabWindow();
+    const auto glyphIsWhole = [&](qreal drop) {
+        const QRectF box = glyph->mapRectToScene(QRectF(0, 0, glyph->width(), glyph->height()));
+        return content->opacity() == 1.0 && glyph->scale() == 1.0 && glyph->opacity() == 1.0
+            && box.size() == glyphAtRestBox.size() && box.left() == glyphAtRestBox.left()
+            && box.top() == glyphAtRestBox.top() + drop && box.top() == std::round(box.top());
+    };
+    QVERIFY(glyphIsWhole(0));
+    // The glyph's middle and the edge's middle on the button's left side, as
+    // drawn.
+    const auto drawnGlyph = [&](const QImage &drawn) {
         return pixelAt(drawn, glyph->mapToScene(QPointF(glyph->width() / 2, glyph->height() / 2))
                                   * grabScale(drawn, window));
     };
-    const QColor glyphAtRest = drawnGlyph();
+    const QPointF onEdge(0.5, button->height() / 2);
+    const QColor glyphAtRest = drawnGlyph(image);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, inside);
     QTRY_VERIFY(button->property("down").toBool());
-    QVERIFY(pressedFill->isVisible());
+    QVERIFY(pressedFill->isVisible() && pressedEdge->isVisible());
     QVERIFY(!hover->isVisible());
-    QCOMPARE(colorOf(pressedFill, "color"), wash);
-    QCOMPARE(content->opacity(), dimmed);
-    QCOMPARE(glyph->scale(), smaller);
-    // Smaller about its centre.
-    const QRectF glyphPressedBox = glyph->mapRectToScene(QRectF(0, 0, glyph->width(), glyph->height()));
-    QVERIFY2(std::abs(glyphPressedBox.width() - smaller * glyphAtRestBox.width()) < 0.01
-                 && std::abs(glyphPressedBox.center().x() - glyphAtRestBox.center().x()) < 0.01
-                 && std::abs(glyphPressedBox.center().y() - glyphAtRestBox.center().y()) < 0.01,
-             qPrintable(QStringLiteral("the glyph at %1,%2 %3 px, at rest %4,%5 %6 px")
-                            .arg(glyphPressedBox.center().x()).arg(glyphPressedBox.center().y())
-                            .arg(glyphPressedBox.width()).arg(glyphAtRestBox.center().x())
-                            .arg(glyphAtRestBox.center().y()).arg(glyphAtRestBox.width())));
+    const QColor pressedWash = colorOf(pressedFill, "color");
+    QCOMPARE(pressedWash.rgb(), text.rgb());
+    QVERIFY2(std::abs(pressedWash.alphaF() - (darkPlot ? 0.08 : 0.05)) < 0.005,
+             qPrintable(QString::number(pressedWash.alphaF())));
+    QVERIFY2(glyphIsWhole(1), qPrintable(QStringLiteral("the glyph at %1,%2 %3 px, scale %4, opacity %5")
+                                             .arg(glyph->mapToScene(QPointF()).x())
+                                             .arg(glyph->mapToScene(QPointF()).y())
+                                             .arg(glyph->width())
+                                             .arg(glyph->scale())
+                                             .arg(content->opacity())));
     image = window->grabWindow();
     const QColor drawnPressed = pixelAt(image, button->mapToScene(QPointF(2.5, 2.5)) * scale);
-    QVERIFY2(channelDistance(drawnPressed, drawnHover) <= 3,
-             qPrintable(describeContrast(QStringLiteral("the pressed wash"), drawnPressed, surface)));
-    // Near whole: not the disabled look.
-    const QColor glyphPressed = drawnGlyph();
-    QVERIFY2(contrastRatio(glyphPressed, drawnPressed) >= 0.6 * contrastRatio(glyphAtRest, drawnHover)
-                 && contrastRatio(glyphPressed, drawnPressed) >= 4.5,
-             qPrintable(QStringLiteral("the glyph %1 at rest, %2 pressed").arg(glyphAtRest.name(),
-                                                                              glyphPressed.name())));
+    const QColor drawnEdge = pixelAt(image, button->mapToScene(onEdge) * scale);
+    QVERIFY2(channelDistance(drawnPressed, drawnOver(pressedWash, surface)) <= 3,
+             qPrintable(describeContrast(QStringLiteral("the pressed fill"), drawnPressed, surface)));
+    // A step back from the hover toward the strip, yet off the strip: on a
+    // dark plot darker than the hover.
+    QVERIFY2(contrastRatio(drawnPressed, drawnHover) >= 1.1 && contrastRatio(drawnPressed, surface) >= 1.05
+                 && contrastRatio(drawnPressed, surface) < hoverStep,
+             qPrintable(QStringLiteral("rest %1, hover %2, pressed %3")
+                            .arg(surface.name(), drawnHover.name(), drawnPressed.name())));
+    if (darkPlot) {
+        QVERIFY(relativeLuminance(drawnPressed) < relativeLuminance(drawnHover));
+    }
+    // Its edge, a step off the fill and off the hover.
+    QVERIFY2(contrastRatio(drawnEdge, drawnPressed) >= 1.3 && contrastRatio(drawnEdge, drawnHover) >= 1.1,
+             qPrintable(QStringLiteral("the edge %1 on the fill %2, the hover %3")
+                            .arg(drawnEdge.name(), drawnPressed.name(), drawnHover.name())));
+    // Whole: the glyph's ink as at rest.
+    QVERIFY2(channelDistance(drawnGlyph(image), glyphAtRest) <= 3,
+             qPrintable(QStringLiteral("the glyph %1 at rest, %2 pressed")
+                            .arg(glyphAtRest.name(), drawnGlyph(image).name())));
 
-    // Let go, the glyph comes back over 100 ms, OutCubic, most of the way
-    // in its first half.
+    // Let go, at once: the hover's wash again, the glyph back in place, on
+    // the release's first frame.
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, inside);
     QVERIFY(!button->property("down").toBool());
-    QCOMPARE(content->opacity(), dimmed);
-    QCOMPARE(glyph->scale(), smaller);
-    QVERIFY(animations.step(48));
-    QVERIFY2(content->opacity() > dimmed + 0.6 * (1 - dimmed) && content->opacity() < 1.0,
-             qPrintable(QString::number(content->opacity())));
-    QVERIFY2(glyph->scale() > smaller + 0.6 * (1 - smaller) && glyph->scale() < 1.0,
-             qPrintable(QString::number(glyph->scale())));
-    settle();
-    QCOMPARE(content->opacity(), 1.0);
-    QCOMPARE(glyph->scale(), 1.0);
+    QVERIFY(!pressedFill->isVisible() && !pressedEdge->isVisible());
+    QVERIFY(glyphIsWhole(0));
+    image = window->grabWindow();
+    QVERIFY2(channelDistance(pixelAt(image, button->mapToScene(QPointF(2.5, 2.5)) * scale), drawnHover) <= 3,
+             qPrintable(pixelAt(image, button->mapToScene(QPointF(2.5, 2.5)) * scale).name()));
 
-    // A click that turns a toggle on: the glyph is whole on the checked
-    // fill as it shows, not easing out of the press on it. Image Details
-    // is checked by a binding its click sets, a button Qt does not toggle.
+    // A click that turns a toggle on: its glyph whole and in place on the
+    // checked fill. Image Details is checked by a binding its click sets, a
+    // button Qt does not toggle.
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, inside);
     QTRY_VERIFY(button->property("down").toBool());
-    QCOMPARE(content->opacity(), dimmed);
+    QVERIFY(glyphIsWhole(1));
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, inside);
-    QCOMPARE(content->opacity(), dimmed);
     QVERIFY(button->setProperty("checked", true));
-    QCOMPARE(content->opacity(), 1.0);
-    QCOMPARE(glyph->scale(), 1.0);
-    (void)animations.step(16);
-    QCOMPARE(content->opacity(), 1.0);
-    QCOMPARE(glyph->scale(), 1.0);
+    QVERIFY(glyphIsWhole(0));
+    QVERIFY(!pressedEdge->isVisible());
     QVERIFY(button->setProperty("checked", false));
     settle();
-    QCOMPARE(content->opacity(), 1.0);
     // A checkable one, which Qt toggles.
     QVERIFY(button->setProperty("checkable", true));
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, inside);
     QTRY_VERIFY(button->property("down").toBool());
-    QCOMPARE(content->opacity(), dimmed);
+    QVERIFY(glyphIsWhole(1) && pressedEdge->isVisible());
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, inside);
     QVERIFY(button->property("checked").toBool());
-    QCOMPARE(content->opacity(), 1.0);
-    // Turned off again before the release's ease would have ended, as with
-    // its shortcut: whole still.
-    (void)animations.step(16);
-    QVERIFY(button->setProperty("checked", false));
-    QCOMPARE(content->opacity(), 1.0);
-    (void)animations.step(16);
-    QCOMPARE(content->opacity(), 1.0);
+    QVERIFY(glyphIsWhole(0));
+    QVERIFY(!pressedEdge->isVisible());
 }
 
 void UiFoundationsTest::viewerToolButtonShowsAKeyPressAtOnce_data() {
@@ -2762,24 +2763,25 @@ void UiFoundationsTest::viewerToolButtonShowsAKeyPressAtOnce() {
         const QImage image = window->grabWindow();
         return pixelAt(image, button->mapToScene(QPointF(3.5, 3.5)) * grabScale(image, window));
     };
+    const qreal glyphRestY = childNamed(button, QStringLiteral("viewerToolButtonIcon"))->y();
     QTest::keyPress(window, Qt::Key_Space);
     QVERIFY(button->property("down").toBool());
     const QColor drawnPressed = drawnFill();
     QVERIFY2(channelDistance(drawnPressed, drawnOver(pressed, surface)) <= 3,
              qPrintable(QStringLiteral("the first frame of the press is %1, not %2")
                             .arg(drawnPressed.name(), drawnOver(pressed, surface).name())));
-    // On a plot, the hover's wash, and the glyph pressed in on the same
-    // frame, as under the pointer.
+    // On a plot, sunk in on the same frame, as under the pointer: its own
+    // fill inside its edge, and the glyph whole, 1 px lower.
     auto *content = qvariant_cast<QQuickItem *>(button->property("contentItem"));
     QQuickItem *glyph = childNamed(button, QStringLiteral("viewerToolButtonIcon"));
-    QVERIFY(content != nullptr && glyph != nullptr);
+    QQuickItem *pressedEdge = childNamed(button, QStringLiteral("viewerToolButtonPressedEdge"));
+    QVERIFY(content != nullptr && glyph != nullptr && pressedEdge != nullptr);
+    QCOMPARE(content->opacity(), 1.0);
+    QCOMPARE(glyph->scale(), 1.0);
+    QCOMPARE(pressedEdge->isVisible(), onPlot);
+    QCOMPARE(glyph->y(), glyphRestY + (onPlot ? 1 : 0));
     if (onPlot) {
-        QCOMPARE(pressed, colorOf(button, "hoverColor"));
-        QCOMPARE(content->opacity(), 0.85);
-        QCOMPARE(glyph->scale(), 0.88);
-    } else {
-        QCOMPARE(content->opacity(), 1.0);
-        QCOMPARE(glyph->scale(), 1.0);
+        QVERIFY(pressed != colorOf(button, "hoverColor"));
     }
     // Held, its tooltip steps aside: it covered what the press was about to
     // change.
@@ -2789,6 +2791,8 @@ void UiFoundationsTest::viewerToolButtonShowsAKeyPressAtOnce() {
 
     QTest::keyRelease(window, Qt::Key_Space);
     QVERIFY(!button->property("down").toBool());
+    QCOMPARE(glyph->y(), glyphRestY);
+    QVERIFY(!pressedEdge->isVisible());
     const QColor drawnReleased = drawnFill();
     QVERIFY2(channelDistance(drawnReleased, surface) <= 3,
              qPrintable(QStringLiteral("the first frame after the release is %1, not %2")
@@ -3431,8 +3435,8 @@ void UiFoundationsTest::viewerToolButtonCheckedIsAFillAStepPastHover_data() {
 
 // A checked toggle on a plot, such as the album art viewer's Image Details,
 // is a clear step past an unchecked button's hover and press: rest, hover
-// and checked each a step of their own, and a press the hover's fill under
-// a dimmed glyph. On a dark plot it is drawn
+// and checked each a step of their own, and a press a step back from the
+// hover, inside its edge. On a dark plot it is drawn
 // as the visualization viewer's chosen mode is, the segment's fill, 3:1 or
 // more on the plate, inside its quiet 1 px edge, with its glyph 4.5:1 on
 // the fill (at 28 % and no edge it was 2.29:1, dimmer than the chosen mode,
@@ -3520,7 +3524,7 @@ void UiFoundationsTest::viewerToolButtonCheckedIsAFillAStepPastHover() {
     const qreal middle = checked->height() / 2;
     const QColor checkedFill = drawnAt(checked, QPointF(3.5, 3.5));
     const QColor hoverFill = drawnAt(hovered, QPointF(3.5, 3.5));
-    // Pressed, the hover's wash under a dimmed glyph (viewerToolButtonHoverReadsOnThePlot).
+    // Pressed, sunk in: a step back from the hover (viewerToolButtonHoverReadsOnThePlot).
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, inside);
     QTRY_VERIFY(hovered->property("down").toBool());
     image = window->grabWindow();
@@ -3529,11 +3533,11 @@ void UiFoundationsTest::viewerToolButtonCheckedIsAFillAStepPastHover() {
     image = window->grabWindow();
 
     // Rest, hover and checked: each a step past the one before; pressed,
-    // the hover's fill, so it never reads as checked.
+    // short of the hover's fill, so it never reads as checked.
     const qreal hoverStep = contrastRatio(hoverFill, surface);
     const qreal pressedStep = contrastRatio(pressedFill, surface);
     const qreal checkedStep = contrastRatio(checkedFill, surface);
-    QVERIFY2(channelDistance(pressedFill, hoverFill) <= 3,
+    QVERIFY2(pressedStep < hoverStep,
              qPrintable(QStringLiteral("pressed %1, hovered %2").arg(pressedFill.name(), hoverFill.name())));
     QVERIFY2(hoverStep >= 1.2 && checkedStep / pressedStep >= (darkPlot ? 1.4 : 1.2),
              qPrintable(QStringLiteral("rest, hover %1, pressed %2, checked %3")
