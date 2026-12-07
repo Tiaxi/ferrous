@@ -21,6 +21,7 @@ private slots:
     void waveformSurfaceMuteButtonsFollowTheMutedChannels();
     void waveformPointerBringsTheControlsBackOverItsOverlays();
     void pointerOverTheViewBringsTheViewerControlsBack();
+    void pointerOverTheMeterBringsTheViewerControlsBack();
     void gstreamerStoppedTrackPlaysAgainWithItsOverview_data();
     void gstreamerStoppedTrackPlaysAgainWithItsOverview();
     void gstreamerTrackChangesKeepTheTransportsTrack();
@@ -4513,6 +4514,106 @@ void WaveformSmokeTest::hiddenWaveformFetchesTheDetailItsFirstSwitchNeeds() {
     QVERIFY(!surface->property("modeSwitching").toBool());
     QCOMPARE(decodes().size(), 2);
     counting.stop();
+}
+
+// Over the whole screen, the pointer moving on the level meter's column
+// wakes the controls as on the plot beside it, in both modes, with and
+// without the title strip, for stereo and 5.1: on the waveform only the
+// plot reported the pointer, and the controls stayed hidden on the meter.
+void WaveformSmokeTest::pointerOverTheMeterBringsTheViewerControlsBack() {
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *autoHide =
+        window->findChild<QObject *>(QStringLiteral("spectrogramFullscreenControlsAutoHide"));
+    auto *waveformSurface = window->findChild<QQuickItem *>(QStringLiteral("mainWaveformSurface"));
+    auto *spectrogramSurface =
+        window->findChild<QQuickItem *>(QStringLiteral("mainSpectrogramSurface"));
+    auto *meter = window->findChild<LevelMeterItem *>(QStringLiteral("levelMeter"));
+    QVERIFY(bridge != nullptr && viewer != nullptr && autoHide != nullptr
+            && waveformSurface != nullptr && spectrogramSurface != nullptr && meter != nullptr);
+    auto *waveform = qobject_cast<WaveformEditorItem *>(
+        waveformSurface->property("waveformItem").value<QObject *>());
+    QVERIFY(waveform != nullptr);
+    bridge->setProperty("showSpectrogramCrosshair", true);
+    bridge->setProperty("durationSeconds", 100.0);
+    bridge->setProperty("showLevelMeter", true);
+    bridge->setProperty("spectrogramViewMode", 1);
+    bridge->setProperty("viewerFullscreenMode", 1);
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QVERIFY(soon([&]() { return viewer->property("spectrogramViewerOpen").toBool(); }));
+    QTRY_VERIFY(waveformSurface->window() != nullptr && waveformSurface->window() != window);
+    QQuickWindow *host = waveformSurface->window();
+    QVERIFY(QTest::qWaitForWindowExposed(host));
+    QVERIFY(soon([&]() { return meter->isVisible() && meter->window() == host; }));
+    QVERIFY(autoHide->property("active").toBool());
+
+    int nudge = 0;
+    for (const bool strip : {false, true}) {
+        bridge->setProperty("showFullscreenTitleStrip", strip);
+        for (const int channels : {2, 6}) {
+            // The spectrogram's lanes for the channels, as the waveform
+            // has them from the channel count.
+            bridge->setProperty("currentTrackChannels", channels);
+            QVariant descriptors;
+            QVERIFY(QMetaObject::invokeMethod(spectrogramSurface, "descriptorsForChannelCount",
+                                              Q_RETURN_ARG(QVariant, descriptors),
+                                              Q_ARG(QVariant, QVariant(channels))));
+            spectrogramSurface->setProperty("channelDescriptors", descriptors);
+            for (const int visualization : {1, 0}) {
+                viewer->setProperty("visualizationMode", visualization);
+                QQuickItem *surface = visualization == 1 ? waveformSurface : spectrogramSurface;
+                QVERIFY(soon([&]() { return surface->isVisible(); }));
+                QList<QQuickItem *> lanes;
+                QVERIFY2(soon([&]() {
+                    lanes = visibleItemsNamed(host->contentItem(), QStringLiteral("levelMeterLane"));
+                    return lanes.size() == channels;
+                }), qPrintable(QStringLiteral("visualization %1: %2 meter lanes, %3 wanted")
+                                   .arg(visualization).arg(lanes.size()).arg(channels)));
+                std::sort(lanes.begin(), lanes.end(), [](QQuickItem *a, QQuickItem *b) {
+                    return sceneRectOf(a).top() < sceneRectOf(b).top();
+                });
+                const QRectF column = sceneRectOf(meter);
+                QVERIFY(column.width() > 4 && column.right() <= host->width());
+                // On the first lane's column, along it, on the last one's,
+                // and on the seam between the first two, which is no lane's.
+                const QPoint inFirst = sceneRectOf(lanes.first()).center().toPoint();
+                const QList<std::pair<QPoint, QQuickItem *>> points{
+                    {inFirst, lanes.first()},
+                    {inFirst + QPoint(0, 3), lanes.first()},
+                    {sceneRectOf(lanes.last()).center().toPoint(), lanes.last()},
+                    {QPoint(static_cast<int>(column.center().x()),
+                            static_cast<int>(sceneRectOf(lanes.at(1)).top()) - 1),
+                     nullptr},
+                };
+                for (const auto &[point, lane] : points) {
+                    const QString where = QStringLiteral("strip %1, %2 channels, visualization %3, at %4,%5")
+                                              .arg(strip).arg(channels).arg(visualization)
+                                              .arg(point.x()).arg(point.y());
+                    QVERIFY2(column.contains(point), qPrintable(where));
+                    QVERIFY2(hideControls(autoHide, waveform), qPrintable(where));
+                    QSignalSpy controlsChanged(autoHide, SIGNAL(controlsVisibleChanged()));
+                    QTest::mouseMove(host, point + QPoint(++nudge % 2, 0));
+                    QVERIFY2(soon([&]() { return !controlsChanged.isEmpty(); }), qPrintable(where));
+                    autoHide->setProperty("hideDelay", 5000);
+                    QVERIFY2(soon([&]() { return autoHide->property("controlsVisible").toBool(); }),
+                             qPrintable(where));
+                    // The lane's tooltip and the meter's readout follow the
+                    // pointer on the column, as before.
+                    QVERIFY2(soon([&]() { return meter->readoutWanted() == (lane != nullptr); }),
+                             qPrintable(where));
+                    for (QQuickItem *each : std::as_const(lanes)) {
+                        QVERIFY2(soon([&]() {
+                            return evaluateOn(each, QStringLiteral("ToolTip.visible")).toBool() == (each == lane);
+                        }), qPrintable(where));
+                    }
+                }
+            }
+        }
+    }
 }
 
 void WaveformSmokeTest::pointerOverTheViewBringsTheViewerControlsBack() {
