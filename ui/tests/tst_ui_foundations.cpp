@@ -1953,6 +1953,15 @@ void UiFoundationsTest::regionHeaderGivesUpTheTotalsBeforeTheName() {
     QQuickItem *totals = childNamed(header, QStringLiteral("regionHeaderTotals"));
     QQuickItem *trailing = childNamed(header, QStringLiteral("trailingLabel"));
     QVERIFY(title != nullptr && totals != nullptr && trailing != nullptr);
+    // Between the name and the totals, a gap that grows with the font: 8 px
+    // at the default font, 16 px at 24 pt (a fixed 8 px ran them together
+    // beside 30 px type).
+    const qreal gap = header->property("totalsGap").toReal();
+    const qreal rowHeight = root->property("tokens").value<QObject *>()->property("rowHeight").toReal();
+    QCOMPARE(gap, std::round(8 * std::min(2.0, rowHeight / 26)));
+    if (pointSize >= 24.0) {
+        QCOMPARE(gap, 16.0);
+    }
     const qreal titleWidth = std::ceil(title->implicitWidth());
     const qreal leftInset = header->property("leftInset").toReal();
     const qreal fixed = leftInset + titleWidth + header->property("rightInset").toReal() + trailing->implicitWidth();
@@ -1963,14 +1972,14 @@ void UiFoundationsTest::regionHeaderGivesUpTheTotalsBeforeTheName() {
     const QStringList wholeTotals{QStringLiteral("13 artists"), QStringLiteral("13 artists · 29 albums"), allTotals};
     bool sawShortened = false;
     bool sawDropped = false;
-    for (qreal width = std::ceil(fixed + 8 + totals->implicitWidth() + 40); width >= fixed; width -= 3) {
+    for (qreal width = std::ceil(fixed + gap + totals->implicitWidth() + 40); width >= fixed; width -= 3) {
         header->setWidth(width);
         const QByteArray at = QByteArray("width ") + QByteArray::number(width);
         // Laid out again; the items declared inside stay at the right end.
         QTRY_COMPARE(trailing->mapToItem(header, QPointF(trailing->width(), 0)).x(), width);
         // Shown while there is room for the first total, give or take the
         // rounding of a pixel.
-        const qreal room = width - fixed - 8;
+        const qreal room = width - fixed - gap;
         if (room >= firstTotal + 1) {
             QTRY_VERIFY2(totals->isVisible(), at.constData());
         } else if (room < firstTotal - 1) {
@@ -1983,7 +1992,7 @@ void UiFoundationsTest::regionHeaderGivesUpTheTotalsBeforeTheName() {
         const qreal trailingLeft = trailing->mapToItem(header, QPointF(0, 0)).x();
         if (totals->isVisible()) {
             const qreal totalsLeft = totals->mapToItem(header, QPointF(0, 0)).x();
-            QVERIFY2(totalsLeft >= leftInset + titleWidth + 8 - 1, at.constData());
+            QVERIFY2(totalsLeft >= leftInset + titleWidth + gap - 1, at.constData());
             QVERIFY2(totalsLeft + totals->width() <= trailingLeft + 0.5, at.constData());
             // At least its first total shows, and only whole totals: never
             // a part of one, as "29 a…".

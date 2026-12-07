@@ -303,7 +303,7 @@ Rectangle {
     // summary fits. The summary keeps summaryStop clear of the gap after
     // the title column, where the Artist handle's focus frame shows.
     readonly property real summaryWidth: Math.ceil(summaryTitleMetrics.advanceWidth)
-        + Kirigami.Units.largeSpacing + Math.ceil(summaryTotalsMetrics.advanceWidth) + root.summaryStop
+        + queueRegionHeader.totalsGap + Math.ceil(summaryTotalsMetrics.advanceWidth) + root.summaryStop
     // Between the summary's room and the handle's gutter: 4 px at the
     // default font, 8 px at 24 pt, so the totals end well before the
     // focused handle's frame, which sits nearer the label it resizes (at
@@ -765,6 +765,7 @@ Rectangle {
             implicitHeight: root.uiPalette.rowHeight
 
             Components.RegionHeader {
+                id: queueRegionHeader
                 objectName: "queueRegionHeader"
                 anchors.fill: parent
                 uiPalette: root.uiPalette

@@ -26,15 +26,20 @@ Item {
     property real leftInset: Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing
     property real rightInset: 0
     default property alias trailingData: trailing.data
+    // Between the name and the totals: 8 px at the default font, growing
+    // with it to twice as much, 16 px at 24 pt (a fixed 8 px beside 30 px
+    // type ran the name and the totals together into one phrase).
+    readonly property real totalsGap: Math.round(Kirigami.Units.largeSpacing
+        * Math.min(2, root.uiPalette.rowHeight / 26))
 
     implicitHeight: root.uiPalette.rowHeight
-    implicitWidth: root.leftInset + titleLabel.implicitWidth + Kirigami.Units.largeSpacing
+    implicitWidth: root.leftInset + titleLabel.implicitWidth + root.totalsGap
         + totalsLabel.implicitWidth + trailing.implicitWidth + root.rightInset
 
-    // The room left to the totals, after the name, its 8 px gap and the
-    // items at the right end.
+    // The room left to the totals, after the name, its gap and the items
+    // at the right end.
     readonly property real totalsRoom: root.width - root.leftInset - root.rightInset
-        - Math.ceil(titleLabel.implicitWidth) - Kirigami.Units.largeSpacing - trailing.implicitWidth
+        - Math.ceil(titleLabel.implicitWidth) - root.totalsGap - trailing.implicitWidth
     // The totals when they fit whole in their room; otherwise the compact
     // totals, or as many of the totals, from the first, as fit whole; none
     // when even that doesn't fit.
@@ -103,7 +108,7 @@ Item {
             font.features: root.uiPalette.tabularFigures
             color: root.uiPalette.textTertiary
             elide: Text.ElideRight
-            Layout.leftMargin: Kirigami.Units.largeSpacing
+            Layout.leftMargin: root.totalsGap
             Layout.minimumWidth: 0
             Layout.fillWidth: true
             Accessible.ignored: true
