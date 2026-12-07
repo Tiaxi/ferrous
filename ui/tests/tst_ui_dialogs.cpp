@@ -3893,7 +3893,8 @@ void UiDialogsTest::titleStripSettingIsOnlyForTheWholeScreen() {
     QVERIFY2(window != nullptr, "Main.qml failed to show");
     QObject *bridge = bridgeOf(window);
     QVERIFY(bridge->setProperty("viewerFullscreenMode", 0));
-    QVERIFY(bridge->property("showFullscreenTitleStrip").toBool());
+    // Off for a new install: the viewers show their corner plate.
+    QVERIFY(!bridge->property("showFullscreenTitleStrip").toBool());
     QObject *dialog = openPreferences(window, kGeneralPage);
     QVERIFY(dialog != nullptr);
     // Configure Ferrous has a window of its own.
@@ -3901,7 +3902,7 @@ void UiDialogsTest::titleStripSettingIsOnlyForTheWholeScreen() {
     QQuickItem *box = nullptr;
     QTRY_VERIFY((box = visibleNamed(prefs, QStringLiteral("showFullscreenTitleStripCheckBox"))) != nullptr);
     QCOMPARE(box->property("text").toString(), QStringLiteral("Show the title strip when the pointer moves"));
-    QVERIFY(box->property("checked").toBool());
+    QVERIFY(!box->property("checked").toBool());
     // Fill the window: viewers in the window have corner buttons, no strip.
     QVERIFY(!box->isEnabled());
 
@@ -3912,20 +3913,20 @@ void UiDialogsTest::titleStripSettingIsOnlyForTheWholeScreen() {
     QVERIFY(QMetaObject::invokeMethod(combo, "activated", Q_ARG(int, 1)));
     QTRY_VERIFY(box->isEnabled());
     click(prefs, box);
-    QTRY_VERIFY(!box->property("checked").toBool());
-    QVERIFY(bridge->property("showFullscreenTitleStrip").toBool());
+    QTRY_VERIFY(box->property("checked").toBool());
+    QVERIFY(!bridge->property("showFullscreenTitleStrip").toBool());
 
     // Fill the window again disables it, keeping the change.
     QVERIFY(combo->setProperty("currentIndex", 0));
     QVERIFY(QMetaObject::invokeMethod(combo, "activated", Q_ARG(int, 0)));
     QTRY_VERIFY(!box->isEnabled());
-    QVERIFY(!box->property("checked").toBool());
+    QVERIFY(box->property("checked").toBool());
     QVERIFY(QMetaObject::invokeMethod(combo, "activated", Q_ARG(int, 1)));
     QTRY_VERIFY(box->isEnabled());
 
     click(prefs, visibleNamed(prefs, QStringLiteral("preferencesOkButton")));
     QTRY_VERIFY(!dialog->property("visible").toBool());
-    QVERIFY(!bridge->property("showFullscreenTitleStrip").toBool());
+    QVERIFY(bridge->property("showFullscreenTitleStrip").toBool());
     QCOMPARE(bridge->property("viewerFullscreenMode").toInt(), 1);
 }
 

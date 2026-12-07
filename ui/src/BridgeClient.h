@@ -1224,7 +1224,7 @@ private:
     int m_notifiedSpectrogramDisplayMode{0};
     int m_viewerFullscreenMode{0};
     bool m_preventDisplaySleepInFullscreen{true};
-    bool m_showFullscreenTitleStrip{true};
+    bool m_showFullscreenTitleStrip{false};
     bool m_stretchShortTracks{true};
     double m_dbRange{132.0};
     bool m_logScale{false};

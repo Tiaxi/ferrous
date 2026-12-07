@@ -6716,6 +6716,7 @@ void UiMotionTest::viewerControlsFadeWithTheStrip() {
     QVERIFY(viewer && autoHide && spectrogram);
     // Two named lanes, with Mute and Solo always shown.
     bridge->setProperty("viewerFullscreenMode", wholeScreen ? 1 : 0);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     bridge->setProperty("spectrogramViewMode", 1);
     bridge->setProperty("channelButtonsVisibility", 2);
     bridge->setProperty("currentTrackChannels", 2);
@@ -6904,6 +6905,7 @@ void UiMotionTest::viewerPlatesAndGlyphsRevealOnOneLevel() {
     QQuickItem *spectrogram = named(window, "mainSpectrogramSurface");
     QVERIFY(viewer && autoHide && spectrogram);
     bridge->setProperty("viewerFullscreenMode", wholeScreen ? 1 : 0);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     bridge->setProperty("spectrogramViewMode", 1);
     bridge->setProperty("channelButtonsVisibility", 1);
     bridge->setProperty("currentTrackChannels", 2);
@@ -8845,6 +8847,7 @@ void UiMotionTest::albumArtViewerControlsFadeOnOneLevel() {
     QQuickItem *surface = named(window, "albumArtSurface");
     QVERIFY(viewer && autoHide && popup && surface);
     bridge->setProperty("viewerFullscreenMode", wholeScreen ? 1 : 0);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     showTrack(bridge, QStringLiteral("/music/0.flac"), QStringLiteral("Track"), QStringLiteral("Album"),
               covers.first);
     QVERIFY(QMetaObject::invokeMethod(viewer, "openAlbumArtViewer"));

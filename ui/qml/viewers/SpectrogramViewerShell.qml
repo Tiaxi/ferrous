@@ -731,11 +731,15 @@ Item {
                         }
                     }
 
+                    // It ends at the level meter's column, as the corner
+                    // plate keeps clear of it, so the meter, its clip lamps
+                    // and its scale are never under it.
                     Components.ViewerStrip {
                         id: spectrogramStrip
                         objectName: "spectrogramFullscreenStrip"
                         anchors.left: parent.left
                         anchors.right: parent.right
+                        anchors.rightMargin: root.meterWidth
                         anchors.top: parent.top
                         z: 1
                         uiPalette: root.uiPalette

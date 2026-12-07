@@ -1088,9 +1088,11 @@ mod tests {
     }
 
     #[test]
-    fn fullscreen_title_strip_defaults_on_and_roundtrips_both_values() {
+    fn fullscreen_title_strip_defaults_off_and_roundtrips_both_values() {
+        // Off for a new install: the fullscreen viewers show their corner
+        // plate.
         assert!(
-            BridgeSettings::default()
+            !BridgeSettings::default()
                 .display
                 .show_fullscreen_title_strip
         );
@@ -1100,8 +1102,8 @@ mod tests {
             "volume=0.5\nviewer_fullscreen_mode=whole_screen\n",
         );
         assert!(
-            settings.display.show_fullscreen_title_strip,
-            "on in older settings files"
+            !settings.display.show_fullscreen_title_strip,
+            "off in settings files that do not have it"
         );
         for show in [false, true] {
             settings.display.show_fullscreen_title_strip = show;
