@@ -1392,6 +1392,8 @@ private slots:
     void emptyQueueHintWrapsCleanly();
     void nothingSaysFirstRunBeforeTheLibraryLoads();
     void queueHeaderHandlesAreOneTabStopBeforeTheRows();
+    void tabIntoTheQueueSelectsNothing_data();
+    void tabIntoTheQueueSelectsNothing();
     void queueHeaderKeepsItsWholeSummary_data();
     void queueHeaderKeepsItsWholeSummary();
     void focusedColumnHandleShowsAResizeMarkAndSaysItsKeys_data();
@@ -10384,6 +10386,51 @@ void UiMainWindowTest::queueHeaderHandlesAreOneTabStopBeforeTheRows() {
     QTRY_VERIFY(!named(window, "queueHeader_album")->isVisible());
     QTRY_VERIFY(artistHandle->activeFocusOnTab());
     QVERIFY(!albumHandle->activeFocusOnTab() && !lengthHandle->activeFocusOnTab());
+}
+
+void UiMainWindowTest::tabIntoTheQueueSelectsNothing_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// The keyboard coming into the queue, with nothing selected, puts its
+// current row, which a screen reader reads, on the playing track and
+// selects nothing, at any font (a 24 pt capture walk reported the row
+// selected, from a selection an earlier state had left).
+void UiMainWindowTest::tabIntoTheQueueSelectsNothing() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    MainWindowFixture fixture(sized());
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    bridge->setProperty("libraryRoots", QStringList{QStringLiteral("/music")});
+    showTree(fixture.libraryModel, kAllExpanded);
+    setQueue(bridge, sampleQueueRows(3));
+    bridge->setProperty("playingQueueIndex", 1);
+    bridge->setProperty("playbackState", QStringLiteral("Paused"));
+    QTRY_VERIFY(libraryRow(window, QStringLiteral("track")) != nullptr);
+    QQuickItem *library = named(window, "libraryView");
+    QQuickItem *queue = named(window, "playlistView");
+    QObject *controller = window->findChild<QObject *>(QStringLiteral("queueController"));
+    QVERIFY(library && queue && controller);
+    const auto selected = [controller]() {
+        const QVariant indices = controller->property("selectedIndices");
+        return indices.isValid() ? indices.toList().size() : -1;
+    };
+    QCOMPARE(selected(), 0);
+    library->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(library->hasActiveFocus());
+    // The header's handles, then the rows.
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(queue->hasActiveFocus());
+    QTRY_COMPARE(queue->property("currentIndex").toInt(), 1);
+    QCOMPARE(selected(), 0);
+    QQuickItem *row = viewRowAt(queue, 1);
+    QVERIFY(row != nullptr);
+    QVERIFY(!row->property("rowSelected").toBool());
 }
 
 void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest_data() {
