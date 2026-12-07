@@ -308,7 +308,7 @@ ApplicationWindow {
         property int spectrogramDisplayMode: 0
         property int viewerFullscreenMode: 0
         property bool preventDisplaySleepInFullscreen: true
-        property bool showFullscreenTitleStrip: true
+        property bool showFullscreenTitleStrip: false
         property bool stretchShortTracks: true
         property bool logScale: false
         property bool spectrogramFrequencyCap: false
@@ -455,7 +455,7 @@ ApplicationWindow {
                 fftSize: 8192, spectrogramViewMode: 0, spectrogramDisplayMode: 0,
                 viewerFullscreenMode: 0, dbRange: 132, logScale: false, showFps: false,
                 showLevelMeter: false, librarySortMode: 0, systemMediaControlsEnabled: true,
-                preventDisplaySleepInFullscreen: true, showFullscreenTitleStrip: true,
+                preventDisplaySleepInFullscreen: true, showFullscreenTitleStrip: false,
                 stretchShortTracks: true, showSpectrogramCrosshair: false,
                 showSpectrogramScale: false, channelButtonsVisibility: 1,
                 spectrogramZoomEnabled: true, libraryWatchEnabled: true,

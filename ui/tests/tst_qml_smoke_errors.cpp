@@ -369,6 +369,7 @@ void ErrorsSmokeTest::displaySleepFailureShowsInTheFullscreenViewer() {
     const auto settle = [&animations]() { (void)animations.step(1000); };
     ui.bridge->setProperty("playbackState", QStringLiteral("Playing"));
     ui.bridge->setProperty("viewerFullscreenMode", 1);
+    ui.bridge->setProperty("showFullscreenTitleStrip", true);
     QVERIFY(ui.bridge->property("preventDisplaySleepInFullscreen").toBool());
 
     QVERIFY(QMetaObject::invokeMethod(ui.viewer, "openSpectrogramViewer"));

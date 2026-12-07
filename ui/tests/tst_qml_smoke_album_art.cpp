@@ -671,6 +671,9 @@ struct AlbumArtWindow {
         controlsAutoHide = window->findChild<QObject *>(QStringLiteral("albumArtFullscreenControlsAutoHide"));
         if (bridge != nullptr) {
             setPlayingTrack(bridge);
+            // The checks over the whole screen are of the title strip, off
+            // for a new install.
+            bridge->setProperty("showFullscreenTitleStrip", true);
         }
         // The viewer's controls stay shown while the checks look at them.
         // Its auto-hide's timer runs on the animations' time, a frame at
@@ -4347,6 +4350,7 @@ void AlbumArtSmokeTest::itunesPreviewAppliesOrGoesBackToTheResults() {
     // made after the popup viewer was used does not take the focus.
     for (const int fullscreenMode : {1, 0}) {
         bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+        bridge->setProperty("showFullscreenTitleStrip", true);
         for (const bool viewerOpenBefore : {false, true}) {
             const QString where = QStringLiteral("fullscreen %1, viewer open before %2")
                                       .arg(fullscreenMode).arg(viewerOpenBefore);
@@ -4647,6 +4651,7 @@ void AlbumArtSmokeTest::itunesPreviewButtonsTakeSpaceFromThePlaybackShortcut() {
     for (const int fullscreenMode : {1, 0}) {
         const QByteArray at = QByteArray("fullscreen ") + QByteArray::number(fullscreenMode);
         bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+        bridge->setProperty("showFullscreenTitleStrip", true);
         const auto viewerHost = [&]() -> QQuickWindow * {
             return fullscreenMode == 0
                 ? window : viewerWindowNamed(ui.engine, QStringLiteral("albumArtFullscreenWindow"));

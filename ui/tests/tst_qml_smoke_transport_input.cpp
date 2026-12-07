@@ -1018,6 +1018,7 @@ void TransportInputSmokeTest::visualizationModeSwitchStaysClearOfTheCornerOverla
     QTRY_VERIFY(!popup->property("visible").toBool());
 
     bridge->setProperty("viewerFullscreenMode", 1);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
     QTRY_VERIFY(spectrogramSurface->window() != nullptr && spectrogramSurface->window() != window);
     QQuickWindow *fullscreen = spectrogramSurface->window();
@@ -1884,6 +1885,7 @@ void TransportInputSmokeTest::viewersShowTheTrackInATitleStripOverTheWholeScreen
     setPlayingTrack(bridge);
     bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(coverPath).toString());
     bridge->setProperty("viewerFullscreenMode", 1);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     const QString mainTitle = QStringLiteral("Morning Tide Field — Ferrous");
     QTRY_COMPARE(window->title(), mainTitle);
 
@@ -2069,6 +2071,7 @@ void TransportInputSmokeTest::viewerStripHoldsItsTextAtALargeFont() {
     setPlayingTrack(bridge);
     bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(coverPath).toString());
     bridge->setProperty("viewerFullscreenMode", 1);
+    bridge->setProperty("showFullscreenTitleStrip", true);
 
     struct Viewer {
         const char *open;
@@ -2244,6 +2247,7 @@ void TransportInputSmokeTest::fullscreenViewersGiveTheViewTheWholeScreen() {
     bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(coverPath).toString());
     bridge->setProperty("channelButtonsVisibility", 2);
     bridge->setProperty("viewerFullscreenMode", 1);
+    bridge->setProperty("showFullscreenTitleStrip", true);
 
     struct Viewer {
         const char *open;
@@ -2447,6 +2451,7 @@ void TransportInputSmokeTest::fullscreenVisualizationKeepsItsControlsBelowTheStr
     // strip, so the plot's corner has nothing to keep clear of. They keep
     // the viewers' 8 px inset, in line with the strip's buttons.
     bridge->setProperty("viewerFullscreenMode", 1);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
     QQuickWindow *fullscreen = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
     QVERIFY(fullscreen != nullptr);
@@ -2567,6 +2572,7 @@ void TransportInputSmokeTest::fullscreenStripHidesWhatTheViewDrawsUnderIt() {
     QVERIFY(bridge != nullptr && viewer != nullptr && palette != nullptr);
     setPlayingTrack(bridge);
     bridge->setProperty("viewerFullscreenMode", 1);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     for (const int mode : {0, 1}) {
         const QByteArray where = mode == 0 ? "spectrogram" : "waveform";
         viewer->setProperty("visualizationMode", mode);
@@ -2653,6 +2659,7 @@ void TransportInputSmokeTest::viewerModeSwitchStaysWhileThePointerIsOnTheViewers
     for (const int fullscreenMode : {0, 1}) {
         const QByteArray where = fullscreenMode == 1 ? "over the whole screen" : "in the window";
         bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+        bridge->setProperty("showFullscreenTitleStrip", true);
         QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
         QTRY_VERIFY(viewer->property("spectrogramViewerOpen").toBool());
         QQuickWindow *host = window;
@@ -2758,6 +2765,7 @@ void TransportInputSmokeTest::viewerZoomShowsAReadoutAndAResetButton() {
     QVERIFY(readout != nullptr && reset != nullptr && zoomPlate != nullptr && modeSwitch != nullptr);
     for (const int fullscreenMode : {1, 0}) {
         bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+        bridge->setProperty("showFullscreenTitleStrip", true);
         QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
         QTRY_VERIFY(viewer->property("spectrogramViewerOpen").toBool());
         QQuickWindow *host = window;
@@ -3474,6 +3482,7 @@ void TransportInputSmokeTest::resetZoomResetsOnlyTheShownPlotsZoom() {
 
     // The viewer over the whole screen.
     bridge->setProperty("viewerFullscreenMode", 1);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
     QTRY_VERIFY(spectrogramSurface->window() != nullptr && spectrogramSurface->window() != window);
     QQuickWindow *fullscreen = spectrogramSurface->window();
@@ -3555,6 +3564,7 @@ void TransportInputSmokeTest::viewerControlsComeBackForTheKeyboard() {
     QVERIFY(bridge != nullptr && viewer != nullptr && autoHide != nullptr);
     setPlayingTrack(bridge);
     bridge->setProperty("viewerFullscreenMode", 1);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
     QQuickWindow *fullscreen = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
     QVERIFY(fullscreen != nullptr);
@@ -3676,6 +3686,7 @@ void TransportInputSmokeTest::viewerKeysWorkFromEveryControl() {
 
     for (const int fullscreenMode : {1, 0}) {
         bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+        bridge->setProperty("showFullscreenTitleStrip", true);
         for (const Shown shown : {Shown::Visualization, Shown::Art, Shown::Comparison}) {
             const QString where = QStringLiteral("fullscreen %1, viewer %2")
                                       .arg(fullscreenMode).arg(int(shown));
@@ -3792,6 +3803,7 @@ void TransportInputSmokeTest::viewerControlsStayWhileOneHasFocus() {
 
     for (const int fullscreenMode : {1, 0}) {
         bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+        bridge->setProperty("showFullscreenTitleStrip", true);
         QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
         QTRY_VERIFY(viewer->property("spectrogramViewerOpen").toBool());
         QQuickWindow *host = fullscreenMode == 1
@@ -3879,6 +3891,7 @@ void TransportInputSmokeTest::viewerModeGlyphsKeepTheirInkAsTheFontGrows() {
     setPlayingTrack(bridge);
     autoHide->setProperty("hideDelay", 600000);
     bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
     QQuickWindow *host = window;
     QString modeName = QStringLiteral("spectrogramPopupModeButton");
@@ -3935,6 +3948,7 @@ void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard() {
     setPlayingTrack(bridge);
     autoHide->setProperty("hideDelay", 600000);
     bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
     QQuickWindow *host = window;
     QString modeName = QStringLiteral("spectrogramPopupModeButton");
@@ -4087,6 +4101,7 @@ void TransportInputSmokeTest::viewerModeSwitchIsTheMainPanesSwitch() {
     }
 
     bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
     QQuickWindow *host = window;
     QString modeName = QStringLiteral("spectrogramPopupModeButton");
@@ -4394,6 +4409,7 @@ void TransportInputSmokeTest::fullscreenVisualizationStripHoldsTheModeSwitch() {
     setPlayingTrack(bridge);
     autoHide->setProperty("hideDelay", 600000);
     bridge->setProperty("viewerFullscreenMode", 1);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
     QQuickWindow *fullscreen = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
     QVERIFY(fullscreen != nullptr);
@@ -4545,8 +4561,8 @@ void TransportInputSmokeTest::fullscreenViewersCanKeepTheirTitleStripHidden() {
     setPlayingTrack(bridge);
     bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(coverPath).toString());
     bridge->setProperty("viewerFullscreenMode", 1);
-    QVERIFY(bridge->property("showFullscreenTitleStrip").toBool());
-    QVERIFY(bridge->setProperty("showFullscreenTitleStrip", false));
+    // Off for a new install: the viewers show their corner plate.
+    QVERIFY(!bridge->property("showFullscreenTitleStrip").toBool());
 
     // The visualization: the pointer brings the controls back, without the
     // strip, and the mode switch sits on a plate at the top edge, which
@@ -4671,7 +4687,8 @@ void TransportInputSmokeTest::albumArtWholeScreenKeepsItsControlsWithoutTheStrip
     setPlayingTrack(bridge);
     bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(coverPath).toString());
     bridge->setProperty("viewerFullscreenMode", 1);
-    QVERIFY(bridge->setProperty("showFullscreenTitleStrip", false));
+    // Off for a new install.
+    QVERIFY(!bridge->property("showFullscreenTitleStrip").toBool());
     autoHide->setProperty("hideDelay", 600000);
 
     QVERIFY(QMetaObject::invokeMethod(viewer, "openAlbumArtViewer"));
@@ -7841,6 +7858,7 @@ void TransportInputSmokeTest::viewerKeysWorkAfterAPressOnItsPlot() {
     for (const int fullscreenMode : {1, 0}) {
         const QByteArray where = QByteArray("fullscreen ") + QByteArray::number(fullscreenMode);
         bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+        bridge->setProperty("showFullscreenTitleStrip", true);
         QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
         QTRY_VERIFY(viewer->property("spectrogramViewerOpen").toBool());
         QQuickWindow *host = fullscreenMode == 1
@@ -7998,6 +8016,7 @@ void TransportInputSmokeTest::viewerResetIsTheSameGlyphWindowedAndInTheStrip() {
         for (const int fullscreenMode : {0, 1}) {
             const QString where = QStringLiteral("album art %1, fullscreen %2").arg(albumArt).arg(fullscreenMode);
             bridge->setProperty("viewerFullscreenMode", fullscreenMode);
+            bridge->setProperty("showFullscreenTitleStrip", true);
             QVERIFY(QMetaObject::invokeMethod(viewer, albumArt ? "openAlbumArtViewer" : "openSpectrogramViewer"));
             QQuickItem *view = albumArt ? art : spectrogram;
             QQuickWindow *host = window;
@@ -8517,6 +8536,7 @@ void TransportInputSmokeTest::viewerToolTipsClearTheirChrome() {
     auto *spectrogram = window->findChild<QQuickItem *>(QStringLiteral("mainSpectrogramSurface"));
     QVERIFY(bridge && viewer && spectrogram);
     setPlayingTrack(bridge);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     for (const bool wholeScreen : {false, true}) {
         bridge->setProperty("viewerFullscreenMode", wholeScreen ? 1 : 0);
         QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
@@ -8647,6 +8667,7 @@ void TransportInputSmokeTest::viewerStripButtonsFollowItsType() {
 
     // Over the whole screen, zoomed, so the readout and Reset show.
     bridge->setProperty("viewerFullscreenMode", 1);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     for (const bool albumArt : {false, true}) {
         QQuickItem *view = albumArt ? art : spectrogram;
         QVERIFY(QMetaObject::invokeMethod(viewer, albumArt ? "openAlbumArtViewer" : "openSpectrogramViewer"));
@@ -8750,6 +8771,7 @@ void TransportInputSmokeTest::viewerStripIsOnOneTypeScale() {
     bridge->setProperty("currentTrackAlbum", QString());
     bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(coverPath).toString());
     bridge->setProperty("viewerFullscreenMode", 1);
+    bridge->setProperty("showFullscreenTitleStrip", true);
     for (const bool albumArt : {false, true}) {
         QQuickItem *view = albumArt ? art : spectrogram;
         QVERIFY(QMetaObject::invokeMethod(viewer, albumArt ? "openAlbumArtViewer" : "openSpectrogramViewer"));

@@ -2496,7 +2496,8 @@ void BridgeClientTest::scrobbleProgressSettingIsSentAndDecodedAsTheBackendHasIt(
 
 void BridgeClientTest::fullscreenTitleStripSettingIsSentAndDecodedAsTheBackendHasIt() {
     // The settings section ends with it, after the scrobble progress
-    // indicator's setting; older backends end it before, and the strip shows.
+    // indicator's setting; older backends end it before, and the strip is
+    // off, as for a new install.
     for (const bool show : {false, true}) {
         QByteArray payload = settingsSectionPayload({300, 190, 0}, 12);
         payload.append('\0');
@@ -2522,7 +2523,7 @@ void BridgeClientTest::fullscreenTitleStripSettingIsSentAndDecodedAsTheBackendHa
     QString error;
     QVERIFY(BinaryBridgeCodec::decodeSnapshotPacket(
         packetWithSection(BinaryBridgeCodec::SectionSettings, older), &decoded, &error));
-    QVERIFY(decoded.settings.showFullscreenTitleStrip);
+    QVERIFY(!decoded.settings.showFullscreenTitleStrip);
     QVERIFY(!decoded.settings.lastFmShowScrobbleProgress);
 
     BridgeClient client;
@@ -2532,21 +2533,23 @@ void BridgeClientTest::fullscreenTitleStripSettingIsSentAndDecodedAsTheBackendHa
         sent.push_back(payload);
         return true;
     };
-    QVERIFY(client.showFullscreenTitleStrip());
-    client.setShowFullscreenTitleStrip(false);
+    // Off until the backend says otherwise, as for a new install.
     QVERIFY(!client.showFullscreenTitleStrip());
+    QVERIFY(!client.settingDefaults().value(QStringLiteral("showFullscreenTitleStrip")).toBool());
+    client.setShowFullscreenTitleStrip(true);
+    QVERIFY(client.showFullscreenTitleStrip());
     QCOMPARE(sent.size(), 1);
     QCOMPARE(sent[0].size(), BinaryBridgeCodec::kCommandHeaderBytes + 1);
     QCOMPARE(qFromLittleEndian<quint16>(sent[0].constData()), quint16(76));
     QCOMPARE(quint16(BinaryBridgeCodec::CmdSetShowFullscreenTitleStrip), quint16(76));
-    QCOMPARE(sent[0].at(BinaryBridgeCodec::kCommandHeaderBytes), char(0));
+    QCOMPARE(sent[0].at(BinaryBridgeCodec::kCommandHeaderBytes), char(1));
 
     // The backend's value wins.
     BinaryBridgeCodec::DecodedSnapshot snapshot;
     snapshot.settings.present = true;
-    snapshot.settings.showFullscreenTitleStrip = true;
+    snapshot.settings.showFullscreenTitleStrip = false;
     QVERIFY(client.processBinarySnapshot(snapshot));
-    QVERIFY(client.showFullscreenTitleStrip());
+    QVERIFY(!client.showFullscreenTitleStrip());
 }
 
 void BridgeClientTest::stretchShortTracksSettingIsSentAndDecodedAsTheBackendHasIt() {
@@ -12408,7 +12411,7 @@ void BridgeClientTest::testChannelButtonsVisibilityDecoding()
     QCOMPARE(decoded.settings.preventDisplaySleepInFullscreen, true);
     // Without the field, the default the Rust settings have.
     QCOMPARE(decoded.settings.showLevelMeter, false);
-    QCOMPARE(decoded.settings.showFullscreenTitleStrip, true);
+    QCOMPARE(decoded.settings.showFullscreenTitleStrip, false);
     QCOMPARE(decoded.settings.stretchShortTracks, true);
 }
 

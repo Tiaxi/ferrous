@@ -710,7 +710,7 @@ bool decodeSettingsSection(const QByteArray &payload, DecodedSettings *out) {
     if (!reader.atEnd() && !reader.readU8(&lastFmShowScrobbleProgress)) {
         return false;
     }
-    quint8 showFullscreenTitleStrip = 1;
+    quint8 showFullscreenTitleStrip = 0;
     if (!reader.atEnd() && !reader.readU8(&showFullscreenTitleStrip)) {
         return false;
     }

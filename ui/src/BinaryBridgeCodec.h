@@ -576,7 +576,7 @@ struct DecodedSettings {
     bool libraryWatchEnabled{true};
     bool spectrogramFrequencyCap{false};
     bool lastFmShowScrobbleProgress{true};
-    bool showFullscreenTitleStrip{true};
+    bool showFullscreenTitleStrip{false};
     bool stretchShortTracks{true};
     // Whether the section ended with the queue's column widths, which
     // older backends do not send, and the generation of the latest widths

@@ -820,7 +820,10 @@ impl Default for BridgeSettings {
                 // `config::parse_settings_text`.
                 show_level_meter: false,
                 prevent_display_sleep_in_fullscreen: true,
-                show_fullscreen_title_strip: true,
+                // Off for a new install: the corner plate keeps the
+                // viewer's controls clear of the plot's top edge. A settings
+                // file that has it keeps its value.
+                show_fullscreen_title_strip: false,
                 show_spectrogram_crosshair: false,
                 show_spectrogram_scale: false,
                 channel_buttons_visibility: 1,
@@ -4549,8 +4552,8 @@ mod tests {
         let _guard = test_guard();
         let mut runtime = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
         let (event_tx, _event_rx) = bounded::<BridgeEvent>(32);
-        assert!(runtime.state.settings.display.show_fullscreen_title_strip);
-        for show in [false, true] {
+        assert!(!runtime.state.settings.display.show_fullscreen_title_strip);
+        for show in [true, false] {
             runtime.flags.settings_dirty = false;
             runtime.handle_command(
                 BridgeCommand::Settings(BridgeSettingsCommand::SetShowFullscreenTitleStrip(show)),
