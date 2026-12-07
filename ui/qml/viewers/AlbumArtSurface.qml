@@ -338,15 +338,25 @@ Item {
     readonly property real infoReserve: Math.round(root.infoReveal * (infoColumn.width + 1))
     // The details' width once shown, without their seam.
     readonly property real infoWidth: infoColumn.width
-    // The space the art fits in, across: the whole view, or while the
-    // details show the space left of their seam less 16 px on each side,
-    // during a preview 24 px, so the art never touches their seam (with no
-    // gutter, a wide window's art met it). The gutter eases with the
-    // details' reveal, as their reserve does.
-    readonly property real artMargin: (root.shownPreviewActive ? 24 : 16) * root.infoReveal
+    // In a window, the art sits in a 16 px frame on every side, with the
+    // details or without them (it met the view's top and bottom in a wide
+    // window, and sat in a frame in a narrow one); over the whole screen it
+    // fills it, edge to edge.
+    readonly property real artFrame: root.fullscreen ? 0 : 16
+    // The space the art fits in, across: the view less the frame, or while
+    // the details show the space left of their seam less 16 px on each
+    // side, during a preview 24 px, so the art never touches their seam
+    // (with no gutter, a wide window's art met it). The gutter eases with
+    // the details' reveal, as their reserve does; down the view, the frame
+    // stays, so the reveal moves the art only across.
+    readonly property real artMargin: Math.max(root.artFrame,
+        (root.shownPreviewActive ? 24 : 16) * root.infoReveal)
     readonly property real fitLeft: root.artMargin
     readonly property real fitWidth: Math.max(1, albumArtViewport.width - root.infoReserve - 2 * root.artMargin)
     readonly property real fitCenterX: root.fitLeft + root.fitWidth / 2
+    readonly property real fitTop: root.artFrame
+    readonly property real fitHeight: Math.max(1, albumArtViewport.height - 2 * root.artFrame)
+    onFitHeightChanged: root.clampPan()
     onFitWidthChanged: root.clampPan()
 
     // A button of the preview's: the style's own, as a dialog's
@@ -501,7 +511,7 @@ Item {
         const scaledW = albumArtTransform.width * root.zoom
         const scaledH = albumArtTransform.height * root.zoom
         const limitX = Math.max(0, (scaledW - root.fitWidth) / 2)
-        const limitY = Math.max(0, (scaledH - albumArtViewport.height) / 2)
+        const limitY = Math.max(0, (scaledH - root.fitHeight) / 2)
         root.panX = Math.max(-limitX, Math.min(limitX, root.panX))
         root.panY = Math.max(-limitY, Math.min(limitY, root.panY))
     }
@@ -513,7 +523,7 @@ Item {
     // shows the image point `(pivot - pan) / zoom` from the image's centre.
     function zoomAbout(x, y, nextZoom) {
         const pivotX = x - root.fitCenterX
-        const pivotY = y - albumArtViewport.height / 2
+        const pivotY = y - (root.fitTop + root.fitHeight / 2)
         const ratio = nextZoom / root.zoom
         root.zoom = nextZoom
         root.panX = pivotX - (pivotX - root.panX) * ratio
@@ -522,6 +532,12 @@ Item {
     }
 
     function isPointOnImage(item, x, y) {
+        // Not where the frame hides a zoomed art.
+        const inFrame = albumArtFrame.mapFromItem(item, x, y)
+        if (inFrame.x < 0 || inFrame.y < 0
+                || inFrame.x >= albumArtFrame.width || inFrame.y >= albumArtFrame.height) {
+            return false
+        }
         const p = albumArtImageFull.mapFromItem(item, x, y)
         const xOff = (albumArtImageFull.width - albumArtImageFull.paintedWidth) / 2
         const yOff = (albumArtImageFull.height - albumArtImageFull.paintedHeight) / 2
@@ -588,39 +604,52 @@ Item {
         onWidthChanged: root.applyInitialView()
         onHeightChanged: root.applyInitialView()
 
+        // The space the art fits in, which a zoomed art is cut to, so it
+        // never paints into the window's 16 px frame or the gutter beside
+        // the details' seam, where the pan stops it.
         Item {
-            id: albumArtTransform
-            // The art's shape: its decoded size's, or the view's until it
-            // has loaded. The decode request is a size to fit in, not the
-            // art's size, so it says nothing of its shape.
-            readonly property real aspect: albumArtImageFull.implicitWidth > 0
-                    && albumArtImageFull.implicitHeight > 0
-                ? albumArtImageFull.implicitWidth / albumArtImageFull.implicitHeight
-                : Math.max(1, root.fitWidth) / Math.max(1, albumArtViewport.height)
+            id: albumArtFrame
+            objectName: "albumArtFrame"
+            x: root.fitLeft
+            y: root.fitTop
+            width: root.fitWidth
+            height: root.fitHeight
+            clip: true
 
-            // Fitted to its space at zoom 1, enlarged if it is smaller.
-            width: Math.max(1, Math.min(root.fitWidth, albumArtViewport.height * aspect))
-            height: Math.max(1, width / aspect)
-            x: root.fitLeft + (root.fitWidth - width) / 2 + root.panX
-            y: (albumArtViewport.height - height) / 2 + root.panY
-            scale: root.zoom
-            transformOrigin: Item.Center
+            Item {
+                id: albumArtTransform
+                // The art's shape: its decoded size's, or the view's until it
+                // has loaded. The decode request is a size to fit in, not the
+                // art's size, so it says nothing of its shape.
+                readonly property real aspect: albumArtImageFull.implicitWidth > 0
+                        && albumArtImageFull.implicitHeight > 0
+                    ? albumArtImageFull.implicitWidth / albumArtImageFull.implicitHeight
+                    : Math.max(1, root.fitWidth) / root.fitHeight
 
-            // Shares its decoded image with albumArtViewerPreloadImage in
-            // Main.qml, which must keep the same image options.
-            Image {
-                id: albumArtImageFull
-                objectName: "albumArtImage"
-                anchors.fill: parent
-                source: root.viewerSource
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-                asynchronous: true
-                cache: true
-                retainWhileLoading: true
-                sourceSize.width: root.viewerDecodeWidth
-                sourceSize.height: root.viewerDecodeHeight
-                onStatusChanged: root.applyInitialView()
+                // Fitted to its space at zoom 1, enlarged if it is smaller.
+                width: Math.max(1, Math.min(root.fitWidth, root.fitHeight * aspect))
+                height: Math.max(1, width / aspect)
+                x: (root.fitWidth - width) / 2 + root.panX
+                y: (root.fitHeight - height) / 2 + root.panY
+                scale: root.zoom
+                transformOrigin: Item.Center
+
+                // Shares its decoded image with albumArtViewerPreloadImage in
+                // Main.qml, which must keep the same image options.
+                Image {
+                    id: albumArtImageFull
+                    objectName: "albumArtImage"
+                    anchors.fill: parent
+                    source: root.viewerSource
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    asynchronous: true
+                    cache: true
+                    retainWhileLoading: true
+                    sourceSize.width: root.viewerDecodeWidth
+                    sourceSize.height: root.viewerDecodeHeight
+                    onStatusChanged: root.applyInitialView()
+                }
             }
         }
 
@@ -804,14 +833,15 @@ Item {
         // count under its rounded size.
         readonly property real leastContentWidth: Math.ceil(Math.max(infoRows.narrowestRow,
             folderPathLabel.longestName)) + 2 * root.infoPadding
-        // What a square art at the view's full height leaves beside it, with
-        // its 16 px gutters and the seam: the details take no more of the
+        // What a square art at the view's full height, inside the window's
+        // frame, leaves beside it, with its 16 px gutters and the seam: the details take no more of the
         // art's room than they must hold whole (at 24 pt, they kept the file
         // size's exact count on its line, and the art was some 120 px
         // smaller over the whole screen and 70 px in a window). From the
         // view alone, not the art's shape, which is known only once it has
         // loaded, so the column never moves as it does.
-        readonly property real besideArt: Math.max(0, Math.floor(root.width - root.height - 2 * 16 - 1))
+        readonly property real besideArt: Math.max(0,
+            Math.floor(root.width - (root.height - 2 * root.artFrame) - 2 * 16 - 1))
         visible: root.infoBackingLevel > 0
         // At the view's right edge, where it rests, while it fades in or
         // out.

@@ -207,8 +207,8 @@ void AlbumArtSmokeTest::albumArtZoomFollowsTheWheelDelta() {
 
 void AlbumArtSmokeTest::albumArtZoomKeepsTheImagePointUnderThePointer_data() {
     QTest::addColumn<int>("viewportWidth");
-    // The square cover fills a square viewer, so zooming at any point on it
-    // keeps that point under the pointer.
+    // The square cover fills a square viewer's framed space, so zooming at
+    // any point on it keeps that point under the pointer.
     QTest::newRow("cover fills the viewer") << 400;
     // In a wider viewer the cover leaves bands at its sides, and the pan
     // limits stop it short of keeping points near its sides in place.
@@ -251,10 +251,13 @@ void AlbumArtSmokeTest::albumArtZoomKeepsTheImagePointUnderThePointer() {
     // The image fills the item that is panned and zoomed, inside the viewport.
     QQuickItem *transform = image->parentItem();
     QVERIFY(transform != nullptr);
-    QQuickItem *viewport = transform->parentItem();
-    QVERIFY(viewport != nullptr);
+    QQuickItem *viewport = itemNamed(surface, QStringLiteral("albumArtViewport"));
+    QVERIFY(viewport != nullptr && viewport->isAncestorOf(transform));
     QCOMPARE(viewport->size(), QSizeF(viewportWidth, 400));
-    QCOMPARE(transform->size(), QSizeF(400, 400));
+    // In a window, the art fits inside a 16 px frame on every side.
+    const qreal frame = surface->property("artFrame").toReal();
+    QCOMPARE(frame, 16.0);
+    QCOMPARE(transform->size(), QSizeF(400 - 2 * frame, 400 - 2 * frame));
 
     const auto zoom = [surface]() { return surface->property("zoom").toDouble(); };
     const auto pan = [surface]() {
@@ -318,8 +321,11 @@ void AlbumArtSmokeTest::albumArtZoomKeepsTheImagePointUnderThePointer() {
     const auto verifyZoom = [&](QPointF pointer, QPointF imagePoint, QPointF panBefore) -> QString {
         const QPointF shown = image->mapToItem(viewport, imagePoint);
         const QPointF panNow = pan();
-        const double limitX = std::max(0.0, (transform->width() * zoom() - viewport->width()) / 2);
-        const double limitY = std::max(0.0, (transform->height() * zoom() - viewport->height()) / 2);
+        // The pan keeps the zoomed art over its framed space.
+        const double limitX =
+            std::max(0.0, (transform->width() * zoom() - surface->property("fitWidth").toReal()) / 2);
+        const double limitY =
+            std::max(0.0, (transform->height() * zoom() - surface->property("fitHeight").toReal()) / 2);
         QString failure = verifyAxis('x', pointer.x(), shown.x(), panNow.x(), panBefore.x(), limitX);
         if (failure.isEmpty()) {
             failure = verifyAxis('y', pointer.y(), shown.y(), panNow.y(), panBefore.y(), limitY);
@@ -369,6 +375,34 @@ void AlbumArtSmokeTest::albumArtZoomKeepsTheImagePointUnderThePointer() {
         QVERIFY2(verifyFitted().isEmpty(), qPrintable(verifyFitted()));
     }
     QCOMPARE(root->property("closeCount").toInt(), 0);
+
+    // Zoomed, the art is cut to its frame: the window's 16 px around it
+    // stays the floor's (it painted into it, and moved off one side at a
+    // pan limit), and a click there is off the art, which closes the
+    // viewer, as a click beside the fitted art does.
+    {
+        const QPoint centre = viewport->mapToItem(window->contentItem(), viewportCenter).toPoint();
+        QTest::mouseMove(window, centre);
+        QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, centre);
+        QCOMPARE(zoom(), 2.0);
+        const QImage drawn = window->grabWindow().convertToFormat(QImage::Format_RGB32);
+        const qreal dpr = drawn.devicePixelRatio();
+        const auto drawnAt = [&](QPointF inViewport) {
+            const QPointF at = viewport->mapToScene(inViewport) * dpr;
+            return QColor(drawn.pixel(int(at.x()), int(at.y())));
+        };
+        const qreal middleY = viewport->height() / 2;
+        const qreal middleX = viewport->width() / 2;
+        for (const QPointF inFrame : {QPointF(middleX, frame / 2), QPointF(middleX, viewport->height() - frame / 2)}) {
+            QVERIFY2(drawnAt(inFrame) != QColor(Qt::darkCyan),
+                     qPrintable(QStringLiteral("the frame at %1,%2 is the art's").arg(inFrame.x()).arg(inFrame.y())));
+        }
+        QCOMPARE(drawnAt(QPointF(middleX, frame + 4)), QColor(Qt::darkCyan));
+        QCOMPARE(drawnAt(QPointF(middleX, middleY)), QColor(Qt::darkCyan));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          viewport->mapToItem(window->contentItem(), QPointF(middleX, frame / 2)).toPoint());
+        QTRY_COMPARE(root->property("closeCount").toInt(), 1);
+    }
 
     QVERIFY(keptAxes > 0);
     if (viewportWidth == 400) {
@@ -469,10 +503,10 @@ Window {
         QSizeF painted;
         QPointF paintedCenter;
     };
-    // The viewer fits the cover to its 1200x600 area, centred; the tile to
-    // its 320x320 square.
+    // The viewer fits the cover to its 1200x600 area inside the window's
+    // 16 px frame, centred; the tile to its 320x320 square.
     const QList<Expected> views{
-        {"surface", QSizeF(900, 600), QPointF(600, 300)},
+        {"surface", QSizeF(852, 568), QPointF(600, 300)},
         {"tile", QSizeF(320, 320.0 * 2 / 3), QPointF(160, 160)},
     };
     for (const Expected &expected : views) {
@@ -1277,13 +1311,14 @@ void AlbumArtSmokeTest::albumArtDetailsLieOverTheArt() {
     QCOMPARE(sceneRectOf(backing), sceneRectOf(column));
     QCOMPARE(colorOf(backing, "color"), colorOf(plot, "plotStrip"));
     QCOMPARE(qAlpha(colorOf(backing, "color")), 255);
-    // The square art fits the view's height, centred in what the details
-    // leave of the view, left of their seam (it was centred in the whole
-    // view), however the decode request is shaped.
+    // The square art fits the view's height inside the window's 16 px
+    // frame, centred in what the details leave of the view, left of their
+    // seam (it was centred in the whole view), however the decode request
+    // is shaped.
     QQuickItem *image = itemNamed(surface, QStringLiteral("albumArtImage"));
     QVERIFY(image != nullptr);
     const auto paintedArt = [image]() { return paintedRectOf(image); };
-    QTRY_COMPARE(paintedArt().size(), QSizeF(viewRect.height(), viewRect.height()));
+    QTRY_COMPARE(paintedArt().size(), QSizeF(viewRect.height() - 32, viewRect.height() - 32));
     QCOMPARE(paintedArt().center(), QPointF(sceneRectOf(seam).left() / 2, viewRect.center().y()));
     const QRectF art = paintedArt();
     const QImage shown = window->grabWindow().convertToFormat(QImage::Format_RGB32);
@@ -1557,8 +1592,9 @@ void AlbumArtSmokeTest::albumArtDetailsLieOverTheArt() {
     QTRY_VERIFY(!column->isVisible());
     QVERIFY(!seam->isVisible());
     QCOMPARE(sceneRectOf(viewport), viewRect);
-    // The art glides back on after the details have faded out.
-    QTRY_COMPARE(paintedArt(), QRectF(QPointF(viewRect.center().x() - art.width() / 2, 0), art.size()));
+    // The art glides back on after the details have faded out, in the
+    // window's frame still: only across.
+    QTRY_COMPARE(paintedArt(), QRectF(QPointF(viewRect.center().x() - art.width() / 2, 16), art.size()));
     QTRY_COMPARE(window->grabWindow().convertToFormat(QImage::Format_RGB32).pixel(
                      int(columnAtTheEdge(false).left() + 40), int(art.bottom() - 10)),
                  QColor(Qt::darkCyan).rgb());
@@ -1594,11 +1630,12 @@ void AlbumArtSmokeTest::albumArtDetailsLabelsStayWholeWithLargerFonts() {
         QVERIFY2(column != nullptr, at.constData());
         // About 40 characters, 279 px and its seam at the default font, up
         // to two fifths of the view, and no wider than a square art at the
-        // view's height leaves unless the details need it to hold whole
-        // (see albumArtDetailsLeaveTheArtItsRoomAtLargeFonts).
+        // view's height, inside the window's 16 px frame, leaves unless the
+        // details need it to hold whole (see
+        // albumArtDetailsLeaveTheArtItsRoomAtLargeFonts).
         const qreal fortyCharacters = std::ceil(
             QFontMetricsF(qvariant_cast<QFont>(palette->property("baseFont"))).averageCharWidth() * 40) - 1;
-        const qreal besideArt = std::floor(window->width() - window->height() - 2 * 16 - 1);
+        const qreal besideArt = std::floor(window->width() - (window->height() - 2 * 16) - 2 * 16 - 1);
         QTRY_VERIFY2(column->property("leastContentWidth").toReal() > 0, at.constData());
         const qreal columnWidth = qMax(279.0, qMin(std::floor(window->width() * 0.4),
             qMin(fortyCharacters, qMax(column->property("leastContentWidth").toReal(), besideArt))));
@@ -1734,8 +1771,10 @@ void AlbumArtSmokeTest::albumArtKeepsAGutterBesideTheDetails_data() {
 
 // While the details show, the art keeps 16 px clear of their seam and of
 // the view's left edge, centred in what is left (in a window as wide as it
-// was tall, the art met the seam); the gutter eases with the details'
-// reveal. Without them, the art fits the whole view.
+// was tall, the art met the seam). In a window, it sits in that 16 px frame
+// on every side, with the details or without them (a wide window's art met
+// the view's top and bottom, a narrow one's sat in a frame), and the
+// details' reveal moves it only across.
 void AlbumArtSmokeTest::albumArtKeepsAGutterBesideTheDetails() {
     QFETCH(QSize, size);
     const DetailsSurface ui(size);
@@ -1756,7 +1795,7 @@ void AlbumArtSmokeTest::albumArtKeepsAGutterBesideTheDetails() {
     // on each side, and centred there.
     QTRY_VERIFY(seam->isVisible() && sceneRectOf(seam).left() > 0);
     const qreal seamLeft = sceneRectOf(seam).left();
-    const qreal room = std::min(seamLeft - 32, qreal(size.height()));
+    const qreal room = std::min(seamLeft - 32, qreal(size.height() - 32));
     const auto describe = [&]() {
         const QRectF art = paintedArt();
         return QStringLiteral("art %1..%2, seam at %3").arg(art.left()).arg(art.right()).arg(seamLeft);
@@ -1765,32 +1804,99 @@ void AlbumArtSmokeTest::albumArtKeepsAGutterBesideTheDetails() {
     QVERIFY2(paintedArt().left() >= 16 - 0.5, qPrintable(describe()));
     QVERIFY2(paintedArt().right() <= seamLeft - 16 + 0.5, qPrintable(describe()));
     QVERIFY2(qAbs(paintedArt().center().x() - seamLeft / 2) <= 1.0, qPrintable(describe()));
+    // 16 px clear of the view's top and bottom too, centred down it.
+    QVERIFY2(paintedArt().top() >= 16 - 0.5 && paintedArt().bottom() <= size.height() - 16 + 0.5,
+             qPrintable(QStringLiteral("art %1..%2 down a view of %3")
+                            .arg(paintedArt().top()).arg(paintedArt().bottom()).arg(size.height())));
+    QVERIFY2(qAbs(paintedArt().center().y() - size.height() / 2.0) <= 1.0, qPrintable(describe()));
     QCOMPARE(surface->property("artMargin").toReal(), 16.0);
+    // Zoomed, the art stays inside that space: the gutters beside it and
+    // the frame over and under it are as they were (zoomed in place, it
+    // painted into them, and a click there hit the art).
+    {
+        // In each, and on the first pixel past the space's right and bottom
+        // edges.
+        const QList<QPointF> gutters{QPointF(8, size.height() / 2.0), QPointF(seamLeft - 8, size.height() / 2.0),
+                                     QPointF(seamLeft / 2, 8), QPointF(seamLeft / 2, size.height() - 8),
+                                     QPointF(seamLeft - 16, size.height() / 2.0),
+                                     QPointF(seamLeft / 2, size.height() - 16)};
+        const auto drawnAt = [](const QImage &drawn, QPointF at) {
+            const QPointF pixel = at * drawn.devicePixelRatio();
+            return drawn.pixel(int(pixel.x()), int(pixel.y()));
+        };
+        const QImage fitted = window->grabWindow().convertToFormat(QImage::Format_RGB32);
+        surface->setProperty("zoom", 3.0);
+        QTRY_VERIFY(image->mapRectToScene(QRectF(0, 0, image->width(), image->height())).width() > 2 * room);
+        const QImage zoomed = window->grabWindow().convertToFormat(QImage::Format_RGB32);
+        for (const QPointF at : gutters) {
+            QVERIFY2(drawnAt(zoomed, at) == drawnAt(fitted, at),
+                     qPrintable(QStringLiteral("at %1,%2: %3, fitted %4")
+                                    .arg(at.x()).arg(at.y())
+                                    .arg(QColor(drawnAt(zoomed, at)).name(), QColor(drawnAt(fitted, at)).name())));
+            QVariant onImage;
+            QVERIFY(QMetaObject::invokeMethod(surface, "isPointOnImage", Q_RETURN_ARG(QVariant, onImage),
+                                              Q_ARG(QVariant, QVariant::fromValue(surface)),
+                                              Q_ARG(QVariant, at.x()), Q_ARG(QVariant, at.y())));
+            QVERIFY2(!onImage.toBool(), qPrintable(QStringLiteral("%1,%2 is on the art").arg(at.x()).arg(at.y())));
+        }
+        QVariant onImage;
+        QVERIFY(QMetaObject::invokeMethod(surface, "isPointOnImage", Q_RETURN_ARG(QVariant, onImage),
+                                          Q_ARG(QVariant, QVariant::fromValue(surface)),
+                                          Q_ARG(QVariant, seamLeft / 2), Q_ARG(QVariant, size.height() / 2.0)));
+        QVERIFY(onImage.toBool());
+        surface->setProperty("zoom", 1.0);
+        QTRY_VERIFY2(qAbs(paintedArt().width() - room) <= 1.0, qPrintable(describe()));
+    }
     // During a preview, 24 px.
     surface->setProperty("previewActive", true);
     QTRY_COMPARE(surface->property("artMargin").toReal(), 24.0);
     QTRY_VERIFY2(paintedArt().right() <= seamLeft - 24 + 0.5 && paintedArt().left() >= 24 - 0.5, qPrintable(describe()));
     surface->setProperty("previewActive", false);
 
-    // Hiding the details eases the gutter with them, to none: the art fits
-    // the whole view.
+    // Hiding the details keeps the frame: on every frame of the reveal the
+    // gutter is 16 px, and the art's top where it was, so it moves only
+    // across.
     QVERIFY(surface->property("infoRevealDuration").toInt() > 0);
-    // Each frame of the reveal, with the gutter at that frame.
-    QList<std::pair<qreal, qreal>> steps;
+    struct Step {
+        qreal reveal;
+        qreal margin;
+        QRectF art;
+    };
+    QList<Step> steps;
     const QMetaObject::Connection stepped = connect(window, &QQuickWindow::afterAnimating, surface, [&]() {
-        steps << std::pair{surface->property("infoReveal").toReal(), surface->property("artMargin").toReal()};
+        steps << Step{surface->property("infoReveal").toReal(), surface->property("artMargin").toReal(),
+                      paintedArt()};
     });
     surface->setProperty("infoVisible", false);
     QTRY_COMPARE(surface->property("infoReveal").toReal(), 0.0);
     disconnect(stepped);
-    QVERIFY(std::any_of(steps.cbegin(), steps.cend(), [](const auto &step) { return step.first > 0 && step.first < 1; }));
-    for (const auto &[reveal, margin] : steps) {
-        QCOMPARE(margin, 16 * reveal);
+    QVERIFY(std::any_of(steps.cbegin(), steps.cend(), [](const Step &step) { return step.reveal > 0 && step.reveal < 1; }));
+    for (const Step &step : std::as_const(steps)) {
+        QCOMPARE(step.margin, 16.0);
+        // Centred down the view on every frame, and where it fills the
+        // framed height, 16 px from its top.
+        QVERIFY2(qAbs(step.art.center().y() - size.height() / 2.0) <= 1.0,
+                 qPrintable(QStringLiteral("at %1: %2").arg(step.reveal).arg(step.art.center().y())));
+        if (qAbs(step.art.height() - (size.height() - 32)) <= 1.0) {
+            QVERIFY2(qAbs(step.art.top() - 16) <= 0.5,
+                     qPrintable(QStringLiteral("at %1: %2").arg(step.reveal).arg(step.art.top())));
+        }
     }
-    QCOMPARE(surface->property("artMargin").toReal(), 0.0);
-    const qreal whole = std::min(qreal(size.width()), qreal(size.height()));
+    // Without the details, the art fits the view less the frame on every
+    // side, centred in it.
+    QCOMPARE(surface->property("artMargin").toReal(), 16.0);
+    const qreal whole = std::min(qreal(size.width()), qreal(size.height())) - 32;
     QTRY_VERIFY2(qAbs(paintedArt().width() - whole) <= 1.0, qPrintable(describe()));
     QVERIFY2(qAbs(paintedArt().center().x() - size.width() / 2.0) <= 1.0, qPrintable(describe()));
+    QVERIFY2(qAbs(paintedArt().center().y() - size.height() / 2.0) <= 1.0, qPrintable(describe()));
+    QVERIFY(paintedArt().top() >= 16 - 0.5 && paintedArt().left() >= 16 - 0.5);
+
+    // Over the whole screen, the art fills it, edge to edge.
+    surface->setProperty("fullscreen", true);
+    QTRY_COMPARE(surface->property("artMargin").toReal(), 0.0);
+    QTRY_VERIFY2(qAbs(paintedArt().width() - std::min(qreal(size.width()), qreal(size.height()))) <= 1.0,
+                 qPrintable(describe()));
+    surface->setProperty("fullscreen", false);
 }
 
 // At 24 pt in a window, a typical folder path is whole on the lines it
@@ -1906,8 +2012,10 @@ void AlbumArtSmokeTest::albumArtDetailsLeaveTheArtItsRoomAtLargeFonts() {
     const qreal oneLine = column->property("contentWidth").toReal();
     const qreal before = std::max(column->property("minimumWidth").toReal(),
                                   std::min(std::floor(size.width() * 0.4), fullscreen ? oneLine : fortyCharacters));
-    // A square art at the view's height, with its gutters and the seam.
-    const qreal besideArt = std::floor(size.width() - size.height() - 2 * 16 - 1);
+    // A square art at the view's height, inside the window's 16 px frame,
+    // with its gutters and the seam.
+    const qreal frame = fullscreen ? 0 : 16;
+    const qreal besideArt = std::floor(size.width() - (size.height() - 2 * frame) - 2 * 16 - 1);
     const QString where = QStringLiteral("column %1 (was %2, %3 beside the art, %4 on one line)")
                               .arg(width).arg(before).arg(besideArt).arg(oneLine);
     const auto paintedArt = [image]() {
@@ -1924,13 +2032,14 @@ void AlbumArtSmokeTest::albumArtDetailsLeaveTheArtItsRoomAtLargeFonts() {
         QVERIFY2(width < before - 40, qPrintable(where));
         QVERIFY2(width >= std::min(besideArt, before), qPrintable(where));
         QTRY_VERIFY2(paintedArt().width() >= size.width() - width - 1 - 32 - 1
-                         || paintedArt().height() >= size.height() - 1,
+                         || paintedArt().height() >= size.height() - 2 * frame - 1,
                      qPrintable(where));
         QVERIFY2(paintedArt().width() > size.width() - before - 1 - 32 + 40, qPrintable(where));
         if (!fullscreen) {
-            // In the window, the art at the view's whole height.
+            // In the window, the art at the view's whole height inside its
+            // frame.
             QCOMPARE(width, besideArt);
-            QCOMPARE(paintedArt().height(), qreal(size.height()));
+            QCOMPARE(paintedArt().height(), qreal(size.height()) - 2 * frame);
         }
         // The exact count on a line of its own under the rounded size,
         // whole, not broken inside its brackets, and in the labels'
