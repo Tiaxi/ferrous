@@ -22,7 +22,7 @@ import "../logic/WheelUtils.js" as WheelUtils
 // away. While they show, the art fits the space left of their seam, centred
 // there (centred in the whole view, it was off-centre in what the
 // details leave of it), and keeps its zoom and pan; it glides there as
-// they slide in, and back as they slide out.
+// they come in, and back as they go.
 // During a preview from Replace from iTunes, the details go on with what the
 // preview shows, and its buttons, as a dialog's, Back to Results and, for a
 // candidate, Apply, stand under the choice of the two images, over a rule
@@ -193,44 +193,46 @@ Item {
         : albumArtPanArea.containsMouse ? Qt.OpenHandCursor
         : Qt.ArrowCursor
     readonly property bool zoomed: root.zoom > 1.0
-    // How far the details are shown: 0 hidden, 1 shown. Showing or hiding
-    // them glides it over 2.3 short durations, 230 ms, OutCubic both ways,
-    // no frame of it a fifth of the way, so the art settles into its place
-    // (unless eased, it jumped aside in one frame; over 120 ms of OutCubic
-    // it went 91 % of the way in 43 ms and still read as a jump, and over
-    // 150 ms of InOutQuad it stopped short rather than settling), and at
-    // once with Plasma's animations off. The space they take, their reserve, follows it: the column's
-    // backing and seam slide in over the view's right edge, as wide as
-    // they rest, and the art glides with them. Their text and buttons
-    // never slide: they stay where they rest (sliding through the view's
-    // edge, the values and Copy Path were cut by it for most of the slide)
-    // and fade with the slide, never more than a trace of them off the
-    // backing: showing, the fade starts as the backing passes their inset,
-    // some 140 ms in, and takes 0.55 short durations, so the text is there
-    // as the panel is (over the slide's last 100 ms, the panel stood in
-    // place with its rows barely there); hiding, it starts at once and the
-    // slide follows when the text is nearly gone. Each way takes some
-    // 200–255 ms (in sequence, the column stood empty for most of 350 ms
-    // before the text came). Only showing or hiding them in the
-    // open viewer is eased: the reserve follows the view's size at once, as the zoom and
-    // the pan are, and a viewer that opens with them shown or hidden (the
-    // controller sets them before it opens it) has them at rest from its
-    // first frame. (They slid in as it opened, hidden, and so out of the
-    // Tab order, until the slide's first step.)
+    // Showing or hiding the details is one reveal in three parts, at once
+    // with Plasma's animations off. Their column never slides: its backing
+    // and seam fade in where they rest, over 1.2 short durations (120 ms)
+    // of OutCubic, and out over the same. Their text and buttons, which
+    // stay where they rest too, fade in over 0.65 short durations from the
+    // moment the backing is some 88 % there (60 ms in), so the first value
+    // can be read while the art still moves (the column slid in empty and
+    // its rows came together as the art settled, two events), and never
+    // show on the art: hiding, they fade out at once, over half a short
+    // duration, and the backing follows when they are half gone. The art
+    // glides aside into the room they take, their reserve, over 2.3 short
+    // durations, 230 ms, OutCubic both ways, no frame of it a fifth of the
+    // way, so it settles into its place (unless eased, it jumped aside in
+    // one frame; over 120 ms of OutCubic it went 91 % of the way in 43 ms
+    // and still read as a jump, and over 150 ms of InOutQuad it stopped
+    // short rather than settling): showing, from the first frame, under the
+    // backing as it comes; hiding, with the backing's fade. Only showing or
+    // hiding them in the open viewer is eased: the reserve follows the
+    // view's size at once, as the zoom and the pan are, and a viewer that
+    // opens with them shown or hidden (the controller sets them before it
+    // opens it) has them at rest from its first frame. (They came in as it
+    // opened, hidden, and so out of the Tab order, until the first step.)
     readonly property int infoRevealDuration: Math.round(Kirigami.Units.shortDuration * 2.3)
-    readonly property int infoTextFadeDuration: Math.round(Kirigami.Units.shortDuration * 0.55)
-    // Hiding, the text's fade is twice as quick, and the slide waits for
-    // half of it.
+    readonly property int infoBackingDuration: Math.round(Kirigami.Units.shortDuration * 1.2)
+    readonly property int infoTextFadeDuration: Math.round(Kirigami.Units.shortDuration * 0.65)
+    // Hiding, the text's fade is quicker, and the backing and the art wait
+    // for half of it.
     readonly property int infoTextHideDuration: Math.round(Kirigami.Units.shortDuration / 2)
     readonly property int infoHideSlideWait: Math.round(root.infoTextHideDuration / 2)
+    // How far the art has glided aside for the details: 0 hidden, 1 shown.
     property real infoReveal: 0
+    // How far the details' backing and seam show: 0 hidden, 1 shown.
+    property real infoBackingLevel: 0
     // How far the details' text shows: 0 hidden, 1 shown.
     property real infoTextLevel: 0
-    // How far the details must be shown for their backing to be under the
-    // text's left edge, `infoPadding` in from the column's.
-    readonly property real infoTextCovered: 1 - root.infoPadding / (infoColumn.width + 1)
+    // How much of the backing shows before the text starts to come in on
+    // it, rather than on the art through it.
+    readonly property real infoTextBackingLevel: 0.875
 
-    // When an OutCubic slide of `duration` from `from` to 1 is at `to`.
+    // When an OutCubic fade of `duration` from `from` to 1 is at `to`.
     function outCubicTimeTo(from, to, duration) {
         if (from >= to || duration <= 0) {
             return 0
@@ -247,19 +249,21 @@ Item {
         const shown = root.infoVisible ? 1 : 0
         if (!animated || root.infoRevealDuration <= 0) {
             root.infoReveal = shown
+            root.infoBackingLevel = shown
             root.infoTextLevel = shown
         } else if (root.infoVisible) {
-            const slide = Math.round(root.infoRevealDuration * (1 - root.infoReveal))
-            const fade = Math.round(root.infoTextFadeDuration * (1 - root.infoTextLevel))
-            infoShowSlide.duration = slide
-            infoShowFade.duration = fade
+            const backing = Math.round(root.infoBackingDuration * (1 - root.infoBackingLevel))
+            infoShowSlide.duration = Math.round(root.infoRevealDuration * (1 - root.infoReveal))
+            infoShowBacking.duration = backing
+            infoShowFade.duration = Math.round(root.infoTextFadeDuration * (1 - root.infoTextLevel))
             // As soon as the backing is under the text, from wherever it is
             // (turned back as it hides, a trace of text may still show).
-            infoShowFadeDelay.duration = root.outCubicTimeTo(root.infoReveal, root.infoTextCovered, slide)
+            infoShowFadeDelay.duration = root.outCubicTimeTo(root.infoBackingLevel, root.infoTextBackingLevel, backing)
             infoShowMotion.start()
         } else {
             infoHideFade.duration = Math.round(root.infoTextHideDuration * root.infoTextLevel)
             infoHideSlideDelay.duration = Math.round(root.infoHideSlideWait * root.infoTextLevel)
+            infoHideBacking.duration = Math.round(root.infoBackingDuration * root.infoBackingLevel)
             infoHideSlide.duration = Math.round(root.infoRevealDuration * root.infoReveal)
             infoHideMotion.start()
         }
@@ -274,6 +278,13 @@ Item {
             id: infoShowSlide
             target: root
             property: "infoReveal"
+            to: 1
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            id: infoShowBacking
+            target: root
+            property: "infoBackingLevel"
             to: 1
             easing.type: Easing.OutCubic
         }
@@ -304,12 +315,21 @@ Item {
             PauseAnimation {
                 id: infoHideSlideDelay
             }
-            NumberAnimation {
-                id: infoHideSlide
-                target: root
-                property: "infoReveal"
-                to: 0
-                easing.type: Easing.OutCubic
+            ParallelAnimation {
+                NumberAnimation {
+                    id: infoHideBacking
+                    target: root
+                    property: "infoBackingLevel"
+                    to: 0
+                    easing.type: Easing.OutCubic
+                }
+                NumberAnimation {
+                    id: infoHideSlide
+                    target: root
+                    property: "infoReveal"
+                    to: 0
+                    easing.type: Easing.OutCubic
+                }
             }
         }
     }
@@ -351,7 +371,8 @@ Item {
             event.accepted = KeyUtils.isPlainSpace(event)
         }
         ToolTip.text: toolTipText
-        ToolTip.visible: (hovered || visualFocus) && toolTipText.length > 0
+        // Not while it is held, as a viewer button's.
+        ToolTip.visible: (hovered || visualFocus) && !down && toolTipText.length > 0
         ToolTip.delay: Kirigami.Units.toolTipDelay
     }
 
@@ -414,7 +435,8 @@ Item {
             event.accepted = KeyUtils.isPlainSpace(event)
         }
         ToolTip.text: choice.toolTipText
-        ToolTip.visible: (choice.hovered || choice.visualFocus) && choice.toolTipText.length > 0
+        ToolTip.visible: (choice.hovered || choice.visualFocus) && !choice.down
+            && choice.toolTipText.length > 0
         ToolTip.delay: Kirigami.Units.toolTipDelay
         onClicked: {
             if (!choice.chosen) {
@@ -721,6 +743,7 @@ Item {
     Rectangle {
         objectName: "albumArtInfoSeam"
         visible: infoColumn.visible
+        opacity: root.infoBackingLevel
         x: infoColumn.x - 1
         width: 1
         height: parent.height
@@ -789,10 +812,10 @@ Item {
         // view alone, not the art's shape, which is known only once it has
         // loaded, so the column never moves as it does.
         readonly property real besideArt: Math.max(0, Math.floor(root.width - root.height - 2 * 16 - 1))
-        visible: root.infoReserve > 0
-        // At the view's right edge once shown; past it, sliding in, while
-        // they show or hide.
-        x: root.width - root.infoReserve + 1
+        visible: root.infoBackingLevel > 0
+        // At the view's right edge, where it rests, while it fades in or
+        // out.
+        x: root.width - infoColumn.width
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         // The buttons by the preview's state, not their visibility: hidden
@@ -844,11 +867,13 @@ Item {
             font.pointSize: root.infoPointSize
         }
 
-        // Opaque, so the details read the same over any art: the plot's
-        // strip colour, as the title strip's over the whole screen.
+        // Opaque once shown, so the details read the same over any art:
+        // the plot's strip colour, as the title strip's over the whole
+        // screen.
         Rectangle {
             objectName: "albumArtInfoBacking"
             anchors.fill: parent
+            opacity: root.infoBackingLevel
             color: root.plot.plotStrip
         }
 
@@ -865,21 +890,18 @@ Item {
             onWheel: function(wheel) { wheel.accepted = true }
         }
 
-        // Nothing of the details shows past the backing as it slides:
-        // hiding, their text, nearly gone, was drawn over the art for a
-        // frame or two where the backing had left its first letters.
+        // Nothing of the details shows past the backing.
         Item {
             objectName: "albumArtInfoClip"
             anchors.fill: parent
             clip: true
 
-            // The details' text and buttons, where they rest whatever the
-            // column's slide: they fade in as it comes under them, and out
-            // before it leaves them.
+            // The details' text and buttons, where they rest: they fade in
+            // once the backing is nearly there under them, and out before
+            // it goes.
             Item {
                 id: infoContent
                 objectName: "albumArtInfoContent"
-                x: root.infoReserve - infoColumn.width - 1
                 width: infoColumn.width
                 height: infoColumn.height
                 opacity: root.infoTextLevel

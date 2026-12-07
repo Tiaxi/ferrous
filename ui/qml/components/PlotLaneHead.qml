@@ -69,12 +69,8 @@ Item {
     // controls, which the pointer's activity shows, on their level alone.
     property bool revealedWithControls: false
     // How much of the label shows here: less where the plot layer fades it
-    // over to another place.
+    // over to another place. Its backing, the chip, fades with it.
     property real labelLevel: 1
-    // Whether it fades with the viewer's controls, as the plate does, to
-    // show in another place at rest: its chip then needs no fill of its
-    // own as the plate fades with it.
-    property bool labelFadesWithControls: false
     property bool compact: false
     // How much larger than the window's its text is: a viewer's over the
     // whole screen, on its strip's type scale; 1 elsewhere.
@@ -106,7 +102,7 @@ Item {
     readonly property bool playheadCrossing: {
         if (!isFinite(root.playheadX) || !root.visible)
             return false
-        const plateShows = buttons.visible && buttons.revealLevel > 0
+        const plateShows = buttons.visible && buttons.shownLevel > 0
         const left = root.x + (plateShows ? 0 : root.labelX)
         const right = plateShows ? root.x + root.plateWidth : left + root.labelWidth
         return root.playheadX >= left - root.crossingMargin && root.playheadX <= right + root.crossingMargin
@@ -142,7 +138,7 @@ Item {
     readonly property bool labelHovered: {
         if (!root.pointerKnown)
             return false
-        const onPlate = buttons.visible && buttons.revealed
+        const onPlate = buttons.visible && root.buttonsShown
         const plate = onPlate ? Qt.rect(0, buttons.y, buttons.width, buttons.height)
                               : Qt.rect(labelPlate.x, labelPlate.y, labelPlate.width, labelPlate.height)
         const x = root.pointerPosition.x - root.x
@@ -153,12 +149,22 @@ Item {
     // while that is all of it: the plot's crosshair gives way there
     // (PlotLayer's crosshairLevel).
     readonly property bool plateHovered: root.labelHovered || buttonsHover.hovered
+    // Whether the buttons show with a viewer's controls, at once and on
+    // their level alone (PlotPlate's revealedOutright): not a compact
+    // head's, nor where Settings say never.
+    readonly property bool buttonsWithControls: root.buttonsVisibility !== 0
+        && root.revealedWithControls && !root.compact
     // Whether the buttons show by their own rule; the viewer's controls
     // hiding fades them through `controlsLevel` instead, on its curve.
+    // Where they show with the controls, the pointer reveals nothing of
+    // its own: the head in a viewer keeps the pane's reveal at rest, so
+    // nothing of it runs as the head goes back to the pane.
     readonly property bool buttonsRevealed: root.buttonsVisibility === 2
         || (root.buttonsVisibility === 1
-            && ((root.revealedWithControls && !root.compact) || root.laneHovered
-                || buttonsHover.hovered || root.focusInside || root.muted || root.soloed))
+            && ((!root.buttonsWithControls && (root.laneHovered || buttonsHover.hovered))
+                || root.focusInside || root.muted || root.soloed))
+    // Whether the buttons' plate shows, by either way.
+    readonly property bool buttonsShown: root.buttonsRevealed || root.buttonsWithControls
     // The buttons' size: compact, the small label's line and 5 px, 20 px
     // with the default font; otherwise the design's small tool button, or
     // in a viewer over the whole screen the title strip's (ViewerStrip's
@@ -207,28 +213,22 @@ Item {
     width: implicitWidth
     height: implicitHeight
 
-    // Where the label stays as a viewer's controls fade, the fade is in two
-    // parts, so Mute and Solo are never bare on the plot: they fade over its
-    // first half on the whole plate, and the backing goes back to the chip
-    // over its second, once they are gone; coming back, the backing grows
-    // first and they fade in on it. (On one level, the backing passed S
-    // while S was still a third there, and S stood on the plot for some
-    // 80 ms.) Where the label fades with the controls, the plate and its
-    // buttons fade as one at the plate's size.
-    readonly property real buttonsFadeLevel: root.labelFadesWithControls ? root.controlsLevel
-        : Math.max(0, Math.min(1, 2 * root.controlsLevel - 1))
-    readonly property real backingFadeLevel: root.labelFadesWithControls ? root.controlsLevel
-        : Math.min(1, 2 * root.controlsLevel)
+    // As a viewer's controls fade, the fade is in two parts, so Mute and
+    // Solo are never bare on the plot: they fade over its first half on the
+    // whole plate, and the backing goes back to the chip over its second,
+    // once they are gone; coming back, the backing grows first and they
+    // fade in on it. (On one level, the backing passed S while S was still
+    // a third there, and S stood on the plot for some 80 ms.) Every lane's
+    // head does so on the one curve, the first lane's too where its label
+    // goes to another place at rest (`labelLevel`): its Mute and Solo,
+    // fading over the whole level, stayed some 120 ms after the others'.
+    readonly property real buttonsFadeLevel: Math.max(0, Math.min(1, 2 * root.controlsLevel - 1))
+    readonly property real backingFadeLevel: Math.min(1, 2 * root.controlsLevel)
     // How far the backing has grown from the chip's place to the plate's:
-    // with the plate's reveal, and where the label stays as the plate fades
-    // with a viewer's controls, with that fade's second part too, so that it
-    // goes back to the chip. Where the label fades with the controls as the
-    // plate does, the backing fades with them at the plate's size instead.
-    readonly property real plateProgress: !buttons.visible ? 0
-        : root.labelFadesWithControls ? buttons.revealLevel : buttons.revealLevel * root.backingFadeLevel
-    readonly property real backingOpacity: root.shownFillLevel
-        * (labelPlate.opacity + ((root.labelFadesWithControls ? buttons.fadeLevel : 1) - labelPlate.opacity)
-           * root.plateProgress)
+    // with the plate's reveal, and with the second part of a viewer's
+    // controls' fade, so that it goes back to the chip.
+    readonly property real plateProgress: !buttons.visible ? 0 : buttons.shownLevel * root.backingFadeLevel
+    readonly property real backingOpacity: root.shownFillLevel * labelPlate.opacity
     function _towardsPlate(chip, plate) {
         return chip + (plate - chip) * root.plateProgress
     }
@@ -311,6 +311,7 @@ Item {
         uiPalette: root.uiPalette
         visible: root.buttonsVisibility !== 0 && (root.controlsShown || root.controlsLevel > 0)
         revealed: root.buttonsRevealed
+        revealedOutright: root.buttonsWithControls
         fadeLevel: root.buttonsFadeLevel
         // On the head's backing, with no fill or edge of its own.
         bare: true

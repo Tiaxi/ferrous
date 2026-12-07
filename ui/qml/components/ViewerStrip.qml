@@ -47,10 +47,11 @@ Rectangle {
     property real controlsLevel: root.controlsVisible ? 1 : 0
     // Whether the strip may show at all.
     property bool available: true
-    // How much of the track's text shows besides the strip's own fade:
-    // less where what is under the strip at rest takes its place, as the
-    // visualization's first lane's label does (PlotLanes.stripTextLevel).
-    property real trackLevel: 1
+    // How much of the strip shows as the controls fade: its band, its text
+    // and its buttons as one layer. The controls' level, or a step ahead of
+    // it where what is under the strip at rest takes its place, as the
+    // visualization's first lane's label does (PlotLanes.stripLevel).
+    property real layerLevel: root.controlsLevel
     property var pointerActivity: null
     // The view's zoom, 1 at the default; Reset calls resetView.
     property real zoomLevel: 1.0
@@ -139,10 +140,16 @@ Rectangle {
         controls.implicitHeight + 2 * root.controlsPadding)
     implicitHeight: root.bandHeight + 1
     color: root.plotColors.plotStrip
-    opacity: root.available ? root.controlsLevel : 0
+    opacity: root.available ? root.layerLevel : 0
+    // One picture as it fades, so its text and buttons never show the plot
+    // through the band under them.
+    layer.enabled: root.opacity > 0 && root.opacity < 1
     // Shown at once, so the key that brings the controls back can move
     // focus to them; it fades out, and hidden it takes no pointer.
     visible: root.available && (root.controlsVisible || root.controlsLevel > 0)
+    // Nor once it has faded out, where the controls' fade goes on for the
+    // lanes' heads: its Close, gone from sight, still took a click.
+    enabled: root.controlsVisible || root.layerLevel > 0
 
     // The title's line.
     FontMetrics {
@@ -186,7 +193,6 @@ Rectangle {
     Row {
         id: track
         objectName: "viewerStripTrack"
-        opacity: root.trackLevel
         readonly property real room: Math.max(0, controls.x - track.spacing - x)
         readonly property real textRoom: Math.max(0, track.room - (timeLabel.visible
             ? timeLabel.implicitWidth + track.spacing : 0) - (contextLabel.visible ? track.spacing : 0))
