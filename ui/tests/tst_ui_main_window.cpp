@@ -989,16 +989,17 @@ QString standInProblem(QQuickWindow *window) {
     if (mark->opacity() != 1.0) {
         return QStringLiteral("the mark at %1").arg(mark->opacity());
     }
-    // Its strokes in pixels, not scaled with the tile: on the wide mark a
-    // trace of the window's precision, the glide 5 px and no trace under
-    // 2.5 (the glide of 8.5 px was the window's loudest amber); on the small
-    // mark, the 96 and 152 px tiles', 4, 3.5 and 3 px (strokes of 3 and
-    // 2.5 px read as hairlines). The glide 1.3 times the stroke, the focal
-    // one, as in the app icon (at the harmonics' taper the curves read as
-    // near-equal stripes).
-    const qreal base = small ? 4.0 : 3.9;
+    // Its strokes in pixels, not scaled with the tile: on the wide mark the
+    // glide 6.5 px and no trace under 3, a little over the small mark's (at
+    // 5 px and down to 2.5 the traces read spindly across the 360 px tile,
+    // thinner than the small mark's; the glide of 8.5 px was the window's
+    // loudest amber); on the small mark, the 96 and 152 px tiles', 4, 3.5
+    // and 3 px (strokes of 3 and 2.5 px read as hairlines). The glide 1.3
+    // times the stroke, the focal one, as in the app icon (at the
+    // harmonics' taper the curves read as near-equal stripes).
+    const qreal base = small ? 4.0 : 5.0;
     const qreal glide = mark->property("glideStroke").toReal();
-    if (std::abs(glide - 1.3 * base) > 0.01 || (!small && (glide < 4.8 || glide > 5.5))) {
+    if (std::abs(glide - 1.3 * base) > 0.01 || (!small && (glide < 6.0 || glide > 7.0))) {
         return QStringLiteral("the glide's stroke %1 px on a %2 px tile").arg(glide).arg(side);
     }
     const qreal high = mark->property("highHarmonicStroke").toReal();
@@ -1008,9 +1009,9 @@ QString standInProblem(QQuickWindow *window) {
         return QStringLiteral("the harmonics %1 and %2 px beside the glide's %3").arg(mark->property("harmonicStroke").toReal())
             .arg(high).arg(glide);
     }
-    // The wide mark's 4th harmonic the thinnest, and 2.5 px.
+    // The wide mark's 4th harmonic the thinnest, and 3 px or more.
     const qreal fourth = mark->property("fourthHarmonicStroke").toReal();
-    if (std::abs(fourth - 0.645 * base) > 0.01 || (!small && (fourth < 2.5 || fourth > high))) {
+    if (std::abs(fourth - 0.645 * base) > 0.01 || (!small && (fourth < 3.0 || fourth > high))) {
         return QStringLiteral("the 4th harmonic %1 px beside the glide's %2").arg(mark->property("fourthHarmonicStroke").toReal())
             .arg(glide);
     }
@@ -1171,14 +1172,17 @@ qreal standInMarkInk(QQuickWindow *window) {
 }
 
 // Why the stand-in's mark is not drawn whole and balanced in its tile, or
-// "": as grabbed, its ink starts on the lines' left axis
-// (standInMarkInset: 12 px in on the wide tile, a twelfth of the side on a
-// small one) and ends as far in from the tile's right side, on round caps,
+// "": as grabbed, its ink starts standInMarkInset in from the tile's left
+// (12 % of the side on the wide tile, 43 px of 360, as from the lines'
+// 12 px inset the traces ran nearly across it with some 47 px over and
+// under them; on a small one the lines' inset, at most a twelfth of the
+// side) and ends as far in from the tile's right side, on round caps,
 // with no ink along any side (run out to the right edge and cut flush
 // there, at 1:1 the 360 px tile read as a crop of a chart of rising
 // curves, and at 96 px the strokes painted over the tile's edge); a column
 // at its middle crosses each of its curves, the wide mark's four or the
-// small mark's three; and its ink is centred in the tile's height.
+// small mark's three; and its ink is centred in the tile's height, with
+// no less room over and under it than at its sides.
 QString standInMarkSitsWhole(QQuickWindow *window) {
     QQuickItem *cover = named(window, "nowPlayingCover");
     QQuickItem *mark = cover ? itemNamed(cover, QStringLiteral("albumArtStandInMark")) : nullptr;
@@ -1229,7 +1233,8 @@ QString standInMarkSitsWhole(QQuickWindow *window) {
         return QStringLiteral("no ink");
     }
     const qreal side = rect.width();
-    const qreal inset = std::min(12.0, side / 12.0);
+    const bool small = cover->property("standInCompact").toBool();
+    const qreal inset = small ? std::min(12.0, side / 12.0) : std::round(side * 0.12);
     if (cover->property("standInMarkInset").toReal() != inset) {
         return QStringLiteral("the mark's inset %1 on a %2 px tile").arg(cover->property("standInMarkInset").toReal()).arg(side);
     }
@@ -1244,7 +1249,6 @@ QString standInMarkSitsWhole(QQuickWindow *window) {
     if (std::abs(above - below) > 2.5 || above < inset) {
         return QStringLiteral("the mark's ink %1 px under the tile's top and %2 px over its foot").arg(above).arg(below);
     }
-    const bool small = cover->property("standInCompact").toBool();
     const int curves = small ? 3 : 4;
     const int middle = (inkLeft + inkRight) / 2;
     if (runs(middle) != curves) {
