@@ -1402,6 +1402,8 @@ private slots:
     void queueHeaderTotalsReadAlikeInEveryWindow();
     void focusedColumnHandleShowsAResizeMarkAndSaysItsKeys_data();
     void focusedColumnHandleShowsAResizeMarkAndSaysItsKeys();
+    void queueHeaderStaysPutAsTheQueueFills_data();
+    void queueHeaderStaysPutAsTheQueueFills();
     void queueTotalsStopShortOfTheArtistHandle_data();
     void queueTotalsStopShortOfTheArtistHandle();
     void lengthDividerSitsByItsHeading_data();
@@ -9248,11 +9250,11 @@ void UiMainWindowTest::queuePlayNextPlaceKeepsItsSize_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::addColumn<qreal>("stateWidth");
     QTest::addColumn<qreal>("numberWidth");
-    // The two columns keep the 54 px and 108 px they had: at 24 pt the
-    // state column takes 3 px from the number's, which still holds two
-    // digits.
-    QTest::newRow("10 pt") << 10.0 << 34.0 << 20.0;
-    QTest::newRow("24 pt") << 24.0 << 71.0 << 37.0;
+    // The state column keeps its size; the number column holds three
+    // digits of Noto Sans from the start, so it stays put as the queue
+    // fills (queueHeaderStaysPutAsTheQueueFills).
+    QTest::newRow("10 pt") << 10.0 << 34.0 << 23.0;
+    QTest::newRow("24 pt") << 24.0 << 71.0 << 55.0;
 }
 
 // A queue row's place to play next is the design's small text, unshrunk
@@ -10818,6 +10820,80 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
     const QColor hoverInk(colorOf(line));
     QVERIFY2(contrastRatio(hoverInk, view) >= 3.0,
              qPrintable(describeContrast(QStringLiteral("hover divider"), hoverInk, view)));
+}
+
+void UiMainWindowTest::queueHeaderStaysPutAsTheQueueFills_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<QSize>("windowSize");
+    QTest::newRow("10 pt, 1600x1000") << 10.0 << QSize(1600, 1000);
+    QTest::newRow("10 pt, 1000x720") << 10.0 << QSize(1000, 720);
+    QTest::newRow("18 pt, 1100x720") << 18.0 << QSize(1100, 720);
+    QTest::newRow("24 pt, 1600x1000") << 24.0 << QSize(1600, 1000);
+}
+
+// The number column holds three digits from the start, so "Queue", over
+// the title column after it, and the columns stay put as a queue of a
+// hundred tracks or more fills an empty one: sized for two digits, "Queue"
+// moved 3 px on the first Play of a large album, and at a large font Album
+// dropped (24 pt in the default window) or the columns turned compact
+// (18 pt in 1100 px). A thousand tracks widen it by a digit.
+void UiMainWindowTest::queueHeaderStaysPutAsTheQueueFills() {
+    QFETCH(qreal, pointSize);
+    QFETCH(QSize, windowSize);
+    const ScopedApplicationFont font(pointSize);
+    MainWindowFixture fixture(sized(windowSize.width(), windowSize.height()));
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    QQuickItem *queue = named(window, "mainQueuePane");
+    QQuickItem *header = named(window, "queueHeader");
+    QQuickItem *order = named(window, "queueHeader_order");
+    QVERIFY(queue && header && order);
+    QQuickItem *title = itemNamed(named(window, "queueRegionHeader"), QStringLiteral("regionHeaderTitle"));
+    QVERIFY(title != nullptr);
+    const auto place = [&] {
+        QStringList parts{QStringLiteral("Queue at %1").arg(sceneRect(title).left()),
+                          QStringLiteral("number %1").arg(order->width()),
+                          QStringLiteral("compact %1").arg(queue->property("compactColumns").toBool())};
+        for (const char *column : {"title", "artist", "album", "length"}) {
+            QQuickItem *item = named(window, QStringLiteral("queueHeader_") + QLatin1String(column));
+            parts << QStringLiteral("%1 %2").arg(QLatin1String(column),
+                                                  item->isVisible() ? QStringLiteral("%1+%2").arg(sceneRect(item).left())
+                                                                          .arg(item->width())
+                                                                    : QStringLiteral("hidden"));
+        }
+        return parts.join(QStringLiteral(", "));
+    };
+    QTRY_VERIFY(!layoutPending(header));
+    const QString empty = place();
+    const QFont numberFont = [&] {
+        QFont font = QGuiApplication::font();
+        font.setPointSizeF(paletteOf(window)->property("basePointSize").toReal());
+        return font;
+    }();
+    const qreal threeDigits = QFontMetricsF(numberFont).horizontalAdvance(QStringLiteral("999"));
+    if (!queue->property("compactColumns").toBool()) {
+        QVERIFY2(order->width() >= std::ceil(threeDigits) - 1, qPrintable(empty));
+    }
+
+    setQueue(bridge, sampleQueueRows(9));
+    QTRY_VERIFY(!layoutPending(header));
+    QCOMPARE(place(), empty);
+    setQueue(bridge, sampleQueueRows(180));
+    QTRY_VERIFY(!layoutPending(header));
+    QCOMPARE(place(), empty);
+    if (pointSize >= 24.0) {
+        QVERIFY2(named(window, "queueHeader_album")->isVisible(), qPrintable(place()));
+    }
+
+    // A thousand tracks widen the number column by a digit.
+    if (!queue->property("compactColumns").toBool()) {
+        const qreal threeDigitColumn = order->width();
+        setQueue(bridge, sampleQueueRows(1000));
+        QTRY_VERIFY2(order->width() > threeDigitColumn, qPrintable(place()));
+        QVERIFY2(order->width() >= std::ceil(QFontMetricsF(numberFont).horizontalAdvance(QStringLiteral("1000"))) - 1,
+                 qPrintable(place()));
+    }
 }
 
 void UiMainWindowTest::queueTotalsStopShortOfTheArtistHandle_data() {

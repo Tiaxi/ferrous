@@ -334,10 +334,15 @@ Rectangle {
     // Album drops first, as in a narrow window: it shows only where half
     // the table, less the columns that have their room first, would still
     // hold the title at its minimum, so a narrow window gives the title
-    // the room rather than three cramped columns.
+    // the room rather than three cramped columns. Length counts at the
+    // width it shows, its least: with the two characters' room it no
+    // longer shows, Album dropped at 24 pt in the default window as soon
+    // as the number column had three digits, as a hundred tracks or the
+    // column's floor give it.
     readonly property bool albumColumnVisible: !root.compactColumns
         && root.standardArtistRoom >= root.minimumShownTextColumnWidth
-        && root.width / 2 - root.standardReservedColumnsWidth >= root.minimumTitleColumnWidth
+        && root.width / 2 - (root.standardReservedColumnsWidth - root.measuredLengthColumnWidth
+                             + root.minimumLengthColumnWidth) >= root.minimumTitleColumnWidth
     // Artist drops next, when what the title leaves would show only a few
     // of its characters, as in a narrow window, or, with the compact
     // columns, fewer than ten.
@@ -609,7 +614,8 @@ Rectangle {
     }
 
     // The widest number the queue shows, of two digits at least, as the
-    // rows draw it.
+    // rows draw it: the compact column, whose room goes to the names, has
+    // no floor of three digits as the number column has (Main).
     TextMetrics {
         id: widestOrderMetrics
         font.family: root.uiPalette.baseFont.family
