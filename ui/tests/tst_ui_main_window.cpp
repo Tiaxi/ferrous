@@ -10159,7 +10159,7 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QTRY_VERIFY2(compactRowProblem(window).isEmpty(), qPrintable(compactRowProblem(window)));
     // The queue's header has "Queue" alone: no column labels or handles
     // over the welcome message, which they made an empty spreadsheet. They
-    // come with the library, and "Queue" stays where it is.
+    // come with the first track, and "Queue" stays where it is.
     QQuickItem *queueTitle = itemNamed(named(window, "queueHeader"), QStringLiteral("regionHeaderTitle"));
     QVERIFY(shown(queueTitle));
     const QRectF titlePlace = sceneRect(queueTitle);
@@ -10183,22 +10183,28 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     // pointer and the keyboard (it told of pointer gestures alone).
     bridge->setProperty("libraryRootCount", 1);
     QTRY_VERIFY(!message->isVisible());
-    for (const char *column : {"artist", "album", "length"}) {
-        QQuickItem *label = named(window, QStringLiteral("queueHeader_") + QLatin1String(column));
-        QTRY_VERIFY2(label->opacity() == 1.0 && shown(label), column);
-        QVERIFY2(named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column))->activeFocusOnTab(),
-                 column);
+    // The empty queue's header is the first run's: "Queue" alone, where it
+    // was (its column labels and their dividers over "The queue is empty"
+    // headed nothing, and the two empty states had two headers). The
+    // handles stay out of the Tab chain, and a screen reader hears no
+    // column headers.
+    const auto labelsHidden = [&]() {
+        for (const char *column : {"artist", "album", "length"}) {
+            QQuickItem *label = named(window, QStringLiteral("queueHeader_") + QLatin1String(column));
+            QVERIFY2(label->opacity() == 0.0, column);
+            QQuickItem *handle = named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column));
+            QVERIFY2(!handle->isVisible() && !handle->activeFocusOnTab(), column);
+        }
+        for (const char *column : {"indicator", "order", "title", "artist", "album", "length"}) {
+            QVERIFY2(evaluateOn(named(window, QStringLiteral("queueHeader_") + QLatin1String(column)),
+                                QStringLiteral("Accessible.ignored")).toBool(), column);
+        }
+        QCOMPARE(sceneRect(queueTitle), titlePlace);
+    };
+    labelsHidden();
+    if (QTest::currentTestFailed()) {
+        return;
     }
-    for (const char *column : {"indicator", "order", "title", "artist", "album", "length"}) {
-        QVERIFY2(!evaluateOn(named(window, QStringLiteral("queueHeader_") + QLatin1String(column)),
-                             QStringLiteral("Accessible.ignored")).toBool(), column);
-    }
-    // Nothing moves but the labels' coming.
-    QCOMPARE(sceneRect(queueTitle), titlePlace);
-    QList<QRectF> shownPlaces;
-    for (const char *column : {"artist", "album", "length"})
-        shownPlaces.append(sceneRect(named(window, QStringLiteral("queueHeader_") + QLatin1String(column))));
-    QCOMPARE(shownPlaces, labelPlaces);
     QQuickItem *queueEmptyMessage = named(window, "queueEmptyMessage");
     QQuickItem *queueEmpty = named(window, "queueEmptyLabel");
     QQuickItem *queueEmptyExplanation = named(window, "queueEmptyExplanation");
@@ -10230,11 +10236,45 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
                                       Q_ARG(QVariant, QByteArray())));
     QTRY_COMPARE(libraryEmpty->property("text").toString(),
                  QStringLiteral("No music found in the library folders"));
-    // Queued tracks replace the line; the columns keep their labels.
+    // Queued tracks replace the line, and bring the column labels and
+    // their handles; nothing moves but the labels' coming.
     setQueue(bridge, sampleQueueRows(1));
     QTRY_VERIFY(!queueEmpty->isVisible());
-    QCOMPARE(named(window, "queueHeader_artist")->opacity(), 1.0);
-    QVERIFY(named(window, "queueColumnHandle_artist")->activeFocusOnTab());
+    for (const char *column : {"artist", "album", "length"}) {
+        QQuickItem *label = named(window, QStringLiteral("queueHeader_") + QLatin1String(column));
+        QTRY_VERIFY2(label->opacity() == 1.0 && shown(label), column);
+        QVERIFY2(named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column))->activeFocusOnTab(),
+                 column);
+    }
+    for (const char *column : {"indicator", "order", "title", "artist", "album", "length"}) {
+        QVERIFY2(!evaluateOn(named(window, QStringLiteral("queueHeader_") + QLatin1String(column)),
+                             QStringLiteral("Accessible.ignored")).toBool(), column);
+    }
+    QCOMPARE(sceneRect(queueTitle), titlePlace);
+    QList<QRectF> shownPlaces;
+    for (const char *column : {"artist", "album", "length"})
+        shownPlaces.append(sceneRect(named(window, QStringLiteral("queueHeader_") + QLatin1String(column))));
+    QCOMPARE(shownPlaces, labelPlaces);
+    // Emptied again, as by undoing the first tracks with a handle focused,
+    // the header is "Queue" alone again: the hidden handle hands the
+    // keyboard focus to the rows, and its keys no longer resize the column.
+    QQuickItem *artistHandle = named(window, "queueColumnHandle_artist");
+    artistHandle->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(artistHandle->hasActiveFocus());
+    const auto widthsNow = [bridge]() { return bridge->property("queueColumnWidths").toMap(); };
+    const QVariantMap widths = widthsNow();
+    setQueue(bridge, {});
+    QTRY_VERIFY(queueEmpty->isVisible());
+    QTRY_COMPARE(named(window, "queueHeader_artist")->opacity(), 0.0);
+    labelsHidden();
+    QVERIFY(!artistHandle->hasActiveFocus());
+    QVERIFY(named(window, "playlistView")->hasActiveFocus());
+    QQuickItem *queuePane = named(window, "mainQueuePane");
+    QTest::keyPress(window, Qt::Key_Left);
+    QCOMPARE(queuePane->property("resizingColumn").toString(), QString());
+    QTest::keyRelease(window, Qt::Key_Left);
+    QCOMPARE(widthsNow(), widths);
+    QCOMPARE(queuePane->property("resizingColumn").toString(), QString());
 }
 
 // Tab goes from the library straight to the queue's rows, then to the
@@ -10310,9 +10350,8 @@ void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest_data() {
 // 1.6:1, that read as a faint table rule): a 1 px stroke 3.2:1 on the view
 // and well under the labels' contrast, 12 px at 10 pt and growing with the
 // font, centred on the labels, where the divider is. It gives way to the
-// divider under the pointer and with focus. An empty queue's header, with
-// its labels (beside a library: a first run's header has none), shows it
-// too.
+// divider under the pointer and with focus. An empty queue's header has no
+// labels and no handles, as a first run's has none.
 void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest() {
     QFETCH(qreal, pointSize);
     const ScopedApplicationFont font(pointSize);
@@ -10325,10 +10364,11 @@ void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest() {
         return itemNamed(named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column)),
                          QStringLiteral("queueColumnHandleRest"));
     };
-    // An empty queue beside a library: the header has its labels.
+    // An empty queue beside a library: "Queue" alone.
     bridgeOf(window)->setProperty("libraryRootCount", 1);
     QVERIFY(restOf("length") != nullptr);
-    QTRY_VERIFY(restOf("length")->isVisible());
+    QTRY_VERIFY(!named(window, "queueFirstRunMessage")->isVisible());
+    QVERIFY(!restOf("length")->isVisible());
 
     setQueue(bridgeOf(window), sampleQueueRows(3));
     for (const char *column : {"artist", "album", "length"}) {
@@ -10394,11 +10434,11 @@ void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest() {
     QVERIFY(!line->isVisible());
     QVERIFY(!restOf("length")->isVisible());
 
-    // Emptied, the header keeps its marks.
+    // Emptied, the header is "Queue" alone again, with no marks.
     named(window, "playlistView")->forceActiveFocus(Qt::TabFocusReason);
     setQueue(bridgeOf(window), QVariantList{});
-    QTRY_VERIFY(restOf("length")->isVisible());
-    QVERIFY(restOf("artist")->isVisible());
+    QTRY_VERIFY(!restOf("length")->isVisible());
+    QVERIFY(!restOf("artist")->isVisible());
 }
 
 void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys_data() {

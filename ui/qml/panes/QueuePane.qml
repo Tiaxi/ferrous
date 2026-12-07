@@ -647,10 +647,13 @@ Rectangle {
         && root.uiBridge.queueLength === 0
         && root.uiBridge.libraryRootCount === 0
     // The header's column labels and their handles head the rows: they show
-    // but at the first run, with no rows to head. Hidden, the labels keep
-    // their room, so the header lays out as ever and nothing moves when they
-    // come but the labels themselves.
-    readonly property bool columnLabelsShown: !root.firstRun || playlistView.count > 0
+    // only while there are rows to head, so both empty states, the first run
+    // and an empty queue, have "Queue" alone (over "The queue is empty" the
+    // labels and their dividers headed nothing, and the two empty states
+    // had two headers). Hidden, the labels keep their room, so the header
+    // lays out as ever and nothing moves when they come but the labels
+    // themselves; the hidden handles leave the Tab chain.
+    readonly property bool columnLabelsShown: playlistView.count > 0
 
     // A track change: the row that was now fades its amber out as the row
     // that becomes now fades it in, over the same time on the same curve,
@@ -744,15 +747,9 @@ Rectangle {
                 // Above the region header's hairline.
                 anchors.bottomMargin: 1
                 spacing: 0
-                // An empty queue keeps its column labels and dividers, so
-                // "Queue" heads its column as in every other state and
-                // nothing changes in the header when tracks arrive but the
-                // count (the labels and dividers only came with the first
-                // track, and "Queue" read as a lone title over nothing).
-                // The first run has "Queue" alone, where it always is: the
-                // labels and their handles come with the library or the
-                // first tracks (over the welcome message they made it an
-                // empty spreadsheet).
+                // "Queue" heads the title column in every state, where it
+                // always is; the labels and their handles come with the
+                // first track (columnLabelsShown).
 
                 Item {
                     id: indicatorHeader
@@ -1961,6 +1958,11 @@ Rectangle {
                 property real pressX: 0
 
                 visible: modelData.header.visible && root.columnLabelsShown
+                // Hidden, as when the queue is emptied or its column drops,
+                // it is disabled too, which takes the keyboard focus from it
+                // (a hidden item keeps it, and its keys went on resizing
+                // the column); a focused handle hands it to the rows.
+                enabled: visible
                 // On whole pixels, the divider's pixel in the middle of
                 // the gap.
                 x: Math.round(queueHeaderRow.x + modelData.header.x - root.columnGap / 2 - 0.5
@@ -1968,8 +1970,7 @@ Rectangle {
                     - resizeHandle.lineX
                 width: Kirigami.Units.largeSpacing
                 height: parent.height
-                // An empty queue's columns resize as a full one's do.
-                activeFocusOnTab: visible
+                activeFocusOnTab: enabled
 
                 Accessible.role: Accessible.Separator
                 readonly property string actionText: I18n.i18nc("@action %1 is a column title",
@@ -2154,6 +2155,9 @@ Rectangle {
                 onActiveFocusChanged: {
                     if (!resizeHandle.activeFocus && !resizeMouseArea.pressed) {
                         root.finishColumnResize()
+                    }
+                    if (!resizeHandle.activeFocus && !resizeHandle.enabled) {
+                        playlistView.forceActiveFocus(Qt.OtherFocusReason)
                     }
                 }
             }
