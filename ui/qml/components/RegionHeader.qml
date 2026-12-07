@@ -27,7 +27,8 @@ Item {
     // whole totals would fit some widths and not others, so the region's
     // totals read the same in every window.
     property bool compact: false
-    // Where the name starts, such as the queue's title column.
+    // Where the name starts: by default the panes' inset, as the library's
+    // and the queue's headers have it.
     property real leftInset: Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing
     property real rightInset: 0
     default property alias trailingData: trailing.data

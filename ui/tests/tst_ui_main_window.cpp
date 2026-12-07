@@ -1375,13 +1375,13 @@ private slots:
     void queuePlayNextPlaceStepsUpWithItsRow();
     void queuePlayNextPlaceKeepsItsSize_data();
     void queuePlayNextPlaceKeepsItsSize();
-    void queuePlayNextHeaderReadsAsALabel_data();
-    void queuePlayNextHeaderReadsAsALabel();
+    void queueHeaderHasNoPlayNextLabel_data();
+    void queueHeaderHasNoPlayNextLabel();
     void queueRightPaddingIsTheLaneAndAnInset_data();
     void queueRightPaddingIsTheLaneAndAnInset();
     void pressedQueueRowHasItsOwnColour();
-    void queueNameKeepsTheTitleColumnsPlace_data();
-    void queueNameKeepsTheTitleColumnsPlace();
+    void queueNameStartsAtTheLibrarysInset_data();
+    void queueNameStartsAtTheLibrarysInset();
     void narrowQueueDropsAlbumBeforeTitle();
     void queueColumnsGiveTheirSlackToTheTitle();
     void narrowWindowAtALargeFontFitsTheQueue();
@@ -6391,15 +6391,16 @@ void UiMainWindowTest::queueHeaderTotalsReadAlikeInEveryWindow_data() {
 
 // The queue's header reads the same in the wide window and the narrow one:
 // at the default font its whole summary, the track count and the total
-// length; at a font where the summary would not fit the title column at its
-// least width, as at 24 pt, the track count alone, in every window, as the
-// library's header has it. The columns give the summary no room: the gaps
-// are the font's, and Album keeps its default (at 24 pt in the default
-// window the summary took Album down to nine characters, "Small Ho…" on
-// every row, and pressed the focused Artist handle against "Artist"; before
-// that, the wide window alone dropped the length). The header's accessible
-// name keeps the whole totals. The columns stay put as the queue grows,
-// from none to 99 tracks, and as the length passes an hour.
+// length; at a font where the summary would not fit from the panes' inset
+// to the end of the title column at its least width, as at 24 pt, the
+// track count alone, in every window, as the library's header has it. The
+// columns give the summary no room: the gaps are the font's, and Album
+// keeps its default (at 24 pt in the default window the summary took Album
+// down to nine characters, "Small Ho…" on every row, and pressed the
+// focused Artist handle against "Artist"; before that, the wide window
+// alone dropped the length). The header's accessible name keeps the whole
+// totals. The columns stay put as the queue grows, from none to 99 tracks,
+// and as the length passes an hour.
 void UiMainWindowTest::queueHeaderTotalsReadAlikeInEveryWindow() {
     QFETCH(qreal, points);
     QFETCH(int, width);
@@ -9362,88 +9363,61 @@ void UiMainWindowTest::queuePlayNextPlaceKeepsItsSize() {
              qPrintable(QStringLiteral("glyph %1, place %2").arg(glyphMiddle).arg(placeMiddle)));
 }
 
-void UiMainWindowTest::queuePlayNextHeaderReadsAsALabel_data() {
+void UiMainWindowTest::queueHeaderHasNoPlayNextLabel_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::newRow("10 pt") << 10.0;
     QTest::newRow("24 pt") << 24.0;
 }
 
-// The queue's "Next" over the places to play next reads as a column label,
-// as Artist does: in its secondary colour (in the accent it read as a
-// clickable "Next"), at its size at any font (at 24 pt it shrank to fit
-// the state column), centred over the places' digits, clear of the pane's
-// seam (it began 4 px from it), and before the title's column.
-void UiMainWindowTest::queuePlayNextHeaderReadsAsALabel() {
+// A queue with tracks marked to play next has no "Next" over the state
+// column: the user marked those tracks, and their places give the order.
+// The places show on their rows, and "Queue" stays where it is.
+void UiMainWindowTest::queueHeaderHasNoPlayNextLabel() {
     QFETCH(qreal, pointSize);
     const ScopedApplicationFont font(pointSize);
-    QFont noto = QGuiApplication::font();
-    noto.setFamilies({QStringLiteral("Noto Sans")});
-    QGuiApplication::setFont(noto);
-    QVERIFY2(QFontInfo(noto).family() == QStringLiteral("Noto Sans"),
-             "Noto Sans is missing: install google-noto-sans-vf-fonts (docs/INSTALL.md)");
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
     QTRY_COMPARE(paletteOf(window)->property("basePointSize").toReal(), pointSize);
     QObject *bridge = bridgeOf(window);
-    QVariantList rows = sampleQueueRows(20);
-    QVariantMap marked = rows.at(0).toMap();
-    marked.insert(QStringLiteral("playNext"), 1);
-    rows[0] = marked;
-    setQueue(bridge, rows);
-    bridge->setProperty("playNextPlaces", QVariantMap{{QStringLiteral("0"), 1}});
-    bridge->setProperty("playingQueueIndex", 0);
-    bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    QQuickItem *queue = named(window, "mainQueuePane");
     QQuickItem *header = named(window, "queueHeader");
-    QQuickItem *label = itemNamed(header, QStringLiteral("queueHeader_playNext"));
-    QQuickItem *artist = itemNamed(header, QStringLiteral("queueHeader_artist"));
-    QQuickItem *stateColumn = itemNamed(header, QStringLiteral("queueHeader_indicator"));
-    QQuickItem *title = itemNamed(header, QStringLiteral("queueHeader_title"));
-    QTRY_VERIFY(shown(label));
-    QCOMPARE(label->property("text").toString(), QStringLiteral("Next"));
-    QCOMPARE(colorOf(label), colorOf(artist));
-    QCOMPARE(colorOf(label), tokenHex(window, "textSecondary"));
-    QCOMPARE(label->property("fontInfo").toMap().value(QStringLiteral("pixelSize")).toInt(),
-             artist->property("fontInfo").toMap().value(QStringLiteral("pixelSize")).toInt());
-    QVERIFY(!label->property("truncated").toBool());
-    QVERIFY(label->property("paintedWidth").toReal() <= label->width());
+    QVERIFY(queue && header);
+    QQuickItem *name = itemNamed(header, QStringLiteral("regionHeaderTitle"));
+    QVERIFY(name != nullptr);
+    setQueue(bridge, sampleQueueRows(20));
+    QTRY_COMPARE(named(window, "playlistView")->property("count").toInt(), 20);
+    const qreal nameX = name->mapToScene(QPointF()).x();
 
-    // Centred over the places' digits, not from the play mark (at 24 pt it
-    // sat over the play mark and ran on past the digits).
-    QQuickItem *glyph = nullptr;
+    QVariantList rows = sampleQueueRows(20);
+    for (int i : {0, 3}) {
+        QVariantMap marked = rows.at(i).toMap();
+        marked.insert(QStringLiteral("playNext"), i == 0 ? 1 : 2);
+        rows[i] = marked;
+    }
+    setQueue(bridge, rows);
+    bridge->setProperty("playNextPlaces", QVariantMap{{QStringLiteral("0"), 1}, {QStringLiteral("3"), 2}});
     QQuickItem *place = nullptr;
     QTRY_VERIFY(([&]() {
         for (QQuickItem *row : itemsNamed(named(window, "playlistView"), QStringLiteral("queueRow"))) {
             if (row->property("queueRowIndex").toInt() == 0) {
-                glyph = itemNamed(row, QStringLiteral("queueRowState"));
                 place = itemNamed(row, QStringLiteral("queueRowPlayNext"));
             }
         }
-        return shown(glyph) && shown(place);
+        return shown(place);
     })());
-    const qreal digitsMiddle = sceneRect(place).right() - place->property("paintedWidth").toReal() / 2;
-    QVERIFY2(std::abs(sceneRect(label).center().x() - digitsMiddle) <= 1.0,
-             qPrintable(QStringLiteral("label middle %1, digits' %2")
-                            .arg(sceneRect(label).center().x())
-                            .arg(digitsMiddle)));
-    const qreal sizeScale = named(window, "mainQueuePane")->property("sizeScale").toReal();
-    // Clear of the pane's seam and of the play mark's edge, and 4 px
-    // (scaled) before the title's column, where "Queue" is.
-    const qreal seam = sceneRect(stateColumn).left();
-    QVERIFY(sceneRect(label).left() >= sceneRect(glyph).left());
-    QVERIFY2(sceneRect(label).left() - seam >= 6.0 * sizeScale - 0.5,
-             qPrintable(QString::number(sceneRect(label).left() - seam)));
-    const qreal titleGap = std::round(4 * sizeScale);
-    QVERIFY(sceneRect(label).right() <= sceneRect(title).left() - titleGap);
-
-    // A longer word keeps its size: it moves back to the play mark's edge
-    // and elides at the gap before the title.
-    label->setProperty("text", QStringLiteral("Seuraavaksi soitettavat kappaleet"));
-    QTRY_VERIFY(label->property("truncated").toBool());
-    QCOMPARE(sceneRect(label).left(), sceneRect(glyph).left());
-    QCOMPARE(sceneRect(label).right(), sceneRect(title).left() - titleGap);
-    QCOMPARE(label->property("fontInfo").toMap().value(QStringLiteral("pixelSize")).toInt(),
-             artist->property("fontInfo").toMap().value(QStringLiteral("pixelSize")).toInt());
+    QStringList shownTexts;
+    const std::function<void(QQuickItem *)> collect = [&](QQuickItem *item) {
+        if (item->isVisible() && item->property("text").isValid()) {
+            shownTexts.append(item->property("text").toString());
+        }
+        for (QQuickItem *child : item->childItems()) {
+            collect(child);
+        }
+    };
+    collect(header);
+    QVERIFY2(!shownTexts.contains(QStringLiteral("Next")), qPrintable(shownTexts.join(QStringLiteral(", "))));
+    QCOMPARE(name->mapToScene(QPointF()).x(), nameX);
 }
 
 void UiMainWindowTest::queueHeaderLabelsOnlyArtistAlbumAndLength() {
@@ -9457,21 +9431,13 @@ void UiMainWindowTest::queueHeaderLabelsOnlyArtistAlbumAndLength() {
     QVERIFY(queueHeader != nullptr);
     QCOMPARE(queueHeader->height(), palette->property("rowHeight").toReal());
 
-    // The region's name sits where the Title label would be.
-    QQuickItem *title = itemNamed(queueHeader, QStringLiteral("queueHeader_title"));
-    QQuickItem *name = itemNamed(queueHeader, QStringLiteral("regionHeaderTitle"));
-    QVERIFY(title && name);
-    QTRY_COMPARE(name->mapToScene(QPointF()).x(), title->mapToScene(QPointF()).x());
-    // The glyph and number columns have no label: the state column's
-    // "Next" shows only while a track is marked to play next.
+    // The glyph, number and title columns have no label: the region's
+    // name starts at the panes' inset (queueNameStartsAtTheLibrarysInset).
     for (const char *column : {"queueHeader_indicator", "queueHeader_order", "queueHeader_title"}) {
         QQuickItem *header = itemNamed(queueHeader, QString::fromLatin1(column));
         QVERIFY(header != nullptr);
         QVERIFY2(!header->property("text").isValid(), column);
-        for (QQuickItem *child : header->childItems()) {
-            QCOMPARE(child->objectName(), QStringLiteral("queueHeader_playNext"));
-            QVERIFY2(!child->isVisible(), column);
-        }
+        QVERIFY2(header->childItems().isEmpty(), column);
     }
     // Artist, Album and Length: small labels in the secondary colour, Length
     // right-aligned 24 px (at 10 pt) from the queue's right edge.
@@ -9546,7 +9512,7 @@ void UiMainWindowTest::pressedQueueRowHasItsOwnColour() {
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, centre + QPoint(0, 48));
 }
 
-void UiMainWindowTest::queueNameKeepsTheTitleColumnsPlace_data() {
+void UiMainWindowTest::queueNameStartsAtTheLibrarysInset_data() {
     QTest::addColumn<int>("width");
     QTest::addColumn<int>("height");
     QTest::addColumn<qreal>("pointSize");
@@ -9554,10 +9520,12 @@ void UiMainWindowTest::queueNameKeepsTheTitleColumnsPlace_data() {
     QTest::newRow("1000x720, 24 pt") << 1000 << 720 << 24.0;
 }
 
-// "Queue" is the Title column's heading, and stays at that column's x
-// whether the queue is empty or filled (at the panes' 12 px inset while
-// empty, it jumped 54 px on the first Play).
-void UiMainWindowTest::queueNameKeepsTheTitleColumnsPlace() {
+// "Queue" starts at the panes' inset, as "Library" does in the sidebar, at
+// the first run, with an empty queue and with rows, and nothing moves as
+// tracks come and go. Over the title column it began 69 px into the pane
+// at the default font (97 px at 24 pt), past the unlabelled glyph and
+// number columns, out of line with "Library".
+void UiMainWindowTest::queueNameStartsAtTheLibrarysInset() {
     QFETCH(int, width);
     QFETCH(int, height);
     QFETCH(qreal, pointSize);
@@ -9573,25 +9541,54 @@ void UiMainWindowTest::queueNameKeepsTheTitleColumnsPlace() {
     QVERIFY(queue && library && queueHeader && libraryHeader);
     QQuickItem *name = itemNamed(queueHeader, QStringLiteral("regionHeaderTitle"));
     QQuickItem *libraryName = itemNamed(libraryHeader, QStringLiteral("regionHeaderTitle"));
-    QQuickItem *title = itemNamed(queueHeader, QStringLiteral("queueHeader_title"));
-    QVERIFY(name && libraryName && title);
-    QCOMPARE(bridge->property("queueLength").toInt(), 0);
+    QVERIFY(name && libraryName);
     const auto inset = [](QQuickItem *item, QQuickItem *pane) {
         return item->mapToScene(QPointF()).x() - pane->mapToScene(QPointF()).x();
     };
-    QTRY_COMPARE(name->mapToScene(QPointF()).x(), title->mapToScene(QPointF()).x());
-    const qreal emptyInset = inset(name, queue);
-    QVERIFY2(emptyInset > 12.0, qPrintable(QString::number(emptyInset)));
-    QCOMPARE(inset(libraryName, library), 12.0);
-    QVERIFY(!name->property("truncated").toBool());
+    const auto checkAtTheLibrarysInset = [&](const char *state) {
+        QVERIFY2(inset(name, queue) == inset(libraryName, library),
+                 qPrintable(QStringLiteral("%1: queue %2, library %3")
+                                .arg(QLatin1String(state))
+                                .arg(inset(name, queue))
+                                .arg(inset(libraryName, library))));
+        QVERIFY2(!name->property("truncated").toBool(), state);
+    };
 
+    // The first run.
+    QCOMPARE(bridge->property("queueLength").toInt(), 0);
+    QCOMPARE(bridge->property("libraryRootCount").toInt(), 0);
+    QTRY_VERIFY(shown(named(window, "queueFirstRunMessage")));
+    checkAtTheLibrarysInset("first run");
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    const qreal firstRunX = name->mapToScene(QPointF()).x();
+
+    // A library, and an empty queue.
+    bridge->setProperty("libraryRootCount", 1);
+    QTRY_VERIFY(shown(named(window, "queueEmptyMessage")));
+    checkAtTheLibrarysInset("empty");
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QCOMPARE(name->mapToScene(QPointF()).x(), firstRunX);
+
+    // Rows, then a track added: the name stays put.
     setQueue(bridge, sampleQueueRows(50));
-    QTRY_COMPARE(name->mapToScene(QPointF()).x(), title->mapToScene(QPointF()).x());
-    QCOMPARE(inset(name, queue), emptyInset);
+    QTRY_COMPARE(named(window, "playlistView")->property("count").toInt(), 50);
+    checkAtTheLibrarysInset("rows");
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QCOMPARE(name->mapToScene(QPointF()).x(), firstRunX);
+    setQueue(bridge, sampleQueueRows(51));
+    QTRY_COMPARE(named(window, "playlistView")->property("count").toInt(), 51);
+    QCOMPARE(name->mapToScene(QPointF()).x(), firstRunX);
 
+    // Emptied again.
     setQueue(bridge, {});
-    QTRY_COMPARE(name->mapToScene(QPointF()).x(), title->mapToScene(QPointF()).x());
-    QCOMPARE(inset(name, queue), emptyInset);
+    QTRY_VERIFY(shown(named(window, "queueEmptyMessage")));
+    QCOMPARE(name->mapToScene(QPointF()).x(), firstRunX);
 }
 
 void UiMainWindowTest::narrowQueueDropsAlbumBeforeTitle() {
@@ -10831,10 +10828,10 @@ void UiMainWindowTest::queueHeaderStaysPutAsTheQueueFills_data() {
     QTest::newRow("24 pt, 1600x1000") << 24.0 << QSize(1600, 1000);
 }
 
-// The number column holds three digits from the start, so "Queue", over
-// the title column after it, and the columns stay put as a queue of a
-// hundred tracks or more fills an empty one: sized for two digits, "Queue"
-// moved 3 px on the first Play of a large album, and at a large font Album
+// The number column holds three digits from the start, so the title
+// column after it, and the columns, stay put as a queue of a hundred
+// tracks or more fills an empty one: sized for two digits, the title
+// column moved 3 px on the first Play of a large album, and at a large font Album
 // dropped (24 pt in the default window) or the columns turned compact
 // (18 pt in 1100 px). A thousand tracks widen it by a digit.
 void UiMainWindowTest::queueHeaderStaysPutAsTheQueueFills() {
