@@ -855,17 +855,21 @@ void LevelMeterTest::sceneGraphDrawsAColumnPerLane() {
             QCOMPARE(pixel(0, top + height / 2), 0x20);
             QCOMPARE(pixel(mid, top + 1), 0x10);
             QCOMPARE(pixel(mid, bottom - 1), 0x10);
-            // Beside the seam the meter's keyline, the trough's height
-            // and no more: over and under the trough the column is the
-            // lane's floor (the lane's height, a keyline of its own colour
-            // stood 3 px proud of each trough, into the lanes' seams).
+            // Beside the seam the meter's 3 px keyline, the trough's
+            // height and no more: over and under the trough the column is
+            // the lane's floor (the lane's height, a keyline of its own
+            // colour stood 3 px proud of each trough, into the lanes'
+            // seams; 1 px wide, the lit ladder looked attached to a
+            // waveform of its hue that ran up to the seam).
             QCOMPARE(LevelMeterItem::kKeylineLeft, 1.0);
-            QCOMPARE(LevelMeterItem::kTrackLeft, 2.0);
+            QCOMPARE(LevelMeterItem::kTrackLeft, 4.0);
             for (const double y : {top + 0.5, top + 2.5, top + 3.5, top + height / 2, bottom - 3.5, bottom - 2.5,
                                    bottom - 0.5}) {
                 QCOMPARE(pixel(0.5, y), 0x20);
                 const bool besideTrough = y > top + 3 && y < bottom - 3;
-                QCOMPARE(pixel(1.5, y), besideTrough ? 0xb0 : 0x10);
+                for (const double x : {1.5, 2.5, 3.5}) {
+                    QCOMPARE(pixel(x, y), besideTrough ? 0xb0 : 0x10);
+                }
             }
             // A rung of the fill, at -40 dB or just under it.
             const double rung = meterBottom - rungAtOrUnder(int(meterBottom - at(-40)), 1.0) - 0.5;
@@ -874,9 +878,9 @@ void LevelMeterTest::sceneGraphDrawsAColumnPerLane() {
             QCOMPARE(pixel(mid, top + 4), lane == 0 ? 0x70 : 0x60);
             QCOMPARE(pixel(mid, top + 6.5), 0x80);
             // A meter, not a scrollbar: the 12 px track the lane's height,
-            // x 2 to 14, and on it the 6 px body, x 3 to 9, the track
+            // x 4 to 16, and on it the 6 px body, x 5 to 11, the track
             // showing 1 px left of it and right of it the marks' column,
-            // x 10 to 14, out to the column's right edge with no floor
+            // x 12 to 16, out to the column's right edge with no floor
             // beside it.
             for (const double y : {rung, top + 4}) {
                 QCOMPARE(pixel(frame, y), 0x30);
@@ -899,8 +903,8 @@ void LevelMeterTest::sceneGraphDrawsAColumnPerLane() {
                 }
             }
             // The marks' ticks in their column, 1 px each in the row of
-            // its level, from the column's edge in: -6 dB's 4 px, x 10 to
-            // 14, the others' 3 px; above the fill too, whatever the plot's
+            // its level, from the column's edge in: -6 dB's 4 px, x 12 to
+            // 16, the others' 3 px; above the fill too, whatever the plot's
             // scale, and none on the body, whose ladder runs on past them;
             // no tick at -48 dB.
             for (const auto &[db, markRow] : markRows(scaleHeight)) {
@@ -914,7 +918,7 @@ void LevelMeterTest::sceneGraphDrawsAColumnPerLane() {
                 QCOMPARE(pixel(width - 0.5, y + 1), 0x30);
                 QCOMPARE(pixel(mid, y), 0x30);
             }
-            QCOMPARE(LevelMeterItem::kMarkLeft, 10.0);
+            QCOMPARE(LevelMeterItem::kMarkLeft, 12.0);
             QCOMPARE(LevelMeterItem::kMarkWidth, 4.0);
             QCOMPARE(pixel(width - 0.5, std::round(at(-48)) + 0.5), 0x30);
             QCOMPARE(pixel(mid, std::round(at(-48)) + 0.5),
@@ -1247,11 +1251,11 @@ void LevelMeterTest::readingsDifferByShape_data() {
 }
 
 // The meter's three readings each have a shape of their own inside its
-// 14 px (when the marks and the held peak were both lines across the
+// 16 px (when the marks and the held peak were both lines across the
 // track, comparing peaks against a mark, lane by lane, took a second look):
-// the level a ladder on the 6 px body, x 3 to 9, with the track 1 px left of
+// the level a ladder on the 6 px body, x 5 to 11, with the track 1 px left of
 // it; the held peak a 2 px line across the body only, above the fill or on
-// it; the marks 1 px ticks in a column of their own, x 10 to 14, 1 px of the
+// it; the marks 1 px ticks in a column of their own, x 12 to 16, 1 px of the
 // track right of the body, so that no rung is ever beside one, and nowhere
 // on the body: -6 dB's 4 px, the others' 3 px from the column's edge in
 // (at 3 and 2 px, -12 and -24 dB read as texture at 1:1).
@@ -1263,10 +1267,10 @@ void LevelMeterTest::readingsDifferByShape() {
     QFETCH(int, lanes);
     constexpr double width = LevelMeterItem::kColumnWidth;
     constexpr int height = 402;
-    QCOMPARE(LevelMeterItem::kBodyLeft, 3.0);
+    QCOMPARE(LevelMeterItem::kBodyLeft, 5.0);
     QCOMPARE(LevelMeterItem::kBodyWidth, 6.0);
-    QCOMPARE(LevelMeterItem::kColumnWidth, 14.0);
-    QCOMPARE(LevelMeterItem::kMarkLeft, 10.0);
+    QCOMPARE(LevelMeterItem::kColumnWidth, 16.0);
+    QCOMPARE(LevelMeterItem::kMarkLeft, 12.0);
     QCOMPARE(LevelMeterItem::kMarkWidth, 4.0);
     QCOMPARE(LevelMeterItem::kMinorMarkWidth, 3.0);
     ScaledMeter meter(QSize(int(width), height), dpr);

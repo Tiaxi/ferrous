@@ -506,7 +506,7 @@ QtObject {
         required property color meterPeak
         required property color meterClipOff
         required property color meterTick
-        // The 1 px of the meter's column between the plot's seam and the
+        // The 3 px of the meter's column between the plot's seam and the
         // trough: the plot's floor, in every mode, so the column is the
         // seam, a breath of the floor and the trough, which its own step
         // off the floor sets apart (the waveform's tips and the kHz ticks
