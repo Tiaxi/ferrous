@@ -1208,6 +1208,8 @@ private slots:
     void viewerPlatesAndGlyphsRevealOnOneLevel();
     void viewerLaneHeadsKeepMuteAndSoloOnTheirBacking_data();
     void viewerLaneHeadsKeepMuteAndSoloOnTheirBacking();
+    void viewerLaneHeadsTakeNoClickOnceFaded_data();
+    void viewerLaneHeadsTakeNoClickOnceFaded();
     void windowedViewerOpensOverThePanesLastFrame();
     void paneControlsStayStillAsTheWindowedViewerComesAndGoes();
     void windowedViewerRevealsTheSpectrogramAtItsSize();
@@ -7258,6 +7260,221 @@ void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking() {
         QCOMPARE(autoHide->property("level").toDouble(), 1.0);
         QVERIFY2(fading >= 3, qPrintable(QString::number(fading)));
     }
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+    QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+}
+
+void UiMotionTest::viewerLaneHeadsTakeNoClickOnceFaded_data() {
+    // 0 in the window, 1 over the whole screen, 2 there with the strip.
+    QTest::addColumn<int>("where");
+    QTest::addColumn<int>("channels");
+    QTest::addColumn<int>("displayMode");
+    for (const int where : {0, 1, 2}) {
+        for (const int channels : {2, 6}) {
+            for (const int displayMode : {0, 1}) {
+                QTest::addRow("%s, %s, %s",
+                              where == 0 ? "in the window" : where == 1 ? "whole screen" : "whole screen, strip",
+                              channels == 2 ? "stereo" : "5.1", displayMode == 0 ? "rolling" : "centred")
+                    << where << channels << displayMode;
+            }
+        }
+    }
+}
+
+// As a viewer's controls hide, every lane head's Mute and Solo take no
+// pointer once they have faded from sight, over the second half of the hide,
+// while the backing goes back to the label's chip: a click there on the plot
+// muted or soloed a lane the listener could not see (#1014). They take it
+// again as soon as the controls come back, and a key, which brings them
+// back, reaches them. On the test's own animation time, step by step.
+void UiMotionTest::viewerLaneHeadsTakeNoClickOnceFaded() {
+    QFETCH(int, where);
+    QFETCH(int, channels);
+    QFETCH(int, displayMode);
+    Motion ui;
+    QVERIFY(ui.loaded());
+    const auto [window, bridge, panel, handover, units] = ui.parts();
+    // The controls' fades as the app has them.
+    units->setShortDuration(100);
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *autoHide = window->findChild<QObject *>(QStringLiteral("spectrogramFullscreenControlsAutoHide"));
+    QQuickItem *spectrogram = named(window, "mainSpectrogramSurface");
+    QVERIFY(viewer && autoHide && spectrogram);
+    QObject *state = qvariant_cast<QObject *>(autoHide->property("state"));
+    QVERIFY(state != nullptr);
+    autoHide->setProperty("hideDelay", 600000);
+    bridge->setProperty("viewerFullscreenMode", where == 0 ? 0 : 1);
+    bridge->setProperty("showFullscreenTitleStrip", where == 2);
+    bridge->setProperty("spectrogramViewMode", 1);
+    bridge->setProperty("spectrogramDisplayMode", displayMode);
+    bridge->setProperty("channelButtonsVisibility", 1);
+    bridge->setProperty("currentTrackChannels", channels);
+    playQueueRow(bridge, 0, QStringLiteral("Paused"));
+    QVERIFY(QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady", Q_ARG(int, channels),
+                                      Q_ARG(bool, true)));
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QTRY_VERIFY(viewer->property("spectrogramViewerOpen").toBool());
+    QQuickWindow *host = window;
+    if (where != 0) {
+        QTRY_VERIFY(spectrogram->window() != nullptr && spectrogram->window() != window);
+        host = spectrogram->window();
+        QVERIFY(QTest::qWaitForWindowExposed(host));
+    } else {
+        QObject *popup = window->findChild<QObject *>(QStringLiteral("spectrogramViewerPopup"));
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QTRY_COMPARE(popup->property("opacity").toDouble(), 1.0);
+    }
+    QTRY_VERIFY(spectrogram->window() == host);
+    QList<QQuickItem *> heads;
+    QTRY_COMPARE((heads = itemsNamed(host->contentItem(), QStringLiteral("plotLaneHead"))).size(), channels);
+
+    struct Head {
+        QQuickItem *head;
+        QQuickItem *plate;
+        QList<QQuickItem *> buttons;
+    };
+    QList<Head> all;
+    for (QQuickItem *head : heads) {
+        Head each{head, itemNamed(head, QStringLiteral("plotLaneButtons")),
+                  {itemNamed(head, QStringLiteral("plotLaneMuteButton")),
+                   itemNamed(head, QStringLiteral("plotLaneSoloButton"))}};
+        QVERIFY(each.plate != nullptr && each.buttons[0] != nullptr && each.buttons[1] != nullptr);
+        all.push_back(each);
+    }
+
+    // Where a step went wrong, or "": a button that shows takes the pointer,
+    // and so does every one while the controls show (hidden at rest, a
+    // short lane's stay Tab stops); one the hide has faded out takes none.
+    const auto takesPointerOnlyShown = [&](const QString &when) -> QString {
+        const double level = autoHide->property("level").toDouble();
+        const bool shows = autoHide->property("controlsVisible").toBool();
+        for (const Head &each : all) {
+            if (!each.head->isVisible() || !each.plate->isVisible()) {
+                continue;
+            }
+            const bool fadedOut = each.head->property("buttonsFadeLevel").toDouble() <= 0.0;
+            for (QQuickItem *button : each.buttons) {
+                const double drawn = drawnOpacity(itemNamed(button, QStringLiteral("plotToolButtonGlyph")));
+                const bool takes = button->isEnabled();
+                const bool wanted = drawn > 0.0 || shows;
+                const bool unwanted = !shows && fadedOut;
+                if ((wanted && !takes) || (unwanted && takes)) {
+                    return QStringLiteral("%1, level %2: lane %3's %4 drawn at %5 %6 the pointer")
+                        .arg(when).arg(level).arg(each.head->property("channelIndex").toInt())
+                        .arg(button->objectName()).arg(drawn).arg(takes ? "takes" : "takes no");
+                }
+            }
+        }
+        return {};
+    };
+
+    // The first lane's and the last one's Mute and Solo, each with the
+    // pointer resting on it as the controls hide.
+    for (const int lane : {0, channels - 1}) {
+        for (const int which : {0, 1}) {
+            QQuickItem *button = all[lane].buttons[which];
+            QTRY_COMPARE(autoHide->property("level").toDouble(), 1.0);
+            const QPoint on = sceneRectOf(button).center().toPoint();
+            QTest::mouseMove(host, on - QPoint(1, 0));
+            QTest::mouseMove(host, on);
+            QTRY_VERIFY(button->property("hovered").toBool());
+            QTRY_VERIFY2(drawnOpacity(button) > 0.99, qPrintable(QString::number(drawnOpacity(button))));
+            QVERIFY2(takesPointerOnlyShown(QStringLiteral("shown")).isEmpty(),
+                     qPrintable(takesPointerOnlyShown(QStringLiteral("shown"))));
+
+            // Hiding, to past the point where Mute and Solo are gone.
+            SteppedAnimationDriver driver;
+            state->setProperty("controlsVisible", false);
+            QVERIFY(!autoHide->property("controlsVisible").toBool());
+            for (int step = 0; step < 60 && autoHide->property("level").toDouble() > 0.25; ++step) {
+                static_cast<void>(driver.step(8));
+                const QString failure = takesPointerOnlyShown(QStringLiteral("hiding, step %1").arg(step));
+                QVERIFY2(failure.isEmpty(), qPrintable(failure));
+            }
+            const double level = autoHide->property("level").toDouble();
+            QVERIFY2(level > 0.0 && level <= 0.25, qPrintable(QString::number(level)));
+            QCOMPARE(drawnOpacity(itemNamed(button, QStringLiteral("plotToolButtonGlyph"))), 0.0);
+            // The backing still shows, on its way back to the chip.
+            QVERIFY(all[lane].head->property("plateProgress").toDouble() > 0.0);
+
+            // A click there takes nothing of the gone button.
+            QSignalSpy pressed(button, SIGNAL(pressed()));
+            QSignalSpy clicked(button, SIGNAL(clicked()));
+            QTest::mouseClick(host, Qt::LeftButton, Qt::NoModifier, on);
+            QCOMPARE(pressed.count(), 0);
+            QCOMPARE(clicked.count(), 0);
+
+            // Hidden whole, and back: the buttons take the pointer at once.
+            state->setProperty("controlsVisible", false);
+            for (int step = 0; step < 60 && autoHide->property("level").toDouble() > 0.0; ++step) {
+                static_cast<void>(driver.step(8));
+                const QString failure = takesPointerOnlyShown(QStringLiteral("hidden, step %1").arg(step));
+                QVERIFY2(failure.isEmpty(), qPrintable(failure));
+            }
+            QCOMPARE(autoHide->property("level").toDouble(), 0.0);
+            QVERIFY(!button->isVisible() || !button->isEnabled());
+            state->setProperty("controlsVisible", true);
+            QVERIFY2(button->isVisible() && button->isEnabled(), qPrintable(QString::number(lane)));
+            for (int step = 0; step < 60 && autoHide->property("level").toDouble() < 1.0; ++step) {
+                static_cast<void>(driver.step(8));
+                const QString failure = takesPointerOnlyShown(QStringLiteral("showing, step %1").arg(step));
+                QVERIFY2(failure.isEmpty(), qPrintable(failure));
+            }
+        }
+    }
+
+    // A key brings the controls back over the second half of the hide, so
+    // Tab reaches Mute and Solo, which take it again at once.
+    QTest::mouseMove(host, QPoint(host->width() / 2, host->height() * 3 / 4));
+    QTRY_COMPARE(autoHide->property("level").toDouble(), 1.0);
+    {
+        SteppedAnimationDriver driver;
+        state->setProperty("controlsVisible", false);
+        for (int step = 0; step < 60 && autoHide->property("level").toDouble() > 0.25; ++step) {
+            static_cast<void>(driver.step(8));
+        }
+        for (const Head &each : all) {
+            for (QQuickItem *button : each.buttons) {
+                QVERIFY2(!button->isEnabled() || !button->isVisible(), qPrintable(button->objectName()));
+            }
+        }
+        QTest::keyClick(host, Qt::Key_Tab);
+        QVERIFY(autoHide->property("controlsVisible").toBool());
+        QVERIFY2(takesPointerOnlyShown(QStringLiteral("woken")).isEmpty(),
+                 qPrintable(takesPointerOnlyShown(QStringLiteral("woken"))));
+        QQuickItem *focused = host->activeFocusItem();
+        QVERIFY(focused != nullptr && focused->isVisible() && focused->isEnabled());
+        // On to a lane's Mute or Solo, which shows, takes the pointer, and
+        // holds the controls while it has the keyboard's focus.
+        const auto onLaneButton = [&]() {
+            for (const Head &each : all) {
+                if (each.buttons.contains(host->activeFocusItem())) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        for (int press = 0; press < 30 && !onLaneButton(); ++press) {
+            QTest::keyClick(host, Qt::Key_Tab);
+        }
+        QVERIFY(onLaneButton());
+        focused = host->activeFocusItem();
+        QCOMPARE(focused->property("focusReason").toInt(), int(Qt::TabFocusReason));
+        QVERIFY(autoHide->property("held").toBool());
+        for (int step = 0; step < 60 && autoHide->property("level").toDouble() < 1.0; ++step) {
+            static_cast<void>(driver.step(8));
+        }
+        QCOMPARE(autoHide->property("level").toDouble(), 1.0);
+        QVERIFY(focused->isEnabled());
+        QVERIFY2(drawnOpacity(itemNamed(focused, QStringLiteral("plotToolButtonGlyph"))) > 0.99,
+                 qPrintable(focused->objectName()));
+        state->setProperty("controlsVisible", false);
+        QVERIFY(autoHide->property("controlsVisible").toBool());
+        static_cast<void>(driver.step(100));
+        QCOMPARE(autoHide->property("level").toDouble(), 1.0);
+        QVERIFY(focused->isEnabled() && focused->hasActiveFocus());
+    }
+
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
 }

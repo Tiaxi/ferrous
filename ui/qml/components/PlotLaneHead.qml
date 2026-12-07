@@ -310,6 +310,11 @@ Item {
         plotColors: root.plotColors
         uiPalette: root.uiPalette
         visible: root.buttonsVisibility !== 0 && (root.controlsShown || root.controlsLevel > 0)
+        // Nor once Mute and Solo have faded out, over the hide's second
+        // half, while the backing goes back to the chip: gone from sight,
+        // they still took a click, and muted or soloed a lane (#1014). They
+        // take it again as the controls come back, and a key brings them.
+        enabled: root.controlsShown || root.buttonsFadeLevel > 0
         revealed: root.buttonsRevealed
         revealedOutright: root.buttonsWithControls
         fadeLevel: root.buttonsFadeLevel
