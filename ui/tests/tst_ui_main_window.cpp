@@ -1396,6 +1396,8 @@ private slots:
     void queueHeaderKeepsItsWholeSummary();
     void focusedColumnHandleShowsAResizeMarkAndSaysItsKeys_data();
     void focusedColumnHandleShowsAResizeMarkAndSaysItsKeys();
+    void queueTotalsStopShortOfTheArtistHandle_data();
+    void queueTotalsStopShortOfTheArtistHandle();
     void lengthDividerSitsByItsHeading_data();
     void lengthDividerSitsByItsHeading();
     void columnHandlesShowAQuietMarkAtRest_data();
@@ -10472,9 +10474,11 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys_data() 
 // the size of the window; a ring around the whole header cell with 2 px
 // arrowheads read as a focused column label; a 2 px ring around the divider
 // read as a "‖" glyph, a solid bar as a table rule, and heads on the bar as
-// a diamond). The gap before each column holds the frame 2 px clear of the
-// labels on either side, so nothing in the header moves when it shows, at
-// either font and in the compact columns too. Its tooltip says what it is
+// a diamond). The gap before each column holds the frame clear of the
+// labels on either side, 2 px at 10 pt and 4 px at 24 pt (2 px left the
+// 24 pt frame touching the label; the compact columns keep 2 px), so
+// nothing in the header moves when it shows, at either font and in the
+// compact columns too. Its tooltip says what it is
 // and its keys. The pointer's hover is the divider alone, in the tertiary
 // text colour, which reads on the header (the seam colour, 1.5:1, barely
 // showed).
@@ -10500,9 +10504,12 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
     QQuickItem *queuePane = named(window, "mainQueuePane");
     QVERIFY(queuePane);
     QCOMPARE(queuePane->property("compactColumns").toBool(), windowWidth == 1100);
+    // The compact columns, whose gaps are the frame's gutter, keep 2 px.
+    const qreal clearance = large && windowWidth != 1100 ? 4.0 : 2.0;
     const qreal columnGap = queuePane->property("columnGap").toReal();
     QCOMPARE(markWidth + 2 * (1 + ring), frameSize.width());
-    QVERIFY2(columnGap >= frameSize.width() + 4, qPrintable(QString::number(columnGap)));
+    QCOMPARE(queuePane->property("handleClearance").toReal(), clearance);
+    QVERIFY2(columnGap >= frameSize.width() + 2 * clearance, qPrintable(QString::number(columnGap)));
     const QColor ink(tokenHex(window, "focusRing"));
     const QColor view(tokenHex(window, "view"));
     // 3:1 at least on the header, as a focus indicator.
@@ -10591,14 +10598,14 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
         QVERIFY2(frameRect.top() >= sceneRect(header).top() + 1
                      && frameRect.bottom() <= sceneRect(header).bottom() - 2,
                  qPrintable(boxText));
-        // 2 px clear of the label after it, to its ink for Length's
+        // Clear of the label after it, to its ink for Length's
         // right-aligned heading, and of the column before it, which ends a
         // gap before that label's column.
         const qreal inkLeft = QLatin1String(column) == QLatin1String("length")
             ? sceneRect(label).right() - label->property("contentWidth").toReal()
             : sceneRect(label).left();
-        QVERIFY2(frameRect.right() <= inkLeft - 2, qPrintable(boxText));
-        QVERIFY2(frameRect.left() >= sceneRect(label).left() - columnGap + 2, qPrintable(boxText));
+        QVERIFY2(frameRect.right() <= inkLeft - clearance, qPrintable(boxText));
+        QVERIFY2(frameRect.left() >= sceneRect(label).left() - columnGap + clearance, qPrintable(boxText));
         // Drawn: the bar and each head in the focus colour, the header in
         // the 1 px between them, and between the mark and the label.
         const QImage shot = window->grabWindow();
@@ -10660,6 +10667,65 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
     const QColor hoverInk(colorOf(line));
     QVERIFY2(contrastRatio(hoverInk, view) >= 3.0,
              qPrintable(describeContrast(QStringLiteral("hover divider"), hoverInk, view)));
+}
+
+void UiMainWindowTest::queueTotalsStopShortOfTheArtistHandle_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<QSize>("windowSize");
+    QTest::newRow("10 pt, 1600x1000") << 10.0 << QSize(1600, 1000);
+    QTest::newRow("24 pt, 1600x1000") << 24.0 << QSize(1600, 1000);
+    QTest::newRow("24 pt, 1920x1200") << 24.0 << QSize(1920, 1200);
+}
+
+// The queue's totals, "50 tracks · 1:05:52", stop short of the gap before
+// Artist, by 4 px at 10 pt and 8 px at 24 pt, so the Artist handle's focus
+// frame, clear of "Artist" by its own clearance, stands well apart from
+// them (at 24 pt in the default window it touched both "1:05:52" and
+// "Artist"). The totals keep their duration there, Album giving the room,
+// and stay whole; "Queue" is never cut.
+void UiMainWindowTest::queueTotalsStopShortOfTheArtistHandle() {
+    QFETCH(qreal, pointSize);
+    QFETCH(QSize, windowSize);
+    const ScopedApplicationFont font(pointSize);
+    MainWindowFixture fixture(sized(windowSize.width(), windowSize.height()));
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    bridge->setProperty("queueDurationText", QStringLiteral("1:05:52"));
+    setQueue(bridge, sampleQueueRows(50));
+    QQuickItem *queue = named(window, "mainQueuePane");
+    QQuickItem *header = named(window, "queueHeader");
+    QQuickItem *artist = named(window, "queueHeader_artist");
+    QQuickItem *album = named(window, "queueHeader_album");
+    QQuickItem *handle = named(window, "queueColumnHandle_artist");
+    QVERIFY(queue && header && artist && album && handle);
+    QTRY_VERIFY(artist->opacity() == 1.0 && shown(artist) && shown(album));
+    QQuickItem *title = itemNamed(header, QStringLiteral("regionHeaderTitle"));
+    QQuickItem *totals = itemNamed(header, QStringLiteral("regionHeaderTotals"));
+    QQuickItem *frame = itemNamed(handle, QStringLiteral("queueColumnHandleFocusFrame"));
+    QVERIFY(title && totals && frame);
+    QTRY_COMPARE(totals->property("text").toString(), QStringLiteral("50 tracks · 1:05:52"));
+    QVERIFY(!totals->property("truncated").toBool());
+    QCOMPARE(title->property("text").toString(), QStringLiteral("Queue"));
+    QVERIFY(!title->property("truncated").toBool());
+    const qreal scale = paletteOf(window)->property("rowHeight").toReal() / 26;
+    const qreal stop = std::round(4 * scale);
+    const qreal clearance = std::round(2 * scale);
+    QCOMPARE(queue->property("summaryStop").toReal(), stop);
+    QCOMPARE(queue->property("handleClearance").toReal(), clearance);
+    handle->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(frame->isVisible());
+    const QFontMetricsF metrics(totals->property("font").value<QFont>());
+    const qreal totalsInk = sceneRect(totals).left() + metrics.horizontalAdvance(totals->property("text").toString());
+    const QString places = QStringLiteral("totals end at %1, frame %2 to %3, Artist from %4")
+        .arg(totalsInk).arg(sceneRect(frame).left()).arg(sceneRect(frame).right()).arg(sceneRect(artist).left());
+    QVERIFY2(sceneRect(frame).left() - totalsInk >= stop + clearance - 0.5, qPrintable(places));
+    QVERIFY2(sceneRect(artist).left() - sceneRect(frame).right() >= clearance - 0.5, qPrintable(places));
+    // The room comes from Album, which keeps ten characters of the rows'
+    // font.
+    const qreal leastAlbum = queue->property("leastClaimedAlbumColumnWidth").toReal();
+    QVERIFY(leastAlbum > 0);
+    QVERIFY2(album->width() >= leastAlbum - 0.5, qPrintable(QString::number(album->width())));
 }
 
 void UiMainWindowTest::lengthDividerSitsByItsHeading_data() {

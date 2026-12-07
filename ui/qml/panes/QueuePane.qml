@@ -71,9 +71,11 @@ Rectangle {
     readonly property real unclaimedColumnGap: root.compactColumns ? root.handleGutter : root.standardColumnGap
     readonly property real standardTitleGap: Math.round(12 * root.sizeScale)
     // A gap before a column that has a resize handle holds the handle's
-    // focus frame 2 px clear of the column's label and of the column before
-    // it, so the columns stay put when focus arrives (handleGutter).
-    readonly property real standardColumnGap: Math.max(Math.round(16 * root.sizeScale), root.handleGutter)
+    // focus frame clear of the column's label and of the column before it
+    // (handleClearance), so the columns stay put when focus arrives
+    // (handleGutter).
+    readonly property real standardColumnGap: Math.max(Math.round(16 * root.sizeScale),
+                                                       root.resizeFrameWidth + 2 * root.leastHandleClearance)
 
     // The focus ring's stroke: 1 px, 2 px from a 15 pt font up, as the
     // rows' ring (RowBackground).
@@ -99,8 +101,17 @@ Rectangle {
     readonly property int resizeFrameWidth: root.resizeMarkWidth + 2 * (1 + root.ringWidth)
     // About 1.4 times as tall as it is wide, and odd.
     readonly property int resizeFrameHeight: 2 * Math.floor(0.7 * root.resizeFrameWidth) + 1
-    // The gap the frame needs: the frame and 2 px either side of it.
-    readonly property int handleGutter: root.resizeFrameWidth + 2 * 2
+    // The gap the frame needs: the frame and handleClearance either side of
+    // it. That is 2 px, and with a larger font as much more as the gap
+    // already has room for, up to twice as much at 24 pt, 4 px (2 px left
+    // the 24 pt frame touching the column's label): the columns keep their
+    // widths, and the window its minimum. The compact columns, whose gaps
+    // are the gutter, keep 2 px, and their room for Artist.
+    readonly property int leastHandleClearance: 2
+    readonly property int handleClearance: root.compactColumns ? root.leastHandleClearance
+        : Math.max(root.leastHandleClearance, Math.min(Math.round(2 * root.sizeScale),
+              Math.floor((root.standardColumnGap - root.resizeFrameWidth) / 2)))
+    readonly property int handleGutter: root.resizeFrameWidth + 2 * root.handleClearance
     // The state glyph's and the number's columns, which the header and the
     // rows share.
     //
@@ -267,8 +278,11 @@ Rectangle {
     // summary, it takes the difference: first from the gaps where they are
     // wider than 20 px, or the handles' gutter, between columns and 18 px
     // before the title, evenly;
-    // then from Album's default width, down to sixteen characters (Length
-    // is at its least width already).
+    // then from Album's default width, down to ten characters (Length is
+    // at its least width already, and Artist keeps its sixteen: Album is
+    // the column that drops first). Down to sixteen, Album had nothing to
+    // give at 24 pt in the default window, under them already, and the
+    // totals lost their duration.
     // A width the user gives a column replaces its default and is left out
     // of the claims, so they stay put while a column is dragged and once its
     // width is kept (counted, the gaps changed after the drag ended). Where
@@ -276,9 +290,16 @@ Rectangle {
     // summary is measured for no fewer than 100 tracks and no less than an
     // hour, so a smaller or shorter queue claims what one of that size
     // would. At the default font the gaps have no such room, and the
-    // summary fits.
+    // summary fits. The summary keeps summaryStop clear of the gap after
+    // the title column, where the Artist handle's focus frame shows.
     readonly property real summaryWidth: Math.ceil(summaryTitleMetrics.advanceWidth)
-        + Kirigami.Units.largeSpacing + Math.ceil(summaryTotalsMetrics.advanceWidth)
+        + Kirigami.Units.largeSpacing + Math.ceil(summaryTotalsMetrics.advanceWidth) + root.summaryStop
+    // Between the summary's room and the handle's gutter: 4 px at the
+    // default font, 8 px at 24 pt, so the totals end well before the
+    // focused handle's frame, which sits nearer the label it resizes (at
+    // 24 pt the frame touched both "1:05:52" and "Artist"). Short of room,
+    // the totals drop their parts first, and "Queue" elides last.
+    readonly property real summaryStop: Math.round(4 * root.sizeScale)
     // The title column with the gaps and the columns' defaults unclaimed.
     readonly property real unclaimedTitleColumnWidth: {
         let width = root.width - root.rightPadding - root.indicatorColumnWidth - root.orderColumnWidth
@@ -303,7 +324,8 @@ Rectangle {
         - root.resizableColumns.length * root.columnGapClaim)
     readonly property real albumClaim: !root.albumColumnVisible ? 0
         : Math.min(root.shortfallAfterGaps,
-                   Math.max(0, root.sharedAlbumColumnWidth - root.minimumArtistColumnWidth))
+                   Math.max(0, root.sharedAlbumColumnWidth - root.leastClaimedAlbumColumnWidth))
+    readonly property real leastClaimedAlbumColumnWidth: Math.ceil(columnFontMetrics.averageCharacterWidth * 10)
 
     TextMetrics {
         id: summaryTitleMetrics
@@ -737,6 +759,7 @@ Rectangle {
                 // Play).
                 leftInset: queueHeaderRow.x + titleHeader.x
                 rightInset: Math.max(0, parent.width - (queueHeaderRow.x + titleHeader.x + titleHeader.width))
+                    + root.summaryStop
                 title: root.regionTitle
                 totals: root.totalsText
             }
@@ -2023,8 +2046,8 @@ Rectangle {
                 // With keyboard focus, the focus frame and the resize mark in
                 // it, over the divider's place, centred on the header's
                 // line. The divider gives way to the mark. The gap before
-                // the column (handleGutter) keeps the frame 2 px clear of
-                // the labels, so nothing moves when it shows.
+                // the column (handleGutter) keeps the frame clear of the
+                // labels (handleClearance), so nothing moves when it shows.
                 Rectangle {
                     objectName: "queueColumnHandleFocusFrame"
                     width: root.resizeFrameWidth
