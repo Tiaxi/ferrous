@@ -606,6 +606,10 @@ public:
     // `placedByColumn`, on a reset, says the session's columns go where
     // their column puts them, as the worker's view was centered when it
     // made the reset, whatever this view's mode is when it arrives.
+    // `replacesToken`, on a chunk with no columns that resets nothing, hands
+    // the columns held of the tokens from it to `trackToken` over to
+    // `trackToken`: the same file plays again, and the session that follows
+    // decodes the same columns.
     Q_INVOKABLE void feedPrecomputedChunk(
         const QByteArray &data, int bins, int channelIndex,
         int columns, int startIndex, int totalEstimate,
@@ -617,7 +621,8 @@ public:
         int fftSize = 0,
         quint64 trackFrames = 0,
         int endColumn = 0,
-        bool placedByColumn = false);
+        bool placedByColumn = false,
+        quint64 replacesToken = 0);
     Q_INVOKABLE void clearPrecomputed();
 
     Q_INVOKABLE void reset();
@@ -971,10 +976,17 @@ private:
         quint64 trackFrames{0};
         int endColumn{0};
         bool placedByColumn{false};
+        quint64 replacesToken{0};
     };
     // What feedPrecomputedChunk does with a chunk that does not wait for a
     // centered successor's start.
     void applyPrecomputedChunk(const PrecomputedChunk &chunk);
+    // The columns of the tokens from `from` to `to`, and what is drawn of
+    // them, are `to`'s from now on (feedPrecomputedChunk's replacesToken),
+    // while they are this view's track's; otherwise nothing changes. True
+    // where that also reset the zoom to the default, whose signals the
+    // caller emits once it unlocks.
+    bool handOverColumnsLocked(quint64 from, quint64 to);
     // Whether a centered view that changes from the clock's `previous`
     // track to `next` goes on showing the previous track until `next`
     // starts, at `startNs`: a gapless successor, or a Repeat-One replay,

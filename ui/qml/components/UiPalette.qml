@@ -586,11 +586,12 @@ QtObject {
     readonly property color noCoverTile: root.themeIsDark ? root.coverStandIn : "#ebe7f4"
     readonly property color noCoverTileEdge: root.themeIsDark ? root.coverStandInEdge : "#c9c2dc"
     // The now-playing stand-in's 1 px edge where it meets the view: in a
-    // dark theme the plot's muted seam violet (#382d50, 1.43:1 on the
-    // view), its chroma under half the thumbnail's (#3b2577, 1.48:1),
-    // which at 360 px read as a saturated violet fringe, a frame on one
-    // side; in a light one the light tile's rim.
-    readonly property color standInEdge: root.themeIsDark ? root.spectrogramPlot.plotLaneSeam : root.noCoverTileEdge
+    // dark theme a muted violet a step over the plot's seam (#382d50, at
+    // 1.43:1 on the view, the wide tile's foot all but vanished), 1.5:1,
+    // its chroma under half the thumbnail's (#3b2577, which at 360 px read
+    // as a saturated violet fringe, a frame on one side); in a light one
+    // the light tile's rim.
+    readonly property color standInEdge: root.themeIsDark ? "#463a62" : root.noCoverTileEdge
     // The now-playing stand-in's mark (AlbumArtTile), as drawn on that
     // tile: a cover's mark, not the plot's data, one ladder of contrast in
     // both themes. The glide in the icon's amber, its hue and chroma kept,
@@ -601,10 +602,11 @@ QtObject {
     // mark's 4th, as the icon draws it from 128 px, a faint violet, 3.2:1,
     // the dimmest trace (at 2.9:1, at 360 px it read as faint as the
     // floor's grain). In a light theme the same hues darkened to the same
-    // ratios on the light tile, the glide's saturation raised as it is
-    // darkened, to 90 % (at the icon's 78 %, #7c5b1b, the darkened amber
-    // read as olive).
-    readonly property color standInGlide: root.themeIsDark ? "#b07a1a" : "#83590d"
+    // ratios on the light tile, but the glide: an amber at full saturation,
+    // 4.6:1, still the strongest trace (darkened to 5.1:1, at 90 %, #83590d,
+    // it read as brown beside the violet and the magenta, and at the icon's
+    // 78 %, #7c5b1b, as olive).
+    readonly property color standInGlide: root.themeIsDark ? "#b07a1a" : "#925d00"
     readonly property color standInHarmonic: root.themeIsDark ? "#bd5872" : "#a74e64"
     readonly property color standInHighHarmonic: root.themeIsDark ? "#b04698" : "#b9499f"
     readonly property color standInFourthHarmonic: root.themeIsDark ? "#8049ac" : "#a75fe0"

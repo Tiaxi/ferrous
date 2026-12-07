@@ -478,6 +478,7 @@ impl StagingChunkState {
             widget_width: 0,
             track_frames: 0,
             end_column: 0,
+            replaces_token: 0,
         })
     }
 }
@@ -567,6 +568,7 @@ fn staging_drain_stft_rows(
                 widget_width: 0,
                 track_frames: 0,
                 end_column: 0,
+                replaces_token: 0,
             };
             if tx.send(chunk).is_err() {
                 return false; // receiver dropped
@@ -1748,6 +1750,7 @@ fn run_session(
             widget_width: session.widget_width,
             track_frames: session.track_frames.unwrap_or(0),
             end_column: chunk_end_column(&session),
+            replaces_token: 0,
         },
     ));
 
@@ -2019,6 +2022,7 @@ fn fail_session(
             widget_width: 0,
             track_frames: 0,
             end_column: 0,
+            replaces_token: 0,
         },
     ));
     if let Some(error) = error {
@@ -2972,6 +2976,7 @@ fn handle_session_seek(
             widget_width: session.widget_width,
             track_frames: session.track_frames.unwrap_or(0),
             end_column: chunk_end_column(session),
+            replaces_token: 0,
         },
     ));
     let _ = reports.send(SessionReport::Repositioned {
@@ -3652,6 +3657,7 @@ fn session_send_full_chunk(
             widget_width: session.widget_width,
             track_frames: session.track_frames.unwrap_or(0),
             end_column: chunk_end_column(session),
+            replaces_token: 0,
         },
     ));
     session.chunk_start_index = session.columns_produced;
@@ -3870,6 +3876,7 @@ fn session_emit_pending_chunk(
                 widget_width: session.widget_width,
                 track_frames: session.track_frames.unwrap_or(0),
                 end_column: chunk_end_column(session),
+                replaces_token: 0,
             },
         ));
         session.chunk_columns = 0;
@@ -3930,6 +3937,7 @@ fn session_flush_token(
             widget_width: session.widget_width,
             track_frames: session.track_frames.unwrap_or(0),
             end_column: chunk_end_column(session),
+            replaces_token: 0,
         },
     ));
 }
@@ -3976,6 +3984,7 @@ fn session_emit_finalize_chunk(
             widget_width: session.widget_width,
             track_frames: session.track_frames.unwrap_or(0),
             end_column: chunk_end_column(session),
+            replaces_token: 0,
         },
     ));
 }
@@ -7776,6 +7785,7 @@ mod tests {
             widget_width: 0,
             track_frames: 0,
             end_column: 0,
+            replaces_token: 0,
         };
         if let SpectrogramWorkerCommand::NewTrack {
             emit_initial_reset,

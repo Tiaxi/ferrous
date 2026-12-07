@@ -4490,6 +4490,10 @@ void WaveformEditorItem::drawCrosshair(QPainter &painter, int width, int height,
     if (valueShown) {
         painter.setOpacity(valueOpacity);
         CrosshairReadout::drawPlate(painter, dbRect, dbText, font, colors);
+        // Where the plate is clamped away from the line, the link to it, in
+        // the plate's text cased in its fill.
+        CrosshairReadout::drawPlateLink(
+            painter, CrosshairReadout::plateLink(dbRect, y), colors.text, colors.fill);
     }
     painter.setOpacity(wholeOpacity);
     CrosshairReadout::drawPlate(painter, timeRect, timeText, font, colors);

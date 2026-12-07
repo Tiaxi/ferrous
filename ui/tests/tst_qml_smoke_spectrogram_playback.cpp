@@ -68,6 +68,7 @@ private slots:
     void spectrogramCenteredDisplayRangeIgnoresLaggingDecodedTailBeforeEof();
     void spectrogramRollingGaplessTrackChangePreservesZoom();
     void spectrogramCenteredGaplessTrackChangeResetsZoom();
+    void spectrogramReplayOfTheSameFileResetsZoom();
     void spectrogramRollingResetTrackChangeResetsZoom();
     void spectrogramTrackChangeMetadataResetClearsOldCenteredFrame();
     void spectrogramFreshInstanceResyncsBackendZoomOnTrackChange();
@@ -2589,6 +2590,64 @@ void SpectrogramPlaybackSmokeTest::spectrogramCenteredGaplessTrackChangeResetsZo
     QCOMPARE(backendZoomSpy.takeFirst().at(0).toFloat(), 1.0f);
     QCOMPARE(item.zoomLevel(), 1.0);
     QCOMPARE(item.m_renderZoomLevel, 1.0);
+}
+
+// The same file played again keeps its columns, handed over to the new
+// play (replacesToken), but goes back to the track's default zoom as any
+// track change does: a hand-over keyed the columns to the new play before
+// the refill's reset, which then saw no track change and kept the zoom.
+void SpectrogramPlaybackSmokeTest::spectrogramReplayOfTheSameFileResetsZoom() {
+    SpectrogramItem item;
+    item.setWidth(1200);
+    item.setHeight(200);
+    item.setDisplayMode(1); // Centered
+    item.setSampleRateHz(44100);
+
+    constexpr int bins = 4;
+    constexpr int total = 4096;
+    item.feedPrecomputedChunk(
+        QByteArray(), bins, 0, 0, 0, total,
+        44100, 1024, false, true, 3);
+    item.feedPrecomputedChunk(
+        QByteArray(32 * bins, '\x40'), bins, 0, 32, 0, total,
+        44100, 1024, false, false, 3);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.m_zoomLevel = 4.0;
+        item.m_renderZoomLevel = 4.0;
+    }
+
+    QSignalSpy zoomResetSpy(&item, &SpectrogramItem::zoomResetRequested);
+    QSignalSpy backendZoomSpy(&item, &SpectrogramItem::backendZoomRequested);
+    const auto handOver = [&item](quint64 token, quint64 replaces) {
+        item.feedPrecomputedChunk(QByteArray(), 0, 0, 0, 0, 0, 0, 0, false, false, token, false, 0,
+            0, 0, 0, 0, false, replaces);
+    };
+    handOver(4, 3);
+    QCOMPARE(item.m_precomputedTrackToken, quint64{4});
+    QCOMPARE(item.m_ringTrackToken.front(), quint64{4});
+    QCOMPARE(zoomResetSpy.count(), 1);
+    QCOMPARE(backendZoomSpy.count(), 1);
+    QCOMPARE(backendZoomSpy.takeFirst().at(0).toFloat(), 1.0f);
+    QCOMPARE(item.zoomLevel(), 1.0);
+    QCOMPARE(item.m_renderZoomLevel, 1.0);
+
+    // At the default zoom, a replay keeps it.
+    handOver(5, 3);
+    QCOMPARE(item.m_precomputedTrackToken, quint64{5});
+    QCOMPARE(zoomResetSpy.count(), 1);
+    QCOMPARE(backendZoomSpy.count(), 0);
+
+    // A zoom asked for, whose request waits to be sent, is reset too: sent
+    // after the replay, it restarted the new play at it.
+    item.setZoomLevel(4.0);
+    QVERIFY(item.m_zoomDebounceTimer->isActive());
+    handOver(6, 3);
+    QCOMPARE(zoomResetSpy.count(), 2);
+    QCOMPARE(backendZoomSpy.count(), 1);
+    QCOMPARE(backendZoomSpy.takeFirst().at(0).toFloat(), 1.0f);
+    QCOMPARE(item.zoomLevel(), 1.0);
+    QVERIFY(!item.m_zoomDebounceTimer->isActive());
 }
 
 void SpectrogramPlaybackSmokeTest::spectrogramRollingResetTrackChangeResetsZoom() {

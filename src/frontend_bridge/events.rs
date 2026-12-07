@@ -1547,6 +1547,7 @@ mod tests {
             widget_width: 0,
             track_frames: 0,
             end_column: 0,
+            replaces_token: 0,
         };
         note_precomputed_spectrogram_chunk(&mut state, &chunk);
     }

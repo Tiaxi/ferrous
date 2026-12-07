@@ -49,6 +49,7 @@ private slots:
     void movedViewKeepsWhatItShowsWhileItsColumnsCome();
     void staleChunksAfterFastPansAreDiscarded();
     void secondRefillKeepsTheColumnsTheFirstDrew();
+    void replayOfTheSameFileKeepsItsColumns();
     void panBackDrawsTheColumnsItUncoversWhileHeld();
     void panOnDrawsTheColumnsItUncoversWhileHeld();
     void panOnWhilePlayingDrawsEachColumnOnceUnderItsTime_data();
@@ -1852,6 +1853,84 @@ void SpectrogramFollowSmokeTest::panOnWhilePlayingDrawsEachColumnOnceUnderItsTim
 // still clears them, also when the refill comes before its data, and so
 // does a refill in a rolling view; a view that follows the playhead still
 // holds its picture until the playhead's columns come.
+// The file playing played again from its start, as a double-click on its
+// row plays it: the analysis hands the columns over to the new play's
+// token and refills the view keeping them (src/analysis/mod.rs,
+// replayed_track_token), and they stay on screen until the session's
+// replace them. The new play's chunks can come before the clock tells of
+// it. A fresh session's reset cleared them: the view went black for two
+// frames and drew the track again from the left. Kept, they lost their
+// canvas to the refill's reset, for a frame.
+void SpectrogramFollowSmokeTest::replayOfTheSameFileKeepsItsColumns() {
+    QQuickWindow window;
+    window.resize(400, 100);
+    presentWithoutDrawing(window);
+    SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
+    TestTime time;
+    prepare(item, time, 2.0);
+    QSGNode *node = paintSettled(item, nullptr);
+    const SpectrogramItem::CenteredView before = viewOf(item);
+    QCOMPARE(before.left, qint64{0});
+    QCOMPARE(ringUnlike(item, before.left, before.right, '\x50'), QString());
+    const QImage drawn = canvasInViewOrder(item);
+    QVERIFY(!drawn.isNull());
+    QSignalSpy readyChanges(&item, &SpectrogramItem::precomputedReadyChanged);
+    // Nothing is cleared at any step: the ring holds the view's columns,
+    // and the canvas of them stays as it was drawn.
+    const auto keepsTheView = [&](const char *step) {
+        QMutexLocker lock(&item.m_stateMutex);
+        if (!item.m_precomputedReady || item.m_canvas.isNull()
+            || item.m_precomputedCanvasDisplayRight < item.m_precomputedCanvasDisplayLeft) {
+            return QStringLiteral("%1: the view was cleared").arg(QLatin1String(step));
+        }
+        return QString();
+    };
+
+    // The hand-over to the play's token 2, then the reset of the refill
+    // that keeps the columns, of the session of generation 2.
+    item.feedPrecomputedChunk(QByteArray(), 0, 0, 0, 0, 0, 0, 0, false, false, 2, false, 2, 0, 0,
+        0, 0, false, 1);
+    item.feedPrecomputedChunk(QByteArray(), 0, 0, 0, 0, 0, 0, 0, false, true, 2, false, 2);
+    QCOMPARE(keepsTheView("data before the clock"), QString());
+    time.advance(0.016);
+    setTestPosition(item, 0.0, 2);
+    node = paintSettled(item, node);
+    QCOMPARE(keepsTheView("the clock's new play"), QString());
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QCOMPARE(item.m_precomputedTrackToken, quint64{2});
+        QCOMPARE(item.m_precomputedCanvasTrackToken, quint64{2});
+    }
+    QCOMPARE(ringUnlike(item, before.left, before.right, '\x50'), QString());
+    QCOMPARE(canvasInViewOrder(item), drawn);
+
+    // The worker's reset, from the track's start, and its first columns,
+    // which replace those of the play before; the rest stay.
+    item.feedPrecomputedChunk(QByteArray(), kBins, 0, 0, 0, kColumns, kRate, kHop, false, true, 2,
+        false, 2, 0, 2'048, quint64(120) * kRate, kColumns, true);
+    QCOMPARE(keepsTheView("the worker's reset"), QString());
+    item.feedPrecomputedChunk(QByteArray(kBins * 8, '\x30'), kBins, 0, 8, 0, kColumns, kRate, kHop,
+        false, false, 2, false, 2, 0, 2'048, quint64(120) * kRate, kColumns);
+    // The reset they apply keeps the canvas, which the playhead's columns
+    // had ended the freeze of: dropped, the next frame was black.
+    QCOMPARE(keepsTheView("the reset the columns apply"), QString());
+    QCOMPARE(ringUnlike(item, 0, 7, '\x30'), QString());
+    QCOMPARE(ringUnlike(item, 8, before.right, '\x50'), QString());
+    node = paintSettled(item, node);
+    QCOMPARE(keepsTheView("the session's columns"), QString());
+    QCOMPARE(readyChanges.count(), 0);
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY(item.m_canvasComplete);
+    }
+
+    // Columns of the play before that were still on their way are stale.
+    item.feedPrecomputedChunk(QByteArray(kBins * 8, '\x10'), kBins, 0, 8, 8, kColumns, kRate, kHop,
+        false, false, 1, false, 1, 0, 2'048, quint64(120) * kRate, kColumns);
+    QCOMPARE(ringUnlike(item, 8, 15, '\x50'), QString());
+    delete node;
+}
+
 void SpectrogramFollowSmokeTest::secondRefillKeepsTheColumnsTheFirstDrew() {
     QQuickWindow window;
     window.resize(400, 100);

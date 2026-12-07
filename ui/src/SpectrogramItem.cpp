@@ -321,9 +321,13 @@ struct SpectrogramOverlayFrame {
     QVector<SpectrogramPlacedOverlayImage> images;
 
     // Takes its images of `part` out of it, in their order, into a frame
-    // of their own.
-    SpectrogramOverlayFrame takePart(SpectrogramOverlayImage::Part part) {
+    // of their own, and with `withLines` its lines and their casings too.
+    SpectrogramOverlayFrame takePart(SpectrogramOverlayImage::Part part, bool withLines = false) {
         SpectrogramOverlayFrame taken;
+        if (withLines) {
+            taken.lines = std::exchange(lines, {});
+            taken.casings = std::exchange(casings, {});
+        }
         QVector<SpectrogramPlacedOverlayImage> kept;
         kept.reserve(images.size());
         for (SpectrogramPlacedOverlayImage &image : images) {
@@ -3301,6 +3305,75 @@ bool SpectrogramItem::keepRingColumnsFromLocked(
     return true;
 }
 
+bool SpectrogramItem::handOverColumnsLocked(quint64 from, quint64 to) {
+    FERROUS_SPECTROGRAM_LOGF(stderr, "[Qt-hand-over@%p] from=%llu to=%llu held=%llu\n",
+        static_cast<const void *>(this), static_cast<unsigned long long>(from),
+        static_cast<unsigned long long>(to),
+        static_cast<unsigned long long>(m_precomputedTrackToken));
+    // Every token from `from` to `to` is a play of the same file: the view
+    // may hold the columns of any, as a play's refill that a later one
+    // superseded never reached it.
+    const auto handed = [from, to](quint64 token) { return token >= from && token < to; };
+    if (from == 0 || !handed(m_precomputedTrackToken)) {
+        // Another track's columns: the refill's reset replaces them, as a
+        // track change's does.
+        return false;
+    }
+    for (quint64 &token : m_ringTrackToken) {
+        if (handed(token)) {
+            token = to;
+        }
+    }
+    // The newer play's place for a column, where two have one.
+    QList<quint64> tokens;
+    for (auto it = m_trackColumnToSeqByToken.cbegin(); it != m_trackColumnToSeqByToken.cend(); ++it) {
+        if (handed(it.key())) {
+            tokens.push_back(it.key());
+        }
+    }
+    std::sort(tokens.begin(), tokens.end());
+    QHash<qint32, qint64> columns = m_trackColumnToSeqByToken.take(to);
+    for (const quint64 token : std::as_const(tokens)) {
+        const QHash<qint32, qint64> taken = m_trackColumnToSeqByToken.take(token);
+        for (auto it = taken.cbegin(); it != taken.cend(); ++it) {
+            columns.insert(it.key(), it.value());
+        }
+    }
+    if (!columns.isEmpty()) {
+        m_trackColumnToSeqByToken.insert(to, std::move(columns));
+    }
+    for (quint64 *token : {&m_ringColumnToken, &m_precomputedTrackToken,
+             &m_precomputedCommittedToken, &m_precomputedCanvasTrackToken, &m_shownFrame.trackToken,
+             &m_backdrop.trackToken, &m_zoomTrackToken, &m_precomputedPendingResetTrackToken}) {
+        if (handed(*token)) {
+            *token = to;
+        }
+    }
+    // A rasterization under way installs a canvas of the token before: the
+    // canvas on screen stays until the next one, of these columns.
+    cancelPendingRasterLocked();
+    // A track change goes back to the track's default zoom, a replay too:
+    // its data on hand is drawn at that zoom until the session at it comes.
+    // So does a zoom asked for and not yet sent, whose request would
+    // otherwise restart the new play at it.
+    const int rate = m_precomputedSampleRateHz;
+    const bool renderNotAtDefault = std::abs(m_renderZoomLevel - defaultRenderZoomLocked(rate)) > 0.001;
+    if (!renderNotAtDefault
+        && (m_precomputedHopSize <= 0 || m_precomputedHopSize == defaultZoomHopLocked(rate))
+        && !m_awaitingZoomData && std::abs(m_zoomLevel - m_defaultZoomLevel) < 0.0001) {
+        return false;
+    }
+    resetZoomToDefaultLocked();
+    if (renderNotAtDefault) {
+        // The estimate was of the zoom's columns.
+        m_precomputedTotalColumnsEstimate = 0;
+    }
+    m_precomputedCanvasDirty = true;
+    m_crosshairDirty = true;
+    m_timeGridDirty = true;
+    return true;
+}
+
 void SpectrogramItem::setDisplayMode(int value) {
     const int clamped = std::clamp(value, 0, 1);
     if (m_displayMode == clamped) {
@@ -4446,10 +4519,10 @@ void SpectrogramItem::feedPrecomputedChunk(
     int sampleRate, int hopSize, bool complete,
     bool bufferReset, quint64 trackToken, bool clearHistoryOnReset,
     quint64 generation, int sessionWidth, int fftSize, quint64 trackFrames, int endColumn,
-    bool placedByColumn) {
+    bool placedByColumn, quint64 replacesToken) {
     const PrecomputedChunk chunk{data, bins, channelIndex, columns, startIndex, totalEstimate,
         sampleRate, hopSize, complete, bufferReset, trackToken, clearHistoryOnReset, generation,
-        sessionWidth, fftSize, trackFrames, endColumn, placedByColumn};
+        sessionWidth, fftSize, trackFrames, endColumn, placedByColumn, replacesToken};
     if (!keepCenteredSuccessorChunk(chunk)) {
         applyPrecomputedChunk(chunk);
     }
@@ -4503,6 +4576,20 @@ void SpectrogramItem::applyPrecomputedChunk(const PrecomputedChunk &chunk) {
     if (hasGeneration
         && m_precomputedSessionGeneration != 0
         && generation < m_precomputedSessionGeneration) {
+        return;
+    }
+    if (chunk.replacesToken != 0 && columns <= 0 && !bufferReset) {
+        // The same file plays again: the refill that follows keeps the
+        // columns, as one of the view does, once they are its track's.
+        if (handOverColumnsLocked(chunk.replacesToken, trackToken)) {
+            // Its zoom goes back to the default, as at a track change.
+            const auto defaultZoom = static_cast<float>(m_defaultZoomLevel);
+            lock.unlock();
+            emit zoomLevelChanged();
+            emit zoomResetRequested();
+            emit backendZoomRequested(defaultZoom);
+            update();
+        }
         return;
     }
 
@@ -5721,10 +5808,6 @@ void SpectrogramItem::applyPrecomputedResetLocked(
     m_gaplessContinuationPending = continuesGapless;
     m_gaplessContinuationRebased = continuesGapless;
     m_precomputedMaxColumnIndex = -1;
-    if (!m_zoomFillActive && !keepCanvas) {
-        m_precomputedCanvasDisplayLeft = 0;
-        m_precomputedCanvasDisplayRight = -1;
-    }
     // A refill of a centered view, for the same track and settings, makes
     // the columns the ring has: those it has room for stay until the
     // session's own replace them, so that refills in quick succession, as
@@ -5740,6 +5823,20 @@ void SpectrogramItem::applyPrecomputedResetLocked(
     // they were. Drawn again for each refill, the canvas of a view a full
     // screen wide followed a pan back only once the drag stopped (#830).
     const bool keepsCanvasColumns = keptColumns && keepCanvas && decodesMovedView && keepsTimes;
+    // The canvas of the columns such a refill keeps, at the times of their
+    // own, is still their picture: it stays on screen until the one drawn
+    // again replaces it, as when the file playing plays again from its start
+    // and its columns are handed over to the new play. Dropped, the view
+    // went black for a frame, the playhead's columns there ending the
+    // freeze before the refill's reset came.
+    const bool keepsCanvasOfKeptColumns = keptColumns
+        && keepsTimes
+        && hasCanvas
+        && m_precomputedCanvasTrackToken == trackToken;
+    if (!m_zoomFillActive && !keepCanvas && !keepsCanvasOfKeptColumns) {
+        m_precomputedCanvasDisplayLeft = 0;
+        m_precomputedCanvasDisplayRight = -1;
+    }
     if (!keepsCanvasColumns) {
         // A rasterization of the columns before the reset is obsolete.
         cancelPendingRasterLocked();
@@ -5820,7 +5917,7 @@ void SpectrogramItem::applyPrecomputedResetLocked(
     if (m_zoomFillActive && !m_canvas.isNull()) {
         // Keep old canvas — canvasFreeze in updatePaintNode will
         // prevent rebuild/advance until the ring covers the display.
-    } else if (keepCanvas && !keepsCanvasColumns) {
+    } else if ((keepCanvas || keepsCanvasOfKeptColumns) && !keepsCanvasColumns) {
         m_precomputedCanvasDirty = true;
     } else if (!keepCanvas) {
         invalidateCanvas();
@@ -7206,13 +7303,15 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
     node->showOverlay(node->timeGridLayer, timeGridFrame, kScaleTickColor, currentWindow, kScaleOutlineColor);
     // The crosshair in its layers, laid out as one: its value's fades on
     // its own as well.
+    // The crosshair's lines are the link to its value's plate, which fades
+    // with it.
     const SpectrogramOverlayFrame crosshairValueFrame =
-        crosshairFrame.takePart(SpectrogramOverlayImage::CrosshairValue);
+        crosshairFrame.takePart(SpectrogramOverlayImage::CrosshairValue, true);
     const SpectrogramOverlayFrame crosshairTimeFrame =
         crosshairFrame.takePart(SpectrogramOverlayImage::CrosshairTime);
     const auto showCrosshair = [&](SpectrogramOverlayLayer &layer,
                                    const SpectrogramOverlayFrame &frame, double opacity) {
-        node->showOverlay(layer, frame, QColor(), currentWindow);
+        node->showOverlay(layer, frame, kScaleTextColor, currentWindow, kScaleOutlineColor);
         if (layer.opacity->opacity() != opacity) {
             layer.opacity->setOpacity(opacity);
         }
@@ -8200,6 +8299,15 @@ void SpectrogramItem::updateCrosshairOverlayLocked(
         m_crosshair.images.push_back({SpectrogramOverlayImage::ReadoutPlate, valueText, 0,
             QRectF(valueRect), QString(), SpectrogramOverlayImage::CrosshairValue});
         readout.push_back(valueText);
+        // Where the plate is clamped away from the line, the link to it, in
+        // the device pixels the plate's image is placed on, the scale's
+        // ink cased in its outline.
+        const QRect devicePlate(QPoint(static_cast<int>(std::lround(valueRect.x() * scale)),
+                                       static_cast<int>(std::lround(valueRect.y() * scale))),
+            QSize(static_cast<int>(std::ceil(valueRect.width() * scale - 1e-6)),
+                  static_cast<int>(std::ceil(valueRect.height() * scale - 1e-6))));
+        m_crosshair.lines = CrosshairReadout::plateLink(devicePlate, deviceY, lineWidth, scale);
+        m_crosshair.casing = lineWidth;
     }
     if (timeRect.isValid()) {
         m_crosshair.images.push_back({SpectrogramOverlayImage::ReadoutPlate, timeText, 0,

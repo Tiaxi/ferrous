@@ -335,6 +335,12 @@ pub struct PrecomputedSpectrogramChunk {
     /// The UI's centered view ends there too; the column estimate only
     /// sizes its buffers when this is known.
     pub end_column: u32,
+    /// A hand-over, on a chunk with no columns that resets nothing: the
+    /// columns the UI holds of a token from this one to `track_token` are
+    /// `track_token`'s from now on, as when the same file plays again from
+    /// its start and the session that follows decodes the same columns.
+    /// Every token in that range is a play of the same file (0: none).
+    pub replaces_token: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -475,6 +481,12 @@ struct AnalysisRuntimeState {
     spectrogram_stops: Arc<SpectrogramStops>,
     active_track_token: u64,
     active_track_path: Option<PathBuf>,
+    /// The first token of the plays of the active file one after another,
+    /// each a replay of the one before (the active token where it is not a
+    /// replay): a hand-over gives the UI the columns of any of them, as it
+    /// may not have had those of the one between, whose refill a later one
+    /// superseded.
+    replay_origin_token: u64,
     /// Display mode (Rolling/Centered) — forwarded to decode worker for rate throttle.
     display_mode: SpectrogramDisplayMode,
     /// Does file and database work, so this thread never waits on it.
@@ -806,6 +818,7 @@ impl AnalysisRuntimeState {
             spectrogram_stops: Arc::default(),
             active_track_token: 0,
             active_track_path: None,
+            replay_origin_token: 0,
             display_mode: SpectrogramDisplayMode::Rolling,
             track_io,
             #[cfg(test)]
@@ -1502,6 +1515,15 @@ impl AnalysisRuntimeState {
                 Some(TrackFormat::Unknown) => true,
                 None => false,
             };
+        // Decided before the track's token and file are the new one's.
+        let replayed_token = self.replayed_track_token(&path, gapless).map(|replayed| {
+            if (1..=replayed).contains(&self.replay_origin_token) {
+                self.replay_origin_token
+            } else {
+                replayed
+            }
+        });
+        self.replay_origin_token = replayed_token.unwrap_or(track_token);
 
         self.active_track_token = track_token;
         ctx.waveform_decode_active_token
@@ -1538,6 +1560,21 @@ impl AnalysisRuntimeState {
             self.handle_rolling_gapless(&path, track_token, format_compatible, ctx);
         } else if gapless && !reset_spectrogram {
             self.handle_centered_gapless(&path, track_token, ctx);
+        } else if let Some(replayed_token) = replayed_token {
+            // The same file again from its start, as a double-click on the
+            // playing row plays it: a session from its start decodes the
+            // columns the view shows. They stay, handed over to the new
+            // token, until the session replaces them, as a refill of the
+            // view keeps them; a fresh session cleared them, and the view
+            // drew the whole track again (a short track's, stretched to the
+            // view, went black for two frames and filled from the left).
+            self.clear_early_continuation(ctx);
+            self.cancel_centered_staging();
+            self.reset_position_offset();
+            profile_eprintln!(
+                "[analysis] handle_track_change: the same file again, columns of tokens {replayed_token} on kept",
+            );
+            self.refill_centered_spectrogram_handing_over(0.0, true, replayed_token, ctx);
         } else {
             // Non-gapless: cancel any stale staged continuation.
             self.clear_early_continuation(ctx);
@@ -2405,6 +2442,62 @@ impl AnalysisRuntimeState {
         keeps_columns: bool,
         ctx: &AnalysisContext<'_>,
     ) {
+        self.refill_centered_spectrogram_handing_over(position_seconds, keeps_columns, 0, ctx);
+    }
+
+    /// The track whose columns a change to `path` that is not `gapless`
+    /// shows again, by its token: the active track's, when `path` is its
+    /// file played again from its start, in a centered view whose ring holds
+    /// the track's own columns (see
+    /// [`Self::ring_holds_the_tracks_own_columns`]). A session of the same
+    /// file and settings decodes the same columns. A rolling view's history
+    /// is what has played, which starts again.
+    fn replayed_track_token(&self, path: &Path, gapless: bool) -> Option<u64> {
+        (!gapless
+            && self.spectrogram_active
+            && self.display_mode == SpectrogramDisplayMode::Centered
+            && self.active_track_token != 0
+            && self.active_track_path.as_deref() == Some(path)
+            && self.ring_holds_the_tracks_own_columns())
+        .then_some(self.active_track_token)
+    }
+
+    /// [`Self::refill_centered_spectrogram`], after the columns of the
+    /// plays of the same file from `replaced_token` on, before the active
+    /// track's, are handed over to the active track (0: none): the worker
+    /// sends the hand-over first, so that the UI keys them to its token
+    /// before the refill's reset, which keeps them.
+    fn refill_centered_spectrogram_handing_over(
+        &mut self,
+        position_seconds: f64,
+        keeps_columns: bool,
+        replaced_token: u64,
+        ctx: &AnalysisContext<'_>,
+    ) {
+        let channel_count =
+            u8::try_from(self.active_session_channel_count.max(1)).unwrap_or(u8::MAX);
+        let hand_over = (replaced_token != 0).then(|| PrecomputedSpectrogramChunk {
+            track_token: self.active_track_token,
+            generation: 0,
+            columns_u8: Vec::new(),
+            bins_per_column: 0,
+            column_count: 0,
+            channel_count,
+            start_column_index: 0,
+            total_columns_estimate: 0,
+            sample_rate_hz: 0,
+            hop_size: 0,
+            fft_size: 0,
+            coverage_seconds: 0.0,
+            complete: false,
+            buffer_reset: false,
+            clear_history: false,
+            column_placement: ColumnPlacement::InOrder,
+            widget_width: 0,
+            track_frames: 0,
+            end_column: 0,
+            replaces_token: replaced_token,
+        });
         // The analysis thread's reset, which reaches the UI before the
         // worker opens the file: it ends the old session's columns there at
         // once, before the next render frame, and clears the ring unless
@@ -2415,8 +2508,7 @@ impl AnalysisRuntimeState {
             columns_u8: Vec::new(),
             bins_per_column: 0,
             column_count: 0,
-            channel_count: u8::try_from(self.active_session_channel_count.max(1))
-                .unwrap_or(u8::MAX),
+            channel_count,
             start_column_index: 0,
             total_columns_estimate: 0,
             sample_rate_hz: 0,
@@ -2430,6 +2522,7 @@ impl AnalysisRuntimeState {
             widget_width: 0,
             track_frames: 0,
             end_column: 0,
+            replaces_token: 0,
         };
         let view_seconds = self.spectrogram_view_anchor.unwrap_or(position_seconds);
         let start = self.spectrogram_restart_start_seconds(view_seconds, ctx);
@@ -2452,7 +2545,7 @@ impl AnalysisRuntimeState {
                 emit_initial_reset: true,
                 clear_history_on_reset: !keeps_columns,
                 handoff: SessionHandoff {
-                    prelude: vec![clear_ring],
+                    prelude: hand_over.into_iter().chain([clear_ring]).collect(),
                     ring_end_seconds,
                     ..SessionHandoff::default()
                 },
@@ -4923,6 +5016,120 @@ mod tests {
         );
     }
 
+    /// The `NewTrack` the worker was sent last, past the other commands.
+    fn last_new_track(commands: &Receiver<SpectrogramWorkerCommand>) -> SpectrogramWorkerCommand {
+        commands
+            .try_iter()
+            .filter(|cmd| matches!(cmd, SpectrogramWorkerCommand::NewTrack { .. }))
+            .last()
+            .expect("a NewTrack")
+    }
+
+    /// The same file played again from its start in a centered view, as a
+    /// double-click on the playing row plays it: the session that follows
+    /// hands the columns on screen over to the new play and keeps them,
+    /// rather than starting from a cleared view, which went black and
+    /// filled again from the left. Another file, and a rolling view, whose
+    /// history starts again, still start afresh.
+    #[test]
+    fn replaying_the_active_file_hands_its_columns_over() {
+        let mut state = AnalysisRuntimeState::new();
+        state.display_mode = SpectrogramDisplayMode::Centered;
+        let (event_tx, _event_rx) = unbounded::<AnalysisEvent>();
+        let (waveform_job_tx, _waveform_job_rx) = unbounded::<WaveformDecodeJob>();
+        let (spectrogram_cmd_tx, spectrogram_cmd_rx) = unbounded::<SpectrogramWorkerCommand>();
+        let waveform_decode_active_token = AtomicU64::new(0);
+        let spectrogram_decode_generation = AtomicU64::new(0);
+        let spectrogram_track_length = PublishedTrackLength::default();
+        let spectrogram_decode_columns_produced = AtomicU64::new(0);
+        let ctx = AnalysisContext {
+            event_tx: &event_tx,
+            waveform_job_tx: &waveform_job_tx,
+            waveform_decode_active_token: &waveform_decode_active_token,
+            spectrogram_cmd_tx: &spectrogram_cmd_tx,
+            spectrogram_decode_generation: &spectrogram_decode_generation,
+            spectrogram_decode_columns_produced: &spectrogram_decode_columns_produced,
+            spectrogram_track_length: &spectrogram_track_length,
+        };
+        let a = PathBuf::from("/tmp/a.flac");
+        let b = PathBuf::from("/tmp/b.flac");
+        let fresh = |cmd: SpectrogramWorkerCommand, token: u64| match cmd {
+            SpectrogramWorkerCommand::NewTrack {
+                track_token,
+                clear_history_on_reset,
+                handoff,
+                ..
+            } => {
+                assert_eq!(track_token, token);
+                assert!(clear_history_on_reset);
+                assert!(handoff
+                    .prelude
+                    .iter()
+                    .all(|chunk| chunk.replaces_token == 0));
+            }
+            other => panic!("expected NewTrack, got {other:?}"),
+        };
+
+        state.handle_track_change(a.clone(), true, false, 1, &ctx);
+        fresh(last_new_track(&spectrogram_cmd_rx), 1);
+
+        // Played again (natural advances, as Repeat-One's that are not
+        // gapless, too).
+        for (manual, token) in [(true, 2), (false, 3)] {
+            state.handle_track_change(a.clone(), manual, false, token, &ctx);
+            match last_new_track(&spectrogram_cmd_rx) {
+                SpectrogramWorkerCommand::NewTrack {
+                    track_token,
+                    path,
+                    start_seconds,
+                    emit_initial_reset,
+                    clear_history_on_reset,
+                    handoff,
+                    ..
+                } => {
+                    assert_eq!((track_token, path.as_path()), (token, a.as_path()));
+                    assert!(start_seconds.abs() < f64::EPSILON);
+                    assert!(emit_initial_reset && !clear_history_on_reset);
+                    // The hand-over first, then the refill's reset, which
+                    // keeps the columns.
+                    let [hand_over, keep] = handoff.prelude.as_slice() else {
+                        panic!("expected a hand-over and a reset: {:?}", handoff.prelude);
+                    };
+                    // The columns of every play of the file since its
+                    // first, as the UI may not have had the refill of the
+                    // play before.
+                    assert_eq!(
+                        (hand_over.track_token, hand_over.replaces_token),
+                        (token, 1)
+                    );
+                    assert!(hand_over.column_count == 0 && !hand_over.buffer_reset);
+                    assert!(!hand_over.clear_history);
+                    assert_eq!((keep.track_token, keep.replaces_token), (token, 0));
+                    assert!(keep.buffer_reset && !keep.clear_history);
+                }
+                other => panic!("expected NewTrack, got {other:?}"),
+            }
+        }
+
+        state.handle_track_change(b.clone(), true, false, 4, &ctx);
+        fresh(last_new_track(&spectrogram_cmd_rx), 4);
+        // Another file's plays start from its own first.
+        state.handle_track_change(b.clone(), true, false, 5, &ctx);
+        match last_new_track(&spectrogram_cmd_rx) {
+            SpectrogramWorkerCommand::NewTrack { handoff, .. } => {
+                assert_eq!(
+                    handoff.prelude.first().map(|chunk| chunk.replaces_token),
+                    Some(4)
+                );
+            }
+            other => panic!("expected NewTrack, got {other:?}"),
+        }
+
+        state.display_mode = SpectrogramDisplayMode::Rolling;
+        state.handle_track_change(b, true, false, 6, &ctx);
+        fresh(last_new_track(&spectrogram_cmd_rx), 6);
+    }
+
     #[test]
     fn clear_early_continuation_sends_cancel_and_clears_path() {
         let mut state = AnalysisRuntimeState::new();
@@ -6481,6 +6688,7 @@ mod tests {
                         widget_width: 0,
                         track_frames: 0,
                         end_column: 0,
+                        replaces_token: 0,
                     });
                     std::thread::sleep(Duration::from_millis(1));
                 }
@@ -6508,6 +6716,7 @@ mod tests {
                     widget_width: 0,
                     track_frames: 0,
                     end_column: 0,
+                    replaces_token: 0,
                 });
             })
             .unwrap();
@@ -6549,6 +6758,7 @@ mod tests {
                 widget_width: 0,
                 track_frames: 0,
                 end_column: 0,
+                replaces_token: 0,
             });
         }
         drop(tx);
@@ -7350,6 +7560,7 @@ mod tests {
             widget_width: 0,
             track_frames: 0,
             end_column: 0,
+            replaces_token: 0,
         }
     }
 

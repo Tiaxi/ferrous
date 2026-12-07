@@ -30,6 +30,7 @@ private slots:
     void timeAfterTheCutIsTheFloor();
     void spectrogramOverlaysKeepClearOfTheReservedCorner();
     void crosshairReadoutKeepsItsGapFromTheCornerPlates();
+    void crosshairValueClampedOffItsLineIsLinkedToIt();
     void spectrogramCrosshairAndGridPropertiesAndHoverTracking();
     void spectrogramPixelToFrequency();
     void spectrogramOverlayBenchmark();
@@ -1244,6 +1245,92 @@ void SpectrogramSmokeTest::crosshairReadoutKeepsItsGapFromTheCornerPlates() {
     QCOMPARE(ViewCorner::labelXClearOfCorner(cornerLeft - 5 - 50, 0, 50, 20, width, corner), cornerLeft - 56);
     QCOMPARE(ViewCorner::labelXClearOfCorner(cornerLeft - 50, 39, 50, 20, width, corner), cornerLeft - 50);
     QCOMPARE(ViewCorner::labelXClearOfCorner(cornerLeft - 50, 38, 50, 20, width, corner), cornerLeft - 56);
+}
+
+// A value's plate clamped away from its line, below the corner's plates,
+// is linked to it: a 4 px tick at the line's end, a run down the axis 2 px
+// right of the plate, and a stub into the plate's right edge, at its
+// middle (in 5.1's top lane the plate sat ~18 px under the line it read,
+// with nothing between them). A plate on its line has no link.
+void SpectrogramSmokeTest::crosshairValueClampedOffItsLineIsLinkedToIt() {
+    const int width = 400;
+    const QSizeF corner(60, 33);
+    const QSize plate(90, 20);
+    const auto [value, time] = CrosshairReadout::plateRects(width, 70, 200, 5, plate, QSize(), corner);
+    QVERIFY(time.isNull());
+    QCOMPARE(value, QRect(width - CrosshairReadout::kEdgeMargin - 90, 39, 90, 20));
+    const QList<QRect> link = CrosshairReadout::plateLink(value, 5);
+    QCOMPARE(link.size(), 3);
+    const int axisX = value.right() + 1 + CrosshairReadout::kLinkGap;
+    QCOMPARE(axisX, width - 2);
+    const int middle = value.top() + 9;
+    // The tick, ending on the run; the run from the line to the plate's
+    // middle; the stub from the plate's edge to the run.
+    QCOMPARE(link.at(0), QRect(axisX - 3, 5, 4, 1));
+    QCOMPARE(link.at(1), QRect(axisX, 5, 1, middle - 5 + 1));
+    QCOMPARE(link.at(2), QRect(value.right() + 1, middle, CrosshairReadout::kLinkGap, 1));
+    // Cased 1 px around, inside the plot.
+    for (const QRect &line : link) {
+        QVERIFY(line.right() + 1 <= width - 1);
+    }
+    // Up to a plate below the line, as near the lane's foot.
+    const QList<QRect> up = CrosshairReadout::plateLink(QRect(306, 20, 90, 20), 60);
+    QCOMPARE(up.size(), 3);
+    QCOMPARE(up.at(1), QRect(398, 29, 1, 60 - 29 + 1));
+    // None where the plate is on its line, also where clamped there.
+    const auto [centred, none] = CrosshairReadout::plateRects(width, 70, 200, 50, plate, QSize(), corner);
+    QVERIFY(none.isNull());
+    QCOMPARE(centred.top(), 40);
+    QVERIFY(CrosshairReadout::plateLink(centred, 50).isEmpty());
+    QVERIFY(CrosshairReadout::plateLink(value, value.top()).isEmpty());
+    QVERIFY(CrosshairReadout::plateLink(value, value.bottom()).isEmpty());
+    QVERIFY(!CrosshairReadout::plateLink(value, value.top() - 1).isEmpty());
+    QVERIFY(!CrosshairReadout::plateLink(value, value.bottom() + 1).isEmpty());
+    // At twice the pixels: two device pixels to each logical one.
+    const QRect device(value.topLeft() * 2, value.size() * 2);
+    const QList<QRect> doubled = CrosshairReadout::plateLink(device, 10, 2, 2.0);
+    QCOMPARE(doubled.at(0), QRect(device.right() + 1 + 4 + 2 - 8, 10, 8, 2));
+    QCOMPARE(doubled.at(2), QRect(device.right() + 1, device.top() + 19, 4, 2));
+
+    // The plot lays the link out with its crosshair, under the corner's
+    // plates, and none with the plate on its line.
+    QQuickWindow window;
+    window.resize(400, 100);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
+    prepareWholeTrackPlayback(item, 50.0);
+    item.setPlaying(false);
+    item.setCrosshairEnabled(true);
+    item.setReservedCorner(corner);
+    QSGNode *node = paintSettled(item, nullptr);
+    const int itemWidth = static_cast<int>(item.width());
+    const int itemHeight = static_cast<int>(item.height());
+    const auto layOut = [&](double pointerY) {
+        QMutexLocker lock(&item.m_stateMutex);
+        item.m_binsPerColumn = item.m_precomputedBinsPerColumn;
+        item.ensureMapping(itemHeight);
+        item.m_hoverActive = true;
+        item.m_hoverPosition = QPointF(20.0, pointerY);
+        item.updateCrosshairOverlayLocked(itemWidth, itemHeight, 0, false, 46.875, 0.0);
+        QRect plateRect;
+        for (const SpectrogramOverlayImage &image : item.m_crosshair.images) {
+            if (image.part == SpectrogramOverlayImage::CrosshairValue
+                && image.kind == SpectrogramOverlayImage::ReadoutPlate) {
+                plateRect = image.rect.toRect();
+            }
+        }
+        return std::pair{plateRect, item.m_crosshair.lines};
+    };
+    const auto [clamped, clampedLink] = layOut(5.0);
+    QVERIFY(clamped.top() >= 33 + ViewCorner::kLabelGap);
+    QCOMPARE(clampedLink, CrosshairReadout::plateLink(clamped, 5));
+    QCOMPARE(item.m_crosshair.casing, 1);
+    // On its line, between the corner's plates and the time's.
+    const auto [onLine, noLink] = layOut(45.0);
+    QVERIFY(onLine.top() <= 45 && onLine.bottom() >= 45);
+    QVERIFY(noLink.isEmpty());
+    delete node;
 }
 
 void SpectrogramSmokeTest::spectrogramOverlaysKeepClearOfTheReservedCorner() {

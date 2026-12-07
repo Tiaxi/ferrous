@@ -121,8 +121,10 @@ QByteArray makePrecomputedFrame(
     const quint32 fftSize = 0,
     const quint64 trackFrames = 0,
     const quint32 endColumn = 0,
-    const bool placedByColumn = false) {
-    constexpr int headerLen = 70;
+    const bool placedByColumn = false,
+    const bool bufferReset = true,
+    const quint64 replacesToken = 0) {
+    constexpr int headerLen = 78;
     QByteArray raw(headerLen + bins * channelCount * columns, '\0');
     auto *d = reinterpret_cast<quint8 *>(raw.data());
 
@@ -145,12 +147,13 @@ QByteArray makePrecomputedFrame(
     memcpy(d + base + 30, &sampleRate, sizeof(sampleRate));
     memcpy(d + base + 34, &hopSize, sizeof(hopSize));
     memcpy(d + base + 38, &coverage, sizeof(coverage));
-    d[base + 43] = 1;
+    d[base + 43] = bufferReset ? 1 : 0;
     memcpy(d + base + 45, &widgetWidth, sizeof(widgetWidth));
     memcpy(d + base + 49, &fftSize, sizeof(fftSize));
     memcpy(d + base + 53, &trackFrames, sizeof(trackFrames));
     memcpy(d + base + 61, &endColumn, sizeof(endColumn));
     d[base + 65] = placedByColumn ? 1 : 0;
+    memcpy(d + base + 66, &replacesToken, sizeof(replacesToken));
 
     for (int col = 0; col < columns; ++col) {
         for (int ch = 0; ch < channelCount; ++ch) {
@@ -362,6 +365,7 @@ private slots:
     void spectrogramPanesSizeTheirRingsForTheWidthTheSessionDecodesFor();
     void spectrogramFramesCarryTheTracksFrames();
     void spectrogramResetFramesSayHowTheirColumnsArePlaced();
+    void spectrogramHandOverFramesGiveTheColumnsToTheNewPlay();
     void cappedSpectrogramFramesShrinkEachPanesRingColumns();
     void spectrogramFramesCarryHopsOfMoreThanSixteenBits();
     void delayedSpectrogramBatchesPreserveColumnsAndRejectOldGeneration();
@@ -7114,6 +7118,48 @@ void BridgeClientTest::spectrogramResetFramesSayHowTheirColumnsArePlaced() {
         }
         QCOMPARE(pane.m_ring.column(0)[0], static_cast<quint8>(0x11));
     }
+}
+
+void BridgeClientTest::spectrogramHandOverFramesGiveTheColumnsToTheNewPlay() {
+    // The same file played again: a frame with no columns hands those of
+    // its plays from the frame's replaced token on over to the new play's
+    // token, which the refill that follows keeps; the Rust side's layout is
+    // tested in precomputed_spectrogram_frame_includes_generation. Also
+    // where the view never had the play between, whose refill a later one
+    // superseded. A frame whose plays the view holds none of changes
+    // nothing.
+    BridgeClient client;
+    isolateBridgeClient(client);
+    SpectrogramItem pane;
+    pane.setWidth(1920);
+    pane.setDisplayMode(1);
+    client.registerSpectrogramItem(&pane, 0);
+    QVERIFY(client.parsePrecomputedSpectrogramFrame(makePrecomputedFrame(
+        4, 1, 3, 0, 20'000, 42, 1, 1920, 1'024, 48'000, 2'048, 0, 0, true)).valid);
+    QCOMPARE(pane.m_precomputedTrackToken, quint64{42});
+
+    const QByteArray otherTrack = makePrecomputedFrame(
+        0, 1, 0, 0, 0, 44, 2, 0, 0, 0, 0, 0, 0, false, false, 43);
+    QCOMPARE(client.parsePrecomputedSpectrogramFrame(otherTrack).replacesToken, quint64{43});
+    QCOMPARE(pane.m_precomputedTrackToken, quint64{42});
+
+    // Play 44 of the file played as 41 and 42 (and 43, whose refill never
+    // came).
+    const QByteArray handOver = makePrecomputedFrame(
+        0, 1, 0, 0, 0, 44, 2, 0, 0, 0, 0, 0, 0, false, false, 41);
+    const BridgeClient::PrecomputedDispatchStats stats =
+        client.parsePrecomputedSpectrogramFrame(handOver);
+    QVERIFY(stats.valid);
+    QCOMPARE(stats.replacesToken, quint64{41});
+    QCOMPARE(stats.trackToken, quint64{44});
+    QCOMPARE(pane.m_precomputedTrackToken, quint64{44});
+    QCOMPARE(pane.m_ringColumnToken, quint64{44});
+    QVERIFY(pane.m_trackColumnToSeqByToken.contains(44));
+    QVERIFY(!pane.m_trackColumnToSeqByToken.contains(42));
+    for (int slot = 0; slot < 3; ++slot) {
+        QCOMPARE(pane.m_ringTrackToken[static_cast<size_t>(slot)], quint64{44});
+    }
+    QCOMPARE(pane.m_ring.column(0)[0], static_cast<quint8>(0x11));
 }
 
 void BridgeClientTest::cappedSpectrogramFramesShrinkEachPanesRingColumns() {
