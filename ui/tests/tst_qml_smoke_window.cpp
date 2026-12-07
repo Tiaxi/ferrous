@@ -37,9 +37,11 @@
 #include "../src/BridgeClient.h"
 #undef private
 
+#include "FlacFixture.h"
 #include "QmlSmokeTest.h"
 #include "TestBridgeStart.h"
 
+#include <QFile>
 #include <QGuiApplication>
 #include <QImage>
 #include <QScopeGuard>
@@ -71,8 +73,8 @@ private slots:
     void nowPlayingFollowsBridgeClientsSnapshots();
     void theQueuesMessageAndTotalsChangeWithItsRows();
     void theQueueRowsStateMarkChangesWithItsSnapshot();
-    void theIdleQueuesHeaderKeepsItsColumns_data();
-    void theIdleQueuesHeaderKeepsItsColumns();
+    void anEmptyQueuesHeaderIsQueueAlone_data();
+    void anEmptyQueuesHeaderIsQueueAlone();
     void aBackendThatCannotStartShowsWhyInRecentErrorsAndTheStatusBar();
 };
 
@@ -983,6 +985,26 @@ void WindowSmokeTest::lockedPanesKeepTheirSeamsFromDragging() {
 // split. Its cursor showed only on the seam and the pixel beside it, as Qt
 // passed over the handle outside its 1 px before it asked its mask (#985).
 // Locked, no pixel of it shows the cursor or drags. Run at 1.5x too.
+namespace {
+// Writes a small tagged FLAC into `folder` and queues it, for a queue whose
+// header shows its column labels and handles.
+bool queueOneTrack(BridgeClient &bridge, const QTemporaryDir &folder) {
+    const QString path = folder.filePath(QStringLiteral("track.flac"));
+    QFile track(path);
+    if (!track.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    const QByteArray flac = flac_fixture::flacWithComments(
+        {QStringLiteral("TITLE=Track"), QStringLiteral("ARTIST=Artist"), QStringLiteral("ALBUM=Album")});
+    if (track.write(flac) != flac.size()) {
+        return false;
+    }
+    track.close();
+    bridge.appendTrack(path);
+    return true;
+}
+} // namespace
+
 void WindowSmokeTest::splitHandlesTakeThePointerAcrossTheirGrab() {
     const QTemporaryDir music;
     QVERIFY(music.isValid());
@@ -1000,12 +1022,13 @@ void WindowSmokeTest::splitHandlesTakeThePointerAcrossTheirGrab() {
     QTRY_COMPARE(splits.main->width(), 1400.0);
     QTRY_VERIFY(splits.laidOut());
 
-    // The divider before the queue's Album column, across the header. The
-    // first run's header has none: a library folder, empty, ends it.
+    // The divider before the queue's Album column, across the header. An
+    // empty queue's header has none: a queued track brings it.
     QQuickItem *queue = window->findChild<QQuickItem *>(QStringLiteral("mainQueuePane"));
     QVERIFY(queue != nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(queue->property("libraryLoaded").toBool(), kSlowBuildTimeoutMs);
-    bridge.addLibraryRoot(music.path());
+    QVERIFY(queueOneTrack(bridge, music));
+    QTRY_VERIFY_WITH_TIMEOUT(bridge.property("queueLength").toInt() > 0, kSlowBuildTimeoutMs);
     QQuickItem *divider = nullptr;
     QTRY_VERIFY_WITH_TIMEOUT(
         (divider = shownItemNamed(window->contentItem(), QStringLiteral("queueColumnHandle_album"))) != nullptr,
@@ -1118,14 +1141,14 @@ void WindowSmokeTest::windowLayoutSurvivesARestart() {
         const qreal defaultAlbum = albumHeader->width();
         QVERIFY(defaultAlbum > 100);
         // The library loads with no folder: the first run, whose header has
-        // no handles, but keeps the columns' widths. A library folder, empty,
-        // ends it.
+        // no handles, but keeps the columns' widths. A queued track brings
+        // them.
         QQuickItem *queue = window->findChild<QQuickItem *>(QStringLiteral("mainQueuePane"));
         QVERIFY(queue != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(queue->property("firstRun").toBool(), kSlowBuildTimeoutMs);
         QCOMPARE(shownItemNamed(window->contentItem(), QStringLiteral("queueColumnHandle_album")), nullptr);
         QCOMPARE(albumHeader->width(), defaultAlbum);
-        bridge.addLibraryRoot(music.path());
+        QVERIFY(queueOneTrack(bridge, music));
         QQuickItem *handle = nullptr;
         QTRY_VERIFY_WITH_TIMEOUT(
             (handle = shownItemNamed(window->contentItem(), QStringLiteral("queueColumnHandle_album"))) != nullptr,
@@ -2115,7 +2138,7 @@ void WindowSmokeTest::theQueueRowsStateMarkChangesWithItsSnapshot() {
     QCOMPARE(markAt(1), QStringLiteral("media-playback-start"));
 }
 
-void WindowSmokeTest::theIdleQueuesHeaderKeepsItsColumns_data() {
+void WindowSmokeTest::anEmptyQueuesHeaderIsQueueAlone_data() {
     QTest::addColumn<int>("rootCount");
     QTest::addColumn<qreal>("pointSize");
     QTest::newRow("first run") << 0 << 10.0;
@@ -2123,16 +2146,13 @@ void WindowSmokeTest::theIdleQueuesHeaderKeepsItsColumns_data() {
     QTest::newRow("idle, 24 pt") << 1 << 24.0;
 }
 
-// An idle queue's header, empty with a library, has the column labels and
-// dividers of a full one, so "Queue" heads its column as in every other
-// state, and only its count is left out. The labels and dividers came only
-// with the first track, so "Queue" read as a lone title over nothing. The
-// first tracks change nothing in the header but the count, in the frame
-// that draws them. At the first run, with no library, "Queue" is alone
-// where it always is (the labels and handles over the welcome message made
-// it an empty spreadsheet), and the first tracks bring the labels and
-// handles and the count, and move nothing.
-void WindowSmokeTest::theIdleQueuesHeaderKeepsItsColumns() {
+// An empty queue's header, at the first run and with a library alike, is
+// "Queue" alone, where it always is: the column labels and their handles
+// over the welcome message made it an empty spreadsheet, and over "The
+// queue is empty" they headed nothing, the two empty states with two
+// headers. The first tracks bring the labels, the handles and the count,
+// in the frame that draws them, and move nothing.
+void WindowSmokeTest::anEmptyQueuesHeaderIsQueueAlone() {
     QFETCH(int, rootCount);
     QFETCH(qreal, pointSize);
     const ScopedApplicationFont font(pointSize);
@@ -2154,46 +2174,19 @@ void WindowSmokeTest::theIdleQueuesHeaderKeepsItsColumns() {
     QTRY_VERIFY(ui.item(rootCount == 0 ? "queueFirstRunMessage" : "queueEmptyMessage")->isVisible());
     QCOMPARE(header->property("totals").toString(), QString());
 
-    // "Queue", each label, and each column's divider and handle: whether
-    // shown and where, and whether Tab stops on the handle.
-    const auto columns = [&ui, header]() {
-        const auto describe = [](const QQuickItem *item) {
-            return item == nullptr ? QStringLiteral("missing")
-                                   : QStringLiteral("%1 %2 %3").arg(item->isVisible()).arg(item->opacity()).arg(
-                                         describeRect(sceneRectOf(item)));
-        };
-        QStringList shown{describe(header->findChild<QQuickItem *>(QStringLiteral("regionHeaderTitle")))};
-        for (const QByteArray &column : {QByteArray("artist"), QByteArray("album"), QByteArray("length")}) {
-            QQuickItem *handle = ui.item(("queueColumnHandle_" + column).constData());
-            shown << column + ' ' + describe(ui.item(("queueHeader_" + column).constData()))
-                  << describe(handle ? handle->findChild<QQuickItem *>(QStringLiteral("queueColumnHandleRest"))
-                                     : nullptr)
-                  << QString::number(handle != nullptr && handle->activeFocusOnTab());
-        }
-        return shown;
-    };
-    const QStringList before = columns();
     const QRectF titleBefore =
         sceneRectOf(header->findChild<QQuickItem *>(QStringLiteral("regionHeaderTitle")));
     for (const QByteArray &column : {QByteArray("artist"), QByteArray("album"), QByteArray("length")}) {
         QQuickItem *label = ui.item(("queueHeader_" + column).constData());
         QQuickItem *handle = ui.item(("queueColumnHandle_" + column).constData());
         QVERIFY2(label && handle, column.constData());
-        if (rootCount == 0) {
-            QVERIFY2(label->opacity() == 0.0 && !handle->isVisible() && !handle->activeFocusOnTab(),
-                     column.constData());
-            continue;
-        }
-        // A narrow queue drops Album, and at a large font Artist.
-        if (column != "length" && !label->isVisible()) {
-            QVERIFY2(!handle->activeFocusOnTab(), column.constData());
-            continue;
-        }
-        QVERIFY2(label->isVisible() && label->opacity() == 1.0, column.constData());
-        QVERIFY2(handle->activeFocusOnTab(), column.constData());
-        QVERIFY2(handle->findChild<QQuickItem *>(QStringLiteral("queueColumnHandleRest"))->isVisible(),
+        QVERIFY2(label->opacity() == 0.0 && !handle->isVisible() && !handle->activeFocusOnTab(),
                  column.constData());
     }
+    // The labels keep their room, so they come where they were.
+    QList<QRectF> labelPlaces;
+    for (const QByteArray &column : {QByteArray("artist"), QByteArray("album"), QByteArray("length")})
+        labelPlaces.append(sceneRectOf(ui.item(("queueHeader_" + column).constData())));
 
     // The first tracks: in the frame that draws them, the count, and
     // nothing else in the header has changed.
@@ -2215,16 +2208,23 @@ void WindowSmokeTest::theIdleQueuesHeaderKeepsItsColumns() {
     QCOMPARE(ui.item("playlistView")->property("count").toInt(), 3);
     QVERIFY2(header->property("totals").toString().startsWith(QStringLiteral("3 tracks")),
              qPrintable(header->property("totals").toString()));
-    if (rootCount == 0) {
-        QCOMPARE(sceneRectOf(header->findChild<QQuickItem *>(QStringLiteral("regionHeaderTitle"))), titleBefore);
-        for (const QByteArray &column : {QByteArray("artist"), QByteArray("album"), QByteArray("length")}) {
-            QQuickItem *label = ui.item(("queueHeader_" + column).constData());
-            QVERIFY2(label->isVisible() && label->opacity() == 1.0, column.constData());
-            QVERIFY2(ui.item(("queueColumnHandle_" + column).constData())->activeFocusOnTab(), column.constData());
+    QCOMPARE(sceneRectOf(header->findChild<QQuickItem *>(QStringLiteral("regionHeaderTitle"))), titleBefore);
+    QList<QRectF> shownPlaces;
+    for (const QByteArray &column : {QByteArray("artist"), QByteArray("album"), QByteArray("length")}) {
+        QQuickItem *label = ui.item(("queueHeader_" + column).constData());
+        QQuickItem *handle = ui.item(("queueColumnHandle_" + column).constData());
+        shownPlaces.append(sceneRectOf(label));
+        // A narrow queue drops Album, and at a large font Artist.
+        if (column != "length" && !label->isVisible()) {
+            QVERIFY2(!handle->activeFocusOnTab(), column.constData());
+            continue;
         }
-        return;
+        QVERIFY2(label->isVisible() && label->opacity() == 1.0, column.constData());
+        QVERIFY2(handle->activeFocusOnTab(), column.constData());
+        QVERIFY2(handle->findChild<QQuickItem *>(QStringLiteral("queueColumnHandleRest"))->isVisible(),
+                 column.constData());
     }
-    QCOMPARE(columns(), before);
+    QCOMPARE(shownPlaces, labelPlaces);
 }
 
 // A backend that could not start fails before the window is made: the

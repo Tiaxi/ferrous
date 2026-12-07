@@ -71,9 +71,11 @@ Rectangle {
     readonly property real unclaimedColumnGap: root.compactColumns ? root.handleGutter : root.standardColumnGap
     readonly property real standardTitleGap: Math.round(12 * root.sizeScale)
     // A gap before a column that has a resize handle holds the handle's
-    // focus frame 2 px clear of the column's label and of the column before
-    // it, so the columns stay put when focus arrives (handleGutter).
-    readonly property real standardColumnGap: Math.max(Math.round(16 * root.sizeScale), root.handleGutter)
+    // focus frame clear of the column's label and of the column before it
+    // (handleClearance), so the columns stay put when focus arrives
+    // (handleGutter).
+    readonly property real standardColumnGap: Math.max(Math.round(16 * root.sizeScale),
+                                                       root.resizeFrameWidth + 2 * root.leastHandleClearance)
 
     // The focus ring's stroke: 1 px, 2 px from a 15 pt font up, as the
     // rows' ring (RowBackground).
@@ -99,8 +101,17 @@ Rectangle {
     readonly property int resizeFrameWidth: root.resizeMarkWidth + 2 * (1 + root.ringWidth)
     // About 1.4 times as tall as it is wide, and odd.
     readonly property int resizeFrameHeight: 2 * Math.floor(0.7 * root.resizeFrameWidth) + 1
-    // The gap the frame needs: the frame and 2 px either side of it.
-    readonly property int handleGutter: root.resizeFrameWidth + 2 * 2
+    // The gap the frame needs: the frame and handleClearance either side of
+    // it. That is 2 px, and with a larger font as much more as the gap
+    // already has room for, up to twice as much at 24 pt, 4 px (2 px left
+    // the 24 pt frame touching the column's label): the columns keep their
+    // widths, and the window its minimum. The compact columns, whose gaps
+    // are the gutter, keep 2 px, and their room for Artist.
+    readonly property int leastHandleClearance: 2
+    readonly property int handleClearance: root.compactColumns ? root.leastHandleClearance
+        : Math.max(root.leastHandleClearance, Math.min(Math.round(2 * root.sizeScale),
+              Math.floor((root.standardColumnGap - root.resizeFrameWidth) / 2)))
+    readonly property int handleGutter: root.resizeFrameWidth + 2 * root.handleClearance
     // The state glyph's and the number's columns, which the header and the
     // rows share.
     //
@@ -267,8 +278,11 @@ Rectangle {
     // summary, it takes the difference: first from the gaps where they are
     // wider than 20 px, or the handles' gutter, between columns and 18 px
     // before the title, evenly;
-    // then from Album's default width, down to sixteen characters (Length
-    // is at its least width already).
+    // then from Album's default width, down to ten characters (Length is
+    // at its least width already, and Artist keeps its sixteen: Album is
+    // the column that drops first). Down to sixteen, Album had nothing to
+    // give at 24 pt in the default window, under them already, and the
+    // totals lost their duration.
     // A width the user gives a column replaces its default and is left out
     // of the claims, so they stay put while a column is dragged and once its
     // width is kept (counted, the gaps changed after the drag ended). Where
@@ -276,9 +290,16 @@ Rectangle {
     // summary is measured for no fewer than 100 tracks and no less than an
     // hour, so a smaller or shorter queue claims what one of that size
     // would. At the default font the gaps have no such room, and the
-    // summary fits.
+    // summary fits. The summary keeps summaryStop clear of the gap after
+    // the title column, where the Artist handle's focus frame shows.
     readonly property real summaryWidth: Math.ceil(summaryTitleMetrics.advanceWidth)
-        + Kirigami.Units.largeSpacing + Math.ceil(summaryTotalsMetrics.advanceWidth)
+        + Kirigami.Units.largeSpacing + Math.ceil(summaryTotalsMetrics.advanceWidth) + root.summaryStop
+    // Between the summary's room and the handle's gutter: 4 px at the
+    // default font, 8 px at 24 pt, so the totals end well before the
+    // focused handle's frame, which sits nearer the label it resizes (at
+    // 24 pt the frame touched both "1:05:52" and "Artist"). Short of room,
+    // the totals drop their parts first, and "Queue" elides last.
+    readonly property real summaryStop: Math.round(4 * root.sizeScale)
     // The title column with the gaps and the columns' defaults unclaimed.
     readonly property real unclaimedTitleColumnWidth: {
         let width = root.width - root.rightPadding - root.indicatorColumnWidth - root.orderColumnWidth
@@ -303,7 +324,8 @@ Rectangle {
         - root.resizableColumns.length * root.columnGapClaim)
     readonly property real albumClaim: !root.albumColumnVisible ? 0
         : Math.min(root.shortfallAfterGaps,
-                   Math.max(0, root.sharedAlbumColumnWidth - root.minimumArtistColumnWidth))
+                   Math.max(0, root.sharedAlbumColumnWidth - root.leastClaimedAlbumColumnWidth))
+    readonly property real leastClaimedAlbumColumnWidth: Math.ceil(columnFontMetrics.averageCharacterWidth * 10)
 
     TextMetrics {
         id: summaryTitleMetrics
@@ -647,10 +669,13 @@ Rectangle {
         && root.uiBridge.queueLength === 0
         && root.uiBridge.libraryRootCount === 0
     // The header's column labels and their handles head the rows: they show
-    // but at the first run, with no rows to head. Hidden, the labels keep
-    // their room, so the header lays out as ever and nothing moves when they
-    // come but the labels themselves.
-    readonly property bool columnLabelsShown: !root.firstRun || playlistView.count > 0
+    // only while there are rows to head, so both empty states, the first run
+    // and an empty queue, have "Queue" alone (over "The queue is empty" the
+    // labels and their dividers headed nothing, and the two empty states
+    // had two headers). Hidden, the labels keep their room, so the header
+    // lays out as ever and nothing moves when they come but the labels
+    // themselves; the hidden handles leave the Tab chain.
+    readonly property bool columnLabelsShown: playlistView.count > 0
 
     // A track change: the row that was now fades its amber out as the row
     // that becomes now fades it in, over the same time on the same curve,
@@ -704,8 +729,9 @@ Rectangle {
     SplitView.fillWidth: true
     SplitView.preferredHeight: root.preferredHeight
     // Its header and four rows, and never under 220 px: about eight rows
-    // with the default font, and five at 24 pt, where the window's least
-    // height, 720 px, still has room for the visualization's minimum.
+    // with the default font, and five at 24 pt. By default the least window
+    // at 24 pt, 720 px high, gives it its header and five rows over the
+    // visualization's minimum (Main's visualizationMinimumHeight).
     SplitView.minimumHeight: Math.max(220, 5 * root.uiPalette.rowHeight)
 
     ColumnLayout {
@@ -733,6 +759,7 @@ Rectangle {
                 // Play).
                 leftInset: queueHeaderRow.x + titleHeader.x
                 rightInset: Math.max(0, parent.width - (queueHeaderRow.x + titleHeader.x + titleHeader.width))
+                    + root.summaryStop
                 title: root.regionTitle
                 totals: root.totalsText
             }
@@ -744,15 +771,9 @@ Rectangle {
                 // Above the region header's hairline.
                 anchors.bottomMargin: 1
                 spacing: 0
-                // An empty queue keeps its column labels and dividers, so
-                // "Queue" heads its column as in every other state and
-                // nothing changes in the header when tracks arrive but the
-                // count (the labels and dividers only came with the first
-                // track, and "Queue" read as a lone title over nothing).
-                // The first run has "Queue" alone, where it always is: the
-                // labels and their handles come with the library or the
-                // first tracks (over the welcome message they made it an
-                // empty spreadsheet).
+                // "Queue" heads the title column in every state, where it
+                // always is; the labels and their handles come with the
+                // first track (columnLabelsShown).
 
                 Item {
                     id: indicatorHeader
@@ -1781,9 +1802,12 @@ Rectangle {
                     // for each way, so they wrap cleanly in a narrow queue
                     // at a large font (one long sentence left "here." alone
                     // on a line at 24 pt in a 1000 px window, and then the
-                    // first broke between "press" and "Enter").
+                    // first broke between "press" and "Enter"). The first
+                    // names what to use, a library item ("Double-click or
+                    // press Enter to play." didn't say on what), and the
+                    // second goes on from it.
                     text: I18n.i18nc("@info:placeholder",
-                        "Double-click or press Enter to play.\nDrag a library item here to queue it.")
+                        "Drag a library item here to queue it.\nDouble-click it or press Enter to play it.")
                     font: root.uiPalette.baseFont
                     color: root.uiPalette.textSecondary
                 }
@@ -1961,6 +1985,11 @@ Rectangle {
                 property real pressX: 0
 
                 visible: modelData.header.visible && root.columnLabelsShown
+                // Hidden, as when the queue is emptied or its column drops,
+                // it is disabled too, which takes the keyboard focus from it
+                // (a hidden item keeps it, and its keys went on resizing
+                // the column); a focused handle hands it to the rows.
+                enabled: visible
                 // On whole pixels, the divider's pixel in the middle of
                 // the gap.
                 x: Math.round(queueHeaderRow.x + modelData.header.x - root.columnGap / 2 - 0.5
@@ -1968,8 +1997,7 @@ Rectangle {
                     - resizeHandle.lineX
                 width: Kirigami.Units.largeSpacing
                 height: parent.height
-                // An empty queue's columns resize as a full one's do.
-                activeFocusOnTab: visible
+                activeFocusOnTab: enabled
 
                 Accessible.role: Accessible.Separator
                 readonly property string actionText: I18n.i18nc("@action %1 is a column title",
@@ -2021,8 +2049,8 @@ Rectangle {
                 // With keyboard focus, the focus frame and the resize mark in
                 // it, over the divider's place, centred on the header's
                 // line. The divider gives way to the mark. The gap before
-                // the column (handleGutter) keeps the frame 2 px clear of
-                // the labels, so nothing moves when it shows.
+                // the column (handleGutter) keeps the frame clear of the
+                // labels (handleClearance), so nothing moves when it shows.
                 Rectangle {
                     objectName: "queueColumnHandleFocusFrame"
                     width: root.resizeFrameWidth
@@ -2154,6 +2182,9 @@ Rectangle {
                 onActiveFocusChanged: {
                     if (!resizeHandle.activeFocus && !resizeMouseArea.pressed) {
                         root.finishColumnResize()
+                    }
+                    if (!resizeHandle.activeFocus && !resizeHandle.enabled) {
+                        playlistView.forceActiveFocus(Qt.OtherFocusReason)
                     }
                 }
             }

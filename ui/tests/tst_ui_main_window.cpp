@@ -1396,6 +1396,8 @@ private slots:
     void queueHeaderKeepsItsWholeSummary();
     void focusedColumnHandleShowsAResizeMarkAndSaysItsKeys_data();
     void focusedColumnHandleShowsAResizeMarkAndSaysItsKeys();
+    void queueTotalsStopShortOfTheArtistHandle_data();
+    void queueTotalsStopShortOfTheArtistHandle();
     void lengthDividerSitsByItsHeading_data();
     void lengthDividerSitsByItsHeading();
     void columnHandlesShowAQuietMarkAtRest_data();
@@ -9927,9 +9929,12 @@ void UiMainWindowTest::visualizationTakesNearlyHalfTheRightColumn_data() {
 // column (at 42% the pane read as a footer under a playlist): 411 px at
 // 1600 by 1000, where the queue keeps 16 rows and more with the default
 // font. The queue keeps its header and six rows first, and each pane its
-// minimum, the queue's its header and four rows: at 24 pt in a 720 px
-// window the visualization has its minimum and the queue the rest, and the
-// window's least height still fits 720 px. The queue's list is a whole
+// minimum, the queue's its header and four rows, the visualization's
+// 200 px: at 24 pt in a 720 px window the queue has its header and five
+// whole rows (at a 220 px minimum it missed the fifth by a pixel, the
+// visualization taking a row's room over its minimum), the visualization
+// the rest, and the window's least height still fits 720 px. The queue's
+// list is a whole
 // number of its rows, the visualization taking the rest (not a row cut at
 // the seam). A split the user dragged wins, exactly where it was put, on
 // the grid or not.
@@ -9958,7 +9963,11 @@ void UiMainWindowTest::visualizationTakesNearlyHalfTheRightColumn() {
         .arg(split->height()).arg(queue->height()).arg(pane->height()).arg(rowHeight);
     QCOMPARE(QQmlProperty(queue, QStringLiteral("SplitView.minimumHeight"), qmlContext(queue)).read().toReal(),
              queueMinimum);
-    QVERIFY2(queue->height() >= queueMinimum - 0.5 && pane->height() >= 220 - 0.5, qPrintable(heights));
+    const qreal visualizationMinimum = 200;
+    QCOMPARE(QQmlProperty(pane, QStringLiteral("SplitView.minimumHeight"), qmlContext(pane)).read().toReal(),
+             visualizationMinimum);
+    QVERIFY2(queue->height() >= queueMinimum - 0.5 && pane->height() >= visualizationMinimum - 0.5,
+             qPrintable(heights));
     const qreal share = pane->height() / split->height();
     // The queue's list on the grid of its rows, as tall as a delegate is.
     QQuickItem *list = named(window, "playlistView");
@@ -9970,8 +9979,10 @@ void UiMainWindowTest::visualizationTakesNearlyHalfTheRightColumn() {
              qPrintable(heights + QStringLiteral(", list %1").arg(list->height())));
     if (pointSize > 0 && windowHeight == 720) {
         // The visualization at its minimum, and what the grid leaves over;
-        // the queue the rest.
-        QVERIFY2(pane->height() >= 220 - 0.5 && pane->height() < 220 + rowHeight, qPrintable(heights));
+        // the queue the rest: its header and five whole rows.
+        QVERIFY2(pane->height() >= visualizationMinimum - 0.5 && pane->height() < visualizationMinimum + rowHeight,
+                 qPrintable(heights));
+        QVERIFY2(std::round(rows) == 5, qPrintable(heights));
     } else {
         // Its share, and what the grid leaves over.
         const qreal wanted = std::round(split->height() * 0.46);
@@ -9993,16 +10004,17 @@ void UiMainWindowTest::visualizationTakesNearlyHalfTheRightColumn() {
     QVERIFY(QMetaObject::invokeMethod(layout, "noteQueueHeight", Q_ARG(QVariant, dragged),
                                       Q_ARG(QVariant, split->height())));
     // As a share of the split.
-    const auto expected = [&]() { return std::min(split->height() * 0.7, split->height() - 220 - 1); };
+    const auto expected = [&]() {
+        return std::min(split->height() * 0.7, split->height() - visualizationMinimum - 1);
+    };
     QTRY_VERIFY2(std::abs(queue->height() - expected()) <= 1,
                  qPrintable(QStringLiteral("%1, not %2").arg(queue->height()).arg(expected())));
 
-    // One off the grid stays exactly there. The least window, at 24 pt in
-    // 720 px, has no room for one: the transport's band takes what the
-    // panes' minimums leave over, the queue at its least on the grid.
+    // One off the grid stays exactly there. A split with no room for one
+    // has the panes at their minimums, the queue's on the grid.
     const qreal gridRows = std::ceil((queueMinimum - header->height()) / rowHeight);
-    if (split->height() < header->height() + gridRows * rowHeight + 7 + 220 + 1) {
-        QCOMPARE(split->height(), queueMinimum + 220 + 1);
+    if (split->height() < header->height() + gridRows * rowHeight + 7 + visualizationMinimum + 1) {
+        QCOMPARE(split->height(), queueMinimum + visualizationMinimum + 1);
         QCOMPARE(queueMinimum, header->height() + gridRows * rowHeight);
         return;
     }
@@ -10159,7 +10171,7 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QTRY_VERIFY2(compactRowProblem(window).isEmpty(), qPrintable(compactRowProblem(window)));
     // The queue's header has "Queue" alone: no column labels or handles
     // over the welcome message, which they made an empty spreadsheet. They
-    // come with the library, and "Queue" stays where it is.
+    // come with the first track, and "Queue" stays where it is.
     QQuickItem *queueTitle = itemNamed(named(window, "queueHeader"), QStringLiteral("regionHeaderTitle"));
     QVERIFY(shown(queueTitle));
     const QRectF titlePlace = sceneRect(queueTitle);
@@ -10183,22 +10195,28 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     // pointer and the keyboard (it told of pointer gestures alone).
     bridge->setProperty("libraryRootCount", 1);
     QTRY_VERIFY(!message->isVisible());
-    for (const char *column : {"artist", "album", "length"}) {
-        QQuickItem *label = named(window, QStringLiteral("queueHeader_") + QLatin1String(column));
-        QTRY_VERIFY2(label->opacity() == 1.0 && shown(label), column);
-        QVERIFY2(named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column))->activeFocusOnTab(),
-                 column);
+    // The empty queue's header is the first run's: "Queue" alone, where it
+    // was (its column labels and their dividers over "The queue is empty"
+    // headed nothing, and the two empty states had two headers). The
+    // handles stay out of the Tab chain, and a screen reader hears no
+    // column headers.
+    const auto labelsHidden = [&]() {
+        for (const char *column : {"artist", "album", "length"}) {
+            QQuickItem *label = named(window, QStringLiteral("queueHeader_") + QLatin1String(column));
+            QVERIFY2(label->opacity() == 0.0, column);
+            QQuickItem *handle = named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column));
+            QVERIFY2(!handle->isVisible() && !handle->activeFocusOnTab(), column);
+        }
+        for (const char *column : {"indicator", "order", "title", "artist", "album", "length"}) {
+            QVERIFY2(evaluateOn(named(window, QStringLiteral("queueHeader_") + QLatin1String(column)),
+                                QStringLiteral("Accessible.ignored")).toBool(), column);
+        }
+        QCOMPARE(sceneRect(queueTitle), titlePlace);
+    };
+    labelsHidden();
+    if (QTest::currentTestFailed()) {
+        return;
     }
-    for (const char *column : {"indicator", "order", "title", "artist", "album", "length"}) {
-        QVERIFY2(!evaluateOn(named(window, QStringLiteral("queueHeader_") + QLatin1String(column)),
-                             QStringLiteral("Accessible.ignored")).toBool(), column);
-    }
-    // Nothing moves but the labels' coming.
-    QCOMPARE(sceneRect(queueTitle), titlePlace);
-    QList<QRectF> shownPlaces;
-    for (const char *column : {"artist", "album", "length"})
-        shownPlaces.append(sceneRect(named(window, QStringLiteral("queueHeader_") + QLatin1String(column))));
-    QCOMPARE(shownPlaces, labelPlaces);
     QQuickItem *queueEmptyMessage = named(window, "queueEmptyMessage");
     QQuickItem *queueEmpty = named(window, "queueEmptyLabel");
     QQuickItem *queueEmptyExplanation = named(window, "queueEmptyExplanation");
@@ -10206,7 +10224,7 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QVERIFY(shown(queueEmptyExplanation));
     QCOMPARE(queueEmpty->property("text").toString(), QStringLiteral("The queue is empty"));
     QCOMPARE(queueEmptyExplanation->property("text").toString(),
-             QStringLiteral("Double-click or press Enter to play.\nDrag a library item here to queue it."));
+             QStringLiteral("Drag a library item here to queue it.\nDouble-click it or press Enter to play it."));
     QCOMPARE(queueEmpty->property("font").value<QFont>().weight(), QFont::DemiBold);
     QCOMPARE(queueEmpty->property("font").value<QFont>().pointSizeF(),
              title->property("font").value<QFont>().pointSizeF());
@@ -10230,11 +10248,45 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
                                       Q_ARG(QVariant, QByteArray())));
     QTRY_COMPARE(libraryEmpty->property("text").toString(),
                  QStringLiteral("No music found in the library folders"));
-    // Queued tracks replace the line; the columns keep their labels.
+    // Queued tracks replace the line, and bring the column labels and
+    // their handles; nothing moves but the labels' coming.
     setQueue(bridge, sampleQueueRows(1));
     QTRY_VERIFY(!queueEmpty->isVisible());
-    QCOMPARE(named(window, "queueHeader_artist")->opacity(), 1.0);
-    QVERIFY(named(window, "queueColumnHandle_artist")->activeFocusOnTab());
+    for (const char *column : {"artist", "album", "length"}) {
+        QQuickItem *label = named(window, QStringLiteral("queueHeader_") + QLatin1String(column));
+        QTRY_VERIFY2(label->opacity() == 1.0 && shown(label), column);
+        QVERIFY2(named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column))->activeFocusOnTab(),
+                 column);
+    }
+    for (const char *column : {"indicator", "order", "title", "artist", "album", "length"}) {
+        QVERIFY2(!evaluateOn(named(window, QStringLiteral("queueHeader_") + QLatin1String(column)),
+                             QStringLiteral("Accessible.ignored")).toBool(), column);
+    }
+    QCOMPARE(sceneRect(queueTitle), titlePlace);
+    QList<QRectF> shownPlaces;
+    for (const char *column : {"artist", "album", "length"})
+        shownPlaces.append(sceneRect(named(window, QStringLiteral("queueHeader_") + QLatin1String(column))));
+    QCOMPARE(shownPlaces, labelPlaces);
+    // Emptied again, as by undoing the first tracks with a handle focused,
+    // the header is "Queue" alone again: the hidden handle hands the
+    // keyboard focus to the rows, and its keys no longer resize the column.
+    QQuickItem *artistHandle = named(window, "queueColumnHandle_artist");
+    artistHandle->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(artistHandle->hasActiveFocus());
+    const auto widthsNow = [bridge]() { return bridge->property("queueColumnWidths").toMap(); };
+    const QVariantMap widths = widthsNow();
+    setQueue(bridge, {});
+    QTRY_VERIFY(queueEmpty->isVisible());
+    QTRY_COMPARE(named(window, "queueHeader_artist")->opacity(), 0.0);
+    labelsHidden();
+    QVERIFY(!artistHandle->hasActiveFocus());
+    QVERIFY(named(window, "playlistView")->hasActiveFocus());
+    QQuickItem *queuePane = named(window, "mainQueuePane");
+    QTest::keyPress(window, Qt::Key_Left);
+    QCOMPARE(queuePane->property("resizingColumn").toString(), QString());
+    QTest::keyRelease(window, Qt::Key_Left);
+    QCOMPARE(widthsNow(), widths);
+    QCOMPARE(queuePane->property("resizingColumn").toString(), QString());
 }
 
 // Tab goes from the library straight to the queue's rows, then to the
@@ -10310,9 +10362,8 @@ void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest_data() {
 // 1.6:1, that read as a faint table rule): a 1 px stroke 3.2:1 on the view
 // and well under the labels' contrast, 12 px at 10 pt and growing with the
 // font, centred on the labels, where the divider is. It gives way to the
-// divider under the pointer and with focus. An empty queue's header, with
-// its labels (beside a library: a first run's header has none), shows it
-// too.
+// divider under the pointer and with focus. An empty queue's header has no
+// labels and no handles, as a first run's has none.
 void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest() {
     QFETCH(qreal, pointSize);
     const ScopedApplicationFont font(pointSize);
@@ -10325,10 +10376,11 @@ void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest() {
         return itemNamed(named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column)),
                          QStringLiteral("queueColumnHandleRest"));
     };
-    // An empty queue beside a library: the header has its labels.
+    // An empty queue beside a library: "Queue" alone.
     bridgeOf(window)->setProperty("libraryRootCount", 1);
     QVERIFY(restOf("length") != nullptr);
-    QTRY_VERIFY(restOf("length")->isVisible());
+    QTRY_VERIFY(!named(window, "queueFirstRunMessage")->isVisible());
+    QVERIFY(!restOf("length")->isVisible());
 
     setQueue(bridgeOf(window), sampleQueueRows(3));
     for (const char *column : {"artist", "album", "length"}) {
@@ -10394,11 +10446,11 @@ void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest() {
     QVERIFY(!line->isVisible());
     QVERIFY(!restOf("length")->isVisible());
 
-    // Emptied, the header keeps its marks.
+    // Emptied, the header is "Queue" alone again, with no marks.
     named(window, "playlistView")->forceActiveFocus(Qt::TabFocusReason);
     setQueue(bridgeOf(window), QVariantList{});
-    QTRY_VERIFY(restOf("length")->isVisible());
-    QVERIFY(restOf("artist")->isVisible());
+    QTRY_VERIFY(!restOf("length")->isVisible());
+    QVERIFY(!restOf("artist")->isVisible());
 }
 
 void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys_data() {
@@ -10422,9 +10474,11 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys_data() 
 // the size of the window; a ring around the whole header cell with 2 px
 // arrowheads read as a focused column label; a 2 px ring around the divider
 // read as a "‖" glyph, a solid bar as a table rule, and heads on the bar as
-// a diamond). The gap before each column holds the frame 2 px clear of the
-// labels on either side, so nothing in the header moves when it shows, at
-// either font and in the compact columns too. Its tooltip says what it is
+// a diamond). The gap before each column holds the frame clear of the
+// labels on either side, 2 px at 10 pt and 4 px at 24 pt (2 px left the
+// 24 pt frame touching the label; the compact columns keep 2 px), so
+// nothing in the header moves when it shows, at either font and in the
+// compact columns too. Its tooltip says what it is
 // and its keys. The pointer's hover is the divider alone, in the tertiary
 // text colour, which reads on the header (the seam colour, 1.5:1, barely
 // showed).
@@ -10450,9 +10504,12 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
     QQuickItem *queuePane = named(window, "mainQueuePane");
     QVERIFY(queuePane);
     QCOMPARE(queuePane->property("compactColumns").toBool(), windowWidth == 1100);
+    // The compact columns, whose gaps are the frame's gutter, keep 2 px.
+    const qreal clearance = large && windowWidth != 1100 ? 4.0 : 2.0;
     const qreal columnGap = queuePane->property("columnGap").toReal();
     QCOMPARE(markWidth + 2 * (1 + ring), frameSize.width());
-    QVERIFY2(columnGap >= frameSize.width() + 4, qPrintable(QString::number(columnGap)));
+    QCOMPARE(queuePane->property("handleClearance").toReal(), clearance);
+    QVERIFY2(columnGap >= frameSize.width() + 2 * clearance, qPrintable(QString::number(columnGap)));
     const QColor ink(tokenHex(window, "focusRing"));
     const QColor view(tokenHex(window, "view"));
     // 3:1 at least on the header, as a focus indicator.
@@ -10541,14 +10598,14 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
         QVERIFY2(frameRect.top() >= sceneRect(header).top() + 1
                      && frameRect.bottom() <= sceneRect(header).bottom() - 2,
                  qPrintable(boxText));
-        // 2 px clear of the label after it, to its ink for Length's
+        // Clear of the label after it, to its ink for Length's
         // right-aligned heading, and of the column before it, which ends a
         // gap before that label's column.
         const qreal inkLeft = QLatin1String(column) == QLatin1String("length")
             ? sceneRect(label).right() - label->property("contentWidth").toReal()
             : sceneRect(label).left();
-        QVERIFY2(frameRect.right() <= inkLeft - 2, qPrintable(boxText));
-        QVERIFY2(frameRect.left() >= sceneRect(label).left() - columnGap + 2, qPrintable(boxText));
+        QVERIFY2(frameRect.right() <= inkLeft - clearance, qPrintable(boxText));
+        QVERIFY2(frameRect.left() >= sceneRect(label).left() - columnGap + clearance, qPrintable(boxText));
         // Drawn: the bar and each head in the focus colour, the header in
         // the 1 px between them, and between the mark and the label.
         const QImage shot = window->grabWindow();
@@ -10610,6 +10667,65 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
     const QColor hoverInk(colorOf(line));
     QVERIFY2(contrastRatio(hoverInk, view) >= 3.0,
              qPrintable(describeContrast(QStringLiteral("hover divider"), hoverInk, view)));
+}
+
+void UiMainWindowTest::queueTotalsStopShortOfTheArtistHandle_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<QSize>("windowSize");
+    QTest::newRow("10 pt, 1600x1000") << 10.0 << QSize(1600, 1000);
+    QTest::newRow("24 pt, 1600x1000") << 24.0 << QSize(1600, 1000);
+    QTest::newRow("24 pt, 1920x1200") << 24.0 << QSize(1920, 1200);
+}
+
+// The queue's totals, "50 tracks · 1:05:52", stop short of the gap before
+// Artist, by 4 px at 10 pt and 8 px at 24 pt, so the Artist handle's focus
+// frame, clear of "Artist" by its own clearance, stands well apart from
+// them (at 24 pt in the default window it touched both "1:05:52" and
+// "Artist"). The totals keep their duration there, Album giving the room,
+// and stay whole; "Queue" is never cut.
+void UiMainWindowTest::queueTotalsStopShortOfTheArtistHandle() {
+    QFETCH(qreal, pointSize);
+    QFETCH(QSize, windowSize);
+    const ScopedApplicationFont font(pointSize);
+    MainWindowFixture fixture(sized(windowSize.width(), windowSize.height()));
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    bridge->setProperty("queueDurationText", QStringLiteral("1:05:52"));
+    setQueue(bridge, sampleQueueRows(50));
+    QQuickItem *queue = named(window, "mainQueuePane");
+    QQuickItem *header = named(window, "queueHeader");
+    QQuickItem *artist = named(window, "queueHeader_artist");
+    QQuickItem *album = named(window, "queueHeader_album");
+    QQuickItem *handle = named(window, "queueColumnHandle_artist");
+    QVERIFY(queue && header && artist && album && handle);
+    QTRY_VERIFY(artist->opacity() == 1.0 && shown(artist) && shown(album));
+    QQuickItem *title = itemNamed(header, QStringLiteral("regionHeaderTitle"));
+    QQuickItem *totals = itemNamed(header, QStringLiteral("regionHeaderTotals"));
+    QQuickItem *frame = itemNamed(handle, QStringLiteral("queueColumnHandleFocusFrame"));
+    QVERIFY(title && totals && frame);
+    QTRY_COMPARE(totals->property("text").toString(), QStringLiteral("50 tracks · 1:05:52"));
+    QVERIFY(!totals->property("truncated").toBool());
+    QCOMPARE(title->property("text").toString(), QStringLiteral("Queue"));
+    QVERIFY(!title->property("truncated").toBool());
+    const qreal scale = paletteOf(window)->property("rowHeight").toReal() / 26;
+    const qreal stop = std::round(4 * scale);
+    const qreal clearance = std::round(2 * scale);
+    QCOMPARE(queue->property("summaryStop").toReal(), stop);
+    QCOMPARE(queue->property("handleClearance").toReal(), clearance);
+    handle->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(frame->isVisible());
+    const QFontMetricsF metrics(totals->property("font").value<QFont>());
+    const qreal totalsInk = sceneRect(totals).left() + metrics.horizontalAdvance(totals->property("text").toString());
+    const QString places = QStringLiteral("totals end at %1, frame %2 to %3, Artist from %4")
+        .arg(totalsInk).arg(sceneRect(frame).left()).arg(sceneRect(frame).right()).arg(sceneRect(artist).left());
+    QVERIFY2(sceneRect(frame).left() - totalsInk >= stop + clearance - 0.5, qPrintable(places));
+    QVERIFY2(sceneRect(artist).left() - sceneRect(frame).right() >= clearance - 0.5, qPrintable(places));
+    // The room comes from Album, which keeps ten characters of the rows'
+    // font.
+    const qreal leastAlbum = queue->property("leastClaimedAlbumColumnWidth").toReal();
+    QVERIFY(leastAlbum > 0);
+    QVERIFY2(album->width() >= leastAlbum - 0.5, qPrintable(QString::number(album->width())));
 }
 
 void UiMainWindowTest::lengthDividerSitsByItsHeading_data() {
