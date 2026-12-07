@@ -33,10 +33,10 @@ Item {
     // The playing track and the playback clock's position text, for the
     // title strip.
     property var uiBridge: null
-    // The view's ground, as the pane's (UiPalette's visualizationFloor):
+    // The view's ground, as the pane's (UiPalette's viewerFloor):
     // the spectrogram's indigo while the visualization's ground is at rest
     // (SpectrogramSurface's groundAtRest), black after.
-    readonly property color floorColor: root.uiPalette.visualizationFloor(
+    readonly property color floorColor: root.uiPalette.viewerFloor(
         root.visualizationMode, root.visualization !== null && !root.visualization.groundAtRest)
     property string positionText: "00:00"
     // What the level meter's column takes of the view's right edge, which
@@ -505,7 +505,7 @@ Item {
                 anchors.right: parent.right
                 anchors.topMargin: root.cornerInset
                 anchors.rightMargin: root.meterWidth + root.cornerRightInset
-                plotColors: root.uiPalette.plotColors(root.visualizationMode)
+                plotColors: root.uiPalette.viewerPlotColors(root.visualizationMode)
                 uiPalette: root.uiPalette
                 closeButtonName: "spectrogramPopupCloseButton"
                 controlsVisible: root.fullscreenControlsVisible
@@ -673,7 +673,7 @@ Item {
                         viewerIconSize: spectrogramStrip.iconSize
                         viewerButtonSize: spectrogramStrip.buttonSize
                         readoutPointSize: spectrogramStrip.textPointSize
-                        plotColors: root.uiPalette.plotColors(root.visualizationMode)
+                        plotColors: root.uiPalette.viewerPlotColors(root.visualizationMode)
                         uiPalette: root.uiPalette
                         controlsVisible: root.fullscreenControlsVisible
                         controlsLevel: root.fullscreenControlsLevel
@@ -738,7 +738,7 @@ Item {
                         anchors.top: parent.top
                         z: 1
                         uiPalette: root.uiPalette
-                        plotColors: root.uiPalette.plotColors(root.visualizationMode)
+                        plotColors: root.uiPalette.viewerPlotColors(root.visualizationMode)
                         uiBridge: root.uiBridge
                         positionText: root.positionText
                         closeButtonName: "spectrogramFullscreenCloseButton"

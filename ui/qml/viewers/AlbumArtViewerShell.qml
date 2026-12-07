@@ -93,13 +93,10 @@ Item {
         : root.stripEnabled ? root.fullscreenWindow.strip.closeAxisInset
         : root.fullscreenWindow.corner.anchors.rightMargin + root.fullscreenWindow.corner.padding
             + root.fullscreenWindow.strip.buttonSize / 2
-    // The size of Close and of its glyph, on the plate or in the strip (the
-    // corner plate over the whole screen has the strip's), which Copy Path
-    // under it takes too.
+    // The size of Close, on the plate or in the strip (the corner plate over
+    // the whole screen has the strip's), which Copy Path under it takes too.
     readonly property int closeButtonSize: root.useWholeScreenViewerMode && root.fullscreenWindow
         ? root.fullscreenWindow.strip.buttonSize : root.uiPalette.toolButtonSize
-    readonly property int closeIconSize: root.useWholeScreenViewerMode && root.fullscreenWindow
-        ? root.fullscreenWindow.strip.iconSize : root.uiPalette.toolIconSize
     property alias fullscreenControlsHideDelay: fullscreenControlsAutoHide.hideDelay
     readonly property bool fullscreenControlsVisible: fullscreenControlsAutoHide.controlsVisible
     // The controls as they fade: 1 shown, 0 hidden.

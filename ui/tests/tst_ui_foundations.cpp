@@ -214,6 +214,7 @@ private slots:
     void tokensMeetTheirContrast_data();
     void tokensMeetTheirContrast();
     void plotColorsFollowThePlot_data();
+    void viewerWaveformIsDarkInEitherTheme();
     void plotColorsFollowThePlot();
     void listRowHoverStandsOutAndApart_data();
     void listRowHoverStandsOutAndApart();
@@ -522,6 +523,95 @@ void UiFoundationsTest::tokensMeetTheirContrast() {
                             .arg(labDistance(hovered, view))
                             .arg(selection.name())
                             .arg(labDistance(selection, view))));
+}
+
+// The viewers' waveform is a media surface, dark in both themes, as the
+// spectrogram and album art viewers are: in a light theme the waveform
+// viewer was some 72 % white over the whole screen, and switching it to the
+// spectrogram flipped the screen from white to black. In a dark theme it is
+// the pane's own set; in a light one Breeze Dark's, every colour of it as a
+// dark theme draws it (the two kept equal here, so neither drifts). The
+// main pane's waveform still follows the theme.
+void UiFoundationsTest::viewerWaveformIsDarkInEitherTheme() {
+    QQmlEngine engine;
+    QString errorText;
+    const std::unique_ptr<QObject> darkRoot = createWindow(engine, themedWindowQml(kBreezeDark, QString()), &errorText);
+    QVERIFY2(darkRoot != nullptr, qPrintable(errorText));
+    const std::unique_ptr<QObject> lightRoot =
+        createWindow(engine, themedWindowQml(kBreezeLight, QString()), &errorText);
+    QVERIFY2(lightRoot != nullptr, qPrintable(errorText));
+    QObject *dark = darkRoot->property("tokens").value<QObject *>();
+    QObject *light = lightRoot->property("tokens").value<QObject *>();
+    QVERIFY(dark != nullptr && light != nullptr);
+    QVERIFY(dark->property("themeIsDark").toBool() && !light->property("themeIsDark").toBool());
+    const auto set = [](QObject *tokens, const char *name) { return tokens->property(name).value<QObject *>(); };
+    const auto plotColorsFor = [](QObject *tokens, int mode, bool inViewer) {
+        QVariant chosen;
+        const bool called =
+            QMetaObject::invokeMethod(tokens, inViewer ? "viewerPlotColors" : "plotColors",
+                                      Q_RETURN_ARG(QVariant, chosen), Q_ARG(QVariant, mode));
+        return called ? chosen.value<QObject *>() : nullptr;
+    };
+    const auto floorFor = [](QObject *tokens, int mode, bool inViewer) {
+        QVariant floor;
+        const bool called =
+            QMetaObject::invokeMethod(tokens, inViewer ? "viewerFloor" : "visualizationFloor",
+                                      Q_RETURN_ARG(QVariant, floor), Q_ARG(QVariant, mode), Q_ARG(QVariant, true));
+        return called ? floor.value<QColor>() : QColor();
+    };
+    // Every colour of two plot sets, the same within rounding.
+    const auto sameSet = [](QObject *a, QObject *b) -> QString {
+        const QMetaObject *meta = a->metaObject();
+        int compared = 0;
+        for (int i = meta->propertyOffset(); i < meta->propertyCount(); ++i) {
+            const QMetaProperty property = meta->property(i);
+            if (property.metaType() != QMetaType::fromType<QColor>()) {
+                continue;
+            }
+            ++compared;
+            const QColor first = property.read(a).value<QColor>();
+            const QColor second = b->property(property.name()).value<QColor>();
+            if (channelDistance(first, second) > 1 || std::abs(first.alpha() - second.alpha()) > 1) {
+                return QStringLiteral("%1: %2 vs %3").arg(QString::fromLatin1(property.name()),
+                                                          first.name(QColor::HexArgb), second.name(QColor::HexArgb));
+            }
+        }
+        return compared >= 24 ? QString() : QStringLiteral("only %1 colours").arg(compared);
+    };
+
+    // A dark theme: the viewers' waveform is the pane's, and Breeze Dark's
+    // fixed set is the same.
+    QObject *darkPane = set(dark, "waveformPlot");
+    QCOMPARE(set(dark, "viewerWaveformPlot"), darkPane);
+    QCOMPARE(plotColorsFor(dark, 1, true), darkPane);
+    QString unlike = sameSet(set(dark, "darkWaveformPlot"), darkPane);
+    QVERIFY2(unlike.isEmpty(), qPrintable(unlike));
+    for (const char *pair : {"paneWave", "waveformRestLine", "waveformRestSeam"}) {
+        const QByteArray viewerName = "viewer" + QByteArray(pair).left(1).toUpper() + QByteArray(pair).mid(1);
+        QCOMPARE(dark->property(viewerName.constData()).value<QColor>(), dark->property(pair).value<QColor>());
+    }
+
+    // A light theme: the pane's waveform is light, the viewers' the dark
+    // theme's, every colour of it, its wave and its rest lines too.
+    QObject *lightPane = set(light, "waveformPlot");
+    QObject *lightViewer = set(light, "viewerWaveformPlot");
+    QVERIFY(lightViewer != nullptr && lightViewer != lightPane);
+    QCOMPARE(lightPane->property("plotBg").value<QColor>(), QColor(QStringLiteral("#ffffff")));
+    QCOMPARE(plotColorsFor(light, 1, false), lightPane);
+    QCOMPARE(plotColorsFor(light, 1, true), lightViewer);
+    QCOMPARE(plotColorsFor(light, 0, true), set(light, "spectrogramPlot"));
+    unlike = sameSet(lightViewer, darkPane);
+    QVERIFY2(unlike.isEmpty(), qPrintable(unlike));
+    QCOMPARE(floorFor(light, 1, true), QColor(QStringLiteral("#141618")));
+    QCOMPARE(floorFor(light, 1, false), QColor(QStringLiteral("#ffffff")));
+    for (const char *pair : {"paneWave", "waveformRestLine", "waveformRestSeam"}) {
+        const QByteArray viewerName = "viewer" + QByteArray(pair).left(1).toUpper() + QByteArray(pair).mid(1);
+        const QColor viewerColor = light->property(viewerName.constData()).value<QColor>();
+        const QColor darkColor = dark->property(pair).value<QColor>();
+        QVERIFY2(channelDistance(viewerColor, darkColor) <= 1,
+                 qPrintable(QStringLiteral("%1: %2 vs %3").arg(QString::fromLatin1(viewerName), viewerColor.name(),
+                                                               darkColor.name())));
+    }
 }
 
 void UiFoundationsTest::plotColorsFollowThePlot_data() {
@@ -2386,9 +2476,10 @@ void UiFoundationsTest::viewerToolButtonHoverReadsOnThePlot_data() {
 // plot's text colour, 14 % on a dark plot and 12 % on a light one, which
 // read on the strip as drawn, some 1.4:1 and 1.25:1, as a plate's hovered
 // segment (at 6.5 %, 1.15:1 on a 24 px target, it hardly showed). Pressed
-// is a step of its own past the hover and short of checked: 20 % on a dark
-// plot, some 1.75:1 (at 26 %, 2.1:1, a press already looked checked), 22 %
-// on a light one.
+// keeps that wash and dims the glyph, to 55 % on a dark plot and 60 % on a
+// light one, at once, and back over 100 ms as it is let go: a fill of its
+// own between the hover and checked read as the hover once the tooltip went
+// (20 %, 1.75:1) or as checked (26 %, 2.1:1).
 void UiFoundationsTest::viewerToolButtonHoverReadsOnThePlot() {
     QFETCH(bool, dark);
     QFETCH(int, plotMode);
@@ -2460,27 +2551,79 @@ void UiFoundationsTest::viewerToolButtonHoverReadsOnThePlot() {
     QVERIFY2(hoverStep >= (darkPlot ? 1.35 : 1.25),
              qPrintable(describeContrast(QStringLiteral("the hover wash"), drawnHover, surface)));
 
-    // Pressed, further: the pressed fill alone, over no hover.
+    // Pressed: the hover's wash still, and the glyph dimmed, 55 % on a dark
+    // plot and 60 % on a light one, on the press's first frame (a stronger
+    // wash read as the hover once the tooltip went, or as checked).
     QQuickItem *pressedFill = childNamed(button, QStringLiteral("viewerToolButtonPressed"));
-    QVERIFY(pressedFill != nullptr);
+    QQuickItem *glyph = childNamed(button, QStringLiteral("viewerToolButtonIcon"));
+    QVERIFY(pressedFill != nullptr && glyph != nullptr);
+    auto *content = qvariant_cast<QQuickItem *>(button->property("contentItem"));
+    QVERIFY(content != nullptr && content->isAncestorOf(glyph));
+    QCOMPARE(content->opacity(), 1.0);
+    const qreal dimmed = darkPlot ? 0.55 : 0.6;
+    // The glyph's middle, as drawn.
+    const auto drawnGlyph = [&] {
+        const QImage drawn = window->grabWindow();
+        return pixelAt(drawn, glyph->mapToScene(QPointF(glyph->width() / 2, glyph->height() / 2))
+                                  * grabScale(drawn, window));
+    };
+    const QColor glyphAtRest = drawnGlyph();
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, inside);
     QTRY_VERIFY(button->property("down").toBool());
     QVERIFY(pressedFill->isVisible());
     QVERIFY(!hover->isVisible());
-    const QColor pressed = colorOf(pressedFill, "color");
-    QCOMPARE(pressed.rgb(), text.rgb());
-    QVERIFY2(std::abs(pressed.alphaF() - (darkPlot ? 0.20 : 0.22)) < 0.005, qPrintable(QString::number(pressed.alphaF())));
-    // On the press's first frame.
+    QCOMPARE(colorOf(pressedFill, "color"), wash);
+    QCOMPARE(content->opacity(), dimmed);
     image = window->grabWindow();
     const QColor drawnPressed = pixelAt(image, button->mapToScene(QPointF(2.5, 2.5)) * scale);
-    const qreal pressedStep = contrastRatio(drawnPressed, surface);
-    QVERIFY2(pressedStep > hoverStep,
+    QVERIFY2(channelDistance(drawnPressed, drawnHover) <= 3,
              qPrintable(describeContrast(QStringLiteral("the pressed wash"), drawnPressed, surface)));
-    if (darkPlot) {
-        QVERIFY2(pressedStep >= 1.65 && pressedStep <= 2.0 && pressedStep / hoverStep >= 1.18,
-                 qPrintable(describeContrast(QStringLiteral("the pressed wash"), drawnPressed, surface)));
-    }
+    const QColor glyphPressed = drawnGlyph();
+    QVERIFY2(contrastRatio(glyphPressed, drawnPressed) < contrastRatio(glyphAtRest, drawnHover) / 1.4,
+             qPrintable(QStringLiteral("the glyph %1 at rest, %2 pressed").arg(glyphAtRest.name(),
+                                                                              glyphPressed.name())));
+
+    // Let go, the glyph comes back over 100 ms, OutCubic, most of the way
+    // in its first half.
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, inside);
+    QVERIFY(!button->property("down").toBool());
+    QCOMPARE(content->opacity(), dimmed);
+    QVERIFY(animations.step(48));
+    QVERIFY2(content->opacity() > dimmed + 0.6 * (1 - dimmed) && content->opacity() < 1.0,
+             qPrintable(QString::number(content->opacity())));
+    settle();
+    QCOMPARE(content->opacity(), 1.0);
+
+    // A click that turns a toggle on: the glyph is whole on the checked
+    // fill as it shows, not easing out of the press on it. Image Details
+    // is checked by a binding its click sets, a button Qt does not toggle.
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, inside);
+    QTRY_VERIFY(button->property("down").toBool());
+    QCOMPARE(content->opacity(), dimmed);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, inside);
+    QCOMPARE(content->opacity(), dimmed);
+    QVERIFY(button->setProperty("checked", true));
+    QCOMPARE(content->opacity(), 1.0);
+    (void)animations.step(16);
+    QCOMPARE(content->opacity(), 1.0);
+    QVERIFY(button->setProperty("checked", false));
+    settle();
+    QCOMPARE(content->opacity(), 1.0);
+    // A checkable one, which Qt toggles.
+    QVERIFY(button->setProperty("checkable", true));
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, inside);
+    QTRY_VERIFY(button->property("down").toBool());
+    QCOMPARE(content->opacity(), dimmed);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, inside);
+    QVERIFY(button->property("checked").toBool());
+    QCOMPARE(content->opacity(), 1.0);
+    // Turned off again before the release's ease would have ended, as with
+    // its shortcut: whole still.
+    (void)animations.step(16);
+    QVERIFY(button->setProperty("checked", false));
+    QCOMPARE(content->opacity(), 1.0);
+    (void)animations.step(16);
+    QCOMPARE(content->opacity(), 1.0);
 }
 
 void UiFoundationsTest::viewerToolButtonShowsAKeyPressAtOnce_data() {
@@ -2550,6 +2693,15 @@ void UiFoundationsTest::viewerToolButtonShowsAKeyPressAtOnce() {
     QVERIFY2(channelDistance(drawnPressed, drawnOver(pressed, surface)) <= 3,
              qPrintable(QStringLiteral("the first frame of the press is %1, not %2")
                             .arg(drawnPressed.name(), drawnOver(pressed, surface).name())));
+    // On a plot, the hover's wash, and the glyph dimmed on the same frame.
+    auto *content = qvariant_cast<QQuickItem *>(button->property("contentItem"));
+    QVERIFY(content != nullptr);
+    if (onPlot) {
+        QCOMPARE(pressed, colorOf(button, "hoverColor"));
+        QCOMPARE(content->opacity(), 0.55);
+    } else {
+        QCOMPARE(content->opacity(), 1.0);
+    }
 
     QTest::keyRelease(window, Qt::Key_Space);
     QVERIFY(!button->property("down").toBool());
@@ -3194,8 +3346,9 @@ void UiFoundationsTest::viewerToolButtonCheckedIsAFillAStepPastHover_data() {
 }
 
 // A checked toggle on a plot, such as the album art viewer's Image Details,
-// is a clear step past an unchecked button's hover and press: rest, hover,
-// pressed and checked each a step of their own. On a dark plot it is drawn
+// is a clear step past an unchecked button's hover and press: rest, hover
+// and checked each a step of their own, and a press the hover's fill under
+// a dimmed glyph. On a dark plot it is drawn
 // as the visualization viewer's chosen mode is, the segment's fill, 3:1 or
 // more on the plate, inside its quiet 1 px edge, with its glyph 4.5:1 on
 // the fill (at 28 % and no edge it was 2.29:1, dimmer than the chosen mode,
@@ -3283,7 +3436,7 @@ void UiFoundationsTest::viewerToolButtonCheckedIsAFillAStepPastHover() {
     const qreal middle = checked->height() / 2;
     const QColor checkedFill = drawnAt(checked, QPointF(3.5, 3.5));
     const QColor hoverFill = drawnAt(hovered, QPointF(3.5, 3.5));
-    // Pressed, the unchecked button's own step.
+    // Pressed, the hover's wash under a dimmed glyph (viewerToolButtonHoverReadsOnThePlot).
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, inside);
     QTRY_VERIFY(hovered->property("down").toBool());
     image = window->grabWindow();
@@ -3291,12 +3444,14 @@ void UiFoundationsTest::viewerToolButtonCheckedIsAFillAStepPastHover() {
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, inside);
     image = window->grabWindow();
 
-    // Rest, hover, pressed and checked: each a step past the one before.
+    // Rest, hover and checked: each a step past the one before; pressed,
+    // the hover's fill, so it never reads as checked.
     const qreal hoverStep = contrastRatio(hoverFill, surface);
     const qreal pressedStep = contrastRatio(pressedFill, surface);
     const qreal checkedStep = contrastRatio(checkedFill, surface);
-    QVERIFY2(hoverStep >= 1.2 && pressedStep / hoverStep >= 1.12
-                 && checkedStep / pressedStep >= (darkPlot ? 1.4 : 1.2),
+    QVERIFY2(channelDistance(pressedFill, hoverFill) <= 3,
+             qPrintable(QStringLiteral("pressed %1, hovered %2").arg(pressedFill.name(), hoverFill.name())));
+    QVERIFY2(hoverStep >= 1.2 && checkedStep / pressedStep >= (darkPlot ? 1.4 : 1.2),
              qPrintable(QStringLiteral("rest, hover %1, pressed %2, checked %3")
                             .arg(hoverStep, 0, 'f', 2).arg(pressedStep, 0, 'f', 2).arg(checkedStep, 0, 'f', 2)));
     QVERIFY2(contrastRatio(checkedFill, hoverFill) >= 1.4,
@@ -3428,7 +3583,7 @@ void UiFoundationsTest::viewerToolButtonShowsPressAndFocusOnACheckedToggle() {
                             .arg(drawnEdge.name(), edge.name())));
 
     // Pressed with Space: the step past the hovered fill, from the first
-    // frame, inside the edge.
+    // frame, inside the edge, under the whole glyph.
     QTest::keyPress(window, Qt::Key_Space);
     QVERIFY(toggle->property("down").toBool());
     QVERIFY(pressedFill->isVisible());
@@ -3436,15 +3591,15 @@ void UiFoundationsTest::viewerToolButtonShowsPressAndFocusOnACheckedToggle() {
     QCOMPARE(pressed.rgb(), text.rgb());
     QVERIFY2(std::abs(pressed.alphaF() - (darkPlot ? 0.30 : rest + 0.14)) < 0.005,
              qPrintable(QString::number(pressed.alphaF())));
+    QCOMPARE(qvariant_cast<QQuickItem *>(toggle->property("contentItem"))->opacity(), 1.0);
     const QColor drawnPressed = drawnAt(QPointF(3.5, 3.5));
     QVERIFY2(channelDistance(drawnPressed, drawnOver(pressed, surface)) <= 3,
              qPrintable(QStringLiteral("the first frame of the press is %1, not %2")
                             .arg(drawnPressed.name(), drawnOver(pressed, surface).name())));
     if (darkPlot) {
-        // Short of the rest, clear of an unchecked press, the glyph whole.
-        QColor uncheckedPressTint = text;
-        uncheckedPressTint.setAlphaF(0.20F);
-        const QColor uncheckedPress = drawnOver(uncheckedPressTint, surface);
+        // Short of the rest, clear of an unchecked press (the hover's
+        // wash), the glyph whole.
+        const QColor uncheckedPress = drawnOver(colorOf(toggle, "hoverColor"), surface);
         QVERIFY2(contrastRatio(restFill, drawnPressed) > 1.25,
                  qPrintable(describeContrast(QStringLiteral("the pressed toggle"), drawnPressed, restFill)));
         QVERIFY2(contrastRatio(drawnPressed, uncheckedPress) > 1.25,

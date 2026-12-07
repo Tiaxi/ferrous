@@ -67,7 +67,10 @@ Item {
     readonly property int pointerCursorShape: !root.interactiveOverlaysVisible && root.interactiveOverlaysLevel <= 0
         ? Qt.BlankCursor
         : root.panning ? Qt.ClosedHandCursor : Qt.ArrowCursor
-    readonly property var plotColors: root.uiPalette.waveformPlot
+    // The pane's waveform colours, or in a viewer the viewers', dark in both
+    // themes (UiPalette's viewerWaveformPlot).
+    readonly property var plotColors: root.viewerMode ? root.uiPalette.viewerPlotColors(1) : root.uiPalette.plotColors(1)
+    readonly property bool _plotIsDark: ColorUtils.colorLuma(root.plotColors.plotBg) < 0.45
     // The lanes: one per channel in the per-channel view, one otherwise.
     readonly property int laneCount: waveform.viewMode === 1 ? Math.max(1, waveform.channelCount) : 1
     // Before any audio, with neither a track nor its channels, the pane is
@@ -160,16 +163,20 @@ Item {
         mutedChannels: root.uiBridge.mutedChannels || []
         soloedChannels: root.uiBridge.soloedChannels || []
         // The waveform plot set: on the view colour, in the pane's waveform
-        // colour, the seek bar's in a light theme and quieter in a dark one.
+        // colour, the seek bar's in a light theme and quieter in a dark one;
+        // in a viewer, the dark theme's in both.
+        readonly property color wave: root.viewerMode ? root.uiPalette.viewerPaneWave : root.uiPalette.paneWave
         backgroundColor: root.plotColors.plotBg
-        waveformColor: root.uiPalette.paneWave
-        mutedWaveformColor: ColorUtils.mixColor(root.uiPalette.paneWave, root.plotColors.plotBg, 0.65)
+        waveformColor: waveform.wave
+        mutedWaveformColor: ColorUtils.mixColor(waveform.wave, root.plotColors.plotBg, 0.65)
         // Before any audio each lane is a silent one: its centre line, and
         // the seam between lanes the stronger line, 1 px as all the
         // window's seams (UiPalette's waveformRestSeam).
-        centerLineColor: root.atRest ? root.uiPalette.waveformRestLine
-                                     : ColorUtils.withAlpha(root.uiPalette.text, 0.08)
-        laneSeamColor: root.atRest ? root.uiPalette.waveformRestSeam : root.plotColors.plotLaneSeam
+        centerLineColor: root.atRest
+            ? (root.viewerMode ? root.uiPalette.viewerWaveformRestLine : root.uiPalette.waveformRestLine)
+            : ColorUtils.withAlpha(root.plotColors.plotText, 0.08)
+        laneSeamColor: !root.atRest ? root.plotColors.plotLaneSeam
+            : root.viewerMode ? root.uiPalette.viewerWaveformRestSeam : root.uiPalette.waveformRestSeam
         // The crosshair's readout on the plot's plates, as the
         // spectrogram's, and its dashes in the plot's text. Opaque, as the
         // spectrogram's are: the dashed line and the peaks showed through
@@ -181,10 +188,10 @@ Item {
         readoutPlateEdgeColor: root.plotColors.plotPlateEdge
         readoutTextColor: root.plotColors.plotText
         textScale: root.textScale
-        // Dark: a light core in a black casing; light: a dark core in white.
-        playheadColor: root.uiPalette.themeIsDark ? "#e8e8e8" : "#202326"
-        playheadCasingColor: root.uiPalette.themeIsDark
-            ? Qt.rgba(0, 0, 0, 0.6) : Qt.rgba(1, 1, 1, 0.85)
+        // On a dark plot: a light core in a black casing; on a light one: a
+        // dark core in white.
+        playheadColor: root._plotIsDark ? "#e8e8e8" : "#202326"
+        playheadCasingColor: root._plotIsDark ? Qt.rgba(0, 0, 0, 0.6) : Qt.rgba(1, 1, 1, 0.85)
         playheadVisible: root.playheadVisible
         onSeekRequested: function(seconds) {
             if (root.seekCommitted) {
