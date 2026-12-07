@@ -351,7 +351,8 @@ Item {
             event.accepted = KeyUtils.isPlainSpace(event)
         }
         ToolTip.text: toolTipText
-        ToolTip.visible: (hovered || visualFocus) && toolTipText.length > 0
+        // Not while it is held, as a viewer button's.
+        ToolTip.visible: (hovered || visualFocus) && !down && toolTipText.length > 0
         ToolTip.delay: Kirigami.Units.toolTipDelay
     }
 
@@ -414,7 +415,8 @@ Item {
             event.accepted = KeyUtils.isPlainSpace(event)
         }
         ToolTip.text: choice.toolTipText
-        ToolTip.visible: (choice.hovered || choice.visualFocus) && choice.toolTipText.length > 0
+        ToolTip.visible: (choice.hovered || choice.visualFocus) && !choice.down
+            && choice.toolTipText.length > 0
         ToolTip.delay: Kirigami.Units.toolTipDelay
         onClicked: {
             if (!choice.chosen) {
