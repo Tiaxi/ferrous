@@ -62,6 +62,15 @@ Item {
     property real backgroundLevel: 1
     // How far the plate is revealed, from 0 to 1, as it fades in or out.
     property real revealLevel: root.revealed ? 1 : 0
+    // Shown whatever `revealed` says, with no fade of its own, such as a
+    // viewer's lane heads, which show and hide on its controls' level
+    // (`fadeLevel`) alone: the plate goes in and out of a viewer, where it
+    // shows this way, without its reveal running (it ran as the viewer
+    // opened, and under the closing viewer the pane's heads shrank from
+    // their plates to their labels).
+    property bool revealedOutright: false
+    // How much of the plate shows by its reveal.
+    readonly property real shownLevel: root.revealedOutright ? 1 : root.revealLevel
     // A label's own backing, right behind its letters: the plate's colour,
     // opaque, glyphBackingMargin around the letters' box, from the top of
     // the capitals to the baseline, inside the plate, with square corners
@@ -97,15 +106,17 @@ Item {
     implicitHeight: root.isLabel ? root.labelHeight
         : Math.max(root.minimumSize, content.implicitHeight + 2 * root.verticalPadding)
 
-    opacity: root.revealLevel * root.fadeLevel
+    opacity: root.shownLevel * root.fadeLevel
 
     // Kirigami's durations are 0 with animations turned off. While the
     // plate fades with `fadeLevel`, such as a viewer's controls coming back
     // with the pointer on the view, its own reveal follows at once: the
     // plate, its fill and its glyphs, come in on that one level rather than
     // on two curves, one after the other.
+    // Nor while it is shown outright, so no reveal of its own is left
+    // running for when it is not.
     Behavior on revealLevel {
-        enabled: Kirigami.Units.shortDuration > 0 && root.fadeLevel >= 1
+        enabled: Kirigami.Units.shortDuration > 0 && root.fadeLevel >= 1 && !root.revealedOutright
         NumberAnimation {
             duration: Kirigami.Units.shortDuration
             easing.type: Easing.OutCubic

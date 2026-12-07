@@ -38,9 +38,11 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include "../src/DiagnosticsLogView.h"
 #include "../src/GlobalMenu.h"
@@ -1207,6 +1209,7 @@ private slots:
     void viewerLaneHeadsKeepMuteAndSoloOnTheirBacking_data();
     void viewerLaneHeadsKeepMuteAndSoloOnTheirBacking();
     void windowedViewerOpensOverThePanesLastFrame();
+    void paneControlsStayStillAsTheWindowedViewerComesAndGoes();
     void windowedViewerRevealsTheSpectrogramAtItsSize();
     void viewerTakesTheVisualizationWholeIntoEitherWindow();
     void viewerTakesTheVisualizationWholeIntoEitherWindow_data();
@@ -7030,8 +7033,9 @@ void UiMotionTest::viewerPlatesAndGlyphsRevealOnOneLevel() {
             QTRY_VERIFY(!controls->isVisible());
             QTest::mouseMove(host, QPoint(-20, -20));
             QTest::qWait(50);
-            QCOMPARE(modeSwitch->property("revealLevel").toDouble(), 1.0);
-            QCOMPARE(laneButtons->property("revealLevel").toDouble(), 1.0);
+            QCOMPARE(laneButtons->property("shownLevel").toDouble(), 1.0);
+            // The pane's own switch stays at rest under the viewer.
+            QCOMPARE(modeSwitch->property("revealLevel").toDouble(), 0.0);
             autoHide->setProperty("hideDelay", 600000);
             fadingFrames = 0;
         }
@@ -7068,8 +7072,8 @@ void UiMotionTest::viewerPlatesAndGlyphsRevealOnOneLevel() {
                                                        .arg(sample).arg(apart())));
         }
     }
-    QCOMPARE(modeSwitch->property("revealLevel").toDouble(), 1.0);
-    QCOMPARE(laneButtons->property("revealLevel").toDouble(), 1.0);
+    QCOMPARE(modeSwitch->property("revealLevel").toDouble(), 0.0);
+    QCOMPARE(laneButtons->property("shownLevel").toDouble(), 1.0);
     QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("the pointer arrived: ") + failure));
     connection.stop();
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
@@ -9481,6 +9485,114 @@ void UiMotionTest::albumArtPlateGivesWayToTheDetailsColumn() {
     QVERIFY(viewer->property("albumArtViewerOpen").toBool());
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
     QTRY_VERIFY(!popup->property("visible").toBool());
+}
+
+// The pane's lane heads and its corner row stay still as the viewer in the
+// window opens over them and closes, with the pointer away from the pane
+// (under the closing viewer, the pane's heads shrank from L M S to L, and the
+// corner row ran its reveal out after it had run it in under the opening
+// one): in the viewer, the heads show with its controls at once, and the
+// pane's own reveal stays at rest whatever the pointer does there, so none
+// of it runs as the plot goes into the viewer and back.
+void UiMotionTest::paneControlsStayStillAsTheWindowedViewerComesAndGoes() {
+    Motion ui;
+    QVERIFY(ui.loaded());
+    const auto [window, bridge, panel, handover, units] = ui.parts();
+    units->setShortDuration(100);
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    QObject *popup = window->findChild<QObject *>(QStringLiteral("spectrogramViewerPopup"));
+    QQuickItem *layer = named(window, "plotLayer");
+    QQuickItem *pane = named(window, "spectrogramPane");
+    QVERIFY(bridge && viewer && popup && layer && pane);
+    bridge->setProperty("viewerFullscreenMode", 0);
+    bridge->setProperty("spectrogramViewMode", 1);
+    bridge->setProperty("channelButtonsVisibility", 1);
+    bridge->setProperty("currentTrackChannels", 2);
+    playQueueRow(bridge, 0, QStringLiteral("Paused"));
+    QVERIFY(QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady", Q_ARG(int, 2),
+                                      Q_ARG(bool, true)));
+    QTest::mouseMove(window, QPoint(-20, -20));
+    QQuickItem *modeSwitch = itemNamed(layer, QStringLiteral("visualizationModeSwitch"));
+    QQuickItem *zoomPlate = itemNamed(layer, QStringLiteral("plotZoomPlate"));
+    QVERIFY(modeSwitch != nullptr && zoomPlate != nullptr);
+    QTRY_COMPARE(itemsNamed(layer, QStringLiteral("plotLaneButtons")).size(), 2);
+    const QList<QQuickItem *> heads = itemsNamed(layer, QStringLiteral("plotLaneButtons"));
+    // At rest in the pane.
+    QTRY_COMPARE(modeSwitch->property("revealLevel").toDouble(), 0.0);
+    for (QQuickItem *head : heads) {
+        QTRY_COMPARE(head->property("shownLevel").toDouble(), 0.0);
+    }
+
+    // Every change of a reveal, and of what the heads show by it.
+    std::vector<std::unique_ptr<QSignalSpy>> reveals;
+    std::vector<std::unique_ptr<QSignalSpy>> shown;
+    QList<QQuickItem *> plates = heads;
+    plates << modeSwitch << zoomPlate;
+    for (QQuickItem *plate : plates) {
+        reveals.push_back(std::make_unique<QSignalSpy>(plate, SIGNAL(revealLevelChanged())));
+    }
+    for (QQuickItem *head : heads) {
+        shown.push_back(std::make_unique<QSignalSpy>(head, SIGNAL(shownLevelChanged())));
+    }
+    const auto revealsRan = [&]() {
+        QStringList ran;
+        for (const auto &spy : reveals) {
+            if (!spy->isEmpty()) {
+                ran << QStringLiteral("%1 %2 times").arg(spy->signal()).arg(spy->size());
+            }
+        }
+        return ran.join(QStringLiteral(", "));
+    };
+
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QTRY_VERIFY(popup->property("opened").toBool() && !pane->isAncestorOf(layer));
+    QTRY_COMPARE(popup->property("opacity").toDouble(), 1.0);
+    // In the viewer, the heads show with its controls, at once.
+    for (std::size_t index = 0; index < shown.size(); ++index) {
+        QCOMPARE(heads.at(int(index))->property("shownLevel").toDouble(), 1.0);
+        QCOMPARE(shown.at(index)->size(), 1);
+    }
+    // The pointer on the viewer's first lane, and away again: the pane's
+    // reveal stays where it was.
+    const QPointF onLane = layer->mapToScene(QPointF(layer->width() / 2, layer->height() / 4));
+    QTest::mouseMove(window, onLane.toPoint());
+    QTest::mouseMove(window, onLane.toPoint() + QPoint(3, 0));
+    QTRY_VERIFY(layer->property("plotPointerOn").toBool());
+    QTest::qWait(150);
+    QTest::mouseMove(window, QPoint(-20, -20));
+    QTRY_VERIFY(!layer->property("plotPointerOn").toBool());
+    QVERIFY2(revealsRan().isEmpty(), qPrintable(revealsRan()));
+    // Keyboard focus coming to a head's Mute and leaving it in the viewer
+    // moves the head's reveal at once, with no fade left running for the
+    // pane.
+    {
+        SteppedAnimationDriver driver;
+        QQuickItem *mute = itemNamed(heads.first(), QStringLiteral("plotLaneMuteButton"));
+        QVERIFY(mute != nullptr);
+        for (const bool focused : {true, false}) {
+            if (focused) {
+                mute->forceActiveFocus(Qt::TabFocusReason);
+            } else {
+                layer->forceActiveFocus(Qt::OtherFocusReason);
+            }
+            QCOMPARE(mute->hasActiveFocus(), focused);
+            static_cast<void>(driver.step(16));
+            QCOMPARE(heads.first()->property("revealLevel").toDouble(), focused ? 1.0 : 0.0);
+            QCOMPARE(heads.first()->property("shownLevel").toDouble(), 1.0);
+        }
+    }
+    reveals.front()->clear();
+
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
+    QTRY_VERIFY(!popup->property("visible").toBool() && pane->isAncestorOf(layer));
+    QTest::qWait(150);
+    // Back in the pane, the heads at rest at once, and nothing ran.
+    for (std::size_t index = 0; index < shown.size(); ++index) {
+        QCOMPARE(heads.at(int(index))->property("shownLevel").toDouble(), 0.0);
+        QCOMPARE(shown.at(index)->size(), 2);
+    }
+    QCOMPARE(modeSwitch->property("revealLevel").toDouble(), 0.0);
+    QVERIFY2(revealsRan().isEmpty(), qPrintable(revealsRan()));
 }
 
 #include "tst_ui_motion.moc"

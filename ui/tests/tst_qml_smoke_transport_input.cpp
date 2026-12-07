@@ -1183,8 +1183,10 @@ void TransportInputSmokeTest::visualizationModeSwitchShowsOnlyWithThePointerOrFo
     settle();
     QCOMPARE(modeSwitch->opacity(), 0.0);
 
-    // In the viewer in the main window, the pointer on the view shows it
-    // too, with the viewer's controls, which come and go on real time.
+    // In the viewer in the main window, the pointer on the view shows the
+    // viewer's own switch, with its controls, which come and go on real
+    // time; the pane's stays at rest, hidden, so it runs no reveal as the
+    // plot goes back to the pane.
     animations.reset();
     QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
     QObject *popup = window->findChild<QObject *>(QStringLiteral("spectrogramViewerPopup"));
@@ -1192,7 +1194,9 @@ void TransportInputSmokeTest::visualizationModeSwitchShowsOnlyWithThePointerOrFo
     QTRY_VERIFY(popup->property("opened").toBool());
     QTRY_VERIFY(surface->isVisible());
     QTest::mouseMove(window, sceneRectOf(surface).center().toPoint());
-    QTRY_COMPARE(modeSwitch->opacity(), 1.0);
+    QTRY_VERIFY(visibleItemNamed(window, QStringLiteral("spectrogramPopupModeSwitch")) != nullptr);
+    QVERIFY(!modeSwitch->isVisible());
+    QCOMPARE(modeSwitch->opacity(), 0.0);
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
     QTest::mouseMove(window, away);

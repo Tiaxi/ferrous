@@ -288,9 +288,13 @@ Item {
     // the pane and takes to the window's edge: there it faded out, and in
     // again as autoscroll stopped on the moved view (H16). It adds nothing
     // to the row: "Not following" waits until autoscroll stops (#655).
-    readonly property bool cornerWanted: root.controlsAutoHide || root.beforeAudio || root.plotPointerOn
-        || root.paneHovered || modeSwitch.pointerHovered || modeSwitch.focusInside
-        || zoomPlate.focusInside || root.viewAutoscrolling
+    // While a viewer shows the plot, which has the row in its own controls,
+    // the pane's row stays as the pane has it at rest, whatever the pointer
+    // does in the viewer: it showed with the viewer's controls, and ran its
+    // reveal as the viewer opened and, under the closing viewer, back out.
+    readonly property bool cornerWanted: root.beforeAudio
+        || (!root.controlsInViewer && (root.plotPointerOn || root.paneHovered || modeSwitch.pointerHovered
+            || modeSwitch.focusInside || zoomPlate.focusInside || root.viewAutoscrolling))
 
     // As a view follows again, "Not following" leaves the plate as it came
     // (PlotZoomPlate's notice): with the row staying, its text fades out
@@ -388,7 +392,7 @@ Item {
             objectName: "plotLaneHead"
             // Over the other lanes' labels while its plate shows, which in
             // lanes shorter than it lies on theirs.
-            z: buttonsRevealed ? 1.5 : 1
+            z: buttonsShown ? 1.5 : 1
             x: root.laneHeadInset
             laneRoom: root.shortestLane()
             plateShift: Math.max(root.topInset - y, Math.min(0, root.height - y - height))
