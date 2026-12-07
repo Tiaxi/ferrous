@@ -240,6 +240,7 @@ private slots:
     void regionHeaderLaysOutNameTotalsAndHairline();
     void regionHeaderGivesUpTheTotalsBeforeTheName_data();
     void regionHeaderGivesUpTheTotalsBeforeTheName();
+    void compactRegionHeaderShowsItsCompactTotals();
     void plotPlateLabelHasAnEdgeOutside();
     void plotPlateLabelHoldsItsLine_data();
     void plotPlateLabelHoldsItsLine();
@@ -1912,6 +1913,44 @@ void UiFoundationsTest::regionHeaderLaysOutNameTotalsAndHairline() {
     QVERIFY(!totals->property("truncated").toBool());
     QVERIFY(totals->mapToItem(header, QPointF(totals->width(), 0)).x() <= trailing->mapToItem(header, QPointF(0, 0)).x());
     QCOMPARE(accessible->text(QAccessible::Name), QStringLiteral("Library, 12 artists · 28 albums · 176 tracks"));
+}
+
+// A compact header shows its compact totals however much room it has, so
+// a region whose whole totals fit some widths and not others reads the same
+// in every window (the queue's at a large font); its accessible name keeps
+// the whole totals. Not compact, the same header shows them whole.
+void UiFoundationsTest::compactRegionHeaderShowsItsCompactTotals() {
+    QQmlEngine engine;
+    QString errorText;
+    const std::unique_ptr<QObject> root = createWindow(engine, themedWindowQml(kBreezeDark, QStringLiteral(R"QML(
+        Components.RegionHeader {
+            objectName: "header"
+            width: 900
+            uiPalette: tokens
+            title: "Queue"
+            totals: "50 tracks · 1:05:52"
+            compactTotals: "50 tracks"
+            compact: true
+        }
+)QML")),
+                                                       &errorText);
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window != nullptr);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    QQuickItem *header = itemNamed(root.get(), QStringLiteral("header"));
+    QVERIFY(header != nullptr);
+    QQuickItem *totals = childNamed(header, QStringLiteral("regionHeaderTotals"));
+    QVERIFY(totals != nullptr);
+    QTRY_COMPARE(totals->property("text").toString(), QStringLiteral("50 tracks"));
+    QVERIFY(totals->isVisible());
+    QAccessibleInterface *accessible = QAccessible::queryAccessibleInterface(header);
+    QVERIFY(accessible != nullptr);
+    QCOMPARE(accessible->text(QAccessible::Name), QStringLiteral("Queue, 50 tracks · 1:05:52"));
+
+    header->setProperty("compact", false);
+    QTRY_COMPARE(totals->property("text").toString(), QStringLiteral("50 tracks · 1:05:52"));
+    QVERIFY(!totals->property("truncated").toBool());
 }
 
 void UiFoundationsTest::regionHeaderGivesUpTheTotalsBeforeTheName_data() {

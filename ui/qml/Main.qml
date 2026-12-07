@@ -737,10 +737,14 @@ ApplicationWindow {
         + Math.ceil(playNextDigitMetrics.advanceWidth))
     // The queue's number column: what the two columns had before the state
     // column held both marks, less the state column (20 px at the default
-    // font, 37 px at 24 pt), or as the widest number. They had 54 px: the
-    // number's 26 px, as wide as a row is tall and most of it empty before
-    // its right-aligned digits, and the state column's 28 px, where a
-    // marked playing row crowded its play mark against the seam.
+    // font, 37 px at 24 pt), or as the widest number, of no fewer than
+    // three digits. They had 54 px: the number's 26 px, as wide as a row is
+    // tall and most of it empty before its right-aligned digits, and the
+    // state column's 28 px, where a marked playing row crowded its play
+    // mark against the seam. Three digits, so the column, and "Queue" over
+    // the title after it, stay put as a queue of a hundred tracks or more
+    // fills an empty one (sized for two, they moved 3 px on the first Play
+    // of a large album); a thousand tracks widen it by a digit.
     readonly property int playlistOrderColumnWidth: Math.ceil(Math.max(
         uiPalette.rowHeight + Math.round(uiPalette.rowHeight * 28 / 26) - playlistIndicatorColumnWidth,
         playlistOrderTextMetrics.advanceWidth))
@@ -759,7 +763,7 @@ ApplicationWindow {
         font.family: uiPalette.baseFont.family
         font.pointSize: uiPalette.basePointSize
         font.features: uiPalette.tabularFigures
-        text: FormatUtils.playlistOrderText(Math.max(0, uiBridge.queueLength - 1))
+        text: FormatUtils.playlistOrderText(Math.max(998, uiBridge.queueLength - 1))
     }
 
     // Scroll left over from earlier wheel events that the view has not

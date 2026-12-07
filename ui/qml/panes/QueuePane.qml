@@ -63,12 +63,8 @@ Rectangle {
     readonly property string errorGlyph: Qt.resolvedUrl("../assets/status-error.svg")
     readonly property int errorGlyphSize: root.uiPalette.scaledSize(16)
     // Between the number and the title, and between the other columns.
-    // Less the room the header's summary claims from them (see
-    // summaryClaim).
-    readonly property real titleGap: root.unclaimedTitleGap - root.titleGapClaim
-    readonly property real columnGap: root.unclaimedColumnGap - root.columnGapClaim
-    readonly property real unclaimedTitleGap: root.compactColumns ? root.compactGap : root.standardTitleGap
-    readonly property real unclaimedColumnGap: root.compactColumns ? root.handleGutter : root.standardColumnGap
+    readonly property real titleGap: root.compactColumns ? root.compactGap : root.standardTitleGap
+    readonly property real columnGap: root.compactColumns ? root.handleGutter : root.standardColumnGap
     readonly property real standardTitleGap: Math.round(12 * root.sizeScale)
     // A gap before a column that has a resize handle holds the handle's
     // focus frame clear of the column's label and of the column before it
@@ -220,7 +216,7 @@ Rectangle {
     // What Title, Artist and Album share: the table, less the columns that
     // have their room first and the gaps before Artist and Album.
     readonly property real defaultTextColumnsRoom: Math.max(0,
-        root.width - root.reservedColumnsWidth - 2 * root.unclaimedColumnGap)
+        root.width - root.reservedColumnsWidth - 2 * root.columnGap)
     // Artist by default: its share, or, where that is narrower, as with a
     // large font, minimumArtistColumnWidth, which the title gives way to
     // as far as its own minimum (at 24 pt Artist showed eleven
@@ -235,14 +231,28 @@ Rectangle {
     // characters of the font, as many as most artists' names have; under
     // its share with the default font but in the narrowest windows.
     readonly property real minimumArtistColumnWidth: Math.ceil(columnFontMetrics.averageCharacterWidth * 16)
-    // What the title leaves Artist at the title's minimum, with Album and
-    // Length at their defaults.
+    // What the title leaves Artist at the title's minimum, with Album at
+    // its share and Length at its default.
     readonly property real artistRoomAtTitleMinimum: Math.floor(root.width - root.reservedColumnsWidth
-        - root.minimumTitleColumnWidth - root.unclaimedColumnGap
-        - (root.albumColumnVisible ? root.unclaimedColumnGap + root.sharedAlbumColumnWidth : 0))
-    // Album by default: its share, less what the header's summary claims.
-    readonly property real sharedAlbumColumnWidth: root.defaultTextColumnWidth(root.defaultAlbumColumnShare)
-    readonly property real defaultAlbumColumnWidth: root.sharedAlbumColumnWidth - root.albumClaim
+        - root.minimumTitleColumnWidth - root.columnGap
+        - (root.albumColumnVisible ? root.columnGap + root.albumShareWidth : 0))
+    // Album by default: its share, or, where that is narrower, as with a
+    // large font, minimumAlbumColumnWidth, which the title gives way to as
+    // far as its own minimum once Artist has its default (at 24 pt in the
+    // default window Album showed nine characters, "Small Ho…" on every
+    // row, beside a title column with room to spare).
+    readonly property real albumShareWidth: root.defaultTextColumnWidth(root.defaultAlbumColumnShare)
+    readonly property real defaultAlbumColumnWidth: Math.max(root.albumShareWidth,
+        Math.min(root.minimumAlbumColumnWidth, root.albumRoomAtTitleMinimum))
+    // The width Album takes from the title before Album's share: twelve
+    // characters of the font, as album names run shorter than artists'.
+    readonly property real minimumAlbumColumnWidth: Math.ceil(columnFontMetrics.averageCharacterWidth * 12)
+    // What the title leaves Album at the title's minimum, with Artist and
+    // Length at their defaults: Length at the width it shows, without the
+    // two characters' room the shares count it with.
+    readonly property real albumRoomAtTitleMinimum: Math.floor(root.width - root.reservedColumnsWidth
+        + root.measuredLengthColumnWidth - root.defaultLengthColumnWidth
+        - root.minimumTitleColumnWidth - 2 * root.columnGap - root.defaultArtistColumnWidth)
     // Length: its longest value and two characters' room before it, apart
     // from the album; about 56 px at the default font. The widths that
     // decide which columns show, and the window's minimum, count it so.
@@ -253,95 +263,54 @@ Rectangle {
     // it apart from the album (its two characters' room besides put the
     // divider about 28 px from the right-aligned heading, against 8 px for
     // the other columns' left-aligned ones).
-    readonly property real unclaimedLengthColumnWidth: root.minimumLengthColumnWidth
+    readonly property real defaultLengthColumnWidth: root.minimumLengthColumnWidth
     // How far Length's divider is from the column's left edge: as far as
     // its right-aligned heading is from it at the least width, so the
     // divider is half a gap from the heading, as the others are from
     // theirs, and moves with the edge as the column is dragged wider.
     readonly property real lengthHandleLead: Math.max(0,
         root.minimumLengthColumnWidth - Math.ceil(lengthHeaderMetrics.advanceWidth))
-    // At its least width already, Length gives the summary nothing.
-    readonly property real defaultLengthColumnWidth: root.unclaimedLengthColumnWidth
     readonly property real artistColumnWidth: root.columnWidths.artist
     readonly property real albumColumnWidth: root.columnWidths.album
     readonly property real lengthColumnWidth: root.columnWidths.length
     // What the columns other than Title, Artist and Album take, which they
     // have first: the glyph and number columns, Length at its measured
-    // width, the gaps before the title and Length, and the right padding,
-    // before the header's summary claims any of it, so that what it claims
-    // goes to the title and not to Artist's and Album's shares.
+    // width, the gaps before the title and Length, and the right padding.
     // Length counts with its two characters' room, which it no longer
-    // shows: that goes to the title, as the summary's claim on it did,
-    // and not to Artist's and Album's shares.
+    // shows: that goes to the title, and not to Artist's and Album's
+    // shares.
     readonly property real reservedColumnsWidth: root.indicatorColumnWidth
-        + root.orderColumnWidth + root.unclaimedTitleGap + root.unclaimedColumnGap
+        + root.orderColumnWidth + root.titleGap + root.columnGap
         + (root.compactColumns ? root.minimumLengthColumnWidth : root.measuredLengthColumnWidth)
         + root.rightPadding
 
-    // The header's summary, "Queue 50 tracks · 1:05:52", has the first
-    // claim on the room the columns pad themselves with, so that the queue's
-    // length is not dropped where the columns' padding would hold it (at
-    // 24 pt the wide window showed the track count alone while the narrow
-    // one, without Artist and Album, showed both). Where the title column,
-    // with the columns at their default widths, is narrower than the
-    // summary, it takes the difference: first from the gaps where they are
-    // wider than 20 px, or than leaves the handles' frames 4 px clear
-    // (summaryGapCap), between columns and 18 px before the title, evenly;
-    // then from Album's default width, down to nine characters (Length is
-    // at its least width already, and Artist keeps its sixteen: Album is
-    // the column that drops first). Down to sixteen, Album had nothing to
-    // give at 24 pt in the default window, under them already, and the
-    // totals lost their duration; down to ten, they lost it again once the
-    // handles' frames and the gap after "Queue" grew with the font.
-    // A width the user gives a column replaces its default and is left out
-    // of the claims, so they stay put while a column is dragged and once its
-    // width is kept (counted, the gaps changed after the drag ended). Where
-    // that is not enough, the summary drops its parts as before. The
-    // summary is measured for no fewer than 100 tracks and no less than an
-    // hour, so a smaller or shorter queue claims what one of that size
-    // would. At the default font the gaps have no such room, and the
-    // summary fits. The summary keeps summaryStop clear of the gap after
-    // the title column, where the Artist handle's focus frame shows.
+    // The header's summary, "Queue 50 tracks · 1:05:52", over the title
+    // column: whole where it fits the title column at its least width, as
+    // at the default font. The title has that much in every window that
+    // shows the queue, so the summary reads the same in the wide window and
+    // the narrow one. At a font where it would not fit, the totals are the
+    // track count alone, "50 tracks", in every window, as the library's
+    // header keeps its track count alone at a large font. The columns
+    // give the summary no room: taking it from Album's default width and
+    // the gaps before the columns elided short album names at 24 pt in
+    // the default window while the title had room, and pressed the focused
+    // Artist handle's frame against "Artist"; dropping the length only
+    // where the columns left no room had the same queue's totals read
+    // differently in the wide window and the narrow one. The summary is
+    // measured for no fewer than 100 tracks and no less than an hour, so a
+    // smaller or shorter queue reads as one of that size; only a longer
+    // count or length widens it, and the window's width never does. It
+    // keeps summaryStop clear of the gap after the title column, where the
+    // Artist handle's focus frame shows.
     readonly property real summaryWidth: Math.ceil(summaryTitleMetrics.advanceWidth)
         + queueRegionHeader.totalsGap + Math.ceil(summaryTotalsMetrics.advanceWidth) + root.summaryStop
+    readonly property bool summaryFits: root.summaryWidth <= root.minimumTitleColumnWidth
     // Between the summary's room and the handle's gutter: 4 px at the
     // default font, 8 px at 24 pt, so the totals end well before the
     // focused handle's frame, which sits nearer the label it resizes (at
     // 24 pt the frame touched both "1:05:52" and "Artist"). Short of room,
     // the totals drop their parts first, and "Queue" elides last.
     readonly property real summaryStop: Math.round(4 * root.sizeScale)
-    // The title column with the gaps and the columns' defaults unclaimed.
-    readonly property real unclaimedTitleColumnWidth: {
-        let width = root.width - root.rightPadding - root.indicatorColumnWidth - root.orderColumnWidth
-            - root.unclaimedTitleGap
-        for (const column of root.resizableColumns) {
-            width -= root.unclaimedColumnGap + root.unclaimedColumnWidth(column)
-        }
-        return width
-    }
-    readonly property real summaryShortfall: Math.max(0, root.summaryWidth - root.unclaimedTitleColumnWidth)
-    // No narrower than the handles' focus marks need.
-    // The gaps give no more than leaves the handles' frames 4 px clear of
-    // the labels (or the compact columns' 2 px), as before the frames grew
-    // with the font: at 24 pt the default window keeps the totals whole
-    // that way, and wider windows keep the full clearance.
-    readonly property real summaryGapCap: Math.max(20, root.resizeFrameWidth
-        + 2 * Math.min(4, root.handleClearance))
-    readonly property real summaryTitleGapCap: 18
-    readonly property real columnGapSlack: Math.max(0, root.unclaimedColumnGap - root.summaryGapCap)
-    readonly property real titleGapSlack: Math.max(0, root.unclaimedTitleGap - root.summaryTitleGapCap)
-    readonly property real gapSlack: root.titleGapSlack + root.resizableColumns.length * root.columnGapSlack
-    readonly property real gapClaimShare: root.gapSlack > 0
-        ? Math.min(1, root.summaryShortfall / root.gapSlack) : 0
-    readonly property real titleGapClaim: Math.ceil(root.titleGapSlack * root.gapClaimShare)
-    readonly property real columnGapClaim: Math.ceil(root.columnGapSlack * root.gapClaimShare)
-    readonly property real shortfallAfterGaps: Math.max(0, root.summaryShortfall - root.titleGapClaim
-        - root.resizableColumns.length * root.columnGapClaim)
-    readonly property real albumClaim: !root.albumColumnVisible ? 0
-        : Math.min(root.shortfallAfterGaps,
-                   Math.max(0, root.sharedAlbumColumnWidth - root.leastClaimedAlbumColumnWidth))
-    readonly property real leastClaimedAlbumColumnWidth: Math.ceil(columnFontMetrics.averageCharacterWidth * 9)
-
     TextMetrics {
         id: summaryTitleMetrics
         font.family: root.uiPalette.baseFont.family
@@ -365,10 +334,15 @@ Rectangle {
     // Album drops first, as in a narrow window: it shows only where half
     // the table, less the columns that have their room first, would still
     // hold the title at its minimum, so a narrow window gives the title
-    // the room rather than three cramped columns.
+    // the room rather than three cramped columns. Length counts at the
+    // width it shows, its least: with the two characters' room it no
+    // longer shows, Album dropped at 24 pt in the default window as soon
+    // as the number column had three digits, as a hundred tracks or the
+    // column's floor give it.
     readonly property bool albumColumnVisible: !root.compactColumns
         && root.standardArtistRoom >= root.minimumShownTextColumnWidth
-        && root.width / 2 - root.standardReservedColumnsWidth >= root.minimumTitleColumnWidth
+        && root.width / 2 - (root.standardReservedColumnsWidth - root.measuredLengthColumnWidth
+                             + root.minimumLengthColumnWidth) >= root.minimumTitleColumnWidth
     // Artist drops next, when what the title leaves would show only a few
     // of its characters, as in a narrow window, or, with the compact
     // columns, fewer than ten.
@@ -424,15 +398,6 @@ Rectangle {
     property real resizeStartEdge: 0
     property real resizeDelta: 0
     property bool resizeStartedCompressed: false
-
-    // The default width of `column` before the header's summary claims any
-    // room.
-    function unclaimedColumnWidth(column) {
-        if (column === "artist") {
-            return root.defaultArtistColumnWidth
-        }
-        return column === "album" ? root.sharedAlbumColumnWidth : root.unclaimedLengthColumnWidth
-    }
 
     function defaultColumnWidth(column) {
         if (column === "artist") {
@@ -649,7 +614,8 @@ Rectangle {
     }
 
     // The widest number the queue shows, of two digits at least, as the
-    // rows draw it.
+    // rows draw it: the compact column, whose room goes to the names, has
+    // no floor of three digits as the number column has (Main).
     TextMetrics {
         id: widestOrderMetrics
         font.family: root.uiPalette.baseFont.family
@@ -671,7 +637,14 @@ Rectangle {
     readonly property string totalsText: root.uiBridge.queueLength > 0
         ? root.queueTotalsText(root.uiBridge.queueLength, root.uiBridge.queueDurationText || "0:00")
         : ""
+    // The track count alone, which the header shows where the whole
+    // summary would not fit the title column (summaryFits).
+    readonly property string compactTotalsText: root.uiBridge.queueLength > 0
+        ? root.queueCountText(root.uiBridge.queueLength) : ""
     readonly property string regionTitle: I18n.i18nc("@title queue region", "Queue")
+    function queueCountText(count) {
+        return I18n.i18ncp("@info queue length", "%1 track", "%1 tracks", count)
+    }
     function queueTotalsText(count, duration) {
         return I18n.i18ncp("@info queue length and total duration", "%1 track · %2", "%1 tracks · %2",
                            count, duration)
@@ -778,6 +751,8 @@ Rectangle {
                     + root.summaryStop
                 title: root.regionTitle
                 totals: root.totalsText
+                compactTotals: root.compactTotalsText
+                compact: !root.summaryFits
             }
 
             RowLayout {
