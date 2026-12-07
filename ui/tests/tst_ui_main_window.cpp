@@ -1391,7 +1391,7 @@ private slots:
     void emptyQueueHintWrapsCleanly_data();
     void emptyQueueHintWrapsCleanly();
     void nothingSaysFirstRunBeforeTheLibraryLoads();
-    void tabGoesThroughTheQueueRowsBeforeItsHeadersHandles();
+    void queueHeaderHandlesAreOneTabStopBeforeTheRows();
     void queueHeaderKeepsItsWholeSummary_data();
     void queueHeaderKeepsItsWholeSummary();
     void focusedColumnHandleShowsAResizeMarkAndSaysItsKeys_data();
@@ -10255,9 +10255,11 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     for (const char *column : {"artist", "album", "length"}) {
         QQuickItem *label = named(window, QStringLiteral("queueHeader_") + QLatin1String(column));
         QTRY_VERIFY2(label->opacity() == 1.0 && shown(label), column);
-        QVERIFY2(named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column))->activeFocusOnTab(),
+        QVERIFY2(named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column))->isVisible(),
                  column);
     }
+    // The handles' one Tab stop, the first.
+    QVERIFY(named(window, "queueColumnHandle_artist")->activeFocusOnTab());
     for (const char *column : {"indicator", "order", "title", "artist", "album", "length"}) {
         QVERIFY2(!evaluateOn(named(window, QStringLiteral("queueHeader_") + QLatin1String(column)),
                              QStringLiteral("Accessible.ignored")).toBool(), column);
@@ -10289,12 +10291,14 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QCOMPARE(queuePane->property("resizingColumn").toString(), QString());
 }
 
-// Tab goes from the library straight to the queue's rows, then to the
-// column handles of the queue's header, in the columns' order, and on to
-// the visualization: three handle stops between the library and the rows
-// stood in the way of the window's most frequent move. Shift+Tab goes back
-// the same way.
-void UiMainWindowTest::tabGoesThroughTheQueueRowsBeforeItsHeadersHandles() {
+// The queue header's column handles are one Tab stop, in the header's place,
+// before the rows, as the header is above them: Tab goes from the library to
+// a handle, then to the rows and on to the visualization. Three stops after
+// the rows sent the focus back up to the header and made every lap two stops
+// longer. Up and Down move the focus between the handles, in the columns'
+// order, while Left and Right still resize; the stop is the handle last
+// focused. Shift+Tab goes back the same way.
+void UiMainWindowTest::queueHeaderHandlesAreOneTabStopBeforeTheRows() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
@@ -10307,47 +10311,67 @@ void UiMainWindowTest::tabGoesThroughTheQueueRowsBeforeItsHeadersHandles() {
     QQuickItem *queue = named(window, "playlistView");
     QQuickItem *handles = named(window, "queueColumnHandles");
     QQuickItem *artistHandle = named(window, "queueColumnHandle_artist");
+    QQuickItem *albumHandle = named(window, "queueColumnHandle_album");
     QQuickItem *lengthHandle = named(window, "queueColumnHandle_length");
-    QVERIFY(library && queue && handles && artistHandle && lengthHandle);
+    QVERIFY(library && queue && handles && artistHandle && albumHandle && lengthHandle);
     QTRY_VERIFY(artistHandle->activeFocusOnTab());
+    // One stop: the other handles are out of the Tab chain.
+    QVERIFY(!albumHandle->activeFocusOnTab());
+    QVERIFY(!lengthHandle->activeFocusOnTab());
     const auto focusName = [window]() {
         return window->activeFocusItem() != nullptr ? window->activeFocusItem()->objectName() : QStringLiteral("nothing");
     };
 
     library->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(library->hasActiveFocus());
-    // The rows first,
+    // The header first,
     QTest::keyClick(window, Qt::Key_Tab);
-    QTRY_VERIFY2(queue->hasActiveFocus(), qPrintable(QStringLiteral("Tab went to %1").arg(focusName())));
-    // then the handles, in the columns' order, which Left and Right still move,
-    for (const char *column : {"queueColumnHandle_artist", "queueColumnHandle_album", "queueColumnHandle_length"}) {
-        QTest::keyClick(window, Qt::Key_Tab);
-        QTRY_VERIFY2(named(window, column)->hasActiveFocus(),
-                     qPrintable(QStringLiteral("%1: Tab went to %2").arg(QLatin1String(column), focusName())));
+    QTRY_VERIFY2(artistHandle->hasActiveFocus(), qPrintable(QStringLiteral("Tab went to %1").arg(focusName())));
+    // where Down and Up go from handle to handle, and stop at the ends,
+    QTest::keyClick(window, Qt::Key_Up);
+    QVERIFY2(artistHandle->hasActiveFocus(), qPrintable(focusName()));
+    for (QQuickItem *handle : {albumHandle, lengthHandle, lengthHandle}) {
+        QTest::keyClick(window, Qt::Key_Down);
+        QTRY_VERIFY2(handle->hasActiveFocus(), qPrintable(QStringLiteral("Down went to %1").arg(focusName())));
     }
+    // Left and Right still resize the focused one,
     const qreal lengthWidth = named(window, "queueHeader_length")->width();
     QTest::keyClick(window, Qt::Key_Left);
     QTRY_VERIFY(named(window, "queueHeader_length")->width() > lengthWidth);
     QTest::keyClick(window, Qt::Key_Home);
     QTRY_COMPARE(named(window, "queueHeader_length")->width(), lengthWidth);
+    QTest::keyClick(window, Qt::Key_Up);
+    QTRY_VERIFY2(albumHandle->hasActiveFocus(), qPrintable(QStringLiteral("Up went to %1").arg(focusName())));
+    // which is now the stop,
+    QVERIFY(albumHandle->activeFocusOnTab());
+    QVERIFY(!artistHandle->activeFocusOnTab() && !lengthHandle->activeFocusOnTab());
+    // then the rows,
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY2(queue->hasActiveFocus(), qPrintable(QStringLiteral("Tab went to %1").arg(focusName())));
     // and on to the visualization, past the queue.
     QTest::keyClick(window, Qt::Key_Tab);
-    QTRY_VERIFY2(!queue->hasActiveFocus() && !handles->isAncestorOf(window->activeFocusItem())
-                     && !library->hasActiveFocus(),
+    QQuickItem *visualization = named(window, "visualizationModeSwitch");
+    QVERIFY(visualization != nullptr);
+    QTRY_VERIFY2(visualization->isAncestorOf(window->activeFocusItem()),
                  qPrintable(QStringLiteral("Tab went to %1").arg(focusName())));
     QQuickItem *afterQueue = window->activeFocusItem();
-    // Shift+Tab goes back from there to the last handle, from the first
-    // handle to the rows, and from the rows to the library.
+    // Shift+Tab goes back from there to the rows, then to the handle last
+    // focused, and on to the library.
     QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
-    QTRY_VERIFY2(lengthHandle->hasActiveFocus(),
+    QTRY_VERIFY2(queue->hasActiveFocus(),
                  qPrintable(QStringLiteral("Shift+Tab from %1 went to %2")
                                 .arg(afterQueue != nullptr ? afterQueue->objectName() : QString(), focusName())));
-    artistHandle->forceActiveFocus(Qt::TabFocusReason);
-    QTRY_VERIFY(artistHandle->hasActiveFocus());
     QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
-    QTRY_VERIFY2(queue->hasActiveFocus(), qPrintable(QStringLiteral("Shift+Tab went to %1").arg(focusName())));
+    QTRY_VERIFY2(albumHandle->hasActiveFocus(), qPrintable(QStringLiteral("Shift+Tab went to %1").arg(focusName())));
     QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
     QTRY_VERIFY2(library->hasActiveFocus(), qPrintable(QStringLiteral("Shift+Tab went to %1").arg(focusName())));
+
+    // A narrower window drops Album: the stop falls back to the first
+    // handle shown.
+    window->resize(1000, window->height());
+    QTRY_VERIFY(!named(window, "queueHeader_album")->isVisible());
+    QTRY_VERIFY(artistHandle->activeFocusOnTab());
+    QVERIFY(!albumHandle->activeFocusOnTab() && !lengthHandle->activeFocusOnTab());
 }
 
 void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest_data() {
@@ -10533,7 +10557,7 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
             continue;
         }
         ++shownHandles;
-        QTRY_VERIFY(handle->activeFocusOnTab());
+        QTRY_VERIFY(handle->isVisible() && handle->isEnabled());
         QQuickItem *mark = itemNamed(handle, QStringLiteral("queueColumnHandleResizeMark"));
         QQuickItem *bar = itemNamed(handle, QStringLiteral("queueColumnHandleFocus"));
         QQuickItem *line = itemNamed(handle, QStringLiteral("queueColumnHandleLine"));
@@ -10648,7 +10672,8 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
     handle->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(frame->isVisible());
     const QString says = evaluateOn(handle, QStringLiteral("ToolTip.text")).toString();
-    QCOMPARE(says, QStringLiteral("Resize the Length column · Left or Right to resize, Home for the default width"));
+    QCOMPARE(says, QStringLiteral("Resize the Length column · Left or Right to resize, Home for the default width, "
+                                   "Up or Down for another column"));
     // After the desktop's tooltip delay, as the other tooltips' on focus.
     QTRY_VERIFY(evaluateOn(handle, QStringLiteral("ToolTip.visible")).toBool());
 

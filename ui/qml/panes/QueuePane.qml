@@ -895,6 +895,300 @@ Rectangle {
                     color: root.uiPalette.textSecondary
                 }
             }
+
+            // The resize handles over the header, one Tab stop in the
+            // header's place, before the rows, as the header is above them:
+            // Tab goes from the library to the handles and on to the rows.
+            // Three stops, after the rows, sent the focus back up to the
+            // header and added two stops to every lap. The stop is the
+            // handle last focused, or the first shown: only it is in the
+            // Tab chain, and Up and Down move the focus to the handle
+            // before or after it, as Left and Right resize its column.
+            Item {
+                id: columnHandles
+                objectName: "queueColumnHandles"
+                anchors.fill: parent
+
+                // The column whose handle has the group's Tab stop.
+                property string tabColumn: "artist"
+                readonly property var shownColumns: root.columnLabelsShown ? root.resizableColumns : []
+                readonly property string tabStopColumn:
+                    columnHandles.shownColumns.indexOf(columnHandles.tabColumn) >= 0
+                    ? columnHandles.tabColumn
+                    : (columnHandles.shownColumns.length > 0 ? columnHandles.shownColumns[0] : "")
+
+                // Focus the handle `step` columns from `column`'s, if there
+                // is one.
+                function focusNeighbour(column, step) {
+                    const columns = columnHandles.shownColumns
+                    const index = columns.indexOf(column) + step
+                    if (index < 0 || index >= columns.length) {
+                        return
+                    }
+                    for (let i = 0; i < columnHandleRepeater.count; ++i) {
+                        const handle = columnHandleRepeater.itemAt(i)
+                        if (handle && handle.column === columns[index]) {
+                            handle.forceActiveFocus(Qt.TabFocusReason)
+                            return
+                        }
+                    }
+                }
+
+                // A handle on the left of each resizable column, in the gap
+                // before it: the title fills the width the others leave, so
+                // dragging it left widens the column after it. Double-click,
+                // or Home, restores the column's default width; Left and Right
+                // move it from the keyboard. It shows only under the pointer
+                // and with keyboard focus.
+                Repeater {
+                    id: columnHandleRepeater
+                    model: [
+                        { "column": "artist", "label": I18n.i18nc("@title:column", "Artist"), "header": artistHeader },
+                        { "column": "album", "label": I18n.i18nc("@title:column", "Album"), "header": albumHeader },
+                        { "column": "length", "label": I18n.i18nc("@title:column", "Length"), "header": lengthHeader }
+                    ]
+
+                    delegate: Item {
+                        id: resizeHandle
+                        objectName: "queueColumnHandle_" + modelData.column
+                        required property var modelData
+                        readonly property string column: modelData.column
+                        readonly property bool highlighted: resizeMouseArea.containsMouse
+                            || resizeMouseArea.pressed || resizeHandle.activeFocus
+                        // Where the pointer was when the drag started, in the
+                        // pane, which stays put as the columns move.
+                        property real pressX: 0
+
+                        visible: modelData.header.visible && root.columnLabelsShown
+                        // Hidden, as when the queue is emptied or its column drops,
+                        // it is disabled too, which takes the keyboard focus from it
+                        // (a hidden item keeps it, and its keys went on resizing
+                        // the column); a focused handle hands it to the rows.
+                        enabled: visible
+                        // On whole pixels, the divider's pixel in the middle of
+                        // the gap.
+                        x: Math.round(queueHeaderRow.x + modelData.header.x - root.columnGap / 2 - 0.5
+                                      + (modelData.column === "length" ? root.lengthHandleLead : 0))
+                            - resizeHandle.lineX
+                        width: Kirigami.Units.largeSpacing
+                        height: parent.height
+                        // The focused handle is the stop until its focus goes:
+                        // when the queue empties, the columns can hide before
+                        // `enabled` takes the focus, and Qt refuses to take a
+                        // focused item out of the chain.
+                        activeFocusOnTab: enabled && (activeFocus
+                            || columnHandles.tabStopColumn === resizeHandle.column)
+
+                        Accessible.role: Accessible.Separator
+                        readonly property string actionText: I18n.i18nc("@action %1 is a column title",
+                            "Resize the %1 column", modelData.label)
+                        readonly property string keysText: I18n.i18nc("@info",
+                            "Left or Right to resize, Home for the default width, Up or Down for another column")
+                        Accessible.name: resizeHandle.actionText
+                        Accessible.description: resizeHandle.keysText
+                        Accessible.focusable: true
+
+                        // The divider's x, on a whole pixel, mid-gap.
+                        readonly property real lineX: Math.floor(width / 2)
+
+                        // The divider: 1 px in the tertiary text colour under the
+                        // pointer (the seam colour, 1.5:1, barely showed), the
+                        // focus colour while dragged. Keyboard focus shows the
+                        // resize mark instead.
+                        Rectangle {
+                            objectName: "queueColumnHandleLine"
+                            x: resizeHandle.lineX
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.topMargin: Kirigami.Units.smallSpacing
+                            anchors.bottomMargin: Kirigami.Units.smallSpacing
+                            width: 1
+                            visible: resizeHandle.highlighted && !resizeHandle.activeFocus
+                            color: resizeMouseArea.pressed ? root.uiPalette.focusRing : root.uiPalette.textTertiary
+                        }
+
+                        // At rest: a short stroke where the divider is, 12 px at
+                        // the default font, centred on the labels, so a pointer user
+                        // can find where to resize before crossing it (the boundary
+                        // had nothing to aim at, and a 10 px stroke in the seam
+                        // colour, 1.6:1, read as a faint table rule). Its own
+                        // colour, 3.2:1 on the view, stays well under the labels'.
+                        // It gives way to the divider under the pointer, while
+                        // dragged and with focus.
+                        Rectangle {
+                            objectName: "queueColumnHandleRest"
+                            x: resizeHandle.lineX
+                            // Centred above the header's 1 px hairline.
+                            y: Math.round((resizeHandle.height - 1 - height) / 2)
+                            width: 1
+                            height: root.uiPalette.scaledSize(12)
+                            visible: !resizeHandle.highlighted
+                            color: root.uiPalette.columnHandleRest
+                        }
+
+                        // With keyboard focus, the focus frame and the resize mark in
+                        // it, over the divider's place, centred on the header's
+                        // line. The divider gives way to the mark. The gap before
+                        // the column (handleGutter) keeps the frame clear of the
+                        // labels (handleClearance), so nothing moves when it shows.
+                        Rectangle {
+                            objectName: "queueColumnHandleFocusFrame"
+                            width: root.resizeFrameWidth
+                            height: root.resizeFrameHeight
+                            x: resizeHandle.lineX - (width - 1) / 2
+                            y: Math.max(0, Math.round((resizeHandle.height - 1 - height) / 2))
+                            visible: resizeHandle.activeFocus
+                            radius: 2 * root.ringWidth
+                            color: "transparent"
+                            border.width: root.ringWidth
+                            border.color: root.uiPalette.focusRing
+                            antialiasing: true
+                            Accessible.ignored: true
+                        }
+
+                        Item {
+                            id: resizeMark
+                            objectName: "queueColumnHandleResizeMark"
+                            readonly property real head: root.resizeArrowHead
+                            readonly property real headHeight: root.resizeArrowHeadHeight
+                            readonly property real middle: height / 2
+                            width: root.resizeMarkWidth
+                            height: root.resizeMarkHeight
+                            x: resizeHandle.lineX - (width - 1) / 2
+                            y: Math.max(1, Math.round((resizeHandle.height - 1 - height) / 2))
+                            visible: resizeHandle.activeFocus
+                            Accessible.ignored: true
+
+                            Rectangle {
+                                objectName: "queueColumnHandleFocus"
+                                x: (resizeMark.width - width) / 2
+                                width: root.resizeBarWidth
+                                height: parent.height
+                                color: root.uiPalette.focusRing
+                            }
+
+                            Shape {
+                                anchors.fill: parent
+                                preferredRendererType: Shape.CurveRenderer
+                                antialiasing: true
+
+                                ShapePath {
+                                    strokeColor: "transparent"
+                                    fillColor: root.uiPalette.focusRing
+                                    // The left head, from its tip.
+                                    startX: 0
+                                    startY: resizeMark.middle
+                                    PathLine { x: resizeMark.head; y: resizeMark.middle - resizeMark.headHeight / 2 }
+                                    PathLine { x: resizeMark.head; y: resizeMark.middle + resizeMark.headHeight / 2 }
+                                    PathLine { x: 0; y: resizeMark.middle }
+                                    // The right head, from its tip.
+                                    PathMove { x: resizeMark.width; y: resizeMark.middle }
+                                    PathLine {
+                                        x: resizeMark.width - resizeMark.head
+                                        y: resizeMark.middle + resizeMark.headHeight / 2
+                                    }
+                                    PathLine {
+                                        x: resizeMark.width - resizeMark.head
+                                        y: resizeMark.middle - resizeMark.headHeight / 2
+                                    }
+                                    PathLine { x: resizeMark.width; y: resizeMark.middle }
+                                }
+                            }
+                        }
+
+                        // Keyboard focus says what the handle is, and its keys.
+                        ToolTip.visible: resizeHandle.activeFocus && root.keyboardInUse
+                        ToolTip.delay: Kirigami.Units.toolTipDelay
+                        ToolTip.text: I18n.i18nc("@info:tooltip what a handle does, then its keys", "%1 · %2",
+                            resizeHandle.actionText, resizeHandle.keysText)
+
+                        MouseArea {
+                            id: resizeMouseArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            preventStealing: true
+                            cursorShape: Qt.SplitHCursor
+
+                            onPressed: function(mouse) {
+                                resizeHandle.pressX = mapToItem(root, mouse.x, 0).x
+                                root.beginColumnResize(resizeHandle.column)
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (pressed && root.resizingColumn === resizeHandle.column) {
+                                    const x = mapToItem(root, mouse.x, 0).x
+                                    root.resizeColumnBy(resizeHandle.column, resizeHandle.pressX - x)
+                                }
+                            }
+                            onReleased: root.finishColumnResize()
+                            onCanceled: root.cancelColumnResize()
+                            onDoubleClicked: root.restoreDefaultColumnWidth(resizeHandle.column)
+                        }
+
+                        function keyMovesFocus(event) {
+                            return KeyUtils.isUnmodified(event)
+                                && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
+                        }
+                        function keyResizes(event) {
+                            return KeyUtils.isUnmodified(event)
+                                && (event.key === Qt.Key_Left || event.key === Qt.Key_Right
+                                    || event.key === Qt.Key_Home)
+                        }
+                        // The keys move the focused handle rather than seeking.
+                        Keys.onShortcutOverride: function(event) {
+                            event.accepted = resizeHandle.keyResizes(event) || resizeHandle.keyMovesFocus(event)
+                        }
+                        Keys.onPressed: function(event) {
+                            // Escape stops a row drag, as in the list, and
+                            // otherwise clears the queue's selection here too.
+                            if (event.key === Qt.Key_Escape && playlistView.draggingRow) {
+                                playlistView.draggingRow.cancelDrag()
+                                event.accepted = true
+                                return
+                            }
+                            if (event.key === Qt.Key_Escape && KeyUtils.isUnmodified(event)) {
+                                event.accepted = root.controller.clearSelectedRows()
+                                return
+                            }
+                            if (resizeHandle.keyMovesFocus(event)) {
+                                event.accepted = true
+                                columnHandles.focusNeighbour(resizeHandle.column,
+                                                             event.key === Qt.Key_Up ? -1 : 1)
+                                return
+                            }
+                            if (!resizeHandle.keyResizes(event)) {
+                                return
+                            }
+                            event.accepted = true
+                            if (event.key === Qt.Key_Home) {
+                                root.restoreDefaultColumnWidth(resizeHandle.column)
+                                return
+                            }
+                            root.beginColumnResize(resizeHandle.column)
+                            root.resizeColumnBy(resizeHandle.column, root.resizeDelta
+                                + (event.key === Qt.Key_Left ? root.keyboardResizeStep : -root.keyboardResizeStep))
+                        }
+                        // A held key moves the handle until it is let go, when
+                        // the width is kept.
+                        Keys.onReleased: function(event) {
+                            if (!event.isAutoRepeat && resizeHandle.keyResizes(event)) {
+                                event.accepted = true
+                                root.finishColumnResize()
+                            }
+                        }
+                        onActiveFocusChanged: {
+                            if (resizeHandle.activeFocus) {
+                                columnHandles.tabColumn = resizeHandle.column
+                            }
+                            if (!resizeHandle.activeFocus && !resizeMouseArea.pressed) {
+                                root.finishColumnResize()
+                            }
+                            if (!resizeHandle.activeFocus && !resizeHandle.enabled) {
+                                playlistView.forceActiveFocus(Qt.OtherFocusReason)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         Item {
@@ -1945,249 +2239,4 @@ Rectangle {
         }
     }
 
-    // The resize handles over the header. They come after the list in
-    // the item tree, which orders the Tab chain, so Tab goes from the
-    // library to the queue's rows, then to the handles and on to the
-    // visualization: three handle stops between the library and the rows
-    // stood in the way of the window's most frequent move. They are still
-    // all reachable, Backtab from the visualization reaching them first.
-    // Over the header, which the column layout puts at the pane's top
-    // left.
-    Item {
-        objectName: "queueColumnHandles"
-        x: queueHeader.x
-        y: queueHeader.y
-        width: queueHeader.width
-        height: queueHeader.height
-
-        // A handle on the left of each resizable column, in the gap
-        // before it: the title fills the width the others leave, so
-        // dragging it left widens the column after it. Double-click,
-        // or Home, restores the column's default width; Left and Right
-        // move it from the keyboard. It shows only under the pointer
-        // and with keyboard focus.
-        Repeater {
-            model: [
-                { "column": "artist", "label": I18n.i18nc("@title:column", "Artist"), "header": artistHeader },
-                { "column": "album", "label": I18n.i18nc("@title:column", "Album"), "header": albumHeader },
-                { "column": "length", "label": I18n.i18nc("@title:column", "Length"), "header": lengthHeader }
-            ]
-
-            delegate: Item {
-                id: resizeHandle
-                objectName: "queueColumnHandle_" + modelData.column
-                required property var modelData
-                readonly property string column: modelData.column
-                readonly property bool highlighted: resizeMouseArea.containsMouse
-                    || resizeMouseArea.pressed || resizeHandle.activeFocus
-                // Where the pointer was when the drag started, in the
-                // pane, which stays put as the columns move.
-                property real pressX: 0
-
-                visible: modelData.header.visible && root.columnLabelsShown
-                // Hidden, as when the queue is emptied or its column drops,
-                // it is disabled too, which takes the keyboard focus from it
-                // (a hidden item keeps it, and its keys went on resizing
-                // the column); a focused handle hands it to the rows.
-                enabled: visible
-                // On whole pixels, the divider's pixel in the middle of
-                // the gap.
-                x: Math.round(queueHeaderRow.x + modelData.header.x - root.columnGap / 2 - 0.5
-                              + (modelData.column === "length" ? root.lengthHandleLead : 0))
-                    - resizeHandle.lineX
-                width: Kirigami.Units.largeSpacing
-                height: parent.height
-                activeFocusOnTab: enabled
-
-                Accessible.role: Accessible.Separator
-                readonly property string actionText: I18n.i18nc("@action %1 is a column title",
-                    "Resize the %1 column", modelData.label)
-                readonly property string keysText: I18n.i18nc("@info",
-                    "Left or Right to resize, Home for the default width")
-                Accessible.name: resizeHandle.actionText
-                Accessible.description: resizeHandle.keysText
-                Accessible.focusable: true
-
-                // The divider's x, on a whole pixel, mid-gap.
-                readonly property real lineX: Math.floor(width / 2)
-
-                // The divider: 1 px in the tertiary text colour under the
-                // pointer (the seam colour, 1.5:1, barely showed), the
-                // focus colour while dragged. Keyboard focus shows the
-                // resize mark instead.
-                Rectangle {
-                    objectName: "queueColumnHandleLine"
-                    x: resizeHandle.lineX
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    anchors.topMargin: Kirigami.Units.smallSpacing
-                    anchors.bottomMargin: Kirigami.Units.smallSpacing
-                    width: 1
-                    visible: resizeHandle.highlighted && !resizeHandle.activeFocus
-                    color: resizeMouseArea.pressed ? root.uiPalette.focusRing : root.uiPalette.textTertiary
-                }
-
-                // At rest: a short stroke where the divider is, 12 px at
-                // the default font, centred on the labels, so a pointer user
-                // can find where to resize before crossing it (the boundary
-                // had nothing to aim at, and a 10 px stroke in the seam
-                // colour, 1.6:1, read as a faint table rule). Its own
-                // colour, 3.2:1 on the view, stays well under the labels'.
-                // It gives way to the divider under the pointer, while
-                // dragged and with focus.
-                Rectangle {
-                    objectName: "queueColumnHandleRest"
-                    x: resizeHandle.lineX
-                    // Centred above the header's 1 px hairline.
-                    y: Math.round((resizeHandle.height - 1 - height) / 2)
-                    width: 1
-                    height: root.uiPalette.scaledSize(12)
-                    visible: !resizeHandle.highlighted
-                    color: root.uiPalette.columnHandleRest
-                }
-
-                // With keyboard focus, the focus frame and the resize mark in
-                // it, over the divider's place, centred on the header's
-                // line. The divider gives way to the mark. The gap before
-                // the column (handleGutter) keeps the frame clear of the
-                // labels (handleClearance), so nothing moves when it shows.
-                Rectangle {
-                    objectName: "queueColumnHandleFocusFrame"
-                    width: root.resizeFrameWidth
-                    height: root.resizeFrameHeight
-                    x: resizeHandle.lineX - (width - 1) / 2
-                    y: Math.max(0, Math.round((resizeHandle.height - 1 - height) / 2))
-                    visible: resizeHandle.activeFocus
-                    radius: 2 * root.ringWidth
-                    color: "transparent"
-                    border.width: root.ringWidth
-                    border.color: root.uiPalette.focusRing
-                    antialiasing: true
-                    Accessible.ignored: true
-                }
-
-                Item {
-                    id: resizeMark
-                    objectName: "queueColumnHandleResizeMark"
-                    readonly property real head: root.resizeArrowHead
-                    readonly property real headHeight: root.resizeArrowHeadHeight
-                    readonly property real middle: height / 2
-                    width: root.resizeMarkWidth
-                    height: root.resizeMarkHeight
-                    x: resizeHandle.lineX - (width - 1) / 2
-                    y: Math.max(1, Math.round((resizeHandle.height - 1 - height) / 2))
-                    visible: resizeHandle.activeFocus
-                    Accessible.ignored: true
-
-                    Rectangle {
-                        objectName: "queueColumnHandleFocus"
-                        x: (resizeMark.width - width) / 2
-                        width: root.resizeBarWidth
-                        height: parent.height
-                        color: root.uiPalette.focusRing
-                    }
-
-                    Shape {
-                        anchors.fill: parent
-                        preferredRendererType: Shape.CurveRenderer
-                        antialiasing: true
-
-                        ShapePath {
-                            strokeColor: "transparent"
-                            fillColor: root.uiPalette.focusRing
-                            // The left head, from its tip.
-                            startX: 0
-                            startY: resizeMark.middle
-                            PathLine { x: resizeMark.head; y: resizeMark.middle - resizeMark.headHeight / 2 }
-                            PathLine { x: resizeMark.head; y: resizeMark.middle + resizeMark.headHeight / 2 }
-                            PathLine { x: 0; y: resizeMark.middle }
-                            // The right head, from its tip.
-                            PathMove { x: resizeMark.width; y: resizeMark.middle }
-                            PathLine { x: resizeMark.width - resizeMark.head; y: resizeMark.middle + resizeMark.headHeight / 2 }
-                            PathLine { x: resizeMark.width - resizeMark.head; y: resizeMark.middle - resizeMark.headHeight / 2 }
-                            PathLine { x: resizeMark.width; y: resizeMark.middle }
-                        }
-                    }
-                }
-
-                // Keyboard focus says what the handle is, and its keys.
-                ToolTip.visible: resizeHandle.activeFocus && root.keyboardInUse
-                ToolTip.delay: Kirigami.Units.toolTipDelay
-                ToolTip.text: I18n.i18nc("@info:tooltip what a handle does, then its keys", "%1 · %2",
-                    resizeHandle.actionText, resizeHandle.keysText)
-
-                MouseArea {
-                    id: resizeMouseArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    preventStealing: true
-                    cursorShape: Qt.SplitHCursor
-
-                    onPressed: function(mouse) {
-                        resizeHandle.pressX = mapToItem(root, mouse.x, 0).x
-                        root.beginColumnResize(resizeHandle.column)
-                    }
-                    onPositionChanged: function(mouse) {
-                        if (pressed && root.resizingColumn === resizeHandle.column) {
-                            const x = mapToItem(root, mouse.x, 0).x
-                            root.resizeColumnBy(resizeHandle.column, resizeHandle.pressX - x)
-                        }
-                    }
-                    onReleased: root.finishColumnResize()
-                    onCanceled: root.cancelColumnResize()
-                    onDoubleClicked: root.restoreDefaultColumnWidth(resizeHandle.column)
-                }
-
-                function keyResizes(event) {
-                    return KeyUtils.isUnmodified(event)
-                        && (event.key === Qt.Key_Left || event.key === Qt.Key_Right
-                            || event.key === Qt.Key_Home)
-                }
-                // The keys move the focused handle rather than seeking.
-                Keys.onShortcutOverride: function(event) {
-                    event.accepted = resizeHandle.keyResizes(event)
-                }
-                Keys.onPressed: function(event) {
-                    // Escape stops a row drag, as in the list, and
-                    // otherwise clears the queue's selection here too.
-                    if (event.key === Qt.Key_Escape && playlistView.draggingRow) {
-                        playlistView.draggingRow.cancelDrag()
-                        event.accepted = true
-                        return
-                    }
-                    if (event.key === Qt.Key_Escape && KeyUtils.isUnmodified(event)) {
-                        event.accepted = root.controller.clearSelectedRows()
-                        return
-                    }
-                    if (!resizeHandle.keyResizes(event)) {
-                        return
-                    }
-                    event.accepted = true
-                    if (event.key === Qt.Key_Home) {
-                        root.restoreDefaultColumnWidth(resizeHandle.column)
-                        return
-                    }
-                    root.beginColumnResize(resizeHandle.column)
-                    root.resizeColumnBy(resizeHandle.column, root.resizeDelta
-                        + (event.key === Qt.Key_Left ? root.keyboardResizeStep : -root.keyboardResizeStep))
-                }
-                // A held key moves the handle until it is let go, when
-                // the width is kept.
-                Keys.onReleased: function(event) {
-                    if (!event.isAutoRepeat && resizeHandle.keyResizes(event)) {
-                        event.accepted = true
-                        root.finishColumnResize()
-                    }
-                }
-                onActiveFocusChanged: {
-                    if (!resizeHandle.activeFocus && !resizeMouseArea.pressed) {
-                        root.finishColumnResize()
-                    }
-                    if (!resizeHandle.activeFocus && !resizeHandle.enabled) {
-                        playlistView.forceActiveFocus(Qt.OtherFocusReason)
-                    }
-                }
-            }
-        }
-    }
 }
