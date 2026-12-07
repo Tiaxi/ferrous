@@ -7888,18 +7888,13 @@ QString glideFault(const QList<ArtFrame> &frames, const ArtFrame &from, const Ar
             return at + QStringLiteral("cuts %1 px of %2 at once").arg(centre - lastCentre).arg(artTravel);
         }
         if (frame.columnShown) {
-            // The details whole, as wide as they rest, from the top to the
-            // bottom, the seam on their left; the art left of the seam,
-            // centred in the space there.
+            // The details whole and where they rest, from the top to the
+            // bottom, the seam on their left: they fade in and out there,
+            // over the art as it glides (they slid in empty over the view's
+            // edge, their rows coming only as the art settled).
             const QRectF &resting = to.columnShown ? to.column : from.column;
-            if (std::abs(frame.column.width() - resting.width()) > 0.01
-                || std::abs(frame.column.height() - resting.height()) > 0.01
-                || std::abs(frame.column.top() - resting.top()) > 0.01
-                || std::abs(frame.seamLeft - (frame.column.left() - 1)) > 0.01) {
-                return at + QStringLiteral("the details are not whole");
-            }
-            if (frame.art.right() > frame.seamLeft + 0.5) {
-                return at + QStringLiteral("the art runs under the seam at %1").arg(frame.seamLeft);
+            if (!nearly(frame.column, resting) || std::abs(frame.seamLeft - (frame.column.left() - 1)) > 0.01) {
+                return at + QStringLiteral("the details are not whole where they rest");
             }
         }
         if (!nearly(frame.art, from.art) && !nearly(frame.art, to.art)) {
@@ -7929,13 +7924,13 @@ bool sendWheelAt(QQuickWindow *window, QPointF scenePosition, QPoint angleDelta)
 } // namespace
 
 // Showing the album art's details eases the art aside, and hiding them eases
-// it back, rather than jumping some 170 px in one frame as they toggle. Over
-// the details' 180 ms the space they take grows from nothing to their
-// width with their seam: they slide in over the view's edge whole, as wide
-// as they rest, and the art fits and centres in what they leave, frame by
-// frame. The art moves one way only, never most of the way at once, and
-// comes to rest where it rests with animations off; resizing the view and
-// zooming are not eased.
+// it back, rather than jumping some 170 px in one frame as they toggle: the
+// space they take grows from nothing to their width with their seam, and
+// the art fits and centres in what they leave, frame by frame, while the
+// details fade in and out where they rest, whole, over it. The art moves one
+// way only, never most of the way at once, and comes to rest where it rests
+// with animations off, left of the seam; resizing the view and zooming are
+// not eased.
 void UiMotionTest::albumArtGlidesAsideForItsDetails() {
     Covers covers;
     Motion ui;
@@ -9214,19 +9209,18 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
     QCOMPARE(labels().at(0).size(), 1);
 }
 
-// The details' toggle is a glide, 2.3 short durations of OutCubic, rather
-// than a snap (the art went 91 % of its way in 43 ms of 120 ms OutCubic, and
-// the rest crept), so the art settles into its place (at 1.8 of InOutQuad it
-// stopped short), both ways, and instant with animations off. Its frames
-// stay under a fifth of the way each, so the art never moves in one. The
-// details' text never slides through the view's edge, which cut it for
-// most of the slide: it stays where it rests, never showing where the
-// backing is not under its first letters, and fades in over 55 ms from the
-// frame the backing is under them, so it is there as the panel is (over the
-// slide's last 100 ms, the panel stood in place with its rows barely
-// there); hiding, it fades at once and the slide follows when it is nearly
-// gone. Each way ends within 250 ms (in sequence, the column stood empty
-// for most of 350 ms before its text came).
+// The details' toggle is one reveal: their column never slides, its backing
+// and seam fading in where they rest over 120 ms of OutCubic, and their
+// text, which never moves either, fading in over 65 ms once the backing is
+// some 88 % there, so the first value can be read while the art still
+// glides aside (the column slid in empty, and its rows came together as the
+// art settled, two events). The art's glide is 2.3 short durations of
+// OutCubic rather than a snap (it went 91 % of its way in 43 ms of 120 ms
+// OutCubic, and the rest crept), so it settles into its place (at 1.8 of
+// InOutQuad it stopped short), both ways, and instant with animations off.
+// Its frames stay under a fifth of the way each, so the art never moves in
+// one. Hiding, the text fades at once and the backing and the art follow
+// when it is half gone. Each way ends within 250 ms.
 void UiMotionTest::albumArtDetailsToggleGlides() {
     Covers covers;
     Motion ui;
@@ -9246,19 +9240,34 @@ void UiMotionTest::albumArtDetailsToggleGlides() {
         return QMetaObject::invokeMethod(viewer, "toggleAlbumArtInfoVisible", Q_ARG(QVariant, QVariant()));
     };
     constexpr int duration = 230;
+    constexpr int backingDuration = 120;
     QCOMPARE(surface->property("infoRevealDuration").toInt(), duration);
+    QCOMPARE(surface->property("infoBackingDuration").toInt(), backingDuration);
+    QCOMPARE(surface->property("infoTextFadeDuration").toInt(), 65);
     const QEasingCurve curve(QEasingCurve::OutCubic);
     QQuickItem *content = itemNamed(surface, QStringLiteral("albumArtInfoContent"));
     QQuickItem *column = itemNamed(surface, QStringLiteral("albumArtInfoColumn"));
+    QQuickItem *backing = itemNamed(surface, QStringLiteral("albumArtInfoBacking"));
+    QQuickItem *seam = itemNamed(surface, QStringLiteral("albumArtInfoSeam"));
     // What draws them: the backing's own rect, so none of them shows past it.
     QQuickItem *clip = itemNamed(surface, QStringLiteral("albumArtInfoClip"));
-    QVERIFY(content && column && clip);
+    QVERIFY(content && column && backing && seam && clip);
     QVERIFY(clip->clip() && clip->isAncestorOf(content));
     const auto textLevel = [surface]() { return surface->property("infoTextLevel").toDouble(); };
+    const auto backingLevel = [surface]() { return surface->property("infoBackingLevel").toDouble(); };
     const auto reveal = [surface]() { return surface->property("infoReveal").toDouble(); };
-    const qreal inset = surface->property("infoPadding").toReal();
-    // When the slide starts hiding: half of the text's 50 ms fade.
+    // Where the text comes in on the backing.
+    constexpr double underText = 0.875;
+    // When the backing and the art start hiding: half of the text's 50 ms
+    // fade.
     constexpr int hideWait = 25;
+    // Whether `value`, `ms` into a fade of `length` that starts at `start`,
+    // is within a frame of OutCubic.
+    const auto onCurve = [&curve](double value, int ms, int start, int length) {
+        const double least = curve.valueForProgress(std::clamp(double(ms - start - 17) / length, 0.0, 1.0));
+        const double most = curve.valueForProgress(std::clamp(double(ms - start + 17) / length, 0.0, 1.0));
+        return value >= least - 1e-6 && value <= most + 1e-6;
+    };
     {
         SteppedAnimationDriver driver;
         for (const bool shows : {true, false}) {
@@ -9267,72 +9276,77 @@ void UiMotionTest::albumArtDetailsToggleGlides() {
             double before = shows ? reveal() : 1.0 - reveal();
             double level = textLevel();
             int ended = -1;
+            int whole = -1;
+            int settled = -1;
             for (int ms = 16; ms <= 400 && ended < 0; ms += 16) {
                 static_cast<void>(driver.step(16));
+                const QString when = QStringLiteral("%1 at %2 ms").arg(shows ? QStringLiteral("showing")
+                                                                             : QStringLiteral("hiding")).arg(ms);
                 const double moved = shows ? reveal() : 1.0 - reveal();
-                // The text stays where it rests, and is never on the art:
-                // where the backing is not under its first letters, it is
-                // hidden showing, and nearly gone hiding, and drawn only on
-                // the backing.
-                QCOMPARE(sceneRectOf(content).left(), restX);
-                QCOMPARE(sceneRectOf(clip), sceneRectOf(column));
-                const bool uncovered = sceneRectOf(column).left() > restX + inset;
-                QVERIFY2(!uncovered || textLevel() <= (shows ? 0.0 : 0.1),
-                         qPrintable(QStringLiteral("%1 at %2 ms: the column %3 px past the text, at %4")
-                                        .arg(shows ? QStringLiteral("showing") : QStringLiteral("hiding"))
-                                        .arg(ms).arg(sceneRectOf(column).left() - restX).arg(textLevel())));
+                const double backed = shows ? backingLevel() : 1.0 - backingLevel();
+                // The column, the backing and the text stay where they rest,
+                // and the backing and the seam are at its one level.
+                if (column->isVisible()) {
+                    QCOMPARE(sceneRectOf(column).left(), restX);
+                    QCOMPARE(sceneRectOf(content).left(), restX);
+                    QCOMPARE(sceneRectOf(clip), sceneRectOf(column));
+                    QCOMPARE(backing->opacity(), backingLevel());
+                    QCOMPARE(seam->opacity(), backingLevel());
+                }
+                // The text never on the art: showing, only once the backing
+                // is nearly there; hiding, nearly gone before it is not.
+                QVERIFY2(backingLevel() >= underText - 1e-6 || textLevel() <= (shows ? 0.0 : 0.1),
+                         qPrintable(QStringLiteral("%1: the text at %2 on the backing at %3")
+                                        .arg(when).arg(textLevel()).arg(backingLevel())));
                 // The text only one way.
                 QVERIFY(shows ? textLevel() >= level : textLevel() <= level);
                 level = textLevel();
-                // The slide within a frame of the curve, from its start, and
-                // no frame a fifth of the way.
+                // The backing and the art within a frame of their curves,
+                // from their start, and no frame of the art a fifth of the
+                // way.
                 const int start = shows ? 0 : hideWait;
-                const double least = curve.valueForProgress(std::clamp(double(ms - start - 17) / duration, 0.0, 1.0));
-                const double most = curve.valueForProgress(std::clamp(double(ms - start + 17) / duration, 0.0, 1.0));
-                QVERIFY2(moved >= least - 1e-6 && moved <= most + 1e-6 && moved - before < 0.2,
-                         qPrintable(QStringLiteral("%1 at %2 ms: %3, after %4")
-                                        .arg(shows ? QStringLiteral("showing") : QStringLiteral("hiding"))
-                                        .arg(ms).arg(moved).arg(before)));
+                QVERIFY2(onCurve(backed, ms, start, backingDuration),
+                         qPrintable(QStringLiteral("%1: the backing at %2").arg(when).arg(backed)));
+                QVERIFY2(onCurve(moved, ms, start, duration) && moved - before < 0.2,
+                         qPrintable(QStringLiteral("%1: the art at %2, after %3").arg(when).arg(moved).arg(before)));
                 before = moved;
-                if (moved >= 1.0 && textLevel() == (shows ? 1.0 : 0.0)) {
+                if (whole < 0 && textLevel() == (shows ? 1.0 : 0.0)) {
+                    whole = ms;
+                }
+                if (settled < 0 && moved >= 1.0) {
+                    settled = ms;
+                }
+                if (moved >= 1.0 && backed >= 1.0 && textLevel() == (shows ? 1.0 : 0.0)) {
                     ended = ms;
                 }
             }
-            // Over within 250 ms, and the text not long before the art
-            // showing: it lands as the art settles.
+            // Over within 250 ms.
             QVERIFY2(ended > 0 && ended <= 256, qPrintable(QString::number(ended)));
             QCOMPARE(reveal(), shows ? 1.0 : 0.0);
+            QCOMPARE(backingLevel(), shows ? 1.0 : 0.0);
             QCOMPARE(content->isVisible(), shows);
-        }
-        // Showing, the text fades in from the frame the backing is under it,
-        // over 55 ms: whole while the art still moves.
-        QVERIFY(toggle());
-        const double restX = sceneRectOf(surface).right() - column->width();
-        int covered = -1;
-        int whole = -1;
-        for (int ms = 16; ms <= 400 && reveal() < 1.0; ms += 16) {
-            static_cast<void>(driver.step(16));
-            if (covered < 0 && sceneRectOf(column).left() <= restX + inset) {
-                covered = ms;
+            QCOMPARE(column->isVisible(), shows);
+            // Showing, the text is whole by some 125 ms, while the art still
+            // moves.
+            if (shows) {
+                QVERIFY2(whole > 0 && whole <= 125 + 16 && whole < settled,
+                         qPrintable(QStringLiteral("the text whole at %1 ms, the art settled at %2 ms")
+                                        .arg(whole).arg(settled)));
             }
-            if (whole < 0 && textLevel() >= 1.0) {
-                whole = ms;
-            }
-        }
-        QVERIFY2(covered > 0 && whole > 0 && whole - covered <= 55 + 16,
-                 qPrintable(QStringLiteral("covered at %1 ms, the text whole at %2 ms").arg(covered).arg(whole)));
-        QCOMPARE(surface->property("infoTextFadeDuration").toInt(), 55);
-        for (int ms = 0; ms <= 64 && textLevel() < 1.0; ms += 16) {
-            static_cast<void>(driver.step(16));
         }
         // Turned back as they hide, with a trace of the text left and the
-        // backing already off its first letters: the text comes back only
-        // once the backing is under them again.
+        // backing no longer under it: the text comes back only once the
+        // backing is nearly there again.
+        QVERIFY(toggle());
+        for (int ms = 0; ms <= 400 && reveal() < 1.0; ms += 16) {
+            static_cast<void>(driver.step(16));
+        }
+        QCOMPARE(textLevel(), 1.0);
         QVERIFY(toggle());
         bool turned = false;
         for (int ms = 4; ms <= 200 && !turned; ms += 4) {
             static_cast<void>(driver.step(4));
-            turned = sceneRectOf(column).left() > restX + inset + 24 && textLevel() > 0.0;
+            turned = backingLevel() < 0.75 && textLevel() > 0.0;
         }
         QVERIFY(turned);
         QVERIFY(toggle());
@@ -9340,25 +9354,27 @@ void UiMotionTest::albumArtDetailsToggleGlides() {
         int uncovered = 0;
         for (int ms = 4; ms <= 400 && reveal() < 1.0; ms += 4) {
             static_cast<void>(driver.step(4));
-            if (sceneRectOf(column).left() > restX + inset) {
+            if (backingLevel() < underText) {
                 ++uncovered;
                 QVERIFY2(textLevel() <= trace,
-                         qPrintable(QStringLiteral("at %1 ms, %2 px off the text: %3, from %4")
-                                        .arg(ms).arg(sceneRectOf(column).left() - restX).arg(textLevel()).arg(trace)));
+                         qPrintable(QStringLiteral("at %1 ms, the backing at %2: %3, from %4")
+                                        .arg(ms).arg(backingLevel()).arg(textLevel()).arg(trace)));
             }
             trace = std::min(trace, textLevel());
         }
-        // The check above saw the backing off the text.
+        // The check above saw the backing short of the text.
         QVERIFY(uncovered > 0);
         for (int ms = 0; ms <= 64 && textLevel() < 1.0; ms += 16) {
             static_cast<void>(driver.step(16));
         }
         QCOMPARE(textLevel(), 1.0);
+        QCOMPARE(backingLevel(), 1.0);
     }
     units->setShortDuration(0);
     for (const double at : {0.0, 1.0, 0.0}) {
         QVERIFY(toggle());
         QCOMPARE(reveal(), at);
+        QCOMPARE(backingLevel(), at);
         QCOMPARE(textLevel(), at);
     }
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));

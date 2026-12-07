@@ -1549,7 +1549,8 @@ void AlbumArtSmokeTest::albumArtDetailsLieOverTheArt() {
     QTRY_VERIFY(!column->isVisible());
     QVERIFY(!seam->isVisible());
     QCOMPARE(sceneRectOf(viewport), viewRect);
-    QCOMPARE(paintedArt(), QRectF(QPointF(viewRect.center().x() - art.width() / 2, 0), art.size()));
+    // The art glides back on after the details have faded out.
+    QTRY_COMPARE(paintedArt(), QRectF(QPointF(viewRect.center().x() - art.width() / 2, 0), art.size()));
     QTRY_COMPARE(window->grabWindow().convertToFormat(QImage::Format_RGB32).pixel(
                      int(columnAtTheEdge(false).left() + 40), int(art.bottom() - 10)),
                  QColor(Qt::darkCyan).rgb());
