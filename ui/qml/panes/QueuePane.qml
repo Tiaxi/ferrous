@@ -75,17 +75,25 @@ Rectangle {
     // (handleClearance), so the columns stay put when focus arrives
     // (handleGutter).
     readonly property real standardColumnGap: Math.max(Math.round(16 * root.sizeScale),
-                                                       root.resizeFrameWidth + 2 * root.leastHandleClearance)
+                                                       root.resizeFrameWidth + 2 * root.standardHandleClearance)
 
     // The focus ring's stroke: 1 px, 2 px from a 15 pt font up, as the
     // rows' ring (RowBackground).
     readonly property int ringWidth: Math.max(1, Math.round(root.uiPalette.fontScale))
     // A focused resize handle: its resize mark, the shape of the pointer
     // over a divider, a short bar in the focus ring's colour with a filled
-    // 4 px arrowhead on either side of it across a 1 px gap, "◂|▸", in a
-    // frame of the rows' focus ring, 1 px clear of the mark, both centred
-    // on the divider: 15 × 21 px at the default font with an 11 px mark,
-    // 19 × 27 px at 24 pt, where the ring and the bar are 2 px and 3 px.
+    // arrowhead on either side of it across a 1 px gap, "◂|▸", in a frame
+    // of the rows' focus ring, 1 px clear of the mark, both centred on the
+    // divider. The heads are 4 px at the default font and 5 px from about
+    // 21 pt, so the gaps they need grow no sooner than the font's own
+    // (from 12 pt they made the queue's least width some 14 px wider at
+    // 16 pt, which took it from the sidebar). At 24 pt the ring and the
+    // bar are 2 px and
+    // 3 px: the frame is 15 × 21 px with an 11 px mark at the default font,
+    // and 21 × 29 px with a 15 × 17 px mark at 24 pt (with 4 px heads there,
+    // a 19 × 27 px frame beside 32 px labels was easy to pass over; larger
+    // heads took the room the queue's totals and the narrow queue's Artist
+    // need).
     // Odd sizes, so they centre on the 1 px divider. The frame gives the
     // handle the queue's focus ring, as the rows have it (the mark alone, 11
     // px, was easy to lose at the size of the window after a row's ring;
@@ -93,7 +101,7 @@ Rectangle {
     // read as a focused column label, a 2 px pill around the divider as a
     // "‖" glyph, a solid bar as a table rule, and heads on the bar joined it
     // into a diamond).
-    readonly property int resizeArrowHead: 4
+    readonly property int resizeArrowHead: root.sizeScale >= 1.75 ? 5 : 4
     readonly property int resizeArrowHeadHeight: 2 * root.resizeArrowHead - 1
     readonly property int resizeBarWidth: 2 * root.ringWidth - 1
     readonly property int resizeMarkWidth: 2 * root.resizeArrowHead + 2 + root.resizeBarWidth
@@ -102,15 +110,16 @@ Rectangle {
     // About 1.4 times as tall as it is wide, and odd.
     readonly property int resizeFrameHeight: 2 * Math.floor(0.7 * root.resizeFrameWidth) + 1
     // The gap the frame needs: the frame and handleClearance either side of
-    // it. That is 2 px, and with a larger font as much more as the gap
-    // already has room for, up to twice as much at 24 pt, 4 px (2 px left
-    // the 24 pt frame touching the column's label): the columns keep their
-    // widths, and the window its minimum. The compact columns, whose gaps
-    // are the gutter, keep 2 px, and their room for Artist.
+    // it, 4 px at the default font, growing with it to half as much again
+    // at 24 pt, 6 px, so the frame stands apart from the column's label
+    // (2 px, and 4 px at 24 pt, left it crowding the label's first letter).
+    // The compact
+    // columns, whose gaps are the gutter, keep 2 px, and their room for
+    // Artist.
     readonly property int leastHandleClearance: 2
+    readonly property int standardHandleClearance: Math.max(4, Math.round(2 + 2 * Math.min(root.sizeScale, 2)))
     readonly property int handleClearance: root.compactColumns ? root.leastHandleClearance
-        : Math.max(root.leastHandleClearance, Math.min(Math.round(2 * root.sizeScale),
-              Math.floor((root.standardColumnGap - root.resizeFrameWidth) / 2)))
+                                                               : root.standardHandleClearance
     readonly property int handleGutter: root.resizeFrameWidth + 2 * root.handleClearance
     // The state glyph's and the number's columns, which the header and the
     // rows share.
@@ -276,13 +285,14 @@ Rectangle {
     // one, without Artist and Album, showed both). Where the title column,
     // with the columns at their default widths, is narrower than the
     // summary, it takes the difference: first from the gaps where they are
-    // wider than 20 px, or the handles' gutter, between columns and 18 px
-    // before the title, evenly;
-    // then from Album's default width, down to ten characters (Length is
+    // wider than 20 px, or than leaves the handles' frames 4 px clear
+    // (summaryGapCap), between columns and 18 px before the title, evenly;
+    // then from Album's default width, down to nine characters (Length is
     // at its least width already, and Artist keeps its sixteen: Album is
     // the column that drops first). Down to sixteen, Album had nothing to
     // give at 24 pt in the default window, under them already, and the
-    // totals lost their duration.
+    // totals lost their duration; down to ten, they lost it again once the
+    // handles' frames and the gap after "Queue" grew with the font.
     // A width the user gives a column replaces its default and is left out
     // of the claims, so they stay put while a column is dragged and once its
     // width is kept (counted, the gaps changed after the drag ended). Where
@@ -311,7 +321,12 @@ Rectangle {
     }
     readonly property real summaryShortfall: Math.max(0, root.summaryWidth - root.unclaimedTitleColumnWidth)
     // No narrower than the handles' focus marks need.
-    readonly property real summaryGapCap: Math.max(20, root.handleGutter)
+    // The gaps give no more than leaves the handles' frames 4 px clear of
+    // the labels (or the compact columns' 2 px), as before the frames grew
+    // with the font: at 24 pt the default window keeps the totals whole
+    // that way, and wider windows keep the full clearance.
+    readonly property real summaryGapCap: Math.max(20, root.resizeFrameWidth
+        + 2 * Math.min(4, root.handleClearance))
     readonly property real summaryTitleGapCap: 18
     readonly property real columnGapSlack: Math.max(0, root.unclaimedColumnGap - root.summaryGapCap)
     readonly property real titleGapSlack: Math.max(0, root.unclaimedTitleGap - root.summaryTitleGapCap)
@@ -325,7 +340,7 @@ Rectangle {
     readonly property real albumClaim: !root.albumColumnVisible ? 0
         : Math.min(root.shortfallAfterGaps,
                    Math.max(0, root.sharedAlbumColumnWidth - root.leastClaimedAlbumColumnWidth))
-    readonly property real leastClaimedAlbumColumnWidth: Math.ceil(columnFontMetrics.averageCharacterWidth * 10)
+    readonly property real leastClaimedAlbumColumnWidth: Math.ceil(columnFontMetrics.averageCharacterWidth * 9)
 
     TextMetrics {
         id: summaryTitleMetrics
