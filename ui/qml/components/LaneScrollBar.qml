@@ -14,6 +14,10 @@ ScrollBar {
 
     required property var uiPalette
     readonly property real lane: Kirigami.Units.largeSpacing
+    // Room added to the lane on its outer side, which keeps the thumb that
+    // much further from it: a lane beside a pane divider keeps the resting
+    // thumb 4 px off it, where 2 px read as a doubled rule.
+    property real outerGap: 0
     readonly property bool engaged: root.hovered || root.pressed
 
     policy: ScrollBar.AsNeeded
@@ -21,19 +25,19 @@ ScrollBar {
     // stays shown rather than fading out, so the lane is never a surprise.
     visible: root.size < 1.0 && root.policy !== ScrollBar.AlwaysOff
     interactive: true
-    implicitWidth: root.lane
+    implicitWidth: root.lane + root.outerGap
     padding: 0
     minimumSize: Math.min(1, Kirigami.Units.gridUnit * 2 / Math.max(1, root.height))
 
     background: Item {}
 
     contentItem: Item {
-        implicitWidth: root.lane
+        implicitWidth: root.lane + root.outerGap
 
         Rectangle {
             objectName: "laneScrollBarThumb"
             anchors.right: parent.right
-            anchors.rightMargin: root.engaged ? 1 : 2
+            anchors.rightMargin: (root.engaged ? 1 : 2) + root.outerGap
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             width: root.engaged ? root.lane - 2 : root.lane / 2

@@ -391,14 +391,19 @@ Rectangle {
                     id: libraryScrollBar
                     objectName: "libraryScrollBar"
                     uiPalette: root.uiPalette
+                    // Beside the divider to the queue: the thumb at rest
+                    // 4 px off it, so the two don't read as a doubled rule.
+                    outerGap: 2
                 }
                 // Where the rows' states end on the right while the
                 // scrollbar shows: its lane and 2 px more, so the focus
                 // ring, which the tint ends with, keeps 3 px clear of the
                 // thumb at its widest, as the queue's does (at the lane,
                 // 1 px off it, the two read as touching). Without it, at
-                // the pane's edge.
-                readonly property real rowStatesEnd: libraryScrollBar.visible ? libraryScrollBar.lane + 2 : 0
+                // the pane's edge. The lane's room for the thumb's gap from
+                // the divider (outerGap) comes on top.
+                readonly property real rowStatesEnd: libraryScrollBar.visible
+                    ? libraryScrollBar.lane + libraryScrollBar.outerGap + 2 : 0
                 // The row under the pointer, if any: while it shows why it
                 // is unreadable, the keyboard's row does not, so the list
                 // gives one reason at a time.

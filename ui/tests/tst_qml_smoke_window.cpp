@@ -2210,6 +2210,7 @@ void WindowSmokeTest::anEmptyQueuesHeaderIsQueueAlone() {
              qPrintable(header->property("totals").toString()));
     QCOMPARE(sceneRectOf(header->findChild<QQuickItem *>(QStringLiteral("regionHeaderTitle"))), titleBefore);
     QList<QRectF> shownPlaces;
+    int tabStops = 0;
     for (const QByteArray &column : {QByteArray("artist"), QByteArray("album"), QByteArray("length")}) {
         QQuickItem *label = ui.item(("queueHeader_" + column).constData());
         QQuickItem *handle = ui.item(("queueColumnHandle_" + column).constData());
@@ -2220,11 +2221,14 @@ void WindowSmokeTest::anEmptyQueuesHeaderIsQueueAlone() {
             continue;
         }
         QVERIFY2(label->isVisible() && label->opacity() == 1.0, column.constData());
-        QVERIFY2(handle->activeFocusOnTab(), column.constData());
+        // Shown; the first shown is the handles' one Tab stop.
+        QVERIFY2(handle->isVisible() && handle->isEnabled(), column.constData());
+        tabStops += handle->activeFocusOnTab() ? 1 : 0;
         QVERIFY2(handle->findChild<QQuickItem *>(QStringLiteral("queueColumnHandleRest"))->isVisible(),
                  column.constData());
     }
     QCOMPARE(shownPlaces, labelPlaces);
+    QCOMPARE(tabStops, 1);
 }
 
 // A backend that could not start fails before the window is made: the

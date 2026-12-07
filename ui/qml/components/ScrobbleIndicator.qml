@@ -19,12 +19,14 @@ import "../logic/KeyUtils.js" as KeyUtils
 // 16 px with their straight edges on whole pixels and their corners as
 // arcs, all 16 px.
 // The bar is beside the glyph, 6 px before it and centred on its ink: a
-// trough 28 by 5 px at the default font, with round ends, longer and
-// thicker with a larger one (16 px long under the glyph, it read as an
-// underline, part of the glyph, and its share was hard to make out at 1x).
+// trough 28 by 6 px at the default font, with round ends, longer and
+// thicker with a larger one, and as thick as the scan bar at any font (16
+// px long under the glyph, it read as an underline, part of the glyph, and
+// its share was hard to make out at 1x; 5 px thick, 1 px under the scan
+// bar, its share was slower to pick out than the scan's).
 // The trough is the scan's: a 1 px frame at 3:1 on the status bar with the
 // view inside it, and inset in the frame the listening done towards the
-// scrobble, 3 px thick, in the status bar's progress fill, the glyph's own
+// scrobble, 4 px thick, in the status bar's progress fill, the glyph's own
 // ink, so that the whole and the share done both read at 1x, and the bar
 // is never louder than its glyph (in a fill brighter than the glyph's
 // letters, being sent was the slot's loudest mark; on a solid trough
@@ -157,14 +159,15 @@ AbstractButton {
     // 12, centred in it.
     readonly property int inkTop: Math.round(root.glyphSize * 3 / 16)
     readonly property int inkBottom: Math.round(root.glyphSize * 13 / 16)
-    // The bar's trough beside it: 28 by 5 px at the default font, longer
+    // The bar's trough beside it: 28 by 6 px at the default font, longer
     // and thicker with a larger one, 6 px before the glyph's box. Its frame
     // is 1 px, 2 px from 32 px glyphs; the bar fills what is inside it,
-    // 26 by 3 px.
+    // 26 by 4 px. As thick as the status bar's scan bar, a fifth of the
+    // glyph and at least 4 px inside the frame, 12 px in all at 24 pt.
     readonly property int troughWidth: root.uiPalette.scaledSize(28)
     readonly property int troughFrame: Math.max(1, Math.floor(root.glyphSize / 16))
     readonly property int barWidth: root.troughWidth - 2 * root.troughFrame
-    readonly property int barHeight: Math.max(3, Math.round(root.glyphSize * 3 / 16))
+    readonly property int barHeight: Math.max(4, Math.round(root.glyphSize / 5))
     readonly property int troughHeight: root.barHeight + 2 * root.troughFrame
     readonly property int barGap: root.uiPalette.scaledSize(6)
     // The trough's top, from the glyph's: centred on its ink, on a whole

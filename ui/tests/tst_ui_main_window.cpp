@@ -1395,7 +1395,9 @@ private slots:
     void emptyQueueHintWrapsCleanly_data();
     void emptyQueueHintWrapsCleanly();
     void nothingSaysFirstRunBeforeTheLibraryLoads();
-    void tabGoesThroughTheQueueRowsBeforeItsHeadersHandles();
+    void queueHeaderHandlesAreOneTabStopBeforeTheRows();
+    void tabIntoTheQueueSelectsNothing_data();
+    void tabIntoTheQueueSelectsNothing();
     void queueHeaderKeepsItsWholeSummary_data();
     void queueHeaderKeepsItsWholeSummary();
     void focusedColumnHandleShowsAResizeMarkAndSaysItsKeys_data();
@@ -2810,9 +2812,11 @@ void UiMainWindowTest::transportRowSitsBalancedInItsBand() {
     QVERIFY2(above <= 1.5 * below, qPrintable(proportions));
 
     // The seek bar's focus ring is 2 px clear of the bar, whose playhead
-    // spans its height, and at least 3 px clear of the seam and of the menu
-    // bar (5 px out, with 5 px under it, it made the row 82 px at 24 pt,
-    // 6 px past the buttons').
+    // spans its height, and as clear of the seam and of the menu bar as the
+    // buttons' rings, 3 px out from them (5 px out, with 5 px under it, it
+    // made the row 82 px at 24 pt, 6 px past the buttons'; at 24 pt it then
+    // came 3 px under the menu bar, 2 px nearer its titles than the
+    // buttons' rings).
     QObject *bridge = bridgeOf(window);
     QVERIFY(bridge != nullptr);
     bridge->setProperty("durationText", QStringLiteral("03:49"));
@@ -2834,6 +2838,13 @@ void UiMainWindowTest::transportRowSitsBalancedInItsBand() {
     const QString clearance = QStringLiteral("the ring %1 in the band %2").arg(describeRect(ring), describeRect(band));
     QVERIFY2(sceneRect(seam).top() - ring.bottom() >= 3 - 0.5, qPrintable(clearance));
     QVERIFY2(ring.top() - band.top() >= 3 - 0.5, qPrintable(clearance));
+    QQuickItem *playPause = named(window, "transportButton_playPause");
+    QVERIFY(playPause != nullptr);
+    const qreal buttonRingClearance = sceneRect(playPause).top() - 3 - band.top();
+    QVERIFY2(ring.top() - band.top() >= buttonRingClearance - 0.5,
+             qPrintable(clearance + QStringLiteral(", the buttons' rings %1 px under the menu bar")
+                                        .arg(buttonRingClearance)));
+    QVERIFY2(sceneRect(seam).top() - ring.bottom() >= buttonRingClearance - 0.5, qPrintable(clearance));
 }
 
 void UiMainWindowTest::sidebarWidthFollowsTheWindowAndTheFont_data() {
@@ -3596,9 +3607,11 @@ void UiMainWindowTest::nowPlayingNarrowBlockIsOneHeightForEveryTrack_data() {
     QTest::newRow("beside, 12 pt, 1000x720") << 12.0 << 1000 << 720 << QStringLiteral("beside");
     QTest::newRow("beside, 14 pt, 1000x720") << 14.0 << 1000 << 720 << QStringLiteral("beside");
     // In a 270 px sidebar, too narrow for the title beside the header's
-    // cover.
+    // cover. At 16 pt, too, in the 267 px the queue's least width leaves,
+    // its gaps holding the column handles' focus frame 4 px clear of the
+    // labels.
     QTest::newRow("stacked, 18 pt, 1000x720") << 18.0 << 1000 << 720 << QStringLiteral("stacked");
-    QTest::newRow("header, 16 pt, 1000x720") << 16.0 << 1000 << 720 << QStringLiteral("header");
+    QTest::newRow("stacked, 16 pt, 1000x720") << 16.0 << 1000 << 720 << QStringLiteral("stacked");
     QTest::newRow("header, 24 pt, 1000x720") << 24.0 << 1000 << 720 << QStringLiteral("header");
     QTest::newRow("compact, default font, 1600x700") << 10.0 << 1600 << 700 << QStringLiteral("compact");
     QTest::newRow("header, 24 pt, 1600x1000") << 24.0 << 1600 << 1000 << QStringLiteral("header");
@@ -6441,7 +6454,8 @@ void UiMainWindowTest::queueHeaderKeepsItsWholeSummary() {
     const qreal columnGap = queuePane->property("columnGap").toReal();
     const qreal titleGap = queuePane->property("titleGap").toReal();
     if (points <= 10.0) {
-        QCOMPARE(columnGap, 19.0);
+        // The handle's 15 px frame and 4 px either side of it.
+        QCOMPARE(columnGap, 23.0);
         QCOMPARE(titleGap, 12.0);
         QVERIFY(album->isVisible() == (width > 1000));
     } else {
@@ -7307,7 +7321,8 @@ void UiMainWindowTest::collapsedArtistMarkFollowsTheBackendsGroupingNotItsPath()
 // pane's divider. As drawn, on the row's middle: the ring's right side just
 // inside where the states end; past it, the view or the thumb, never the
 // ring or the tint.
-QString focusRingProblem(QQuickWindow *window, QQuickItem *view, int index, bool scrolls, qreal clearance = 0) {
+QString focusRingProblem(QQuickWindow *window, QQuickItem *view, int index, bool scrolls, qreal clearance = 0,
+                         qreal laneWidth = 8.0) {
     QQuickItem *row = viewRowAt(view, index);
     QQuickItem *tint = row != nullptr ? itemNamed(row, QStringLiteral("rowBackgroundTint")) : nullptr;
     if (!shown(tint) || QQmlProperty(tint, QStringLiteral("border.width")).read().toReal() != 1.0
@@ -7315,7 +7330,7 @@ QString focusRingProblem(QQuickWindow *window, QQuickItem *view, int index, bool
         return QStringLiteral("no ringed, selected row %1").arg(index);
     }
     const qreal edge = sceneRect(view).right();
-    const qreal lane = scrolls ? 8.0 : 0.0;
+    const qreal lane = scrolls ? laneWidth : 0.0;
     const qreal end = scrolls ? lane + clearance : 1.0;
     if (sceneRect(tint).right() != edge - end) {
         return QStringLiteral("the ring to %1, the edge %2").arg(sceneRect(tint).right()).arg(edge);
@@ -7349,7 +7364,8 @@ QString focusRingProblem(QQuickWindow *window, QQuickItem *view, int index, bool
 // scrollbar's lane while it shows, as the queue's do, so the ring keeps 3 px
 // clear of the thumb even at its widest, under the pointer (at the lane it
 // was 1 px off it, and the two read as touching); without a scrollbar they
-// reach the edge, the ring 1 px short of it.
+// reach the edge, the ring 1 px short of it. The thumb keeps 4 px off the
+// divider to the queue at rest, and the lane 2 px more room for it.
 void UiMainWindowTest::libraryFocusRingStopsAtTheScrollBarLane() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
@@ -7369,16 +7385,21 @@ void UiMainWindowTest::libraryFocusRingStopsAtTheScrollBarLane() {
         QTRY_COMPARE(scrollBar->isVisible(), longTree);
         tabInto(window, view);
         QVERIFY(QMetaObject::invokeMethod(controller, "selectIndex", Q_ARG(QVariant, 0)));
-        QTRY_VERIFY2(focusRingProblem(window, view, 0, longTree, 2).isEmpty(),
-                     qPrintable(focusRingProblem(window, view, 0, longTree, 2)));
+        // The library's lane has 2 px more room beside the divider.
+        QTRY_VERIFY2(focusRingProblem(window, view, 0, longTree, 2, 10).isEmpty(),
+                     qPrintable(focusRingProblem(window, view, 0, longTree, 2, 10)));
         if (longTree) {
             QQuickItem *tint = itemNamed(viewRowAt(view, 0), QStringLiteral("rowBackgroundTint"));
             QQuickItem *thumb = itemNamed(scrollBar, QStringLiteral("laneScrollBarThumb"));
             QVERIFY(tint != nullptr && thumb != nullptr);
             QCOMPARE(sceneRect(thumb).left() - sceneRect(tint).right(), 4.0);
+            // The resting thumb keeps 4 px off the divider to the queue, at
+            // the pane's edge (2 px read as a doubled rule).
+            QCOMPARE(sceneRect(view).right() - sceneRect(thumb).right(), 4.0);
             QTest::mouseMove(window, sceneRect(scrollBar).center().toPoint());
             QTRY_VERIFY(scrollBar->property("engaged").toBool());
             QTRY_COMPARE(sceneRect(thumb).left() - sceneRect(tint).right(), 3.0);
+            QCOMPARE(sceneRect(view).right() - sceneRect(thumb).right(), 3.0);
             QTest::mouseMove(window, QPoint(2, window->height() - 2));
             QTRY_VERIFY(!scrollBar->property("engaged").toBool());
         }
@@ -7406,7 +7427,7 @@ void UiMainWindowTest::libraryRowsShowHoverSelectionAndTheCurrentRow() {
     QQuickItem *scrollBar = named(window, "libraryScrollBar");
     QVERIFY(scrollBar != nullptr);
     QVERIFY(!scrollBar->isVisible());
-    QCOMPARE(scrollBar->width(), 8.0);
+    QCOMPARE(scrollBar->width(), 10.0);
 
     // At rest: neither tint.
     QVERIFY(!tint->isVisible());
@@ -7711,7 +7732,9 @@ void UiMainWindowTest::rowStatesShareOneRightEdge() {
     QTRY_VERIFY(hover->isVisible() && hover->opacity() == 1.0);
 
     const qreal edge = sceneRect(view).right();
-    const qreal end = edge - (scrolls ? 8.0 + 2.0 : 0.0);
+    // The library's lane stands 2 px off the divider to the queue.
+    const qreal lane = queue ? 8.0 : 8.0 + 2.0;
+    const qreal end = edge - (scrolls ? lane + 2.0 : 0.0);
     QCOMPARE(sceneRect(hover).right(), end);
     for (const int index : std::as_const(selected)) {
         // The ringed row's 1 px in from the edge with no scrollbar, apart
@@ -10289,6 +10312,15 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QCOMPARE(queueEmptyExplanation->property("font").value<QFont>().pointSizeF(),
              explanation->property("font").value<QFont>().pointSizeF());
     QVERIFY(sceneRect(queueEmptyExplanation).top() >= sceneRect(queueEmpty).bottom());
+    // The first run's mark over the title, at the first run's gap, so the
+    // two empty states are one family.
+    QQuickItem *queueEmptyIcon = named(window, "queueEmptyIcon");
+    QVERIFY(shown(queueEmptyIcon));
+    QCOMPARE(queueEmptyIcon->size(), icon->size());
+    QCOMPARE(queueEmptyIcon->property("source").toUrl(), icon->property("source").toUrl());
+    QTRY_VERIFY(queueEmptyIcon->property("valid").toBool());
+    QCOMPARE(sceneRect(queueEmpty).top() - sceneRect(queueEmptyIcon).bottom(),
+             sceneRect(title).top() - sceneRect(icon).bottom());
     QVERIFY(std::abs(sceneRect(queueEmptyMessage).center().x() - sceneRect(queue).center().x()) <= 1);
     QVERIFY(std::abs(sceneRect(queueEmptyMessage).center().y() - sceneRect(queue).center().y()) <= 1);
     // Each sentence on one line in a window of the default size.
@@ -10311,9 +10343,11 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     for (const char *column : {"artist", "album", "length"}) {
         QQuickItem *label = named(window, QStringLiteral("queueHeader_") + QLatin1String(column));
         QTRY_VERIFY2(label->opacity() == 1.0 && shown(label), column);
-        QVERIFY2(named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column))->activeFocusOnTab(),
+        QVERIFY2(named(window, QStringLiteral("queueColumnHandle_") + QLatin1String(column))->isVisible(),
                  column);
     }
+    // The handles' one Tab stop, the first.
+    QVERIFY(named(window, "queueColumnHandle_artist")->activeFocusOnTab());
     for (const char *column : {"indicator", "order", "title", "artist", "album", "length"}) {
         QVERIFY2(!evaluateOn(named(window, QStringLiteral("queueHeader_") + QLatin1String(column)),
                              QStringLiteral("Accessible.ignored")).toBool(), column);
@@ -10345,12 +10379,14 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QCOMPARE(queuePane->property("resizingColumn").toString(), QString());
 }
 
-// Tab goes from the library straight to the queue's rows, then to the
-// column handles of the queue's header, in the columns' order, and on to
-// the visualization: three handle stops between the library and the rows
-// stood in the way of the window's most frequent move. Shift+Tab goes back
-// the same way.
-void UiMainWindowTest::tabGoesThroughTheQueueRowsBeforeItsHeadersHandles() {
+// The queue header's column handles are one Tab stop, in the header's place,
+// before the rows, as the header is above them: Tab goes from the library to
+// a handle, then to the rows and on to the visualization. Three stops after
+// the rows sent the focus back up to the header and made every lap two stops
+// longer. Up and Down move the focus between the handles, in the columns'
+// order, while Left and Right still resize; the stop is the handle last
+// focused. Shift+Tab goes back the same way.
+void UiMainWindowTest::queueHeaderHandlesAreOneTabStopBeforeTheRows() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
@@ -10363,47 +10399,112 @@ void UiMainWindowTest::tabGoesThroughTheQueueRowsBeforeItsHeadersHandles() {
     QQuickItem *queue = named(window, "playlistView");
     QQuickItem *handles = named(window, "queueColumnHandles");
     QQuickItem *artistHandle = named(window, "queueColumnHandle_artist");
+    QQuickItem *albumHandle = named(window, "queueColumnHandle_album");
     QQuickItem *lengthHandle = named(window, "queueColumnHandle_length");
-    QVERIFY(library && queue && handles && artistHandle && lengthHandle);
+    QVERIFY(library && queue && handles && artistHandle && albumHandle && lengthHandle);
     QTRY_VERIFY(artistHandle->activeFocusOnTab());
+    // One stop: the other handles are out of the Tab chain.
+    QVERIFY(!albumHandle->activeFocusOnTab());
+    QVERIFY(!lengthHandle->activeFocusOnTab());
     const auto focusName = [window]() {
         return window->activeFocusItem() != nullptr ? window->activeFocusItem()->objectName() : QStringLiteral("nothing");
     };
 
     library->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(library->hasActiveFocus());
-    // The rows first,
+    // The header first,
     QTest::keyClick(window, Qt::Key_Tab);
-    QTRY_VERIFY2(queue->hasActiveFocus(), qPrintable(QStringLiteral("Tab went to %1").arg(focusName())));
-    // then the handles, in the columns' order, which Left and Right still move,
-    for (const char *column : {"queueColumnHandle_artist", "queueColumnHandle_album", "queueColumnHandle_length"}) {
-        QTest::keyClick(window, Qt::Key_Tab);
-        QTRY_VERIFY2(named(window, column)->hasActiveFocus(),
-                     qPrintable(QStringLiteral("%1: Tab went to %2").arg(QLatin1String(column), focusName())));
+    QTRY_VERIFY2(artistHandle->hasActiveFocus(), qPrintable(QStringLiteral("Tab went to %1").arg(focusName())));
+    // where Down and Up go from handle to handle, and stop at the ends,
+    QTest::keyClick(window, Qt::Key_Up);
+    QVERIFY2(artistHandle->hasActiveFocus(), qPrintable(focusName()));
+    for (QQuickItem *handle : {albumHandle, lengthHandle, lengthHandle}) {
+        QTest::keyClick(window, Qt::Key_Down);
+        QTRY_VERIFY2(handle->hasActiveFocus(), qPrintable(QStringLiteral("Down went to %1").arg(focusName())));
     }
+    // Left and Right still resize the focused one,
     const qreal lengthWidth = named(window, "queueHeader_length")->width();
     QTest::keyClick(window, Qt::Key_Left);
     QTRY_VERIFY(named(window, "queueHeader_length")->width() > lengthWidth);
     QTest::keyClick(window, Qt::Key_Home);
     QTRY_COMPARE(named(window, "queueHeader_length")->width(), lengthWidth);
+    QTest::keyClick(window, Qt::Key_Up);
+    QTRY_VERIFY2(albumHandle->hasActiveFocus(), qPrintable(QStringLiteral("Up went to %1").arg(focusName())));
+    // which is now the stop,
+    QVERIFY(albumHandle->activeFocusOnTab());
+    QVERIFY(!artistHandle->activeFocusOnTab() && !lengthHandle->activeFocusOnTab());
+    // then the rows,
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY2(queue->hasActiveFocus(), qPrintable(QStringLiteral("Tab went to %1").arg(focusName())));
     // and on to the visualization, past the queue.
     QTest::keyClick(window, Qt::Key_Tab);
-    QTRY_VERIFY2(!queue->hasActiveFocus() && !handles->isAncestorOf(window->activeFocusItem())
-                     && !library->hasActiveFocus(),
+    QQuickItem *visualization = named(window, "visualizationModeSwitch");
+    QVERIFY(visualization != nullptr);
+    QTRY_VERIFY2(visualization->isAncestorOf(window->activeFocusItem()),
                  qPrintable(QStringLiteral("Tab went to %1").arg(focusName())));
     QQuickItem *afterQueue = window->activeFocusItem();
-    // Shift+Tab goes back from there to the last handle, from the first
-    // handle to the rows, and from the rows to the library.
+    // Shift+Tab goes back from there to the rows, then to the handle last
+    // focused, and on to the library.
     QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
-    QTRY_VERIFY2(lengthHandle->hasActiveFocus(),
+    QTRY_VERIFY2(queue->hasActiveFocus(),
                  qPrintable(QStringLiteral("Shift+Tab from %1 went to %2")
                                 .arg(afterQueue != nullptr ? afterQueue->objectName() : QString(), focusName())));
-    artistHandle->forceActiveFocus(Qt::TabFocusReason);
-    QTRY_VERIFY(artistHandle->hasActiveFocus());
     QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
-    QTRY_VERIFY2(queue->hasActiveFocus(), qPrintable(QStringLiteral("Shift+Tab went to %1").arg(focusName())));
+    QTRY_VERIFY2(albumHandle->hasActiveFocus(), qPrintable(QStringLiteral("Shift+Tab went to %1").arg(focusName())));
     QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
     QTRY_VERIFY2(library->hasActiveFocus(), qPrintable(QStringLiteral("Shift+Tab went to %1").arg(focusName())));
+
+    // A narrower window drops Album: the stop falls back to the first
+    // handle shown.
+    window->resize(1000, window->height());
+    QTRY_VERIFY(!named(window, "queueHeader_album")->isVisible());
+    QTRY_VERIFY(artistHandle->activeFocusOnTab());
+    QVERIFY(!albumHandle->activeFocusOnTab() && !lengthHandle->activeFocusOnTab());
+}
+
+void UiMainWindowTest::tabIntoTheQueueSelectsNothing_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::newRow("10 pt") << 10.0;
+    QTest::newRow("24 pt") << 24.0;
+}
+
+// The keyboard coming into the queue, with nothing selected, puts its
+// current row, which a screen reader reads, on the playing track and
+// selects nothing, at any font (a 24 pt capture walk reported the row
+// selected, from a selection an earlier state had left).
+void UiMainWindowTest::tabIntoTheQueueSelectsNothing() {
+    QFETCH(qreal, pointSize);
+    const ScopedApplicationFont font(pointSize);
+    MainWindowFixture fixture(sized());
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    bridge->setProperty("libraryRoots", QStringList{QStringLiteral("/music")});
+    showTree(fixture.libraryModel, kAllExpanded);
+    setQueue(bridge, sampleQueueRows(3));
+    bridge->setProperty("playingQueueIndex", 1);
+    bridge->setProperty("playbackState", QStringLiteral("Paused"));
+    QTRY_VERIFY(libraryRow(window, QStringLiteral("track")) != nullptr);
+    QQuickItem *library = named(window, "libraryView");
+    QQuickItem *queue = named(window, "playlistView");
+    QObject *controller = window->findChild<QObject *>(QStringLiteral("queueController"));
+    QVERIFY(library && queue && controller);
+    const auto selected = [controller]() {
+        const QVariant indices = controller->property("selectedIndices");
+        return indices.isValid() ? indices.toList().size() : -1;
+    };
+    QCOMPARE(selected(), 0);
+    library->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(library->hasActiveFocus());
+    // The header's handles, then the rows.
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(queue->hasActiveFocus());
+    QTRY_COMPARE(queue->property("currentIndex").toInt(), 1);
+    QCOMPARE(selected(), 0);
+    QQuickItem *row = viewRowAt(queue, 1);
+    QVERIFY(row != nullptr);
+    QVERIFY(!row->property("rowSelected").toBool());
 }
 
 void UiMainWindowTest::columnHandlesShowAQuietMarkAtRest_data() {
@@ -10523,18 +10624,19 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys_data() 
 
 // A focused column handle shows a resize mark on its divider, the shape of
 // the pointer over it: a short bar in the app's focus ring colour with a
-// filled 4 px arrowhead on either side across a 1 px gap, "◂|▸", 11 px wide
-// at 10 pt and 13 px at 24 pt, in a frame of the rows' focus ring, 1 px
-// clear of it, 15 × 21 px at 10 pt and 19 × 27 px at 24 pt, both centred on
-// the divider and on the header's line (the mark alone was easy to lose at
-// the size of the window; a ring around the whole header cell with 2 px
-// arrowheads read as a focused column label; a 2 px ring around the divider
-// read as a "‖" glyph, a solid bar as a table rule, and heads on the bar as
-// a diamond). The gap before each column holds the frame clear of the
-// labels on either side, 2 px at 10 pt and 4 px at 24 pt (2 px left the
-// 24 pt frame touching the label; the compact columns keep 2 px), so
-// nothing in the header moves when it shows, at either font and in the
-// compact columns too. Its tooltip says what it is
+// filled arrowhead on either side across a 1 px gap, "◂|▸", in a frame of
+// the rows' focus ring, 1 px clear of it, both centred on the divider and on
+// the header's line. The heads grow with the font: 4 px at 10 pt, an 11 px
+// mark in a 15 × 21 px frame, and 5 px at 24 pt, a 15 × 17 px mark in a
+// 21 × 29 px frame (with 4 px heads, the 19 × 27 px frame was easy to pass
+// over beside 32 px labels). The mark alone was easy to lose at the size of
+// the window; a ring around the whole header cell with 2 px arrowheads read
+// as a focused column label; a 2 px ring around the divider read as a "‖"
+// glyph, a solid bar as a table rule, and heads on the bar as a diamond. The
+// gap before each column holds the frame clear of the labels on either
+// side, at least 4 px (2 px crowded the label's first letter; the compact
+// columns keep 2 px), so nothing in the header moves when it shows, at
+// either font and in the compact columns too. Its tooltip says what it is
 // and its keys. The pointer's hover is the divider alone, in the tertiary
 // text colour, which reads on the header (the seam colour, 1.5:1, barely
 // showed).
@@ -10552,19 +10654,23 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
     QQuickItem *header = named(window, "queueHeader");
     QVERIFY(header);
     const bool large = pointSize >= 24.0;
-    const qreal head = 4.0;
+    const qreal head = large ? 5.0 : 4.0;
     const qreal ring = large ? 2.0 : 1.0;
     const qreal barWidth = large ? 3.0 : 1.0;
     const qreal markWidth = 2 * head + 2 + barWidth;
-    const QSizeF frameSize = large ? QSizeF(19, 27) : QSizeF(15, 21);
+    const QSizeF frameSize = large ? QSizeF(21, 29) : QSizeF(15, 21);
     QQuickItem *queuePane = named(window, "mainQueuePane");
     QVERIFY(queuePane);
     QCOMPARE(queuePane->property("compactColumns").toBool(), windowWidth == 1100);
-    // The compact columns, whose gaps are the frame's gutter, keep 2 px.
-    const qreal clearance = large && windowWidth != 1100 ? 4.0 : 2.0;
+    // The clearance the gaps hold: 4 px at 10 pt, 6 px at 24 pt; the compact
+    // columns, whose gaps are the frame's gutter, keep 2 px. Where the
+    // queue's totals need the room, as at 24 pt in the default window, the
+    // gaps give it down to 4 px.
+    const bool compact = windowWidth == 1100;
+    QCOMPARE(queuePane->property("handleClearance").toReal(), compact ? 2.0 : (large ? 6.0 : 4.0));
+    const qreal clearance = compact ? 2.0 : 4.0;
     const qreal columnGap = queuePane->property("columnGap").toReal();
     QCOMPARE(markWidth + 2 * (1 + ring), frameSize.width());
-    QCOMPARE(queuePane->property("handleClearance").toReal(), clearance);
     QVERIFY2(columnGap >= frameSize.width() + 2 * clearance, qPrintable(QString::number(columnGap)));
     const QColor ink(tokenHex(window, "focusRing"));
     const QColor view(tokenHex(window, "view"));
@@ -10589,7 +10695,7 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
             continue;
         }
         ++shownHandles;
-        QTRY_VERIFY(handle->activeFocusOnTab());
+        QTRY_VERIFY(handle->isVisible() && handle->isEnabled());
         QQuickItem *mark = itemNamed(handle, QStringLiteral("queueColumnHandleResizeMark"));
         QQuickItem *bar = itemNamed(handle, QStringLiteral("queueColumnHandleFocus"));
         QQuickItem *line = itemNamed(handle, QStringLiteral("queueColumnHandleLine"));
@@ -10704,7 +10810,8 @@ void UiMainWindowTest::focusedColumnHandleShowsAResizeMarkAndSaysItsKeys() {
     handle->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(frame->isVisible());
     const QString says = evaluateOn(handle, QStringLiteral("ToolTip.text")).toString();
-    QCOMPARE(says, QStringLiteral("Resize the Length column · Left or Right to resize, Home for the default width"));
+    QCOMPARE(says, QStringLiteral("Resize the Length column · Left or Right to resize, Home for the default width, "
+                                   "Up or Down for another column"));
     // After the desktop's tooltip delay, as the other tooltips' on focus.
     QTRY_VERIFY(evaluateOn(handle, QStringLiteral("ToolTip.visible")).toBool());
 
@@ -10766,9 +10873,10 @@ void UiMainWindowTest::queueTotalsStopShortOfTheArtistHandle() {
     QVERIFY(!title->property("truncated").toBool());
     const qreal scale = paletteOf(window)->property("rowHeight").toReal() / 26;
     const qreal stop = std::round(4 * scale);
-    const qreal clearance = std::round(2 * scale);
+    // The gaps give the totals room down to a 4 px clearance.
+    const qreal clearance = 4.0;
     QCOMPARE(queue->property("summaryStop").toReal(), stop);
-    QCOMPARE(queue->property("handleClearance").toReal(), clearance);
+    QCOMPARE(queue->property("handleClearance").toReal(), std::max(4.0, std::round(2 + 2 * std::min(scale, 2.0))));
     handle->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(frame->isVisible());
     const QFontMetricsF metrics(totals->property("font").value<QFont>());
@@ -10777,7 +10885,7 @@ void UiMainWindowTest::queueTotalsStopShortOfTheArtistHandle() {
         .arg(totalsInk).arg(sceneRect(frame).left()).arg(sceneRect(frame).right()).arg(sceneRect(artist).left());
     QVERIFY2(sceneRect(frame).left() - totalsInk >= stop + clearance - 0.5, qPrintable(places));
     QVERIFY2(sceneRect(artist).left() - sceneRect(frame).right() >= clearance - 0.5, qPrintable(places));
-    // The room comes from Album, which keeps ten characters of the rows'
+    // The room comes from Album, which keeps nine characters of the rows'
     // font.
     const qreal leastAlbum = queue->property("leastClaimedAlbumColumnWidth").toReal();
     QVERIFY(leastAlbum > 0);

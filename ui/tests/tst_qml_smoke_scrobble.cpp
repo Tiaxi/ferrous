@@ -305,7 +305,7 @@ void ScrobbleSmokeTest::scrobbleIndicatorShowsEveryState() {
                  names.value(QString::fromLatin1(c.name), c.tooltip));
     }
 
-    // Listening, being sent and scrobbled look apart by shape: a 3 px bar
+    // Listening, being sent and scrobbled look apart by shape: a 4 px bar
     // filling its trough, the trough full, and neither beside the glyph.
     // The bar is the status bar's progress fill, the glyph's own ink, inside
     // its trough's 1 px frame, at least 3:1 on the status bar, with the view
@@ -323,21 +323,21 @@ void ScrobbleSmokeTest::scrobbleIndicatorShowsEveryState() {
     QTRY_VERIFY(bar->isVisible());
     // Half of the 26 px inside its frame.
     const QColor frame = root->property("frameColor").value<QColor>();
-    QCOMPARE(trough->size(), QSizeF(28, 5));
+    QCOMPARE(trough->size(), QSizeF(28, 6));
     QCOMPARE(trough->property("color").value<QColor>(), root->property("viewColor").value<QColor>());
     QCOMPARE(trough->property("color").value<QColor>().alphaF(), 1.0F);
     QCOMPARE(indicator->property("troughFrameColor").value<QColor>(), frame);
     QVERIFY(contrastRatioOf(frame, chrome) >= 3.0);
     QVERIFY(contrastRatioOf(fill, trough->property("color").value<QColor>()) >= 4.5);
     QCOMPARE(fill, secondary);
-    QCOMPARE(bar->height(), 3.0);
+    QCOMPARE(bar->height(), 4.0);
     QCOMPARE(bar->width(), 13.0);
     QCOMPARE(bar->opacity(), 1.0);
     QCOMPARE(bar->property("color").value<QColor>(), fill);
     bridge->setProperty("lastFmScrobbleState", 2);
     QTRY_COMPARE(indicator->property("look").toString(), QStringLiteral("scrobbled"));
     QVERIFY(bar->isVisible() && trough->isVisible());
-    QCOMPARE(bar->height(), 3.0);
+    QCOMPARE(bar->height(), 4.0);
     QCOMPARE(bar->width(), 26.0);
     QCOMPARE(bar->opacity(), 1.0);
     QCOMPARE(bar->property("color").value<QColor>(), fill);
@@ -362,9 +362,9 @@ void ScrobbleSmokeTest::scrobbleIndicatorShowsEveryState() {
         bridge->setProperty("lastFmScrobbleState", 1);
         QTRY_COMPARE(indicator->property("look").toString(), QStringLiteral("listening"));
         QTRY_VERIFY(trough->isVisible());
-        QCOMPARE(trough->size(), QSizeF(28, 5));
+        QCOMPARE(trough->size(), QSizeF(28, 6));
         QVERIFY(bar->isVisible());
-        QCOMPARE(bar->height(), 3.0);
+        QCOMPARE(bar->height(), 4.0);
         QCOMPARE(bar->width(), width);
         QCOMPARE(bar->position(), QPointF(1, 1));
         bridge->setProperty("lastFmScrobbleState", 3);
@@ -374,7 +374,8 @@ void ScrobbleSmokeTest::scrobbleIndicatorShowsEveryState() {
 
 // The glyph's ink, as drawn in device pixels, is centred on its block,
 // the slot, and the slot on the status bar under its seam; the bar beside
-// it is centred on the ink, a trough 28 px long and 5 px thick, 6 px
+// it is centred on the ink, a trough 28 px long and 6 px thick, as the
+// scan bar is (5 px read thinner than it), 6 px
 // before the glyph's box, and 2 px inside the slot's focus ring (16 px
 // under the ink, it read as the glyph's underline). A second into a 2 min scrobble point
 // it is a 3 px mark, not a speck. The ctest runs this at 1x and at 2x.
@@ -437,10 +438,10 @@ void ScrobbleSmokeTest::scrobbleIndicatorGlyphIsCentredOnItsBlock() {
     // And the slot's middle is the status bar's, under its 1 px seam.
     const QRectF bar = QRectF(statusBar->mapToScene(QPointF(0, 1)), QSizeF(statusBar->width(), statusBar->height() - 1));
     QCOMPARE(slotRect.center().y(), bar.center().y());
-    // The bar's trough, its frame: 28 by 5 px, centred on the ink within
+    // The bar's trough, its frame: 28 by 6 px, centred on the ink within
     // half a pixel, 6 px before the glyph's box, and 2 px inside the 2 px
     // focus ring.
-    QVERIFY2(barInk.height() == int(std::round(5 * scale)), qPrintable(where));
+    QVERIFY2(barInk.height() == int(std::round(6 * scale)), qPrintable(where));
     QVERIFY2(barInk.width() == int(std::round(28 * scale)), qPrintable(where));
     QVERIFY2(std::abs(QRectF(barInk).center().y() - QRectF(glyphInk).center().y()) <= 0.5 * scale,
              qPrintable(where));
