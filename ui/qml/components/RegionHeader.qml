@@ -9,11 +9,12 @@ import "../logic/FormatUtils.js" as FormatUtils
 // The header row of a region, such as the library and the queue: its name,
 // its totals ("12 artists · 28 albums · 176 tracks") and a hairline under
 // it. Items declared inside go at its right end, such as column labels.
-// When the row is short of room, the totals give way to compactTotals, when
-// the region has one, such as the library's "176 tracks"; without one they
-// drop whole totals from the end ("12 artists · 28 albums"), never a part of
-// one. They go once even that doesn't fit; the name elides only when it alone
-// doesn't fit.
+// When the row is short of room, or always while compact is set, the totals
+// give way to compactTotals, when the region has one, such as the library's
+// "176 tracks"; without one they drop whole totals from the end
+// ("12 artists · 28 albums"), never a part of one. They go once even that
+// doesn't fit; the name elides only when it alone doesn't fit. The whole
+// totals stay in the header's accessible name.
 Item {
     id: root
 
@@ -22,6 +23,10 @@ Item {
     property string totals: ""
     // What the totals shorten to when they don't fit whole, at any width.
     property string compactTotals: ""
+    // Whether the compact totals show whatever the room, such as where the
+    // whole totals would fit some widths and not others, so the region's
+    // totals read the same in every window.
+    property bool compact: false
     // Where the name starts, such as the queue's title column.
     property real leftInset: Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing
     property real rightInset: 0
@@ -45,7 +50,7 @@ Item {
     // when even that doesn't fit.
     readonly property string shownTotals: {
         const fits = text => Math.ceil(totalsMetrics.advanceWidth(text)) <= root.totalsRoom
-        if (root.compactTotals.length > 0 && root.totals.length > 0 && !fits(root.totals)) {
+        if (root.compactTotals.length > 0 && root.totals.length > 0 && (root.compact || !fits(root.totals))) {
             return fits(root.compactTotals) ? root.compactTotals : ""
         }
         const parts = root.totals.length > 0 ? root.totals.split(FormatUtils.fieldSeparator) : []
