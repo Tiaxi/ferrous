@@ -1416,6 +1416,14 @@ void AlbumArtSmokeTest::albumArtDetailsLieOverTheArt() {
                  qPrintable(where + QStringLiteral(": over the folder's label")));
         QTRY_COMPARE(boxOf(copy).right(), boxOf(folderRow).right());
         QTRY_VERIFY2(boxOf(copy).bottom() <= boxOf(path).top() + 0.01, qPrintable(where + QStringLiteral(": over the path")));
+        // Its keyboard focus ring, 3 px outside it, clear of the path too
+        // (box and ring met the path's first line).
+        QQuickItem *copyRing = itemNamed(copy, QStringLiteral("viewerToolButtonFocusRing"));
+        QVERIFY(copyRing != nullptr);
+        QCOMPARE(boxOf(copyRing).bottom(), boxOf(copy).bottom() + 3);
+        QVERIFY2(boxOf(copyRing).bottom() <= boxOf(path).top() + 0.01,
+                 qPrintable(QStringLiteral("%1: the focus ring to %2, the path from %3")
+                                .arg(where).arg(boxOf(copyRing).bottom()).arg(boxOf(path).top())));
         QTRY_COMPARE(boxOf(path).right(), boxOf(folderRow).right());
     };
     checkCopyOnTheLabelsLine(24, 16, QStringLiteral("in a window"));
@@ -5708,6 +5716,24 @@ void AlbumArtSmokeTest::albumArtDetailsAreOnThePlotStripInEitherTheme() {
     QQuickItem *copyGlyph = itemNamed(copy, QStringLiteral("viewerToolButtonIcon"));
     QVERIFY(copyGlyph != nullptr);
     QVERIFY(contrastOn(colorOf(copyGlyph, "color"), strip) >= 3.0);
+    // At rest, a faint 1 px edge, kin to the plates', so it reads as a
+    // button among the details' text rather than a stray glyph: a step off
+    // the column, well short of the hover's fill.
+    {
+        QQuickItem *restingEdge = itemNamed(copy, QStringLiteral("viewerToolButtonRestingEdge"));
+        QVERIFY(restingEdge != nullptr);
+        QTRY_VERIFY(restingEdge->isVisible());
+        const QImage drawn = window->grabWindow().convertToFormat(QImage::Format_RGB32);
+        const qreal dpr = drawn.devicePixelRatio();
+        const auto drawnAt = [&](QPointF at) {
+            const QPointF scene = copy->mapToScene(at) * dpr;
+            return QColor(drawn.pixel(int(scene.x()), int(scene.y())));
+        };
+        const QColor edge = drawnAt(QPointF(0.5, copy->height() / 2));
+        const QColor inside = drawnAt(QPointF(2.5, 2.5));
+        QVERIFY2(contrastRatio(edge, inside) >= 1.15 && contrastRatio(edge, inside) < 1.4,
+                 qPrintable(QStringLiteral("the edge %1 on %2").arg(edge.name(), inside.name())));
+    }
     window->requestActivate();
     QVERIFY(QTest::qWaitForWindowActive(window));
     copy->forceActiveFocus(Qt::TabFocusReason);
@@ -6498,7 +6524,15 @@ void AlbumArtSmokeTest::albumArtCopyPathIsOnTheFoldersLineUnderClose() {
     QVERIFY2(boxOf(column).contains(boxOf(copy)), qPrintable(describe()));
     QTRY_COMPARE(boxOf(path).width(), boxOf(row).width());
     QVERIFY2(boxOf(path).top() >= boxOf(copy).bottom() - 0.01, qPrintable(describe()));
-    QCOMPARE(boxOf(path).top() - boxOf(label).bottom(), std::round(4 * infoScale));
+    // The path 4 px under its label, a step more over the whole screen, or
+    // as far as clears Copy Path's keyboard focus ring, 3 px outside it
+    // (box and ring met the path's first line).
+    QQuickItem *copyRing = itemNamed(copy, QStringLiteral("viewerToolButtonFocusRing"));
+    QVERIFY(copyRing != nullptr);
+    QCOMPARE(boxOf(copyRing).bottom(), boxOf(copy).bottom() + 3);
+    QVERIFY2(boxOf(path).top() >= boxOf(copyRing).bottom() - 0.01, qPrintable(describe()));
+    QCOMPARE(boxOf(path).top() - boxOf(label).bottom(),
+             std::max(std::round(4 * infoScale), std::ceil(boxOf(copyRing).bottom() - boxOf(label).bottom())));
     QVERIFY(!path->property("elided").toBool());
     // Not among the viewer's controls, its tooltip is where the style puts
     // it, above it (with the default font, where the hover opens it here).

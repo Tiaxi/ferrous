@@ -1355,11 +1355,13 @@ Item {
                             // the whole screen, as the text is (centred on the
                             // label's line, the button set the gap, and over the
                             // whole screen the path stood further from its label
-                            // than in a window); more only where the button would
-                            // reach into the path.
+                            // than in a window); more only where the button, or
+                            // its keyboard focus ring 3 px outside it, would reach
+                            // into the path (its box and ring met the path's
+                            // first line).
                             spacing: Math.max(Math.round(Kirigami.Units.smallSpacing * root.infoScale),
                                 Math.ceil(copyPathButton.y + copyPathButton.implicitHeight
-                                          - folderHead.implicitHeight))
+                                          + copyPathButton.focusRingOutset - folderHead.implicitHeight))
 
                             // The label, and Copy Path on its line, on one axis
                             // with the viewer's Close above, so that the column has
@@ -1420,6 +1422,10 @@ Item {
                                     icon.height: root.detailsIconSize
                                     uiPalette: root.uiPalette
                                     plotColors: root.plot
+                                    // A faint edge at rest, kin to the plates',
+                                    // so it reads as a button among the details'
+                                    // text (bare, it read as a stray glyph).
+                                    restingEdge: true
                                     text: I18n.i18nc("@action:button", "Copy Path")
                                     icon.name: "edit-copy"
                                     Accessible.description: root.folderPath

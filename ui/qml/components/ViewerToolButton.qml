@@ -56,6 +56,13 @@ ToolButton {
     property string toolTipText: root.text
     // One of a choice on a plot, as the mode switch's buttons.
     property bool segment: false
+    // On a plot, a faint 1 px edge at rest, kin to a plate's, for a button
+    // that stands alone among text rather than on a plate or strip, as Copy
+    // Path in the art's details (bare, it read as a stray glyph). The
+    // hover's fill takes its place, as does a press's.
+    property bool restingEdge: false
+    readonly property color restingEdgeColor: root.plotColors
+        ? ColorUtils.withAlpha(root.plotColors.plotPlateEdge, root.plotColors.plotPlateEdge.a * 0.6) : "transparent"
     readonly property bool _plotSegment: root.segment && root.plotColors !== null
     readonly property color baseTextColor: root.plotColors
         ? root.plotColors.plotText : root.uiPalette.text
@@ -171,6 +178,8 @@ ToolButton {
         ? ColorUtils.withAlpha(root.plotColors.plotText, root._darkToggle ? 0.30 : root._checkedRest + 0.14)
         : root.pressedColor
     readonly property bool _checkedPressed: root.down && root._togglesOff
+    // How far outside the button its focus ring reaches.
+    readonly property int focusRingOutset: 3
     readonly property color focusRingColor: root.plotColors
         ? root.plotColors.plotFocusRing : root.uiPalette.focusRing
     // The ViewerControls it is among, whose size it takes, or null: the
@@ -326,6 +335,7 @@ ToolButton {
         // checked toggle's fill takes the checked fill's place, inside its
         // edge.
         Rectangle {
+            id: hoverFill
             objectName: "viewerToolButtonHover"
             anchors.fill: parent
             radius: 3
@@ -342,6 +352,20 @@ ToolButton {
                     easing.type: Easing.OutCubic
                 }
             }
+        }
+
+        // A lone button's resting edge: the plates' edge colour at 60 %,
+        // fading as the hover's fill comes in.
+        Rectangle {
+            objectName: "viewerToolButtonRestingEdge"
+            anchors.fill: parent
+            radius: 3
+            visible: root.restingEdge && root.plotColors !== null && !root.down && !root.checked
+                && opacity > 0
+            opacity: 1 - hoverFill.opacity
+            color: "transparent"
+            border.width: 1
+            border.color: root.restingEdgeColor
         }
 
         // A segment's hover: an outline on the button's bounds and corners,
@@ -402,7 +426,7 @@ ToolButton {
         Rectangle {
             objectName: "viewerToolButtonFocusRing"
             anchors.fill: parent
-            anchors.margins: -3
+            anchors.margins: -root.focusRingOutset
             radius: 6
             visible: root.visualFocus
             color: "transparent"
