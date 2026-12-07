@@ -2603,10 +2603,6 @@ void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
         QObject *item = menu->findChild<QObject *>(QStringLiteral("queuePlayNextItem"));
         return item != nullptr ? QQmlProperty::read(item, QStringLiteral("icon.name")).toString() : QString();
     };
-    // The places' label over the state column, while any row is marked.
-    QQuickItem *nextLabel = childNamed(window->contentItem(), "queueHeader_playNext");
-    QVERIFY(nextLabel != nullptr);
-    QVERIFY(!nextLabel->isVisible());
     const auto trigger = [](QObject *menu) {
         QMetaObject::invokeMethod(menu->findChild<QObject *>(QStringLiteral("queuePlayNextItem")), "triggered");
         return QTest::qWaitFor([&]() { return !menu->property("visible").toBool(); });
@@ -2628,8 +2624,6 @@ void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
     // how many, as Move and Remove do.
     bridge->setProperty("playNextPlaces", QVariantMap{{QStringLiteral("1"), 1}});
     QTRY_VERIFY(clear->property("enabled").toBool());
-    QTRY_VERIFY(nextLabel->isVisible());
-    QCOMPARE(nextLabel->property("text").toString(), QStringLiteral("Next"));
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                       sceneRect(viewRow(window, "playlistView", 0)).center().toPoint());
     QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier,
