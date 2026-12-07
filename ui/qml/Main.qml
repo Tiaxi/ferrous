@@ -741,8 +741,8 @@ ApplicationWindow {
     // three digits. They had 54 px: the number's 26 px, as wide as a row is
     // tall and most of it empty before its right-aligned digits, and the
     // state column's 28 px, where a marked playing row crowded its play
-    // mark against the seam. Three digits, so the column, and "Queue" over
-    // the title after it, stay put as a queue of a hundred tracks or more
+    // mark against the seam. Three digits, so the column, and the title
+    // column after it, stay put as a queue of a hundred tracks or more
     // fills an empty one (sized for two, they moved 3 px on the first Play
     // of a large album); a thousand tracks widen it by a digit.
     readonly property int playlistOrderColumnWidth: Math.ceil(Math.max(

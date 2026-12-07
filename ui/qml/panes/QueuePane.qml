@@ -284,27 +284,38 @@ Rectangle {
         + (root.compactColumns ? root.minimumLengthColumnWidth : root.measuredLengthColumnWidth)
         + root.rightPadding
 
-    // The header's summary, "Queue 50 tracks · 1:05:52", over the title
-    // column: whole where it fits the title column at its least width, as
-    // at the default font. The title has that much in every window that
-    // shows the queue, so the summary reads the same in the wide window and
-    // the narrow one. At a font where it would not fit, the totals are the
-    // track count alone, "50 tracks", in every window, as the library's
-    // header keeps its track count alone at a large font. The columns
-    // give the summary no room: taking it from Album's default width and
-    // the gaps before the columns elided short album names at 24 pt in
-    // the default window while the title had room, and pressed the focused
-    // Artist handle's frame against "Artist"; dropping the length only
-    // where the columns left no room had the same queue's totals read
-    // differently in the wide window and the narrow one. The summary is
-    // measured for no fewer than 100 tracks and no less than an hour, so a
-    // smaller or shorter queue reads as one of that size; only a longer
-    // count or length widens it, and the window's width never does. It
-    // keeps summaryStop clear of the gap after the title column, where the
-    // Artist handle's focus frame shows.
+    // The header's summary, "Queue 50 tracks · 1:05:52", from the panes'
+    // inset, where the library's name starts, to the end of the title
+    // column: whole where it fits that room with the title at its least
+    // width, as at the default font. The title has that much in every
+    // window that shows the queue, so the summary reads the same in the
+    // wide window and the narrow one; the glyph and number columns before
+    // the title count at their narrowest at the font, the compact ones'
+    // where the font can make them compact (summaryLead). At a font where
+    // it would not fit, the totals are the track count alone, "50 tracks",
+    // in every window, as the library's header keeps its track count alone
+    // at a large font. The columns give the summary no room: taking it from
+    // Album's default width and the gaps before the columns elided short
+    // album names at 24 pt in the default window while the title had room,
+    // and pressed the focused Artist handle's frame against "Artist";
+    // dropping the length only where the columns left no room had the same
+    // queue's totals read differently in the wide window and the narrow
+    // one. The summary is measured for no fewer than 100 tracks and no
+    // less than an hour, so a smaller or shorter queue reads as one of that
+    // size; only a longer count or length widens it, and the window's width
+    // never does. It keeps summaryStop clear of the gap after the title
+    // column, where the Artist handle's focus frame shows.
     readonly property real summaryWidth: Math.ceil(summaryTitleMetrics.advanceWidth)
         + queueRegionHeader.totalsGap + Math.ceil(summaryTotalsMetrics.advanceWidth) + root.summaryStop
-    readonly property bool summaryFits: root.summaryWidth <= root.minimumTitleColumnWidth
+    // From the summary's start to the title column, with the columns
+    // before the title at their narrowest at this font: the compact ones,
+    // with a number of two digits, where the font can make them compact.
+    readonly property real summaryLead: Math.max(0, (root.uiPalette.fontScale > 1
+        ? root.compactIndicatorColumnWidth + Math.min(root.compactOrderColumnWidth,
+            Math.ceil(2 * numberDigitMetrics.advanceWidth) + 6) + root.compactGap
+        : root.playlistIndicatorColumnWidth + root.playlistOrderColumnWidth + root.standardTitleGap)
+        - queueRegionHeader.leftInset)
+    readonly property bool summaryFits: root.summaryWidth <= root.summaryLead + root.minimumTitleColumnWidth
     // Between the summary's room and the handle's gutter: 4 px at the
     // default font, 8 px at 24 pt, so the totals end well before the
     // focused handle's frame, which sits nearer the label it resizes (at
@@ -638,7 +649,8 @@ Rectangle {
         ? root.queueTotalsText(root.uiBridge.queueLength, root.uiBridge.queueDurationText || "0:00")
         : ""
     // The track count alone, which the header shows where the whole
-    // summary would not fit the title column (summaryFits).
+    // summary would not fit from the panes' inset to the end of the title
+    // column (summaryFits).
     readonly property string compactTotalsText: root.uiBridge.queueLength > 0
         ? root.queueCountText(root.uiBridge.queueLength) : ""
     readonly property string regionTitle: I18n.i18nc("@title queue region", "Queue")
@@ -726,10 +738,10 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        // The region header: "Queue" and its totals where the Title label
-        // would be, then the labels of Artist, Album and Length, with their
-        // resize handles between the columns. The glyph and number columns
-        // have no label.
+        // The region header: "Queue" and its totals at the panes' inset,
+        // where "Library" starts in the sidebar, then the labels of Artist,
+        // Album and Length, with their resize handles between the columns.
+        // The glyph and number columns have no label.
         Item {
             id: queueHeader
             objectName: "queueHeader"
@@ -741,11 +753,9 @@ Rectangle {
                 objectName: "queueRegionHeader"
                 anchors.fill: parent
                 uiPalette: root.uiPalette
-                // Over the Title column, with rows or without: it is that
-                // column's heading, and stays as tracks come (at the panes'
-                // 12 px inset while empty, it jumped 54 px on the first
-                // Play).
-                leftInset: queueHeaderRow.x + titleHeader.x
+                // At the region header's own inset, the library's, with rows
+                // or without, so nothing moves as tracks come or go. It ends
+                // with the title column.
                 rightInset: Math.max(0, parent.width - (queueHeaderRow.x + titleHeader.x + titleHeader.width))
                     + root.summaryStop
                 title: root.regionTitle
@@ -761,9 +771,8 @@ Rectangle {
                 // Above the region header's hairline.
                 anchors.bottomMargin: 1
                 spacing: 0
-                // "Queue" heads the title column in every state, where it
-                // always is; the labels and their handles come with the
-                // first track (columnLabelsShown).
+                // The labels and their handles come with the first track
+                // (columnLabelsShown).
 
                 Item {
                     id: indicatorHeader
@@ -787,7 +796,7 @@ Rectangle {
                     Accessible.ignored: !root.columnLabelsShown
                 }
 
-                // The title column, which the region's name and totals fill.
+                // The title column, where the region's name and totals end.
                 Item {
                     id: titleHeader
                     objectName: "queueHeader_title"
