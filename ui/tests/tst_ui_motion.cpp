@@ -20,6 +20,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlExpression>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
@@ -6773,7 +6774,12 @@ void UiMotionTest::viewerControlsFadeWithTheStrip() {
     // Where a follower is not at the controls' opacity, or "".
     const auto apart = [&]() -> QString {
         const double level = autoHide->property("level").toDouble();
-        if (std::abs(controls->opacity() - level) > 1e-9) {
+        // Over the whole screen, the strip is out of the corner, band, text
+        // and buttons, by the time the level is at 0.3, where the first
+        // lane's label goes over to its place at rest; see
+        // firstLanesLabelRestsWhereTheOtherLanesDo.
+        const double controlsExpected = wholeScreen ? std::clamp((level - 0.3) / 0.7, 0.0, 1.0) : level;
+        if (std::abs(controls->opacity() - controlsExpected) > 1e-9) {
             return QStringLiteral("the controls at %1, the level at %2").arg(controls->opacity()).arg(level);
         }
         // The pointer shows while anything does.
@@ -6786,15 +6792,11 @@ void UiMotionTest::viewerControlsFadeWithTheStrip() {
                 .arg(controls->opacity()).arg(controls->isVisible());
         }
         for (QQuickItem *follower : followers) {
-            // A lane's Mute and Solo where its label stays fade over the
-            // first half of the fade out, on their whole backing, which goes
-            // back to the label over its second half; see
+            // Every lane's Mute and Solo fade over the first half of the
+            // fade out, on their whole backing, which goes back to the label
+            // over its second half; see
             // viewerLaneHeadsKeepMuteAndSoloOnTheirBacking.
-            QQuickItem *head = follower->parentItem();
-            const bool labelStays = head != nullptr && head->property("labelFadesWithControls").isValid()
-                && !head->property("labelFadesWithControls").toBool();
-            const double expected = labelStays ? std::clamp(2 * controls->opacity() - 1, 0.0, 1.0)
-                                               : controls->opacity();
+            const double expected = std::clamp(2 * level - 1, 0.0, 1.0);
             if (std::abs(follower->opacity() - expected) > 1e-9
                 || follower->isVisible() != controls->isVisible()) {
                 return QStringLiteral("%1 at %2 (%3), the controls at %4 (%5)")
@@ -6805,7 +6807,7 @@ void UiMotionTest::viewerControlsFadeWithTheStrip() {
         for (QQuickItem *crosshair : crosshairs) {
             const double opacity = crosshair->property("crosshairOpacity").toDouble();
             const bool enabled = crosshair->property("crosshairEnabled").toBool();
-            if (std::abs(opacity - controls->opacity()) > 1e-9 || enabled != controls->isVisible()) {
+            if (std::abs(opacity - level) > 1e-9 || enabled != controls->isVisible()) {
                 return QStringLiteral("the crosshair of %1 at %2 (%3), the controls at %4 (%5)")
                     .arg(crosshair->objectName()).arg(opacity).arg(enabled)
                     .arg(controls->opacity()).arg(controls->isVisible());
@@ -6882,9 +6884,10 @@ double drawnOpacity(const QQuickItem *item) {
 // the lanes' M and S): with the pointer moving on a lane, the title strip or
 // the corner plate, the mode switch and the lane's Mute and Solo, each
 // plate's fill and each button's glyph, are at the auto-hide's one level in
-// every frame, from hidden to shown. A lane whose label stays as they hide
-// takes that level in two parts (PlotLaneHead): its backing grows back from
-// the chip over the first half, and its M and S fade in over the second.
+// every frame, from hidden to shown. A lane head takes that level in two
+// parts (PlotLaneHead): its backing grows back from the chip over the first
+// half, and its M and S fade in over the second. Over the whole screen the
+// strip, band, text and buttons, comes in over the level's part past 0.3.
 // The lanes' buttons show on the pointer (the default), not always.
 void UiMotionTest::viewerPlatesAndGlyphsRevealOnOneLevel() {
     QFETCH(bool, wholeScreen);
@@ -6970,26 +6973,27 @@ void UiMotionTest::viewerPlatesAndGlyphsRevealOnOneLevel() {
     // controls' level rather than fading out over it.
     QQuickItem *laneHead = laneButtons->parentItem();
     QVERIFY(laneHead != nullptr && laneHead->objectName() == QStringLiteral("plotLaneHead"));
-    const bool labelStays = !laneHead->property("labelFadesWithControls").toBool();
     const auto apart = [&]() -> QString {
         const double controlsLevel = autoHide->property("level").toDouble();
         const double level = controlsLevel * popupOpacity;
+        // Over the whole screen, the strip is out of the corner by the
+        // time the level is at 0.3; see firstLanesLabelRestsWhereTheOtherLanesDo.
+        const double stripLevel = wholeScreen ? std::clamp((controlsLevel - 0.3) / 0.7, 0.0, 1.0) : controlsLevel;
         for (const auto &[what, item] : drawn) {
             const double opacity = drawnOpacity(item);
-            // Where the label stays, M and S on the fade's second half.
-            const double expected = labelStays && what == QStringLiteral("the lane's M")
-                ? std::clamp(2 * controlsLevel - 1, 0.0, 1.0) * popupOpacity : level;
+            // M and S on the fade's second half, the strip on its own part
+            // of it.
+            const double expected = what == QStringLiteral("the lane's M")
+                ? std::clamp(2 * controlsLevel - 1, 0.0, 1.0) * popupOpacity
+                : stripLevel * popupOpacity;
             if (std::abs(opacity - expected) > 1e-9) {
                 return QStringLiteral("%1 at %2, the level at %3").arg(what).arg(opacity).arg(level);
             }
         }
-        // Under the strip, where the label fades with the controls too,
-        // it fades with them at the plate's size; where the label stays,
-        // the backing grows from the chip on the fade's first half.
-        const double plate = !labelStays
-            ? drawnOpacity(itemNamed(laneHead, QStringLiteral("plotLaneBackingFill")))
-            : laneHead->property("plateProgress").toDouble() * drawnOpacity(laneHead);
-        const double expectedPlate = labelStays ? std::min(1.0, 2 * controlsLevel) * popupOpacity : level;
+        // The backing grows from the chip on the fade's first half, the
+        // first lane's under the strip too.
+        const double plate = laneHead->property("plateProgress").toDouble() * drawnOpacity(laneHead);
+        const double expectedPlate = std::min(1.0, 2 * controlsLevel) * popupOpacity;
         if (std::abs(plate - expectedPlate) > 1e-9) {
             return QStringLiteral("the lane's plate at %1, the level at %2").arg(plate).arg(level);
         }
@@ -7133,8 +7137,8 @@ void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking() {
     QTRY_COMPARE(autoHide->property("level").toDouble(), 1.0);
     QTRY_VERIFY(heads[1]->property("laneHovered").toBool());
 
-    // The heads whose labels stay as the controls hide: both in the window,
-    // the second one under the strip over the whole screen.
+    // Every head, the first one's under the strip over the whole screen
+    // too (its Mute and Solo stayed some 120 ms after the other lanes').
     struct Head {
         QQuickItem *head;
         QQuickItem *backing;
@@ -7142,16 +7146,13 @@ void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking() {
     };
     QList<Head> staying;
     for (QQuickItem *head : heads) {
-        if (head->property("labelFadesWithControls").toBool()) {
-            continue;
-        }
         Head each{head, itemNamed(head, QStringLiteral("plotLaneBackingFill")),
                   {itemNamed(head, QStringLiteral("plotLaneMuteButton")),
                    itemNamed(head, QStringLiteral("plotLaneSoloButton"))}};
         QVERIFY(each.backing != nullptr && each.buttons[0] != nullptr && each.buttons[1] != nullptr);
         staying.push_back(each);
     }
-    QCOMPARE(staying.size(), wholeScreen ? 1 : 2);
+    QCOMPARE(staying.size(), 2);
     QVERIFY(staying.last().head == heads[1]);
     for (const Head &each : staying) {
         QTRY_COMPARE(each.head->property("plateProgress").toDouble(), 1.0);
@@ -9017,17 +9018,16 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo_data() {
 // Over the whole screen, with the controls hidden, the first lane's label
 // is as far into its lane as the others' (it was left where the title strip
 // puts it, a hole over it). As the strip shows and hides nothing travels or
-// jumps: the label in either place holds still, and the controls fade as one
-// gesture on their one level. Under the strip the label fades with its head,
-// on that level (it stayed whole while Mute and Solo faded, its own chip's
-// edge coming in behind it, the two never more than half there together);
-// the strip's track text fades with the band, gone as the level reaches
-// 0.3 (it was gone while the band and buttons were two-thirds there); and
-// the label at rest takes the top left corner in turn from there: at no
-// moment, hiding or showing, do the label there and that text both show
-// (the rest chip came in under the title's first letters as both faded at
-// once), and the label in its two places is never more than a quarter
-// shown in both.
+// jumps: the label in either place holds still. The strip fades as one
+// layer, its band, its text and its buttons together, gone as the level
+// reaches 0.3 (its glyphs stood bare over the plot some 70 ms after its
+// text); the label at rest takes the top left corner in turn from there:
+// at no moment, hiding or showing, do the label there and the strip's text
+// both show (the rest chip came in under the title's first letters as both
+// faded at once). Between 0.3 and 0.07 the label cross-fades from under the
+// strip to its place at rest, the two places sharing it, so one of them
+// always shows at least half of it (both under half for some 67 ms, it read
+// as lost).
 void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
     QFETCH(int, plot);
     QFETCH(int, displayMode);
@@ -9058,7 +9058,9 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
     QQuickItem *strip = itemNamed(layer->window()->contentItem(), QStringLiteral("spectrogramFullscreenStrip"));
     QVERIFY(strip != nullptr);
     QQuickItem *title = itemNamed(strip, QStringLiteral("viewerStripTitle"));
-    QVERIFY(title != nullptr);
+    QQuickItem *closeGlyph = itemNamed(itemNamed(strip, QStringLiteral("spectrogramFullscreenCloseButton")),
+                                       QStringLiteral("viewerToolButtonIcon"));
+    QVERIFY(title != nullptr && closeGlyph != nullptr);
     QTRY_VERIFY(title->isVisible());
     QTRY_COMPARE(layer->property("laneCount").toInt(), channels);
     QTRY_VERIFY(layer->property("topInset").toDouble() > 0.0);
@@ -9123,20 +9125,27 @@ void UiMotionTest::firstLanesLabelRestsWhereTheOtherLanesDo() {
             }
             const QString at = QStringLiteral("at %1 ms, level %2: %3 under the strip, %4 at rest")
                                    .arg(ms).arg(level).arg(below).arg(atRest);
-            // Under the strip, the label fades with its head on the level;
-            // at rest it comes in once the level is under 0.3, and goes one
-            // way.
-            QVERIFY2(std::abs(below - level) < 1e-5, qPrintable(at));
-            QVERIFY2(std::abs(atRest - std::clamp(1.0 - level / 0.3, 0.0, 1.0)) < 1e-5, qPrintable(at));
-            QVERIFY2(std::min(below, atRest) <= 0.25, qPrintable(at));
+            // Under the strip, the label stays whole until the level is at
+            // 0.3, and goes over to its place at rest by 0.07, one way.
+            const double handedOver = std::clamp((level - 0.07) / 0.23, 0.0, 1.0);
+            QVERIFY2(std::abs(below - handedOver) < 1e-5, qPrintable(at));
+            QVERIFY2(std::abs(atRest - (1.0 - handedOver)) < 1e-5, qPrintable(at));
+            QVERIFY2(std::max(below, atRest) >= 0.5 - 1e-5, qPrintable(at));
             QVERIFY2(shows ? below >= lastBelow - 1e-5 : below <= lastBelow + 1e-5, qPrintable(at));
             lastBelow = below;
-            // The track's text as drawn, with the band's fade: in a line
-            // from whole to none at 0.3, and never with the label on its
-            // pixels.
+            // The strip as drawn, its band, its text and its glyphs as one:
+            // in a line from whole to none at 0.3, and never with the label
+            // on its pixels.
             const double text = drawnOpacity(title);
             QVERIFY2(std::abs(text - std::max(0.0, (level - 0.3) / 0.7)) < 1e-5,
                      qPrintable(QStringLiteral("%1, the strip's text at %2").arg(at).arg(text)));
+            QVERIFY2(std::abs(drawnOpacity(closeGlyph) - text) < 1e-5 && std::abs(drawnOpacity(strip) - text) < 1e-5,
+                     qPrintable(QStringLiteral("%1, the strip at %2, its Close at %3, its text at %4")
+                                    .arg(at).arg(drawnOpacity(strip)).arg(drawnOpacity(closeGlyph)).arg(text)));
+            // Drawn as one picture as it fades, and taking no click once
+            // gone from sight.
+            QCOMPARE(QQmlProperty::read(strip, QStringLiteral("layer.enabled")).toBool(), text > 0.0 && text < 1.0);
+            QCOMPARE(strip->isEnabled(), shows || text > 0.0);
             QVERIFY2(text <= 1e-6 || atRest <= 1e-6,
                      qPrintable(QStringLiteral("%1, the strip's text at %2 with it").arg(at).arg(text)));
             // The label's own chip under the strip, its fill and edge, never

@@ -744,7 +744,7 @@ Item {
                         closeButtonName: "spectrogramFullscreenCloseButton"
                         controlsVisible: root.fullscreenControlsVisible
                         controlsLevel: root.fullscreenControlsLevel
-                        trackLevel: PlotLanes.stripTextLevel(root.fullscreenControlsLevel)
+                        layerLevel: PlotLanes.stripLevel(root.fullscreenControlsLevel)
                         available: root.stripEnabled
                         pointerActivity: root.noteFullscreenPointerActivity
                         errorController: root.errorController

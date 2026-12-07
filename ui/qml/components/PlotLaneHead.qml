@@ -69,12 +69,8 @@ Item {
     // controls, which the pointer's activity shows, on their level alone.
     property bool revealedWithControls: false
     // How much of the label shows here: less where the plot layer fades it
-    // over to another place.
+    // over to another place. Its backing, the chip, fades with it.
     property real labelLevel: 1
-    // Whether it fades with the viewer's controls, as the plate does, to
-    // show in another place at rest: its chip then needs no fill of its
-    // own as the plate fades with it.
-    property bool labelFadesWithControls: false
     property bool compact: false
     // How much larger than the window's its text is: a viewer's over the
     // whole screen, on its strip's type scale; 1 elsewhere.
@@ -207,28 +203,22 @@ Item {
     width: implicitWidth
     height: implicitHeight
 
-    // Where the label stays as a viewer's controls fade, the fade is in two
-    // parts, so Mute and Solo are never bare on the plot: they fade over its
-    // first half on the whole plate, and the backing goes back to the chip
-    // over its second, once they are gone; coming back, the backing grows
-    // first and they fade in on it. (On one level, the backing passed S
-    // while S was still a third there, and S stood on the plot for some
-    // 80 ms.) Where the label fades with the controls, the plate and its
-    // buttons fade as one at the plate's size.
-    readonly property real buttonsFadeLevel: root.labelFadesWithControls ? root.controlsLevel
-        : Math.max(0, Math.min(1, 2 * root.controlsLevel - 1))
-    readonly property real backingFadeLevel: root.labelFadesWithControls ? root.controlsLevel
-        : Math.min(1, 2 * root.controlsLevel)
+    // As a viewer's controls fade, the fade is in two parts, so Mute and
+    // Solo are never bare on the plot: they fade over its first half on the
+    // whole plate, and the backing goes back to the chip over its second,
+    // once they are gone; coming back, the backing grows first and they
+    // fade in on it. (On one level, the backing passed S while S was still
+    // a third there, and S stood on the plot for some 80 ms.) Every lane's
+    // head does so on the one curve, the first lane's too where its label
+    // goes to another place at rest (`labelLevel`): its Mute and Solo,
+    // fading over the whole level, stayed some 120 ms after the others'.
+    readonly property real buttonsFadeLevel: Math.max(0, Math.min(1, 2 * root.controlsLevel - 1))
+    readonly property real backingFadeLevel: Math.min(1, 2 * root.controlsLevel)
     // How far the backing has grown from the chip's place to the plate's:
-    // with the plate's reveal, and where the label stays as the plate fades
-    // with a viewer's controls, with that fade's second part too, so that it
-    // goes back to the chip. Where the label fades with the controls as the
-    // plate does, the backing fades with them at the plate's size instead.
-    readonly property real plateProgress: !buttons.visible ? 0
-        : root.labelFadesWithControls ? buttons.revealLevel : buttons.revealLevel * root.backingFadeLevel
-    readonly property real backingOpacity: root.shownFillLevel
-        * (labelPlate.opacity + ((root.labelFadesWithControls ? buttons.fadeLevel : 1) - labelPlate.opacity)
-           * root.plateProgress)
+    // with the plate's reveal, and with the second part of a viewer's
+    // controls' fade, so that it goes back to the chip.
+    readonly property real plateProgress: !buttons.visible ? 0 : buttons.revealLevel * root.backingFadeLevel
+    readonly property real backingOpacity: root.shownFillLevel * labelPlate.opacity
     function _towardsPlate(chip, plate) {
         return chip + (plate - chip) * root.plateProgress
     }
