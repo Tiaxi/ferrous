@@ -7254,7 +7254,8 @@ void UiMainWindowTest::collapsedArtistMarkFollowsTheBackendsGroupingNotItsPath()
 // pane's divider. As drawn, on the row's middle: the ring's right side just
 // inside where the states end; past it, the view or the thumb, never the
 // ring or the tint.
-QString focusRingProblem(QQuickWindow *window, QQuickItem *view, int index, bool scrolls, qreal clearance = 0) {
+QString focusRingProblem(QQuickWindow *window, QQuickItem *view, int index, bool scrolls, qreal clearance = 0,
+                         qreal laneWidth = 8.0) {
     QQuickItem *row = viewRowAt(view, index);
     QQuickItem *tint = row != nullptr ? itemNamed(row, QStringLiteral("rowBackgroundTint")) : nullptr;
     if (!shown(tint) || QQmlProperty(tint, QStringLiteral("border.width")).read().toReal() != 1.0
@@ -7262,7 +7263,7 @@ QString focusRingProblem(QQuickWindow *window, QQuickItem *view, int index, bool
         return QStringLiteral("no ringed, selected row %1").arg(index);
     }
     const qreal edge = sceneRect(view).right();
-    const qreal lane = scrolls ? 8.0 : 0.0;
+    const qreal lane = scrolls ? laneWidth : 0.0;
     const qreal end = scrolls ? lane + clearance : 1.0;
     if (sceneRect(tint).right() != edge - end) {
         return QStringLiteral("the ring to %1, the edge %2").arg(sceneRect(tint).right()).arg(edge);
@@ -7296,7 +7297,8 @@ QString focusRingProblem(QQuickWindow *window, QQuickItem *view, int index, bool
 // scrollbar's lane while it shows, as the queue's do, so the ring keeps 3 px
 // clear of the thumb even at its widest, under the pointer (at the lane it
 // was 1 px off it, and the two read as touching); without a scrollbar they
-// reach the edge, the ring 1 px short of it.
+// reach the edge, the ring 1 px short of it. The thumb keeps 4 px off the
+// divider to the queue at rest, and the lane 2 px more room for it.
 void UiMainWindowTest::libraryFocusRingStopsAtTheScrollBarLane() {
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
@@ -7316,16 +7318,21 @@ void UiMainWindowTest::libraryFocusRingStopsAtTheScrollBarLane() {
         QTRY_COMPARE(scrollBar->isVisible(), longTree);
         tabInto(window, view);
         QVERIFY(QMetaObject::invokeMethod(controller, "selectIndex", Q_ARG(QVariant, 0)));
-        QTRY_VERIFY2(focusRingProblem(window, view, 0, longTree, 2).isEmpty(),
-                     qPrintable(focusRingProblem(window, view, 0, longTree, 2)));
+        // The library's lane has 2 px more room beside the divider.
+        QTRY_VERIFY2(focusRingProblem(window, view, 0, longTree, 2, 10).isEmpty(),
+                     qPrintable(focusRingProblem(window, view, 0, longTree, 2, 10)));
         if (longTree) {
             QQuickItem *tint = itemNamed(viewRowAt(view, 0), QStringLiteral("rowBackgroundTint"));
             QQuickItem *thumb = itemNamed(scrollBar, QStringLiteral("laneScrollBarThumb"));
             QVERIFY(tint != nullptr && thumb != nullptr);
             QCOMPARE(sceneRect(thumb).left() - sceneRect(tint).right(), 4.0);
+            // The resting thumb keeps 4 px off the divider to the queue, at
+            // the pane's edge (2 px read as a doubled rule).
+            QCOMPARE(sceneRect(view).right() - sceneRect(thumb).right(), 4.0);
             QTest::mouseMove(window, sceneRect(scrollBar).center().toPoint());
             QTRY_VERIFY(scrollBar->property("engaged").toBool());
             QTRY_COMPARE(sceneRect(thumb).left() - sceneRect(tint).right(), 3.0);
+            QCOMPARE(sceneRect(view).right() - sceneRect(thumb).right(), 3.0);
             QTest::mouseMove(window, QPoint(2, window->height() - 2));
             QTRY_VERIFY(!scrollBar->property("engaged").toBool());
         }
@@ -7353,7 +7360,7 @@ void UiMainWindowTest::libraryRowsShowHoverSelectionAndTheCurrentRow() {
     QQuickItem *scrollBar = named(window, "libraryScrollBar");
     QVERIFY(scrollBar != nullptr);
     QVERIFY(!scrollBar->isVisible());
-    QCOMPARE(scrollBar->width(), 8.0);
+    QCOMPARE(scrollBar->width(), 10.0);
 
     // At rest: neither tint.
     QVERIFY(!tint->isVisible());
@@ -7658,7 +7665,9 @@ void UiMainWindowTest::rowStatesShareOneRightEdge() {
     QTRY_VERIFY(hover->isVisible() && hover->opacity() == 1.0);
 
     const qreal edge = sceneRect(view).right();
-    const qreal end = edge - (scrolls ? 8.0 + 2.0 : 0.0);
+    // The library's lane stands 2 px off the divider to the queue.
+    const qreal lane = queue ? 8.0 : 8.0 + 2.0;
+    const qreal end = edge - (scrolls ? lane + 2.0 : 0.0);
     QCOMPARE(sceneRect(hover).right(), end);
     for (const int index : std::as_const(selected)) {
         // The ringed row's 1 px in from the edge with no scrollbar, apart
