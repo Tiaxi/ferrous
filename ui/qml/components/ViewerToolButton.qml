@@ -178,8 +178,9 @@ ToolButton {
         ? ColorUtils.withAlpha(root.plotColors.plotText, root._darkToggle ? 0.30 : root._checkedRest + 0.14)
         : root.pressedColor
     readonly property bool _checkedPressed: root.down && root._togglesOff
-    // How far outside the button its focus ring reaches.
-    readonly property int focusRingOutset: 3
+    // How far outside the button its focus ring reaches: 3 px, or what the
+    // ViewerControls it is among say (ViewerControls' focusRingOutset).
+    readonly property int focusRingOutset: root._controls ? root._controls.focusRingOutset : 3
     readonly property color focusRingColor: root.plotColors
         ? root.plotColors.plotFocusRing : root.uiPalette.focusRing
     // The ViewerControls it is among, whose size it takes, or null: the
@@ -422,12 +423,13 @@ ToolButton {
             border.color: root.checkedEdgeColor
         }
 
-        // Outside the button, past a 1 px gap of what it sits on.
+        // Outside the button, past a 1 px gap of what it sits on (on the
+        // title strip, on its edge), its corners round the button's.
         Rectangle {
             objectName: "viewerToolButtonFocusRing"
             anchors.fill: parent
             anchors.margins: -root.focusRingOutset
-            radius: 6
+            radius: 3 + root.focusRingOutset
             visible: root.visualFocus
             color: "transparent"
             border.width: 2

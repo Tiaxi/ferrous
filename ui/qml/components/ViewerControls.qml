@@ -61,6 +61,9 @@ Item {
     // What a plate under the controls has around them: the readout's text
     // and the dividers are 6 px in from a plate's edge, as on the plot's.
     property real platePadding: 2
+    // How far outside its buttons a focused one's ring reaches: 3 px, its
+    // 2 px line 1 px clear of the button; on the title strip, 2 px.
+    property int focusRingOutset: 3
     // How far below the controls the outer edge of the plate or strip they
     // are on is, which the buttons' tooltips stand clear of.
     property real edgeBelow: 0

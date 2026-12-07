@@ -2002,6 +2002,15 @@ void TransportInputSmokeTest::viewersShowTheTrackInATitleStripOverTheWholeScreen
         QCOMPARE(sceneRectOf(close).size(), QSizeF(30, 30));
         QCOMPARE(sceneRectOf(close).right(), fullscreen->width() - 8.0);
         QCOMPARE(sceneRectOf(close).center().y(), band / 2);
+        // Its keyboard focus ring on its edge, 2 px outside it, stands 2 px
+        // clear of the screen's top and of the strip's hairline (3 px out,
+        // it came 1 px from either), in a band no taller.
+        QCOMPARE(band, 38.0);
+        QQuickItem *closeRing = itemNamed(close, QStringLiteral("viewerToolButtonFocusRing"));
+        QVERIFY(closeRing != nullptr);
+        QCOMPARE(sceneRectOf(closeRing), sceneRectOf(close).adjusted(-2, -2, 2, 2));
+        QCOMPARE(sceneRectOf(closeRing).top(), 2.0);
+        QCOMPARE(sceneRectOf(closeRing).bottom(), band - 2.0);
         QQuickItem *closeIcon = itemNamed(close, QStringLiteral("viewerToolButtonIcon"));
         QVERIFY(closeIcon != nullptr);
         QCOMPARE(colorOf(closeIcon, "color"), colorOf(plotColors, "plotText"));

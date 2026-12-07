@@ -267,6 +267,11 @@ Rectangle {
         plotColors: root.plotColors
         viewerButtonSize: root.buttonSize
         viewerIconSize: root.iconSize
+        // A focused button's ring on its edge rather than 1 px outside it,
+        // so the ring stands 2 px clear of the screen's top and of the
+        // hairline in the 38 px band (it came 1 px from either), with no
+        // taller band and no smaller buttons.
+        focusRingOutset: 2
         closeViewer: root.closeViewer
         zoomLevel: root.zoomLevel
         // On the strip's one type scale, as the time is (at the window's
