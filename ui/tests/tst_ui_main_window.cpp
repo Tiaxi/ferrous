@@ -10247,6 +10247,15 @@ void UiMainWindowTest::firstRunShowsOneMessage() {
     QCOMPARE(queueEmptyExplanation->property("font").value<QFont>().pointSizeF(),
              explanation->property("font").value<QFont>().pointSizeF());
     QVERIFY(sceneRect(queueEmptyExplanation).top() >= sceneRect(queueEmpty).bottom());
+    // The first run's mark over the title, at the first run's gap, so the
+    // two empty states are one family.
+    QQuickItem *queueEmptyIcon = named(window, "queueEmptyIcon");
+    QVERIFY(shown(queueEmptyIcon));
+    QCOMPARE(queueEmptyIcon->size(), icon->size());
+    QCOMPARE(queueEmptyIcon->property("source").toUrl(), icon->property("source").toUrl());
+    QTRY_VERIFY(queueEmptyIcon->property("valid").toBool());
+    QCOMPARE(sceneRect(queueEmpty).top() - sceneRect(queueEmptyIcon).bottom(),
+             sceneRect(title).top() - sceneRect(icon).bottom());
     QVERIFY(std::abs(sceneRect(queueEmptyMessage).center().x() - sceneRect(queue).center().x()) <= 1);
     QVERIFY(std::abs(sceneRect(queueEmptyMessage).center().y() - sceneRect(queue).center().y()) <= 1);
     // Each sentence on one line in a window of the default size.

@@ -2074,8 +2074,9 @@ Rectangle {
             }
 
             // Library folders but nothing queued: what fills the queue, as
-            // the first-run message says its first step, with no glyph and
-            // no button.
+            // the first-run message says its first step. The same mark over
+            // the same title and gap, so the two empty states read as one
+            // family, and no button.
             // It keeps 24 px clear of the pane's sides, and its lines wrap
             // to that width.
             ColumnLayout {
@@ -2087,9 +2088,18 @@ Rectangle {
                                             Math.max(implicitWidth, Kirigami.Units.gridUnit * 20)))
                 spacing: Kirigami.Units.smallSpacing
 
+                Kirigami.Icon {
+                    objectName: "queueEmptyIcon"
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: Kirigami.Units.iconSizes.large
+                    Layout.preferredHeight: Kirigami.Units.iconSizes.large
+                    source: "qrc:/icons/hicolor/48x48/apps/ferrous.svg"
+                }
+
                 Text {
                     objectName: "queueEmptyLabel"
                     Layout.fillWidth: true
+                    Layout.topMargin: Kirigami.Units.largeSpacing
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
