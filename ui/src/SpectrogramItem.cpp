@@ -1670,9 +1670,21 @@ constexpr double kRestLineLabelGap = 6.0;
 constexpr double kFrequencyScaleTickLength = 4.0;
 
 // The logical pixels from the scale's edge to a frequency label's end: its
-// tick, at the edge, and 4 px between the tick and the label; beside the
-// level meter, without the tick, 8 px from the meter's seam.
+// tick, at the edge, and 4 px between the tick and the label.
 constexpr int kFrequencyScaleLabelGap = 8;
+
+// Beside the level meter, each frequency label's mark, in logical pixels:
+// a bracket on the label's outer side, a 1 px stroke across its row and a
+// notch along the row from the stroke toward the label ("15 kHz -|"). The
+// stroke is kFrequencyScaleMarkClearance clear of the meter's seam, and the
+// label kFrequencyScaleMarkLabelGap before the notch. A tick along the row
+// at the edge read with the meter's dB ticks as one ladder (H29), and
+// without a mark the labels had no row of their own; a stroke across the
+// row is of a shape the meter's ticks are not, and stays clear of them.
+constexpr int kFrequencyScaleMarkClearance = 8;
+constexpr int kFrequencyScaleMarkReach = 3;
+constexpr int kFrequencyScaleMarkNotch = 3;
+constexpr int kFrequencyScaleMarkLabelGap = 4;
 
 // The logical size of a scale label of `text` at `textScale`, with its
 // outline.
@@ -8416,14 +8428,18 @@ void SpectrogramItem::updateFreqGridOverlayLocked(int width, int height) {
     // 4 px tick on the label's outer side, flush at the plot's edge, and the
     // label kFrequencyScaleLabelGap before the edge, centred on its tick:
     // "15 kHz -|" (a tick on the label's plot side read as a minus sign,
-    // "- 15 kHz"). Beside the level meter the labels have no ticks, so the
-    // meter's reference ticks are the one ladder at the edge (the kHz
-    // ticks, 4 to 16 px clear of its seam, still read with its marks as one
-    // ladder, H29). Ticks on the canvas's device rows; labels laid out in
-    // logical pixels.
+    // "- 15 kHz"). Beside the level meter each label has its bracket
+    // instead, clear of the meter's seam (see kFrequencyScaleMarkClearance).
+    // Ticks on the canvas's device rows; labels laid out in logical pixels.
     const double scale = m_canvasScale;
     const int lineWidth = deviceLineWidth(scale);
     const int tickWidth = devicePixels(kFrequencyScaleTickLength, scale);
+    const int markRight = std::max(0, width - devicePixels(kFrequencyScaleMarkClearance, scale));
+    // The stroke's arms over and under the row, the nearest to its whole
+    // height at 1x at fractional scales too (rounded down at 125 %, it was
+    // 5.6 px; each arm rounded on its own at 150 %, 8 px).
+    const int markReach = std::max(1, static_cast<int>(std::lround(
+        ((2 * kFrequencyScaleMarkReach + 1) * scale - lineWidth) / 2.0)));
     const int labelGap = frequencyScaleLabelGapLocked();
     // Each tick cased in the labels' outline, so it reads over hot data as
     // they do (bare, it vanished into a bright broadband field, H29).
@@ -8456,6 +8472,17 @@ void SpectrogramItem::updateFreqGridOverlayLocked(int width, int height) {
         if (m_scaleTicksShown) {
             m_freqGrid.lines.push_back(
                 QRect(std::max(0, width - tickWidth), tick.pixelY, std::min(tickWidth, width), lineWidth));
+        } else {
+            // The stroke, centred on the row, then the notch.
+            const int strokeLeft = std::max(0, markRight - lineWidth);
+            const int top = std::max(0, tick.pixelY - markReach);
+            const int bottom = std::min(height, tick.pixelY + lineWidth + markReach);
+            m_freqGrid.lines.push_back(QRect(strokeLeft, top, markRight - strokeLeft, bottom - top));
+            // From the label's end and its gap, on the nearest device pixel.
+            const int notchLeft = std::clamp(
+                static_cast<int>(std::lround((tick.labelRect.right() + kFrequencyScaleMarkLabelGap) * scale)),
+                0, strokeLeft);
+            m_freqGrid.lines.push_back(QRect(notchLeft, tick.pixelY, strokeLeft - notchLeft, lineWidth));
         }
         m_freqGrid.images.push_back(
             {SpectrogramOverlayImage::ScaleLabel, tick.label, 0, tick.labelRect, QString()});
@@ -8487,7 +8514,11 @@ int SpectrogramItem::frequencyScaleShortLaneTopClearanceLocked() const {
 }
 
 int SpectrogramItem::frequencyScaleLabelGapLocked() const {
-    return kFrequencyScaleLabelGap;
+    // Beside the meter, the bracket's stroke and notch are between the
+    // label and the seam.
+    return m_scaleTicksShown
+        ? kFrequencyScaleLabelGap
+        : kFrequencyScaleMarkClearance + 1 + kFrequencyScaleMarkNotch + kFrequencyScaleMarkLabelGap;
 }
 
 void SpectrogramItem::updateRestGridOverlayLocked(int width, int height) {

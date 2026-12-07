@@ -369,8 +369,8 @@ class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client
     Q_PROPERTY(double restTopClearance READ restTopClearance WRITE setRestTopClearance NOTIFY restTopClearanceChanged)
     // Whether each frequency label has its tick, at the plot's right edge:
     // not beside a column there with marks of its own, as the level meter's
-    // reference ticks, whose ladder the kHz ticks joined; the labels then
-    // end as far from the edge without them.
+    // reference ticks, whose ladder the kHz ticks joined. Without it each
+    // label has a bracket of its own on its row, clear of that column.
     Q_PROPERTY(bool scaleTicksShown READ scaleTicksShown WRITE setScaleTicksShown NOTIFY scaleTicksShownChanged)
     // How much larger than the window's its text is, the crosshair's readout
     // and the scale's labels: in a viewer over the whole screen, its strip's
