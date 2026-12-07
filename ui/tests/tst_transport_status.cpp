@@ -687,6 +687,8 @@ private slots:
     void statusGroupsAfterTheScanKeepTheBarsRhythm();
     void statusBarHasNoDividers();
     void transportAndStatusBarGrowWithALargeFont();
+    void seekBarsCapLeavesTheBandAsItWas_data();
+    void seekBarsCapLeavesTheBandAsItWas();
     void smallGapsGrowWithTheFont_data();
     void smallGapsGrowWithTheFont();
     void statusBarPaddingGrowsWithTheFont_data();
@@ -7631,6 +7633,36 @@ void TransportStatusTest::statusBarHasNoDividers() {
         QVERIFY2(!rule, qPrintable(item->objectName() + QStringLiteral(" %1×%2").arg(item->width()).arg(item->height())));
     }
 }
+void TransportStatusTest::seekBarsCapLeavesTheBandAsItWas_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<qreal>("rowHeight");
+    QTest::addColumn<qreal>("laneClearance");
+    QTest::newRow("24 pt") << 24.0 << 76.0 << 38.0;
+    QTest::newRow("30 pt") << 30.0 << 90.0 << 45.0;
+}
+
+// The seek bar is capped 2 px under the buttons' height at a large font, so
+// its focus ring clears the menu as theirs do; the band's row and the time
+// box's lane are sized from the bar as it would be without the cap, so the
+// band keeps its height (from the capped bar, the row was 88 px at 30 pt,
+// and the lane, which the band grows by without a menu bar in the window,
+// 2 px lower at 24 pt).
+void TransportStatusTest::seekBarsCapLeavesTheBandAsItWas() {
+    QFETCH(qreal, pointSize);
+    QFETCH(qreal, rowHeight);
+    QFETCH(qreal, laneClearance);
+    const ScopedApplicationFont font(pointSize);
+    Harness harness;
+    QVERIFY2(harness.load(), qPrintable(harness.error));
+    QCOMPARE(harness.tokens->property("basePointSize").toReal(), pointSize);
+    QQuickItem *transport = harness.item(QStringLiteral("transportBar"));
+    QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));
+    QVERIFY(transport && seek);
+    QCOMPARE(seek->height(), transport->property("buttonSize").toReal() - 2);
+    QCOMPARE(transport->property("rowHeight").toReal(), rowHeight);
+    QCOMPARE(transport->property("laneClearance").toReal(), laneClearance);
+}
+
 // At 24 pt, nothing in the transport or the status bar clips or overlaps:
 // the glyphs and buttons grow with the font, the band with them, and the
 // status bar is as tall as its text and the room above and below it, which
@@ -7667,15 +7699,17 @@ void TransportStatusTest::transportAndStatusBarGrowWithALargeFont() {
         previousRight = rect.right();
     }
     // The row is the buttons' and 8 px above and below them, 76 px, and
-    // holds the seek bar's focus ring 3 px clear of the seam (with a 5 px
-    // ring and 5 px under it, it was 82 px). Without a menu bar's row to
+    // holds the seek bar's focus ring as clear of the seam as the buttons'
+    // rings, 5 px (with a 5 px ring and 5 px under it, it was 82 px; 3 px
+    // clear, it came nearer the menu titles than the buttons' rings did).
+    // Without a menu bar's row to
     // borrow, the band grows by the lane alone, with no room under the row.
     QCOMPARE(buttonSize, 60.0);
     QCOMPARE(transport->property("rowHeight").toReal(), 76.0);
     QCOMPARE(band.height(), 76.0 + transport->property("laneGrowth").toReal());
     QQuickItem *seekBar = harness.item(QStringLiteral("seekSlider"));
     QVERIFY(seekBar != nullptr);
-    QCOMPARE(band.bottom() - (sceneRect(seekBar).bottom() + seekBar->property("focusRingOutset").toReal()), 3.0);
+    QCOMPARE(band.bottom() - (sceneRect(seekBar).bottom() + seekBar->property("focusRingOutset").toReal()), 5.0);
     for (const QString &name : {QStringLiteral("seekSlider"), QStringLiteral("transportTimePosition"),
                                 QStringLiteral("transportTimeLength"), QStringLiteral("muteButton"),
                                 QStringLiteral("volumeSlider")}) {
@@ -7684,14 +7718,17 @@ void TransportStatusTest::transportAndStatusBarGrowWithALargeFont() {
         QVERIFY2(within(sceneRect(item), band), qPrintable(name + QLatin1Char(' ') + describeRect(sceneRect(item))));
     }
     // The seek waveform and the volume's thumb and groove grow as the glyphs
-    // do (they stayed 24 and 12 px beside 48 px glyphs), the seek bar 2 px
-    // past the waveform on either side, and both inside the band.
+    // do (they stayed 24 and 12 px beside 48 px glyphs), the waveform up to
+    // 6 px less than the buttons, which leaves its ring their clearance,
+    // the seek bar 2 px past the waveform on either side, and both inside
+    // the band.
     QQuickItem *waveform = harness.item(QStringLiteral("seekWaveform"));
     QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));
     QQuickItem *thumb = harness.item(QStringLiteral("volumeThumb"));
     QQuickItem *groove = harness.item(QStringLiteral("volumeGroove"));
     QVERIFY(waveform && seek && thumb && groove);
-    QCOMPARE(waveform->height(), grown(24));
+    QCOMPARE(waveform->height(), std::min(grown(24), buttonSize - 6));
+    QCOMPARE(waveform->height(), 54.0);
     QCOMPARE(seek->height(), waveform->height() + 4);
     QCOMPARE(sceneRect(waveform).center().y(), sceneRect(seek).center().y());
     QCOMPARE(thumb->size(), QSizeF(grown(12), grown(12)));

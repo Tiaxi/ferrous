@@ -2808,9 +2808,11 @@ void UiMainWindowTest::transportRowSitsBalancedInItsBand() {
     QVERIFY2(above <= 1.5 * below, qPrintable(proportions));
 
     // The seek bar's focus ring is 2 px clear of the bar, whose playhead
-    // spans its height, and at least 3 px clear of the seam and of the menu
-    // bar (5 px out, with 5 px under it, it made the row 82 px at 24 pt,
-    // 6 px past the buttons').
+    // spans its height, and as clear of the seam and of the menu bar as the
+    // buttons' rings, 3 px out from them (5 px out, with 5 px under it, it
+    // made the row 82 px at 24 pt, 6 px past the buttons'; at 24 pt it then
+    // came 3 px under the menu bar, 2 px nearer its titles than the
+    // buttons' rings).
     QObject *bridge = bridgeOf(window);
     QVERIFY(bridge != nullptr);
     bridge->setProperty("durationText", QStringLiteral("03:49"));
@@ -2832,6 +2834,13 @@ void UiMainWindowTest::transportRowSitsBalancedInItsBand() {
     const QString clearance = QStringLiteral("the ring %1 in the band %2").arg(describeRect(ring), describeRect(band));
     QVERIFY2(sceneRect(seam).top() - ring.bottom() >= 3 - 0.5, qPrintable(clearance));
     QVERIFY2(ring.top() - band.top() >= 3 - 0.5, qPrintable(clearance));
+    QQuickItem *playPause = named(window, "transportButton_playPause");
+    QVERIFY(playPause != nullptr);
+    const qreal buttonRingClearance = sceneRect(playPause).top() - 3 - band.top();
+    QVERIFY2(ring.top() - band.top() >= buttonRingClearance - 0.5,
+             qPrintable(clearance + QStringLiteral(", the buttons' rings %1 px under the menu bar")
+                                        .arg(buttonRingClearance)));
+    QVERIFY2(sceneRect(seam).top() - ring.bottom() >= buttonRingClearance - 0.5, qPrintable(clearance));
 }
 
 void UiMainWindowTest::sidebarWidthFollowsTheWindowAndTheFont_data() {

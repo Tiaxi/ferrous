@@ -251,12 +251,14 @@ ToolBar {
 
     implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
     // The row of controls: 48 px, or the buttons and 8 px above and below
-    // them, or the seek bar's focus ring and 3 px above and below it, so
-    // that at a large font the ring stays 3 px clear of the seam and the
-    // row is the buttons' (76 px at 24 pt; a 5 px ring with 5 px under it
-    // made it 82 px).
+    // them, or the uncapped seek bar's (bandBoxHeight) focus ring and 3 px
+    // above and below it, so the row is the buttons' at a large font (76 px
+    // at 24 pt; a 5 px ring with 5 px under it made it 82 px). The bar as
+    // drawn is capped under the buttons' height, which gives its ring the
+    // buttons' clearance from the menu and the seam; sizing the row from
+    // the uncapped bar leaves the band as it was.
     readonly property real rowHeight: Math.max(48, root.buttonSize + 16,
-        seekSlider.boxHeight + 2 * seekSlider.focusRingOutset + 6)
+        seekSlider.bandBoxHeight + 2 * seekSlider.focusRingOutset + 6)
     // The seek bar's time box has one place: a lane over the row, in the
     // menu bar's row, borrowed while the box is open. Under the bar it hung
     // over the queue's header (H5) and, at a large font, the now-playing
@@ -268,7 +270,7 @@ ToolBar {
     // a line of text and a little room above and below it. The lane's
     // bottom, up from the row's centre line:
     readonly property real laneClearance: Math.max(
-        seekSlider.boxHeight / 2 + seekSlider.focusRingOutset + root.laneRingGap,
+        seekSlider.bandBoxHeight / 2 + seekSlider.focusRingOutset + root.laneRingGap,
         root.buttonSize / 2 + root.buttonFocusRingOutset + root.laneRingGap)
     // Between a box in the lane and the focus ring under it: at 1 px the
     // box read as a tab on the ring, joined to it.
@@ -1078,9 +1080,15 @@ ToolBar {
             // the playhead across its height, 2 px past the waveform's
             // peaks on either side. A larger font scales the waveform as it
             // does the glyphs (unscaled, at 24 pt it stayed 24 px beside
-            // 48 px glyphs).
-            readonly property real waveformHeight: root.scaled(24)
+            // 48 px glyphs), up to 2 px less than the buttons, so its focus
+            // ring, 2 px further out than theirs, stays as clear of the menu
+            // titles and the seam as theirs (54 px at 24 pt; at 58 px the
+            // ring came 3 px under the titles' row, the buttons' rings 5 px).
+            readonly property real waveformHeight: Math.min(root.scaled(24), root.buttonSize - 6)
             readonly property real boxHeight: waveformHeight + 4
+            // The bar's height without the cap, which the band's row and
+            // the time box's lane are sized from.
+            readonly property real bandBoxHeight: root.scaled(24) + 4
             readonly property real playheadHeight: boxHeight
             readonly property real windowDevicePixelRatio: root.windowDevicePixelRatio
             // The whole device pixels the bar holds. Rounded down, so the
