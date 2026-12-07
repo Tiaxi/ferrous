@@ -63,15 +63,17 @@ Rectangle {
     property color standInHighHarmonicColor: "transparent"
     property color standInFourthHarmonicColor: "transparent"
     // The mark's strokes, set in pixels so they weigh alike at every size
-    // (drawn from one file they were 1.6 to 3.2 px). On the wide mark, a
-    // trace drawn with the window's precision: the glide 5 px, 1.3 times
-    // the stroke the harmonics taper from, and these 3.4, 2.9 and 2.5 px
-    // (at 8.5 px the glide was the loudest amber in the window, heavier
-    // than anything else in a window of 1 px lines). On the small mark 4,
-    // 3.5 and 3 px (3 and 2.5 px read as hairlines at 152 px), the glide
-    // 1.3 times the 4, the focal one, as in the app icon (at the
-    // harmonics' taper the curves read as near-equal stripes).
-    readonly property real standInStroke: 3.9
+    // (drawn from one file they were 1.6 to 3.2 px). On the wide mark the
+    // glide 6.5 px, 1.3 times the stroke the harmonics taper from, and
+    // these 4.4, 3.75 and 3.2 px, a little over the small mark's, so the
+    // emblem holds the weight it has on the 96 px tile (at 5 px and down to
+    // 2.5 the four traces read spindly across the 360 px tile, thinner than
+    // the small mark's; at 8.5 px the glide was the loudest amber in the
+    // window, heavier than anything else in a window of 1 px lines). On the
+    // small mark 4, 3.5 and 3 px (3 and 2.5 px read as hairlines at
+    // 152 px), the glide 1.3 times the 4, the focal one, as in the app icon
+    // (at the harmonics' taper the curves read as near-equal stripes).
+    readonly property real standInStroke: 5
     readonly property bool standInShown: !root.idle && root.coverPath.length === 0
     // The tile's size once in place: the now-playing panel keeps it while
     // the tile grows or shrinks, so that the mark is neither drawn again
@@ -80,14 +82,19 @@ Rectangle {
     // A tile under ten grid units, such as the narrow layout's 96 px, has
     // the small mark, of three curves.
     readonly property bool standInCompact: root.layoutSize < 10 * Kirigami.Units.gridUnit
-    // How far in from the tile's left side the mark's ink starts: the
-    // inset of the lines under the wide tile (`standInInset`, which the
-    // now-playing panel passes), so the traces start on the text's left
-    // axis, and end as far in from the tile's right side; on a small tile
-    // a twelfth of its side, 8 px of 96, where 12 px would be an eighth of
-    // it.
+    // How far in from the tile's left side the mark's ink starts, and
+    // ends from its right: on the wide tile 12 % of its side, rounded,
+    // 43 px of 360, so the emblem has margins on every side, as on the
+    // small tile (from the lines' 12 px inset the traces ran nearly to
+    // both sides with some 47 px over and under them, and at 1:1 the tile
+    // read as a crop of a graph); on a small tile the inset of the lines
+    // beside it (`standInInset`, which the now-playing panel passes), at
+    // most a twelfth of its side, 8 px of 96, where 12 px would be an
+    // eighth of it.
     property real standInInset: 12
-    readonly property real standInMarkInset: Math.min(root.standInInset, root.layoutSize / 12)
+    readonly property real standInMarkInset: root.standInCompact
+        ? Math.min(root.standInInset, root.layoutSize / 12)
+        : Math.round(root.layoutSize * 0.12)
     // The veil the pointer lays on the tile, and the keyboard focus ring.
     property color hoverVeilColor: "transparent"
     property color focusRingColor: Kirigami.Theme.focusColor
@@ -173,7 +180,8 @@ Rectangle {
     // run out to its tile's, the ink started on the left and left by the
     // right, and at 1:1 the 360 px tile read as a crop of a chart of rising
     // curves; from a quarter of the way in, 86 px of 360, the tile's left
-    // quarter stood empty and the mark hung to the right.)
+    // quarter stood empty and the mark hung to the right; from 12 px in on
+    // each side, it still ran nearly across the tile.)
     // Drawn as shapes, so their strokes keep the width set for the tile's
     // size (standInStroke) as the curves scale to it. Assistive technology
     // hears "No album art" from the keyboard stop over it.
