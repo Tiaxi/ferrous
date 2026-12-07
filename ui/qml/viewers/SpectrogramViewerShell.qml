@@ -252,7 +252,8 @@ Item {
         // Whether keyboard focus is on either button.
         readonly property bool focusInside: modeSwitch.focusedIndex() >= 0
 
-        spacing: 4
+        // The viewer's controls' spacing, which grows with the font.
+        spacing: Math.min(8, root.uiPalette.scaledSize(4))
         Accessible.role: Accessible.Grouping
         Accessible.name: I18n.i18nc("@label", "Visualization")
 

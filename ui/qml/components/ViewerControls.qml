@@ -77,12 +77,15 @@ Item {
     readonly property bool unseenIssuesIncludeError: root.errorController
         ? (Number(root.errorController.unseenErrorCount) || 0) > 0
         : false
-    readonly property real spacing: 4
+    // Between buttons: 4 px, and as much more as the font is larger, to
+    // 8 px (fixed, it read tight between 24 pt's 46 to 52 px buttons).
+    readonly property real spacing: Math.min(8, root.uiPalette.scaledSize(4))
     // On either side of a divider: 6 px, so the line stands centred between
     // the buttons it parts, and a chosen segment's edge or a hovered
     // button's fill never comes 4 px near it (at 4 px before it and 8 px
-    // after, it stood off-centre, against Reset's and Close's hover).
-    readonly property real dividerGap: 6
+    // after, it stood off-centre, against Reset's and Close's hover); as
+    // much more as the font is larger, to 10 px, as the spacing grows.
+    readonly property real dividerGap: Math.min(10, root.uiPalette.scaledSize(6))
     // Which items take room, whatever the auto-hide does.
     readonly property bool readoutShown: root.zoomed
     readonly property bool resetShown: root.zoomed && root.resetView !== null
