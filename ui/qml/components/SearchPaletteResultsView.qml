@@ -65,10 +65,13 @@ ListView {
         uiPalette: root.searchPalette.uiPalette
         interactive: !root.searchPalette.searching
     }
-    // The lane the rows' tints leave for the scrollbar, when it shows.
-    // Their text leaves it always, so that the lengths and where the
-    // context is cut stay put as typing brings the scrollbar and takes it
-    // away.
-    readonly property real scrollbarLane: resultScrollBar.visible ? resultScrollBar.lane : 0
+    // The room the rows' tints leave for the scrollbar, when it shows: its
+    // lane and 2 px more, as the library's, so the selection keeps 3 px
+    // clear of the thumb at its widest (at the lane, 1 px off it, the two
+    // read as touching). Their text leaves the lane always, so that the
+    // lengths and where the context is cut stay put as typing brings the
+    // scrollbar and takes it away.
+    readonly property real scrollbarLane: resultScrollBar.visible
+        ? resultScrollBar.lane + resultScrollBar.outerGap + 2 : 0
     readonly property real reservedLane: resultScrollBar.lane
 }

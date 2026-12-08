@@ -2204,19 +2204,19 @@ void SearchPaletteTest::resultsListEndsOnAWholeRow() {
     // The rest scroll under the app's lane scrollbar, as the library's and
     // the queue's (Breeze's own was another hand): 8 px at the
     // view's right edge, its thumb alone in that lane: the rows' tints end
-    // there and their text keeps clear of it.
+    // 2 px before it, as the library's, and their text keeps clear of it.
     QQuickItem *scrollBar = harness.item(QStringLiteral("globalSearchScrollBar"));
     QVERIFY(scrollBar != nullptr);
     QTRY_VERIFY(scrollBar->isVisible());
     QCOMPARE(scrollBar->width(), 8.0);
     QCOMPARE(sceneRect(scrollBar).right(), sceneRect(view).right());
     QVERIFY(visibleChildNamed(scrollBar, QStringLiteral("laneScrollBarThumb")) != nullptr);
-    QCOMPARE(view->property("scrollbarLane").toReal(), 8.0);
+    QCOMPARE(view->property("scrollbarLane").toReal(), 10.0);
     QQuickItem *selectedRow = harness.row(harness.selection());
     QVERIFY(selectedRow != nullptr);
     QQuickItem *selectedTint = visibleChildNamed(selectedRow, QStringLiteral("rowBackgroundTint"));
     QVERIFY(selectedTint != nullptr);
-    QCOMPARE(sceneRect(selectedTint).right(), sceneRect(scrollBar).left());
+    QCOMPARE(sceneRect(selectedTint).right(), sceneRect(scrollBar).left() - 2);
     QQuickItem *length = visibleChildNamed(selectedRow, QStringLiteral("globalSearchResultLength"));
     if (length != nullptr) {
         // 16 px from the palette's edge, the border's pixel among them.
@@ -4334,10 +4334,12 @@ void SearchPaletteTest::clearGlyphIsQuietUntilPointedAt() {
 }
 
 // Typing across the point where the results scroll, every frame: the
-// selection and hover tints end at the scrollbar's lane while it shows (the
-// thumb cut a pale piece out of the selected row) and at the edge without
-// it, and nothing moves sideways: the field, the lengths and the context's
-// room, which the lane took 8 px of as it appeared.
+// selection and hover tints end 2 px before the scrollbar's lane while it
+// shows, as the library's do, 3 px clear of the thumb at its widest (the
+// thumb cut a pale piece out of the selected row, and at the lane the tint
+// ended 1 px off it), and at the edge without it; and nothing moves
+// sideways: the field, the lengths and the context's room, which the lane
+// took 8 px of as it appeared.
 void SearchPaletteTest::tintsEndAtTheScrollbarsLaneAndTheTextStaysPut() {
     Harness harness;
     QString errorText;
@@ -4372,7 +4374,7 @@ void SearchPaletteTest::tintsEndAtTheScrollbarsLaneAndTheTextStaysPut() {
         if (!view->isVisible()) return;
         const bool bar = scrollBar->isVisible();
         (bar ? withBar : without) += 1;
-        const qreal end = sceneRect(view).right() - (bar ? 8 : 0);
+        const qreal end = sceneRect(view).right() - (bar ? 10 : 0);
         for (const char *name : {"rowBackgroundTint", "rowBackgroundHover"}) {
             for (QQuickItem *tint : visibleNamed(view, QString::fromLatin1(name))) {
                 if (std::abs(sceneRect(tint).right() - end) > 0.5) {
@@ -4403,6 +4405,16 @@ void SearchPaletteTest::tintsEndAtTheScrollbarsLaneAndTheTextStaysPut() {
     QTRY_VERIFY(scrollBar->isVisible());
     QTest::qWait(50);
     check();
+    // The thumb at its widest, under the pointer, keeps 3 px clear of the
+    // selection.
+    QQuickItem *thumb = visibleChildNamed(scrollBar, QStringLiteral("laneScrollBarThumb"));
+    QVERIFY(thumb != nullptr);
+    QVERIFY(scrollBar->setProperty("hoverEnabled", true));
+    QTest::mouseMove(harness.window, sceneCentre(thumb));
+    QTRY_VERIFY(scrollBar->property("hovered").toBool());
+    QQuickItem *selectedTint = visibleChildNamed(harness.row(harness.selection()), QStringLiteral("rowBackgroundTint"));
+    QVERIFY(selectedTint != nullptr);
+    QTRY_COMPARE(sceneRect(thumb).left() - sceneRect(selectedTint).right(), 3.0);
     harness.search(QStringLiteral("mer"), few);
     QTRY_VERIFY(!scrollBar->isVisible());
     QTest::qWait(50);
