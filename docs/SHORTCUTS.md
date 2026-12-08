@@ -27,7 +27,7 @@ These work in the main window only:
 | Action | Keys |
 | --- | --- |
 | Open files | Ctrl+O |
-| Find (open global search) | Ctrl+F |
+| Find in Library (open global search) | Ctrl+F |
 | Find in Queue | Ctrl+J |
 | Undo the latest queue change, one step back each time: adding, removing or moving tracks, Clear Queue, or a replacement of the queue | Ctrl+Z |
 | Redo the queue change that Undo undid, one step forward each time | Ctrl+Shift+Z |

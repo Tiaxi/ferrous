@@ -5929,7 +5929,8 @@ qreal textEndIn(QQuickItem *row) {
 }
 
 // A library folder's row, as with more than one folder, is a folder header:
-// its name semibold a gap after its chevron, with no glyph's slot before
+// its name medium, a level under the region's semibold "Library" heading
+// (at one weight the two stacked), a gap after its chevron, with no glyph's slot before
 // it, so it starts left of its own artists' (a folder glyph's slot put it
 // right of them), and its track count at the right end in the tertiary
 // colour, where an album's year is. An artist's row under it is as any
@@ -5970,7 +5971,7 @@ void UiMainWindowTest::libraryFoldersAreFolderHeaders() {
     QCOMPARE(xIn(folder, "libraryRowTitle"), 12.0 + step + scaledSize(window, 6));
     QCOMPARE(xIn(artist, "libraryRowTitle") - xIn(folder, "libraryRowTitle"), step);
     QCOMPARE(title->property("text").toString(), QStringLiteral("Shelf One"));
-    QCOMPARE(title->property("font").value<QFont>().weight(), QFont::DemiBold);
+    QCOMPARE(title->property("font").value<QFont>().weight(), QFont::Medium);
     QCOMPARE(colorOf(title), tokenHex(window, "text"));
     // The count where an album's year is, tertiary and small, the name's
     // box a gap before it.
@@ -5998,8 +5999,9 @@ void UiMainWindowTest::libraryFoldersAreFolderHeaders() {
     QVERIFY(shown(itemNamed(folder, QStringLiteral("libraryRowCount"))));
 }
 
-// A library folder's row after the first has a 1 px rule in the hairline
-// colour across its top, inside its row, as wide as the row's states: the
+// A library folder's row after the first has a 1 px rule in the seam's
+// colour, where two regions meet, across its top (in a header row's
+// hairline, about 1.2:1 on the dark view, it read as no break), inside its row, as wide as the row's states: the
 // rows keep their height and places. The first folder's row and the other
 // rows have none; the selection covers it.
 void UiMainWindowTest::libraryFoldersAfterTheFirstHaveARuleOnTop() {
@@ -6042,7 +6044,7 @@ void UiMainWindowTest::libraryFoldersAfterTheFirstHaveARuleOnTop() {
     QVERIFY(!shown(rule(viewRowAt(view, 1))) && !shown(rule(viewRowAt(view, 2))) && !shown(rule(viewRowAt(view, 4))));
     QQuickItem *shelfRule = rule(shelf);
     QVERIFY(shown(shelfRule));
-    QCOMPARE(colorOf(shelfRule), tokenHex(window, "hairline"));
+    QCOMPARE(colorOf(shelfRule), tokenHex(window, "seam"));
     QCOMPARE(shelfRule->height(), 1.0);
     QCOMPARE(sceneRect(shelfRule).top(), sceneRect(shelf).top());
     QCOMPARE(sceneRect(shelfRule).left(), sceneRect(shelf).left());
@@ -6057,10 +6059,10 @@ void UiMainWindowTest::libraryFoldersAfterTheFirstHaveARuleOnTop() {
     // the one Enter plays.
     setQueue(bridge, sampleQueueRows(1));
     const QPointF onRule = sceneRect(shelf).topLeft() + QPointF(4.5, 0.5);
-    QTRY_VERIFY2(near(Drawn(window).at(onRule), tokenOf(window, "hairline")),
+    QTRY_VERIFY2(near(Drawn(window).at(onRule), tokenOf(window, "seam")),
                  qPrintable(Drawn(window).at(onRule).name()));
     QVERIFY(near(Drawn(window).at(onRule + QPointF(0, 1)), tokenOf(window, "view")));
-    QVERIFY(tokenHex(window, "hairline") != tokenHex(window, "view"));
+    QVERIFY(tokenHex(window, "seam") != tokenHex(window, "view"));
     // Selected, as with a click (with the keyboard in use the selected row
     // is the current one, whose ring runs along its top): the selection
     // covers it.
@@ -6932,9 +6934,14 @@ void UiMainWindowTest::libraryTreeChevronsGrowWithALargeFont() {
     // The title after the chevron and its gap, clear of it.
     QVERIFY(itemNamed(artist, QStringLiteral("libraryRowTitle"))->x()
             >= artist->property("chevronX").toReal() + chevronSize + 6);
+    // A press beside the chevron still takes it, as far out as the column
+    // grows with the font, though the gap after it does not: 10 px left of
+    // the album's column collapses it.
+    const QPointF besideChevron = album->mapToScene(
+        QPointF(album->property("chevronX").toReal() - 10, album->height() / 2));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, besideChevron.toPoint());
     // A collapsed album that holds the playing track has its name amber at
     // a large font too.
-    fixture.libraryModel.toggleKey(kAlbumKey);
     QTRY_VERIFY(libraryRow(window, QStringLiteral("track")) == nullptr);
     QTRY_VERIFY2(nameMarksNow(window, libraryRow(window, QStringLiteral("album")), false).isEmpty(),
                  qPrintable(nameMarksNow(window, libraryRow(window, QStringLiteral("album")), false)));
@@ -6948,11 +6955,12 @@ void UiMainWindowTest::libraryThumbnailsFollowTheFont_data() {
     QTest::newRow("24 pt") << 24.0;
 }
 
-// An album's thumbnail, the gaps before and after it, a track's number
-// column under it and the no-cover mark in it follow the font: 20, 6 and
-// 8 px with the default font or a smaller one, and at 24 pt 2.4 times
-// those, the thumbnail inside its row (it stayed 20 px in a 52 px row,
-// beside 32 px text).
+// An album's thumbnail, the gap after it, a track's number column under it
+// and the no-cover mark in it follow the font: 20 and 8 px with the default
+// font or a smaller one, and at 24 pt 2.4 times those, the thumbnail inside
+// its row (it stayed 20 px in a 52 px row, beside 32 px text). The gap
+// before it, after the chevron's column, stays 6 px, as the chevron's tip
+// moves away from it with the column (libraryChevronsGrowWithTheFont).
 void UiMainWindowTest::libraryThumbnailsFollowTheFont() {
     QFETCH(qreal, points);
     const ScopedApplicationFont font(points);
@@ -6986,7 +6994,7 @@ void UiMainWindowTest::libraryThumbnailsFollowTheFont() {
     QCOMPARE(radius, std::max(2.0, std::round(size / 10)));
     const qreal thumbnailX = xIn(album, "libraryRowThumbnail");
     // After the chevron's column, which the chevron is centred in.
-    QCOMPARE(thumbnailX, album->property("chevronX").toReal() + scaledSize(window, 16) + scaledSize(window, 6));
+    QCOMPARE(thumbnailX, album->property("chevronX").toReal() + scaledSize(window, 16) + 6);
     const qreal nameX = thumbnailX + size + scaledSize(window, 8);
     QCOMPARE(xIn(album, "libraryRowTitle"), nameX);
     QCOMPARE(xIn(track, "libraryRowTitle"), nameX);
@@ -7018,11 +7026,13 @@ void UiMainWindowTest::libraryChevronsGrowWithTheFont_data() {
 // The tree's chevrons fill their column, which grows with the font as the
 // indent step. At the default font each is Breeze's 16 px arrow, as it was;
 // at a larger one, the same arrow drawn at the column's size, with a stroke
-// that grows with the font as the text's does, so the chevron and its gap to
-// the name keep the default font's proportions: Breeze draws its arrows in a
-// 1 px stroke at every size, and capped at its 22 px arrow the 24 pt
-// chevron was a small, light hairline 34 px from the name, against 10 px at
-// the default font.
+// that grows with the font as the names' stems do, about 1.3 px for each
+// 10 pt: Breeze draws its arrows in a 1 px stroke at every size, and capped
+// at its 22 px arrow the 24 pt chevron was a small, light hairline 34 px
+// from the name, against 10 px at the default font; drawn in a stroke of a
+// pixel for each 10 pt, it still read as a hairline. The tip keeps about
+// the default font's room to the name, growing less than the font: grown
+// with it, the gap was 26 px at 24 pt, wide beside the rows' rhythm.
 void UiMainWindowTest::libraryChevronsGrowWithTheFont() {
     QFETCH(qreal, points);
     QFETCH(bool, dark);
@@ -7039,7 +7049,11 @@ void UiMainWindowTest::libraryChevronsGrowWithTheFont() {
     const qreal column = scaledSize(window, 16);
     const qreal unit = column / 16;
     const bool drawn = points > 10.0;
-    const int stroke = std::max(1, int(std::lround(points / 10)));
+    const int stroke = std::max(1, int(std::lround(1.3 * points / 10)));
+    if (points == 24.0) {
+        QCOMPARE(stroke, 3);
+    }
+
     for (QQuickItem *row : {artist, album}) {
         QQuickItem *chevron = itemNamed(row, QStringLiteral("libraryRowChevron"));
         QQuickItem *icon = itemNamed(row, QStringLiteral("libraryRowChevronIcon"));
@@ -7051,6 +7065,10 @@ void UiMainWindowTest::libraryChevronsGrowWithTheFont() {
         if (drawn) {
             QQuickItem *shape = itemNamed(row, QStringLiteral("libraryRowChevronDrawn"));
             QVERIFY(shown(shape));
+            // Drawn in the stroke that grows with the font.
+            QObject *strokePath = shape->findChild<QObject *>(QStringLiteral("libraryRowChevronStroke"));
+            QVERIFY(strokePath != nullptr);
+            QCOMPARE(strokePath->property("strokeWidth").toReal(), qreal(stroke));
             QCOMPARE(sceneRect(shape), sceneRect(chevron));
             // Expanded, it points down, as Breeze's arrow-down.
             QCOMPARE(shape->rotation(), 90.0);
@@ -7066,9 +7084,9 @@ void UiMainWindowTest::libraryChevronsGrowWithTheFont() {
     QCOMPARE(album->property("chevronX").toReal() - artist->property("chevronX").toReal(), column);
 
     // As drawn, collapsed, pointing right: as tall as Breeze's arrow at
-    // the column's size, with as much ink, for the stroke's width, and as
-    // far from the name, in the column's sixteenths, as at the default
-    // font. (For a pointer user with tracks in the queue, so the first row
+    // the column's size, with as much ink, for the stroke's width, and
+    // about as far from the name as at the default font, at most half as
+    // much again as there at 24 pt. (For a pointer user with tracks in the queue, so the first row
     // carries no keyboard ring, whose edge runs through the chevron's
     // column; with the queue empty, the row Enter plays is ringed.)
     usePointer();
@@ -7123,8 +7141,13 @@ void UiMainWindowTest::libraryChevronsGrowWithTheFont() {
     QVERIFY2(std::abs(seen.box.height() - 12 * unit) <= stroke + 1, qPrintable(what));
     QVERIFY2(seen.coverage >= 0.6 * stroke * 16 * unit, qPrintable(what));
     QVERIFY2(seen.coverage <= 1.5 * stroke * 16 * unit, qPrintable(what));
-    // About 10 px from the name at the default font, and so in proportion.
-    QVERIFY2(std::abs(gap / unit - 10.3) <= 1.0, qPrintable(what));
+    // About 10 px from the name at the default font, and growing less
+    // than the font above it.
+    if (points <= 10.0) {
+        QVERIFY2(std::abs(gap - 10.3) <= 1.0, qPrintable(what));
+    } else {
+        QVERIFY2(gap >= 10.3 - 1.0 && gap <= 10.3 * std::min<qreal>(1.6, points / 10) + 1.0, qPrintable(what));
+    }
 }
 
 void UiMainWindowTest::libraryTreeMarksThePlayingTrackAndItsCollapsedAncestors() {

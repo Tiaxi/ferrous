@@ -47,23 +47,33 @@ Rectangle {
 
     // The tree's geometry: the inset of the first chevron, the indent step,
     // and the chevron, thumbnail and gaps after it. They grow with a larger
-    // font, all but the inset: the indent step is the chevron, and the
-    // thumbnail is 20 px with the default font, and at most as large as
-    // leaves 3 px of its row above and below it, 46 px at 24 pt, even, so
-    // it centres on whole pixels.
+    // font, all but the inset and the chevron's gap: the indent step is the
+    // chevron, and the thumbnail is 20 px with the default font, and at
+    // most as large as leaves 3 px of its row above and below it, 46 px at
+    // 24 pt, even, so it centres on whole pixels.
     readonly property int rowInset: 12
     readonly property int indentStep: root.chevronSize
     readonly property int chevronSize: root.uiPalette.scaledSize(16)
     // The chevron fills its column. At the default font it is Breeze's
     // 16 px arrow; at a larger one, the same arrow drawn at the column's
-    // size, its stroke growing with the font as the text's does: Breeze
-    // draws its arrows in a 1 px stroke at every size, so its 32 px arrow
-    // was a wide hairline beside text of a heavier stroke, and its 22 px
-    // one, capped at that, a small, light mark 34 px from the name at
-    // 24 pt, against 10 px at the default font.
+    // size, its stroke growing with the font as the names' stems do, about
+    // 1.3 px for each 10 pt (3 px at 24 pt): Breeze draws its arrows in a
+    // 1 px stroke at every size, so its 32 px arrow was a wide hairline
+    // beside text of a heavier stroke, and its 22 px one, capped at that,
+    // a small, light mark 34 px from the name at 24 pt, against 10 px at
+    // the default font. A stroke of a pixel for each 10 pt, as the focus
+    // ring's, still read as a hairline beside 3 px stems.
     readonly property bool chevronDrawn: root.uiPalette.fontScale > 1
-    readonly property int chevronStroke: Math.max(1, Math.round(root.uiPalette.fontScale))
-    readonly property int chevronGap: root.uiPalette.scaledSize(6)
+    readonly property int chevronStroke: Math.max(1, Math.round(1.3 * root.uiPalette.fontScale))
+    // The gap after the chevron's column stays 6 px: the arrow's tip is
+    // 5/16 of the column in from its end, so the room from the tip to the
+    // name or the cover grows with the font already, from 11 px at the
+    // default font to 18 px at 24 pt. Grown with the font too, it was
+    // 26 px there, a gap that read wider than the rows' rhythm.
+    readonly property int chevronGap: 6
+    // How far either side of its column a press still takes the chevron:
+    // the room grows with the font, as the chevron does, whatever the gap.
+    readonly property int chevronHitMargin: root.uiPalette.scaledSize(6)
     readonly property int thumbnailSize: 2 * Math.floor(Math.max(20,
         Math.min(root.uiPalette.scaledSize(20), root.uiPalette.rowHeight - 6)) / 2)
     readonly property int thumbnailGap: root.uiPalette.scaledSize(8)
@@ -756,8 +766,12 @@ Rectangle {
                                 // A selected row answers the pointer too,
                                 // as the queue's.
                                 selectedHover: true
-                                // A rule between library folders.
+                                // A rule between library folders, in the
+                                // seam where two regions meet: in the
+                                // header's hairline it was a faint line
+                                // (about 1.2:1 dark) that read as no break.
                                 topRule: libraryRow.isRootRow && index > 0
+                                topRuleColor: root.uiPalette.seam
                                 active: libraryAlbumView.activeFocus
                                 focused: libraryRow.rowRinged
                                 // Every state ends clear of the scrollbar's
@@ -814,6 +828,7 @@ Rectangle {
                                         antialiasing: true
 
                                         ShapePath {
+                                            objectName: "libraryRowChevronStroke"
                                             strokeColor: expanderIcon.color
                                             strokeWidth: root.chevronStroke
                                             fillColor: "transparent"
@@ -985,7 +1000,9 @@ Rectangle {
                                 // The title's share of amber, which sets its weight
                                 // and its colour together, so the two change in the
                                 // same frame: semibold while it is mostly amber. A
-                                // library folder's name is always semibold.
+                                // library folder's name is always medium, a level
+                                // under the region's semibold "Library" heading
+                                // above it, which it stacked against at one weight.
                                 readonly property real amber: libraryRow.isNow || libraryRow.holdsNow
                                     ? 1 : libraryRow.amberLeft
                                 // The amber of a collapsed row that holds the
@@ -997,7 +1014,8 @@ Rectangle {
                                         ? root.uiPalette.nowSelectedPausedOpacity
                                         : root.uiPalette.nowPausedOpacity)
                                     : libraryRow.nowColor
-                                font.weight: amber >= 0.5 || libraryRow.isRootRow ? Font.DemiBold : Font.Normal
+                                font.weight: amber >= 0.5 ? Font.DemiBold
+                                    : libraryRow.isRootRow ? Font.Medium : Font.Normal
                                 color: amber >= 1
                                     ? nowColor
                                     : (amber > 0 ? ColorUtils.mixColor(plainColor, nowColor, amber) : plainColor)
@@ -1063,8 +1081,8 @@ Rectangle {
                         // Whether a press at `x` is on the chevron.
                         function onChevron(x) {
                             return libraryRow.hasChildren
-                                && x >= libraryRow.chevronX - root.chevronGap
-                                && x <= libraryRow.chevronX + root.chevronSize + root.chevronGap
+                                && x >= libraryRow.chevronX - root.chevronHitMargin
+                                && x <= libraryRow.chevronX + root.chevronSize + root.chevronHitMargin
                         }
 
                         onReleased: {
@@ -1213,10 +1231,24 @@ Rectangle {
                         onTriggered: root.controller.openTagEditorForRow(libraryContextMenu.rowMap)
                     }
 
+                    // With the row's other commands, after its folder and
+                    // tags: of the row, or of every selected row when it
+                    // is one of several.
+                    Components.AppMenuItem {
+                        objectName: "libraryPropertiesItem"
+                        text: I18n.i18nc("@action:inmenu", "Properties")
+                        icon.name: "document-properties"
+                        enabled: root.controller.canShowPropertiesForRow(libraryContextMenu.rowMap)
+                        onTriggered: root.controller.showPropertiesForRow(libraryContextMenu.rowMap)
+                    }
+
                     MenuSeparator {}
 
                     // The header has no buttons: collapsing the whole tree
-                    // is here, beside the row's own actions.
+                    // is here, last, after the row's own commands, as it
+                    // acts on the tree and not on the row (alone between
+                    // two separators, it split the row's commands from
+                    // Properties).
                     Components.AppMenuItem {
                         objectName: "libraryCollapseAllItem"
                         text: I18n.i18nc("@action:inmenu", "Collapse All")
@@ -1224,18 +1256,6 @@ Rectangle {
                         // Only while a row shows expanded.
                         enabled: root.libraryModel.hasExpandedRows
                         onTriggered: root.controller.collapseAll()
-                    }
-
-                    MenuSeparator {}
-
-                    // Last, as in Dolphin: of the row, or of every selected
-                    // row when it is one of several.
-                    Components.AppMenuItem {
-                        objectName: "libraryPropertiesItem"
-                        text: I18n.i18nc("@action:inmenu", "Properties")
-                        icon.name: "document-properties"
-                        enabled: root.controller.canShowPropertiesForRow(libraryContextMenu.rowMap)
-                        onTriggered: root.controller.showPropertiesForRow(libraryContextMenu.rowMap)
                     }
                 }
             }

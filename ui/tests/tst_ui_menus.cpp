@@ -17,6 +17,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFont>
+#include <QFontMetricsF>
 #include <QKeySequence>
 #include <QMutex>
 #include <QMutexLocker>
@@ -43,6 +44,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <tuple>
 #include <vector>
@@ -903,6 +905,8 @@ private slots:
     void comboDescriptionReadsOnTheHighlight();
     void menuItemGlyphsGrowWithTheFont_data();
     void menuItemGlyphsGrowWithTheFont();
+    void shortcutsKeepAGapFromTheWords_data();
+    void shortcutsKeepAGapFromTheWords();
     void everyMenuItemIsAnAppMenuItem();
     void marksShareTheGlyphColumn_data();
     void marksShareTheGlyphColumn();
@@ -931,7 +935,7 @@ private slots:
     void playbackItemsAreOffWhereTheyCannotAct();
     void playbackItemsKeepTheirStateAsTheActionsChange();
     void everyMenuHeadingStartsItsGroup();
-    void propertiesEndsEveryRowsMenuAndAsksForItsItems();
+    void propertiesEndsEveryRowsCommandsAndAsksForItsItems();
     void globalMenuTakesTheMenusOnlyWhileThereIsOne();
 
 private:
@@ -1999,15 +2003,17 @@ void UiMenusTest::menuItemGlyphsGrowWithTheFont_data() {
     QTest::addColumn<int>("glyph");
     QTest::addColumn<int>("gap");
     QTest::newRow("10 pt") << 10.0 << 16 << 5;
-    QTest::newRow("24 pt") << 24.0 << 32 << 8;
-    QTest::newRow("40 pt") << 40.0 << 32 << 8;
+    QTest::newRow("24 pt") << 24.0 << 32 << 10;
+    QTest::newRow("40 pt") << 40.0 << 32 << 16;
 }
 
 // A menu item's glyph grows with the font as its words do, from 16 px at
 // the default font to 32 px and no larger, in the menu bar's menus and the
-// context menus, and the gap to the words grows with it: the row's
-// spacing at the default font, a quarter of the glyph at 32 px. At the
-// row's spacing, Previous and Next crowded their words at 24 pt.
+// context menus, and the gap to the words grows with the words: the row's
+// spacing at the default font, a quarter of a line of the font above, at
+// least `gap`. At the row's spacing, Previous and Next crowded their words
+// at 24 pt, and at a quarter of the glyph, 8 px there, they still read
+// pinched.
 void UiMenusTest::menuItemGlyphsGrowWithTheFont() {
     QFETCH(qreal, pointSize);
     QFETCH(int, glyph);
@@ -2048,7 +2054,14 @@ void UiMenusTest::menuItemGlyphsGrowWithTheFont() {
             QCOMPARE(icon->height(), qreal(glyph));
             const qreal drawnGap = label->mapToItem(row, QPointF(0, 0)).x()
                 - icon->mapToItem(row, QPointF(icon->width(), 0)).x();
-            QVERIFY2(qFuzzyCompare(drawnGap, qreal(gap)), qPrintable(QStringLiteral("%1: %2").arg(name).arg(drawnGap)));
+            QObject *itemMenu = qvariant_cast<QObject *>(item->property("menu"));
+            const qreal lineHeight = QFontMetricsF(itemMenu->property("font").value<QFont>()).height();
+            const qreal expectedGap = std::max(5.0, qreal(std::lround(lineHeight / 4)));
+            QVERIFY2(expectedGap >= gap, qPrintable(QStringLiteral("%1: %2").arg(name).arg(expectedGap)));
+            if (pointSize <= 10.0) {
+                QCOMPARE(expectedGap, qreal(gap));
+            }
+            QVERIFY2(qFuzzyCompare(drawnGap, expectedGap), qPrintable(QStringLiteral("%1: %2").arg(name).arg(drawnGap)));
             // The row holds the glyph.
             QVERIFY2(item->height() >= glyph + item->property("topPadding").toReal()
                                            + item->property("bottomPadding").toReal(),
@@ -2085,6 +2098,126 @@ void UiMenusTest::menuItemGlyphsGrowWithTheFont() {
     checkDrawn(library);
     QMetaObject::invokeMethod(library, "close");
     QTRY_VERIFY(!library->property("visible").toBool());
+}
+
+void UiMenusTest::shortcutsKeepAGapFromTheWords_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<qreal>("least");
+    // About two lines of the font, as the default font's menus had: the
+    // gap grows with the font as the words do.
+    QTest::newRow("10 pt") << 10.0 << 30.0;
+    QTest::newRow("24 pt") << 24.0 << 30.0 * 2.4;
+}
+
+// Every item's shortcut, and a context menu's key, keeps a gap from its
+// words that grows with the font, on a menu's widest row too, where the
+// menu is as wide as the two and the gap: the gap was the row's spacing and
+// the submenu arrow's slot, 37 px at every font, so "Seek Backward" and
+// "Shift+Left" read tight at 24 pt.
+void UiMenusTest::shortcutsKeepAGapFromTheWords() {
+    QFETCH(qreal, pointSize);
+    QFETCH(qreal, least);
+    ScopedApplicationFont font(pointSize);
+    MainWindowFixture main(wideWindow());
+    QQuickWindow *window = main.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+
+    // The gap of each shown item with a shortcut or a key: from where its
+    // words end to where its shortcut begins.
+    // `narrowest` takes the least of them, and `itemGap` the least the
+    // items keep.
+    qreal itemGap = 0;
+    const auto checkGaps = [&](QObject *menu, const char *keyName, qreal &narrowest) {
+        int keys = 0;
+        for (QQuickItem *item : menuItems(menu)) {
+            if (item == nullptr || !item->isVisible() || item->inherits("QQuickMenuSeparator")) {
+                continue;
+            }
+            QQuickItem *key = childNamed(item, keyName);
+            QQuickItem *label = childNamed(item, "appMenuItemLabel");
+            if (key == nullptr || !key->isVisible() || label == nullptr || key->width() <= 0) {
+                continue;
+            }
+            const QString name = withoutMnemonic(item->property("text").toString());
+            const qreal gap = sceneRect(key).left() - (sceneRect(label).left() + label->implicitWidth());
+            // Two lines of the menu's font.
+            QObject *itemMenu = qvariant_cast<QObject *>(item->property("menu"));
+            QVERIFY(itemMenu != nullptr);
+            itemGap = 2 * std::round(QFontMetricsF(itemMenu->property("font").value<QFont>()).height());
+            QCOMPARE(item->property("shortcutGap").toReal(), itemGap);
+            QVERIFY2(itemGap >= least, qPrintable(QStringLiteral("%1: %2").arg(name).arg(itemGap)));
+            QVERIFY2(gap >= itemGap - 0.5, qPrintable(QStringLiteral("%1: %2 < %3").arg(name).arg(gap).arg(itemGap)));
+            narrowest = std::min(narrowest, gap);
+            ++keys;
+        }
+        QVERIFY2(keys >= 1, keyName);
+    };
+
+    // Every menu bar menu; the gap is the least on the widest row of one of
+    // them: Edit's Redo, named for a removal, with the longest shortcut, as
+    // reported. An item without a shortcut keeps no room for one, an
+    // action with no binding too (Help's menu grew at 24 pt for none).
+    QObject *bridge = bridgeOf(window);
+    bridge->setProperty("queueRedoId", 8.0);
+    bridge->setProperty("queueRedoKind", 2);
+    QTRY_COMPARE(withoutMnemonic(menuItems(menuNamed(window, "editMenu")).value(1)->property("text").toString()),
+                 QStringLiteral("Redo Remove from Queue"));
+    QObject *menuBar = menuBarOf(window);
+    const QList<QObject *> menus = menusOf(window);
+    qreal narrowest = std::numeric_limits<qreal>::max();
+    for (int index = 0; index < menus.size(); ++index) {
+        QObject *menu = menus.at(index);
+        bool hasShortcuts = false;
+        for (QQuickItem *item : menuItems(menu)) {
+            auto *action = item != nullptr ? qvariant_cast<QObject *>(item->property("action")) : nullptr;
+            hasShortcuts = hasShortcuts || (action != nullptr && !shortcutText(shownShortcut(action)).isEmpty());
+        }
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          sceneRect(menuBarItemAt(menuBar, index)).center().toPoint());
+        QTRY_VERIFY(menu->property("opened").toBool());
+        for (QQuickItem *item : menuItems(menu)) {
+            if (item == nullptr || !item->isVisible() || item->inherits("QQuickMenuSeparator")) {
+                continue;
+            }
+            auto *action = qvariant_cast<QObject *>(item->property("action"));
+            if (action == nullptr || shortcutText(shownShortcut(action)).isEmpty()) {
+                QQuickItem *key = childNamed(item, "appMenuItemShortcut");
+                QVERIFY2(key == nullptr || !key->isVisible(), qPrintable(item->property("text").toString()));
+            }
+        }
+        if (!hasShortcuts) {
+            QMetaObject::invokeMethod(menu, "close");
+            QTRY_VERIFY(!menu->property("visible").toBool());
+            continue;
+        }
+        checkGaps(menu, "appMenuItemShortcut", narrowest);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+    }
+    // About the least on the widest row: the menu grows by no more (at
+    // 10 pt the row's spacing and the arrow's slot are a pixel over it).
+    QVERIFY2(narrowest <= itemGap + 2, qPrintable(QStringLiteral("%1, %2").arg(narrowest).arg(itemGap)));
+
+    // The queue's context menu, whose keys are drawn where a shortcut goes.
+    bridge->setProperty("queueRows", sampleQueueRows(3));
+    bridge->setProperty("queueLength", 3);
+    QTRY_VERIFY(viewRow(window, "playlistView", 1) != nullptr);
+    rightClick(window, viewRow(window, "playlistView", 1));
+    QObject *queue = nullptr;
+    QTRY_VERIFY((queue = visibleMenu(window, QStringLiteral("playlistContextMenu"))) != nullptr);
+    QTRY_VERIFY(queue->property("opened").toBool());
+    qreal queueNarrowest = std::numeric_limits<qreal>::max();
+    checkGaps(queue, "menuKeyHint", queueNarrowest);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QVERIFY2(queueNarrowest <= itemGap + 2,
+             qPrintable(QStringLiteral("%1, %2").arg(queueNarrowest).arg(itemGap)));
+    QMetaObject::invokeMethod(queue, "close");
+    QTRY_VERIFY(!queue->property("visible").toBool());
 }
 
 // Every menu item in the app's sources is an AppMenuItem, or a component
@@ -2765,9 +2898,13 @@ void UiMenusTest::checkMenusListTheirItemsInOrder(QQuickWindow *window) {
                  QStringLiteral("item|Undo|%1|edit-undo").arg(standardKey(QKeySequence::Undo)),
                  QStringLiteral("item|Redo|%1|edit-redo").arg(standardKey(QKeySequence::Redo)),
                  QStringLiteral("sep"),
-                 QStringLiteral("item|Find…|%1|edit-find").arg(standardKey(QKeySequence::Find)),
+                 // A pair: each names what it searches, the palette's
+                 // Library and the queue, with one glyph (Breeze has no
+                 // find glyph for either; go-jump beside the magnifier did
+                 // not read as one of two).
+                 QStringLiteral("item|Find in Library…|%1|edit-find").arg(standardKey(QKeySequence::Find)),
                  // Winamp's Jump to File was J.
-                 QStringLiteral("item|Find in Queue…|Ctrl+J|go-jump"),
+                 QStringLiteral("item|Find in Queue…|Ctrl+J|edit-find"),
                  QStringLiteral("sep"),
                  // A line glyph, as the others' (edit-clear-list's is a
                  // filled badge); Breeze and Breeze Dark both have it.
@@ -3277,7 +3414,7 @@ void UiMenusTest::checkFindOpensSearchOnCtrlF(QQuickWindow *window) {
     QTRY_VERIFY(!search->property("dialogVisible").toBool());
 
     // And from the Edit menu.
-    QQuickItem *find = menuItemWithText(menuNamed(window, "editMenu"), QStringLiteral("Find…"));
+    QQuickItem *find = menuItemWithText(menuNamed(window, "editMenu"), QStringLiteral("Find in Library…"));
     QVERIFY(find != nullptr);
     QMetaObject::invokeMethod(qvariant_cast<QObject *>(find->property("action")), "trigger");
     QTRY_VERIFY(search->property("dialogVisible").toBool());
@@ -3578,10 +3715,9 @@ void UiMenusTest::checkLibraryContextMenuNamesWhatItActsOn(MainWindowFixture &ma
                  QStringLiteral("sep"),
                  QStringLiteral("item|Open Folder||folder-open"),
                  QStringLiteral("item|Edit Tags…||document-edit"),
+                 QStringLiteral("item|Properties||document-properties"),
                  QStringLiteral("sep"),
                  QStringLiteral("item|Collapse All||collapse-all"),
-                 QStringLiteral("sep"),
-                 QStringLiteral("item|Properties||document-properties"),
              }));
     QVERIFY(close(menu));
 
@@ -3802,12 +3938,15 @@ void UiMenusTest::openFolderNamesWhereItGoes() {
     }
 }
 
-// Properties is the last item of the queue's menu and of the library's on
-// every kind of row, as in Dolphin, and asks for what the row stands for:
-// a track's file, or a library row's tracks by its key; on one of several
-// selected rows, for them all. File's Library Properties asks for the whole
-// library.
-void UiMenusTest::propertiesEndsEveryRowsMenuAndAsksForItsItems() {
+// Properties ends the row's own commands in the queue's menu and in the
+// library's on every kind of row: last in the queue's, as in Dolphin, and
+// in the library's last before Collapse All, which acts on the whole tree
+// and ends the menu after a separator (alone between two separators, it
+// split the row's commands from Properties). It asks for what the row
+// stands for: a track's file, or a library row's tracks by its key; on one
+// of several selected rows, for them all. File's Library Properties asks
+// for the whole library.
+void UiMenusTest::propertiesEndsEveryRowsCommandsAndAsksForItsItems() {
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
     QQmlComponent recorderComponent(&engine);
@@ -3834,7 +3973,8 @@ void UiMenusTest::propertiesEndsEveryRowsMenuAndAsksForItsItems() {
     };
     const QVariantMap trackItem{{QStringLiteral("kind"), QStringLiteral("track")}, {QStringLiteral("path"), kTrackPath}};
     // Opens the menu of `viewName`'s row `index`, checks that Properties
-    // ends it, and triggers it.
+    // ends it, or in the library's ends the row's commands before
+    // Collapse All, and triggers it.
     const auto triggerProperties = [&](const char *viewName, const char *menuName, const char *itemName, int index) {
         QQuickItem *row = viewRow(window, viewName, index);
         if (row == nullptr) {
@@ -3848,14 +3988,27 @@ void UiMenusTest::propertiesEndsEveryRowsMenuAndAsksForItsItems() {
             })) {
             return false;
         }
-        const QStringList rows = rowsOf(menu);
-        const QList<QQuickItem *> items = menuItems(menu);
+        const bool library = QLatin1String(menuName) == QLatin1String("libraryContextMenu");
+        QStringList rows = rowsOf(menu);
+        QList<QQuickItem *> items = menuItems(menu);
+        bool ends = true;
+        if (library) {
+            // Collapse All, after a separator, ends the menu.
+            ends = rows.size() >= 3 && rows.takeLast() == QStringLiteral("item|Collapse All||collapse-all")
+                && rows.takeLast() == QStringLiteral("sep") && items.size() >= 2
+                && items.takeLast()->objectName() == QLatin1String("libraryCollapseAllItem");
+            if (ends) {
+                items.removeLast();
+            }
+        }
         QQuickItem *last = items.isEmpty() ? nullptr : items.last();
-        const bool ends = rows.size() >= 2 && rows.last() == QStringLiteral("item|Properties||document-properties")
-            && rows.at(rows.size() - 2) == QStringLiteral("sep") && last != nullptr
+        // Properties follows the row's commands with no separator in the
+        // library's menu, and after one in the queue's.
+        ends = ends && rows.size() >= 2 && rows.last() == QStringLiteral("item|Properties||document-properties")
+            && (rows.at(rows.size() - 2) == QStringLiteral("sep")) != library && last != nullptr
             && last->objectName() == QLatin1String(itemName) && last->isEnabled();
         if (!ends) {
-            qWarning() << "the menu of row" << index << "is" << rows;
+            qWarning() << "the menu of row" << index << "is" << rowsOf(menu);
             QMetaObject::invokeMethod(menu, "close");
             return false;
         }
