@@ -998,7 +998,10 @@ private:
     void scheduleBridgePoll(int delayMs);
     BridgePollRunResult drainBridgeQueues(qint64 budgetMs);
     void pollInProcessBridge();
-    void applyLibraryTreeFrame(int version, const QByteArray &treeBytes);
+    // Apply a library tree and the view state it was built with.
+    void applyLibraryTreeFrame(int version,
+                               const QByteArray &treeBytes,
+                               const BinaryBridgeCodec::DecodedLibraryView &view);
     // `preparedRows`, if given, has the snapshot's queue rows made already
     // (see QueueSnapshotWorker); the rows are taken from it.
     bool processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapshot &snapshot,
@@ -1011,7 +1014,9 @@ private:
     void submitWorkerSnapshot(QByteArray packet);
     // Apply a library tree frame from the bridge, or hold it while
     // snapshots before it are on the worker.
-    void receiveLibraryTreeFrame(int version, const QByteArray &treeBytes);
+    void receiveLibraryTreeFrame(int version,
+                                 const QByteArray &treeBytes,
+                                 const BinaryBridgeCodec::DecodedLibraryView &view = {});
     // Apply the held library tree once the snapshots submitted before it
     // were applied (up to `appliedSequence`), or with `all`, in any case.
     void applyDeferredTreeFrame(quint64 appliedSequence, bool all);
@@ -1153,6 +1158,7 @@ private:
     struct DeferredTreeFrame {
         int version{0};
         QByteArray bytes;
+        BinaryBridgeCodec::DecodedLibraryView view;
         quint64 afterSnapshot{0};
     };
     std::optional<DeferredTreeFrame> m_deferredTreeFrame;

@@ -484,7 +484,8 @@ private slots:
     void testSoloedChannelsDecodingNone();
     void testPlaybackTrackTokenDecoding();
     void testChannelButtonsVisibilityDecoding();
-    void libraryViewStateAvailabilityFollowsSnapshot();
+    void aLibraryTreeComesWithItsViewState();
+    void theSavedLibraryViewComesWithTheFirstTree();
     void volumeTheBackendSendsReachesTheSliderAndMpris();
     void libraryChangesNotifyOnlyLibraryProperties();
     void libraryLoadedFollowsTheBackend();
@@ -12438,27 +12439,147 @@ void BridgeClientTest::volumeTheBackendSendsReachesTheSliderAndMpris() {
     QCOMPARE(mpris.volume(), 0.0);
 }
 
-void BridgeClientTest::libraryViewStateAvailabilityFollowsSnapshot() {
+namespace {
+
+template <typename T>
+void appendLittleEndian(QByteArray &out, T value) {
+    char bytes[sizeof(T)];
+    qToLittleEndian<T>(value, bytes);
+    out.append(bytes, sizeof(T));
+}
+
+void appendUtf8(QByteArray &out, const QString &text) {
+    const QByteArray utf8 = text.toUtf8();
+    appendLittleEndian<quint32>(out, quint32(utf8.size()));
+    out.append(utf8);
+}
+
+// A library tree frame as encode_library_tree_frame in
+// src/frontend_bridge/ffi.rs lays it out.
+QByteArray libraryTreeFrame(const BinaryBridgeCodec::DecodedLibraryView &view, const QByteArray &rows) {
+    QByteArray frame;
+    appendLittleEndian<quint16>(frame, quint16(view.expandedKeys.size()));
+    for (const QString &key : view.expandedKeys) {
+        appendUtf8(frame, key);
+    }
+    appendUtf8(frame, view.selectionKey);
+    appendUtf8(frame, view.anchorKey);
+    appendLittleEndian<float>(frame, float(view.anchorOffset));
+    appendLittleEndian<quint32>(frame, view.revealGeneration);
+    frame.append(rows);
+    return frame;
+}
+
+} // namespace
+
+// The library pane reads the sections open in a tree, and the saved place,
+// as the tree reaches it: they come in the tree's own frame (#990).
+void BridgeClientTest::aLibraryTreeComesWithItsViewState() {
+    BinaryBridgeCodec::DecodedLibraryView view;
+    view.expandedKeys = QStringList{QStringLiteral("artist|/music|Artist"),
+                                    QStringLiteral("album|/music|Artist|Album")};
+    view.selectionKey = QStringLiteral("album|/music|Artist|Album");
+    view.anchorKey = QStringLiteral("artist|/music|Artist");
+    view.anchorOffset = -5.5;
+    const QByteArray rows = QByteArrayLiteral("\x01\x02\x03");
+    const QByteArray frame = libraryTreeFrame(view, rows);
+
+    BinaryBridgeCodec::DecodedLibraryTree tree;
+    QString error;
+    QVERIFY2(BinaryBridgeCodec::decodeLibraryTreeFrame(frame, &tree, &error), qPrintable(error));
+    QVERIFY(tree.view.present);
+    QCOMPARE(tree.view.expandedKeys, view.expandedKeys);
+    QCOMPARE(tree.view.selectionKey, view.selectionKey);
+    QCOMPARE(tree.view.anchorKey, view.anchorKey);
+    QCOMPARE(tree.view.anchorOffset, -5.5);
+    QCOMPARE(tree.view.revealGeneration, quint32(0));
+    QCOMPARE(tree.rows, rows);
+    // A frame cut short in its view state is refused.
+    BinaryBridgeCodec::DecodedLibraryTree truncated;
+    QVERIFY(!BinaryBridgeCodec::decodeLibraryTreeFrame(frame.left(frame.size() - rows.size() - 1),
+                                                      &truncated, &error));
+    QVERIFY(!truncated.view.present);
+
     BridgeClient client;
     isolateBridgeClient(client);
     QCOMPARE(client.libraryViewStateAvailable(), false);
+    QStringList order;
+    connect(&client, &BridgeClient::libraryRevealRequested, &client,
+            [&](const QStringList &, const QString &selectionKey) {
+                order.push_back(QStringLiteral("reveal ") + selectionKey);
+            });
+    connect(&client, &BridgeClient::libraryTreeFrameReceived, &client,
+            [&](int version, const QByteArray &treeBytes) {
+                QCOMPARE(treeBytes, rows);
+                // The pane applies the tree with the view state it came with.
+                QVERIFY(client.libraryViewStateAvailable());
+                order.push_back(QStringLiteral("tree %1 %2 %3")
+                                    .arg(version)
+                                    .arg(client.libraryExpandedKeys().join(QLatin1Char(',')),
+                                         client.libraryViewAnchorKey()));
+                QCOMPARE(client.libraryViewSelectionKey(), view.selectionKey);
+                QCOMPARE(client.libraryViewAnchorOffset(), -5.5);
+            });
+    client.receiveLibraryTreeFrame(1, tree.rows, tree.view);
+    QCOMPARE(order, (QStringList{
+        QStringLiteral("tree 1 artist|/music|Artist,album|/music|Artist|Album artist|/music|Artist")}));
+    order.clear();
 
-    BinaryBridgeCodec::DecodedSnapshot snapshot;
-    snapshot.library.present = true;
-    snapshot.library.viewStatePresent = true;
-    snapshot.library.expandedKeys = QStringList{QStringLiteral("artist|/music|Artist")};
-    snapshot.library.viewSelectionKey = QStringLiteral("album|/music|Artist|Album");
-    snapshot.library.viewAnchorKey = QStringLiteral("artist|/music|Artist");
-    snapshot.library.viewAnchorOffset = 5.0;
-
-    QVERIFY(client.processBinarySnapshot(snapshot));
-    QCOMPARE(client.libraryViewStateAvailable(), true);
-    QCOMPARE(client.libraryExpandedKeys(), snapshot.library.expandedKeys);
-    QCOMPARE(client.libraryViewSelectionKey(), snapshot.library.viewSelectionKey);
-    QCOMPARE(client.libraryViewAnchorKey(), snapshot.library.viewAnchorKey);
-    QCOMPARE(client.libraryViewAnchorOffset(), 5.0);
+    // Show in Library asks for its row once the tree that has it is being
+    // applied, once for each time the backend revealed one: asked before,
+    // on the tree before it, as an empty one at startup, it ended there.
+    view.expandedKeys = QStringList{QStringLiteral("artist|/music|Other")};
+    view.selectionKey = QStringLiteral("track|/music/Other/01.flac");
+    view.anchorKey = view.selectionKey;
+    view.revealGeneration = 1;
+    QVERIFY2(BinaryBridgeCodec::decodeLibraryTreeFrame(libraryTreeFrame(view, rows), &tree, &error),
+             qPrintable(error));
+    client.receiveLibraryTreeFrame(2, tree.rows, tree.view);
+    client.receiveLibraryTreeFrame(3, tree.rows, tree.view);
+    QCOMPARE(order, (QStringList{QStringLiteral("tree 2 artist|/music|Other track|/music/Other/01.flac"),
+                                 QStringLiteral("reveal track|/music/Other/01.flac"),
+                                 QStringLiteral("tree 3 artist|/music|Other track|/music/Other/01.flac")}));
 }
 
+// With the backend: the library view saved at the last close comes with
+// the first tree, also when the window, busy starting, takes the tree only
+// after more snapshots came, which the bridge merges into one. The
+// snapshot the tree came with carried the view, and the merge lost it: the
+// pane showed every section closed, and the first one the user opened
+// brought them back, and the saved place with them (#990).
+void BridgeClientTest::theSavedLibraryViewComesWithTheFirstTree() {
+    const QDir configDir(
+        QDir(qEnvironmentVariable("XDG_CONFIG_HOME")).filePath(QStringLiteral("ferrous")));
+    QVERIFY(configDir.mkpath(QStringLiteral(".")));
+    QFile session(configDir.filePath(QStringLiteral("session.json")));
+    QVERIFY(session.open(QIODevice::WriteOnly));
+    session.write(R"({"queue": [],
+        "library_expanded_keys": ["album|/music|Artist|Album", "artist|/music|Artist"],
+        "library_view_selection_key": "album|/music|Artist|Album",
+        "library_view_anchor_key": "artist|/music|Artist",
+        "library_view_anchor_offset": 4.0})");
+    session.close();
+
+    BridgeClient client;
+    QVERIFY(client.m_ffiBridge != nullptr);
+    QStringList trees;
+    connect(&client, &BridgeClient::libraryTreeFrameReceived, &client, [&](int, const QByteArray &) {
+        trees.push_back(QStringLiteral("%1 %2 %3 %4 %5")
+                            .arg(client.libraryViewStateAvailable() ? 1 : 0)
+                            .arg(client.libraryExpandedKeys().join(QLatin1Char(',')),
+                                 client.libraryViewSelectionKey(), client.libraryViewAnchorKey())
+                            .arg(client.libraryViewAnchorOffset()));
+    });
+    // The window takes nothing while it starts: the backend sends its first
+    // tree, and snapshots after it, which a setting it is sent adds to.
+    QTest::qSleep(1000);
+    client.setDbRange(120.0);
+    QTest::qSleep(300);
+    QTRY_VERIFY(!trees.isEmpty());
+    QCOMPARE(trees.first(),
+             QStringLiteral("1 album|/music|Artist|Album,artist|/music|Artist "
+                            "album|/music|Artist|Album artist|/music|Artist 4"));
+}
 
 void BridgeClientTest::libraryChangesNotifyOnlyLibraryProperties() {
     BridgeClient client;

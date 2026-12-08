@@ -446,6 +446,20 @@ void LibraryTreeModel::setExpandedKeys(const QStringList &keys) {
     }
 }
 
+void LibraryTreeModel::addExpandedKeys(const QStringList &keys) {
+    bool changed = false;
+    for (const QString &key : keys) {
+        const QString normalized = key.trimmed();
+        if (!normalized.isEmpty() && !m_expandedByKey.contains(normalized)) {
+            m_expandedByKey.insert(normalized, true);
+            changed = true;
+        }
+    }
+    if (changed && !m_tree.isEmpty()) {
+        rebuildRows();
+    }
+}
+
 void LibraryTreeModel::setSearchText(const QString &text) {
     const QString next = toLower(text.trimmed());
     if (next == m_searchLower) {

@@ -492,12 +492,8 @@ impl FfiRuntime {
         Some(frame.bytes)
     }
 
-    fn push_library_tree_frame(&mut self, bytes: Vec<u8>) {
+    fn push_library_tree_frame(&mut self, payload: Vec<u8>) {
         let was_empty = !self.has_pending_queues();
-        let mut payload = bytes;
-        if payload.is_empty() {
-            payload.extend_from_slice(&0u32.to_le_bytes());
-        }
         let version = self.next_tree_version;
         self.next_tree_version = self.next_tree_version.wrapping_add(1).max(1);
         let frame = LibraryTreeFrame {
@@ -674,14 +670,13 @@ impl FfiEncoder {
         let mut latest_snapshot: Option<BridgeSnapshot> = None;
         // Every snapshot's queue update, in order: none may be lost.
         let mut queue_batch: Option<QueueBatch> = None;
-        // The latest tree, with the expanded keys sent with it.
-        let mut latest_tree: Option<(std::sync::Arc<Vec<u8>>, Vec<String>)> = None;
+        // The latest tree, framed with the view state it was sent with.
+        let mut latest_tree: Option<Vec<u8>> = None;
         for event in events {
             match event {
                 BridgeEvent::Snapshot(snapshot) => {
                     if let Some(tree_bytes) = snapshot.pre_built_tree_bytes.as_ref() {
-                        latest_tree =
-                            Some((tree_bytes.clone(), snapshot.library_expanded_keys.clone()));
+                        latest_tree = Some(encode_library_tree_frame(&snapshot, tree_bytes));
                     }
                     self.queue.apply(&snapshot, &mut queue_batch);
                     latest_snapshot = Some(*snapshot);
@@ -733,15 +728,11 @@ impl FfiEncoder {
             }
         }
 
-        if let Some((tree_bytes, _)) = latest_tree.as_ref() {
-            prepared.push(PreparedEvent::Tree(tree_bytes.as_ref().clone()));
+        if let Some(frame) = latest_tree {
+            prepared.push(PreparedEvent::Tree(frame));
         }
         let mut sections = None;
-        if let Some(mut snapshot) = latest_snapshot {
-            if let Some((tree_bytes, expanded_keys)) = latest_tree {
-                snapshot.pre_built_tree_bytes = Some(tree_bytes);
-                snapshot.library_expanded_keys = expanded_keys;
-            }
+        if let Some(snapshot) = latest_snapshot {
             let analysis_delta = compute_analysis_delta(&snapshot, &mut self.analysis_state);
             prepared.push(PreparedEvent::Analysis(encode_analysis_frame(
                 &analysis_delta,
@@ -3379,21 +3370,40 @@ fn encode_library_meta_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
             ),
         );
     }
-    if snapshot.pre_built_tree_bytes.is_some() {
-        push_u16(&mut out, clamp_u16(snapshot.library_expanded_keys.len()));
-        for key in snapshot
-            .library_expanded_keys
-            .iter()
-            .take(usize::from(u16::MAX))
-        {
-            push_string(&mut out, key);
-        }
-        push_string(&mut out, &snapshot.library_view_selection_key);
-        push_string(&mut out, &snapshot.library_view_anchor_key);
-        push_f32(&mut out, snapshot.library_view_anchor_offset);
-        push_u32(&mut out, snapshot.library_reveal_generation);
-    }
+    out
+}
 
+/// A library tree frame: the view state the tree was built with, then the
+/// tree's rows (`tree_bytes`, as the tree worker encoded them).
+///
+/// The view state is a u16 count of the expanded keys and the keys, the
+/// saved selection key, the saved top row's key, its f32 offset, and the
+/// u32 generation of the latest Show in Library. It travels with the tree
+/// rather than with a snapshot: the relay merges a snapshot the UI has not
+/// taken into the next one, which may have no tree, and the UI takes trees
+/// and snapshots from separate queues, so only the tree's own frame is sure
+/// to reach the UI with it. `decodeLibraryTreeFrame` in
+/// `ui/src/BinaryBridgeCodec.cpp` reads it.
+fn encode_library_tree_frame(snapshot: &BridgeSnapshot, tree_bytes: &[u8]) -> Vec<u8> {
+    let keys = &snapshot.library_expanded_keys;
+    let keys = &keys[..keys.len().min(usize::from(u16::MAX))];
+    let mut out = Vec::with_capacity(
+        64 + keys.iter().map(|key| 4 + key.len()).sum::<usize>() + tree_bytes.len(),
+    );
+    push_u16(&mut out, clamp_u16(keys.len()));
+    for key in keys {
+        push_string(&mut out, key);
+    }
+    push_string(&mut out, &snapshot.library_view_selection_key);
+    push_string(&mut out, &snapshot.library_view_anchor_key);
+    push_f32(&mut out, snapshot.library_view_anchor_offset);
+    push_u32(&mut out, snapshot.library_reveal_generation);
+    if tree_bytes.is_empty() {
+        // A tree of no rows.
+        push_u32(&mut out, 0);
+    } else {
+        out.extend_from_slice(tree_bytes);
+    }
     out
 }
 
@@ -7638,6 +7648,107 @@ mod tests {
 
     fn pending_packets(runtime: &mut FfiRuntime) -> Vec<Vec<u8>> {
         std::iter::from_fn(|| runtime.pop_binary_event()).collect()
+    }
+
+    /// A library tree frame's view state, then the tree's rows.
+    struct DecodedTreeFrame {
+        expanded_keys: Vec<String>,
+        selection_key: String,
+        anchor_key: String,
+        anchor_offset: f32,
+        reveal_generation: u32,
+        rows: Vec<u8>,
+    }
+
+    fn decode_library_tree_frame(frame: &[u8]) -> DecodedTreeFrame {
+        let mut offset = 0;
+        let count = read_u16(frame, &mut offset);
+        let expanded_keys = (0..count)
+            .map(|_| read_string(frame, &mut offset))
+            .collect();
+        DecodedTreeFrame {
+            expanded_keys,
+            selection_key: read_string(frame, &mut offset),
+            anchor_key: read_string(frame, &mut offset),
+            anchor_offset: read_f32(frame, &mut offset),
+            reveal_generation: read_u32(frame, &mut offset),
+            rows: frame[offset..].to_vec(),
+        }
+    }
+
+    /// A snapshot with the library tree `rows`, built with `expanded_keys`.
+    fn snapshot_with_tree(rows: &[u8], expanded_keys: &[&str]) -> BridgeSnapshot {
+        let mut snapshot = sample_snapshot();
+        snapshot.pre_built_tree_bytes = Some(Arc::new(rows.to_vec()));
+        snapshot.library_expanded_keys = expanded_keys.iter().map(ToString::to_string).collect();
+        snapshot.library_view_selection_key = "album|/music|Sample Artist|Sample Album".to_string();
+        snapshot.library_view_anchor_key = "artist|/music|Sample Artist".to_string();
+        snapshot.library_view_anchor_offset = -6.5;
+        snapshot.library_reveal_generation = 3;
+        snapshot
+    }
+
+    /// The library sections that were open at the last close reach the UI
+    /// with the first tree even when the UI, busy starting up, takes the
+    /// snapshot that came with it only after the relay merged a later
+    /// snapshot without a tree into it (#990): every section showed closed,
+    /// and the first one the user opened brought them all back, and the
+    /// saved place with them.
+    #[test]
+    fn a_library_tree_keeps_its_view_state_when_a_later_snapshot_merges_over_its_own() {
+        let (command_tx, _command_rx) = crossbeam_channel::unbounded();
+        let mut runtime = FfiRuntime::new(command_tx, -1, -1);
+        let keys = [
+            "album|/music|Sample Artist|Sample Album",
+            "artist|/music|Sample Artist",
+        ];
+        runtime.process_bridge_events([BridgeEvent::Snapshot(Box::new(snapshot_with_tree(
+            &[1, 2, 3, 4, 5],
+            &keys,
+        )))]);
+        // Playback moves on before the UI takes either: the snapshot has
+        // no tree, and so no view state.
+        let mut later = snapshot_without_queue(2);
+        later.pre_built_tree_bytes = None;
+        later.library_expanded_keys.clear();
+        runtime.process_bridge_events([BridgeEvent::Snapshot(Box::new(later))]);
+
+        let snapshots = pending_packets(&mut runtime);
+        assert_eq!(snapshots.len(), 1, "the relay merged the two snapshots");
+        let frame = runtime.pop_library_tree_frame().expect("the tree");
+        assert!(runtime.pop_library_tree_frame().is_none());
+        let decoded = decode_library_tree_frame(&frame.bytes);
+        assert_eq!(decoded.expanded_keys, keys);
+        assert_eq!(
+            decoded.selection_key,
+            "album|/music|Sample Artist|Sample Album"
+        );
+        assert_eq!(decoded.anchor_key, "artist|/music|Sample Artist");
+        assert!((decoded.anchor_offset - -6.5).abs() < f32::EPSILON);
+        assert_eq!(decoded.reveal_generation, 3);
+        assert_eq!(decoded.rows, [1, 2, 3, 4, 5]);
+    }
+
+    /// Of the trees in one batch, the newest goes, with the view state it
+    /// was built with, also when a snapshot without a tree follows it.
+    #[test]
+    fn the_newest_library_tree_of_a_batch_goes_with_its_own_view_state() {
+        let (command_tx, _command_rx) = crossbeam_channel::unbounded();
+        let mut runtime = FfiRuntime::new(command_tx, -1, -1);
+        let mut later = snapshot_without_queue(2);
+        later.pre_built_tree_bytes = None;
+        later.library_expanded_keys.clear();
+        runtime.process_bridge_events([
+            BridgeEvent::Snapshot(Box::new(snapshot_with_tree(&[1], &["artist|/music|A"]))),
+            BridgeEvent::Snapshot(Box::new(snapshot_with_tree(&[2, 2], &["artist|/music|B"]))),
+            BridgeEvent::Snapshot(Box::new(later)),
+        ]);
+
+        let frame = runtime.pop_library_tree_frame().expect("the tree");
+        assert!(runtime.pop_library_tree_frame().is_none());
+        let decoded = decode_library_tree_frame(&frame.bytes);
+        assert_eq!(decoded.expanded_keys, ["artist|/music|B"]);
+        assert_eq!(decoded.rows, [2, 2]);
     }
 
     #[test]
