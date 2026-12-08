@@ -28,6 +28,10 @@ public:
         return m_bytes.size() - m_offset;
     }
 
+    qsizetype offset() const {
+        return m_offset;
+    }
+
     bool readU8(quint8 *out) {
         if (!out || m_offset + 1 > m_bytes.size()) {
             return false;
@@ -476,33 +480,6 @@ bool decodeLibraryMetaSection(const QByteArray &payload, DecodedLibraryMeta *out
         rootPaths.push_back(root.path);
         rootEntries.push_back(std::move(root));
     }
-    QStringList expandedKeys;
-    QString viewSelectionKey;
-    QString viewAnchorKey;
-    float viewAnchorOffset = 0.0f;
-    quint32 revealGeneration = 0;
-    bool viewStatePresent = false;
-    if (!reader.atEnd()) {
-        viewStatePresent = true;
-        quint16 expandedKeyCount = 0;
-        if (!reader.readU16(&expandedKeyCount)) {
-            return false;
-        }
-        expandedKeys.reserve(expandedKeyCount);
-        for (quint16 i = 0; i < expandedKeyCount; ++i) {
-            QString key;
-            if (!reader.readUtf8(&key)) {
-                return false;
-            }
-            expandedKeys.push_back(key);
-        }
-        if (!reader.readUtf8(&viewSelectionKey)
-            || !reader.readUtf8(&viewAnchorKey)
-            || !reader.readF32(&viewAnchorOffset)
-            || !reader.readU32(&revealGeneration)) {
-            return false;
-        }
-    }
     if (!reader.atEnd()) {
         return false;
     }
@@ -527,12 +504,6 @@ bool decodeLibraryMetaSection(const QByteArray &payload, DecodedLibraryMeta *out
     out->loaded = loaded != 0;
     out->rootPaths = rootPaths;
     out->rootEntries = rootEntries;
-    out->viewStatePresent = viewStatePresent;
-    out->expandedKeys = expandedKeys;
-    out->viewSelectionKey = viewSelectionKey;
-    out->viewAnchorKey = viewAnchorKey;
-    out->viewAnchorOffset = static_cast<double>(viewAnchorOffset);
-    out->revealGeneration = revealGeneration;
     return true;
 }
 
@@ -1471,6 +1442,41 @@ bool decodeSnapshotPacket(const QByteArray &packet, DecodedSnapshot *out, QStrin
         return false;
     }
 
+    return true;
+}
+
+bool decodeLibraryTreeFrame(const QByteArray &frame, DecodedLibraryTree *out, QString *errorMessage) {
+    if (!out) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("output library tree pointer is null");
+        }
+        return false;
+    }
+    *out = DecodedLibraryTree{};
+    Reader reader(frame);
+    quint16 expandedKeyCount = 0;
+    bool ok = reader.readU16(&expandedKeyCount);
+    if (ok) {
+        out->view.expandedKeys.reserve(expandedKeyCount);
+    }
+    for (quint16 i = 0; ok && i < expandedKeyCount; ++i) {
+        QString key;
+        ok = reader.readUtf8(&key);
+        out->view.expandedKeys.push_back(key);
+    }
+    float anchorOffset = 0.0f;
+    ok = ok && reader.readUtf8(&out->view.selectionKey) && reader.readUtf8(&out->view.anchorKey)
+        && reader.readF32(&anchorOffset) && reader.readU32(&out->view.revealGeneration);
+    if (!ok) {
+        *out = DecodedLibraryTree{};
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("library tree view state truncated");
+        }
+        return false;
+    }
+    out->view.present = true;
+    out->view.anchorOffset = static_cast<double>(anchorOffset);
+    out->rows = frame.mid(reader.offset());
     return true;
 }
 

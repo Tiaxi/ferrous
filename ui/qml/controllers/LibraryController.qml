@@ -691,7 +691,9 @@ QtObject {
         if (version === root.lastAppliedVersion && root.pendingVersion < 0) {
             return
         }
-        root.preparePersistedViewState()
+        if (!root.hasReceivedTreeFrame) {
+            root.adoptBackendOpenSections()
+        }
         const anchor = root.captureViewAnchor()
         root.pendingAnchorKey = anchor.key || ""
         root.pendingAnchorOffset = anchor.offset || 0
@@ -1198,19 +1200,32 @@ QtObject {
         root.finishReveal(purpose, row)
     }
 
+    // What the user does in the tree wins over a row still being revealed,
+    // and over the saved view: one that is not back yet never comes back
+    // over it, as when the user opens a section before it is (#990).
     function cancelPendingReveal() {
-        if (root.pendingRevealKey.length === 0) {
+        const savedViewEnded = root.endSavedViewRestore()
+        if (root.pendingRevealKey.length > 0) {
+            root.pendingRevealKey = ""
+            root.pendingRevealPurpose = ""
+            root.libraryModel.cancelReveal()
+        } else if (!savedViewEnded) {
             return
         }
-        if (root.pendingRevealPurpose === "restore") {
-            root.cancelPendingRestoredViewState()
-        }
-        root.pendingRevealKey = ""
-        root.pendingRevealPurpose = ""
-        root.libraryModel.cancelReveal()
         // The view the user is at is saved, rather than the saved view or
         // the row the backend saved for Show in Library.
         root.scheduleLibraryViewStatePersist()
+    }
+
+    // Ends restoring the saved view, or lets it never start. Returns
+    // whether it was still to come back.
+    function endSavedViewRestore() {
+        if (root.restoredViewStateApplied && !root.restoringViewState) {
+            return false
+        }
+        root.cancelPendingRestoredViewState()
+        root.restoredViewStateApplied = true
+        return true
     }
 
     function finishReveal(purpose, row) {
@@ -1311,10 +1326,25 @@ QtObject {
         }
     }
 
+    // The first tree opens the sections the backend built it with, the ones
+    // open at the last close, whether or not the saved place comes back: a
+    // row revealed before the tree came keeps its own sections open too. The
+    // backend and the tree then agree on them, so what the user opens and
+    // closes next is what the backend saves.
+    function adoptBackendOpenSections() {
+        if (root.uiBridge.libraryViewStateAvailable !== true || !root.libraryModel.addExpandedKeys) {
+            return
+        }
+        root.libraryModel.addExpandedKeys(root.uiBridge.libraryExpandedKeys || [])
+    }
+
+    // The saved view comes back with the first tree that has rows to show
+    // it in: before the library is read, the backend's tree is empty.
     function preparePersistedViewState() {
         if (root.restoredViewStateApplied
-                || root.uiBridge.libraryTrackCount <= 0
-                || root.uiBridge.libraryViewStateAvailable === false) {
+                || root.uiBridge.libraryViewStateAvailable === false
+                || root.libraryModel.parsing
+                || root.libraryModel.count <= 0) {
             return false
         }
         root.restoredViewStateApplied = true
@@ -1330,7 +1360,7 @@ QtObject {
         return true
     }
 
-    // Once the first tree is in the model, reveal the saved selection, or
+    // Once a tree with rows is in the model, reveal the saved selection, or
     // the saved top row, with the saved expansions.
     function tryApplyPersistedViewState() {
         if (!root.hasReceivedTreeFrame) {

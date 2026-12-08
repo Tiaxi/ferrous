@@ -55,6 +55,11 @@ private slots:
     void queueDropLineKeepsTheScrollbarLaneOnlyWhileItShows();
     void aRevealDuringTheSavedViewRestoreKeepsSavingTheView();
     void aFocusedLibraryGetsACurrentRowItShows();
+    void theFirstTreeBringsBackTheSavedViewBeforeTheTrackCount();
+    void whatTheUserDoesBeforeTheSavedViewComesStays_data();
+    void whatTheUserDoesBeforeTheSavedViewComesStays();
+    void showInLibraryWithTheFirstTreeOfRowsShowsItsRow();
+    void aRowRevealedBeforeTheFirstTreeKeepsTheSavedSectionsOpen();
     void escapeCancelsAQueueRowDrag();
     void aClickBelowTheQueueRowsOrEscapeClearsTheSelection();
     void shiftDownFillsEveryRowItSelects_data();
@@ -4733,6 +4738,273 @@ Window {
         Q_ARG(QVariant, QVariant(artistWithManyAlbumsBinary(8)))));
     QTRY_COMPARE(model.indexForSelectionKey(before), -1);
     QTRY_VERIFY2(shown(currentRow()), qPrintable(QString::number(currentRow())));
+}
+
+namespace {
+
+// Artist A with 20 albums of a track each, then artist B with 2.
+QByteArray twoArtistsBinary() {
+    QVector<BinaryTreeRow> rows;
+    const auto addArtist = [&rows](const QString &artist, int albumCount) {
+        rows.push_back(BinaryTreeRow{1, 0, -1, 0, static_cast<quint32>(albumCount),
+            QStringLiteral("%1 (%2)").arg(artist).arg(albumCount),
+            QStringLiteral("artist|") + artist, artist, QStringLiteral("/music/") + artist,
+            {}, {}, {}});
+        for (int i = 1; i <= albumCount; ++i) {
+            const QString album = QStringLiteral("Album %1").arg(i);
+            const QString albumPath = QStringLiteral("/music/%1/%2").arg(artist, album);
+            const QString trackPath = albumPath + QStringLiteral("/01.flac");
+            rows.push_back(BinaryTreeRow{2, 1, i - 1, 0, 1, album,
+                QStringLiteral("album|%1|%2").arg(artist, album), artist, albumPath,
+                {}, {}, {}});
+            rows.push_back(BinaryTreeRow{4, 2, -1, 1, 0, QStringLiteral("01"),
+                QStringLiteral("track|") + trackPath, artist, trackPath, {}, trackPath,
+                QStringList{trackPath}});
+        }
+    };
+    addArtist(QStringLiteral("Artist A"), 20);
+    addArtist(QStringLiteral("Artist B"), 2);
+    return encodeRows(rows);
+}
+
+// The library controller over `testLibraryModel` as the main window has
+// it, in a view of 10 rows. The saved view has artist A open, at its
+// album 8; the bridge's saves of the view go to `savedAnchors`.
+const QByteArray kSavedViewHarness = QByteArrayLiteral(R"QML(
+import QtQuick 2.15
+import "controllers" as Controllers
+
+Item {
+    width: 320
+    height: 240
+    property alias controllerRef: controller
+    property alias viewRef: view
+    property alias bridgeRef: bridge
+    property int version: 0
+
+    QtObject {
+        id: bridge
+        property int libraryTrackCount: 22
+        property bool libraryViewStateAvailable: false
+        property var libraryExpandedKeys: ["artist|Artist A"]
+        property string libraryViewSelectionKey: ""
+        property string libraryViewAnchorKey: "album|Artist A|Album 8"
+        property real libraryViewAnchorOffset: 0
+        property var savedAnchors: []
+        function setLibraryViewState(selectionKey, anchorKey, anchorOffset) {
+            savedAnchors = savedAnchors.concat([anchorKey])
+        }
+        function setLibraryNodeExpanded(key, expanded) {}
+    }
+    QtObject { id: tagEditorApi }
+
+    Controllers.LibraryController {
+        id: controller
+        uiBridge: bridge
+        libraryModel: testLibraryModel
+        tryCaptureGlobalSearchPrefill: function(event) { return false }
+        tagEditorApi: tagEditorApi
+        openTagEditorDialog: function() {}
+        viewStatePersistTimer.interval: 0
+    }
+
+    Connections {
+        target: testLibraryModel
+        function onTreeApplied() {
+            controller.finishPendingTreeApply()
+            controller.tryApplyPersistedViewState()
+        }
+    }
+
+    ListView {
+        id: view
+        readonly property real rowHeight: 24
+        anchors.fill: parent
+        model: testLibraryModel
+        delegate: Item { width: view.width; height: view.rowHeight }
+        Component.onCompleted: controller.registerView(view)
+    }
+
+    function apply() {
+        applyBytes(treeBytes)
+    }
+    function applyBytes(bytes) {
+        version += 1
+        controller.requestTreeApply(version, bytes)
+    }
+    function act(action) {
+        if (action === "expand") {
+            controller.toggleNode("artist|Artist B")
+        } else if (action === "collapse all") {
+            controller.collapseAll()
+        } else if (action === "select") {
+            const row = testLibraryModel.indexForSelectionKey("artist|Artist B")
+            controller.handleRowSelection(
+                row, testLibraryModel.rowDataForRow(row), Qt.LeftButton, Qt.NoModifier)
+        }
+    }
+}
+)QML");
+
+bool rowExpanded(LibraryTreeModel &model, const QString &key) {
+    const int row = model.indexForSelectionKey(key);
+    return row >= 0 && model.rowDataForRow(row).value(QStringLiteral("expanded")).toBool();
+}
+
+} // namespace
+
+// The first tree with rows brings back the sections open at the last close
+// and the place the view was at, as it comes with them, also before the
+// snapshot that counts the library's tracks: the backend sends the tree
+// and that snapshot apart, and the tree can come first (#990).
+void LibraryQueueSmokeTest::theFirstTreeBringsBackTheSavedViewBeforeTheTrackCount() {
+    LibraryTreeModel model;
+    QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("testLibraryModel"), &model);
+    engine.rootContext()->setContextProperty(QStringLiteral("treeBytes"), twoArtistsBinary());
+    QString errorText;
+    QScopedPointer<QObject> root(createHarness(engine, kSavedViewHarness, &errorText));
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    QObject *controller = root->property("controllerRef").value<QObject *>();
+    auto *view = root->property("viewRef").value<QQuickItem *>();
+    QObject *bridge = root->property("bridgeRef").value<QObject *>();
+    bridge->setProperty("libraryTrackCount", 0);
+    bridge->setProperty("libraryViewStateAvailable", true);
+
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "apply"));
+    QTRY_VERIFY(!controller->property("restoringViewState").toBool());
+    QVERIFY(rowExpanded(model, QStringLiteral("artist|Artist A")));
+    QVERIFY(!rowExpanded(model, QStringLiteral("artist|Artist B")));
+    QCOMPARE(model.rowCount(), 22);
+    const int anchor = model.indexForSelectionKey(QStringLiteral("album|Artist A|Album 8"));
+    QCOMPARE(anchor, 8);
+    QTRY_COMPARE(view->property("contentY").toReal(), anchor * 24.0);
+}
+
+void LibraryQueueSmokeTest::whatTheUserDoesBeforeTheSavedViewComesStays_data() {
+    QTest::addColumn<QString>("action");
+    QTest::addColumn<int>("rows");
+    QTest::newRow("expand") << QStringLiteral("expand") << 4;
+    QTest::newRow("collapse all") << QStringLiteral("collapse all") << 2;
+    QTest::newRow("select") << QStringLiteral("select") << 2;
+}
+
+// A tree the saved view did not come with shows every section closed. What
+// the user does in it then wins: the saved view never comes back over it,
+// with a later tree, as it did with the one that opening a section brought
+// (#990). The backend's tree after the expand has the sections open at the
+// last close too, but the view's own stay closed, and the view stays where
+// the user is; that place is saved.
+void LibraryQueueSmokeTest::whatTheUserDoesBeforeTheSavedViewComesStays() {
+    QFETCH(QString, action);
+    QFETCH(int, rows);
+    LibraryTreeModel model;
+    QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("testLibraryModel"), &model);
+    engine.rootContext()->setContextProperty(QStringLiteral("treeBytes"), twoArtistsBinary());
+    QString errorText;
+    QScopedPointer<QObject> root(createHarness(engine, kSavedViewHarness, &errorText));
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    QObject *controller = root->property("controllerRef").value<QObject *>();
+    auto *view = root->property("viewRef").value<QQuickItem *>();
+    QObject *bridge = root->property("bridgeRef").value<QObject *>();
+
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "apply"));
+    QTRY_COMPARE(model.rowCount(), 2);
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "act", Q_ARG(QVariant, QVariant(action))));
+    QCOMPARE(model.rowCount(), rows);
+
+    bridge->setProperty("libraryViewStateAvailable", true);
+    bridge->setProperty("libraryExpandedKeys",
+                        QStringList{QStringLiteral("artist|Artist A"), QStringLiteral("artist|Artist B")});
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "apply"));
+    QTRY_VERIFY(!model.parsing());
+    QVERIFY(QMetaObject::invokeMethod(controller, "tryApplyPersistedViewState"));
+    QCOMPARE(model.rowCount(), rows);
+    QVERIFY(!rowExpanded(model, QStringLiteral("artist|Artist A")));
+    QCOMPARE(rowExpanded(model, QStringLiteral("artist|Artist B")), action == QStringLiteral("expand"));
+    QCOMPARE(view->property("contentY").toReal(), 0.0);
+    QVERIFY(!controller->property("restoringViewState").toBool());
+    if (action == QStringLiteral("select")) {
+        QCOMPARE(controller->property("selectedSelectionKey").toString(),
+                 QStringLiteral("artist|Artist B"));
+    }
+    // The place the user is at is saved, not the saved view's.
+    QTRY_VERIFY(!bridge->property("savedAnchors").toStringList().isEmpty());
+    QCOMPARE(bridge->property("savedAnchors").toStringList().last(),
+             QStringLiteral("artist|Artist A"));
+}
+
+// Show in Library before the library is read: the backend reveals the row
+// with its first tree of rows, after the empty one it sent at startup. The
+// bridge asks for the row once that tree is being applied, and the row is
+// selected and shown; asked before, on the empty tree, the reveal ended
+// there.
+void LibraryQueueSmokeTest::showInLibraryWithTheFirstTreeOfRowsShowsItsRow() {
+    LibraryTreeModel model;
+    QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("testLibraryModel"), &model);
+    engine.rootContext()->setContextProperty(QStringLiteral("treeBytes"), twoArtistsBinary());
+    QString errorText;
+    QScopedPointer<QObject> root(createHarness(engine, kSavedViewHarness, &errorText));
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    QObject *controller = root->property("controllerRef").value<QObject *>();
+    auto *view = root->property("viewRef").value<QQuickItem *>();
+    QObject *bridge = root->property("bridgeRef").value<QObject *>();
+    bridge->setProperty("libraryViewStateAvailable", true);
+
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "applyBytes",
+        Q_ARG(QVariant, QVariant(encodeRows({})))));
+    QTRY_VERIFY(!model.parsing());
+    QCOMPARE(model.rowCount(), 0);
+
+    const QString target = QStringLiteral("album|Artist B|Album 2");
+    bridge->setProperty("libraryExpandedKeys",
+                        QStringList{QStringLiteral("artist|Artist A"), QStringLiteral("artist|Artist B")});
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "apply"));
+    QVERIFY(QMetaObject::invokeMethod(controller, "requestBridgeReveal",
+        Q_ARG(QVariant, QVariant(QStringList{QStringLiteral("artist|Artist B")})),
+        Q_ARG(QVariant, QVariant(target))));
+    QTRY_COMPARE(controller->property("selectedSelectionKey").toString(), target);
+    QVERIFY(!controller->property("restoringViewState").toBool());
+    const int row = model.indexForSelectionKey(target);
+    QVERIFY(row > 0);
+    const qreal top = view->property("contentY").toReal();
+    QVERIFY2(row * 24.0 >= top && (row + 1) * 24.0 <= top + view->height(),
+             qPrintable(QStringLiteral("row %1, view at %2").arg(row).arg(top)));
+}
+
+// A row revealed from the search before the first tree comes keeps its
+// sections open, and the first tree opens the sections open at the last
+// close as well, as the backend has them: the reveal ends the saved place's
+// return, not the saved sections (the tree showed them closed, while the
+// backend kept them open and saved them).
+void LibraryQueueSmokeTest::aRowRevealedBeforeTheFirstTreeKeepsTheSavedSectionsOpen() {
+    LibraryTreeModel model;
+    QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("testLibraryModel"), &model);
+    engine.rootContext()->setContextProperty(QStringLiteral("treeBytes"), twoArtistsBinary());
+    QString errorText;
+    QScopedPointer<QObject> root(createHarness(engine, kSavedViewHarness, &errorText));
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    QObject *controller = root->property("controllerRef").value<QObject *>();
+    QObject *bridge = root->property("bridgeRef").value<QObject *>();
+
+    const QString target = QStringLiteral("album|Artist B|Album 1");
+    QVERIFY(QMetaObject::invokeMethod(controller, "requestRevealForSearchRow",
+        Q_ARG(QVariant, QVariant(QVariantMap{
+            {QStringLiteral("artistKey"), QStringLiteral("artist|Artist B")},
+            {QStringLiteral("albumKey"), target},
+        }))));
+    QVERIFY(model.revealPending());
+
+    bridge->setProperty("libraryViewStateAvailable", true);
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "apply"));
+    QTRY_COMPARE(controller->property("selectedSelectionKey").toString(), target);
+    QVERIFY(rowExpanded(model, QStringLiteral("artist|Artist A")));
+    QVERIFY(rowExpanded(model, QStringLiteral("artist|Artist B")));
+    QVERIFY(rowExpanded(model, target));
+    QVERIFY(!controller->property("restoringViewState").toBool());
 }
 
 void LibraryQueueSmokeTest::escapeCancelsAQueueRowDrag() {

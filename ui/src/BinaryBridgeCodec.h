@@ -509,12 +509,24 @@ struct DecodedLibraryMeta {
     bool loaded{false};
     QStringList rootPaths;
     QVector<DecodedLibraryRoot> rootEntries;
-    bool viewStatePresent{false};
+};
+
+// The view state a library tree was built with, which comes with the tree:
+// the sections open in it, the saved selection, the saved top row and its
+// offset, and the generation of the latest Show in Library.
+struct DecodedLibraryView {
+    bool present{false};
     QStringList expandedKeys;
-    QString viewSelectionKey;
-    QString viewAnchorKey;
-    double viewAnchorOffset{0.0};
+    QString selectionKey;
+    QString anchorKey;
+    double anchorOffset{0.0};
     quint32 revealGeneration{0};
+};
+
+struct DecodedLibraryTree {
+    DecodedLibraryView view;
+    // The tree's rows, which LibraryTreeModel parses.
+    QByteArray rows;
 };
 
 struct DecodedMetadata {
@@ -955,6 +967,11 @@ QByteArray encodeCommandQueueLibraryItems(
     QueuePlacement placement, quint64 revision, quint32 before, const LibraryQueueItems &items);
 
 bool decodeSnapshotPacket(const QByteArray &packet, DecodedSnapshot *out, QString *errorMessage);
+// A library tree frame: a u16 count of the expanded keys and the keys, the
+// saved selection key, the saved top row's key, its f32 offset and the u32
+// Show in Library generation, then the tree's rows to the end. Laid out by
+// encode_library_tree_frame in src/frontend_bridge/ffi.rs.
+bool decodeLibraryTreeFrame(const QByteArray &frame, DecodedLibraryTree *out, QString *errorMessage);
 bool decodeSearchResultsFrame(
     const QByteArray &payload,
     DecodedSearchResults *out,

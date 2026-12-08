@@ -1563,9 +1563,10 @@ BridgeClient::BridgePollRunResult BridgeClient::drainBridgeQueues(qint64 budgetM
     }
     result.eventCapSaturated = result.processedEvents >= kMaxEventsPerPass;
 
-    // Apply snapshots before their separately queued tree frame. The library
-    // frame signal can synchronously start QML model parsing, so its companion
-    // expanded keys and viewport anchor must already be visible to QML.
+    // Apply snapshots before their separately queued tree frame, so that the
+    // library's counts usually match the tree. The sections open in the tree
+    // and the saved view come in the tree's own frame: the snapshot sent with
+    // it may still be queued, or merged into a later one.
     constexpr int kMaxTreeFramesPerPass = 4;
     while (!result.budgetExhausted && result.processedTreeFrames < kMaxTreeFramesPerPass) {
         if (markBudgetExhaustedIfNeeded()) {
@@ -1578,14 +1579,21 @@ BridgeClient::BridgePollRunResult BridgeClient::drainBridgeQueues(qint64 budgetM
             break;
         }
         result.processedTreeFrames++;
-        const QByteArray treeBytes(
+        const QByteArray frame(
             reinterpret_cast<const char *>(treePtr),
             static_cast<qsizetype>(len));
         ferrous_ffi_bridge_free_library_tree(treePtr, len);
+        BinaryBridgeCodec::DecodedLibraryTree tree;
+        QString decodeError;
+        if (!BinaryBridgeCodec::decodeLibraryTreeFrame(frame, &tree, &decodeError)) {
+            reportError(BinaryBridgeCodec::ErrorCategorySystem,
+                        i18nc("@info", "invalid library tree frame: %1", decodeError));
+            continue;
+        }
         const int versionInt = version > static_cast<std::uint32_t>(std::numeric_limits<int>::max())
             ? std::numeric_limits<int>::max()
             : static_cast<int>(version);
-        receiveLibraryTreeFrame(versionInt, treeBytes);
+        receiveLibraryTreeFrame(versionInt, tree.rows, tree.view);
     }
     result.treeCapSaturated = result.processedTreeFrames >= kMaxTreeFramesPerPass;
 
@@ -1884,17 +1892,19 @@ void BridgeClient::submitWorkerSnapshot(QByteArray packet) {
     }
 }
 
-void BridgeClient::receiveLibraryTreeFrame(int version, const QByteArray &treeBytes) {
+void BridgeClient::receiveLibraryTreeFrame(int version,
+                                           const QByteArray &treeBytes,
+                                           const BinaryBridgeCodec::DecodedLibraryView &view) {
     // A tree frame taken while snapshots before it decode on the worker
     // waits here for them. It is taken all the same: the bridge signals its
     // wake-up again for as long as a frame is left in its queues. Each tree
     // is the whole library, so a newer one replaces one held, and waits for
     // the snapshots before it, which include the held one's.
     if (workerSnapshotsPending() || m_deferredTreeFrame.has_value()) {
-        m_deferredTreeFrame = DeferredTreeFrame{version, treeBytes, m_lastWorkerSnapshot};
+        m_deferredTreeFrame = DeferredTreeFrame{version, treeBytes, view, m_lastWorkerSnapshot};
         return;
     }
-    applyLibraryTreeFrame(version, treeBytes);
+    applyLibraryTreeFrame(version, treeBytes, view);
 }
 
 void BridgeClient::applyDeferredTreeFrame(quint64 appliedSequence, bool all) {
@@ -1904,7 +1914,7 @@ void BridgeClient::applyDeferredTreeFrame(quint64 appliedSequence, bool all) {
     }
     DeferredTreeFrame frame = std::move(*m_deferredTreeFrame);
     m_deferredTreeFrame.reset();
-    applyLibraryTreeFrame(frame.version, frame.bytes);
+    applyLibraryTreeFrame(frame.version, frame.bytes, frame.view);
 }
 
 void BridgeClient::applyWorkerSnapshots() {
@@ -6184,7 +6194,22 @@ void BridgeClient::sendLibraryRootCommand(quint16 cmdId, const QString &path, co
     sendBinaryCommand(BinaryBridgeCodec::encodeCommandStringPair(cmdId, path, name));
 }
 
-void BridgeClient::applyLibraryTreeFrame(int version, const QByteArray &treeBytes) {
+void BridgeClient::applyLibraryTreeFrame(int version,
+                                         const QByteArray &treeBytes,
+                                         const BinaryBridgeCodec::DecodedLibraryView &view) {
+    // The view state the tree was built with is the library pane's before
+    // the tree reaches it: with the first tree, the sections open at the
+    // last close and the place the pane was at (#990).
+    bool revealRequested = false;
+    if (view.present) {
+        m_libraryViewStateAvailable = true;
+        m_libraryExpandedKeys = view.expandedKeys;
+        m_libraryViewSelectionKey = view.selectionKey;
+        m_libraryViewAnchorKey = view.anchorKey;
+        m_libraryViewAnchorOffset = view.anchorOffset;
+        revealRequested = m_libraryRevealGeneration != view.revealGeneration;
+        m_libraryRevealGeneration = view.revealGeneration;
+    }
     m_libraryTreeBinary = treeBytes;
     m_libraryVersion = version;
     scheduleLibraryChanged();
@@ -6196,6 +6221,12 @@ void BridgeClient::applyLibraryTreeFrame(int version, const QByteArray &treeByte
     m_libraryAlbumTrackPaths.clear();
 
     emit libraryTreeFrameReceived(version, treeBytes);
+    // Show in Library asks for its row once the tree that has it is being
+    // applied: in the tree before, as an empty one at startup, the reveal
+    // would end without the row.
+    if (revealRequested) {
+        emit libraryRevealRequested(m_libraryExpandedKeys, m_libraryViewSelectionKey);
+    }
 }
 
 bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapshot &snapshot,
@@ -7282,41 +7313,6 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         librarySignalChanged = true;
     }
 
-    bool libraryRevealChanged = false;
-    if (snapshot.library.present && snapshot.library.viewStatePresent) {
-        if (!m_libraryViewStateAvailable) {
-            m_libraryViewStateAvailable = true;
-            changed = true;
-            librarySignalChanged = true;
-        }
-        if (m_libraryExpandedKeys != snapshot.library.expandedKeys) {
-            m_libraryExpandedKeys = snapshot.library.expandedKeys;
-            changed = true;
-            librarySignalChanged = true;
-        }
-        if (m_libraryViewSelectionKey != snapshot.library.viewSelectionKey) {
-            m_libraryViewSelectionKey = snapshot.library.viewSelectionKey;
-            changed = true;
-            librarySignalChanged = true;
-        }
-        if (m_libraryViewAnchorKey != snapshot.library.viewAnchorKey) {
-            m_libraryViewAnchorKey = snapshot.library.viewAnchorKey;
-            changed = true;
-            librarySignalChanged = true;
-        }
-        if (!qFuzzyCompare(
-                m_libraryViewAnchorOffset + 25.0,
-                snapshot.library.viewAnchorOffset + 25.0)) {
-            m_libraryViewAnchorOffset = snapshot.library.viewAnchorOffset;
-            changed = true;
-            librarySignalChanged = true;
-        }
-        if (m_libraryRevealGeneration != snapshot.library.revealGeneration) {
-            m_libraryRevealGeneration = snapshot.library.revealGeneration;
-            libraryRevealChanged = true;
-        }
-    }
-
     const QStringList rootPaths = snapshot.library.present ? snapshot.library.rootPaths : m_libraryRoots;
     if (m_libraryRoots != rootPaths) {
         m_libraryRoots = rootPaths;
@@ -7442,9 +7438,6 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
     finishSnapshotSection(snapshotLibraryMs);
     if (snapshot.queueUndo.present) {
         applyQueueUndo(snapshot.queueUndo);
-    }
-    if (libraryRevealChanged) {
-        emit libraryRevealRequested(m_libraryExpandedKeys, m_libraryViewSelectionKey);
     }
     if (playbackSignalChanged) {
         m_pollPlaybackChanged = true;
