@@ -578,6 +578,8 @@ private slots:
     void seekHoverLineReadsOverThePlayedPart();
     void seekHoverLineLeavesThePlayheadWhole();
     void seekHoverLineEasesPastThePlayhead();
+    void seekHoverLineCasingIsTheGroundUnderIt_data();
+    void seekHoverLineCasingIsTheGroundUnderIt();
     void seekHoverLineStaysWithTheBoxAfterASeek_data();
     void seekHoverLineStaysWithTheBoxAfterASeek();
     void seekFocusDrawsOneRingAroundTheBar_data();
@@ -2177,6 +2179,80 @@ void TransportStatusTest::seekHoverLineEasesPastThePlayhead() {
     harness.root->setProperty("positionSeconds", 110.0);
     QCOMPARE(hoverLine->opacity(), 1.0);
     QVERIFY(hoverLine->isVisible() && casing->isVisible());
+}
+
+void TransportStatusTest::seekHoverLineCasingIsTheGroundUnderIt_data() {
+    addThemeRows();
+}
+
+// The hover line's casing is the ground the waveform stands on where it is:
+// the chrome outside the view's band and the band's colour in it (in the
+// chrome's colour it cut a stripe of its own across the band, #292c30 over
+// #141618 in dark, #dee0e2 over #f0f1f2 in light). As drawn, beside the
+// line, it is the band's colour where the band shows between the bars.
+void TransportStatusTest::seekHoverLineCasingIsTheGroundUnderIt() {
+    QFETCH(bool, dark);
+    Harness harness;
+    QVERIFY2(harness.load(breeze(dark)), qPrintable(harness.error));
+    harness.bridge->setProperty("waveformPeaksPacked", fullScalePeaks());
+    harness.bridge->setProperty("waveformComplete", true);
+    harness.bridge->setProperty("waveformCoverageSeconds", 229.0);
+    harness.root->setProperty("positionSeconds", 100.0);
+    QQuickItem *transport = harness.item(QStringLiteral("transportBar"));
+    QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));
+    QQuickItem *waveform = harness.item(QStringLiteral("seekWaveform"));
+    QQuickItem *band = harness.item(QStringLiteral("seekViewBand"));
+    QQuickItem *hoverLine = harness.item(QStringLiteral("seekHoverLine"));
+    QQuickItem *casing = harness.item(QStringLiteral("seekHoverLineCasing"));
+    QObject *viewPlot = harness.root->property("viewPlot").value<QObject *>();
+    QVERIFY(transport && seek && waveform && band && hoverLine && casing && viewPlot);
+    QTRY_VERIFY(waveform->isVisible());
+    // A view from 140 s to 200 s of the 229 s track, after the playhead.
+    viewPlot->setProperty("visibleStartSeconds", 140.0);
+    viewPlot->setProperty("visibleEndSeconds", 200.0);
+    QVERIFY(band->isVisible());
+    const QColor chrome = harness.transportChrome();
+    const QColor bandColor = transport->property("seekViewBandColor").value<QColor>();
+    QVERIFY2(channelDistance(chrome, bandColor) > 4, qPrintable(chrome.name() + QLatin1Char(' ') + bandColor.name()));
+    const QRectF bandRect = sceneRect(band);
+    const QRectF wave = sceneRect(waveform);
+    const int y = qRound(sceneRect(seek).center().y());
+    QTest::mouseMove(harness.window, QPoint(10, harness.window->height() - 10));
+
+    struct Place {
+        const char *name;
+        qreal x;
+        QColor ground;
+    };
+    const QList<Place> places{
+        {"in the band", bandRect.center().x(), bandColor},
+        {"at the band's left edge", bandRect.left(), bandColor},
+        {"before the band", bandRect.left() - 40, chrome},
+        {"after the band", bandRect.right() + 20, chrome},
+    };
+    for (const Place &place : places) {
+        QTest::mouseMove(harness.window, QPoint(qRound(place.x), y));
+        QTRY_VERIFY2(casing->isVisible() && hoverLine->opacity() == 1.0, place.name);
+        QTRY_VERIFY2(sameColor(casing->property("color").value<QColor>(), place.ground),
+                     qPrintable(QLatin1String(place.name) + QLatin1Char(' ')
+                                + casing->property("color").value<QColor>().name()));
+        // As drawn, on either side of the line in the middle of the
+        // waveform's height, over its full-scale bars: the ground, and the
+        // line 3:1 on it.
+        qreal scale = 1;
+        const QImage image = grabbed(harness.window, &scale);
+        QVERIFY(!image.isNull());
+        const QRectF line = sceneRect(hoverLine);
+        const QColor drawn = pixelAt(image, QPointF(line.left() - 0.5, wave.center().y()), scale);
+        const QColor drawnRight = pixelAt(image, QPointF(line.right() + 0.5, wave.center().y()), scale);
+        QVERIFY2(channelDistance(drawn, place.ground) <= 1 && channelDistance(drawnRight, place.ground) <= 1,
+                 qPrintable(QStringLiteral("%1: %2 %3, not %4")
+                                .arg(QLatin1String(place.name), drawn.name(), drawnRight.name(),
+                                     place.ground.name())));
+        const QColor drawnLine = pixelAt(image, QPointF(line.left() + 0.5, wave.center().y()), scale);
+        QVERIFY2(contrastRatio(drawnLine, drawn) >= 3.0,
+                 qPrintable(QStringLiteral("%1: %2 on %3").arg(QLatin1String(place.name), drawnLine.name(), drawn.name())));
+    }
 }
 
 void TransportStatusTest::seekHoverLineStaysWithTheBoxAfterASeek_data() {

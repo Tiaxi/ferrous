@@ -1533,9 +1533,12 @@ ToolBar {
                 // (the line waited for the pointer to move, and the box
                 // stayed without it).
                 // Within the waveform's height it is cased by a line of the
-                // chrome on each side, as the playhead is, so it reads over
+                // ground on each side, as the playhead is, so it reads over
                 // the played part as over the unplayed one (over the bright
-                // played part alone it was some 1.4:1).
+                // played part alone it was some 1.4:1): the chrome, and in
+                // the view's band the band's colour, so the casing is the
+                // ground the waveform stands on there (in the chrome's
+                // colour it cut a stripe of its own across the band).
                 Rectangle {
                     objectName: "seekHoverLineCasing"
                     visible: seekHoverLine.visible && waveformItem.visible
@@ -1545,7 +1548,10 @@ ToolBar {
                     width: seekHoverLine.width + 2 * root.devicePixelLine
                     y: waveformItem.y
                     height: waveformItem.height
-                    color: root.chromeColor
+                    readonly property bool inViewBand: seekSlider.viewBandShown
+                        && seekHoverLine.x >= seekSlider.viewBandLeft
+                        && seekHoverLine.x < seekSlider.viewBandRight
+                    color: inViewBand ? root.seekViewBandColor : root.chromeColor
                 }
                 Rectangle {
                     id: seekHoverLine
