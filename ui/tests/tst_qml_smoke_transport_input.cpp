@@ -7131,9 +7131,11 @@ void TransportInputSmokeTest::zoomPlateFadesOnTheFirstNotchAndReset_data() {
 }
 
 // With the corner revealed, the zoom's plate fades in over 100 ms,
-// OutCubic, on the first wheel notch, and out on Reset, holding the zoom
-// it had as it goes, never "Zoom 100%": it cut in and out in a frame
-// (H22). With animations off it still cuts.
+// OutCubic, on the first wheel notch, and out on Reset, at the width of
+// the zoom it had as it goes but without its figures, nor "Zoom 100%": it
+// cut in and out in a frame (H22), and going, it read "Zoom 195%" whole
+// beside the plot at the default zoom in Reset's frame. With animations
+// off it still cuts.
 void TransportInputSmokeTest::zoomPlateFadesOnTheFirstNotchAndReset() {
     QFETCH(int, mode);
     QFETCH(bool, animated);
@@ -7187,14 +7189,17 @@ void TransportInputSmokeTest::zoomPlateFadesOnTheFirstNotchAndReset() {
     }
     QCOMPARE(corner.modeSwitch->opacity(), 1.0);
 
-    // Out on Reset: in its place and with its zoom, each frame less of it.
+    // Out on Reset: in its place, each frame less of it.
+    QCOMPARE(corner.readout->opacity(), 1.0);
     corner.zoom(1.0);
     if (animated) {
         QVERIFY(corner.plate->isVisible());
         double opacity = 1.0;
         int frames = 0;
         while (corner.plate->isVisible()) {
+            // As wide as it was, its figures gone from the first frame.
             QCOMPARE(readoutText(), shown);
+            QCOMPARE(corner.readout->opacity(), 0.0);
             window->grabWindow();
             QCOMPARE(sceneRectOf(corner.reset), resetAt);
             QVERIFY(animations.step(16));
@@ -7218,12 +7223,16 @@ void TransportInputSmokeTest::zoomPlateFadesOnTheFirstNotchAndReset() {
         (void)animations.step(200);
         QCOMPARE(corner.plate->opacity(), 1.0);
         corner.zoom(1.0);
+        QCOMPARE(corner.readout->opacity(), 0.0);
         QVERIFY(animations.step(32));
         const double going = corner.plate->opacity();
         QVERIFY2(going > 0.0 && going < 1.0, qPrintable(QString::number(going)));
         corner.zoom(1.56);
         QVERIFY(corner.plate->isVisible());
         QCOMPARE(corner.plate->opacity(), going);
+        // The new zoom at once, with the plot's.
+        QCOMPARE(corner.readout->opacity(), 1.0);
+        QVERIFY2(readoutText().contains(QStringLiteral("156")), qPrintable(readoutText()));
         QVERIFY(animations.step(16));
         QVERIFY(corner.plate->opacity() > going);
         (void)animations.step(200);

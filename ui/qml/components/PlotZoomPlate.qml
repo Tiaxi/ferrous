@@ -182,7 +182,10 @@ Components.PlotPlate {
     // fading over shortDuration, OutCubic, where it cut in and out in a
     // frame (H22). Only with the corner revealed and staying; with the notice
     // on the plate, which keeps it, the notice's own motion is the plate's.
-    // Going, it holds the last zoom it had, never "Zoom 100%".
+    // Going, it keeps the last zoom's width, Reset where it was, but not
+    // its figures, nor "Zoom 100%": the plot is at the default from the
+    // frame Reset lands in, and "Zoom 195%" beside it, whole in that frame,
+    // told another zoom than the plot did.
     property real _zoomPresence: 1
     property real _lastZoom: 1.0
     onZoomLevelChanged: {
@@ -264,6 +267,8 @@ Components.PlotPlate {
         uiPalette: root.uiPalette
         plotColors: root.plotColors
         zoomLevel: root._zoomLeaving ? root._lastZoom : root.zoomLevel
+        // Its room alone as the plate goes on Reset.
+        opacity: root._zoomLeaving ? 0 : 1
         // Only the notice alone takes their room: while the plate is hidden
         // they keep it, so that it has its size as it appears, a row
         // placing what just appeared only when the window next draws.
