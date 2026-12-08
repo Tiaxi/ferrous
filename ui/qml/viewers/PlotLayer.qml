@@ -731,13 +731,37 @@ Item {
         // One geometry in both modes; only the colours differ. Out to the
         // pane's edge, in the main window and in the viewers alike: its
         // column is far wider than the queue's scrollbar above it.
+
+        // The only hover handler over the meter's column, as on the
+        // waveform: a hovered handler on an item above keeps the hover from
+        // one under it. The lanes' tooltips follow it, and the pointer on
+        // the column, its lanes and the seams between them, is the
+        // pointer's activity, as on the plot beside it (each lane's own
+        // handler took it, and a viewer's controls stayed hidden there).
+        HoverHandler {
+            id: meterColumnHover
+        }
+        // The handler's point changes at every frame of playback, with the
+        // pointer at rest (#907).
+        HoverPosition {
+            id: meterColumnHoverPosition
+            handler: meterColumnHover
+            onScenePositionChanged: {
+                if (root.pointerActivity) {
+                    root.pointerActivity(scenePosition.x, scenePosition.y)
+                }
+            }
+        }
     }
 
     // Each lane's column, for its tooltip and for assistive technology:
     // the channel and its levels in dB.
     Repeater {
         id: meterLanes
-        property int hoveredLane: -1
+        // The lane under the pointer on the column, or -1, on a seam too.
+        readonly property int hoveredLane: meterColumnHoverPosition.hovered
+            ? PlotLanes.laneAt(meterColumnHoverPosition.position.y, root.laneCount, levelMeter.height)
+            : -1
         model: root.meterShown ? root.laneCount : 0
 
         delegate: Item {
@@ -778,18 +802,7 @@ Item {
                 : I18n.i18nc("@label", "Level")
             Accessible.description: meterLane.levelsText
 
-            HoverHandler {
-                id: meterHover
-                onHoveredChanged: {
-                    if (hovered) {
-                        meterLanes.hoveredLane = meterLane.index
-                    } else if (meterLanes.hoveredLane === meterLane.index) {
-                        meterLanes.hoveredLane = -1
-                    }
-                }
-            }
-
-            ToolTip.visible: meterHover.hovered
+            ToolTip.visible: meterLanes.hoveredLane === meterLane.index
             ToolTip.delay: Kirigami.Units.toolTipDelay
             ToolTip.text: meterLane.channel.length > 0
                 ? I18n.i18nc("@info:tooltip %1 is a channel, %2 its levels", "%1: %2",
