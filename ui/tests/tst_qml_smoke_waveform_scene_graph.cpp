@@ -38,6 +38,9 @@ private slots:
     void waveformSceneGraphStrokeWeightHoldsAcrossTheThreshold();
     void waveformSceneGraphDrawsEveryLaneAtDeepZoom();
     void waveformSceneGraphFadesTheCrosshairsValue();
+    void waveformSceneGraphFadesTheCrosshairsTextWithItsPlates();
+    void waveformEditorCrosshairHoldsWhatItShowsAsItFadesOut();
+    void waveformEditorHeldCrosshairKeepsGivingWayToThePlayhead();
     void waveformSceneGraphScrollsSampleChunks_data();
     void waveformSceneGraphScrollsSampleChunks();
     void waveformSceneGraphSampleChunkBoundariesDoNotShow_data();
@@ -1715,6 +1718,153 @@ void WaveformSceneGraphSmokeTest::waveformSceneGraphFadesTheCrosshairsValue() {
     }
     QVERIFY2(timeDrawn > 150, qPrintable(QString::number(timeDrawn)));
     QCOMPARE(timeChanged, 0);
+}
+
+// The crosshair fades as one layer, its readout's text with its lines and
+// its plates' edges: the scene's paint engine drew text at its pen's
+// colour whatever the painter's opacity, so that the time and the level
+// stayed whole through the 100 ms fade, and cut off at its end. Nor do
+// its dashes show through its plates' fills as they fade: drawn under
+// them, each at the crosshair's opacity, they did.
+void WaveformSceneGraphSmokeTest::waveformSceneGraphFadesTheCrosshairsTextWithItsPlates() {
+    QQuickWindow window;
+    window.resize(320, 180);
+    WaveformEditorItem item;
+    item.setParentItem(window.contentItem());
+    item.setWidth(320);
+    item.setHeight(180);
+    item.setDurationSeconds(10.0);
+    // Opaque, as the plots' plates are (WaveformSurface).
+    item.setReadoutPlateColor(QColor(20, 20, 20));
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const QImage baseline = window.grabWindow();
+    item.setCrosshairEnabled(true);
+    item.setHoverPosition(137, 53, true);
+    const QImage whole = window.grabWindow();
+    item.setCrosshairOpacity(0.5);
+    const QImage half = window.grabWindow();
+    QVERIFY(!baseline.isNull() && baseline.size() == whole.size() && half.size() == whole.size());
+    // How far a pixel is from the plot under it, in its farthest channel.
+    const auto distance = [](QRgb a, QRgb b) {
+        return std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)),
+                         std::abs(qBlue(a) - qBlue(b))});
+    };
+    // Each pixel the crosshair draws clearly is fainter at half: nearer the
+    // plot than whole, and not gone. The text, the farthest from the plot,
+    // most of all: it is what stayed whole.
+    int drawn = 0;
+    int faded = 0;
+    int text = 0;
+    int textFaded = 0;
+    for (int y = 0; y < whole.height(); ++y) {
+        for (int x = 0; x < whole.width(); ++x) {
+            const int full = distance(whole.pixel(x, y), baseline.pixel(x, y));
+            if (full < 24) continue;
+            const int at = distance(half.pixel(x, y), baseline.pixel(x, y));
+            ++drawn;
+            const bool fainter = at > 0 && at * 10 <= full * 8;
+            faded += fainter ? 1 : 0;
+            if (full >= 160) {
+                ++text;
+                textFaded += fainter ? 1 : 0;
+            }
+        }
+    }
+    QVERIFY2(drawn > 200 && text > 20, qPrintable(QStringLiteral("%1 drawn, %2 of text").arg(drawn).arg(text)));
+    QVERIFY2(textFaded == text, qPrintable(QStringLiteral("%1 of %2 text pixels faded").arg(textFaded).arg(text)));
+    QVERIFY2(faded == drawn, qPrintable(QStringLiteral("%1 of %2 faded").arg(faded).arg(drawn)));
+}
+
+// As the crosshair fades out, as autoscroll starts or the pointer goes
+// onto a plate, it shows what it showed as it started to: its time counted
+// on under autoscroll, which moves the view under it, as it faded. Its
+// level's part, fading out alone as a pan starts, holds the same way.
+// Coming back, it shows where the pointer is.
+void WaveformSceneGraphSmokeTest::waveformEditorCrosshairHoldsWhatItShowsAsItFadesOut() {
+    QQuickWindow window;
+    window.resize(320, 180);
+    WaveformEditorItem item;
+    item.setParentItem(window.contentItem());
+    item.setWidth(320);
+    item.setHeight(180);
+    item.setDurationSeconds(10.0);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    item.setCrosshairEnabled(true);
+    item.setHoverPosition(137, 53, true);
+    (void)window.grabWindow();
+    item.setCrosshairOpacity(0.6);
+    const QImage fading = window.grabWindow();
+    // The pointer moves on, and the view under it: the crosshair holds.
+    item.setHoverPosition(221, 118, true);
+    item.setZoomLevel(2.0);
+    QCOMPARE(window.grabWindow(), fading);
+    item.setCrosshairOpacity(0.3);
+    const QImage fainter = window.grabWindow();
+    item.setZoomLevel(1.0);
+    item.setHoverPosition(60, 30, true);
+    QCOMPARE(window.grabWindow(), fainter);
+    // Coming back in, it is where the pointer is.
+    item.setCrosshairOpacity(0.6);
+    const QImage returning = window.grabWindow();
+    QVERIFY(returning != fading);
+    item.setCrosshairOpacity(1.0);
+    const QImage here = window.grabWindow();
+    item.setHoverPosition(137, 53, true);
+    QVERIFY(window.grabWindow() != here);
+    item.setHoverPosition(60, 30, true);
+    QCOMPARE(window.grabWindow(), here);
+
+    // The level alone: its line and plate stay as the pointer moves up and
+    // down; the time's line and plate go with it along the plot.
+    item.setCrosshairValueOpacity(0.5);
+    const QImage levelFading = window.grabWindow();
+    item.setHoverPosition(60, 120, true);
+    QCOMPARE(window.grabWindow(), levelFading);
+    item.setHoverPosition(200, 120, true);
+    const QImage moved = window.grabWindow();
+    QVERIFY(moved != levelFading);
+    item.setHoverPosition(200, 30, true);
+    QCOMPARE(window.grabWindow(), moved);
+    // Back to whole, the level is the pointer's again.
+    item.setCrosshairValueOpacity(1.0);
+    const QImage whole = window.grabWindow();
+    item.setHoverPosition(200, 120, true);
+    QVERIFY(window.grabWindow() != whole);
+}
+
+// Held as it fades out, a vertical line that gave way to the playhead
+// stays away as the playhead moves on, as under autoscroll started with
+// the pointer on it.
+void WaveformSceneGraphSmokeTest::waveformEditorHeldCrosshairKeepsGivingWayToThePlayhead() {
+    QQuickWindow window;
+    window.resize(320, 180);
+    WaveformEditorItem item;
+    item.setParentItem(window.contentItem());
+    item.setWidth(320);
+    item.setHeight(180);
+    item.setDurationSeconds(10.0);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    // The playhead at the start, on the plot's first column.
+    item.setCrosshairEnabled(true);
+    item.setHoverPosition(0, 53, true);
+    (void)window.grabWindow();
+    item.setCrosshairOpacity(0.6);
+    // The playhead goes from under the line.
+    item.setPlayheadVisible(false);
+    const QImage held = window.grabWindow();
+    item.setCrosshairEnabled(false);
+    const QImage plot = window.grabWindow();
+    const double scale = window.effectiveDevicePixelRatio();
+    // Along the line's column, above the level's line: nothing drawn.
+    for (int y = 0; y < 40; ++y) {
+        for (int x = 0; x < 2; ++x) {
+            const QPoint at(static_cast<int>(x * scale), static_cast<int>(y * scale));
+            QVERIFY2(held.pixel(at) == plot.pixel(at), qPrintable(QStringLiteral("%1, %2").arg(x).arg(y)));
+        }
+    }
 }
 
 namespace {

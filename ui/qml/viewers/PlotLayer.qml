@@ -299,15 +299,18 @@ Item {
     // As a view follows again, "Not following" leaves the plate as it came
     // (PlotZoomPlate's notice): with the row staying, its text fades out
     // as the plate narrows to its new width. With the row fading out, it
-    // goes with the view's cut, the plate taking its zoom's width in that
-    // frame, or going with it at the default zoom, and fading with the row:
-    // with its words gone at the cut, the plate faded at its width, an empty
-    // room of 89 px beside the zoom for 35-49 ms (H23). Autoscroll takes it
-    // at once, and so does a plate that doesn't show.
-    // One state, 0 none, 1 shown, 2 leaving, set here alone: the plate's
-    // two flags of it, each bound to its own of this layer's, changed one
-    // after the other as it ended, and its notice showed between them
-    // (H17).
+    // goes with the row, on the plate at its width as the whole row fades
+    // from the view's cut (3): gone at the cut, the plate first took its
+    // zoom's width at full opacity, 92 px narrower in a frame, and the row
+    // faded after it, an exit in two beats; with only its words gone at
+    // the cut, the plate faded at its width, an empty room of 89 px beside
+    // the zoom (H23). Should the row come back as it goes, the notice leaves
+    // as with the row staying. Autoscroll takes it at once, and so does a
+    // plate that doesn't show.
+    // One state, 0 none, 1 shown, 2 leaving, 3 going with the row, set here
+    // alone: the plate's two flags of it, each bound to its own of this
+    // layer's, changed one after the other as it ended, and its notice
+    // showed between them (H17).
     property int _notice: 0
     // Whether the hand of a middle press holds the plot: from the press
     // until the pointer next moves after the release. It holds the plot,
@@ -342,11 +345,19 @@ Item {
             root._handSeekAt = null
         }
     }
-    onViewMovedChanged: root._notice = root.viewMoved ? 1
-        : root.cornerWanted && !root.viewAutoscrolling && !root.controlsInViewer && modeSwitch.revealLevel > 0
-            && Kirigami.Units.shortDuration > 0 ? 2 : 0
+    onViewMovedChanged: {
+        const shows = !root.viewAutoscrolling && !root.controlsInViewer && Kirigami.Units.shortDuration > 0
+        root._notice = root.viewMoved ? 1
+            : shows && root.cornerWanted && modeSwitch.revealLevel > 0 ? 2
+            : shows && root._notice === 1 && zoomPlate.visible && zoomPlate.revealLevel > 0 ? 3
+            : 0
+    }
+    onCornerWantedChanged: {
+        if (root.cornerWanted && root._notice === 3)
+            root._notice = root.viewAutoscrolling ? 0 : 2
+    }
     onViewAutoscrollingChanged: {
-        if (root.viewAutoscrolling && root._notice === 2)
+        if (root.viewAutoscrolling && (root._notice === 2 || root._notice === 3))
             root._notice = 0
     }
 

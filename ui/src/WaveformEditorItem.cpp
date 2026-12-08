@@ -604,6 +604,7 @@ void WaveformEditorItem::setCrosshairOpacity(double value) {
         if (qFuzzyCompare(m_crosshairOpacity + 1.0, value + 1.0)) {
             return;
         }
+        m_crosshairHeld = value < m_crosshairOpacity;
         m_crosshairOpacity = value;
     }
     emit crosshairOpacityChanged();
@@ -623,6 +624,7 @@ void WaveformEditorItem::setCrosshairValueOpacity(double value) {
         if (qFuzzyCompare(m_crosshairValueOpacity + 1.0, value + 1.0)) {
             return;
         }
+        m_crosshairValueHeld = value < m_crosshairValueOpacity;
         m_crosshairValueOpacity = value;
         shown = m_crosshairEnabled && pointerOnLocked();
     }
@@ -3215,6 +3217,9 @@ void WaveformEditorItem::paint(QPainter *painter) {
         painter->setOpacity(crosshairOpacity);
         drawCrosshair(*painter, canvasWidth, canvasHeight, visibleStart, visibleEnd, playheadX);
         painter->restore();
+    } else {
+        QMutexLocker lock(&m_stateMutex);
+        m_drawnCrosshair.valid = false;
     }
     if (showFps && fpsValue > 0) drawFpsOverlay(*painter, canvasWidth, fpsValue, reservedCorner);
 #if defined(FERROUS_ENABLE_PROFILE_LOGS) && FERROUS_ENABLE_PROFILE_LOGS
@@ -4423,9 +4428,30 @@ void WaveformEditorItem::drawCrosshair(QPainter &painter, int width, int height,
     // seeks to.
     const TimeAxis axis{visibleStart, visibleEnd, width, renderScaleLocked()};
     const int column = axis.columnAt(m_hoverPosition.x());
-    const double lineX = axis.x(column);
+    const int pointerY = std::clamp(static_cast<int>(m_hoverPosition.y()), 0, height - 1);
+    const int channels = displayedChannelCountLocked();
+    const double channelHeight = static_cast<double>(height) / channels;
+    const double localY = std::fmod(static_cast<double>(pointerY), channelHeight);
+    const double amplitude = std::clamp(std::abs((channelHeight * 0.5 - localY) / (channelHeight * 0.5)), 0.0, 1.0);
+    DrawnCrosshair shown{
+        axis.x(column), pointerY,
+        CrosshairReadout::formatCrosshairTime(
+            axis.timeAt(column),
+            CrosshairReadout::crosshairTimeDecimals((visibleEnd - visibleStart) / axis.columns())),
+        crosshairLevel(amplitude), true};
+    // Fading out, it holds what the last frame showed, rather than count on
+    // with a view that moves under it, as autoscroll's does, or follow a
+    // pointer that has gone on to a plate.
+    if (m_drawnCrosshair.valid && m_crosshairHeld) {
+        shown = m_drawnCrosshair;
+    } else if (m_drawnCrosshair.valid && m_crosshairValueHeld) {
+        shown.y = m_drawnCrosshair.y;
+        shown.level = m_drawnCrosshair.level;
+    }
+    m_drawnCrosshair = shown;
+    const double lineX = shown.lineX;
     const int x = static_cast<int>(lineX);
-    const int y = std::clamp(static_cast<int>(m_hoverPosition.y()), 0, height - 1);
+    const int y = std::clamp(shown.y, 0, height - 1);
     const CrosshairReadout::Colors colors = m_readoutColors;
     // The spectrogram's dashes, 4 px on and 3 off, in the plot's text at
     // 45 %, so that they read on the light plot as on the dark one.
@@ -4444,31 +4470,17 @@ void WaveformEditorItem::drawCrosshair(QPainter &painter, int width, int height,
     // The playhead is above the crosshair: where a seek on the plot lands
     // it under the pointer, the dashes over it read as the hover line, and
     // the landing didn't show. The time stays on the axis.
-    const bool lineYields = std::abs(lineX - playheadX) <= CrosshairReadout::kYieldsWithin;
+    // Held, a line that gave way stays away as the playhead moves on.
+    const bool lineYields = shown.lineYielded
+        || std::abs(lineX - playheadX) <= CrosshairReadout::kYieldsWithin;
+    m_drawnCrosshair.lineYielded = lineYields;
     // The time's half at the painter's opacity, the level's at its part of
     // it, each left out where it shows nothing.
     const double wholeOpacity = painter.opacity();
     const double valueOpacity = wholeOpacity * m_crosshairValueOpacity;
     const bool valueShown = valueOpacity > 0.0;
-    for (const QPen &pen : {gaps, dashes}) {
-        painter.setPen(pen);
-        if (!lineYields) {
-            painter.setOpacity(wholeOpacity);
-            painter.drawLine(QLineF(lineX, 0.0, lineX, height - 1.0));
-        }
-        if (valueShown) {
-            painter.setOpacity(valueOpacity);
-            painter.drawLine(0, y, width - 1, y);
-        }
-    }
-    const double time = axis.timeAt(column);
-    const int channels = displayedChannelCountLocked();
-    const double channelHeight = static_cast<double>(height) / channels;
-    const double localY = std::fmod(static_cast<double>(y), channelHeight);
-    const double amplitude = std::clamp(std::abs((channelHeight * 0.5 - localY) / (channelHeight * 0.5)), 0.0, 1.0);
-    const QString dbText = crosshairLevel(amplitude);
-    const QString timeText = CrosshairReadout::formatCrosshairTime(
-        time, CrosshairReadout::crosshairTimeDecimals((visibleEnd - visibleStart) / axis.columns()));
+    const QString &dbText = shown.level;
+    const QString &timeText = shown.time;
     const QFont font = CrosshairReadout::font(m_textScale);
     const QFontMetrics metrics(font);
     // Whether a plate shows goes by the widest text it can have, so it
@@ -4485,6 +4497,51 @@ void WaveformEditorItem::drawCrosshair(QPainter &painter, int width, int height,
         // plate goes down the axis below them only where that lane has
         // room for it, to the seam under it as drawn.
         channels > 1 ? laneSeamY(height, channels, 1) : 0);
+    const QList<QRect> link = CrosshairReadout::plateLink(dbRect, y);
+    // What the plates cover of the lines, which are left out there: each
+    // line at its opacity under a plate at its own showed through it as
+    // they faded. The level's plate and its link fade on their own as a
+    // pan starts, over the time's line, which shows through them then.
+    QList<CrosshairReadout::Cover> valueCovers{CrosshairReadout::plateCover(timeRect, colors)};
+    if (valueShown) {
+        valueCovers.append(CrosshairReadout::plateCover(dbRect, colors));
+        if (colors.fill.alpha() == 255 && colors.text.alpha() == 255) {
+            for (const QRect &rect : link) {
+                valueCovers.append({rect.adjusted(-1, -1, 1, 1), 0.0});
+            }
+        }
+    }
+    const QList<CrosshairReadout::Cover> timeCovers = m_crosshairValueOpacity >= 1.0
+        ? valueCovers : QList<CrosshairReadout::Cover>{valueCovers.first()};
+    const QList<CrosshairReadout::Run> timeRuns = CrosshairReadout::runsClearOf(
+        0.0, height, lineX, true, timeCovers);
+    const QList<CrosshairReadout::Run> valueRuns = CrosshairReadout::runsClearOf(
+        0.0, width, y, false, valueCovers);
+    // A part ends where a cover starts, the line's own end where the whole
+    // line did, a pixel in from the plot's edge.
+    const auto lastOf = [](const CrosshairReadout::Run &run, double to) {
+        return run.end >= to ? to - 1.0 : run.end;
+    };
+    for (QPen pen : {gaps, dashes}) {
+        // Each part of a line in the dashes' places along the whole of it.
+        const double dashOffset = pen.dashOffset();
+        if (!lineYields) {
+            painter.setOpacity(wholeOpacity);
+            for (const CrosshairReadout::Run &run : timeRuns) {
+                pen.setDashOffset(dashOffset + run.start);
+                painter.setPen(pen);
+                painter.drawLine(QLineF(lineX, run.start, lineX, lastOf(run, height)));
+            }
+        }
+        if (valueShown) {
+            painter.setOpacity(valueOpacity);
+            for (const CrosshairReadout::Run &run : valueRuns) {
+                pen.setDashOffset(dashOffset + run.start);
+                painter.setPen(pen);
+                painter.drawLine(static_cast<int>(run.start), y, static_cast<int>(lastOf(run, width)), y);
+            }
+        }
+    }
     // Laid out whether it shows or not, so that the time's plate keeps its
     // place as the level's fades.
     if (valueShown) {
@@ -4492,8 +4549,7 @@ void WaveformEditorItem::drawCrosshair(QPainter &painter, int width, int height,
         CrosshairReadout::drawPlate(painter, dbRect, dbText, font, colors);
         // Where the plate is clamped away from the line, the link to it, in
         // the plate's text cased in its fill.
-        CrosshairReadout::drawPlateLink(
-            painter, CrosshairReadout::plateLink(dbRect, y), colors.text, colors.fill);
+        CrosshairReadout::drawPlateLink(painter, link, colors.text, colors.fill);
     }
     painter.setOpacity(wholeOpacity);
     CrosshairReadout::drawPlate(painter, timeRect, timeText, font, colors);

@@ -81,6 +81,77 @@ struct Colors {
     bool hasEdge() const { return edge.alpha() > 0; }
 };
 
+// A part of a line, from `start` to `end` along it, in logical pixels.
+struct Run {
+    double start{0.0};
+    double end{0.0};
+};
+
+// What is drawn over a line whole: a plate's fill, `rect`, its corners
+// rounded `radius`, or a square that a link draws.
+struct Cover {
+    QRect rect;
+    double radius{0.0};
+};
+
+// The parts of a line, from `from` to `to`, at `across` (a vertical line's
+// x, a horizontal one's y), that no `covers` hides: what an opaque fill is
+// over is left out, so that the crosshair, each part of it drawn at its
+// opacity, fades as one layer, as the spectrogram's does. Drawn under the
+// fill, the dashes showed through the fading plate, though it hid them
+// whole. A corner leaves what it doesn't cover.
+inline QList<Run> runsClearOf(double from, double to, double across, bool vertical,
+                              const QList<Cover> &covers) {
+    QList<Run> covered;
+    for (const Cover &cover : covers) {
+        const QRect &rect = cover.rect;
+        if (rect.isEmpty()) {
+            continue;
+        }
+        const double near = vertical ? rect.left() : rect.top();
+        const double far = vertical ? rect.right() + 1.0 : rect.bottom() + 1.0;
+        if (across < near || across >= far) {
+            continue;
+        }
+        // In a corner, the fill's edge is in from the rect's.
+        const double side = std::min(across - near, far - across);
+        const double radius = cover.radius;
+        const double inset = side < radius
+            ? std::ceil(radius - std::sqrt(radius * radius - (radius - side) * (radius - side)))
+            : 0.0;
+        const Run run{(vertical ? rect.top() : rect.left()) + inset,
+                      (vertical ? rect.bottom() : rect.right()) + 1.0 - inset};
+        if (run.end > run.start) {
+            covered.append(run);
+        }
+    }
+    std::sort(covered.begin(), covered.end(), [](const Run &a, const Run &b) { return a.start < b.start; });
+    QList<Run> runs;
+    double start = from;
+    for (const Run &run : covered) {
+        if (run.start > start) {
+            runs.append({start, std::min(run.start, to)});
+        }
+        start = std::max(start, run.end);
+        if (start >= to) {
+            break;
+        }
+    }
+    if (start < to) {
+        runs.append({start, to});
+    }
+    return runs;
+}
+
+// What a plate drawn at `rect` (see drawPlate) covers whole of a line under
+// it in `colors`: its fill, where that is opaque, within its edge.
+inline Cover plateCover(const QRect &rect, const Colors &colors) {
+    if (rect.isEmpty() || colors.fill.alpha() < 255) {
+        return {};
+    }
+    return {colors.hasEdge() ? rect.adjusted(1, 1, -1, -1) : rect, static_cast<double>(kRadius)};
+}
+
 // The application's font's size, in points.
 inline double applicationPoints() {
     const QFont font;

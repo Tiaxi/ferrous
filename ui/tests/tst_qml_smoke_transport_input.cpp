@@ -58,6 +58,8 @@ private slots:
     void movedViewSaysSoInTheCorner();
     void notFollowingLeavesOneWay_data();
     void notFollowingLeavesOneWay();
+    void notFollowingGoingWithTheRowLeavesAsItComesBack_data();
+    void notFollowingGoingWithTheRowLeavesAsItComesBack();
     void notFollowingComesInWithThePlate();
     void notFollowingArrivesAsItLeaves_data();
     void notFollowingArrivesAsItLeaves();
@@ -5094,14 +5096,14 @@ void TransportInputSmokeTest::movedViewSaysSoInTheCorner() {
     QTRY_VERIFY(toolTip->property("visible").toBool());
     QTest::mouseMove(window, away);
 
-    // Followed again with the pointer away, the notice goes at once, and
-    // the plate goes with the row's fade at its zoom's width
-    // (notFollowingLeavesOneWay).
+    // Followed again with the pointer away, the notice goes with the row,
+    // on the plate at its width as the row fades (notFollowingLeavesOneWay).
     QVERIFY(QMetaObject::invokeMethod(surface, "followPlayhead"));
     QVERIFY(!moved());
-    QVERIFY(!notice->isVisible());
+    QVERIFY(notice->isVisible());
     QTRY_COMPARE(plate->opacity(), 0.0);
     QTRY_COMPARE(modeSwitch->opacity(), 0.0);
+    QTRY_VERIFY(!notice->isVisible());
 
     // With the pointer on the pane, its text fades out as the plate
     // narrows (notFollowingMovesAsOnePlate).
@@ -5280,11 +5282,12 @@ void TransportInputSmokeTest::notFollowingLeavesOneWay_data() {
 // notFollowingMovesAsOnePlate has it frame by frame). At the default zoom,
 // with nothing else on it, the plate fades at its width with its text over
 // 120 ms, OutCubic: the text went in a frame while the empty plate faded
-// on (H16). With the row fading out, the notice goes in the frame the
-// view follows in, the plate at its zoom's width in that frame, or gone at
-// the default zoom, and fades on the row's curve: riding the fade, the
-// text was legible 19 ms after the cut (H22); with only its words gone,
-// the plate faded at its width, its room standing empty (H23).
+// on (H16). With the row fading out, the notice goes with the row from the
+// frame the view follows in, on the plate at its width, the whole row on
+// one curve: gone in that frame, the plate first took its zoom's width at
+// full opacity, and the row faded after it, an exit in two beats; with
+// only its words gone, the plate faded at its width, its room standing
+// empty (H23).
 void TransportInputSmokeTest::notFollowingLeavesOneWay() {
     QFETCH(int, mode);
     QFETCH(bool, cornerWanted);
@@ -5349,23 +5352,16 @@ void TransportInputSmokeTest::notFollowingLeavesOneWay() {
     SteppedAnimationDriver animations;
     QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
     QVERIFY(!corner.moved());
-    // The frame it follows in: the plate as it was, its text on it; with
-    // the row going, the notice goes with the view's cut, the plate at its
-    // zoom's width or gone (H22, H23).
+    // The frame it follows in: the plate as it was, its text on it, with
+    // the row staying or going: no width of the plate's own at full
+    // opacity before the row fades.
     const bool narrows = zoomed && cornerWanted;
     QImage image = window->grabWindow();
     QCOMPARE(corner.plate->opacity(), 1.0);
-    if (cornerWanted) {
-        QVERIFY(corner.text->isVisible());
-        QCOMPARE(corner.divider->isVisible(), zoomed);
-        QCOMPARE(sceneRectOf(corner.plate).left(), grownLeft);
-    } else {
-        QVERIFY(!corner.notice->isVisible());
-        QCOMPARE(corner.plate->isVisible(), zoomed);
-        if (zoomed) {
-            QCOMPARE(sceneRectOf(corner.plate).left(), plainLeft);
-        }
-    }
+    QVERIFY(corner.text->isVisible());
+    QCOMPARE(corner.text->opacity(), 1.0);
+    QCOMPARE(corner.divider->isVisible(), zoomed);
+    QCOMPARE(sceneRectOf(corner.plate).left(), grownLeft);
     if (narrows) {
         // One plate, its room and the rest.
         const Fills f = fills(image);
@@ -5402,19 +5398,18 @@ void TransportInputSmokeTest::notFollowingLeavesOneWay() {
                      qPrintable(QStringLiteral("%1: %2 after %3").arg(where).arg(corner.plate->opacity()).arg(opacity)));
             opacity = corner.plate->opacity();
         } else {
-            // With the row as it fades out, never wider than its zoom, and
-            // nothing at the default zoom: no empty room fades (H23).
-            QVERIFY2(!corner.notice->isVisible(), qPrintable(where));
-            QCOMPARE(corner.plate->isVisible(), zoomed);
-            if (zoomed) {
-                QVERIFY2(now == plainLeft, qPrintable(QStringLiteral("%1: %2, its zoom's %3").arg(where).arg(now).arg(plainLeft)));
-                QVERIFY2(corner.plate->opacity() < opacity,
-                         qPrintable(QStringLiteral("%1: %2 after %3").arg(where).arg(corner.plate->opacity()).arg(opacity)));
-                opacity = corner.plate->opacity();
-                QVERIFY2(corner.plate->opacity() == corner.modeSwitch->opacity(),
-                         qPrintable(QStringLiteral("%1: plate %2, switch %3")
-                                        .arg(where).arg(corner.plate->opacity()).arg(corner.modeSwitch->opacity())));
-            }
+            // With the row as it fades out, as it was, its words on it: no
+            // empty room fades (H23), and nothing narrows first.
+            QVERIFY2(corner.text->isVisible() && corner.text->opacity() == 1.0,
+                     qPrintable(QStringLiteral("%1: text %2").arg(where).arg(corner.text->opacity())));
+            QCOMPARE(corner.divider->isVisible(), zoomed);
+            QVERIFY2(now == grownLeft, qPrintable(QStringLiteral("%1: %2, grown to %3").arg(where).arg(now).arg(grownLeft)));
+            QVERIFY2(corner.plate->opacity() < opacity,
+                     qPrintable(QStringLiteral("%1: %2 after %3").arg(where).arg(corner.plate->opacity()).arg(opacity)));
+            opacity = corner.plate->opacity();
+            QVERIFY2(corner.plate->opacity() == corner.modeSwitch->opacity(),
+                     qPrintable(QStringLiteral("%1: plate %2, switch %3")
+                                    .arg(where).arg(corner.plate->opacity()).arg(corner.modeSwitch->opacity())));
         }
         QCOMPARE(sceneRectOf(corner.plate).right() + 8, switchAt.left());
         QCOMPARE(sceneRectOf(corner.modeSwitch), switchAt);
@@ -5452,6 +5447,92 @@ void TransportInputSmokeTest::notFollowingLeavesOneWay() {
         QVERIFY(!corner.plate->isVisible());
     }
     QCOMPARE(corner.modeSwitch->opacity(), cornerWanted ? 1.0 : 0.0);
+}
+
+void TransportInputSmokeTest::notFollowingGoingWithTheRowLeavesAsItComesBack_data() {
+    QTest::addColumn<int>("mode");
+    QTest::addColumn<bool>("zoomed");
+    QTest::newRow("spectrogram, zoomed") << 0 << true;
+    QTest::newRow("spectrogram, at the default zoom") << 0 << false;
+    QTest::newRow("waveform") << 1 << true;
+}
+
+// The other order: going with the corner's row as it fades out, "Not
+// following" leaves as it does with the row staying should the pointer
+// come back onto the pane before the row is gone, while the row comes
+// back. It never shows again on the view that follows.
+void TransportInputSmokeTest::notFollowingGoingWithTheRowLeavesAsItComesBack() {
+    QFETCH(int, mode);
+    QFETCH(bool, zoomed);
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    PlotCorner corner;
+    const QString error = loadPlotCorner(engine, libraryModel, mode, corner);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QQuickWindow *window = corner.window;
+    QTest::mouseMove(window, corner.away());
+    corner.zoom(zoomed ? 4.0 : 1.0);
+    window->grabWindow();
+    const double plainLeft = sceneRectOf(corner.plate).left();
+    QVERIFY(corner.moveView());
+    QTRY_VERIFY(corner.moved() && corner.text->isVisible());
+    QTest::mouseMove(window, corner.away() + QPoint(1, 1));
+    QTest::mouseMove(window, corner.away());
+    QTRY_VERIFY(!corner.layer->property("cornerWanted").toBool());
+    QTRY_COMPARE(corner.plate->opacity(), 1.0);
+    QTRY_COMPARE(corner.text->opacity(), 1.0);
+    window->grabWindow();
+    const double grownLeft = sceneRectOf(corner.plate).left();
+
+    SteppedAnimationDriver animations;
+    QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
+    QVERIFY(!corner.moved());
+    QCOMPARE(corner.layer->property("_notice").toInt(), 3);
+    QVERIFY(animations.step(32));
+    window->grabWindow();
+    const double going = corner.plate->opacity();
+    QVERIFY2(going > 0.0 && going < 1.0, qPrintable(QString::number(going)));
+    QVERIFY(corner.text->isVisible());
+    QCOMPARE(sceneRectOf(corner.plate).left(), grownLeft);
+
+    // Back onto the pane: the notice leaves on its own.
+    QTest::mouseMove(window, corner.onPane());
+    QTRY_VERIFY(corner.layer->property("cornerWanted").toBool());
+    QCOMPARE(corner.layer->property("_notice").toInt(), 2);
+    double left = grownLeft;
+    double text = 1.0;
+    double plate = going;
+    for (int frame = 1; frame * 16 <= 160; ++frame) {
+        // Its motions may end before the row's.
+        (void)animations.step(16);
+        window->grabWindow();
+        const QString where = QStringLiteral("frame %1").arg(frame);
+        if (zoomed) {
+            // Narrowing, its text fading, the zoom coming back with the row.
+            const double now = sceneRectOf(corner.plate).left();
+            QVERIFY2(now >= left && now <= plainLeft, qPrintable(QStringLiteral("%1: %2 after %3").arg(where).arg(now).arg(left)));
+            left = now;
+            const double shown = corner.notice->isVisible() ? corner.text->opacity() : 0.0;
+            QVERIFY2(shown <= text, qPrintable(QStringLiteral("%1: text %2 after %3").arg(where).arg(shown).arg(text)));
+            text = shown;
+        } else {
+            // With nothing else on it, fading with its words.
+            const double now = corner.plate->isVisible() ? corner.plate->opacity() : 0.0;
+            QVERIFY2(now <= plate, qPrintable(QStringLiteral("%1: plate %2 after %3").arg(where).arg(now).arg(plate)));
+            plate = now;
+        }
+    }
+    (void)animations.step(100);
+    window->grabWindow();
+    QVERIFY(!corner.notice->isVisible());
+    QCOMPARE(corner.layer->property("_notice").toInt(), 0);
+    QCOMPARE(corner.modeSwitch->opacity(), 1.0);
+    if (zoomed) {
+        QCOMPARE(corner.plate->opacity(), 1.0);
+        QCOMPARE(sceneRectOf(corner.plate).left(), plainLeft);
+    } else {
+        QVERIFY(!corner.plate->isVisible());
+    }
 }
 
 namespace {
@@ -6256,10 +6337,10 @@ void TransportInputSmokeTest::notFollowingComesInWithThePlate() {
         QVERIFY(animations.step(cornerWanted ? 128 : 16));
         QCOMPARE(corner.text->opacity(), 1.0);
         QCOMPARE(corner.divider->opacity(), 1.0);
-        // It fades out as the plate narrows, and goes with the view's cut
-        // as the row fades out (notFollowingLeavesOneWay).
+        // It fades out as the plate narrows, and with the row as the row
+        // fades out, from the view's cut (notFollowingLeavesOneWay).
         QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
-        QCOMPARE(corner.notice->isVisible(), cornerWanted);
+        QVERIFY(corner.notice->isVisible());
         (void)animations.step(300);
         QVERIFY(!corner.notice->isVisible());
     }
@@ -6409,9 +6490,9 @@ void TransportInputSmokeTest::notFollowingMovesAsOnePlate_data() {
 // staying, the text fades
 // out as the plate narrows over 90 ms, InOutCubic, and no empty room
 // lingers: the text went in a frame while the empty plate narrowed for
-// 60 ms (H18). With the row fading out, the notice goes with the view's
-// cut, the plate at its zoom's width in that frame, fading with the row
-// (H22, H23).
+// 60 ms (H18). With the row fading out, the notice stays on the plate at
+// its width, its words on it, and the whole plate fades with the row from
+// the view's cut: no width of its own first, nor an empty room (H23).
 void TransportInputSmokeTest::notFollowingMovesAsOnePlate() {
     QFETCH(int, mode);
     QFETCH(int, way);
@@ -6471,6 +6552,7 @@ void TransportInputSmokeTest::notFollowingMovesAsOnePlate() {
         QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
     }
     double left = sceneRectOf(corner.plate).left();
+    const double startLeft = left;
     int emptyFrames = 0;
     int longestEmpty = 0;
     for (int frame = 0; frame * 16 <= 200; ++frame) {
@@ -6497,8 +6579,8 @@ void TransportInputSmokeTest::notFollowingMovesAsOnePlate() {
         } else {
             QCOMPARE(corner.plate->opacity(), corner.modeSwitch->opacity());
             if (corner.plate->opacity() > 0) {
-                QVERIFY2(plate.left() == plainLeft,
-                         qPrintable(QStringLiteral("%1: %2, its zoom's %3").arg(where).arg(plate.left()).arg(plainLeft)));
+                QVERIFY2(plate.left() == startLeft,
+                         qPrintable(QStringLiteral("%1: %2, grown to %3").arg(where).arg(plate.left()).arg(startLeft)));
             }
         }
         // Growing or narrowing one way, at its left edge.
@@ -6527,11 +6609,11 @@ void TransportInputSmokeTest::notFollowingMovesAsOnePlate() {
         }
         // No room standing empty: while the text is gone, the plate is
         // narrower than the text within 3 frames, 48 ms; coming, within
-        // 2, 32 ms. With the row fading out, the notice is gone from the
-        // frame the view follows in, and the plate fades at its zoom's
-        // width.
+        // 2, 32 ms. With the row fading out, the notice is whole on the
+        // plate as it fades, and gone with it.
         if (!rowStays) {
-            QVERIFY2(level == 0.0, qPrintable(QStringLiteral("%1: text %2").arg(where).arg(level)));
+            const bool shows = corner.plate->isVisible() && corner.plate->opacity() > 0;
+            QVERIFY2(level == (shows ? 1.0 : 0.0), qPrintable(QStringLiteral("%1: text %2").arg(where).arg(level)));
         }
         const double emptyRoom = plainLeft - plate.left();
         if (corner.plate->opacity() > 0 && level < 0.05 && emptyRoom > 4) {
@@ -7131,9 +7213,11 @@ void TransportInputSmokeTest::zoomPlateFadesOnTheFirstNotchAndReset_data() {
 }
 
 // With the corner revealed, the zoom's plate fades in over 100 ms,
-// OutCubic, on the first wheel notch, and out on Reset, holding the zoom
-// it had as it goes, never "Zoom 100%": it cut in and out in a frame
-// (H22). With animations off it still cuts.
+// OutCubic, on the first wheel notch, and out on Reset, at the width of
+// the zoom it had as it goes but without its figures, nor "Zoom 100%": it
+// cut in and out in a frame (H22), and going, it read "Zoom 195%" whole
+// beside the plot at the default zoom in Reset's frame. With animations
+// off it still cuts.
 void TransportInputSmokeTest::zoomPlateFadesOnTheFirstNotchAndReset() {
     QFETCH(int, mode);
     QFETCH(bool, animated);
@@ -7187,14 +7271,17 @@ void TransportInputSmokeTest::zoomPlateFadesOnTheFirstNotchAndReset() {
     }
     QCOMPARE(corner.modeSwitch->opacity(), 1.0);
 
-    // Out on Reset: in its place and with its zoom, each frame less of it.
+    // Out on Reset: in its place, each frame less of it.
+    QCOMPARE(corner.readout->opacity(), 1.0);
     corner.zoom(1.0);
     if (animated) {
         QVERIFY(corner.plate->isVisible());
         double opacity = 1.0;
         int frames = 0;
         while (corner.plate->isVisible()) {
+            // As wide as it was, its figures gone from the first frame.
             QCOMPARE(readoutText(), shown);
+            QCOMPARE(corner.readout->opacity(), 0.0);
             window->grabWindow();
             QCOMPARE(sceneRectOf(corner.reset), resetAt);
             QVERIFY(animations.step(16));
@@ -7218,12 +7305,16 @@ void TransportInputSmokeTest::zoomPlateFadesOnTheFirstNotchAndReset() {
         (void)animations.step(200);
         QCOMPARE(corner.plate->opacity(), 1.0);
         corner.zoom(1.0);
+        QCOMPARE(corner.readout->opacity(), 0.0);
         QVERIFY(animations.step(32));
         const double going = corner.plate->opacity();
         QVERIFY2(going > 0.0 && going < 1.0, qPrintable(QString::number(going)));
         corner.zoom(1.56);
         QVERIFY(corner.plate->isVisible());
         QCOMPARE(corner.plate->opacity(), going);
+        // The new zoom at once, with the plot's.
+        QCOMPARE(corner.readout->opacity(), 1.0);
+        QVERIFY2(readoutText().contains(QStringLiteral("156")), qPrintable(readoutText()));
         QVERIFY(animations.step(16));
         QVERIFY(corner.plate->opacity() > going);
         (void)animations.step(200);

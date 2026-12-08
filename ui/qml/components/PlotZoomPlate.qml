@@ -49,11 +49,10 @@ Components.PlotPlate {
     // text with it (the text went in a frame while the empty plate faded
     // on, H16). A plate revealed with it comes at its width, its text
     // fading in on the plate's reveal. With the corner's row fading out as
-    // it goes, as with the pointer off the pane, its view sets it to 0 with
-    // the view's cut (PlotLayer): riding the row's fade, "Not following"
-    // was still legible 19 ms after the view had come back (H22), and with
-    // its words gone at the cut, the plate faded at its width, its room
-    // empty (H23).
+    // it goes, as with the pointer off the pane, its view sets it to 3
+    // with the view's cut (PlotLayer): it stays as it is on the plate,
+    // which fades with the row from that frame, and is gone, noticeLeft,
+    // once the plate is.
     property int notice: 0
     readonly property bool noticeShown: root.notice !== 0
     readonly property bool noticeLeaving: root.notice === 2
@@ -83,14 +82,24 @@ Components.PlotPlate {
     // plate that shows, and as a plate is revealed with them (they stood on
     // it in a frame as it faded in, H15).
     property real _textLevel: 1
+    // Whether it is going with the row (notice 3).
+    property bool _withRow: false
+    // Whether, at the default zoom, it went on to leave alone as the row
+    // came back: then it fades on its own from what showed of it, the
+    // row's reveal no part of it, which brought it back up as it went.
+    property bool _fromRow: false
     onNoticeChanged: {
         noticeMotion.stop()
         textMotion.stop()
         const animated = Kirigami.Units.shortDuration > 0
+        const withRow = root._withRow
+        root._withRow = root.notice === 3
+        root._fromRow = false
         if (root.notice === 1) {
-            // From what is left of it as it went, or from none.
-            const from = root._motion === 2 ? root.noticeLevel : 0
-            const textFrom = root._motion === 2 ? root._textLevel : 0
+            // From what is left of it as it went, or from none; going with
+            // the row, it was all there.
+            const from = root._motion === 2 ? root.noticeLevel : withRow ? 1 : 0
+            const textFrom = root._motion === 2 ? root._textLevel : withRow ? 1 : 0
             if (from < 1 && animated && root.available && root.revealLevel * root.fadeLevel > 0) {
                 root._motion = 1
                 root.noticeLevel = from
@@ -110,19 +119,39 @@ Components.PlotPlate {
                     root._fadeText(1, 0, 1)
             }
         } else if (root.notice === 2) {
-            // From all of it, or from what came of it.
+            // From all of it, or from what came of it; going with the row
+            // at the default zoom, from what shows of it as the row comes
+            // back (_fromRow).
+            root._fromRow = withRow && !root.zoomed && root.revealLevel < 1
             root._leaveAlone()
+        } else if (root.notice === 3) {
+            // With the row: as it is, as the plate fades.
+            root._leftWithTheRow()
         } else {
             root._motion = 0
             root.noticeLevel = 1
             root._textLevel = 1
         }
     }
+    // Going with the row, it is gone once the plate is.
+    function _leftWithTheRow() {
+        if (root.notice === 3 && (!root.available || root.revealLevel * root.fadeLevel <= 0))
+            root.noticeLeft()
+    }
+    onRevealLevelChanged: root._leftWithTheRow()
+    onFadeLevelChanged: root._leftWithTheRow()
+    onAvailableChanged: root._leftWithTheRow()
     function _leaveAlone() {
         noticeMotion.stop()
         textMotion.stop()
+        // What shows of it, before it leaves alone.
+        const shown = root.revealLevel * (root._motion !== 0 && !root.zoomed ? root.noticeLevel : 1)
         root._motion = 2
-        if (root.zoomed) {
+        if (root._fromRow) {
+            const from = shown
+            root.noticeLevel = from
+            root._move(0, 1.2 * from, Easing.OutCubic)
+        } else if (root.zoomed) {
             root._move(0, 0.9, Easing.InOutCubic)
             root._fadeText(0, 0, 0.4)
         } else {
@@ -158,6 +187,7 @@ Components.PlotPlate {
         target: root
         property: "noticeLevel"
         onFinished: {
+            root._fromRow = false
             if (root._motion === 2)
                 root.noticeLeft()
             else
@@ -182,7 +212,10 @@ Components.PlotPlate {
     // fading over shortDuration, OutCubic, where it cut in and out in a
     // frame (H22). Only with the corner revealed and staying; with the notice
     // on the plate, which keeps it, the notice's own motion is the plate's.
-    // Going, it holds the last zoom it had, never "Zoom 100%".
+    // Going, it keeps the last zoom's width, Reset where it was, but not
+    // its figures, nor "Zoom 100%": the plot is at the default from the
+    // frame Reset lands in, and "Zoom 195%" beside it, whole in that frame,
+    // told another zoom than the plot did.
     property real _zoomPresence: 1
     property real _lastZoom: 1.0
     onZoomLevelChanged: {
@@ -215,7 +248,7 @@ Components.PlotPlate {
     readonly property bool _zoomLeaving: zoomPresence.running && !root.zoomed
 
     visible: root.available && (root.zoomed || root.noticeShown || root._zoomLeaving)
-    opacity: root.revealLevel * root.fadeLevel
+    opacity: (root._fromRow ? 1 : root.revealLevel) * root.fadeLevel
         * ((root._motion === 1 || root._motion === 2) && !root.zoomed ? root.noticeLevel : 1)
         * (root.noticeShown ? 1 : root._zoomPresence)
     takesPointer: true
@@ -264,6 +297,8 @@ Components.PlotPlate {
         uiPalette: root.uiPalette
         plotColors: root.plotColors
         zoomLevel: root._zoomLeaving ? root._lastZoom : root.zoomLevel
+        // Its room alone as the plate goes on Reset.
+        opacity: root._zoomLeaving ? 0 : 1
         // Only the notice alone takes their room: while the plate is hidden
         // they keep it, so that it has its size as it appears, a row
         // placing what just appeared only when the window next draws.
