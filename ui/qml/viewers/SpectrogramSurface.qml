@@ -240,6 +240,10 @@ Item {
     // Whether the centered view stays where a middle-drag moved it rather
     // than following the playhead.
     readonly property bool detached: sharedViewFollow.detached
+    // Whether it follows the playhead again but its frame still shows the
+    // moved view, until the new view's canvas lands (SpectrogramItem's
+    // showsMovedView).
+    readonly property bool showsMovedView: root.viewPlot ? root.viewPlot.showsMovedView : false
     // Whether autoscroll moves it.
     readonly property bool autoscrolling: sharedViewFollow.autoscrolling
     // Whether a middle-drag pans it, on whichever lane it began.

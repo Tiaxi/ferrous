@@ -2275,10 +2275,20 @@ void SpectrogramItem::viewFollowFollowingAgain(bool sameTrack) {
     m_followedAgainFrom.reset();
     if (sameTrack) {
         QMutexLocker lock(&m_stateMutex);
-        m_followedAgainFrom =
-            FollowedAgainFrom{m_visibleStartSeconds, m_visibleEndSeconds, m_clockState.trackToken};
+        // Autoscroll still shows as running: it ends after this.
+        const bool autoscrolled = m_viewFollow != nullptr && m_viewFollow->autoscrollingShown();
+        m_followedAgainFrom = FollowedAgainFrom{
+            m_visibleStartSeconds, m_visibleEndSeconds, m_clockState.trackToken, !autoscrolled};
     }
     publishVisibleRange();
+}
+
+void SpectrogramItem::updateShowsMovedView() {
+    const bool shows = m_followedAgainFrom.has_value() && m_followedAgainFrom->moved;
+    if (shows != m_showsMovedView) {
+        m_showsMovedView = shows;
+        emit showsMovedViewChanged();
+    }
 }
 
 void SpectrogramItem::setViewFollow(SpectrogramViewFollow *value) {
@@ -2314,6 +2324,7 @@ void SpectrogramItem::setViewFollow(SpectrogramViewFollow *value) {
                     m_followedAgainFrom.reset();
                 }
                 emit detachedChanged();
+                updateShowsMovedView();
             });
         // Direct: before detachedChanged, as the waveform tells them.
         m_viewFollowFollowingAgainConnection = connect(
@@ -2332,6 +2343,7 @@ void SpectrogramItem::setViewFollow(SpectrogramViewFollow *value) {
     if (wasDetached != detached()) {
         emit detachedChanged();
     }
+    updateShowsMovedView();
     update();
 }
 
@@ -10903,6 +10915,8 @@ void SpectrogramItem::prepareFrame() {
 }
 
 void SpectrogramItem::publishVisibleRange(std::chrono::steady_clock::time_point now) {
+    // After the range, and followedAgain, that it shows the view that follows.
+    const auto tellShown = qScopeGuard([this]() { updateShowsMovedView(); });
     std::pair<double, double> range;
     bool holdsFrame = false;
     {

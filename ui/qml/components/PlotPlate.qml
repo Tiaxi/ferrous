@@ -108,6 +108,17 @@ Item {
 
     opacity: root.shownLevel * root.fadeLevel
 
+    // How far into its fade, in ms, the next change of `revealed` starts:
+    // a frame for a change that comes with a cut in what the plate lies
+    // over, set just before the change and back to 0 after it. Qt shows an
+    // animation's first step only in the frame after the one that shows
+    // what started it, so the corner's row stood whole over the plot's
+    // view following the playhead again, for a frame after F and for two
+    // or three after a click on the seek bar. From the lead on, the fade
+    // is the same OutCubic curve over the rest of shortDuration: the tail
+    // of OutCubic, scaled to its own time and range, is OutCubic again.
+    property real revealLead: 0
+
     // Kirigami's durations are 0 with animations turned off. While the
     // plate fades with `fadeLevel`, such as a viewer's controls coming back
     // with the pointer on the view, its own reveal follows at once: the
@@ -117,7 +128,17 @@ Item {
     // running for when it is not.
     Behavior on revealLevel {
         enabled: Kirigami.Units.shortDuration > 0 && root.fadeLevel >= 1 && !root.revealedOutright
+        // Qt tells the new value here before the fade starts, which is set
+        // from where the level is now.
+        onTargetValueChanged: {
+            const duration = Kirigami.Units.shortDuration
+            const lead = Math.round(Math.max(0, Math.min(root.revealLead, duration - 1)))
+            const from = root.revealLevel
+            revealMotion.from = from + (targetValue - from) * (1 - Math.pow(1 - lead / duration, 3))
+            revealMotion.duration = duration - lead
+        }
         NumberAnimation {
+            id: revealMotion
             duration: Kirigami.Units.shortDuration
             easing.type: Easing.OutCubic
         }

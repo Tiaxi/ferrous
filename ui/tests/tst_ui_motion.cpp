@@ -18,6 +18,7 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QQmlProperty>
@@ -1111,8 +1112,11 @@ private slots:
     void drawsOffscreenUnlessAPlatformIsChosen();
     void steppedDriverTakesNoRealTimeFromBeforeIt();
     void steppedDriverTakesNoRealTimeFromBeforeIt_data();
-    void steppedDriverGoesOnWhenQtStartsItAgain();
-    void steppedDriverStaysStoppedForTheRestOfAStep();
+    void steppedDriverGoesOnBetweenAnimations();
+    void steppedDriverGoesOnPastAnAnimationsEnd();
+    void steppedDriverTakesNoRealTimeFromAPause();
+    void steppedDriverTakesNoRealTimeFromAPause_data();
+    void steppedDriverRunsAQtQuickAnimationFromItsNextFrame();
     void queueTrackChangeHandsTheAmberOver();
     void queueTrackChangeHandsTheAmberOver_data();
     void queueRepeatOneKeepsTheRowAmber();
@@ -1331,10 +1335,10 @@ void UiMotionTest::steppedDriverTakesNoRealTimeFromBeforeIt() {
     QCOMPARE(before.state(), QAbstractAnimation::Running);
 }
 
-// Qt stops the driver once nothing runs, and starts it again for the next
-// animation, counting the driver's time from that start: the next animation
-// runs for its own duration, not past all the time stepped before.
-void UiMotionTest::steppedDriverGoesOnWhenQtStartsItAgain() {
+// The driver runs on between animations, which Qt would otherwise stop
+// once nothing runs and start again for the next: the next animation runs
+// for its own duration, not past all the time stepped before.
+void UiMotionTest::steppedDriverGoesOnBetweenAnimations() {
     SteppedAnimationDriver driver;
     QVariantAnimation first;
     first.setStartValue(0.0);
@@ -1342,7 +1346,8 @@ void UiMotionTest::steppedDriverGoesOnWhenQtStartsItAgain() {
     first.setDuration(200);
     first.start();
     QCOMPARE(steppedRunMs(driver, first, 400), 208);
-    QVERIFY(QTest::qWaitFor([&]() { return !driver.isRunning(); }));
+    QTest::qWait(20);
+    QVERIFY(driver.isRunning());
 
     QVariantAnimation second;
     second.setStartValue(0.0);
@@ -1352,13 +1357,12 @@ void UiMotionTest::steppedDriverGoesOnWhenQtStartsItAgain() {
     QCOMPARE(steppedRunMs(driver, second, 400), 208);
 }
 
-// Qt stops the driver once nothing runs, which can be part way through a
-// step: it stays stopped for the rest of the step, as a window draws no
-// frames for a stopped driver, and the next animation runs for its own
-// duration. A frame of the stopped driver started it again with Qt's clock
-// unset, and the next animation took every frame since in its first one
-// (#637: the crosshair's fade ended in one frame).
-void UiMotionTest::steppedDriverStaysStoppedForTheRestOfAStep() {
+// An animation that ends part way through a step leaves the rest of the
+// step to the next, which runs for its own duration. A frame of a stopped
+// driver started it again with Qt's clock unset, and the next animation
+// took every frame since in its first one (#637: the crosshair's fade ended
+// in one frame).
+void UiMotionTest::steppedDriverGoesOnPastAnAnimationsEnd() {
     SteppedAnimationDriver driver;
     QVariantAnimation first;
     first.setStartValue(0.0);
@@ -1367,7 +1371,6 @@ void UiMotionTest::steppedDriverStaysStoppedForTheRestOfAStep() {
     first.start();
     QVERIFY(driver.step(1000));
     QCOMPARE(first.state(), QAbstractAnimation::Stopped);
-    QVERIFY(!driver.isRunning());
 
     QVariantAnimation second;
     second.setStartValue(0.0);
@@ -1375,6 +1378,83 @@ void UiMotionTest::steppedDriverStaysStoppedForTheRestOfAStep() {
     second.setDuration(200);
     second.start();
     QCOMPARE(steppedRunMs(driver, second, 400), 208);
+}
+
+void UiMotionTest::steppedDriverTakesNoRealTimeFromAPause_data() {
+    QTest::addColumn<int>("busyMs");
+    // Within the 50 ms that Qt hands on, as in
+    // steppedDriverTakesNoRealTimeFromBeforeIt.
+    QTest::newRow("after 30 ms") << 30;
+    QTest::newRow("after 45 ms") << 45;
+}
+
+// While only pauses run, such as a list's scroll bar waiting to fade, Qt
+// stops the driver and times them on real time; an animation that starts
+// beside them took that real time since Qt's last frame, up to 50 ms, in
+// its first frame under a driver made before (#1022: a growth of 50 ms
+// whole at its second frame of three, and a fade of 100 ms over before its
+// seventh). The driver keeps Qt on the test's steps from its start to its
+// end, a pause or not.
+void UiMotionTest::steppedDriverTakesNoRealTimeFromAPause() {
+    QFETCH(int, busyMs);
+    SteppedAnimationDriver driver;
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    component.setData("import QtQuick\nPauseAnimation { duration: 60000 }", QUrl());
+    const std::unique_ptr<QObject> pause(component.create());
+    QVERIFY2(pause != nullptr, qPrintable(component.errorString()));
+    QVERIFY(QMetaObject::invokeMethod(pause.get(), "start"));
+    // Qt starts it over two queued calls.
+    QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+    // Not left to the pause's real time, however long the sleep below.
+    QVERIFY(driver.isRunning());
+    // The thread is busy, or waits for a CPU: no frame meanwhile.
+    QTest::qSleep(busyMs);
+
+    QVariantAnimation stepped;
+    stepped.setStartValue(0.0);
+    stepped.setEndValue(1.0);
+    stepped.setDuration(200);
+    stepped.start();
+    // 200 ms in frames of 16 ms.
+    QCOMPARE(steppedRunMs(driver, stepped, 400), 208);
+}
+
+// A Qt Quick animation that starts while no other runs moves in the next
+// step, as one of Qt Core's does, and runs for its duration: Qt Quick's
+// animations have a timer of their own, which joins Qt's clock over a
+// second queued call, and the driver runs on for its own animation, which
+// is Qt Core's.
+void UiMotionTest::steppedDriverRunsAQtQuickAnimationFromItsNextFrame() {
+    SteppedAnimationDriver driver;
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    component.setData("import QtQuick\n"
+                      "QtObject {\n"
+                      "    id: root\n"
+                      "    property real level: 0\n"
+                      "    property NumberAnimation motion: NumberAnimation {\n"
+                      "        target: root; property: \"level\"; from: 0; to: 1; duration: 200\n"
+                      "    }\n"
+                      "}",
+                      QUrl());
+    const std::unique_ptr<QObject> holder(component.create());
+    QVERIFY2(holder != nullptr, qPrintable(component.errorString()));
+    auto *motion = holder->property("motion").value<QObject *>();
+    QVERIFY(motion != nullptr);
+    // No Qt Quick animation left running, nor its timer on Qt's clock.
+    QVERIFY(driver.step(32));
+    QVERIFY(QMetaObject::invokeMethod(motion, "start"));
+    QVERIFY(driver.step(16));
+    QVERIFY2(holder->property("level").toDouble() > 0.0, qPrintable(holder->property("level").toString()));
+    int ms = 16;
+    while (motion->property("running").toBool() && ms < 400) {
+        QVERIFY(driver.step(16));
+        ms += 16;
+    }
+    // 200 ms in frames of 16 ms.
+    QCOMPARE(ms, 208);
 }
 
 void UiMotionTest::queueTrackChangeHandsTheAmberOver_data() {
@@ -7200,24 +7280,19 @@ void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking() {
         // The controls kept up meanwhile, however long it takes.
         autoHide->setProperty("hideDelay", 600000);
         // Qt stops the animation driver once only timers run.
-        QTRY_VERIFY([]() {
-            const SteppedAnimationDriver probe;
-            return !probe.isRunning();
-        }());
+        QTRY_VERIFY(!animationsDriven());
     }
 
     int fading = 0;
     double narrowest = 1.0;
     {
         SteppedAnimationDriver driver;
-        QVERIFY(!openingDone || !driver.isRunning());
-        // Hiding. The hide's timer, a QML Timer, runs on the stepped time
-        // while another animation runs, and on real time while only timers
-        // do (Qt times pauses alone on the wall clock): steps of 1 ms and
-        // real time both, until it fires, and no step once the fade is on.
-        // On steps alone, with the opening's animations already done (on a
-        // busy machine), 100 steps took 0.5 ms of real time and it never
-        // fired (#998).
+        // Hiding. The hide's timer, a QML Timer, runs on the stepped time:
+        // steps of 1 ms until it fires, and no step once the fade is on.
+        // Qt timed it on real time while only timers ran, and on a driver
+        // that stopped with them, with the opening's animations already
+        // done (on a busy machine), 100 steps took 0.5 ms of real time and
+        // it never fired (#998).
         autoHide->setProperty("hideDelay", 1);
         QVERIFY(QTest::qWaitFor([&]() {
             if (autoHide->property("controlsVisible").toBool()) {

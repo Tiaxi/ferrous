@@ -116,6 +116,9 @@ Item {
     // (#655). Follow Playhead's shortcut is for its tooltip.
     property bool viewMoved: false
     property bool viewAutoscrolling: false
+    // How long a frame of the window is, in ms: the corner's row leaves a
+    // frame into its fade as the view follows the playhead again.
+    property real frameInterval: 1000 / 60
     // Whether a middle press holds the plot, from the press to its release:
     // it leads to a pan or to autoscroll.
     property bool viewPanPressed: false
@@ -345,12 +348,26 @@ Item {
             root._handSeekAt = null
         }
     }
+    // Whether the row stays for a moved view: viewMoved, which the plates
+    // take from here, after the notice's state and their fade's lead, so
+    // that they hide with both.
+    property bool _rowHeld: false
+    // The lead the plates' reveal takes as the row hides with the view's
+    // cut (PlotPlate's revealLead).
+    property real _rowLead: 0
     onViewMovedChanged: {
         const shows = !root.viewAutoscrolling && !root.controlsInViewer && Kirigami.Units.shortDuration > 0
         root._notice = root.viewMoved ? 1
             : shows && root.cornerWanted && modeSwitch.revealLevel > 0 ? 2
             : shows && root._notice === 1 && zoomPlate.visible && zoomPlate.revealLevel > 0 ? 3
             : 0
+        // Followed again with the row going, it goes from the frame that
+        // shows the view's cut: Qt would show the fade's first step only in
+        // the frame after it, the row standing whole over a view that
+        // follows (the zoom plate's notice with it, notice 3).
+        root._rowLead = !root.viewMoved && !root.cornerWanted && !root.viewAutoscrolling ? root.frameInterval : 0
+        root._rowHeld = root.viewMoved
+        root._rowLead = 0
     }
     onCornerWantedChanged: {
         if (root.cornerWanted && root._notice === 3)
@@ -501,6 +518,7 @@ Item {
         anchors.rightMargin: 6 + 2
         available: !root.controlsInViewer && (root.controlsVisible || root.controlsLevel > 0)
         revealed: modeSwitch.revealed
+        revealLead: root._rowLead
         fadeLevel: root.controlsLevel
         plotColors: root.plotColors
         uiPalette: root.uiPalette
@@ -535,7 +553,8 @@ Item {
         // Not in a viewer, which has it in its own controls. It comes back
         // to the pane at the level of those; hidden, it takes no pointer.
         visible: !root.controlsInViewer && (root.controlsVisible || root.controlsLevel > 0)
-        revealed: root.cornerWanted || root.viewMoved
+        revealed: root.cornerWanted || root._rowHeld
+        revealLead: root._rowLead
         fadeLevel: root.controlsLevel
         plotColors: root.plotColors
         uiPalette: root.uiPalette
@@ -565,6 +584,7 @@ Item {
     }
     Component.onCompleted: {
         root._notice = root.viewMoved ? 1 : 0
+        root._rowHeld = root.viewMoved
         if (root._awaiting) {
             analysingDelay.restart()
         }
