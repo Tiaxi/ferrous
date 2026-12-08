@@ -2765,7 +2765,8 @@ void SearchPaletteTest::resultMenuNamesWhatItActsOn() {
                      QStringLiteral("Show in Library|Alt+Enter|view-list-tree"),
                      kind.type == QStringLiteral("track") ? QStringLiteral("Open Containing Folder||folder-open")
                                                           : QStringLiteral("Open Folder||folder-open"),
-                     QStringLiteral("sep"),
+                     // With Show in Library and the folder, as in the
+                     // library's menu: no separator before it.
                      QStringLiteral("Properties||document-properties"),
                  }));
         // Properties shows the result: a track's file, or an album's or an
