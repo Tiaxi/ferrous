@@ -110,6 +110,18 @@
   <!-- scripts/bump-version.sh adds the new version here; the newest entry must
        match the version in Cargo.toml. -->
   <releases>
+    <release version="0.5.2" date="2026-12-08">
+      <description>
+        <p>Improvements and bug fixes across the app.</p>
+        <ul>
+          <li>The library reopens where you left it when Ferrous starts</li>
+          <li>Bug fixes in the library, the spectrogram and the viewers</li>
+          <li>Clearer search, menus, status bar and dialogs, also at large font sizes</li>
+          <li>Smoother controls in the visualization pane and the viewers</li>
+          <li>Many smaller layout, contrast and keyboard improvements</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.1" date="2026-12-02">
       <description>
         <p>
