@@ -464,10 +464,14 @@ Dialog {
     // with the pair gap, the gap closes, to twice the key's at least,
     // before any pair wraps, on one line or on several. Where they don't
     // fit one line with that either, Esc stays at the end of the first
-    // line, the row's pairs run on from the axis, those that don't fit a
-    // line going whole to the next, and the other trailing pairs end the
-    // last line (wrapHints). Esc moved from line to line,
-    // and was left out to keep one line, with the width and the state.
+    // line, and the other pairs go in a grid under one another in reading
+    // order, in as many columns as fit (gridHints); where two columns
+    // don't fit, as with a long translation, the row's pairs run on from
+    // the axis, those that don't fit a line going whole to the next, and
+    // the other trailing pairs end the last line (wrapHints). Esc moved
+    // from line to line, and was left out to keep one line, with the
+    // width and the state; wrapped as a run, the pairs started each line
+    // at another place, and Alt+Enter stood alone under Esc.
     function layOutHints(hints) {
         const room = root.footerHintsWidth
         const widths = hints.map(function(hint) { return root.hintPairWidth(hint) })
@@ -498,6 +502,8 @@ Dialog {
             }
             return { gap: gap, lines: hints.length > 0 ? 1 : 0, places: places.concat(trailingPlaces) }
         }
+        const grid = root.gridHints(hints, widths)
+        if (grid) return grid
         // Wrapped, the pairs keep the lines they have with the tightest
         // gap, so none goes to the next line while it fits its own with
         // that, with the widest gap that keeps them there, the same on
@@ -510,6 +516,54 @@ Dialog {
             }
         }
         return tightest
+    }
+    // `hints` on lines with Esc, the last, at the end of the first, and
+    // the other pairs in columns from the axis, in reading order, each
+    // column as wide as its widest pair, so the pairs under one another
+    // start at one edge, with the pair gap between columns and before Esc
+    // (the first line's pairs end clear of it, the others' at the footer's
+    // end): as few lines as fit, and of the columns that take that many
+    // lines the fewest, so the lines hold even shares (in three columns,
+    // four pairs left Alt+Enter alone on a second line). Null where two
+    // columns don't fit.
+    function gridHints(hints, widths) {
+        const room = root.footerHintsWidth
+        const gap = root.hintPairGap
+        const last = hints.length - 1
+        const count = last
+        const columnXsFor = function(columns) {
+            let columnWidths = []
+            for (let i = 0; i < count; ++i) {
+                const column = i % columns
+                columnWidths[column] = Math.max(columnWidths[column] || 0, widths[i])
+            }
+            let columnXs = []
+            let x = 0
+            columnWidths.forEach(function(width, column) {
+                columnXs[column] = x
+                x += width + gap
+            })
+            for (let i = 0; i < count; ++i) {
+                const end = i < columns ? room - widths[last] - gap : room
+                if (columnXs[i % columns] + widths[i] > end) return null
+            }
+            return columnXs
+        }
+        let best = null
+        for (let columns = 2; columns < count; ++columns) {
+            const columnXs = columnXsFor(columns)
+            if (columnXs && (!best || Math.ceil(count / columns) < Math.ceil(count / best.columns))) {
+                best = { columns: columns, columnXs: columnXs }
+            }
+        }
+        if (!best) return null
+        let places = hints.map(function(hint, i) {
+            return { hint: hint, x: best.columnXs[i % best.columns], line: Math.floor(i / best.columns),
+                     actionWidth: root.hintActionWidth(hint) }
+        })
+        places[last].x = room - widths[last]
+        places[last].line = 0
+        return { gap: gap, lines: Math.ceil(count / best.columns), places: places }
     }
     // `hints` on lines with `gap` between pairs: Esc at the end of the
     // first line; the row's pairs from the axis, each line holding the
