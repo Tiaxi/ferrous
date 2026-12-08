@@ -1351,6 +1351,8 @@ private slots:
     void librarySelectedRowAnswersHoverAsTheQueues();
     void queueFocusRingStopsAtTheScrollBarLane_data();
     void queueFocusRingStopsAtTheScrollBarLane();
+    void queueScrollThumbReadsOnTheView_data();
+    void queueScrollThumbReadsOnTheView();
     void queueRowHoverIsTheListsTint();
     void rowStatesShareOneRightEdge_data();
     void rowStatesShareOneRightEdge();
@@ -7665,6 +7667,70 @@ void UiMainWindowTest::queueFocusRingStopsAtTheScrollBarLane() {
             QTest::mouseMove(window, QPoint(2, window->height() - 2));
         }
     }
+}
+
+void UiMainWindowTest::queueScrollThumbReadsOnTheView_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("light") << false;
+    QTest::newRow("dark") << true;
+}
+
+// The lists' scrollbar thumb, as drawn on the view: at rest 3:1 and more,
+// the least for a mark that is not text, as the position cue of a long
+// list (at 22 % of the text it was 2.0:1 on dark and 1.56:1 on light, and
+// faded into the view); under the pointer, as it widens, a clear step
+// stronger, and held down a step stronger still.
+void UiMainWindowTest::queueScrollThumbReadsOnTheView() {
+    QFETCH(bool, dark);
+    // Breeze Dark's Kirigami colours too: the thumb is mixed from its text.
+    std::optional<BreezeDarkScheme> breezeDark;
+    if (dark) {
+        breezeDark.emplace();
+        QVERIFY(breezeDark->isSet());
+    }
+    MainWindowFixture fixture(sized());
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QCOMPARE(paletteOf(window)->property("themeIsDark").toBool(), dark);
+    QQuickItem *queueView = named(window, "playlistView");
+    QQuickItem *scrollBar = named(window, "queueScrollBar");
+    QVERIFY(queueView && scrollBar);
+    setQueue(bridgeOf(window), sampleQueueRows(80));
+    QTRY_VERIFY(scrollBar->isVisible());
+    QQuickItem *thumb = itemNamed(scrollBar, QStringLiteral("laneScrollBarThumb"));
+    QVERIFY(thumb != nullptr);
+    // The pointer off the lane: a test before this one may have left it there.
+    QTest::mouseMove(window, QPoint(2, window->height() - 2));
+    QTRY_VERIFY(!scrollBar->property("engaged").toBool());
+    const QColor view = tokenOf(window, "view");
+    const auto drawnThumb = [&]() { return Drawn(window).at(sceneRect(thumb).center()); };
+
+    QCOMPARE(sceneRect(thumb).width(), 4.0);
+    QCOMPARE(colorOf(thumb), tokenHex(window, "scrollThumb"));
+    QTRY_VERIFY(near(drawnThumb(), tokenOf(window, "scrollThumb")));
+    const QColor rest = drawnThumb();
+    QVERIFY2(contrastRatio(rest, view) >= 3.0, qPrintable(describeContrast(QStringLiteral("resting thumb"), rest, view)));
+
+    const QPoint onThumb = sceneRect(thumb).center().toPoint();
+    QTest::mouseMove(window, onThumb);
+    QTRY_VERIFY(scrollBar->property("engaged").toBool());
+    QCOMPARE(colorOf(thumb), tokenHex(window, "scrollThumbHovered"));
+    QTRY_VERIFY(near(drawnThumb(), tokenOf(window, "scrollThumbHovered")));
+    const QColor hovered = drawnThumb();
+    QVERIFY2(contrastRatio(hovered, view) >= contrastRatio(rest, view) + 1.0,
+             qPrintable(describeContrast(QStringLiteral("hovered thumb"), hovered, view)));
+
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, onThumb);
+    QTRY_VERIFY(scrollBar->property("pressed").toBool());
+    QCOMPARE(colorOf(thumb), tokenHex(window, "scrollThumbPressed"));
+    QTRY_VERIFY(near(drawnThumb(), tokenOf(window, "scrollThumbPressed")));
+    const QColor pressed = drawnThumb();
+    QVERIFY2(contrastRatio(pressed, view) >= contrastRatio(hovered, view) + 1.0,
+             qPrintable(describeContrast(QStringLiteral("pressed thumb"), pressed, view)));
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, onThumb);
+    QTRY_VERIFY(!scrollBar->property("pressed").toBool());
+    QTest::mouseMove(window, QPoint(2, window->height() - 2));
+    QTRY_VERIFY(!scrollBar->property("engaged").toBool());
 }
 
 // A queue row under the pointer takes the lists' hover tint, about 1.35:1 on

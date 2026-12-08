@@ -105,6 +105,16 @@ QtObject {
     // it (in the seam colour, 1.6:1 / 1.4:1, it read as a faint rule), and
     // well under the column labels it stands beside. #666b70 / #8b9095.
     readonly property color columnHandleRest: root._drawnAt(root.text, root.view, 3.2)
+    // The lists' scrollbar thumb (LaneScrollBar), on the view: at rest
+    // 3.2:1, a margin over 3:1, as the position cue of every long list and,
+    // in a narrow search palette, the one sign that a group goes on below
+    // (at 22 % of the text, 2.0:1 / 1.56:1, it faded into the view). Under
+    // the pointer, as it widens, 4.5:1, and held down 6:1, each a clear step
+    // past the one before. #68696a / #8d8e90, #7f8081 / #747678, #949595 /
+    // #616365.
+    readonly property color scrollThumb: root._drawnAt(root.text, root.view, 3.2)
+    readonly property color scrollThumbHovered: root._drawnAt(root.text, root.view, 4.5)
+    readonly property color scrollThumbPressed: root._drawnAt(root.text, root.view, 6.0)
     // Text over the row: the hover tint. The least of it, in whole
     // percent, that is 1.3:1 on the view, so a hovered row stands out in
     // any theme: 10% (#2b2d2f) / 14% (#e0e1e1). It stays nearer to the view
