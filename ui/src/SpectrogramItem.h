@@ -392,6 +392,8 @@ class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client
     Q_PROPERTY(QColor readoutPlateColor READ readoutPlateColor WRITE setReadoutPlateColor NOTIFY readoutColorsChanged)
     Q_PROPERTY(QColor readoutPlateEdgeColor READ readoutPlateEdgeColor WRITE setReadoutPlateEdgeColor NOTIFY readoutColorsChanged)
     Q_PROPERTY(QColor readoutTextColor READ readoutTextColor WRITE setReadoutTextColor NOTIFY readoutColorsChanged)
+    // The crosshair's dashed lines: the plot's guide colour.
+    Q_PROPERTY(QColor readoutLineColor READ readoutLineColor WRITE setReadoutLineColor NOTIFY readoutColorsChanged)
     // Where the track's file is cut off, or -1; markerX is where the view
     // draws it, NaN while it does not. Past it the view is its floor, as
     // the time after a track's end is.
@@ -539,6 +541,8 @@ public:
     void setReadoutPlateEdgeColor(const QColor &value);
     QColor readoutTextColor() const;
     void setReadoutTextColor(const QColor &value);
+    QColor readoutLineColor() const;
+    void setReadoutLineColor(const QColor &value);
     double markerSeconds() const;
     void setMarkerSeconds(double value);
     double markerX() const { return m_markerX; }

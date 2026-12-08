@@ -599,6 +599,7 @@ Item {
                     }
                     readoutPlateEdgeColor: root.uiPalette.spectrogramPlot.plotPlateEdge
                     readoutTextColor: root.uiPalette.spectrogramPlot.plotText
+                    readoutLineColor: root.uiPalette.spectrogramPlot.plotGuide
                     textScale: root.textScale
                     gridEnabled: root.uiBridge.showSpectrogramScale
                     // Beside the meter's column the kHz labels have no

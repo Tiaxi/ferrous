@@ -1155,8 +1155,8 @@ void WaveformSmokeTest::waveformEditorSeeksWhereTheCrosshairShows() {
                 }
             } else if (pen.style() == Qt::CustomDashLine) {
                 QCOMPARE(pen.dashPattern(), (QList<qreal>{4.0, 3.0}));
-                QCOMPARE(pen.color().rgb(), item->readoutTextColor().rgb());
-                QVERIFY(std::abs(pen.color().alphaF() - item->readoutTextColor().alphaF() * 0.45) < 0.01);
+                // In the plot's guide colour (UiPalette's plotGuide).
+                QCOMPARE(pen.color().rgba(), item->readoutLineColor().rgba());
             }
         }
         // The time as finely as a device pixel tells it, and no finer:
@@ -2820,9 +2820,13 @@ void WaveformSmokeTest::waveformEditorCrosshairReadsOverTheFill_data() {
     QTest::addColumn<QColor>("floor");
     QTest::addColumn<QColor>("fill");
     QTest::addColumn<QColor>("text");
-    // The waveform plot's floor, fill and text in Breeze's two themes.
-    QTest::newRow("dark") << QColor(0x14, 0x16, 0x18) << QColor(0x86, 0xba, 0xd4) << QColor(0xfc, 0xfc, 0xfc);
-    QTest::newRow("light") << QColor(0xff, 0xff, 0xff) << QColor(0x2c, 0x56, 0x6c) << QColor(0x23, 0x26, 0x29);
+    QTest::addColumn<QColor>("line");
+    // The waveform plot's floor, fill, text and guide in Breeze's two
+    // themes (UiPalette's plotGuide: the text at 45 %, at 50 % on white).
+    QTest::newRow("dark") << QColor(0x14, 0x16, 0x18) << QColor(0x86, 0xba, 0xd4) << QColor(0xfc, 0xfc, 0xfc)
+                          << QColor::fromRgbF(0xfc / 255.0f, 0xfc / 255.0f, 0xfc / 255.0f, 0.45f);
+    QTest::newRow("light") << QColor(0xff, 0xff, 0xff) << QColor(0x2c, 0x56, 0x6c) << QColor(0x23, 0x26, 0x29)
+                           << QColor::fromRgbF(0x23 / 255.0f, 0x26 / 255.0f, 0x29 / 255.0f, 0.5f);
 }
 
 void WaveformSmokeTest::waveformEditorCrosshairReadsOverTheFill() {
@@ -2830,16 +2834,20 @@ void WaveformSmokeTest::waveformEditorCrosshairReadsOverTheFill() {
     // and at 60 % of the floor what is between them was a faint second
     // line there (3.6:1). At 85 % it is one dark dotted line through the
     // fill (6.5:1; 6.3:1 in light), nothing on the floor, and the line is a
-    // pixel wide as before.
+    // pixel wide as before. On the floor the dashes are the plot's guide,
+    // at least 3:1 on it (on white, the text at 45 % was 2.7:1, and the
+    // line faded out across a blank lane).
     QFETCH(QColor, floor);
     QFETCH(QColor, fill);
     QFETCH(QColor, text);
+    QFETCH(QColor, line);
     WaveformEditorItem item;
     item.setWidth(200);
     item.setHeight(100);
     item.setDurationSeconds(10.0);
     item.setBackgroundColor(floor);
     item.setReadoutTextColor(text);
+    item.setReadoutLineColor(line);
     item.m_hoverPosition = QPointF(60.0, 30.0);
     const auto drawnOn = [&item](const QColor &under) {
         QImage plot(200, 100, QImage::Format_ARGB32_Premultiplied);
@@ -2866,6 +2874,10 @@ void WaveformSmokeTest::waveformEditorCrosshairReadsOverTheFill() {
             }
             if (channelDistance(onFloor.pixelColor(at), floor) > 1) {
                 ++dashes;
+                const double onTheFloor = contrastRatio(onFloor.pixelColor(at), floor);
+                QVERIFY2(onTheFloor >= 3.0,
+                    qPrintable(QStringLiteral("%1 on %2, %3:1").arg(onFloor.pixelColor(at).name(), floor.name())
+                                   .arg(onTheFloor, 0, 'f', 2)));
             } else {
                 ++gaps;
             }

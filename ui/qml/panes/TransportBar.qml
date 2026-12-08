@@ -1533,9 +1533,12 @@ ToolBar {
                 // (the line waited for the pointer to move, and the box
                 // stayed without it).
                 // Within the waveform's height it is cased by a line of the
-                // chrome on each side, as the playhead is, so it reads over
+                // ground on each side, as the playhead is, so it reads over
                 // the played part as over the unplayed one (over the bright
-                // played part alone it was some 1.4:1).
+                // played part alone it was some 1.4:1): the chrome, and in
+                // the view's band the band's colour, so the casing is the
+                // ground the waveform stands on there (in the chrome's
+                // colour it cut a stripe of its own across the band).
                 Rectangle {
                     objectName: "seekHoverLineCasing"
                     visible: seekHoverLine.visible && waveformItem.visible
@@ -1545,13 +1548,34 @@ ToolBar {
                     width: seekHoverLine.width + 2 * root.devicePixelLine
                     y: waveformItem.y
                     height: waveformItem.height
-                    color: root.chromeColor
+                    readonly property bool inViewBand: seekSlider.viewBandShown
+                        && seekHoverLine.x >= seekSlider.viewBandLeft
+                        && seekHoverLine.x < seekSlider.viewBandRight
+                    color: inViewBand ? root.seekViewBandColor : root.chromeColor
                 }
                 Rectangle {
                     id: seekHoverLine
                     objectName: "seekHoverLine"
-                    opacity: seekTimeBox.showsHover && seekTimeBox.contentItem.visible
-                        && !seekHoverLine.atPlayhead() ? seekTimeBox.opacity : 0
+                    // Whether the hover's time is the box's, so the line
+                    // shows with it.
+                    readonly property bool hovering: seekTimeBox.showsHover && seekTimeBox.contentItem.visible
+                    // How clear of the playhead it is: it goes as the
+                    // playhead reaches it, and comes back as playback takes
+                    // the playhead on, over the band's short duration, as
+                    // its other indicators do (it popped back at full
+                    // opacity in one frame, after a click, with no move of
+                    // the pointer). Without the hover's time, as during a
+                    // gesture, it follows at once: no line fades out beside
+                    // a playhead that lands under the pointer.
+                    property real playheadClearance: seekHoverLine.atPlayhead() ? 0 : 1
+                    Behavior on playheadClearance {
+                        enabled: Kirigami.Units.shortDuration > 0 && seekHoverLine.hovering
+                        NumberAnimation {
+                            duration: Kirigami.Units.shortDuration
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                    opacity: seekHoverLine.hovering ? seekTimeBox.opacity * seekHoverLine.playheadClearance : 0
                     visible: opacity > 0
                     antialiasing: false
                     anchors.top: parent.top

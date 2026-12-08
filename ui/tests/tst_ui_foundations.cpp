@@ -216,6 +216,8 @@ private slots:
     void plotColorsFollowThePlot_data();
     void viewerWaveformIsDarkInEitherTheme();
     void plotColorsFollowThePlot();
+    void plotGuideReadsOnTheFloor_data();
+    void plotGuideReadsOnTheFloor();
     void listRowHoverStandsOutAndApart_data();
     void listRowHoverStandsOutAndApart();
     void selectionOutweighsRowHover_data();
@@ -612,6 +614,78 @@ void UiFoundationsTest::viewerWaveformIsDarkInEitherTheme() {
         QVERIFY2(channelDistance(viewerColor, darkColor) <= 1,
                  qPrintable(QStringLiteral("%1: %2 vs %3").arg(QString::fromLatin1(viewerName), viewerColor.name(),
                                                                darkColor.name())));
+    }
+}
+
+void UiFoundationsTest::plotGuideReadsOnTheFloor_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("breeze dark") << true;
+    QTest::newRow("breeze light") << false;
+}
+
+// The crosshair's dashed lines, which tie its readouts on the axes to the
+// point under the pointer, are at least 3:1 on every floor they cross, as
+// drawn in whole 8-bit channels: on white, the text at 45 % was #9c9d9e,
+// 2.7:1, and the line faded out across a blank lane. They stay quieter
+// than the readout's text, translucent, so that over the data they take
+// its tone, and where they already read they are as they were: the text at
+// 45 % on a dark waveform, white at 62 % on the spectrogram.
+void UiFoundationsTest::plotGuideReadsOnTheFloor() {
+    QFETCH(bool, dark);
+    QQmlEngine engine;
+    QString errorText;
+    const std::unique_ptr<QObject> root =
+        createWindow(engine, themedWindowQml(dark ? kBreezeDark : kBreezeLight, QString()), &errorText);
+    QVERIFY2(root != nullptr, qPrintable(errorText));
+    QObject *tokens = root->property("tokens").value<QObject *>();
+    QVERIFY(tokens != nullptr);
+    const auto whole = [](const QColor &color) {
+        return QColor(color.red(), color.green(), color.blue());
+    };
+    struct Plot {
+        const char *name;
+        QList<QColor> floors;
+    };
+    const QList<Plot> plots{
+        {"spectrogramPlot", {colorOf(tokens, "plotFloor"), colorOf(tokens, "plotRestFloor")}},
+        {"waveformPlot", {}},
+        {"viewerWaveformPlot", {}},
+        {"darkWaveformPlot", {}},
+    };
+    for (const Plot &plot : plots) {
+        QObject *set = tokens->property(plot.name).value<QObject *>();
+        QVERIFY(set != nullptr);
+        const QColor guide = colorOf(set, "plotGuide");
+        const QColor text = colorOf(set, "plotText");
+        QVERIFY2(guide.alpha() < 255, plot.name);
+        QList<QColor> floors = plot.floors;
+        floors.append(colorOf(set, "plotBg"));
+        for (const QColor &floor : floors) {
+            const QColor drawn = whole(drawnOver(guide, floor));
+            const QString seen = QStringLiteral("%1: %2 on %3, %4:1")
+                                     .arg(QLatin1String(plot.name), drawn.name(), floor.name())
+                                     .arg(contrastRatio(drawn, floor), 0, 'f', 2);
+            QVERIFY2(contrastRatio(drawn, floor) >= 3.0, qPrintable(seen));
+            QVERIFY2(contrastRatio(drawn, floor) < contrastRatio(drawnOver(text, floor), floor), qPrintable(seen));
+        }
+        const bool spectrogram = qstrcmp(plot.name, "spectrogramPlot") == 0;
+        const QColor floor = colorOf(set, "plotBg");
+        if (spectrogram) {
+            QVERIFY(sameColor(guide, QColor(255, 255, 255, 158)));
+        } else if (contrastRatio(drawnOver(QColor::fromRgbF(text.redF(), text.greenF(), text.blueF(), 0.45f), floor),
+                                 floor) >= 3.1) {
+            QVERIFY2(std::abs(guide.alphaF() - 0.45) < 0.003, plot.name);
+        } else {
+            // Raised no further than it needs: a percent less is under.
+            const QColor less = QColor::fromRgbF(text.redF(), text.greenF(), text.blueF(), guide.alphaF() - 0.01f);
+            QVERIFY2(contrastRatio(drawnOver(less, floor), floor) < 3.1, plot.name);
+            QVERIFY2(sameColor(QColor(guide.red(), guide.green(), guide.blue()), whole(text)), plot.name);
+        }
+    }
+    // In a light theme the pane's waveform, on white, is the one raised.
+    if (!dark) {
+        const QColor guide = colorOf(tokens->property("waveformPlot").value<QObject *>(), "plotGuide");
+        QVERIFY2(guide.alphaF() > 0.46, qPrintable(guide.name(QColor::HexArgb)));
     }
 }
 

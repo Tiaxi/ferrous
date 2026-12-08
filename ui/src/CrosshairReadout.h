@@ -72,11 +72,13 @@ inline void setDashes(QPen &pen, bool gaps, double unit = 1.0) {
 }
 
 // A plate's colours. A plate with an edge has it 1 px wide around its fill,
-// as PlotPlate draws one.
+// as PlotPlate draws one. With them, the crosshair's dashed lines (the
+// plot's plotGuide): until set, the spectrogram's, white at 62 %.
 struct Colors {
     QColor fill;
     QColor text;
     QColor edge{Qt::transparent};
+    QColor line{255, 255, 255, 158};
 
     bool hasEdge() const { return edge.alpha() > 0; }
 };
