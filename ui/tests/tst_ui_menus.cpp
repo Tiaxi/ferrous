@@ -2925,10 +2925,12 @@ void UiMenusTest::checkMenusListTheirItemsInOrder(QQuickWindow *window) {
                  QStringLiteral("sep"),
                  QStringLiteral("check|Show Level Meter||"),
                  QStringLiteral("check|Show Frequency and Time Scale||"),
-                 // The plot's two, then the queue's.
+                 // The plot's two, each with a line glyph (with Reset
+                 // Zoom's alone, the pair read as a command and a stray),
+                 // then the queue's.
                  QStringLiteral("sep"),
                  QStringLiteral("item|Reset Zoom|Ctrl+0|zoom-original"),
-                 QStringLiteral("item|Follow Playhead|F|"),
+                 QStringLiteral("item|Follow Playhead|F|go-jump"),
                  QStringLiteral("sep"),
                  // The panes' own, last, in one section rather than two of
                  // one item each.
