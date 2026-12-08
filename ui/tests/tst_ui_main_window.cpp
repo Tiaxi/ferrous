@@ -5929,8 +5929,11 @@ qreal textEndIn(QQuickItem *row) {
 }
 
 // A library folder's row, as with more than one folder, is a folder header:
-// its name medium, a level under the region's semibold "Library" heading
-// (at one weight the two stacked), a gap after its chevron, with no glyph's slot before
+// its name semibold in the secondary ink, as the search palette's group
+// headings, a step under the region's "Library" heading in the text's (at
+// medium in the text's ink it read almost as an artist's row; in it at
+// semibold the two stacked), stepped up on the selection as the row's other
+// secondary marks, a gap after its chevron, with no glyph's slot before
 // it, so it starts left of its own artists' (a folder glyph's slot put it
 // right of them), and its track count at the right end in the tertiary
 // colour, where an album's year is. An artist's row under it is as any
@@ -5971,8 +5974,8 @@ void UiMainWindowTest::libraryFoldersAreFolderHeaders() {
     QCOMPARE(xIn(folder, "libraryRowTitle"), 12.0 + step + scaledSize(window, 6));
     QCOMPARE(xIn(artist, "libraryRowTitle") - xIn(folder, "libraryRowTitle"), step);
     QCOMPARE(title->property("text").toString(), QStringLiteral("Shelf One"));
-    QCOMPARE(title->property("font").value<QFont>().weight(), QFont::Medium);
-    QCOMPARE(colorOf(title), tokenHex(window, "text"));
+    QCOMPARE(title->property("font").value<QFont>().weight(), QFont::DemiBold);
+    QCOMPARE(colorOf(title), tokenHex(window, "textSecondary"));
     // The count where an album's year is, tertiary and small, the name's
     // box a gap before it.
     QCOMPARE(count->property("text").toString(), QStringLiteral("180 tracks"));
@@ -5988,6 +5991,14 @@ void UiMainWindowTest::libraryFoldersAreFolderHeaders() {
     QVERIFY(itemNamed(artist, QStringLiteral("libraryRowCount")) == nullptr);
     QCOMPARE(itemNamed(artist, QStringLiteral("libraryRowTitle"))->property("font").value<QFont>().weight(),
              QFont::Normal);
+    QCOMPARE(colorOf(itemNamed(artist, QStringLiteral("libraryRowTitle"))), tokenHex(window, "text"));
+    // Selected, the name steps up with the row's other secondary marks.
+    QObject *controller = window->findChild<QObject *>(QStringLiteral("libraryController"));
+    QVERIFY(controller != nullptr);
+    QVERIFY(QMetaObject::invokeMethod(controller, "selectIndex", Q_ARG(QVariant, 0)));
+    QTRY_VERIFY(folder->property("rowSelected").toBool());
+    QCOMPARE(colorOf(title), tokenHex(window, "textSecondarySelected"));
+    QCOMPARE(title->property("font").value<QFont>().weight(), QFont::DemiBold);
 
     // Collapsed and holding the playing track: its name amber.
     playTrack(bridge);
