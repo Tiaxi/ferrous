@@ -210,6 +210,18 @@ class PackWriting(unittest.TestCase):
         self.assertEqual(self.write(scopes, "two"), [])
         self.assertEqual(len(self.images("one")), 2)
 
+    def test_first_play_measured_but_not_shown_states_both_themes_response(self):
+        sc = self.scope("np", 1)
+        sc["facts_strips"] = [("first-play-no-art", "dark", "First Play, dark"),
+                              ("first-play-no-art", "light", "First Play, light")]
+        self.strips += [dict(name="first-play-no-art", theme="dark", metrics=None, first_change_ms=72.4),
+                        dict(name="first-play-no-art", theme="light", metrics=None, first_change_ms=31.0)]
+        seen = []
+        with mock.patch.object(pack, "write_core_facts", lambda *a, extra=(), **kw: seen.extend(extra)):
+            self.assertEqual(self.write({"np": sc}, "np"), [])
+        self.assertIn("first-play-no-art (not shown): Action to the first changed frame (whole window): dark 72 ms "
+                      "(capture-load outlier: over 60 ms) | light 31 ms.", seen)
+
     def test_a_pack_at_the_cap_passes(self):
         self.assertEqual(self.write({"full": self.scope("full", pack.FOCUS_MAX_IMAGES)}, "full"), [])
 

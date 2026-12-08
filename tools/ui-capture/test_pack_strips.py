@@ -207,5 +207,77 @@ class Pairs(Case):
         self.assertIsNone(half)
 
 
+def still_then_change(first, n=12, w=400, h=150):
+    """A still window that changes at frame `first` (the box moves on from there)."""
+    arrays = frames_of(n=n, w=w, h=h)[:n]
+    return [arrays[0]] * first + arrays[1:n - first + 1]
+
+
+class FirstChange(Case):
+    """First Play's pair states each theme's action to the first changed frame (states.QUIET_STRIPS), measured from
+    the recording's own frames: record() puts the action at 995 ms and frame k at 980 + 17k ms."""
+
+    def half(self, theme, first, name="first-play"):
+        rd = os.path.join(self.d, "round")
+        rec = os.path.join(rd, "strips-raw", f"{name}_{theme}_1x_400x150")
+        record(rec, still_then_change(first), name=name, theme=theme)
+        os.makedirs(os.path.join(rd, "strips"), exist_ok=True)
+        with mock.patch.object(pack.st, "QUIET_STRIPS", {"first-play"}):  # (only quiet recordings are timed)
+            recs, half = pack.strip_job((rec, os.path.join(rd, "strips"), os.path.join(rd, "halves")))
+        self.assertEqual(recs[0]["first_change_ms"], half["first_change_ms"])
+        return half
+
+    def pair(self, halves):
+        with mock.patch.object(pack.st, "QUIET_STRIPS", {"first-play"}):
+            [rec] = pack.pair_job((os.path.join(self.d, "round", "strips"), "first-play-themes", "dark", "First Play",
+                                   halves))
+        return rec
+
+    def test_the_first_changed_frame_after_the_action(self):
+        frames = [dict(t=980 + 17 * k) for k in range(8)]
+        still = np.zeros((20, 30, 3), dtype=np.uint8)
+        later = still.copy()
+        later[5, 7, 2] = 1  # (one level in one channel of one pixel is a change)
+        before = still + 9
+        ims = [Image.fromarray(a) for a in [before] + [still] * 2 + [later] * 5]  # (frame 1 changes before the action)
+        self.assertEqual(pack.first_change_ms(frames, ims, 1000), 31)
+        self.assertIsNone(pack.first_change_ms(frames, [Image.fromarray(still)] * 8, 995))
+        # (recorded timestamps 60 ms apart are 60 ms, not 60.000000000000014: no outlier)
+        self.assertEqual(pack.first_change_ms([dict(t=68.002), dict(t=128.002)], [ims[1], ims[3]], 68.002), 60)
+
+    def test_the_outlier_mark_reads_the_unrounded_time(self):
+        with mock.patch.object(pack.st, "QUIET_STRIPS", {"fp"}):
+            line = pack.first_change_line([dict(name="fp", theme="dark", first_change_ms=60.4),
+                                           dict(name="fp", theme="light", first_change_ms=60.0)])
+        self.assertEqual(line, "Action to the first changed frame (whole window): dark 60 ms (capture-load outlier: "
+                               "over 60 ms) | light 60 ms.")
+
+    def test_the_pair_states_both_themes_from_their_frames(self):
+        dark, light = self.half("dark", 3), self.half("light", 2)  # (frames at 1031 and 1014 ms)
+        self.assertEqual((dark["first_change_ms"], light["first_change_ms"]), (36, 19))
+        rec = self.pair([dark, light])
+        self.assertTrue(rec["caption"].startswith(
+            "Action to the first changed frame (whole window): dark 36 ms | light 19 ms. Left: "), rec["caption"])
+        self.assertNotIn("outlier", rec["caption"])
+
+    def test_a_gap_over_60_ms_is_marked_as_a_capture_load_outlier(self):
+        dark, light = self.half("dark", 6), self.half("light", 3)  # (1082 ms: 87 ms after the action)
+        rec = self.pair([dark, light])
+        self.assertIn("dark 87 ms (capture-load outlier: over 60 ms) | light 36 ms.", rec["caption"])
+        amber = lambda r: np.all(np.asarray(Image.open(os.path.join(self.d, "round", "strips", r["file"])).convert("RGB"))[:140]
+                                 == (255, 200, 90), axis=-1).any()
+        self.assertTrue(amber(rec))  # (the line under the title, in amber)
+        os.remove(os.path.join(self.d, "round", "strips", rec["file"]))
+        calm = self.pair([dict(dark, first_change_ms=40), light])
+        self.assertIn("dark 40 ms | light 36 ms.", calm["caption"])
+        self.assertFalse(amber(calm))
+
+    def test_other_pairs_have_no_figure(self):
+        halves = [self.half("dark", 3, name="other"), self.half("light", 3, name="other")]
+        self.assertEqual([h["first_change_ms"] for h in halves], [None, None])  # (not timed)
+        rec = pack.pair_job((os.path.join(self.d, "round", "strips"), "other", "dark", "Other", halves))[0]
+        self.assertTrue(rec["caption"].startswith("Left: "))
+
+
 if __name__ == "__main__":
     unittest.main()

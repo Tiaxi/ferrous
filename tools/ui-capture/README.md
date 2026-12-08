@@ -243,7 +243,10 @@ documents), then everything else as reference.
   the end nor a blend of them. Key frames are far slower than real time, so each image also has **real-speed rows**,
   labelled as a simulation: each cell is the time-weighted mean of the frames on screen in the 45 ms before it (the
   eye's integration time), 5 moments around the main transition, then 8 cells one 60 Hz frame apart. Some
-  recordings also get a whole-region perceived sheet and a smooth-pursuit simulation of a sliding label.
+  recordings also get a whole-region perceived sheet and a smooth-pursuit simulation of a sliding label. The dark |
+  light pairs of First Play from idle state each theme's time from the action to the first changed frame of the
+  whole window, from the recording's own frames and timestamps, under the title and in the caption; a time over
+  60 ms is marked as a capture-load outlier (measured alone, the app shows its first new frame after about 30 ms).
 - **`CORE-FACTS.md`**: the core images' measured facts as text (tile states, key colours, layout and contrast rows,
   motion metrics, geometry samples).
 - **`FOCUS.md`, `FOCUS-FACTS.md`** (in `<round>/focus/<scope>/`): that pack's images (`F01_…png`) with what each shows
