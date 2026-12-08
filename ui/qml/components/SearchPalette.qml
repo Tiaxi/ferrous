@@ -204,9 +204,14 @@ Dialog {
     leftPadding: root.frameBorder
     rightPadding: root.frameBorder
     // 800 px with the default font, wider with a larger one so its columns
-    // keep their measure, and 16 px clear of the window's sides.
+    // keep their measure, but at most 84 % of the window, or 968 px where
+    // that is less, and 16 px clear of the window's sides: at 24 pt it
+    // took 98 % of a 1600 px window, and an empty field or a message ran
+    // from edge to edge. The same width whatever the query shows, so the
+    // field and its buttons stay put as results come and go.
     readonly property int designWidth: root.uiPalette.scaledSize(800)
-    width: Math.min(root.designWidth, (root.parent ? root.parent.width : root.designWidth) - 2 * 16)
+    readonly property real windowWidth: root.parent ? root.parent.width : root.designWidth
+    width: Math.min(root.designWidth, Math.max(968, Math.round(0.84 * root.windowWidth)), root.windowWidth - 2 * 16)
     height: Math.min(contentColumn.implicitHeight + 2 * root.frameBorder, root.maximumHeight)
     // At most 16 result rows tall, as a palette rather than a page (and
     // as many rows as a query has to bind as it changes), and 32 px clear

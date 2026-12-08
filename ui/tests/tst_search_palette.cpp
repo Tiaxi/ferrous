@@ -558,6 +558,8 @@ private slots:
     void textMeetsItsContrastAsDrawn();
     void largeFontRowsAndFooterHoldTheirText_data();
     void largeFontRowsAndFooterHoldTheirText();
+    void largeFontPaletteKeepsItsWidthInEveryState_data();
+    void largeFontPaletteKeepsItsWidthInEveryState();
     void shortWindowPaletteShowsFiveResults_data();
     void shortWindowPaletteShowsFiveResults();
     void glyphsTargetsAndThumbnailsFollowTheFont_data();
@@ -3233,7 +3235,7 @@ void SearchPaletteTest::textMeetsItsContrastAsDrawn() {
 void SearchPaletteTest::largeFontRowsAndFooterHoldTheirText_data() {
     QTest::addColumn<int>("windowWidth");
     QTest::addColumn<bool>("footerWraps");
-    QTest::newRow("1600 px") << 1600 << false;
+    QTest::newRow("1600 px") << 1600 << true;
     QTest::newRow("narrow") << 560 << true;
 }
 
@@ -3263,10 +3265,8 @@ void SearchPaletteTest::largeFontRowsAndFooterHoldTheirText() {
     harness.search(QStringLiteral("meridian"), fixtureRows, {1, 2, 4});
     QTRY_VERIFY(harness.view()->isVisible());
     const QRectF frame = sceneRect(harness.palette());
-    QCOMPARE(frame.width(), std::min(std::round(800.0 * 2.4), windowWidth - 32.0));
-    if (!footerWraps) {
-        QCOMPARE(harness.dialog->property("titleWidth").toReal(), std::round(300.0 * 2.4));
-    }
+    QCOMPARE(frame.width(), std::min({std::round(800.0 * 2.4), std::max(968.0, std::round(0.84 * windowWidth)),
+                                      windowWidth - 32.0}));
     // The syntax help as much wider, inside the palette.
     QObject *help = harness.dialog->findChild<QObject *>(QStringLiteral("globalSearchHelp"));
     QVERIFY(help != nullptr);
@@ -3291,7 +3291,7 @@ void SearchPaletteTest::largeFontRowsAndFooterHoldTheirText() {
         if (kind == QStringLiteral("item") && titleLeft < 0) {
             titleLeft = sceneRect(visibleNamed(row, QStringLiteral("globalSearchResultTitle")).first()).left();
         }
-        if (kind == QStringLiteral("item") && !footerWraps) {
+        if (kind == QStringLiteral("item") && windowWidth >= 1600) {
             // No title is elided that its column could hold.
             for (QQuickItem *run : visibleNamed(row, QStringLiteral("globalSearchResultTitle"))) {
                 QVERIFY2(!run->property("truncated").toBool(), qPrintable(run->property("text").toString()));
@@ -3370,6 +3370,60 @@ void SearchPaletteTest::largeFontRowsAndFooterHoldTheirText() {
     QVERIFY(frame.bottom() <= harness.window->height() - 32.0);
 }
 
+void SearchPaletteTest::largeFontPaletteKeepsItsWidthInEveryState_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<int>("windowWidth");
+    QTest::addColumn<qreal>("paletteWidth");
+    QTest::newRow("default font, 1600 px") << 0.0 << 1600 << 800.0;
+    QTest::newRow("default font, 1000 px") << 0.0 << 1000 << 800.0;
+    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600 << 1344.0;
+    QTest::newRow("24 pt, 1920 px") << 24.0 << 1920 << 1613.0;
+    QTest::newRow("24 pt, 1100 px") << 24.0 << 1100 << 968.0;
+    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000 << 968.0;
+    QTest::newRow("24 pt, 700 px") << 24.0 << 700 << 668.0;
+}
+
+// At a large font the palette grows with its text, but to at most 84 % of
+// the window, or 968 px where that is less, and 16 px clear of its sides:
+// at 24 pt it was 1568 px of a 1600 px window, and the empty field and the
+// no-results message ran from edge to edge. The 800 px of the default font
+// stay. The width is the same whatever the query shows, so the field and
+// its buttons don't move as results come and go.
+void SearchPaletteTest::largeFontPaletteKeepsItsWidthInEveryState() {
+    QFETCH(qreal, pointSize);
+    QFETCH(int, windowWidth);
+    QFETCH(qreal, paletteWidth);
+    const QFont applicationFont = QGuiApplication::font();
+    const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
+    if (pointSize > 0) {
+        QFont large = applicationFont;
+        large.setPointSizeF(pointSize);
+        QGuiApplication::setFont(large);
+    }
+    Harness harness;
+    QString errorText;
+    QVERIFY2(harness.load(kBreezeDark, &errorText, windowWidth, 1000), qPrintable(errorText));
+    QVERIFY(harness.open());
+    const auto frame = [&harness] { return sceneRect(harness.palette()); };
+    const auto helpRect = [&harness] { return sceneRect(harness.item(QStringLiteral("globalSearchHelpButton"))); };
+    QCOMPARE(frame().width(), paletteWidth);
+    QCOMPARE(frame().left(), std::round((windowWidth - paletteWidth) / 2));
+    const QRectF help = helpRect();
+    const QRectF field = sceneRect(harness.field());
+
+    harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl), {1, 2, 4});
+    QTRY_VERIFY(harness.view()->isVisible());
+    QCOMPARE(frame().width(), paletteWidth);
+    QCOMPARE(helpRect(), help);
+    QCOMPARE(sceneRect(harness.field()), field);
+
+    harness.search(QStringLiteral("zzzz"), {});
+    QTRY_VERIFY(harness.item(QStringLiteral("globalSearchNoResultsTitle"))->isVisible());
+    QCOMPARE(frame().width(), paletteWidth);
+    QCOMPARE(helpRect(), help);
+    QCOMPARE(sceneRect(harness.field()), field);
+}
+
 void SearchPaletteTest::shortWindowPaletteShowsFiveResults_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::addColumn<int>("windowWidth");
@@ -3384,11 +3438,8 @@ void SearchPaletteTest::shortWindowPaletteShowsFiveResults_data() {
     QTest::newRow("24 pt, 1000x560") << 24.0 << 1000 << 560 << 138 << QStringLiteral("menu bar") << 5 << 2;
     // The four pairs wrap anyway, so Esc stays.
     QTest::newRow("24 pt, 1180x720") << 24.0 << 1180 << 720 << 138 << QStringLiteral("risen") << 5 << 2;
-    // The four pairs fit one line, which Esc would wrap.
-    QTest::newRow("24 pt, 1500x720") << 24.0 << 1500 << 720 << 138 << QStringLiteral("risen") << 4 << 1;
-    // Also in the 1600 px window, where Alt+Enter and Esc end with the
-    // rows' lengths and Enter holds the widest of its three actions.
-    QTest::newRow("24 pt, 1600x1000") << 24.0 << 1600 << 1000 << 138 << QStringLiteral("transport") << 4 << 1;
+    QTest::newRow("24 pt, 1500x720") << 24.0 << 1500 << 720 << 138 << QStringLiteral("risen") << 5 << 2;
+    QTest::newRow("24 pt, 1600x1000") << 24.0 << 1600 << 1000 << 138 << QStringLiteral("transport") << 5 << 2;
     QTest::newRow("default font, 1000x720") << 0.0 << 1000 << 720 << 48 << QStringLiteral("transport") << 5 << 1;
     QTest::newRow("default font, 1600x1000") << 0.0 << 1600 << 1000 << 48 << QStringLiteral("transport") << 5 << 1;
 }
@@ -3696,9 +3747,6 @@ void SearchPaletteTest::rowColumnsNeverMeet() {
         // The design's sizes with the usual font.
         QCOMPARE(harness.dialog->property("lengthWidth").toReal(), 44.0);
         QCOMPARE(harness.dialog->property("titleWidth").toReal(), 380.0);
-    }
-    if (pointSize == 24.0 && windowWidth == 1920) {
-        QCOMPARE(harness.dialog->property("titleWidth").toReal(), std::round(380.0 * 2.4));
     }
     // The title grows only into room the context can spare: the context
     // keeps 276 px, scaled, or where it had less beside a title of up to
