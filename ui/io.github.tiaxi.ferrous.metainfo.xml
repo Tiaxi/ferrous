@@ -112,18 +112,13 @@
   <releases>
     <release version="0.5.2" date="2026-12-08">
       <description>
-        <p>
-          The library opens where you left it: the sections you had open and your
-          place in it come back when Ferrous starts, instead of all at once on the
-          first section you open.
-        </p>
+        <p>Improvements and bug fixes across the app.</p>
         <ul>
-          <li>The spectrogram keeps its picture when you play the current track again from its start</li>
-          <li>Search opens to its full size in one step and shares its columns by what they show</li>
-          <li>The scroll bar thumb is easier to see in both themes</li>
-          <li>Quieter status bar states, and a failed Last.fm scrobble says what to do</li>
-          <li>Polish across the viewers, the fullscreen controls, menus, the spectrogram and waveform, and the level meter</li>
-          <li>Configure and Edit Tags open at the size of what they show</li>
+          <li>The library reopens where you left it when Ferrous starts</li>
+          <li>Bug fixes in the library, the spectrogram and the viewers</li>
+          <li>Clearer search, menus, status bar and dialogs, also at large font sizes</li>
+          <li>Smoother controls in the visualization pane and the viewers</li>
+          <li>Many smaller layout, contrast and keyboard improvements</li>
         </ul>
       </description>
     </release>
