@@ -101,11 +101,13 @@ class WaveformEditorItem : public QQuickItem, public PlaybackFrameScheduler::Cli
     Q_PROPERTY(QColor playheadColor READ playheadColor WRITE setPlayheadColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor playheadCasingColor READ playheadCasingColor WRITE setPlayheadCasingColor NOTIFY colorsChanged)
     // The crosshair's readout plates, in the plot's colours (UiPalette's
-    // PlotColors), as the spectrogram's, and its dashed lines in the text's
-    // colour, not translucent grey plates and a dotted line of their own.
+    // PlotColors), as the spectrogram's, and its dashed lines in the plot's
+    // guide colour, not translucent grey plates and a dotted line of their
+    // own.
     Q_PROPERTY(QColor readoutPlateColor READ readoutPlateColor WRITE setReadoutPlateColor NOTIFY readoutColorsChanged)
     Q_PROPERTY(QColor readoutPlateEdgeColor READ readoutPlateEdgeColor WRITE setReadoutPlateEdgeColor NOTIFY readoutColorsChanged)
     Q_PROPERTY(QColor readoutTextColor READ readoutTextColor WRITE setReadoutTextColor NOTIFY readoutColorsChanged)
+    Q_PROPERTY(QColor readoutLineColor READ readoutLineColor WRITE setReadoutLineColor NOTIFY readoutColorsChanged)
     // How much larger than the window's the readout's text is: in a viewer
     // over the whole screen, its strip's type scale
     // (UiPalette.fullscreenTextScale), as its lane heads'; 1 elsewhere.
@@ -245,6 +247,8 @@ public:
     void setReadoutPlateEdgeColor(const QColor &value);
     QColor readoutTextColor() const;
     void setReadoutTextColor(const QColor &value);
+    QColor readoutLineColor() const;
+    void setReadoutLineColor(const QColor &value);
     double textScale() const;
     void setTextScale(double value);
     bool playheadVisible() const;

@@ -187,6 +187,7 @@ Item {
         }
         readoutPlateEdgeColor: root.plotColors.plotPlateEdge
         readoutTextColor: root.plotColors.plotText
+        readoutLineColor: root.plotColors.plotGuide
         textScale: root.textScale
         // On a dark plot: a light core in a black casing; on a light one: a
         // dark core in white.

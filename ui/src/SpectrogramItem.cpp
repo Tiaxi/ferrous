@@ -143,11 +143,11 @@ const QColor kRestScaleTextColor(236, 236, 236, 184);
 // the canvas fragments a zoom preview scales (spectrogramSceneGraphDrawsTheCanvas).
 const QColor kPlayheadColor(0xe8, 0xe8, 0xe8, 254);
 const QColor kPlayheadCasingColor(0, 0, 0, 153);
-// The crosshair: dashed white 62%, with the floor at 80% between the
-// dashes. One carries the 1 px line over dark texture, the other over bright
-// harmonics; at 35% and 60% it was lost in mid-bright texture (2.3:1), and
-// at 55% the shared time line faded over the brighter parts of both lanes.
-const QColor kCrosshairLineColor(255, 255, 255, 158);
+// The crosshair: dashed in the plot's guide colour, white 62%
+// (readoutLineColor), with the floor at 80% between the dashes. One carries
+// the 1 px line over dark texture, the other over bright harmonics; at 35%
+// and 60% white it was lost in mid-bright texture (2.3:1), and at 55% the
+// shared time line faded over the brighter parts of both lanes.
 constexpr double kCrosshairGapOpacity = 0.8;
 #if defined(FERROUS_ENABLE_PROFILE_LOGS) && FERROUS_ENABLE_PROFILE_LOGS
 std::atomic<quint64> g_lastLoggedSeekProfileIncidentGeneration{0};
@@ -1792,8 +1792,8 @@ OverlayTextFonts overlayTextFonts(double textScale) {
 }
 
 // The name of an overlay image's texture, of all it is drawn from: a
-// readout's plate is in `plate`, and its text, and a scale label's, in
-// `fonts` at the image's size. An image of the same text in another font,
+// readout's plate, and a dashed line's colour, is in `plate`, and its text,
+// and a scale label's, in `fonts` at the image's size. An image of the same text in another font,
 // or at another size, is another texture (#747).
 QString overlayImageKey(
     const SpectrogramOverlayImage &image, double scale, const CrosshairReadout::Colors &plate,
@@ -1801,7 +1801,7 @@ QString overlayImageKey(
     QString colors;
     if (image.kind == SpectrogramOverlayImage::DashedColumn
         || image.kind == SpectrogramOverlayImage::DashedRow) {
-        colors = QStringLiteral("%1|").arg(floor.rgba(), 0, 16);
+        colors = QStringLiteral("%1|%2|").arg(floor.rgba(), 0, 16).arg(plate.line.rgba(), 0, 16);
     } else {
         colors = QStringLiteral("%1|%2|%3|")
             .arg(image.kind == SpectrogramOverlayImage::ReadoutPlate ? fonts.readout : fonts.scaleLabel)
@@ -1852,7 +1852,7 @@ QImage renderOverlayImage(
         line.fill(Qt::transparent);
         QPainter painter(&line);
         painter.setRenderHint(QPainter::Antialiasing, false);
-        QPen dashPen(kCrosshairLineColor);
+        QPen dashPen(plate.line);
         dashPen.setWidth(lineWidth);
         dashPen.setCapStyle(Qt::FlatCap);
         QPen gapPen = dashPen;
@@ -3675,6 +3675,15 @@ QColor SpectrogramItem::readoutTextColor() const {
 
 void SpectrogramItem::setReadoutTextColor(const QColor &value) {
     setReadoutColor(&CrosshairReadout::Colors::text, value);
+}
+
+QColor SpectrogramItem::readoutLineColor() const {
+    QMutexLocker lock(&m_stateMutex);
+    return m_readoutColors.line;
+}
+
+void SpectrogramItem::setReadoutLineColor(const QColor &value) {
+    setReadoutColor(&CrosshairReadout::Colors::line, value);
 }
 
 void SpectrogramItem::setReadoutColor(QColor CrosshairReadout::Colors::*member, const QColor &value) {

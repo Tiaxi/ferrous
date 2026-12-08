@@ -706,6 +706,8 @@ QColor WaveformEditorItem::readoutPlateEdgeColor() const { QMutexLocker lock(&m_
 void WaveformEditorItem::setReadoutPlateEdgeColor(const QColor &value) { setReadoutColor(&CrosshairReadout::Colors::edge, value); }
 QColor WaveformEditorItem::readoutTextColor() const { QMutexLocker lock(&m_stateMutex); return m_readoutColors.text; }
 void WaveformEditorItem::setReadoutTextColor(const QColor &value) { setReadoutColor(&CrosshairReadout::Colors::text, value); }
+QColor WaveformEditorItem::readoutLineColor() const { QMutexLocker lock(&m_stateMutex); return m_readoutColors.line; }
+void WaveformEditorItem::setReadoutLineColor(const QColor &value) { setReadoutColor(&CrosshairReadout::Colors::line, value); }
 
 double WaveformEditorItem::textScale() const { QMutexLocker lock(&m_stateMutex); return m_textScale; }
 
@@ -4453,11 +4455,9 @@ void WaveformEditorItem::drawCrosshair(QPainter &painter, int width, int height,
     const int x = static_cast<int>(lineX);
     const int y = std::clamp(shown.y, 0, height - 1);
     const CrosshairReadout::Colors colors = m_readoutColors;
-    // The spectrogram's dashes, 4 px on and 3 off, in the plot's text at
-    // 45 %, so that they read on the light plot as on the dark one.
-    QColor lineColor = colors.text;
-    lineColor.setAlphaF(colors.text.alphaF() * 0.45);
-    QPen dashes(lineColor);
+    // The spectrogram's dashes, 4 px on and 3 off, in the plot's guide
+    // colour, at least 3:1 on the floor in either theme.
+    QPen dashes(colors.line);
     dashes.setWidthF(1.0);
     dashes.setCapStyle(Qt::FlatCap);
     // Between them, the floor at 85 %: one dark dotted line through the

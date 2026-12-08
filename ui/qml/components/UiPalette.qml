@@ -496,6 +496,12 @@ QtObject {
         // The 1 px line between lanes.
         required property color plotLaneSeam
         required property color plotTick
+        // The crosshair's 1 px dashed lines, which tie its readouts on the
+        // axes to the point under the pointer: translucent, so that over
+        // the data they take its tone, and at least 3:1 on the floor they
+        // cross, the most of the plot's lines short of the playhead and the
+        // readout's text.
+        required property color plotGuide
         required property color plotLink
         // The level meter: its track, the bar on it, the gaps under its
         // lamp and its peak tick, and its scale's ticks. On the
@@ -666,6 +672,8 @@ QtObject {
         // the level meter's peak tick stays the one full-white mark beside
         // the kHz scale (at 75 % the two read as one cluster, H29).
         plotTick: Qt.rgba(236 / 255, 236 / 255, 236 / 255, 0.6)
+        // White at 62 %, #9e9e9e on the black floor, 7.8:1.
+        plotGuide: Qt.rgba(1, 1, 1, 158 / 255)
         plotLink: "#7cc8f0"
         // In the colour map's violet, not neutral grey, so the meter reads
         // as part of the plot. The trough is 1.5:1 on the floor; the rungs
@@ -725,6 +733,11 @@ QtObject {
         // is 1.5:1, #343638.
         plotLaneSeam: root.themeIsDark ? root._drawnAt(root.text, root.view, 1.5) : "#cdd2d6"
         plotTick: root.textSecondary
+        // The text at 45 %, or more where that is under 3:1 on the view: in
+        // a light theme 50 %, #919294 on white, 3.1:1 (at 45 %, #9c9d9e,
+        // 2.7:1, the line from a readout to its point faded out across a
+        // blank lane); in a dark one 45 %, #7c7e7f, 4.4:1.
+        plotGuide: root._guideOn(root.text, root.view)
         plotLink: root.link
         // The meter in the waveform's colour, so it reads as the plot's own
         // instrument rather than as a piece of the queue's scrollbar above
@@ -777,6 +790,14 @@ QtObject {
         segmentEdge: root.textTertiary
         plotFocusRing: root.focusRing
         plotNegative: root.negative
+    }
+
+    // A plot's guide line: its text at 45 %, or at the least whole percent
+    // over that which is 3.1:1 on its floor: a margin over 3:1 for how
+    // the painter rounds its blend to whole 8-bit channels (at 3:1 itself,
+    // 49 % in a light theme, one step of rounding takes it under).
+    function _guideOn(text, floor) {
+        return ColorUtils.withAlpha(text, ColorUtils.opacityForContrast(text, floor, 0.45, 3.1))
     }
 
     // A waveform's colour toward its view: 35 %, or by 5 % steps less,
@@ -837,6 +858,7 @@ QtObject {
         // Nothing is darker than the floor, so the seam is a little lighter.
         plotLaneSeam: "#1a1a1a"
         plotTick: spectrogramColors.plotTick
+        plotGuide: spectrogramColors.plotGuide
         plotLink: spectrogramColors.plotLink
         meterTrough: spectrogramColors.meterTrough
         meterFill: spectrogramColors.meterFill
@@ -898,6 +920,7 @@ QtObject {
         plotOutline: root._darkView
         plotLaneSeam: root._drawnAt(root._darkText, root._darkView, 1.5)
         plotTick: root._darkTextSecondary
+        plotGuide: root._guideOn(root._darkText, root._darkView)
         plotLink: root.readableOn(root.accent, [root._darkChrome, root._darkView], 4.5)
         meterTrough: "#2b2d2f"
         meterFill: root._waveformMeterFill(root._darkPaneWave, root._darkView,
