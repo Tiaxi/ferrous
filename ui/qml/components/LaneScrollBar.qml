@@ -42,8 +42,10 @@ ScrollBar {
             anchors.bottom: parent.bottom
             width: root.engaged ? root.lane - 2 : root.lane / 2
             radius: width / 2
-            color: Qt.rgba(root.uiPalette.text.r, root.uiPalette.text.g, root.uiPalette.text.b,
-                           root.pressed ? 0.45 : (root.engaged ? 0.35 : 0.22))
+            // Opaque, on the view the lane always shows: at rest 3:1 and
+            // more, stepping up under the pointer and when held.
+            color: root.pressed ? root.uiPalette.scrollThumbPressed
+                : (root.engaged ? root.uiPalette.scrollThumbHovered : root.uiPalette.scrollThumb)
         }
     }
 }
