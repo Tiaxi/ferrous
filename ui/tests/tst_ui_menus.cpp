@@ -935,7 +935,7 @@ private slots:
     void playbackItemsAreOffWhereTheyCannotAct();
     void playbackItemsKeepTheirStateAsTheActionsChange();
     void everyMenuHeadingStartsItsGroup();
-    void propertiesEndsEveryRowsMenuAndAsksForItsItems();
+    void propertiesEndsEveryRowsCommandsAndAsksForItsItems();
     void globalMenuTakesTheMenusOnlyWhileThereIsOne();
 
 private:
@@ -3711,10 +3711,9 @@ void UiMenusTest::checkLibraryContextMenuNamesWhatItActsOn(MainWindowFixture &ma
                  QStringLiteral("sep"),
                  QStringLiteral("item|Open Folder||folder-open"),
                  QStringLiteral("item|Edit Tags…||document-edit"),
+                 QStringLiteral("item|Properties||document-properties"),
                  QStringLiteral("sep"),
                  QStringLiteral("item|Collapse All||collapse-all"),
-                 QStringLiteral("sep"),
-                 QStringLiteral("item|Properties||document-properties"),
              }));
     QVERIFY(close(menu));
 
@@ -3935,12 +3934,15 @@ void UiMenusTest::openFolderNamesWhereItGoes() {
     }
 }
 
-// Properties is the last item of the queue's menu and of the library's on
-// every kind of row, as in Dolphin, and asks for what the row stands for:
-// a track's file, or a library row's tracks by its key; on one of several
-// selected rows, for them all. File's Library Properties asks for the whole
-// library.
-void UiMenusTest::propertiesEndsEveryRowsMenuAndAsksForItsItems() {
+// Properties ends the row's own commands in the queue's menu and in the
+// library's on every kind of row: last in the queue's, as in Dolphin, and
+// in the library's last before Collapse All, which acts on the whole tree
+// and ends the menu after a separator (alone between two separators, it
+// split the row's commands from Properties). It asks for what the row
+// stands for: a track's file, or a library row's tracks by its key; on one
+// of several selected rows, for them all. File's Library Properties asks
+// for the whole library.
+void UiMenusTest::propertiesEndsEveryRowsCommandsAndAsksForItsItems() {
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
     QQmlComponent recorderComponent(&engine);
@@ -3967,7 +3969,8 @@ void UiMenusTest::propertiesEndsEveryRowsMenuAndAsksForItsItems() {
     };
     const QVariantMap trackItem{{QStringLiteral("kind"), QStringLiteral("track")}, {QStringLiteral("path"), kTrackPath}};
     // Opens the menu of `viewName`'s row `index`, checks that Properties
-    // ends it, and triggers it.
+    // ends it, or in the library's ends the row's commands before
+    // Collapse All, and triggers it.
     const auto triggerProperties = [&](const char *viewName, const char *menuName, const char *itemName, int index) {
         QQuickItem *row = viewRow(window, viewName, index);
         if (row == nullptr) {
@@ -3981,14 +3984,27 @@ void UiMenusTest::propertiesEndsEveryRowsMenuAndAsksForItsItems() {
             })) {
             return false;
         }
-        const QStringList rows = rowsOf(menu);
-        const QList<QQuickItem *> items = menuItems(menu);
+        const bool library = QLatin1String(menuName) == QLatin1String("libraryContextMenu");
+        QStringList rows = rowsOf(menu);
+        QList<QQuickItem *> items = menuItems(menu);
+        bool ends = true;
+        if (library) {
+            // Collapse All, after a separator, ends the menu.
+            ends = rows.size() >= 3 && rows.takeLast() == QStringLiteral("item|Collapse All||collapse-all")
+                && rows.takeLast() == QStringLiteral("sep") && items.size() >= 2
+                && items.takeLast()->objectName() == QLatin1String("libraryCollapseAllItem");
+            if (ends) {
+                items.removeLast();
+            }
+        }
         QQuickItem *last = items.isEmpty() ? nullptr : items.last();
-        const bool ends = rows.size() >= 2 && rows.last() == QStringLiteral("item|Properties||document-properties")
-            && rows.at(rows.size() - 2) == QStringLiteral("sep") && last != nullptr
+        // Properties follows the row's commands with no separator in the
+        // library's menu, and after one in the queue's.
+        ends = ends && rows.size() >= 2 && rows.last() == QStringLiteral("item|Properties||document-properties")
+            && (rows.at(rows.size() - 2) == QStringLiteral("sep")) != library && last != nullptr
             && last->objectName() == QLatin1String(itemName) && last->isEnabled();
         if (!ends) {
-            qWarning() << "the menu of row" << index << "is" << rows;
+            qWarning() << "the menu of row" << index << "is" << rowsOf(menu);
             QMetaObject::invokeMethod(menu, "close");
             return false;
         }
