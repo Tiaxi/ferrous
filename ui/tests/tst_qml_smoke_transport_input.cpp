@@ -7,6 +7,7 @@
 #include <Kirigami/Platform/Units>
 
 #include <QFontMetricsF>
+#include <QScopeGuard>
 
 // Playback controls, keyboard and wheel input, and the fullscreen viewers.
 class TransportInputSmokeTest : public QmlSmokeTest {
@@ -65,6 +66,9 @@ private slots:
     void notFollowingArrivesAsItLeaves();
     void notFollowingMovesAsOnePlate_data();
     void notFollowingMovesAsOnePlate();
+    void notFollowingLeavesWithTheSeekBarsCut_data();
+    void notFollowingLeavesWithTheSeekBarsCut();
+    void notFollowingStaysAwayAsAutoscrollFollowsAgain();
     void cornerHoldsWhileAutoscrollRuns_data();
     void cornerHoldsWhileAutoscrollRuns();
     void laneHeadsStayQuietThroughAPan_data();
@@ -5199,6 +5203,23 @@ struct PlotCorner {
         return follow->detached();
     }
     bool moved() const { return surface->property("viewMoved").toBool(); }
+    // Frames until the plot shows its view following the playhead again,
+    // after Follow Playhead or a seek: a centered spectrogram's jump keeps
+    // the moved view's frame until the new view's canvas lands, the corner
+    // whole, as it was, meanwhile. "" once it shows it, or what was amiss.
+    QString followShown() const {
+        for (int frame = 0; moved(); ++frame) {
+            if (frame >= 300) return QStringLiteral("never showed the view following");
+            if (plate->opacity() != 1.0 || modeSwitch->opacity() != 1.0 || !notice->isVisible()
+                || text->opacity() != 1.0) {
+                return QStringLiteral("held frame %1: plate %2, switch %3, text %4")
+                    .arg(frame).arg(plate->opacity()).arg(modeSwitch->opacity()).arg(text->opacity());
+            }
+            window->grabWindow();
+            QTest::qWait(5);
+        }
+        return {};
+    }
     QPoint away() const { return {8, window->height() - 8}; }
     QPoint onPane() const {
         return layer->mapToScene(QPointF(layer->width() / 2, layer->height() / 2)).toPoint();
@@ -5287,7 +5308,9 @@ void TransportInputSmokeTest::notFollowingLeavesOneWay_data() {
 // one curve: gone in that frame, the plate first took its zoom's width at
 // full opacity, and the row faded after it, an exit in two beats; with
 // only its words gone, the plate faded at its width, its room standing
-// empty (H23).
+// empty (H23). The frame the view follows in shows the row's fade a frame
+// in: it stood whole over the view that follows for a frame, Qt showing
+// an animation's first step only in the frame after it started.
 void TransportInputSmokeTest::notFollowingLeavesOneWay() {
     QFETCH(int, mode);
     QFETCH(bool, cornerWanted);
@@ -5351,13 +5374,21 @@ void TransportInputSmokeTest::notFollowingLeavesOneWay() {
 
     SteppedAnimationDriver animations;
     QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
-    QVERIFY(!corner.moved());
+    const QString held = corner.followShown();
+    QVERIFY2(held.isEmpty(), qPrintable(held));
     // The frame it follows in: the plate as it was, its text on it, with
     // the row staying or going: no width of the plate's own at full
-    // opacity before the row fades.
+    // opacity before the row fades. Going, the row is a frame into its
+    // fade, the switch with it.
     const bool narrows = zoomed && cornerWanted;
     QImage image = window->grabWindow();
-    QCOMPARE(corner.plate->opacity(), 1.0);
+    if (cornerWanted) {
+        QCOMPARE(corner.plate->opacity(), 1.0);
+    } else {
+        QVERIFY2(corner.plate->opacity() > 0.0 && corner.plate->opacity() < 1.0,
+                 qPrintable(QString::number(corner.plate->opacity())));
+        QCOMPARE(corner.modeSwitch->opacity(), corner.plate->opacity());
+    }
     QVERIFY(corner.text->isVisible());
     QCOMPARE(corner.text->opacity(), 1.0);
     QCOMPARE(corner.divider->isVisible(), zoomed);
@@ -5370,11 +5401,12 @@ void TransportInputSmokeTest::notFollowingLeavesOneWay() {
         QCOMPARE(corner.text->opacity(), 1.0);
     }
     double left = grownLeft;
-    double opacity = 1.0;
+    double opacity = corner.plate->opacity();
     double textLevel = 1.0;
-    // Over 90 ms as it narrows, 120 ms as it fades, or the row's 100 ms as
-    // it fades out.
-    for (int frame = 1; frame * 16 < (narrows ? 90 : cornerWanted ? 120 : 100); ++frame) {
+    // Over 90 ms as it narrows, 120 ms as it fades, or the rest of the
+    // row's 100 ms as it fades out, a frame of which the first frame showed.
+    const double lead = cornerWanted ? 0.0 : std::round(corner.layer->property("frameInterval").toDouble());
+    for (int frame = 1; frame * 16 + lead < (narrows ? 90 : cornerWanted ? 120 : 100); ++frame) {
         QVERIFY(animations.step(16));
         image = window->grabWindow();
         const double now = sceneRectOf(corner.plate).left();
@@ -5486,7 +5518,8 @@ void TransportInputSmokeTest::notFollowingGoingWithTheRowLeavesAsItComesBack() {
 
     SteppedAnimationDriver animations;
     QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
-    QVERIFY(!corner.moved());
+    const QString held = corner.followShown();
+    QVERIFY2(held.isEmpty(), qPrintable(held));
     QCOMPARE(corner.layer->property("_notice").toInt(), 3);
     QVERIFY(animations.step(32));
     window->grabWindow();
@@ -5835,6 +5868,177 @@ void TransportInputSmokeTest::seekBarBandLandsWithThePlot() {
         const QString failure = landsWithThePlot(animations, movedLeft);
         QVERIFY2(failure.isEmpty(), qPrintable(failure));
     }
+}
+
+void TransportInputSmokeTest::notFollowingLeavesWithTheSeekBarsCut_data() {
+    QTest::addColumn<int>("mode");
+    QTest::newRow("spectrogram") << 0;
+    QTest::newRow("waveform") << 1;
+}
+
+// A click on the seek bar brings a moved view back to the playhead, and the
+// corner's row, "Not following | Zoom" and the mode switch, leaves from the
+// frame that shows the view following: a frame into its fade, the plate
+// and the switch on one level, the notice on the plate. It stood whole over
+// the following view for two to three frames: Qt shows an animation's first
+// step only in the frame after it starts, and a frame already on its way
+// as the click came showed none of it. A centered spectrogram's jump keeps
+// the moved view's frame until the new view's canvas lands, and the row
+// stays whole over each such frame: it faded over the moved view. A click
+// on the seek bar while the view follows shows no row, in no frame.
+void TransportInputSmokeTest::notFollowingLeavesWithTheSeekBarsCut() {
+    QFETCH(int, mode);
+    PlaybackClock clock;
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    PlotCorner corner;
+    const QString error = loadPlotCorner(engine, libraryModel, mode, corner);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QQuickWindow *window = corner.window;
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    QVERIFY(shareClock(window, clock, 100.0));
+    auto *seek = window->findChild<QQuickItem *>(QStringLiteral("seekSlider"));
+    QVERIFY(seek != nullptr);
+    QTest::mouseMove(window, corner.away());
+    QVERIFY(zoomWithColumns(corner, 4.0));
+    QVERIFY(corner.moveView());
+    QTRY_VERIFY(corner.moved() && corner.text->isVisible());
+    QTRY_COMPARE(corner.plate->opacity(), 1.0);
+    QTRY_COMPARE(corner.modeSwitch->opacity(), 1.0);
+    // Its words came in after the plate grew.
+    QTRY_COMPARE(corner.text->opacity(), 1.0);
+    window->grabWindow();
+    const double grownLeft = sceneRectOf(corner.plate).left();
+
+    // A click there, which the bridge's seek holds the clock at, as it
+    // sends it to the engine.
+    const auto clickSeekBar = [&](double at) {
+        const QPointF point = seek->mapToScene(QPointF(seek->width() * at, seek->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point.toPoint());
+        clock.holdAt(bridge->property("lastSeekSeconds").toDouble());
+    };
+
+    // The spectrogram's frames, as the window synchronizes them: where each
+    // starts, and how much of the row it shows.
+    auto *lane = mode == 0 ? qobject_cast<SpectrogramItem *>(
+                                 itemNamed(corner.spectrogramSurface, QStringLiteral("spectrogramPaneItem")))
+                           : nullptr;
+    QVERIFY(mode == 1 || lane != nullptr);
+    const auto drawnStart = [lane]() {
+        QMutexLocker lock(&lane->m_stateMutex);
+        return lane->m_drawnRange.first;
+    };
+    QList<std::pair<double, double>> frames;
+    const QMetaObject::Connection synced = mode == 1 ? QMetaObject::Connection()
+        : QObject::connect(window, &QQuickWindow::afterSynchronizing, window,
+              [&]() { frames << std::pair{drawnStart(), corner.modeSwitch->opacity()}; }, Qt::DirectConnection);
+    const auto stopRecording = qScopeGuard([&synced]() { QObject::disconnect(synced); });
+    window->grabWindow();
+    const double movedStart = mode == 0 ? drawnStart() : 0.0;
+
+    SteppedAnimationDriver animations;
+    clickSeekBar(0.7);
+    QVERIFY(!corner.surface->property("detached").toBool());
+    // A jump the spectrogram's canvas cannot follow keeps the moved view's
+    // frame until the new view's canvas lands, the row whole meanwhile.
+    const QString held = corner.followShown();
+    QVERIFY2(held.isEmpty(), qPrintable(held));
+    window->grabWindow();
+    if (mode == 0) {
+        QObject::disconnect(synced);
+        // Every frame of the moved view shows the row whole, the first of
+        // the view following a frame into its fade.
+        QStringList log;
+        qsizetype heldFrames = -1;
+        for (qsizetype i = 0; i < frames.size(); ++i) {
+            log << QStringLiteral("%1 at %2").arg(frames[i].second).arg(frames[i].first);
+            if (std::abs(frames[i].first - movedStart) < 1e-6) {
+                ++heldFrames;
+                QVERIFY2(frames[i].second == 1.0, qPrintable(log.join(u'\n')));
+            } else {
+                QVERIFY2(frames[i].second > 0.0 && frames[i].second < 1.0, qPrintable(log.join(u'\n')));
+                break;
+            }
+        }
+        // The jump held a frame, past the one before the click, and the
+        // view following showed.
+        QVERIFY2(heldFrames >= 1, qPrintable(log.join(u'\n')));
+        QVERIFY2(heldFrames + 1 < frames.size(), qPrintable(log.join(u'\n')));
+    }
+    // The frame the view follows in: the row a frame into its fade, on the
+    // plate at its width, its words on it.
+    double level = corner.plate->opacity();
+    QVERIFY2(level > 0.0 && level < 1.0, qPrintable(QString::number(level)));
+    QCOMPARE(corner.modeSwitch->opacity(), level);
+    QVERIFY(corner.notice->isVisible() && corner.text->isVisible());
+    QCOMPARE(corner.text->opacity(), 1.0);
+    QCOMPARE(sceneRectOf(corner.plate).left(), grownLeft);
+    // And on along the same fade, to none.
+    for (int frame = 1; level > 0.0; ++frame) {
+        QVERIFY2(frame <= 8, qPrintable(QStringLiteral("still %1 after %2 frames").arg(level).arg(frame)));
+        QVERIFY(animations.step(16));
+        window->grabWindow();
+        const double now = corner.plate->opacity();
+        QVERIFY2(now < level, qPrintable(QStringLiteral("frame %1: %2 after %3").arg(frame).arg(now).arg(level)));
+        QCOMPARE(corner.modeSwitch->opacity(), now);
+        level = now;
+    }
+    (void)animations.step(32);
+    QVERIFY(!corner.notice->isVisible());
+
+    // Following, a click on the seek bar moves the view and shows nothing
+    // of the row.
+    QTest::mouseMove(window, corner.away());
+    (void)animations.step(160);
+    QCOMPARE(corner.modeSwitch->opacity(), 0.0);
+    clickSeekBar(0.3);
+    QVERIFY(!corner.moved());
+    for (int frame = 0; frame < 8; ++frame) {
+        window->grabWindow();
+        QVERIFY2(corner.modeSwitch->opacity() == 0.0 && corner.plate->opacity() == 0.0,
+                 qPrintable(QStringLiteral("frame %1: switch %2, plate %3")
+                                .arg(frame).arg(corner.modeSwitch->opacity()).arg(corner.plate->opacity())));
+        QVERIFY(!corner.notice->isVisible());
+        (void)animations.step(16);
+    }
+}
+
+// Autoscroll from a moved view, then Follow Playhead, in the centered
+// spectrogram: its jump keeps autoscroll's last frame until the new view's
+// canvas lands, and "Not following" shows in none of those frames, as in
+// none while autoscroll ran (#655); it came up for them, as for a view the
+// user had moved.
+void TransportInputSmokeTest::notFollowingStaysAwayAsAutoscrollFollowsAgain() {
+    PlaybackClock clock;
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    PlotCorner corner;
+    const QString error = loadPlotCorner(engine, libraryModel, 0, corner);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QQuickWindow *window = corner.window;
+    QVERIFY(shareClock(window, clock, 100.0));
+    auto *lane = qobject_cast<SpectrogramItem *>(
+        itemNamed(corner.spectrogramSurface, QStringLiteral("spectrogramPaneItem")));
+    QVERIFY(lane != nullptr);
+    QTest::mouseMove(window, corner.away());
+    QVERIFY(zoomWithColumns(corner, 4.0));
+    QVERIFY(corner.moveView());
+    QTRY_VERIFY(corner.moved() && corner.text->isVisible());
+    middleClickPlot(lane, lane->width() / 2);
+    QVERIFY(corner.surface->property("autoscrolling").toBool());
+    QTRY_VERIFY(!corner.moved() && !corner.notice->isVisible());
+
+    QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
+    QVERIFY(!corner.surface->property("autoscrolling").toBool());
+    // The jump keeps the frame before.
+    QVERIFY(lane->m_followedAgainFrom.has_value());
+    for (int frame = 0; lane->m_followedAgainFrom.has_value(); ++frame) {
+        QVERIFY2(frame < 300, "never showed the view following");
+        QVERIFY2(!corner.moved() && !corner.notice->isVisible(), qPrintable(QStringLiteral("frame %1").arg(frame)));
+        window->grabWindow();
+        QTest::qWait(5);
+    }
+    QVERIFY(!corner.moved() && !corner.notice->isVisible());
 }
 
 namespace {
@@ -6805,6 +7009,7 @@ void TransportInputSmokeTest::cornerHoldsWhileAutoscrollRuns() {
     QVERIFY(corner.notice->isVisible());
     QCOMPARE(left, before - (corner.notice->implicitWidth() + 4));
     QCOMPARE(corner.text->opacity(), 1.0);
+
 }
 
 void TransportInputSmokeTest::laneHeadsStayQuietThroughAPan_data() {

@@ -2381,8 +2381,12 @@ ApplicationWindow {
             : waveformSurface.panScenePosition
         // Whether the user moved the view and it stays there, which the zoom
         // plate and the viewers' controls say; never while autoscroll runs,
-        // whose cursor is its only indicator (#655).
-        readonly property bool viewMoved: visualizationSurface.detached && !visualizationSurface.autoscrolling
+        // whose cursor is its only indicator (#655). A centered spectrogram
+        // that follows again shows the moved view until its new canvas lands:
+        // the corner says so until the frame that shows the view following.
+        readonly property bool viewMoved: (visualizationSurface.detached
+                || (visualizationSurface.spectrogramShown && spectrogramSurface.showsMovedView))
+            && !visualizationSurface.autoscrolling
         // Follow Playhead's shortcut, as the user reads it, or "".
         readonly property string followShortcut: followPlayheadAction.keyBindings.length > 0
             ? StandardKeys.nativeText(followPlayheadAction.keyBindings[0])
@@ -2553,6 +2557,7 @@ ApplicationWindow {
             resetZoom: visualizationSurface.resetZoom
             viewMoved: visualizationSurface.viewMoved
             viewAutoscrolling: visualizationSurface.autoscrolling
+            frameInterval: windowPresence.screenRefreshRate > 0 ? 1000 / windowPresence.screenRefreshRate : 1000 / 60
             viewPanPressed: visualizationSurface.panPressed
             viewPanLetGoAt: plotLayer.mapFromItem(null, visualizationSurface.panScenePosition)
             followShortcut: visualizationSurface.followShortcut

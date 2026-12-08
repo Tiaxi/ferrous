@@ -462,6 +462,11 @@ class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client
     // moved it rather than following the playhead; see
     // SpectrogramViewFollow::detached.
     Q_PROPERTY(bool detached READ detached NOTIFY detachedChanged)
+    // Whether the view follows the playhead again but still shows where the
+    // user moved it: a centered view's jump keeps the frame before until the
+    // new view's canvas lands (followedAgain tells it then). The view is not
+    // detached meanwhile. Not for a view autoscroll moved.
+    Q_PROPERTY(bool showsMovedView READ showsMovedView NOTIFY showsMovedViewChanged)
     // Whether a middle-drag on this lane pans the view: from the drag
     // distance to the release. The surface shows a closed hand meanwhile.
     Q_PROPERTY(bool panning READ panning NOTIFY panningChanged)
@@ -592,6 +597,7 @@ public:
     QPointF panScenePosition() const { return m_panScenePosition; }
     bool pointerOn() const { return m_pointerOnShown; }
     bool detached() const { return m_viewFollow != nullptr && m_viewFollow->detached(); }
+    bool showsMovedView() const { return m_showsMovedView; }
     // The view follows the playhead again, at once.
     Q_INVOKABLE void followPlayhead();
 
@@ -715,6 +721,7 @@ signals:
     // all if the view moved again before then, or never moved.
     void followedAgain(double fromStartSeconds, double fromEndSeconds);
     void detachedChanged();
+    void showsMovedViewChanged();
     void panningChanged();
     void panPressedChanged();
     // A wheel zoomed the plot at `scenePosition`: the pointer acted there,
@@ -854,6 +861,8 @@ private:
     void followChanged();
     // The shared view follows the playhead again: where it is now, first.
     void viewFollowFollowingAgain(bool sameTrack);
+    // showsMovedView from m_followedAgainFrom, told as it changes.
+    void updateShowsMovedView();
     // The plot asked to seek to `seconds`; see SpectrogramViewFollow.
     void noteOwnSeek(double seconds);
     // The fastest autoscroll moves the view, in seconds of the track a
@@ -1816,8 +1825,12 @@ private:
         double startSeconds{0.0};
         double endSeconds{0.0};
         quint64 trackToken{0};
+        // Whether the view stayed where the user moved it, rather than
+        // autoscroll moving it, which says nothing of its own (showsMovedView).
+        bool moved{false};
     };
     std::optional<FollowedAgainFrom> m_followedAgainFrom;
+    bool m_showsMovedView{false};
     // The part of the track the last frame showed, for tests.
     std::pair<double, double> m_drawnRange{std::numeric_limits<double>::quiet_NaN(),
         std::numeric_limits<double>::quiet_NaN()};
