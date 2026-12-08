@@ -96,6 +96,50 @@ Components.SearchPalette {
     // row's data rather than on its index.
     property int rowsRevision: 0
 
+    // The widest title and context of the results, for the palette's split
+    // between them (SearchPalette.splitColumns): measured once for each set
+    // of rows and the query they were found by, not as the query is typed,
+    // so the context's axis moves only when new rows come. Of the results
+    // the palette shows whole before it scrolls, by the rows' heights as
+    // resultsHeight counts them, headings among them (measured further
+    // down the list, a long file name out of sight moved the axis of rows
+    // that fit the fixed split), so a long list costs no more; above the
+    // tallest footer of a result's keys, not the footer shown, which is
+    // shorter while no result is selected, as while typing, and would let
+    // another row move the axis. A context
+    // beside no length, an artist's or an album's, has that room too. A
+    // playing title is measured as any other, so playback never moves the
+    // axis.
+    readonly property real measuredRoom: Math.min(root.maximumBodyHeight,
+        (root.parent ? root.parent.height : 600) - root.paletteTop - 32 - 2 * root.frameBorder - root.fieldHeight - 2
+            - root.leastFooterHeight)
+    readonly property var columnNeeds: {
+        // advanceWidth() is a function, which a binding cannot follow.
+        root.regularMetrics.font
+        root.smallMetrics.font
+        const rows = root.controller.globalSearchModelApi
+        let titleNeed = 0
+        let contextNeed = 0
+        let measured = 0
+        let used = 0
+        for (let i = 0; root.rowsRevision >= 0 && i < root.rowCount; ++i) {
+            const row = rows.rowDataAt(i)
+            used += root.rowHeightAt(row.kind || "", i)
+            if (used > root.measuredRoom) break
+            if ((row.kind || "") !== "item") continue
+            measured += 1
+            const titleMatches = root.queryMatches(row.label)
+            const counted = row.rowType === "artist" && (row.count || 0) > 0 ? 1 : 0
+            const besideLength = (row.rowType || "track") === "track" ? 0 : root.lengthWidth + root.columnGap
+            titleNeed = Math.max(titleNeed, root.titleNeedOf(row.label))
+            contextNeed = Math.max(contextNeed, root.contextNeedOf(root.rowContextParts(row, false), counted, !titleMatches)
+                                                - besideLength)
+        }
+        return measured > 0 ? { title: titleNeed, context: contextNeed } : { title: -1, context: -1 }
+    }
+    titleNeed: root.columnNeeds.title
+    contextNeed: root.columnNeeds.context
+
     // The results' height: all of them, and 6 px under the last, where the
     // palette has the room; otherwise as many rows, from the first, as fit
     // it whole, and the rest scroll (the list ended in half a row). From

@@ -314,6 +314,14 @@ QRectF contextBoxOf(QQuickItem *row) {
     return rect;
 }
 
+// Whether a run of a title or a context is drawn whole in its box. A run
+// is as wide as its text's advance, and Qt counts a last glyph that
+// overhangs it, as the "t" of "Drift" by 1 px, as truncated, though it
+// draws the text whole.
+bool drawnWhole(QQuickItem *run) {
+    return !run->property("truncated").toBool() || run->implicitWidth() <= run->width() + 1.0;
+}
+
 // The words of a run of a context, which is plain text: anything else
 // reads as no words.
 QString contextWords(QQuickItem *context) {
@@ -576,6 +584,10 @@ private slots:
     void thumbnailsHaveTheLoadingTintUntilTheirCoversLoad();
     void rowColumnsNeverMeet_data();
     void rowColumnsNeverMeet();
+    void columnsShareTheirRoomByContent_data();
+    void columnsShareTheirRoomByContent();
+    void columnsFollowOnlyTheRowsInView();
+    void columnsHoldWhileTheFooterShrinks();
     void headingsStartTheirSections_data();
     void headingsStartTheirSections();
     void tooltipStaysOffTheOtherResults_data();
@@ -1013,8 +1025,8 @@ void SearchPaletteTest::tooltipKeepsClearOfTheField() {
 }
 
 // The lead at 16 px (a 24 px thumbnail with a 2 px radius, the artist
-// glyph, or the no-cover tile), the title at 52 px in a 380 px
-// column, and the context at one x for every row, whatever its title.
+// glyph, or the no-cover tile), the title at 52 px in its column, and the
+// context at one x for every row, whatever its title.
 void SearchPaletteTest::rowsShareTheirColumnsAndThumbnails() {
     Harness harness;
     QString errorText;
@@ -1037,7 +1049,7 @@ void SearchPaletteTest::rowsShareTheirColumnsAndThumbnails() {
         const auto runs = visibleNamed(row, QStringLiteral("globalSearchResultTitle"));
         QVERIFY(!runs.isEmpty());
         QCOMPARE(sceneRect(runs.first()).left() - left, 52.0);
-        QVERIFY(sceneRect(runs.last()).right() - left <= 52.0 + 380.0 + 0.5);
+        QVERIFY(sceneRect(runs.last()).right() - left <= 52.0 + harness.dialog->property("titleWidth").toReal() + 0.5);
         const auto context = contextTexts(row);
         QVERIFY(!context.isEmpty());
         contextXs << contextBoxOf(row).left() - left;
@@ -1073,17 +1085,20 @@ void SearchPaletteTest::rowsShareTheirColumnsAndThumbnails() {
         }
     }
     QCOMPARE(contextXs.size(), 7);
-    QVERIFY(std::all_of(contextXs.cbegin(), contextXs.cend(), [](qreal x) { return x == 444.0; }));
+    const qreal contextX = 1 + harness.dialog->property("contextX").toReal();
+    QVERIFY(std::all_of(contextXs.cbegin(), contextXs.cend(), [contextX](qreal x) { return x == contextX; }));
     QCOMPARE(thumbnails, 5);
     QCOMPARE(placeholders, 1);
     QCOMPARE(artistGlyphs, 1);
 
-    // The long title elides inside its column.
+    // The long title takes the room the short contexts leave, and fits
+    // its column whole (columnsShareTheirRoomByContent).
+    QVERIFY(harness.dialog->property("titleWidth").toReal() > harness.dialog->property("fixedTitleWidth").toReal());
     for (int i = 0; i < harness.model.rowCount(); ++i) {
         if (!harness.model.rowDataAt(i).value(QStringLiteral("label")).toString().startsWith(QStringLiteral("A Remarkably"))) continue;
         QQuickItem *row = harness.row(i);
         const auto runs = visibleNamed(row, QStringLiteral("globalSearchResultTitle"));
-        QVERIFY(std::any_of(runs.cbegin(), runs.cend(), [](QQuickItem *run) { return run->property("truncated").toBool(); }));
+        QVERIFY(std::all_of(runs.cbegin(), runs.cend(), drawnWhole));
     }
 }
 
@@ -4109,20 +4124,268 @@ void SearchPaletteTest::rowColumnsNeverMeet() {
     if (pointSize == 0.0 && windowWidth == 1600) {
         // The design's sizes with the usual font.
         QCOMPARE(harness.dialog->property("lengthWidth").toReal(), 44.0);
-        QCOMPARE(harness.dialog->property("titleWidth").toReal(), 380.0);
+        QCOMPARE(harness.dialog->property("fixedTitleWidth").toReal(), 380.0);
     }
-    // The title grows only into room the context can spare: the context
-    // keeps 276 px, scaled, or where it had less beside a title of up to
-    // 300 px, all of that.
+    // The fixed split, where rows fit it: the title grows only into room
+    // the context can spare, the context keeping 276 px, scaled, or where
+    // it had less beside a title of up to 300 px, all of that.
     const qreal scale = pointSize > 0 ? pointSize / 10.0 : 1.0;
-    const qreal title = harness.dialog->property("titleWidth").toReal();
+    const qreal fixed = harness.dialog->property("fixedTitleWidth").toReal();
     // The title's x is in the content's coordinates, inside the 1 px border.
     const qreal room = frame.width() - 16 - 8 - harness.dialog->property("lengthWidth").toReal() - 2 * gap
         - (1 + harness.dialog->property("titleX").toReal());
+    QCOMPARE(harness.dialog->property("columnRoom").toReal(), room);
     const qreal before = std::min(std::round(300.0 * scale), std::round(room * 0.6));
-    QVERIFY2(room - title >= std::min(room - before, std::round(276.0 * scale)) - 1,
-             qPrintable(QStringLiteral("a title of %1 leaves the context %2").arg(title).arg(room - title)));
-    QVERIFY(title >= before);
+    QVERIFY2(room - fixed >= std::min(room - before, std::round(276.0 * scale)) - 1,
+             qPrintable(QStringLiteral("a title of %1 leaves the context %2").arg(fixed).arg(room - fixed)));
+    QVERIFY(fixed >= before);
+    // Here the long title and the long context both overflow the room:
+    // the title keeps at least half its share of the fixed split and takes
+    // no more than all of it, so the context keeps at least its share, and
+    // neither takes more than it needs.
+    const qreal title = harness.dialog->property("titleWidth").toReal();
+    const qreal titleNeed = harness.dialog->property("titleNeed").toReal();
+    const qreal contextNeed = harness.dialog->property("contextNeed").toReal();
+    QVERIFY(titleNeed > fixed && contextNeed > room - fixed);
+    QVERIFY2(title >= fixed / 2 - 0.5, qPrintable(QStringLiteral("a title of %1 in %2").arg(title).arg(room)));
+    QVERIFY2(title <= fixed + 0.5, qPrintable(QStringLiteral("a title of %1 in %2").arg(title).arg(room)));
+    QVERIFY(title <= titleNeed);
+    QVERIFY(room - title <= contextNeed + 0.5);
+}
+
+void SearchPaletteTest::columnsShareTheirRoomByContent_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<QString>("title");
+    QTest::addColumn<QString>("album");
+    QTest::addColumn<bool>("fits");
+    // A long title beside short contexts: it was cut with some 90 px of
+    // the context's column empty.
+    QTest::newRow("10 pt, long title") << 0.0 << QStringLiteral("A Remarkably Long Track Title That Will Certainly Need Some More Room")
+                                       << QStringLiteral("Grey Lines") << true;
+    // A title too long for the room beside contexts that fit: they stay
+    // whole, and the title has the rest (shared by need, they were cut for
+    // a title cut anyway).
+    QTest::newRow("10 pt, title too long for the room")
+        << 0.0 << QStringLiteral("A Remarkably Long Track Title That Will Certainly Need Eliding Somewhere Along the Way")
+        << QStringLiteral("Field Recordings Vol. 2") << false;
+    // The same at 24 pt, with contexts wider than their share of the fixed
+    // split: the contexts were cut harder for the one long title.
+    QTest::newRow("24 pt, title too long for the room")
+        << 24.0 << QStringLiteral("A Remarkably Long Track Title That Will Certainly Need Eliding Somewhere Along the Way")
+        << QStringLiteral("Glass Orchard") << false;
+    // A long context beside short titles: at 24 pt the album was cut
+    // beside titles with room to spare.
+    QTest::newRow("24 pt, long context") << 24.0 << QStringLiteral("Tide")
+                                         << QStringLiteral("An Album Named Afterimage") << true;
+}
+
+// The title and the context share their room by what a set of results
+// holds: a long title takes the room short contexts leave, and a long
+// context the room short titles leave, each drawn whole where both fit,
+// and contexts that fit stay whole beside a title too long for the room;
+// the contexts start at one x for every row of the set, and typing moves
+// it only when new rows come. Rows that fit the fixed split keep it.
+void SearchPaletteTest::columnsShareTheirRoomByContent() {
+    QFETCH(qreal, pointSize);
+    QFETCH(QString, title);
+    QFETCH(QString, album);
+    QFETCH(bool, fits);
+    const QFont applicationFont = QGuiApplication::font();
+    const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
+    if (pointSize > 0) {
+        QFont large = applicationFont;
+        large.setPointSizeF(pointSize);
+        QGuiApplication::setFont(large);
+    }
+    Harness harness;
+    QString errorText;
+    QVERIFY2(harness.load(kBreezeDark, &errorText), qPrintable(errorText));
+    QVERIFY(harness.open());
+    // At 10 pt, the fixed split for rows that fit it.
+    harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl), {1, 2, 4});
+    QTRY_VERIFY(harness.view()->isVisible());
+    const qreal fixed = harness.dialog->property("fixedTitleWidth").toReal();
+    const qreal room = harness.dialog->property("columnRoom").toReal();
+    const qreal meridianTitleWidth = harness.dialog->property("titleWidth").toReal();
+    if (pointSize == 0.0) QCOMPARE(meridianTitleWidth, fixed);
+
+    auto rows = meridianRows(harness.coverUrl);
+    for (Row &row : rows) {
+        if (row.rowType != QStringLiteral("track")) continue;
+        row.label = title + QStringLiteral(" ") + row.label.section(QLatin1Char(' '), -1);
+        row.album = album;
+    }
+    harness.search(QStringLiteral("meridian"), rows, {1, 2, 4});
+    const qreal titleNeed = harness.dialog->property("titleNeed").toReal();
+    const qreal contextNeed = harness.dialog->property("contextNeed").toReal();
+    // The case this tests: the fixed split cuts one, and both fit the
+    // room, or the title is too long for it.
+    QVERIFY2(titleNeed > fixed || contextNeed > room - fixed,
+             qPrintable(QStringLiteral("%1 and %2 fit %3 beside %4").arg(titleNeed).arg(contextNeed).arg(fixed).arg(room - fixed)));
+    QVERIFY2((titleNeed + contextNeed <= room) == fits,
+             qPrintable(QStringLiteral("%1 and %2 in %3").arg(titleNeed).arg(contextNeed).arg(room)));
+    const qreal titleWidth = harness.dialog->property("titleWidth").toReal();
+    if (fits) QVERIFY(titleNeed > fixed ? titleWidth > fixed : titleWidth < fixed);
+    if (!fits) QCOMPARE(titleWidth, room - contextNeed);
+    // At 24 pt, contexts wider than their share of the fixed split.
+    if (!fits && pointSize > 0) QVERIFY(contextNeed > room - fixed);
+    const qreal left = sceneRect(harness.palette()).left();
+    const qreal contextX = left + 1 + harness.dialog->property("contextX").toReal();
+    int results = 0;
+    for (int i = 0; i < harness.model.rowCount(); ++i) {
+        if (harness.model.rowDataAt(i).value(QStringLiteral("kind")) != QStringLiteral("item")) continue;
+        QQuickItem *row = harness.row(i);
+        if (row == nullptr || !row->isVisible()) continue;
+        ++results;
+        const QString label = harness.model.rowDataAt(i).value(QStringLiteral("label")).toString();
+        const auto runs = visibleNamed(row, QStringLiteral("globalSearchResultTitle"));
+        if (fits || !label.startsWith(title)) {
+            QVERIFY2(std::all_of(runs.cbegin(), runs.cend(), drawnWhole), qPrintable(label + QStringLiteral(": title cut")));
+        } else {
+            QVERIFY2(!std::all_of(runs.cbegin(), runs.cend(), drawnWhole), qPrintable(label + QStringLiteral(": title whole")));
+        }
+        const auto context = contextTexts(row);
+        QVERIFY(!context.isEmpty());
+        for (QQuickItem *text : context) {
+            QVERIFY2(drawnWhole(text), qPrintable(label + QStringLiteral(": context cut")));
+        }
+        QCOMPARE(contextBoxOf(row).left(), contextX);
+    }
+    QVERIFY(results >= 7);
+
+    // Typing keeps the axis until the new query's rows come.
+    harness.field()->setProperty("text", QStringLiteral("meridian s"));
+    harness.drawFrame();
+    QCOMPARE(harness.dialog->property("titleWidth").toReal(), titleWidth);
+    harness.model.presentSearchRows(meridianRows(harness.coverUrl), {1, 2, 4}, true);
+    harness.drawFrame();
+    QCOMPARE(harness.dialog->property("titleWidth").toReal(), meridianTitleWidth);
+}
+
+// The split follows the results the palette shows whole before it
+// scrolls: a long context out of sight, even on the first row under the
+// last one shown, as a file name a search matched, left the rows in view,
+// which fit the fixed split, beside a moved axis.
+void SearchPaletteTest::columnsFollowOnlyTheRowsInView() {
+    Harness harness;
+    QString errorText;
+    QVERIFY2(harness.load(kBreezeDark, &errorText), qPrintable(errorText));
+    QVERIFY(harness.open());
+    const QString longAlbum = QStringLiteral("An Album Whose Name Runs On Well Past the Room Its Column Has");
+    // meridianRows and 16 more tracks, the one with the long context at
+    // `rank` among them (by score).
+    const auto rowsWithLongContextAt = [&](int rank) {
+        auto rows = meridianRows(harness.coverUrl);
+        const Row last = rows.last();
+        for (int i = 0; i < 16; ++i) {
+            Row track = last;
+            track.label = QStringLiteral("Meridian Study %1").arg(i + 1);
+            track.trackPath = QStringLiteral("/fixture/study%1.flac").arg(i + 1);
+            track.score = 5.0f + float(i);
+            if (i == rank) track.album = longAlbum;
+            rows << track;
+        }
+        return rows;
+    };
+    const auto search = [&](int rank) {
+        const auto rows = rowsWithLongContextAt(rank);
+        harness.search(QStringLiteral("meridian"), rows, {1, 2, int(rows.size()) - 3});
+        for (int i = 0; i < harness.model.rowCount(); ++i) {
+            if (harness.model.rowDataAt(i).value(QStringLiteral("album")).toString() == longAlbum) return i;
+        }
+        return -1;
+    };
+    search(15);
+    QTRY_VERIFY(harness.view()->isVisible());
+    const qreal fixed = harness.dialog->property("fixedTitleWidth").toReal();
+    // The rows shown whole, by the default font's heights.
+    const int shown = wholeRowsIn(harness.model, harness.dialog->property("bodyRoom").toReal()).first;
+    QVERIFY(shown < harness.model.rowCount());
+    // The long context on the first row under the last one shown.
+    int rank = 0;
+    while (rank < 16 && search(rank) < shown) ++rank;
+    QCOMPARE(search(rank), shown);
+    QCOMPARE(harness.dialog->property("titleWidth").toReal(), fixed);
+
+    // On the last row shown, it moves the axis, though no nearer the short
+    // titles than the title's floor, half its share: one long context
+    // packed every title against its own.
+    QCOMPARE(search(rank - 1), shown - 1);
+    QVERIFY(harness.dialog->property("titleNeed").toReal() < fixed / 2);
+    QVERIFY(harness.dialog->property("contextNeed").toReal() > harness.dialog->property("columnRoom").toReal() - fixed / 2);
+    QCOMPARE(harness.dialog->property("titleWidth").toReal(), fixed / 2);
+}
+
+// At 24 pt the footer of a result's keys takes two lines, and "Esc Close"
+// one while no result is selected, as while typing: the rows measured for
+// the split stay those over the taller footer, so a long context on the
+// row the shorter footer brings into view leaves the axis where it was.
+void SearchPaletteTest::columnsHoldWhileTheFooterShrinks() {
+    const QFont applicationFont = QGuiApplication::font();
+    const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
+    QFont large = applicationFont;
+    large.setPointSizeF(24);
+    QGuiApplication::setFont(large);
+    Harness harness;
+    QString errorText;
+    QVERIFY2(harness.load(kBreezeDark, &errorText), qPrintable(errorText));
+    QVERIFY(harness.open());
+    QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
+    const QString longAlbum = QStringLiteral("An Album Whose Name Runs On Well Past the Room Its Column Has");
+    // meridianRows and 12 more tracks, the one with the long context at
+    // `rank` among them (by score); where it lands.
+    const auto search = [&](int rank) {
+        auto rows = meridianRows(harness.coverUrl);
+        const Row last = rows.last();
+        for (int i = 0; i < 12; ++i) {
+            Row track = last;
+            track.label = QStringLiteral("Meridian Study %1").arg(i + 1);
+            track.trackPath = QStringLiteral("/fixture/study%1.flac").arg(i + 1);
+            track.score = 5.0f + float(i);
+            if (i == rank) track.album = longAlbum;
+            rows << track;
+        }
+        harness.search(QStringLiteral("meridian"), rows, {1, 2, int(rows.size()) - 3});
+        for (int i = 0; i < harness.model.rowCount(); ++i) {
+            if (harness.model.rowDataAt(i).value(QStringLiteral("album")).toString() == longAlbum) return i;
+        }
+        return -1;
+    };
+    const auto rowHeight = [&](int i) {
+        QVariant height;
+        QMetaObject::invokeMethod(harness.dialog, "rowHeightAt", Q_RETURN_ARG(QVariant, height),
+                                  Q_ARG(QVariant, harness.model.rowDataAt(i).value(QStringLiteral("kind"))), Q_ARG(QVariant, i));
+        return height.toReal();
+    };
+    search(11);
+    QTRY_VERIFY(harness.view()->isVisible());
+    QTRY_VERIFY(harness.selection() >= 0);
+    const qreal resultFooter = footer->height();
+    harness.controller->setProperty("selectedDisplayIndex", -1);
+    harness.drawFrame();
+    const qreal shrink = resultFooter - footer->height();
+    QVERIFY(shrink >= 2);
+
+    // A window as tall as leaves the next row 1 px short of the room
+    // over the result's footer, which the shorter footer gives it.
+    const qreal room = harness.dialog->property("bodyRoom").toReal() - shrink;
+    qreal used = 0;
+    int next = 0;
+    while (used + rowHeight(next) <= room) used += rowHeight(next++);
+    harness.window->setHeight(harness.window->height() + qRound(used + rowHeight(next) - 1 - room));
+    harness.drawFrame();
+    // The long context on that row.
+    int rank = 0;
+    while (rank < 12 && search(rank) < next) ++rank;
+    QCOMPARE(search(rank), next);
+    QTRY_VERIFY(harness.selection() >= 0);
+    QCOMPARE(footer->height(), resultFooter);
+    QCOMPARE(harness.dialog->property("bodyRoom").toReal(), used + rowHeight(next) - 1);
+    const qreal titleWidth = harness.dialog->property("titleWidth").toReal();
+    harness.controller->setProperty("selectedDisplayIndex", -1);
+    harness.drawFrame();
+    QVERIFY(harness.dialog->property("bodyRoom").toReal() >= used + rowHeight(next));
+    QCOMPARE(harness.dialog->property("titleWidth").toReal(), titleWidth);
 }
 
 void SearchPaletteTest::headingsStartTheirSections_data() {
