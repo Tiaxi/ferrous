@@ -44,6 +44,7 @@
 #include <qqml.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -141,6 +142,14 @@ public:
             incubateFor(10);
         }
         return incubatingObjectCount() == 0;
+    }
+
+    // Builds by the smallest step, as a machine too busy to give the
+    // engine its share of a frame does: a row the view has begun to make
+    // is then in its content, but not yet laid out.
+    void step() {
+        std::atomic<bool> more{false};
+        incubateWhile(&more);
     }
 
 private:
@@ -597,6 +606,23 @@ QQuickItem *tagEditorRowOf(QQuickItem *item) {
         item = item->parentItem();
     }
     return item;
+}
+
+// The rows Edit Tags' table holds, `table` a ListView: those it has made
+// and laid out. A row it makes past the visible ones, in the background,
+// is in its content from its start, at the top and not laid out, until it
+// is done, and only drawn then (it was checked as a row, with a 0×0 tint
+// over the first one: #1017).
+QList<QQuickItem *> tagEditorRowsOf(QQuickItem *table) {
+    QList<QQuickItem *> rows;
+    for (int index = 0; index < table->property("count").toInt(); ++index) {
+        QQuickItem *row = nullptr;
+        if (QMetaObject::invokeMethod(table, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index))
+            && row != nullptr) {
+            rows << row;
+        }
+    }
+    return rows;
 }
 
 // The cells of an Edit Tags row.
@@ -11160,7 +11186,8 @@ void UiDialogsTest::editTagsRowsEndAtTheDownBarAsTheTableScrolls_data() {
 // the tint ran on under the bar, and the ring's right side, inset from the
 // lane at the rows' far end, was out of view. The seam after the pinned
 // columns passes between the ring's sides, not over them (it notched the
-// ring's top and bottom).
+// ring's top and bottom). Only the rows the table has laid out are
+// checked, while it makes the next ones in the background (#1017).
 void UiDialogsTest::editTagsRowsEndAtTheDownBarAsTheTableScrolls() {
     QFETCH(qreal, pointSize);
     QFETCH(int, width);
@@ -11191,19 +11218,23 @@ void UiDialogsTest::editTagsRowsEndAtTheDownBarAsTheTableScrolls() {
     const bool pins = dialog->property("pinsColumns").toBool();
     QCOMPARE(pins, width == 1600 || pointSize < 12);
     const QColor ring = paletteOf(main.window)->property("focusRing").value<QColor>();
-    const auto rowAt = [&](int index) -> QQuickItem * {
-        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
-            if (row->isVisible() && row->property("index").toInt() == index) {
-                return row;
-            }
-        }
-        return nullptr;
-    };
     const qreal end = table->property("contentWidth").toReal() - table->width();
+    // A row the table begins in the background is held half made while
+    // the rows are checked, as a busy machine leaves it.
+    HeldIncubation incubation(main.engine);
+    bool sawHalfMadeRow = false;
     for (const qreal scrolled : {0.0, std::round(end / 2), end}) {
         const QString at = QStringLiteral("scrolled %1 of %2 px").arg(scrolled).arg(end);
         table->setProperty("contentX", scrolled);
         QTRY_VERIFY(!layoutPendingUnder(table));
+        // Scrolled past the new titles at 24 pt, the rows are one line
+        // tall, and the table makes more of them than it had.
+        if (pointSize > 12 && scrolled == end) {
+            QTRY_VERIFY(incubation.incubatingObjectCount() > 0);
+        }
+        if (incubation.incubatingObjectCount() > 0) {
+            incubation.step();
+        }
         const QRectF view = sceneRect(table);
         // Scrolled past the new titles, the rows are one line tall and may
         // all fit: then there is no lane, and the states end at the view's
@@ -11217,8 +11248,15 @@ void UiDialogsTest::editTagsRowsEndAtTheDownBarAsTheTableScrolls() {
         const auto pixel = [&](qreal x, qreal y) {
             return QColor(shown.pixel(QPoint(int(std::floor(x * scale)), int(std::floor(y * scale)))));
         };
-        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
-            if (!row->isVisible() || sceneRect(row).bottom() <= view.top() || sceneRect(row).top() >= view.bottom()) {
+        const auto inView = [&](QQuickItem *row) {
+            return row->isVisible() && sceneRect(row).bottom() > view.top() && sceneRect(row).top() < view.bottom();
+        };
+        const QList<QQuickItem *> rows = tagEditorRowsOf(table);
+        sawHalfMadeRow = sawHalfMadeRow
+            || std::ranges::any_of(itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow")),
+                                   [&](QQuickItem *row) { return !rows.contains(row) && inView(row); });
+        for (QQuickItem *row : rows) {
+            if (!inView(row)) {
                 continue;
             }
             const QString where = at + QStringLiteral(", row %1").arg(row->property("index").toInt());
@@ -11241,8 +11279,8 @@ void UiDialogsTest::editTagsRowsEndAtTheDownBarAsTheTableScrolls() {
         }
         // The current row's ring: closed at its right side, short of the
         // lane, and whole across the seam.
-        QQuickItem *first = rowAt(0);
-        QVERIFY(first != nullptr && first->property("current").toBool());
+        QQuickItem *first = rows.isEmpty() ? nullptr : rows.first();
+        QVERIFY(first != nullptr && first->property("index").toInt() == 0 && first->property("current").toBool());
         const QRectF row = sceneRect(first);
         if (row.top() < view.top() + dialog->property("tableRowHeight").toReal() - 0.5) {
             continue;
@@ -11270,6 +11308,10 @@ void UiDialogsTest::editTagsRowsEndAtTheDownBarAsTheTableScrolls() {
             QVERIFY2(channelDistance(pixel(seamX, row.center().y()), ring) > 2, qPrintable(at));
         }
     }
+    // At 24 pt, a row was half made in the view's bounds as the rows were
+    // checked, where it was taken for one.
+    QVERIFY(sawHalfMadeRow || pointSize < 12);
+    QVERIFY(incubation.finish());
     QVERIFY(closeTagEditor(main));
 }
 
