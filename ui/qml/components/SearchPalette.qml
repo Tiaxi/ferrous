@@ -520,24 +520,23 @@ Dialog {
                 onTextChanged: root.queryEdited()
                 Keys.onPressed: function(event) { root.fieldKeyPressed(event) }
             }
-            // Where the palette searches, on the query's baseline, beside
-            // the help button, with the clear button's place before it: it
-            // stays put as typing starts and stops, and an empty field
-            // leaves no gap between the two (the clear button's place
-            // between them was a 40 px hole). Semibold, as the palette's
-            // headings, so it reads as a label of its own rather than the
-            // end of the placeholder in the same grey.
+            // Where the palette searches, on the query's baseline, 8 px
+            // before the help button it pairs with, with the clear button's
+            // place before it: it stays put as typing starts and stops, and
+            // an empty field leaves no gap between the two (the clear
+            // button's place between them was a 40 px hole). Regular, in
+            // the small secondary text, as a label rather than a control:
+            // semibold, it read as a button or a scope to dismiss.
             Text {
                 id: scopeLabel
                 objectName: root.namePrefix + "Scope"
                 visible: text.length > 0
-                x: Math.round(helpButton.x - root.uiPalette.scaledSize(4) - width)
+                x: Math.round(helpButton.x - root.uiPalette.scaledSize(8) - width)
                 y: Math.round(field.y + field.baselineOffset - baselineOffset)
                 textFormat: Text.PlainText
                 text: root.scopeText
                 font.family: root.uiPalette.baseFont.family
                 font.pointSize: root.uiPalette.smallPointSize
-                font.weight: Font.DemiBold
                 color: root.uiPalette.textSecondary
                 // The field's accessible name says what it searches.
                 Accessible.ignored: true
@@ -545,8 +544,10 @@ Dialog {
             ToolButton {
                 id: clearButton
                 objectName: root.namePrefix + "ClearButton"
-                // After the query it clears, before the scope.
-                x: (scopeLabel.visible ? scopeLabel.x - root.uiPalette.scaledSize(6) : helpButton.x) - width
+                // After the query it clears, and 12 px clear of the scope
+                // and its help, so it goes with the query (6 px from the
+                // scope, the three ran together).
+                x: (scopeLabel.visible ? scopeLabel.x - root.uiPalette.scaledSize(12) : helpButton.x) - width
                 y: Math.round((parent.height - height) / 2)
                 width: root.fieldButtonSize
                 height: root.fieldButtonSize

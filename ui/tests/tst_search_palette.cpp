@@ -3562,13 +3562,13 @@ void SearchPaletteTest::glyphsTargetsAndThumbnailsFollowTheFont() {
         QVERIFY(button >= glyph + 8);
     }
     QCOMPARE(frame.right() - sceneRect(help).right(), 8.0);
-    // The scope between them, 6 px after clear and 4 px before help,
+    // The scope between them, 12 px after clear and 8 px before help,
     // scaled.
     QQuickItem *scope = harness.item(QStringLiteral("globalSearchScope"));
     QVERIFY(scope != nullptr);
     const auto scaledGap = [scale](qreal size) { return std::max(size, std::round(size * scale)); };
-    QCOMPARE(sceneRect(scope).left() - sceneRect(clear).right(), scaledGap(6));
-    QVERIFY2(std::abs(sceneRect(help).left() - sceneRect(scope).right() - scaledGap(4)) < 1.0,
+    QCOMPARE(sceneRect(scope).left() - sceneRect(clear).right(), scaledGap(12));
+    QVERIFY2(std::abs(sceneRect(help).left() - sceneRect(scope).right() - scaledGap(8)) < 1.0,
              qPrintable(QString::number(sceneRect(help).left() - sceneRect(scope).right())));
 
     int thumbnails = 0;
@@ -4300,16 +4300,18 @@ void SearchPaletteTest::scopeNamesTheLibraryBesideTheQuery() {
     QCOMPARE(scope->property("text").toString(), QStringLiteral("Library"));
     QCOMPARE(colorOf(scope).name(), harness.token("textSecondary").name());
     QCOMPARE(scope->property("font").value<QFont>().pointSizeF(), harness.tokens->property("smallPointSize").toReal());
-    QCOMPARE(scope->property("font").value<QFont>().weight(), QFont::DemiBold);
+    // Regular, a label rather than a control: semibold, it read as a
+    // button or a scope to dismiss.
+    QCOMPARE(scope->property("font").value<QFont>().weight(), QFont::Normal);
     QVERIFY2(contrastRatio(colorOf(scope), harness.token("view")) >= 4.5,
              qPrintable(describeContrast(QStringLiteral("scope"), colorOf(scope), harness.token("view"))));
     const QRectF scopeRect = sceneRect(scope);
     const QRectF fieldRect = sceneRect(harness.field());
     QVERIFY(fieldRect.right() <= scopeRect.left() - 12);
     QQuickItem *help = harness.item(QStringLiteral("globalSearchHelpButton"));
-    // 4 px before the help button, whose glyph has 6 px of the button's
-    // room around it.
-    QVERIFY(std::abs(sceneRect(help).left() - scopeRect.right() - 4.0) < 1.0);
+    // 8 px before the help button, whose glyph has 6 px of the button's
+    // room around it: the scope and its help read as a pair.
+    QVERIFY(std::abs(sceneRect(help).left() - scopeRect.right() - 8.0) < 1.0);
     harness.search(QStringLiteral("zzzz"), {});
     QTRY_VERIFY(harness.item(QStringLiteral("globalSearchNoResultsTitle"))->isVisible());
     QQuickItem *clear = harness.item(QStringLiteral("globalSearchClearButton"));
@@ -4318,7 +4320,9 @@ void SearchPaletteTest::scopeNamesTheLibraryBesideTheQuery() {
     QCOMPARE(sceneRect(scope), scopeRect);
     QCOMPARE(sceneRect(harness.field()), fieldRect);
     QVERIFY(fieldRect.right() <= sceneRect(clear).left());
-    QCOMPARE(scopeRect.left() - sceneRect(clear).right(), 6.0);
+    // The clear button goes with the query, 12 px clear of the scope (6 px,
+    // the three ran together).
+    QCOMPARE(scopeRect.left() - sceneRect(clear).right(), 12.0);
 }
 
 // The focused query shows where typing goes by its caret alone, as the

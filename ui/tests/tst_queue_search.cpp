@@ -1242,8 +1242,8 @@ void QueueSearchTest::headingNamesTheMarksOverTheResults() {
     QTRY_VERIFY(harness.item(QStringLiteral("queueSearchResultsHeading")) == nullptr);
 }
 
-// "Queue" beside the help button, in the small secondary text, semibold, on
-// the query's baseline, says where the palette searches once the
+// "Queue" 8 px before the help button, in the small secondary text, regular,
+// on the query's baseline, says where the palette searches once the
 // placeholder is gone. It and the field's end keep their places as the
 // clear button comes, between the query and the scope, and the empty field
 // leaves no hole between the scope and the help button.
@@ -1259,8 +1259,8 @@ void QueueSearchTest::scopeStandsBesideTheQuery() {
     QObject *tokens = harness.dialog->property("uiPalette").value<QObject *>();
     QCOMPARE(scope->property("color").value<QColor>().name(), tokens->property("textSecondary").value<QColor>().name());
     QCOMPARE(scope->property("font").value<QFont>().pointSizeF(), tokens->property("smallPointSize").toReal());
-    QCOMPARE(scope->property("font").value<QFont>().weight(), QFont::DemiBold);
-    QVERIFY(std::abs(sceneRect(harness.item(QStringLiteral("queueSearchHelpButton"))).left() - sceneRect(scope).right() - 4.0)
+    QCOMPARE(scope->property("font").value<QFont>().weight(), QFont::Normal);
+    QVERIFY(std::abs(sceneRect(harness.item(QStringLiteral("queueSearchHelpButton"))).left() - sceneRect(scope).right() - 8.0)
             < 1.0);
     QVERIFY(std::abs(sceneRect(scope).top() + scope->baselineOffset()
                      - (sceneRect(harness.field()).top() + harness.field()->baselineOffset())) < 1.0);
@@ -1276,7 +1276,7 @@ void QueueSearchTest::scopeStandsBesideTheQuery() {
     QCOMPARE(sceneRect(scope), scopeRect);
     QCOMPARE(sceneRect(harness.field()), fieldRect);
     QVERIFY(fieldRect.right() <= sceneRect(clear).left());
-    QVERIFY(sceneRect(clear).right() <= scopeRect.left());
+    QCOMPARE(scopeRect.left() - sceneRect(clear).right(), 12.0);
 }
 
 // In a short window the palette rises as far as the field, its heading,
