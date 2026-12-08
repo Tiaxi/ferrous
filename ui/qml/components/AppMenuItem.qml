@@ -70,10 +70,32 @@ MenuItem {
     icon.width: root.glyphSize
     icon.height: root.glyphSize
     // The gap between the glyphs' column and the words, which grows with
-    // the glyph as the words do: the row's spacing up to 20 px glyphs,
-    // and a quarter of the glyph above, 8 px at 32 px. At the row's
-    // spacing a large glyph crowded its words.
-    readonly property real glyphGap: Math.max(row.spacing, Math.round(root.icon.width / 4))
+    // the words: the row's spacing up to 22 px glyphs (about 12 pt), and
+    // a quarter of a line of the menu's font above, 11 px at 24 pt. At the
+    // row's spacing a large glyph crowded its words, and at a quarter of
+    // the glyph, which stops growing at 32 px, it still read pinched there.
+    readonly property real glyphGap: Math.max(row.spacing, Math.round(lineMetrics.height / 4))
+    // The least gap between the words and the shortcut, or a context
+    // menu's key, on a menu's widest row: two lines of the menu's font,
+    // about 38 px at 10 pt and 88 px at 24 pt, so it reads at every size as
+    // it does at the default font. The style's item is as wide as its
+    // content and a submenu arrow's slot, which every item keeps and whose
+    // room goes to the words, so the gap was the row's spacing and that
+    // slot, 37 px at every font: clear at 10 pt, tight beside 24 pt words
+    // ("Seek Backward Shift+Left").
+    readonly property real shortcutGap: 2 * Math.round(lineMetrics.height)
+    // What the shortcut adds before it to reach that gap: the row's
+    // spacing and the arrow's slot are there already.
+    readonly property real shortcutMargin: Math.max(0, root.shortcutGap - row.spacing
+        - (root.arrow !== null ? root.arrow.implicitWidth : 0))
+
+    // A line of the menu's font, which its items' words are set in: a
+    // heading's smaller words keep the other items' gaps, so its words
+    // line up with theirs.
+    FontMetrics {
+        id: lineMetrics
+        font: root.menu !== null ? root.menu.font : root.font
+    }
 
     // `mnemonicLabel`, the words with "&" before the mnemonic and "&&" for
     // an ampersand, as styled text: every character escaped, and the
@@ -187,9 +209,12 @@ MenuItem {
         Label {
             objectName: "appMenuItemShortcut"
             Layout.alignment: Qt.AlignVCenter
-            visible: root.shownShortcut !== undefined
+            Layout.leftMargin: root.shortcutMargin
+            // Only with a shortcut to show: an action without one, such as
+            // a ShortcutAction with no binding, keeps no room for it.
+            visible: text.length > 0
             textFormat: Text.PlainText
-            text: visible ? itemShortcut.nativeText : ""
+            text: root.shownShortcut !== undefined ? itemShortcut.nativeText : ""
             font: root.font
             color: label.color
             horizontalAlignment: Text.AlignRight

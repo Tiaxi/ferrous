@@ -21,8 +21,12 @@ AppMenuItem {
     // menu changed it as it opened: the queue's menu first showed as an
     // empty strip.
     readonly property bool hintShown: root.keyHint.length > 0
+    // The hint's room past the row: the hint, and what a shortcut adds
+    // before it to keep its gap from the words (shortcutMargin). The row's
+    // end, a small spacing, and the hint's own inset from the padding, as
+    // much, cancel out.
     readonly property real hintSpace: root.hintShown
-        ? hint.implicitWidth + Kirigami.Units.largeSpacing
+        ? hint.implicitWidth + root.shortcutMargin
         : 0
 
     // The text gives the hint room: it ends where the hint begins.
