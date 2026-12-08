@@ -117,6 +117,9 @@ ApplicationWindow {
     property real positionSeconds: 77
     property string positionText: "01:17"
     property var seeks: []
+    // Whether a seek holds the position at its target as it is sent, as
+    // the app's playback clock does (BridgeClient::seek).
+    property bool seeksHold: false
     // A mute as the playback controller's: the volume put aside, and 0.
     property bool muted: false
     property real mutedVolume: 1.0
@@ -254,7 +257,12 @@ ApplicationWindow {
                     bridge.volume = value
                 }
                 normalizedVolumeValue: function(value) { return value }
-                seekCommitted: function(value) { window.seeks = window.seeks.concat([value]) }
+                seekCommitted: function(value) {
+                    window.seeks = window.seeks.concat([value])
+                    if (window.seeksHold) {
+                        window.positionSeconds = value
+                    }
+                }
             }
 
             Panes.StatusBar {
@@ -569,6 +577,7 @@ private slots:
     void seekHoverLineReadsOverThePlayedPart_data();
     void seekHoverLineReadsOverThePlayedPart();
     void seekHoverLineLeavesThePlayheadWhole();
+    void seekHoverLineEasesPastThePlayhead();
     void seekHoverLineStaysWithTheBoxAfterASeek_data();
     void seekHoverLineStaysWithTheBoxAfterASeek();
     void seekFocusDrawsOneRingAroundTheBar_data();
@@ -2071,7 +2080,8 @@ void TransportStatusTest::seekHoverLineLeavesThePlayheadWhole() {
         QTRY_VERIFY(std::abs(sceneRect(hoverLine).left() - at) < 1e-6);
         const bool clear = at + hoverLine->width() <= amber.left() - clearance + 1e-6
             || at >= amber.right() + clearance - 1e-6;
-        QVERIFY2(hoverLine->isVisible() == clear, qPrintable(QStringLiteral("at %1").arg(x)));
+        // It goes and comes over the band's short duration.
+        QTRY_VERIFY2(hoverLine->isVisible() == clear, qPrintable(QStringLiteral("at %1").arg(x)));
         QVERIFY(tip->property("visible").toBool());
     }
 
@@ -2090,6 +2100,83 @@ void TransportStatusTest::seekHoverLineLeavesThePlayheadWhole() {
     QTRY_VERIFY(hoverLine->isVisible());
     harness.root->setProperty("positionSeconds", 100.0);
     QTRY_VERIFY(!hoverLine->isVisible());
+}
+
+// The hover's line goes as the playhead reaches it and comes back as
+// playback takes the playhead on from under the resting pointer, each over
+// the band's short duration, as its other indicators do (after a click it
+// popped back at full opacity in one frame, some 1.3 s later, with no move
+// of the pointer). Its casing goes and comes with it. With animations off,
+// each is at once. Checked at every frame, on stepped animation time.
+void TransportStatusTest::seekHoverLineEasesPastThePlayhead() {
+    Harness harness;
+    QVERIFY2(harness.load(), qPrintable(harness.error));
+    harness.bridge->setProperty("waveformPeaksPacked", fullScalePeaks());
+    harness.bridge->setProperty("waveformComplete", true);
+    harness.bridge->setProperty("waveformCoverageSeconds", 229.0);
+    harness.root->setProperty("positionSeconds", 100.0);
+    QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));
+    QQuickItem *hoverLine = harness.item(QStringLiteral("seekHoverLine"));
+    QQuickItem *casing = harness.item(QStringLiteral("seekHoverLineCasing"));
+    QQuickItem *line = harness.item(QStringLiteral("seekPlayheadLine"));
+    QObject *tip = harness.root->findChild<QObject *>(QStringLiteral("seekTimeBox"));
+    QVERIFY(seek && hoverLine && casing && line && tip);
+    Kirigami::Platform::Units *units = unitsOf(hoverLine);
+    QVERIFY(units != nullptr);
+    // Long enough for many frames of the fade.
+    units->setShortDuration(600);
+    const int y = qRound(sceneRect(seek).center().y());
+    QTest::mouseMove(harness.window, QPoint(qRound(sceneRect(line).right() + 30), y));
+    QTRY_VERIFY(tip->property("opened").toBool());
+    QTRY_COMPARE(hoverLine->opacity(), 1.0);
+
+    SteppedAnimationDriver animations;
+    // Steps frame by frame until the line is at `target`, counting the
+    // frames it is between, and the most it moved in one.
+    int between = 0;
+    qreal largestStep = 0;
+    QString unlike;
+    const auto easeTo = [&](qreal target) {
+        between = 0;
+        largestStep = 0;
+        qreal last = hoverLine->opacity();
+        return stepUntil(animations, [&] {
+            const qreal now = hoverLine->isVisible() ? hoverLine->opacity() : 0.0;
+            between += now > 0.0 && now < 1.0 ? 1 : 0;
+            largestStep = std::max(largestStep, std::abs(now - last));
+            last = now;
+            if (unlike.isEmpty() && casing->isVisible() && casing->opacity() != hoverLine->opacity()) {
+                unlike = QStringLiteral("casing %1, line %2").arg(casing->opacity()).arg(hoverLine->opacity());
+            }
+            return now == target;
+        });
+    };
+
+    // The pointer onto the playhead: the line goes.
+    QTest::mouseMove(harness.window, sceneRect(line).center().toPoint());
+    QVERIFY(easeTo(0.0));
+    QVERIFY(!hoverLine->isVisible() && !casing->isVisible());
+    QVERIFY2(between >= 3, qPrintable(QString::number(between)));
+    QVERIFY2(largestStep < 0.5, qPrintable(QString::number(largestStep)));
+    QVERIFY(tip->property("visible").toBool());
+
+    // Playback takes the playhead on from under it: the line comes back
+    // over the same frames, the time box over it all along.
+    harness.root->setProperty("positionSeconds", 110.0);
+    QVERIFY(easeTo(1.0));
+    QVERIFY(casing->isVisible());
+    QVERIFY2(between >= 3, qPrintable(QString::number(between)));
+    QVERIFY2(largestStep < 0.5, qPrintable(QString::number(largestStep)));
+    QVERIFY(tip->property("visible").toBool());
+    QVERIFY2(unlike.isEmpty(), qPrintable(unlike));
+
+    // Animations off: each at once.
+    units->setShortDuration(0);
+    harness.root->setProperty("positionSeconds", 100.0);
+    QVERIFY(!hoverLine->isVisible());
+    harness.root->setProperty("positionSeconds", 110.0);
+    QCOMPARE(hoverLine->opacity(), 1.0);
+    QVERIFY(hoverLine->isVisible() && casing->isVisible());
 }
 
 void TransportStatusTest::seekHoverLineStaysWithTheBoxAfterASeek_data() {
@@ -2120,6 +2207,9 @@ void TransportStatusTest::seekHoverLineStaysWithTheBoxAfterASeek() {
     const QRectF bar = sceneRect(seek);
     const QPoint from(qRound(bar.left() + 0.3 * bar.width()), qRound(bar.center().y()));
     const QPoint to = dragged ? from + QPoint(qRound(0.16 * bar.width()), 0) : from;
+    // The playhead stays at the landing as the gesture ends, as in the app,
+    // rather than go back to where playback last was until it reports.
+    harness.root->setProperty("seeksHold", true);
 
     QTest::mouseMove(harness.window, from);
     QTest::mousePress(harness.window, Qt::LeftButton, Qt::NoModifier, from);
@@ -2133,9 +2223,13 @@ void TransportStatusTest::seekHoverLineStaysWithTheBoxAfterASeek() {
     const double landed = seeksOf(harness).first().toDouble();
 
     // In every frame the box shows the hover's time, its line is drawn at
-    // the pointer, unless the playhead is there to mark it.
+    // the pointer, unless the playhead is there to mark it. Once clear of
+    // the playhead it comes in, from the frame after, over the band's short
+    // duration (seekHoverLineEasesPastThePlayhead), and never dims.
     QString disagreed;
     bool boxHidden = false;
+    bool wasClear = false;
+    qreal lastOpacity = 0;
     const auto lineIsTheBoxs = [&]() {
         if (!tip->property("visible").toBool()) {
             boxHidden = true;
@@ -2144,10 +2238,14 @@ void TransportStatusTest::seekHoverLineStaysWithTheBoxAfterASeek() {
         const QRectF head = sceneRect(line);
         const qreal clear = 6.0;
         const bool nearHead = to.x() + 1 > head.left() - clear && to.x() < head.right() + clear;
-        if (!nearHead && !hoverLine->isVisible() && disagreed.isEmpty()) {
-            disagreed = QStringLiteral("no line under the box %1, the playhead %2")
+        const qreal shown = hoverLine->isVisible() ? hoverLine->opacity() : 0.0;
+        if (!nearHead && wasClear && (shown == 0.0 || shown < lastOpacity) && disagreed.isEmpty()) {
+            disagreed = QStringLiteral("a line at %1 after %2 under the box %3, the playhead %4")
+                            .arg(shown).arg(lastOpacity)
                             .arg(describeRect(sceneRect(tipBox)), describeRect(head));
         }
+        wasClear = !nearHead;
+        lastOpacity = shown;
         if (nearHead && hoverLine->isVisible() && disagreed.isEmpty()) {
             disagreed = QStringLiteral("a line at %1 beside the playhead %2")
                             .arg(describeRect(sceneRect(hoverLine)), describeRect(head));

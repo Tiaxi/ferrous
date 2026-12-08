@@ -1550,8 +1550,26 @@ ToolBar {
                 Rectangle {
                     id: seekHoverLine
                     objectName: "seekHoverLine"
-                    opacity: seekTimeBox.showsHover && seekTimeBox.contentItem.visible
-                        && !seekHoverLine.atPlayhead() ? seekTimeBox.opacity : 0
+                    // Whether the hover's time is the box's, so the line
+                    // shows with it.
+                    readonly property bool hovering: seekTimeBox.showsHover && seekTimeBox.contentItem.visible
+                    // How clear of the playhead it is: it goes as the
+                    // playhead reaches it, and comes back as playback takes
+                    // the playhead on, over the band's short duration, as
+                    // its other indicators do (it popped back at full
+                    // opacity in one frame, after a click, with no move of
+                    // the pointer). Without the hover's time, as during a
+                    // gesture, it follows at once: no line fades out beside
+                    // a playhead that lands under the pointer.
+                    property real playheadClearance: seekHoverLine.atPlayhead() ? 0 : 1
+                    Behavior on playheadClearance {
+                        enabled: Kirigami.Units.shortDuration > 0 && seekHoverLine.hovering
+                        NumberAnimation {
+                            duration: Kirigami.Units.shortDuration
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                    opacity: seekHoverLine.hovering ? seekTimeBox.opacity * seekHoverLine.playheadClearance : 0
                     visible: opacity > 0
                     antialiasing: false
                     anchors.top: parent.top
