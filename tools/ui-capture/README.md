@@ -168,7 +168,12 @@ privacy check cannot verify: 3), or `CONTRAST.md` is incomplete (5).
 3. Runs `states.py` with `runner.py` in isolated workers, each at `nice 10` and with its own GStreamer registry and
    shader cache, kept from round to round (`run/gst-registry-w*`, `run/mesa-cache-w*`). They share one queue, the
    longest sessions first (by the work folder's history of their times, `run/session-times.json`); a session that a
-   worker did not finish fails the run.
+   worker did not finish fails the run. The recordings of First Play from idle (`states.QUIET_STRIPS`) are the
+   app's response time, and the round's start-up load stretched them (all workers launching their apps at once).
+   So each one records while no other session starts: every session's start-up, from launching its app to its
+   first frames, holds a lock in the shared queue's folder, and a quiet recording waits until no start-up holds it
+   and keeps new ones from starting until it is done (`runner.QuietGate`; the wait is `quiet_wait` in the session's
+   `timings/` file). The rest of the round runs on beside it.
 4. Writes `MOTION.md`, `CONTRAST.md` and `LAYOUT.md`, measures the chrome's heights (`chrome.py`), then `pack.py`
    builds the sheets, strips and `INDEX.md`.
 

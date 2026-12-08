@@ -7256,6 +7256,10 @@ STRIP_VIEW = {
 STRIP_BOTH_THEMES = {"albumart-info-toggle", "hover-fade-queue-row", "mute-toggle", "seek-drag-box", "queue-now-move", "first-scan", "stop-to-idle", "mode-switch-mixed", "first-play-from-idle", "first-play-no-art", "library-expand", "library-collapse", "track-change-same-album", "track-change-new-album", "art-to-no-art", "no-art-to-art", "scrobble-ring-fill", "spectrogram-zoom",
                      "dialog-open-close", "search-open", "search-close",  # (light: the dims)
                      "play-pause-glyph-2x-pause", "viewer-autohide-fullscreen"}  # light glyphs and overlays
+# Recordings of the app's response time that the round's load must not stretch: First Play from idle, each the first
+# strip of its session, recorded in both themes. Each records while no other session starts (runner.QuietGate), and
+# its dark|light pair states the action to the first changed frame of each (pack.first_change_line).
+QUIET_STRIPS = {"first-play-from-idle", "first-play-no-art"}
 # How a strip is packed: by default 8-12 key frames. window=(a, b): every rendered frame from the one
 # before the action to b ms after it; zoom: integer pixel zoom (nearest neighbour); free: no 700 px
 # minimum for its tiles (tiny crops shown many to a row).
