@@ -428,18 +428,15 @@ struct Harness {
     void search(const QString &query, const QVector<Row> &rows, const QVector<int> &totals = {}, bool canShowMore = true) {
         field()->setProperty("text", query);
         model.presentSearchRows(rows, totals, canShowMore);
-        settleRows();
+        drawFrame();
     }
 
-    // Waits for the model's batched insertion of a first result list.
-    void settleRows() {
-        int unchanged = 0;
-        int count = model.rowCount();
-        while (unchanged < 3) {
-            QTest::qWait(1);
-            unchanged = model.rowCount() == count ? unchanged + 1 : 0;
-            count = model.rowCount();
-        }
+    // Waits for the window to draw a frame, as the rows and the footer
+    // lay themselves out when it is polished.
+    void drawFrame() {
+        QSignalSpy drawn(window, &QQuickWindow::frameSwapped);
+        window->update();
+        QVERIFY(drawn.wait());
     }
 
     // An item drawn in the palette, found in the item tree.
@@ -543,6 +540,7 @@ private slots:
     void scrolledResultsTakeANewRowCountWithoutABindingLoop_data();
     void scrolledResultsTakeANewRowCountWithoutABindingLoop();
     void modelNotifiesItsCountAsRowsChange();
+    void firstResultsReachTheirHeightAtOnce();
     void keyboardSelectsAndActs();
     void mouseSelectsAndActs();
     void menuKeyOpensTheSelectedResultsMenu();
@@ -1842,7 +1840,7 @@ void SearchPaletteTest::moreRowShowsTheWholeSectionAndKeepsTheSelection() {
         rows << extra;
     }
     harness.model.presentSearchRows(rows, {1, 2, 26}, true);
-    harness.settleRows();
+    harness.drawFrame();
     const QVariantMap selected = harness.model.rowDataAt(harness.selection());
     QCOMPARE(selected.value(QStringLiteral("label")).toString(), QStringLiteral("Extra 00"));
     QCOMPARE(harness.model.indexOfResult(QStringLiteral("track"), 4), harness.selection());
@@ -1900,7 +1898,7 @@ void SearchPaletteTest::resultsListEndsOnAWholeRow() {
     harness.search(QStringLiteral("meridian"), rows, {1, 2, 26});
     QTRY_VERIFY(harness.view()->isVisible());
     harness.model.presentSearchRows(rows, {1, 2, 26}, true);
-    harness.settleRows();
+    harness.drawFrame();
     QQuickItem *view = harness.view();
     QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
     QVERIFY(footer != nullptr);
@@ -2093,7 +2091,7 @@ void SearchPaletteTest::scrolledResultsTakeANewRowCountWithoutABindingLoop() {
         harness.model.presentSearchRows(rowsFor(step.artists, step.albums, step.tracks),
                                         {2 * step.artists, 2 * step.albums, 2 * step.tracks}, true);
         harness.bridge->setProperty("globalSearchBusy", false);
-        harness.settleRows();
+        harness.drawFrame();
         QTRY_VERIFY(view->isVisible());
         QTRY_COMPARE(sceneRect(footer).top() - 1, sceneRect(view).bottom());
         QVERIFY(sceneRect(harness.palette()).bottom() <= windowHeight - 32 + 0.5);
@@ -2120,6 +2118,58 @@ void SearchPaletteTest::modelNotifiesItsCountAsRowsChange() {
     model.replaceRows({});
     QCOMPARE(counts, (QList<int>{5, 3, 8, 0}));
     QCOMPARE(model.property("count").toInt(), 0);
+}
+
+// The first results of a query, more rows than fit, reach the palette's
+// height at once: from the field and its footer straight to the fitted
+// height, with no height between. The results model inserted a first list
+// in batches of 10 rows, one per event loop turn, and the palette grew in
+// steps over three frames (183, 509, 631, 667 px down).
+void SearchPaletteTest::firstResultsReachTheirHeightAtOnce() {
+    Harness harness;
+    QString errorText;
+    QVERIFY2(harness.load(kBreezeDark, &errorText), qPrintable(errorText));
+    QVERIFY(harness.open());
+    harness.bridge->setProperty("globalSearchBusy", true);
+    harness.field()->setProperty("text", QStringLiteral("me"));
+    QTRY_COMPARE(harness.hints(), QStringList{QStringLiteral("Esc Close")});
+    const qreal fieldOnly = harness.dialog->property("height").toReal();
+    QCOMPARE(fieldOnly, 1 + 44.0 + 1 + 1 + 28 + 1);
+
+    // The palette's height as each frame is drawn, and as it changes.
+    QList<qreal> drawn;
+    const QMetaObject::Connection onFrame = connect(harness.window, &QQuickWindow::afterAnimating, harness.window,
+                                                    [&] { drawn << harness.dialog->property("height").toReal(); });
+    QQuickItem *palette = harness.palette();
+    QList<qreal> heights;
+    const QMetaObject::Connection onHeight = connect(palette, &QQuickItem::heightChanged, palette,
+                                                     [&] { heights << palette->height(); });
+    auto rows = merRows(harness.coverUrl);
+    for (int i = 0; i < 30; ++i) {
+        Row extra = result(QStringLiteral("track"), QStringLiteral("Mere Extra %1").arg(i, 2, 10, QLatin1Char('0')), 5.0f);
+        extra.trackPath = QStringLiteral("/fixture/mere%1.flac").arg(i);
+        rows << extra;
+    }
+    harness.model.presentSearchRows(rows, {1, 4, 38}, true);
+    harness.bridge->setProperty("globalSearchBusy", false);
+    // Frames go by.
+    for (int frame = 0; frame < 6; ++frame) {
+        harness.window->update();
+        QTest::qWait(20);
+    }
+    disconnect(onFrame);
+    disconnect(onHeight);
+    // As many rows as fit 16 results' height whole; more follow them.
+    const auto [shown, whole] = wholeRowsIn(harness.model, 16 * 32.0);
+    QVERIFY(shown < harness.model.rowCount());
+    const qreal fitted = 1 + 44.0 + 1 + whole + 1 + 28 + 1;
+    QCOMPARE(heights, QList<qreal>{fitted});
+    QVERIFY(!drawn.isEmpty());
+    for (qreal height : drawn) {
+        QVERIFY2(height == fieldOnly || height == fitted,
+                 qPrintable(QStringLiteral("a %1 px palette between %2 and %3").arg(height).arg(fieldOnly).arg(fitted)));
+    }
+    QCOMPARE(drawn.last(), fitted);
 }
 
 // Up and Down move between results (wrapping, skipping headings), Page Up
@@ -2606,7 +2656,7 @@ void SearchPaletteTest::enterWhileSearchingActsOnTheQueryAsTyped() {
         harness.model.presentSearchRows(rows, totals, !totals.isEmpty());
         harness.bridge->setProperty("globalSearchModelRetained", false);
         harness.bridge->setProperty("globalSearchBusy", false);
-        harness.settleRows();
+        harness.drawFrame();
     };
     const auto none = [](const Harness &harness) {
         return harness.strings("played").isEmpty() && harness.strings("queued").isEmpty()
@@ -2790,7 +2840,7 @@ void SearchPaletteTest::typingKeepsTheResultsInPlaceAsTheyAre() {
     // The new query's rows have its runs.
     harness.model.presentSearchRows(meridianRows(harness.coverUrl), {1, 2, 4});
     harness.bridge->setProperty("globalSearchBusy", false);
-    harness.settleRows();
+    harness.drawFrame();
     QCOMPARE(emphasised(), QStringList{QStringLiteral("Mer")});
 }
 
@@ -2852,7 +2902,7 @@ void SearchPaletteTest::reopeningWithKeptTextShowsNoEmptySearch() {
     QTRY_VERIFY(!harness.dialog->property("visible").toBool());
     QCOMPARE(harness.strings("queries").last(), QString());
     harness.model.presentSearchRows({}, {0, 0, 0}, false);
-    harness.settleRows();
+    harness.drawFrame();
     QCOMPARE(harness.model.rowCount(), 0);
     QCOMPARE(harness.field()->property("text").toString(), QStringLiteral("meridian"));
 
@@ -2886,7 +2936,7 @@ void SearchPaletteTest::reopeningWithKeptTextShowsNoEmptySearch() {
 
     harness.model.presentSearchRows(meridianRows(harness.coverUrl), {1, 2, 4}, true);
     harness.bridge->setProperty("globalSearchBusy", false);
-    harness.settleRows();
+    harness.drawFrame();
     QTRY_VERIFY(harness.view()->isVisible());
     QVERIFY(harness.model.rowCount() > 0);
     QVERIFY(!noResultsShown);
@@ -4222,7 +4272,7 @@ void SearchPaletteTest::thumbnailsHaveTheLoadingTintUntilTheirCoversLoad() {
     // A cover that fails: the no-cover tile, and no tint over it.
     harness.model.presentSearchRows(meridianRows(QUrl::fromLocalFile(harness.covers.filePath(QStringLiteral("gone.png"))).toString()),
                                     {1, 2, 4}, true);
-    harness.settleRows();
+    harness.drawFrame();
     for (QQuickItem *thumbnail : thumbnails()) {
         QTRY_COMPARE(thumbnail->property("status").toInt(), 3); // Image.Error
         QCOMPARE(colorOf(thumbnail).alpha(), 0);

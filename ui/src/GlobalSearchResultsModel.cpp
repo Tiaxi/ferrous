@@ -15,9 +15,6 @@ constexpr auto kMoreKind = "more";
 
 GlobalSearchResultsModel::GlobalSearchResultsModel(QObject *parent)
     : QAbstractListModel(parent) {
-    m_batchTimer.setSingleShot(true);
-    m_batchTimer.setInterval(0);
-    connect(&m_batchTimer, &QTimer::timeout, this, &GlobalSearchResultsModel::insertNextBatch);
     connect(this, &QAbstractItemModel::rowsInserted, this, &GlobalSearchResultsModel::countChanged);
     connect(this, &QAbstractItemModel::rowsRemoved, this, &GlobalSearchResultsModel::countChanged);
     connect(this, &QAbstractItemModel::modelReset, this, &GlobalSearchResultsModel::countChanged);
@@ -144,9 +141,6 @@ QHash<int, QByteArray> GlobalSearchResultsModel::roleNames() const {
 }
 
 void GlobalSearchResultsModel::replaceRows(QVector<SearchDisplayRow> rows) {
-    if (!m_pendingBatchRows.isEmpty()) {
-        cancelBatchedInsertion();
-    }
     if (m_rows.isEmpty() && rows.isEmpty()) {
         return;
     }
@@ -254,51 +248,6 @@ void GlobalSearchResultsModel::replaceRows(QVector<SearchDisplayRow> rows) {
         }
         endInsertRows();
     }
-}
-
-void GlobalSearchResultsModel::replaceRowsBatched(QVector<SearchDisplayRow> rows, int batchSize) {
-    cancelBatchedInsertion();
-    // Only batch on cold start (empty model) with enough rows to justify it.
-    // When already populated, replaceRows uses efficient diff-based updates.
-    if (!m_rows.isEmpty() || rows.size() <= batchSize) {
-        replaceRows(std::move(rows));
-        return;
-    }
-    m_pendingBatchRows = std::move(rows);
-    m_batchInsertOffset = 0;
-    m_batchSize = batchSize;
-    insertNextBatch();
-}
-
-void GlobalSearchResultsModel::insertNextBatch() {
-    if (m_batchInsertOffset >= m_pendingBatchRows.size()) {
-        m_pendingBatchRows.clear();
-        m_pendingBatchRows.squeeze();
-        return;
-    }
-    const int start = m_batchInsertOffset;
-    const int end = std::min(start + m_batchSize,
-                             static_cast<int>(m_pendingBatchRows.size()));
-    beginInsertRows(QModelIndex{}, start, end - 1);
-    m_rows.reserve(m_pendingBatchRows.size());
-    for (int i = start; i < end; ++i) {
-        m_rows.push_back(std::move(m_pendingBatchRows[static_cast<qsizetype>(i)]));
-    }
-    endInsertRows();
-    m_batchInsertOffset = end;
-    if (m_batchInsertOffset < m_pendingBatchRows.size()) {
-        m_batchTimer.start();
-    } else {
-        m_pendingBatchRows.clear();
-        m_pendingBatchRows.squeeze();
-    }
-}
-
-void GlobalSearchResultsModel::cancelBatchedInsertion() {
-    m_batchTimer.stop();
-    m_pendingBatchRows.clear();
-    m_pendingBatchRows.squeeze();
-    m_batchInsertOffset = 0;
 }
 
 QVariantMap GlobalSearchResultsModel::rowDataAt(int index) const {
@@ -461,7 +410,7 @@ void GlobalSearchResultsModel::rebuildSearchRows() {
             displayRows.push_back(std::move(more));
         }
     }
-    replaceRowsBatched(std::move(displayRows));
+    replaceRows(std::move(displayRows));
     emit searchRowsChanged();
 }
 
