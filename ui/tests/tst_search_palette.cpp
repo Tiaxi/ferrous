@@ -1699,6 +1699,13 @@ void SearchPaletteTest::escClosesFromTheFirstLineInEveryState() {
     QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
     const qreal keyGap = harness.dialog->property("hintKeyGap").toReal();
     const qreal lineHeight = harness.dialog->property("footerLineHeight").toReal();
+    // 4 px above and below the hints and between their lines at 10 pt,
+    // scaled with the font: at 24 pt the lines sat cramped against the
+    // palette's rounded bottom.
+    const qreal padding = harness.dialog->property("footerPadding").toReal();
+    QCOMPARE(padding, pointSize > 0 ? std::round(4 * pointSize / 10.0) : 4.0);
+    QCOMPARE(lineHeight, std::round(harness.dialog->property("smallMetrics").value<QObject *>()->property("height").toReal())
+                             + padding);
     const qreal axis = sceneRect(harness.palette()).left() + 1 + harness.dialog->property("frameTextX").toReal();
     // Esc's place in the footer: its end and its top, from the footer's.
     std::optional<std::pair<qreal, qreal>> escPlace;
@@ -1715,7 +1722,10 @@ void SearchPaletteTest::escClosesFromTheFirstLineInEveryState() {
         }
         std::sort(tops.begin(), tops.end());
         QVERIFY2(int(tops.size()) == lines, qPrintable(QStringLiteral("%1: %2 lines").arg(state).arg(tops.size())));
-        QCOMPARE(footer->height(), std::max(28.0, lines * lineHeight + 8));
+        QCOMPARE(footer->height(), std::max(28.0, lines * lineHeight + 2 * padding));
+        // A line of the default font's: 28 px, as before the padding
+        // followed the font.
+        if (pointSize == 0.0 && lines == 1) QCOMPARE(footer->height(), 28.0);
         // Esc ends the first line where the rows' text does.
         const QRectF esc = sceneRect(pairs.last());
         QCOMPARE(esc.top(), tops.first());

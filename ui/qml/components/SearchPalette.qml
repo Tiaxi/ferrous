@@ -78,9 +78,16 @@ Dialog {
     readonly property real fieldHeight: Math.max(44, Math.round(root.regularMetrics.height) + 20)
     readonly property real resultHeight: Math.max(32, Math.round(root.regularMetrics.height) + 12)
     // The footer's line of key hints, and the footer: 28 px, or as many
-    // lines as the hints wrap to and 4 px above and below them.
-    readonly property real footerLineHeight: Math.round(root.smallMetrics.height) + 4
-    readonly property real footerHeight: Math.max(28, root.footerLayout.lines * root.footerLineHeight + 8)
+    // lines as the hints wrap to, 4 px apart and 4 px from the footer's
+    // edges at 10 pt. The gaps grow with the font, as the text does:
+    // fixed, the lines sat cramped against the palette's rounded bottom at
+    // 24 pt.
+    readonly property int footerPadding: root.uiPalette.scaledSize(4)
+    readonly property real footerLineHeight: Math.round(root.smallMetrics.height) + root.footerPadding
+    readonly property real footerHeight: root.footerHeightForLines(root.footerLayout.lines)
+    function footerHeightForLines(lines) {
+        return Math.max(28, lines * root.footerLineHeight + 2 * root.footerPadding)
+    }
     // A group's heading over its results, as "Tracks": a line of the small
     // text, set on the heading's bottom 4 px over the first result.
     readonly property real headingHeight: Math.max(28, Math.round(root.smallMetrics.height) + 8)
@@ -610,7 +617,7 @@ Dialog {
         return { gap: gap, lines: line + 1, places: places }
     }
     function footerHeightFor(hints) {
-        return Math.max(28, root.layOutHints(hints).lines * root.footerLineHeight + 8)
+        return root.footerHeightForLines(root.layOutHints(hints).lines)
     }
     readonly property var footerLayout: root.layOutHints(root.keyHints)
     readonly property bool footerOneLine: root.footerLayout.lines <= 1
