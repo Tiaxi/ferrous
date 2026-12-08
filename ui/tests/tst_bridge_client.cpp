@@ -507,9 +507,7 @@ private slots:
     void searchModelDelegateTypeValuesCorrect();
     void clearSearchQueryRetainsModelRows();
     void newSearchResultsClearRetainedFlag();
-    void searchModelBatchedInsertionFromEmpty();
-    void searchModelBatchedInsertionSmallSetSkipsBatching();
-    void searchModelReplaceRowsCancelsBatchInProgress();
+    void searchModelInsertsAFirstResultListAtOnce();
     void searchRetainAndReuseIntegration();
     void coverImageProviderLoadsValidImage();
     void coverImageProviderRespectsRequestedSize();
@@ -12935,8 +12933,7 @@ void BridgeClientTest::searchResultsRankFilterAndHighlight() {
     const auto kindAndType = [&model](int index) {
         return model.rowDataAt(index).value("kind").toString() + QLatin1Char(':') + model.rowDataAt(index).value("rowType").toString();
     };
-    // A first list arrives in batches.
-    QTRY_COMPARE(model.rowCount(), 13); // Three headings, no repeated results.
+    QCOMPARE(model.rowCount(), 13); // Three headings, no repeated results.
     QCOMPARE(kindAndType(0), QStringLiteral("section:album"));
     QCOMPARE(kindAndType(1), QStringLiteral("item:album"));
     QCOMPARE(kindAndType(2), QStringLiteral("item:album"));
@@ -13245,7 +13242,10 @@ void BridgeClientTest::newSearchResultsClearRetainedFlag() {
     QVERIFY(!client.m_globalSearchModelRetained); // Flag cleared
 }
 
-void BridgeClientTest::searchModelBatchedInsertionFromEmpty() {
+// A first result list arrives in one insertion, so the search palette,
+// whose height follows the count, reaches its height in one frame: in
+// batches of 10 rows, one per event loop turn, it grew in steps.
+void BridgeClientTest::searchModelInsertsAFirstResultListAtOnce() {
     GlobalSearchResultsModel model;
     QVector<GlobalSearchResultsModel::SearchDisplayRow> rows;
     for (int i = 0; i < 30; ++i) {
@@ -13257,68 +13257,25 @@ void BridgeClientTest::searchModelBatchedInsertionFromEmpty() {
     }
 
     QSignalSpy insertSpy(&model, SIGNAL(rowsInserted(QModelIndex,int,int)));
-    model.replaceRowsBatched(rows, 10);
+    QSignalSpy countSpy(&model, SIGNAL(countChanged()));
+    QSignalSpy shownSpy(&model, SIGNAL(searchRowsChanged()));
+    model.presentSearchRows(rows, {0, 0, 30});
 
-    QCOMPARE(model.rowCount(), 10);   // First batch immediate
+    // The heading and the 30 tracks.
+    QCOMPARE(model.rowCount(), 31);
     QCOMPARE(insertSpy.count(), 1);
-
+    QCOMPARE(countSpy.count(), 1);
+    QCOMPARE(shownSpy.count(), 1);
     QCoreApplication::processEvents();
-    QCOMPARE(model.rowCount(), 20);   // Second batch after event loop
-    QCOMPARE(insertSpy.count(), 2);
-
-    QCoreApplication::processEvents();
-    QCOMPARE(model.rowCount(), 30);   // Third batch
-    QCOMPARE(insertSpy.count(), 3);
-}
-
-void BridgeClientTest::searchModelBatchedInsertionSmallSetSkipsBatching() {
-    GlobalSearchResultsModel model;
-    QVector<GlobalSearchResultsModel::SearchDisplayRow> rows;
-    for (int i = 0; i < 8; ++i) {
-        GlobalSearchResultsModel::SearchDisplayRow row;
-        row.kind = QStringLiteral("item");
-        row.rowType = QStringLiteral("track");
-        rows.push_back(row);
-    }
-
-    QSignalSpy insertSpy(&model, SIGNAL(rowsInserted(QModelIndex,int,int)));
-    model.replaceRowsBatched(rows, 10);
-
-    QCOMPARE(model.rowCount(), 8);    // All at once, no batching
+    QCOMPARE(model.rowCount(), 31);
     QCOMPARE(insertSpy.count(), 1);
-}
-
-void BridgeClientTest::searchModelReplaceRowsCancelsBatchInProgress() {
-    GlobalSearchResultsModel model;
-    QVector<GlobalSearchResultsModel::SearchDisplayRow> rows;
-    for (int i = 0; i < 30; ++i) {
-        GlobalSearchResultsModel::SearchDisplayRow row;
-        row.kind = QStringLiteral("item");
-        row.rowType = QStringLiteral("track");
-        rows.push_back(row);
-    }
-    model.replaceRowsBatched(rows, 10);
-    QCOMPARE(model.rowCount(), 10); // First batch
-
-    // Now replace with new data mid-batch
-    QVector<GlobalSearchResultsModel::SearchDisplayRow> newRows;
-    GlobalSearchResultsModel::SearchDisplayRow newRow;
-    newRow.kind = QStringLiteral("item");
-    newRow.rowType = QStringLiteral("artist");
-    newRow.label = QStringLiteral("New Artist");
-    newRows.push_back(newRow);
-
-    model.replaceRows(newRows);
-    QCOMPARE(model.rowCount(), 1); // Batch cancelled, new data applied
-
-    QCoreApplication::processEvents(); // No stale batch fires
-    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(countSpy.count(), 1);
 }
 
 void BridgeClientTest::searchRetainAndReuseIntegration() {
     GlobalSearchResultsModel model;
 
-    // Phase 1: Cold start — batched insertion
+    // Phase 1: Cold start — all rows at once
     QVector<GlobalSearchResultsModel::SearchDisplayRow> initialRows;
     for (int i = 0; i < 30; ++i) {
         GlobalSearchResultsModel::SearchDisplayRow row;
@@ -13327,9 +13284,8 @@ void BridgeClientTest::searchRetainAndReuseIntegration() {
         row.label = QStringLiteral("Track %1").arg(i);
         initialRows.push_back(row);
     }
-    model.replaceRowsBatched(initialRows, 10);
-    QCOMPARE(model.rowCount(), 10); // First batch
-    QTRY_COMPARE(model.rowCount(), 30); // Drain remaining batches
+    model.replaceRows(initialRows);
+    QCOMPARE(model.rowCount(), 30);
 
     // Phase 2: Simulate clear — model stays populated, no replaceRows({})
     // (In real code, BridgeClient sets m_globalSearchModelRetained instead)
@@ -13344,11 +13300,11 @@ void BridgeClientTest::searchRetainAndReuseIntegration() {
         row.label = QStringLiteral("Artist %1").arg(i);
         newRows.push_back(row);
     }
-    // Model is non-empty → replaceRowsBatched falls through to replaceRows,
-    // which updates the 20 rows both lists have and removes the other 10.
-    model.replaceRowsBatched(newRows, 10);
+    // Model is non-empty → replaceRows updates the 20 rows both lists have
+    // and removes the other 10.
+    model.replaceRows(newRows);
 
-    QCOMPARE(model.rowCount(), 20); // Immediate update, no batching
+    QCOMPARE(model.rowCount(), 20); // Immediate update
     // Verify data is from the new set
     QCOMPARE(model.data(model.index(0), GlobalSearchResultsModel::LabelRole).toString(),
              QStringLiteral("Artist 0"));

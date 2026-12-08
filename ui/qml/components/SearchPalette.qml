@@ -80,7 +80,7 @@ Dialog {
     // The footer's line of key hints, and the footer: 28 px, or as many
     // lines as the hints wrap to and 4 px above and below them.
     readonly property real footerLineHeight: Math.round(root.smallMetrics.height) + 4
-    readonly property real footerHeight: root.footerHeightFor(root.keyHints)
+    readonly property real footerHeight: Math.max(28, root.footerLayout.lines * root.footerLineHeight + 8)
     // A group's heading over its results, as "Tracks": a line of the small
     // text, set on the heading's bottom 4 px over the first result.
     readonly property real headingHeight: Math.max(28, Math.round(root.smallMetrics.height) + 8)
@@ -94,7 +94,8 @@ Dialog {
     // space, so "Ctrl+Enter Add to Queue" reads as a key and an action, not
     // as one phrase; between pairs three times that, so the pairs read
     // apart (they were 4 px, a word space, and 22 px). 6 and 18 px at
-    // 10 pt; they grow with the font.
+    // 10 pt; they grow with the font. Where the pairs would wrap, the gap
+    // between them closes to twice the key's first (layOutHints).
     readonly property real hintKeyGap: Math.max(Kirigami.Units.mediumSpacing,
                                                 Math.round(1.5 * root.smallSpaceMetrics.advanceWidth))
     readonly property real hintPairGap: 3 * root.hintKeyGap
@@ -204,9 +205,14 @@ Dialog {
     leftPadding: root.frameBorder
     rightPadding: root.frameBorder
     // 800 px with the default font, wider with a larger one so its columns
-    // keep their measure, and 16 px clear of the window's sides.
+    // keep their measure, but at most 84 % of the window, or 968 px where
+    // that is less, and 16 px clear of the window's sides: at 24 pt it
+    // took 98 % of a 1600 px window, and an empty field or a message ran
+    // from edge to edge. The same width whatever the query shows, so the
+    // field and its buttons stay put as results come and go.
     readonly property int designWidth: root.uiPalette.scaledSize(800)
-    width: Math.min(root.designWidth, (root.parent ? root.parent.width : root.designWidth) - 2 * 16)
+    readonly property real windowWidth: root.parent ? root.parent.width : root.designWidth
+    width: Math.min(root.designWidth, Math.max(968, Math.round(0.84 * root.windowWidth)), root.windowWidth - 2 * 16)
     height: Math.min(contentColumn.implicitHeight + 2 * root.frameBorder, root.maximumHeight)
     // At most 16 result rows tall, as a palette rather than a page (and
     // as many rows as a query has to bind as it changes), and 32 px clear
@@ -407,24 +413,17 @@ Dialog {
 
     // The footer's pairs: `pairs`, what Enter, Ctrl+Enter, Shift+Enter and
     // Alt+Enter do for the selected row ({key, action}, and the action's
-    // other texts in `actions` where it has more than one), with Esc last.
-    // On one line they are two groups: what acts on the row where the
-    // footer starts, and the pairs marked `trailing`, Alt+Enter, which
-    // leaves the palette, and Esc, at its end. Esc is left out where the
-    // pairs would wrap with it and fit one line without it: the line it
-    // took at a large font was a result's room, and Esc closes every
-    // dialog.
+    // other texts in `actions` where it has more than one), with Esc last,
+    // always: it closes the palette in every state, at every width.
     function keyHintsWith(pairs) {
         const close = { key: I18n.i18nc("@info:shortcut key name", "Esc"), action: I18n.i18nc("@info:shortcut action", "Close"),
                         trailing: true }
-        const all = pairs.concat([close])
-        return pairs.length > 0 && root.hintLines(all) > 1 && root.hintLines(pairs) === 1 ? pairs : all
+        return pairs.concat([close])
     }
-    // The width of a pair in the footer's line, with the gap after it
-    // unless it is the last, as its Row is laid out.
-    function hintPairWidth(hint, last) {
-        return Math.ceil(root.smallMetrics.advanceWidth(hint.key)) + root.hintKeyGap
-            + root.hintActionWidth(hint) + (last ? 0 : root.hintPairGap)
+    // A pair's width: its key, the gap, and its action at the widest of its
+    // texts.
+    function hintPairWidth(hint) {
+        return Math.ceil(root.smallMetrics.advanceWidth(hint.key)) + root.hintKeyGap + root.hintActionWidth(hint)
     }
     // A pair's action: as wide as its text, or as `actions`, the widest of
     // the texts it takes, given. A pair whose action changes with the
@@ -445,29 +444,109 @@ Dialog {
     // Where the footer's trailing group ends: at the side inset, or where a
     // palette's rows end their text, as before a scrollbar's lane.
     property real footerRightInset: root.sideInset
-    // How many lines `hints` wrap to in the footer, as its Flow wraps them;
-    // on one line they fit as two groups, with at least a pair's gap
-    // between them.
     readonly property real footerHintsWidth: root.availableWidth - root.frameTextX - root.footerRightInset
-    function hintLines(hints) {
-        let lines = hints.length > 0 ? 1 : 0
-        let x = 0
-        for (let i = 0; i < hints.length; ++i) {
-            const width = root.hintPairWidth(hints[i], i === hints.length - 1)
-            if (x > 0 && x + width > root.footerHintsWidth) {
-                lines += 1
-                x = 0
+    // Where `hints` go in the footer: {gap, lines, places}, a place for each
+    // pair, in order, with its {hint, x, line, actionWidth}, x from the
+    // frame's text axis. On one line, two groups: what acts on the row from
+    // the axis, and the pairs marked `trailing` (Alt+Enter, which leaves the
+    // palette, and Esc) ending at the footer's end. Where they don't fit
+    // with the pair gap, the gap closes, to twice the key's at least,
+    // before any pair wraps, on one line or on several. Where they don't
+    // fit one line with that either, Esc stays at the end of the first
+    // line, the row's pairs run on from the axis, those that don't fit a
+    // line going whole to the next, and the other trailing pairs end the
+    // last line (wrapHints). Esc moved from line to line,
+    // and was left out to keep one line, with the width and the state.
+    function layOutHints(hints) {
+        const room = root.footerHintsWidth
+        const widths = hints.map(function(hint) { return root.hintPairWidth(hint) })
+        const total = widths.reduce(function(sum, width) { return sum + width }, 0)
+        const gaps = Math.max(0, hints.length - 1)
+        const fittingGap = gaps > 0 ? Math.floor((room - total) / gaps) : root.hintPairGap
+        const least = 2 * root.hintKeyGap
+        let places = []
+        if (total <= room && fittingGap >= least) {
+            const gap = Math.min(root.hintPairGap, fittingGap)
+            const leading = hints.filter(function(hint) { return !hint.trailing })
+            const trailing = hints.filter(function(hint) { return !!hint.trailing })
+            let x = 0
+            leading.forEach(function(hint, index) {
+                const own = index === leading.length - 1
+                const actionWidth = root.hintActionWidth(own ? { action: hint.action } : hint)
+                places.push({ hint: hint, x: x, line: 0, actionWidth: actionWidth })
+                x += Math.ceil(root.smallMetrics.advanceWidth(hint.key)) + root.hintKeyGap + actionWidth + gap
+            })
+            let end = room
+            let trailingPlaces = []
+            for (let i = trailing.length - 1; i >= 0; --i) {
+                const hint = trailing[i]
+                const actionWidth = root.hintActionWidth(i === 0 ? { action: hint.action } : hint)
+                const start = end - Math.ceil(root.smallMetrics.advanceWidth(hint.key)) - root.hintKeyGap - actionWidth
+                trailingPlaces.unshift({ hint: hint, x: start, line: 0, actionWidth: actionWidth })
+                end = start - gap
             }
-            x += width
+            return { gap: gap, lines: hints.length > 0 ? 1 : 0, places: places.concat(trailingPlaces) }
         }
-        return lines
+        // Wrapped, the pairs keep the lines they have with the tightest
+        // gap, so none goes to the next line while it fits its own with
+        // that, with the widest gap that keeps them there, the same on
+        // every line.
+        const tightest = root.wrapHints(hints, widths, least)
+        for (let gap = root.hintPairGap; gap > least; --gap) {
+            const wrapped = root.wrapHints(hints, widths, gap)
+            if (wrapped.places.every(function(place, i) { return place.line === tightest.places[i].line })) {
+                return wrapped
+            }
+        }
+        return tightest
+    }
+    // `hints` on lines with `gap` between pairs: Esc at the end of the
+    // first line; the row's pairs from the axis, each line holding the
+    // whole pairs that fit it; the other trailing pairs together at the end
+    // of the row's last line where they fit there, or else of the line
+    // under it.
+    function wrapHints(hints, widths, gap) {
+        const room = root.footerHintsWidth
+        const last = hints.length - 1
+        let places = hints.map(function(hint) { return { hint: hint, x: 0, line: 0, actionWidth: root.hintActionWidth(hint) } })
+        places[last].x = Math.max(0, room - widths[last])
+        let x = 0
+        let line = 0
+        let lineEnd = room - widths[last] - gap
+        let trailing = []
+        for (let i = 0; i < last; ++i) {
+            if (hints[i].trailing) {
+                trailing.push(i)
+                continue
+            }
+            if (x + widths[i] > lineEnd && (x > 0 || line === 0)) {
+                line += 1
+                x = 0
+                lineEnd = room
+            }
+            places[i].x = x
+            places[i].line = line
+            x += widths[i] + gap
+        }
+        if (trailing.length > 0) {
+            const runWidth = trailing.reduce(function(sum, i) { return sum + widths[i] }, 0) + (trailing.length - 1) * gap
+            if (line === 0 || x + runWidth > room) line += 1
+            let start = Math.max(0, room - runWidth)
+            trailing.forEach(function(i) {
+                places[i].x = start
+                places[i].line = line
+                start += widths[i] + gap
+            })
+        }
+        return { gap: gap, lines: line + 1, places: places }
     }
     function footerHeightFor(hints) {
-        return Math.max(28, root.hintLines(hints) * root.footerLineHeight + 8)
+        return Math.max(28, root.layOutHints(hints).lines * root.footerLineHeight + 8)
     }
-    readonly property bool footerOneLine: root.hintLines(root.keyHints) <= 1
-    readonly property var leadingHints: root.keyHints.filter(function(hint) { return !hint.trailing })
-    readonly property var trailingHints: root.keyHints.filter(function(hint) { return !!hint.trailing })
+    readonly property var footerLayout: root.layOutHints(root.keyHints)
+    readonly property bool footerOneLine: root.footerLayout.lines <= 1
+    // The gap between pairs that follow each other in a line.
+    readonly property real footerPairGap: root.footerLayout.gap
 
     contentItem: Item {
         id: contentColumn
@@ -520,24 +599,23 @@ Dialog {
                 onTextChanged: root.queryEdited()
                 Keys.onPressed: function(event) { root.fieldKeyPressed(event) }
             }
-            // Where the palette searches, on the query's baseline, beside
-            // the help button, with the clear button's place before it: it
-            // stays put as typing starts and stops, and an empty field
-            // leaves no gap between the two (the clear button's place
-            // between them was a 40 px hole). Semibold, as the palette's
-            // headings, so it reads as a label of its own rather than the
-            // end of the placeholder in the same grey.
+            // Where the palette searches, on the query's baseline, 8 px
+            // before the help button it pairs with, with the clear button's
+            // place before it: it stays put as typing starts and stops, and
+            // an empty field leaves no gap between the two (the clear
+            // button's place between them was a 40 px hole). Regular, in
+            // the small secondary text, as a label rather than a control:
+            // semibold, it read as a button or a scope to dismiss.
             Text {
                 id: scopeLabel
                 objectName: root.namePrefix + "Scope"
                 visible: text.length > 0
-                x: Math.round(helpButton.x - root.uiPalette.scaledSize(4) - width)
+                x: Math.round(helpButton.x - root.uiPalette.scaledSize(8) - width)
                 y: Math.round(field.y + field.baselineOffset - baselineOffset)
                 textFormat: Text.PlainText
                 text: root.scopeText
                 font.family: root.uiPalette.baseFont.family
                 font.pointSize: root.uiPalette.smallPointSize
-                font.weight: Font.DemiBold
                 color: root.uiPalette.textSecondary
                 // The field's accessible name says what it searches.
                 Accessible.ignored: true
@@ -545,8 +623,10 @@ Dialog {
             ToolButton {
                 id: clearButton
                 objectName: root.namePrefix + "ClearButton"
-                // After the query it clears, before the scope.
-                x: (scopeLabel.visible ? scopeLabel.x - root.uiPalette.scaledSize(6) : helpButton.x) - width
+                // After the query it clears, and 12 px clear of the scope
+                // and its help, so it goes with the query (6 px from the
+                // scope, the three ran together).
+                x: (scopeLabel.visible ? scopeLabel.x - root.uiPalette.scaledSize(12) : helpButton.x) - width
                 y: Math.round((parent.height - height) / 2)
                 width: root.fieldButtonSize
                 height: root.fieldButtonSize
@@ -633,49 +713,18 @@ Dialog {
             y: parent.height - height
             width: parent.width
             height: root.footerHeight
-            // On one line, two groups: the row's actions from the frame's
-            // axis, and the trailing pairs ending where the rows' text
-            // does. A pair's action whose text changes moves only its own
-            // group's end, and the trailing pairs never move.
-            Row {
-                objectName: root.namePrefix + "FooterLeading"
-                visible: root.footerOneLine
-                x: root.frameTextX
-                y: Math.round((parent.height - height) / 2)
-                Repeater {
-                    model: root.footerOneLine ? root.leadingHints : []
-                    delegate: KeyHintPair {
-                        ownWidth: index === root.leadingHints.length - 1
-                        gapAfter: index < root.leadingHints.length - 1
-                    }
-                }
-            }
-            Row {
-                objectName: root.namePrefix + "FooterTrailing"
-                visible: root.footerOneLine
-                x: parent.width - root.footerRightInset - width
-                y: Math.round((parent.height - height) / 2)
-                Repeater {
-                    model: root.footerOneLine ? root.trailingHints : []
-                    delegate: KeyHintPair {
-                        ownWidth: index === 0
-                        gapAfter: index < root.trailingHints.length - 1
-                    }
-                }
-            }
-            // The pairs wrap inside the palette when the two groups don't
-            // fit on one line, as with a large font.
-            Flow {
+            // The pairs where layOutHints puts them, from the frame's
+            // text axis, their lines centred in the footer.
+            Item {
                 id: footerHints
-                visible: !root.footerOneLine
+                objectName: root.namePrefix + "FooterHints"
                 x: root.frameTextX
                 y: Math.round((parent.height - height) / 2)
-                width: parent.width - x - root.footerRightInset
+                width: root.footerHintsWidth
+                height: root.footerLayout.lines * root.footerLineHeight
                 Repeater {
-                    model: root.footerOneLine ? [] : root.keyHints
-                    delegate: KeyHintPair {
-                        gapAfter: index < root.keyHints.length - 1
-                    }
+                    model: root.footerLayout.places
+                    delegate: KeyHintPair {}
                 }
             }
         }
@@ -696,23 +745,22 @@ Dialog {
         }
     }
 
-    // A pair of the footer: its key, and what it does in the secondary
-    // text.
+    // A pair of the footer, where layOutHints placed it: its key, and what
+    // it does in the secondary text.
     component KeyHintPair: Row {
         required property var modelData
-        required property int index
-        // Whether the action takes its own text's width rather than the
-        // widest of its texts (hintActionWidth).
-        property bool ownWidth: false
-        // Whether a pair follows it in its line.
-        property bool gapAfter: false
         objectName: root.namePrefix + "KeyHint"
-        readonly property string keyText: modelData.key
-        readonly property string actionText: modelData.action
+        readonly property string keyText: modelData.hint.key
+        readonly property string actionText: modelData.hint.action
+        x: modelData.x
+        y: modelData.line * root.footerLineHeight
         height: root.footerLineHeight
         spacing: root.hintKeyGap
         Text {
             objectName: root.namePrefix + "KeyHintKey"
+            // Whole pixels, as layOutHints counts them, so the trailing
+            // pairs end where the rows' text does.
+            width: Math.ceil(implicitWidth)
             height: parent.height
             verticalAlignment: Text.AlignVCenter
             textFormat: Text.PlainText
@@ -723,7 +771,7 @@ Dialog {
         }
         Text {
             objectName: root.namePrefix + "KeyHintAction"
-            width: root.hintActionWidth(parent.ownWidth ? { action: parent.actionText } : parent.modelData)
+            width: parent.modelData.actionWidth
             height: parent.height
             verticalAlignment: Text.AlignVCenter
             textFormat: Text.PlainText
@@ -731,13 +779,6 @@ Dialog {
             font.family: root.uiPalette.baseFont.family
             font.pointSize: root.uiPalette.smallPointSize
             color: root.uiPalette.textSecondary
-        }
-        // The gap to the next pair; a Flow's spacing would put it between
-        // the lines too.
-        Item {
-            visible: parent.gapAfter
-            width: root.hintPairGap - parent.spacing
-            height: 1
         }
     }
 }

@@ -3,7 +3,6 @@
 #pragma once
 
 #include <QAbstractListModel>
-#include <QTimer>
 #include <QVariantMap>
 #include <QVector>
 
@@ -153,9 +152,9 @@ public:
     // As highlightSegments, for other lists that show what a query of the
     // same syntax matched, such as Find in Queue's.
     static QVariantList segmentsOf(const QString &text, const QString &query);
+    // The rows, all at once: a palette's height follows their count, and
+    // a first list that arrived in steps grew it over several frames.
     void replaceRows(QVector<SearchDisplayRow> rows);
-    void replaceRowsBatched(QVector<SearchDisplayRow> rows, int batchSize = 10);
-    void cancelBatchedInsertion();
 
     int count() const { return rowCount(); }
     Q_INVOKABLE QVariantMap rowDataAt(int index) const;
@@ -176,11 +175,4 @@ private:
     QVector<int> m_sourceTotals;
     bool m_canShowMore{false};
     QVector<SearchDisplayRow> m_rows;
-
-    QVector<SearchDisplayRow> m_pendingBatchRows;
-    int m_batchInsertOffset{0};
-    int m_batchSize{10};
-    QTimer m_batchTimer;
-
-    void insertNextBatch();
 };

@@ -774,7 +774,8 @@ void QueueSearchTest::theMarkStepsUpWithItsRowAsInTheQueue() {
 // after Play Next (it held Remove from Play Next's width, a gap as wide as
 // a pair), and as the selection moves between marked and unmarked rows,
 // only its group's end moves: no key moves. Where the two groups don't fit
-// on one line, the pairs wrap as one run from the axis.
+// on one line, Esc ends the first line, the row's pairs run from the axis
+// and Alt+Enter ends the last line, as in global search.
 void QueueSearchTest::footerPairsStayPutAsTheSelectionMoves() {
     Harness harness;
     QString error;
@@ -827,8 +828,8 @@ void QueueSearchTest::footerPairsStayPutAsTheSelectionMoves() {
     QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Play Next")));
     QTRY_COMPARE(keyLefts(), unmarked);
 
-    // Too narrow for both groups on a line: they wrap from the axis, as
-    // one run, and keep Esc.
+    // Too narrow for both groups on a line: Esc ends the first line, the
+    // row's pairs wrap from the axis, and Alt+Enter ends the last line.
     harness.window->setWidth(440);
     QTRY_COMPARE(harness.window->width(), 440);
     QTRY_VERIFY2(!harness.dialog->property("footerOneLine").toBool(),
@@ -837,20 +838,27 @@ void QueueSearchTest::footerPairsStayPutAsTheSelectionMoves() {
                                 .arg(harness.dialog->property("footerHintsWidth").toReal())
                                 .arg(harness.hints().join(QStringLiteral(", ")))));
     QTRY_COMPARE(harness.hints().size(), 4);
-    QList<qreal> lineLefts;
+    QTRY_COMPARE(harness.hints().last(), QStringLiteral("Esc Close"));
+    const auto pairs = visibleNamed(harness.item(QStringLiteral("queueSearchFooter")), QStringLiteral("queueSearchKeyHint"));
+    QCOMPARE(pairs.size(), 4);
     QList<qreal> lineTops;
-    for (QQuickItem *key : visibleNamed(harness.item(QStringLiteral("queueSearchFooter")),
-                                        QStringLiteral("queueSearchKeyHintKey"))) {
-        if (!lineTops.contains(sceneRect(key).top())) {
-            lineTops << sceneRect(key).top();
-            lineLefts << sceneRect(key).left();
-        }
+    for (QQuickItem *pair : pairs) {
+        if (!lineTops.contains(sceneRect(pair).top())) lineTops << sceneRect(pair).top();
     }
+    std::sort(lineTops.begin(), lineTops.end());
     QVERIFY2(lineTops.size() >= 2, qPrintable(QString::number(lineTops.size())));
-    const qreal paletteLeft = sceneRect(harness.item(QStringLiteral("queueSearchBackground"))).left();
-    for (qreal left : lineLefts) {
-        QCOMPARE(left - paletteLeft, 52.0);
+    const QRectF narrowFrame = sceneRect(harness.item(QStringLiteral("queueSearchBackground")));
+    const QRectF narrowLength = sceneRect(visibleNamed(harness.rows().first(), QStringLiteral("queueSearchResultLength")).first());
+    // Enter and Shift+Enter start their lines on the axis.
+    for (int i = 0; i < 2; ++i) {
+        const QRectF rect = sceneRect(pairs[i]);
+        if (i == 0 || rect.top() != sceneRect(pairs[i - 1]).top()) QCOMPARE(rect.left() - narrowFrame.left(), 52.0);
     }
+    // Alt+Enter ends the last line and Esc the first, where the lengths do.
+    QCOMPARE(sceneRect(pairs[2]).top(), lineTops.last());
+    QCOMPARE(sceneRect(pairs[2]).right(), narrowLength.right());
+    QCOMPARE(sceneRect(pairs[3]).top(), lineTops.first());
+    QCOMPARE(sceneRect(pairs[3]).right(), narrowLength.right());
 }
 
 // One rule in both palettes: a row whose title has a match shows its
@@ -1242,8 +1250,8 @@ void QueueSearchTest::headingNamesTheMarksOverTheResults() {
     QTRY_VERIFY(harness.item(QStringLiteral("queueSearchResultsHeading")) == nullptr);
 }
 
-// "Queue" beside the help button, in the small secondary text, semibold, on
-// the query's baseline, says where the palette searches once the
+// "Queue" 8 px before the help button, in the small secondary text, regular,
+// on the query's baseline, says where the palette searches once the
 // placeholder is gone. It and the field's end keep their places as the
 // clear button comes, between the query and the scope, and the empty field
 // leaves no hole between the scope and the help button.
@@ -1259,8 +1267,8 @@ void QueueSearchTest::scopeStandsBesideTheQuery() {
     QObject *tokens = harness.dialog->property("uiPalette").value<QObject *>();
     QCOMPARE(scope->property("color").value<QColor>().name(), tokens->property("textSecondary").value<QColor>().name());
     QCOMPARE(scope->property("font").value<QFont>().pointSizeF(), tokens->property("smallPointSize").toReal());
-    QCOMPARE(scope->property("font").value<QFont>().weight(), QFont::DemiBold);
-    QVERIFY(std::abs(sceneRect(harness.item(QStringLiteral("queueSearchHelpButton"))).left() - sceneRect(scope).right() - 4.0)
+    QCOMPARE(scope->property("font").value<QFont>().weight(), QFont::Normal);
+    QVERIFY(std::abs(sceneRect(harness.item(QStringLiteral("queueSearchHelpButton"))).left() - sceneRect(scope).right() - 8.0)
             < 1.0);
     QVERIFY(std::abs(sceneRect(scope).top() + scope->baselineOffset()
                      - (sceneRect(harness.field()).top() + harness.field()->baselineOffset())) < 1.0);
@@ -1276,7 +1284,7 @@ void QueueSearchTest::scopeStandsBesideTheQuery() {
     QCOMPARE(sceneRect(scope), scopeRect);
     QCOMPARE(sceneRect(harness.field()), fieldRect);
     QVERIFY(fieldRect.right() <= sceneRect(clear).left());
-    QVERIFY(sceneRect(clear).right() <= scopeRect.left());
+    QCOMPARE(scopeRect.left() - sceneRect(clear).right(), 12.0);
 }
 
 // In a short window the palette rises as far as the field, its heading,

@@ -4230,7 +4230,6 @@ void BridgeClient::setGlobalSearchQuery(const QString &query) {
     emit globalSearchResultsChanged();
 
     if (nextQuery.trimmed().isEmpty()) {
-        m_globalSearchModel.cancelBatchedInsertion();
         bool changed = false;
         if (m_publishLegacySearchLists) {
             if (!m_globalSearchArtistResults.isEmpty()) {
