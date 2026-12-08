@@ -78,9 +78,16 @@ Dialog {
     readonly property real fieldHeight: Math.max(44, Math.round(root.regularMetrics.height) + 20)
     readonly property real resultHeight: Math.max(32, Math.round(root.regularMetrics.height) + 12)
     // The footer's line of key hints, and the footer: 28 px, or as many
-    // lines as the hints wrap to and 4 px above and below them.
-    readonly property real footerLineHeight: Math.round(root.smallMetrics.height) + 4
-    readonly property real footerHeight: Math.max(28, root.footerLayout.lines * root.footerLineHeight + 8)
+    // lines as the hints wrap to, 4 px apart and 4 px from the footer's
+    // edges at 10 pt. The gaps grow with the font, as the text does:
+    // fixed, the lines sat cramped against the palette's rounded bottom at
+    // 24 pt.
+    readonly property int footerPadding: root.uiPalette.scaledSize(4)
+    readonly property real footerLineHeight: Math.round(root.smallMetrics.height) + root.footerPadding
+    readonly property real footerHeight: root.footerHeightForLines(root.footerLayout.lines)
+    function footerHeightForLines(lines) {
+        return Math.max(28, lines * root.footerLineHeight + 2 * root.footerPadding)
+    }
     // A group's heading over its results, as "Tracks": a line of the small
     // text, set on the heading's bottom 4 px over the first result.
     readonly property real headingHeight: Math.max(28, Math.round(root.smallMetrics.height) + 8)
@@ -116,6 +123,10 @@ Dialog {
     readonly property int glyphSize: 2 * Math.round(root.uiPalette.toolIconSize / 2)
     readonly property int nowGlyphSize: 2 * Math.round(root.uiPalette.scaledSize(12) / 2)
     readonly property int leadSize: 2 * Math.floor(Math.min(root.uiPalette.scaledSize(24), root.resultHeight - 8) / 2)
+    // A thumbnail's corners, by the library's rule (LibraryPane's
+    // thumbnailRadius): 2 px at 24 px, rounder as the lead grows, so a
+    // large font's covers match the library's behind the palette.
+    readonly property int thumbnailRadius: Math.max(2, Math.round(root.leadSize / 10))
     readonly property int fieldButtonSize: 2 * Math.floor(Math.min(root.uiPalette.scaledSize(28), root.fieldHeight - 16) / 2)
     readonly property real columnGap: 12
     // The lead column, where the rows' covers and glyphs are; the title
@@ -138,12 +149,44 @@ Dialog {
     // narrower palette. All follow the font, as the palette's width does,
     // and the three never meet.
     readonly property real lengthWidth: Math.max(44, Math.ceil(root.lengthMetrics.advanceWidth))
-    readonly property real titleWidth: {
-        const lengthLeft = root.availableWidth - root.sideInset - Kirigami.Units.largeSpacing - root.lengthWidth - root.columnGap
-        const room = lengthLeft - root.columnGap - root.titleX
+    // The room for the title, the gap and the context, beside a length.
+    readonly property real columnRoom: root.availableWidth - root.sideInset - Kirigami.Units.largeSpacing
+        - root.lengthWidth - 2 * root.columnGap - root.titleX
+    readonly property real fixedTitleWidth: {
+        const room = root.columnRoom
         const least = Math.min(root.uiPalette.scaledSize(300), Math.round(room * 0.6))
         const spared = room - root.uiPalette.scaledSize(276)
         return Math.max(0, Math.min(root.uiPalette.scaledSize(380), Math.max(least, spared)))
+    }
+    // The widest title and context of the rows, as they would be drawn
+    // whole, where a palette measures its rows (global search, once for
+    // each set of results): a context measured against a track's room,
+    // beside its length. -1 where it doesn't: the fixed split then.
+    property real titleNeed: -1
+    property real contextNeed: -1
+    // Where the rows split between their title and their context: the
+    // fixed split while both fit it, or else by what they hold, the title
+    // never under its floor, half its share of the fixed split. Titles
+    // that fit their share stay whole, and give the context the rest of
+    // it down to the floor (at 24 pt, an album was cut beside titles with
+    // room to spare); one very long context no longer packs the titles
+    // against it. A longer title takes the room the contexts leave (it was
+    // cut with some 90 px of the context's column empty): all it needs
+    // where both fit, or else all the contexts don't need down to the
+    // floor; where the contexts need more still, they split the room by
+    // their needs, the title between its floor and its share, so neither
+    // starves and contexts that fit the fixed split still do. The same
+    // for every row of a set, so the contexts start on one axis.
+    readonly property real titleWidth: root.splitColumns(root.columnRoom, root.fixedTitleWidth,
+                                                         root.titleNeed, root.contextNeed)
+    function splitColumns(room, fixed, titleNeed, contextNeed) {
+        if (titleNeed < 0 || contextNeed < 0 || room <= 0) return fixed
+        const floor = fixed / 2
+        if (titleNeed <= fixed) return Math.round(Math.max(floor, titleNeed, Math.min(room - contextNeed, fixed)))
+        if (titleNeed + contextNeed <= room) return Math.round(titleNeed)
+        if (contextNeed <= room - floor) return Math.round(room - contextNeed)
+        const byNeed = room * titleNeed / (titleNeed + contextNeed)
+        return Math.round(Math.max(floor, Math.min(fixed, byNeed)))
     }
     readonly property real contextX: root.titleX + root.titleWidth + root.columnGap
     // Where the palette's top is: set when it opens, and kept while it is
@@ -340,7 +383,9 @@ Dialog {
     // the rest of `room`, so the context's column ends where a whole
     // context's does.
     readonly property int maxContextRuns: 5
-    function contextMatchRuns(parts, counted, room) {
+    // The context's parts cut where the matches start and end, or [] where
+    // nothing in them matches.
+    function contextMatchSegments(parts, counted) {
         let segments = []
         let matched = false
         // Text next to text joins one run.
@@ -362,7 +407,11 @@ Dialog {
             }
             root.querySegments(part).forEach(function(segment) { add(String(segment.text), !!segment.match) })
         })
-        if (!matched) return []
+        return matched ? segments : []
+    }
+    function contextMatchRuns(parts, counted, room) {
+        const segments = root.contextMatchSegments(parts, counted)
+        if (segments.length === 0) return []
         const runs = root.layOutRuns(segments, root.maxContextRuns, room, root.smallMetrics, root.smallSemiboldMetrics)
         for (let i = runs.length - 1; i >= 0; --i) {
             if (runs[i].width > 0) {
@@ -371,6 +420,23 @@ Dialog {
             }
         }
         return runs
+    }
+    // How wide a title (`label`) and a context (`parts`, the first
+    // `counted` of them counted) are drawn whole, in whole pixels: their
+    // matches semibold, the context's only where `contextMatches`, as the
+    // rows draw them (titleRuns, contextMatchRuns).
+    function titleNeedOf(label) {
+        return root.runsEnd(root.layOutRuns(root.querySegments(String(label || "")), root.maxTitleRuns, Infinity,
+                                            root.regularMetrics, root.semiboldMetrics))
+    }
+    function contextNeedOf(parts, counted, contextMatches) {
+        const segments = contextMatches ? root.contextMatchSegments(parts, counted) : []
+        if (segments.length === 0) return Math.ceil(root.smallMetrics.advanceWidth(parts.join(root.contextSeparator)))
+        return root.runsEnd(root.layOutRuns(segments, root.maxContextRuns, Infinity, root.smallMetrics,
+                                            root.smallSemiboldMetrics))
+    }
+    function runsEnd(runs) {
+        return runs.length > 0 ? Math.ceil(runs[runs.length - 1].x + runs[runs.length - 1].width) : 0
     }
     // `segments` as at most `maxRuns` runs side by side in `room`: matches
     // past the last run but one stay regular in the last.
@@ -606,7 +672,7 @@ Dialog {
         return { gap: gap, lines: line + 1, places: places }
     }
     function footerHeightFor(hints) {
-        return Math.max(28, root.layOutHints(hints).lines * root.footerLineHeight + 8)
+        return root.footerHeightForLines(root.layOutHints(hints).lines)
     }
     readonly property var footerLayout: root.layOutHints(root.keyHints)
     readonly property bool footerOneLine: root.footerLayout.lines <= 1
