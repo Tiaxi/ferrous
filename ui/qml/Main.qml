@@ -1022,14 +1022,16 @@ ApplicationWindow {
         enabled: uiBridge.queueRedoId > 0 && !root.viewerOpen
         onTriggered: uiBridge.redoQueueChange()
     }
-    // Opens search. Text fields keep Ctrl+F; the search field takes it to
-    // edit its query.
+    // Opens search, named for what it searches beside Find in Queue, and
+    // with the same glyph, so the two read as a pair; Breeze has no find
+    // glyph of its own for a queue or a library. Text fields keep Ctrl+F;
+    // the search field takes it to edit its query.
     Components.ShortcutAction {
         id: globalSearchAction
         objectName: "findAction"
         shortcutId: "find"
         overrides: root.keyboardShortcutOverrides
-        text: I18n.i18nc("@action:inmenu", "&Find…")
+        text: I18n.i18nc("@action:inmenu", "&Find in Library…")
         icon.name: "edit-find"
         standardKey: StandardKey.Find
         enabled: !root.viewerOpen
@@ -1043,7 +1045,7 @@ ApplicationWindow {
         shortcutId: "find_in_queue"
         overrides: root.keyboardShortcutOverrides
         text: I18n.i18nc("@action:inmenu", "Find in &Queue…")
-        icon.name: "go-jump"
+        icon.name: "edit-find"
         defaultKeyBindings: ["Ctrl+J"]
         enabled: uiBridge.queueLength > 0 && !root.viewerOpen
         onTriggered: queueSearchDialog.openPalette()

@@ -2898,9 +2898,13 @@ void UiMenusTest::checkMenusListTheirItemsInOrder(QQuickWindow *window) {
                  QStringLiteral("item|Undo|%1|edit-undo").arg(standardKey(QKeySequence::Undo)),
                  QStringLiteral("item|Redo|%1|edit-redo").arg(standardKey(QKeySequence::Redo)),
                  QStringLiteral("sep"),
-                 QStringLiteral("item|Find…|%1|edit-find").arg(standardKey(QKeySequence::Find)),
+                 // A pair: each names what it searches, the palette's
+                 // Library and the queue, with one glyph (Breeze has no
+                 // find glyph for either; go-jump beside the magnifier did
+                 // not read as one of two).
+                 QStringLiteral("item|Find in Library…|%1|edit-find").arg(standardKey(QKeySequence::Find)),
                  // Winamp's Jump to File was J.
-                 QStringLiteral("item|Find in Queue…|Ctrl+J|go-jump"),
+                 QStringLiteral("item|Find in Queue…|Ctrl+J|edit-find"),
                  QStringLiteral("sep"),
                  // A line glyph, as the others' (edit-clear-list's is a
                  // filled badge); Breeze and Breeze Dark both have it.
@@ -3410,7 +3414,7 @@ void UiMenusTest::checkFindOpensSearchOnCtrlF(QQuickWindow *window) {
     QTRY_VERIFY(!search->property("dialogVisible").toBool());
 
     // And from the Edit menu.
-    QQuickItem *find = menuItemWithText(menuNamed(window, "editMenu"), QStringLiteral("Find…"));
+    QQuickItem *find = menuItemWithText(menuNamed(window, "editMenu"), QStringLiteral("Find in Library…"));
     QVERIFY(find != nullptr);
     QMetaObject::invokeMethod(qvariant_cast<QObject *>(find->property("action")), "trigger");
     QTRY_VERIFY(search->property("dialogVisible").toBool());

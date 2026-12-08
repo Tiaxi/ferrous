@@ -2360,7 +2360,7 @@ void LibraryQueueSmokeTest::checkDeleteRemovesQueueTracksOnlyWhileTheQueueHasFoc
     // So does a text field.
     QObject *search = nullptr;
     for (QObject *action : window->findChildren<QObject *>()) {
-        if (action->property("text").toString() == QStringLiteral("&Find…")) {
+        if (action->property("text").toString() == QStringLiteral("&Find in Library…")) {
             search = action;
             break;
         }
