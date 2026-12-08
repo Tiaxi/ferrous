@@ -4554,7 +4554,7 @@ Window {
 void SpectrogramSmokeTest::spectrogramScaleTicksAreOnTheLabelsOuterSide_data() {
     QTest::addColumn<double>("scale");
     QTest::addColumn<bool>("ticks");
-    for (const double scale : {1.0, 2.0}) {
+    for (const double scale : {1.0, 1.25, 1.5, 2.0}) {
         QTest::addRow("%gx", scale) << scale << true;
         QTest::addRow("%gx, beside the meter", scale) << scale << false;
     }
@@ -4563,12 +4563,16 @@ void SpectrogramSmokeTest::spectrogramScaleTicksAreOnTheLabelsOuterSide_data() {
 // The frequency scale: each label's 4 px tick on its row, on the label's
 // outer side, flush at the plot's right edge, and the label 8 px from the
 // edge ("15 kHz -|"; a tick on the label's plot side read as a minus sign,
-// "- 15 kHz"). Beside the level meter the labels have no ticks, and end as
-// far from its seam, so the meter's reference ticks are the one ladder at
-// the edge (ticks that met the meter's seam ran into its column and read as
-// its marks, H27; 3 to 16 px clear they still read with its marks as one
-// ladder, H29). The crosshair's readout keeps left of the labels; at rest,
-// each line ends 6 px before its label.
+// "- 15 kHz"). Beside the level meter no tick runs along a row at the edge
+// (ticks that met the meter's seam ran into its column and read as its
+// marks, H27; 3 to 16 px clear they still read with its marks as one
+// ladder, H29), but each label has a bracket of its own on its row: a 1 px
+// stroke across the row, 7 px tall, 8 px clear of the seam, and a 3 px
+// notch along the row toward the label, 4 px past the label's end (without
+// any mark, a label had no row, and the meter's dB ticks nearby read as its
+// marks). Nothing of a bracket comes within 6 px of the seam, its casing
+// included. The crosshair's readout keeps left of the labels and their
+// marks; at rest, each line ends 6 px before its label.
 void SpectrogramSmokeTest::spectrogramScaleTicksAreOnTheLabelsOuterSide() {
     QFETCH(double, scale);
     QFETCH(bool, ticks);
@@ -4601,16 +4605,39 @@ void SpectrogramSmokeTest::spectrogramScaleTicksAreOnTheLabelsOuterSide() {
         scaleWidth = item.m_freqScaleWidth;
     }
     QVERIFY(scaleShown.images.size() >= 2);
-    QCOMPARE(scaleShown.lines.size(), ticks ? scaleShown.images.size() : 0);
+    QCOMPARE(scaleShown.lines.size(), ticks ? scaleShown.images.size() : 2 * scaleShown.images.size());
     // Each tick cased in the labels' 1 px outline; the lines at rest not.
-    QCOMPARE(scaleShown.casing, qRound(scale));
+    QCOMPARE(scaleShown.casing, int(std::floor(scale + 1e-6)));
     QCOMPARE(rest.casing, 0);
+    // The label's end: 8 px from the edge past its tick, or 16 px from the
+    // seam past its bracket.
+    const double labelEnd = ticks ? 592.0 : 600.0 - 16.0;
     double widest = 0.0;
     for (qsizetype index = 0; index < scaleShown.images.size(); ++index) {
         const QRectF label = scaleShown.images.at(index).rect;
-        QCOMPARE(label.right(), 592.0);
+        QCOMPARE(label.right(), labelEnd);
         widest = std::max(widest, label.width());
         if (!ticks) {
+            const QRect stroke = scaleShown.lines.at(2 * index);
+            const QRect notch = scaleShown.lines.at(2 * index + 1);
+            // The stroke across the notch's row, as far above it as below,
+            // 7 px tall to the nearest device pixels that allow that.
+            QCOMPARE(stroke.width(), qRound(scale));
+            QCOMPARE(stroke.x() + stroke.width(), width - qRound(8 * scale));
+            QVERIFY2(std::abs(stroke.height() - 7 * scale) <= 0.5,
+                     qPrintable(QStringLiteral("stroke %1 px").arg(stroke.height())));
+            QCOMPARE(notch.top() - stroke.top(), stroke.bottom() - notch.bottom());
+            // The notch along the label's row, from the stroke toward the
+            // label, 4 px clear of its end.
+            QCOMPARE(notch.height(), qRound(scale));
+            QVERIFY(std::abs(notch.width() - 3 * scale) <= 1.0);
+            QCOMPARE(notch.x() + notch.width(), stroke.x());
+            QCOMPARE(notch.x(), qRound((label.right() + 4) * scale));
+            QVERIFY(notch.y() >= qRound(label.top() * scale) && notch.y() < qRound(label.bottom() * scale));
+            // Clear of the seam, casing and all.
+            for (const QRect &line : {stroke, notch}) {
+                QVERIFY(line.right() + scaleShown.casing < width - qRound(6 * scale));
+            }
             continue;
         }
         const QRect tick = scaleShown.lines.at(index);
@@ -4620,14 +4647,16 @@ void SpectrogramSmokeTest::spectrogramScaleTicksAreOnTheLabelsOuterSide() {
         QVERIFY(tick.y() >= qRound(label.top() * scale) && tick.y() < qRound(label.bottom() * scale));
         QCOMPARE(tick.x(), qRound((label.right() + 4) * scale));
     }
-    // The crosshair's readout keeps clear of the labels and their gap.
-    QCOMPARE(double(scaleWidth), 8.0 + widest);
+    // The crosshair's readout keeps clear of the labels and their marks.
+    QCOMPARE(double(scaleWidth), 600.0 - labelEnd + widest);
     QVERIFY(!rest.images.isEmpty());
     QCOMPARE(rest.lines.size(), rest.images.size());
     for (qsizetype index = 0; index < rest.images.size(); ++index) {
+        // At rest, where they will be.
         const QRectF label = rest.images.at(index).rect;
-        QCOMPARE(label.right(), 592.0);
-        QCOMPARE(rest.lines.at(index).x() + rest.lines.at(index).width(), qRound((label.left() - 6) * scale));
+        QCOMPARE(label.right(), labelEnd);
+        QCOMPARE(rest.lines.at(index).x() + rest.lines.at(index).width(),
+                 int(std::floor((label.left() - 6) * scale + 1e-6)));
     }
 }
 
@@ -4640,8 +4669,9 @@ void SpectrogramSmokeTest::spectrogramScaleTickIsDrawnOnTheLabelsOuterSide_data(
 // As drawn: each kHz label's 4 px tick in the scale's ink at 60 %, on the
 // label's row, from 4 px past its end to the plot's edge, the plot's floor
 // between, and nothing before the label, where a tick read as a minus sign.
-// Beside the meter, no tick: the floor from the label's end to the edge,
-// 8 px.
+// Beside the meter, each label's bracket in the same ink instead: the notch
+// 4 px past its end, the stroke across its row, and the floor from there to
+// the seam, 8 px, its casing's black first.
 void SpectrogramSmokeTest::spectrogramScaleTickIsDrawnOnTheLabelsOuterSide() {
     QFETCH(bool, ticks);
     QQuickWindow window;
@@ -4670,7 +4700,7 @@ void SpectrogramSmokeTest::spectrogramScaleTickIsDrawnOnTheLabelsOuterSide() {
         QMutexLocker lock(&item->m_stateMutex);
         return item->m_freqGrid;
     }()).images.size() >= 2);
-    QCOMPARE(scaleShown.lines.size(), ticks ? scaleShown.images.size() : 0);
+    QCOMPARE(scaleShown.lines.size(), ticks ? scaleShown.images.size() : 2 * scaleShown.images.size());
     const auto grab = [&window]() { return window.grabWindow().convertToFormat(QImage::Format_RGB32); };
     // plotTick, the scale's ink at 60 %, over its 1 px casing of black.
     const QColor tickColor(142, 142, 142);
@@ -4686,10 +4716,8 @@ void SpectrogramSmokeTest::spectrogramScaleTickIsDrawnOnTheLabelsOuterSide() {
         return false;
     };
     QTRY_VERIFY(labelDrawn());
-    if (ticks) {
-        const QRect firstTick = scaleShown.lines.constFirst();
-        QTRY_VERIFY(std::abs(grab().pixelColor(firstTick.x(), firstTick.y()).red() - 142) <= 1);
-    }
+    const QRect firstTick = scaleShown.lines.constFirst();
+    QTRY_VERIFY(std::abs(grab().pixelColor(firstTick.x(), firstTick.y()).red() - 142) <= 1);
     const QImage image = grab();
     QCOMPARE(image.width(), 400);
     const auto near = [](const QColor &drawn, const QColor &expected) {
@@ -4698,18 +4726,33 @@ void SpectrogramSmokeTest::spectrogramScaleTickIsDrawnOnTheLabelsOuterSide() {
     };
     for (qsizetype index = 0; index < scaleShown.images.size(); ++index) {
         const QRectF label = scaleShown.images.at(index).rect;
-        QCOMPARE(label.right(), 392.0);
-        const int row = ticks ? scaleShown.lines.at(index).y() : qRound(label.center().y());
+        QCOMPARE(label.right(), ticks ? 392.0 : 384.0);
+        const int row = scaleShown.lines.at(ticks ? index : 2 * index + 1).y();
         const auto at = [&](int x) {
             return qPrintable(QStringLiteral("x %1, row %2: %3").arg(x).arg(row).arg(image.pixelColor(x, row).name()));
         };
-        // The tick, at the edge, or beside the meter none.
-        const int tickStart = ticks ? 400 - 4 : 400;
-        for (int x = tickStart; x < 400; ++x) {
+        // The tick, at the edge, or beside the meter the notch and the
+        // stroke, x 388 to 392.
+        const int tickStart = ticks ? 400 - 4 : 388;
+        const int tickEnd = ticks ? 400 : 392;
+        for (int x = tickStart; x < tickEnd; ++x) {
             QVERIFY2(near(image.pixelColor(x, row), tickColor), at(x));
         }
         for (int x = qRound(label.right()); x < tickStart; ++x) {
             QVERIFY2(unlit(image.pixelColor(x, row)), at(x));
+        }
+        if (!ticks) {
+            // The stroke, 3 px over and under the row, then its casing
+            // and the floor to the seam, unlit.
+            for (int y = row - 3; y <= row + 3; ++y) {
+                QVERIFY2(near(image.pixelColor(391, y), tickColor),
+                         qPrintable(QStringLiteral("stroke, y %1: %2").arg(y).arg(image.pixelColor(391, y).name())));
+            }
+            for (int y = row - 4; y <= row + 4; ++y) {
+                for (int x = 392; x < 400; ++x) {
+                    QVERIFY2(unlit(image.pixelColor(x, y)), at(x));
+                }
+            }
         }
         for (int x = qRound(label.left()) - 10; x < qRound(label.left()); ++x) {
             QVERIFY2(unlit(image.pixelColor(x, row)), at(x));
@@ -4803,8 +4846,9 @@ void SpectrogramSmokeTest::spectrogramScaleReadsOverHotData() {
 
 // Beside the level meter, the pane's lanes end at the meter's seam, and the
 // frequency scale's labels have no ticks there, so the meter's reference
-// ticks are the one ladder at the edge; without the meter, the lanes end
-// at the window's edge and the labels' ticks flush at it.
+// ticks are the one ladder at the edge, but each its bracket, clear of the
+// seam; without the meter, the lanes end at the window's edge and the
+// labels' ticks flush at it.
 void SpectrogramSmokeTest::spectrogramScaleFollowsTheMeterInThePane() {
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;

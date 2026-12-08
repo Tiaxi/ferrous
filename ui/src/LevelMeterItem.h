@@ -20,11 +20,13 @@
 
 // The level meter of the visualization: a column at the right end of each
 // lane, with a 1 px seam on its left and beside it, on the meter's side, a
-// 1 px keyline the trough's height, then the track out to the pane's edge:
+// 3 px keyline the trough's height, then the track out to the pane's edge:
 // the keyline sets the meter off the plot, in the plot's floor (with the
 // seam alone, the waveform's tips and the kHz ticks ran into it; as a line
 // of its own colour the lane's height it stood beside the seam as a double
-// rule, 3 px proud of each trough at the lanes' seams). Each column
+// rule, 3 px proud of each trough at the lanes' seams; 1 px wide, the lit
+// ladder looked attached to a waveform at its centreline in the same hue,
+// 3 px from it). Each column
 // is a vertical meter from -60 to 0 dBFS, with its listed levels evenly
 // spaced (-6, -12, -24 and -48 dB at 4/5 to 1/5 of the height): a 12 px
 // track the lane's height, and on it the meter's three readings, each of
@@ -111,11 +113,11 @@ public:
     static constexpr double kClipHoldSeconds = 2.0;
     // A bin at full scale clips; its level is rounded to 0.001 of a dB.
     static constexpr double kClipDb = -0.001;
-    // The column: a 1 px seam, the meter's 1 px keyline and the track out
+    // The column: a 1 px seam, the meter's 3 px keyline and the track out
     // to its right edge.
-    static constexpr double kColumnWidth = 14.0;
+    static constexpr double kColumnWidth = 16.0;
     static constexpr double kKeylineLeft = 1.0;
-    static constexpr double kKeylineWidth = 1.0;
+    static constexpr double kKeylineWidth = 3.0;
     static constexpr double kTrackLeft = kKeylineLeft + kKeylineWidth;
     static constexpr double kTrackWidth = kColumnWidth - kTrackLeft;
     // The body on the track, 1 px in from its left: the fill, the lamp

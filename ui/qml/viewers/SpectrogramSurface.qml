@@ -602,10 +602,10 @@ Item {
                     textScale: root.textScale
                     gridEnabled: root.uiBridge.showSpectrogramScale
                     // Beside the meter's column the kHz labels have no
-                    // ticks and end 8 px from its seam, so the meter's
-                    // reference ticks are the one ladder at the edge (4 px
-                    // from its seam, the kHz ticks read with its dB marks
-                    // as one ladder; 16 px in, as detached hyphens).
+                    // ticks at the edge (4 px from its seam, they read with
+                    // its dB marks as one ladder; 16 px in, as detached
+                    // hyphens), but each a bracket on its row, 8 px clear
+                    // of the seam (SpectrogramItem's scaleTicksShown).
                     scaleTicksShown: root.plotWidth >= root.width
                     // At rest, the scale's lines where a session will put
                     // its ticks.
