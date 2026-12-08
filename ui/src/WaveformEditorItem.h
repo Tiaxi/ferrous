@@ -886,7 +886,8 @@ private:
     // With the playhead drawn at `playheadX`, the crosshair's vertical line
     // gives way to it within 2 px of it (see CrosshairReadout::kYieldsWithin).
     // Its horizontal line and the level's plate are drawn at
-    // crosshairValueOpacity of the painter's opacity, the rest at it.
+    // crosshairValueOpacity of the painter's opacity, the rest at it. As
+    // either fades out, what it shows holds as the last frame drew it.
     void drawCrosshair(QPainter &painter, int width, int height,
                        double visibleStart, double visibleEnd,
                        double playheadX = std::numeric_limits<double>::quiet_NaN());
@@ -971,6 +972,24 @@ private:
     bool m_crosshairEnabled{false};
     double m_crosshairOpacity{1.0};
     double m_crosshairValueOpacity{1.0};
+    // The crosshair as the last frame drew it: where its lines were and
+    // what its plates said. Fading out, the crosshair holds it, the whole
+    // of it, or the level's part as that alone fades: its time counted on
+    // under autoscroll as it faded. None once a frame draws no crosshair.
+    struct DrawnCrosshair {
+        double lineX{0.0};
+        int y{0};
+        QString time;
+        QString level;
+        bool valid{false};
+        // Whether its vertical line gave way to the playhead.
+        bool lineYielded{false};
+    };
+    DrawnCrosshair m_drawnCrosshair;
+    // Whether crosshairOpacity, or crosshairValueOpacity, last went down:
+    // it is fading out, and shows what it held.
+    bool m_crosshairHeld{false};
+    bool m_crosshairValueHeld{false};
     bool m_showFpsOverlay{false};
     QSizeF m_reservedCorner;
     QRectF m_laneHeadBounds;

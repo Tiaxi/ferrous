@@ -232,7 +232,9 @@ Slot *acquireSlot(Layer &layer) {
 
 // This adapter implements WaveformEditorItem::paint's drawing vocabulary:
 // opaque body images with Source composition, then SourceOver overlays, all
-// in viewport coordinates. The root provides the sample path's viewport clip.
+// in viewport coordinates. The painter's opacity reaches it through
+// QPainter's emulation of it, which this engine doesn't claim, except for
+// text, which drawTextItem fades itself. The root provides the sample path's viewport clip.
 // Extend the adapter and pixel comparisons if paint adds transforms, other
 // composition modes, or smaller per-primitive clips.
 class Engine final : public QPaintEngine {
@@ -340,7 +342,13 @@ public:
         }
     }
     void drawTextItem(const QPointF &position, const QTextItem &text) override {
-        LabelKey key{text.text(), text.font(), painter()->pen().color().rgba(), scene.scale};
+        // At the painter's opacity, as QPainter draws the paths and images
+        // it hands this engine: text comes here as it is, and the
+        // crosshair's readout kept its letters whole as its plates faded.
+        QColor color = painter()->pen().color();
+        color.setAlphaF(static_cast<float>(color.alphaF() * painter()->opacity()));
+        if (color.alpha() == 0) return;
+        LabelKey key{text.text(), text.font(), color.rgba(), scene.scale};
         const Label *label = scene.labelCache.object(key);
         Label uncached;
         if (!label) {
