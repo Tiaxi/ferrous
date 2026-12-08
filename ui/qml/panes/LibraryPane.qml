@@ -994,15 +994,20 @@ Rectangle {
                                 text: libraryRow.rowTitle
                                 font.family: root.uiPalette.baseFont.family
                                 font.pointSize: root.uiPalette.basePointSize
+                                // A library folder's name heads its rows, as the
+                                // search palette's group headings head theirs:
+                                // semibold, in the secondary ink, a step under the
+                                // region's "Library" heading above it in the text's
+                                // (in the text's ink, at medium, it read almost as
+                                // an artist's row, and in it at semibold it stacked
+                                // against the heading at one weight).
                                 readonly property color plainColor: libraryRow.unreadableReason.length > 0
+                                    || libraryRow.isRootRow
                                     ? libraryRow.secondaryTextColor
                                     : root.uiPalette.text
                                 // The title's share of amber, which sets its weight
                                 // and its colour together, so the two change in the
-                                // same frame: semibold while it is mostly amber. A
-                                // library folder's name is always medium, a level
-                                // under the region's semibold "Library" heading
-                                // above it, which it stacked against at one weight.
+                                // same frame: semibold while it is mostly amber.
                                 readonly property real amber: libraryRow.isNow || libraryRow.holdsNow
                                     ? 1 : libraryRow.amberLeft
                                 // The amber of a collapsed row that holds the
@@ -1014,8 +1019,7 @@ Rectangle {
                                         ? root.uiPalette.nowSelectedPausedOpacity
                                         : root.uiPalette.nowPausedOpacity)
                                     : libraryRow.nowColor
-                                font.weight: amber >= 0.5 ? Font.DemiBold
-                                    : libraryRow.isRootRow ? Font.Medium : Font.Normal
+                                font.weight: amber >= 0.5 || libraryRow.isRootRow ? Font.DemiBold : Font.Normal
                                 color: amber >= 1
                                     ? nowColor
                                     : (amber > 0 ? ColorUtils.mixColor(plainColor, nowColor, amber) : plainColor)

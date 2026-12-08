@@ -18,6 +18,7 @@
 #include <QLocale>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QPainter>
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -531,6 +532,9 @@ private slots:
     void footerGapsFollowAFontSetBeforeTheyOpen();
     void escClosesFromTheFirstLineInEveryState_data();
     void escClosesFromTheFirstLineInEveryState();
+    void wrappedFooterPairsShareTheirLeftEdges_data();
+    void wrappedFooterPairsShareTheirLeftEdges();
+    void footerGridKeepsEscsRoomOnItsFirstLineOnly();
     void suggestionIsASelectableRow();
     void noResultsSpacingFollowsTheFont_data();
     void noResultsSpacingFollowsTheFont();
@@ -551,6 +555,7 @@ private slots:
     void staleAndBusyResultsDoNotAct();
     void enterWhileSearchingActsOnTheQueryAsTyped();
     void typingKeepsTheResultsInPlaceAsTheyAre();
+    void staleRowsHaveTheInactiveSelection();
     void onlyASlowSearchDimsTheResults();
     void reopeningWithKeptTextShowsNoEmptySearch();
     void reopeningAfterTheResultsChangedReadsOnlyLiveRows();
@@ -1639,16 +1644,14 @@ void SearchPaletteTest::footerGapsFollowAFontSetBeforeTheyOpen() {
     const qreal keyGap = std::max(6.0, std::round(1.5 * small.horizontalAdvance(QLatin1Char(' '))));
     QVERIFY(keyGap > 6.0);
     // The pairs wrap at 24 pt in the 1600 px window, so they keep the
-    // pair gap; the row's three pairs share the first line with Esc.
+    // pair gap, in a grid of two columns (wrappedFooterPairsShareTheirLeftEdges).
     QVERIFY(!harness.dialog->property("footerOneLine").toBool());
     QCOMPARE(harness.dialog->property("footerPairGap").toReal(), 3 * keyGap);
     for (int i = 0; i < keys.size(); ++i) {
         QCOMPARE(sceneRect(actions[i]).left() - sceneRect(keys[i]).right(), keyGap);
     }
-    for (int i = 1; i < 3; ++i) {
-        QCOMPARE(sceneRect(keys[i]).top(), sceneRect(keys[i - 1]).top());
-        QCOMPARE(sceneRect(keys[i]).left() - sceneRect(actions[i - 1]).right(), 3 * keyGap);
-    }
+    QCOMPARE(sceneRect(keys[1]).top(), sceneRect(keys[0]).top());
+    QVERIFY(sceneRect(keys[1]).left() - sceneRect(actions[0]).right() >= 3 * keyGap);
 }
 
 void SearchPaletteTest::escClosesFromTheFirstLineInEveryState_data() {
@@ -1663,9 +1666,8 @@ void SearchPaletteTest::escClosesFromTheFirstLineInEveryState_data() {
     QTest::newRow("default font, 700x720") << 0.0 << 700 << 720 << 1 << true;
     QTest::newRow("24 pt, 1000x720") << 24.0 << 1000 << 720 << 2 << false;
     QTest::newRow("24 pt, 1600x1000") << 24.0 << 1600 << 1000 << 2 << false;
-    // Wrapped, with the gap closed some way, so Shift+Enter keeps the first
-    // line: with the pair gap, it went to the second.
-    QTest::newRow("24 pt, 1400x1000") << 24.0 << 1400 << 1000 << 2 << true;
+    // Wrapped in a grid, with the pair gap (wrappedFooterPairsShareTheirLeftEdges).
+    QTest::newRow("24 pt, 1400x1000") << 24.0 << 1400 << 1000 << 2 << false;
     QTest::newRow("24 pt, 1840x1000") << 24.0 << 1840 << 1000 << 1 << true;
     QTest::newRow("24 pt, 1920x1000") << 24.0 << 1920 << 1000 << 1 << false;
 }
@@ -1788,6 +1790,140 @@ void SearchPaletteTest::escClosesFromTheFirstLineInEveryState() {
     harness.search(QStringLiteral("zzzz"), {});
     QTRY_COMPARE(harness.hints(), QStringList{QStringLiteral("Esc Close")});
     check(QStringLiteral("no results"), 1);
+}
+
+void SearchPaletteTest::wrappedFooterPairsShareTheirLeftEdges_data() {
+    QTest::addColumn<int>("windowWidth");
+    QTest::addColumn<int>("windowHeight");
+    QTest::newRow("24 pt, 1000x720") << 1000 << 720;
+    QTest::newRow("24 pt, 1400x1000") << 1400 << 1000;
+    QTest::newRow("24 pt, 1600x1000") << 1600 << 1000;
+}
+
+// Where the result's pairs don't fit one line, they go in a grid: Esc
+// Close at the end of the first line, and Enter, Ctrl+Enter, Shift+Enter
+// and Alt+Enter in reading order in columns left of it, each pair starting
+// at its column's edge, with at least the pair gap between columns; as few
+// lines as fit, in even shares, so no pair is left alone on a line.
+// Wrapped as a run, the lines started at other places and Alt+Enter stood
+// alone at the end of the second, under Esc.
+void SearchPaletteTest::wrappedFooterPairsShareTheirLeftEdges() {
+    QFETCH(int, windowWidth);
+    QFETCH(int, windowHeight);
+    const QFont applicationFont = QGuiApplication::font();
+    const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
+    QFont large = applicationFont;
+    large.setPointSizeF(24);
+    QGuiApplication::setFont(large);
+    Harness harness;
+    QString errorText;
+    QVERIFY2(harness.load(kBreezeDark, &errorText, windowWidth, windowHeight), qPrintable(errorText));
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl), {1, 2, 26});
+    QTRY_COMPARE(harness.hints().size(), 5);
+    harness.drawFrame();
+    QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
+    const auto pairs = visibleNamed(footer, QStringLiteral("globalSearchKeyHint"));
+    QCOMPARE(pairs.size(), 5);
+    QCOMPARE(pairs.last()->property("keyText").toString(), QStringLiteral("Esc"));
+    const qreal axis = sceneRect(harness.palette()).left() + 1 + harness.dialog->property("frameTextX").toReal();
+    const qreal pairGap = harness.dialog->property("hintPairGap").toReal();
+    QCOMPARE(harness.dialog->property("footerPairGap").toReal(), pairGap);
+
+    // The pairs' lines, from the top, and their columns, from the first line.
+    QList<qreal> tops;
+    for (QQuickItem *pair : pairs) {
+        if (!tops.contains(sceneRect(pair).top())) tops << sceneRect(pair).top();
+    }
+    std::sort(tops.begin(), tops.end());
+    QVERIFY2(tops.size() >= 2, "the footer took one line");
+    QCOMPARE(sceneRect(pairs.last()).top(), tops.first());
+    QList<qreal> edges;
+    for (int i = 0; i < 4 && sceneRect(pairs[i]).top() == tops.first(); ++i) edges << sceneRect(pairs[i]).left();
+    const qsizetype columns = edges.size();
+    QVERIFY2(columns >= 2, qPrintable(QStringLiteral("%1 columns").arg(columns)));
+    // Two lines of two: in three columns, Alt+Enter was alone on the second.
+    QCOMPARE(tops.size(), 2);
+    QCOMPARE(columns, 2);
+    QCOMPARE(edges.first(), axis);
+    for (int i = 0; i < 4; ++i) {
+        const QRectF rect = sceneRect(pairs[i]);
+        // In reading order: line by line, column by column.
+        QCOMPARE(rect.top(), tops[i / columns]);
+        QCOMPARE(rect.left(), edges[i % columns]);
+        // Clear of the next column, and of Esc on the first line.
+        const qreal next = i % columns + 1 < columns ? edges[i % columns + 1]
+                         : (i < columns ? sceneRect(pairs.last()).left() : sceneRect(footer).right());
+        QVERIFY2(next - rect.right() >= pairGap - 0.5,
+                 qPrintable(QStringLiteral("%1 ends %2 px before the next").arg(pairs[i]->property("keyText").toString())
+                                .arg(next - rect.right())));
+    }
+}
+
+// The grid keeps Esc's room on its first line only: where the second line's
+// pairs reach further right than the first line's, they may pass where
+// Esc is above them. Kept clear of Esc on every line, the grid gave way to
+// the ragged wrapping at widths where both of its lines fitted.
+void SearchPaletteTest::footerGridKeepsEscsRoomOnItsFirstLineOnly() {
+    const QFont applicationFont = QGuiApplication::font();
+    const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
+    QFont large = applicationFont;
+    large.setPointSizeF(24);
+    QGuiApplication::setFont(large);
+    // Where the grid's lines end in its two columns, in the footer's room:
+    // the first line's before Esc, and the grid's at its widest pair.
+    qreal firstLineNeeds = 0;
+    qreal widestNeeds = 0;
+    qreal besideEsc = 0;
+    qreal sideRoom = 0;
+    {
+        Harness harness;
+        QString errorText;
+        QVERIFY2(harness.load(kBreezeDark, &errorText, 1000, 720), qPrintable(errorText));
+        QVERIFY(harness.open());
+        harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl), {1, 2, 26});
+        QTRY_COMPARE(harness.hints().size(), 5);
+        const QVariantList hints = harness.dialog->property("keyHints").toList();
+        QCOMPARE(hints.size(), 5);
+        QList<qreal> widths;
+        for (const QVariant &hint : hints) {
+            QVariant width;
+            QVERIFY(QMetaObject::invokeMethod(harness.dialog, "hintPairWidth", Q_RETURN_ARG(QVariant, width),
+                                              Q_ARG(QVariant, hint)));
+            widths << width.toReal();
+        }
+        const qreal gap = harness.dialog->property("hintPairGap").toReal();
+        const qreal first = std::max(widths[0], widths[2]);
+        firstLineNeeds = first + gap + widths[1] + gap + widths[4];
+        widestNeeds = first + gap + std::max(widths[1], widths[3]);
+        besideEsc = widestNeeds + gap + widths[4];
+        // Alt+Enter Show in Library is wider than Ctrl+Enter Add to Queue.
+        QVERIFY(widths[3] > widths[1]);
+        sideRoom = harness.window->width() - harness.dialog->property("footerHintsWidth").toReal();
+    }
+    // A window whose footer has room for both lines, but not for the
+    // widest pair's column beside Esc.
+    const qreal room = std::ceil(std::max(firstLineNeeds, widestNeeds));
+    QVERIFY(room < besideEsc);
+    const int windowWidth = int(std::ceil(room + sideRoom));
+    Harness harness;
+    QString errorText;
+    QVERIFY2(harness.load(kBreezeDark, &errorText, windowWidth, 720), qPrintable(errorText));
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl), {1, 2, 26});
+    QTRY_COMPARE(harness.hints().size(), 5);
+    harness.drawFrame();
+    const qreal footerRoom = harness.dialog->property("footerHintsWidth").toReal();
+    QVERIFY2(footerRoom >= room - 0.5 && footerRoom < besideEsc,
+             qPrintable(QStringLiteral("%1 px, for %2 to %3").arg(footerRoom).arg(room).arg(besideEsc)));
+    const auto pairs = visibleNamed(harness.item(QStringLiteral("globalSearchFooter")),
+                                    QStringLiteral("globalSearchKeyHint"));
+    QCOMPARE(pairs.size(), 5);
+    // Two lines of two, Alt+Enter under Ctrl+Enter.
+    QCOMPARE(sceneRect(pairs[3]).left(), sceneRect(pairs[1]).left());
+    QCOMPARE(sceneRect(pairs[2]).left(), sceneRect(pairs[0]).left());
+    QVERIFY(sceneRect(pairs[3]).top() > sceneRect(pairs[1]).top());
+    QCOMPARE(sceneRect(pairs[4]).top(), sceneRect(pairs[1]).top());
 }
 
 // Nothing found, with a correction: "No matches for “merdian”", then
@@ -2068,19 +2204,19 @@ void SearchPaletteTest::resultsListEndsOnAWholeRow() {
     // The rest scroll under the app's lane scrollbar, as the library's and
     // the queue's (Breeze's own was another hand): 8 px at the
     // view's right edge, its thumb alone in that lane: the rows' tints end
-    // there and their text keeps clear of it.
+    // 2 px before it, as the library's, and their text keeps clear of it.
     QQuickItem *scrollBar = harness.item(QStringLiteral("globalSearchScrollBar"));
     QVERIFY(scrollBar != nullptr);
     QTRY_VERIFY(scrollBar->isVisible());
     QCOMPARE(scrollBar->width(), 8.0);
     QCOMPARE(sceneRect(scrollBar).right(), sceneRect(view).right());
     QVERIFY(visibleChildNamed(scrollBar, QStringLiteral("laneScrollBarThumb")) != nullptr);
-    QCOMPARE(view->property("scrollbarLane").toReal(), 8.0);
+    QCOMPARE(view->property("scrollbarLane").toReal(), 10.0);
     QQuickItem *selectedRow = harness.row(harness.selection());
     QVERIFY(selectedRow != nullptr);
     QQuickItem *selectedTint = visibleChildNamed(selectedRow, QStringLiteral("rowBackgroundTint"));
     QVERIFY(selectedTint != nullptr);
-    QCOMPARE(sceneRect(selectedTint).right(), sceneRect(scrollBar).left());
+    QCOMPARE(sceneRect(selectedTint).right(), sceneRect(scrollBar).left() - 2);
     QQuickItem *length = visibleChildNamed(selectedRow, QStringLiteral("globalSearchResultLength"));
     if (length != nullptr) {
         // 16 px from the palette's edge, the border's pixel among them.
@@ -2629,7 +2765,8 @@ void SearchPaletteTest::resultMenuNamesWhatItActsOn() {
                      QStringLiteral("Show in Library|Alt+Enter|view-list-tree"),
                      kind.type == QStringLiteral("track") ? QStringLiteral("Open Containing Folder||folder-open")
                                                           : QStringLiteral("Open Folder||folder-open"),
-                     QStringLiteral("sep"),
+                     // With Show in Library and the folder, as in the
+                     // library's menu: no separator before it.
                      QStringLiteral("Properties||document-properties"),
                  }));
         // Properties shows the result: a track's file, or an album's or an
@@ -2958,15 +3095,22 @@ void SearchPaletteTest::typingKeepsTheResultsInPlaceAsTheyAre() {
         return texts;
     };
     QCOMPARE(emphasised(), QStringList{QStringLiteral("Me")});
-    const auto drawnResults = [&] {
-        const QImage image = harness.window->grabWindow();
-        const qreal scale = static_cast<qreal>(image.width()) / harness.window->width();
-        const QRectF list = sceneRect(harness.view());
-        return image.copy(QRectF(list.topLeft() * scale, list.size() * scale).toAlignedRect());
-    };
-    // The selection stays on the first result, as the app keeps it.
+    // The selection stays on the first result, as the app keeps it. Its
+    // row's tint goes inactive while the rows are the older query's, its
+    // text as it was (staleRowsHaveTheInactiveSelection): the other rows
+    // are compared here.
     const int first = harness.selection();
     QVERIFY(first >= 0);
+    const auto drawnResults = [&] {
+        QImage image = harness.window->grabWindow();
+        const qreal scale = static_cast<qreal>(image.width()) / harness.window->width();
+        const QRectF list = sceneRect(harness.view());
+        const QRectF selected = sceneRect(harness.row(first));
+        QPainter painter(&image);
+        painter.fillRect(QRectF(selected.topLeft() * scale, selected.size() * scale), Qt::black);
+        painter.end();
+        return image.copy(QRectF(list.topLeft() * scale, list.size() * scale).toAlignedRect());
+    };
     QImage before;
     // Once the covers have loaded.
     QTRY_VERIFY([&] {
@@ -2987,6 +3131,66 @@ void SearchPaletteTest::typingKeepsTheResultsInPlaceAsTheyAre() {
     harness.bridge->setProperty("globalSearchBusy", false);
     harness.drawFrame();
     QCOMPARE(emphasised(), QStringList{QStringLiteral("Mer")});
+}
+
+// While a newer query runs, the rows it replaces show their selection in
+// the inactive tint, as the field already reads the newer query and Enter
+// waits for its rows: the active tint said Enter acted on a row of a query
+// no longer typed. The rows' text keeps its colours and full opacity, and
+// the active tint is back at once as the new rows come. A section that
+// expands searches the same query, and keeps the active tint.
+void SearchPaletteTest::staleRowsHaveTheInactiveSelection() {
+    Harness harness;
+    QString errorText;
+    QVERIFY2(harness.load(kBreezeDark, &errorText), qPrintable(errorText));
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("me"), meridianRows(harness.coverUrl), {1, 2, 26});
+    QTRY_VERIFY(harness.view()->isVisible());
+    QVERIFY(hex(harness.token("selection")) != hex(harness.token("selectionInactive")));
+    const int first = harness.selection();
+    QVERIFY(first >= 0);
+    const auto tint = [&harness, first]() -> QString {
+        QQuickItem *tint = visibleChildNamed(harness.row(first), QStringLiteral("rowBackgroundTint"));
+        return tint == nullptr ? QString() : hex(colorOf(tint));
+    };
+    const auto titleInk = [&harness, first]() -> QStringList {
+        QStringList inks;
+        for (QQuickItem *run : visibleNamed(harness.row(first), QStringLiteral("globalSearchResultTitle"))) {
+            inks << hex(colorOf(run)) + QLatin1Char('@') + QString::number(run->opacity());
+        }
+        return inks;
+    };
+    QCOMPARE(tint(), hex(harness.token("selection")));
+    const QStringList ink = titleInk();
+    QVERIFY(!ink.isEmpty());
+
+    // Typed, with the older rows still shown. The bridge's notice that a
+    // search runs selects their first row again, as the window's handler
+    // of globalSearchResultsChanged does, which the fake bridge doesn't
+    // send.
+    harness.bridge->setProperty("globalSearchBusy", true);
+    harness.field()->setProperty("text", QStringLiteral("mer"));
+    QVERIFY(QMetaObject::invokeMethod(harness.controller, "syncSelectionAfterResultsChange"));
+    QCOMPARE(harness.selection(), first);
+    QVERIFY(!harness.controller->property("rowsMatchQuery").toBool());
+    QCOMPARE(tint(), hex(harness.token("selectionInactive")));
+    QCOMPARE(titleInk(), ink);
+    QCOMPARE(harness.view()->opacity(), 1.0);
+
+    // The new rows.
+    harness.model.presentSearchRows(meridianRows(harness.coverUrl), {1, 2, 26});
+    harness.bridge->setProperty("globalSearchBusy", false);
+    QVERIFY(harness.controller->property("rowsMatchQuery").toBool());
+    QCOMPARE(harness.selection(), first);
+    QCOMPARE(tint(), hex(harness.token("selection")));
+
+    // An expansion of the query as typed.
+    harness.controller->setProperty("pendingExpansion", QVariantMap{{QStringLiteral("rowType"), QStringLiteral("track")},
+                                                                    {QStringLiteral("shown"), 4}});
+    harness.bridge->setProperty("globalSearchBusy", true);
+    QVERIFY(harness.controller->property("rowsMatchQuery").toBool());
+    QCOMPARE(tint(), hex(harness.token("selection")));
+    harness.bridge->setProperty("globalSearchBusy", false);
 }
 
 // The results dim only for a search still running 250 ms after its query,
@@ -4130,10 +4334,12 @@ void SearchPaletteTest::clearGlyphIsQuietUntilPointedAt() {
 }
 
 // Typing across the point where the results scroll, every frame: the
-// selection and hover tints end at the scrollbar's lane while it shows (the
-// thumb cut a pale piece out of the selected row) and at the edge without
-// it, and nothing moves sideways: the field, the lengths and the context's
-// room, which the lane took 8 px of as it appeared.
+// selection and hover tints end 2 px before the scrollbar's lane while it
+// shows, as the library's do, 3 px clear of the thumb at its widest (the
+// thumb cut a pale piece out of the selected row, and at the lane the tint
+// ended 1 px off it), and at the edge without it; and nothing moves
+// sideways: the field, the lengths and the context's room, which the lane
+// took 8 px of as it appeared.
 void SearchPaletteTest::tintsEndAtTheScrollbarsLaneAndTheTextStaysPut() {
     Harness harness;
     QString errorText;
@@ -4168,7 +4374,7 @@ void SearchPaletteTest::tintsEndAtTheScrollbarsLaneAndTheTextStaysPut() {
         if (!view->isVisible()) return;
         const bool bar = scrollBar->isVisible();
         (bar ? withBar : without) += 1;
-        const qreal end = sceneRect(view).right() - (bar ? 8 : 0);
+        const qreal end = sceneRect(view).right() - (bar ? 10 : 0);
         for (const char *name : {"rowBackgroundTint", "rowBackgroundHover"}) {
             for (QQuickItem *tint : visibleNamed(view, QString::fromLatin1(name))) {
                 if (std::abs(sceneRect(tint).right() - end) > 0.5) {
@@ -4199,6 +4405,16 @@ void SearchPaletteTest::tintsEndAtTheScrollbarsLaneAndTheTextStaysPut() {
     QTRY_VERIFY(scrollBar->isVisible());
     QTest::qWait(50);
     check();
+    // The thumb at its widest, under the pointer, keeps 3 px clear of the
+    // selection.
+    QQuickItem *thumb = visibleChildNamed(scrollBar, QStringLiteral("laneScrollBarThumb"));
+    QVERIFY(thumb != nullptr);
+    QVERIFY(scrollBar->setProperty("hoverEnabled", true));
+    QTest::mouseMove(harness.window, sceneCentre(thumb));
+    QTRY_VERIFY(scrollBar->property("hovered").toBool());
+    QQuickItem *selectedTint = visibleChildNamed(harness.row(harness.selection()), QStringLiteral("rowBackgroundTint"));
+    QVERIFY(selectedTint != nullptr);
+    QTRY_COMPARE(sceneRect(thumb).left() - sceneRect(selectedTint).right(), 3.0);
     harness.search(QStringLiteral("mer"), few);
     QTRY_VERIFY(!scrollBar->isVisible());
     QTest::qWait(50);

@@ -28,6 +28,7 @@ Components.SearchPalette {
     highlighter: root.controller.globalSearchModelApi
     playbackPaused: (root.controller.uiBridge.playbackState || "") === "Paused"
     resultMenu: resultMenu
+    rowsMatchQuery: root.controller.rowsMatchQuery
     keyHints: root.hintsFor(root.selectionKind)
     title: I18n.i18nc("@title:window", "Search Library")
     fieldPlaceholderText: I18n.i18nc("@info:placeholder", "Search artists, albums, tracks, tags or file names")
@@ -438,7 +439,7 @@ Components.SearchPalette {
                 visible: resultRow.selectable
                 hovered: resultRow.hovered && resultRow.isResult
                 selected: resultRow.selected
-                active: root.selectionActive
+                active: root.resultSelectionActive
                 focused: false
                 scrollbarLane: resultsView.scrollbarLane
             }
@@ -804,8 +805,10 @@ Components.SearchPalette {
         readonly property string rowType: root.contextRowData.rowType || "track"
 
         // One of the app's context menus: what it acts on in the
-        // library's words and icons, with the footer's keys, and Show
-        // in Library with the folder, as in the queue's.
+        // library's words and icons, with the footer's keys, then Show
+        // in Library with the folder, as in the queue's, and Properties
+        // with them, as in the library's (alone after a separator, it
+        // read as a section of its own there and not here).
         Components.KeyHintMenuItem {
             text: resultMenu.rowType === "artist" ? I18n.i18nc("@action:inmenu", "Play Artist")
                 : (resultMenu.rowType === "album" ? I18n.i18nc("@action:inmenu", "Play Album")
@@ -844,7 +847,6 @@ Components.SearchPalette {
             icon.name: "folder-open"
             onTriggered: root.controller.openRowInFileBrowser(root.contextRowData)
         }
-        MenuSeparator {}
         Components.AppMenuItem {
             objectName: "globalSearchPropertiesItem"
             text: I18n.i18nc("@action:inmenu", "Properties")

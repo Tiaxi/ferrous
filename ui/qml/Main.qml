@@ -1242,13 +1242,17 @@ ApplicationWindow {
     // The shown plot back to following the playhead, at once, playing or
     // paused, after a middle-drag has panned it away. A focused library
     // keeps F for its type-ahead; the album art viewer leaves it alone, as
-    // it does Reset Zoom's key.
+    // it does Reset Zoom's key. Breeze's go-jump, a stroke reaching a
+    // point, as the view goes back to the playhead's place: a line glyph,
+    // as Reset Zoom's beside it (without one, the plot's pair read as one
+    // command and a stray).
     Components.ShortcutAction {
         id: followPlayheadAction
         objectName: "followPlayheadAction"
         shortcutId: "follow_playhead"
         overrides: root.keyboardShortcutOverrides
         text: I18n.i18nc("@action:inmenu", "Follow &Playhead")
+        icon.name: "go-jump"
         defaultKeyBindings: ["F"]
         enabled: visualizationSurface.detached && !viewerController.albumArtViewerOpen
         onTriggered: visualizationSurface.followPlayhead()
