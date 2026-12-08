@@ -1115,6 +1115,35 @@ def action_time(marks, default):
     return ta
 
 
+# A quiet recording's action to its first changed frame over this is the round's load, not the app (measured alone,
+# First Play from idle shows its first new frame after about 30 ms: two frames at 60 Hz)
+FIRST_CHANGE_OUTLIER_MS = 60
+
+
+def first_change_ms(frames, ims, t0):
+    """The action (t0) to the first frame of the recording that differs from the one before it in any pixel, in ms,
+    from the recording's own frames and timestamps; None when nothing changes after the action."""
+    for k in range(1, len(frames)):
+        if frames[k]["t"] >= t0 and ImageChops.difference(ims[k - 1], ims[k]).getbbox():
+            return round(frames[k]["t"] - t0, 3)  # (the timestamps' microseconds: 60 ms is not over 60)
+    return None
+
+
+def first_change_line(parts):
+    """A quiet pair's (states.QUIET_STRIPS) measured response, each half's theme beside the other's, and an outlier
+    marked as one: "" for any other pair."""
+    if not parts or not all(x["name"] in getattr(st, "QUIET_STRIPS", ()) for x in parts):
+        return ""
+    figs = []
+    for x in parts:
+        ms = x.get("first_change_ms")
+        fig = "not measured" if "first_change_ms" not in x else "no change" if ms is None else f"{ms:.0f} ms"
+        if ms is not None and ms > FIRST_CHANGE_OUTLIER_MS:
+            fig += f" (capture-load outlier: over {FIRST_CHANGE_OUTLIER_MS} ms)"
+        figs.append(f"{x.get('theme', '?')} {fig}")
+    return "Action to the first changed frame (whole window): " + " | ".join(figs) + "."
+
+
 def pair_halves(rd, pjobs):
     """The recordings the pairs `pjobs` show: {pair job's index: (left dir, right dir)}; a pair with a half that was
     not recorded has none (it is missing from the pack)."""
@@ -1146,12 +1175,18 @@ def pair_job(args):
     ims = [Image.open(x["file"]).convert("RGB") for x in parts]
     ft = font(True, 24)
     W = sum(im.width for im in ims) + PAD
-    tl = wrap(title, ft, W - 2 * PAD, ImageDraw.Draw(Image.new("RGB", (8, 8))))[:2]
-    head = 14 + 32 * len(tl)
+    probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    tl = wrap(title, ft, W - 2 * PAD, probe)[:2]
+    # a quiet pair's response time under its title (amber with an outlier in it)
+    fc = first_change_line(parts)
+    fl = wrap(fc, ft, W - 2 * PAD, probe)[:2] if fc else []
+    head = 14 + 32 * (len(tl) + len(fl))
     S = Image.new("RGB", (W, head + max(im.height for im in ims)), (34, 36, 40))
     d = ImageDraw.Draw(S)
     for i, ln in enumerate(tl):
         d.text((PAD, 8 + 32 * i), ln, fill=(255, 255, 255), font=ft)
+    for i, ln in enumerate(fl):
+        d.text((PAD, 8 + 32 * (len(tl) + i)), ln, fill=(255, 200, 90) if "outlier" in fc else (190, 225, 190), font=ft)
     x = 0
     for im in ims:
         S.paste(im, (x, head))
@@ -1160,7 +1195,8 @@ def pair_job(args):
     S.save(os.path.join(sdir, fname), compress_level=3)
     return [dict(file=fname, pages=[], name=f"pair:{pname}", theme=theme, desc=title, frames=0, shown=0,
                  duration_ms=0, fps=0, crop=None, zoom=1, note="", size=list(S.size), raw="",
-                 caption=" ".join(f"{side}: {x['name']}. {x['caption']}" for side, x in zip(("Left", "Right"), parts)),
+                 caption=" ".join([fc] * bool(fc) + [f"{side}: {x['name']}. {x['caption']}"
+                                                    for side, x in zip(("Left", "Right"), parts)]),
                  metrics=None)]
 
 
@@ -1444,6 +1480,7 @@ def strip_job(args):
         # > 2 levels: a 100 ms fade changes a tint by only a few levels per frame (e.g. a hover fade).
         diffs.append(ImageChops.difference(ims[k - 1], ims[k]).convert("L").point(lambda v: 255 if v > 2 else 0).getbbox())
     changed = [b is not None for b in diffs]
+    first_change = first_change_ms(frames, ims, t0) if meta["name"] in getattr(st, "QUIET_STRIPS", ()) else None
     # The region that changes: union of strong differences from the first frame.
     box = None
     for k in range(1, len(ims)):
@@ -1553,7 +1590,8 @@ def strip_job(args):
                 os.makedirs(half_dir, exist_ok=True)
                 hp = os.path.join(half_dir, base + ".png")
                 draw(*HALF_SIZE).save(hp, compress_level=1)  # (read back once, by pair_job)
-                half = dict(file=hp, name=meta["name"], caption=caption)
+                half = dict(file=hp, name=meta["name"], caption=caption, theme=meta["theme"],
+                            first_change_ms=first_change)
             except Exception:
                 import traceback
                 traceback.print_exc()
@@ -1593,7 +1631,8 @@ def strip_job(args):
             size = list(merged_im.size)
     recs = [dict(file=merged_file or page_files[0], pages=page_files, name=meta["name"], theme=meta["theme"],
                  desc=meta["desc"], frames=len(frames), shown=len(sel), duration_ms=round(total), fps=round(fps),
-                 crop=r, zoom=up, note=note, size=size, raw=f"strips-raw/{base}/", caption=caption, metrics=mstats)] + extra
+                 crop=r, zoom=up, note=note, size=size, raw=f"strips-raw/{base}/", caption=caption, metrics=mstats,
+                 first_change_ms=first_change)] + extra
     return recs, half
 
 
@@ -2474,10 +2513,15 @@ def write_core_facts(rd, core, strips, geo_samples, entries=(), out="CORE-FACTS.
             sz = x.get("size") or []
             L.append(f"`strips/{x['file']}`" + (f", {sz[0]}×{sz[1]}" if sz else "") + f". {x.get('desc', '')}\n")
             if x["name"] in pairs:
+                hs_ = []
                 for side, half in zip(("Left", "Right"), pairs[x["name"]]):
                     hn, _, ht = half.partition("@")
                     h_ = by_name.get((hn, ht or x["theme"]))
+                    hs_.append(h_ or dict(name=hn, theme=ht or x["theme"]))
                     L.append(f"- {side}, {hn} ({ht or x['theme']}): " + strip_facts((h_ or {}).get("metrics")))
+                fc_ = first_change_line(hs_)
+                if fc_:
+                    L.append("- " + fc_)
             elif x.get("metrics"):
                 L.append("- " + strip_facts(x["metrics"]))
             elif x.get("caption"):
@@ -2858,6 +2902,10 @@ def write_focus(rd, src, scope_name, entries, sheets, strips, geo_samples):
         lead = T_ + [""] + (lead or [])
     if sc_.get("system_facts"):
         lead = system_lead(rd, items, ids) + [""] + (lead or [])
+    quiet_facts = {}  # (a quiet recording measured but not shown: its themes' response times side by side)
+    for nm, th, *_ in sc_.get("facts_strips", []):
+        if nm in getattr(st, "QUIET_STRIPS", ()):
+            quiet_facts.setdefault(nm, []).append(by_strip.get((nm, th)) or dict(name=nm, theme=th))
     write_core_facts(rd, items, strips, geo_samples, entries, out=f"focus-build/{scope_name}/FOCUS-FACTS.md", ids=ids, looks=looks, lead=lead,
                      fact_keys=sc_.get("facts", []), fact_skip=sc_.get("facts_skip", ()), floor_labels=sc_.get("floors"),
                      title=f"# Focus facts: {sc_['title']}\n",
@@ -2868,7 +2916,8 @@ def write_focus(rd, src, scope_name, entries, sheets, strips, geo_samples):
                      a11y=_a11y_event_lines(rd, sc_.get("a11y_labels", [])), contrast_map=sc_.get("contrast", {}),
                      extra=[f"{lb}{strip_ends(rd, nm, th, (o_[0] if o_ else None))} (`{nm}`, {th}, not shown): "
                             + strip_facts((by_strip.get((nm, th)) or {}).get("metrics"))
-                            for nm, th, lb, *o_ in sc_.get("facts_strips", [])] + extra_notes)
+                            for nm, th, lb, *o_ in sc_.get("facts_strips", [])]
+                     + [f"{nm} (not shown): {first_change_line(hs)}" for nm, hs in quiet_facts.items()] + extra_notes)
     print(f"pack: focus {scope_name}: {len(items)} images, {total / 1e6:.1f} MP in {fd}")
     fails += focus_limits(scope_name, [os.path.join(fd, f_) for f_ in sorted(os.listdir(fd)) if f_.endswith(".png")])
     return fails

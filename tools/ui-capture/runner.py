@@ -12,6 +12,8 @@ With --focus, a session runs its lines up to the last one any of the scopes' pac
 Step verbs: see Runner.step_* below.
 """
 import argparse
+import contextlib
+import fcntl
 import glob
 import json
 import os
@@ -27,6 +29,51 @@ from shotlib import Session, session_suffix, KEY, SHIFT, CTRL, ALT, FIND  # noqa
 import states  # noqa: E402
 
 MODS = {"shift": SHIFT, "ctrl": CTRL, "alt": ALT}
+
+
+class QuietGate:
+    """The workers' start-ups against the recordings that must not share the CPU with them (states.QUIET_STRIPS:
+    First Play from idle, which reviewers read as the app's own response time). A readers-writer lock on two files
+    of the claims folder, so the gate is the scheduler's own state: each session's start-up (its app launched,
+    connected, the library loaded and the first frames drawn) holds it shared; a quiet recording holds it alone, so
+    it waits for the start-ups running and no new one begins until it is done. The turnstile keeps a recording from
+    waiting forever behind start-ups that keep coming. Without a claims folder (one worker) it does nothing. flock
+    locks go with their process: a worker that dies holds none."""
+
+    def __init__(self, folder=None):
+        self.folder = folder
+        self.waited_s = 0.0  # (this worker's) time a quiet recording waited for start-ups
+
+    def _open(self, name):
+        return os.open(os.path.join(self.folder, name), os.O_CREAT | os.O_RDWR, 0o644)
+
+    @contextlib.contextmanager
+    def _held(self, exclusive):
+        if not self.folder:
+            yield
+            return
+        with contextlib.ExitStack() as fds:  # (closing releases the locks)
+            turn = self._open("quiet.turnstile")
+            fds.callback(os.close, turn)
+            rw = self._open("quiet.lock")
+            fds.callback(os.close, rw)
+            t0 = time.time()
+            fcntl.flock(turn, fcntl.LOCK_EX)  # (behind a recording that waits: no start-up overtakes it)
+            fcntl.flock(rw, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+            if exclusive:
+                self.waited_s += time.time() - t0
+            else:
+                fcntl.flock(turn, fcntl.LOCK_UN)  # (other start-ups go on beside this one)
+            yield
+
+    def startup(self):
+        return self._held(False)
+
+    def quiet(self):
+        return self._held(True)
+
+
+GATE = QuietGate()
 
 
 class Runner:
@@ -431,8 +478,14 @@ class Runner:
             return
         rect = None if any(o.startswith("win=") for o in opts) and re.match(r"^[A-Za-z]", crop) else self.rect_spec(crop)
         name = self.line_state
-        self.s.strip(name, lambda: self.run_steps(action.replace(" ; ", " | ")), duration=float(dur),
-                     pre=float(pre), crop=rect, desc=self.line_desc, opts=" ".join(opts))
+        # (a quiet recording: no other session starting while it records, QuietGate)
+        quiet = name in states.QUIET_STRIPS
+        waited = GATE.waited_s
+        with GATE.quiet() if quiet else contextlib.nullcontext():
+            self.s.strip(name, lambda: self.run_steps(action.replace(" ; ", " | ")), duration=float(dur),
+                         pre=float(pre), crop=rect, desc=self.line_desc, opts=" ".join(opts))
+        if quiet:
+            print(f"  strip {name}: recorded with no session starting (waited {GATE.waited_s - waited:.1f} s)", flush=True)
 
     def step_repaint(self, a):
         """repaint: the window renders a frame now (a strip then shows a held state at this time)."""
@@ -460,7 +513,9 @@ def run_session(name, tag, lines, only, cut=None):
     kw = dict(states.SESSIONS[name])
     kw.pop("themes", None)
     t_start = time.time()
-    s = Session(name, tag, **kw)
+    waited = GATE.waited_s
+    with GATE.startup():  # (a quiet recording waits for it, QuietGate)
+        s = Session(name, tag, **kw)
     r = Runner(s)
     failures = []
     timing = dict(session=name, theme=tag, startup=round(s.startup_s, 2), lines={}, line_s=[])
@@ -552,6 +607,7 @@ def run_session(name, tag, lines, only, cut=None):
         t_quit = time.time()
         s.quit()
         timing.update(quit=round(time.time() - t_quit, 2), total=round(time.time() - t_start, 2),
+                      quiet_wait=round(GATE.waited_s - waited, 2),
                       grabs=round(getattr(s, "t_grab", 0), 2), layout=round(getattr(s, "t_layout", 0), 2), strip_save=round(getattr(s, "t_stripsave", 0), 2),
                       verbs={k: [n, round(t, 2)] for k, (n, t) in sorted(r.verb_times.items(), key=lambda kv: -kv[1][1])})
         td = os.path.join(os.path.dirname(os.environ["SHOT_OUT"].rstrip("/")), "timings")
@@ -772,6 +828,7 @@ def main():
             record_history(rd, [j for j in jobs if j not in lost])
         return
     n_failed = 0
+    GATE.folder = o.claims or None  # (the workers share it; one worker alone has no start-ups to wait for)
     for job in jobs:
         if o.claims and not claim(o.claims, job):
             continue
