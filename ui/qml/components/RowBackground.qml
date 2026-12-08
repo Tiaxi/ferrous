@@ -71,6 +71,8 @@ Item {
     property bool selectedHover: false
     property bool pressed: false
     property bool topRule: false
+    // The top rule's colour: a header row's hairline, or a list's own.
+    property color topRuleColor: root.uiPalette.hairline
     property bool selectionRule: false
     property real selectionRuleInset: Kirigami.Units.largeSpacing
     // Whether the hover tint shows, while it fades out too: what the row's
@@ -111,7 +113,7 @@ Item {
         objectName: "rowBackgroundRule"
         width: parent.width
         height: 1
-        color: root.uiPalette.hairline
+        color: root.topRuleColor
         visible: root.topRule
     }
 

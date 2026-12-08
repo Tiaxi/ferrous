@@ -766,8 +766,12 @@ Rectangle {
                                 // A selected row answers the pointer too,
                                 // as the queue's.
                                 selectedHover: true
-                                // A rule between library folders.
+                                // A rule between library folders, in the
+                                // seam where two regions meet: in the
+                                // header's hairline it was a faint line
+                                // (about 1.2:1 dark) that read as no break.
                                 topRule: libraryRow.isRootRow && index > 0
+                                topRuleColor: root.uiPalette.seam
                                 active: libraryAlbumView.activeFocus
                                 focused: libraryRow.rowRinged
                                 // Every state ends clear of the scrollbar's
@@ -996,7 +1000,9 @@ Rectangle {
                                 // The title's share of amber, which sets its weight
                                 // and its colour together, so the two change in the
                                 // same frame: semibold while it is mostly amber. A
-                                // library folder's name is always semibold.
+                                // library folder's name is always medium, a level
+                                // under the region's semibold "Library" heading
+                                // above it, which it stacked against at one weight.
                                 readonly property real amber: libraryRow.isNow || libraryRow.holdsNow
                                     ? 1 : libraryRow.amberLeft
                                 // The amber of a collapsed row that holds the
@@ -1008,7 +1014,8 @@ Rectangle {
                                         ? root.uiPalette.nowSelectedPausedOpacity
                                         : root.uiPalette.nowPausedOpacity)
                                     : libraryRow.nowColor
-                                font.weight: amber >= 0.5 || libraryRow.isRootRow ? Font.DemiBold : Font.Normal
+                                font.weight: amber >= 0.5 ? Font.DemiBold
+                                    : libraryRow.isRootRow ? Font.Medium : Font.Normal
                                 color: amber >= 1
                                     ? nowColor
                                     : (amber > 0 ? ColorUtils.mixColor(plainColor, nowColor, amber) : plainColor)

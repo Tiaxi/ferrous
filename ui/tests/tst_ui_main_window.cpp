@@ -5929,7 +5929,8 @@ qreal textEndIn(QQuickItem *row) {
 }
 
 // A library folder's row, as with more than one folder, is a folder header:
-// its name semibold a gap after its chevron, with no glyph's slot before
+// its name medium, a level under the region's semibold "Library" heading
+// (at one weight the two stacked), a gap after its chevron, with no glyph's slot before
 // it, so it starts left of its own artists' (a folder glyph's slot put it
 // right of them), and its track count at the right end in the tertiary
 // colour, where an album's year is. An artist's row under it is as any
@@ -5970,7 +5971,7 @@ void UiMainWindowTest::libraryFoldersAreFolderHeaders() {
     QCOMPARE(xIn(folder, "libraryRowTitle"), 12.0 + step + scaledSize(window, 6));
     QCOMPARE(xIn(artist, "libraryRowTitle") - xIn(folder, "libraryRowTitle"), step);
     QCOMPARE(title->property("text").toString(), QStringLiteral("Shelf One"));
-    QCOMPARE(title->property("font").value<QFont>().weight(), QFont::DemiBold);
+    QCOMPARE(title->property("font").value<QFont>().weight(), QFont::Medium);
     QCOMPARE(colorOf(title), tokenHex(window, "text"));
     // The count where an album's year is, tertiary and small, the name's
     // box a gap before it.
@@ -5998,8 +5999,9 @@ void UiMainWindowTest::libraryFoldersAreFolderHeaders() {
     QVERIFY(shown(itemNamed(folder, QStringLiteral("libraryRowCount"))));
 }
 
-// A library folder's row after the first has a 1 px rule in the hairline
-// colour across its top, inside its row, as wide as the row's states: the
+// A library folder's row after the first has a 1 px rule in the seam's
+// colour, where two regions meet, across its top (in a header row's
+// hairline, about 1.2:1 on the dark view, it read as no break), inside its row, as wide as the row's states: the
 // rows keep their height and places. The first folder's row and the other
 // rows have none; the selection covers it.
 void UiMainWindowTest::libraryFoldersAfterTheFirstHaveARuleOnTop() {
@@ -6042,7 +6044,7 @@ void UiMainWindowTest::libraryFoldersAfterTheFirstHaveARuleOnTop() {
     QVERIFY(!shown(rule(viewRowAt(view, 1))) && !shown(rule(viewRowAt(view, 2))) && !shown(rule(viewRowAt(view, 4))));
     QQuickItem *shelfRule = rule(shelf);
     QVERIFY(shown(shelfRule));
-    QCOMPARE(colorOf(shelfRule), tokenHex(window, "hairline"));
+    QCOMPARE(colorOf(shelfRule), tokenHex(window, "seam"));
     QCOMPARE(shelfRule->height(), 1.0);
     QCOMPARE(sceneRect(shelfRule).top(), sceneRect(shelf).top());
     QCOMPARE(sceneRect(shelfRule).left(), sceneRect(shelf).left());
@@ -6057,10 +6059,10 @@ void UiMainWindowTest::libraryFoldersAfterTheFirstHaveARuleOnTop() {
     // the one Enter plays.
     setQueue(bridge, sampleQueueRows(1));
     const QPointF onRule = sceneRect(shelf).topLeft() + QPointF(4.5, 0.5);
-    QTRY_VERIFY2(near(Drawn(window).at(onRule), tokenOf(window, "hairline")),
+    QTRY_VERIFY2(near(Drawn(window).at(onRule), tokenOf(window, "seam")),
                  qPrintable(Drawn(window).at(onRule).name()));
     QVERIFY(near(Drawn(window).at(onRule + QPointF(0, 1)), tokenOf(window, "view")));
-    QVERIFY(tokenHex(window, "hairline") != tokenHex(window, "view"));
+    QVERIFY(tokenHex(window, "seam") != tokenHex(window, "view"));
     // Selected, as with a click (with the keyboard in use the selected row
     // is the current one, whose ring runs along its top): the selection
     // covers it.
