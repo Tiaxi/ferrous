@@ -5588,6 +5588,18 @@ bool shareClock(QQuickWindow *window, PlaybackClock &clock, double seconds) {
 // lanes the columns of that zoom, as the analysis does once it has
 // restarted for it: until then a lane shows its canvas scaled, and its view
 // stays the scaled canvas's.
+// Whether a centered spectrogram's lane comes to show its view from its own
+// canvas, as the window draws frames: a jump keeps such a frame until the
+// new view's canvas lands.
+bool movedViewDrawn(QQuickWindow *window, SpectrogramItem *lane) {
+    return QTest::qWaitFor([window, lane]() {
+        window->grabWindow();
+        QMutexLocker lock(&lane->m_stateMutex);
+        return !lane->m_rasterPending && lane->m_shownFrame.valid
+            && lane->m_shownFrame.canvasLeft == lane->m_precomputedCanvasDisplayLeft;
+    });
+}
+
 bool zoomWithColumns(const PlotCorner &corner, double level) {
     corner.zoom(level);
     if (corner.mode != 0) return true;
@@ -5933,6 +5945,10 @@ void TransportInputSmokeTest::notFollowingLeavesWithTheSeekBarsCut() {
         : QObject::connect(window, &QQuickWindow::afterSynchronizing, window,
               [&]() { frames << std::pair{drawnStart(), corner.modeSwitch->opacity()}; }, Qt::DirectConnection);
     const auto stopRecording = qScopeGuard([&synced]() { QObject::disconnect(synced); });
+    if (mode == 0) {
+        QVERIFY(movedViewDrawn(window, lane));
+        frames.clear();
+    }
     window->grabWindow();
     const double movedStart = mode == 0 ? drawnStart() : 0.0;
 
@@ -6028,6 +6044,9 @@ void TransportInputSmokeTest::notFollowingStaysAwayAsAutoscrollFollowsAgain() {
     QVERIFY(corner.surface->property("autoscrolling").toBool());
     QTRY_VERIFY(!corner.moved() && !corner.notice->isVisible());
 
+    // The view drawn from its own canvas, which the jump then keeps: before
+    // the canvas lands there is no frame of it to keep.
+    QVERIFY(movedViewDrawn(window, lane));
     QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
     QVERIFY(!corner.surface->property("autoscrolling").toBool());
     // The jump keeps the frame before.
