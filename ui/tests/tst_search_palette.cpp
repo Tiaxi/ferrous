@@ -529,6 +529,8 @@ private slots:
     void selectedRowsSecondaryMarksStepUp();
     void footerNamesTheKeysForEachState();
     void footerGapsFollowAFontSetBeforeTheyOpen();
+    void escClosesFromTheFirstLineInEveryState_data();
+    void escClosesFromTheFirstLineInEveryState();
     void suggestionIsASelectableRow();
     void noResultsSpacingFollowsTheFont_data();
     void noResultsSpacingFollowsTheFont();
@@ -1627,8 +1629,7 @@ void SearchPaletteTest::footerGapsFollowAFontSetBeforeTheyOpen() {
     QVERIFY2(harness.load(kBreezeDark, &errorText), qPrintable(errorText));
     QVERIFY(harness.open());
     harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl), {1, 2, 26});
-    // Esc is left out where it alone would wrap the pairs.
-    QTRY_VERIFY(harness.hints().size() >= 4);
+    QTRY_COMPARE(harness.hints().size(), 5);
     QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
     const auto keys = visibleNamed(footer, QStringLiteral("globalSearchKeyHintKey"));
     const auto actions = visibleNamed(footer, QStringLiteral("globalSearchKeyHintAction"));
@@ -1637,14 +1638,156 @@ void SearchPaletteTest::footerGapsFollowAFontSetBeforeTheyOpen() {
     const QFontMetricsF small(actions.first()->property("font").value<QFont>());
     const qreal keyGap = std::max(6.0, std::round(1.5 * small.horizontalAdvance(QLatin1Char(' '))));
     QVERIFY(keyGap > 6.0);
+    // The pairs wrap at 24 pt in the 1600 px window, so they keep the
+    // pair gap; the row's three pairs share the first line with Esc.
+    QVERIFY(!harness.dialog->property("footerOneLine").toBool());
+    QCOMPARE(harness.dialog->property("footerPairGap").toReal(), 3 * keyGap);
     for (int i = 0; i < keys.size(); ++i) {
         QCOMPARE(sceneRect(actions[i]).left() - sceneRect(keys[i]).right(), keyGap);
-        // Pairs of one group in a line; the trailing group stands apart.
-        const bool oneGroup = i > 0 && keys[i]->parentItem()->parentItem() == keys[i - 1]->parentItem()->parentItem();
-        if (oneGroup && sceneRect(keys[i]).top() == sceneRect(actions[i - 1]).top()) {
-            QCOMPARE(sceneRect(keys[i]).left() - sceneRect(actions[i - 1]).right(), 3 * keyGap);
+    }
+    for (int i = 1; i < 3; ++i) {
+        QCOMPARE(sceneRect(keys[i]).top(), sceneRect(keys[i - 1]).top());
+        QCOMPARE(sceneRect(keys[i]).left() - sceneRect(actions[i - 1]).right(), 3 * keyGap);
+    }
+}
+
+void SearchPaletteTest::escClosesFromTheFirstLineInEveryState_data() {
+    QTest::addColumn<qreal>("pointSize");
+    QTest::addColumn<int>("windowWidth");
+    QTest::addColumn<int>("windowHeight");
+    QTest::addColumn<int>("resultLines");
+    QTest::addColumn<bool>("tightened");
+    QTest::newRow("default font, 1600x1000") << 0.0 << 1600 << 1000 << 1 << false;
+    // Five pairs fit one line here with the pair gap closed some way; Esc
+    // was left out.
+    QTest::newRow("default font, 700x720") << 0.0 << 700 << 720 << 1 << true;
+    QTest::newRow("24 pt, 1000x720") << 24.0 << 1000 << 720 << 2 << false;
+    QTest::newRow("24 pt, 1600x1000") << 24.0 << 1600 << 1000 << 2 << false;
+    // Wrapped, with the gap closed some way, so Shift+Enter keeps the first
+    // line: with the pair gap, it went to the second.
+    QTest::newRow("24 pt, 1400x1000") << 24.0 << 1400 << 1000 << 2 << true;
+    QTest::newRow("24 pt, 1840x1000") << 24.0 << 1840 << 1000 << 1 << true;
+    QTest::newRow("24 pt, 1920x1000") << 24.0 << 1920 << 1000 << 1 << false;
+}
+
+// One rule for Esc Close: always in the footer, at the end of its first
+// line, where the rows' text ends, in every state and at every width. At
+// 24 pt it was left out of a wide window's results to keep one line, and
+// shown in its other states and in a narrow window at the end of a second
+// line. Where the pairs don't fit one line, the gap between them closes to
+// twice the key's before they wrap; where they wrap, whole pairs go to the
+// next line, the row's from the frame's text axis and Alt+Enter at the end.
+void SearchPaletteTest::escClosesFromTheFirstLineInEveryState() {
+    QFETCH(qreal, pointSize);
+    QFETCH(int, windowWidth);
+    QFETCH(int, windowHeight);
+    QFETCH(int, resultLines);
+    QFETCH(bool, tightened);
+    const QFont applicationFont = QGuiApplication::font();
+    const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
+    if (pointSize > 0) {
+        QFont large = applicationFont;
+        large.setPointSizeF(pointSize);
+        QGuiApplication::setFont(large);
+    }
+    Harness harness;
+    QString errorText;
+    QVERIFY2(harness.load(kBreezeDark, &errorText, windowWidth, windowHeight), qPrintable(errorText));
+    QVERIFY(harness.open());
+    QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
+    const qreal keyGap = harness.dialog->property("hintKeyGap").toReal();
+    const qreal lineHeight = harness.dialog->property("footerLineHeight").toReal();
+    const qreal axis = sceneRect(harness.palette()).left() + 1 + harness.dialog->property("frameTextX").toReal();
+    // Esc's place in the footer: its end and its top, from the footer's.
+    std::optional<std::pair<qreal, qreal>> escPlace;
+    const auto check = [&](const QString &state, int lines) {
+        const QStringList hints = harness.hints();
+        QVERIFY2(!hints.isEmpty() && hints.last() == QStringLiteral("Esc Close"), qPrintable(state));
+        const auto pairs = visibleNamed(footer, QStringLiteral("globalSearchKeyHint"));
+        QCOMPARE(pairs.size(), hints.size());
+        QList<qreal> tops;
+        for (QQuickItem *pair : pairs) {
+            const QRectF rect = sceneRect(pair);
+            QVERIFY2(within(rect, sceneRect(footer)), qPrintable(state));
+            if (!tops.contains(rect.top())) tops << rect.top();
+        }
+        std::sort(tops.begin(), tops.end());
+        QVERIFY2(int(tops.size()) == lines, qPrintable(QStringLiteral("%1: %2 lines").arg(state).arg(tops.size())));
+        QCOMPARE(footer->height(), std::max(28.0, lines * lineHeight + 8));
+        // Esc ends the first line where the rows' text does.
+        const QRectF esc = sceneRect(pairs.last());
+        QCOMPARE(esc.top(), tops.first());
+        const qreal textEnd = sceneRect(harness.palette()).right() - 1 - harness.dialog->property("footerRightInset").toReal();
+        QCOMPARE(sceneRect(visibleNamed(pairs.last(), QStringLiteral("globalSearchKeyHintAction")).first()).right(), textEnd);
+        const std::pair<qreal, qreal> place{textEnd - sceneRect(footer).left(), esc.top() - sceneRect(footer).top()};
+        if (escPlace) {
+            QVERIFY2(*escPlace == place, qPrintable(state));
+        }
+        escPlace = place;
+        // The pairs of a line keep at least the pair gap apart, and each
+        // line of the row's pairs starts on the axis.
+        for (qreal top : tops) {
+            QList<QRectF> line;
+            for (QQuickItem *pair : pairs) {
+                if (sceneRect(pair).top() == top) line << sceneRect(pair);
+            }
+            std::sort(line.begin(), line.end(), [](const QRectF &a, const QRectF &b) { return a.left() < b.left(); });
+            for (int i = 1; i < line.size(); ++i) {
+                QVERIFY2(line[i].left() - line[i - 1].right() >= harness.dialog->property("footerPairGap").toReal() - 0.5,
+                         qPrintable(state));
+            }
+        }
+        for (QQuickItem *pair : pairs) {
+            const QString key = pair->property("keyText").toString();
+            if (key == QStringLiteral("Enter") || key == QStringLiteral("Ctrl+Enter")
+                || key == QStringLiteral("Shift+Enter")) {
+                const QRectF rect = sceneRect(pair);
+                bool first = true;
+                for (QQuickItem *other : pairs) {
+                    if (sceneRect(other).top() == rect.top() && sceneRect(other).left() < rect.left()) first = false;
+                }
+                if (first) QCOMPARE(rect.left(), axis);
+            }
+        }
+    };
+
+    // Before typing, with no recent searches.
+    QTRY_COMPARE(harness.hints(), QStringList{QStringLiteral("Esc Close")});
+    check(QStringLiteral("empty"), 1);
+    // The results, an artist selected.
+    harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl), {1, 2, 26});
+    QTRY_COMPARE(harness.hints().size(), 5);
+    check(QStringLiteral("results"), resultLines);
+    const qreal gap = harness.dialog->property("footerPairGap").toReal();
+    if (tightened) {
+        QVERIFY2(gap >= 2 * keyGap && gap < 3 * keyGap, qPrintable(QString::number(gap)));
+        if (resultLines > 1) {
+            // The row's three pairs share the first line with Esc.
+            const auto pairs = visibleNamed(footer, QStringLiteral("globalSearchKeyHint"));
+            for (int i = 0; i < 3; ++i) QCOMPARE(sceneRect(pairs[i]).top(), sceneRect(pairs.last()).top());
+        }
+    } else {
+        QCOMPARE(gap, 3 * keyGap);
+    }
+    // The more row.
+    for (int i = 0; i < harness.model.rowCount(); ++i) {
+        if (harness.model.rowDataAt(i).value(QStringLiteral("kind")) == QStringLiteral("more")) {
+            QMetaObject::invokeMethod(harness.controller, "selectDisplayIndex", Q_ARG(QVariant, i));
         }
     }
+    QTRY_COMPARE(harness.hints(), (QStringList{QStringLiteral("Enter Show All"), QStringLiteral("Esc Close")}));
+    harness.drawFrame();
+    check(QStringLiteral("more"), 1);
+    // Nothing found, with a correction, and without.
+    harness.bridge->setProperty("globalSearchSuggestion", QStringLiteral("meridian"));
+    harness.search(QStringLiteral("merdian"), {});
+    QTRY_COMPARE(harness.hints(), (QStringList{QStringLiteral("Enter Search Instead"), QStringLiteral("Esc Close")}));
+    harness.drawFrame();
+    check(QStringLiteral("suggestion"), 1);
+    harness.bridge->setProperty("globalSearchSuggestion", QString());
+    harness.search(QStringLiteral("zzzz"), {});
+    QTRY_COMPARE(harness.hints(), QStringList{QStringLiteral("Esc Close")});
+    check(QStringLiteral("no results"), 1);
 }
 
 // Nothing found, with a correction: "No matches for “merdian”", then
@@ -3234,21 +3377,23 @@ void SearchPaletteTest::textMeetsItsContrastAsDrawn() {
 
 void SearchPaletteTest::largeFontRowsAndFooterHoldTheirText_data() {
     QTest::addColumn<int>("windowWidth");
-    QTest::addColumn<bool>("footerWraps");
-    QTest::newRow("1600 px") << 1600 << true;
-    QTest::newRow("narrow") << 560 << true;
+    QTest::addColumn<int>("footerLines");
+    QTest::newRow("1600 px") << 1600 << 2;
+    QTest::newRow("1920 px") << 1920 << 1;
+    QTest::newRow("narrow") << 560 << 0;
 }
 
 // At 24 pt, the field, the rows and the headings are as tall as their text
 // needs, and the palette, its title column and its help are as much wider
 // as the font is larger (otherwise, at 800 px, titles were elided beside
-// empty room and the footer wrapped). The footer's key hints stay on one
-// line where the window has the room, and wrap inside the palette, which
-// grows to hold their lines, where it has not. With the default font, the
-// sizes stay those of the design, as the tests above pin.
+// empty room and the footer wrapped), up to 84 % of the window. The
+// footer's key hints stay on one line where the palette has the room, and
+// wrap inside it, which grows to hold their lines, where it has not (0:
+// more than two lines). With the default font, the sizes stay those of the
+// design, as the tests above pin.
 void SearchPaletteTest::largeFontRowsAndFooterHoldTheirText() {
     QFETCH(int, windowWidth);
-    QFETCH(bool, footerWraps);
+    QFETCH(int, footerLines);
     const QFont applicationFont = QGuiApplication::font();
     const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
     QFont large = applicationFont;
@@ -3323,13 +3468,11 @@ void SearchPaletteTest::largeFontRowsAndFooterHoldTheirText() {
     QVERIFY(rows >= 3);
     QVERIFY(headings >= 1);
 
-    // The footer's five pairs on one line, or wrapped to more than one in
-    // a narrow window, every pair whole and inside the palette, and the
-    // footer is as tall as its lines.
-    // Each line starts where the results' titles do. Esc is left out
-    // where it alone would wrap the pairs.
-    // (At 1600 px the four pairs fit one line that Esc would wrap.)
-    QTRY_COMPARE(harness.hints().size(), footerWraps ? 5 : 4);
+    // The footer's five pairs on one line, or wrapped to more than one,
+    // every pair whole and inside the palette, and the footer is as tall
+    // as its lines. Each line of the row's pairs starts where the results'
+    // titles do; Esc ends the first.
+    QTRY_COMPARE(harness.hints().size(), 5);
     QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
     const QRectF footerRect = sceneRect(footer);
     QCOMPARE(footerRect.bottom(), frame.bottom() - 1);
@@ -3343,9 +3486,11 @@ void SearchPaletteTest::largeFontRowsAndFooterHoldTheirText() {
             QVERIFY(text->implicitHeight() <= rect.height());
             QVERIFY(within(sceneRect(text), footerRect));
         }
+        const QString key = hint->property("keyText").toString();
+        const bool rowPair = key != QStringLiteral("Alt+Enter") && key != QStringLiteral("Esc");
         if (!lineTops.contains(rect.top())) {
             lineTops << rect.top();
-            QCOMPARE(rect.left(), titleLeft);
+            if (rowPair) QCOMPARE(rect.left(), titleLeft);
         }
         QVERIFY(rect.left() >= titleLeft);
         // A key stays further from its action than the action's words
@@ -3360,10 +3505,10 @@ void SearchPaletteTest::largeFontRowsAndFooterHoldTheirText() {
                      qPrintable(QStringLiteral("%1 vs a space of %2").arg(gap).arg(small.horizontalAdvance(QLatin1Char(' ')))));
         }
     }
-    if (footerWraps) {
-        QVERIFY2(lineTops.size() >= 2, qPrintable(QString::number(lineTops.size())));
+    if (footerLines > 0) {
+        QCOMPARE(int(lineTops.size()), footerLines);
     } else {
-        QCOMPARE(lineTops.size(), 1);
+        QVERIFY2(lineTops.size() > 2, qPrintable(QString::number(lineTops.size())));
     }
     QQuickItem *hairline = harness.item(QStringLiteral("globalSearchFooterHairline"));
     QCOMPARE(sceneRect(hairline).bottom(), footerRect.top());
@@ -3430,34 +3575,30 @@ void SearchPaletteTest::shortWindowPaletteShowsFiveResults_data() {
     QTest::addColumn<int>("windowHeight");
     QTest::addColumn<int>("transportHeight");
     QTest::addColumn<QString>("place");
-    QTest::addColumn<int>("hintCount");
     QTest::addColumn<int>("footerLines");
     // The app's band at 24 pt: the transport ends 190 px down, so the
     // palette's top was at 223 and showed three results.
-    QTest::newRow("24 pt, 1000x720") << 24.0 << 1000 << 720 << 138 << QStringLiteral("risen") << 5 << 2;
-    QTest::newRow("24 pt, 1000x560") << 24.0 << 1000 << 560 << 138 << QStringLiteral("menu bar") << 5 << 2;
-    // The four pairs wrap anyway, so Esc stays.
-    QTest::newRow("24 pt, 1180x720") << 24.0 << 1180 << 720 << 138 << QStringLiteral("risen") << 5 << 2;
-    QTest::newRow("24 pt, 1500x720") << 24.0 << 1500 << 720 << 138 << QStringLiteral("risen") << 5 << 2;
-    QTest::newRow("24 pt, 1600x1000") << 24.0 << 1600 << 1000 << 138 << QStringLiteral("transport") << 5 << 2;
-    QTest::newRow("default font, 1000x720") << 0.0 << 1000 << 720 << 48 << QStringLiteral("transport") << 5 << 1;
-    QTest::newRow("default font, 1600x1000") << 0.0 << 1600 << 1000 << 48 << QStringLiteral("transport") << 5 << 1;
+    QTest::newRow("24 pt, 1000x720") << 24.0 << 1000 << 720 << 138 << QStringLiteral("risen") << 2;
+    QTest::newRow("24 pt, 1000x560") << 24.0 << 1000 << 560 << 138 << QStringLiteral("menu bar") << 2;
+    QTest::newRow("24 pt, 1180x720") << 24.0 << 1180 << 720 << 138 << QStringLiteral("risen") << 2;
+    QTest::newRow("24 pt, 1500x720") << 24.0 << 1500 << 720 << 138 << QStringLiteral("risen") << 2;
+    QTest::newRow("24 pt, 1600x1000") << 24.0 << 1600 << 1000 << 138 << QStringLiteral("transport") << 2;
+    QTest::newRow("default font, 1000x720") << 0.0 << 1000 << 720 << 48 << QStringLiteral("transport") << 1;
+    QTest::newRow("default font, 1600x1000") << 0.0 << 1600 << 1000 << 48 << QStringLiteral("transport") << 1;
 }
 
 // At a large font in a short window, the palette 32 px under the transport
 // showed three results. Its top, chosen as it opens, rises as far as the
 // field, the footer, two headings and five results need, but stays 8 px
 // under the menu bar, and with room for them it stays under the
-// transport; it doesn't move while typing. Where the footer's pairs would
-// wrap with Esc but fit one line without it, Esc is left out; it stays
-// where it fits, where the pairs wrap anyway, and with no result.
+// transport; it doesn't move while typing. The footer it counts is the one
+// it shows, Esc with the row's pairs on as many lines as they need.
 void SearchPaletteTest::shortWindowPaletteShowsFiveResults() {
     QFETCH(qreal, pointSize);
     QFETCH(int, windowWidth);
     QFETCH(int, windowHeight);
     QFETCH(int, transportHeight);
     QFETCH(QString, place);
-    QFETCH(int, hintCount);
     QFETCH(int, footerLines);
     const QFont applicationFont = QGuiApplication::font();
     const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
@@ -3528,8 +3669,8 @@ void SearchPaletteTest::shortWindowPaletteShowsFiveResults() {
         QVERIFY(within(sceneRect(hint), sceneRect(footer)));
         if (!lineTops.contains(sceneRect(hint).top())) lineTops << sceneRect(hint).top();
     }
-    QCOMPARE(harness.hints().size(), hintCount);
-    QCOMPARE(harness.hints().contains(QStringLiteral("Esc Close")), hintCount == 5);
+    QCOMPARE(harness.hints().size(), 5);
+    QCOMPARE(harness.hints().last(), QStringLiteral("Esc Close"));
     QCOMPARE(int(lineTops.size()), footerLines);
 
     // Typing on and clearing the field don't move it; with no query, Esc

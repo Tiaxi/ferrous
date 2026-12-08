@@ -774,7 +774,8 @@ void QueueSearchTest::theMarkStepsUpWithItsRowAsInTheQueue() {
 // after Play Next (it held Remove from Play Next's width, a gap as wide as
 // a pair), and as the selection moves between marked and unmarked rows,
 // only its group's end moves: no key moves. Where the two groups don't fit
-// on one line, the pairs wrap as one run from the axis.
+// on one line, Esc ends the first line, the row's pairs run from the axis
+// and Alt+Enter ends the last line, as in global search.
 void QueueSearchTest::footerPairsStayPutAsTheSelectionMoves() {
     Harness harness;
     QString error;
@@ -827,8 +828,8 @@ void QueueSearchTest::footerPairsStayPutAsTheSelectionMoves() {
     QTRY_VERIFY(harness.hints().contains(QStringLiteral("Shift+Enter Play Next")));
     QTRY_COMPARE(keyLefts(), unmarked);
 
-    // Too narrow for both groups on a line: they wrap from the axis, as
-    // one run, and keep Esc.
+    // Too narrow for both groups on a line: Esc ends the first line, the
+    // row's pairs wrap from the axis, and Alt+Enter ends the last line.
     harness.window->setWidth(440);
     QTRY_COMPARE(harness.window->width(), 440);
     QTRY_VERIFY2(!harness.dialog->property("footerOneLine").toBool(),
@@ -837,20 +838,27 @@ void QueueSearchTest::footerPairsStayPutAsTheSelectionMoves() {
                                 .arg(harness.dialog->property("footerHintsWidth").toReal())
                                 .arg(harness.hints().join(QStringLiteral(", ")))));
     QTRY_COMPARE(harness.hints().size(), 4);
-    QList<qreal> lineLefts;
+    QTRY_COMPARE(harness.hints().last(), QStringLiteral("Esc Close"));
+    const auto pairs = visibleNamed(harness.item(QStringLiteral("queueSearchFooter")), QStringLiteral("queueSearchKeyHint"));
+    QCOMPARE(pairs.size(), 4);
     QList<qreal> lineTops;
-    for (QQuickItem *key : visibleNamed(harness.item(QStringLiteral("queueSearchFooter")),
-                                        QStringLiteral("queueSearchKeyHintKey"))) {
-        if (!lineTops.contains(sceneRect(key).top())) {
-            lineTops << sceneRect(key).top();
-            lineLefts << sceneRect(key).left();
-        }
+    for (QQuickItem *pair : pairs) {
+        if (!lineTops.contains(sceneRect(pair).top())) lineTops << sceneRect(pair).top();
     }
+    std::sort(lineTops.begin(), lineTops.end());
     QVERIFY2(lineTops.size() >= 2, qPrintable(QString::number(lineTops.size())));
-    const qreal paletteLeft = sceneRect(harness.item(QStringLiteral("queueSearchBackground"))).left();
-    for (qreal left : lineLefts) {
-        QCOMPARE(left - paletteLeft, 52.0);
+    const QRectF narrowFrame = sceneRect(harness.item(QStringLiteral("queueSearchBackground")));
+    const QRectF narrowLength = sceneRect(visibleNamed(harness.rows().first(), QStringLiteral("queueSearchResultLength")).first());
+    // Enter and Shift+Enter start their lines on the axis.
+    for (int i = 0; i < 2; ++i) {
+        const QRectF rect = sceneRect(pairs[i]);
+        if (i == 0 || rect.top() != sceneRect(pairs[i - 1]).top()) QCOMPARE(rect.left() - narrowFrame.left(), 52.0);
     }
+    // Alt+Enter ends the last line and Esc the first, where the lengths do.
+    QCOMPARE(sceneRect(pairs[2]).top(), lineTops.last());
+    QCOMPARE(sceneRect(pairs[2]).right(), narrowLength.right());
+    QCOMPARE(sceneRect(pairs[3]).top(), lineTops.first());
+    QCOMPARE(sceneRect(pairs[3]).right(), narrowLength.right());
 }
 
 // One rule in both palettes: a row whose title has a match shows its
