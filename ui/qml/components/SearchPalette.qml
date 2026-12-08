@@ -177,10 +177,21 @@ Dialog {
         const highest = (menuBar ? Math.ceil(menuBar.mapToItem(windowItem, 0, menuBar.height).y) : 0) + 8
         root.paletteTop = Math.max(highest, Math.min(underTransport, Math.floor(windowItem.height - 32 - leastHeight)))
     }
+    // Whether the rows shown are the results of the query as typed: not
+    // while a search for a newer query runs, which they still stand for
+    // until its rows replace them. A palette whose rows can match while it
+    // searches, as global search's while a section expands, says so.
+    property bool rowsMatchQuery: !root.searching
     // The selection is the inactive one while a result's menu is open,
     // which has the keys then, as the library's and the queue's is while
     // theirs is, until the menu has closed.
     readonly property bool selectionActive: !root.resultMenu || !root.resultMenu.visible
+    // A result's selection is also the inactive one while the rows are an
+    // older query's, as the field already reads the new one: the active
+    // tint said Enter acted on a row of a query no longer typed, where
+    // Enter waits for the new rows. At once both ways, as the rows' text
+    // and covers stay as they are.
+    readonly property bool resultSelectionActive: root.selectionActive && root.rowsMatchQuery
 
     // Closed from when its fade out starts. Qt holds back the window's
     // shortcuts, Ctrl+Z among them, while a popup that is modal or closes

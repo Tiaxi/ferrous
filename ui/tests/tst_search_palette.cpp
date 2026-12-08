@@ -18,6 +18,7 @@
 #include <QLocale>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QPainter>
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -551,6 +552,7 @@ private slots:
     void staleAndBusyResultsDoNotAct();
     void enterWhileSearchingActsOnTheQueryAsTyped();
     void typingKeepsTheResultsInPlaceAsTheyAre();
+    void staleRowsHaveTheInactiveSelection();
     void onlyASlowSearchDimsTheResults();
     void reopeningWithKeptTextShowsNoEmptySearch();
     void reopeningAfterTheResultsChangedReadsOnlyLiveRows();
@@ -2958,15 +2960,22 @@ void SearchPaletteTest::typingKeepsTheResultsInPlaceAsTheyAre() {
         return texts;
     };
     QCOMPARE(emphasised(), QStringList{QStringLiteral("Me")});
-    const auto drawnResults = [&] {
-        const QImage image = harness.window->grabWindow();
-        const qreal scale = static_cast<qreal>(image.width()) / harness.window->width();
-        const QRectF list = sceneRect(harness.view());
-        return image.copy(QRectF(list.topLeft() * scale, list.size() * scale).toAlignedRect());
-    };
-    // The selection stays on the first result, as the app keeps it.
+    // The selection stays on the first result, as the app keeps it. Its
+    // row's tint goes inactive while the rows are the older query's, its
+    // text as it was (staleRowsHaveTheInactiveSelection): the other rows
+    // are compared here.
     const int first = harness.selection();
     QVERIFY(first >= 0);
+    const auto drawnResults = [&] {
+        QImage image = harness.window->grabWindow();
+        const qreal scale = static_cast<qreal>(image.width()) / harness.window->width();
+        const QRectF list = sceneRect(harness.view());
+        const QRectF selected = sceneRect(harness.row(first));
+        QPainter painter(&image);
+        painter.fillRect(QRectF(selected.topLeft() * scale, selected.size() * scale), Qt::black);
+        painter.end();
+        return image.copy(QRectF(list.topLeft() * scale, list.size() * scale).toAlignedRect());
+    };
     QImage before;
     // Once the covers have loaded.
     QTRY_VERIFY([&] {
@@ -2987,6 +2996,66 @@ void SearchPaletteTest::typingKeepsTheResultsInPlaceAsTheyAre() {
     harness.bridge->setProperty("globalSearchBusy", false);
     harness.drawFrame();
     QCOMPARE(emphasised(), QStringList{QStringLiteral("Mer")});
+}
+
+// While a newer query runs, the rows it replaces show their selection in
+// the inactive tint, as the field already reads the newer query and Enter
+// waits for its rows: the active tint said Enter acted on a row of a query
+// no longer typed. The rows' text keeps its colours and full opacity, and
+// the active tint is back at once as the new rows come. A section that
+// expands searches the same query, and keeps the active tint.
+void SearchPaletteTest::staleRowsHaveTheInactiveSelection() {
+    Harness harness;
+    QString errorText;
+    QVERIFY2(harness.load(kBreezeDark, &errorText), qPrintable(errorText));
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("me"), meridianRows(harness.coverUrl), {1, 2, 26});
+    QTRY_VERIFY(harness.view()->isVisible());
+    QVERIFY(hex(harness.token("selection")) != hex(harness.token("selectionInactive")));
+    const int first = harness.selection();
+    QVERIFY(first >= 0);
+    const auto tint = [&harness, first]() -> QString {
+        QQuickItem *tint = visibleChildNamed(harness.row(first), QStringLiteral("rowBackgroundTint"));
+        return tint == nullptr ? QString() : hex(colorOf(tint));
+    };
+    const auto titleInk = [&harness, first]() -> QStringList {
+        QStringList inks;
+        for (QQuickItem *run : visibleNamed(harness.row(first), QStringLiteral("globalSearchResultTitle"))) {
+            inks << hex(colorOf(run)) + QLatin1Char('@') + QString::number(run->opacity());
+        }
+        return inks;
+    };
+    QCOMPARE(tint(), hex(harness.token("selection")));
+    const QStringList ink = titleInk();
+    QVERIFY(!ink.isEmpty());
+
+    // Typed, with the older rows still shown. The bridge's notice that a
+    // search runs selects their first row again, as the window's handler
+    // of globalSearchResultsChanged does, which the fake bridge doesn't
+    // send.
+    harness.bridge->setProperty("globalSearchBusy", true);
+    harness.field()->setProperty("text", QStringLiteral("mer"));
+    QVERIFY(QMetaObject::invokeMethod(harness.controller, "syncSelectionAfterResultsChange"));
+    QCOMPARE(harness.selection(), first);
+    QVERIFY(!harness.controller->property("rowsMatchQuery").toBool());
+    QCOMPARE(tint(), hex(harness.token("selectionInactive")));
+    QCOMPARE(titleInk(), ink);
+    QCOMPARE(harness.view()->opacity(), 1.0);
+
+    // The new rows.
+    harness.model.presentSearchRows(meridianRows(harness.coverUrl), {1, 2, 26});
+    harness.bridge->setProperty("globalSearchBusy", false);
+    QVERIFY(harness.controller->property("rowsMatchQuery").toBool());
+    QCOMPARE(harness.selection(), first);
+    QCOMPARE(tint(), hex(harness.token("selection")));
+
+    // An expansion of the query as typed.
+    harness.controller->setProperty("pendingExpansion", QVariantMap{{QStringLiteral("rowType"), QStringLiteral("track")},
+                                                                    {QStringLiteral("shown"), 4}});
+    harness.bridge->setProperty("globalSearchBusy", true);
+    QVERIFY(harness.controller->property("rowsMatchQuery").toBool());
+    QCOMPARE(tint(), hex(harness.token("selection")));
+    harness.bridge->setProperty("globalSearchBusy", false);
 }
 
 // The results dim only for a search still running 250 ms after its query,

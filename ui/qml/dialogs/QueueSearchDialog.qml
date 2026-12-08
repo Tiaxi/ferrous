@@ -148,9 +148,8 @@ Components.SearchPalette {
     }
     onFieldKeyPressed: function(event) { root.handleResultKeys(event) }
 
-    // The keys act on the results of the query as typed, and wait for them
-    // while a search for it runs.
-    readonly property bool rowsMatchQuery: !root.searching
+    // The keys act on the results of the query as typed (rowsMatchQuery),
+    // and wait for them while a search for it runs.
     onRowsMatchQueryChanged: if (root.rowsMatchQuery) root.takePendingAction()
     function deferUntilRowsMatchQuery(action) {
         root.pendingAction = root.rowsMatchQuery ? "" : action
@@ -492,7 +491,7 @@ Components.SearchPalette {
                 uiPalette: root.uiPalette
                 hovered: resultRow.hovered
                 selected: resultRow.selected
-                active: root.selectionActive
+                active: root.resultSelectionActive
                 focused: false
                 scrollbarLane: resultsView.scrollbarLane
             }

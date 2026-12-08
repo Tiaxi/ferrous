@@ -28,6 +28,7 @@ Components.SearchPalette {
     highlighter: root.controller.globalSearchModelApi
     playbackPaused: (root.controller.uiBridge.playbackState || "") === "Paused"
     resultMenu: resultMenu
+    rowsMatchQuery: root.controller.rowsMatchQuery
     keyHints: root.hintsFor(root.selectionKind)
     title: I18n.i18nc("@title:window", "Search Library")
     fieldPlaceholderText: I18n.i18nc("@info:placeholder", "Search artists, albums, tracks, tags or file names")
@@ -438,7 +439,7 @@ Components.SearchPalette {
                 visible: resultRow.selectable
                 hovered: resultRow.hovered && resultRow.isResult
                 selected: resultRow.selected
-                active: root.selectionActive
+                active: root.resultSelectionActive
                 focused: false
                 scrollbarLane: resultsView.scrollbarLane
             }
