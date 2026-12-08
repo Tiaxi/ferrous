@@ -116,6 +116,10 @@ Dialog {
     readonly property int glyphSize: 2 * Math.round(root.uiPalette.toolIconSize / 2)
     readonly property int nowGlyphSize: 2 * Math.round(root.uiPalette.scaledSize(12) / 2)
     readonly property int leadSize: 2 * Math.floor(Math.min(root.uiPalette.scaledSize(24), root.resultHeight - 8) / 2)
+    // A thumbnail's corners, by the library's rule (LibraryPane's
+    // thumbnailRadius): 2 px at 24 px, rounder as the lead grows, so a
+    // large font's covers match the library's behind the palette.
+    readonly property int thumbnailRadius: Math.max(2, Math.round(root.leadSize / 10))
     readonly property int fieldButtonSize: 2 * Math.floor(Math.min(root.uiPalette.scaledSize(28), root.fieldHeight - 16) / 2)
     readonly property real columnGap: 12
     // The lead column, where the rows' covers and glyphs are; the title

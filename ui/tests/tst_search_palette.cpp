@@ -3982,6 +3982,10 @@ void SearchPaletteTest::glyphsTargetsAndThumbnailsFollowTheFont() {
             QCOMPARE(sceneRect(thumbnail).left() - frame.left(), 16.0);
             QVERIFY(sceneRect(thumbnail).top() - sceneRect(row).top() >= 4.0 - 0.5);
             QVERIFY(sceneRect(row).bottom() - sceneRect(thumbnail).bottom() >= 4.0 - 0.5);
+            // The library's thumbnails' corners: 2 px at 10 pt, and
+            // rounder with the lead (2 px at 24 pt read squarer than the
+            // library's behind the palette).
+            QCOMPARE(thumbnail->property("radius").toReal(), large ? std::max(2.0, std::round(lead / 10)) : 2.0);
         }
         for (const QString &name : {QStringLiteral("globalSearchArtistGlyph"), QStringLiteral("globalSearchCoverPlaceholder")}) {
             if (QQuickItem *leadGlyph = visibleChildNamed(row, name)) {
@@ -4007,7 +4011,11 @@ void SearchPaletteTest::glyphsTargetsAndThumbnailsFollowTheFont() {
         QQuickItem *now = visibleChildNamed(row, QStringLiteral("globalSearchNowGlyph"));
         QVERIFY(now != nullptr);
         QCOMPARE(now->width(), scaled(12));
-        QCOMPARE(sceneRect(now).center(), sceneRect(visibleChildNamed(row, QStringLiteral("globalSearchThumbnail"))).center());
+        QQuickItem *thumbnail = visibleChildNamed(row, QStringLiteral("globalSearchThumbnail"));
+        QCOMPARE(sceneRect(now).center(), sceneRect(thumbnail).center());
+        QQuickItem *scrim = visibleChildNamed(row, QStringLiteral("globalSearchNowScrim"));
+        QVERIFY(scrim != nullptr);
+        QCOMPARE(scrim->property("radius").toReal(), thumbnail->property("radius").toReal());
     }
 }
 
@@ -4477,7 +4485,9 @@ void SearchPaletteTest::noCoverTileIsTheLibrarys() {
         const QRectF box = sceneRect(tile);
         QCOMPARE(box.size(), QSizeF(lead, lead));
         QCOMPARE(box.left() - sceneRect(harness.palette()).left(), 16.0);
-        QCOMPARE(tile->property("radius").toReal(), 2.0);
+        // A thumbnail's corners, the library's rule.
+        QCOMPARE(tile->property("radius").toReal(), std::max(2.0, std::round(lead / 10)));
+        if (points <= 10) QCOMPARE(tile->property("radius").toReal(), 2.0);
         QCOMPARE(hex(colorOf(tile)), hex(floor));
         QCOMPARE(hex(tile->property("border").value<QObject *>()->property("color").value<QColor>()), hex(edge));
         const auto problem = [&]() -> QString {
@@ -4505,6 +4515,7 @@ void SearchPaletteTest::noCoverTileIsTheLibrarys() {
     QQuickItem *now = visibleChildNamed(trackRow, QStringLiteral("globalSearchNowGlyph"));
     QVERIFY(tile != nullptr && scrim != nullptr && now != nullptr);
     QCOMPARE(sceneRect(scrim), sceneRect(tile));
+    QCOMPARE(scrim->property("radius").toReal(), tile->property("radius").toReal());
     QVERIFY(std::abs(sceneRect(now).center().x() - sceneRect(tile).center().x()) <= 0.5);
     QVERIFY2(contrastRatio(colorOf(now), drawnOver(colorOf(scrim), mark)) >= 3.0,
              qPrintable(describeContrast(QStringLiteral("playing glyph"), colorOf(now),

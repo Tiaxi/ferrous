@@ -43,7 +43,7 @@ Item {
         visible: root.showsCover && root.coverUrl.length > 0
         width: root.searchPalette.leadSize
         height: root.searchPalette.leadSize
-        radius: 2
+        radius: root.searchPalette.thumbnailRadius
         // Wholly transparent rather than "transparent" once loaded or
         // failed, so the fill changes as a cover loads, which the
         // thumbnail repaints on (as the library's thumbnails).
@@ -60,7 +60,7 @@ Item {
         visible: root.isNow
         width: root.searchPalette.leadSize
         height: root.searchPalette.leadSize
-        radius: 2
+        radius: root.searchPalette.thumbnailRadius
         color: Qt.rgba(0, 0, 0, 0.55)
     }
     Loader {
@@ -86,8 +86,8 @@ Item {
             objectName: root.searchPalette.namePrefix + "CoverPlaceholder"
             uiPalette: root.searchPalette.uiPalette
             size: root.searchPalette.leadSize
-            // A thumbnail's here.
-            radius: 2
+            // A thumbnail's here, with its corners.
+            radius: root.searchPalette.thumbnailRadius
         }
     }
 }
