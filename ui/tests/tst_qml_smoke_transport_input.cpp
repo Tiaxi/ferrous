@@ -6653,12 +6653,14 @@ void TransportInputSmokeTest::viewerDragsCountAsPointerActivity() {
             return view == 1 ? waveform->zoomLevel() : spectrogram->property("_viewerZoomLevel").toDouble();
         };
         const double before = zoom();
-        // The plot's report of its activity, kept and passed on to the
-        // controls as the viewer passes it.
+        // The plot's report of its activity, kept and passed on through
+        // the viewer's own handler.
+        const QJSValue handler = surface->property("pointerActivity").value<QJSValue>();
+        QVERIFY(handler.isCallable());
         QJSValue activity = engine.evaluate(QStringLiteral(
-            "(function(controls) { const seen = []; const f = function(x, y) { seen.push([x, y]);"
-            " controls.pointerMoved(x, y) }; f.seen = seen; return f })"))
-                                .call({engine.toScriptValue(autoHide)});
+            "(function(handler) { const seen = []; const f = function(x, y) { seen.push([x, y]);"
+            " handler(x, y) }; f.seen = seen; return f })"))
+                                .call({handler});
         QVERIFY(activity.isCallable());
         surface->setProperty("pointerActivity", QVariant::fromValue(activity));
         QSignalSpy woken(autoHide, SIGNAL(controlsVisibleChanged()));
