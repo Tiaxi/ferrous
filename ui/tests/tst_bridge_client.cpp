@@ -36,6 +36,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -4587,13 +4588,18 @@ void BridgeClientTest::playNextSectionIsDecoded() {
 
 void BridgeClientTest::queueSearchSectionIsDecoded() {
     // Mirrored by encode_queue_search_event in src/frontend_bridge/ffi.rs.
-    QByteArray section;
-    putLe<quint32>(section, 5);
-    putLe<quint64>(section, 12);
-    putLe<quint32>(section, 3);
-    for (quint32 row : {0u, 7u, 7000u}) {
-        putLe<quint32>(section, row);
-    }
+    const auto sectionOf = [](quint32 best, std::initializer_list<quint32> rows) {
+        QByteArray out;
+        putLe<quint32>(out, 5);
+        putLe<quint64>(out, 12);
+        putLe<quint32>(out, best);
+        putLe<quint32>(out, static_cast<quint32>(rows.size()));
+        for (quint32 row : rows) {
+            putLe<quint32>(out, row);
+        }
+        return out;
+    };
+    const QByteArray section = sectionOf(7, {0u, 7u, 7000u});
     const auto packet = [](const QByteArray &payload) {
         QByteArray out;
         putLe<quint32>(out, BinaryBridgeCodec::kSnapshotMagic);
@@ -4611,18 +4617,28 @@ void BridgeClientTest::queueSearchSectionIsDecoded() {
     QCOMPARE(decoded.queueSearch.seq, quint32(5));
     QCOMPARE(decoded.queueSearch.revision, quint64(12));
     QCOMPARE(decoded.queueSearch.rows, (QVector<int>{0, 7, 7000}));
-    // Truncated, or rows out of order, it is refused.
+    QCOMPARE(decoded.queueSearch.bestRow, 7);
+    // Nothing found has no best row.
+    constexpr quint32 none = std::numeric_limits<quint32>::max();
+    BinaryBridgeCodec::DecodedSnapshot empty;
+    QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(packet(sectionOf(none, {})), &empty, &error),
+             qPrintable(error));
+    QVERIFY(empty.queueSearch.rows.isEmpty());
+    QCOMPARE(empty.queueSearch.bestRow, -1);
+    // Truncated, rows out of order, or a best row that is not one of the
+    // rows, it is refused.
     QByteArray truncated = section;
     truncated.chop(1);
     BinaryBridgeCodec::DecodedSnapshot refused;
     QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(packet(truncated), &refused, &error));
-    QByteArray unordered;
-    putLe<quint32>(unordered, 5);
-    putLe<quint64>(unordered, 12);
-    putLe<quint32>(unordered, 2);
-    putLe<quint32>(unordered, 4);
-    putLe<quint32>(unordered, 4);
-    QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(packet(unordered), &refused, &error));
+    BinaryBridgeCodec::DecodedSnapshot unordered;
+    QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(packet(sectionOf(4, {4u, 4u})), &unordered, &error));
+    for (quint32 best : {1u, none}) {
+        BinaryBridgeCodec::DecodedSnapshot stray;
+        QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(packet(sectionOf(best, {0u, 7u})), &stray, &error));
+    }
+    BinaryBridgeCodec::DecodedSnapshot strayEmpty;
+    QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(packet(sectionOf(0, {})), &strayEmpty, &error));
 
     // Mirrored by parse_queue_command in src/frontend_bridge/ffi.rs.
     QCOMPARE(int(BinaryBridgeCodec::CmdJumpTo), 85);
@@ -4650,11 +4666,12 @@ void BridgeClientTest::queueSearchTakesOnlyResultsOfItsQueryForTheRowsShown() {
     auto *model = qobject_cast<QueueSearchResultsModel *>(client.queueSearchModel());
     QVERIFY(model != nullptr);
     QVERIFY(client.processBinarySnapshot(fullQueueSnapshot(4, numberedPaths(5))));
-    const auto results = [](quint32 seq, quint64 revision, QVector<int> rows) {
+    const auto results = [](quint32 seq, quint64 revision, QVector<int> rows, int best = -1) {
         BinaryBridgeCodec::DecodedSnapshot snapshot;
         snapshot.queueSearch.present = true;
         snapshot.queueSearch.seq = seq;
         snapshot.queueSearch.revision = revision;
+        snapshot.queueSearch.bestRow = best < 0 && !rows.isEmpty() ? rows.first() : best;
         snapshot.queueSearch.rows = std::move(rows);
         return snapshot;
     };
@@ -4682,8 +4699,10 @@ void BridgeClientTest::queueSearchTakesOnlyResultsOfItsQueryForTheRowsShown() {
     QCOMPARE(model->rowCount(), 0);
     QVERIFY(client.queueSearchBusy());
     QCOMPARE(client.queueSearchResultsQuery(), QString());
-    client.processBinarySnapshot(results(first, 4, {1, 3}));
+    client.processBinarySnapshot(results(first, 4, {1, 3}, 3));
     QCOMPARE(rows(), (QVector<int>{1, 3}));
+    // The best row is the model's, for the palette to select.
+    QCOMPARE(model->bestIndex(), 1);
     QVERIFY(!client.queueSearchBusy());
     QCOMPARE(client.queueSearchResultsQuery(), tune);
 

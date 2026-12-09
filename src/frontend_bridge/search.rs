@@ -278,13 +278,14 @@ pub(super) struct PreparedSearchLibrary {
 }
 
 impl PreparedSearchLibrary {
-    /// The fields of the library's track at `index`, if it is the track at
-    /// `path`: the index is of the library this was prepared from.
-    pub(super) fn fields_of(&self, index: usize, path: &Path) -> Option<&SearchFields> {
+    /// The fields and title of the library's track at `index`, if it is
+    /// the track at `path`: the index is of the library this was prepared
+    /// from.
+    pub(super) fn track_of(&self, index: usize, path: &Path) -> Option<(&SearchFields, &str)> {
         self.tracks
             .get(index)
             .filter(|entry| entry.track.path == path)
-            .map(|entry| &entry.fields)
+            .map(|entry| (&entry.fields, entry.track.title.as_str()))
     }
 }
 
@@ -1359,6 +1360,12 @@ fn entity_score(query: &SearchQuery, primary: &str, name: &str, fields: &SearchF
     tier + partial / 10.0 + spelling_penalty
 }
 
+/// How well a track titled `title`, with `fields`, answers `query`, as
+/// global search ranks its tracks: lower is better.
+pub(super) fn track_score(query: &SearchQuery, title: &str, fields: &SearchFields) -> f32 {
+    entity_score(query, "title", title.trim(), fields)
+}
+
 fn metadata_score(query: &SearchQuery, fields: &SearchFields, include_title: bool) -> f32 {
     if query.matches_with(
         fields,
@@ -1474,7 +1481,7 @@ fn search_tracks_prepared(
         }
         let track = &entry.track;
         let title = track.title.trim();
-        let score = entity_score(&query, "title", title, &entry.fields);
+        let score = track_score(&query, title, &entry.fields);
         let hit = LibrarySearchTrack {
             path: track.path.clone(),
             root_path: track.root_path.clone(),

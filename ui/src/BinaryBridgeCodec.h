@@ -831,6 +831,9 @@ struct DecodedQueueSearch {
     quint64 revision{0};
     // The rows found, ascending.
     QVector<int> rows;
+    // The row of `rows` that answers the query best, as global search
+    // ranks tracks; -1 when none were found.
+    int bestRow{-1};
 };
 
 struct DecodedSnapshot {

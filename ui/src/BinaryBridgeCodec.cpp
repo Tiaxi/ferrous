@@ -842,9 +842,10 @@ bool decodeQueueSearchSection(const QByteArray &payload, DecodedQueueSearch *out
         return false;
     }
     Reader reader(payload);
+    quint32 best = 0;
     quint32 count = 0;
-    if (!reader.readU32(&out->seq) || !reader.readU64(&out->revision) || !reader.readU32(&count)
-        || count > static_cast<quint32>(payload.size() / 4)) {
+    if (!reader.readU32(&out->seq) || !reader.readU64(&out->revision) || !reader.readU32(&best)
+        || !reader.readU32(&count) || count > static_cast<quint32>(payload.size() / 4)) {
         return false;
     }
     out->rows.reserve(static_cast<qsizetype>(count));
@@ -858,6 +859,19 @@ bool decodeQueueSearchSection(const QByteArray &payload, DecodedQueueSearch *out
     }
     if (!reader.atEnd()) {
         return false;
+    }
+    // The best row is one of the rows, or none (u32 max) where none were
+    // found.
+    if (best == std::numeric_limits<quint32>::max()) {
+        if (!out->rows.isEmpty()) {
+            return false;
+        }
+        out->bestRow = -1;
+    } else if (best > static_cast<quint32>(std::numeric_limits<int>::max())
+               || !std::binary_search(out->rows.cbegin(), out->rows.cend(), static_cast<int>(best))) {
+        return false;
+    } else {
+        out->bestRow = static_cast<int>(best);
     }
     out->present = true;
     return true;

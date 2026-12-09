@@ -3558,7 +3558,7 @@ void BridgeClient::applyQueueSearchResults(const BinaryBridgeCodec::DecodedQueue
         || results.revision != m_queueRevision || m_queueRevision == 0) {
         return;
     }
-    m_queueSearchModel.setRows(results.rows);
+    m_queueSearchModel.setRows(results.rows, results.bestRow);
     setQueueSearchResultsQuery(m_queueSearchQuery);
     setQueueSearchBusy(false);
 }

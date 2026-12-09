@@ -248,7 +248,8 @@ Components.SearchPalette {
     Connections {
         target: root.resultsModel
         ignoreUnknownSignals: true
-        // New results: the first row for a new query; for the same query,
+        // New results: the best match for a new query, which the rows keep
+        // in queue order, scrolled into view (#1040); for the same query,
         // searched again after the queue changed, the row selected before
         // where it still is.
         function onModelAboutToBeReset() {
@@ -265,8 +266,11 @@ Components.SearchPalette {
             } else {
                 // The model's own count: the palette's follows its signal,
                 // which comes after the reset.
-                root.selectedIndex = root.resultsModel && root.resultsModel.rowCount() > 0 ? 0 : -1
+                const count = root.resultsModel ? root.resultsModel.rowCount() : 0
+                const best = count > 0 ? Math.max(0, root.resultsModel.bestIndex()) : -1
+                root.selectedIndex = best
                 resultsView.positionViewAtBeginning()
+                if (best > 0) resultsView.positionViewAtIndex(best, ListView.Contain)
             }
         }
         // A row the queue lost leaves the results; the selection stays on
@@ -437,6 +441,10 @@ Components.SearchPalette {
         height: parent.height - y
         model: root.resultsModel || []
         currentIndex: root.selectedIndex
+        // The selected result stays in view as the list's room changes:
+        // new results select their best match before the palette has
+        // grown to show it (#1040).
+        onHeightChanged: if (root.selectedIndex >= 0) positionViewAtIndex(root.selectedIndex, ListView.Contain)
         Keys.onPressed: function(event) {
             if (root.handleResultKeys(event)) return
             if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
