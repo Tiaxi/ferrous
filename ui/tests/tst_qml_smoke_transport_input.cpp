@@ -4584,22 +4584,25 @@ bool shareClock(QQuickWindow *window, PlaybackClock &clock, double seconds) {
     return true;
 }
 
-// Zooms the corner's plot in to `level` and, for the spectrogram, gives its
-// lanes the columns of that zoom, as the analysis does once it has
-// restarted for it: until then a lane shows its canvas scaled, and its view
-// stays the scaled canvas's.
 // Whether a centered spectrogram's lane comes to show its view from its own
 // canvas, as the window draws frames: a jump keeps such a frame until the
-// new view's canvas lands.
+// new view's canvas lands. The frame is of the view the lane tells: a grab
+// right after the view moved tells the new view, but the lane, told of the
+// move by a queued signal, still draws the frame before (#1060).
 bool movedViewDrawn(QQuickWindow *window, SpectrogramItem *lane) {
     return QTest::qWaitFor([window, lane]() {
         window->grabWindow();
         QMutexLocker lock(&lane->m_stateMutex);
         return !lane->m_rasterPending && lane->m_shownFrame.valid
-            && lane->m_shownFrame.canvasLeft == lane->m_precomputedCanvasDisplayLeft;
+            && lane->m_shownFrame.canvasLeft == lane->m_precomputedCanvasDisplayLeft
+            && std::abs(lane->m_drawnRange.first - lane->visibleStartSeconds()) < 1e-9;
     });
 }
 
+// Zooms the corner's plot in to `level` and, for the spectrogram, gives its
+// lanes the columns of that zoom, as the analysis does once it has
+// restarted for it: until then a lane shows its canvas scaled, and its view
+// stays the scaled canvas's.
 bool zoomWithColumns(const PlotCorner &corner, double level) {
     corner.zoom(level);
     if (corner.mode != 0) return true;
@@ -4697,12 +4700,20 @@ void TransportInputSmokeTest::plotsTellFollowingAgainInOneOrder() {
         connections << QObject::connect(corner.waveform, &WaveformEditorItem::detachedChanged,
                                         [&] { told << QStringLiteral("detached"); });
     }
-    // A frame of the moved view, so that the plot has told where it is.
+    // A frame of the moved view, so that the plot has told where it is. The
+    // spectrogram's is drawn from the moved view's own canvas, the frame a
+    // jump then keeps: a view moved before its canvas lands has no frame of
+    // its own to keep, so it shows the jump at once and tells where it was
+    // then (#1060).
     const auto moveView = [&]() -> double {
         if (!corner.moveView()) return -1.0;
-        corner.window->grabWindow();
-        QTest::qWait(30);
-        corner.window->grabWindow();
+        if (mode == 0) {
+            if (!movedViewDrawn(corner.window, lane)) return -1.0;
+        } else {
+            corner.window->grabWindow();
+            QTest::qWait(30);
+            corner.window->grabWindow();
+        }
         told.clear();
         from.clear();
         return start();
@@ -4746,6 +4757,7 @@ void TransportInputSmokeTest::plotsTellFollowingAgainInOneOrder() {
         QVERIFY(moved >= 0.0);
         QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
         QVERIFY2(!told.contains(QStringLiteral("from")), qPrintable(told.join(u' ')));
+        QVERIFY(lane->showsMovedView());
         SpectrogramViewFollow *follow = spectrogramFollow(corner.window);
         follow->detach(60.0, 0.5);
         QVERIFY(follow->detached());
@@ -4760,6 +4772,7 @@ void TransportInputSmokeTest::plotsTellFollowingAgainInOneOrder() {
         QVERIFY(moved >= 0.0);
         QVERIFY(QMetaObject::invokeMethod(corner.surface, "followPlayhead"));
         QVERIFY2(!told.contains(QStringLiteral("from")), qPrintable(told.join(u' ')));
+        QVERIFY(lane->showsMovedView());
         setSharedPosition(clock, 50.0, clock.state().trackToken + 1);
         corner.window->grabWindow();
         QTest::qWait(50);
