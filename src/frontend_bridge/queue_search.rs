@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Find in Queue: the rows of the queue a query of the global search's
-//! syntax finds, in queue order.
+//! syntax finds, in queue order, and the one global search would rank
+//! first.
 //!
 //! The search runs on the search worker's thread and matches a row of a
 //! library track with the fields global search prepared for the track, so
@@ -19,7 +20,7 @@ use std::sync::Arc;
 
 use crossbeam_channel::Receiver;
 
-use super::search::{split_search_terms, PreparedSearchLibrary, TrackSearchText};
+use super::search::{split_search_terms, track_score, PreparedSearchLibrary, TrackSearchText};
 use super::search_query::{SearchFields, SearchQuery};
 use super::BridgeState;
 use crate::library::{IndexedTrack, LibrarySnapshot, SearchTags};
@@ -46,6 +47,10 @@ pub struct QueueSearchFrame {
     pub seq: u32,
     pub revision: u64,
     pub rows: Vec<u32>,
+    /// The row of `rows` that answers the query best, as global search
+    /// ranks tracks, so that an exact title beats a match through the
+    /// album; the earliest of equals. `None` when nothing was found.
+    pub best: Option<u32>,
 }
 
 /// The bridge's side: the queue as the searches read it, copied once per
@@ -216,7 +221,7 @@ pub(super) fn search_queue(
     let mut frame = QueueSearchFrame {
         seq: job.seq,
         revision: job.revision,
-        rows: Vec::new(),
+        ..QueueSearchFrame::default()
     };
     let query = SearchQuery::parse(&job.query);
     // Every row is a track; a query for other types finds none.
@@ -224,26 +229,37 @@ pub(super) fn search_queue(
         return Ok(frame);
     }
     cache.refresh(&job.library, &job.details);
+    let mut best_score = f32::INFINITY;
     for (row, path) in job.paths.iter().enumerate() {
         if row % CANCEL_POLL_ROWS == 0 && row > 0 {
             if let Some(newer) = newer_job(jobs) {
                 return Err(newer);
             }
         }
-        let library_fields = prepared.and_then(|prepared| {
+        let library_track = prepared.and_then(|prepared| {
             cache
                 .library_index(&job.library, path)
-                .and_then(|index| prepared.fields_of(index, path))
+                .and_then(|index| prepared.track_of(index, path))
         });
-        let fields = match library_fields {
-            Some(fields) => fields,
-            None => cache
+        let (fields, title) = if let Some(track) = library_track {
+            track
+        } else {
+            let details = job.details.get(path);
+            let fields = cache
                 .outside
                 .entry(path.clone())
-                .or_insert_with(|| outside_fields(path, job.details.get(path))),
+                .or_insert_with(|| outside_fields(path, details));
+            (&*fields, details.map_or("", |track| track.title.as_str()))
         };
         if query.matches(fields) {
-            frame.rows.push(u32::try_from(row).unwrap_or(u32::MAX));
+            let row = u32::try_from(row).unwrap_or(u32::MAX);
+            frame.rows.push(row);
+            // The first of equals stays.
+            let score = track_score(&query, title, fields);
+            if score < best_score {
+                best_score = score;
+                frame.best = Some(row);
+            }
         }
     }
     if let Some(newer) = newer_job(jobs) {
@@ -294,14 +310,14 @@ mod tests {
         }
     }
 
-    /// The rows `query` finds in the queue `paths`, as the worker searches
+    /// What `query` finds in the queue `paths`, as the worker searches
     /// it, with global search's index of `library`.
-    fn found(
+    fn searched(
         query: &str,
         paths: &[&str],
         library: &Arc<LibrarySnapshot>,
         details: HashMap<PathBuf, IndexedTrack>,
-    ) -> Vec<u32> {
+    ) -> QueueSearchFrame {
         let prepared = super::super::search::prepared_library_for_tests(library);
         let (_tx, jobs) = crossbeam_channel::unbounded();
         search_queue(
@@ -311,7 +327,27 @@ mod tests {
             &jobs,
         )
         .expect("no newer job")
-        .rows
+    }
+
+    /// The rows `query` finds in the queue `paths`.
+    fn found(
+        query: &str,
+        paths: &[&str],
+        library: &Arc<LibrarySnapshot>,
+        details: HashMap<PathBuf, IndexedTrack>,
+    ) -> Vec<u32> {
+        searched(query, paths, library, details).rows
+    }
+
+    /// The rows `query` finds in the queue `paths`, and the best of them.
+    fn found_best(
+        query: &str,
+        paths: &[&str],
+        library: &Arc<LibrarySnapshot>,
+        details: HashMap<PathBuf, IndexedTrack>,
+    ) -> (Vec<u32>, Option<u32>) {
+        let frame = searched(query, paths, library, details);
+        (frame.rows, frame.best)
     }
 
     fn fixture_library() -> Arc<LibrarySnapshot> {
@@ -413,6 +449,78 @@ mod tests {
         assert!(found("   ", &QUEUE, &library, none()).is_empty());
     }
 
+    fn details(title: &str, artist: &str, album: &str) -> IndexedTrack {
+        IndexedTrack {
+            search_tags: SearchTags::default(),
+            title: title.to_string(),
+            artist: artist.to_string(),
+            album: album.to_string(),
+            cover_path: String::new(),
+            cover_stamp: 0,
+            cover_read_at: crate::library::CoverReadAt::default(),
+            genre: String::new(),
+            year: None,
+            track_no: None,
+            duration_secs: None,
+        }
+    }
+
+    #[test]
+    fn the_best_row_is_the_one_global_search_ranks_first_and_the_order_stays() {
+        // An album whose last track has its name: every row is found
+        // through the album, and the exact title is the best (#1040).
+        let titles = [
+            "Surface",
+            "Descent",
+            "Pressure",
+            "Blue Hour",
+            "Still",
+            "Reef",
+            "Drift",
+            "Ascent",
+            "Apnea",
+        ];
+        let paths: Vec<String> = (1..=titles.len())
+            .map(|number| format!("/music/Tide Pool/Apnea/{number:02}.flac"))
+            .collect();
+        let library = library(
+            paths
+                .iter()
+                .zip(titles)
+                .map(|(path, title)| library_track(path, title, "Tide Pool", "Apnea"))
+                .collect(),
+        );
+        let queue: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let none = HashMap::new;
+        assert_eq!(
+            found_best("apnea", &queue, &library, none()),
+            ((0..9).collect(), Some(8))
+        );
+        // Equals: the earliest row.
+        assert_eq!(
+            found_best("tide pool", &queue, &library, none()),
+            ((0..9).collect(), Some(0))
+        );
+        // Nothing found, nothing best.
+        assert_eq!(
+            found_best("nowhere", &queue, &library, none()),
+            (vec![], None)
+        );
+
+        // A row outside the library is ranked by its own details.
+        let outside = "/home/someone/Downloads/Apnea Live/track 1.ogg";
+        let mut outside_details = HashMap::new();
+        outside_details.insert(
+            PathBuf::from(outside),
+            details("Apnea (Live)", "Tide Pool", "Live Set"),
+        );
+        let queue = [queue[0], outside, queue[1]];
+        assert_eq!(
+            found_best("apnea", &queue, &library, outside_details),
+            (vec![0, 1, 2], Some(1))
+        );
+    }
+
     #[test]
     fn a_file_queued_twice_is_found_in_each_of_its_rows() {
         let library = fixture_library();
@@ -429,19 +537,7 @@ mod tests {
         let mut details = HashMap::new();
         details.insert(
             PathBuf::from(outside),
-            IndexedTrack {
-                search_tags: SearchTags::default(),
-                title: "Encore".to_string(),
-                artist: "Visiting Act".to_string(),
-                album: String::new(),
-                cover_path: String::new(),
-                cover_stamp: 0,
-                cover_read_at: crate::library::CoverReadAt::default(),
-                genre: String::new(),
-                year: None,
-                track_no: None,
-                duration_secs: None,
-            },
+            self::details("Encore", "Visiting Act", ""),
         );
         let queue = [QUEUE[0], outside];
         assert_eq!(

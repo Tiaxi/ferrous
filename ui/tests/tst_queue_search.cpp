@@ -21,9 +21,11 @@
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <numeric>
 
 #include "Localization.h"
 #include "QueueRows.h"
@@ -212,12 +214,12 @@ struct Harness {
         return QTest::qWaitFor([this] { return dialog->property("opened").toBool(); }) && field() != nullptr
             && field()->hasActiveFocus();
     }
-    // Types `query`, and shows `found` as its results, as the bridge does
-    // once its search ends.
-    void search(const QString &query, const QVector<int> &found) {
+    // Types `query`, and shows `found` as its results, `best` the best
+    // match of them, as the bridge does once its search ends.
+    void search(const QString &query, const QVector<int> &found, int best = -1) {
         bridge->setProperty("queueSearchBusy", true);
         field()->setProperty("text", query);
-        results.setRows(found);
+        results.setRows(found, best);
         bridge->setProperty("queueSearchResultsQuery", query.simplified());
         bridge->setProperty("queueSearchBusy", false);
     }
@@ -489,6 +491,53 @@ void QueueSearchTest::enterPlaysTheRowFoundAndCloses() {
     QTRY_COMPARE(textOf(harness.rows().value(0), QStringLiteral("queueSearchResultPlace")), QStringLiteral("4"));
     QTest::keyClick(harness.window, Qt::Key_Enter);
     QCOMPARE(harness.takeCommands(), QStringLiteral("jump to 3"));
+
+    // The best match is selected and scrolled into view, the rows staying
+    // in queue order, and Enter plays it (#1040): an album named for its
+    // last track finds every track.
+    QStringList album;
+    for (int track = 1; track < 40; ++track) {
+        album << QStringLiteral("Part %1").arg(track);
+    }
+    album << QStringLiteral("Apnea");
+    harness.queue.setRows(queueOf(album));
+    QVector<int> everyRow(album.size());
+    std::iota(everyRow.begin(), everyRow.end(), 0);
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("apnea"), everyRow, 39);
+    QCOMPARE(harness.selected(), 39);
+    QQuickItem *view = harness.item(QStringLiteral("queueSearchResultsView"));
+    QVERIFY(view != nullptr);
+    const auto shownBest = [&harness, view]() {
+        for (QQuickItem *row : harness.rows()) {
+            if (row->property("index").toInt() == 39) {
+                return sceneRect(view).contains(sceneRect(row));
+            }
+        }
+        return false;
+    };
+    QTRY_VERIFY(shownBest());
+    QVector<int> places;
+    for (QQuickItem *row : harness.rows()) {
+        places << textOf(row, QStringLiteral("queueSearchResultPlace")).toInt();
+    }
+    QVERIFY(places.size() > 1);
+    QVERIFY(std::is_sorted(places.cbegin(), places.cend()));
+    QCOMPARE(places.last(), 40);
+    // A selection moved by hand stays through the same query's next
+    // results, as the queue's edits bring them.
+    QTest::keyClick(harness.window, Qt::Key_Up);
+    QCOMPARE(harness.selected(), 38);
+    harness.search(QStringLiteral("apnea"), everyRow, 39);
+    QCOMPARE(harness.selected(), 38);
+    // A new query's results select their own best.
+    harness.search(QStringLiteral("part 1"), {0, 9, 10}, 0);
+    QCOMPARE(harness.selected(), 0);
+    harness.search(QStringLiteral("apnea"), everyRow, 39);
+    QCOMPARE(harness.selected(), 39);
+    QTRY_VERIFY(shownBest());
+    QTest::keyClick(harness.window, Qt::Key_Return);
+    QCOMPARE(harness.takeCommands(), QStringLiteral("jump to 39"));
 }
 
 void QueueSearchTest::ctrlEnterMarksTheRowToPlayNextAndStaysOpen() {

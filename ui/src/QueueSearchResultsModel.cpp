@@ -80,7 +80,7 @@ QHash<int, QByteArray> QueueSearchResultsModel::roleNames() const {
     };
 }
 
-void QueueSearchResultsModel::setRows(QVector<int> rows) {
+void QueueSearchResultsModel::setRows(QVector<int> rows, int bestRow) {
     const int queueLength = m_queue != nullptr ? m_queue->rowCount() : 0;
     rows.erase(std::remove_if(rows.begin(), rows.end(),
                               [queueLength](int row) { return row < 0 || row >= queueLength; }),
@@ -88,6 +88,8 @@ void QueueSearchResultsModel::setRows(QVector<int> rows) {
     const bool countChanges = rows.size() != m_rows.size();
     beginResetModel();
     m_rows = std::move(rows);
+    // Set before the reset ends, for what it tells to read.
+    m_bestIndex = indexOfQueueRow(bestRow);
     endResetModel();
     if (countChanges) {
         emit countChanged();
@@ -157,6 +159,7 @@ void QueueSearchResultsModel::queueRowsRemoved(const QModelIndex &parent, int fi
     const int start = static_cast<int>(from - m_rows.begin());
     const int gone = static_cast<int>(to - from);
     if (gone > 0) {
+        m_bestIndex = -1;
         beginRemoveRows(QModelIndex(), start, start + gone - 1);
         m_rows.erase(from, to);
         endRemoveRows();
@@ -206,6 +209,7 @@ void QueueSearchResultsModel::queueRowsMoved(const QModelIndex &parent, int star
         return;
     }
     // As a model move, so that views and the selection follow each result.
+    m_bestIndex = -1;
     beginMoveRows(QModelIndex(), runStart, runStart + runCount - 1, QModelIndex(),
                   runTo > runStart ? runTo + runCount : runTo);
     std::sort(rows.begin(), rows.end());

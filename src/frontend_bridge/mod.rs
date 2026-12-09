@@ -2244,7 +2244,7 @@ impl BridgeLoopRuntime {
                 BridgeEvent::QueueSearchResults(QueueSearchFrame {
                     seq,
                     revision: job.revision,
-                    rows: Vec::new(),
+                    ..QueueSearchFrame::default()
                 }),
             );
             return;
@@ -3754,6 +3754,7 @@ mod tests {
                 seq: 3,
                 revision,
                 rows: vec![0, 2],
+                best: Some(0),
             }
         );
         // After an edit, the rows are those of the queue then.
@@ -3763,10 +3764,14 @@ mod tests {
             .queue_sync
             .record(QueueEdit::Remove(vec![0]), 2);
         let frame = queue_search_answer(&mut runtime, &event_tx, &event_rx, 4, "song");
-        assert_eq!((frame.revision, frame.rows), (revision + 1, vec![1]));
+        assert_eq!(
+            (frame.revision, frame.rows, frame.best),
+            (revision + 1, vec![1], Some(1))
+        );
         // An empty query finds nothing, and is answered at once.
         let frame = queue_search_answer(&mut runtime, &event_tx, &event_rx, 5, " ");
         assert!(frame.rows.is_empty());
+        assert_eq!(frame.best, None);
     }
 
     /// Runs the loop's wakes until the library worker's channel closes,

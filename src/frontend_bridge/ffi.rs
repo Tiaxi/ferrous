@@ -2922,12 +2922,14 @@ fn snapshot_sections(
     sections
 }
 
-/// The rows a Find in Queue query found; `decodeQueueSearchSection` in
-/// `ui/src/BinaryBridgeCodec.cpp` reads it.
+/// The rows a Find in Queue query found: its seq, the queue revision, the
+/// best row (`u32::MAX` for none), then the rows. `decodeQueueSearchSection`
+/// in `ui/src/BinaryBridgeCodec.cpp` reads it.
 fn encode_queue_search_event(frame: &QueueSearchFrame) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(16 + 4 * frame.rows.len());
+    let mut payload = Vec::with_capacity(20 + 4 * frame.rows.len());
     push_u32(&mut payload, frame.seq);
     push_u64(&mut payload, frame.revision);
+    push_u32(&mut payload, frame.best.unwrap_or(u32::MAX));
     push_u32(&mut payload, clamp_u32(frame.rows.len()));
     for row in &frame.rows {
         push_u32(&mut payload, *row);
@@ -4591,6 +4593,7 @@ mod tests {
             seq: 5,
             revision: 12,
             rows: vec![0, 7, 7_000],
+            best: Some(7),
         })]);
         let packets = pending_packets(&mut runtime);
         assert_eq!(packets.len(), 1);
@@ -4598,10 +4601,26 @@ mod tests {
         let mut expected = Vec::new();
         push_u32(&mut expected, 5);
         push_u64(&mut expected, 12);
+        push_u32(&mut expected, 7);
         push_u32(&mut expected, 3);
         for row in [0, 7, 7_000] {
             push_u32(&mut expected, row);
         }
+        assert_eq!(payload, expected);
+
+        // Nothing found has no best row.
+        runtime.process_bridge_events([BridgeEvent::QueueSearchResults(QueueSearchFrame {
+            seq: 6,
+            revision: 12,
+            ..QueueSearchFrame::default()
+        })]);
+        let packets = pending_packets(&mut runtime);
+        let payload = section(&packets[0], SECTION_QUEUE_SEARCH).expect("the section");
+        let mut expected = Vec::new();
+        push_u32(&mut expected, 6);
+        push_u64(&mut expected, 12);
+        push_u32(&mut expected, u32::MAX);
+        push_u32(&mut expected, 0);
         assert_eq!(payload, expected);
     }
 

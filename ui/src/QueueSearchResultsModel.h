@@ -44,8 +44,9 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     // Show the queue's `rows`, ascending, in place of the results, with a
-    // model reset. Rows the queue does not have are left out.
-    void setRows(QVector<int> rows);
+    // model reset. Rows the queue does not have are left out. `bestRow` is
+    // the one of them that answers the query best, or -1.
+    void setRows(QVector<int> rows, int bestRow = -1);
     void clear();
     int count() const { return static_cast<int>(m_rows.size()); }
 
@@ -53,6 +54,9 @@ public:
     Q_INVOKABLE int queueRowAt(int index) const;
     // The result of queue row `queueRow`, or -1.
     Q_INVOKABLE int indexOfQueueRow(int queueRow) const;
+    // The result that answers the query best, as the rows were set; -1 for
+    // none, or once results have left or moved since.
+    Q_INVOKABLE int bestIndex() const { return m_bestIndex; }
     // The roles of the result at `index` by name; empty for none.
     Q_INVOKABLE QVariantMap rowDataAt(int index) const;
     // `text` cut where the matches of `query` start and end, as global
@@ -75,4 +79,6 @@ private:
     QPointer<QueueRowsModel> m_queue;
     // The queue row of each result, ascending.
     QVector<int> m_rows;
+    // See bestIndex().
+    int m_bestIndex{-1};
 };
