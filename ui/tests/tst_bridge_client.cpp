@@ -2518,6 +2518,10 @@ void BridgeClientTest::settingsAreSentAndDecodedAsTheBackendHasThem() {
             QCOMPARE(decodedTailSetting(decoded, static_cast<TailSetting>(earlier)),
                      kTailSettingDefaults.at(static_cast<size_t>(earlier)));
         }
+        // Those after it, absent, have their defaults.
+        for (size_t later = static_cast<size_t>(setting) + 1; later < kTailSettingDefaults.size(); ++later) {
+            QCOMPARE(decodedTailSetting(decoded, static_cast<TailSetting>(later)), kTailSettingDefaults.at(later));
+        }
         // Only the settings after it may follow it.
         const auto after = static_cast<int>(kTailSettingDefaults.size()) - setting;
         QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(
@@ -13326,7 +13330,9 @@ void BridgeClientTest::searchRetainAndReuseIntegration() {
     QVERIFY(client.globalSearchModelRetained());
     QCOMPARE(model.rowCount(), 31);
 
-    // Its results clear the mark at once and take the model's rows in place.
+    // Its results clear the mark at once and take the model's rows in place:
+    // a row kept by a view stays, and reads the new result.
+    const QPersistentModelIndex kept(model.index(1));
     QVERIFY(answer(2, QStringLiteral("artist"), QStringLiteral("Artist"), 20, {20, 0, 0}));
     QVERIFY(!client.globalSearchModelRetained());
     client.applyDeferredSearchDisplayRows();
@@ -13336,6 +13342,9 @@ void BridgeClientTest::searchRetainAndReuseIntegration() {
     QCOMPARE(model.data(model.index(20), GlobalSearchResultsModel::LabelRole).toString(),
              QStringLiteral("Artist 19"));
     QCOMPARE(reset.count(), 0);
+    QVERIFY(kept.isValid());
+    QCOMPARE(kept.row(), 1);
+    QCOMPARE(kept.data(GlobalSearchResultsModel::LabelRole).toString(), QStringLiteral("Artist 00"));
 }
 
 void BridgeClientTest::coverImageProviderLoadsValidImage() {

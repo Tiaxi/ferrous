@@ -2659,6 +2659,17 @@ void SearchPaletteTest::textMeetsItsContrastAsDrawn() {
     QCOMPARE(hex(harness.field()->property("placeholderTextColor").value<QColor>()), hex(harness.token("placeholderText")));
     check(QStringLiteral("placeholder"), harness.field()->property("placeholderTextColor").value<QColor>(), view, 4.5);
     check(QStringLiteral("field glyph"), colorOf(harness.item(QStringLiteral("globalSearchFieldIcon"))), view, 3.0);
+    // Clear: its glyph 3:1 on the view and named for assistive technology;
+    // a click empties the query and leaves the focus in the field.
+    QQuickItem *clear = harness.item(QStringLiteral("globalSearchClearButton"));
+    QVERIFY(clear != nullptr && clear->isVisible());
+    QQmlExpression clearColor(qmlContext(clear), clear, QStringLiteral("icon.color"));
+    check(QStringLiteral("clear glyph"), clearColor.evaluate().value<QColor>(), view, 3.0);
+    QCOMPARE(QAccessible::queryAccessibleInterface(clear)->text(QAccessible::Name), QStringLiteral("Clear"));
+    QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier, sceneCentre(clear));
+    QCOMPARE(harness.field()->property("text").toString(), QString());
+    QVERIFY(harness.field()->hasActiveFocus());
+    QVERIFY(!clear->isVisible());
     // The messages and the suggestion row.
     harness.bridge->setProperty("globalSearchSuggestion", QStringLiteral("meridian"));
     harness.search(QStringLiteral("merdian"), {});

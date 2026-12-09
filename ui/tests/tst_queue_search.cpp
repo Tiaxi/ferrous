@@ -414,6 +414,14 @@ void QueueSearchTest::paletteSearchesOnlyWhileOpenAndShowsRowsInQueueOrder() {
     QTRY_VERIFY(harness.item(QStringLiteral("queueSearchNoResults")) != nullptr);
     QCOMPARE(textOf(harness.item(QStringLiteral("queueSearchNoResults")), QStringLiteral("queueSearchNoResultsTitle")),
              QStringLiteral("No matches for “nothing” in the queue"));
+    // Clear empties the field and leaves it the keys.
+    QQuickItem *clear = harness.item(QStringLiteral("queueSearchClearButton"));
+    QVERIFY(clear != nullptr);
+    QTest::mouseClick(harness.window, Qt::LeftButton, {}, sceneRect(clear).center().toPoint());
+    QCOMPARE(harness.field()->property("text").toString(), QString());
+    QCOMPARE(harness.strings("queries").last(), QString());
+    QVERIFY(harness.field()->hasActiveFocus());
+    QTRY_VERIFY(harness.item(QStringLiteral("queueSearchClearButton")) == nullptr);
 
     QTest::keyClick(harness.window, Qt::Key_Escape);
     QTRY_VERIFY(!harness.dialog->property("visible").toBool());
@@ -421,6 +429,10 @@ void QueueSearchTest::paletteSearchesOnlyWhileOpenAndShowsRowsInQueueOrder() {
     // Typing while closed searches nothing.
     harness.field()->setProperty("text", QStringLiteral("gamma"));
     QCOMPARE(harness.strings("queries").last(), QString());
+    // A press on the dim closes it too.
+    QVERIFY(harness.open());
+    QTest::mouseClick(harness.window, Qt::LeftButton, {}, QPoint(8, harness.window->height() - 8));
+    QTRY_VERIFY(!harness.dialog->property("visible").toBool());
     QVERIFY(harness.takeCommands().isEmpty());
 }
 
