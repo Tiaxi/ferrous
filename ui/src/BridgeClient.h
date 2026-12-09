@@ -87,6 +87,11 @@ class BridgeClient : public QObject {
     // queue is searched. A search the queue's edits start keeps the rows,
     // which follow their rows meanwhile.
     Q_PROPERTY(bool queueSearchBusy READ queueSearchBusy NOTIFY queueSearchChanged)
+    // The query the results answer, as it was searched, or empty when
+    // they answer none: the field is cleared, or a whole new queue is
+    // searched again. A newer query's search keeps it until its own
+    // results arrive, as it keeps the rows (#1039).
+    Q_PROPERTY(QString queueSearchResultsQuery READ queueSearchResultsQuery NOTIFY queueSearchChanged)
     // The length its queue row gives the current track, as the row shows
     // it, or empty without a row: for a track that is stopped, whose
     // length the engine may not have.
@@ -265,6 +270,12 @@ class BridgeClient : public QObject {
     // When the shown search found nothing: a spelling correction of its
     // query that finds something, or empty.
     Q_PROPERTY(QString globalSearchSuggestion MEMBER m_globalSearchSuggestion NOTIFY globalSearchResultsChanged)
+    // The query the shown results answer, as it was searched, or empty
+    // when they answer none: the field is cleared, or nothing has been
+    // found yet. A newer query's search keeps it until its own results
+    // arrive, so what the palette shows for them, rows or that nothing
+    // was found, holds while it runs (#1039).
+    Q_PROPERTY(QString globalSearchResultsQuery MEMBER m_globalSearchResultsQuery NOTIFY globalSearchResultsChanged)
     Q_PROPERTY(QObject* globalSearchModel READ globalSearchModel CONSTANT)
     Q_PROPERTY(QVariantList itunesArtworkResults READ itunesArtworkResults NOTIFY itunesArtworkChanged)
     Q_PROPERTY(bool itunesArtworkLoading READ itunesArtworkLoading NOTIFY itunesArtworkChanged)
@@ -472,6 +483,7 @@ public:
     QObject *globalSearchModel() const;
     QObject *queueSearchModel() const;
     bool queueSearchBusy() const { return m_queueSearchBusy; }
+    QString queueSearchResultsQuery() const { return m_queueSearchResultsQuery; }
     QVariantList itunesArtworkResults() const;
     bool itunesArtworkLoading() const;
     QString itunesArtworkStatusText() const;
@@ -1041,6 +1053,7 @@ private:
     // Search the queue again for its query, after the rows changed.
     void refreshQueueSearch();
     void setQueueSearchBusy(bool busy);
+    void setQueueSearchResultsQuery(const QString &query);
     void logProfileDiagnostic(const QString &category, const QString &message) const;
     // Adds `lines`, taken from the queue in order, to Diagnostics.
     void addDiagnosticLines(const QStringList &lines);
@@ -1140,6 +1153,7 @@ private:
     QueueSearchResultsModel m_queueSearchModel{&m_queueRowsModel};
     // The query as typed, simplified; empty while the palette is closed.
     QString m_queueSearchQuery;
+    QString m_queueSearchResultsQuery;
     // The seq of the queue search sent last, which its results echo.
     quint32 m_queueSearchSeq{0};
     bool m_queueSearchBusy{false};
@@ -1429,6 +1443,7 @@ private:
     QVector<GlobalSearchResultsModel::SearchDisplayRow> m_deferredSearchDisplayRows;
     QString m_deferredSearchSuggestion;
     QString m_globalSearchSuggestion;
+    QString m_globalSearchResultsQuery;
     QVector<SpectrogramRoute> m_spectrogramRoutes;
     QSet<QQuickWindow *> m_spectrogramWindows;
     // The views whose anchors are sent (SpectrogramViewFollow).

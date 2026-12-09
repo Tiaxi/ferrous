@@ -99,13 +99,18 @@ ApplicationWindow {
         id: bridge
         property var queueSearchModel: searchModel
         property bool queueSearchBusy: false
+        property string queueSearchResultsQuery: ""
         property int queueLength: queueModel.rowCount()
         property int playingQueueIndex: -1
         property int playNextCount: 0
         property string playbackState: "Stopped"
         property var queries: []
         property var commands: []
-        function setQueueSearchQuery(query) { queries = queries.concat([query]) }
+        // As the bridge's: clearing the query leaves results of none.
+        function setQueueSearchQuery(query) {
+            queries = queries.concat([query])
+            if (query.trim().length === 0) queueSearchResultsQuery = ""
+        }
         function jumpToQueueRow(row) { commands = commands.concat(["jump to " + row]) }
         function togglePlayNext(rows) { commands = commands.concat(["play next " + rows.join(",")]) }
         function queuePathAt(row) { return "/fixture/queue/" + row + ".flac" }
@@ -213,6 +218,7 @@ struct Harness {
         bridge->setProperty("queueSearchBusy", true);
         field()->setProperty("text", query);
         results.setRows(found);
+        bridge->setProperty("queueSearchResultsQuery", query.simplified());
         bridge->setProperty("queueSearchBusy", false);
     }
     QStringList strings(const char *name) const { return bridge->property(name).toStringList(); }
@@ -414,6 +420,20 @@ void QueueSearchTest::paletteSearchesOnlyWhileOpenAndShowsRowsInQueueOrder() {
     QTRY_VERIFY(harness.item(QStringLiteral("queueSearchNoResults")) != nullptr);
     QCOMPARE(textOf(harness.item(QStringLiteral("queueSearchNoResults")), QStringLiteral("queueSearchNoResultsTitle")),
              QStringLiteral("No matches for “nothing” in the queue"));
+    // Typing on keeps the message, and the palette's height, while the new
+    // query's search runs; it names the new query once its results arrive
+    // (#1039).
+    const qreal noResultsHeight = harness.dialog->property("height").toReal();
+    harness.bridge->setProperty("queueSearchBusy", true);
+    harness.field()->setProperty("text", QStringLiteral("nothingx"));
+    QVERIFY(harness.item(QStringLiteral("queueSearchNoResults")) != nullptr);
+    QCOMPARE(textOf(harness.item(QStringLiteral("queueSearchNoResults")), QStringLiteral("queueSearchNoResultsTitle")),
+             QStringLiteral("No matches for “nothing” in the queue"));
+    QCOMPARE(harness.dialog->property("height").toReal(), noResultsHeight);
+    harness.search(QStringLiteral("nothingx"), {});
+    QCOMPARE(textOf(harness.item(QStringLiteral("queueSearchNoResults")), QStringLiteral("queueSearchNoResultsTitle")),
+             QStringLiteral("No matches for “nothingx” in the queue"));
+    QCOMPARE(harness.dialog->property("height").toReal(), noResultsHeight);
     // Clear empties the field and leaves it the keys.
     QQuickItem *clear = harness.item(QStringLiteral("queueSearchClearButton"));
     QVERIFY(clear != nullptr);

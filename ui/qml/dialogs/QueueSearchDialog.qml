@@ -32,8 +32,13 @@ Components.SearchPalette {
     readonly property var resultsModel: root.uiBridge.queueSearchModel || null
     searching: !!root.uiBridge.queueSearchBusy
     readonly property int rowCount: root.resultsModel ? (root.resultsModel.count || 0) : 0
+    // The query the rows answer: nothing was found for it where there are
+    // none. The message that says so stays while a newer query's search
+    // runs, as rows do, and names that query once its results arrive
+    // (#1039).
+    readonly property string foundQuery: root.uiBridge.queueSearchResultsQuery || ""
     resultsShown: root.queryText.length > 0 && root.rowCount > 0
-    noResults: root.queryText.length > 0 && !root.searching && root.rowCount === 0
+    noResults: root.queryText.length > 0 && root.foundQuery.length > 0 && root.rowCount === 0
     highlighter: root.resultsModel
     playbackPaused: (root.uiBridge.playbackState || "") === "Paused"
     resultMenu: resultMenu
@@ -635,7 +640,7 @@ Components.SearchPalette {
     Components.SearchPaletteNoResults {
         id: noResultsMessage
         searchPalette: root
-        titleText: I18n.i18nc("@info", "No matches for “%1” in the queue", root.queryText)
+        titleText: I18n.i18nc("@info", "No matches for “%1” in the queue", root.foundQuery)
     }
 
     // The Menu key and Shift+F10 open the selected result's menu under

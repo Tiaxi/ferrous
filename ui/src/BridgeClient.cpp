@@ -795,6 +795,7 @@ BridgeClient::BridgeClient(std::shared_ptr<DiagnosticsLog::LineQueue> diagnostic
     // is in progress, not one that found nothing.
     connect(&m_queueRowsModel, &QAbstractItemModel::modelReset, this, [this]() {
         if (!m_queueSearchQuery.isEmpty()) {
+            setQueueSearchResultsQuery(QString());
             setQueueSearchBusy(true);
         }
     });
@@ -3500,6 +3501,7 @@ void BridgeClient::setQueueSearchQuery(const QString &query) {
     if (nextQuery.isEmpty()) {
         m_queueSearchDebounceTimer.stop();
         m_queueSearchModel.clear();
+        setQueueSearchResultsQuery(QString());
         setQueueSearchBusy(false);
         // Results still on their way are of no query now, and the backend
         // lets its copy of the queue go.
@@ -3527,6 +3529,14 @@ void BridgeClient::setQueueSearchBusy(bool busy) {
     emit queueSearchChanged();
 }
 
+void BridgeClient::setQueueSearchResultsQuery(const QString &query) {
+    if (m_queueSearchResultsQuery == query) {
+        return;
+    }
+    m_queueSearchResultsQuery = query;
+    emit queueSearchChanged();
+}
+
 void BridgeClient::flushQueueSearchQuery() {
     m_queueSearchDebounceTimer.stop();
     m_queueSearchRefreshTimer.stop();
@@ -3549,6 +3559,7 @@ void BridgeClient::applyQueueSearchResults(const BinaryBridgeCodec::DecodedQueue
         return;
     }
     m_queueSearchModel.setRows(results.rows);
+    setQueueSearchResultsQuery(m_queueSearchQuery);
     setQueueSearchBusy(false);
 }
 
@@ -4277,6 +4288,7 @@ void BridgeClient::setGlobalSearchQuery(const QString &query) {
         m_globalSearchTotals = {0, 0, 0};
         m_globalSearchSuggestion.clear();
         m_deferredSearchSuggestion.clear();
+        m_globalSearchResultsQuery.clear();
         emit globalSearchResultsChanged();
         m_globalSearchSentAtMs.clear();
         if (m_profileUiEnabled) {
@@ -5424,6 +5436,8 @@ void BridgeClient::applyDeferredSearchDisplayRows() {
     for (const auto &total : std::as_const(m_globalSearchTotals)) totals.push_back(total.toInt());
     m_globalSearchSuggestion = std::move(m_deferredSearchSuggestion);
     m_deferredSearchSuggestion.clear();
+    // The latest query sent, and no edit since: these are its results.
+    m_globalSearchResultsQuery = m_lastGlobalSearchQuerySent;
     m_globalSearchModel.presentSearchRows(std::move(m_deferredSearchDisplayRows), totals,
                                           m_globalSearchLimit < static_cast<quint32>(GlobalSearchResultsModel::kMaxShownPerType));
     m_globalSearchBusy = false;
@@ -6612,6 +6626,7 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
             // the results named the rows it replaced.
             if (queue.kind == BinaryBridgeCodec::QueueFull) {
                 m_queueSearchModel.clear();
+                setQueueSearchResultsQuery(QString());
                 setQueueSearchBusy(!m_queueSearchQuery.isEmpty());
             }
             refreshQueueSearch();

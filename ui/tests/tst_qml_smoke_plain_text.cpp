@@ -712,6 +712,8 @@ void PlainTextSmokeTest::searchShowsMarkupLiterally() {
     dialog->setProperty("hoveredResultRow", QVariant::fromValue<QQuickItem *>(nullptr));
     ui.bridge->setProperty("globalSearchModel", QVariant::fromValue<QObject *>(&empty));
     field->setProperty("text", hostile(QStringLiteral("typedquery")));
+    // Its search found nothing: the message names the query.
+    ui.bridge->setProperty("globalSearchResultsQuery", hostile(QStringLiteral("typedquery")));
     wrong = ui.check({QStringLiteral("typedquery")});
     QVERIFY2(wrong.isEmpty(), qPrintable(wrong));
 }
