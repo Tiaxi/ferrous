@@ -116,9 +116,11 @@ ApplicationWindow {
         property var expanded: []
         property var revealed: []
         property var properties: []
-        // As the bridge's: clearing the query leaves results of none.
+        // As the bridge's: clearing the query leaves results of none, and
+        // a new query's sections show their first results.
         function setGlobalSearchQuery(query) {
             queries = queries.concat([query])
+            searchModel.resetShownSections()
             if (query.trim().length === 0) globalSearchResultsQuery = ""
         }
         function expandGlobalSearch(rowType) { expanded = expanded.concat([rowType]) }
@@ -646,6 +648,53 @@ void SearchPaletteTest::sectionsFollowTheirBestMatch() {
         }
     }
     QCOMPARE(order, (QStringList{QStringLiteral("album"), QStringLiteral("track"), QStringLiteral("artist")}));
+
+    // Tracks that match better than an album lead, but show their first
+    // five and their link, so that the album shows under them without
+    // scrolling (#1041). The keys move through the link to the album.
+    QVector<Row> harbor;
+    for (int i = 0; i < 20; ++i) {
+        Row track = result(QStringLiteral("track"), QStringLiteral("Harbor Lights %1").arg(i, 2, 10, QLatin1Char('0')), 1.0f);
+        track.trackPath = QStringLiteral("/fixture/harbor%1.flac").arg(i, 2, 10, QLatin1Char('0'));
+        harbor << track;
+    }
+    harbor << result(QStringLiteral("album"), QStringLiteral("Harbor Lights (Deluxe Edition)"), 2.0f);
+    harness.search(QStringLiteral("harbor lights"), harbor, {0, 1, 20});
+    const int albumRow = harness.model.indexOfResult(QStringLiteral("album"), 0);
+    QCOMPARE(albumRow, 8);
+    QCOMPARE(harness.model.rowDataAt(6).value(QStringLiteral("kind")).toString(), QStringLiteral("more"));
+    QQuickItem *link = visibleChildNamed(harness.row(6), QStringLiteral("globalSearchMoreLink"));
+    QVERIFY(link != nullptr);
+    QCOMPARE(link->property("text").toString(), QStringLiteral("Show all 20 tracks"));
+    QQuickItem *album = harness.row(albumRow);
+    QVERIFY(album != nullptr);
+    QTRY_VERIFY(sceneRect(album).bottom() <= sceneRect(harness.view()).bottom());
+    QCOMPARE(harness.view()->property("contentY").toReal(), harness.view()->property("originY").toReal());
+    QCOMPARE(harness.selection(), 1);
+    for (int i = 0; i < 5; ++i) QTest::keyClick(harness.window, Qt::Key_Down);
+    QCOMPARE(harness.selection(), 6);
+    QTest::keyClick(harness.window, Qt::Key_Down);
+    QCOMPARE(harness.selection(), albumRow);
+    QTest::keyClick(harness.window, Qt::Key_Up);
+    QCOMPARE(harness.selection(), 6);
+    QTest::keyClick(harness.window, Qt::Key_PageUp);
+    QCOMPARE(harness.selection(), 1);
+    QTest::keyClick(harness.window, Qt::Key_PageDown);
+    QCOMPARE(harness.selection(), albumRow);
+    // Its link shows the other 15 the search has, with nothing to fetch,
+    // and selects the first of them.
+    QMetaObject::invokeMethod(harness.controller, "selectDisplayIndex", Q_ARG(QVariant, 6));
+    QTest::keyClick(harness.window, Qt::Key_Return);
+    QVERIFY(harness.strings("expanded").isEmpty());
+    QCOMPARE(harness.selection(), harness.model.indexOfResult(QStringLiteral("track"), 5));
+    QCOMPARE(harness.model.indexOfResult(QStringLiteral("album"), 0), 22);
+    // Alone, the 20 tracks all show.
+    harbor.removeLast();
+    harness.search(QStringLiteral("harbor light"), harbor, {0, 0, 20});
+    QCOMPARE(harness.model.rowCount(), 21);
+    QCOMPARE(harness.selection(), 1);
+    QTest::keyClick(harness.window, Qt::Key_Return);
+    QCOMPARE(harness.strings("played"), QStringList{QStringLiteral("track:/fixture/harbor00.flac")});
 }
 
 // A query whose rows change kind or type where the old ones were (a track
@@ -1791,6 +1840,8 @@ void SearchPaletteTest::keyboardSelectsAndActs() {
         rows << extra;
     }
     harness.search(QStringLiteral("meridian"), rows);
+    // The tracks lead, with every one shown, as after their "Show all".
+    harness.model.showAllOf(QStringLiteral("track"));
     QTRY_VERIFY(harness.view()->isVisible());
     // Many results: at most 16 result rows tall, and as tall as the rows
     // that fit that whole: here a heading and 15 results.
@@ -3208,6 +3259,8 @@ void SearchPaletteTest::columnsFollowOnlyTheRowsInView() {
     const auto search = [&](int rank) {
         const auto rows = rowsWithLongContextAt(rank);
         harness.search(QStringLiteral("meridian"), rows, {1, 2, int(rows.size()) - 3});
+        // The tracks lead, with every one shown, as after their "Show all".
+        harness.model.showAllOf(QStringLiteral("track"));
         for (int i = 0; i < harness.model.rowCount(); ++i) {
             if (harness.model.rowDataAt(i).value(QStringLiteral("album")).toString() == longAlbum) return i;
         }

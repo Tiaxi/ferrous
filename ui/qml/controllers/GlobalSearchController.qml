@@ -311,13 +311,23 @@ QtObject {
         root.rememberQuery(root.queryField ? root.queryField.text : "")
     }
 
-    // Shows every result of a "more" row's section.
+    // Shows every result of a "more" row's section: at once the ones the
+    // search has, as a section with another after it shows its first few
+    // (#1041), and the rest when the bridge has fetched them.
     function expandRow(row) {
-        if (!row || row.kind !== "more" || !root.uiBridge.globalSearchCanExpand) {
+        if (!row || row.kind !== "more" || !root.globalSearchModelApi) {
             return
         }
-        root.pendingExpansion = { rowType: row.rowType || "", shown: row.shownCount || 0 }
-        root.uiBridge.expandGlobalSearch(row.rowType || "")
+        const rowType = row.rowType || ""
+        const fetch = root.globalSearchModelApi.hasMoreToFetch(rowType)
+        if (fetch && !root.uiBridge.globalSearchCanExpand) {
+            return
+        }
+        root.pendingExpansion = { rowType: rowType, shown: row.shownCount || 0 }
+        root.globalSearchModelApi.showAllOf(rowType)
+        if (fetch) {
+            root.uiBridge.expandGlobalSearch(rowType)
+        }
     }
 
     // After new rows: the first result an expansion revealed, or the first

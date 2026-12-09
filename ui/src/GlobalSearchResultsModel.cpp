@@ -11,6 +11,12 @@
 namespace {
 constexpr auto kItemKind = "item";
 constexpr auto kMoreKind = "more";
+
+// The result types, in the order of the search's totals.
+const QStringList &resultTypes() {
+    static const QStringList types{QStringLiteral("artist"), QStringLiteral("album"), QStringLiteral("track")};
+    return types;
+}
 }
 
 GlobalSearchResultsModel::GlobalSearchResultsModel(QObject *parent)
@@ -354,8 +360,34 @@ void GlobalSearchResultsModel::presentSearchRows(QVector<SearchDisplayRow> rows,
     rebuildSearchRows();
 }
 
+bool GlobalSearchResultsModel::hasMoreToFetch(const QString &rowType) const {
+    if (!m_canShowMore) return false;
+    const auto type = resultTypes().indexOf(rowType);
+    for (int i = 0; i < 3 && i < m_sourceTotals.size(); ++i) {
+        if (type >= 0 && i != type) continue;
+        const QString &name = resultTypes()[i];
+        const auto held = std::count_if(m_sourceSearchRows.cbegin(), m_sourceSearchRows.cend(),
+                                        [&name](const SearchDisplayRow &row) { return row.rowType == name; });
+        if (held < m_sourceTotals[i] && held < kMaxShownPerType) return true;
+    }
+    return false;
+}
+
+void GlobalSearchResultsModel::showAllOf(const QString &rowType) {
+    const auto type = resultTypes().indexOf(rowType);
+    for (int i = 0; i < 3; ++i) {
+        if (type < 0 || i == type) m_showAll[i] = true;
+    }
+    // Otherwise the rows with the rest show them.
+    if (!hasMoreToFetch(rowType)) rebuildSearchRows();
+}
+
+void GlobalSearchResultsModel::resetShownSections() {
+    std::fill(std::begin(m_showAll), std::end(m_showAll), false);
+}
+
 void GlobalSearchResultsModel::rebuildSearchRows() {
-    static const QStringList types{QStringLiteral("artist"), QStringLiteral("album"), QStringLiteral("track")};
+    const QStringList &types = resultTypes();
     QVector<SearchDisplayRow> sections[3];
     for (const auto &row : m_sourceSearchRows) {
         const auto type = types.indexOf(row.rowType);
@@ -389,21 +421,26 @@ void GlobalSearchResultsModel::rebuildSearchRows() {
     });
     static const QString titles[3] = {QStringLiteral("Artists"), QStringLiteral("Albums"), QStringLiteral("Tracks")};
     QVector<SearchDisplayRow> displayRows;
-    for (const int type : order) {
+    const int *const end = std::remove_if(std::begin(order), std::end(order),
+                                          [&sections](int type) { return sections[type].isEmpty(); });
+    for (const int *it = std::begin(order); it != end; ++it) {
+        const int type = *it;
         auto &section = sections[type];
-        if (section.isEmpty()) continue;
         SearchDisplayRow heading;
         heading.kind = QStringLiteral("section");
         heading.rowType = types[type];
         heading.sectionTitle = titles[type];
         displayRows.push_back(std::move(heading));
-        const int shown = static_cast<int>(section.size());
-        const int total = type < m_sourceTotals.size() ? m_sourceTotals[type] : shown;
-        for (auto &row : section) displayRows.push_back(std::move(row));
+        // A section with another after it shows its first few, so that
+        // the next one's heading is on the first screen.
+        const int held = static_cast<int>(section.size());
+        const int shown = it + 1 != end && !m_showAll[type] ? std::min(held, kFirstSectionRows) : held;
+        const int total = type < m_sourceTotals.size() ? m_sourceTotals[type] : held;
+        for (int i = 0; i < shown; ++i) displayRows.push_back(std::move(section[i]));
         if (total > shown) {
             SearchDisplayRow more;
-            more.kind = m_canShowMore && shown < kMaxShownPerType ? QString::fromLatin1(kMoreKind)
-                                                                  : QStringLiteral("truncated");
+            more.kind = shown < held || (m_canShowMore && held < kMaxShownPerType) ? QString::fromLatin1(kMoreKind)
+                                                                                   : QStringLiteral("truncated");
             more.rowType = types[type];
             more.count = total;
             more.shownCount = shown;

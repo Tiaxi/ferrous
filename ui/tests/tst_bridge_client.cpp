@@ -12974,15 +12974,79 @@ void BridgeClientTest::searchResultsRankFilterAndHighlight() {
     QVERIFY(!model.rowDataAt(3).value("showRoot").toBool());
     QCOMPARE(kindAndType(4), QStringLiteral("section:track"));
     QCOMPARE(model.rowDataAt(5).value("label").toString(), QStringLiteral("Blue"));
-    QCOMPARE(model.rowDataAt(10).value("label").toString(), QStringLiteral("Track 4"));
+    // A section with another after it shows its first five results, then
+    // its link, which counts them all (#1041).
+    QCOMPARE(model.rowDataAt(9).value("label").toString(), QStringLiteral("Track 3"));
+    QCOMPARE(kindAndType(10), QStringLiteral("more:track"));
+    QCOMPARE(model.rowDataAt(10).value("count").toInt(), 6);
+    QCOMPARE(model.rowDataAt(10).value("shownCount").toInt(), 5);
     QCOMPARE(kindAndType(11), QStringLiteral("section:artist"));
     QCOMPARE(kindAndType(12), QStringLiteral("item:artist"));
     QVERIFY(!model.isSelectableIndex(0));
     QCOMPARE(model.nextSelectableIndex(-1, 1, false), 1);
+    QCOMPARE(model.nextSelectableIndex(9, 1, false), 10);
     QCOMPARE(model.nextSelectableIndex(10, 1, false), 12);
     QCOMPARE(model.indexOfResult(QStringLiteral("track"), 2), 7);
-    QCOMPARE(model.indexOfResult(QStringLiteral("track"), 6), -1);
+    QCOMPARE(model.indexOfResult(QStringLiteral("track"), 5), -1);
     QCOMPARE(model.indexOfResult(QStringLiteral("artist"), 0), 12);
+    // The search has them all: its "Show all" shows them at once, with
+    // nothing to fetch.
+    QVERIFY(!model.hasMoreToFetch(QStringLiteral("track")));
+    QSignalSpy shown(&model, &GlobalSearchResultsModel::searchRowsChanged);
+    model.showAllOf(QStringLiteral("track"));
+    QCOMPARE(shown.count(), 1);
+    QCOMPARE(model.rowCount(), 13);
+    QCOMPARE(model.rowDataAt(10).value("label").toString(), QStringLiteral("Track 4"));
+    QCOMPARE(model.indexOfResult(QStringLiteral("track"), 5), 10);
+    QCOMPARE(kindAndType(11), QStringLiteral("section:artist"));
+    model.resetShownSections();
+    model.presentSearchRows(rows);
+    QCOMPARE(kindAndType(10), QStringLiteral("more:track"));
+
+    // 20 tracks lead, with an album after them: five show, then the album
+    // section, which keeps its own budget of ten as the last.
+    QVector<GlobalSearchResultsModel::SearchDisplayRow> leading;
+    for (int i = 0; i < 20; ++i) {
+        GlobalSearchResultsModel::SearchDisplayRow row;
+        row.kind = "item"; row.rowType = "track"; row.label = QStringLiteral("Harbor Song %1").arg(i, 2, 10, QLatin1Char('0'));
+        row.score = 0;
+        leading.push_back(row);
+    }
+    for (int i = 0; i < 10; ++i) {
+        GlobalSearchResultsModel::SearchDisplayRow row;
+        row.kind = "item"; row.rowType = "album"; row.label = QStringLiteral("Harbor Album %1").arg(i); row.score = 1;
+        leading.push_back(row);
+    }
+    model.presentSearchRows(leading, {0, 14, 26}, true);
+    QCOMPARE(kindAndType(0), QStringLiteral("section:track"));
+    QCOMPARE(kindAndType(6), QStringLiteral("more:track"));
+    QCOMPARE(model.rowDataAt(6).value("count").toInt(), 26);
+    QCOMPARE(kindAndType(7), QStringLiteral("section:album"));
+    QCOMPARE(model.indexOfResult(QStringLiteral("album"), 9), 17);
+    QCOMPARE(kindAndType(18), QStringLiteral("more:album"));
+    QCOMPARE(model.rowDataAt(18).value("shownCount").toInt(), 10);
+    QCOMPARE(model.rowCount(), 19);
+    // Six tracks more to fetch: "Show all" waits for them, rather than show
+    // the 20 the search has and then move the rows again.
+    QVERIFY(model.hasMoreToFetch(QStringLiteral("track")));
+    model.showAllOf(QStringLiteral("track"));
+    QCOMPARE(shown.count(), 3);
+    QCOMPARE(kindAndType(6), QStringLiteral("more:track"));
+    for (int i = 20; i < 26; ++i) {
+        auto row = leading.first(); row.label = QStringLiteral("Harbor Song %1").arg(i); row.score = 0.5f;
+        leading.insert(i, row);
+    }
+    model.presentSearchRows(leading, {0, 14, 26}, true);
+    QCOMPARE(model.indexOfResult(QStringLiteral("track"), 25), 26);
+    QCOMPARE(kindAndType(27), QStringLiteral("section:album"));
+    QVERIFY(!model.hasMoreToFetch(QStringLiteral("track")));
+    // A single section keeps its budget.
+    model.resetShownSections();
+    leading.resize(20);
+    model.presentSearchRows(leading, {0, 0, 26}, true);
+    QCOMPARE(model.rowCount(), 22);
+    QCOMPARE(kindAndType(21), QStringLiteral("more:track"));
+    QCOMPARE(model.rowDataAt(21).value("shownCount").toInt(), 20);
     // A weak album section goes after stronger tracks.
     auto weakOnly = rows;
     weakOnly.removeIf([](const auto &row) { return row.rowType == QStringLiteral("album") && row.label != QStringLiteral("Weak album"); });
@@ -13061,8 +13125,26 @@ void BridgeClientTest::searchProtocolTotalsAndExpansion() {
     client.m_globalSearchTotals = {7, 12, 5000};
     client.expandGlobalSearch();
     QCOMPARE(client.m_globalSearchLimit, 2000u);
+    // A section expanded for one query shows its first results again for
+    // the next, once they arrive; until then the rows shown stay.
+    QVector<GlobalSearchResultsModel::SearchDisplayRow> rows;
+    for (const QString &type : {QStringLiteral("album"), QStringLiteral("track")}) {
+        for (int i = 0; i < 8; ++i) {
+            GlobalSearchResultsModel::SearchDisplayRow row;
+            row.kind = "item"; row.rowType = type; row.label = QStringLiteral("Blue %1").arg(i);
+            row.score = type == QStringLiteral("track") ? 0 : 1;
+            rows.push_back(row);
+        }
+    }
+    GlobalSearchResultsModel &model = client.m_globalSearchModel;
+    model.presentSearchRows(rows, {0, 8, 8}, false);
+    model.showAllOf(QStringLiteral("track"));
+    QCOMPARE(model.indexOfResult(QStringLiteral("track"), 7), 8);
     client.setGlobalSearchQuery("new query");
     QCOMPARE(client.m_globalSearchLimit, 0u);
+    QCOMPARE(model.indexOfResult(QStringLiteral("track"), 7), 8);
+    model.presentSearchRows(rows, {0, 8, 8}, false);
+    QCOMPARE(model.indexOfResult(QStringLiteral("track"), 5), -1);
 
     // Version 6 carries the suggestion after the totals.
     QByteArray suggested;

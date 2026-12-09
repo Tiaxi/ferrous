@@ -4245,6 +4245,7 @@ void BridgeClient::setGlobalSearchQuery(const QString &query) {
     }
     m_pendingGlobalSearchQuery = nextQuery;
     m_globalSearchLimit = 0;
+    m_globalSearchModel.resetShownSections();
     m_globalSearchBusy = !nextQuery.isEmpty();
     m_searchModelApplyTimer.stop();
     m_deferredSearchDisplayRows.clear();
