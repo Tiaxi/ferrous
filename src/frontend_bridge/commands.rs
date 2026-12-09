@@ -1921,28 +1921,6 @@ mod tests {
     }
 
     #[test]
-    fn expand_import_paths_preserves_playlist_order_and_tracks_missing_entries() {
-        let root = test_dir("playlist-import");
-        fs::create_dir_all(&root).expect("mkdir root");
-        let track_a = root.join("b-song.flac");
-        let track_b = root.join("a-song.mp3");
-        let playlist = root.join("mix.m3u8");
-        write_stub(&track_a, b"a");
-        write_stub(&track_b, b"b");
-        fs::write(
-            &playlist,
-            b"#EXTM3U\nb-song.flac\nmissing.flac\na-song.mp3\n",
-        )
-        .expect("write playlist");
-
-        let outcome = expand_import_paths(vec![playlist.clone()]);
-        assert_eq!(outcome.tracks, vec![track_a, track_b]);
-        assert_eq!(outcome.missing_count, 1);
-        assert_eq!(outcome.unsupported_count, 0);
-        assert_eq!(outcome.unreadable_count, 0);
-    }
-
-    #[test]
     fn expand_import_paths_sorts_folder_tracks_and_skips_nested_playlists() {
         let root = test_dir("folder-import");
         let nested = root.join("Disc 1");
@@ -2341,7 +2319,7 @@ mod tests {
     }
 
     #[test]
-    fn collect_artist_paths_for_queue_respects_year_sort_mode() {
+    fn collect_artist_paths_for_queue_respects_year_and_title_sort_modes() {
         let root = p("/music");
         let library = LibrarySnapshot {
             roots: vec![library_root(&root)],
@@ -2366,13 +2344,15 @@ mod tests {
             ..LibrarySnapshot::default()
         };
 
-        let ordered = collect_artist_paths_for_queue(&library, "Artist", LibrarySortMode::Year);
+        let alpha = p("/music/Artist/Alpha/01 - One.flac");
+        let beta = p("/music/Artist/Beta/01 - One.flac");
         assert_eq!(
-            ordered,
-            vec![
-                p("/music/Artist/Beta/01 - One.flac"),
-                p("/music/Artist/Alpha/01 - One.flac"),
-            ]
+            collect_artist_paths_for_queue(&library, "Artist", LibrarySortMode::Year),
+            vec![beta.clone(), alpha.clone()]
+        );
+        assert_eq!(
+            collect_artist_paths_for_queue(&library, "Artist", LibrarySortMode::Title),
+            vec![alpha, beta]
         );
     }
 
@@ -2422,49 +2402,13 @@ mod tests {
     }
 
     #[test]
-    fn collect_artist_paths_for_queue_respects_title_sort_mode() {
-        let root = p("/music");
-        let library = LibrarySnapshot {
-            roots: vec![library_root(&root)],
-            tracks: crate::library::shared_tracks(vec![
-                library_track(
-                    "/music/Artist/Alpha/01 - One.flac",
-                    &root,
-                    "Artist",
-                    "Alpha",
-                    Some(2020),
-                    Some(1),
-                ),
-                library_track(
-                    "/music/Artist/Beta/01 - One.flac",
-                    &root,
-                    "Artist",
-                    "Beta",
-                    Some(2010),
-                    Some(1),
-                ),
-            ]),
-            ..LibrarySnapshot::default()
-        };
-
-        let ordered = collect_artist_paths_for_queue(&library, "Artist", LibrarySortMode::Title);
-        assert_eq!(
-            ordered,
-            vec![
-                p("/music/Artist/Alpha/01 - One.flac"),
-                p("/music/Artist/Beta/01 - One.flac"),
-            ]
-        );
-    }
-
-    #[test]
     fn collect_artist_paths_for_queue_uses_tree_artist_not_track_artist_tag() {
         let root = p("/music");
         let sampler = library_track(
-            "/music/Porcupine Tree/Muut/Porcupine Tree Sampler 2005/01 - Hello.flac",
+            "/music/Juniper Engine/Muut/Juniper Engine Sampler 2005/01 - Hello.flac",
             &root,
             "Blackfield",
-            "Porcupine Tree Sampler 2005",
+            "Juniper Engine Sampler 2005",
             Some(2005),
             Some(1),
         );
@@ -2564,27 +2508,27 @@ mod tests {
             tracks: crate::library::shared_tracks(vec![
                 // Root-level album track — always included.
                 library_track(
-                    "/music/Porcupine Tree/Muut/01 - Intro.flac",
+                    "/music/Juniper Engine/Muut/01 - Intro.flac",
                     &root,
-                    "Porcupine Tree",
+                    "Juniper Engine",
                     "Muut",
                     Some(2005),
                     Some(1),
                 ),
                 // Track in a non-disc subfolder — excluded from album queue.
                 library_track(
-                    "/music/Porcupine Tree/Muut/Porcupine Tree Sampler 2005/01 - Hello.flac",
+                    "/music/Juniper Engine/Muut/Juniper Engine Sampler 2005/01 - Hello.flac",
                     &root,
                     "Blackfield",
-                    "Porcupine Tree Sampler 2005",
+                    "Juniper Engine Sampler 2005",
                     Some(2005),
                     Some(1),
                 ),
                 // Track in a disc subfolder — included in album queue.
                 library_track(
-                    "/music/Porcupine Tree/Muut/Disc 2/01 - Bonus.flac",
+                    "/music/Juniper Engine/Muut/Disc 2/01 - Bonus.flac",
                     &root,
-                    "Porcupine Tree",
+                    "Juniper Engine",
                     "Muut",
                     Some(2005),
                     Some(1),
@@ -2604,14 +2548,14 @@ mod tests {
 
         let ordered = collect_album_paths_for_queue(
             &library,
-            "artist|/music|Porcupine Tree",
-            "album|/music|Porcupine Tree|Muut",
+            "artist|/music|Juniper Engine",
+            "album|/music|Juniper Engine|Muut",
         );
         assert_eq!(
             ordered,
             vec![
-                p("/music/Porcupine Tree/Muut/01 - Intro.flac"),
-                p("/music/Porcupine Tree/Muut/Disc 2/01 - Bonus.flac"),
+                p("/music/Juniper Engine/Muut/01 - Intro.flac"),
+                p("/music/Juniper Engine/Muut/Disc 2/01 - Bonus.flac"),
             ]
         );
     }

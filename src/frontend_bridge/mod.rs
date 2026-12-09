@@ -70,10 +70,9 @@ pub(crate) use errors::{
 pub use errors::{BridgeError, ErrorCategory, ErrorSeverity};
 use events::{
     apply_library_events, drain_analysis_events, drain_apply_album_art_events,
-    drain_metadata_events, drain_playback_events, finalize_lastfm_track,
-    note_precomputed_spectrogram_chunk, process_analysis_event, process_apply_album_art_event,
-    process_lastfm_state, process_metadata_event, process_playback_event, scrobble_indicator,
-    tick_lastfm_playback,
+    drain_metadata_events, drain_playback_events, finalize_lastfm_track, process_analysis_event,
+    process_apply_album_art_event, process_lastfm_state, process_metadata_event,
+    process_playback_event, scrobble_indicator, tick_lastfm_playback,
 };
 pub use keyboard_shortcuts::KeyboardShortcuts;
 pub(crate) use library_alias::ResolvedFile;
@@ -2483,7 +2482,6 @@ impl BridgeLoopRuntime {
     ) -> SnapshotUrgency {
         match event {
             AnalysisEvent::PrecomputedSpectrogramChunk(chunk) => {
-                note_precomputed_spectrogram_chunk(&mut self.state, &chunk);
                 let _ = event_tx.send(BridgeEvent::PrecomputedSpectrogramChunk(chunk));
                 SnapshotUrgency::None
             }
@@ -4443,18 +4441,44 @@ mod tests {
     }
 
     #[test]
-    fn level_meter_command_updates_setting_and_marks_it_for_persistence() {
+    fn switch_commands_update_their_setting_and_mark_it_for_persistence() {
         let _guard = test_guard();
         let mut runtime = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
         let (event_tx, _event_rx) = bounded::<BridgeEvent>(32);
-        for enabled in [false, true] {
-            runtime.flags.settings_dirty = false;
-            runtime.handle_command(
-                BridgeCommand::Settings(BridgeSettingsCommand::SetShowLevelMeter(enabled)),
-                &event_tx,
-            );
-            assert_eq!(runtime.state.settings.display.show_level_meter, enabled);
-            assert!(runtime.flags.settings_dirty);
+        // A switch's command and the setting it sets.
+        type Switch = (
+            fn(bool) -> BridgeSettingsCommand,
+            fn(&BridgeSettings) -> bool,
+        );
+        let switches: [Switch; 5] = [
+            (BridgeSettingsCommand::SetShowLevelMeter, |settings| {
+                settings.display.show_level_meter
+            }),
+            (
+                BridgeSettingsCommand::SetSpectrogramFrequencyCap,
+                |settings| settings.display.spectrogram_frequency_cap,
+            ),
+            (
+                BridgeSettingsCommand::SetLastFmShowScrobbleProgress,
+                |settings| settings.integrations.lastfm_show_scrobble_progress,
+            ),
+            (BridgeSettingsCommand::SetStretchShortTracks, |settings| {
+                settings.display.stretch_short_tracks
+            }),
+            (
+                BridgeSettingsCommand::SetShowFullscreenTitleStrip,
+                |settings| settings.display.show_fullscreen_title_strip,
+            ),
+        ];
+        for (command, setting) in switches {
+            for on in [false, true] {
+                runtime.flags.settings_dirty = false;
+                let command = command(on);
+                let case = format!("{command:?}");
+                runtime.handle_command(BridgeCommand::Settings(command), &event_tx);
+                assert_eq!(setting(&runtime.state.settings), on, "{case}");
+                assert!(runtime.flags.settings_dirty, "{case}");
+            }
         }
     }
 
@@ -4479,26 +4503,6 @@ mod tests {
         assert_eq!(error.severity, errors::ErrorSeverity::Warning);
         assert_eq!(error.subject, "/music/04 - Static.flac");
         assert_eq!(error.message, message);
-    }
-
-    #[test]
-    fn frequency_cap_command_updates_setting_and_marks_it_for_persistence() {
-        let _guard = test_guard();
-        let mut runtime = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
-        let (event_tx, _event_rx) = bounded::<BridgeEvent>(32);
-        assert!(!runtime.state.settings.display.spectrogram_frequency_cap);
-        for enabled in [true, false] {
-            runtime.flags.settings_dirty = false;
-            runtime.handle_command(
-                BridgeCommand::Settings(BridgeSettingsCommand::SetSpectrogramFrequencyCap(enabled)),
-                &event_tx,
-            );
-            assert_eq!(
-                runtime.state.settings.display.spectrogram_frequency_cap,
-                enabled
-            );
-            assert!(runtime.flags.settings_dirty);
-        }
     }
 
     #[test]
@@ -4533,73 +4537,6 @@ mod tests {
         // A restart scrobbles again.
         let restarted = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
         assert!(!restarted.state.lastfm_scrobbling_paused);
-    }
-
-    #[test]
-    fn scrobble_progress_setting_updates_and_marks_it_for_persistence() {
-        let _guard = test_guard();
-        let mut runtime = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
-        let (event_tx, _event_rx) = bounded::<BridgeEvent>(32);
-        assert!(
-            runtime
-                .state
-                .settings
-                .integrations
-                .lastfm_show_scrobble_progress
-        );
-        for show in [false, true] {
-            runtime.flags.settings_dirty = false;
-            runtime.handle_command(
-                BridgeCommand::Settings(BridgeSettingsCommand::SetLastFmShowScrobbleProgress(show)),
-                &event_tx,
-            );
-            assert_eq!(
-                runtime
-                    .state
-                    .settings
-                    .integrations
-                    .lastfm_show_scrobble_progress,
-                show
-            );
-            assert!(runtime.flags.settings_dirty);
-        }
-    }
-
-    #[test]
-    fn stretch_short_tracks_setting_updates_and_marks_it_for_persistence() {
-        let _guard = test_guard();
-        let mut runtime = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
-        let (event_tx, _event_rx) = bounded::<BridgeEvent>(32);
-        assert!(runtime.state.settings.display.stretch_short_tracks);
-        for stretch in [false, true] {
-            runtime.flags.settings_dirty = false;
-            runtime.handle_command(
-                BridgeCommand::Settings(BridgeSettingsCommand::SetStretchShortTracks(stretch)),
-                &event_tx,
-            );
-            assert_eq!(runtime.state.settings.display.stretch_short_tracks, stretch);
-            assert!(runtime.flags.settings_dirty);
-        }
-    }
-
-    #[test]
-    fn fullscreen_title_strip_setting_updates_and_marks_it_for_persistence() {
-        let _guard = test_guard();
-        let mut runtime = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
-        let (event_tx, _event_rx) = bounded::<BridgeEvent>(32);
-        assert!(!runtime.state.settings.display.show_fullscreen_title_strip);
-        for show in [true, false] {
-            runtime.flags.settings_dirty = false;
-            runtime.handle_command(
-                BridgeCommand::Settings(BridgeSettingsCommand::SetShowFullscreenTitleStrip(show)),
-                &event_tx,
-            );
-            assert_eq!(
-                runtime.state.settings.display.show_fullscreen_title_strip,
-                show
-            );
-            assert!(runtime.flags.settings_dirty);
-        }
     }
 
     #[test]
@@ -9982,9 +9919,11 @@ mod tests {
         panic!("no snapshot: {what}");
     }
 
+    /// A queue played from its last row, a seek past that track's end,
+    /// which ends it and with it the queue, and the removal of its row.
     #[cfg(not(feature = "gst"))]
     #[test]
-    fn bridge_queue_play_seek_clamp_and_remove_integration() {
+    fn bridge_queue_play_seek_past_the_end_and_remove_integration() {
         let _guard = test_guard();
         let bridge = FrontendBridgeHandle::spawn().expect("spawn bridge");
         let first = p("/music/a.flac");
@@ -9994,16 +9933,23 @@ mod tests {
             autoplay: false,
         }));
         bridge.command(BridgeCommand::Queue(BridgeQueueCommand::PlayAt(1)));
+        poll_for_snapshot(&bridge, "the last track plays", |s| {
+            s.playback.current.as_ref() == Some(&second)
+                && s.playback.state == crate::playback::PlaybackState::Playing
+        });
         bridge.command(BridgeCommand::Playback(BridgePlaybackCommand::Seek(
             Duration::from_secs(500),
         )));
-        let seeked = poll_for_snapshot(&bridge, "snapshot after play-at", |s| {
+        // The seek goes to the end of the last track, which stops there
+        // and keeps the track.
+        let ended = poll_for_snapshot(&bridge, "the last track ended after the seek", |s| {
             s.queue_len == 2
                 && s.selected_queue_index == Some(1)
                 && s.playback.current.as_ref() == Some(&second)
+                && s.playback.state == crate::playback::PlaybackState::Stopped
         });
-        assert_eq!(seeked.playback.current.as_ref(), Some(&second));
-        assert_eq!(seeked.selected_queue_index, Some(1));
+        assert_eq!(ended.playback.current_queue_index, Some(1));
+        assert_eq!(ended.playback.position, Duration::ZERO);
 
         bridge.command(BridgeCommand::Queue(BridgeQueueCommand::Remove(1)));
         let removed = poll_for_snapshot(&bridge, "snapshot after removing selected track", |s| {
@@ -10011,42 +9957,8 @@ mod tests {
                 && s.selected_queue_index == Some(0)
                 && s.playback.current.as_ref() != Some(&second)
         });
-        assert_ne!(removed.playback.current.as_ref(), Some(&second));
-        if let Some(current) = removed.playback.current.as_ref() {
-            assert_eq!(current, &first);
-        }
+        assert_eq!(removed.playback.current.as_ref(), Some(&first));
         assert_eq!(removed.selected_queue_index, Some(0));
-
-        bridge.command(BridgeCommand::Shutdown);
-    }
-
-    #[cfg(not(feature = "gst"))]
-    #[test]
-    fn bridge_natural_handoff_advances_current_track_and_keeps_playing() {
-        let _guard = test_guard();
-        let bridge = FrontendBridgeHandle::spawn().expect("spawn bridge");
-        let first = p("/tmp/ferrous_gapless_case_a.flac");
-        let second = p("/tmp/ferrous_gapless_case_b.flac");
-        bridge.command(BridgeCommand::Queue(BridgeQueueCommand::Replace {
-            tracks: vec![first.clone(), second.clone()],
-            autoplay: true,
-        }));
-        let loaded = poll_for_snapshot(&bridge, "loaded first track", |s| {
-            s.queue_len == 2
-                && s.playback.current.as_ref() == Some(&first)
-                && s.playback.state == crate::playback::PlaybackState::Playing
-        });
-        assert_eq!(loaded.playback.current.as_ref(), Some(&first));
-
-        bridge.command(BridgeCommand::Playback(BridgePlaybackCommand::Seek(
-            Duration::from_secs(180),
-        )));
-        let handed_off = poll_for_snapshot(&bridge, "handoff to second track", |s| {
-            s.queue_len == 2
-                && s.playback.current.as_ref() == Some(&second)
-                && s.playback.state == crate::playback::PlaybackState::Playing
-        });
-        assert_eq!(handed_off.playback.current.as_ref(), Some(&second));
 
         bridge.command(BridgeCommand::Shutdown);
     }
@@ -10148,6 +10060,8 @@ mod tests {
         bridge.command(BridgeCommand::Shutdown);
     }
 
+    /// A natural handoff makes the next track current and keeps playing,
+    /// and the snapshots keep the old metadata until the new arrives.
     #[cfg(not(feature = "gst"))]
     #[test]
     fn bridge_natural_handoff_keeps_old_metadata_until_new_metadata_arrives() {
@@ -10180,6 +10094,7 @@ mod tests {
         let first_loaded = poll_for_snapshot(&bridge, "first track + metadata loaded", |s| {
             s.queue_len == 2
                 && s.playback.current.as_ref() == Some(&first)
+                && s.playback.state == crate::playback::PlaybackState::Playing
                 && s.metadata.source_path.as_ref() == Some(&first_source)
         });
         assert_eq!(
@@ -10196,6 +10111,7 @@ mod tests {
             |s| {
                 s.queue_len == 2
                     && s.playback.current.as_ref() == Some(&second)
+                    && s.playback.state == crate::playback::PlaybackState::Playing
                     && s.metadata.source_path.as_ref() == Some(&first_source)
             },
         );

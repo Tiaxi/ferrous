@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(fold("Straße STRASSE ẞ"), "strasse strasse ss");
         assert_eq!(fold("Łódź"), "lodz");
         assert_eq!(fold("Þórður Đorđe"), "thordur dorde");
-        assert_eq!(fold("Jónsi Björk Beyoncé"), "jonsi bjork beyonce");
+        assert_eq!(fold("Jóna Björn Renée"), "jona bjorn renee");
         assert_eq!(fold("Ｆｕｌｌ ﬁ"), "full fi");
         assert_eq!(fold("ΣΊΣΥΦΟΣ"), fold("σίσυφος"));
     }

@@ -139,13 +139,13 @@ mod tests {
     #[test]
     fn parses_fields_and_quoted_phrases_without_interpreting_unknown_prefixes() {
         let fields = SearchFields::from_pairs(vec![
-            ("albumartist", "sigur ros"),
+            ("albumartist", "vetur ljos"),
             ("year", "1997"),
             ("comment", "anniversary remaster"),
             ("path", "/music/live:oslo.flac"),
         ]);
         assert!(
-            SearchQuery::parse("album_artist:\"Sigur Rós\" year:1997 comment:remaster")
+            SearchQuery::parse("album_artist:\"Vetur Ljós\" year:1997 comment:remaster")
                 .matches(&fields)
         );
         assert!(SearchQuery::parse("live:oslo").matches(&fields));

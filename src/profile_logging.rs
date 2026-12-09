@@ -25,17 +25,17 @@ mod tests {
     use super::parse_enabled;
 
     #[test]
-    fn profile_heartbeat_trace_defaults_off() {
+    fn profile_heartbeat_trace_is_on_only_when_explicitly_enabled() {
         assert!(!parse_enabled(None));
-        assert!(!parse_enabled(Some(OsStr::new("0"))));
-        assert!(!parse_enabled(Some(OsStr::new("false"))));
-        assert!(!parse_enabled(Some(OsStr::new("off"))));
-    }
-
-    #[test]
-    fn profile_heartbeat_trace_requires_explicit_opt_in() {
-        assert!(parse_enabled(Some(OsStr::new("1"))));
-        assert!(parse_enabled(Some(OsStr::new("true"))));
-        assert!(parse_enabled(Some(OsStr::new("yes"))));
+        for (value, enabled) in [
+            ("0", false),
+            ("false", false),
+            ("off", false),
+            ("1", true),
+            ("true", true),
+            ("yes", true),
+        ] {
+            assert_eq!(parse_enabled(Some(OsStr::new(value))), enabled, "{value}");
+        }
     }
 }

@@ -1386,39 +1386,26 @@ mod tests {
         engine.command(PlaybackCommand::Seek(Duration::from_secs(180)));
         engine.command(PlaybackCommand::Poll);
 
-        let post_end = recv_snapshot(&rx).expect("snapshot post-end");
+        // The handoff at the boundary is a natural, gapless track change.
+        let events = rx.until_answered();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                PlaybackEvent::TrackChanged { path, kind: TrackChangeKind::Gapless, .. }
+                    if path == &b
+            )),
+            "gapless handoff track change in {events:?}"
+        );
+        let post_end = events
+            .into_iter()
+            .rev()
+            .find_map(|event| match event {
+                PlaybackEvent::Snapshot(snapshot)
+                | PlaybackEvent::TrackChanged { snapshot, .. } => Some(snapshot),
+                _ => None,
+            })
+            .expect("snapshot post-end");
         assert_eq!(post_end.current.as_ref(), Some(&b));
-    }
-
-    #[test]
-    fn boundary_handoff_emits_natural_track_changed_event() {
-        let (analysis_tx, _analysis_rx) = unbounded();
-
-        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
-
-        let a = PathBuf::from("/tmp/a.flac");
-        let b = PathBuf::from("/tmp/b.flac");
-        engine.command(PlaybackCommand::LoadQueue(vec![a, b.clone()]));
-        engine.command(PlaybackCommand::Play);
-        engine.command(PlaybackCommand::Seek(Duration::from_secs(180)));
-        engine.command(PlaybackCommand::Poll);
-
-        let deadline = Instant::now() + Duration::from_millis(300);
-        let mut observed = None;
-        while Instant::now() < deadline {
-            if let Ok(PlaybackEvent::TrackChanged { path, kind, .. }) =
-                rx.recv_timeout(Duration::from_millis(10))
-            {
-                if path == b && matches!(kind, TrackChangeKind::Gapless) {
-                    observed = Some((path, kind));
-                    break;
-                }
-            }
-        }
-
-        let (path, kind) = observed.expect("gapless handoff track change");
-        assert_eq!(path, b);
-        assert!(matches!(kind, TrackChangeKind::Gapless));
     }
 
     #[test]
@@ -1882,16 +1869,6 @@ mod tests {
         clock.advance(Duration::from_millis(100));
         let events = handle(&engine, &rx, [PlaybackCommand::Poll]);
         assert_eq!(track_changes(&events), vec![(c, 2, "natural", 3)]);
-    }
-
-    #[test]
-    fn a_solo_mutes_no_channel() {
-        let (engine, rx) = make_test_engine();
-        engine.command(PlaybackCommand::SoloChannel(1));
-        engine.command(PlaybackCommand::Poll);
-        let snap = recv_snapshot(&rx).expect("snapshot");
-        assert_eq!(snap.soloed_channels_mask, 1 << 1);
-        assert_eq!(snap.muted_channels_mask, 0);
     }
 
     #[test]

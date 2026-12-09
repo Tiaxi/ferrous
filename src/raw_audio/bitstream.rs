@@ -299,16 +299,12 @@ mod tests {
 
     #[test]
     fn ac3_bitrate_parses_standard_header() {
-        // AC3 sync word 0x0B77, CRC1 placeholder, fscod=00 (48kHz), frmsizecod=12 → index 6 → 96 kbps
-        let header = [0x0B, 0x77, 0x00, 0x00, 0b00_001100, 0, 0, 0, 0, 0, 0, 0];
-        assert_eq!(super::parse_ac3_bitrate(&header), Some(96_000));
-    }
-
-    #[test]
-    fn ac3_bitrate_parses_640kbps() {
-        // frmsizecod=36 → index 18 → 640 kbps
-        let header = [0x0B, 0x77, 0x00, 0x00, 0b00_100100, 0, 0, 0, 0, 0, 0, 0];
-        assert_eq!(super::parse_ac3_bitrate(&header), Some(640_000));
+        // AC3 sync word 0x0B77, CRC1 placeholder, fscod=00 (48kHz), then
+        // frmsizecod: 12 → index 6 → 96 kbps, 36 → index 18 → 640 kbps.
+        for (frmsizecod, bitrate) in [(0b00_001100, 96_000), (0b00_100100, 640_000)] {
+            let header = [0x0B, 0x77, 0x00, 0x00, frmsizecod, 0, 0, 0, 0, 0, 0, 0];
+            assert_eq!(super::parse_ac3_bitrate(&header), Some(bitrate));
+        }
     }
 
     #[test]

@@ -56,47 +56,33 @@ mod tests {
     #[test]
     fn exact_match_scores_near_one() {
         let score =
-            itunes_relevance_score("Peace and Love", "Dadawah", "Peace and Love", "Dadawah");
+            itunes_relevance_score("Moss and Ember", "Kalimor", "Moss and Ember", "Kalimor");
         assert!(score > 0.99, "exact match should be ~1.0, got {score}");
     }
 
     #[test]
     fn same_album_different_artist_scores_lower() {
         let correct =
-            itunes_relevance_score("Peace and Love", "Dadawah", "Peace and Love", "Dadawah");
-        let wrong_artist = itunes_relevance_score(
-            "Peace and Love",
-            "Florida Georgia Line",
-            "Peace and Love",
-            "Dadawah",
-        );
-        assert!(
-            correct > wrong_artist,
-            "correct artist should score higher: {correct} vs {wrong_artist}"
-        );
-    }
-
-    #[test]
-    fn dadawah_ranks_above_irrelevant_same_title() {
-        let dadawah =
-            itunes_relevance_score("Peace and Love", "Dadawah", "Peace and Love", "Dadawah");
-        let other =
-            itunes_relevance_score("Peace and Love", "Bob Sinclar", "Peace and Love", "Dadawah");
-        assert!(
-            dadawah > other,
-            "Dadawah should rank above Bob Sinclar: {dadawah} vs {other}"
-        );
+            itunes_relevance_score("Moss and Ember", "Kalimor", "Moss and Ember", "Kalimor");
+        for wrong in ["Harbor Thistle Crane", "Jon Pelarin"] {
+            let wrong_artist =
+                itunes_relevance_score("Moss and Ember", wrong, "Moss and Ember", "Kalimor");
+            assert!(
+                correct > wrong_artist,
+                "correct artist should score above {wrong}: {correct} vs {wrong_artist}"
+            );
+        }
     }
 
     #[test]
     fn empty_wanted_artist_scores_on_album_only() {
-        let score = itunes_relevance_score("Peace and Love", "Dadawah", "Peace and Love", "");
+        let score = itunes_relevance_score("Moss and Ember", "Kalimor", "Moss and Ember", "");
         assert!(score > 0.99, "album-only match should be ~1.0, got {score}");
     }
 
     #[test]
     fn empty_candidate_strings_score_low() {
-        let score = itunes_relevance_score("", "", "Peace and Love", "Dadawah");
+        let score = itunes_relevance_score("", "", "Moss and Ember", "Kalimor");
         assert!(
             score < 0.5,
             "empty candidates should score low, got {score}"
@@ -106,10 +92,10 @@ mod tests {
     #[test]
     fn case_and_whitespace_insensitive() {
         let score = itunes_relevance_score(
-            "  peace  AND  love  ",
-            " DADAWAH ",
-            "Peace and Love",
-            "Dadawah",
+            "  moss  AND  ember  ",
+            " KALIMOR ",
+            "Moss and Ember",
+            "Kalimor",
         );
         assert!(
             score > 0.99,
@@ -120,10 +106,10 @@ mod tests {
     #[test]
     fn subtitle_variant_scores_high() {
         let score = itunes_relevance_score(
-            "Peace and Love - Wadadasow",
-            "Dadawah",
-            "Peace and Love",
-            "Dadawah",
+            "Moss and Ember - Velomaren",
+            "Kalimor",
+            "Moss and Ember",
+            "Kalimor",
         );
         // Jaro-Winkler handles length differences well; the album part
         // shares a long prefix, so we expect a decent score.
