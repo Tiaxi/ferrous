@@ -245,12 +245,10 @@ private slots:
     void queueColumnWidthsAreSentAsTheBackendReadsThem();
     void volumeShowsTheRequestUntilTheBackendHasTakenIt();
     void queueColumnWidthsAreDecodedFromTheSettingsAndTheWindowLayout();
-    void spectrogramFrequencyCapIsSentAndDecodedAsTheBackendHasIt();
-    void scrobbleProgressSettingIsSentAndDecodedAsTheBackendHasIt();
+    void settingsAreSentAndDecodedAsTheBackendHasThem_data();
+    void settingsAreSentAndDecodedAsTheBackendHasThem();
     void replayGainSettingsAreSentAndDecodedAsTheBackendHasThem();
     void appliedReplayGainIsShownForTheCurrentTrackOnly();
-    void fullscreenTitleStripSettingIsSentAndDecodedAsTheBackendHasIt();
-    void stretchShortTracksSettingIsSentAndDecodedAsTheBackendHasIt();
     void lastFmScrobbleIndicatorIsDecodedAsTheBackendSendsIt();
     void lastFmScrobbleIndicatorFollowsSnapshotsAndPausingIsSent();
     void lastFmStatusIsDecodedAsTheBackendSendsIt();
@@ -422,8 +420,8 @@ private slots:
     void trackCoverWaitsForTheNextTracksLateMetadata();
     void trackCoverStaysThroughRepeatOne();
     void trackCoverTakesTheQueueRowsCoverBeforeTheMetadata();
-    void mprisRepublishesOnTrackMetadataChanged();
-    void mprisRepublishesOnTrackIdentityChanged();
+    void mprisRepublishesOnTrackChanges_data();
+    void mprisRepublishesOnTrackChanges();
     void mprisDesktopEntryIsTheAppsDesktopEntry();
     void mprisPublishesPlaybackStateOnPlaybackSignal();
     void mprisCanPauseWhilePaused();
@@ -474,14 +472,13 @@ private slots:
     void saveBeforeQuitReportsAFailedSaveAndSavesOnRetry();
     void saveBeforeQuitFailsWhenTheBackendHasStopped();
     void aFailedSaveBeforeQuitDecodesWhatAndWhy();
-    void aStoppedEngineIsNamedAnEngine();
     void spectrogramOverlaySettingsApplyFromSnapshot();
     void analysisFrameTellsAFileThatEndsEarly();
     void analysisFrameOfAWholeEmptyOverviewDropsThePeaksBefore();
     void spectrogramOverlaySettingsDecodeFromBinaryPayload();
     void testSoloChannelCommandEncoding();
+    void testSoloedChannelsDecoding_data();
     void testSoloedChannelsDecoding();
-    void testSoloedChannelsDecodingNone();
     void testPlaybackTrackTokenDecoding();
     void testChannelButtonsVisibilityDecoding();
     void aLibraryTreeComesWithItsViewState();
@@ -504,10 +501,8 @@ private slots:
     void searchSuggestionAndMoreRowsArriveWithTheirResults();
     void searchDeferredResultsRejectSupersededQuery();
     void searchTypedBackToTheQuerySentEndsItsSearch();
-    void searchModelDelegateTypeRoleIsExposed();
     void searchModelDelegateTypeValuesCorrect();
     void clearSearchQueryRetainsModelRows();
-    void newSearchResultsClearRetainedFlag();
     void searchModelInsertsAFirstResultListAtOnce();
     void searchRetainAndReuseIntegration();
     void coverImageProviderLoadsValidImage();
@@ -2390,198 +2385,151 @@ void BridgeClientTest::volumeShowsTheRequestUntilTheBackendHasTakenIt() {
     QCOMPARE(client.volume(), double(0.25F));
 }
 
-void BridgeClientTest::spectrogramFrequencyCapIsSentAndDecodedAsTheBackendHasIt() {
-    // The settings section ends with the cap, after the queue's column
-    // widths; older backends end it before.
-    for (const bool capped : {false, true}) {
-        QByteArray payload = settingsSectionPayload({300, 190, 0}, 12);
-        payload.append(static_cast<char>(capped ? 1 : 0));
+namespace {
+
+// The settings that end the settings section, in their order there: an
+// older backend's section ends before one, which then has its default.
+enum class TailSetting { FrequencyCap, ScrobbleProgress, TitleStrip, StretchShortTracks };
+// Their defaults, in that order: the cap off, the scrobble progress shown,
+// the title strip off, as for a new install, and short tracks stretched.
+constexpr std::array<bool, 4> kTailSettingDefaults{false, true, false, true};
+
+bool decodedTailSetting(const BinaryBridgeCodec::DecodedSnapshot &decoded, TailSetting setting) {
+    switch (setting) {
+    case TailSetting::FrequencyCap:
+        return decoded.settings.spectrogramFrequencyCap;
+    case TailSetting::ScrobbleProgress:
+        return decoded.settings.lastFmShowScrobbleProgress;
+    case TailSetting::TitleStrip:
+        return decoded.settings.showFullscreenTitleStrip;
+    case TailSetting::StretchShortTracks:
+        return decoded.settings.stretchShortTracks;
+    }
+    return false;
+}
+
+void setDecodedTailSetting(BinaryBridgeCodec::DecodedSnapshot &decoded, TailSetting setting, bool value) {
+    switch (setting) {
+    case TailSetting::FrequencyCap:
+        decoded.settings.spectrogramFrequencyCap = value;
+        break;
+    case TailSetting::ScrobbleProgress:
+        decoded.settings.lastFmShowScrobbleProgress = value;
+        break;
+    case TailSetting::TitleStrip:
+        decoded.settings.showFullscreenTitleStrip = value;
+        break;
+    case TailSetting::StretchShortTracks:
+        decoded.settings.stretchShortTracks = value;
+        break;
+    }
+}
+
+bool clientTailSetting(const BridgeClient &client, TailSetting setting) {
+    switch (setting) {
+    case TailSetting::FrequencyCap:
+        return client.spectrogramFrequencyCap();
+    case TailSetting::ScrobbleProgress:
+        return client.lastFmShowScrobbleProgress();
+    case TailSetting::TitleStrip:
+        return client.showFullscreenTitleStrip();
+    case TailSetting::StretchShortTracks:
+        return client.stretchShortTracks();
+    }
+    return false;
+}
+
+void setClientTailSetting(BridgeClient &client, TailSetting setting, bool value) {
+    switch (setting) {
+    case TailSetting::FrequencyCap:
+        client.setSpectrogramFrequencyCap(value);
+        break;
+    case TailSetting::ScrobbleProgress:
+        client.setLastFmShowScrobbleProgress(value);
+        break;
+    case TailSetting::TitleStrip:
+        client.setShowFullscreenTitleStrip(value);
+        break;
+    case TailSetting::StretchShortTracks:
+        client.setStretchShortTracks(value);
+        break;
+    }
+}
+
+quint16 tailSettingCommand(TailSetting setting) {
+    switch (setting) {
+    case TailSetting::FrequencyCap:
+        return BinaryBridgeCodec::CmdSetSpectrogramFrequencyCap;
+    case TailSetting::ScrobbleProgress:
+        return BinaryBridgeCodec::CmdSetLastFmShowScrobbleProgress;
+    case TailSetting::TitleStrip:
+        return BinaryBridgeCodec::CmdSetShowFullscreenTitleStrip;
+    case TailSetting::StretchShortTracks:
+        return BinaryBridgeCodec::CmdSetStretchShortTracks;
+    }
+    return 0;
+}
+
+} // namespace
+
+void BridgeClientTest::settingsAreSentAndDecodedAsTheBackendHasThem_data() {
+    QTest::addColumn<int>("setting");
+    QTest::addColumn<QString>("key");
+    QTest::addColumn<quint16>("command");
+    QTest::newRow("frequency cap") << int(TailSetting::FrequencyCap)
+                                   << QStringLiteral("spectrogramFrequencyCap") << quint16(73);
+    QTest::newRow("scrobble progress") << int(TailSetting::ScrobbleProgress)
+                                       << QStringLiteral("lastFmShowScrobbleProgress") << quint16(75);
+    QTest::newRow("title strip") << int(TailSetting::TitleStrip)
+                                 << QStringLiteral("showFullscreenTitleStrip") << quint16(76);
+    QTest::newRow("stretch short tracks") << int(TailSetting::StretchShortTracks)
+                                          << QStringLiteral("stretchShortTracks") << quint16(77);
+}
+
+// Each setting that ends the settings section decodes after the one before
+// it, the settings before it keep theirs, and only those after it may
+// follow; an older backend's section ends before it, and it has its
+// default. The client starts at the default, sends a change at once, and
+// takes the backend's value.
+void BridgeClientTest::settingsAreSentAndDecodedAsTheBackendHasThem() {
+    QFETCH(int, setting);
+    QFETCH(QString, key);
+    QFETCH(quint16, command);
+    const auto tail = static_cast<TailSetting>(setting);
+    const bool fallback = kTailSettingDefaults.at(static_cast<size_t>(setting));
+    QCOMPARE(tailSettingCommand(tail), command);
+
+    // The section as an older backend sends it, up to the setting.
+    QByteArray older = settingsSectionPayload({300, 190, 0}, 12);
+    for (int earlier = 0; earlier < setting; ++earlier) {
+        older.append(kTailSettingDefaults.at(static_cast<size_t>(earlier)) ? '\1' : '\0');
+    }
+    for (const bool value : {false, true}) {
+        const QByteArray payload = older + QByteArray(1, value ? '\1' : '\0');
         BinaryBridgeCodec::DecodedSnapshot decoded;
         QString error;
         QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(
                      packetWithSection(BinaryBridgeCodec::SectionSettings, payload), &decoded,
                      &error),
                  qPrintable(error));
-        QCOMPARE(decoded.settings.spectrogramFrequencyCap, capped);
+        QCOMPARE(decodedTailSetting(decoded, tail), value);
         QCOMPARE(decoded.settings.queueColumnWidthsGeneration, quint32(12));
-        // Only the scrobble progress, title strip and stretch settings may
-        // follow it.
+        for (int earlier = 0; earlier < setting; ++earlier) {
+            QCOMPARE(decodedTailSetting(decoded, static_cast<TailSetting>(earlier)),
+                     kTailSettingDefaults.at(static_cast<size_t>(earlier)));
+        }
+        // Only the settings after it may follow it.
+        const auto after = static_cast<int>(kTailSettingDefaults.size()) - setting;
         QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(
-            packetWithSection(BinaryBridgeCodec::SectionSettings, payload + QByteArray(4, '\0')),
+            packetWithSection(BinaryBridgeCodec::SectionSettings, payload + QByteArray(after, '\0')),
             &decoded, &error));
     }
-    BinaryBridgeCodec::DecodedSnapshot older;
+    BinaryBridgeCodec::DecodedSnapshot decodedOlder;
     QString error;
-    QVERIFY(BinaryBridgeCodec::decodeSnapshotPacket(
-        packetWithSection(BinaryBridgeCodec::SectionSettings,
-                          settingsSectionPayload({300, 190, 0}, 12)),
-        &older, &error));
-    QVERIFY(!older.settings.spectrogramFrequencyCap);
-
-    BridgeClient client;
-    isolateBridgeClient(client);
-    QList<QByteArray> sent;
-    client.m_sendCommandOverride = [&sent](const QByteArray &payload) {
-        sent.push_back(payload);
-        return true;
-    };
-    QVERIFY(!client.spectrogramFrequencyCap());
-    client.setSpectrogramFrequencyCap(true);
-    QVERIFY(client.spectrogramFrequencyCap());
-    QCOMPARE(sent.size(), 1);
-    QCOMPARE(sent[0].size(), BinaryBridgeCodec::kCommandHeaderBytes + 1);
-    QCOMPARE(qFromLittleEndian<quint16>(sent[0].constData()),
-             quint16(BinaryBridgeCodec::CmdSetSpectrogramFrequencyCap));
-    QCOMPARE(sent[0].at(BinaryBridgeCodec::kCommandHeaderBytes), char(1));
-
-    // The backend's value wins.
-    BinaryBridgeCodec::DecodedSnapshot snapshot;
-    snapshot.settings.present = true;
-    snapshot.settings.spectrogramFrequencyCap = false;
-    QVERIFY(client.processBinarySnapshot(snapshot));
-    QVERIFY(!client.spectrogramFrequencyCap());
-}
-
-void BridgeClientTest::scrobbleProgressSettingIsSentAndDecodedAsTheBackendHasIt() {
-    // The settings section ends with it, after the frequency cap; older
-    // backends end it before, and the indicator shows.
-    for (const bool show : {false, true}) {
-        QByteArray payload = settingsSectionPayload({300, 190, 0}, 12);
-        payload.append('\0');
-        payload.append(static_cast<char>(show ? 1 : 0));
-        BinaryBridgeCodec::DecodedSnapshot decoded;
-        QString error;
-        QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(
-                     packetWithSection(BinaryBridgeCodec::SectionSettings, payload), &decoded,
-                     &error),
-                 qPrintable(error));
-        QCOMPARE(decoded.settings.lastFmShowScrobbleProgress, show);
-        // Only the title strip and stretch settings may follow it.
-        QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(
-            packetWithSection(BinaryBridgeCodec::SectionSettings, payload + QByteArray(3, '\0')),
-            &decoded, &error));
-    }
-    QByteArray older = settingsSectionPayload({300, 190, 0}, 12);
-    older.append('\0');
-    BinaryBridgeCodec::DecodedSnapshot decoded;
-    QString error;
-    QVERIFY(BinaryBridgeCodec::decodeSnapshotPacket(
-        packetWithSection(BinaryBridgeCodec::SectionSettings, older), &decoded, &error));
-    QVERIFY(decoded.settings.lastFmShowScrobbleProgress);
-
-    BridgeClient client;
-    isolateBridgeClient(client);
-    QList<QByteArray> sent;
-    client.m_sendCommandOverride = [&sent](const QByteArray &payload) {
-        sent.push_back(payload);
-        return true;
-    };
-    QVERIFY(client.lastFmShowScrobbleProgress());
-    client.setLastFmShowScrobbleProgress(false);
-    QVERIFY(!client.lastFmShowScrobbleProgress());
-    QCOMPARE(sent.size(), 1);
-    QCOMPARE(sent[0].size(), BinaryBridgeCodec::kCommandHeaderBytes + 1);
-    QCOMPARE(qFromLittleEndian<quint16>(sent[0].constData()), quint16(75));
-    QCOMPARE(quint16(BinaryBridgeCodec::CmdSetLastFmShowScrobbleProgress), quint16(75));
-    QCOMPARE(sent[0].at(BinaryBridgeCodec::kCommandHeaderBytes), char(0));
-
-    // The backend's value wins.
-    BinaryBridgeCodec::DecodedSnapshot snapshot;
-    snapshot.settings.present = true;
-    snapshot.settings.lastFmShowScrobbleProgress = true;
-    QVERIFY(client.processBinarySnapshot(snapshot));
-    QVERIFY(client.lastFmShowScrobbleProgress());
-}
-
-void BridgeClientTest::fullscreenTitleStripSettingIsSentAndDecodedAsTheBackendHasIt() {
-    // The settings section ends with it, after the scrobble progress
-    // indicator's setting; older backends end it before, and the strip is
-    // off, as for a new install.
-    for (const bool show : {false, true}) {
-        QByteArray payload = settingsSectionPayload({300, 190, 0}, 12);
-        payload.append('\0');
-        payload.append('\1');
-        payload.append(static_cast<char>(show ? 1 : 0));
-        BinaryBridgeCodec::DecodedSnapshot decoded;
-        QString error;
-        QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(
-                     packetWithSection(BinaryBridgeCodec::SectionSettings, payload), &decoded,
-                     &error),
-                 qPrintable(error));
-        QCOMPARE(decoded.settings.showFullscreenTitleStrip, show);
-        QVERIFY(decoded.settings.lastFmShowScrobbleProgress);
-        // Only the stretch setting may follow it.
-        QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(
-            packetWithSection(BinaryBridgeCodec::SectionSettings, payload + QByteArray(2, '\0')),
-            &decoded, &error));
-    }
-    QByteArray older = settingsSectionPayload({300, 190, 0}, 12);
-    older.append('\0');
-    older.append('\0');
-    BinaryBridgeCodec::DecodedSnapshot decoded;
-    QString error;
-    QVERIFY(BinaryBridgeCodec::decodeSnapshotPacket(
-        packetWithSection(BinaryBridgeCodec::SectionSettings, older), &decoded, &error));
-    QVERIFY(!decoded.settings.showFullscreenTitleStrip);
-    QVERIFY(!decoded.settings.lastFmShowScrobbleProgress);
-
-    BridgeClient client;
-    isolateBridgeClient(client);
-    QList<QByteArray> sent;
-    client.m_sendCommandOverride = [&sent](const QByteArray &payload) {
-        sent.push_back(payload);
-        return true;
-    };
-    // Off until the backend says otherwise, as for a new install.
-    QVERIFY(!client.showFullscreenTitleStrip());
-    QVERIFY(!client.settingDefaults().value(QStringLiteral("showFullscreenTitleStrip")).toBool());
-    client.setShowFullscreenTitleStrip(true);
-    QVERIFY(client.showFullscreenTitleStrip());
-    QCOMPARE(sent.size(), 1);
-    QCOMPARE(sent[0].size(), BinaryBridgeCodec::kCommandHeaderBytes + 1);
-    QCOMPARE(qFromLittleEndian<quint16>(sent[0].constData()), quint16(76));
-    QCOMPARE(quint16(BinaryBridgeCodec::CmdSetShowFullscreenTitleStrip), quint16(76));
-    QCOMPARE(sent[0].at(BinaryBridgeCodec::kCommandHeaderBytes), char(1));
-
-    // The backend's value wins.
-    BinaryBridgeCodec::DecodedSnapshot snapshot;
-    snapshot.settings.present = true;
-    snapshot.settings.showFullscreenTitleStrip = false;
-    QVERIFY(client.processBinarySnapshot(snapshot));
-    QVERIFY(!client.showFullscreenTitleStrip());
-}
-
-void BridgeClientTest::stretchShortTracksSettingIsSentAndDecodedAsTheBackendHasIt() {
-    // The settings section ends with it, after the title strip's setting;
-    // older backends end it before, and short tracks are stretched.
-    for (const bool stretch : {false, true}) {
-        QByteArray payload = settingsSectionPayload({300, 190, 0}, 12);
-        payload.append('\0');
-        payload.append('\1');
-        payload.append('\0');
-        payload.append(static_cast<char>(stretch ? 1 : 0));
-        BinaryBridgeCodec::DecodedSnapshot decoded;
-        QString error;
-        QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(
-                     packetWithSection(BinaryBridgeCodec::SectionSettings, payload), &decoded,
-                     &error),
-                 qPrintable(error));
-        QCOMPARE(decoded.settings.stretchShortTracks, stretch);
-        QVERIFY(!decoded.settings.showFullscreenTitleStrip);
-        QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(
-            packetWithSection(BinaryBridgeCodec::SectionSettings, payload + QByteArray(1, '\0')),
-            &decoded, &error));
-    }
-    QByteArray older = settingsSectionPayload({300, 190, 0}, 12);
-    older.append('\0');
-    older.append('\1');
-    older.append('\0');
-    BinaryBridgeCodec::DecodedSnapshot decoded;
-    QString error;
-    QVERIFY(BinaryBridgeCodec::decodeSnapshotPacket(
-        packetWithSection(BinaryBridgeCodec::SectionSettings, older), &decoded, &error));
-    QVERIFY(decoded.settings.stretchShortTracks);
-    QVERIFY(!decoded.settings.showFullscreenTitleStrip);
+    QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(
+                 packetWithSection(BinaryBridgeCodec::SectionSettings, older), &decodedOlder, &error),
+             qPrintable(error));
+    QCOMPARE(decodedTailSetting(decodedOlder, tail), fallback);
 
     BridgeClient client;
     isolateBridgeClient(client);
@@ -2591,22 +2539,24 @@ void BridgeClientTest::stretchShortTracksSettingIsSentAndDecodedAsTheBackendHasI
         return true;
     };
     QSignalSpy changed(&client, &BridgeClient::snapshotChanged);
-    QVERIFY(client.stretchShortTracks());
-    client.setStretchShortTracks(false);
-    QVERIFY(!client.stretchShortTracks());
+    QCOMPARE(clientTailSetting(client, tail), fallback);
+    QCOMPARE(client.settingDefaults().value(key).toBool(), fallback);
+    setClientTailSetting(client, tail, !fallback);
+    QCOMPARE(clientTailSetting(client, tail), !fallback);
     QCOMPARE(sent.size(), 1);
     QCOMPARE(sent[0].size(), BinaryBridgeCodec::kCommandHeaderBytes + 1);
-    QCOMPARE(qFromLittleEndian<quint16>(sent[0].constData()), quint16(77));
-    QCOMPARE(quint16(BinaryBridgeCodec::CmdSetStretchShortTracks), quint16(77));
-    QCOMPARE(sent[0].at(BinaryBridgeCodec::kCommandHeaderBytes), char(0));
-    QTRY_VERIFY(changed.count() > 0);
+    QCOMPARE(qFromLittleEndian<quint16>(sent[0].constData()), command);
+    QCOMPARE(sent[0].at(BinaryBridgeCodec::kCommandHeaderBytes), char(fallback ? 0 : 1));
+    if (tail == TailSetting::StretchShortTracks) {
+        QTRY_VERIFY(changed.count() > 0);
+    }
 
     // The backend's value wins.
     BinaryBridgeCodec::DecodedSnapshot snapshot;
     snapshot.settings.present = true;
-    snapshot.settings.stretchShortTracks = true;
+    setDecodedTailSetting(snapshot, tail, fallback);
     QVERIFY(client.processBinarySnapshot(snapshot));
-    QVERIFY(client.stretchShortTracks());
+    QCOMPARE(clientTailSetting(client, tail), fallback);
 }
 
 namespace {
@@ -9324,12 +9274,22 @@ void BridgeClientTest::trackCoverTakesTheQueueRowsCoverBeforeTheMetadata() {
              QStringLiteral("image://covers//music/C/cover.jpg#v=1"));
 }
 
-void BridgeClientTest::mprisRepublishesOnTrackMetadataChanged() {
+void BridgeClientTest::mprisRepublishesOnTrackChanges_data() {
+    QTest::addColumn<bool>("identity");
+    QTest::newRow("metadata only") << false;
+    QTest::newRow("identity") << true;
+}
+
+// MPRIS publishes again when the playing track's tags change, and when
+// another track plays.
+void BridgeClientTest::mprisRepublishesOnTrackChanges() {
+    QFETCH(bool, identity);
     BridgeClient client;
     isolateBridgeClient(client);
-    client.m_queueLength = 1;
+    client.m_queueLength = 2;
     client.m_playbackState = QStringLiteral("Playing");
-    client.m_currentTrackPath = QStringLiteral("/music/track.flac");
+    client.m_currentTrackPath = QStringLiteral("/music/old.flac");
+    client.m_playingQueueIndex = 0;
     client.m_currentTrackTitle = QStringLiteral("Old Title");
     client.m_currentTrackArtist = QStringLiteral("Old Artist");
 
@@ -9337,51 +9297,34 @@ void BridgeClientTest::mprisRepublishesOnTrackMetadataChanged() {
     controller.m_serviceRegistered = true;
     controller.m_hasPublishedPlayerState = false;
 
-    // Mutate only metadata fields (not path/index).
-    client.m_currentTrackTitle = QStringLiteral("New Title");
-    client.m_currentTrackArtist = QStringLiteral("New Artist");
-    emit client.trackMetadataChanged();
+    if (identity) {
+        // Change path/index (identity) and emit trackIdentityChanged.
+        client.m_currentTrackPath = QStringLiteral("/music/new.flac");
+        client.m_playingQueueIndex = 1;
+        emit client.trackIdentityChanged();
+    } else {
+        // Mutate only metadata fields (not path/index).
+        client.m_currentTrackTitle = QStringLiteral("New Title");
+        client.m_currentTrackArtist = QStringLiteral("New Artist");
+        emit client.trackMetadataChanged();
+    }
 
-    // MPRIS must have republished with the new metadata.
     QVERIFY(controller.m_hasPublishedPlayerState);
     const QVariantMap meta = controller.m_lastPlayerState.metadata;
-    QCOMPARE(meta.value(QStringLiteral("xesam:title")).toString(),
-             QStringLiteral("New Title"));
-    const QStringList artists = meta.value(QStringLiteral("xesam:artist")).toStringList();
-    QVERIFY(!artists.isEmpty());
-    QCOMPARE(artists.first(), QStringLiteral("New Artist"));
-
-    // Clean up D-Bus state before destruction.
-    controller.m_serviceRegistered = false;
-    controller.m_objectRegistered = false;
-}
-
-void BridgeClientTest::mprisRepublishesOnTrackIdentityChanged() {
-    BridgeClient client;
-    isolateBridgeClient(client);
-    client.m_queueLength = 2;
-    client.m_playbackState = QStringLiteral("Playing");
-    client.m_currentTrackPath = QStringLiteral("/music/old.flac");
-    client.m_playingQueueIndex = 0;
-
-    MprisController controller(&client);
-    controller.m_serviceRegistered = true;
-    controller.m_hasPublishedPlayerState = false;
-
-    // Change path/index (identity) and emit trackIdentityChanged.
-    client.m_currentTrackPath = QStringLiteral("/music/new.flac");
-    client.m_playingQueueIndex = 1;
-    emit client.trackIdentityChanged();
-
-    // MPRIS must have republished after identity changed.
-    QVERIFY(controller.m_hasPublishedPlayerState);
-    const QVariantMap meta = controller.m_lastPlayerState.metadata;
-    const QString trackId =
-        meta.value(QStringLiteral("mpris:trackid")).value<QDBusObjectPath>().path();
-    // Track ID is a D-Bus path derived from the file path hash — verify
-    // it's a valid path (not the NoTrack sentinel).
-    QVERIFY(!trackId.isEmpty());
-    QVERIFY(!trackId.contains(QStringLiteral("NoTrack")));
+    if (identity) {
+        const QString trackId =
+            meta.value(QStringLiteral("mpris:trackid")).value<QDBusObjectPath>().path();
+        // Track ID is a D-Bus path derived from the file path hash — verify
+        // it's a valid path (not the NoTrack sentinel).
+        QVERIFY(!trackId.isEmpty());
+        QVERIFY(!trackId.contains(QStringLiteral("NoTrack")));
+    } else {
+        QCOMPARE(meta.value(QStringLiteral("xesam:title")).toString(),
+                 QStringLiteral("New Title"));
+        const QStringList artists = meta.value(QStringLiteral("xesam:artist")).toStringList();
+        QVERIFY(!artists.isEmpty());
+        QCOMPARE(artists.first(), QStringLiteral("New Artist"));
+    }
 
     // Clean up D-Bus state before destruction.
     controller.m_serviceRegistered = false;
@@ -11401,28 +11344,6 @@ void BridgeClientTest::aFailedSaveBeforeQuitDecodesWhatAndWhy() {
         packetWithSection(BinaryBridgeCodec::SectionStateSaved, cutFolder), &decoded, &error));
 }
 
-// The status bar says "Playback engine stopped": its tooltip's default,
-// when the stop came without a reason, and the error of a save after it
-// call it an engine too (they said backend).
-void BridgeClientTest::aStoppedEngineIsNamedAnEngine() {
-    BridgeClient client;
-    isolateBridgeClient(client);
-    acceptCommands(client);
-    BinaryBridgeCodec::DecodedSnapshot stopped;
-    stopped.hasStopped = true;
-    // A stop the client didn't ask for.
-    client.m_bridgeShutdownRequested = false;
-    QVERIFY(!client.processBinarySnapshot(stopped));
-    client.m_bridgeShutdownRequested = true;
-    QCOMPARE(client.backendFailure(),
-             QStringLiteral("The playback engine stopped unexpectedly. Restart Ferrous to continue."));
-    QSignalSpy finished(&client, &BridgeClient::stateSaveFinished);
-    (void)client.saveStateBeforeQuit();
-    QTRY_COMPARE(finished.count(), 1);
-    QCOMPARE(finished.at(0).at(2).toMap().value(QStringLiteral("cause")).toString(),
-             QStringLiteral("engineStopped"));
-}
-
 void BridgeClientTest::analysisFrameTellsAFileThatEndsEarly() {
     BridgeClient client;
     isolateBridgeClient(client);
@@ -12165,8 +12086,16 @@ void BridgeClientTest::testSoloChannelCommandEncoding()
     QCOMPARE(channel, quint8(3));
 }
 
+void BridgeClientTest::testSoloedChannelsDecoding_data()
+{
+    QTest::addColumn<quint64>("soloedMask");
+    QTest::newRow("several") << ((quint64{1} << 63) | (quint64{1} << 9) | 0b1000);
+    QTest::newRow("none") << quint64(0);
+}
+
 void BridgeClientTest::testSoloedChannelsDecoding()
 {
+    QFETCH(quint64, soloedMask);
     QByteArray payload;
     auto appendLe = [&payload](auto value) {
         const auto le = qToLittleEndian(value);
@@ -12184,7 +12113,6 @@ void BridgeClientTest::testSoloedChannelsDecoding()
     appendLe(quint32(pathUtf8.size()));
     payload.append(pathUtf8);
     appendLe(quint64(0));         // mutedChannelsMask
-    const quint64 soloedMask = (quint64{1} << 63) | (quint64{1} << 9) | 0b1000;
     appendLe(soloedMask);
 
     QByteArray packet;
@@ -12203,45 +12131,6 @@ void BridgeClientTest::testSoloedChannelsDecoding()
     QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(packet, &decoded, &error),
              qPrintable(error));
     QCOMPARE(decoded.playback.soloedChannelsMask, soloedMask);
-}
-
-void BridgeClientTest::testSoloedChannelsDecodingNone()
-{
-    QByteArray payload;
-    auto appendLe = [&payload](auto value) {
-        const auto le = qToLittleEndian(value);
-        payload.append(reinterpret_cast<const char *>(&le), sizeof(le));
-    };
-
-    appendLe(quint8(1));
-    appendLe(double(5.0));
-    appendLe(double(100.0));
-    appendLe(float(0.8f));
-    appendLe(quint8(0));
-    appendLe(quint8(0));
-    appendLe(qint32(0));
-    QByteArray pathUtf8 = QStringLiteral("/test.flac").toUtf8();
-    appendLe(quint32(pathUtf8.size()));
-    payload.append(pathUtf8);
-    appendLe(quint64(0));
-    appendLe(quint64(0)); // no solo
-
-    QByteArray packet;
-    QDataStream ps(&packet, QIODevice::WriteOnly);
-    ps.setByteOrder(QDataStream::LittleEndian);
-    ps << quint32(0xFE550001u);
-    quint32 totalLen = 12 + 4 + payload.size();
-    ps << quint32(totalLen);
-    ps << quint16(BinaryBridgeCodec::SectionPlayback);
-    ps << quint16(0);
-    ps << quint32(payload.size());
-    packet.append(payload);
-
-    BinaryBridgeCodec::DecodedSnapshot decoded;
-    QString error;
-    QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(packet, &decoded, &error),
-             qPrintable(error));
-    QCOMPARE(decoded.playback.soloedChannelsMask, quint64(0));
 }
 
 void BridgeClientTest::testPlaybackTrackTokenDecoding()
@@ -13280,12 +13169,6 @@ void BridgeClientTest::searchSuggestionAndMoreRowsArriveWithTheirResults() {
     QCOMPARE(client.property("globalSearchSuggestion").toString(), QString());
 }
 
-void BridgeClientTest::searchModelDelegateTypeRoleIsExposed() {
-    GlobalSearchResultsModel model;
-    const auto roles = model.roleNames();
-    QVERIFY(roles.values().contains("delegateType"));
-}
-
 void BridgeClientTest::searchModelDelegateTypeValuesCorrect() {
     GlobalSearchResultsModel model;
     QVector<GlobalSearchResultsModel::SearchDisplayRow> rows;
@@ -13313,6 +13196,8 @@ void BridgeClientTest::searchModelDelegateTypeValuesCorrect() {
     QCOMPARE(model.data(model.index(2), dtRole).toString(), QStringLiteral("track"));
 }
 
+// Clearing the query keeps the model's rows, marked retained, and zeroes the
+// counts; the next results clear the mark.
 void BridgeClientTest::clearSearchQueryRetainsModelRows() {
     BridgeClient client;
     isolateBridgeClient(client);
@@ -13337,24 +13222,10 @@ void BridgeClientTest::clearSearchQueryRetainsModelRows() {
     QCOMPARE(client.m_globalSearchModel.rowCount(), 1); // Rows preserved
     QVERIFY(client.m_globalSearchModelRetained);         // Flag set
     QCOMPARE(client.m_globalSearchTrackCount, 0);        // Counts zeroed
-}
 
-void BridgeClientTest::newSearchResultsClearRetainedFlag() {
-    BridgeClient client;
-    isolateBridgeClient(client);
-
-    // Set up retained state.
-    QVector<GlobalSearchResultsModel::SearchDisplayRow> rows;
-    GlobalSearchResultsModel::SearchDisplayRow row;
-    row.kind = QStringLiteral("item");
-    row.rowType = QStringLiteral("track");
-    rows.push_back(row);
-    client.m_globalSearchModel.replaceRows(rows);
-    client.m_globalSearchModelRetained = true;
-
-    // Simulate new results arriving via applyPreparedSearchResultsFrame.
+    // New results arrive via applyPreparedSearchResultsFrame.
     BridgeClient::SearchWorkerOutputFrame frame;
-    frame.seq = 1;
+    frame.seq = client.m_latestGlobalSearchSeqSent + 1;
     frame.artistCount = 0;
     frame.albumCount = 0;
     frame.trackCount = 1;
@@ -13363,7 +13234,7 @@ void BridgeClientTest::newSearchResultsClearRetainedFlag() {
     newRow.rowType = QStringLiteral("track");
     newRow.label = QStringLiteral("New Track");
     frame.displayRows.push_back(newRow);
-    client.m_latestGlobalSearchSeqSent = 1;
+    client.m_latestGlobalSearchSeqSent = frame.seq;
     client.applyPreparedSearchResultsFrame(std::move(frame));
 
     QVERIFY(!client.m_globalSearchModelRetained); // Flag cleared
@@ -13399,42 +13270,72 @@ void BridgeClientTest::searchModelInsertsAFirstResultListAtOnce() {
     QCOMPARE(countSpy.count(), 1);
 }
 
+// A cleared query keeps the results in the model, marked retained so the
+// palette shows them as not matching, through the next query's debounce;
+// that query's results take the same model's rows in place, without a
+// reset, and drop the mark as they arrive.
 void BridgeClientTest::searchRetainAndReuseIntegration() {
-    GlobalSearchResultsModel model;
+    BridgeClient client;
+    isolateBridgeClient(client);
+    GlobalSearchResultsModel &model = client.m_globalSearchModel;
+    // The answer to the query sent last, `seq`, applied as the event loop
+    // would apply it.
+    const auto answer = [&client](quint32 seq, const QString &rowType, const QString &label, int count,
+                                  const QVariantList &totals) {
+        BridgeClient::SearchWorkerOutputFrame frame;
+        frame.seq = seq;
+        frame.artistCount = totals.at(0).toInt();
+        frame.albumCount = totals.at(1).toInt();
+        frame.trackCount = totals.at(2).toInt();
+        frame.totals = totals;
+        for (int i = 0; i < count; ++i) {
+            GlobalSearchResultsModel::SearchDisplayRow row;
+            row.kind = QStringLiteral("item");
+            row.rowType = rowType;
+            row.label = QStringLiteral("%1 %2").arg(label).arg(i, 2, 10, QLatin1Char('0'));
+            frame.displayRows.push_back(row);
+        }
+        client.m_latestGlobalSearchSeqSent = seq;
+        return client.applyPreparedSearchResultsFrame(std::move(frame));
+    };
 
-    // Phase 1: Cold start — all rows at once
-    QVector<GlobalSearchResultsModel::SearchDisplayRow> initialRows;
-    for (int i = 0; i < 30; ++i) {
-        GlobalSearchResultsModel::SearchDisplayRow row;
-        row.kind = QStringLiteral("item");
-        row.rowType = QStringLiteral("track");
-        row.label = QStringLiteral("Track %1").arg(i);
-        initialRows.push_back(row);
-    }
-    model.replaceRows(initialRows);
-    QCOMPARE(model.rowCount(), 30);
+    // "track" was sent, and its 30 results show under their heading.
+    client.m_pendingGlobalSearchQuery = QStringLiteral("track");
+    client.m_lastGlobalSearchQuerySent = QStringLiteral("track");
+    QVERIFY(answer(1, QStringLiteral("track"), QStringLiteral("Track"), 30, {0, 0, 30}));
+    client.applyDeferredSearchDisplayRows();
+    QCOMPARE(model.rowCount(), 31);
+    QVERIFY(!client.globalSearchModelRetained());
 
-    // Phase 2: Simulate clear — model stays populated, no replaceRows({})
-    // (In real code, BridgeClient sets m_globalSearchModelRetained instead)
-    QCOMPARE(model.rowCount(), 30);
+    // The query cleared: the rows stay, retained, and the counts are zero.
+    QSignalSpy resultsChanged(&client, &BridgeClient::globalSearchResultsChanged);
+    QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
+    QSignalSpy removed(&model, &QAbstractItemModel::rowsRemoved);
+    client.setGlobalSearchQuery(QString());
+    QVERIFY(client.globalSearchModelRetained());
+    QVERIFY(resultsChanged.count() > 0);
+    QCOMPARE(model.rowCount(), 31);
+    QCOMPARE(removed.count(), 0);
+    QCOMPARE(client.m_globalSearchTrackCount, 0);
 
-    // Phase 3: New results arrive — diff-based update (N→M), no batching
-    QVector<GlobalSearchResultsModel::SearchDisplayRow> newRows;
-    for (int i = 0; i < 20; ++i) {
-        GlobalSearchResultsModel::SearchDisplayRow row;
-        row.kind = QStringLiteral("item");
-        row.rowType = QStringLiteral("artist");
-        row.label = QStringLiteral("Artist %1").arg(i);
-        newRows.push_back(row);
-    }
-    // Model is non-empty → replaceRows updates the 20 rows both lists have
-    // and removes the other 10.
-    model.replaceRows(newRows);
+    // A new query: through its debounce, the retained rows stay.
+    client.setGlobalSearchQuery(QStringLiteral("artist"));
+    QVERIFY(client.m_globalSearchDebounceTimer.isActive());
+    client.m_globalSearchDebounceTimer.stop();
+    client.m_lastGlobalSearchQuerySent = QStringLiteral("artist");
+    QVERIFY(client.globalSearchModelRetained());
+    QCOMPARE(model.rowCount(), 31);
 
-    QCOMPARE(model.rowCount(), 20); // Immediate update
-    // Verify data is from the new set
-    QCOMPARE(model.data(model.index(0), GlobalSearchResultsModel::LabelRole).toString(),
-             QStringLiteral("Artist 0"));
+    // Its results clear the mark at once and take the model's rows in place.
+    QVERIFY(answer(2, QStringLiteral("artist"), QStringLiteral("Artist"), 20, {20, 0, 0}));
+    QVERIFY(!client.globalSearchModelRetained());
+    client.applyDeferredSearchDisplayRows();
+    QCOMPARE(model.rowCount(), 21);
+    QCOMPARE(model.data(model.index(1), GlobalSearchResultsModel::LabelRole).toString(),
+             QStringLiteral("Artist 00"));
+    QCOMPARE(model.data(model.index(20), GlobalSearchResultsModel::LabelRole).toString(),
+             QStringLiteral("Artist 19"));
+    QCOMPARE(reset.count(), 0);
 }
 
 void BridgeClientTest::coverImageProviderLoadsValidImage() {

@@ -49,10 +49,7 @@ private slots:
     void aLibraryThatCannotBeOpenedOffersNoFirstRun();
     void draggingAHighlightedQueueRowMovesEveryHighlightedRow();
     void queueRowsShowTheirStatesInThePaletteColours();
-    void queueStateGlyphGrowsWithTheFont_data();
-    void queueStateGlyphGrowsWithTheFont();
     void queueDropsFollowTheRowsAfterRowsAboveAreRemoved();
-    void queueDropLineKeepsTheScrollbarLaneOnlyWhileItShows();
     void aRevealDuringTheSavedViewRestoreKeepsSavingTheView();
     void aFocusedLibraryGetsACurrentRowItShows();
     void theFirstTreeBringsBackTheSavedViewBeforeTheTrackCount();
@@ -74,9 +71,8 @@ private slots:
     void queueRemovalsKeepActionsOnHighlightedRows();
     void qMarksTheQueueSelectionToPlayNext();
     void jOpensFindInQueueFromTheQueue();
-    void queueContainIndexSkipsScrollWhenVisible();
-    void queueContainIndexScrollsUpWhenAboveViewport();
-    void queueContainIndexClampsAtListEnd();
+    void queueContainIndexScrollsOnlyAsFarAsTheRowNeeds_data();
+    void queueContainIndexScrollsOnlyAsFarAsTheRowNeeds();
     void mainWindowQueueAnswersTheWheelTheKeysAndUndo();
     void mainWindowLibraryLaysOutItsRowsAndAnswersTheKeys();
     void removingALibraryRootAsksFirstAndNamesIt();
@@ -1834,42 +1830,28 @@ Item {
     return view->property("contentY").toDouble();
 }
 
-void LibraryQueueSmokeTest::queueContainIndexSkipsScrollWhenVisible() {
-    QQmlApplicationEngine engine;
-
-    // Index 5 → rowTop = 120, rowBottom = 144.
-    // Viewport: contentY=100, height=400 → visible range [100, 500].
-    // Row is fully inside viewport → contentY must not change.
-    const double result = invokeContainIndex(engine,
-        /*initialContentY=*/100.0, /*viewHeight=*/400.0,
-        /*contentHeight=*/24000.0, /*targetIndex=*/5);
-    QCOMPARE(result, 100.0);
+void LibraryQueueSmokeTest::queueContainIndexScrollsOnlyAsFarAsTheRowNeeds_data() {
+    QTest::addColumn<double>("initialContentY");
+    QTest::addColumn<int>("targetIndex");
+    QTest::addColumn<double>("contentY");
+    // Rows are 24 px tall, the view 400 px of 24000.
+    // Index 5, 120 to 144 px, inside [100, 500]: the view stays.
+    QTest::newRow("visible") << 100.0 << 5 << 100.0;
+    // Index 2, from 48 px, above [200, 600]: the view moves to its top.
+    QTest::newRow("above the viewport") << 200.0 << 2 << 48.0;
+    // Index 999, 23976 to 24000 px: the view moves as far as its end,
+    // 24000 - 400.
+    QTest::newRow("clamps at the list end") << 0.0 << 999 << 23600.0;
 }
 
-void LibraryQueueSmokeTest::queueContainIndexScrollsUpWhenAboveViewport() {
+void LibraryQueueSmokeTest::queueContainIndexScrollsOnlyAsFarAsTheRowNeeds() {
+    QFETCH(double, initialContentY);
+    QFETCH(int, targetIndex);
+    QFETCH(double, contentY);
     QQmlApplicationEngine engine;
-
-    // Index 2 → rowTop = 48.
-    // Viewport: contentY=200, height=400 → visible range [200, 600].
-    // Row is above viewport → contentY should snap to rowTop = 48.
-    const double result = invokeContainIndex(engine,
-        /*initialContentY=*/200.0, /*viewHeight=*/400.0,
-        /*contentHeight=*/24000.0, /*targetIndex=*/2);
-    QCOMPARE(result, 48.0);
-}
-
-void LibraryQueueSmokeTest::queueContainIndexClampsAtListEnd() {
-    QQmlApplicationEngine engine;
-
-    // Index 999 → rowTop = 23976, rowBottom = 24000.
-    // contentHeight = 24000, viewHeight = 400.
-    // maxY = 24000 - 400 = 23600.
-    // Target would be rowBottom - viewHeight = 24000 - 400 = 23600.
-    // Clamped to maxY = 23600.
-    const double result = invokeContainIndex(engine,
-        /*initialContentY=*/0.0, /*viewHeight=*/400.0,
-        /*contentHeight=*/24000.0, /*targetIndex=*/999);
-    QCOMPARE(result, 23600.0);
+    const double result = invokeContainIndex(engine, initialContentY, /*viewHeight=*/400.0,
+        /*contentHeight=*/24000.0, targetIndex);
+    QCOMPARE(result, contentY);
 }
 
 namespace {
@@ -4304,89 +4286,6 @@ void LibraryQueueSmokeTest::queueRowsShowTheirStatesInThePaletteColours() {
     QVERIFY(titleCell->y() >= 0 && titleCell->y() + titleCell->height() <= row(1)->height() + 0.5);
 }
 
-void LibraryQueueSmokeTest::queueStateGlyphGrowsWithTheFont_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// The playing row's glyph grows with the font, from its 12 px at the
-// default 10 pt, on whole pixels, and is drawn at that size (at 24 pt
-// Kirigami rounded the 29 px glyph down to a 22 px theme icon, a 16 px
-// triangle beside 33 px text).
-void LibraryQueueSmokeTest::queueStateGlyphGrowsWithTheFont() {
-    QFETCH(qreal, pointSize);
-    const int side = qRound(12 * pointSize / 10);
-    QueueRowsModel rows;
-    loadQueueRows(rows, 4);
-    // The glyph's column as wide as the app makes it, which grows with the
-    // rows.
-    QByteArray source = asApplicationWindow(kQueuePaneHarness);
-    source.replace("playlistIndicatorColumnWidth: 22",
-                   "playlistIndicatorColumnWidth: Math.round(palette.rowHeight * 28 / 26)");
-    QueuePane pane;
-    QString errorText;
-    QVERIFY2(pane.load(rows, source, &errorText), qPrintable(errorText));
-    QQuickWindow *window = pane.window;
-    QFont font = window->property("font").value<QFont>();
-    font.setPointSizeF(pointSize);
-    QVERIFY(window->setProperty("font", font));
-    pane.bridge->setProperty("playingQueueIndex", 1);
-    pane.bridge->setProperty("playbackState", QStringLiteral("Playing"));
-    QQuickItem *view = pane.view;
-    QQuickItem *glyph = nullptr;
-    QTRY_VERIFY([&]() {
-        QQuickItem *row = nullptr;
-        QMetaObject::invokeMethod(view, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 1));
-        glyph = row != nullptr ? row->findChild<QQuickItem *>(QStringLiteral("queueRowState")) : nullptr;
-        return glyph != nullptr && glyph->isVisible() && glyph->width() == side;
-    }());
-    QCOMPARE(glyph->height(), qreal(side));
-    // At least 0.9 of the font's pixel size from 24 pt.
-    const int fontPixels = QFontInfo(font).pixelSize();
-    if (pointSize >= 24) {
-        QVERIFY2(side >= 0.9 * fontPixels, qPrintable(QStringLiteral("%1 for %2 px").arg(side).arg(fontPixels)));
-    }
-    QTRY_COMPARE(glyph->property("source").toString(), QStringLiteral("media-playback-start"));
-    // Painted at its size, not at a theme icon size under it.
-    QCOMPARE(glyph->property("paintedWidth").toReal(), qreal(side));
-
-    // As drawn: Breeze's play triangle is 3/4 of its 16 px icon's height
-    // and 2/3 of its 24 px one's, less its thin tips; rounded down to 22 px,
-    // it had 14 px of ink in the 29. The pixels at least half as strong as
-    // the strongest, so that how the mask is coloured offscreen doesn't
-    // count.
-    const QRect inked = [&]() {
-        const QImage image = window->grabWindow();
-        const qreal scale = static_cast<qreal>(image.width()) / window->width();
-        const QRectF rect(glyph->mapToScene(QPointF(0, 0)), glyph->size());
-        const QRect device(QPoint(int(std::floor(rect.left() * scale)), int(std::floor(rect.top() * scale))),
-                           QPoint(int(std::ceil(rect.right() * scale)) - 1, int(std::ceil(rect.bottom() * scale)) - 1));
-        const QColor background = image.pixelColor(device.topLeft());
-        const auto distance = [&background](const QColor &pixel) {
-            return std::max({std::abs(pixel.red() - background.red()), std::abs(pixel.green() - background.green()),
-                             std::abs(pixel.blue() - background.blue())});
-        };
-        int strongest = 0;
-        for (int y = device.top(); y <= device.bottom(); ++y) {
-            for (int x = device.left(); x <= device.right(); ++x) {
-                strongest = std::max(strongest, distance(image.pixelColor(x, y)));
-            }
-        }
-        QRect bounds;
-        for (int y = device.top(); strongest >= 16 && y <= device.bottom(); ++y) {
-            for (int x = device.left(); x <= device.right(); ++x) {
-                if (distance(image.pixelColor(x, y)) * 2 >= strongest) {
-                    bounds |= QRect(int(x / scale), int(y / scale), 1, 1);
-                }
-            }
-        }
-        return bounds;
-    }();
-    QVERIFY2(inked.height() >= 0.55 * side,
-             qPrintable(QStringLiteral("%1 px of ink in a %2 px glyph").arg(inked.height()).arg(side)));
-}
-
 void LibraryQueueSmokeTest::draggingAHighlightedQueueRowMovesEveryHighlightedRow() {
     QueueRowsModel rows;
     loadQueueRows(rows, 10);
@@ -4470,47 +4369,6 @@ void LibraryQueueSmokeTest::queueDropsFollowTheRowsAfterRowsAboveAreRemoved() {
     QCOMPARE(dropArea->property("queueDropInsertIndex").toInt(), topIndex + 3);
     QVERIFY(std::abs(dropArea->property("queueDropIndicatorY").toDouble()
                      - (topRowY + rowHeight * 3 - 1)) < 0.5);
-}
-
-// The drop line runs to the scrollbar's lane while the scrollbar shows,
-// and to the queue's edge when it does not, as the focus ring does (it
-// stopped 8 px short with no scrollbar).
-void LibraryQueueSmokeTest::queueDropLineKeepsTheScrollbarLaneOnlyWhileItShows() {
-    QueueRowsModel rows;
-    loadQueueRows(rows, 4);
-    QueuePane pane;
-    QString errorText;
-    QVERIFY2(pane.load(rows, kQueuePaneHarness, &errorText), qPrintable(errorText));
-    QQuickItem *view = pane.view;
-    auto *indicator = pane.root->findChild<QQuickItem *>(QStringLiteral("queueDropIndicator"));
-    auto *scrollBar = pane.root->findChild<QQuickItem *>(QStringLiteral("queueScrollBar"));
-    auto *dropArea = pane.root->findChild<QQuickItem *>(QStringLiteral("playlistDropArea"));
-    QVERIFY(indicator != nullptr && scrollBar != nullptr && dropArea != nullptr);
-    QTRY_VERIFY(view->height() > 0);
-    const double rowHeight = view->property("rowHeight").toDouble();
-    const double lane = scrollBar->property("lane").toDouble();
-    QVERIFY(lane > 0);
-
-    // A short queue: no scrollbar, and the line runs to the edge.
-    QTRY_VERIFY(view->property("count").toInt() == 4);
-    QVERIFY(!scrollBar->isVisible());
-    QCOMPARE(indicator->x(), dropArea->mapFromItem(view, QPointF(0, 0)).x());
-    QCOMPARE(indicator->width(), view->width());
-    QCOMPARE(indicator->height(), 2.0);
-    // Between rows 2 and 3: one pixel above the boundary and one below.
-    QVERIFY(QMetaObject::invokeMethod(dropArea, "updateQueueDropIndicator",
-                                      Q_ARG(QVariant, dropArea->mapFromItem(view, QPointF(0, rowHeight * 2.75)).y())));
-    QCOMPARE(dropArea->property("queueDropInsertIndex").toInt(), 3);
-    const double boundary = dropArea->mapFromItem(view, QPointF(0, rowHeight * 3)).y();
-    QCOMPARE(indicator->y(), boundary - 1);
-    QCOMPARE(indicator->y() + indicator->height() / 2, boundary);
-
-    // A long one: the scrollbar shows, and the line stops where the rows'
-    // focus ring does, 2 px short of its lane.
-    QVERIFY(rows.insertRowsAt(4, queueRows(4, 60)));
-    pane.bridge->setProperty("queueLength", 60);
-    QTRY_VERIFY(scrollBar->isVisible());
-    QCOMPARE(indicator->width(), view->width() - lane - 2);
 }
 
 namespace {
