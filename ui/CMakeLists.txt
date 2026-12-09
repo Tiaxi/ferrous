@@ -1317,4 +1317,29 @@ if(BUILD_TESTING)
         list(GET test_and_cost 1 cost)
         set_tests_properties(${test} PROPERTIES COST ${cost})
     endforeach()
+
+    # The QML files a test loads from disk, the app's own and Kirigami's,
+    # are compiled once for every test, into a QML disk cache of the
+    # build's own: in each test's own cache directory, each one compiled
+    # them again, as did each smoke test function, which gets empty user
+    # directories (#994). Qt checks a compiled unit against its file's time
+    # stamp and the types it uses, so an edited file is compiled again; the
+    # test below checks that.
+    set(FERROUS_TEST_QML_DISK_CACHE "${CMAKE_CURRENT_BINARY_DIR}/test-qml-disk-cache")
+    file(MAKE_DIRECTORY "${FERROUS_TEST_QML_DISK_CACHE}")
+    find_program(FERROUS_QML_RUNTIME qml HINTS "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}" REQUIRED)
+    add_test(NAME ferrous_test_qml_disk_cache_follows_edits
+        COMMAND "${CMAKE_COMMAND}"
+            -DQML=${FERROUS_QML_RUNTIME}
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/script-tests/qml-disk-cache
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_qml_disk_cache.cmake"
+    )
+    set_tests_properties(ferrous_test_qml_disk_cache_follows_edits PROPERTIES TIMEOUT 120)
+
+    # Last, for every test added above.
+    get_property(ferrous_tests DIRECTORY PROPERTY TESTS)
+    set_property(TEST ${ferrous_tests} APPEND PROPERTY ENVIRONMENT_MODIFICATION
+        "QML_DISK_CACHE_PATH=set:${FERROUS_TEST_QML_DISK_CACHE}"
+    )
 endif()
