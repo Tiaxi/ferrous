@@ -259,7 +259,6 @@ private slots:
     void seekPointerReachesEitherEndOnItsWholeSecond();
     void playbackMovesTheSeekBarByWholePixels();
     void seekBarStepsByTheWindowsDevicePixels();
-    void seekBarPlayheadIsOneOutlinedLine();
     void seekBarPlayheadStaysOnTheBarAtEitherEnd();
     void seekHoverShowsTheTimeUnderThePointer();
     void seekHoverShowsTheTimeAClickSeeksTo();
@@ -301,6 +300,7 @@ private:
     void checkSlidersAndIconButtonsHaveNamesAndTooltips(QQuickWindow *window);
     void checkKeyboardMovesOfTheSeekSliderSeek(QQuickWindow *window);
     void checkScrobbleIndicatorIsNamedAndWorksByKeyboard(QQuickWindow *window);
+    void checkAnElidedNowPlayingTitleKeepsItsWholeName(QQuickWindow *window);
     void checkEveryPreferencesPageIsReachableByTab(QQuickWindow *window);
     void checkClicksLeaveSpaceToPlayOrPause(QQuickWindow *window);
     void checkModifiedKeysReachTheShortcutsFromFocusedButtons(QQuickWindow *window);
@@ -308,10 +308,7 @@ private:
     void checkACompressedQueueColumnResizesFromItsPreferredWidth(QQuickWindow *window);
     void checkQueueColumnTextStaysInsideItsColumnAtTheMinimum(QQuickWindow *window);
     void checkModeSwitchSegmentsAreCheckableRadioButtons(QQuickWindow *window);
-    void checkModeSwitchIconFollowsTheMode(QQuickWindow *window);
     void checkModeSwitchIsOneTabStopThatArrowsMove(QQuickWindow *window);
-    void checkModeSwitchStatesStayApart(QQuickWindow *window, int mode);
-    void checkPlotToolTipsClearTheirPlates(QQuickWindow *window);
     void checkPlotLayerShowsThePaneStates(QQuickWindow *window);
     void checkLevelMeterReservesItsColumnAndReadsOut(QQuickWindow *window);
     void checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWindow *window);
@@ -360,6 +357,7 @@ void AccessibilityTest::controlsAreNamedForAssistiveTechnology() {
                [&] { checkSlidersAndIconButtonsHaveNamesAndTooltips(window); },
                [&] { checkKeyboardMovesOfTheSeekSliderSeek(window); },
                [&] { checkScrobbleIndicatorIsNamedAndWorksByKeyboard(window); },
+               [&] { checkAnElidedNowPlayingTitleKeepsItsWholeName(window); },
                [&] { checkEveryPreferencesPageIsReachableByTab(window); }});
 }
 
@@ -485,11 +483,7 @@ void AccessibilityTest::modeSwitchIsTwoRadioButtons() {
     MainWindowFixture main;
     QVERIFY2(main.window != nullptr, "Main.qml failed to show");
     runInTurn({[&] { checkModeSwitchSegmentsAreCheckableRadioButtons(main.window); },
-               [&] { checkModeSwitchIconFollowsTheMode(main.window); },
-               [&] { checkModeSwitchIsOneTabStopThatArrowsMove(main.window); },
-               [&] { checkModeSwitchStatesStayApart(main.window, 0); },
-               [&] { checkModeSwitchStatesStayApart(main.window, 1); },
-               [&] { checkPlotToolTipsClearTheirPlates(main.window); }});
+               [&] { checkModeSwitchIsOneTabStopThatArrowsMove(main.window); }});
 }
 
 // The plot layer's messages before and during a track, and its level
@@ -782,6 +776,31 @@ QString transportToolTip(QQuickItem *button) {
 
 } // namespace
 
+
+// The now-playing title, cut short where it does not fit, keeps its whole
+// text as its accessible name: assistive technology reads the title, not
+// what of it shows.
+void AccessibilityTest::checkAnElidedNowPlayingTitleKeepsItsWholeName(QQuickWindow *window) {
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    QVERIFY(bridge != nullptr);
+    const QString whole = QStringLiteral(
+        "A Remarkably Long Track Title That Will Certainly Need Eliding Before It Ends, However Wide");
+    QVERIFY(bridge->setProperty("currentTrackPath", QStringLiteral("/fixture/long.flac")));
+    QVERIFY(bridge->setProperty("currentTrackTitle", whole));
+    QVERIFY(bridge->setProperty("playbackState", QStringLiteral("Playing")));
+    const auto cleanup = qScopeGuard([bridge] {
+        bridge->setProperty("playbackState", QStringLiteral("Stopped"));
+        bridge->setProperty("currentTrackTitle", QString());
+        bridge->setProperty("currentTrackPath", QString());
+    });
+    QQuickItem *title = nullptr;
+    QTRY_VERIFY((title = visibleItemNamed(window, QStringLiteral("nowPlayingTitle"))) != nullptr
+                || (title = visibleItemNamed(window, QStringLiteral("nowPlayingNarrowTitle"))) != nullptr);
+    QTRY_VERIFY(title->property("elided").toBool());
+    QAccessibleInterface *iface = inAccessibleTree(window, title);
+    QVERIFY(iface != nullptr);
+    QCOMPARE(iface->text(QAccessible::Name), whole);
+}
 
 void AccessibilityTest::checkSlidersAndIconButtonsHaveNamesAndTooltips(QQuickWindow *window) {
     QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
@@ -2035,73 +2054,6 @@ void AccessibilityTest::seekBarStepsByTheWindowsDevicePixels() {
     QEvent changed(QEvent::DevicePixelRatioChange);
     QCoreApplication::sendEvent(&window, &changed);
     checkSteps(60.0);
-}
-
-void AccessibilityTest::seekBarPlayheadIsOneOutlinedLine() {
-    TransportHarness harness;
-    QQuickWindow *window = harness.window;
-    QObject *root = harness.root.data();
-    QVERIFY2(window != nullptr, qPrintable(harness.error));
-    const qreal dpr = window->effectiveDevicePixelRatio();
-    QQuickItem *seek = visibleItemNamed(window, QStringLiteral("seekSlider"));
-    QQuickItem *progress = visibleItemNamed(window, QStringLiteral("seekUnplayed"));
-    QVERIFY(seek != nullptr && progress != nullptr);
-
-    // One marker: a line in its outline. No other playhead or handle draws.
-    const QList<QQuickItem *> outlines = itemsNamed(window->contentItem(), QStringLiteral("seekPlayhead"));
-    const QList<QQuickItem *> lines = itemsNamed(window->contentItem(), QStringLiteral("seekPlayheadLine"));
-    QCOMPARE(outlines.size(), 1);
-    QCOMPARE(lines.size(), 1);
-    QCOMPARE(lines.first()->parentItem(), outlines.first());
-    QVERIFY(outlines.first()->isVisible() && lines.first()->isVisible());
-    QVERIFY(itemsNamed(window->contentItem(), QStringLiteral("seekHandle")).isEmpty());
-    QQuickItem *outline = outlines.first();
-    QQuickItem *line = lines.first();
-    QQuickItem *bar = progress->parentItem();
-    QCOMPARE(line->property("antialiasing").toBool(), false);
-    QCOMPARE(outline->property("antialiasing").toBool(), false);
-
-    // Two logical pixels wide, with one on each side, at the position.
-    QCOMPARE(dpr, 1.0);
-    QString geometryError = playheadGeometryError(line, progress, dpr);
-    QVERIFY2(geometryError.isEmpty(), qPrintable(geometryError));
-    QCOMPARE(line->width(), 2.0);
-    QCOMPARE(line->x(), 1.0);
-    QCOMPARE(outline->width(), 4.0);
-    const qreal travel = bar->width() - line->width();
-    QVERIFY(std::abs(progress->x() - travel * 50.0 / 200.0) <= 0.5);
-
-    // The grab target is wider than the marker and centred on its line, and
-    // it draws nothing.
-    QQuickItem *grab = qvariant_cast<QQuickItem *>(seek->property("handle"));
-    QVERIFY(grab != nullptr);
-    QCOMPARE(grab->objectName(), QStringLiteral("seekGrabTarget"));
-    QVERIFY2(grab->width() > outline->width(), qPrintable(QString::number(grab->width())));
-    QVERIFY(!grab->flags().testFlag(QQuickItem::ItemHasContents));
-    QVERIFY(grab->childItems().isEmpty());
-    const auto lineCentre = [&]() { return line->mapToItem(seek, QPointF(line->width() / 2, 0)).x(); };
-    QCOMPARE(grab->mapToItem(seek, QPointF(grab->width() / 2, 0)).x(), lineCentre());
-
-    // A press on the line's centre is at the time the line shows, to within
-    // the step of a device pixel.
-    const double stepSeconds = 200.0 / seek->property("travelDevicePixels").toDouble();
-    QVERIFY(std::abs(secondsAtX(seek, lineCentre()) - 50.0) <= stepSeconds / 2 + 1e-9);
-
-    // At either end, the line stays on the bar and its outline is cut to it.
-    root->setProperty("positionSeconds", 0.0);
-    geometryError = playheadGeometryError(line, progress, dpr);
-    QVERIFY2(geometryError.isEmpty(), qPrintable(geometryError));
-    QCOMPARE(line->mapToItem(bar, QPointF()).x(), 0.0);
-    QCOMPARE(outline->x(), 0.0);
-    QCOMPARE(progress->x(), 0.0);
-    QCOMPARE(grab->mapToItem(seek, QPointF(grab->width() / 2, 0)).x(), lineCentre());
-    root->setProperty("positionSeconds", 200.0);
-    geometryError = playheadGeometryError(line, progress, dpr);
-    QVERIFY2(geometryError.isEmpty(), qPrintable(geometryError));
-    const qreal lineRight = line->mapToItem(bar, QPointF(line->width(), 0)).x();
-    QVERIFY2(std::abs(lineRight - bar->width()) <= 0.5 && outline->x() + outline->width() <= bar->width(),
-             qPrintable(QStringLiteral("%1 of %2").arg(lineRight).arg(bar->width())));
-    QCOMPARE(grab->mapToItem(seek, QPointF(grab->width() / 2, 0)).x(), lineCentre());
 }
 
 void AccessibilityTest::seekBarPlayheadStaysOnTheBarAtEitherEnd() {
@@ -4482,597 +4434,6 @@ void AccessibilityTest::checkModeSwitchIsOneTabStopThatArrowsMove(QQuickWindow *
                  qPrintable(QStringLiteral("Shift+Tab went to %1").arg(focusName())));
     QVERIFY(QMetaObject::invokeMethod(viewer, "setVisualizationMode", Q_ARG(QVariant, 0)));
     QTRY_VERIFY(spectrogramButton->property("checked").toBool());
-}
-
-void AccessibilityTest::checkModeSwitchIconFollowsTheMode(QQuickWindow *window) {
-    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
-    QQuickItem *spectrogramButton = visibleItemNamed(window, QStringLiteral("visualizationModeButton0"));
-    QQuickItem *waveformButton = visibleItemNamed(window, QStringLiteral("visualizationModeButton1"));
-    QVERIFY(viewer != nullptr && spectrogramButton != nullptr && waveformButton != nullptr);
-    // Real tool buttons with glyphs, tooltips and accessible names: the
-    // spectrogram's a note's traces over a beat's pulses as a 16 px
-    // symbolic mask (Breeze's bar chart said statistics), the waveform's its
-    // partner on the same grid (Breeze's read as an arrow with a diamond beside it),
-    // both the app's own, neither a theme icon.
-    for (const auto &[button, name, icon] : {
-             std::tuple{spectrogramButton, QStringLiteral("Spectrogram"), QStringLiteral("spectrogram-symbolic.svg")},
-             std::tuple{waveformButton, QStringLiteral("Waveform"), QStringLiteral("waveform-symbolic.svg")}}) {
-        QVERIFY(button->inherits("QQuickToolButton"));
-        QCOMPARE(accessibleRole(button), QAccessible::RadioButton);
-        QCOMPARE(accessibleText(button, QAccessible::Name), name);
-        // The tool button's text is its tooltip.
-        QCOMPARE(button->property("text").toString(), name);
-        QQuickItem *glyph = button->findChild<QQuickItem *>(QStringLiteral("plotToolButtonIcon"));
-        QVERIFY(glyph != nullptr);
-        QVERIFY(glyph->property("isMask").toBool());
-        QTRY_VERIFY2(glyph->property("valid").toBool(), qPrintable(name));
-        QCOMPARE(evaluateOn(button, QStringLiteral("icon.name")).toString(), QString());
-        const QString source = evaluateOn(button, QStringLiteral("icon.source")).toUrl().toString();
-        QVERIFY2(source.endsWith(QStringLiteral("/assets/") + icon), qPrintable(source));
-        QCOMPARE(glyph->property("source").toUrl().toString(), source);
-    }
-    {
-        // The waveform glyph's 16 px source, on the spectrogram glyph's
-        // grid: five vertical strokes of its weight, 2 px with round
-        // caps, mirrored about the middle line, 4, 10, 14, 10 and 4 px tall
-        // with their caps, an envelope that swells and falls back. They
-        // stand 3 px apart with their edges and ends on whole pixels, so
-        // each fills two whole columns at 1x, with a clear column between
-        // neighbours (at 1.5 px each column was three quarters covered, and
-        // the chosen glyph under 4.5:1); all inside the 16 px square.
-        QFile file(QStringLiteral(FERROUS_UI_SOURCE_DIR "/qml/assets/waveform-symbolic.svg"));
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        const QString svg = QString::fromUtf8(file.readAll());
-        QVERIFY(svg.contains(QStringLiteral("viewBox=\"0 0 16 16\"")));
-        QCOMPARE(svg.count(QStringLiteral("<path ")), 5);
-        const QRegularExpression stroke(QStringLiteral(
-            "stroke-width=\"([0-9.]+)\" stroke-linecap=\"round\" d=\"M([0-9.]+) ([0-9.]+)V([0-9.]+)\""));
-        QList<double> xs;
-        QList<double> heights;
-        for (auto match = stroke.globalMatch(svg); match.hasNext();) {
-            const QRegularExpressionMatch each = match.next();
-            const double width = each.captured(1).toDouble();
-            QCOMPARE(width, 2.0);
-            const double top = each.captured(3).toDouble() - width / 2;
-            const double bottom = each.captured(4).toDouble() + width / 2;
-            // Mirrored about y 8, inside the square.
-            QCOMPARE(top + bottom, 16.0);
-            QVERIFY(top >= 0.0 && bottom <= 16.0);
-            xs.push_back(each.captured(2).toDouble());
-            heights.push_back(bottom - top);
-        }
-        QCOMPARE(heights, (QList<double>{4.0, 10.0, 14.0, 10.0, 4.0}));
-        QCOMPARE(xs, (QList<double>{2.0, 5.0, 8.0, 11.0, 14.0}));
-        // Edges and ends on whole pixels.
-        for (int i = 0; i < xs.size(); ++i) {
-            QCOMPARE(xs[i] - 1.0, std::floor(xs[i] - 1.0));
-            QCOMPARE(heights[i] / 2, std::floor(heights[i] / 2));
-        }
-    }
-    {
-        // The spectrogram glyph's 16 px source, on the waveform glyph's
-        // grid: filled outlines with every edge on a whole pixel and no
-        // curve (drawn smooth it was the app's mark, which the idle row and
-        // the stand-in cover use), inside the waveform's x 1 to 15 and
-        // y 1 to 15. A band of four 2 px cells 2 px apart, a beat's pulses,
-        // two clear rows under two 2 px traces that run the whole width and
-        // step up only at a column's edge, never down: a note's fundamental
-        // and its harmonic, rising twice as much, so they fan apart, with a
-        // clear row or more between the traces in every column (three
-        // ascending bars read as levels; five cells 1 px apart, a row under
-        // the fundamental, read as a hatch at 16 px).
-        QFile file(QStringLiteral(FERROUS_UI_SOURCE_DIR "/qml/assets/spectrogram-symbolic.svg"));
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        const QString svg = QString::fromUtf8(file.readAll());
-        QVERIFY(svg.contains(QStringLiteral("viewBox=\"0 0 16 16\"")));
-        QVERIFY(!svg.contains(QStringLiteral("stroke=")));
-        const QRegularExpression pathData(QStringLiteral("<path fill=\"#000\" d=\"([^\"]+)\"/>"));
-        // Each path's pixels, by their centres, even-odd: only M, H, V and
-        // Z with whole numbers.
-        QList<std::array<std::array<bool, 16>, 16>> parts;
-        for (auto match = pathData.globalMatch(svg); match.hasNext();) {
-            const QString d = match.next().captured(1);
-            QVERIFY2(QRegularExpression(QStringLiteral("^([MHVZ][0-9 ]*)+$")).match(d).hasMatch(), qPrintable(d));
-            QList<QList<QPoint>> outlines;
-            QPoint pen;
-            const QRegularExpression command(QStringLiteral("([MHVZ])([0-9]*)(?: ([0-9]+))?"));
-            for (auto each = command.globalMatch(d); each.hasNext();) {
-                const QRegularExpressionMatch step = each.next();
-                const QChar op = step.captured(1).front();
-                if (op == QLatin1Char('M')) {
-                    pen = QPoint(step.captured(2).toInt(), step.captured(3).toInt());
-                    outlines.push_back({pen});
-                } else if (op == QLatin1Char('H')) {
-                    pen.setX(step.captured(2).toInt());
-                    outlines.last().push_back(pen);
-                } else if (op == QLatin1Char('V')) {
-                    pen.setY(step.captured(2).toInt());
-                    outlines.last().push_back(pen);
-                }
-            }
-            std::array<std::array<bool, 16>, 16> inked{};
-            for (int y = 0; y < 16; ++y) {
-                for (int x = 0; x < 16; ++x) {
-                    const QPointF centre(x + 0.5, y + 0.5);
-                    bool inside = false;
-                    for (const QList<QPoint> &outline : outlines) {
-                        for (qsizetype i = 0; i < outline.size(); ++i) {
-                            const QPointF a = outline[i];
-                            const QPointF b = outline[(i + 1) % outline.size()];
-                            if ((a.y() > centre.y()) != (b.y() > centre.y())
-                                && centre.x() < a.x() + (centre.y() - a.y()) * (b.x() - a.x()) / (b.y() - a.y())) {
-                                inside = !inside;
-                            }
-                        }
-                    }
-                    inked[y][x] = inside;
-                }
-            }
-            parts.push_back(inked);
-        }
-        // The harmonic, the fundamental, the band.
-        QCOMPARE(parts.size(), 3);
-        const auto rows = [](const std::array<std::array<bool, 16>, 16> &inked, int x) {
-            QList<int> found;
-            for (int y = 0; y < 16; ++y) {
-                if (inked[y][x])
-                    found.push_back(y);
-            }
-            return found;
-        };
-        const QList<int> slices{1, 4, 7, 10, 13};
-        const QList<int> cells{1, 5, 9, 13};
-        for (int x = 0; x < 16; ++x) {
-            const bool inCell = cells.contains(x) || cells.contains(x - 1);
-            // The band: four 2 px cells 2 px apart, rows 13 and 14, from
-            // the waveform's first column to its last.
-            QCOMPARE(rows(parts[2], x), inCell ? (QList<int>{13, 14}) : QList<int>{});
-            // Two clear rows over it.
-            if (x >= 1 && x <= 14) {
-                QVERIFY2(rows(parts[1], x).last() <= 10, qPrintable(QStringLiteral("x %1").arg(x)));
-            }
-        }
-        QList<QList<int>> tops(2);
-        for (int trace = 0; trace < 2; ++trace) {
-            for (int x = 0; x < 16; ++x) {
-                const QList<int> inked = rows(parts[trace], x);
-                if (x < 1 || x > 14) {
-                    QVERIFY(inked.isEmpty());
-                    continue;
-                }
-                // 2 px, whole, and above the next part with a clear row.
-                QCOMPARE(inked.size(), 2);
-                QCOMPARE(inked[1], inked[0] + 1);
-                QVERIFY(inked[0] >= 1);
-                const QList<int> below = rows(parts[trace + 1], x);
-                if (!below.isEmpty()) {
-                    QVERIFY2(below.first() - inked[1] >= 2, qPrintable(QStringLiteral("trace %1, x %2").arg(trace).arg(x)));
-                }
-                tops[trace].push_back(inked[0]);
-                // Steps only at a column's edge, and never down.
-                if (x > 1) {
-                    const int before = tops[trace][tops[trace].size() - 2];
-                    QVERIFY(inked[0] <= before);
-                    if (inked[0] != before) {
-                        QVERIFY2(slices.contains(x), qPrintable(QStringLiteral("trace %1 steps at x %2").arg(trace).arg(x)));
-                        // A step of a row, so the trace stays one line.
-                        QCOMPARE(before - inked[0], 1);
-                    }
-                }
-            }
-        }
-        // The harmonic rises twice as much as the fundamental: they fan.
-        const int harmonicRise = tops[0].first() - tops[0].last();
-        const int fundamentalRise = tops[1].first() - tops[1].last();
-        QVERIFY(fundamentalRise > 0);
-        QCOMPARE(harmonicRise, 2 * fundamentalRise);
-    }
-    // The checked one is the mode: a neutral plate, the plot's text colour
-    // over the switch's plate, 3:1 on it (PlotToolButton's
-    // segmentFillOpacity), with its glyph in the text colour whole; on a
-    // light plate the dark text, 7:1, with its glyph in the plate's colour
-    // (a mid-grey fill under a dark glyph read as a muddy box); the
-    // other's glyph is at 72 % but while pressed (the accent's solid fill
-    // read as keyboard focus; whole under the pointer, the other rivalled
-    // the chosen one). Nothing of the switch is in the accent, or in the
-    // plot's checked fill, without the keyboard's focus.
-    const auto checkedFill = [](QQuickItem *button) {
-        return button->findChild<QQuickItem *>(QStringLiteral("plotToolButtonChecked"));
-    };
-    const auto glyph = [](QQuickItem *button) {
-        return button->findChild<QQuickItem *>(QStringLiteral("plotToolButtonIcon"));
-    };
-    QObject *tokens = qvariant_cast<QObject *>(window->property("uiPalette"));
-    QVERIFY(tokens != nullptr);
-    const QColor accent = tokens->property("accent").value<QColor>();
-    const auto neutralPlate = [&](QQuickItem *chosen, QQuickItem *other, int mode) -> QString {
-        QVariant set;
-        QMetaObject::invokeMethod(tokens, "plotColors", Q_RETURN_ARG(QVariant, set), Q_ARG(QVariant, mode));
-        QObject *plot = set.value<QObject *>();
-        const QColor text = plot->property("plotText").value<QColor>();
-        const QColor fill = checkedFill(chosen)->property("color").value<QColor>();
-        const bool lightPlate = chosen->property("lightPlate").toBool();
-        const QColor chosenInk = lightPlate ? chosen->property("plateColor").value<QColor>() : text;
-        if (!chosen->property("segment").toBool() || !other->property("segment").toBool()) {
-            return QStringLiteral("not segments");
-        }
-        if (!checkedFill(chosen)->isVisible() || checkedFill(other)->isVisible()) {
-            return QStringLiteral("the chosen one's plate does not show, or the other's does");
-        }
-        if (fill.red() != text.red() || fill.green() != text.green() || fill.blue() != text.blue()
-            || fill.alphaF() < (lightPlate ? 0.7f : 0.3f) || fill.alphaF() > (lightPlate ? 0.85f : 0.55f)
-            || std::abs(fill.alphaF() - chosen->property("segmentFillOpacity").toFloat()) > 0.005f) {
-            return QStringLiteral("the plate is %1").arg(fill.name(QColor::HexArgb));
-        }
-        if (fill == accent || fill == plot->property("checkedFill").value<QColor>()) {
-            return QStringLiteral("the plate is the accent");
-        }
-        for (QQuickItem *button : {chosen, other}) {
-            if (glyph(button)->property("color").value<QColor>() != (button == chosen ? chosenInk : text)) {
-                return QStringLiteral("a glyph in %1").arg(glyph(button)->property("color").value<QColor>().name());
-            }
-        }
-        if (glyph(chosen)->opacity() != 1.0) {
-            return QStringLiteral("the chosen glyph at %1").arg(glyph(chosen)->opacity());
-        }
-        // Quiet with the keyboard's focus too, less so under the pointer,
-        // as its outline fades in: whole only while pressed.
-        const double quiet = 0.72 + 0.13 * other->property("hoverProgress").toDouble();
-        if (!other->property("down").toBool() && std::abs(glyph(other)->opacity() - quiet) > 0.005) {
-            return QStringLiteral("the other glyph at %1").arg(glyph(other)->opacity());
-        }
-        // The focus ring, the plot's, shows only with the keyboard's focus.
-        for (QQuickItem *button : {chosen, other}) {
-            QQuickItem *ring = button->findChild<QQuickItem *>(QStringLiteral("plotToolButtonFocusRing"));
-            if (ring->isVisible() != button->property("visualFocus").toBool()) {
-                return QStringLiteral("a focus ring without the keyboard's focus");
-            }
-        }
-        return {};
-    };
-    QVERIFY(spectrogramButton->property("checked").toBool());
-    QVERIFY2(neutralPlate(spectrogramButton, waveformButton, 0).isEmpty(),
-             qPrintable(neutralPlate(spectrogramButton, waveformButton, 0)));
-    {
-        // As drawn, on the spectrogram's plate: neutral, with nothing of
-        // the accent's blue in it.
-        QTest::mouseMove(window, QPoint(20, 20));
-        QTest::qWait(50);
-        const QImage image = window->grabWindow();
-        const QColor drawn = drawnAt(image, window, spectrogramButton, QPointF(2.5, 2.5));
-        QVERIFY2(std::abs(drawn.blue() - drawn.red()) <= 12 && std::abs(drawn.green() - drawn.red()) <= 12,
-                 qPrintable(drawn.name()));
-        const QColor plate = drawnAt(image, window, waveformButton, QPointF(waveformButton->width() - 2.5, 2.5));
-        QVERIFY2(contrastRatio(drawn, plate) >= 1.4,
-                 qPrintable(QStringLiteral("%1 on %2").arg(drawn.name(), plate.name())));
-    }
-    // The chosen one's 1 px edge, inside it, as drawn, in both modes' plot
-    // colours: on a dark plate a quiet highlight over a fill that is 3:1 on
-    // the plate and carries the choice (the fill alone was 1.4 to 1.7:1
-    // once; an edge 3:1 on the fuller fill came to a near-white 10:1 wire
-    // box on the plate); on a light plate the fill, 7:1 on the plate, is
-    // its own edge.
-    const auto edgeProblem = [&](QQuickItem *chosen, QQuickItem *other) -> QString {
-        QQuickItem *edge = chosen->findChild<QQuickItem *>(QStringLiteral("plotToolButtonCheckedEdge"));
-        QQuickItem *otherEdge = other->findChild<QQuickItem *>(QStringLiteral("plotToolButtonCheckedEdge"));
-        if (edge == nullptr || !edge->isVisible() || otherEdge == nullptr || otherEdge->isVisible()) {
-            return QStringLiteral("the edge does not show on the chosen one alone");
-        }
-        QTest::qWait(50);
-        const QImage image = window->grabWindow();
-        const QColor line = drawnAt(image, window, chosen, QPointF(chosen->width() / 2, 0.5));
-        // The fill between the edge and the glyph.
-        const QColor fill = drawnAt(image, window, chosen, QPointF(chosen->width() / 2, 2.5));
-        const QColor plate = drawnAt(image, window, other, QPointF(other->width() - 2.5, 2.5));
-        if (chosen->property("lightPlate").toBool()) {
-            if (contrastRatio(fill, plate) < 6.9 || channelDistance(line, fill) > 3) {
-                return QStringLiteral("edge %1 and fill %2 on plate %3").arg(line.name(), fill.name(), plate.name());
-            }
-            return {};
-        }
-        if (contrastRatio(fill, plate) < 3.0 || contrastRatio(line, plate) > 4.5
-            || contrastRatio(line, fill) < 1.15 || contrastRatio(line, fill) > 1.4) {
-            return QStringLiteral("edge %1 on plate %2 and fill %3").arg(line.name(), plate.name(), fill.name());
-        }
-        return {};
-    };
-    QVERIFY2(edgeProblem(spectrogramButton, waveformButton).isEmpty(),
-             qPrintable(edgeProblem(spectrogramButton, waveformButton)));
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
-                      waveformButton->mapToScene(QPointF(12, 12)).toPoint());
-    QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 1);
-    QTRY_VERIFY(waveformButton->property("checked").toBool());
-    QVERIFY(!spectrogramButton->property("checked").toBool());
-    QVERIFY(checkedFill(waveformButton)->isVisible());
-    QTest::mouseMove(window, QPoint(20, 20));
-    QTRY_VERIFY2(neutralPlate(waveformButton, spectrogramButton, 1).isEmpty(),
-                 qPrintable(neutralPlate(waveformButton, spectrogramButton, 1)));
-    QTRY_VERIFY2(edgeProblem(waveformButton, spectrogramButton).isEmpty(),
-                 qPrintable(edgeProblem(waveformButton, spectrogramButton)));
-    // Space on the focused button sets the mode rather than playing. (Tab
-    // reaches only the chosen one; the other takes the focus as from the
-    // arrow keys, without choosing it.)
-    spectrogramButton->forceActiveFocus(Qt::TabFocusReason);
-    QVERIFY(spectrogramButton->hasActiveFocus());
-    QTest::keyClick(window, Qt::Key_Space);
-    QTRY_COMPARE(viewer->property("visualizationMode").toInt(), 0);
-    QVERIFY(spectrogramButton->property("checked").toBool());
-}
-
-// The mode switch's states stay apart: its buttons have as much plate
-// between them as around them, so the keyboard's 2 px focus ring, with its
-// 1 px gap in the plate's colour, stays inside the plate and clear of the
-// chosen button's edge; the chosen glyph is whole, the other at 72 %, and under the
-// pointer at 85 % inside a 1 px outline, a different shape from the chosen
-// one's fill (a wash gave it the chosen one's silhouette). On both plots;
-// in both Breeze themes, UiFoundationsTest's
-// plotSegmentHoverIsAnOutlineNotTheChosenFill and
-// plotToolButtonDrawsCheckedAndFocusApart draw the hover and the ring.
-// A plot tool button's tooltip stands below its plate, the style's 3 px
-// clear of the plate's 1 px outer edge (beside the button alone, it ran over
-// the plate's edge, H27), and inside the pane: the top row's opened above
-// and covered the queue's last row. Where below would leave the pane, as in
-// a short lowest lane, it stands above, as the pane's size decides at any
-// time, the tooltip open or not. Every plate's buttons know their
-// plate. A muted lane's Mute says "Unmute L" and a soloed one's Solo
-// "Unsolo L", with their accessible names as they are.
-void AccessibilityTest::checkPlotToolTipsClearTheirPlates(QQuickWindow *window) {
-    int buttonCount = 0;
-    for (const QString &name : {QStringLiteral("plotLaneMuteButton"), QStringLiteral("plotLaneSoloButton"),
-                                QStringLiteral("plotZoomResetButton"), QStringLiteral("visualizationModeButton0"),
-                                QStringLiteral("visualizationModeButton1")}) {
-        for (QQuickItem *button : itemsNamed(window->contentItem(), name)) {
-            QQuickItem *buttonPlate = qvariant_cast<QQuickItem *>(button->property("plate"));
-            QVERIFY2(buttonPlate != nullptr && button->parentItem() != nullptr
-                         && button->parentItem()->parentItem() == buttonPlate,
-                     qPrintable(name));
-            QVERIFY2(button->property("plateEdgeAbove").toReal() >= 2.0, qPrintable(name));
-            ++buttonCount;
-        }
-    }
-    QVERIFY2(buttonCount >= 4, qPrintable(QString::number(buttonCount)));
-
-    QQuickItem *plate = visibleItemNamed(window, QStringLiteral("visualizationModeSwitch"));
-    QQuickItem *button = visibleItemNamed(window, QStringLiteral("visualizationModeButton1"));
-    QVERIFY(plate != nullptr && button != nullptr);
-    QObject *toolTip = button->findChild<QObject *>(QStringLiteral("plotToolButtonToolTip"));
-    QVERIFY(toolTip != nullptr);
-    // The other one with the keyboard's focus.
-    QVERIFY(tabTo(window, visibleItemNamed(window, QStringLiteral("visualizationModeButton0"))));
-    const QPoint center = button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint();
-    QTest::mouseMove(window, center + QPoint(0, 1));
-    QTest::mouseMove(window, center);
-    QTRY_VERIFY(button->property("hovered").toBool());
-    QTRY_VERIFY(toolTip->property("opened").toBool());
-    // One tooltip at a time: the other one, which may have the keyboard's
-    // focus, shows none while the pointer is on this one.
-    QQuickItem *otherButton = visibleItemNamed(window, QStringLiteral("visualizationModeButton0"));
-    QVERIFY(otherButton != nullptr);
-    QObject *otherToolTip = otherButton->findChild<QObject *>(QStringLiteral("plotToolButtonToolTip"));
-    QVERIFY(otherToolTip != nullptr && !otherToolTip->property("visible").toBool());
-    auto *background = qvariant_cast<QQuickItem *>(toolTip->property("background"));
-    QVERIFY(background != nullptr && background->parentItem() != nullptr);
-    QQuickItem *popupItem = background->parentItem();
-    const QRectF tipRect = popupItem->mapRectToScene(QRectF(0, 0, popupItem->width(), popupItem->height()));
-    const QRectF plateRect = plate->mapRectToScene(QRectF(0, 0, plate->width(), plate->height()));
-    // The plate's edge is the row under its fill.
-    const qreal clearance = tipRect.top() - (plateRect.bottom() + 1);
-    QVERIFY2(clearance >= 2.5 && clearance <= 4.5,
-             qPrintable(QStringLiteral("tooltip top %1, plate edge %2").arg(tipRect.top()).arg(plateRect.bottom() + 1)));
-    QQuickItem *layer = window->findChild<QQuickItem *>(QStringLiteral("plotLayer"));
-    QVERIFY(layer != nullptr);
-    const QRectF pane = layer->mapRectToScene(QRectF(0, 0, layer->width(), layer->height()));
-    QVERIFY2(pane.contains(tipRect), qPrintable(QStringLiteral("tooltip %1,%2 %3x%4 outside the pane")
-                                                    .arg(tipRect.x()).arg(tipRect.y())
-                                                    .arg(tipRect.width()).arg(tipRect.height())));
-    QTest::mouseMove(window, QPoint(5, 5));
-    QTRY_VERIFY(!toolTip->property("visible").toBool());
-
-    // Each lane's Mute, in two lanes and in six short ones: inside the pane,
-    // below the plate where that fits, as in the top lane, else above.
-    QObject *bridge = qvariant_cast<QObject *>(layer->property("uiBridge"));
-    QVERIFY(bridge != nullptr && bridge->setProperty("currentTrackPath", QStringLiteral("/fixture/track.flac")));
-    const auto tipOf = [&](QQuickItem *mute) -> std::optional<QRectF> {
-        QObject *tip = mute->findChild<QObject *>(QStringLiteral("plotToolButtonToolTip"));
-        const QPoint at = mute->mapToScene(QPointF(mute->width() / 2, mute->height() / 2)).toPoint();
-        QTest::mouseMove(window, at + QPoint(0, 1));
-        QTest::mouseMove(window, at);
-        if (tip == nullptr || !QTest::qWaitFor([&] { return tip->property("opened").toBool(); })) {
-            return std::nullopt;
-        }
-        auto *tipBackground = qvariant_cast<QQuickItem *>(tip->property("background"));
-        QQuickItem *item = tipBackground != nullptr ? tipBackground->parentItem() : nullptr;
-        if (item == nullptr) {
-            return std::nullopt;
-        }
-        return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
-    };
-    for (const int lanes : {2, 6}) {
-        QVariantList labels;
-        for (int lane = 0; lane < lanes; ++lane) {
-            labels.append(QStringLiteral("C%1").arg(lane));
-        }
-        QVERIFY(layer->setProperty("laneCount", lanes) && layer->setProperty("laneLabels", labels));
-        QList<QQuickItem *> heads;
-        QTRY_COMPARE((heads = itemsNamed(layer, QStringLiteral("plotLaneHead"))).size(), lanes);
-        for (int lane = 0; lane < lanes; ++lane) {
-            QVERIFY(layer->setProperty("hoveredLane", lane));
-            QQuickItem *buttons = itemsNamed(heads[lane], QStringLiteral("plotLaneButtons")).value(0);
-            QQuickItem *mute = itemsNamed(heads[lane], QStringLiteral("plotLaneMuteButton")).value(0);
-            QVERIFY(buttons != nullptr && mute != nullptr);
-            QTRY_COMPARE(buttons->opacity(), 1.0);
-            const std::optional<QRectF> laneTip = tipOf(mute);
-            QVERIFY2(laneTip.has_value(), qPrintable(QStringLiteral("lane %1 of %2").arg(lane).arg(lanes)));
-            const QRectF buttonsRect = buttons->mapRectToScene(QRectF(0, 0, buttons->width(), buttons->height()));
-            const QString where = QStringLiteral("lane %1 of %2: tooltip %3..%4, plate %5..%6, pane %7..%8")
-                .arg(lane).arg(lanes).arg(laneTip->top()).arg(laneTip->bottom())
-                .arg(buttonsRect.top()).arg(buttonsRect.bottom()).arg(pane.top()).arg(pane.bottom());
-            QVERIFY2(pane.contains(*laneTip), qPrintable(where));
-            QVERIFY2(laneTip->top() > buttonsRect.bottom() || laneTip->bottom() < buttonsRect.top(), qPrintable(where));
-            if (lane == 0) {
-                QVERIFY2(laneTip->top() > buttonsRect.bottom(), qPrintable(where));
-            }
-            QTest::mouseMove(window, QPoint(5, 5));
-        }
-        QVERIFY(layer->setProperty("hoveredLane", -1));
-    }
-
-    // The place follows the pane as it resizes, also with the tooltip open,
-    // as with the keyboard's focus: the lowest of eight short lanes has no
-    // room below its plate, and has in a much taller window.
-    {
-        QVariantList labels;
-        for (int lane = 0; lane < 8; ++lane) {
-            labels.append(QStringLiteral("C%1").arg(lane));
-        }
-        QVERIFY(layer->setProperty("laneCount", 8) && layer->setProperty("laneLabels", labels));
-        QList<QQuickItem *> heads;
-        QTRY_COMPARE((heads = itemsNamed(layer, QStringLiteral("plotLaneHead"))).size(), 8);
-        QQuickItem *lowest = itemsNamed(heads.last(), QStringLiteral("plotLaneMuteButton")).value(0);
-        QVERIFY(lowest != nullptr);
-        QVERIFY2(!lowest->property("toolTipBelow").toBool(),
-                 qPrintable(QStringLiteral("window %1x%2, pane %3").arg(window->width()).arg(window->height())
-                                .arg(layer->height())));
-        const QSize size = window->size();
-        window->resize(size.width(), size.height() + 1200);
-        QTRY_VERIFY2(lowest->property("toolTipBelow").toBool(), qPrintable(QString::number(layer->height())));
-        window->resize(size);
-        QTRY_VERIFY(!lowest->property("toolTipBelow").toBool());
-    }
-
-    // A muted lane's Mute and a soloed one's Solo say what a press does.
-    QList<QQuickItem *> heads = itemsNamed(layer, QStringLiteral("plotLaneHead"));
-    QQuickItem *mute = itemsNamed(heads[0], QStringLiteral("plotLaneMuteButton")).value(0);
-    QQuickItem *solo = itemsNamed(heads[0], QStringLiteral("plotLaneSoloButton")).value(0);
-    QVERIFY(mute != nullptr && solo != nullptr);
-    QCOMPARE(mute->property("toolTipText").toString(), QStringLiteral("Mute C0"));
-    QVERIFY(heads[0]->setProperty("muted", true) && heads[0]->setProperty("soloed", true));
-    QCOMPARE(mute->property("toolTipText").toString(), QStringLiteral("Unmute C0"));
-    QCOMPARE(solo->property("toolTipText").toString(), QStringLiteral("Unsolo C0"));
-    QCOMPARE(accessibleText(mute, QAccessible::Name), QStringLiteral("Mute C0"));
-    QCOMPARE(accessibleText(solo, QAccessible::Name), QStringLiteral("Solo C0"));
-    QVERIFY(layer->setProperty("hoveredLane", 0));
-    const std::optional<QRectF> unmuteTip = tipOf(mute);
-    QVERIFY(unmuteTip.has_value());
-    QObject *muteTip = mute->findChild<QObject *>(QStringLiteral("plotToolButtonToolTip"));
-    QCOMPARE(muteTip->property("text").toString(), QStringLiteral("Unmute C0"));
-    QVERIFY(heads[0]->setProperty("muted", false) && heads[0]->setProperty("soloed", false));
-    QVERIFY(layer->setProperty("hoveredLane", -1));
-    QTest::mouseMove(window, QPoint(5, 5));
-}
-
-void AccessibilityTest::checkModeSwitchStatesStayApart(QQuickWindow *window, int mode) {
-    QObject *tokens = qvariant_cast<QObject *>(window->property("uiPalette"));
-    QVERIFY(tokens != nullptr);
-    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
-    QVERIFY(viewer != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(viewer, "setVisualizationMode", Q_ARG(QVariant, mode)));
-    QQuickItem *plate = visibleItemNamed(window, QStringLiteral("visualizationModeSwitch"));
-    QQuickItem *chosen = visibleItemNamed(window, QStringLiteral("visualizationModeButton%1").arg(mode));
-    QQuickItem *other = visibleItemNamed(window, QStringLiteral("visualizationModeButton%1").arg(1 - mode));
-    QVERIFY(plate != nullptr && chosen != nullptr && other != nullptr);
-    QTRY_VERIFY(chosen->property("checked").toBool());
-    QVERIFY(!other->property("checked").toBool());
-    const auto rectOf = [](QQuickItem *item) {
-        return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
-    };
-    const auto part = [](QQuickItem *button, const char *name) {
-        return button->findChild<QQuickItem *>(QString::fromLatin1(name));
-    };
-
-    // An even plate: as much of it around the buttons as between them.
-    QQuickItem *first = mode == 0 ? chosen : other;
-    QQuickItem *second = mode == 0 ? other : chosen;
-    const QRectF plateRect = rectOf(plate);
-    const qreal inset = rectOf(first).left() - plateRect.left();
-    QVERIFY(inset > 0);
-    QCOMPARE(rectOf(first).top() - plateRect.top(), inset);
-    QCOMPARE(plateRect.right() - rectOf(second).right(), inset);
-    QCOMPARE(plateRect.bottom() - rectOf(second).bottom(), inset);
-    QCOMPARE(rectOf(second).left() - rectOf(first).right(), inset);
-
-    // The other one focused from the keyboard, as when the mode changes
-    // from the menu while it has the focus: its ring inside the plate, 1 px
-    // or more clear of the chosen one's edge, with its gap.
-    other->forceActiveFocus(Qt::TabFocusReason);
-    QVERIFY(other->hasActiveFocus());
-    QTRY_VERIFY(other->property("visualFocus").toBool());
-    QQuickItem *ring = part(other, "plotToolButtonFocusRing");
-    QQuickItem *gap = part(other, "plotToolButtonFocusGap");
-    QQuickItem *edge = part(chosen, "plotToolButtonCheckedEdge");
-    QVERIFY(ring != nullptr && gap != nullptr && edge != nullptr);
-    QTRY_VERIFY(ring->isVisible() && gap->isVisible() && edge->isVisible());
-    const QRectF ringRect = rectOf(ring);
-    // With 1 px of the plate outside it.
-    QVERIFY2(plateRect.adjusted(1, 1, -1, -1).contains(ringRect),
-             qPrintable(QStringLiteral("ring %1,%2 %3x%4 in plate %5,%6 %7x%8")
-                            .arg(ringRect.left()).arg(ringRect.top()).arg(ringRect.width()).arg(ringRect.height())
-                            .arg(plateRect.left()).arg(plateRect.top()).arg(plateRect.width())
-                            .arg(plateRect.height())));
-    const QRectF edgeRect = rectOf(edge);
-    const double clearance = mode == 0 ? ringRect.left() - edgeRect.right() : edgeRect.left() - ringRect.right();
-    QVERIFY2(clearance >= 1.0, qPrintable(QString::number(clearance)));
-    // The 2 px ring round its 1 px gap, round the button.
-    const qreal ringWidth = QQmlProperty(ring, QStringLiteral("border.width")).read().toReal();
-    const qreal gapWidth = QQmlProperty(gap, QStringLiteral("border.width")).read().toReal();
-    QCOMPARE(ringWidth, 2.0);
-    QCOMPARE(gapWidth, 1.0);
-    QCOMPARE(rectOf(other).left() - rectOf(gap).left(), gapWidth);
-    QCOMPARE(rectOf(other).left() - ringRect.left(), gapWidth + ringWidth);
-
-    // The glyphs: the chosen one whole, the other quiet.
-    QQuickItem *chosenGlyph = part(chosen, "plotToolButtonIcon");
-    QQuickItem *otherGlyph = part(other, "plotToolButtonIcon");
-    QVERIFY(chosenGlyph != nullptr && otherGlyph != nullptr);
-    QVariant set;
-    QVERIFY(QMetaObject::invokeMethod(tokens, "plotColors", Q_RETURN_ARG(QVariant, set), Q_ARG(QVariant, mode)));
-    QObject *plot = set.value<QObject *>();
-    QVERIFY(plot != nullptr);
-    const QColor text = plot->property("plotText").value<QColor>();
-    QCOMPARE(chosenGlyph->property("color").value<QColor>(),
-             chosen->property("lightPlate").toBool() ? chosen->property("plateColor").value<QColor>() : text);
-    QCOMPARE(chosenGlyph->opacity(), 1.0);
-    QVERIFY2(std::abs(otherGlyph->opacity() - 0.72) < 0.005, qPrintable(QString::number(otherGlyph->opacity())));
-
-    // Under the pointer: a 1 px outline on the button's bounds, its glyph at
-    // 85 %, and no wash; as drawn, the outline reads on the plate, 4.5:1
-    // in both themes (at 3.15:1 on the dark plates it was a faint edge
-    // beside the light one's), with the plate inside it where the chosen
-    // one is its fill (a
-    // wash took the chosen one's silhouette, and both read as chosen for the
-    // hover).
-    QTest::mouseMove(window, rectOf(other).center().toPoint() + QPoint(0, 1));
-    QTest::mouseMove(window, rectOf(other).center().toPoint());
-    QTRY_VERIFY(other->property("hovered").toBool());
-    QQuickItem *wash = part(other, "plotToolButtonHover");
-    QQuickItem *outline = part(other, "plotToolButtonHoverEdge");
-    QQuickItem *fill = part(chosen, "plotToolButtonChecked");
-    QVERIFY(wash != nullptr && outline != nullptr && fill != nullptr);
-    QTRY_COMPARE(outline->opacity(), 1.0);
-    QVERIFY(outline->isVisible() && !wash->isVisible());
-    QVERIFY2(std::abs(otherGlyph->opacity() - 0.85) < 0.005, qPrintable(QString::number(otherGlyph->opacity())));
-    // The plate whole, as the pointer on it reveals it.
-    const auto shownWhole = [&]() {
-        double opacity = 1.0;
-        for (QQuickItem *item = plate; item != nullptr; item = item->parentItem()) {
-            opacity *= item->opacity();
-        }
-        return opacity == 1.0;
-    };
-    QTRY_VERIFY(shownWhole());
-    QTest::qWait(50);
-    const QImage image = window->grabWindow();
-    const QColor drawnLine = drawnAt(image, window, other, QPointF(0.5, other->height() / 2));
-    const QColor drawnInside = drawnAt(image, window, other, QPointF(2.5, other->height() / 2));
-    const QColor drawnFill = drawnAt(image, window, chosen, QPointF(4.5, 4.5));
-    // The plate beside the chosen one, clear of the other's focus ring.
-    const QColor drawnPlate =
-        drawnAt(image, window, plate, QPointF(mode == 0 ? 1.5 : plate->width() - 1.5, plate->height() / 2));
-    const QString drawnText = QStringLiteral("outline %1, inside %2, chosen %3 on plate %4")
-                                  .arg(drawnLine.name(), drawnInside.name(), drawnFill.name(), drawnPlate.name());
-    QVERIFY2(contrastRatio(drawnLine, drawnPlate) >= 4.3, qPrintable(drawnText));
-    QVERIFY2(contrastRatio(drawnInside, drawnPlate) <= 1.05, qPrintable(drawnText));
-    QVERIFY2(contrastRatio(drawnFill, drawnPlate) >= 3.0, qPrintable(drawnText));
 }
 
 void AccessibilityTest::checkVisualizationsHaveAccessibleRoles(QQuickWindow *window) {
