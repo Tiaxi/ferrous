@@ -8606,8 +8606,12 @@ mod tests {
             assert_ne!(mask & SECTION_ERROR, 0);
         }
 
-        assert!(ffi_send_binary(handle, &encode_command(33, &[])));
-        let _ = ffi_wait_for_mask(handle, SECTION_STOPPED, Duration::from_secs(3));
+        // The bridge still shuts down cleanly after the rejected commands.
+        assert!(ffi_send_binary(handle, &encode_command(34, &[])));
+        assert!(
+            ffi_wait_for_mask(handle, SECTION_STOPPED, Duration::from_secs(3)).is_some(),
+            "no stopped event after the shutdown command"
+        );
         // SAFETY: `handle` came from `ferrous_ffi_bridge_create` and is not used again.
         unsafe { ferrous_ffi_bridge_destroy(handle) };
     }

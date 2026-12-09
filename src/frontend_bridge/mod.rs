@@ -1214,8 +1214,13 @@ pub(crate) struct BridgeParts {
     pub(crate) thread: BridgeThread,
 }
 
+/// Run on each path before the metadata worker reads it.
+#[cfg(test)]
+type MetadataReadHook = Box<dyn Fn(&Path) + Send>;
+
 struct BridgeRuntimeOptions {
-    metadata_delay: Duration,
+    #[cfg(test)]
+    metadata_read_hook: Option<MetadataReadHook>,
     persisted_state_enabled: bool,
     /// A Last.fm service to use instead of starting one.
     #[cfg(test)]
@@ -1232,10 +1237,19 @@ struct BridgeRuntimeOptions {
     library_watching: bool,
 }
 
+// Only the test build's fields all start at their type's default.
+#[cfg_attr(
+    test,
+    expect(
+        clippy::derivable_impls,
+        reason = "the non-test build persists its state by default"
+    )
+)]
 impl Default for BridgeRuntimeOptions {
     fn default() -> Self {
         Self {
-            metadata_delay: Duration::ZERO,
+            #[cfg(test)]
+            metadata_read_hook: None,
             persisted_state_enabled: cfg!(not(test)),
             settings: None,
             #[cfg(test)]
@@ -1248,6 +1262,41 @@ impl Default for BridgeRuntimeOptions {
     }
 }
 
+/// The metadata service, which runs the test's read hook, if it has one,
+/// before each read.
+#[cfg(test)]
+fn spawn_metadata_service(
+    options: &mut BridgeRuntimeOptions,
+) -> (MetadataService, Receiver<MetadataEvent>) {
+    match options.metadata_read_hook.take() {
+        Some(hook) => MetadataService::with_read_hook(hook),
+        None => MetadataService::new(),
+    }
+}
+
+#[cfg(not(test))]
+fn spawn_metadata_service(
+    _: &mut BridgeRuntimeOptions,
+) -> (MetadataService, Receiver<MetadataEvent>) {
+    MetadataService::new()
+}
+
+/// The library service, on the test's own database if it has one.
+#[cfg(test)]
+fn spawn_library_service(
+    options: &mut BridgeRuntimeOptions,
+) -> (LibraryService, Receiver<LibraryEvent>) {
+    match options.library_db.take() {
+        Some(path) => LibraryService::at_database(path),
+        None => LibraryService::new(),
+    }
+}
+
+#[cfg(not(test))]
+fn spawn_library_service(_: &mut BridgeRuntimeOptions) -> (LibraryService, Receiver<LibraryEvent>) {
+    LibraryService::new()
+}
+
 impl FrontendBridgeHandle {
     /// Start the bridge thread.
     ///
@@ -1256,14 +1305,6 @@ impl FrontendBridgeHandle {
     /// Returns a message if the thread cannot be started.
     pub fn spawn() -> Result<Self, String> {
         Self::spawn_with_options(BridgeRuntimeOptions::default())
-    }
-
-    #[cfg(all(test, not(feature = "gst")))]
-    fn spawn_with_metadata_delay(metadata_delay: Duration) -> Result<Self, String> {
-        Self::spawn_with_options(BridgeRuntimeOptions {
-            metadata_delay,
-            ..BridgeRuntimeOptions::default()
-        })
     }
 
     fn spawn_with_options(options: BridgeRuntimeOptions) -> Result<Self, String> {
@@ -1637,14 +1678,8 @@ impl BridgeLoopRuntime {
     ) -> Self {
         let (analysis, analysis_rx) = AnalysisEngine::new_with_spectrogram_output(spectral_tx);
         let (playback, playback_rx) = PlaybackEngine::new(analysis.sender());
-        let (metadata, metadata_rx) = MetadataService::new_with_delay(options.metadata_delay);
-        #[cfg(test)]
-        let (library, library_rx) = match options.library_db.take() {
-            Some(path) => LibraryService::at_database(path),
-            None => LibraryService::new(),
-        };
-        #[cfg(not(test))]
-        let (library, library_rx) = LibraryService::new();
+        let (metadata, metadata_rx) = spawn_metadata_service(&mut options);
+        let (library, library_rx) = spawn_library_service(&mut options);
         let search = spawn_search_worker();
         let (apply_album_art_tx, apply_album_art_event_rx) = spawn_apply_album_art_worker();
 
@@ -9926,6 +9961,27 @@ mod tests {
         assert!(runtime.next_wake_delay() > Duration::from_secs(60));
     }
 
+    /// The first snapshot that matches `predicate`. It asks the bridge for
+    /// snapshots until one does, since the heartbeat snapshots omit the
+    /// queue.
+    #[cfg(not(feature = "gst"))]
+    fn poll_for_snapshot(
+        bridge: &FrontendBridgeHandle,
+        what: &str,
+        predicate: impl Fn(&BridgeSnapshot) -> bool,
+    ) -> BridgeSnapshot {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            bridge.command(BridgeCommand::RequestSnapshot);
+            if let Some(snapshot) =
+                wait_for_snapshot_matching(bridge, Duration::from_millis(200), &predicate)
+            {
+                return snapshot;
+            }
+        }
+        panic!("no snapshot: {what}");
+    }
+
     #[cfg(not(feature = "gst"))]
     #[test]
     fn bridge_queue_play_seek_clamp_and_remove_integration() {
@@ -9941,50 +9997,20 @@ mod tests {
         bridge.command(BridgeCommand::Playback(BridgePlaybackCommand::Seek(
             Duration::from_secs(500),
         )));
-        let seeked = {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            let mut result = None;
-            let sc = second.clone();
-            while Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(60));
-                bridge.command(BridgeCommand::RequestSnapshot);
-                if let Some(snap) =
-                    wait_for_snapshot_matching(&bridge, Duration::from_millis(200), |s| {
-                        s.queue_len == 2
-                            && s.selected_queue_index == Some(1)
-                            && s.playback.current.as_ref() == Some(&sc)
-                    })
-                {
-                    result = Some(snap);
-                    break;
-                }
-            }
-            result.expect("snapshot after play-at")
-        };
+        let seeked = poll_for_snapshot(&bridge, "snapshot after play-at", |s| {
+            s.queue_len == 2
+                && s.selected_queue_index == Some(1)
+                && s.playback.current.as_ref() == Some(&second)
+        });
         assert_eq!(seeked.playback.current.as_ref(), Some(&second));
         assert_eq!(seeked.selected_queue_index, Some(1));
 
         bridge.command(BridgeCommand::Queue(BridgeQueueCommand::Remove(1)));
-        let removed = {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            let mut result = None;
-            let sc2 = second.clone();
-            while Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(60));
-                bridge.command(BridgeCommand::RequestSnapshot);
-                if let Some(snap) =
-                    wait_for_snapshot_matching(&bridge, Duration::from_millis(200), |s| {
-                        s.queue_len == 1
-                            && s.selected_queue_index == Some(0)
-                            && s.playback.current.as_ref() != Some(&sc2)
-                    })
-                {
-                    result = Some(snap);
-                    break;
-                }
-            }
-            result.expect("snapshot after removing selected track")
-        };
+        let removed = poll_for_snapshot(&bridge, "snapshot after removing selected track", |s| {
+            s.queue_len == 1
+                && s.selected_queue_index == Some(0)
+                && s.playback.current.as_ref() != Some(&second)
+        });
         assert_ne!(removed.playback.current.as_ref(), Some(&second));
         if let Some(current) = removed.playback.current.as_ref() {
             assert_eq!(current, &first);
@@ -10005,53 +10031,21 @@ mod tests {
             tracks: vec![first.clone(), second.clone()],
             autoplay: true,
         }));
-        let loaded = {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            let mut result = None;
-            let fc = first.clone();
-            while Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(60));
-                bridge.command(BridgeCommand::RequestSnapshot);
-                if let Some(snap) =
-                    wait_for_snapshot_matching(&bridge, Duration::from_millis(200), |s| {
-                        s.queue_len == 2
-                            && s.playback.current.as_ref() == Some(&fc)
-                            && s.playback.state == crate::playback::PlaybackState::Playing
-                    })
-                {
-                    result = Some(snap);
-                    break;
-                }
-            }
-            result.expect("loaded first track")
-        };
+        let loaded = poll_for_snapshot(&bridge, "loaded first track", |s| {
+            s.queue_len == 2
+                && s.playback.current.as_ref() == Some(&first)
+                && s.playback.state == crate::playback::PlaybackState::Playing
+        });
         assert_eq!(loaded.playback.current.as_ref(), Some(&first));
 
         bridge.command(BridgeCommand::Playback(BridgePlaybackCommand::Seek(
             Duration::from_secs(180),
         )));
-        // Poll with repeated RequestSnapshot so at least one snapshot
-        // includes the queue (heartbeat snapshots omit it).
-        let handed_off = {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            let mut result = None;
-            while Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(60));
-                bridge.command(BridgeCommand::RequestSnapshot);
-                let sc = second.clone();
-                if let Some(snap) =
-                    wait_for_snapshot_matching(&bridge, Duration::from_millis(200), move |s| {
-                        s.queue_len == 2
-                            && s.playback.current.as_ref() == Some(&sc)
-                            && s.playback.state == crate::playback::PlaybackState::Playing
-                    })
-                {
-                    result = Some(snap);
-                    break;
-                }
-            }
-            result.expect("handoff to second track")
-        };
+        let handed_off = poll_for_snapshot(&bridge, "handoff to second track", |s| {
+            s.queue_len == 2
+                && s.playback.current.as_ref() == Some(&second)
+                && s.playback.state == crate::playback::PlaybackState::Playing
+        });
         assert_eq!(handed_off.playback.current.as_ref(), Some(&second));
 
         bridge.command(BridgeCommand::Shutdown);
@@ -10066,18 +10060,6 @@ mod tests {
         let bridge = FrontendBridgeHandle::spawn().expect("spawn bridge");
         let first = p("/music/seek_range_a.flac");
         let second = p("/music/seek_range_b.flac");
-        let poll_for = |predicate: &dyn Fn(&BridgeSnapshot) -> bool| {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while Instant::now() < deadline {
-                bridge.command(BridgeCommand::RequestSnapshot);
-                if let Some(snapshot) =
-                    wait_for_snapshot_matching(&bridge, Duration::from_millis(200), predicate)
-                {
-                    return snapshot;
-                }
-            }
-            panic!("no matching snapshot");
-        };
         let decode_seek = |seconds: f64| {
             let mut command = 7_u16.to_le_bytes().to_vec();
             command.extend_from_slice(&8_u32.to_le_bytes());
@@ -10096,7 +10078,7 @@ mod tests {
             tracks: vec![first.clone(), second.clone()],
             autoplay: true,
         }));
-        poll_for(&playing(&first));
+        poll_for_snapshot(&bridge, "first track playing", playing(&first));
 
         for seconds in [
             -1.0,
@@ -10109,14 +10091,14 @@ mod tests {
             assert!(decode_seek(seconds).is_err(), "seek to {seconds} decoded");
         }
         // Nothing was sent, so the first track plays on from its start.
-        let unchanged = poll_for(&playing(&first));
+        let unchanged = poll_for_snapshot(&bridge, "first track still playing", playing(&first));
         assert!(unchanged.playback.position < Duration::from_secs(60));
 
         let Ok(Some(seek)) = decode_seek(18_446_744_073_709_549_568.0) else {
             panic!("the largest seek was not decoded");
         };
         bridge.command(seek);
-        let handed_off = poll_for(&playing(&second));
+        let handed_off = poll_for_snapshot(&bridge, "second track playing", playing(&second));
         assert_eq!(handed_off.playback.current_queue_index, Some(1));
 
         bridge.command(BridgeCommand::Shutdown);
@@ -10128,23 +10110,11 @@ mod tests {
         let _guard = test_guard();
         let bridge = FrontendBridgeHandle::spawn().expect("spawn bridge");
         let track = p("/tmp/ferrous_repeat_case.flac");
-        let poll_for = |predicate: &dyn Fn(&BridgeSnapshot) -> bool| {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while Instant::now() < deadline {
-                bridge.command(BridgeCommand::RequestSnapshot);
-                if let Some(snapshot) =
-                    wait_for_snapshot_matching(&bridge, Duration::from_millis(200), predicate)
-                {
-                    return snapshot;
-                }
-            }
-            panic!("no matching snapshot");
-        };
         bridge.command(BridgeCommand::Queue(BridgeQueueCommand::Replace {
             tracks: vec![track.clone(), track.clone()],
             autoplay: true,
         }));
-        let first = poll_for(&|s| {
+        let first = poll_for_snapshot(&bridge, "first play", |s| {
             s.queue_len == 2
                 && s.playback.current.as_ref() == Some(&track)
                 && s.playback.state == crate::playback::PlaybackState::Playing
@@ -10157,7 +10127,9 @@ mod tests {
         bridge.command(BridgeCommand::Playback(BridgePlaybackCommand::Seek(
             Duration::from_secs(180),
         )));
-        let replay = poll_for(&|s| s.playback.track_token > first.playback.track_token);
+        let replay = poll_for_snapshot(&bridge, "replay", |s| {
+            s.playback.track_token > first.playback.track_token
+        });
         assert_eq!(replay.playback.current_queue_index, Some(0));
         assert_eq!(replay.playback.current.as_ref(), Some(&track));
 
@@ -10167,7 +10139,9 @@ mod tests {
         bridge.command(BridgeCommand::Playback(BridgePlaybackCommand::Seek(
             Duration::from_secs(180),
         )));
-        let second_row = poll_for(&|s| s.playback.track_token > replay.playback.track_token);
+        let second_row = poll_for_snapshot(&bridge, "second row", |s| {
+            s.playback.track_token > replay.playback.track_token
+        });
         assert_eq!(second_row.playback.current_queue_index, Some(1));
         assert_eq!(second_row.playback.current.as_ref(), Some(&track));
 
@@ -10178,10 +10152,22 @@ mod tests {
     #[test]
     fn bridge_natural_handoff_keeps_old_metadata_until_new_metadata_arrives() {
         let _guard = test_guard();
-        let bridge = FrontendBridgeHandle::spawn_with_metadata_delay(Duration::from_secs(2))
-            .expect("spawn bridge");
         let first = p("/tmp/ferrous_metadata_case_a.flac");
         let second = p("/tmp/ferrous_metadata_case_b.flac");
+        // The second track's metadata is read only once the test has seen
+        // the handoff, so the handoff's snapshot has the old metadata.
+        let (release_second_read, second_read_released) = crossbeam_channel::bounded::<()>(0);
+        let gated = second.clone();
+        let bridge = FrontendBridgeHandle::spawn_with_options(BridgeRuntimeOptions {
+            metadata_read_hook: Some(Box::new(move |path: &Path| {
+                if path == gated {
+                    // Released when the test drops its end.
+                    let _ = second_read_released.recv();
+                }
+            })),
+            ..BridgeRuntimeOptions::default()
+        })
+        .expect("spawn bridge");
         // The metadata tells which track it is of by its source, since the
         // tracks have no tags to read.
         let first_source = first.to_string_lossy().into_owned();
@@ -10191,27 +10177,11 @@ mod tests {
             tracks: vec![first.clone(), second.clone()],
             autoplay: true,
         }));
-        let first_loaded = {
-            let deadline = Instant::now() + Duration::from_secs(8);
-            let mut result = None;
-            let fc = first.clone();
-            let ft = first_source.clone();
-            while Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(60));
-                bridge.command(BridgeCommand::RequestSnapshot);
-                if let Some(snap) =
-                    wait_for_snapshot_matching(&bridge, Duration::from_millis(200), |s| {
-                        s.queue_len == 2
-                            && s.playback.current.as_ref() == Some(&fc)
-                            && s.metadata.source_path.as_ref() == Some(&ft)
-                    })
-                {
-                    result = Some(snap);
-                    break;
-                }
-            }
-            result.expect("first track + metadata loaded")
-        };
+        let first_loaded = poll_for_snapshot(&bridge, "first track + metadata loaded", |s| {
+            s.queue_len == 2
+                && s.playback.current.as_ref() == Some(&first)
+                && s.metadata.source_path.as_ref() == Some(&first_source)
+        });
         assert_eq!(
             first_loaded.metadata.source_path,
             Some(first_source.clone())
@@ -10220,53 +10190,25 @@ mod tests {
         bridge.command(BridgeCommand::Playback(BridgePlaybackCommand::Seek(
             Duration::from_secs(180),
         )));
-        // Wait for the handoff with repeated RequestSnapshot to ensure at
-        // least one snapshot includes the queue.
-        let second_for_handoff = second.clone();
-        let first_source_str = first_source.clone();
-        let handoff_snapshot = {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            let mut result = None;
-            while Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(60));
-                bridge.command(BridgeCommand::RequestSnapshot);
-                if let Some(snap) =
-                    wait_for_snapshot_matching(&bridge, Duration::from_millis(100), |s| {
-                        s.queue_len == 2
-                            && s.playback.current.as_ref() == Some(&second_for_handoff)
-                            && s.metadata.source_path.as_ref() == Some(&first_source_str)
-                    })
-                {
-                    result = Some(snap);
-                    break;
-                }
-            }
-            result.expect("handoff snapshot keeps old metadata before new metadata arrives")
-        };
+        let handoff_snapshot = poll_for_snapshot(
+            &bridge,
+            "handoff snapshot keeps old metadata before new metadata arrives",
+            |s| {
+                s.queue_len == 2
+                    && s.playback.current.as_ref() == Some(&second)
+                    && s.metadata.source_path.as_ref() == Some(&first_source)
+            },
+        );
         assert_eq!(handoff_snapshot.playback.current.as_ref(), Some(&second));
         assert_eq!(handoff_snapshot.metadata.source_path, Some(first_source));
 
-        let second_source_str = second_source.clone();
-        let second_for_meta = second.clone();
-        let updated_metadata = {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            let mut result = None;
-            while Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(60));
-                bridge.command(BridgeCommand::RequestSnapshot);
-                if let Some(snap) =
-                    wait_for_snapshot_matching(&bridge, Duration::from_millis(100), |s| {
-                        s.queue_len == 2
-                            && s.playback.current.as_ref() == Some(&second_for_meta)
-                            && s.metadata.source_path.as_ref() == Some(&second_source_str)
-                    })
-                {
-                    result = Some(snap);
-                    break;
-                }
-            }
-            result.expect("metadata updated for handed-off track")
-        };
+        drop(release_second_read);
+        let updated_metadata =
+            poll_for_snapshot(&bridge, "metadata updated for handed-off track", |s| {
+                s.queue_len == 2
+                    && s.playback.current.as_ref() == Some(&second)
+                    && s.metadata.source_path.as_ref() == Some(&second_source)
+            });
         assert_eq!(updated_metadata.metadata.source_path, Some(second_source));
 
         bridge.command(BridgeCommand::Shutdown);
