@@ -1021,118 +1021,86 @@ mod tests {
         assert!((parsed.replay_gain.untagged_db + 15.0).abs() < f32::EPSILON);
     }
 
-    #[test]
-    fn scrobble_progress_indicator_defaults_on_and_roundtrips_both_values() {
-        let mut settings = BridgeSettings::default();
-        parse_settings_text(&mut settings, "volume=0.5\nlastfm_scrobbling_enabled=1\n");
-        assert!(
-            settings.integrations.lastfm_show_scrobble_progress,
-            "on in older settings files"
-        );
-        for show in [false, true] {
-            settings.integrations.lastfm_show_scrobble_progress = show;
-            let text = format_settings_text(&settings);
-            assert!(text.contains(&format!(
-                "lastfm_show_scrobble_progress={}\n",
-                i32::from(show)
-            )));
-            let mut parsed = BridgeSettings::default();
-            parse_settings_text(&mut parsed, &text);
-            assert_eq!(parsed.integrations.lastfm_show_scrobble_progress, show);
-        }
+    /// A switch of the settings: its key, a settings file from before it
+    /// was added, and the value it has in such a file and in a new install.
+    struct SwitchSetting {
+        key: &'static str,
+        older_file: &'static str,
+        default: bool,
+        get: fn(&BridgeSettings) -> bool,
+        set: fn(&mut BridgeSettings, bool),
     }
 
     #[test]
-    fn frequency_cap_defaults_off_and_roundtrips_both_values() {
-        let mut settings = BridgeSettings::default();
-        parse_settings_text(&mut settings, "volume=0.5\nfft_size=2048\n");
-        assert!(
-            !settings.display.spectrogram_frequency_cap,
-            "off in older settings files"
-        );
-        for enabled in [false, true] {
-            settings.display.spectrogram_frequency_cap = enabled;
-            let text = format_settings_text(&settings);
-            assert!(text.contains(&format!(
-                "spectrogram_frequency_cap={}\n",
-                i32::from(enabled)
-            )));
-            let mut parsed = BridgeSettings::default();
-            parse_settings_text(&mut parsed, &text);
-            assert_eq!(parsed.display.spectrogram_frequency_cap, enabled);
-        }
-    }
-
-    #[test]
-    fn stretch_short_tracks_defaults_on_and_roundtrips_both_values() {
-        assert!(BridgeSettings::default().display.stretch_short_tracks);
-        let mut settings = BridgeSettings::default();
-        parse_settings_text(&mut settings, "volume=0.5\nspectrogram_zoom_enabled=1\n");
-        assert!(
-            settings.display.stretch_short_tracks,
-            "on in older settings files"
-        );
-        for stretch in [false, true] {
-            settings.display.stretch_short_tracks = stretch;
-            let text = format_settings_text(&settings);
-            assert!(text.contains(&format!("stretch_short_tracks={}\n", i32::from(stretch))));
-            let mut parsed = BridgeSettings::default();
-            parse_settings_text(&mut parsed, &text);
-            assert_eq!(parsed.display.stretch_short_tracks, stretch);
-            assert!(
-                parsed.unknown_lines.is_empty(),
-                "{:?}",
-                parsed.unknown_lines
+    fn switches_default_in_older_settings_files_and_roundtrip_both_values() {
+        let switches = [
+            SwitchSetting {
+                key: "lastfm_show_scrobble_progress",
+                older_file: "volume=0.5\nlastfm_scrobbling_enabled=1\n",
+                default: true,
+                get: |settings| settings.integrations.lastfm_show_scrobble_progress,
+                set: |settings, on| settings.integrations.lastfm_show_scrobble_progress = on,
+            },
+            SwitchSetting {
+                key: "spectrogram_frequency_cap",
+                older_file: "volume=0.5\nfft_size=2048\n",
+                default: false,
+                get: |settings| settings.display.spectrogram_frequency_cap,
+                set: |settings, on| settings.display.spectrogram_frequency_cap = on,
+            },
+            SwitchSetting {
+                key: "stretch_short_tracks",
+                older_file: "volume=0.5\nspectrogram_zoom_enabled=1\n",
+                default: true,
+                get: |settings| settings.display.stretch_short_tracks,
+                set: |settings, on| settings.display.stretch_short_tracks = on,
+            },
+            // Off: the fullscreen viewers show their corner plate.
+            SwitchSetting {
+                key: "show_fullscreen_title_strip",
+                older_file: "volume=0.5\nviewer_fullscreen_mode=whole_screen\n",
+                default: false,
+                get: |settings| settings.display.show_fullscreen_title_strip,
+                set: |settings, on| settings.display.show_fullscreen_title_strip = on,
+            },
+            SwitchSetting {
+                key: "library_watch_enabled",
+                older_file: "volume=0.5\nlibrary_sort_mode=1\n",
+                default: true,
+                get: |settings| settings.library_watch_enabled,
+                set: |settings, on| settings.library_watch_enabled = on,
+            },
+        ];
+        for switch in switches {
+            let key = switch.key;
+            assert_eq!(
+                (switch.get)(&BridgeSettings::default()),
+                switch.default,
+                "{key} in a new install"
             );
-        }
-    }
-
-    #[test]
-    fn fullscreen_title_strip_defaults_off_and_roundtrips_both_values() {
-        // Off for a new install: the fullscreen viewers show their corner
-        // plate.
-        assert!(
-            !BridgeSettings::default()
-                .display
-                .show_fullscreen_title_strip
-        );
-        let mut settings = BridgeSettings::default();
-        parse_settings_text(
-            &mut settings,
-            "volume=0.5\nviewer_fullscreen_mode=whole_screen\n",
-        );
-        assert!(
-            !settings.display.show_fullscreen_title_strip,
-            "off in settings files that do not have it"
-        );
-        for show in [false, true] {
-            settings.display.show_fullscreen_title_strip = show;
-            let text = format_settings_text(&settings);
-            assert!(text.contains(&format!(
-                "show_fullscreen_title_strip={}\n",
-                i32::from(show)
-            )));
-            let mut parsed = BridgeSettings::default();
-            parse_settings_text(&mut parsed, &text);
-            assert_eq!(parsed.display.show_fullscreen_title_strip, show);
-            assert!(
-                parsed.unknown_lines.is_empty(),
-                "{:?}",
-                parsed.unknown_lines
+            let mut settings = BridgeSettings::default();
+            parse_settings_text(&mut settings, switch.older_file);
+            assert_eq!(
+                (switch.get)(&settings),
+                switch.default,
+                "{key} in an older settings file"
             );
-        }
-    }
-
-    #[test]
-    fn library_watching_defaults_on_and_roundtrips_both_values() {
-        let mut settings = BridgeSettings::default();
-        parse_settings_text(&mut settings, "volume=0.5\nlibrary_sort_mode=1\n");
-        assert!(settings.library_watch_enabled, "on in older settings files");
-        for enabled in [false, true] {
-            settings.library_watch_enabled = enabled;
-            let mut parsed = BridgeSettings::default();
-            parse_settings_text(&mut parsed, &format_settings_text(&settings));
-            assert_eq!(parsed.library_watch_enabled, enabled);
+            for on in [false, true] {
+                (switch.set)(&mut settings, on);
+                let text = format_settings_text(&settings);
+                assert!(
+                    text.contains(&format!("{key}={}\n", i32::from(on))),
+                    "{text}"
+                );
+                let mut parsed = BridgeSettings::default();
+                parse_settings_text(&mut parsed, &text);
+                assert_eq!((switch.get)(&parsed), on, "{key}");
+                assert!(
+                    parsed.unknown_lines.is_empty(),
+                    "{key}: {:?}",
+                    parsed.unknown_lines
+                );
+            }
         }
     }
 
@@ -1913,23 +1881,13 @@ mod tests {
     }
 
     #[test]
-    fn resolve_session_current_index_prefers_valid_index() {
+    fn resolve_session_current_index_prefers_a_valid_index_to_the_path() {
         let queue = vec![p("/a.flac"), p("/b.flac"), p("/c.flac")];
-        let idx = resolve_session_current_index(&queue, Some(2), Some(&p("/a.flac")));
-        assert_eq!(idx, Some(2));
-    }
-
-    #[test]
-    fn resolve_session_current_index_falls_back_to_path_when_index_missing() {
-        let queue = vec![p("/a.flac"), p("/b.flac"), p("/c.flac")];
-        let idx = resolve_session_current_index(&queue, None, Some(&p("/b.flac")));
-        assert_eq!(idx, Some(1));
-    }
-
-    #[test]
-    fn resolve_session_current_index_falls_back_to_path_when_index_invalid() {
-        let queue = vec![p("/a.flac"), p("/b.flac"), p("/c.flac")];
-        let idx = resolve_session_current_index(&queue, Some(9), Some(&p("/c.flac")));
-        assert_eq!(idx, Some(2));
+        let resolve =
+            |index, path: &str| resolve_session_current_index(&queue, index, Some(&p(path)));
+        assert_eq!(resolve(Some(2), "/a.flac"), Some(2));
+        // Without an index, or with one out of the queue, the path tells.
+        assert_eq!(resolve(None, "/b.flac"), Some(1));
+        assert_eq!(resolve(Some(9), "/c.flac"), Some(2));
     }
 }

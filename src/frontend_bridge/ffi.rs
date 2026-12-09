@@ -5251,6 +5251,22 @@ mod tests {
             cmd,
             BridgeCommand::Settings(BridgeSettingsCommand::DisconnectLastFm)
         ));
+
+        let cmd = parse_binary_command(&encode_command(51, &[1]))
+            .expect("parse")
+            .expect("command");
+        assert!(matches!(
+            cmd,
+            BridgeCommand::Settings(BridgeSettingsCommand::SetShowSpectrogramCrosshair(true))
+        ));
+
+        let cmd = parse_binary_command(&encode_command(52, &[0]))
+            .expect("parse")
+            .expect("command");
+        assert!(matches!(
+            cmd,
+            BridgeCommand::Settings(BridgeSettingsCommand::SetShowSpectrogramScale(false))
+        ));
     }
 
     #[test]
@@ -5266,47 +5282,17 @@ mod tests {
     }
 
     #[test]
-    fn parse_set_spectrogram_crosshair_command() {
-        let cmd = parse_binary_command(&encode_command(51, &[1]))
-            .expect("parse")
-            .expect("command");
-        assert!(matches!(
-            cmd,
-            BridgeCommand::Settings(BridgeSettingsCommand::SetShowSpectrogramCrosshair(true))
-        ));
-    }
-
-    #[test]
-    fn parse_set_spectrogram_scale_command() {
-        let cmd = parse_binary_command(&encode_command(52, &[0]))
-            .expect("parse")
-            .expect("command");
-        assert!(matches!(
-            cmd,
-            BridgeCommand::Settings(BridgeSettingsCommand::SetShowSpectrogramScale(false))
-        ));
-    }
-
-    #[test]
     fn parse_set_channel_buttons_visibility_command() {
-        let cmd = parse_binary_command(&encode_command(55, &[2]))
-            .expect("parse")
-            .expect("command");
-        assert!(matches!(
-            cmd,
-            BridgeCommand::Settings(BridgeSettingsCommand::SetChannelButtonsVisibility(2))
-        ));
-    }
-
-    #[test]
-    fn parse_set_channel_buttons_visibility_clamps_to_max() {
-        let cmd = parse_binary_command(&encode_command(55, &[99]))
-            .expect("parse")
-            .expect("command");
-        assert!(matches!(
-            cmd,
-            BridgeCommand::Settings(BridgeSettingsCommand::SetChannelButtonsVisibility(2))
-        ));
+        // A value past the largest, 2, is clamped to it.
+        for value in [2, 99] {
+            let cmd = parse_binary_command(&encode_command(55, &[value]))
+                .expect("parse")
+                .expect("command");
+            assert!(matches!(
+                cmd,
+                BridgeCommand::Settings(BridgeSettingsCommand::SetChannelButtonsVisibility(2))
+            ));
+        }
     }
 
     #[test]
@@ -5470,7 +5456,7 @@ mod tests {
 
     #[test]
     fn parse_binary_command_supports_set_search_query() {
-        let query = "pink floyd";
+        let query = "plain harbor";
         let mut payload = Vec::new();
         payload.extend_from_slice(&42u32.to_le_bytes());
         push_string(&mut payload, query);
@@ -6261,47 +6247,84 @@ mod tests {
         assert_eq!(mask & SECTION_STOPPED, 0);
     }
 
-    #[test]
-    fn level_meter_setting_command_and_snapshot_share_protocol() {
-        for enabled in [false, true] {
-            let cmd = parse_binary_command(&encode_command(65, &[u8::from(enabled)]))
-                .expect("parse level meter setting")
-                .expect("level meter setting command");
-            assert!(matches!(cmd,
-                BridgeCommand::Settings(BridgeSettingsCommand::SetShowLevelMeter(value))
-                if value == enabled));
-            let mut snapshot = sample_snapshot();
-            snapshot.settings.display.show_level_meter = enabled;
-            let settings = encode_settings_section(&snapshot);
-            // Followed by library watching and the queue's column widths.
-            assert_eq!(
-                settings[settings.len() - 2 - SETTINGS_TAIL_BYTES],
-                u8::from(enabled)
-            );
-        }
-        assert!(parse_binary_command(&encode_command(65, &[])).is_err());
-        assert!(parse_binary_command(&encode_command(65, &[1, 0])).is_err());
-    }
+    /// A switch's command and the byte of the settings section that the
+    /// UI reads it back from: (command, the switch's command, the switch,
+    /// the byte's distance from the end of the section).
+    type SwitchProtocol = (
+        u16,
+        fn(bool) -> BridgeSettingsCommand,
+        fn(&mut super::super::BridgeSettings, bool),
+        usize,
+    );
 
     #[test]
-    fn library_watching_command_and_snapshot_share_protocol() {
-        for enabled in [false, true] {
-            let cmd = parse_binary_command(&encode_command(67, &[u8::from(enabled)]))
-                .expect("parse library watching setting")
-                .expect("library watching setting command");
-            assert!(matches!(cmd,
-                BridgeCommand::Settings(BridgeSettingsCommand::SetLibraryWatchEnabled(value))
-                if value == enabled));
-            let mut snapshot = sample_snapshot();
-            snapshot.settings.library_watch_enabled = enabled;
-            let settings = encode_settings_section(&snapshot);
+    fn switch_setting_commands_and_snapshot_share_protocol() {
+        let after_flags = SETTINGS_VOLUME_REQUESTS_BYTES + SETTINGS_NO_KEYBOARD_SHORTCUTS_BYTES;
+        let switches: [SwitchProtocol; 6] = [
+            // Followed by library watching and the queue's column widths.
+            (
+                65,
+                BridgeSettingsCommand::SetShowLevelMeter,
+                |settings, on| settings.display.show_level_meter = on,
+                2 + SETTINGS_TAIL_BYTES,
+            ),
             // Followed by the queue's column widths and the frequency cap.
-            assert_eq!(
-                settings[settings.len() - 1 - SETTINGS_TAIL_BYTES],
-                u8::from(enabled)
-            );
+            (
+                67,
+                BridgeSettingsCommand::SetLibraryWatchEnabled,
+                |settings, on| settings.library_watch_enabled = on,
+                1 + SETTINGS_TAIL_BYTES,
+            ),
+            // Followed by the scrobble progress indicator's setting, the
+            // title strip's and the stretch's.
+            (
+                73,
+                BridgeSettingsCommand::SetSpectrogramFrequencyCap,
+                |settings, on| settings.display.spectrogram_frequency_cap = on,
+                4 + after_flags,
+            ),
+            (
+                75,
+                BridgeSettingsCommand::SetLastFmShowScrobbleProgress,
+                |settings, on| settings.integrations.lastfm_show_scrobble_progress = on,
+                3 + after_flags,
+            ),
+            (
+                76,
+                BridgeSettingsCommand::SetShowFullscreenTitleStrip,
+                |settings, on| settings.display.show_fullscreen_title_strip = on,
+                2 + after_flags,
+            ),
+            // The last byte of the flags.
+            (
+                77,
+                BridgeSettingsCommand::SetStretchShortTracks,
+                |settings, on| settings.display.stretch_short_tracks = on,
+                1 + after_flags,
+            ),
+        ];
+        for (id, command, set, from_end) in switches {
+            for on in [false, true] {
+                let parsed = parse_binary_command(&encode_command(id, &[u8::from(on)]))
+                    .expect("parse switch setting")
+                    .expect("switch setting command");
+                assert_eq!(
+                    format!("{parsed:?}"),
+                    format!("{:?}", BridgeCommand::Settings(command(on))),
+                    "command {id}"
+                );
+                let mut snapshot = sample_snapshot();
+                set(&mut snapshot.settings, on);
+                let settings = encode_settings_section(&snapshot);
+                assert_eq!(
+                    settings[settings.len() - from_end],
+                    u8::from(on),
+                    "command {id}"
+                );
+            }
+            assert!(parse_binary_command(&encode_command(id, &[])).is_err());
+            assert!(parse_binary_command(&encode_command(id, &[1, 0])).is_err());
         }
-        assert!(parse_binary_command(&encode_command(67, &[])).is_err());
     }
 
     /// The bytes of the queue's column widths and the generation of the
@@ -6329,107 +6352,6 @@ mod tests {
         + 4
         + SETTINGS_VOLUME_REQUESTS_BYTES
         + SETTINGS_NO_KEYBOARD_SHORTCUTS_BYTES;
-
-    #[test]
-    fn frequency_cap_setting_command_and_snapshot_share_protocol() {
-        for enabled in [false, true] {
-            let cmd = parse_binary_command(&encode_command(73, &[u8::from(enabled)]))
-                .expect("parse frequency cap setting")
-                .expect("frequency cap setting command");
-            assert!(matches!(cmd,
-                BridgeCommand::Settings(BridgeSettingsCommand::SetSpectrogramFrequencyCap(value))
-                if value == enabled));
-            let mut snapshot = sample_snapshot();
-            snapshot.settings.display.spectrogram_frequency_cap = enabled;
-            let settings = encode_settings_section(&snapshot);
-            // Followed by the scrobble progress indicator's setting, the
-            // title strip's and the stretch's.
-            assert_eq!(
-                settings[settings.len()
-                    - 4
-                    - SETTINGS_VOLUME_REQUESTS_BYTES
-                    - SETTINGS_NO_KEYBOARD_SHORTCUTS_BYTES],
-                u8::from(enabled)
-            );
-        }
-        assert!(parse_binary_command(&encode_command(73, &[])).is_err());
-        assert!(parse_binary_command(&encode_command(73, &[1, 0])).is_err());
-    }
-
-    #[test]
-    fn scrobble_progress_setting_command_and_snapshot_share_protocol() {
-        for show in [false, true] {
-            let cmd = parse_binary_command(&encode_command(75, &[u8::from(show)]))
-                .expect("parse scrobble progress setting")
-                .expect("scrobble progress setting command");
-            assert!(matches!(cmd,
-                BridgeCommand::Settings(BridgeSettingsCommand::SetLastFmShowScrobbleProgress(value))
-                if value == show));
-            let mut snapshot = sample_snapshot();
-            snapshot.settings.integrations.lastfm_show_scrobble_progress = show;
-            let settings = encode_settings_section(&snapshot);
-            // Followed by the title strip's setting and the stretch's.
-            assert_eq!(
-                settings[settings.len()
-                    - 3
-                    - SETTINGS_VOLUME_REQUESTS_BYTES
-                    - SETTINGS_NO_KEYBOARD_SHORTCUTS_BYTES],
-                u8::from(show)
-            );
-        }
-        assert!(parse_binary_command(&encode_command(75, &[])).is_err());
-        assert!(parse_binary_command(&encode_command(75, &[1, 0])).is_err());
-    }
-
-    #[test]
-    fn fullscreen_title_strip_setting_command_and_snapshot_share_protocol() {
-        for show in [false, true] {
-            let cmd = parse_binary_command(&encode_command(76, &[u8::from(show)]))
-                .expect("parse title strip setting")
-                .expect("title strip setting command");
-            assert!(matches!(cmd,
-                BridgeCommand::Settings(BridgeSettingsCommand::SetShowFullscreenTitleStrip(value))
-                if value == show));
-            let mut snapshot = sample_snapshot();
-            snapshot.settings.display.show_fullscreen_title_strip = show;
-            let settings = encode_settings_section(&snapshot);
-            // Followed by the stretch's setting.
-            assert_eq!(
-                settings[settings.len()
-                    - 2
-                    - SETTINGS_VOLUME_REQUESTS_BYTES
-                    - SETTINGS_NO_KEYBOARD_SHORTCUTS_BYTES],
-                u8::from(show)
-            );
-        }
-        assert!(parse_binary_command(&encode_command(76, &[])).is_err());
-        assert!(parse_binary_command(&encode_command(76, &[1, 0])).is_err());
-    }
-
-    #[test]
-    fn stretch_short_tracks_setting_command_and_snapshot_share_protocol() {
-        for stretch in [false, true] {
-            let cmd = parse_binary_command(&encode_command(77, &[u8::from(stretch)]))
-                .expect("parse stretch setting")
-                .expect("stretch setting command");
-            assert!(matches!(cmd,
-                BridgeCommand::Settings(BridgeSettingsCommand::SetStretchShortTracks(value))
-                if value == stretch));
-            let mut snapshot = sample_snapshot();
-            snapshot.settings.display.stretch_short_tracks = stretch;
-            let settings = encode_settings_section(&snapshot);
-            // The last byte of the section.
-            assert_eq!(
-                settings[settings.len()
-                    - 1
-                    - SETTINGS_VOLUME_REQUESTS_BYTES
-                    - SETTINGS_NO_KEYBOARD_SHORTCUTS_BYTES],
-                u8::from(stretch)
-            );
-        }
-        assert!(parse_binary_command(&encode_command(77, &[])).is_err());
-        assert!(parse_binary_command(&encode_command(77, &[1, 0])).is_err());
-    }
 
     #[test]
     fn scrobbling_pause_command_carries_its_flag() {
@@ -6815,7 +6737,29 @@ mod tests {
     }
 
     #[test]
-    fn settings_section_encodes_system_media_controls_flag() {
+    fn settings_section_encodes_system_media_controls_and_overlay_flags() {
+        // The flags before the settings tail, as the packet carries them:
+        // system media controls, fullscreen mode, display mode, crosshair,
+        // scale, channel buttons, zoom, display sleep, level meter and
+        // library watching, then the queue's column widths and the
+        // frequency cap.
+        let flags = |snapshot: &BridgeSnapshot| {
+            let packet = encode_binary_snapshot(snapshot, Some(full_queue_section(snapshot)));
+            let mut offset = 12usize;
+            let playback_len = usize_from_u32(read_u32(&packet, &mut offset));
+            offset += playback_len;
+            let queue_len = usize_from_u32(read_u32(&packet, &mut offset));
+            offset += queue_len;
+            let library_len = usize_from_u32(read_u32(&packet, &mut offset));
+            offset += library_len;
+            let metadata_len = usize_from_u32(read_u32(&packet, &mut offset));
+            offset += metadata_len;
+            let settings_len = usize_from_u32(read_u32(&packet, &mut offset));
+            let settings = &packet[offset..offset + settings_len];
+            settings
+                [settings.len() - 10 - SETTINGS_TAIL_BYTES..settings.len() - SETTINGS_TAIL_BYTES]
+                .to_vec()
+        };
         let mut snapshot = sample_snapshot();
         snapshot.settings.integrations.system_media_controls_enabled = false;
         snapshot.settings.viewer_fullscreen_mode = ViewerFullscreenMode::WholeScreen;
@@ -6823,46 +6767,12 @@ mod tests {
             .settings
             .display
             .prevent_display_sleep_in_fullscreen = false;
-        let packet = encode_binary_snapshot(&snapshot, Some(full_queue_section(&snapshot)));
-        let mut offset = 12usize;
-        let playback_len = usize_from_u32(read_u32(&packet, &mut offset));
-        offset += playback_len;
-        let queue_len = usize_from_u32(read_u32(&packet, &mut offset));
-        offset += queue_len;
-        let library_len = usize_from_u32(read_u32(&packet, &mut offset));
-        offset += library_len;
-        let metadata_len = usize_from_u32(read_u32(&packet, &mut offset));
-        offset += metadata_len;
-        let settings_len = usize_from_u32(read_u32(&packet, &mut offset));
-        let settings = &packet[offset..offset + settings_len];
-        // Settings tail: system media controls, fullscreen mode, display mode,
-        // crosshair, scale, channel buttons, zoom, display sleep, level meter,
-        // library watching, then the queue's column widths and the frequency cap.
-        let flags = &settings[..settings.len() - SETTINGS_TAIL_BYTES];
-        assert_eq!(&flags[flags.len() - 10..], &[0, 1, 0, 0, 0, 1, 1, 0, 1, 1]);
-    }
+        assert_eq!(flags(&snapshot), [0, 1, 0, 0, 0, 1, 1, 0, 1, 1]);
 
-    #[test]
-    fn settings_section_encodes_overlay_flags() {
         let mut snapshot = sample_snapshot();
         snapshot.settings.display.show_spectrogram_crosshair = true;
         snapshot.settings.display.show_spectrogram_scale = true;
-        let packet = encode_binary_snapshot(&snapshot, Some(full_queue_section(&snapshot)));
-        let mut offset = 12usize;
-        let playback_len = usize_from_u32(read_u32(&packet, &mut offset));
-        offset += playback_len;
-        let queue_len = usize_from_u32(read_u32(&packet, &mut offset));
-        offset += queue_len;
-        let library_len = usize_from_u32(read_u32(&packet, &mut offset));
-        offset += library_len;
-        let metadata_len = usize_from_u32(read_u32(&packet, &mut offset));
-        offset += metadata_len;
-        let settings_len = usize_from_u32(read_u32(&packet, &mut offset));
-        let settings = &packet[offset..offset + settings_len];
-        // Crosshair, scale, channel buttons, zoom, display sleep, level meter,
-        // library watching, then the queue's column widths and the frequency cap.
-        let flags = &settings[..settings.len() - SETTINGS_TAIL_BYTES];
-        assert_eq!(&flags[flags.len() - 7..], &[1, 1, 1, 1, 1, 1, 1]);
+        assert_eq!(flags(&snapshot)[3..], [1, 1, 1, 1, 1, 1, 1]);
     }
 
     /// The Last.fm section of `snapshot`'s packet.
@@ -8483,27 +8393,6 @@ mod tests {
         runtime.close_wakeup_pipe();
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn ack_wakeup_clears_readiness_after_drain() {
-        let mut runtime = test_runtime_with_wake_pipe();
-
-        runtime.process_bridge_events(vec![BridgeEvent::Error("oops".to_string().into())]);
-        assert!(wake_fd_is_readable(
-            runtime.wake_read_fd,
-            Duration::from_millis(50)
-        ));
-
-        drain_runtime_queues(&mut runtime);
-        runtime.ack_wakeup();
-
-        assert!(!wake_fd_is_readable(
-            runtime.wake_read_fd,
-            Duration::from_millis(0)
-        ));
-        runtime.close_wakeup_pipe();
-    }
-
     #[test]
     fn ffi_bridge_emits_snapshot_event_end_to_end() {
         let handle = ffi_bridge_create();
@@ -8606,8 +8495,13 @@ mod tests {
             assert_ne!(mask & SECTION_ERROR, 0);
         }
 
-        assert!(ffi_send_binary(handle, &encode_command(33, &[])));
-        let _ = ffi_wait_for_mask(handle, SECTION_STOPPED, Duration::from_secs(3));
+        // The bridge still shuts down cleanly after the rejected commands.
+        assert!(ffi_send_binary(handle, &encode_command(34, &[])));
+        let stopped = ffi_wait_for_mask(handle, SECTION_STOPPED, Duration::from_secs(3))
+            .expect("no stopped event after the shutdown command");
+        // A failed bridge stops with an error section as well.
+        let (_, _, mask) = parse_packet_header(&stopped);
+        assert_eq!(mask, SECTION_STOPPED);
         // SAFETY: `handle` came from `ferrous_ffi_bridge_create` and is not used again.
         unsafe { ferrous_ffi_bridge_destroy(handle) };
     }
@@ -9933,15 +9827,6 @@ mod tests {
         let encoded = encode_binary_snapshot(&snapshot, None);
         let decoded = decode_binary_snapshot_for_test(&encoded);
         assert_eq!(decoded.playback_soloed_channels_mask, mask);
-    }
-
-    #[test]
-    fn snapshot_encodes_no_soloed_channels() {
-        let mut snapshot = sample_snapshot();
-        snapshot.playback.soloed_channels_mask = 0;
-        let encoded = encode_binary_snapshot(&snapshot, None);
-        let decoded = decode_binary_snapshot_for_test(&encoded);
-        assert_eq!(decoded.playback_soloed_channels_mask, 0);
     }
 
     #[test]

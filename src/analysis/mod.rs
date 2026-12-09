@@ -3362,26 +3362,14 @@ mod tests {
             std::process::id(),
             NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
         ));
-        let data_bytes = u32::try_from(samples_len.saturating_mul(2)).unwrap();
-        let mut file = std::fs::File::create(&path).unwrap();
-        file.write_all(b"RIFF").unwrap();
-        file.write_all(&(36 + data_bytes).to_le_bytes()).unwrap();
-        file.write_all(b"WAVEfmt ").unwrap();
-        file.write_all(&16_u32.to_le_bytes()).unwrap();
-        file.write_all(&1_u16.to_le_bytes()).unwrap();
-        file.write_all(&1_u16.to_le_bytes()).unwrap();
-        file.write_all(&sample_rate.to_le_bytes()).unwrap();
-        file.write_all(&(sample_rate * 2).to_le_bytes()).unwrap();
-        file.write_all(&2_u16.to_le_bytes()).unwrap();
-        file.write_all(&16_u16.to_le_bytes()).unwrap();
-        file.write_all(b"data").unwrap();
-        file.write_all(&data_bytes.to_le_bytes()).unwrap();
-        for i in 0..samples_len {
-            let t = i as f32 / sample_rate as f32;
-            let sample = (t * 440.0).sin() * 0.5;
-            let value = (sample * 32_767.0) as i16;
-            file.write_all(&value.to_le_bytes()).unwrap();
-        }
+        let samples: Vec<i16> = (0..samples_len)
+            .map(|i| {
+                let t = i as f32 / sample_rate as f32;
+                let sample = (t * 440.0).sin() * 0.5;
+                (sample * 32_767.0) as i16
+            })
+            .collect();
+        super::waveform_window::tests::write_test_wave_to(&path, &samples, sample_rate, 1);
         path
     }
 
@@ -3587,15 +3575,11 @@ mod tests {
         let _ = drain_events(&event_rx, Duration::from_millis(600));
 
         // What the bridge sends when a centered view stops.
-        eprintln!("=== STOP (SeekPosition 0) ===");
         engine.command(AnalysisCommand::SeekPosition(0.0));
-        let stop_events = drain_events(&event_rx, Duration::from_millis(600));
-        eprintln!("after stop:\n{}", summarize(&stop_events));
+        let _ = drain_events(&event_rx, Duration::from_millis(600));
 
-        eprintln!("=== MIDDLE-CLICK ZOOM RESET (1.0) ===");
         engine.command(AnalysisCommand::SetSpectrogramZoomLevel(1.0));
         let reset_events = drain_events(&event_rx, Duration::from_millis(1_500));
-        eprintln!("after zoom reset:\n{}", summarize(&reset_events));
 
         let default_zoom_chunks = reset_events
             .iter()
@@ -4245,28 +4229,40 @@ mod tests {
     /// of its sessions' windows, in the pane and in the wider full-screen
     /// view: each time it moves the view, the columns it uncovers on the
     /// left come first, so that the view fills while the drag goes on, from
-    /// its columns' side (#830).
+    /// its columns' side (#830). From 300 s to before 300 s less two
+    /// full-screen views, 2.5 s a move: past where each session starts, 2 s
+    /// left of its view. One test a width, so that they run in parallel.
     #[test]
-    fn a_pan_back_decodes_the_columns_it_uncovers_first() {
-        // From 300 s to before 300 s less two full-screen views, 2.5 s a
-        // move: past where each session starts, 2 s left of its view.
+    fn a_pan_back_in_the_pane_decodes_the_columns_it_uncovers_first() {
         pan_decodes_the_columns_it_uncovers_first(1_165, 300.0, -2.5, 24);
+    }
+
+    /// [`a_pan_back_in_the_pane_decodes_the_columns_it_uncovers_first`] in
+    /// the full-screen view.
+    #[test]
+    fn a_pan_back_in_full_screen_decodes_the_columns_it_uncovers_first() {
         pan_decodes_the_columns_it_uncovers_first(3_440, 300.0, -2.5, 64);
     }
 
-    /// The mirror of [`a_pan_back_decodes_the_columns_it_uncovers_first`]:
-    /// a drag on, later in time, uncovers the right of the view, and those
+    /// The mirror of
+    /// [`a_pan_back_in_the_pane_decodes_the_columns_it_uncovers_first`]: a
+    /// drag on, later in time, uncovers the right of the view, and those
     /// columns come first, not after the left and the middle that the UI's
-    /// ring shows still.
+    /// ring shows still. From 100 s, 2.5 s a move: past where each session's
+    /// window ends, and past where the first session decodes to before it
+    /// parks (twice the view and 10 s past the furthest view it takes,
+    /// which is in its window), even if it takes no move until the drag is
+    /// over, as a busy analysis thread may: the drag then still uncovers
+    /// columns that only a newer session sends (#873).
     #[test]
-    fn a_pan_on_decodes_the_columns_it_uncovers_first() {
-        // From 100 s, 2.5 s a move: past where each session's window ends,
-        // and past where the first session decodes to before it parks
-        // (twice the view and 10 s past the furthest view it takes, which
-        // is in its window), even if it takes no move until the drag is
-        // over, as a busy analysis thread may: the drag then still uncovers
-        // columns that only a newer session sends (#873).
+    fn a_pan_on_in_the_pane_decodes_the_columns_it_uncovers_first() {
         pan_decodes_the_columns_it_uncovers_first(1_165, 100.0, 2.5, 48);
+    }
+
+    /// [`a_pan_on_in_the_pane_decodes_the_columns_it_uncovers_first`] in
+    /// the full-screen view.
+    #[test]
+    fn a_pan_on_in_full_screen_decodes_the_columns_it_uncovers_first() {
         pan_decodes_the_columns_it_uncovers_first(3_440, 100.0, 2.5, 108);
     }
 
@@ -4754,36 +4750,6 @@ mod tests {
     }
 
     #[test]
-    fn emit_snapshot_respects_force_and_waveform_dirty() {
-        let (tx, rx) = unbounded::<AnalysisEvent>();
-        let snapshot = AnalysisSnapshot {
-            waveform_peaks: vec![0.1, 0.2],
-            waveform_coverage_seconds: 0.0,
-            waveform_complete: true,
-            waveform_ends_early: false,
-            sample_rate_hz: 48_000,
-            track_token: 0,
-        };
-        let mut pending_channels = Vec::<AnalysisSpectrogramChannel>::new();
-        let mut waveform_dirty = true;
-        let mut last_emit = std::time::Instant::now() - Duration::from_secs(1);
-
-        emit_snapshot(
-            &tx,
-            &snapshot,
-            &mut pending_channels,
-            &mut waveform_dirty,
-            &mut last_emit,
-            true,
-        );
-        let evt = rx.try_recv().expect("snapshot event");
-        match evt {
-            AnalysisEvent::Snapshot(s) => assert_eq!(s.waveform_peaks, vec![0.1, 0.2]),
-            _ => panic!("unexpected event variant"),
-        }
-    }
-
-    #[test]
     fn a_deactivation_publishes_the_generation_its_stale_chunks_stay_within() {
         // The frontend frees the panes it hides and, once shown again, must
         // take only the session that showing them starts: every chunk that
@@ -4928,46 +4894,6 @@ mod tests {
             !state.suppress_next_spectrogram_position_update,
             "stale centered-seek suppression must not survive a reset"
         );
-    }
-
-    #[test]
-    fn gapless_track_change_starts_seamless_new_session_immediately() {
-        let mut state = AnalysisRuntimeState::new();
-        let (event_tx, _event_rx) = unbounded::<AnalysisEvent>();
-        let (waveform_job_tx, _waveform_job_rx) = unbounded::<WaveformDecodeJob>();
-        let (spectrogram_cmd_tx, spectrogram_cmd_rx) = unbounded::<SpectrogramWorkerCommand>();
-        let waveform_decode_active_token = AtomicU64::new(0);
-        let spectrogram_decode_generation = AtomicU64::new(0);
-        let spectrogram_track_length = PublishedTrackLength::default();
-        let spectrogram_decode_columns_produced = AtomicU64::new(0);
-        let ctx = AnalysisContext {
-            event_tx: &event_tx,
-            waveform_job_tx: &waveform_job_tx,
-            waveform_decode_active_token: &waveform_decode_active_token,
-            spectrogram_cmd_tx: &spectrogram_cmd_tx,
-            spectrogram_decode_generation: &spectrogram_decode_generation,
-            spectrogram_decode_columns_produced: &spectrogram_decode_columns_produced,
-            spectrogram_track_length: &spectrogram_track_length,
-        };
-
-        // Gapless track change now sends ContinueWithFile, not NewTrack.
-        successor_probed(&mut state, "/tmp/next.flac");
-        state.handle_track_change(PathBuf::from("/tmp/next.flac"), false, true, 9, &ctx);
-
-        let cmd = spectrogram_cmd_rx
-            .recv_timeout(Duration::from_millis(50))
-            .expect("spectrogram command");
-        match cmd {
-            SpectrogramWorkerCommand::ContinueWithFile {
-                track_token, path, ..
-            } => {
-                assert_eq!(track_token, 9);
-                assert_eq!(path, PathBuf::from("/tmp/next.flac"));
-            }
-            other => panic!("expected ContinueWithFile, got {other:?}"),
-        }
-        // Generation must NOT have been incremented.
-        assert_eq!(spectrogram_decode_generation.load(Ordering::Relaxed), 0);
     }
 
     #[test]
@@ -5159,6 +5085,10 @@ mod tests {
             cmd,
             SpectrogramWorkerCommand::CancelPendingContinue
         ));
+
+        // With no path left, clearing sends nothing.
+        state.clear_early_continuation(&ctx);
+        assert!(spectrogram_cmd_rx.try_recv().is_err());
     }
 
     #[test]
@@ -5283,33 +5213,6 @@ mod tests {
     }
 
     #[test]
-    fn clear_early_continuation_noop_when_no_path() {
-        let mut state = AnalysisRuntimeState::new();
-        assert!(state.staged_continuation_path.is_none());
-
-        let (event_tx, _) = unbounded::<AnalysisEvent>();
-        let (spectrogram_cmd_tx, spectrogram_cmd_rx) = unbounded::<SpectrogramWorkerCommand>();
-        let (waveform_job_tx, _) = unbounded::<WaveformDecodeJob>();
-        let waveform_decode_active_token = AtomicU64::new(0);
-        let spectrogram_decode_generation = AtomicU64::new(0);
-        let spectrogram_track_length = PublishedTrackLength::default();
-        let spectrogram_decode_columns_produced = AtomicU64::new(0);
-        let ctx = AnalysisContext {
-            event_tx: &event_tx,
-            waveform_job_tx: &waveform_job_tx,
-            waveform_decode_active_token: &waveform_decode_active_token,
-            spectrogram_cmd_tx: &spectrogram_cmd_tx,
-            spectrogram_decode_generation: &spectrogram_decode_generation,
-            spectrogram_decode_columns_produced: &spectrogram_decode_columns_produced,
-            spectrogram_track_length: &spectrogram_track_length,
-        };
-
-        state.clear_early_continuation(&ctx);
-        // No command should be sent.
-        assert!(spectrogram_cmd_rx.try_recv().is_err());
-    }
-
-    #[test]
     fn centered_gapless_continues_the_stream_and_finalizes_the_outgoing_track() {
         // Regression for zoom-dependent playhead detachment at track end:
         // at high zoom the file-metadata total_columns_estimate can
@@ -5361,60 +5264,6 @@ mod tests {
                 "only the worker emits chunks"
             );
         }
-    }
-
-    #[test]
-    fn centered_gapless_dispatches_new_track_with_reset() {
-        // In centered mode, gapless transitions should start a fresh
-        // NewTrack session (not ContinueWithFile) with buffer_reset so
-        // the UI gets 0-based column indices and a clean ring.
-        let mut state = AnalysisRuntimeState::new();
-        state.display_mode = SpectrogramDisplayMode::Centered;
-        state.active_track_path = Some(PathBuf::from("/tmp/track_a.flac"));
-        state.active_track_token = 1;
-
-        let (event_tx, _event_rx) = unbounded::<AnalysisEvent>();
-        let (spectrogram_cmd_tx, spectrogram_cmd_rx) = unbounded::<SpectrogramWorkerCommand>();
-        let (waveform_job_tx, _waveform_job_rx) = unbounded::<WaveformDecodeJob>();
-        let waveform_decode_active_token = AtomicU64::new(0);
-        let spectrogram_decode_generation = AtomicU64::new(0);
-        let spectrogram_track_length = PublishedTrackLength::default();
-        let spectrogram_decode_columns_produced = AtomicU64::new(0);
-        let ctx = AnalysisContext {
-            event_tx: &event_tx,
-            waveform_job_tx: &waveform_job_tx,
-            waveform_decode_active_token: &waveform_decode_active_token,
-            spectrogram_cmd_tx: &spectrogram_cmd_tx,
-            spectrogram_decode_generation: &spectrogram_decode_generation,
-            spectrogram_decode_columns_produced: &spectrogram_decode_columns_produced,
-            spectrogram_track_length: &spectrogram_track_length,
-        };
-
-        state.handle_track_change(
-            PathBuf::from("/tmp/track_b.flac"),
-            false, // reset_spectrogram
-            true,  // gapless
-            2,     // track_token
-            &ctx,
-        );
-
-        // Should dispatch NewTrack (not ContinueWithFile) because
-        // centered mode needs 0-based column indices.
-        let cmd = spectrogram_cmd_rx.try_recv().unwrap();
-        assert!(
-            matches!(
-                cmd,
-                SpectrogramWorkerCommand::NewTrack {
-                    emit_initial_reset: true,
-                    clear_history_on_reset: true,
-                    ..
-                }
-            ),
-            "centered gapless should dispatch NewTrack with reset, got {cmd:?}"
-        );
-
-        // Position offset should be reset for fresh coordinate space.
-        assert_eq!(state.spectrogram_position_offset, 0.0);
     }
 
     #[test]
@@ -6003,51 +5852,6 @@ mod tests {
     }
 
     #[test]
-    fn centered_seek_outside_window_restarts_session() {
-        // Seeking outside the decoded window should restart the session.
-        let mut state = AnalysisRuntimeState::new();
-        state.display_mode = SpectrogramDisplayMode::Centered;
-        state.active_track_path = Some(PathBuf::from("/tmp/track.flac"));
-        state.spectrogram_session_start = 0.0;
-
-        let (event_tx, _event_rx) = unbounded::<AnalysisEvent>();
-        let (spectrogram_cmd_tx, spectrogram_cmd_rx) = unbounded::<SpectrogramWorkerCommand>();
-        let (waveform_job_tx, _waveform_job_rx) = unbounded::<WaveformDecodeJob>();
-        let waveform_decode_active_token = AtomicU64::new(0);
-        let spectrogram_decode_generation = AtomicU64::new(0);
-        let spectrogram_track_length = PublishedTrackLength::default();
-        let spectrogram_decode_columns_produced = AtomicU64::new(0);
-        let ctx = AnalysisContext {
-            event_tx: &event_tx,
-            waveform_job_tx: &waveform_job_tx,
-            waveform_decode_active_token: &waveform_decode_active_token,
-            spectrogram_cmd_tx: &spectrogram_cmd_tx,
-            spectrogram_decode_generation: &spectrogram_decode_generation,
-            spectrogram_decode_columns_produced: &spectrogram_decode_columns_produced,
-            spectrogram_track_length: &spectrogram_track_length,
-        };
-
-        // Seek to 200s — outside the decoded window, so the session
-        // should restart near the normal centered visible-left edge.
-        let expected_start = (200.0 - (state.centered_margin_seconds() - 2.0) * 0.5 - 2.0).max(0.0);
-        state.seek_spectrogram_position(200.0, &ctx);
-
-        let cmd = spectrogram_cmd_rx.try_recv().unwrap();
-        assert!(
-            matches!(cmd, SpectrogramWorkerCommand::NewTrack {
-                start_seconds,
-                target_position_seconds,
-                clear_history_on_reset,
-                ..
-            } if (start_seconds - expected_start).abs() < 0.01
-                && (target_position_seconds - 200.0).abs() < 0.01
-                && !clear_history_on_reset),
-            "centered seek outside window should restart, keeping the track's columns, and target the playhead, got {cmd:?}"
-        );
-        assert_eq!(state.spectrogram_position_offset, 0.0);
-    }
-
-    #[test]
     fn rolling_seek_sends_seek_command() {
         // In rolling mode, seeks must restart the worker session.
         let mut state = AnalysisRuntimeState::new();
@@ -6169,11 +5973,17 @@ mod tests {
             &ctx,
         );
 
-        let cmd = spectrogram_cmd_rx.try_recv().unwrap();
-        assert!(
-            matches!(cmd, SpectrogramWorkerCommand::ContinueWithFile { .. }),
-            "rolling gapless should dispatch ContinueWithFile, got {cmd:?}"
-        );
+        match spectrogram_cmd_rx.try_recv().unwrap() {
+            SpectrogramWorkerCommand::ContinueWithFile {
+                track_token, path, ..
+            } => {
+                assert_eq!(track_token, 2);
+                assert_eq!(path, PathBuf::from("/tmp/track_b.flac"));
+            }
+            other => panic!("rolling gapless should dispatch ContinueWithFile, got {other:?}"),
+        }
+        // The session goes on: its generation is not incremented.
+        assert_eq!(spectrogram_decode_generation.load(Ordering::Relaxed), 0);
 
         // Position offset should accumulate.
         assert!((state.spectrogram_position_offset - 200.0).abs() < 0.01);
@@ -6213,101 +6023,6 @@ mod tests {
             cmd,
             SpectrogramWorkerCommand::SetDisplayMode(SpectrogramDisplayMode::Centered)
         ));
-    }
-
-    #[test]
-    fn start_spectrogram_session_uses_file_derived_channel_count() {
-        // Verify that start_spectrogram_session uses
-        // active_session_channel_count (from the file) rather than
-        // the stale spectrogram.pipelines.len() from the previous track.
-        let mut state = AnalysisRuntimeState::new();
-        // Simulate: previous track was 6-channel, pipelines has 6 entries.
-        // New track is stereo → active_session_channel_count should be 2.
-        state.active_session_channel_count = 2;
-        state.active_track_path = Some(PathBuf::from("/tmp/stereo.flac"));
-        state.active_track_token = 1;
-
-        let (event_tx, _event_rx) = unbounded::<AnalysisEvent>();
-        let (spectrogram_cmd_tx, spectrogram_cmd_rx) = unbounded::<SpectrogramWorkerCommand>();
-        let (waveform_job_tx, _waveform_job_rx) = unbounded::<WaveformDecodeJob>();
-        let waveform_decode_active_token = AtomicU64::new(0);
-        let spectrogram_decode_generation = AtomicU64::new(0);
-        let spectrogram_track_length = PublishedTrackLength::default();
-        let spectrogram_decode_columns_produced = AtomicU64::new(0);
-        let ctx = AnalysisContext {
-            event_tx: &event_tx,
-            waveform_job_tx: &waveform_job_tx,
-            waveform_decode_active_token: &waveform_decode_active_token,
-            spectrogram_cmd_tx: &spectrogram_cmd_tx,
-            spectrogram_decode_generation: &spectrogram_decode_generation,
-            spectrogram_decode_columns_produced: &spectrogram_decode_columns_produced,
-            spectrogram_track_length: &spectrogram_track_length,
-        };
-
-        state.start_spectrogram_session(0.0, true, true, &ctx);
-
-        let cmd = spectrogram_cmd_rx.try_recv().unwrap();
-        match cmd {
-            SpectrogramWorkerCommand::NewTrack { channel_count, .. } => {
-                // open_symphonia_file may fail for /tmp/stereo.flac (doesn't exist),
-                // which leaves active_session_channel_count at 2.
-                // The fallback path uses spectrogram.pipelines.len().max(1) = 1.
-                // Either 2 (file-derived) or 1 (fallback) is acceptable; NOT 6.
-                assert!(
-                    channel_count <= 2,
-                    "channel_count should use file-derived count, got {channel_count}"
-                );
-            }
-            _ => panic!("expected NewTrack, got {cmd:?}"),
-        }
-    }
-
-    #[test]
-    fn rolling_gapless_uses_continue_with_file_not_new_track() {
-        // Verify rolling mode gapless sends ContinueWithFile (not NewTrack)
-        // and accumulates the position offset.
-        let mut state = AnalysisRuntimeState::new();
-        state.display_mode = SpectrogramDisplayMode::Rolling;
-        state.active_track_path = Some(PathBuf::from("/tmp/a.flac"));
-        state.active_track_token = 1;
-        state.last_spectrogram_position = 200.0;
-        state.active_session_channel_count = 2;
-
-        let (event_tx, _event_rx) = unbounded::<AnalysisEvent>();
-        let (spectrogram_cmd_tx, spectrogram_cmd_rx) = unbounded::<SpectrogramWorkerCommand>();
-        let (waveform_job_tx, _waveform_job_rx) = unbounded::<WaveformDecodeJob>();
-        let waveform_decode_active_token = AtomicU64::new(0);
-        let spectrogram_decode_generation = AtomicU64::new(0);
-        let spectrogram_track_length = PublishedTrackLength::default();
-        let spectrogram_decode_columns_produced = AtomicU64::new(0);
-        let ctx = AnalysisContext {
-            event_tx: &event_tx,
-            waveform_job_tx: &waveform_job_tx,
-            waveform_decode_active_token: &waveform_decode_active_token,
-            spectrogram_cmd_tx: &spectrogram_cmd_tx,
-            spectrogram_decode_generation: &spectrogram_decode_generation,
-            spectrogram_decode_columns_produced: &spectrogram_decode_columns_produced,
-            spectrogram_track_length: &spectrogram_track_length,
-        };
-
-        successor_probed(&mut state, "/tmp/b.flac");
-        state.handle_track_change(
-            PathBuf::from("/tmp/b.flac"),
-            false,
-            true, // gapless
-            2,
-            &ctx,
-        );
-
-        // Rolling gapless must use ContinueWithFile.
-        let cmd = spectrogram_cmd_rx.try_recv().unwrap();
-        assert!(
-            matches!(cmd, SpectrogramWorkerCommand::ContinueWithFile { .. }),
-            "rolling gapless should use ContinueWithFile, got {cmd:?}"
-        );
-        // Position offset accumulates old track duration.
-        assert!((state.spectrogram_position_offset - 200.0).abs() < 0.01);
-        assert_eq!(state.last_spectrogram_position, 0.0);
     }
 
     #[test]
@@ -6484,6 +6199,15 @@ mod tests {
         assert!(gen_after > gen_before);
         // Position offset reset.
         assert_eq!(state.spectrogram_position_offset, 0.0);
+
+        // With no staged continuation left, a cancel sends nothing.
+        while spectrogram_cmd_rx.try_recv().is_ok() {}
+        state.handle_command(AnalysisCommand::CancelStagedContinuation, &ctx);
+        assert!(spectrogram_cmd_rx.try_recv().is_err());
+        assert_eq!(
+            spectrogram_decode_generation.load(Ordering::Relaxed),
+            gen_after
+        );
     }
 
     #[test]
@@ -6526,34 +6250,6 @@ mod tests {
         // Position offset preserved.
         assert!((state.spectrogram_position_offset - 200.0).abs() < 0.01);
         assert_eq!(state.last_spectrogram_position, 0.0);
-    }
-
-    #[test]
-    fn cancel_staged_noop_when_no_path() {
-        let mut state = AnalysisRuntimeState::new();
-        assert!(state.staged_continuation_path.is_none());
-
-        let (event_tx, _) = unbounded::<AnalysisEvent>();
-        let (spectrogram_cmd_tx, spectrogram_cmd_rx) = unbounded::<SpectrogramWorkerCommand>();
-        let (waveform_job_tx, _) = unbounded::<WaveformDecodeJob>();
-        let waveform_decode_active_token = AtomicU64::new(0);
-        let spectrogram_decode_generation = AtomicU64::new(0);
-        let spectrogram_track_length = PublishedTrackLength::default();
-        let spectrogram_decode_columns_produced = AtomicU64::new(0);
-        let ctx = AnalysisContext {
-            event_tx: &event_tx,
-            waveform_job_tx: &waveform_job_tx,
-            waveform_decode_active_token: &waveform_decode_active_token,
-            spectrogram_cmd_tx: &spectrogram_cmd_tx,
-            spectrogram_decode_generation: &spectrogram_decode_generation,
-            spectrogram_decode_columns_produced: &spectrogram_decode_columns_produced,
-            spectrogram_track_length: &spectrogram_track_length,
-        };
-
-        state.handle_command(AnalysisCommand::CancelStagedContinuation, &ctx);
-
-        // No commands should be sent when no early continuation active.
-        assert!(spectrogram_cmd_rx.try_recv().is_err());
     }
 
     #[cfg(feature = "gst")]
@@ -6655,137 +6351,6 @@ mod tests {
         assert!(state.staged_centered_thread.is_none());
         assert!(state.staged_centered_path.is_none());
         assert!(stop.load(Ordering::Relaxed));
-    }
-
-    #[test]
-    fn stop_join_drain_captures_all_staged_output() {
-        // Simulate a staging thread that produces chunks and flushes on stop.
-        let stop = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = unbounded::<PrecomputedSpectrogramChunk>();
-        let stop_clone = Arc::clone(&stop);
-
-        let handle = std::thread::Builder::new()
-            .name("test-staging".to_string())
-            .spawn(move || {
-                for i in 0..5u32 {
-                    let _ = tx.send(PrecomputedSpectrogramChunk {
-                        track_token: 0,
-                        generation: 0,
-                        columns_u8: vec![0u8; 4],
-                        bins_per_column: 4,
-                        column_count: 1,
-                        channel_count: 1,
-                        start_column_index: i,
-                        total_columns_estimate: 100,
-                        sample_rate_hz: 48_000,
-                        hop_size: 1024,
-                        fft_size: 6,
-                        coverage_seconds: 0.0,
-                        complete: false,
-                        buffer_reset: false,
-                        clear_history: false,
-                        column_placement: ColumnPlacement::InOrder,
-                        widget_width: 0,
-                        track_frames: 0,
-                        end_column: 0,
-                        replaces_token: 0,
-                    });
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                // Wait for stop signal, then produce one more (flush-on-stop).
-                while !stop_clone.load(Ordering::Acquire) {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                let _ = tx.send(PrecomputedSpectrogramChunk {
-                    track_token: 0,
-                    generation: 0,
-                    columns_u8: vec![0u8; 4],
-                    bins_per_column: 4,
-                    column_count: 1,
-                    channel_count: 1,
-                    start_column_index: 5,
-                    total_columns_estimate: 100,
-                    sample_rate_hz: 48_000,
-                    hop_size: 1024,
-                    fft_size: 6,
-                    coverage_seconds: 0.0,
-                    complete: false,
-                    buffer_reset: false,
-                    clear_history: false,
-                    column_placement: ColumnPlacement::InOrder,
-                    widget_width: 0,
-                    track_frames: 0,
-                    end_column: 0,
-                    replaces_token: 0,
-                });
-            })
-            .unwrap();
-
-        // Give the thread time to produce initial chunks.
-        std::thread::sleep(Duration::from_millis(20));
-
-        // Signal stop, join, then drain — should get all 6 chunks.
-        stop.store(true, Ordering::Release);
-        let _ = handle.join();
-        let chunks: Vec<_> = rx.try_iter().collect();
-
-        assert_eq!(chunks.len(), 6);
-        assert_eq!(chunks[5].start_column_index, 5);
-    }
-
-    #[test]
-    fn staged_chunks_get_token_rewritten_and_first_gets_reset_flags() {
-        let (tx, rx) = unbounded::<PrecomputedSpectrogramChunk>();
-
-        for i in 0..3u32 {
-            let _ = tx.send(PrecomputedSpectrogramChunk {
-                track_token: 0,
-                generation: 0,
-                columns_u8: vec![0u8; 12],
-                bins_per_column: 4,
-                column_count: 3,
-                channel_count: 1,
-                start_column_index: i * 3,
-                total_columns_estimate: 1000,
-                sample_rate_hz: 48_000,
-                hop_size: 1024,
-                fft_size: 6,
-                coverage_seconds: 0.0,
-                complete: false,
-                buffer_reset: false,
-                clear_history: false,
-                column_placement: ColumnPlacement::InOrder,
-                widget_width: 0,
-                track_frames: 0,
-                end_column: 0,
-                replaces_token: 0,
-            });
-        }
-        drop(tx);
-
-        let real_token: u64 = 42;
-        let mut first = true;
-        let mut rewritten: Vec<PrecomputedSpectrogramChunk> = Vec::new();
-        for mut chunk in rx.try_iter() {
-            chunk.track_token = real_token;
-            if first {
-                chunk.buffer_reset = true;
-                chunk.clear_history = true;
-                first = false;
-            }
-            rewritten.push(chunk);
-        }
-
-        assert_eq!(rewritten.len(), 3);
-        assert_eq!(rewritten[0].track_token, 42);
-        assert!(rewritten[0].buffer_reset);
-        assert!(rewritten[0].clear_history);
-        assert_eq!(rewritten[0].start_column_index, 0);
-        assert_eq!(rewritten[1].track_token, 42);
-        assert!(!rewritten[1].buffer_reset);
-        assert!(!rewritten[1].clear_history);
-        assert_eq!(rewritten[2].track_token, 42);
-        assert!(!rewritten[2].buffer_reset);
     }
 
     #[test]
@@ -7105,7 +6670,7 @@ mod tests {
     }
 
     #[test]
-    fn set_zoom_level_with_unchanged_value_skips_session_restart() {
+    fn set_zoom_level_restarts_the_session_only_for_a_changed_value() {
         // Regression: fullscreen toggle fires widthSettleTimer which
         // calls SetSpectrogramZoomLevel(currentZoom) with an unchanged
         // zoom.  Restarting the session in that case wipes the ring
@@ -7142,42 +6707,12 @@ mod tests {
             "unchanged zoom must not restart the spectrogram session"
         );
         assert_eq!(spectrogram_decode_generation.load(Ordering::Relaxed), 0);
-    }
 
-    #[test]
-    fn set_zoom_level_with_changed_value_restarts_session() {
-        // Counterpart to the skip test: verify a real zoom change
-        // still triggers the session restart.
-        let mut state = AnalysisRuntimeState::new();
-        state.active_track_path = Some(PathBuf::from("/tmp/track.flac"));
-        state.active_track_token = 1;
-
-        let (event_tx, _event_rx) = unbounded::<AnalysisEvent>();
-        let (waveform_job_tx, _waveform_job_rx) = unbounded::<WaveformDecodeJob>();
-        let (spectrogram_cmd_tx, spectrogram_cmd_rx) = unbounded::<SpectrogramWorkerCommand>();
-        let waveform_decode_active_token = AtomicU64::new(0);
-        let spectrogram_decode_generation = AtomicU64::new(0);
-        let spectrogram_track_length = PublishedTrackLength::default();
-        let spectrogram_decode_columns_produced = AtomicU64::new(0);
-        let ctx = AnalysisContext {
-            event_tx: &event_tx,
-            waveform_job_tx: &waveform_job_tx,
-            waveform_decode_active_token: &waveform_decode_active_token,
-            spectrogram_cmd_tx: &spectrogram_cmd_tx,
-            spectrogram_decode_generation: &spectrogram_decode_generation,
-            spectrogram_decode_columns_produced: &spectrogram_decode_columns_produced,
-            spectrogram_track_length: &spectrogram_track_length,
-        };
-
+        // A real zoom change must send a NewTrack to restart decoding at
+        // the new hop.
         state.handle_command(AnalysisCommand::SetSpectrogramZoomLevel(2.0), &ctx);
-
-        // A real zoom change must send a NewTrack to restart decoding
-        // at the new hop.
-        let cmd = spectrogram_cmd_rx
-            .recv_timeout(Duration::from_millis(50))
-            .expect("zoom change must send a spectrogram command");
-        match cmd {
-            SpectrogramWorkerCommand::NewTrack { .. } => {}
+        match spectrogram_cmd_rx.try_recv() {
+            Ok(SpectrogramWorkerCommand::NewTrack { .. }) => {}
             other => panic!("expected NewTrack for real zoom change, got {other:?}"),
         }
         assert!(

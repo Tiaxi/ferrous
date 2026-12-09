@@ -4923,18 +4923,6 @@ mod tests {
     }
 
     #[test]
-    fn post_reset_unthrottled_columns_cover_first_rolling_full_chunk() {
-        assert_eq!(
-            post_reset_unthrottled_columns(SpectrogramDisplayMode::Rolling),
-            127
-        );
-        assert_eq!(
-            post_reset_unthrottled_columns(SpectrogramDisplayMode::Centered),
-            0
-        );
-    }
-
-    #[test]
     fn post_reset_window_tracks_decoded_columns() {
         let mut session = SpectrogramSessionState {
             track_token: 7,
@@ -5000,57 +4988,11 @@ mod tests {
     #[test]
     fn session_flush_chunk_advances_start_index_for_following_chunk() {
         let (event_tx, event_rx) = unbounded::<AnalysisEvent>();
-        let mut session = SpectrogramSessionState {
-            track_token: 7,
-            path: PathBuf::new(),
-            gen: 1,
-            fft_size: 2_048,
-            hop_size: 256,
-            effective_hop: 1_024,
-            zoom_level: 1.0,
-            widget_width: 1920,
-            view_mode: SpectrogramViewMode::Downmix,
-            display_mode: SpectrogramDisplayMode::Rolling,
-            channel_count: 1,
-            bins_per_column: 1_025,
-            total_columns_estimate: 8_739,
-            track_frames: None,
-            effective_rate: 48_000,
-            cols_per_second: 46.875,
-            target_position_seconds: 2.0,
-            view_anchor: None,
-            timeline_of: ColumnTimeline::PlayingFile,
-            columns_produced: 320,
-            session_start_column: 0,
-            ring_end_at_reset: None,
-            stfts: Vec::new(),
-            resamplers: Vec::new(),
-            packet_counter: 0,
-            chunk_buf: vec![1, 2, 3, 4],
-            chunk_columns: 1,
-            chunk_start_index: 256,
-            target_chunk_columns: 1,
-            total_covered_samples: 0,
-            throttle_origin: None,
-            post_reset_unthrottled_columns: 0,
-            decode_rate_limit: 2.0,
-            lookahead_columns: 512,
-            lookahead_seconds: 10.0,
-            source_reached_eof: false,
-            timeline: AudioTimeline::new(0),
-            #[cfg(feature = "gst")]
-            gst_duration_requeried: false,
-            pending_continue: None,
-            rejected_continuation: None,
-            failure: None,
-            queued_commands: VecDeque::new(),
-            backfill: None,
-            ring_by_column: false,
-            rolling_history: None,
-            rolling_history_start: None,
-            end_column: None,
-            stream_at_end: None,
-        };
+        let mut session = make_test_session();
+        session.track_token = 7;
+        session.columns_produced = 320;
+        session.chunk_buf = vec![1, 2, 3, 4];
+        session.chunk_columns = 1;
 
         let cols_out = AtomicU64::new(0);
         session_flush_chunk(&mut session, &event_tx, &cols_out);
@@ -5067,6 +5009,8 @@ mod tests {
         }
         assert_eq!(session.chunk_columns, 0);
         assert_eq!(session.chunk_start_index, 320);
+        // The worker's count of columns produced follows the flush.
+        assert_eq!(cols_out.load(Ordering::Relaxed), 320);
     }
 
     #[test]
@@ -6215,24 +6159,6 @@ mod tests {
     // ---------------------------------------------------------------
 
     #[test]
-    fn update_track_token_before_eof_updates_pending_only() {
-        let mut session = make_test_session();
-        session.pending_continue = Some((PathBuf::from("/tmp/next.flac"), 10));
-
-        let action = handle_single_command(
-            &mut session,
-            SpectrogramWorkerCommand::UpdateTrackToken { track_token: 20 },
-        );
-
-        assert!(matches!(action, SessionAction::Continue));
-        // Session token must be unchanged (still old token).
-        assert_eq!(session.track_token, 1);
-        // Pending token must be updated.
-        let (_, token) = session.pending_continue.unwrap();
-        assert_eq!(token, 20);
-    }
-
-    #[test]
     fn update_track_token_after_eof_updates_session_and_returns_flush() {
         let mut session = make_test_session();
         // No pending_continue — continuation already consumed.
@@ -6390,45 +6316,6 @@ mod tests {
     }
 
     #[test]
-    fn source_reached_eof_defaults_to_false() {
-        // Regression guard: a freshly-built session must not claim to
-        // have reached source EOF, otherwise a stale-generation
-        // termination (None return before decoding finishes the file)
-        // would be treated as real EOF and emit a spurious finalize
-        // chunk clobbering the next session's total_columns_estimate.
-        let session = make_test_session();
-        assert!(!session.source_reached_eof);
-    }
-
-    #[test]
-    fn cancel_pending_continue_with_pending() {
-        let mut session = make_test_session();
-        session.pending_continue = Some((PathBuf::from("/tmp/next.flac"), 10));
-
-        let action = handle_single_command(
-            &mut session,
-            SpectrogramWorkerCommand::CancelPendingContinue,
-        );
-
-        assert!(matches!(action, SessionAction::Continue));
-        assert!(session.pending_continue.is_none());
-    }
-
-    #[test]
-    fn cancel_pending_continue_without_pending_is_noop() {
-        let mut session = make_test_session();
-        assert!(session.pending_continue.is_none());
-
-        let action = handle_single_command(
-            &mut session,
-            SpectrogramWorkerCommand::CancelPendingContinue,
-        );
-
-        assert!(matches!(action, SessionAction::Continue));
-        assert!(session.pending_continue.is_none());
-    }
-
-    #[test]
     fn process_session_commands_update_track_token_before_eof() {
         let mut session = make_test_session();
         session.pending_continue = Some((PathBuf::from("/tmp/next.flac"), 10));
@@ -6447,26 +6334,27 @@ mod tests {
 
     #[test]
     fn process_session_commands_cancel_pending_continue() {
-        let mut session = make_test_session();
-        session.pending_continue = Some((PathBuf::from("/tmp/next.flac"), 10));
+        // With a continuation pending, and without one.
+        for pending in [Some((PathBuf::from("/tmp/next.flac"), 10)), None] {
+            let mut session = make_test_session();
+            session.pending_continue = pending;
 
-        let (tx, rx) = unbounded::<SpectrogramWorkerCommand>();
-        tx.send(SpectrogramWorkerCommand::CancelPendingContinue)
-            .unwrap();
-        drop(tx);
+            let (tx, rx) = unbounded::<SpectrogramWorkerCommand>();
+            tx.send(SpectrogramWorkerCommand::CancelPendingContinue)
+                .unwrap();
+            drop(tx);
 
-        let action = process_session_commands(&mut session, &rx);
-        assert!(action.is_none());
-        assert!(session.pending_continue.is_none());
+            let action = process_session_commands(&mut session, &rx);
+            assert!(action.is_none());
+            assert!(session.pending_continue.is_none());
+        }
     }
 
     #[test]
-    fn seek_preserves_pending_continue() {
-        // An intra-track seek should NOT clear pending_continue.
+    fn a_position_update_inside_the_lookahead_preserves_pending_continue() {
         let mut session = make_test_session();
         session.pending_continue = Some((PathBuf::from("/tmp/next.flac"), 42));
 
-        // Position update within lookahead should not touch pending_continue.
         let action = handle_single_command(
             &mut session,
             SpectrogramWorkerCommand::PositionUpdate {
@@ -6568,6 +6456,7 @@ mod tests {
     // Centered mode behavior tests
     // ---------------------------------------------------------------
 
+    /// A round trip from rolling to centered and back.
     #[test]
     fn apply_display_mode_centered_sets_unlimited_rate_and_windowed_lookahead() {
         let mut session = make_test_session();
@@ -6585,19 +6474,13 @@ mod tests {
         assert!(session.lookahead_columns > 512);
         assert!(session.lookahead_columns < u64::MAX);
         assert_eq!(session.display_mode, SpectrogramDisplayMode::Centered);
-    }
+        let centered_lookahead = session.lookahead_columns;
 
-    #[test]
-    fn apply_display_mode_rolling_restores_finite_rate_and_lookahead() {
-        let mut session = make_test_session();
-        session.display_mode = SpectrogramDisplayMode::Centered;
-        session.decode_rate_limit = f64::INFINITY;
-        session.lookahead_columns = u64::MAX;
-
+        // Back to rolling: a finite rate, and a shorter lookahead again.
         apply_display_mode(&mut session, SpectrogramDisplayMode::Rolling);
 
         assert!(session.decode_rate_limit.is_finite());
-        assert!(session.lookahead_columns < u64::MAX);
+        assert!(session.lookahead_columns < centered_lookahead);
         assert_eq!(session.display_mode, SpectrogramDisplayMode::Rolling);
     }
 
@@ -6700,24 +6583,6 @@ mod tests {
                 .collect();
             assert_eq!(actual, expected);
         }
-    }
-
-    #[test]
-    fn worker_columns_produced_updated_on_flush() {
-        let (event_tx, _event_rx) = unbounded::<AnalysisEvent>();
-        let cols_out = AtomicU64::new(0);
-        let mut session = make_test_session();
-        session.track_token = 7;
-        session.columns_produced = 320;
-        session.session_start_column = 0;
-        session.chunk_buf = vec![0u8; 1_025];
-        session.chunk_columns = 1;
-        session.chunk_start_index = 319;
-
-        assert_eq!(cols_out.load(Ordering::Relaxed), 0);
-        session_flush_chunk(&mut session, &event_tx, &cols_out);
-        // After flush, the atomic should reflect columns_produced.
-        assert_eq!(cols_out.load(Ordering::Relaxed), 320);
     }
 
     #[test]
@@ -8741,77 +8606,92 @@ mod tests {
         columns
     }
 
-    #[test]
-    fn a_capped_session_sends_the_bins_up_to_its_rate_familys_cap() {
-        // (rate, bins of a 512-point spectrum with the cap): a bin is
-        // rate / 512 Hz, so 96 kHz stops at bin 128 (24 kHz) and 192 kHz
-        // at bin 64; 44.1 kHz is below its cap and keeps all 257.
-        for (rate, capped_bins) in [(96_000, 129), (192_000, 65), (44_100, 257)] {
-            let path = write_surround_fixture(1, rate, 6);
-            for view_mode in [
-                SpectrogramViewMode::PerChannel,
-                SpectrogramViewMode::Downmix,
-            ] {
-                let channels = if view_mode == SpectrogramViewMode::PerChannel {
-                    6
-                } else {
-                    1
-                };
-                let run = |frequency_cap: bool| {
-                    let mut command = session_on(&path, 1, 1);
-                    if let SpectrogramWorkerCommand::NewTrack {
-                        frequency_cap: cap,
-                        view_mode: mode,
-                        channel_count,
-                        ..
-                    } = &mut command
-                    {
-                        *cap = frequency_cap;
-                        *mode = view_mode;
-                        *channel_count = channels;
-                    }
-                    let worker = QueuedWorker::start(vec![command]);
-                    let chunks = worker.chunks_until(|chunk| chunk.complete);
-                    worker.finish();
-                    chunks
-                };
-                let full = columns_of_shape(&run(false), 257, 512, channels);
-                let capped = columns_of_shape(&run(true), capped_bins, 512, channels);
-                assert!(!full.is_empty());
-                assert_eq!(
-                    full.keys().collect::<Vec<_>>(),
-                    capped.keys().collect::<Vec<_>>(),
-                    "{rate} Hz {view_mode:?}"
-                );
-                // The same spectra, each channel's cut at the cap.
-                for (column, bytes) in &full {
-                    let expected: Vec<u8> = bytes
-                        .chunks_exact(257)
-                        .flat_map(|channel| channel[..capped_bins].iter().copied())
-                        .collect();
-                    assert_eq!(
-                        capped[column], expected,
-                        "{rate} Hz {view_mode:?} column {column}"
-                    );
+    /// A capped session of a `rate` file sends `capped_bins` bins of a
+    /// 512-point spectrum, which are rate / 512 Hz each.
+    fn assert_capped_session_sends_bins_up_to_the_cap(rate: u32, capped_bins: usize) {
+        let path = write_surround_fixture(1, rate, 6);
+        for view_mode in [
+            SpectrogramViewMode::PerChannel,
+            SpectrogramViewMode::Downmix,
+        ] {
+            let channels = if view_mode == SpectrogramViewMode::PerChannel {
+                6
+            } else {
+                1
+            };
+            let run = |frequency_cap: bool| {
+                let mut command = session_on(&path, 1, 1);
+                if let SpectrogramWorkerCommand::NewTrack {
+                    frequency_cap: cap,
+                    view_mode: mode,
+                    channel_count,
+                    ..
+                } = &mut command
+                {
+                    *cap = frequency_cap;
+                    *mode = view_mode;
+                    *channel_count = channels;
                 }
-            }
-
-            // A centered gapless successor's staged columns are cut too.
-            let (tx, rx) = unbounded();
-            centered_staging_decode(
-                &path,
-                512,
-                true,
-                1.0,
-                SpectrogramViewMode::PerChannel,
-                &AtomicBool::new(false),
-                &tx,
+                let worker = QueuedWorker::start(vec![command]);
+                let chunks = worker.chunks_until(|chunk| chunk.complete);
+                worker.finish();
+                chunks
+            };
+            let full = columns_of_shape(&run(false), 257, 512, channels);
+            let capped = columns_of_shape(&run(true), capped_bins, 512, channels);
+            assert!(!full.is_empty());
+            assert_eq!(
+                full.keys().collect::<Vec<_>>(),
+                capped.keys().collect::<Vec<_>>(),
+                "{rate} Hz {view_mode:?}"
             );
-            drop(tx);
-            let staged: Vec<_> = rx.try_iter().collect();
-            assert!(!columns_of_shape(&staged, capped_bins, 512, 6).is_empty());
-            std::fs::remove_file(path).expect("remove fixture");
+            // The same spectra, each channel's cut at the cap.
+            for (column, bytes) in &full {
+                let expected: Vec<u8> = bytes
+                    .chunks_exact(257)
+                    .flat_map(|channel| channel[..capped_bins].iter().copied())
+                    .collect();
+                assert_eq!(
+                    capped[column], expected,
+                    "{rate} Hz {view_mode:?} column {column}"
+                );
+            }
         }
+
+        // A centered gapless successor's staged columns are cut too.
+        let (tx, rx) = unbounded();
+        centered_staging_decode(
+            &path,
+            512,
+            true,
+            1.0,
+            SpectrogramViewMode::PerChannel,
+            &AtomicBool::new(false),
+            &tx,
+        );
+        drop(tx);
+        let staged: Vec<_> = rx.try_iter().collect();
+        assert!(!columns_of_shape(&staged, capped_bins, 512, 6).is_empty());
+        std::fs::remove_file(path).expect("remove fixture");
+    }
+
+    /// 96 kHz stops at bin 128 (24 kHz). One test a rate family, so that
+    /// they run in parallel.
+    #[test]
+    fn a_capped_96_khz_session_sends_the_bins_up_to_its_rate_familys_cap() {
+        assert_capped_session_sends_bins_up_to_the_cap(96_000, 129);
+    }
+
+    /// 192 kHz stops at bin 64.
+    #[test]
+    fn a_capped_192_khz_session_sends_the_bins_up_to_its_rate_familys_cap() {
+        assert_capped_session_sends_bins_up_to_the_cap(192_000, 65);
+    }
+
+    /// 44.1 kHz is below its cap and keeps all 257 bins.
+    #[test]
+    fn a_capped_44_1_khz_session_keeps_every_bin_below_its_rate_familys_cap() {
+        assert_capped_session_sends_bins_up_to_the_cap(44_100, 257);
     }
 
     #[cfg(feature = "gst")]

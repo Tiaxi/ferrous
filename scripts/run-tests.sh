@@ -175,7 +175,10 @@ if [[ ${RUN_RUST} -eq 1 ]]; then
             --workspace --all-targets --summary-only \
             --fail-under-lines "${COVERAGE_MIN}"
     else
-        with_test_user_dirs cargo test "${CARGO_FEATURE_ARGS[@]}"
+        # The crate has no doctests or integration tests, and Clippy above
+        # checks the examples, so only the library and binary tests run;
+        # rustdoc's pass would take about 10 s to find no doctest.
+        with_test_user_dirs cargo test "${CARGO_FEATURE_ARGS[@]}" --lib --bins
     fi
     if [[ ${RUN_AUDIT} -eq 1 ]]; then
         if ! grep -qE '^[[:space:]]+audit([[:space:]]|$)' <<<"$(cargo --list)"; then

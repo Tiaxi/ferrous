@@ -504,7 +504,7 @@ fn search_cancel_poll_rows() -> usize {
 // ---------------------------------------------------------------------------
 
 /// Lowercase and fold to base letters (see [`crate::collation::fold`]), so
-/// that "jonsi" matches "Jónsi" and "oyvind" matches "Øyvind".
+/// that "jorunn" matches "Jórunn" and "oyvind" matches "Øyvind".
 pub(super) fn normalize_for_search(text: &str) -> String {
     crate::collation::fold(text)
 }
@@ -2173,14 +2173,14 @@ mod tests {
 
     #[test]
     fn normalize_for_search_strips_diacritics() {
-        assert_eq!(normalize_for_search("Jónsi"), "jonsi");
-        assert_eq!(normalize_for_search("Björk"), "bjork");
-        assert_eq!(normalize_for_search("Sigur Rós"), "sigur ros");
-        assert_eq!(normalize_for_search("Ásgeir"), "asgeir");
+        assert_eq!(normalize_for_search("Jórunn"), "jorunn");
+        assert_eq!(normalize_for_search("Björt"), "bjort");
+        assert_eq!(normalize_for_search("Vetur Ljós"), "vetur ljos");
+        assert_eq!(normalize_for_search("Ásvald"), "asvald");
         assert_eq!(normalize_for_search("café"), "cafe");
         assert_eq!(normalize_for_search("naïve"), "naive");
         // Plain ASCII unchanged
-        assert_eq!(normalize_for_search("Pink Floyd"), "pink floyd");
+        assert_eq!(normalize_for_search("Plain Harbor"), "plain harbor");
     }
 
     #[test]
@@ -2190,8 +2190,8 @@ mod tests {
         assert_eq!(normalize_for_search("Weiß"), "weiss");
         assert_eq!(normalize_for_search("Łódź"), "lodz");
         let tracks = vec![
-            fixture_track("Kjærlighet", "Øyvind Staveland", "Weiß", "01"),
-            fixture_track("Other", "Kult", "Łódź Nocą", "02"),
+            fixture_track("Kjærlighet", "Øyvind Fjellmark", "Weiß", "01"),
+            fixture_track("Other", "Szron Wiatr", "Łódź o Świcie", "02"),
         ];
         for (query, title) in [
             ("oyvind", "Kjærlighet"),
@@ -2269,16 +2269,16 @@ mod tests {
 
     #[test]
     fn query_terms_match_text_accent_insensitive() {
-        let terms = split_search_terms("jonsi");
-        assert!(query_terms_match_text(&terms, "Jónsi"));
-        assert!(query_terms_match_text(&terms, "Jónsi & Alex"));
+        let terms = split_search_terms("jorunn");
+        assert!(query_terms_match_text(&terms, "Jórunn"));
+        assert!(query_terms_match_text(&terms, "Jórunn & Alva"));
 
-        let terms2 = split_search_terms("jónsi");
-        assert!(query_terms_match_text(&terms2, "Jónsi"));
-        assert!(query_terms_match_text(&terms2, "Jonsi"));
+        let terms2 = split_search_terms("jórunn");
+        assert!(query_terms_match_text(&terms2, "Jórunn"));
+        assert!(query_terms_match_text(&terms2, "Jorunn"));
 
-        let terms3 = split_search_terms("sigur ros");
-        assert!(query_terms_match_text(&terms3, "Sigur Rós"));
+        let terms3 = split_search_terms("vetur ljos");
+        assert!(query_terms_match_text(&terms3, "Vetur Ljós"));
     }
     fn fixture_track(
         title: &str,
@@ -2398,20 +2398,20 @@ mod tests {
     fn exact_title_with_year_beats_partial_titles_with_year_in_album_names() {
         let mut tracks = vec![
             fixture_track(
-                "Intro/Signify",
-                "Porcupine Tree",
-                "Coma:Coda (Rome 1997)",
+                "Intro/Kindle",
+                "Juniper Engine",
+                "Ash:Echo (Oslo 1997)",
                 "01",
             ),
-            fixture_track("Signify II", "Porcupine Tree", "Stars Die: 1991-1997", "02"),
-            fixture_track("Signify", "Porcupine Tree", "Coma Divine", "03"),
-            fixture_track("Signify", "Porcupine Tree", "Insignificance", "04"),
-            fixture_track("Waiting", "Porcupine Tree", "Signify", "05"),
+            fixture_track("Kindle II", "Juniper Engine", "Tides Turn: 1991-1997", "02"),
+            fixture_track("Kindle", "Juniper Engine", "Pale Harbor", "03"),
+            fixture_track("Kindle", "Juniper Engine", "Unkindliness", "04"),
+            fixture_track("Drifting", "Juniper Engine", "Kindle", "05"),
         ];
         for (track, year) in tracks.iter_mut().zip([2020, 2002, 1997, 1997, 1996]) {
             track.year = Some(year);
         }
-        for query in ["1997 signify", "signify 1997"] {
+        for query in ["1997 kindle", "kindle 1997"] {
             let rows = fixture_search(query, tracks.clone(), 20);
             let matches: Vec<_> = rows
                 .iter()
@@ -2421,10 +2421,10 @@ mod tests {
             assert_eq!(
                 matches,
                 [
-                    ("Signify", "Coma Divine"),
-                    ("Signify", "Insignificance"),
-                    ("Signify II", "Stars Die: 1991-1997"),
-                    ("Intro/Signify", "Coma:Coda (Rome 1997)"),
+                    ("Kindle", "Pale Harbor"),
+                    ("Kindle", "Unkindliness"),
+                    ("Kindle II", "Tides Turn: 1991-1997"),
+                    ("Intro/Kindle", "Ash:Echo (Oslo 1997)"),
                 ],
                 "unexpected ranking for {query}"
             );
@@ -2432,16 +2432,16 @@ mod tests {
                 .iter()
                 .any(|row| row.row_type == BridgeSearchResultRowType::Album));
         }
-        let rows = fixture_search("1996 signify", tracks, 20);
+        let rows = fixture_search("1996 kindle", tracks, 20);
         let album = rows
             .iter()
             .find(|row| row.row_type == BridgeSearchResultRowType::Album)
-            .expect("Signify album");
+            .expect("Kindle album");
         let track = rows
             .iter()
             .find(|row| row.row_type == BridgeSearchResultRowType::Track)
-            .expect("Waiting track");
-        assert_eq!(album.label, "Signify");
+            .expect("Drifting track");
+        assert_eq!(album.label, "Kindle");
         assert!(album.score < track.score);
     }
 
@@ -2484,9 +2484,14 @@ mod tests {
         let rows = fixture_search(
             "you lose",
             vec![
-                fixture_track("Lose", "Dinosaur Jr.", "You're Living All Over Me", "01"),
-                fixture_track("You Lose!", "Magdalena Bay", "Mercurial World", "02"),
-                fixture_track("And You and I", "Yes", "Close to the Edge", "03"),
+                fixture_track(
+                    "Lose",
+                    "Glacier Owl Jr.",
+                    "You're Drifting All Over Town",
+                    "01",
+                ),
+                fixture_track("You Lose!", "Rosalind Cove", "Velvet Orbit", "02"),
+                fixture_track("Where You and I", "Maybe", "Closer to the Ridge", "03"),
             ],
             20,
         );
@@ -2503,9 +2508,9 @@ mod tests {
     fn word_boundaries_and_original_spelling_rank_before_folded_substrings() {
         let tracks = vec![
             fixture_track("Alabama", "Example", "Songs", "01"),
-            fixture_track("Ala puhu poika", "Example", "Songs", "02"),
-            fixture_track("Älä puhu poika", "Stam1na", "Songs", "03"),
-            fixture_track("Purified", "Lamb of God", "As the Palaces Burn", "04"),
+            fixture_track("Ala purje palaa", "Example", "Songs", "02"),
+            fixture_track("Älä purje palaa", "Rauta9", "Songs", "03"),
+            fixture_track("Purslane", "Wolf of Rain", "As the Harbors Freeze", "04"),
         ];
         for query in ["älä", "älä pu", "a\u{308}la\u{308} pu"] {
             let rows = fixture_search(query, tracks.clone(), 20);
@@ -2513,7 +2518,7 @@ mod tests {
                 .iter()
                 .filter(|row| row.row_type == BridgeSearchResultRowType::Track)
                 .collect();
-            assert_eq!(matches[0].label, "Älä puhu poika", "query {query}");
+            assert_eq!(matches[0].label, "Älä purje palaa", "query {query}");
             assert!(matches[0].score < matches[1].score);
         }
         let rows = fixture_search("ala", tracks, 20);
@@ -2521,8 +2526,8 @@ mod tests {
             .iter()
             .filter(|row| row.row_type == BridgeSearchResultRowType::Track)
             .collect();
-        assert_eq!(matches[0].label, "Ala puhu poika");
-        assert_eq!(matches[1].label, "Älä puhu poika");
+        assert_eq!(matches[0].label, "Ala purje palaa");
+        assert_eq!(matches[1].label, "Älä purje palaa");
         assert_eq!(matches[2].label, "Alabama");
     }
 
@@ -2652,24 +2657,24 @@ mod tests {
                 name: "Surround".into(),
             }],
             tracks: crate::library::shared_tracks(vec![
-                fixture_track("Anesthetize", "Porcupine Tree", "Anesthetize", "01"),
+                fixture_track("Somnambulate", "Juniper Engine", "Somnambulate", "01"),
                 fixture_track(
-                    "Anesthetize",
-                    "Porcupine Tree",
-                    "Fear of a Blank Planet",
+                    "Somnambulate",
+                    "Juniper Engine",
+                    "Song of a Quiet Planet",
                     "02",
                 ),
-                fixture_track("Halo", "Porcupine Tree", "Anesthetize", "03"),
+                fixture_track("Orbit", "Juniper Engine", "Somnambulate", "03"),
             ]),
             ..LibrarySnapshot::default()
         });
         let (_tx, rx) = crossbeam_channel::unbounded();
         let mut cache = SearchWorkerPreparedCache::default();
         for (query, totals) in [
-            ("anesthetiz surround", [0, 1, 3]),
-            ("anesthetiz surround type:album", [0, 1, 0]),
-            ("type:track anesthetiz surround", [0, 0, 3]),
-            ("type:artist porcupine surround", [1, 0, 0]),
+            ("somnambulat surround", [0, 1, 3]),
+            ("somnambulat surround type:album", [0, 1, 0]),
+            ("type:track somnambulat surround", [0, 0, 3]),
+            ("type:artist juniper surround", [1, 0, 0]),
             ("type:album", [0, 2, 0]),
             ("type:podcast", [0, 0, 0]),
             ("type:album type:track", [0, 0, 0]),
@@ -2688,7 +2693,7 @@ mod tests {
                 panic!("unexpected cancellation")
             };
             assert_eq!(frame.totals, totals, "query {query}");
-            if query == "anesthetiz surround" {
+            if query == "somnambulat surround" {
                 let album = frame
                     .rows
                     .iter()
@@ -2699,7 +2704,7 @@ mod tests {
                     .iter()
                     .find(|row| {
                         row.row_type == BridgeSearchResultRowType::Track
-                            && row.label == "Anesthetize"
+                            && row.label == "Somnambulate"
                     })
                     .expect("track");
                 assert_eq!(album.score, title.score);
@@ -2749,16 +2754,16 @@ mod tests {
 
     #[test]
     fn all_terms_can_match_across_accented_metadata() {
-        let mut track = fixture_track("Svefn", "Sigur Rós", "Ágætis byrjun", "01");
+        let mut track = fixture_track("Draumur", "Vetur Ljós", "Ágætur dagur", "01");
         track.genre = "Post-rock".into();
-        let rows = fixture_search("SIGUR agætis rock", vec![track.clone()], 20);
+        let rows = fixture_search("VETUR agætur rock", vec![track.clone()], 20);
         assert_eq!(
             rows.iter()
                 .filter(|row| row.row_type == BridgeSearchResultRowType::Track)
                 .count(),
             1
         );
-        assert!(fixture_search("sigur missing", vec![track], 20).is_empty());
+        assert!(fixture_search("vetur missing", vec![track], 20).is_empty());
     }
 
     #[test]

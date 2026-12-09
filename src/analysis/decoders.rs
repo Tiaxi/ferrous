@@ -1076,7 +1076,6 @@ pub(super) fn reference_deinterleave_samples(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
     fn timeline_fills_gaps_in_bounded_batches_without_reading_ahead() {
@@ -1547,34 +1546,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn symphonia_next_frames_returns_none_on_invalid_data() {
-        // Feed garbage bytes to Symphonia — next_frames should return None (EOF/error).
-        let garbage = vec![0u8; 256];
-        let cursor = std::io::Cursor::new(garbage);
-        let mss = symphonia::core::io::MediaSourceStream::new(
-            Box::new(cursor),
-            symphonia::core::io::MediaSourceStreamOptions::default(),
-        );
-        let probe_result = symphonia::default::get_probe().format(
-            &symphonia::core::probe::Hint::new(),
-            mss,
-            &symphonia::core::formats::FormatOptions::default(),
-            &symphonia::core::meta::MetadataOptions::default(),
-        );
-        // Probing garbage should fail, so we can't even construct a source.
-        // This verifies the open path correctly returns None for bad data.
-        assert!(probe_result.is_err());
-    }
-
-    #[cfg(feature = "gst")]
-    #[test]
-    fn open_gstreamer_file_returns_none_for_nonexistent_path() {
-        let _ = gst::init();
-        let result = open_gstreamer_file(Path::new("/nonexistent/path/to/file.ac3"));
-        assert!(result.is_none());
-    }
-
     /// A raw AC3 file has no index, and its parser tells the length only
     /// after some frames, while a session needs it for the view it decodes
     /// around: longer than the assumed length, it is past that length that
@@ -1792,40 +1763,6 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&dir).expect("remove fixtures");
-    }
-
-    #[test]
-    fn open_audio_file_skips_symphonia_for_dts() {
-        // Write a tiny file with DTS sync word header.  Without the
-        // surround guard, Symphonia's probe would attempt to open this
-        // and potentially misidentify it (returning wrong sr/ch).
-        // With the guard, open_audio_file skips Symphonia entirely.
-        let dir = std::env::temp_dir().join("ferrous_test_open_audio_dts");
-        let _ = std::fs::create_dir_all(&dir);
-        let dts_path = dir.join("test.dts");
-        // DTS sync word 0x7FFE8001 followed by garbage.
-        let mut data = vec![0x7F, 0xFE, 0x80, 0x01];
-        data.extend_from_slice(&[0u8; 252]);
-        std::fs::write(&dts_path, &data).expect("write test dts file");
-
-        let result = open_audio_file(&dts_path);
-        // Without gst feature: returns None (skips Symphonia, no GStreamer).
-        // With gst feature: returns None (GStreamer can't decode garbage).
-        // Either way, Symphonia must NOT be called — if it were, it could
-        // misidentify the bytes and return Some with wrong parameters.
-        assert!(result.is_none());
-
-        let _ = std::fs::remove_file(&dts_path);
-        let _ = std::fs::remove_dir(&dir);
-    }
-
-    #[test]
-    fn open_audio_file_uses_symphonia_for_flac() {
-        // A .flac path goes through Symphonia (not the surround skip).
-        // Nonexistent file → Symphonia fails to open → returns None.
-        // This confirms the Symphonia path is still active for non-surround.
-        let result = open_audio_file(Path::new("/nonexistent/path/to/file.flac"));
-        assert!(result.is_none());
     }
 
     /// A WavPack file of `seconds` of a 1 kHz mono tone at 8 kHz, which

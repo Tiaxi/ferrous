@@ -234,47 +234,22 @@ mod tests {
     }
 
     #[test]
-    fn same_surround_extension_matches_identical_formats() {
+    fn same_surround_extension_matches_only_the_same_surround_format() {
         use super::same_surround_extension;
 
-        assert!(same_surround_extension(
-            Path::new("/a/track.ac3"),
-            Path::new("/b/other.ac3")
-        ));
-        assert!(same_surround_extension(
-            Path::new("/a/track.dts"),
-            Path::new("/b/other.dts")
-        ));
-    }
-
-    #[test]
-    fn same_surround_extension_rejects_different_surround_formats() {
-        use super::same_surround_extension;
-
-        assert!(!same_surround_extension(
-            Path::new("/a/track.ac3"),
-            Path::new("/b/other.dts")
-        ));
-    }
-
-    #[test]
-    fn same_surround_extension_rejects_surround_vs_non_surround() {
-        use super::same_surround_extension;
-
-        assert!(!same_surround_extension(
-            Path::new("/a/track.ac3"),
-            Path::new("/b/other.flac")
-        ));
-    }
-
-    #[test]
-    fn same_surround_extension_rejects_non_surround_pair() {
-        use super::same_surround_extension;
-
-        // Neither file is a raw surround file.
-        assert!(!same_surround_extension(
-            Path::new("/a/track.flac"),
-            Path::new("/b/other.flac")
-        ));
+        for (a, b, same) in [
+            ("track.ac3", "other.ac3", true),
+            ("track.dts", "other.dts", true),
+            ("track.ac3", "other.dts", false),
+            ("track.ac3", "other.flac", false),
+            // Neither file is a raw surround file.
+            ("track.flac", "other.flac", false),
+        ] {
+            assert_eq!(
+                same_surround_extension(&Path::new("/a").join(a), &Path::new("/b").join(b)),
+                same,
+                "{a} and {b}"
+            );
+        }
     }
 }

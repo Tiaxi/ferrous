@@ -937,7 +937,9 @@ mod shared_tests {
 
 #[cfg(all(test, not(feature = "gst")))]
 mod tests {
+    use std::cell::Cell;
     use std::path::PathBuf;
+    use std::rc::Rc;
     use std::time::{Duration, Instant};
 
     use crossbeam_channel::unbounded;
@@ -945,27 +947,82 @@ mod tests {
     use super::backend::ManualClock;
     use super::{PlaybackCommand, PlaybackEngine, PlaybackEvent, PlaybackState, TrackChangeKind};
 
-    fn recv_snapshot(
-        rx: &crossbeam_channel::Receiver<PlaybackEvent>,
-        timeout: Duration,
-    ) -> Option<super::PlaybackSnapshot> {
-        let deadline = Instant::now() + timeout;
-        let mut last = None;
-        while Instant::now() < deadline {
-            if let Ok(
-                PlaybackEvent::Snapshot(s) | PlaybackEvent::TrackChanged { snapshot: s, .. },
-            ) = rx.recv_timeout(Duration::from_millis(10))
-            {
-                last = Some(s);
-            }
-        }
-        last
+    /// The test's end of an engine. It counts the commands it sends: the
+    /// mock answers every command with a snapshot, after the command's other
+    /// events, so [`TestEvents`] can wait for the answer to the last one
+    /// rather than for a quiet period that a busy machine can outlast.
+    struct TestEngine {
+        engine: PlaybackEngine,
+        unanswered: Rc<Cell<usize>>,
     }
 
-    fn recv_seeked_event(
-        rx: &crossbeam_channel::Receiver<PlaybackEvent>,
-        timeout: Duration,
-    ) -> Option<Duration> {
+    impl TestEngine {
+        fn command(&self, command: PlaybackCommand) {
+            self.unanswered.set(self.unanswered.get() + 1);
+            self.engine.command(command);
+        }
+    }
+
+    /// The events of a [`TestEngine`].
+    struct TestEvents {
+        rx: crossbeam_channel::Receiver<PlaybackEvent>,
+        unanswered: Rc<Cell<usize>>,
+    }
+
+    impl TestEvents {
+        fn recv_timeout(
+            &self,
+            timeout: Duration,
+        ) -> Result<PlaybackEvent, crossbeam_channel::RecvTimeoutError> {
+            let event = self.rx.recv_timeout(timeout)?;
+            if matches!(
+                event,
+                PlaybackEvent::Snapshot(_) | PlaybackEvent::TrackChanged { .. }
+            ) {
+                self.unanswered.set(self.unanswered.get().saturating_sub(1));
+            }
+            Ok(event)
+        }
+
+        /// The events up to the answer to the last command sent.
+        fn until_answered(&self) -> Vec<PlaybackEvent> {
+            let mut events = Vec::new();
+            while self.unanswered.get() > 0 {
+                events.push(
+                    self.recv_timeout(Duration::from_secs(10))
+                        .expect("the engine answers every command"),
+                );
+            }
+            events
+        }
+    }
+
+    fn test_engine(
+        (engine, rx): (PlaybackEngine, crossbeam_channel::Receiver<PlaybackEvent>),
+    ) -> (TestEngine, TestEvents) {
+        let unanswered = Rc::new(Cell::new(0));
+        (
+            TestEngine {
+                engine,
+                unanswered: Rc::clone(&unanswered),
+            },
+            TestEvents { rx, unanswered },
+        )
+    }
+
+    /// The snapshot that answers the last command sent.
+    fn recv_snapshot(rx: &TestEvents) -> Option<super::PlaybackSnapshot> {
+        rx.until_answered()
+            .into_iter()
+            .rev()
+            .find_map(|event| match event {
+                PlaybackEvent::Snapshot(snapshot)
+                | PlaybackEvent::TrackChanged { snapshot, .. } => Some(snapshot),
+                _ => None,
+            })
+    }
+
+    fn recv_seeked_event(rx: &TestEvents, timeout: Duration) -> Option<Duration> {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             if let Ok(PlaybackEvent::Seeked { position }) =
@@ -977,24 +1034,19 @@ mod tests {
         None
     }
 
-    fn make_test_engine() -> (PlaybackEngine, crossbeam_channel::Receiver<PlaybackEvent>) {
+    fn make_test_engine() -> (TestEngine, TestEvents) {
         let (analysis_tx, _) = unbounded();
-
-        PlaybackEngine::new(analysis_tx)
+        test_engine(PlaybackEngine::new(analysis_tx))
     }
 
     /// An engine whose simulated time passes only when the test advances
     /// the returned clock.
-    fn make_clocked_engine() -> (
-        PlaybackEngine,
-        crossbeam_channel::Receiver<PlaybackEvent>,
-        ManualClock,
-    ) {
+    fn make_clocked_engine() -> (TestEngine, TestEvents, ManualClock) {
         let (analysis_tx, _) = unbounded();
         let clock = ManualClock::new();
-        let (engine, rx) = PlaybackEngine::spawn(|event_tx, _failure, exit_tx| {
+        let (engine, rx) = test_engine(PlaybackEngine::spawn(|event_tx, _failure, exit_tx| {
             super::backend::spawn_engine_with_clock(analysis_tx, event_tx, exit_tx, &clock)
-        });
+        }));
         (engine, rx, clock)
     }
 
@@ -1015,7 +1067,7 @@ mod tests {
                 ..stamp
             },
         });
-        let snapshot = recv_snapshot(&rx, Duration::from_millis(100)).expect("snapshot");
+        let snapshot = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snapshot.current_file, Some(stamp));
         assert_eq!(snapshot.state, PlaybackState::Stopped);
         assert_eq!(snapshot.position, Duration::ZERO);
@@ -1028,7 +1080,7 @@ mod tests {
             recv_seeked_event(&rx, Duration::from_millis(100)),
             Some(Duration::from_secs(42))
         );
-        let snapshot = recv_snapshot(&rx, Duration::from_millis(100)).expect("snapshot");
+        let snapshot = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snapshot.state, PlaybackState::Paused);
         assert_eq!(snapshot.position, Duration::from_secs(42));
         assert_eq!(snapshot.current_queue_index, Some(0));
@@ -1051,7 +1103,7 @@ mod tests {
         let error = error.expect("the missing file is reported");
         assert_eq!(error.path.as_deref(), Some(gone.as_path()));
         assert_eq!(error.outcome, super::PlaybackErrorOutcome::NotResumed);
-        let snapshot = recv_snapshot(&rx, Duration::from_millis(100)).expect("snapshot");
+        let snapshot = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snapshot.state, PlaybackState::Stopped);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1068,13 +1120,13 @@ mod tests {
         engine.command(PlaybackCommand::Pause);
         engine.command(PlaybackCommand::Seek(Duration::from_secs(42)));
         engine.command(PlaybackCommand::RemoveMany(vec![0, 2, 4]));
-        let snapshot = recv_snapshot(&rx, Duration::from_millis(100)).expect("surviving track");
+        let snapshot = recv_snapshot(&rx).expect("surviving track");
         assert_eq!(snapshot.current, Some(paths[3].clone()));
         assert_eq!(snapshot.current_queue_index, Some(1));
         assert_eq!(snapshot.position, Duration::from_secs(42));
         assert_eq!(snapshot.state, PlaybackState::Paused);
         engine.command(PlaybackCommand::RemoveMany(vec![1]));
-        let snapshot = recv_snapshot(&rx, Duration::from_millis(100)).expect("replacement track");
+        let snapshot = recv_snapshot(&rx).expect("replacement track");
         assert_eq!(snapshot.current, Some(paths[1].clone()));
         assert_eq!(snapshot.current_queue_index, Some(0));
         assert_eq!(snapshot.position, Duration::ZERO);
@@ -1097,7 +1149,7 @@ mod tests {
             current: 2,
             play_next: super::PlayNextRestore::None,
         });
-        let snapshot = recv_snapshot(&rx, Duration::from_millis(100)).expect("kept track");
+        let snapshot = recv_snapshot(&rx).expect("kept track");
         assert_eq!(snapshot.current, Some(paths[2].clone()));
         assert_eq!(snapshot.current_queue_index, Some(2));
         assert_eq!(snapshot.position, Duration::from_secs(42));
@@ -1113,7 +1165,7 @@ mod tests {
             current: 1,
             play_next: super::PlayNextRestore::None,
         });
-        let snapshot = recv_snapshot(&rx, Duration::from_millis(100)).expect("stopped");
+        let snapshot = recv_snapshot(&rx).expect("stopped");
         assert_eq!(snapshot.current, Some(other[1].clone()));
         assert_eq!(snapshot.state, PlaybackState::Stopped);
         assert_eq!(snapshot.position, Duration::ZERO);
@@ -1155,7 +1207,7 @@ mod tests {
             if stop {
                 engine.command(PlaybackCommand::Play);
             }
-            let snapshot = recv_snapshot(&rx, Duration::from_millis(100)).expect("kept track");
+            let snapshot = recv_snapshot(&rx).expect("kept track");
             assert_eq!(snapshot.current.as_ref(), Some(&a), "stopped: {stop}");
             assert_eq!(snapshot.current_queue_index, Some(2), "stopped: {stop}");
         }
@@ -1174,7 +1226,7 @@ mod tests {
         engine.command(PlaybackCommand::PlayAt(1));
         engine.command(PlaybackCommand::Play);
         engine.command(PlaybackCommand::Seek(Duration::from_secs(42)));
-        let _ = recv_snapshot(&rx, Duration::from_millis(100)).expect("playing b");
+        let _ = recv_snapshot(&rx).expect("playing b");
 
         engine.command(PlaybackCommand::RemapPaths(std::sync::Arc::new(
             super::PathRenames::from([
@@ -1200,11 +1252,11 @@ mod tests {
         assert!(snapshot.position >= Duration::from_secs(42));
 
         engine.command(PlaybackCommand::Next);
-        let snapshot = recv_snapshot(&rx, Duration::from_millis(100)).expect("next track");
+        let snapshot = recv_snapshot(&rx).expect("next track");
         assert_eq!(snapshot.current.as_ref(), Some(&renamed_c));
         engine.command(PlaybackCommand::Stop);
         engine.command(PlaybackCommand::Play);
-        let snapshot = recv_snapshot(&rx, Duration::from_millis(100)).expect("replayed");
+        let snapshot = recv_snapshot(&rx).expect("replayed");
         assert_eq!(snapshot.current.as_ref(), Some(&renamed_c));
         assert_eq!(snapshot.state, PlaybackState::Playing);
     }
@@ -1213,7 +1265,7 @@ mod tests {
     fn rapid_track_switch_keeps_current_consistent() {
         let (analysis_tx, _analysis_rx) = unbounded();
 
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
+        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
 
         let a = PathBuf::from("/tmp/a.flac");
         let b = PathBuf::from("/tmp/b.flac");
@@ -1228,7 +1280,7 @@ mod tests {
         engine.command(PlaybackCommand::Next);
         engine.command(PlaybackCommand::Poll);
 
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.current.as_ref(), Some(&c));
     }
 
@@ -1236,7 +1288,7 @@ mod tests {
     fn clear_queue_stops_and_resets_snapshot() {
         let (analysis_tx, _analysis_rx) = unbounded();
 
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
+        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
 
         let a = PathBuf::from("/tmp/a.mp3");
         engine.command(PlaybackCommand::LoadQueue(vec![a]));
@@ -1244,7 +1296,7 @@ mod tests {
         engine.command(PlaybackCommand::ClearQueue);
         engine.command(PlaybackCommand::Poll);
 
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.current, None);
         assert_eq!(snap.state, PlaybackState::Stopped);
         assert_eq!(snap.position, Duration::ZERO);
@@ -1273,7 +1325,7 @@ mod tests {
             let case = format!("{start:?}");
             let (engine, rx) = make_test_engine();
             engine.command(PlaybackCommand::LoadQueue(queue));
-            let loaded = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+            let loaded = recv_snapshot(&rx).expect("snapshot");
             assert_eq!(loaded.state, PlaybackState::Stopped, "{case}");
 
             engine.command(start);
@@ -1319,7 +1371,7 @@ mod tests {
     fn seek_only_advances_to_next_track_at_duration_boundary() {
         let (analysis_tx, _analysis_rx) = unbounded();
 
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
+        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
 
         let a = PathBuf::from("/tmp/a.flac");
         let b = PathBuf::from("/tmp/b.flac");
@@ -1328,61 +1380,48 @@ mod tests {
         engine.command(PlaybackCommand::Seek(Duration::from_secs(120)));
         engine.command(PlaybackCommand::Poll);
 
-        let pre_end = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot pre-end");
+        let pre_end = recv_snapshot(&rx).expect("snapshot pre-end");
         assert_eq!(pre_end.current.as_ref(), Some(&a));
 
         engine.command(PlaybackCommand::Seek(Duration::from_secs(180)));
         engine.command(PlaybackCommand::Poll);
 
-        let post_end = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot post-end");
+        // The handoff at the boundary is a natural, gapless track change.
+        let events = rx.until_answered();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                PlaybackEvent::TrackChanged { path, kind: TrackChangeKind::Gapless, .. }
+                    if path == &b
+            )),
+            "gapless handoff track change in {events:?}"
+        );
+        let post_end = events
+            .into_iter()
+            .rev()
+            .find_map(|event| match event {
+                PlaybackEvent::Snapshot(snapshot)
+                | PlaybackEvent::TrackChanged { snapshot, .. } => Some(snapshot),
+                _ => None,
+            })
+            .expect("snapshot post-end");
         assert_eq!(post_end.current.as_ref(), Some(&b));
-    }
-
-    #[test]
-    fn boundary_handoff_emits_natural_track_changed_event() {
-        let (analysis_tx, _analysis_rx) = unbounded();
-
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
-
-        let a = PathBuf::from("/tmp/a.flac");
-        let b = PathBuf::from("/tmp/b.flac");
-        engine.command(PlaybackCommand::LoadQueue(vec![a, b.clone()]));
-        engine.command(PlaybackCommand::Play);
-        engine.command(PlaybackCommand::Seek(Duration::from_secs(180)));
-        engine.command(PlaybackCommand::Poll);
-
-        let deadline = Instant::now() + Duration::from_millis(300);
-        let mut observed = None;
-        while Instant::now() < deadline {
-            if let Ok(PlaybackEvent::TrackChanged { path, kind, .. }) =
-                rx.recv_timeout(Duration::from_millis(10))
-            {
-                if path == b && matches!(kind, TrackChangeKind::Gapless) {
-                    observed = Some((path, kind));
-                    break;
-                }
-            }
-        }
-
-        let (path, kind) = observed.expect("gapless handoff track change");
-        assert_eq!(path, b);
-        assert!(matches!(kind, TrackChangeKind::Gapless));
     }
 
     #[test]
     fn set_volume_clamps_to_unit_interval() {
         let (analysis_tx, _analysis_rx) = unbounded();
 
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
+        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
 
         engine.command(PlaybackCommand::SetVolume(1.7));
         engine.command(PlaybackCommand::Poll);
-        let high = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot high");
+        let high = recv_snapshot(&rx).expect("snapshot high");
         assert!((high.volume - 1.0).abs() < f32::EPSILON);
 
         engine.command(PlaybackCommand::SetVolume(-0.4));
         engine.command(PlaybackCommand::Poll);
-        let low = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot low");
+        let low = recv_snapshot(&rx).expect("snapshot low");
         assert!((low.volume - 0.0).abs() < f32::EPSILON);
     }
 
@@ -1390,7 +1429,7 @@ mod tests {
     fn seek_clamps_and_emits_seeked_event() {
         let (analysis_tx, _analysis_rx) = unbounded();
 
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
+        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
 
         engine.command(PlaybackCommand::LoadQueue(vec![PathBuf::from(
             "/tmp/a.flac",
@@ -1402,7 +1441,7 @@ mod tests {
             recv_seeked_event(&rx, Duration::from_millis(300)),
             Some(Duration::from_secs(180))
         );
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.duration, Duration::from_secs(180));
         assert_eq!(snap.position, Duration::from_secs(180));
     }
@@ -1445,7 +1484,7 @@ mod tests {
     fn add_to_queue_allows_navigation_into_appended_track() {
         let (analysis_tx, _analysis_rx) = unbounded();
 
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
+        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
 
         let a = PathBuf::from("/tmp/a.flac");
         let b = PathBuf::from("/tmp/b.flac");
@@ -1455,7 +1494,7 @@ mod tests {
         engine.command(PlaybackCommand::Next);
         engine.command(PlaybackCommand::Poll);
 
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.current.as_ref(), Some(&b));
     }
 
@@ -1463,7 +1502,7 @@ mod tests {
     fn remove_at_preserves_current_track_when_other_row_removed() {
         let (analysis_tx, _analysis_rx) = unbounded();
 
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
+        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
 
         let a = PathBuf::from("/tmp/a.flac");
         let b = PathBuf::from("/tmp/b.flac");
@@ -1477,7 +1516,7 @@ mod tests {
         engine.command(PlaybackCommand::RemoveAt(0));
         engine.command(PlaybackCommand::Poll);
 
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.current.as_ref(), Some(&c));
         assert_eq!(snap.current_queue_index, Some(1));
     }
@@ -1486,7 +1525,7 @@ mod tests {
     fn move_queue_keeps_current_track_identity() {
         let (analysis_tx, _analysis_rx) = unbounded();
 
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
+        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
 
         let a = PathBuf::from("/tmp/a.flac");
         let b = PathBuf::from("/tmp/b.flac");
@@ -1500,7 +1539,7 @@ mod tests {
         engine.command(PlaybackCommand::MoveQueue { from: 2, to: 0 });
         engine.command(PlaybackCommand::Poll);
 
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.current.as_ref(), Some(&c));
         assert_eq!(snap.current_queue_index, Some(0));
     }
@@ -1509,7 +1548,7 @@ mod tests {
     fn play_at_out_of_bounds_keeps_current_track() {
         let (analysis_tx, _analysis_rx) = unbounded();
 
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
+        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
 
         let a = PathBuf::from("/tmp/a.flac");
         let b = PathBuf::from("/tmp/b.flac");
@@ -1518,7 +1557,7 @@ mod tests {
         engine.command(PlaybackCommand::PlayAt(99));
         engine.command(PlaybackCommand::Poll);
 
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.current.as_ref(), Some(&b));
     }
 
@@ -1526,7 +1565,7 @@ mod tests {
     fn play_at_without_play_stays_stopped() {
         let (analysis_tx, _analysis_rx) = unbounded();
 
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
+        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
 
         let a = PathBuf::from("/tmp/a.flac");
         let b = PathBuf::from("/tmp/b.flac");
@@ -1534,7 +1573,7 @@ mod tests {
         engine.command(PlaybackCommand::PlayAt(1));
         engine.command(PlaybackCommand::Poll);
 
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.current.as_ref(), Some(&b));
         assert_eq!(
             snap.state,
@@ -1581,7 +1620,7 @@ mod tests {
     fn previous_at_start_keeps_first_track() {
         let (analysis_tx, _analysis_rx) = unbounded();
 
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
+        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
 
         let a = PathBuf::from("/tmp/a.flac");
         let b = PathBuf::from("/tmp/b.flac");
@@ -1589,7 +1628,7 @@ mod tests {
         engine.command(PlaybackCommand::Previous);
         engine.command(PlaybackCommand::Poll);
 
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.current.as_ref(), Some(&a));
     }
 
@@ -1597,7 +1636,7 @@ mod tests {
     fn paused_navigation_resumes_playback() {
         let (analysis_tx, _analysis_rx) = unbounded();
 
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
+        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
 
         let a = PathBuf::from("/tmp/a.flac");
         let b = PathBuf::from("/tmp/b.flac");
@@ -1613,7 +1652,7 @@ mod tests {
         engine.command(PlaybackCommand::Next);
         engine.command(PlaybackCommand::Poll);
 
-        let next_snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot next");
+        let next_snap = recv_snapshot(&rx).expect("snapshot next");
         assert_eq!(next_snap.current.as_ref(), Some(&c));
         assert_eq!(next_snap.state, PlaybackState::Playing);
 
@@ -1621,7 +1660,7 @@ mod tests {
         engine.command(PlaybackCommand::Previous);
         engine.command(PlaybackCommand::Poll);
 
-        let prev_snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot previous");
+        let prev_snap = recv_snapshot(&rx).expect("snapshot previous");
         assert_eq!(prev_snap.current.as_ref(), Some(&b));
         assert_eq!(prev_snap.state, PlaybackState::Playing);
     }
@@ -1630,7 +1669,7 @@ mod tests {
     fn pause_from_stopped_keeps_stopped_state() {
         let (analysis_tx, _analysis_rx) = unbounded();
 
-        let (engine, rx) = PlaybackEngine::new(analysis_tx);
+        let (engine, rx) = test_engine(PlaybackEngine::new(analysis_tx));
 
         let a = PathBuf::from("/tmp/a.flac");
         engine.command(PlaybackCommand::LoadQueue(vec![a.clone()]));
@@ -1638,40 +1677,22 @@ mod tests {
         engine.command(PlaybackCommand::Pause);
         engine.command(PlaybackCommand::Poll);
 
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.current.as_ref(), Some(&a));
         assert_eq!(snap.state, PlaybackState::Stopped);
         assert_eq!(snap.position, Duration::ZERO);
     }
 
-    /// Send `commands` and collect the events they cause. The engine
-    /// answers every command with a snapshot, after the command's other
-    /// events, so this waits for the commands to be handled rather than for
-    /// a quiet period that a busy machine can outlast.
+    /// Send `commands` and collect the events up to the answer to the last.
     fn handle(
-        engine: &PlaybackEngine,
-        rx: &crossbeam_channel::Receiver<PlaybackEvent>,
+        engine: &TestEngine,
+        rx: &TestEvents,
         commands: impl IntoIterator<Item = PlaybackCommand>,
     ) -> Vec<PlaybackEvent> {
-        let mut unanswered = 0;
         for command in commands {
             engine.command(command);
-            unanswered += 1;
         }
-        let mut events = Vec::new();
-        while unanswered > 0 {
-            let event = rx
-                .recv_timeout(Duration::from_secs(10))
-                .expect("the engine answers every command");
-            if matches!(
-                event,
-                PlaybackEvent::Snapshot(_) | PlaybackEvent::TrackChanged { .. }
-            ) {
-                unanswered -= 1;
-            }
-            events.push(event);
-        }
-        events
+        rx.until_answered()
     }
 
     fn track_changes(events: &[PlaybackEvent]) -> Vec<(PathBuf, usize, &'static str, u64)> {
@@ -1714,13 +1735,7 @@ mod tests {
     /// Start playing `paths` and enter the about-to-finish window of the
     /// first track: the successor is staged but not audible yet. The first
     /// track ends once the returned clock advances by 100 ms.
-    fn play_into_window(
-        paths: &[PathBuf],
-    ) -> (
-        PlaybackEngine,
-        crossbeam_channel::Receiver<PlaybackEvent>,
-        ManualClock,
-    ) {
+    fn play_into_window(paths: &[PathBuf]) -> (TestEngine, TestEvents, ManualClock) {
         let (engine, rx, clock) = make_clocked_engine();
         let events = handle(
             &engine,
@@ -1857,41 +1872,31 @@ mod tests {
     }
 
     #[test]
-    fn a_solo_mutes_no_channel() {
-        let (engine, rx) = make_test_engine();
-        engine.command(PlaybackCommand::SoloChannel(1));
-        engine.command(PlaybackCommand::Poll);
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
-        assert_eq!(snap.soloed_channels_mask, 1 << 1);
-        assert_eq!(snap.muted_channels_mask, 0);
-    }
-
-    #[test]
     fn solos_add_up_and_leave_the_mutes_as_they_are() {
         let (engine, rx) = make_test_engine();
         // Mute channel 3.
         engine.command(PlaybackCommand::ToggleChannelMute(3));
         engine.command(PlaybackCommand::Poll);
-        let _ = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let _ = recv_snapshot(&rx).expect("snapshot");
         // Solo channel 0, then also channel 1 and channel 3, which was muted.
         engine.command(PlaybackCommand::SoloChannel(0));
         engine.command(PlaybackCommand::SoloChannel(1));
         engine.command(PlaybackCommand::SoloChannel(3));
         engine.command(PlaybackCommand::Poll);
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.soloed_channels_mask, 0b1011);
         assert_eq!(snap.muted_channels_mask, 1 << 3);
         // Un-soloing one leaves the others.
         engine.command(PlaybackCommand::SoloChannel(0));
         engine.command(PlaybackCommand::Poll);
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.soloed_channels_mask, 0b1010);
         assert_eq!(snap.muted_channels_mask, 1 << 3);
         // The last one leaves them too.
         engine.command(PlaybackCommand::SoloChannel(1));
         engine.command(PlaybackCommand::SoloChannel(3));
         engine.command(PlaybackCommand::Poll);
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.soloed_channels_mask, 0);
         assert_eq!(snap.muted_channels_mask, 1 << 3);
     }
@@ -1902,7 +1907,7 @@ mod tests {
         engine.command(PlaybackCommand::SoloChannel(9));
         engine.command(PlaybackCommand::SoloChannel(63));
         engine.command(PlaybackCommand::Poll);
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.soloed_channels_mask, (1 << 63) | (1 << 9));
     }
 
@@ -1915,12 +1920,12 @@ mod tests {
         for channel in [1, 3] {
             engine.command(PlaybackCommand::ToggleChannelMute(channel));
             engine.command(PlaybackCommand::Poll);
-            let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+            let snap = recv_snapshot(&rx).expect("snapshot");
             assert_eq!(snap.soloed_channels_mask, 0b0110);
             assert_eq!(snap.muted_channels_mask, 1 << channel);
             engine.command(PlaybackCommand::ToggleChannelMute(channel));
             engine.command(PlaybackCommand::Poll);
-            let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+            let snap = recv_snapshot(&rx).expect("snapshot");
             assert_eq!(snap.soloed_channels_mask, 0b0110);
             assert_eq!(snap.muted_channels_mask, 0);
         }
@@ -1933,18 +1938,18 @@ mod tests {
         let b = PathBuf::from("/tmp/b.flac");
         engine.command(PlaybackCommand::LoadQueue(vec![a, b]));
         engine.command(PlaybackCommand::Poll);
-        let _ = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let _ = recv_snapshot(&rx).expect("snapshot");
         // Mute channel 0 and solo channel 1.
         engine.command(PlaybackCommand::ToggleChannelMute(0));
         engine.command(PlaybackCommand::SoloChannel(1));
         engine.command(PlaybackCommand::Poll);
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.muted_channels_mask, 1 << 0);
         assert_eq!(snap.soloed_channels_mask, 1 << 1);
         // Switch to track B via Next.
         engine.command(PlaybackCommand::Next);
         engine.command(PlaybackCommand::Poll);
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.muted_channels_mask, 0);
         assert_eq!(snap.soloed_channels_mask, 0);
     }
@@ -1954,11 +1959,11 @@ mod tests {
         let (engine, rx) = make_test_engine();
         engine.command(PlaybackCommand::ToggleChannelMute(0));
         engine.command(PlaybackCommand::Poll);
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_ne!(snap.muted_channels_mask, 0);
         engine.command(PlaybackCommand::Stop);
         engine.command(PlaybackCommand::Poll);
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.muted_channels_mask, 0);
         assert_eq!(snap.soloed_channels_mask, 0);
     }
@@ -1969,20 +1974,20 @@ mod tests {
         let a = PathBuf::from("/tmp/a.flac");
         engine.command(PlaybackCommand::LoadQueue(vec![a]));
         engine.command(PlaybackCommand::Poll);
-        let _ = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let _ = recv_snapshot(&rx).expect("snapshot");
         // Mute channel 0 and solo channels 2 and 4.
         engine.command(PlaybackCommand::ToggleChannelMute(0));
         engine.command(PlaybackCommand::SoloChannel(2));
         engine.command(PlaybackCommand::SoloChannel(4));
         engine.command(PlaybackCommand::Poll);
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.soloed_channels_mask, 0b1_0100);
         assert_eq!(snap.muted_channels_mask, 1 << 0);
         // Pause and resume — mute/solo must survive.
         engine.command(PlaybackCommand::Pause);
         engine.command(PlaybackCommand::Play);
         engine.command(PlaybackCommand::Poll);
-        let snap = recv_snapshot(&rx, Duration::from_millis(300)).expect("snapshot");
+        let snap = recv_snapshot(&rx).expect("snapshot");
         assert_eq!(snap.soloed_channels_mask, 0b1_0100);
         assert_eq!(snap.muted_channels_mask, 1 << 0);
     }

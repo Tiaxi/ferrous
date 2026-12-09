@@ -605,20 +605,6 @@ mod tests {
     }
 
     #[test]
-    fn stft_computer_produces_rows_from_samples() {
-        let mut stft = StftComputer::new(512, 128);
-        let mut samples = Vec::new();
-        for i in 0..4096usize {
-            let x = (2.0 * std::f32::consts::PI * 440.0 * (small_usize_to_f32(i) / 48_000.0)).sin();
-            samples.push(x);
-        }
-        stft.enqueue_samples(&samples);
-        let rows = stft.take_rows(4);
-        assert!(!rows.is_empty());
-        assert_eq!(rows[0].len(), 257);
-    }
-
-    #[test]
     fn stft_computer_keeps_row_count_with_chunked_input() {
         let mut stft = StftComputer::new(8, 4);
         let input: Vec<f32> = (0u16..24).map(f32::from).collect();
@@ -649,6 +635,8 @@ mod tests {
             if batch.is_empty() {
                 break;
             }
+            // A row is the 257 bins of a 512-point spectrum.
+            assert!(batch.iter().all(|row| row.len() == 257));
             rows += batch.len();
         }
 

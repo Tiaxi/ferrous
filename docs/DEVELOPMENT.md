@@ -70,6 +70,13 @@ FERROUS_TEST_FEATURES=' ' ./scripts/run-tests.sh --rust-only
 
 The single space deliberately selects no backend feature; an empty value falls back to `gst` in the script. Add this run when changing shared playback behavior or mock-only tests. Without the script, `cargo test --no-default-features --features cli` tests the mock backend.
 
+A Rust test should take at most 10 s in a full parallel run. The GStreamer engine tests play their fixtures in real time, so a test that loops over cases runs each case as a `#[test]` of its own (`test_on_each_output!` and the helpers in `engine_tests`) to let them run in parallel, and a track that only has to start a pipeline run lasts 4 s, the shortest that run's path allows (see `Fixtures::wav`). The known exceptions play three tracks through in real time to check their handoffs: `marking_a_row_with_shuffle_on_drops_the_staged_pick_and_keeps_the_round`, `a_jump_to_a_row_with_shuffle_on_drops_the_staged_pick_and_keeps_the_round`, `an_undo_that_puts_back_a_marked_copy_of_the_staged_file_keeps_the_handoff` and `replay_gain::each_gapless_successor_plays_at_its_own_gain_from_its_first_sample`; the FLAC seek tests that wait for their frame (`a_flac_seek_waiting_for_its_frame_*`) take about 10 s. `run-tests.sh` does not enforce the budget: libtest reports a test's time only with its unstable `--report-time`, and the real-time tests' times rise with the machine's load, so a hard limit would fail on a busy runner rather than for a slow test. To list the slowest tests:
+
+```bash
+RUSTC_BOOTSTRAP=1 cargo test --lib -- -Z unstable-options --report-time 2>/dev/null \
+  | grep -E '^test .* <[0-9.]+s>$' | sed -E 's/.*<([0-9.]+)s>$/\1 &/' | sort -rn | head -20
+```
+
 Optional coverage gate (default minimum line coverage: 35%, overridden by `FERROUS_COVERAGE_MIN`):
 
 ```bash

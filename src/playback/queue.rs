@@ -2650,38 +2650,20 @@ mod tests {
     }
 
     #[test]
-    fn same_audio_extension_matches_same_codecs() {
-        assert!(same_audio_extension(
-            Path::new("/tmp/a.flac"),
-            Path::new("/tmp/b.flac")
-        ));
-        assert!(same_audio_extension(
-            Path::new("/tmp/a.AC3"),
-            Path::new("/tmp/b.ac3")
-        ));
-    }
-
-    #[test]
-    fn same_audio_extension_rejects_different_codecs() {
-        assert!(!same_audio_extension(
-            Path::new("/tmp/a.flac"),
-            Path::new("/tmp/b.ac3")
-        ));
-        assert!(!same_audio_extension(
-            Path::new("/tmp/a.ac3"),
-            Path::new("/tmp/b.dts")
-        ));
-    }
-
-    #[test]
-    fn same_audio_extension_rejects_missing_extension() {
-        assert!(!same_audio_extension(
-            Path::new("/tmp/noext"),
-            Path::new("/tmp/b.flac")
-        ));
-        assert!(!same_audio_extension(
-            Path::new("/tmp/a.flac"),
-            Path::new("/tmp/noext")
-        ));
+    fn same_audio_extension_matches_only_the_same_codec() {
+        for (a, b, same) in [
+            ("a.flac", "b.flac", true),
+            ("a.AC3", "b.ac3", true),
+            ("a.flac", "b.ac3", false),
+            ("a.ac3", "b.dts", false),
+            ("noext", "b.flac", false),
+            ("a.flac", "noext", false),
+        ] {
+            assert_eq!(
+                same_audio_extension(Path::new(a), Path::new(b)),
+                same,
+                "{a} and {b}"
+            );
+        }
     }
 }

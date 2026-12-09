@@ -681,13 +681,6 @@ pub(super) fn process_analysis_event(
     SnapshotUrgency::Analysis
 }
 
-pub(super) fn note_precomputed_spectrogram_chunk(
-    _state: &mut BridgeState,
-    _chunk: &crate::analysis::PrecomputedSpectrogramChunk,
-) {
-    // With the ring buffer approach, we no longer gate seeks on completion.
-}
-
 pub(super) fn drain_analysis_events(
     analysis_rx: &Receiver<AnalysisEvent>,
     event_tx: &Sender<BridgeEvent>,
@@ -703,7 +696,6 @@ pub(super) fn drain_analysis_events(
                 urgency = urgency.max(process_analysis_event(snapshot, state));
             }
             AnalysisEvent::PrecomputedSpectrogramChunk(chunk) => {
-                note_precomputed_spectrogram_chunk(state, &chunk);
                 let _ = event_tx.send(BridgeEvent::PrecomputedSpectrogramChunk(chunk));
             }
             AnalysisEvent::WorkerFailed(message) => {
@@ -1519,37 +1511,6 @@ mod tests {
             "Couldn't play \u{201c}a.flac\u{201d}; playback stopped."
         );
         assert_eq!(error.detail, "No valid frames found before end of stream");
-    }
-
-    #[test]
-    fn complete_precomputed_chunk_is_noted_without_panic() {
-        let mut state = BridgeState {
-            analysis_track_token: 9,
-            ..BridgeState::default()
-        };
-        let chunk = crate::analysis::PrecomputedSpectrogramChunk {
-            track_token: 9,
-            generation: 3,
-            columns_u8: Vec::new(),
-            bins_per_column: 4097,
-            column_count: 0,
-            channel_count: 1,
-            start_column_index: 0,
-            total_columns_estimate: 32,
-            sample_rate_hz: 44_100,
-            hop_size: 1_024,
-            fft_size: 8192,
-            coverage_seconds: 1.0,
-            complete: true,
-            buffer_reset: false,
-            clear_history: false,
-            column_placement: crate::analysis::ColumnPlacement::InOrder,
-            widget_width: 0,
-            track_frames: 0,
-            end_column: 0,
-            replaces_token: 0,
-        };
-        note_precomputed_spectrogram_chunk(&mut state, &chunk);
     }
 
     #[test]

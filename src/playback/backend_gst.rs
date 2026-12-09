@@ -113,7 +113,7 @@ struct GstClockTrace {
     base: i128,
 }
 
-#[cfg(any(test, feature = "profiling-logs"))]
+#[cfg(feature = "profiling-logs")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RecentSeekTrace {
     target: i128,
@@ -161,7 +161,7 @@ fn gst_clock_trace(
     }
 }
 
-#[cfg(any(test, feature = "profiling-logs"))]
+#[cfg(feature = "profiling-logs")]
 fn recent_seek_trace(
     target: Option<Duration>,
     since_issue: Option<Duration>,
@@ -5169,16 +5169,13 @@ mod tests {
     }
 
     #[test]
-    fn gst_position_trace_computes_signed_delta_ms() {
+    fn gst_position_trace_computes_signed_delta_ms_and_flags_large_backward_jumps() {
         let trace = gst_position_trace(Duration::from_millis(6_880), Duration::from_millis(7_050));
         assert_eq!(trace.previous, 6_880);
         assert_eq!(trace.current, 7_050);
         assert_eq!(trace.delta, 170);
         assert!(!trace.jumped_backward);
-    }
 
-    #[test]
-    fn gst_position_trace_flags_large_backward_jump() {
         let trace = gst_position_trace(Duration::from_secs(15), Duration::from_millis(800));
         assert_eq!(trace.delta, -14_200);
         assert!(trace.jumped_backward);
@@ -5268,18 +5265,6 @@ mod tests {
     }
 
     #[test]
-    fn recent_seek_trace_preserves_target_and_elapsed_ms() {
-        let trace = recent_seek_trace(
-            Some(Duration::from_millis(2_500)),
-            Some(Duration::from_millis(180)),
-            Some(Duration::from_millis(35)),
-        );
-        assert_eq!(trace.target, 2_500);
-        assert_eq!(trace.since_issue, 180);
-        assert_eq!(trace.since_release, 35);
-    }
-
-    #[test]
     fn seeks_are_accurate_except_for_dts_and_located_for_flac() {
         for path in [
             "/tmp/test.mp3",
@@ -5310,14 +5295,10 @@ mod tests {
         assert_eq!(accurate, gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE);
         // A located seek is an accurate one.
         assert_eq!(SeekMethod::Located.flags(), accurate);
-    }
-
-    #[test]
-    fn dts_seek_stays_key_unit_based() {
-        let flags = SeekMethod::KeyUnit.flags();
-        assert!(flags.contains(gst::SeekFlags::FLUSH));
-        assert!(flags.contains(gst::SeekFlags::KEY_UNIT));
-        assert!(!flags.contains(gst::SeekFlags::ACCURATE));
+        assert_eq!(
+            SeekMethod::KeyUnit.flags(),
+            gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT
+        );
     }
 }
 
@@ -6508,6 +6489,16 @@ mod engine_tests {
             self.flac_of(name, 48_000, &sawtooth(48_000, millis))
         }
 
+        /// [`Self::flac`] at `stem`.flac when `flac`, else [`Self::wav`] at
+        /// `stem`.wav.
+        fn wav_or_flac(&self, flac: bool, stem: &str, millis: u32) -> PathBuf {
+            if flac {
+                self.flac(&format!("{stem}.flac"), millis)
+            } else {
+                self.wav(&format!("{stem}.wav"), millis)
+            }
+        }
+
         /// [`MARKED_FLAC_LENGTH_SECONDS`] of quiet noise at
         /// [`MARKED_FLAC_RATE`] Hz as FLAC
         /// without a seek table, with one click at [`MARKED_FLAC_CLICK`].
@@ -7118,6 +7109,24 @@ mod engine_tests {
         AppliesVolume,
     }
 
+    /// Tests of `$on` on each [`TestOutput`], one for each so that they run
+    /// in parallel, in a module named `$name`.
+    macro_rules! test_on_each_output {
+        ($name:ident, $on:ident) => {
+            mod $name {
+                #[test]
+                fn on_a_fake_sink() {
+                    super::$on(super::TestOutput::Fake);
+                }
+
+                #[test]
+                fn on_an_output_that_applies_the_volume() {
+                    super::$on(super::TestOutput::AppliesVolume);
+                }
+            }
+        };
+    }
+
     impl TestOutput {
         const ALL: [Self; 2] = [Self::Fake, Self::AppliesVolume];
 
@@ -7502,28 +7511,6 @@ mod engine_tests {
             );
         }
         files
-    }
-
-    #[test]
-    fn reports_tell_whether_the_files_of_errors_exist() {
-        let fixtures = Fixtures::new("error-files");
-        let a = fixtures.wav("a.wav", 100);
-        let missing = fixtures.dir.join("b.wav");
-        let errors = [&a, &missing].map(|path| PlaybackError {
-            path: Some(path.clone()),
-            detail: String::new(),
-            outcome: PlaybackErrorOutcome::Skipped,
-        });
-        let report = describe_error_files(&errors);
-        assert!(
-            report.contains(&format!("{} exists: true", a.display())),
-            "{report}"
-        );
-        assert!(
-            report.contains(&format!("{} exists: false", missing.display())),
-            "{report}"
-        );
-        assert!(report.contains(r#"holds Some(["a.wav"])"#), "{report}");
     }
 
     #[derive(Debug, Clone, Copy)]
@@ -8140,54 +8127,66 @@ mod engine_tests {
         engine.wait_for_mix(&peaks, 0b0011, 0, &[true, true, false, false]);
     }
 
-    #[test]
-    fn solos_of_channels_the_next_track_lacks_do_not_silence_it() {
-        let fixtures = Fixtures::new("solo-past-next");
+    /// Plays a four-channel track into a two-channel one: `commands` give
+    /// the wide track `soloed` and `muted` channels and its `audible` ones,
+    /// and the narrow successor keeps `soloed_after` and plays
+    /// `audible_after`.
+    fn mix_carries_into_a_narrower_track(
+        tag: &str,
+        commands: &[PlaybackCommand],
+        (soloed, muted, audible): (u64, u64, &[bool]),
+        (soloed_after, audible_after): (u64, &[bool]),
+    ) {
+        let fixtures = Fixtures::new(tag);
         let wide = fixtures.wav_of("wide.wav", 4_000, WAV_RATE, 4);
         let narrow = fixtures.wav_of("narrow.wav", 4_500, WAV_RATE, 2);
         let mut engine = Engine::start();
         let peaks = record_channel_peaks(&engine.playbin);
         engine.send(PlaybackCommand::LoadQueue(vec![wide, narrow.clone()]));
         engine.send(PlaybackCommand::Play);
-        engine.send(PlaybackCommand::SoloChannel(3));
-        engine.wait_for_mix(&peaks, 0b1000, 0, &[false, false, false, true]);
+        for command in commands {
+            engine.send(command.clone());
+        }
+        engine.wait_for_mix(&peaks, soloed, muted, audible);
 
         assert_change(&engine.wait_for_changes(2), &narrow, 1, Expect::Gapless);
-        engine.wait_for_mix(&peaks, 0, 0, &[true, true]);
+        engine.wait_for_mix(&peaks, soloed_after, 0, audible_after);
+    }
+
+    #[test]
+    fn solos_of_channels_the_next_track_lacks_do_not_silence_it() {
+        mix_carries_into_a_narrower_track(
+            "solo-past-next",
+            &[PlaybackCommand::SoloChannel(3)],
+            (0b1000, 0, &[false, false, false, true]),
+            (0, &[true, true]),
+        );
     }
 
     #[test]
     fn solos_of_channels_the_track_has_stay_through_a_narrower_track() {
-        let fixtures = Fixtures::new("solo-kept");
-        let wide = fixtures.wav_of("wide.wav", 4_000, WAV_RATE, 4);
-        let narrow = fixtures.wav_of("narrow.wav", 4_500, WAV_RATE, 2);
-        let mut engine = Engine::start();
-        let peaks = record_channel_peaks(&engine.playbin);
-        engine.send(PlaybackCommand::LoadQueue(vec![wide, narrow.clone()]));
-        engine.send(PlaybackCommand::Play);
-        engine.send(PlaybackCommand::SoloChannel(1));
-        engine.send(PlaybackCommand::SoloChannel(3));
-        engine.wait_for_mix(&peaks, 0b1010, 0, &[false, true, false, true]);
-
-        assert_change(&engine.wait_for_changes(2), &narrow, 1, Expect::Gapless);
-        engine.wait_for_mix(&peaks, 0b0010, 0, &[false, true]);
+        mix_carries_into_a_narrower_track(
+            "solo-kept",
+            &[
+                PlaybackCommand::SoloChannel(1),
+                PlaybackCommand::SoloChannel(3),
+            ],
+            (0b1010, 0, &[false, true, false, true]),
+            (0b0010, &[false, true]),
+        );
     }
 
     #[test]
     fn mutes_for_a_wider_track_do_not_silence_the_next_one() {
-        let fixtures = Fixtures::new("mute-past-next");
-        let wide = fixtures.wav_of("wide.wav", 4_000, WAV_RATE, 4);
-        let narrow = fixtures.wav_of("narrow.wav", 4_500, WAV_RATE, 2);
-        let mut engine = Engine::start();
-        let peaks = record_channel_peaks(&engine.playbin);
-        engine.send(PlaybackCommand::LoadQueue(vec![wide, narrow.clone()]));
-        engine.send(PlaybackCommand::Play);
-        engine.send(PlaybackCommand::ToggleChannelMute(0));
-        engine.send(PlaybackCommand::ToggleChannelMute(1));
-        engine.wait_for_mix(&peaks, 0, 0b0011, &[false, false, true, true]);
-
-        assert_change(&engine.wait_for_changes(2), &narrow, 1, Expect::Gapless);
-        engine.wait_for_mix(&peaks, 0, 0, &[true, true]);
+        mix_carries_into_a_narrower_track(
+            "mute-past-next",
+            &[
+                PlaybackCommand::ToggleChannelMute(0),
+                PlaybackCommand::ToggleChannelMute(1),
+            ],
+            (0, 0b0011, &[false, false, true, true]),
+            (0, &[true, true]),
+        );
     }
 
     #[test]
@@ -8238,49 +8237,83 @@ mod engine_tests {
         engine.wait_for_playing(0, millis(4_000));
     }
 
-    #[test]
-    fn removing_another_row_inside_the_window_keeps_the_audible_track() {
-        let fixtures = Fixtures::new("remove-other");
+    /// Plays A (4 s) into the window of B (4.5 s), with C (3 s) after it
+    /// when `then_c`, and sends the edit that `edit` makes of A and B. The
+    /// edit changes rows other than the audible track and its staged
+    /// successor, so it keeps both: A plays on at row `row`, and B follows
+    /// it gaplessly.
+    fn an_edit_of_other_rows_keeps_the_audible_track_and_its_successor(
+        tag: &str,
+        then_c: bool,
+        edit: impl FnOnce(&Path, &Path) -> PlaybackCommand,
+        row: usize,
+    ) {
+        let fixtures = Fixtures::new(tag);
         let a = fixtures.wav("a.wav", 4_000);
         let b = fixtures.wav("b.wav", 4_500);
-        let c = fixtures.wav("c.wav", 5_000);
+        let mut queue = vec![a.clone(), b.clone()];
+        if then_c {
+            queue.push(fixtures.wav("c.wav", 3_000));
+        }
         let mut engine = Engine::start();
-        engine.send(PlaybackCommand::LoadQueue(vec![a, b.clone(), c]));
+        engine.send(PlaybackCommand::LoadQueue(queue));
         engine.send(PlaybackCommand::Play);
         engine.wait_for_settled_window(&b);
-        engine.send(PlaybackCommand::RemoveAt(2));
-        assert_change(&engine.wait_for_changes(2), &b, 1, Expect::Gapless);
-        engine.wait_for_playing(1, millis(4_500));
+        let changes = engine.changes.len();
+        engine.send(edit(&a, &b));
+        // The edit is the engine's next queue command after the load.
+        engine.wait_until("the edit was not applied", |engine| {
+            engine.snapshot.queue_commands == 2
+        });
+        assert_eq!(engine.snapshot.current_queue_index, Some(row));
+        assert_eq!(engine.snapshot.current.as_deref(), Some(a.as_path()));
+        assert_eq!(engine.snapshot.state, PlaybackState::Playing);
+        assert_change(
+            &engine.wait_for_changes(changes + 1),
+            &b,
+            row + 1,
+            Expect::Gapless,
+        );
+        engine.wait_for_playing(row + 1, millis(4_500));
         assert_eq!(engine.cancelled_staging, 0);
     }
 
     #[test]
-    fn removing_the_staged_successor_plays_the_next_one_after_the_audible_track() {
-        let fixtures = Fixtures::new("remove-successor");
-        let a = fixtures.wav("a.wav", 4_000);
-        let b = fixtures.wav("b.wav", 4_500);
-        let c = fixtures.wav("c.wav", 5_000);
-        let mut engine = Engine::start();
-        engine.send(PlaybackCommand::LoadQueue(vec![
-            a.clone(),
-            b.clone(),
-            c.clone(),
-        ]));
-        engine.send(PlaybackCommand::Play);
-        engine.wait_for_settled_window(&b);
-        engine.send(PlaybackCommand::RemoveAt(1));
-        engine.wait_until("the staged spectrogram was not cancelled", |engine| {
-            engine.cancelled_staging == 1
-        });
-        assert_eq!(engine.snapshot.current.as_deref(), Some(a.as_path()));
-        assert_eq!(engine.snapshot.current_queue_index, Some(0));
+    fn removing_another_row_inside_the_window_keeps_the_audible_track() {
+        an_edit_of_other_rows_keeps_the_audible_track_and_its_successor(
+            "remove-other",
+            true,
+            |_, _| PlaybackCommand::RemoveAt(2),
+            0,
+        );
+    }
 
-        assert_change(&engine.wait_for_changes(2), &c, 1, Expect::Gapless);
-        engine.wait_for_playing(1, millis(5_000));
-        assert!(!engine
-            .snapshots
-            .iter()
-            .any(|snapshot| snapshot.duration.abs_diff(millis(4_500)) < millis(100)));
+    /// C moves to the top, above the audible track and its successor.
+    #[test]
+    fn reordering_rows_inside_the_window_keeps_the_audible_track_and_its_successor() {
+        an_edit_of_other_rows_keeps_the_audible_track_and_its_successor(
+            "reorder-keep",
+            true,
+            |_, _| PlaybackCommand::ReorderQueue(vec![2, 0, 1]),
+            1,
+        );
+    }
+
+    /// An undo puts a removed row back before the audible track.
+    #[test]
+    fn restoring_rows_inside_the_window_keeps_the_audible_track_and_its_successor() {
+        let fixtures = Fixtures::new("restore-keep-removed");
+        let removed = fixtures.wav("removed.wav", 3_000);
+        an_edit_of_other_rows_keeps_the_audible_track_and_its_successor(
+            "restore-keep",
+            false,
+            |a, b| PlaybackCommand::RestoreQueue {
+                paths: vec![removed, a.to_path_buf(), b.to_path_buf()],
+                current: 1,
+                play_next: PlayNextRestore::None,
+            },
+            1,
+        );
     }
 
     /// Undoing an addition sends what Delete of its rows does. When the
@@ -8288,150 +8321,62 @@ mod engine_tests {
     /// appended and marked to play next, the handoff is cancelled: the
     /// current track plays on, and the row after it follows gaplessly.
     #[test]
-    fn undoing_an_addition_that_holds_the_staged_successor_plays_on_to_the_next_row() {
-        for marked in [false, true] {
-            let fixtures = Fixtures::new(if marked {
-                "undo-add-marked"
-            } else {
-                "undo-add-inserted"
-            });
-            let a = fixtures.wav("a.wav", 6_000);
-            let b = fixtures.wav("b.wav", 3_000);
-            let d = fixtures.wav("d.wav", 3_500);
-            let c = fixtures.wav("c.wav", 4_500);
-            let mut engine = Engine::start();
-            engine.send(PlaybackCommand::LoadQueue(vec![a.clone(), c.clone()]));
-            engine.send(PlaybackCommand::Play);
-            engine.wait_for_settled_window(&c);
-            // Added as the bridge sends it, then undone as the bridge sends
-            // the undo.
-            let undo = if marked {
-                engine.send(PlaybackCommand::AddToQueue(vec![b.clone(), d]));
-                engine.send(PlaybackCommand::TogglePlayNext(vec![2]));
-                vec![2, 3]
-            } else {
-                engine.send(PlaybackCommand::InsertIntoQueue {
-                    at: 1,
-                    paths: vec![b.clone(), d],
-                });
-                vec![1, 2]
-            };
-            engine.wait_until("the added row was not staged", |engine| {
-                engine.cancelled_staging == 1 && engine.prepared.last() == Some(&b)
-            });
-            let changes = engine.changes.len();
-            engine.send(PlaybackCommand::RemoveMany(undo));
-            engine.wait_until("the staged addition was not cancelled", |engine| {
-                engine.cancelled_staging == 2
-            });
-            assert_eq!(engine.snapshot.current.as_deref(), Some(a.as_path()));
-            assert_eq!(engine.snapshot.current_queue_index, Some(0));
-            assert_eq!(engine.snapshot.state, PlaybackState::Playing);
-            assert!(engine.snapshot.play_next.is_empty(), "marked: {marked}");
-            assert_change(
-                &engine.wait_for_changes(changes + 1),
-                &c,
-                1,
-                Expect::Gapless,
-            );
-            engine.wait_for_playing(1, millis(4_500));
-        }
+    fn undoing_an_insertion_that_holds_the_staged_successor_plays_on_to_the_next_row() {
+        undoing_an_addition_that_holds_the_staged_successor_plays_on_to_the_next_row(false);
     }
 
+    /// The addition appended and marked to play next.
     #[test]
-    fn restoring_rows_inside_the_window_keeps_the_audible_track_and_its_successor() {
-        let fixtures = Fixtures::new("restore-keep");
-        let removed = fixtures.wav("removed.wav", 3_000);
-        let a = fixtures.wav("a.wav", 4_000);
-        let b = fixtures.wav("b.wav", 4_500);
-        let mut engine = Engine::start();
-        engine.send(PlaybackCommand::LoadQueue(vec![a.clone(), b.clone()]));
-        engine.send(PlaybackCommand::Play);
-        engine.wait_for_settled_window(&b);
-        let changes = engine.changes.len();
-        // An undo puts a removed row back before the audible track.
-        engine.send(PlaybackCommand::RestoreQueue {
-            paths: vec![removed, a.clone(), b.clone()],
-            current: 1,
-            play_next: PlayNextRestore::None,
+    fn undoing_a_marked_addition_that_holds_the_staged_successor_plays_on_to_the_next_row() {
+        undoing_an_addition_that_holds_the_staged_successor_plays_on_to_the_next_row(true);
+    }
+
+    fn undoing_an_addition_that_holds_the_staged_successor_plays_on_to_the_next_row(marked: bool) {
+        let fixtures = Fixtures::new(if marked {
+            "undo-add-marked"
+        } else {
+            "undo-add-inserted"
         });
-        engine.wait_until(
-            "the restored row did not move the current track",
-            |engine| engine.snapshot.current_queue_index == Some(1),
-        );
-        assert_eq!(engine.snapshot.current.as_deref(), Some(a.as_path()));
-        assert_eq!(engine.snapshot.state, PlaybackState::Playing);
-        assert_change(
-            &engine.wait_for_changes(changes + 1),
-            &b,
-            2,
-            Expect::Gapless,
-        );
-        assert_eq!(engine.cancelled_staging, 0);
-    }
-
-    #[test]
-    fn restoring_a_row_after_the_audible_track_stages_it_next() {
-        let fixtures = Fixtures::new("restore-between");
-        let a = fixtures.wav("a.wav", 4_000);
-        let b = fixtures.wav("b.wav", 4_500);
-        let c = fixtures.wav("c.wav", 5_000);
+        let a = fixtures.wav("a.wav", 6_000);
+        let b = fixtures.wav("b.wav", 3_000);
+        let d = fixtures.wav("d.wav", 3_500);
+        let c = fixtures.wav("c.wav", 4_500);
         let mut engine = Engine::start();
         engine.send(PlaybackCommand::LoadQueue(vec![a.clone(), c.clone()]));
         engine.send(PlaybackCommand::Play);
         engine.wait_for_settled_window(&c);
-        let changes = engine.changes.len();
-        engine.send(PlaybackCommand::RestoreQueue {
-            paths: vec![a.clone(), b.clone(), c],
-            current: 0,
-            play_next: PlayNextRestore::None,
+        // Added as the bridge sends it, then undone as the bridge sends
+        // the undo.
+        let undo = if marked {
+            engine.send(PlaybackCommand::AddToQueue(vec![b.clone(), d]));
+            engine.send(PlaybackCommand::TogglePlayNext(vec![2]));
+            vec![2, 3]
+        } else {
+            engine.send(PlaybackCommand::InsertIntoQueue {
+                at: 1,
+                paths: vec![b.clone(), d],
+            });
+            vec![1, 2]
+        };
+        engine.wait_until("the added row was not staged", |engine| {
+            engine.cancelled_staging == 1 && engine.prepared.last() == Some(&b)
         });
-        engine.wait_until("the staged successor was not cancelled", |engine| {
-            engine.cancelled_staging == 1
+        let changes = engine.changes.len();
+        engine.send(PlaybackCommand::RemoveMany(undo));
+        engine.wait_until("the staged addition was not cancelled", |engine| {
+            engine.cancelled_staging == 2
         });
         assert_eq!(engine.snapshot.current.as_deref(), Some(a.as_path()));
+        assert_eq!(engine.snapshot.current_queue_index, Some(0));
+        assert_eq!(engine.snapshot.state, PlaybackState::Playing);
+        assert!(engine.snapshot.play_next.is_empty(), "marked: {marked}");
         assert_change(
             &engine.wait_for_changes(changes + 1),
-            &b,
+            &c,
             1,
             Expect::Gapless,
         );
         engine.wait_for_playing(1, millis(4_500));
-    }
-
-    /// Marking a row while its successor in the queue's order is staged
-    /// and handed to the pipeline drops that successor through the
-    /// cancellation of a different successor: the current track plays on,
-    /// and the marked row follows it gaplessly, unmarked as it starts.
-    #[test]
-    fn marking_a_row_drops_a_staged_successor_that_no_longer_follows() {
-        let fixtures = Fixtures::new("play-next-mark");
-        let a = fixtures.wav("a.wav", 4_000);
-        let b = fixtures.wav("b.wav", 4_500);
-        let c = fixtures.wav("c.wav", 5_000);
-        let mut engine = Engine::start();
-        engine.send(PlaybackCommand::LoadQueue(vec![
-            a.clone(),
-            b.clone(),
-            c.clone(),
-        ]));
-        engine.send(PlaybackCommand::Play);
-        engine.wait_for_settled_window(&b);
-        let changes = engine.changes.len();
-        engine.send(PlaybackCommand::TogglePlayNext(vec![2]));
-        engine.wait_until("the staged successor was not cancelled", |engine| {
-            engine.cancelled_staging == 1 && *engine.snapshot.play_next == [2]
-        });
-        assert_eq!(engine.snapshot.current.as_deref(), Some(a.as_path()));
-        assert_change(
-            &engine.wait_for_changes(changes + 1),
-            &c,
-            2,
-            Expect::Gapless,
-        );
-        engine.wait_for_playing(2, millis(5_000));
-        assert!(engine.snapshot.play_next.is_empty());
-        assert_eq!(engine.snapshot.queue_commands, 2);
     }
 
     /// Play Next from the library while the next row is staged, as the
@@ -8715,55 +8660,66 @@ mod engine_tests {
     /// unmarking it, keeps it staged in the pipeline: it follows gaplessly,
     /// unmarked as it starts, and then the queue's order goes on.
     #[test]
-    fn marking_or_unmarking_a_staged_successor_that_follows_anyway_keeps_it_staged() {
-        for repeat_one in [false, true] {
-            let fixtures = Fixtures::new("play-next-keep-staged");
-            let a = fixtures.wav("a.wav", 4_000);
-            let b = fixtures.wav("b.wav", 4_500);
-            let c = fixtures.wav("c.wav", 5_000);
-            let mut engine = Engine::start();
-            engine.case = Some(format!("Repeat-One {repeat_one}"));
-            if repeat_one {
-                engine.send(PlaybackCommand::SetRepeatMode(RepeatMode::One));
-            }
-            engine.send(PlaybackCommand::LoadQueue(vec![
-                a.clone(),
-                b.clone(),
-                c.clone(),
-            ]));
-            engine.send(PlaybackCommand::Play);
-            let (successor, row, duration) = if repeat_one {
-                (&a, 0, 4_000)
-            } else {
-                (&b, 1, 4_500)
-            };
-            engine.wait_for_settled_window(successor);
-            let changes = engine.changes.len();
-            for marks in [vec![row], Vec::new(), vec![row]] {
-                engine.send(PlaybackCommand::TogglePlayNext(vec![row]));
-                engine.wait_until("the marks did not change", |engine| {
-                    *engine.snapshot.play_next == *marks
-                });
-            }
+    fn marking_or_unmarking_a_staged_next_row_keeps_it_staged() {
+        marking_or_unmarking_a_staged_successor_that_follows_anyway_keeps_it_staged(false);
+    }
+
+    /// [`marking_or_unmarking_a_staged_next_row_keeps_it_staged`] with a
+    /// Repeat-One replay staged.
+    #[test]
+    fn marking_or_unmarking_a_staged_repeat_one_replay_keeps_it_staged() {
+        marking_or_unmarking_a_staged_successor_that_follows_anyway_keeps_it_staged(true);
+    }
+
+    fn marking_or_unmarking_a_staged_successor_that_follows_anyway_keeps_it_staged(
+        repeat_one: bool,
+    ) {
+        let fixtures = Fixtures::new(&format!("play-next-keep-staged-{repeat_one}"));
+        let a = fixtures.wav("a.wav", 4_000);
+        let b = fixtures.wav("b.wav", 4_500);
+        let c = fixtures.wav("c.wav", 5_000);
+        let mut engine = Engine::start();
+        engine.case = Some(format!("Repeat-One {repeat_one}"));
+        if repeat_one {
+            engine.send(PlaybackCommand::SetRepeatMode(RepeatMode::One));
+        }
+        engine.send(PlaybackCommand::LoadQueue(vec![
+            a.clone(),
+            b.clone(),
+            c.clone(),
+        ]));
+        engine.send(PlaybackCommand::Play);
+        let (successor, row, duration) = if repeat_one {
+            (&a, 0, 4_000)
+        } else {
+            (&b, 1, 4_500)
+        };
+        engine.wait_for_settled_window(successor);
+        let changes = engine.changes.len();
+        for marks in [vec![row], Vec::new(), vec![row]] {
+            engine.send(PlaybackCommand::TogglePlayNext(vec![row]));
+            engine.wait_until("the marks did not change", |engine| {
+                *engine.snapshot.play_next == *marks
+            });
+        }
+        assert_change(
+            &engine.wait_for_changes(changes + 1),
+            successor,
+            row,
+            Expect::Gapless,
+        );
+        engine.wait_for_playing(row, millis(duration));
+        assert!(engine.snapshot.play_next.is_empty());
+        assert_eq!(engine.cancelled_staging, 0, "the handoff was cancelled");
+        if !repeat_one {
             assert_change(
-                &engine.wait_for_changes(changes + 1),
-                successor,
-                row,
+                &engine.wait_for_changes(changes + 2),
+                &c,
+                2,
                 Expect::Gapless,
             );
-            engine.wait_for_playing(row, millis(duration));
-            assert!(engine.snapshot.play_next.is_empty());
-            assert_eq!(engine.cancelled_staging, 0, "the handoff was cancelled");
-            if !repeat_one {
-                assert_change(
-                    &engine.wait_for_changes(changes + 2),
-                    &c,
-                    2,
-                    Expect::Gapless,
-                );
-            }
-            assert_eq!(engine.cancelled_staging, 0, "the handoff was cancelled");
         }
+        assert_eq!(engine.cancelled_staging, 0, "the handoff was cancelled");
     }
 
     /// With shuffle on and repeat off, plays a queue of three tracks until
@@ -8940,74 +8896,124 @@ mod engine_tests {
         assert_eq!(engine.snapshot.position, Duration::ZERO);
     }
 
-    #[test]
-    fn reordering_rows_inside_the_window_keeps_the_audible_track_and_its_successor() {
-        let fixtures = Fixtures::new("reorder-keep");
-        let a = fixtures.wav("a.wav", 4_000);
-        let b = fixtures.wav("b.wav", 4_500);
-        let c = fixtures.wav("c.wav", 3_000);
-        let mut engine = Engine::start();
-        engine.send(PlaybackCommand::LoadQueue(vec![a.clone(), b.clone(), c]));
-        engine.send(PlaybackCommand::Play);
-        engine.wait_for_settled_window(&b);
-        let changes = engine.changes.len();
-        // C moves to the top, above the audible track and its successor.
-        engine.send(PlaybackCommand::ReorderQueue(vec![2, 0, 1]));
-        engine.wait_until("the audible track did not follow its row", |engine| {
-            engine.snapshot.current_queue_index == Some(1)
+    /// Loads `loaded` of the tracks a (4 s), b (4.5 s) and c (5 s) and plays
+    /// into the window of the second, then sends the edit that `edit` makes
+    /// of their paths. The staged successor no longer follows and is
+    /// cancelled once `edited` holds for the snapshot: the audible track
+    /// plays on, and `next` follows it gaplessly at row `next_row`. Returns
+    /// the fixtures, which the tracks live as long as, and the engine.
+    fn a_queue_edit_drops_the_staged_successor(
+        tag: &str,
+        loaded: &str,
+        edit: impl FnOnce(&[PathBuf; 3]) -> PlaybackCommand,
+        edited: impl Fn(&PlaybackSnapshot) -> bool,
+        (next, next_row): (char, usize),
+    ) -> (Fixtures, Engine) {
+        let fixtures = Fixtures::new(tag);
+        let durations = [4_000, 4_500, 5_000];
+        let paths = [0, 1, 2].map(|row| {
+            let name = char::from(b'a' + row);
+            fixtures.wav(&format!("{name}.wav"), durations[usize::from(row)])
         });
-        assert_eq!(engine.snapshot.current.as_deref(), Some(a.as_path()));
-        assert_eq!(engine.snapshot.state, PlaybackState::Playing);
+        let track = |name: char| usize::from(u8::try_from(name).unwrap() - b'a');
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::LoadQueue(
+            loaded
+                .chars()
+                .map(|name| paths[track(name)].clone())
+                .collect(),
+        ));
+        engine.send(PlaybackCommand::Play);
+        let second = loaded.chars().nth(1).expect("a second track");
+        engine.wait_for_settled_window(&paths[track(second)]);
+        let changes = engine.changes.len();
+        engine.send(edit(&paths));
+        engine.wait_until("the staged successor was not cancelled", |engine| {
+            engine.cancelled_staging == 1 && edited(&engine.snapshot)
+        });
+        assert_eq!(engine.snapshot.current.as_deref(), Some(paths[0].as_path()));
+        assert_eq!(engine.snapshot.current_queue_index, Some(0));
         assert_change(
             &engine.wait_for_changes(changes + 1),
-            &b,
-            2,
+            &paths[track(next)],
+            next_row,
             Expect::Gapless,
         );
-        assert_eq!(engine.cancelled_staging, 0);
+        engine.wait_for_playing(next_row, millis(durations[track(next)].into()));
+        (fixtures, engine)
     }
 
     #[test]
-    fn rows_moved_or_inserted_after_the_audible_track_are_staged_next() {
-        for insert in [false, true] {
-            let fixtures = Fixtures::new(if insert {
-                "insert-next"
-            } else {
-                "reorder-next"
-            });
-            let a = fixtures.wav("a.wav", 4_000);
-            let b = fixtures.wav("b.wav", 4_500);
-            let c = fixtures.wav("c.wav", 5_000);
-            let mut engine = Engine::start();
-            let loaded = if insert {
-                vec![a.clone(), c.clone()]
-            } else {
-                vec![a.clone(), c.clone(), b.clone()]
-            };
-            engine.send(PlaybackCommand::LoadQueue(loaded));
-            engine.send(PlaybackCommand::Play);
-            engine.wait_for_settled_window(&c);
-            let changes = engine.changes.len();
-            engine.send(if insert {
-                PlaybackCommand::InsertIntoQueue {
-                    at: 1,
-                    paths: vec![b.clone()],
-                }
-            } else {
-                PlaybackCommand::ReorderQueue(vec![0, 2, 1])
-            });
-            engine.wait_until("the staged successor was not cancelled", |engine| {
-                engine.cancelled_staging == 1
-            });
-            assert_eq!(engine.snapshot.current.as_deref(), Some(a.as_path()));
-            assert_change(
-                &engine.wait_for_changes(changes + 1),
-                &b,
-                1,
-                Expect::Gapless,
-            );
-            engine.wait_for_playing(1, millis(4_500));
-        }
+    fn a_row_moved_after_the_audible_track_is_staged_next() {
+        let (_fixtures, _engine) = a_queue_edit_drops_the_staged_successor(
+            "reorder-next",
+            "acb",
+            |_| PlaybackCommand::ReorderQueue(vec![0, 2, 1]),
+            |_| true,
+            ('b', 1),
+        );
+    }
+
+    #[test]
+    fn a_row_inserted_after_the_audible_track_is_staged_next() {
+        let (_fixtures, _engine) = a_queue_edit_drops_the_staged_successor(
+            "insert-next",
+            "ac",
+            |[_, b, _]| PlaybackCommand::InsertIntoQueue {
+                at: 1,
+                paths: vec![b.clone()],
+            },
+            |_| true,
+            ('b', 1),
+        );
+    }
+
+    #[test]
+    fn restoring_a_row_after_the_audible_track_stages_it_next() {
+        let (_fixtures, _engine) = a_queue_edit_drops_the_staged_successor(
+            "restore-between",
+            "ac",
+            |[a, b, c]| PlaybackCommand::RestoreQueue {
+                paths: vec![a.clone(), b.clone(), c.clone()],
+                current: 0,
+                play_next: PlayNextRestore::None,
+            },
+            |_| true,
+            ('b', 1),
+        );
+    }
+
+    #[test]
+    fn removing_the_staged_successor_plays_the_next_one_after_the_audible_track() {
+        let (_fixtures, engine) = a_queue_edit_drops_the_staged_successor(
+            "remove-successor",
+            "abc",
+            |_| PlaybackCommand::RemoveAt(1),
+            |_| true,
+            ('c', 1),
+        );
+        // The removed track never played.
+        assert!(!engine
+            .snapshots
+            .iter()
+            .any(|snapshot| snapshot.duration.abs_diff(millis(4_500)) < millis(100)));
+    }
+
+    /// Marking a row while its successor in the queue's order is staged
+    /// and handed to the pipeline drops that successor through the
+    /// cancellation of a different successor: the current track plays on,
+    /// and the marked row follows it gaplessly, unmarked as it starts.
+    #[test]
+    fn marking_a_row_drops_a_staged_successor_that_no_longer_follows() {
+        let (_fixtures, engine) = a_queue_edit_drops_the_staged_successor(
+            "play-next-mark",
+            "abc",
+            |_| PlaybackCommand::TogglePlayNext(vec![2]),
+            |snapshot| *snapshot.play_next == [2],
+            ('c', 2),
+        );
+        assert!(engine.snapshot.play_next.is_empty());
+        assert_eq!(engine.snapshot.queue_commands, 2);
     }
 
     #[test]
@@ -9063,21 +9069,33 @@ mod engine_tests {
 
     #[test]
     fn seek_inside_the_window_stays_on_the_audible_track() {
-        let fixtures = Fixtures::new("seek");
-        let a = fixtures.wav("a.wav", 4_000);
-        let b = fixtures.wav("b.wav", 4_500);
+        seek_inside_the_window_stays_on_the_audible_track_of(false);
+    }
+
+    #[test]
+    fn seek_inside_the_window_of_a_flac_track_stays_on_the_audible_track() {
+        seek_inside_the_window_stays_on_the_audible_track_of(true);
+    }
+
+    fn seek_inside_the_window_stays_on_the_audible_track_of(flac: bool) {
+        let fixtures = Fixtures::new(if flac { "located-window" } else { "seek" });
+        let a = fixtures.wav_or_flac(flac, "a", 4_000);
+        let b = fixtures.wav_or_flac(flac, "b", 4_500);
         let mut engine = Engine::start();
         engine.send(PlaybackCommand::LoadQueue(vec![a, b.clone()]));
         engine.send(PlaybackCommand::Play);
         engine.wait_for_settled_window(&b);
+        // A FLAC seek restarts the track, whose new run takes it.
         engine.send(PlaybackCommand::Seek(millis(500)));
         let sought = Instant::now();
         assert_change(&engine.wait_for_changes(2), &b, 1, Expect::Gapless);
         assert!(
             sought.elapsed() >= millis(3_000),
-            "the successor became current {:?} after the seek",
-            sought.elapsed()
+            "the successor became current {:?} after the seek {:?}",
+            sought.elapsed(),
+            engine.seeked
         );
+        assert_eq!(engine.seeked.len(), 1, "{:?}", engine.seeked);
     }
 
     #[test]
@@ -9354,60 +9372,6 @@ mod engine_tests {
     }
 
     #[test]
-    fn seek_inside_the_window_of_a_flac_track_stays_on_the_audible_track() {
-        let fixtures = Fixtures::new("located-window");
-        let a = fixtures.flac("a.flac", 4_000);
-        let b = fixtures.flac("b.flac", 4_500);
-        let mut engine = Engine::start();
-        engine.send(PlaybackCommand::LoadQueue(vec![a, b.clone()]));
-        engine.send(PlaybackCommand::Play);
-        engine.wait_for_settled_window(&b);
-        // The seek restarts the track, whose new run takes it.
-        engine.send(PlaybackCommand::Seek(millis(500)));
-        let sought = Instant::now();
-        assert_change(&engine.wait_for_changes(2), &b, 1, Expect::Gapless);
-        assert!(
-            sought.elapsed() >= millis(3_000),
-            "the successor became current {:?} after the seek {:?}",
-            sought.elapsed(),
-            engine.seeked
-        );
-        assert_eq!(engine.seeked.len(), 1, "{:?}", engine.seeked);
-    }
-
-    #[test]
-    fn repeat_one_replays_a_flac_track_gaplessly_after_seeks() {
-        let fixtures = Fixtures::new("located-repeat");
-        let a = fixtures.flac("a.flac", 4_000);
-        let b = fixtures.flac("b.flac", 4_500);
-        let mut engine = Engine::start();
-        engine.send(PlaybackCommand::SetRepeatMode(RepeatMode::One));
-        engine.send(PlaybackCommand::LoadQueue(vec![a.clone(), b]));
-        engine.send(PlaybackCommand::Play);
-        engine.wait_until("the position did not reach 0.3 s", |engine| {
-            engine.snapshot.position >= millis(300)
-        });
-        engine.send(PlaybackCommand::Seek(millis(2_500)));
-        let replay = engine.wait_for_changes(2);
-        assert_change(&replay, &a, 0, Expect::Gapless);
-        engine.prepared.clear();
-        engine.wait_for_settled_window(&a);
-        engine.send(PlaybackCommand::Seek(millis(2_000)));
-        let sought = Instant::now();
-        let second = engine.wait_for_changes(3);
-        assert_change(&second, &a, 0, Expect::Gapless);
-        assert!(
-            sought.elapsed() >= millis(1_500),
-            "{:?} {:?} {:?}",
-            sought.elapsed(),
-            engine.changes,
-            engine.seeked
-        );
-        assert_ne!(second.token, replay.token);
-        assert_eq!(engine.seeked.len(), 2, "{:?}", engine.seeked);
-    }
-
-    #[test]
     fn seek_past_the_audio_of_a_cut_flac_file_lands_and_goes_on_to_the_next_track() {
         let fixtures = Fixtures::new("located-cut");
         let whole = fixtures.flac("whole.flac", 8_000);
@@ -9538,106 +9502,88 @@ mod engine_tests {
         assert!(engine.errors.is_empty(), "{:?}", engine.errors);
     }
 
-    #[test]
-    fn flac_seek_waiting_for_its_frame_holds_the_successor_back() {
-        // Before about-to-finish, then inside its window with the successor
-        // given to the pipeline, then a Repeat-One replay given to it.
-        for (case, repeat, window) in [
-            ("before", RepeatMode::Off, false),
-            ("window", RepeatMode::Off, true),
-            ("repeat-one", RepeatMode::One, true),
-        ] {
-            let fixtures = Fixtures::new(&format!("located-held-handover-{case}"));
-            let a = fixtures.flac("a.flac", 4_000);
-            let b = fixtures.flac("b.flac", 4_500);
-            let (successor, row) = if repeat == RepeatMode::One {
-                (a.clone(), 0)
-            } else {
-                (b.clone(), 1)
-            };
-            let mut engine = Engine::start();
-            engine.send(PlaybackCommand::SetRepeatMode(repeat));
-            engine.send(PlaybackCommand::LoadQueue(vec![a.clone(), b]));
-            engine.send(PlaybackCommand::Play);
-            if window {
-                engine.wait_for_settled_window(&successor);
-            } else {
-                engine.wait_until_row_plays(0);
-            }
-
-            let hold = crate::playback::file_source::test_support::hold(
-                &a,
-                crate::playback::file_source::test_support::Point::Locate,
-            );
-            engine.send(PlaybackCommand::Seek(millis(500)));
-            let sought = Instant::now();
-            engine.wait_until(&format!("{case}: the locator did not read"), |_| {
-                hold.holds()
-            });
-            // Long past where the track would have ended.
-            engine.wait_until(&format!("{case}: time did not pass"), |_| {
-                sought.elapsed() >= millis(4_500)
-            });
-            assert_eq!(engine.changes.len(), 1, "{case}: {:?}", engine.changes);
-            assert!(engine.seeked.is_empty(), "{case}: {:?}", engine.seeked);
-
-            hold.release();
-            engine.wait_until(&format!("{case}: the seek did not land"), |engine| {
-                !engine.seeked.is_empty()
-            });
-            let landed = Instant::now();
-            assert!(
-                engine.seeked[0].abs_diff(millis(500)) < millis(50),
-                "{case}: {:?}",
-                engine.seeked
-            );
-            assert_change(
-                &engine.wait_for_changes(2),
-                &successor,
-                row,
-                Expect::Gapless,
-            );
-            assert!(
-                landed.elapsed() >= millis(3_000),
-                "{case}: the successor started {:?} after the seek landed",
-                landed.elapsed()
-            );
+    /// A FLAC seek that waits for the locator to read its frame holds the
+    /// successor back until it lands, `case` in `window` (with the
+    /// successor given to the pipeline) or before it, and with `repeat`.
+    fn flac_seek_waiting_for_its_frame_holds_the_successor_back(
+        case: &str,
+        repeat: RepeatMode,
+        window: bool,
+    ) {
+        let fixtures = Fixtures::new(&format!("located-held-handover-{case}"));
+        let a = fixtures.flac("a.flac", 4_000);
+        let b = fixtures.flac("b.flac", 4_500);
+        let (successor, row) = if repeat == RepeatMode::One {
+            (a.clone(), 0)
+        } else {
+            (b.clone(), 1)
+        };
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::SetRepeatMode(repeat));
+        engine.send(PlaybackCommand::LoadQueue(vec![a.clone(), b]));
+        engine.send(PlaybackCommand::Play);
+        if window {
+            engine.wait_for_settled_window(&successor);
+        } else {
+            engine.wait_until_row_plays(0);
         }
+
+        let hold = crate::playback::file_source::test_support::hold(
+            &a,
+            crate::playback::file_source::test_support::Point::Locate,
+        );
+        engine.send(PlaybackCommand::Seek(millis(500)));
+        let sought = Instant::now();
+        engine.wait_until(&format!("{case}: the locator did not read"), |_| {
+            hold.holds()
+        });
+        // Long past where the track would have ended.
+        engine.wait_until(&format!("{case}: time did not pass"), |_| {
+            sought.elapsed() >= millis(4_500)
+        });
+        assert_eq!(engine.changes.len(), 1, "{case}: {:?}", engine.changes);
+        assert!(engine.seeked.is_empty(), "{case}: {:?}", engine.seeked);
+
+        hold.release();
+        engine.wait_until(&format!("{case}: the seek did not land"), |engine| {
+            !engine.seeked.is_empty()
+        });
+        let landed = Instant::now();
+        assert!(
+            engine.seeked[0].abs_diff(millis(500)) < millis(50),
+            "{case}: {:?}",
+            engine.seeked
+        );
+        assert_change(
+            &engine.wait_for_changes(2),
+            &successor,
+            row,
+            Expect::Gapless,
+        );
+        assert!(
+            landed.elapsed() >= millis(3_000),
+            "{case}: the successor started {:?} after the seek landed",
+            landed.elapsed()
+        );
     }
 
     #[test]
-    fn flac_seek_while_a_read_does_not_return_lands_once_it_returns() {
-        let fixtures = Fixtures::new("located-held-read");
-        let a = fixtures.flac("a.flac", 20_000);
-        let mut engine = Engine::start();
-        let hold = engine.play_until_read_held(vec![a.clone()]);
+    fn a_flac_seek_waiting_for_its_frame_before_the_window_holds_the_successor_back() {
+        flac_seek_waiting_for_its_frame_holds_the_successor_back("before", RepeatMode::Off, false);
+    }
 
-        // The engine locates the frame and seeks; the parser reads nothing
-        // on the engine's thread, which goes on taking commands.
-        engine.send(PlaybackCommand::Seek(millis(10_000)));
-        engine.send(PlaybackCommand::SetVolume(0.5));
-        engine.wait_until("the volume did not change", |engine| {
-            (engine.snapshot.volume - 0.5).abs() < f32::EPSILON
-        });
-        assert!(engine.seeked.is_empty(), "{:?}", engine.seeked);
-        assert!(hold.holds_a_read());
-        engine.send(PlaybackCommand::Pause);
-        engine.wait_until("pause did not take effect", |engine| {
-            engine.snapshot.state == PlaybackState::Paused
-        });
-        engine.send(PlaybackCommand::Play);
+    #[test]
+    fn a_flac_seek_waiting_for_its_frame_in_the_window_holds_the_successor_back() {
+        flac_seek_waiting_for_its_frame_holds_the_successor_back("window", RepeatMode::Off, true);
+    }
 
-        hold.release();
-        engine.wait_until("the seek did not land", |engine| !engine.seeked.is_empty());
-        assert!(
-            engine.seeked[0].abs_diff(millis(10_000)) < millis(50),
-            "{:?}",
-            engine.seeked
+    #[test]
+    fn a_flac_seek_waiting_for_its_frame_holds_a_repeat_one_replay_back() {
+        flac_seek_waiting_for_its_frame_holds_the_successor_back(
+            "repeat-one",
+            RepeatMode::One,
+            true,
         );
-        engine.wait_until("playback did not go on after the seek", |engine| {
-            engine.snapshot.position_advancing && engine.snapshot.position >= millis(10_300)
-        });
-        assert!(engine.errors.is_empty(), "{:?}", engine.errors);
     }
 
     #[test]
@@ -9904,9 +9850,22 @@ mod engine_tests {
 
     #[test]
     fn repeat_one_replays_gaplessly_after_seeks() {
-        let fixtures = Fixtures::new("repeat-seek");
-        let a = fixtures.wav("a.wav", 4_000);
-        let b = fixtures.wav("b.wav", 4_500);
+        repeat_one_replays_gaplessly_after_seeks_of(false);
+    }
+
+    #[test]
+    fn repeat_one_replays_a_flac_track_gaplessly_after_seeks() {
+        repeat_one_replays_gaplessly_after_seeks_of(true);
+    }
+
+    fn repeat_one_replays_gaplessly_after_seeks_of(flac: bool) {
+        let fixtures = Fixtures::new(if flac {
+            "located-repeat"
+        } else {
+            "repeat-seek"
+        });
+        let a = fixtures.wav_or_flac(flac, "a", 4_000);
+        let b = fixtures.wav_or_flac(flac, "b", 4_500);
         let mut engine = Engine::start();
         engine.send(PlaybackCommand::SetRepeatMode(RepeatMode::One));
         engine.send(PlaybackCommand::LoadQueue(vec![a.clone(), b]));
@@ -9924,7 +9883,13 @@ mod engine_tests {
         let sought = Instant::now();
         let second = engine.wait_for_changes(3);
         assert_change(&second, &a, 0, Expect::Gapless);
-        assert!(sought.elapsed() >= millis(1_500), "{:?}", sought.elapsed());
+        assert!(
+            sought.elapsed() >= millis(1_500),
+            "{:?} {:?} {:?}",
+            sought.elapsed(),
+            engine.changes,
+            engine.seeked
+        );
         assert_ne!(second.token, replay.token);
         assert_eq!(engine.seeked.len(), 2, "{:?}", engine.seeked);
     }
@@ -10578,37 +10543,31 @@ mod engine_tests {
     }
 
     #[test]
-    fn corrupt_current_track_is_reported_and_skipped() {
-        let fixtures = Fixtures::new("corrupt-current");
-        let bad = fixtures.corrupt("bad.wav");
-        let b = fixtures.wav("b.wav", 4_500);
-        let mut engine = Engine::start();
-        engine.send(PlaybackCommand::LoadQueue(vec![bad.clone(), b.clone()]));
-        engine.send(PlaybackCommand::Play);
-        let error = engine.wait_for_errors(1);
-        assert_eq!(error.path.as_deref(), Some(bad.as_path()));
-        assert_eq!(error.outcome, PlaybackErrorOutcome::Skipped);
-        assert!(!error.detail.is_empty());
-        assert_change(&engine.wait_for_changes(2), &b, 1, Expect::Automatic);
-        engine.wait_for_playing(1, millis(4_500));
-        assert_eq!(engine.snapshot.state, PlaybackState::Playing);
-    }
-
-    #[test]
-    fn missing_current_track_is_reported_and_skipped() {
-        // The pipeline fails to start playing at once.
-        let fixtures = Fixtures::new("missing-current");
-        let missing = fixtures.dir.join("missing.wav");
-        let b = fixtures.wav("b.wav", 4_500);
-        let mut engine = Engine::start();
-        engine.send(PlaybackCommand::LoadQueue(vec![missing.clone(), b.clone()]));
-        engine.send(PlaybackCommand::Play);
-        let error = engine.wait_for_errors(1);
-        assert_eq!(error.path.as_deref(), Some(missing.as_path()));
-        assert_eq!(error.outcome, PlaybackErrorOutcome::Skipped);
-        assert_change(&engine.wait_for_changes(2), &b, 1, Expect::Automatic);
-        engine.wait_for_playing(1, millis(4_500));
-        assert_eq!(engine.snapshot.state, PlaybackState::Playing);
+    fn corrupt_or_missing_current_track_is_reported_and_skipped() {
+        // A missing track fails the pipeline's start at once.
+        for missing in [false, true] {
+            let fixtures = Fixtures::new(if missing {
+                "missing-current"
+            } else {
+                "corrupt-current"
+            });
+            let bad = if missing {
+                fixtures.dir.join("missing.wav")
+            } else {
+                fixtures.corrupt("bad.wav")
+            };
+            let b = fixtures.wav("b.wav", 4_500);
+            let mut engine = Engine::start();
+            engine.send(PlaybackCommand::LoadQueue(vec![bad.clone(), b.clone()]));
+            engine.send(PlaybackCommand::Play);
+            let error = engine.wait_for_errors(1);
+            assert_eq!(error.path.as_deref(), Some(bad.as_path()));
+            assert_eq!(error.outcome, PlaybackErrorOutcome::Skipped);
+            assert!(!error.detail.is_empty(), "missing: {missing}");
+            assert_change(&engine.wait_for_changes(2), &b, 1, Expect::Automatic);
+            engine.wait_for_playing(1, millis(4_500));
+            assert_eq!(engine.snapshot.state, PlaybackState::Playing);
+        }
     }
 
     #[test]
@@ -11913,15 +11872,28 @@ mod engine_tests {
         assert_change(&engine.wait_for_changes(2), &b, 1, Expect::Gapless);
     }
 
-    #[test]
-    fn stop_while_a_successor_finds_its_type_stops_once_its_source_stops() {
-        let fixtures = Fixtures::new("finding-stop");
+    /// Plays A (6 s) into the window, where its successor B (4.5 s) gets
+    /// stuck finding its type, and ends the run with `command`. Returns the
+    /// fixtures, which the tracks live as long as, the engine and the paths
+    /// of A and B.
+    fn end_a_run_while_a_successor_finds_its_type(
+        tag: &str,
+        command: PlaybackCommand,
+    ) -> (Fixtures, Engine, PathBuf, PathBuf) {
+        let fixtures = Fixtures::new(tag);
         let a = fixtures.wav("a.wav", 6_000);
         let b = fixtures.wav("b.wav", 4_500);
         let mut engine = Engine::start();
         let hold = TypeFindingHold::new(&engine, &b, FindingHold::Stuck);
         engine.play_until_finding_held(vec![a.clone(), b.clone()], &hold);
-        engine.end_run_while_finding_stuck(PlaybackCommand::Stop, &hold);
+        engine.end_run_while_finding_stuck(command, &hold);
+        (fixtures, engine, a, b)
+    }
+
+    #[test]
+    fn stop_while_a_successor_finds_its_type_stops_once_its_source_stops() {
+        let (_fixtures, mut engine, a, b) =
+            end_a_run_while_a_successor_finds_its_type("finding-stop", PlaybackCommand::Stop);
         engine.wait_until("playback did not stop", |engine| {
             engine.snapshot.state == PlaybackState::Stopped
         });
@@ -11934,13 +11906,8 @@ mod engine_tests {
 
     #[test]
     fn next_while_a_successor_finds_its_type_plays_it_once_its_source_stops() {
-        let fixtures = Fixtures::new("finding-next");
-        let a = fixtures.wav("a.wav", 6_000);
-        let b = fixtures.wav("b.wav", 4_500);
-        let mut engine = Engine::start();
-        let hold = TypeFindingHold::new(&engine, &b, FindingHold::Stuck);
-        engine.play_until_finding_held(vec![a, b.clone()], &hold);
-        engine.end_run_while_finding_stuck(PlaybackCommand::Next, &hold);
+        let (_fixtures, mut engine, _, b) =
+            end_a_run_while_a_successor_finds_its_type("finding-next", PlaybackCommand::Next);
         assert_change(&engine.wait_for_changes(2), &b, 1, Expect::Manual);
         engine.wait_for_playing(1, millis(4_500));
         engine.wait_until("B did not play", |engine| {
@@ -11951,14 +11918,11 @@ mod engine_tests {
 
     #[test]
     fn seek_while_a_successor_finds_its_type_lands_once_its_source_stops() {
-        let fixtures = Fixtures::new("finding-seek");
-        let a = fixtures.wav("a.wav", 6_000);
-        let b = fixtures.wav("b.wav", 4_500);
-        let mut engine = Engine::start();
-        let hold = TypeFindingHold::new(&engine, &b, FindingHold::Stuck);
-        engine.play_until_finding_held(vec![a.clone(), b.clone()], &hold);
         // The seek restarts the run, which was handed B.
-        engine.end_run_while_finding_stuck(PlaybackCommand::Seek(millis(3_000)), &hold);
+        let (_fixtures, mut engine, a, b) = end_a_run_while_a_successor_finds_its_type(
+            "finding-seek",
+            PlaybackCommand::Seek(millis(3_000)),
+        );
         engine.wait_until("the seek did not land", |engine| !engine.seeked.is_empty());
         assert!(
             engine.seeked[0].abs_diff(millis(3_000)) < millis(100),
@@ -12478,12 +12442,32 @@ mod engine_tests {
 
     #[test]
     fn stop_while_uridecodebin3_switches_to_the_successor_stops() {
-        let fixtures = Fixtures::new("switch-stop");
+        stop_while_the_successor_is_held_stops("switch-stop", false);
+    }
+
+    #[test]
+    fn stop_while_the_successor_waits_for_the_input_to_drain_stops() {
+        // The successor reaches uridecodebin3 before the current track has
+        // drained, so uridecodebin3 would wait for the drain, which the stop
+        // does not announce once it has begun.
+        stop_while_the_successor_is_held_stops("switch-stop-undrained", true);
+    }
+
+    /// Stops while uridecodebin3 switches to the successor, or, when
+    /// `undrained`, while the successor waits for the current track to
+    /// drain.
+    fn stop_while_the_successor_is_held_stops(tag: &str, undrained: bool) {
+        let fixtures = Fixtures::new(tag);
         let a = fixtures.wav("a.wav", 4_000);
         let b = fixtures.wav("b.wav", 4_500);
         let mut engine = Engine::start();
         let hold = SwitchHold::new(&engine.playbin, &b);
-        engine.play_until_switch_held(vec![a.clone(), b.clone()], &hold);
+        if undrained {
+            engine.play_until_successor_held(vec![a.clone(), b.clone()], &hold);
+            assert!(!source_drained(&engine.playbin, &a));
+        } else {
+            engine.play_until_switch_held(vec![a.clone(), b.clone()], &hold);
+        }
         hold.arm(&engine.playbin, ReleaseIn::Deactivation);
         engine.send(PlaybackCommand::Stop);
         engine.wait_until("playback did not stop", |engine| {
@@ -12492,30 +12476,6 @@ mod engine_tests {
         assert_eq!(hold.race(), Some(SwitchRace::HeldBack));
 
         // Play starts the stopped track again, and its successor follows.
-        engine.send(PlaybackCommand::Play);
-        engine.wait_for_playing(0, millis(4_000));
-        assert_change(&engine.wait_for_changes(2), &b, 1, Expect::Gapless);
-    }
-
-    #[test]
-    fn stop_while_the_successor_waits_for_the_input_to_drain_stops() {
-        // The successor reaches uridecodebin3 before the current track has
-        // drained, so uridecodebin3 would wait for the drain, which the stop
-        // does not announce once it has begun.
-        let fixtures = Fixtures::new("switch-stop-undrained");
-        let a = fixtures.wav("a.wav", 4_000);
-        let b = fixtures.wav("b.wav", 4_500);
-        let mut engine = Engine::start();
-        let hold = SwitchHold::new(&engine.playbin, &b);
-        engine.play_until_successor_held(vec![a.clone(), b.clone()], &hold);
-        assert!(!source_drained(&engine.playbin, &a));
-        hold.arm(&engine.playbin, ReleaseIn::Deactivation);
-        engine.send(PlaybackCommand::Stop);
-        engine.wait_until("playback did not stop", |engine| {
-            engine.snapshot.state == PlaybackState::Stopped
-        });
-        assert_eq!(hold.race(), Some(SwitchRace::HeldBack));
-
         engine.send(PlaybackCommand::Play);
         engine.wait_for_playing(0, millis(4_000));
         assert_change(&engine.wait_for_changes(2), &b, 1, Expect::Gapless);
@@ -12547,16 +12507,33 @@ mod engine_tests {
         assert_change(&engine.wait_for_changes(2), &b, 1, Expect::Gapless);
     }
 
-    #[test]
-    fn next_while_uridecodebin3_switches_to_the_successor_plays_the_next_track() {
-        let fixtures = Fixtures::new("switch-next");
+    /// Plays A (4 s) until uridecodebin3 switches to B (4.5 s), with C
+    /// (5 s) after it when `then_c`, and holds the switch until the next
+    /// run ends. Returns the fixtures, which the tracks live as long as,
+    /// the engine, the hold and the paths of B and C.
+    fn hold_the_switch_to_the_successor(
+        tag: &str,
+        then_c: bool,
+    ) -> (Fixtures, Engine, Arc<SwitchHold>, PathBuf, PathBuf) {
+        let fixtures = Fixtures::new(tag);
         let a = fixtures.wav("a.wav", 4_000);
         let b = fixtures.wav("b.wav", 4_500);
         let c = fixtures.wav("c.wav", 5_000);
         let mut engine = Engine::start();
         let hold = SwitchHold::new(&engine.playbin, &b);
-        engine.play_until_switch_held(vec![a, b.clone(), c.clone()], &hold);
+        let mut queue = vec![a, b.clone()];
+        if then_c {
+            queue.push(c.clone());
+        }
+        engine.play_until_switch_held(queue, &hold);
         hold.arm(&engine.playbin, ReleaseIn::Deactivation);
+        (fixtures, engine, hold, b, c)
+    }
+
+    #[test]
+    fn next_while_uridecodebin3_switches_to_the_successor_plays_the_next_track() {
+        let (_fixtures, mut engine, hold, b, c) =
+            hold_the_switch_to_the_successor("switch-next", true);
         engine.send(PlaybackCommand::Next);
         assert_change(&engine.wait_for_changes(2), &b, 1, Expect::Manual);
         engine.wait_for_playing(1, millis(4_500));
@@ -12566,13 +12543,8 @@ mod engine_tests {
 
     #[test]
     fn seek_while_uridecodebin3_switches_to_the_successor_lands_and_plays_on() {
-        let fixtures = Fixtures::new("switch-seek");
-        let a = fixtures.wav("a.wav", 4_000);
-        let b = fixtures.wav("b.wav", 4_500);
-        let mut engine = Engine::start();
-        let hold = SwitchHold::new(&engine.playbin, &b);
-        engine.play_until_switch_held(vec![a, b.clone()], &hold);
-        hold.arm(&engine.playbin, ReleaseIn::Deactivation);
+        let (_fixtures, mut engine, hold, b, _) =
+            hold_the_switch_to_the_successor("switch-seek", false);
         // The pipeline was given B, so the seek restarts A.
         engine.send(PlaybackCommand::Seek(millis(500)));
         engine.wait_until("the seek did not land", |engine| !engine.seeked.is_empty());
@@ -13436,57 +13408,59 @@ mod engine_tests {
         }
     }
 
-    #[test]
-    fn a_restart_for_a_seek_fades_in_from_a_silent_preroll() {
-        // The seek reaches the successor that the pipeline was handed, so
-        // the run restarts for it. Its preroll mid-track is silent, and the
-        // run fades in from there, rather than playing a buffer at the gain
-        // a fade reached while it prerolled, then dropping to silence.
-        for test_output in TestOutput::ALL {
-            let fixtures = Fixtures::new(&format!("restart-preroll-{test_output:?}"));
-            let a = fixtures.wav_at("a.wav", 4_000, 48_000);
-            let b = fixtures.wav_at("b.wav", 4_000, 48_000);
-            let (mut engine, output) = start_recording(test_output);
-            engine.send(PlaybackCommand::SetVolume(0.7));
-            engine.send(PlaybackCommand::LoadQueue(vec![a, b]));
-            engine.send(PlaybackCommand::Play);
-            engine.wait_until("the successor was not handed over by 3 s", |engine| {
-                engine.queue.lock().unwrap().successor_handed_to_pipeline()
-                    && engine.snapshot.position >= millis(3_000)
-            });
-            let seeked_at = output.lock().unwrap().len();
-            engine.send(PlaybackCommand::Seek(millis(1_000)));
-            engine.wait_until("the restarted run did not play to 1.6 s", |engine| {
-                engine.snapshot.seek_landed_serial == 1
-                    && engine.snapshot.current_queue_index == Some(0)
-                    && engine.snapshot.position >= millis(1_600)
-            });
-            let buffers = output.lock().unwrap();
-            // The restarted run prerolls at its start before it takes the
-            // seek, and the output sees that buffer before the flush.
-            let restarted = seeked_at
-                + buffers[seeked_at..]
-                    .iter()
-                    .position(|buffer| (millis(900)..millis(2_000)).contains(&buffer.stream_time))
-                    .expect("the restarted run played");
-            let run = &buffers[restarted..];
-            assert!(
-                run[0].stream_time.abs_diff(millis(1_000)) < millis(100),
-                "{test_output:?}: {run:?}"
-            );
-            assert!(run[0].peak < WAV_PEAK * 1e-3, "{test_output:?}: {run:?}");
-            let gain = f64::from(super::super::volume_level_to_gain(0.7));
-            let full = run
+    test_on_each_output!(
+        a_restart_for_a_seek_fades_in_from_a_silent_preroll,
+        a_restart_for_a_seek_fades_in_from_a_silent_preroll_on
+    );
+
+    /// The seek reaches the successor that the pipeline was handed, so the
+    /// run restarts for it. Its preroll mid-track is silent, and the run
+    /// fades in from there, rather than playing a buffer at the gain a fade
+    /// reached while it prerolled, then dropping to silence.
+    fn a_restart_for_a_seek_fades_in_from_a_silent_preroll_on(test_output: TestOutput) {
+        let fixtures = Fixtures::new(&format!("restart-preroll-{test_output:?}"));
+        let a = fixtures.wav_at("a.wav", 4_000, 48_000);
+        let b = fixtures.wav_at("b.wav", 4_000, 48_000);
+        let (mut engine, output) = start_recording(test_output);
+        engine.send(PlaybackCommand::SetVolume(0.7));
+        engine.send(PlaybackCommand::LoadQueue(vec![a, b]));
+        engine.send(PlaybackCommand::Play);
+        engine.wait_until("the successor was not handed over by 3 s", |engine| {
+            engine.queue.lock().unwrap().successor_handed_to_pipeline()
+                && engine.snapshot.position >= millis(3_000)
+        });
+        let seeked_at = output.lock().unwrap().len();
+        engine.send(PlaybackCommand::Seek(millis(1_000)));
+        engine.wait_until("the restarted run did not play to 1.6 s", |engine| {
+            engine.snapshot.seek_landed_serial == 1
+                && engine.snapshot.current_queue_index == Some(0)
+                && engine.snapshot.position >= millis(1_600)
+        });
+        let buffers = output.lock().unwrap();
+        // The restarted run prerolls at its start before it takes the
+        // seek, and the output sees that buffer before the flush.
+        let restarted = seeked_at
+            + buffers[seeked_at..]
                 .iter()
-                .position(|buffer| buffer.peak > WAV_PEAK * gain * 0.99)
-                .unwrap_or_else(|| panic!("{test_output:?}: never at the volume: {run:?}"));
-            assert!(
-                run[..=full]
-                    .windows(2)
-                    .all(|pair| pair[1].peak >= pair[0].peak),
-                "{test_output:?}: the fade-in does not rise: {run:?}"
-            );
-        }
+                .position(|buffer| (millis(900)..millis(2_000)).contains(&buffer.stream_time))
+                .expect("the restarted run played");
+        let run = &buffers[restarted..];
+        assert!(
+            run[0].stream_time.abs_diff(millis(1_000)) < millis(100),
+            "{test_output:?}: {run:?}"
+        );
+        assert!(run[0].peak < WAV_PEAK * 1e-3, "{test_output:?}: {run:?}");
+        let gain = f64::from(super::super::volume_level_to_gain(0.7));
+        let full = run
+            .iter()
+            .position(|buffer| buffer.peak > WAV_PEAK * gain * 0.99)
+            .unwrap_or_else(|| panic!("{test_output:?}: never at the volume: {run:?}"));
+        assert!(
+            run[..=full]
+                .windows(2)
+                .all(|pair| pair[1].peak >= pair[0].peak),
+            "{test_output:?}: the fade-in does not rise: {run:?}"
+        );
     }
 
     #[test]
@@ -13709,12 +13683,10 @@ mod engine_tests {
         }
     }
 
-    #[test]
-    fn gapless_switch_plays_at_full_level() {
-        for test_output in TestOutput::ALL {
-            gapless_switch_plays_at_full_level_on(test_output);
-        }
-    }
+    test_on_each_output!(
+        gapless_switch_plays_at_full_level,
+        gapless_switch_plays_at_full_level_on
+    );
 
     fn gapless_switch_plays_at_full_level_on(test_output: TestOutput) {
         let fixtures = Fixtures::new(&format!("gapless-level-{test_output:?}"));
@@ -13731,12 +13703,10 @@ mod engine_tests {
         assert_full_level_across_switches(&output.lock().unwrap());
     }
 
-    #[test]
-    fn repeat_one_replay_plays_at_full_level() {
-        for test_output in TestOutput::ALL {
-            repeat_one_replay_plays_at_full_level_on(test_output);
-        }
-    }
+    test_on_each_output!(
+        repeat_one_replay_plays_at_full_level,
+        repeat_one_replay_plays_at_full_level_on
+    );
 
     fn repeat_one_replay_plays_at_full_level_on(test_output: TestOutput) {
         let fixtures = Fixtures::new(&format!("repeat-one-level-{test_output:?}"));
@@ -14608,12 +14578,10 @@ mod engine_tests {
         );
     }
 
-    #[test]
-    fn restart_for_a_seek_during_a_fade_fades_in_from_silence() {
-        for test_output in TestOutput::ALL {
-            restart_for_a_seek_during_a_fade_fades_in_from_silence_on(test_output);
-        }
-    }
+    test_on_each_output!(
+        restart_for_a_seek_during_a_fade_fades_in_from_silence,
+        restart_for_a_seek_during_a_fade_fades_in_from_silence_on
+    );
 
     fn restart_for_a_seek_during_a_fade_fades_in_from_silence_on(test_output: TestOutput) {
         let fixtures = Fixtures::new(&format!("restart-fade-{test_output:?}"));
@@ -15266,13 +15234,28 @@ mod engine_tests {
 
     #[test]
     fn seek_while_a_read_does_not_return_lands_once_it_returns() {
-        let fixtures = Fixtures::new("held-read-seek");
-        let a = fixtures.wav("a.wav", 20_000);
+        seek_while_a_read_does_not_return_lands_once_it_returns_of(false);
+    }
+
+    #[test]
+    fn flac_seek_while_a_read_does_not_return_lands_once_it_returns() {
+        seek_while_a_read_does_not_return_lands_once_it_returns_of(true);
+    }
+
+    fn seek_while_a_read_does_not_return_lands_once_it_returns_of(flac: bool) {
+        let fixtures = Fixtures::new(if flac {
+            "located-held-read"
+        } else {
+            "held-read-seek"
+        });
+        let a = fixtures.wav_or_flac(flac, "a", 20_000);
         let mut engine = Engine::start();
         let hold = engine.play_until_read_held(vec![a.clone()]);
 
-        // The seek flushes the source, which waits for the read no longer,
-        // and its next read waits behind the held one.
+        // A WAV seek flushes the source, which waits for the read no
+        // longer, and its next read waits behind the held one. For FLAC
+        // the engine locates the frame and seeks; the parser reads nothing
+        // on the engine's thread, which goes on taking commands.
         engine.send(PlaybackCommand::Seek(millis(10_000)));
         engine.send(PlaybackCommand::SetVolume(0.5));
         engine.wait_until("the volume did not change", |engine| {
@@ -15280,11 +15263,20 @@ mod engine_tests {
         });
         assert!(engine.seeked.is_empty(), "{:?}", engine.seeked);
         assert!(hold.holds_a_read());
+        if flac {
+            engine.send(PlaybackCommand::Pause);
+            engine.wait_until("pause did not take effect", |engine| {
+                engine.snapshot.state == PlaybackState::Paused
+            });
+            engine.send(PlaybackCommand::Play);
+        }
 
         hold.release();
         engine.wait_until("the seek did not land", |engine| !engine.seeked.is_empty());
+        // A located seek lands on its frame.
+        let tolerance = millis(if flac { 50 } else { 100 });
         assert!(
-            engine.seeked[0].abs_diff(millis(10_000)) < millis(100),
+            engine.seeked[0].abs_diff(millis(10_000)) < tolerance,
             "{:?}",
             engine.seeked
         );

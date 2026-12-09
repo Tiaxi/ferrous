@@ -1164,19 +1164,23 @@ mod tests {
     }
 
     #[test]
-    fn queue_append_empty_is_noop() {
-        let mut queue = vec![p("/a.flac")];
-        let mut selected = Some(0);
-        let outcome = apply_queue_command_state(
+    fn queue_commands_with_nothing_to_do_change_nothing() {
+        // An empty append, a move from past the end, and a removal past it.
+        for command in [
             BridgeQueueCommand::Append(Vec::new()),
-            &mut queue,
-            &mut selected,
-        );
-        assert!(!outcome.changed);
-        assert_eq!(queue, vec![p("/a.flac")]);
-        assert_eq!(selected, Some(0));
-        assert!(outcome.playback_ops.is_empty());
-        assert!(outcome.error.is_none());
+            BridgeQueueCommand::Move { from: 2, to: 0 },
+            BridgeQueueCommand::Remove(3),
+        ] {
+            let case = format!("{command:?}");
+            let mut queue = vec![p("/a.flac"), p("/b.flac")];
+            let mut selected = Some(1);
+            let outcome = apply_queue_command_state(command, &mut queue, &mut selected);
+            assert!(!outcome.changed, "{case}");
+            assert_eq!(queue, vec![p("/a.flac"), p("/b.flac")], "{case}");
+            assert_eq!(selected, Some(1), "{case}");
+            assert!(outcome.playback_ops.is_empty(), "{case}");
+            assert!(outcome.error.is_none(), "{case}");
+        }
     }
 
     #[test]
@@ -1209,22 +1213,6 @@ mod tests {
             outcome.playback_ops,
             vec![QueuePlaybackOp::Move { from: 0, to: 2 }]
         );
-    }
-
-    #[test]
-    fn queue_move_invalid_indices_is_noop() {
-        let mut queue = vec![p("/a.flac"), p("/b.flac")];
-        let mut selected = Some(1);
-        let outcome = apply_queue_command_state(
-            BridgeQueueCommand::Move { from: 2, to: 0 },
-            &mut queue,
-            &mut selected,
-        );
-        assert!(!outcome.changed);
-        assert_eq!(queue, vec![p("/a.flac"), p("/b.flac")]);
-        assert_eq!(selected, Some(1));
-        assert!(outcome.playback_ops.is_empty());
-        assert!(outcome.error.is_none());
     }
 
     #[test]
@@ -1295,61 +1283,26 @@ mod tests {
     }
 
     #[test]
-    fn queue_remove_out_of_bounds_is_noop() {
-        let mut queue = vec![p("/a.flac"), p("/b.flac")];
-        let mut selected = Some(0);
-        let outcome =
-            apply_queue_command_state(BridgeQueueCommand::Remove(3), &mut queue, &mut selected);
-        assert!(!outcome.changed);
-        assert_eq!(queue, vec![p("/a.flac"), p("/b.flac")]);
-        assert_eq!(selected, Some(0));
-        assert!(outcome.playback_ops.is_empty());
-        assert!(outcome.error.is_none());
-    }
-
-    #[test]
     fn queue_select_updates_state_without_playback_ops() {
-        let mut queue = vec![p("/a.flac"), p("/b.flac")];
-        let mut selected = Some(0);
-        let outcome = apply_queue_command_state(
-            BridgeQueueCommand::Select(Some(1)),
-            &mut queue,
-            &mut selected,
-        );
-        assert!(outcome.changed);
-        assert_eq!(selected, Some(1));
-        assert!(outcome.playback_ops.is_empty());
-        assert!(outcome.error.is_none());
-    }
-
-    #[test]
-    fn queue_select_same_index_is_noop() {
-        let mut queue = vec![p("/a.flac"), p("/b.flac")];
-        let mut selected = Some(1);
-        let outcome = apply_queue_command_state(
-            BridgeQueueCommand::Select(Some(1)),
-            &mut queue,
-            &mut selected,
-        );
-        assert!(!outcome.changed);
-        assert_eq!(selected, Some(1));
-        assert!(outcome.playback_ops.is_empty());
-        assert!(outcome.error.is_none());
-    }
-
-    #[test]
-    fn queue_select_out_of_bounds_clears_selection() {
-        let mut queue = vec![p("/a.flac"), p("/b.flac")];
-        let mut selected = Some(0);
-        let outcome = apply_queue_command_state(
-            BridgeQueueCommand::Select(Some(9)),
-            &mut queue,
-            &mut selected,
-        );
-        assert!(outcome.changed);
-        assert!(selected.is_none());
-        assert!(outcome.playback_ops.is_empty());
-        assert!(outcome.error.is_none());
+        // (selected before, row selected, selected after, changed): another
+        // row, the same row, and a row out of the queue, which clears it.
+        for (before, row, after, changed) in [
+            (Some(0), 1, Some(1), true),
+            (Some(1), 1, Some(1), false),
+            (Some(0), 9, None, true),
+        ] {
+            let mut queue = vec![p("/a.flac"), p("/b.flac")];
+            let mut selected = before;
+            let outcome = apply_queue_command_state(
+                BridgeQueueCommand::Select(Some(row)),
+                &mut queue,
+                &mut selected,
+            );
+            assert_eq!(outcome.changed, changed, "row {row}");
+            assert_eq!(selected, after, "row {row}");
+            assert!(outcome.playback_ops.is_empty(), "row {row}");
+            assert!(outcome.error.is_none(), "row {row}");
+        }
     }
 
     #[test]

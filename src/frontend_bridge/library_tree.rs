@@ -1662,69 +1662,26 @@ mod tests {
     }
 
     #[test]
-    fn mixed_album_years_omit_album_year() {
-        let album = AlbumNodeBuilder {
-            folder_name: "Folder".to_string(),
-            folder_path: PathBuf::from("/music/Artist/Folder"),
-            root_tracks: vec![
-                TrackLeaf {
-                    path: PathBuf::from("/music/Artist/Folder/01.flac"),
-                    title: "A".to_string(),
-                    file_stem: "01".to_string(),
-                    album_tag: "Tag".to_string(),
-                    cover_path: String::new(),
-                    cover_stamp: 0,
-                    year: Some(2024),
-                    track_no: Some(1),
-                },
-                TrackLeaf {
-                    path: PathBuf::from("/music/Artist/Folder/02.flac"),
-                    title: "B".to_string(),
-                    file_stem: "02".to_string(),
-                    album_tag: "Tag".to_string(),
-                    cover_path: String::new(),
-                    cover_stamp: 0,
-                    year: Some(2023),
-                    track_no: Some(2),
-                },
-            ],
-            sections: BTreeMap::new(),
-        };
-        let resolved = resolve_album(&album);
-        assert_eq!(resolved.year, None);
-    }
-
-    #[test]
-    fn uniform_album_years_are_preserved() {
-        let album = AlbumNodeBuilder {
-            folder_name: "Folder".to_string(),
-            folder_path: PathBuf::from("/music/Artist/Folder"),
-            root_tracks: vec![
-                TrackLeaf {
-                    path: PathBuf::from("/music/Artist/Folder/01.flac"),
-                    title: "A".to_string(),
-                    file_stem: "01".to_string(),
-                    album_tag: "Tag".to_string(),
-                    cover_path: String::new(),
-                    cover_stamp: 0,
-                    year: Some(2023),
-                    track_no: Some(1),
-                },
-                TrackLeaf {
-                    path: PathBuf::from("/music/Artist/Folder/02.flac"),
-                    title: "B".to_string(),
-                    file_stem: "02".to_string(),
-                    album_tag: "Tag".to_string(),
-                    cover_path: String::new(),
-                    cover_stamp: 0,
-                    year: Some(2023),
-                    track_no: Some(2),
-                },
-            ],
-            sections: BTreeMap::new(),
-        };
-        let resolved = resolve_album(&album);
-        assert_eq!(resolved.year, Some(2023));
+    fn an_album_has_a_year_only_when_its_tracks_agree_on_it() {
+        for (years, expected) in [([2024, 2023], None), ([2023, 2023], Some(2023))] {
+            let leaf = |stem: &str, title: &str, year: i32, track_no: u32| TrackLeaf {
+                path: PathBuf::from(format!("/music/Artist/Folder/{stem}.flac")),
+                title: title.to_string(),
+                file_stem: stem.to_string(),
+                album_tag: "Tag".to_string(),
+                cover_path: String::new(),
+                cover_stamp: 0,
+                year: Some(year),
+                track_no: Some(track_no),
+            };
+            let album = AlbumNodeBuilder {
+                folder_name: "Folder".to_string(),
+                folder_path: PathBuf::from("/music/Artist/Folder"),
+                root_tracks: vec![leaf("01", "A", years[0], 1), leaf("02", "B", years[1], 2)],
+                sections: BTreeMap::new(),
+            };
+            assert_eq!(resolve_album(&album).year, expected, "{years:?}");
+        }
     }
 
     #[test]
@@ -1895,92 +1852,22 @@ mod tests {
     }
 
     #[test]
-    fn multi_root_keeps_roots_split() {
-        let library = LibrarySnapshot {
-            roots: vec![root("/music-a"), root("/music-b")],
-            tracks: crate::library::shared_tracks(vec![
-                LibraryTrack {
-                    search_tags: crate::library::SearchTags::default(),
-                    path: PathBuf::from("/music-a/Artist/Album/01.flac"),
-                    root_path: PathBuf::from("/music-a"),
-                    title: "Track A".to_string(),
-                    artist: String::new(),
-                    album: "Album".to_string(),
-                    cover_path: String::new(),
-                    cover_stamp: 0,
-                    cover_read_at: crate::library::CoverReadAt::default(),
-                    genre: String::new(),
-                    year: Some(2020),
-                    track_no: Some(1),
-                    duration_secs: None,
-                },
-                LibraryTrack {
-                    search_tags: crate::library::SearchTags::default(),
-                    path: PathBuf::from("/music-b/Artist/Album/01.flac"),
-                    root_path: PathBuf::from("/music-b"),
-                    title: "Track B".to_string(),
-                    artist: String::new(),
-                    album: "Album".to_string(),
-                    cover_path: String::new(),
-                    cover_stamp: 0,
-                    cover_read_at: crate::library::CoverReadAt::default(),
-                    genre: String::new(),
-                    year: Some(2020),
-                    track_no: Some(1),
-                    duration_secs: None,
-                },
-            ]),
-            ..LibrarySnapshot::default()
-        };
-
-        let tree = build_library_tree_flat_binary(
-            &library,
-            LibrarySortMode::Year,
-            Option::<&HashSet<String>>::None,
-        );
-        let rows = decode_rows(&tree);
-        let root_rows = rows
-            .iter()
-            .filter(|row| row.row_type == ROW_TYPE_ROOT)
-            .collect::<Vec<_>>();
-        assert_eq!(root_rows.len(), 2);
-    }
-
-    #[test]
     fn artist_keys_include_root_identity() {
+        let in_root = |root_path: &str, album: &str, year, title: &str| LibraryTrack {
+            root_path: PathBuf::from(root_path),
+            ..track(
+                &format!("{root_path}/Same Artist/{album}/01.flac"),
+                album,
+                Some(year),
+                Some(1),
+                title,
+            )
+        };
         let library = LibrarySnapshot {
             roots: vec![root("/music-a"), root("/music-b")],
             tracks: crate::library::shared_tracks(vec![
-                LibraryTrack {
-                    search_tags: crate::library::SearchTags::default(),
-                    path: PathBuf::from("/music-a/Same Artist/Album A/01.flac"),
-                    root_path: PathBuf::from("/music-a"),
-                    title: "Track A".to_string(),
-                    artist: String::new(),
-                    album: "Album A".to_string(),
-                    cover_path: String::new(),
-                    cover_stamp: 0,
-                    cover_read_at: crate::library::CoverReadAt::default(),
-                    genre: String::new(),
-                    year: Some(2020),
-                    track_no: Some(1),
-                    duration_secs: None,
-                },
-                LibraryTrack {
-                    search_tags: crate::library::SearchTags::default(),
-                    path: PathBuf::from("/music-b/Same Artist/Album B/01.flac"),
-                    root_path: PathBuf::from("/music-b"),
-                    title: "Track B".to_string(),
-                    artist: String::new(),
-                    album: "Album B".to_string(),
-                    cover_path: String::new(),
-                    cover_stamp: 0,
-                    cover_read_at: crate::library::CoverReadAt::default(),
-                    genre: String::new(),
-                    year: Some(2021),
-                    track_no: Some(1),
-                    duration_secs: None,
-                },
+                in_root("/music-a", "Album A", 2020, "Track A"),
+                in_root("/music-b", "Album B", 2021, "Track B"),
             ]),
             ..LibrarySnapshot::default()
         };
@@ -1998,6 +1885,12 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(artist_keys.contains(&"artist|/music-a|Same Artist".to_string()));
         assert!(artist_keys.contains(&"artist|/music-b|Same Artist".to_string()));
+        // Each root keeps a row of its own.
+        let root_rows = rows
+            .iter()
+            .filter(|row| row.row_type == ROW_TYPE_ROOT)
+            .count();
+        assert_eq!(root_rows, 2);
     }
 
     #[test]
@@ -3131,29 +3024,29 @@ mod tests {
             roots: vec![root("/music")],
             tracks: crate::library::shared_tracks(vec![
                 track(
-                    "/music/Zeppelin/Houses (1973)/01.flac",
-                    "Houses (1973)",
+                    "/music/Zephyrine/Harbors (1973)/01.flac",
+                    "Harbors (1973)",
                     Some(1973),
                     Some(1),
                     "Track 01",
                 ),
                 track(
-                    "/music/Zeppelin/Presence (1976)/01.flac",
-                    "Presence (1976)",
+                    "/music/Zephyrine/Pastures (1976)/01.flac",
+                    "Pastures (1976)",
                     Some(1976),
                     Some(1),
                     "Track 01",
                 ),
                 track(
-                    "/music/Floyd/Wall (1979)/01.flac",
-                    "Wall (1979)",
+                    "/music/Fernhall/Hall (1979)/01.flac",
+                    "Hall (1979)",
                     Some(1979),
                     Some(1),
                     "Track 01",
                 ),
                 track(
-                    "/music/Floyd/Meddle (1971)/01.flac",
-                    "Meddle (1971)",
+                    "/music/Fernhall/Middle (1971)/01.flac",
+                    "Middle (1971)",
                     Some(1971),
                     Some(1),
                     "Track 01",
@@ -3166,12 +3059,12 @@ mod tests {
         assert_eq!(
             paths,
             vec![
-                // Floyd first (alphabetical), albums by year
-                PathBuf::from("/music/Floyd/Meddle (1971)/01.flac"),
-                PathBuf::from("/music/Floyd/Wall (1979)/01.flac"),
-                // Zeppelin second, albums by year
-                PathBuf::from("/music/Zeppelin/Houses (1973)/01.flac"),
-                PathBuf::from("/music/Zeppelin/Presence (1976)/01.flac"),
+                // Fernhall first (alphabetical), albums by year
+                PathBuf::from("/music/Fernhall/Middle (1971)/01.flac"),
+                PathBuf::from("/music/Fernhall/Hall (1979)/01.flac"),
+                // Zephyrine second, albums by year
+                PathBuf::from("/music/Zephyrine/Harbors (1973)/01.flac"),
+                PathBuf::from("/music/Zephyrine/Pastures (1976)/01.flac"),
             ]
         );
     }

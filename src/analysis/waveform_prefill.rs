@@ -513,20 +513,40 @@ mod tests {
         samples
     }
 
+    /// The prefill of a WAV file of `frames` frames equals the service's
+    /// tiles of it. One test a file, so that they run in parallel.
+    fn assert_wave_prefill_matches_service(name: &str, rate: u32, channels: u16, frames: usize) {
+        let path = fixture_path(&format!("{channels}-{rate}.wav"));
+        write_test_wave_to(&path, &pcm16(frames, usize::from(channels)), rate, channels);
+        assert_prefill_matches_service(name, &path);
+        std::fs::remove_file(path).expect("remove fixture");
+    }
+
     #[test]
-    fn prefilled_tiles_equal_the_service_tiles_for_wave_files() {
+    fn prefilled_tiles_equal_the_service_tiles_for_a_surround_wave_file_of_whole_tiles() {
         let tile = usize::try_from(TILE_FRAMES).unwrap();
-        for (name, rate, channels, frames) in [
-            ("5.1 96 kHz WAV of 20 whole tiles", 96_000, 6, 20 * tile),
-            ("stereo 44.1 kHz WAV", 44_100, 2, 20 * tile + 1_234),
-            ("mono 48 kHz WAV shorter than a tile", 48_000, 1, 9_000),
-        ] {
-            let path = fixture_path(&format!("{channels}-{rate}.wav"));
-            let channels = u16::try_from(channels).unwrap();
-            write_test_wave_to(&path, &pcm16(frames, usize::from(channels)), rate, channels);
-            assert_prefill_matches_service(name, &path);
-            std::fs::remove_file(path).expect("remove fixture");
-        }
+        assert_wave_prefill_matches_service(
+            "5.1 96 kHz WAV of 20 whole tiles",
+            96_000,
+            6,
+            20 * tile,
+        );
+    }
+
+    #[test]
+    fn prefilled_tiles_equal_the_service_tiles_for_a_stereo_wave_file() {
+        let tile = usize::try_from(TILE_FRAMES).unwrap();
+        assert_wave_prefill_matches_service("stereo 44.1 kHz WAV", 44_100, 2, 20 * tile + 1_234);
+    }
+
+    #[test]
+    fn prefilled_tiles_equal_the_service_tiles_for_a_wave_file_shorter_than_a_tile() {
+        assert_wave_prefill_matches_service(
+            "mono 48 kHz WAV shorter than a tile",
+            48_000,
+            1,
+            9_000,
+        );
     }
 
     /// A FLAC file of `samples`, interleaved in `channels` channels of

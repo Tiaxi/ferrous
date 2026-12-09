@@ -93,12 +93,7 @@ pub struct MetadataService {
 impl MetadataService {
     #[must_use]
     pub fn new() -> (Self, Receiver<MetadataEvent>) {
-        Self::new_with_delay(std::time::Duration::ZERO)
-    }
-
-    #[must_use]
-    pub(crate) fn new_with_delay(delay: std::time::Duration) -> (Self, Receiver<MetadataEvent>) {
-        Self::spawn(delay, |_| {})
+        Self::spawn(|_| {})
     }
 
     /// A service that runs `before_read` on each path before reading it.
@@ -106,18 +101,15 @@ impl MetadataService {
     pub(crate) fn with_read_hook(
         before_read: impl Fn(&Path) + Send + 'static,
     ) -> (Self, Receiver<MetadataEvent>) {
-        Self::spawn(std::time::Duration::ZERO, before_read)
+        Self::spawn(before_read)
     }
 
-    fn spawn(
-        delay: std::time::Duration,
-        before_read: impl Fn(&Path) + Send + 'static,
-    ) -> (Self, Receiver<MetadataEvent>) {
+    fn spawn(before_read: impl Fn(&Path) + Send + 'static) -> (Self, Receiver<MetadataEvent>) {
         let (req_tx, req_rx) = unbounded::<PathBuf>();
         let (event_tx, event_rx) = unbounded::<MetadataEvent>();
 
         crate::worker_thread::spawn_worker("ferrous-metadata", move || {
-            run_metadata_worker(&req_rx, &event_tx, delay, before_read);
+            run_metadata_worker(&req_rx, &event_tx, before_read);
         });
 
         (Self { tx: req_tx }, event_rx)
@@ -154,7 +146,6 @@ impl TrackMetadata {
 fn run_metadata_worker(
     req_rx: &Receiver<PathBuf>,
     event_tx: &Sender<MetadataEvent>,
-    delay: std::time::Duration,
     before_read: impl Fn(&Path),
 ) {
     while let Ok(mut path) = req_rx.recv() {
@@ -170,9 +161,6 @@ fn run_metadata_worker(
             }
         }
 
-        if !delay.is_zero() {
-            std::thread::sleep(delay);
-        }
         before_read(&path);
         let mut metadata = load_metadata_for_path(&path);
         let _ = event_tx.send(MetadataEvent::Loaded(Box::new(metadata.clone())));
@@ -742,7 +730,7 @@ mod tests {
             true,
         );
 
-        let (service, rx) = MetadataService::new_with_delay(Duration::ZERO);
+        let (service, rx) = MetadataService::new();
         service.request(path.clone());
 
         let mut seen = None;
@@ -1097,7 +1085,7 @@ mod tests {
             request_tx.send(path.clone()).expect("queue request");
         }
         drop(request_tx);
-        run_metadata_worker(&request_rx, &event_tx, Duration::ZERO, |_| {});
+        run_metadata_worker(&request_rx, &event_tx, |_| {});
         drop(event_tx);
 
         let events = event_rx.iter().collect::<Vec<_>>();
@@ -1162,7 +1150,7 @@ mod tests {
 
             // Run the worker loop on this thread so the allocator counts it.
             let before = crate::test_alloc::allocated_bytes();
-            run_metadata_worker(&request_rx, &event_tx, Duration::ZERO, |_| {});
+            run_metadata_worker(&request_rx, &event_tx, |_| {});
             let allocated = crate::test_alloc::allocated_bytes() - before;
 
             let Some(MetadataEvent::Loaded(metadata)) = event_rx.try_iter().last() else {
@@ -1187,7 +1175,7 @@ mod tests {
         let path = metadata_test_path("dts-format", "dts");
         write_test_apev2_file(&path, &[("Title", "The Leper Affinity")], true);
 
-        let (service, rx) = MetadataService::new_with_delay(Duration::ZERO);
+        let (service, rx) = MetadataService::new();
         service.request(path.clone());
         // The worker loads the queued request, then ends, which closes the
         // events after the request's final metadata.

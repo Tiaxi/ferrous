@@ -233,7 +233,9 @@ jobs:
       - name: Test
         if: ${{ !matrix.lint }}
         shell: setpriv --reuid=tester --regid=tester --init-groups bash -e {0}
-        run: cargo test --locked ${{ matrix.features }}
+        # --lib --bins: the doctest pass finds nothing and costs about 10 s;
+        # Rust Lint builds the example (clippy --all-targets).
+        run: cargo test --locked ${{ matrix.features }} --lib --bins
 
   # The whole UI suite, in a Debug build with the profiling instrumentation:
   # Debug enables Q_ASSERT in the app and in Qt's headers, such as Qt's check
