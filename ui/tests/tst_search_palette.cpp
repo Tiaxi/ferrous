@@ -856,6 +856,8 @@ void SearchPaletteTest::tooltipKeepsClearOfTheField() {
     }
     QVERIFY(results.size() >= 3);
     bool below = false;
+    // Rows whose tooltip, put under them, would reach the footer.
+    int nearTheFooter = 0;
     for (QQuickItem *row : std::as_const(results)) {
         QTest::mouseMove(harness.window, sceneCentre(row));
         QTRY_VERIFY(toolTip->property("opened").toBool());
@@ -866,11 +868,13 @@ void SearchPaletteTest::tooltipKeepsClearOfTheField() {
         QVERIFY2(tip().top() >= field.bottom(), "the tooltip is over the field");
         // In this short window, clear of the footer and inside the window.
         QVERIFY2(!tip().intersects(footer.adjusted(1, 1, -1, -1)), "the tooltip is over the footer");
+        nearTheFooter += sceneRect(row).bottom() + tip().height() > footer.top() ? 1 : 0;
         QVERIFY(tip().bottom() <= harness.window->height());
         QVERIFY(tip().left() >= 0 && tip().right() <= harness.window->width());
         if (row == results.first()) below = tip().top() >= sceneRect(row).bottom();
     }
     QVERIFY(below);
+    QVERIFY(nearTheFooter > 0);
 
     // Back on the first row, then off the list: it fades where it was.
     QTest::mouseMove(harness.window, sceneCentre(results.first()));
@@ -1663,8 +1667,11 @@ void SearchPaletteTest::firstResultsReachTheirHeightAtOnce() {
         }
     }
     QVERIFY(heading > 0 && heading + 1 < harness.model.rowCount());
-    const qreal chrome = sceneRect(harness.palette()).top() + 32 + 2 + 44 + 2 + footer->height();
-    QVERIFY(before + rowHeightFor(kindAt(heading), heading) < 16 * 32.0);
+    // The body's room for the heading alone, and for it with its first row.
+    const qreal headingAlone = before + rowHeightFor(kindAt(heading), heading);
+    const qreal withItsRow = headingAlone + rowHeightFor(kindAt(heading + 1), heading + 1);
+    QVERIFY(withItsRow < 16 * 32.0);
+    const auto bodyRoom = [&]() { return harness.dialog->property("bodyRoom").toReal(); };
     // What is wrong with the end of the list as laid out; nothing where it
     // ends on a whole result.
     int lastShown = -1;
@@ -1686,16 +1693,31 @@ void SearchPaletteTest::firstResultsReachTheirHeightAtOnce() {
     };
     int headingsHeldBack = 0;
     for (const qreal slack : {-2.0, 0.0, 2.0, 6.0}) {
-        const int windowHeight = int(std::ceil(chrome + before + rowHeightFor(kindAt(heading), heading) + slack));
-        harness.window->resize(harness.window->width(), windowHeight);
-        QTRY_COMPARE(harness.palette()->parentItem()->height(), qreal(windowHeight));
+        // The window height that leaves the body this room; the palette's
+        // place moves with the window's height, so from the room it has.
+        const qreal target = headingAlone + slack;
+        int windowHeight = harness.window->height();
+        for (int attempt = 0; attempt < 4 && bodyRoom() != target; ++attempt) {
+            windowHeight += int(std::ceil(target - bodyRoom()));
+            harness.window->resize(harness.window->width(), windowHeight);
+            QTRY_COMPARE(harness.palette()->parentItem()->height(), qreal(windowHeight));
+        }
+        const qreal room = bodyRoom();
+        QVERIFY2(std::abs(room - target) < 1.0, qPrintable(QStringLiteral("%1 px room for %2").arg(room).arg(target)));
+        QTRY_VERIFY2(endProblem().isEmpty() && view->height() <= room,
+                     qPrintable(QStringLiteral("%1 px room: ").arg(room) + endProblem()));
         harness.drawFrame();
-        QTRY_COMPARE(sceneRect(footer).top() - 1, sceneRect(view).bottom());
-        QVERIFY2(endProblem().isEmpty(), qPrintable(QStringLiteral("%1 px: ").arg(windowHeight) + endProblem()));
-        headingsHeldBack += kindAt(lastShown + 1) == QStringLiteral("section") ? 1 : 0;
+        QVERIFY2(endProblem().isEmpty(), qPrintable(QStringLiteral("%1 px room: ").arg(room) + endProblem()));
+        QVERIFY(sceneRect(view).bottom() <= sceneRect(footer).top());
+        // Room for the heading, but not for its first result: it waits under
+        // the list's end with them.
+        if (room >= headingAlone && room < withItsRow) {
+            QCOMPARE(lastShown + 1, heading);
+            ++headingsHeldBack;
+        }
         QTRY_VERIFY(harness.item(QStringLiteral("globalSearchScrollBar"))->isVisible());
     }
-    QVERIFY2(headingsHeldBack > 0, "no window held a heading back");
+    QVERIFY2(headingsHeldBack >= 3, qPrintable(QString::number(headingsHeldBack)));
 }
 
 // Up and Down move between results (wrapping, skipping headings), Page Up

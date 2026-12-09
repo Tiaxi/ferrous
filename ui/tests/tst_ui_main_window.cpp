@@ -951,8 +951,11 @@ void UiMainWindowTest::seekTimeBoxGivesWayToAnOpenMenu() {
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPointF(farRight, bar.center().y()).toPoint());
     QVERIFY(seek->property("pressed").toBool());
     QVERIFY(backdrop->property("held").toBool());
+    QTRY_VERIFY(backdrop->isVisible() && backdrop->opacity() == 1.0);
+    QVERIFY(sceneRect(backdrop).contains(sceneRect(lastTitle).center()));
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPointF(farRight, bar.center().y()).toPoint());
     QTRY_VERIFY(!backdrop->property("held").toBool());
+    QTRY_VERIFY(!backdrop->isVisible());
 }
 
 void UiMainWindowTest::nowPlayingNarrowShowsEveryLineAtAnyFontSize_data() {
@@ -2774,26 +2777,24 @@ void UiMainWindowTest::selectedQueueRowsNumberIsReadableAsDrawn() {
         QQuickItem *tint = itemNamed(row, QStringLiteral("rowBackgroundTint"));
         QQuickItem *place = itemNamed(row, QStringLiteral("queueRowPlayNext"));
         QVERIFY(hoverTint && tint && place);
+        // The fade a frame at a time, on the test's clock.
+        SteppedAnimationDriver animations;
         QTest::mouseMove(window, away);
         QVERIFY(hoverTint->isVisible());
         int fading = 0;
         QString unreadable;
-        QVERIFY(QTest::qWaitFor([&]() {
-            if (!hoverTint->isVisible()) {
-                return true;
-            }
+        for (int frame = 0; frame < 120 && hoverTint->isVisible(); ++frame) {
             const QColor ink = place->property("color").value<QColor>();
             const QColor ground = tint->property("color").value<QColor>();
-            if (hoverTint->opacity() < 1.0) {
-                ++fading;
-            }
+            fading += hoverTint->opacity() > 0.0 && hoverTint->opacity() < 1.0 ? 1 : 0;
             if (unreadable.isEmpty() && contrastRatio(ink, ground) < 4.5) {
                 unreadable = describeContrast(QStringLiteral("at hover %1").arg(hoverTint->opacity()), ink, ground);
             }
-            return false;
-        }, 5000));
+            QVERIFY(animations.step(16));
+        }
+        QVERIFY(!hoverTint->isVisible());
         QVERIFY2(unreadable.isEmpty(), qPrintable(unreadable));
-        QVERIFY(fading > 0);
+        QVERIFY2(fading >= 3, qPrintable(QString::number(fading)));
     }
     QTRY_COMPARE(cellColor(1, "queueRowPlayNext"), tokenHex(window, "playNextSelected"));
 

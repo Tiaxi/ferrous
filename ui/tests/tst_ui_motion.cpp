@@ -5611,19 +5611,20 @@ void UiMotionTest::windowedViewerOpensOverThePanesLastFrame() {
     QVERIFY(!shell->property("keepsVisualization").toBool());
     QVERIFY(pane->isAncestorOf(surface));
 
-    // #976: closed with Escape before its reveal is due, while its canvas
-    // is still being drawn at its size, the viewer starts no fade in on its
-    // way out.
+    // #976: closed before its reveal is due, while its canvas is still
+    // being drawn at its size, the viewer starts no fade in on its way out,
+    // though the canvas comes current while it still shows.
     QObject *reveal = window->findChild<QObject *>(QStringLiteral("spectrogramViewerReveal"));
     QVERIFY(reveal != nullptr);
     QTRY_VERIFY(allCurrent());
-    units->setLongDuration(1000);
     bool revealedClosing = false;
     bool closedStale = false;
     FrameSampler closingEarly(window, [&]() {
         revealedClosing = revealedClosing || reveal->property("running").toBool()
             || (closedStale && popup->property("revealDue").toBool());
     });
+    // As well, a reveal that starts and stops between two frames.
+    QSignalSpy revealRuns(reveal, SIGNAL(runningChanged(bool)));
     const QMetaObject::Connection closeOnStale =
         connect(canvases.first(), &SpectrogramItem::canvasCurrentChanged, popup, [&]() {
             if (!closedStale && !canvases.first()->canvasCurrent() && popup->property("visible").toBool()) {
@@ -5634,9 +5635,11 @@ void UiMotionTest::windowedViewerOpensOverThePanesLastFrame() {
     QTRY_VERIFY(closedStale);
     disconnect(closeOnStale);
     QTRY_VERIFY(allCurrent());
+    QVERIFY(popup->property("visible").toBool());
     QTRY_VERIFY(!popup->property("visible").toBool());
     closingEarly.stop();
     QVERIFY(!revealedClosing);
+    QVERIFY2(revealRuns.isEmpty(), "the reveal ran as the viewer closed");
     QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
     QTRY_VERIFY(pane->isAncestorOf(surface));
 

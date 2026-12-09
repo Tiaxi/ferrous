@@ -3214,17 +3214,18 @@ void SpectrogramSmokeTest::spectrogramRestGridShowsOnlyWhileTheLaneIsEmpty() {
         }
         return value;
     };
-    // The labels', the brightest at rest.
-    const int restBrightest = brightest(grab());
-    QVERIFY2(restBrightest < 200, qPrintable(QString::number(restBrightest)));
+    // The lane at rest, as drawn, its labels the brightest of it.
     item->setGroundAtRest(true);
+    const QImage restPane = grab();
+    QVERIFY2(brightest(restPane) < 200, qPrintable(QString::number(brightest(restPane))));
+    // At the lane's own rate, so that the rest pane's scale stays as it was.
     item->feedPrecomputedChunk(QByteArray(), bins, 0, 0, 0, columns, 48'000, 1'024, false, true, 2, false);
     QTRY_VERIFY(item->precomputedReady());
     QVERIFY(!item->columnsShown());
     item->update();
-    const QImage started = grab();
-    QCOMPARE(started.pixelColor(100, rest.lines.constFirst().y()), line);
-    QCOMPARE(brightest(started), restBrightest);
+    // As at rest: its lines and labels, no scale of the session's own over
+    // them, and no playhead.
+    QCOMPARE(grab(), restPane);
     // Off the rest ground, as columns come: the session's own floor, and
     // its playhead.
     item->setGroundAtRest(false);
