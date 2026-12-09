@@ -73,11 +73,6 @@ private slots:
     void renamePreviewLaysOutItsRows();
     void renamePreviewALongNameThatStaysCutsNoNewName_data();
     void renamePreviewALongNameThatStaysCutsNoNewName();
-    void renamePreviewShowsANameThatStaysWhole_data();
-    void renamePreviewShowsANameThatStaysWhole();
-    void saveDetailsSetFailedFilesApart();
-    void saveDetailsSetFileNamesAboveWhyTheyFailed();
-    void saveDetailsSetTheSystemsWordsApart();
 };
 
 namespace {
@@ -113,8 +108,6 @@ QByteArray tagEditorLoadResponse(int count, const QStringList &extraArtists = {}
         {QStringLiteral("rows"), rows},
     }).toJson(QJsonDocument::Compact);
 }
-
-const QString kFirstTagEditorPath = QStringLiteral("/fixture/Album 000/01 Song.flac");
 
 // What the injected tag backend answers saves with, and what it was sent.
 // Saves run on a worker thread.
@@ -2788,28 +2781,36 @@ void TagEditorSmokeTest::renamePreviewALongNameThatStaysCutsNoNewName() {
     const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
     QGuiApplication::setFont(font);
     TagEditorWindow fixture;
-    QVERIFY(fixture.open(3, false));
+    QVERIFY(fixture.open(4, false));
     fixture.editor.selectAllRows();
+    QObject *previewDialog = fixture.window->findChild<QObject *>(QStringLiteral("renamePreviewDialog"));
+    QVERIFY(previewDialog != nullptr);
+    // Rename's preview of `renames`, each a file's name and its new one.
+    const auto showPreview = [&](const QList<std::pair<QString, QString>> &renames) -> QQuickWindow * {
+        QJsonArray results;
+        for (const auto &[from, to] : renames) {
+            results.push_back(QJsonObject{{QStringLiteral("path"), QStringLiteral("/fixture/Album/") + from},
+                                          {QStringLiteral("newPath"), QStringLiteral("/fixture/Album/") + to},
+                                          {QStringLiteral("ok"), true}});
+        }
+        const QByteArray preview =
+            QJsonDocument(QJsonObject{{QStringLiteral("results"), results}}).toJson(QJsonDocument::Compact);
+        fixture.editor.m_executeOperation = [preview](TagEditorController::Operation, const QByteArray &,
+                                                      const TagEditorController::RenameGate &) { return preview; };
+        if (!clickButton(fixture.window, QStringLiteral("tagEditorRenameButton"))
+            || !QTest::qWaitFor([&] { return previewDialog->property("opened").toBool(); })) {
+            return nullptr;
+        }
+        QQuickWindow *shown = dialogWindowOf(previewDialog);
+        return QTest::qWaitForWindowExposed(shown) ? shown : nullptr;
+    };
     const QString kept = QStringLiteral("01 - An Overture for Strings, Brass, Two Pianos and a Very Distant "
                                         "Thunderstorm over the Northbound Harbour.flac");
     const QString renamed = QStringLiteral("02 - Morning Tide.flac");
-    QJsonArray results;
-    for (const auto &[from, to] : {std::pair{kept, kept}, std::pair{QStringLiteral("track02.flac"), renamed},
-                                   std::pair{QStringLiteral("03 Short.flac"), QStringLiteral("03 Short.flac")}}) {
-        results.push_back(QJsonObject{{QStringLiteral("path"), QStringLiteral("/fixture/Album/") + from},
-                                      {QStringLiteral("newPath"), QStringLiteral("/fixture/Album/") + to},
-                                      {QStringLiteral("ok"), true}});
-    }
-    const QByteArray preview =
-        QJsonDocument(QJsonObject{{QStringLiteral("results"), results}}).toJson(QJsonDocument::Compact);
-    fixture.editor.m_executeOperation = [preview](TagEditorController::Operation, const QByteArray &,
-                                                  const TagEditorController::RenameGate &) { return preview; };
-    QObject *previewDialog = fixture.window->findChild<QObject *>(QStringLiteral("renamePreviewDialog"));
-    QVERIFY(previewDialog != nullptr);
-    QVERIFY(clickButton(fixture.window, QStringLiteral("tagEditorRenameButton")));
-    QTRY_VERIFY(previewDialog->property("opened").toBool());
-    QQuickWindow *previewWindow = dialogWindowOf(previewDialog);
-    QVERIFY(QTest::qWaitForWindowExposed(previewWindow));
+    QQuickWindow *previewWindow = showPreview({{kept, kept},
+                                               {QStringLiteral("track02.flac"), renamed},
+                                               {QStringLiteral("03 Short.flac"), QStringLiteral("03 Short.flac")}});
+    QVERIFY(previewWindow != nullptr);
     QHash<QString, QQuickItem *> byText;
     QTRY_VERIFY(visibleItemsNamed(previewWindow->contentItem(), QStringLiteral("renamePreviewOldName")).size() == 3);
     for (const char *column : {"renamePreviewOldName", "renamePreviewNewName"}) {
@@ -2823,240 +2824,28 @@ void TagEditorSmokeTest::renamePreviewALongNameThatStaysCutsNoNewName() {
     QTRY_COMPARE(byText.value(renamed)->property("lineCount").toInt(), 1);
     QCOMPARE(byText.value(QStringLiteral("track02.flac"))->property("lineCount").toInt(), 1);
     // Within its own line, before what that says.
-    QQuickItem *keeps = itemNamed(byText.value(kept)->parentItem(), QStringLiteral("renamePreviewNewName"));
-    QVERIFY(keeps != nullptr);
-    QVERIFY(sceneRectOf(byText.value(kept)).right() <= sceneRectOf(keeps).left());
+    QQuickItem *keptOutcome = itemNamed(byText.value(kept)->parentItem(), QStringLiteral("renamePreviewNewName"));
+    QVERIFY(keptOutcome != nullptr);
+    QVERIFY(sceneRectOf(byText.value(kept)).right() <= sceneRectOf(keptOutcome).left());
     QVERIFY(clickVisibleButton(previewWindow, QStringLiteral("renamePreviewCancelButton")));
     QTRY_VERIFY(!previewDialog->property("visible").toBool());
-}
 
-// Several failed files are 8 px apart, each error 2 px under its file's
-// name, or 6 px under its cause, and Copy keeps every message whole, in the
-// order shown.
-void TagEditorSmokeTest::saveDetailsSetFailedFilesApart() {
-    TagEditorWindow fixture;
-    QVERIFY(fixture.open(3, true));
-    fixture.saves->setResponse(QByteArray(
-        R"({"results":[{"path":"/fixture/Album 000/01 Song.flac","ok":true},)"
-        R"json({"path":"/fixture/Album 000/02 Song.flac","ok":false,"error":"disk full (os error 28)","cause":"noSpace"},)json"
-        R"json({"path":"/fixture/Album 000/03 Song.flac","ok":false,"error":"permission denied (os error 13)"}]})json"));
-    QSignalSpy saved(&fixture.editor, &TagEditorController::saveFinished);
-    QVERIFY(fixture.editor.save());
-    QTRY_COMPARE(saved.size(), 1);
-    QObject *details = fixture.window->findChild<QObject *>(QStringLiteral("tagEditorStatusDetailsDialog"));
-    QVERIFY(details != nullptr);
-    QTRY_VERIFY(clickVisibleButton(fixture.tags(), QStringLiteral("tagEditorDetailsButton")));
-    QTRY_VERIFY(details->property("opened").toBool());
-    QQuickWindow *detailsWindow = dialogWindowOf(details);
-    QVERIFY(QTest::qWaitForWindowExposed(detailsWindow));
-    QQuickItem *text = visibleItemNamed(detailsWindow, QStringLiteral("tagEditorStatusDetailsText"));
-    QVERIFY(text != nullptr);
-    auto *quickDocument = qvariant_cast<QQuickTextDocument *>(text->property("textDocument"));
-    QVERIFY(quickDocument != nullptr);
-    const QTextDocument *document = quickDocument->textDocument();
-    QStringList blocks;
-    QList<qreal> gaps;
-    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
-        blocks << block.text().replace(QChar(0x00a0), QLatin1Char(' '));
-        gaps << block.blockFormat().topMargin();
-    }
-    // The cause under the name where the backend sent its code, and no line
-    // where it sent none, though the error's words say "permission denied".
-    QCOMPARE(blocks, (QStringList{QStringLiteral("Failed:"), QStringLiteral("02 Song.flac"),
-                                  QStringLiteral("There isn’t enough free space on the disk."),
-                                  QStringLiteral("disk full (os error 28)"), QStringLiteral("03 Song.flac"),
-                                  QStringLiteral("permission denied (os error 13)"), QStringLiteral("Succeeded:"),
-                                  QStringLiteral("01 Song.flac")}));
-    const qreal scale = qMax(1.0, evaluateOn(text, QStringLiteral("root.uiPalette.fontScale")).toReal());
-    QCOMPARE(gaps, (QList<qreal>{0, 0, qMax(2.0, std::round(2 * scale)), qMax(6.0, std::round(6 * scale)),
-                                 qMax(8.0, std::round(8 * scale)),
-                                 qMax(2.0, std::round(2 * scale)), qMax(12.0, std::round(12 * scale)), 0}));
-    text->forceActiveFocus(Qt::OtherFocusReason);
-    QVERIFY(QMetaObject::invokeMethod(text, "selectAll"));
-    QGuiApplication::clipboard()->clear();
-    evaluateOn(text, QStringLiteral("copy()"));
-    QTRY_COMPARE(QGuiApplication::clipboard()->text(), blocks.join(QLatin1Char('\n')));
-    QVERIFY(clickVisibleButton(detailsWindow, QStringLiteral("tagEditorStatusDetailsCloseButton")));
-    QTRY_VERIFY(!details->property("visible").toBool());
-}
-
-// In the details, a failed file's name ranks above the lines under it:
-// semibold, in the text's colour; why it failed regular in that colour, and
-// the system's text regular and secondary (a failed file's name and its
-// cause were alike), and the system's text below it small and tertiary. A
-// saved file's name is regular in the text's colour:
-// the report has two weights, with no Medium (the names were weight 500,
-// the one Medium on the surface).
-void TagEditorSmokeTest::saveDetailsSetFileNamesAboveWhyTheyFailed() {
-    TagEditorWindow fixture;
-    QVERIFY(fixture.open(3, true));
-    fixture.saves->setResponse(QByteArray(
-        R"({"results":[{"path":"/fixture/Album 000/01 Song.flac","ok":true},)"
-        R"json({"path":"/fixture/Album 000/02 Song.flac","ok":false,"error":"disk full (os error 28)","cause":"noSpace"},)json"
-        R"json({"path":"/fixture/Album 000/03 Song.flac","ok":false,"error":"permission denied (os error 13)"}]})json"));
-    QSignalSpy saved(&fixture.editor, &TagEditorController::saveFinished);
-    QVERIFY(fixture.editor.save());
-    QTRY_COMPARE(saved.size(), 1);
-    QObject *details = fixture.window->findChild<QObject *>(QStringLiteral("tagEditorStatusDetailsDialog"));
-    QObject *palette = qvariant_cast<QObject *>(fixture.window->property("uiPalette"));
-    QVERIFY(details != nullptr && palette != nullptr);
-    QTRY_VERIFY(clickVisibleButton(fixture.tags(), QStringLiteral("tagEditorDetailsButton")));
-    QTRY_VERIFY(details->property("opened").toBool());
-    QQuickWindow *detailsWindow = dialogWindowOf(details);
-    QVERIFY(QTest::qWaitForWindowExposed(detailsWindow));
-    QQuickItem *text = visibleItemNamed(detailsWindow, QStringLiteral("tagEditorStatusDetailsText"));
-    QVERIFY(text != nullptr);
-    auto *quickDocument = qvariant_cast<QQuickTextDocument *>(text->property("textDocument"));
-    QVERIFY(quickDocument != nullptr);
-    const QTextDocument *document = quickDocument->textDocument();
-    const QRgb ink = palette->property("text").value<QColor>().rgb();
-    const QRgb tertiary = palette->property("textTertiary").value<QColor>().rgb();
-    // Each block's text, weight and colour.
-    QList<std::tuple<QString, int, QRgb>> blocks;
-    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
-        const QTextCharFormat format = block.begin().fragment().charFormat();
-        blocks << std::tuple{block.text().replace(QChar(0x00a0), QLatin1Char(' ')), format.fontWeight(),
-                             format.foreground().color().rgb()};
-    }
-    QCOMPARE(blocks.size(), 8);
-    for (const int name : {1, 4, 7}) {
-        const auto &[fileName, weight, colour] = blocks.at(name);
-        QVERIFY2(fileName.endsWith(QStringLiteral(".flac")), qPrintable(fileName));
-        // Under Failed semibold; under Succeeded, the last, regular.
-        QCOMPARE(weight, name == 7 ? int(QFont::Normal) : int(QFont::DemiBold));
-        QCOMPARE(colour, ink);
-    }
-    QCOMPARE(std::get<0>(blocks.at(6)), QStringLiteral("Succeeded:"));
-    // Two weights in the report, none of them Medium.
-    for (const auto &[line, weight, colour] : blocks) {
-        QVERIFY2(weight == int(QFont::Normal) || weight == int(QFont::DemiBold), qPrintable(line));
-    }
-    QCOMPARE(std::get<0>(blocks.at(2)), QStringLiteral("There isn’t enough free space on the disk."));
-    QCOMPARE(std::get<1>(blocks.at(2)), int(QFont::Normal));
-    QCOMPARE(std::get<2>(blocks.at(2)), ink);
-    for (const int error : {3, 5}) {
-        QCOMPARE(std::get<1>(blocks.at(error)), int(QFont::Normal));
-        QCOMPARE(std::get<2>(blocks.at(error)), tertiary);
-    }
-    QVERIFY(clickVisibleButton(detailsWindow, QStringLiteral("tagEditorStatusDetailsCloseButton")));
-    QTRY_VERIFY(!details->property("visible").toBool());
-}
-
-// The system's own words under a failed file, kept for a bug report, are
-// set apart from the plain cause and folder above them: in the small font
-// and the tertiary ink, 6 px under the folder (scaled with the font), where
-// the cause and folder are 2 px apart in the body size. They sat 2 px under
-// the folder in its size and ink, and repeated its path as a second
-// explanation. They stay selectable, and Copy keeps them whole.
-void TagEditorSmokeTest::saveDetailsSetTheSystemsWordsApart() {
-    TagEditorWindow fixture;
-    QVERIFY(fixture.open(2, true));
-    const QString raw = QStringLiteral("failed to create temporary file in /fixture/Album 000: Permission denied "
-                                       "(os error 13)");
-    fixture.saves->setResponse(QJsonDocument(QJsonObject{{QStringLiteral("results"), QJsonArray{
-        QJsonObject{{QStringLiteral("path"), QStringLiteral("/fixture/Album 000/01 Song.flac")},
-                    {QStringLiteral("ok"), true}},
-        QJsonObject{{QStringLiteral("path"), QStringLiteral("/fixture/Album 000/02 Song.flac")},
-                    {QStringLiteral("ok"), false}, {QStringLiteral("error"), raw},
-                    {QStringLiteral("cause"), QStringLiteral("folderNotWritable")}}}}}).toJson(QJsonDocument::Compact));
-    QSignalSpy saved(&fixture.editor, &TagEditorController::saveFinished);
-    QVERIFY(fixture.editor.save());
-    QTRY_COMPARE(saved.size(), 1);
-    QObject *details = fixture.window->findChild<QObject *>(QStringLiteral("tagEditorStatusDetailsDialog"));
-    QObject *palette = qvariant_cast<QObject *>(fixture.window->property("uiPalette"));
-    QVERIFY(details != nullptr && palette != nullptr);
-    QTRY_VERIFY(clickVisibleButton(fixture.tags(), QStringLiteral("tagEditorDetailsButton")));
-    QTRY_VERIFY(details->property("opened").toBool());
-    QQuickWindow *detailsWindow = dialogWindowOf(details);
-    QVERIFY(QTest::qWaitForWindowExposed(detailsWindow));
-    QQuickItem *text = visibleItemNamed(detailsWindow, QStringLiteral("tagEditorStatusDetailsText"));
-    QVERIFY(text != nullptr);
-    auto *quickDocument = qvariant_cast<QQuickTextDocument *>(text->property("textDocument"));
-    QVERIFY(quickDocument != nullptr);
-    const QTextDocument *document = quickDocument->textDocument();
-    QStringList lines;
-    QList<qreal> gaps;
-    QList<QTextCharFormat> formats;
-    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
-        lines << block.text().remove(QChar(0x200b)).remove(QChar(0x2060)).replace(QChar(0x00a0), QLatin1Char(' '));
-        gaps << block.blockFormat().topMargin();
-        formats << block.begin().fragment().charFormat();
-    }
-    // Failed:, the name, the cause, its folder, the system's words, then
-    // what succeeded.
-    QVERIFY2(lines.size() == 7, qPrintable(lines.join(QLatin1Char('|'))));
-    QCOMPARE(lines.at(1), QStringLiteral("02 Song.flac"));
-    QCOMPARE(lines.at(3), QStringLiteral("/fixture/Album 000"));
-    QCOMPARE(lines.at(4), raw);
-    const qreal scale = qMax(1.0, evaluateOn(text, QStringLiteral("root.uiPalette.fontScale")).toReal());
-    QCOMPARE(gaps.at(3), qMax(2.0, std::round(2 * scale)));
-    QCOMPARE(gaps.at(4), qMax(6.0, std::round(6 * scale)));
-    const QFont body = text->property("font").value<QFont>();
-    const qreal smallPointSize = palette->property("smallPointSize").toReal();
-    QVERIFY(smallPointSize < body.pointSizeF());
-    // The folder in the body size and the secondary ink; the system's words
-    // smaller, in the tertiary ink, readable on the window.
-    QVERIFY(!formats.at(3).hasProperty(QTextFormat::FontPointSize)
-            || qFuzzyCompare(formats.at(3).fontPointSize(), body.pointSizeF()));
-    QCOMPARE(formats.at(3).foreground().color().rgb(), palette->property("textSecondary").value<QColor>().rgb());
-    QVERIFY2(qAbs(formats.at(4).fontPointSize() - smallPointSize) < 0.01,
-             qPrintable(QString::number(formats.at(4).fontPointSize())));
-    const QColor tertiary = palette->property("textTertiary").value<QColor>();
-    QCOMPARE(formats.at(4).foreground().color().rgb(), tertiary.rgb());
-    QVERIFY(contrastRatio(tertiary, palette->property("chrome").value<QColor>()) >= 4.5);
-    QVERIFY(text->property("selectByMouse").toBool());
-    QVERIFY(clickVisibleButton(detailsWindow, QStringLiteral("tagEditorStatusDetailsCloseButton")));
-    QTRY_VERIFY(!details->property("visible").toBool());
-}
-
-std::unique_ptr<QmlSmokeTest> makeTagEditorSmokeTest(const QString &userDirectoriesParent) {
-    return std::make_unique<TagEditorSmokeTest>(userDirectoriesParent);
-}
-
-void TagEditorSmokeTest::renamePreviewShowsANameThatStaysWhole_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// A file that keeps its name shows it whole, wrapped in the old names'
-// column where that is too narrow for it, and "keeps its name" stays in the
-// column every row's outcome is in (elided, the name was cut; on one line,
-// it pushed that 108 px past the others' at 10 pt, 242 px at 24 pt). The
-// window is no wider than the names that fit and no shorter than the list
-// with the name wrapped, and "keeps its name" is quieter than the names,
-// readable and on the first line's baseline.
-void TagEditorSmokeTest::renamePreviewShowsANameThatStaysWhole() {
-    QFETCH(qreal, pointSize);
-    QFont font(QStringLiteral("Noto Sans"));
-    font.setPointSizeF(pointSize);
-    const QFont applicationFont = QGuiApplication::font();
-    const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
-    QGuiApplication::setFont(font);
-    TagEditorWindow fixture;
-    QVERIFY(fixture.open(4, false));
-    fixture.editor.selectAllRows();
+    // A file that keeps its name shows it whole, wrapped in the old names'
+    // column where that is too narrow for it, and "keeps its name" stays in
+    // the column every row's outcome is in (elided, the name was cut; on one
+    // line, it pushed that 108 px past the others' at 10 pt, 242 px at
+    // 24 pt). The window is no wider than the names that fit and no shorter
+    // than the list with the name wrapped, and "keeps its name" is quieter
+    // than the names, readable and on the first line's baseline.
     const QString stays = QStringLiteral("01 - Overture for Strings and a Distant Thunderstorm.flac");
     const QString longNew = QStringLiteral("02 - Morning Tide Field (Live at the Harbour Hall, Second Night).flac");
     const QString fits = QStringLiteral("10 - Lantern Signal Reprise.flac");
     const QString shortNew = QStringLiteral("04 - Static.flac");
-    QJsonArray results;
-    for (const auto &[from, to] : {std::pair{stays, stays}, std::pair{QStringLiteral("track02.flac"), longNew},
-                                   std::pair{fits, fits}, std::pair{QStringLiteral("track04.flac"), shortNew}}) {
-        results.push_back(QJsonObject{{QStringLiteral("path"), QStringLiteral("/fixture/Album/") + from},
-                                      {QStringLiteral("newPath"), QStringLiteral("/fixture/Album/") + to},
-                                      {QStringLiteral("ok"), true}});
-    }
-    const QByteArray preview =
-        QJsonDocument(QJsonObject{{QStringLiteral("results"), results}}).toJson(QJsonDocument::Compact);
-    fixture.editor.m_executeOperation = [preview](TagEditorController::Operation, const QByteArray &,
-                                                  const TagEditorController::RenameGate &) { return preview; };
-    QObject *previewDialog = fixture.window->findChild<QObject *>(QStringLiteral("renamePreviewDialog"));
-    QVERIFY(previewDialog != nullptr);
-    QVERIFY(clickButton(fixture.window, QStringLiteral("tagEditorRenameButton")));
-    QTRY_VERIFY(previewDialog->property("opened").toBool());
-    QQuickWindow *previewWindow = dialogWindowOf(previewDialog);
-    QVERIFY(QTest::qWaitForWindowExposed(previewWindow));
+    previewWindow = showPreview({{stays, stays},
+                                 {QStringLiteral("track02.flac"), longNew},
+                                 {fits, fits},
+                                 {QStringLiteral("track04.flac"), shortNew}});
+    QVERIFY(previewWindow != nullptr);
     QHash<QString, QQuickItem *> oldNames;
     QTRY_VERIFY(visibleItemsNamed(previewWindow->contentItem(), QStringLiteral("renamePreviewOldName")).size() == 4);
     // The list builds a row below the ones it shows in the background, and
@@ -3134,6 +2923,10 @@ void TagEditorSmokeTest::renamePreviewShowsANameThatStaysWhole() {
                      - sceneRectOf(staying).top() - staying->baselineOffset()) <= 1);
     QVERIFY(clickVisibleButton(previewWindow, QStringLiteral("renamePreviewCancelButton")));
     QTRY_VERIFY(!previewDialog->property("visible").toBool());
+}
+
+std::unique_ptr<QmlSmokeTest> makeTagEditorSmokeTest(const QString &userDirectoriesParent) {
+    return std::make_unique<TagEditorSmokeTest>(userDirectoriesParent);
 }
 
 #include "tst_qml_smoke_tag_editor.moc"

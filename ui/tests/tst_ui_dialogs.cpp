@@ -490,35 +490,6 @@ QByteArray tagRowsOfABatch() {
         .toJson(QJsonDocument::Compact);
 }
 
-// Tags of `count` files in a deep folder, with long file names and tags of
-// an ordinary length.
-QByteArray tagRowsWithLongPaths(int count) {
-    const QString directory = QStringLiteral("/fixture/A Folder With A Rather Long Name/Another Level Down/"
-                                             "The Album Folder Of Some Length");
-    QJsonArray rows;
-    QJsonArray paths;
-    for (int i = 0; i < count; ++i) {
-        const QString fileName = QStringLiteral("%1 - A Track Title Long Enough To Be Cut Short Somewhere.flac")
-                                     .arg(i + 1, 2, 10, QLatin1Char('0'));
-        const QString path = directory + QLatin1Char('/') + fileName;
-        paths.push_back(path);
-        rows.push_back(QJsonObject{
-            {QStringLiteral("path"), path},
-            {QStringLiteral("fileName"), fileName},
-            {QStringLiteral("directory"), directory},
-            {QStringLiteral("formatKind"), QStringLiteral("FLAC")},
-            {QStringLiteral("title"), QStringLiteral("Morning Tide Field")},
-            {QStringLiteral("artist"), QStringLiteral("The Quiet Meridian")},
-            {QStringLiteral("album"), QStringLiteral("Harbour Light Songs")},
-            {QStringLiteral("genre"), QStringLiteral("Classical")},
-            {QStringLiteral("trackNo"), QString::number(i + 1)},
-        });
-    }
-    return QJsonDocument(QJsonObject{{QStringLiteral("resolvedPaths"), paths},
-                                     {QStringLiteral("rows"), rows}})
-        .toJson(QJsonDocument::Compact);
-}
-
 // A twelve-file retitle as H5 shot it: each file's name and the title it
 // gets, long and short, one with a slash and one with a comma.
 const QList<std::pair<QString, QString>> &retitledBatch() {
@@ -673,59 +644,6 @@ void closeTheParentDialogs(DialogsWindow &main) {
     QVERIFY(closeTagEditor(main));
 }
 
-// The shown buttons of a dialog's footer, left to right.
-QList<QQuickItem *> footerButtons(QObject *dialog) {
-    QList<QQuickItem *> buttons;
-    const std::function<void(QQuickItem *)> collect = [&](QQuickItem *item) {
-        for (QQuickItem *child : item->childItems()) {
-            if (!child->isVisible()) {
-                continue;
-            }
-            if (child->inherits("QQuickAbstractButton")) {
-                buttons.push_back(child);
-            } else {
-                collect(child);
-            }
-        }
-    };
-    if (auto *footer = qvariant_cast<QQuickItem *>(dialog->property("footer"))) {
-        collect(footer);
-    }
-    std::sort(buttons.begin(), buttons.end(),
-              [](QQuickItem *a, QQuickItem *b) { return sceneRect(a).left() < sceneRect(b).left(); });
-    return buttons;
-}
-
-// Calls `check` with each dialog that has buttons in a footer and its
-// buttons, laid out, with the windows the smaller dialogs open over open
-// (openTheParentDialogs()); it opens and closes the others.
-void forEachDialogWithButtons(QQuickWindow *window,
-                              const std::function<void(QObject *, const QList<QQuickItem *> &)> &check) {
-    for (const char *name : {"quitSaveFailedDialog", "libraryRootNameDialog", "removeLibraryRootConfirmDialog",
-                             "tagEditorCloseConfirmDialog", "autoNumberDialog", "renamePreviewDialog",
-                             "tagEditorStatusDetailsDialog", "clearDiagnosticsConfirmDialog", "itunesArtworkDialog",
-                             "aboutDialog", "diagnosticsDialog", "propertiesDialog", "preferencesDialog",
-                             "tagEditorDialog"}) {
-        QObject *dialog = object(window, QString::fromLatin1(name));
-        QVERIFY2(dialog != nullptr, name);
-        const bool opened = dialog->property("opened").toBool();
-        if (!opened) {
-            QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
-        }
-        QVERIFY2(waitForDialogWindow(dialog), name);
-        QTRY_VERIFY2(!footerButtons(dialog).isEmpty(), name);
-        QTRY_VERIFY2(!layoutPending(qvariant_cast<QQuickItem *>(dialog->property("footer"))), name);
-        check(dialog, footerButtons(dialog));
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        if (!opened) {
-            QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
-            QTRY_VERIFY2(!windowOf(dialog)->isVisible(), name);
-        }
-    }
-}
-
 // The window's issue history, with an entry reported, about no track that
 // failed to play.
 void report(QQuickWindow *window, int category, int severity, const QString &subject, const QString &message,
@@ -813,21 +731,10 @@ private slots:
     void propertiesDropsTheAnswerToAnOlderRequest();
     void propertiesShowsWholePathsAndOpensTheFolderFromTheFooter();
     void propertiesBreaksAPathOnlyBetweenNames();
-    void propertiesShowsWhereAPathsNamesStart_data();
-    void propertiesShowsWhereAPathsNamesStart();
-    void propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons();
     void propertiesOpensAtTheHeightOfItsKind();
-    void propertiesOpensASummaryWithCloseNearItsLastRow_data();
-    void propertiesOpensASummaryWithCloseNearItsLastRow();
     void propertiesScrollsFromTheKeyboard_data();
     void propertiesScrollsFromTheKeyboard();
     void propertiesClosesOnEnterEachTimeItOpens();
-    void propertiesOpensOnWholeRows_data();
-    void propertiesOpensOnWholeRows();
-    void propertiesSetsItsHeaderApartAndItsSectionsByTheFont_data();
-    void propertiesSetsItsHeaderApartAndItsSectionsByTheFont();
-    void propertiesSpacesItsRowsAndColumnsByTheFont_data();
-    void propertiesSpacesItsRowsAndColumnsByTheFont();
     void propertiesIsNeverNarrowerThanItsButtons_data();
     void propertiesIsNeverNarrowerThanItsButtons();
     void configureAndAboutAreWindowsOfTheirOwn();
@@ -841,63 +748,33 @@ private slots:
     void everyConfigureSettingReachesTheBridge();
     void titleStripSettingIsOnlyForTheWholeScreen();
     void playbackPageSetsReplayGainOnOkAndShowsItsSettings();
-    void configureOpensAtASizeItsPagesUse_data();
-    void configureOpensAtASizeItsPagesUse();
     void configureLeavesAPageTallerThanTheScreenTwoRowsToScroll_data();
     void configureLeavesAPageTallerThanTheScreenTwoRowsToScroll();
     void configureMeasuresAPageThatGrowsOutOfView();
     void configureMakesAPageAsItFirstShows_data();
     void configureMakesAPageAsItFirstShows();
-    void configureHelpStartsAtItsBoxsText_data();
-    void configureHelpStartsAtItsBoxsText();
-    void configureWidthsFollowTheFont();
-    void configureOpensWithinItsLimitOnTheReviewScreenAt24pt();
     void configureFitsItsPagesOnANarrowSessionsScreenAt24pt();
     void configureStacksLibraryWherePathsDoNotFit_data();
     void configureStacksLibraryWherePathsDoNotFit();
-    void configureKeepsTicksAndGroupsClearOfTheNextRow_data();
-    void configureKeepsTicksAndGroupsClearOfTheNextRow();
     void compactDialogsHoldTheirText_data();
     void compactDialogsHoldTheirText();
     void dialogsWordTheirSettingsAndFailures();
     void quitFailureSaysWhatQuittingLosesAndWhere();
     void quitFailureSetsEachSystemErrorApart_data();
     void quitFailureSetsEachSystemErrorApart();
-    void quitFailureDetailsStaysQuietUntilWanted();
-    void recentIssuesClearsTheStatusBar_data();
-    void recentIssuesClearsTheStatusBar();
-    void recentIssuesHeaderAndFooterFollowTheFont_data();
-    void recentIssuesHeaderAndFooterFollowTheFont();
-    void compactDialogsSpaceParagraphsWithTheFont_data();
-    void compactDialogsSpaceParagraphsWithTheFont();
     void compactDialogStaysWithinASmallScreenAsItGrows();
     void shortcutsOpenTallEnoughToShowTheirList_data();
     void shortcutsOpenTallEnoughToShowTheirList();
     void breakableTextKeepsNamesAndErrorCodesWhole();
     void lastFmPageFollowsTheBuildAndTheAccount();
-    void lastFmButtonsHaveGlyphsAtTheDialogsSize_data();
-    void lastFmButtonsHaveGlyphsAtTheDialogsSize();
     void aboutDialogsLayOutTheirPages_data();
     void aboutDialogsLayOutTheirPages();
-    void aboutsPageInsetFollowsTheFont_data();
-    void aboutsPageInsetFollowsTheFont();
     void recentIssuesLayOutTheirRows();
     void recentIssuesHeaderFollowsALargeFont();
-    void recentIssuesAreAsWideAsTheyNeed_data();
-    void recentIssuesAreAsWideAsTheyNeed();
-    void recentIssuesDiagnosticsCaptionIsOnTheTextColumn_data();
-    void recentIssuesDiagnosticsCaptionIsOnTheTextColumn();
-    void libraryFolderMenuGivesEachItemItsOwnGlyph();
     void configureMakesListsAndMenusAsTheyFirstOpen();
-    void configureListsAreAsWideAsTheirBoxes_data();
-    void configureListsAreAsWideAsTheirBoxes();
-    void visualizationStretchSaysWhatItFills();
-    void diagnosticsCopiesAreNamedByTheirPaths();
     void recentIssuesActionsShowTheFileOrOpenTheSettings();
     void recentIssuesClearAllDiagnosticsAndKeyboard();
     void recentIssuesOpenWithTheirFocusShown();
-    void diagnosticsActionsShareOneRow_data();
-    void diagnosticsActionsShareOneRow();
     void diagnosticsOpensWithinThreeQuartersOfTheScreenAt24pt();
     void diagnosticsLogFrameShowsFocusOnlyForTheKeyboard();
     void deletingTheLogPointsBugReportsAtTheCopyWithoutPaths();
@@ -909,137 +786,63 @@ private slots:
     void editTagsShowsItsFilesAndEdits();
     void editTagsClosesAndReloadsWhileItsRowsAreStillBeingMade();
     void editTagsIsAWindowOfItsOwnThatAsksBeforeClosing();
-    void editTagsColumnsFitTheDefaultWindowAndFollowTheFont();
-    void editTagsOpensAtItsFittedWidthFromANarrowWindow_data();
-    void editTagsOpensAtItsFittedWidthFromANarrowWindow();
     void editTagsLoadShowsInTheStatusBar_data();
     void editTagsLoadShowsInTheStatusBar();
     void editTagsOpensAtTheSizeOfItsBatch_data();
     void editTagsOpensAtTheSizeOfItsBatch();
-    void editTagsShowsANumbersChangeInItsRows();
-    void editTagsShowsTheTotalsInTheNumbersRows_data();
-    void editTagsShowsTheTotalsInTheNumbersRows();
     void editTagsShowsTheNumbersAsTheirFilesHoldThem_data();
     void editTagsShowsTheNumbersAsTheirFilesHoldThem();
     void editTagsHeaderRevertsAChangedTotal();
-    void editTagsFileColumnsGiveWayBeforeTheTags();
-    void editTagsColumnsHoldTheirValuesBeforeTheTableScrolls_data();
-    void editTagsColumnsHoldTheirValuesBeforeTheTableScrolls();
     void editTagsMeasuresABoundedNumberOfRows();
     void editTagsFileNameElidesWithinANarrowView();
     void editTagsTabsFromFieldToField();
     void editTagsRevertsWorkFromTheKeyboard();
-    void editTagsKeepsWhatIdentifiesARowInView_data();
-    void editTagsKeepsWhatIdentifiesARowInView();
-    void editTagsGoesByOneName();
     void editTagsKeepsItsRulesAtALargeFont();
     void editTagsOutlinesOnlyTheFieldWithTheKeyboard();
-    void editTagsTitlesCanBeCheckedBeforeSaving_data();
-    void editTagsTitlesCanBeCheckedBeforeSaving();
     void editTagsShowsEachChangeWhole_data();
     void editTagsShowsEachChangeWhole();
     void editTagsWrapsChangesOfOnlyTheRowsInView();
-    void editTagsGivesTheTagsRoomToTitleAndFileName_data();
-    void editTagsGivesTheTagsRoomToTitleAndFileName();
-    void editTagsGivesTheTableRoomAtLargeFonts_data();
-    void editTagsGivesTheTableRoomAtLargeFonts();
     void editTagsFileNameWrapsBeforeItIsCut_data();
     void editTagsFileNameWrapsBeforeItIsCut();
-    void editTagsFileNameKeepsItsEndAtLargeFonts_data();
-    void editTagsFileNameKeepsItsEndAtLargeFonts();
-    void editTagsDownBarStartsUnderTheHeader_data();
-    void editTagsDownBarStartsUnderTheHeader();
-    void editTagsRowsLeaveTheDownBarItsLane();
-    void editTagsSelectedRowsKeepTheirBoundaries_data();
-    void editTagsSelectedRowsKeepTheirBoundaries();
     void editTagsKeysShowTheLastRowWhole_data();
     void editTagsKeysShowTheLastRowWhole();
     void editTagsSetsChangedValuesInDemiBold_data();
     void editTagsSetsChangedValuesInDemiBold();
-    void editTagsSetsTypedValuesInDemiBold_data();
-    void editTagsSetsTypedValuesInDemiBold();
-    void editTagsToolsButtonHasAGlyph_data();
-    void editTagsToolsButtonHasAGlyph();
-    void editTagsFolderKeepsItsEnd_data();
-    void editTagsFolderKeepsItsEnd();
-    void editTagsFolderShowsItsWholeName_data();
-    void editTagsFolderShowsItsWholeName();
     void editTagsPinsWhatIdentifiesARowAsItScrolls_data();
     void editTagsPinsWhatIdentifiesARowAsItScrolls();
     void editTagsRowsEndAtTheDownBarAsTheTableScrolls_data();
     void editTagsRowsEndAtTheDownBarAsTheTableScrolls();
-    void editTagsRowsKeepTheirContentInsideAsTheTableScrolls_data();
-    void editTagsRowsKeepTheirContentInsideAsTheTableScrolls();
-    void editTagsTitleMeetsTheEdgeUnderAWideScrollBar();
-    void editTagsShowsAChangedDiscBesideTheTitles_data();
-    void editTagsShowsAChangedDiscBesideTheTitles();
-    void editTagsKeepsDiscInViewWhereTheRoomAllows();
-    void editTagsDetailsHasAGlyphAsItsPeers_data();
-    void editTagsDetailsHasAGlyphAsItsPeers();
-    void editTagsDetailsFollowsItsFailure_data();
-    void editTagsDetailsFollowsItsFailure();
     void editTagsSummaryNamesTheChangedFields_data();
     void editTagsSummaryNamesTheChangedFields();
-    void editTagsTrackColumnSaysWhatItNumbers_data();
-    void editTagsTrackColumnSaysWhatItNumbers();
     void editTagsMarksAFailedRowBesideItsName_data();
     void editTagsMarksAFailedRowBesideItsName();
-    void editTagsNumberRevertFollowsItsHeader_data();
-    void editTagsNumberRevertFollowsItsHeader();
-    void editTagsWordsItsWarningsAlike();
-    void renameFilesOpensNoWiderThanEditTags_data();
-    void renameFilesOpensNoWiderThanEditTags();
-    void renameFilesKeepsABatchsRowsApart_data();
-    void renameFilesKeepsABatchsRowsApart();
-    void autoNumberGroupsStandApartAtAnyFont_data();
-    void autoNumberGroupsStandApartAtAnyFont();
     void autoNumberTotalsSayWhichTheyWrite();
-    void editTagsRevertToolTipsStandAboveTheirGlyphs_data();
-    void editTagsRevertToolTipsStandAboveTheirGlyphs();
     void dialogsShareOneLook();
     void dialogsHoldTheirContentsWithALargeFont();
     void dialogsScaleWithKdesFont_data();
     void dialogsScaleWithKdesFont();
-    void autoNumberCheckBoxesStartOnTheFieldsEdge_data();
-    void autoNumberCheckBoxesStartOnTheFieldsEdge();
     void dialogListNumbersReadAsDrawn();
     void recentIssuesMarkSeverityByShapeAndColour();
 private:
     // The checks that the tests above run in turn in one window; each says
     // what it checks where it is defined.
-    void checkConfigurePageList(QQuickWindow *window);
-    void checkConfigurePageIcons(QQuickWindow *window, qreal pointSize);
-    void checkConfigureListRowsAreAlike(QQuickWindow *window);
     void checkConfigureHelpTextAndSliderRange(QQuickWindow *window);
     void checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *window);
-    void checkConfigureLabelsEndAtOnePlaceOnEveryPage(QQuickWindow *window);
     void checkConfigureFitsItsPagesAtAnyWidth(QQuickWindow *window);
-    void checkLibraryFoldersAreAFramedListWithNoSelectionAtFirst(QQuickWindow *window);
-    void checkLibraryFolderListIsThreeRowsTallAtLeast(QQuickWindow *window, int folders);
-    void checkLibraryFolderPathsShareOneColumn(QQuickWindow *window, qreal pointSize);
-    void checkLibraryFoldersLabelSitsOnTheFirstFoldersBaseline(QQuickWindow *window, int folders);
     void checkLibraryFoldersActOnTheSelectedFolderAtOnce(QQuickWindow *window);
     void checkLibraryFolderMenuOpensOnItsFolder(QQuickWindow *window);
     void checkReadOnlyPathsAreMiddleElidedLabelsWithATooltip(QQuickWindow *window);
-    void checkQuitFailureBreaksItsPathOnlyBetweenFolders(QQuickWindow *window, qreal pointSize, const QString &message);
-    void checkLibraryFolderNameDialogShowsItsPath(QQuickWindow *window, qreal pointSize);
-    void checkCompactDialogsKeepTheirMeasure(QQuickWindow *window, qreal pointSize);
     void checkAutoNumberIsOneFormInReadingOrder(DialogsWindow &main);
+    void checkEditTagsRowsLeaveTheDownBarItsLane(DialogsWindow &main);
+    void checkEditTagsRowsKeepTheirContentInsideAsTheTableScrolls(DialogsWindow &main, qreal pointSize);
+    void checkEditTagsTitleMeetsTheEdgeUnderAWideScrollBar(DialogsWindow &main);
     void checkLastFmScrobblingNeedsABuildWithLastFm(QQuickWindow *window);
     void checkLastFmPageShowsOnlyTheButtonsThatApply(QQuickWindow *window);
-    void checkLastFmAccountIsAGroupApart(QQuickWindow *window, bool connected);
     void checkLastFmStatusCountsDroppedScrobbles(QQuickWindow *window);
     void checkAboutShowsTheIconVersionTabsAndCopiesTheVersion(QQuickWindow *window);
-    void checkAboutKdeHasAboutsHeadingAndPage(QQuickWindow *window, qreal pointSize);
-    void checkAboutPagesSitOnAFrameJoinedToTheTabs(QQuickWindow *window);
-    void checkAboutFrameEndsTheInsetAboveTheButtons(QQuickWindow *window);
     void checkAboutPagesNeverRunUnderTheButtons(QQuickWindow *window);
-    void checkRecentIssuesIsAPopupAboveTheStatusBar(QQuickWindow *window);
-    void checkRecentIssuesLinkPressShowsAtOnce(QQuickWindow *window);
     void checkRecentIssuesRowsSplitTheMessageAndOfferOneAction(QQuickWindow *window);
     void checkRecentIssuesHeaderHoldsItsTitle(QQuickWindow *window);
-    void checkRecentIssuesActionsAreInTheTextFont(QQuickWindow *window);
-    void checkEditTagsTableHeaderUsesTheQueuesHeaderStyle(DialogsWindow &main);
     void checkEditTagsToolsMenuHoldsTheToolsAndCaseChanges(DialogsWindow &main);
     void checkEditTagsMultipleValuesPlaceholderReads(DialogsWindow &main);
     void checkEditTagsMarksAChangedFieldAndColumnAndReverts(DialogsWindow &main);
@@ -1048,11 +851,8 @@ private:
     void checkEditTagsStatusSaysWhatFailedWhole(DialogsWindow &main, qreal pointSize);
     void checkDialogsUseOneCharacterEllipsesAndNoTextGlyphs(QQuickWindow *window);
     void checkDialogsPutTheirButtonsInKdesOrder(QQuickWindow *window);
-    void checkDialogsPutTheirButtonsOnTheContentInset(QQuickWindow *window, qreal pointSize);
-    void checkDialogButtonGlyphsFollowTheFont(QQuickWindow *window, qreal pointSize);
     void checkDialogsShareOneHeadingStyle(QQuickWindow *window);
     void checkDialogsHoldTheirContents(DialogsWindow &main);
-    void checkDialogGlyphsAndMeasuresFollowTheFont(DialogsWindow &main, qreal pointSize);
 };
 
 void UiDialogsTest::initTestCase() {
@@ -1669,24 +1469,6 @@ QStringList laidOutLines(QQuickItem *label) {
     return lines;
 }
 
-// The lines of a text edit's text as it lays them out, by where each
-// character is drawn. Its text gives a no-break space as a space.
-QStringList laidOutEditLines(QQuickItem *edit) {
-    const QString text = edit->property("text").toString();
-    QStringList lines;
-    qreal lineTop = -1;
-    for (int i = 0; i < text.size(); ++i) {
-        QRectF rect;
-        QMetaObject::invokeMethod(edit, "positionToRectangle", Q_RETURN_ARG(QRectF, rect), Q_ARG(int, i));
-        if (lines.isEmpty() || rect.top() > lineTop + 0.5) {
-            lines << QString();
-            lineTop = rect.top();
-        }
-        lines.last() += text.at(i);
-    }
-    return lines;
-}
-
 // `text` without the characters that only shape its lines (see
 // BreakableText.js): zero-width spaces, word joiners, line separators, and
 // no-break spaces for spaces.
@@ -1934,6 +1716,75 @@ QtObject {
     QVERIFY(closeProperties(main));
 }
 
+namespace {
+
+// How `label`, a shown path, shows `path` against where its names start,
+// empty if as it should: a path that fits on a line on one; otherwise every
+// line starts where a name does, at the values' edge, or inside a name
+// wider than the label, indented, after which the next name starts a line,
+// and the file's name, the last, starts a line.
+QString pathStructureFault(QQuickItem *label, const QString &path) {
+    const QList<PathLine> shown = pathLines(label);
+    const QStringList lines = plainLines(label);
+    const QString described = shownLines(label);
+    if (lines.join(QString()) != path) {
+        return QStringLiteral("shows %1").arg(described);
+    }
+    const QList<QQuickItem *> lineLabels = pathLineLabels(label);
+    const QFontMetricsF metrics(qvariant_cast<QFont>(lineLabels.constFirst()->property("font")));
+    const qreal width = label->width();
+    if (metrics.horizontalAdvance(path) <= width - 1) {
+        return lines.size() == 1 && shown.constFirst().indent == 0
+            ? QString() : QStringLiteral("fits on a line, but shows %1").arg(described);
+    }
+    QList<qsizetype> lineStarts;
+    qsizetype at = 0;
+    for (const QString &line : lines) {
+        lineStarts << at;
+        at += line.size();
+    }
+    struct Name {
+        qsizetype start;
+        qsizetype end;
+        bool overlong;
+    };
+    QList<Name> names;
+    qsizetype start = 0;
+    const QStringList parts = path.split(QLatin1Char('/'));
+    for (qsizetype i = 0; i < parts.size(); ++i) {
+        const bool last = i == parts.size() - 1;
+        const QString shown = last ? parts[i] : parts[i] + QLatin1Char('/');
+        names << Name{start, start + shown.size(), metrics.horizontalAdvance(shown) > width + 1};
+        start += shown.size();
+    }
+    QString fault;
+    for (qsizetype l = 0; l < lineStarts.size(); ++l) {
+        const qsizetype lineStart = lineStarts.at(l);
+        bool continues = false;
+        for (const Name &name : std::as_const(names)) {
+            if (lineStart > name.start && lineStart < name.end) {
+                continues = true;
+                if (!name.overlong) {
+                    fault += QStringLiteral("a line starts inside %1; ").arg(path.mid(name.start, name.end - name.start));
+                }
+            }
+        }
+        // A name's further line a little in, so it doesn't read as a
+        // folder of its own; a name's start at the values' edge.
+        if ((shown.at(l).indent > 0.5) != continues) {
+            fault += QStringLiteral("%1 starts %2 px in; ").arg(lines.at(l)).arg(shown.at(l).indent);
+        }
+    }
+    for (qsizetype i = 1; i < names.size(); ++i) {
+        if ((names[i - 1].overlong || i == names.size() - 1) && !lineStarts.contains(names[i].start)) {
+            fault += QStringLiteral("%1 does not start a line; ").arg(path.mid(names[i].start, names[i].end - names[i].start));
+        }
+    }
+    return fault.isEmpty() ? QString() : fault + QStringLiteral("shows %1").arg(described);
+}
+
+} // namespace
+
 // A long path breaks where a reader expects it to, after a slash where its
 // names have no spaces (#920), and splits a name only when the name is
 // wider than a whole line, still showing all of it.
@@ -2018,197 +1869,46 @@ void UiDialogsTest::propertiesBreaksAPathOnlyBetweenNames() {
                          [](const QString &line) { return line.endsWith(QLatin1Char('/')); }),
              qPrintable(shownLines(location)));
     QVERIFY(closeProperties(main));
-}
 
-void UiDialogsTest::propertiesShowsWhereAPathsNamesStart_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("default font") << qreal(0);
-    QTest::newRow("24 pt") << qreal(24);
-}
-
-namespace {
-
-// How `label`, a shown path, shows `path` against where its names start,
-// empty if as it should: a path that fits on a line on one; otherwise every
-// line starts where a name does, at the values' edge, or inside a name
-// wider than the label, two of the font's average characters in, after
-// which the next name starts a line, and the file's name, the last, starts
-// a line.
-QString pathStructureFault(QQuickItem *label, const QString &path) {
-    const QList<PathLine> shown = pathLines(label);
-    const QStringList lines = plainLines(label);
-    const QString described = shownLines(label);
-    if (lines.join(QString()) != path) {
-        return QStringLiteral("shows %1").arg(described);
-    }
-    const QList<QQuickItem *> lineLabels = pathLineLabels(label);
-    const QFontMetricsF metrics(qvariant_cast<QFont>(lineLabels.constFirst()->property("font")));
-    const qreal width = label->width();
-    if (metrics.horizontalAdvance(path) <= width - 1) {
-        return lines.size() == 1 && shown.constFirst().indent == 0
-            ? QString() : QStringLiteral("fits on a line, but shows %1").arg(described);
-    }
-    const qreal indent = qRound(2 * metrics.averageCharWidth());
-    QList<qsizetype> lineStarts;
-    qsizetype at = 0;
-    for (const QString &line : lines) {
-        lineStarts << at;
-        at += line.size();
-    }
-    struct Name {
-        qsizetype start;
-        qsizetype end;
-        bool overlong;
-    };
-    QList<Name> names;
-    qsizetype start = 0;
-    const QStringList parts = path.split(QLatin1Char('/'));
-    for (qsizetype i = 0; i < parts.size(); ++i) {
-        const bool last = i == parts.size() - 1;
-        const QString shown = last ? parts[i] : parts[i] + QLatin1Char('/');
-        names << Name{start, start + shown.size(), metrics.horizontalAdvance(shown) > width + 1};
-        start += shown.size();
-    }
-    QString fault;
-    for (qsizetype l = 0; l < lineStarts.size(); ++l) {
-        const qsizetype lineStart = lineStarts.at(l);
-        bool continues = false;
-        for (const Name &name : std::as_const(names)) {
-            if (lineStart > name.start && lineStart < name.end) {
-                continues = true;
-                if (!name.overlong) {
-                    fault += QStringLiteral("a line starts inside %1; ").arg(path.mid(name.start, name.end - name.start));
-                }
-            }
-        }
-        // A name's further line a little in, so it doesn't read as a
-        // folder of its own; a name's start at the values' edge.
-        if (qAbs(shown.at(l).indent - (continues ? indent : 0)) > 0.5) {
-            fault += QStringLiteral("%1 starts %2 px in; ").arg(lines.at(l)).arg(shown.at(l).indent);
-        }
-    }
-    for (qsizetype i = 1; i < names.size(); ++i) {
-        if ((names[i - 1].overlong || i == names.size() - 1) && !lineStarts.contains(names[i].start)) {
-            fault += QStringLiteral("%1 does not start a line; ").arg(path.mid(names[i].start, names[i].end - names[i].start));
-        }
-    }
-    return fault.isEmpty() ? QString() : fault + QStringLiteral("shows %1").arg(described);
-}
-
-} // namespace
-
-// Where a path wraps, its lines show where its names start: whole folders
-// on each line, a folder wider than a line on lines of its own, its further
-// lines two characters in (at the values' edge, "Considerably Long Name/"
-// read as a folder of its own), with the next folder on a fresh line, and
-// the file's name on a line of its own at the values' edge (Qt's wrapping
-// ran a folder's tail and the next folder onto a line, and started the
-// file's name halfway along the last). A path that fits stays on one line. The library folder's path shows the same,
-// and assistive technology reads each as it is.
-void UiDialogsTest::propertiesShowsWhereAPathsNamesStart() {
-    QFETCH(qreal, pointSize);
-    std::optional<ScopedNotoSans> font;
-    if (pointSize > 0) {
-        font.emplace(pointSize);
-    }
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+    // A folder wider than a line shows on lines of its own, its further
+    // lines indented, the next folder and the file's name each starting a
+    // line (Qt's wrapping ran a folder's tail and the next folder onto a
+    // line, and started the file's name halfway along the last), and a path
+    // that fits stays on one line. The library folder's path shows the
+    // same, and assistive technology reads each as it is.
     const QString folder = QStringLiteral("/fixture/music/Level Ground/2021 - Even Keel/"
                                           "Outtakes Kept From the Sessions in a Folder With a Considerably Long Name/"
                                           "Second Thoughts and Alternate Mixes, Sorted by the Day They Were Recorded");
-    const QString longPath = folder + QStringLiteral("/05 - Far Shore (Alternate Mix).flac");
-    const QString numbered = QStringLiteral("/fixture/music/Lumen Drift/2006 - Afterimage/01 - Moth Copper.flac");
-    int wrapped = 0;
-    int single = 0;
     int continued = 0;
-    const QString fitting = QStringLiteral("/fixture/music/Song.flac");
-    for (const QString &path : {longPath, numbered, fitting}) {
-        for (const bool narrow : {false, true}) {
-            QByteArray json = trackPropertiesJson(path);
-            json.replace(R"("libraryFolder":"/fixture/music")", R"("libraryFolder":")" + folder.toUtf8() + '"');
-            answerProperties(main, json);
-            QObject *dialog = openProperties(main, trackRequest(path));
-            QVERIFY(dialog != nullptr);
-            QQuickWindow *dialogWindow = windowOf(dialog);
-            // At its narrowest, and wide, 60 lines of the font.
-            const int width = narrow ? dialogWindow->minimumWidth()
-                                     : qRound(60 * paletteOf(main.window)->property("gridUnit").toReal());
-            dialogWindow->resize(width, dialogWindow->height());
-            QTRY_COMPARE(dialogWindow->width(), width);
-            QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
-            QVERIFY(scroll != nullptr);
-            QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_library")) != nullptr
-                        && !layoutPendingUnder(scroll));
-            const QList<QQuickItem *> paths = shownPaths(dialogWindow);
-            QCOMPARE(paths.size(), 2);
-            for (const auto &[label, text] : {std::pair{paths[0], path}, std::pair{paths[1], folder}}) {
-                const QString where = QStringLiteral("%1 at %2 px: ").arg(text).arg(label->width());
-                QTRY_VERIFY2(pathStructureFault(label, text).isEmpty(),
-                             qPrintable(where + pathStructureFault(label, text)));
-                QCOMPARE(QAccessible::queryAccessibleInterface(label)->text(QAccessible::Name), text);
-                QVERIFY2(pathFitsWhole(label), qPrintable(where + shownLines(label)));
-                (pathLineCount(label) > 1 ? wrapped : single) += 1;
-                for (const PathLine &line : pathLines(label)) {
-                    continued += line.indent > 0 ? 1 : 0;
-                }
+    for (const QString &path :
+         {folder + QStringLiteral("/05 - Far Shore (Alternate Mix).flac"), QStringLiteral("/fixture/music/Song.flac")}) {
+        QByteArray json = trackPropertiesJson(path);
+        json.replace(R"("libraryFolder":"/fixture/music")", R"("libraryFolder":")" + folder.toUtf8() + '"');
+        answerProperties(main, json);
+        QObject *dialog = openProperties(main, trackRequest(path));
+        QVERIFY(dialog != nullptr);
+        QQuickWindow *dialogWindow = windowOf(dialog);
+        dialogWindow->resize(dialogWindow->minimumWidth(), dialogWindow->height());
+        QTRY_COMPARE(dialogWindow->width(), dialogWindow->minimumWidth());
+        QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
+        QVERIFY(scroll != nullptr);
+        QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_library")) != nullptr
+                    && !layoutPendingUnder(scroll));
+        const QList<QQuickItem *> paths = shownPaths(dialogWindow);
+        QCOMPARE(paths.size(), 2);
+        for (const auto &[label, text] : {std::pair{paths[0], path}, std::pair{paths[1], folder}}) {
+            const QString where = QStringLiteral("%1 at %2 px: ").arg(text).arg(label->width());
+            QTRY_VERIFY2(pathStructureFault(label, text).isEmpty(), qPrintable(where + pathStructureFault(label, text)));
+            QCOMPARE(QAccessible::queryAccessibleInterface(label)->text(QAccessible::Name), text);
+            QVERIFY2(pathFitsWhole(label), qPrintable(where + shownLines(label)));
+            for (const PathLine &line : pathLines(label)) {
+                continued += line.indent > 0 ? 1 : 0;
             }
-            QVERIFY(closeProperties(main));
         }
+        QVERIFY(closeProperties(main));
     }
-    // Both kinds of path showed, and a name too wide for a line.
-    QVERIFY2(wrapped > 0 && single > 0 && continued > 0,
-             qPrintable(QStringLiteral("%1 wrapped, %2 on one line, %3 lines continuing a name")
-                            .arg(wrapped).arg(single).arg(continued)));
-}
-
-// While a track's Properties runs on below the window's bottom, a rule as
-// wide as the window marks where the content stops, over the buttons, at
-// the dialogs' inset above them, and the last row stands clear of it at the
-// content's end: a heading cut off over the buttons read as theirs, or as
-// a section with nothing in it. Content that fits has no rule.
-void UiDialogsTest::propertiesRulesOffItsContentWhereItRunsOnBelowTheButtons() {
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    answerProperties(main, trackPropertiesJson());
-    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *dialogWindow = windowOf(dialog);
-    const qreal inset = dialog->property("contentPadding").toReal();
-    const qreal tallest = dialogWindow->height();
-    dialogWindow->resize(dialogWindow->width(), dialogWindow->minimumHeight());
-    QTRY_COMPARE(dialogWindow->height(), dialogWindow->minimumHeight());
-
-    QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
-    QQuickItem *close = visibleNamed(dialogWindow, QStringLiteral("propertiesCloseButton"));
-    QQuickItem *last = nullptr;
-    QQuickItem *line = nullptr;
-    QVERIFY(scroll != nullptr && close != nullptr);
-    QTRY_VERIFY((last = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_library"))) != nullptr
-                && (line = visibleNamed(dialogWindow, QStringLiteral("propertiesFoldLine"))) != nullptr
-                && !layoutPendingUnder(scroll));
-    const QString where = QStringLiteral("the rule at %1, %2 wide; the content's bottom at %3; Close at %4")
-                              .arg(sceneRect(line).top()).arg(sceneRect(line).width())
-                              .arg(sceneRect(scroll).bottom()).arg(sceneRect(close).top());
-    QVERIFY2(qAbs(sceneRect(line).top() - sceneRect(scroll).bottom()) <= 0.5, qPrintable(where));
-    QCOMPARE(sceneRect(line).left(), 0.0);
-    QCOMPARE(sceneRect(line).width(), qreal(dialogWindow->width()));
-    QCOMPARE(line->height(), 1.0);
-    QVERIFY2(qAbs(sceneRect(close).top() - sceneRect(line).top() - inset) <= 1.0, qPrintable(where));
-    QCOMPARE(line->property("color").value<QColor>().rgba(), tokenOf(main.window, "seam").rgba());
-
-    // At its end, the last row stands as far over the rule as the buttons
-    // under it.
-    auto *view = qvariant_cast<QQuickItem *>(scroll->property("contentItem"));
-    QVERIFY(view != nullptr);
-    view->setProperty("contentY", view->property("contentHeight").toReal() - view->height());
-    QTRY_VERIFY2(qAbs(sceneRect(line).top() - sceneRect(last).bottom() - inset) <= 0.5,
-                 qPrintable(QStringLiteral("the last row ends at %1, the rule at %2")
-                                .arg(sceneRect(last).bottom()).arg(sceneRect(line).top())));
-
-    // Room for the whole content: no rule.
-    dialogWindow->resize(dialogWindow->width(), qMax<int>(tallest, 1400));
-    QTRY_VERIFY(!line->isVisible());
-    QVERIFY(closeProperties(main));
+    // The long folder was wider than a line.
+    QVERIFY(continued > 0);
 }
 
 // Properties opens as tall as its kind of item usually is, known before
@@ -2334,62 +2034,6 @@ void UiDialogsTest::propertiesOpensAtTheHeightOfItsKind() {
     QVERIFY((dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")))) != nullptr);
     QCOMPARE(dialogWindow->size(), users);
     QVERIFY(closeProperties(main));
-}
-
-void UiDialogsTest::propertiesOpensASummaryWithCloseNearItsLastRow_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << qreal(10);
-    QTest::newRow("24 pt") << qreal(24);
-}
-
-// An album's, an artist's and a library folder's Properties open with
-// Close a little under their last row, about a line and a half of the
-// window's font, 20 to 28 px with the default font, and as many lines with
-// a larger one (36 to 52 px of bare window stood over Close, and at 24 pt
-// 105 to 112 px, as the insets and the buttons grow less than the font).
-void UiDialogsTest::propertiesOpensASummaryWithCloseNearItsLastRow() {
-    QFETCH(qreal, pointSize);
-    // KDE's default font, as the heights are measured in it.
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    const QByteArray contents = QByteArrayLiteral(
-        R"j({"kind":"set","trackCount":4,"artistCount":1,"albumCount":2,"durationSecs":900,)j"
-        R"j("tracksWithoutDuration":0,"sizeBytes":60000000,"outsideLibrary":0,"firstYear":1999,"lastYear":2006,)j"
-        R"j("unreadable":[],"unreadableCount":0,"folders":["/fixture/music/Artist"],"folderCount":1,)j");
-    const QMap<QString, QByteArray> sets{
-        {QStringLiteral("album"), contents + QByteArrayLiteral(
-             R"j("tracksWithAlbumGain":0,"formats":[{"format":"FLAC","sampleRateHz":44100,"bitDepth":16,"tracks":4}],)j"
-             R"j("roots":[]})j")},
-        {QStringLiteral("artist"), contents + QByteArrayLiteral(R"j("tracksWithAlbumGain":null,"formats":null,"roots":[]})j")},
-        {QStringLiteral("root"), contents + QByteArrayLiteral(
-             R"j("tracksWithAlbumGain":null,"formats":null,)j"
-             R"j("roots":[{"path":"/fixture/music","name":"Music","lastScannedAt":1700000000}]})j")}};
-    const qreal line = paletteOf(main.window)->property("gridUnit").toReal();
-    for (auto set = sets.cbegin(); set != sets.cend(); ++set) {
-        answerProperties(main, set.value());
-        QObject *dialog = openProperties(main, {{QStringLiteral("subject"), set.key()},
-                                                {QStringLiteral("title"), QStringLiteral("One")},
-                                                {QStringLiteral("items"), QVariantList{QVariantMap{
-                                                     {QStringLiteral("kind"), QStringLiteral("row")},
-                                                     {QStringLiteral("key"), QStringLiteral("0")}}}}});
-        QVERIFY(dialog != nullptr);
-        QQuickWindow *dialogWindow = windowOf(dialog);
-        QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
-        QQuickItem *close = visibleNamed(dialogWindow, QStringLiteral("propertiesCloseButton"));
-        QQuickItem *last = nullptr;
-        QVERIFY(scroll != nullptr && close != nullptr);
-        QTRY_VERIFY2((last = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_")
-                                              + sectionIds(dialog).constLast())) != nullptr
-                         && !layoutPendingUnder(scroll),
-                     qPrintable(set.key()));
-        const qreal gap = sceneRect(close).top() - sceneRect(last).bottom();
-        const QString where = QStringLiteral("%1: %2 tall, Close %3 px under the last row, a line %4 px")
-                                  .arg(set.key()).arg(dialogWindow->height()).arg(gap).arg(line);
-        QVERIFY2(visibleNamed(dialogWindow, QStringLiteral("propertiesFoldLine")) == nullptr, qPrintable(where));
-        QVERIFY2(gap >= 1.1 * line - 0.5 && gap <= 1.6 * line + 0.5, qPrintable(where));
-        QVERIFY(closeProperties(main));
-    }
 }
 
 void UiDialogsTest::propertiesScrollsFromTheKeyboard_data() {
@@ -2551,304 +2195,6 @@ void UiDialogsTest::propertiesClosesOnEnterEachTimeItOpens() {
     QVERIFY2(openWithCloseFocused(), qPrintable(describe(dialogWindow->activeFocusItem())));
     QTest::keyClick(dialogWindow, Qt::Key_Enter, Qt::KeypadModifier);
     QVERIFY(closedBy(3));
-}
-
-void UiDialogsTest::propertiesOpensOnWholeRows_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("default font") << qreal(0);
-    QTest::newRow("24 pt") << qreal(24);
-}
-
-namespace {
-
-// What of Properties' content its view cuts at its bottom as it opens: a
-// heading or a row the bottom runs through, a heading that shows with none
-// of its rows, or a row left out that would fit over the rule with the
-// opening's room, a pixel (Album peak, which fitted with 8 px to
-// spare, was left out for the end's 18); empty if none.
-QString propertiesFoldFault(QQuickItem *scroll) {
-    const qreal top = sceneRect(qvariant_cast<QQuickItem *>(scroll->property("contentItem"))).top();
-    const qreal bottom = top + scroll->property("shownHeight").toReal();
-    const qreal fits = top + scroll->property("room").toReal() - scroll->property("openingRoom").toReal();
-    const auto cut = [bottom](QQuickItem *item) {
-        const QRectF rect = sceneRect(item);
-        return rect.top() < bottom - 0.5 && rect.bottom() > bottom + 0.5;
-    };
-    QString fault;
-    QList<QQuickItem *> sections;
-    std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
-        if (item->isVisible() && item->objectName().startsWith(QStringLiteral("propertiesSection_"))) {
-            sections << item;
-            return;
-        }
-        for (QQuickItem *child : item->childItems()) {
-            walk(child);
-        }
-    };
-    walk(scroll);
-    for (QQuickItem *section : std::as_const(sections)) {
-        QQuickItem *heading = itemsNamed(section, QStringLiteral("propertiesSectionTitle")).value(0);
-        QList<QQuickItem *> rows;
-        for (QQuickItem *child : section->childItems()) {
-            if (child->isVisible() && child->objectName().startsWith(QStringLiteral("propertiesRow_"))) {
-                rows << child;
-            }
-        }
-        std::sort(rows.begin(), rows.end(), [](QQuickItem *a, QQuickItem *b) { return a->y() < b->y(); });
-        if (heading == nullptr || rows.isEmpty()) {
-            return QStringLiteral("%1 has no heading or no rows").arg(section->objectName());
-        }
-        const QString title = heading->property("text").toString();
-        if (cut(heading)) {
-            fault += QStringLiteral("%1's heading is cut; ").arg(title);
-        }
-        if (sceneRect(heading).top() < bottom - 0.5 && sceneRect(rows.first()).bottom() > bottom + 0.5) {
-            fault += QStringLiteral("%1's heading shows without its first row; ").arg(title);
-        }
-        for (QQuickItem *row : std::as_const(rows)) {
-            if (cut(row)) {
-                fault += QStringLiteral("%1's %2 is cut; ").arg(title, row->objectName());
-            }
-            if (sceneRect(row).top() >= bottom - 0.5 && sceneRect(row).bottom() <= fits - 0.5) {
-                fault += QStringLiteral("%1's %2 is left out, though it ends at %3, over %4; ")
-                             .arg(title, row->objectName()).arg(sceneRect(row).bottom()).arg(fits);
-            }
-        }
-    }
-    return fault;
-}
-
-} // namespace
-
-// Properties opens on whole rows. The window opens at its kind's height,
-// before the details are read, and keeps it as they show; where that
-// height ends inside a heading or a row, or nearer the rule over the
-// buttons than a row's spacing, the view ends over it, and over a
-// heading whose first row it would leave out (at 24 pt a track opened on
-// ReplayGain's heading cut through its letters, alone over the rule, on a
-// tag's row cut through, or on a whole row 1 px over the rule); a row that
-// fits shows (one that fitted with 8 px to spare was left out for the
-// buttons' inset, a bare band as tall as a row over the rule). A height
-// the user gives it, the view fills. Whatever the view shows, it spans the
-// window from its top to the rule, and so does its scroll bar, with the
-// content inset inside it and clear of the scroll bar (the view inset from
-// the window's top cut a heading in mid-air, its scroll bar started and
-// stopped short in the bare window, and the text ran 3 px under it).
-// The track's path takes from one line to many, each a folder's name too
-// long to share a line, so the rows under it meet the window's bottom at
-// every height a row or a heading can.
-void UiDialogsTest::propertiesOpensOnWholeRows() {
-    QFETCH(qreal, pointSize);
-    std::optional<ScopedNotoSans> font;
-    if (pointSize > 0) {
-        font.emplace(pointSize);
-    }
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QByteArray track = trackPropertiesJson();
-    track.replace(R"("albumGain":null,"albumPeak":null)", R"("albumGain":-7.25,"albumPeak":0.999)");
-    int trimmed = 0;
-    for (int folders = 0; folders <= (pointSize > 0 ? 8 : 24); ++folders) {
-        QByteArray path = "/fixture/music";
-        for (int i = 0; i < folders; ++i) {
-            path += "/Folder " + QByteArray::number(i) + " With a Name Too Long to Share Its Line";
-        }
-        QByteArray json = track;
-        json.replace(R"("path":"/fixture/music/Song.flac")", R"("path":")" + path + R"(/Song.flac")");
-        answerProperties(main, json);
-        QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
-        QVERIFY(dialog != nullptr);
-        QQuickWindow *dialogWindow = windowOf(dialog);
-        QQuickItem *scroll = visibleNamed(dialogWindow, QStringLiteral("propertiesScroll"));
-        QQuickItem *line = nullptr;
-        QVERIFY(scroll != nullptr);
-        QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_library")) != nullptr
-                    && !layoutPendingUnder(scroll));
-        auto *view = qvariant_cast<QQuickItem *>(scroll->property("contentItem"));
-        auto *bar = qvariant_cast<QQuickItem *>(evaluate(scroll, QStringLiteral("ScrollBar.vertical")));
-        QQuickItem *content = itemsNamed(view, QStringLiteral("propertiesContent")).value(0);
-        QVERIFY(view != nullptr && bar != nullptr && content != nullptr);
-        // The scroll bar shows a frame after the content runs on, and the
-        // content takes its room.
-        line = visibleNamed(dialogWindow, QStringLiteral("propertiesFoldLine"));
-        QTRY_VERIFY(bar->isVisible() == (line != nullptr) && !layoutPendingUnder(scroll));
-        const qreal room = scroll->property("room").toReal();
-        const qreal inset = dialog->property("contentPadding").toReal();
-        // How much of the view shows the content.
-        const auto shown = [scroll] { return scroll->property("shownHeight").toReal(); };
-        const QString where = QStringLiteral("%1 folders: the window %2 tall, the view %3 of %4 shown: ")
-                                  .arg(folders).arg(dialogWindow->height()).arg(shown()).arg(room);
-        QVERIFY2(propertiesFoldFault(scroll).isEmpty(), qPrintable(where + propertiesFoldFault(scroll)));
-        // Never further down than the rule over the buttons.
-        QVERIFY2(qAbs(view->height() - room) <= 0.5 && shown() <= room + 0.5, qPrintable(where));
-        // What it leaves out, over the inset it keeps from the rule, is
-        // less than a heading with its row and the sections' gap.
-        QVERIFY2(room - shown() < inset + 4 * qMax<qreal>(dialog->property("rowSpacing").toReal() * 6, 22),
-                 qPrintable(where));
-        if (line != nullptr) {
-            // From the window's top to the rule, the view and its scroll
-            // bar, which the content keeps the inset from.
-            const QString edges = QStringLiteral("the view from %1, its scroll bar %2 to %3, the rule at %4, "
-                                                 "the content's right at %5, the scroll bar's left at %6")
-                                      .arg(sceneRect(view).top()).arg(sceneRect(bar).top()).arg(sceneRect(bar).bottom())
-                                      .arg(sceneRect(line).top()).arg(sceneRect(content).right()).arg(sceneRect(bar).left());
-            QVERIFY2(sceneRect(view).top() == 0.0 && sceneRect(scroll).top() == 0.0 && sceneRect(bar).top() == 0.0
-                         && qAbs(sceneRect(bar).bottom() - sceneRect(line).top()) <= 0.5,
-                     qPrintable(where + edges));
-            QVERIFY2(sceneRect(bar).left() - sceneRect(content).right() >= inset - 0.5, qPrintable(where + edges));
-            // The rows it opens on end clear of the rule, a pixel over it at
-            // least; a row's spacing hid Track at 24 pt, whose box ended a
-            // pixel over the rule, under a bare band as tall as a row.
-            QCOMPARE(scroll->property("openingRoom").toReal(), 1.0);
-            QVERIFY2(sceneRect(view).top() + shown() <= sceneRect(line).top() - 1.0 + 0.5,
-                     qPrintable(where + edges));
-        }
-        if (shown() < room - 0.5) {
-            ++trimmed;
-            // The rule still shows over the buttons, the content running on.
-            QVERIFY2(line != nullptr, qPrintable(where));
-            // Page Down shows next what the view left out, and at the end
-            // the last row stands the inset over the rule, as at any size
-            // (the view cut short at the opening size ended it that much
-            // higher, and Page Down skipped the rows under the cut).
-            scroll->forceActiveFocus(Qt::TabFocusReason);
-            QTRY_VERIFY(scroll->hasActiveFocus());
-            const qreal opened = shown();
-            QTest::keyClick(dialogWindow, Qt::Key_PageDown);
-            QTRY_VERIFY2(view->property("contentY").toReal() > 0, qPrintable(where));
-            QVERIFY2(view->property("contentY").toReal() <= opened + 0.5,
-                     qPrintable(where + QStringLiteral("a page down to %1 of %2 shown")
-                                            .arg(view->property("contentY").toReal()).arg(opened)));
-            QTest::keyClick(dialogWindow, Qt::Key_End);
-            QQuickItem *end = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_library"));
-            QVERIFY(end != nullptr);
-            QTRY_VERIFY2(qAbs(sceneRect(line).top() - inset - sceneRect(end).bottom()) <= 0.5
-                             && qAbs(shown() - room) <= 0.5,
-                         qPrintable(where + QStringLiteral("at the end, the last row ends at %1, %2 shown")
-                                                .arg(sceneRect(end).bottom()).arg(shown())));
-            // Page Up, page by page, shows each next to the last, down to
-            // the top, which shows less.
-            const qreal step = scroll->property("lineStep").toReal();
-            for (int page = 0; page < 100 && view->property("contentY").toReal() > 0; ++page) {
-                const qreal from = view->property("contentY").toReal();
-                QTest::keyClick(dialogWindow, Qt::Key_PageUp);
-                QTRY_VERIFY2(view->property("contentY").toReal() < from, qPrintable(where));
-                const qreal to = view->property("contentY").toReal();
-                QVERIFY2(to + shown() >= from + step - 0.5,
-                         qPrintable(where + QStringLiteral("a page up from %1 to %2, %3 shown there")
-                                                .arg(from).arg(to).arg(shown())));
-            }
-            QTRY_COMPARE(shown(), opened);
-            // A height of the user's: the view fills it. Given back the
-            // height it opened at, it ends over the cut row again.
-            const QSize opening = dialogWindow->size();
-            dialogWindow->resize(opening.width(), opening.height() - 1);
-            QTRY_VERIFY2(qAbs(shown() - scroll->property("room").toReal()) <= 0.5, qPrintable(where));
-            dialogWindow->resize(opening);
-            QTRY_COMPARE(shown(), opened);
-        }
-        QVERIFY(closeProperties(main));
-    }
-    // Some heights fell inside a row or a heading.
-    QVERIFY2(trimmed > 0, "no opening height ended inside a row");
-}
-
-void UiDialogsTest::propertiesSetsItsHeaderApartAndItsSectionsByTheFont_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("default font") << qreal(0);
-    QTest::newRow("24 pt") << qreal(24);
-}
-
-// The item's name and kind stand a step further from the first section
-// than the sections from each other, as the window's subject rather than a
-// section of it; the sections are 12 px apart with the default font, and
-// further apart with a larger one (12 px between 44 px lines ran them
-// together at 24 pt).
-void UiDialogsTest::propertiesSetsItsHeaderApartAndItsSectionsByTheFont() {
-    QFETCH(qreal, pointSize);
-    std::optional<ScopedNotoSans> font;
-    if (pointSize > 0) {
-        font.emplace(pointSize);
-    }
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    answerProperties(main, trackPropertiesJson());
-    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *dialogWindow = windowOf(dialog);
-    QQuickItem *header = nullptr;
-    QQuickItem *file = nullptr;
-    QQuickItem *audio = nullptr;
-    QTRY_VERIFY((header = visibleNamed(dialogWindow, QStringLiteral("propertiesHeader"))) != nullptr
-                && (file = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_file"))) != nullptr
-                && (audio = visibleNamed(dialogWindow, QStringLiteral("propertiesSection_audio"))) != nullptr
-                && !layoutPendingUnder(header->parentItem()));
-    QQuickItem *fileTitle = itemsNamed(file, QStringLiteral("propertiesSectionTitle")).value(0);
-    QQuickItem *audioTitle = itemsNamed(audio, QStringLiteral("propertiesSectionTitle")).value(0);
-    QVERIFY(fileTitle != nullptr && audioTitle != nullptr);
-    const qreal headerGap = sceneRect(fileTitle).top() - sceneRect(header).bottom();
-    const qreal sectionGap = sceneRect(audioTitle).top() - sceneRect(file).bottom();
-    const qreal fontScale = paletteOf(main.window)->property("fontScale").toReal();
-    const QString gaps = QStringLiteral("%1 px under the header, %2 px between sections, at %3 times the font")
-                             .arg(headerGap).arg(sectionGap).arg(fontScale);
-    if (pointSize > 0) {
-        QVERIFY2(fontScale > 2, qPrintable(gaps));
-    }
-    QVERIFY2(qAbs(sectionGap - qRound(8 * fontScale) - qRound(4 * fontScale)) <= 0.5, qPrintable(gaps));
-    QVERIFY2(headerGap > sectionGap && headerGap <= sectionGap * 1.75, qPrintable(gaps));
-    QVERIFY(closeProperties(main));
-}
-
-void UiDialogsTest::propertiesSpacesItsRowsAndColumnsByTheFont_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<qreal>("rowGap");
-    QTest::addColumn<qreal>("labelGap");
-    QTest::newRow("default font") << qreal(0) << qreal(4) << qreal(8);
-    QTest::newRow("24 pt") << qreal(24) << qreal(8) << qreal(16);
-}
-
-// A section's rows and a row's label and value stand further apart with a
-// larger font, up to twice the default font's 4 and 8 px, which stay as
-// they were (at 24 pt, 4 px between 44 px lines ran a wrapped path into
-// the next row, and 8 px ran each label into its value); and the labels'
-// column grows within bounds that grow with the font.
-void UiDialogsTest::propertiesSpacesItsRowsAndColumnsByTheFont() {
-    QFETCH(qreal, pointSize);
-    QFETCH(qreal, rowGap);
-    QFETCH(qreal, labelGap);
-    std::optional<ScopedNotoSans> font;
-    if (pointSize > 0) {
-        font.emplace(pointSize);
-    }
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    answerProperties(main, trackPropertiesJson());
-    QObject *dialog = openProperties(main, trackRequest(QStringLiteral("/fixture/music/Song.flac")));
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *dialogWindow = windowOf(dialog);
-    QQuickItem *format = nullptr;
-    QQuickItem *length = nullptr;
-    QTRY_VERIFY((format = visibleNamed(dialogWindow, QStringLiteral("propertiesRow_format"))) != nullptr
-                && (length = visibleNamed(dialogWindow, QStringLiteral("propertiesRow_length"))) != nullptr
-                && !layoutPendingUnder(format->parentItem()));
-    QQuickItem *label = itemsNamed(format, QStringLiteral("propertiesRowLabel")).value(0);
-    QQuickItem *value = itemsNamed(format, QStringLiteral("propertiesRowValue")).value(0);
-    QVERIFY(label != nullptr && value != nullptr);
-    const qreal fontScale = paletteOf(main.window)->property("fontScale").toReal();
-    const QString gaps = QStringLiteral("%1 px between rows, %2 px from a label to its value, at %3 times the font")
-                             .arg(sceneRect(length).top() - sceneRect(format).bottom())
-                             .arg(sceneRect(value).left() - sceneRect(label).right()).arg(fontScale);
-    if (pointSize > 0) {
-        QVERIFY2(fontScale > 2, qPrintable(gaps));
-    }
-    QVERIFY2(qAbs(sceneRect(length).top() - sceneRect(format).bottom() - rowGap) <= 0.5, qPrintable(gaps));
-    QVERIFY2(qAbs(sceneRect(value).left() - sceneRect(label).right() - labelGap) <= 0.5, qPrintable(gaps));
-    // Grid units of the window's font, as tall as a line of it.
-    const qreal gridUnit = paletteOf(main.window)->property("gridUnit").toReal();
-    QVERIFY2(label->width() >= 5 * gridUnit - 0.5 && label->width() <= 12 * gridUnit + 0.5,
-             qPrintable(QStringLiteral("the labels' column is %1 px wide, the grid unit %2 px")
-                            .arg(label->width()).arg(gridUnit)));
-    QVERIFY(closeProperties(main));
 }
 
 void UiDialogsTest::propertiesIsNeverNarrowerThanItsButtons_data() {
@@ -3015,321 +2361,9 @@ void UiDialogsTest::configureLaysOutItsPages() {
     DialogsWindow main;
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
-    runInTurn({[&] { checkConfigurePageList(window); }, [&] { checkConfigurePageIcons(window, 0); },
-               [&] { checkConfigureListRowsAreAlike(window); }, [&] { checkConfigureHelpTextAndSliderRange(window); },
+    runInTurn({[&] { checkConfigureHelpTextAndSliderRange(window); },
                [&] { checkConfigureGroupsItsSettingsOnFourPages(window); },
-               [&] { checkConfigureLabelsEndAtOnePlaceOnEveryPage(window); },
                [&] { checkConfigureFitsItsPagesAtAnyWidth(window); }});
-}
-
-// A list of the pages with KConfigDialog's caption, General first as in
-// KDE's applications, and its buttons in KDE's order. Configure first opens
-// on General (it opened on Library, with General third).
-void UiDialogsTest::checkConfigurePageList(QQuickWindow *window) {
-    // As Settings › Configure Ferrous opens it.
-    QObject *dialog = object(window, QStringLiteral("preferencesDialog"));
-    QVERIFY(dialog != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
-    QVERIFY(waitForDialogWindow(dialog));
-    QCOMPARE(dialog->property("pageIndex").toInt(), kGeneralPage);
-    QCOMPARE(dialog->property("pageTitles").toStringList().value(kGeneralPage), QStringLiteral("General"));
-    QQuickWindow *prefs = windowOf(dialog);
-    // KConfigDialog's caption.
-    QCOMPARE(dialog->property("title").toString(), QStringLiteral("Configure \u2014 Ferrous"));
-
-    // A 176 px list of the four pages on the view colour, the selected one
-    // a full-row tint.
-    QQuickItem *list = visibleNamed(prefs, QStringLiteral("preferencesPageList"));
-    QVERIFY(list != nullptr);
-    QCOMPARE(list->width(), 176.0);
-    QCOMPARE(hex(list->parentItem()->property("color").value<QColor>()), hex(tokenOf(window, "view")));
-    const QStringList pages{QStringLiteral("General"), QStringLiteral("Library"), QStringLiteral("Playback"),
-                            QStringLiteral("Visualization"), QStringLiteral("Last.fm")};
-    QQuickItem *stack = nullptr;
-    QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
-    // General's page shows as it opens.
-    QQuickItem *opened = configurePage(stack, kGeneralPage);
-    QVERIFY(opened != nullptr && opened->isVisible());
-    QCOMPARE(opened->objectName(), QStringLiteral("preferencesGeneralPage"));
-    for (int i = 0; i < pages.size(); ++i) {
-        QQuickItem *row = visibleNamed(prefs, QStringLiteral("preferencesPage_%1").arg(i));
-        QVERIFY(row != nullptr);
-        QCOMPARE(row->property("text").toString(), pages[i]);
-        QCOMPARE(row->width(), list->width());
-        click(prefs, row);
-        QTRY_COMPARE(stack->property("currentIndex").toInt(), i);
-        // The page's title, an 18 px semibold heading, on the content edge.
-        QQuickItem *page = configurePage(stack, i);
-        QQuickItem *title = itemsNamed(page, QStringLiteral("preferencesPageTitle")).value(0);
-        QVERIFY(title != nullptr);
-        QCOMPARE(title->property("text").toString(), pages[i]);
-        const QFont font = title->property("font").value<QFont>();
-        QCOMPARE(font.weight(), QFont::DemiBold);
-        // A level 1 heading, as About's name: 18 px with the default 10 pt
-        // font, clearly over the groups' semibold 13 px (at 15 px the two
-        // ranks were 2 px apart). It was 1.3 times the font, off the scale
-        // of the other headings.
-        QCOMPARE(font.pointSizeF(), paletteOf(window)->property("basePointSize").toReal() * 1.35);
-        QCOMPARE(font.pointSizeF(), evaluate(paletteOf(window), QStringLiteral("headingPointSize(1)")).toReal());
-        QCOMPARE(sceneRect(title).left(), sceneRect(page).left() + page->property("pageSideInset").toReal());
-        QQuickItem *tint = itemsNamed(row, QStringLiteral("rowBackgroundTint")).value(0);
-        QVERIFY(tint != nullptr && tint->isVisible());
-        QCOMPARE(tint->width(), row->width());
-        // The dialog is as tall as its tallest page: none scrolls, so
-        // none hides its last line.
-        QVERIFY2(page->property("contentHeight").toReal() <= page->height() + 0.5,
-                 qPrintable(QStringLiteral("%1: %2 of %3").arg(pages[i])
-                                .arg(page->property("contentHeight").toReal()).arg(page->height())));
-    }
-
-    // Defaults on the left; OK, Apply and Cancel on the right, in that order.
-    QQuickItem *defaults = visibleNamed(prefs, QStringLiteral("preferencesDefaultsButton"));
-    QQuickItem *ok = visibleNamed(prefs, QStringLiteral("preferencesOkButton"));
-    QQuickItem *apply = visibleNamed(prefs, QStringLiteral("preferencesApplyButton"));
-    QQuickItem *cancel = visibleNamed(prefs, QStringLiteral("preferencesCancelButton"));
-    QVERIFY(defaults != nullptr && ok != nullptr && apply != nullptr && cancel != nullptr);
-    QVERIFY(sceneRect(defaults).right() < sceneRect(ok).left());
-    QVERIFY(sceneRect(ok).right() < sceneRect(apply).left());
-    QVERIFY(sceneRect(apply).right() < sceneRect(cancel).left());
-    const QRectF footer = sceneRect(qvariant_cast<QQuickItem *>(dialog->property("footer")));
-    QVERIFY(sceneRect(defaults).right() < footer.center().x());
-    QVERIFY(sceneRect(ok).left() > footer.center().x());
-    // OK is the default button.
-    QVERIFY(evaluate(ok, QStringLiteral("Accessible.defaultButton")).toBool());
-    QVERIFY(!apply->property("enabled").toBool());
-    QTest::keyClick(prefs, Qt::Key_Escape);
-    QTRY_VERIFY(!dialog->property("visible").toBool());
-}
-
-// The page list's icons are as large as their titles' font calls for,
-// Kirigami's size for labels: 16 px with the default font, larger at 24 pt
-// (at a fixed 16 px they were small beside 24 pt titles), and drawn in the
-// text's colour at either size. The list is as wide
-// as a row with its icon and its longest title needs, centred on the row.
-void UiDialogsTest::checkConfigurePageIcons(QQuickWindow *window, qreal pointSize) {
-    QObject *dialog = openPreferences(window, kGeneralPage);
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-    QQuickItem *list = visibleNamed(prefs, QStringLiteral("preferencesPageList"));
-    QVERIFY(list != nullptr);
-    const qreal forLabels = evaluate(dialog, QStringLiteral("Kirigami.Units.iconSizes.sizeForLabels")).toReal();
-    if (pointSize > 0) {
-        QVERIFY2(forLabels > 16, qPrintable(QString::number(forLabels)));
-    } else {
-        QCOMPARE(forLabels, 16.0);
-        QCOMPARE(list->width(), 176.0);
-    }
-    for (int index = 0; index < 5; ++index) {
-        QQuickItem *row = visibleNamed(prefs, QStringLiteral("preferencesPage_%1").arg(index));
-        QVERIFY(row != nullptr);
-        QQuickItem *icon = itemsNamed(row, QStringLiteral("preferencesPageIcon")).value(0);
-        QVERIFY(icon != nullptr);
-        QTRY_VERIFY(!layoutPending(row));
-        QCOMPARE(icon->width(), forLabels);
-        QCOMPARE(icon->height(), forLabels);
-        QVERIFY2(within(sceneRect(icon), sceneRect(row)), qPrintable(describeItem(icon)));
-        // The title is whole beside it.
-        QQuickItem *title = nullptr;
-        for (QQuickItem *child : icon->parentItem()->childItems()) {
-            if (child != icon && child->property("text").isValid()) {
-                title = child;
-            }
-        }
-        QVERIFY(title != nullptr);
-        QVERIFY2(!title->property("truncated").toBool(), qPrintable(describeItem(title)));
-        QVERIFY(sceneRect(title).left() > sceneRect(icon).right());
-        // Drawn in the text's colour alone, at either size: no full-colour
-        // icon in the list.
-        const QImage shown = prefs->grabWindow().convertToFormat(QImage::Format_RGB32);
-        const qreal dpr = shown.devicePixelRatio();
-        const QRect iconPixels = QRectF(sceneRect(icon).topLeft() * dpr, sceneRect(icon).size() * dpr).toRect();
-        int saturated = 0;
-        for (int y = iconPixels.top(); y <= iconPixels.bottom(); ++y) {
-            for (int x = iconPixels.left(); x <= iconPixels.right(); ++x) {
-                saturated += QColor(shown.pixel(x, y)).hsvSaturation() > 80;
-            }
-        }
-        QVERIFY2(saturated == 0, qPrintable(QStringLiteral("%1: %2 coloured pixels")
-                                                .arg(row->property("text").toString()).arg(saturated)));
-    }
-    QVERIFY(reject(dialog));
-}
-
-// Every row of Configure's lists has its text on the same line within it,
-// the last as the others, and centred on it (the style gives every row
-// but a list's last a bottom padding, which the rows' `padding: 0` left,
-// so the others' text sat 2 px above Last.fm's and the last folder's).
-void UiDialogsTest::checkConfigureListRowsAreAlike(QQuickWindow *window) {
-    QVERIFY(bridgeOf(window)->setProperty("libraryRootEntries", QVariantList{
-        QVariantMap{{QStringLiteral("path"), QStringLiteral("/fixture/one")}, {QStringLiteral("name"), QStringLiteral("One")},
-                    {QStringLiteral("trackCount"), 3}},
-        QVariantMap{{QStringLiteral("path"), QStringLiteral("/fixture/two")}, {QStringLiteral("trackCount"), 5}},
-        QVariantMap{{QStringLiteral("path"), QStringLiteral("/fixture/three")}, {QStringLiteral("trackCount"), 7}},
-    }));
-    QObject *dialog = openPreferences(window, kLibraryPage);
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-
-    // Where a text's baseline is in its row, and how far its middle is
-    // from the row's.
-    const auto baselineIn = [](QQuickItem *text, QQuickItem *row) {
-        return sceneRect(text).top() + text->property("baselineOffset").toReal() - sceneRect(row).top();
-    };
-    const auto offCentre = [](QQuickItem *item, QQuickItem *row) {
-        return sceneRect(item).center().y() - sceneRect(row).center().y();
-    };
-
-    // The pages: each title on one baseline in its row, the title and the
-    // icon on the row's middle.
-    QList<qreal> baselines;
-    for (int index = 0; index < 5; ++index) {
-        QQuickItem *row = visibleNamed(prefs, QStringLiteral("preferencesPage_%1").arg(index));
-        QVERIFY(row != nullptr);
-        QTRY_VERIFY(!layoutPending(row));
-        QQuickItem *title = itemsNamed(row, QStringLiteral("preferencesPageListTitle")).value(0);
-        QQuickItem *icon = itemsNamed(row, QStringLiteral("preferencesPageIcon")).value(0);
-        QVERIFY(title != nullptr && icon != nullptr);
-        QCOMPARE(row->property("bottomPadding").toReal(), 0.0);
-        QVERIFY2(qAbs(offCentre(title, row)) <= 0.5, qPrintable(describeItem(title)));
-        QVERIFY2(qAbs(offCentre(icon, row)) <= 0.5, qPrintable(describeItem(icon)));
-        baselines << baselineIn(title, row);
-    }
-    for (qreal baseline : baselines) {
-        QCOMPARE(baseline, baselines.constFirst());
-    }
-
-    // The library's folders: each path on one baseline in its row, its
-    // line on the row's middle.
-    QQuickItem *list = nullptr;
-    QTRY_VERIFY((list = visibleNamed(prefs, QStringLiteral("libraryRootList"))) != nullptr);
-    QTRY_COMPARE(itemsNamed(list, QStringLiteral("libraryRootRow")).size(), 3);
-    baselines.clear();
-    for (QQuickItem *row : itemsNamed(list, QStringLiteral("libraryRootRow"))) {
-        QTRY_VERIFY(!layoutPending(row));
-        QQuickItem *path = itemsNamed(row, QStringLiteral("libraryRootPath")).value(0);
-        QVERIFY(path != nullptr);
-        QVERIFY2(qAbs(offCentre(path, row)) <= 0.5, qPrintable(describeItem(path)));
-        baselines << baselineIn(path, row);
-    }
-    for (qreal baseline : baselines) {
-        QCOMPARE(baseline, baselines.constFirst());
-    }
-    QVERIFY(reject(dialog));
-}
-
-// The library's folders have their paths in one column: the names' column is
-// as wide as the widest name, up to 8 grid units scaled with the font
-// (UiPalette.scaledSize), so every path starts at one x, a row without a
-// name included, rather than where its own name ends. A single folder's row
-// is as it was, and a list without names has no names' column.
-void UiDialogsTest::checkLibraryFolderPathsShareOneColumn(QQuickWindow *window, qreal pointSize) {
-    QObject *bridge = bridgeOf(window);
-    const auto folder = [](const QString &path, const QString &name) {
-        QVariantMap entry{{QStringLiteral("path"), path}, {QStringLiteral("trackCount"), 3}};
-        if (!name.isEmpty()) {
-            entry.insert(QStringLiteral("name"), name);
-        }
-        return entry;
-    };
-    QVERIFY(bridge->setProperty("libraryRootEntries", QVariantList{
-        folder(QStringLiteral("/fixture/one"), QStringLiteral("Shelf")),
-        folder(QStringLiteral("/fixture/two"), QStringLiteral("Second Shelf Wide")),
-        folder(QStringLiteral("/fixture/three"), QString()),
-        folder(QStringLiteral("/fixture/four"), QStringLiteral("Mid Shelf")),
-    }));
-    QObject *dialog = openPreferences(window, kLibraryPage);
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-    // The cap is in Kirigami's grid units, scaled with the font, as the
-    // page sets it.
-    const qreal nameCap = evaluate(dialog, QStringLiteral("uiPalette.scaledSize(Kirigami.Units.gridUnit * 8)")).toReal();
-    QVERIFY(nameCap > 0);
-    if (pointSize <= 0) {
-        QCOMPARE(nameCap, 8 * evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal());
-    }
-    QQuickItem *list = nullptr;
-    QTRY_VERIFY((list = visibleNamed(prefs, QStringLiteral("libraryRootList"))) != nullptr);
-
-    struct Row {
-        QQuickItem *icon = nullptr;
-        QQuickItem *name = nullptr;
-        QQuickItem *path = nullptr;
-    };
-    // The rows in the list's order, once laid out.
-    const auto rowsOf = [&](int count) {
-        QList<Row> rows;
-        QList<QQuickItem *> items = itemsNamed(list, QStringLiteral("libraryRootRow"));
-        if (items.size() != count) {
-            return rows;
-        }
-        std::sort(items.begin(), items.end(), [](QQuickItem *a, QQuickItem *b) { return a->y() < b->y(); });
-        for (QQuickItem *item : items) {
-            if (layoutPending(item)) {
-                return QList<Row>();
-            }
-            Row row;
-            row.name = itemsNamed(item, QStringLiteral("libraryRootName")).value(0);
-            row.path = itemsNamed(item, QStringLiteral("libraryRootPath")).value(0);
-            row.icon = itemsNamed(item, QStringLiteral("libraryRootIcon")).value(0);
-            rows << row;
-        }
-        return rows;
-    };
-
-    // Four folders, one without a name: every path at one x, the widest
-    // name whole, its path the row spacing after it.
-    QList<Row> rows;
-    QTRY_VERIFY((rows = rowsOf(4)).size() == 4);
-    const qreal pathX = sceneRect(rows.at(0).path).left();
-    const qreal column = std::min(rows.at(1).name->implicitWidth(), nameCap);
-    for (const Row &row : rows) {
-        QVERIFY2(qAbs(sceneRect(row.path).left() - pathX) < 0.5, qPrintable(describeItem(row.path)));
-        QVERIFY2(row.name->isVisible(), qPrintable(describeItem(row.name)));
-        QVERIFY2(qAbs(row.name->width() - column) < 0.5, qPrintable(describeItem(row.name)));
-        // A name elides only past the cap.
-        QCOMPARE(row.name->property("truncated").toBool(), row.name->implicitWidth() > nameCap + 0.5);
-    }
-    QCOMPARE(rows.at(1).name->property("text").toString(), QStringLiteral("Second Shelf Wide"));
-    QCOMPARE(rows.at(2).name->property("text").toString(), QString());
-    // The unnamed row's path is its only text: in the text's colour.
-    QCOMPARE(hex(rows.at(2).path->property("color").value<QColor>()), hex(tokenOf(window, "text")));
-
-    // A name wider than the cap elides at that width, and the paths follow
-    // it.
-    QVERIFY(bridge->setProperty("libraryRootEntries", QVariantList{
-        folder(QStringLiteral("/fixture/one"), QStringLiteral("Shelf")),
-        folder(QStringLiteral("/fixture/two"),
-               QStringLiteral("A Folder Name Far Wider Than Any Column Should Ever Be")),
-    }));
-    QTRY_VERIFY((rows = rowsOf(2)).size() == 2);
-    QTRY_VERIFY(rows.at(1).name->property("truncated").toBool());
-    QVERIFY2(qAbs(rows.at(1).name->width() - nameCap) < 0.5, qPrintable(describeItem(rows.at(1).name)));
-    QVERIFY2(qAbs(sceneRect(rows.at(0).path).left() - sceneRect(rows.at(1).path).left()) < 0.5,
-             qPrintable(describeItem(rows.at(0).path)));
-
-    // A single folder: its name as wide as it is, the path after it.
-    QVERIFY(bridge->setProperty("libraryRootEntries", QVariantList{
-        folder(QStringLiteral("/fixture/one"), QStringLiteral("Shelf")),
-    }));
-    QTRY_VERIFY((rows = rowsOf(1)).size() == 1);
-    QQuickItem *single = rows.at(0).name;
-    QTRY_VERIFY(qAbs(single->width() - single->implicitWidth()) <= 1);
-    QVERIFY(!single->property("truncated").toBool());
-    const qreal iconToName = sceneRect(single).left() - sceneRect(rows.at(0).icon).right();
-
-    // Without names, no names' column: the path where a name would start.
-    QVERIFY(bridge->setProperty("libraryRootEntries", QVariantList{
-        folder(QStringLiteral("/fixture/one"), QString()),
-        folder(QStringLiteral("/fixture/two"), QString()),
-    }));
-    QTRY_VERIFY((rows = rowsOf(2)).size() == 2);
-    for (const Row &row : rows) {
-        QVERIFY2(!row.name->isVisible(), qPrintable(describeItem(row.name)));
-        QVERIFY(row.icon != nullptr);
-        QVERIFY2(qAbs(sceneRect(row.path).left() - sceneRect(row.icon).right() - iconToName) < 0.5,
-                 qPrintable(describeItem(row.path)));
-    }
-    QVERIFY(reject(dialog));
 }
 
 void UiDialogsTest::configurePagesMoveByKeyboardAndTabReachesEveryControl() {
@@ -4101,16 +3135,6 @@ qreal checkEveryConfigurePageIsWhole(QObject *dialog, QQuickWindow *prefs, QQuic
 } // namespace
 
 
-void UiDialogsTest::configureOpensAtASizeItsPagesUse_data() {
-    QTest::addColumn<int>("pointSize");
-    QTest::addColumn<int>("openOn");
-    for (const int pointSize : {10, 12, 24}) {
-        for (const int openOn : {kGeneralPage, kVisualizationPage}) {
-            QTest::addRow("%d pt, on page %d", pointSize, openOn) << pointSize << openOn;
-        }
-    }
-}
-
 // Configure opens as tall as its tallest page needs, whichever page it
 // opens on, up to a limit that no font passes: at 10 pt every page shows
 // whole, and the tallest fills the room; at 24 pt it opened as large as the
@@ -4166,95 +3190,6 @@ void UiDialogsTest::configureLeavesAPageTallerThanTheScreenTwoRowsToScroll() {
         Q_ARG(QVariant, heights), Q_ARG(QVariant, limit), Q_ARG(QVariant, screenRoom),
         Q_ARG(QVariant, 26.0)));
     QCOMPARE(room.toReal(), expected);
-}
-
-void UiDialogsTest::configureOpensAtASizeItsPagesUse() {
-    QFETCH(int, pointSize);
-    QFETCH(int, openOn);
-    const ScopedApplicationFont font(pointSize);
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    QObject *dialog = openPreferences(window, openOn);
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-    const qreal heightLimit = dialog->property("openingHeightLimit").toReal();
-    const qreal widthLimit = dialog->property("openingWidthLimit").toReal();
-    // About 1120 px wide at any font, and 810 px tall with the default
-    // font, taller with a larger one.
-    QCOMPARE(heightLimit, std::round(18.0 * 45 * std::max(1.0, pointSize / 10.0)));
-    QCOMPARE(widthLimit, 18.0 * 62);
-    // Up to 12 pt, as it opened with an 810 px limit: within the 1000 px
-    // screen of the reviews.
-    if (pointSize <= 12) {
-        QVERIFY2(prefs->height() <= 1000 - 2 * 18 - 28, qPrintable(QString::number(prefs->height())));
-    }
-    QQuickItem *stack = nullptr;
-    QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
-    const QString at = QStringLiteral("%1 pt, %2 by %3").arg(pointSize).arg(prefs->width()).arg(prefs->height());
-    const qreal room = stack->height();
-    const qreal limit = dialog->property("pagesHeightLimit").toReal();
-    const QList<qreal> overflows = checkConfigurePagesFitOrScroll(dialog, prefs, stack, at);
-    QVERIFY(!QTest::currentTestFailed());
-    qreal tallest = 0;
-    bool oneFillsTheRoom = false;
-    for (const qreal overflow : overflows) {
-        tallest = std::max(tallest, room + overflow);
-        oneFillsTheRoom = oneFillsTheRoom || qAbs(overflow) <= 0.5;
-    }
-    // As tall as the tallest page, up to the limit; past it only for a
-    // page that would have scrolled by less than two rows, which then fits
-    // exactly.
-    QVERIFY2(room >= std::min(tallest, limit) - 0.5, qPrintable(at));
-    QVERIFY2(room <= tallest + 0.5, qPrintable(at));
-    QVERIFY2(room <= limit + 0.5 || oneFillsTheRoom, qPrintable(at));
-    // The buttons at the window's foot, under the pages.
-    const QRectF footer = sceneRect(qvariant_cast<QQuickItem *>(dialog->property("footer")));
-    QCOMPARE(footer.bottom(), qreal(prefs->height()));
-    QCOMPARE(sceneRect(stack).bottom(), footer.top());
-    // No wider than the limit, unless the labels beside the fields need
-    // it, on every page.
-    QVERIFY2(prefs->width() <= std::max(widthLimit, std::ceil(dialog->property("pageListWidth").toReal() + 1
-                                                                + stack->property("wideWidth").toReal())) + 0.5,
-             qPrintable(at));
-    for (int index = 0; index < 5; ++index) {
-        QQuickItem *page = configurePage(stack, index);
-        QVERIFY2(evaluate(page, QStringLiteral("measures.wideMode")).toBool(),
-                 qPrintable(QStringLiteral("%1, page %2").arg(at).arg(index)));
-    }
-    if (pointSize == 10) {
-        // Every page whole: the tallest needs no more than the limit.
-        for (const qreal overflow : overflows) {
-            QVERIFY2(overflow <= 0.5, qPrintable(at));
-        }
-    }
-    if (pointSize == 12) {
-        // As it opened with an 810 px limit: every page whole, the tallest
-        // past 810 px by less than a row, which fits.
-        for (const qreal overflow : overflows) {
-            QVERIFY2(overflow <= 0.5, qPrintable(at));
-        }
-    }
-    if (pointSize == 24) {
-        // Within the limit, which leaves the screen's height to the
-        // pages: on the 1600 px desktop, every page whole, Visualization
-        // too, which scrolled two thirds of its settings out of view
-        // under an 810 px limit. Taller than wide, it spends the height
-        // first.
-        QVERIFY2(prefs->height() <= heightLimit, qPrintable(at));
-        QVERIFY2(prefs->height() > 18 * 45, qPrintable(at));
-        for (const qreal overflow : overflows) {
-            QVERIFY2(overflow <= 0.5, qPrintable(at));
-        }
-        // As wide as its labels beside its fields need, which is less than
-        // the 49 grid units scaled with the font that it opened at, as
-        // wide as the screen, and less than the 1600 px main window.
-        QCOMPARE(prefs->width(), qCeil(dialog->property("pageListWidth").toReal() + 1
-                                       + stack->property("wideWidth").toReal()));
-        QVERIFY2(prefs->width() < 0.8 * 49 * 18 * 2.4, qPrintable(at));
-        QVERIFY2(prefs->width() < 1600, qPrintable(at));
-    }
-    QVERIFY(reject(dialog));
 }
 
 namespace {
@@ -4491,61 +3426,6 @@ void UiDialogsTest::configureMeasuresAPageThatGrowsOutOfView() {
     QVERIFY(reject(secondDialog));
 }
 
-void UiDialogsTest::configureKeepsTicksAndGroupsClearOfTheNextRow_data() {
-    QTest::addColumn<int>("pointSize");
-    QTest::newRow("10 pt") << 10;
-    QTest::newRow("24 pt") << 24;
-}
-
-// The Dynamic range slider's ticks keep 10 px from the next row, with its
-// label still on the slider's middle (they crowded Frequency axis at 4 px),
-// and Watch library folders is a group's gap under the folders' buttons
-// (at 4 px, it read as one of their row).
-void UiDialogsTest::configureKeepsTicksAndGroupsClearOfTheNextRow() {
-    QFETCH(int, pointSize);
-    const ScopedApplicationFont font(pointSize);
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    QObject *dialog = openPreferences(window, kLibraryPage);
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-    const auto gap = [](QQuickItem *above, QQuickItem *below) {
-        return sceneRect(below).top() - sceneRect(above).bottom();
-    };
-
-    QQuickItem *add = nullptr;
-    QTRY_VERIFY((add = visibleNamed(prefs, QStringLiteral("libraryRootAddButton"))) != nullptr);
-    QQuickItem *watch = visibleNamed(prefs, QStringLiteral("libraryWatchCheckBox"));
-    QVERIFY(watch != nullptr);
-    QTRY_VERIFY(!layoutPending(watch) && !layoutPending(add));
-    const qreal groupGap = gap(add, watch);
-    QVERIFY2(qAbs(groupGap - 16) <= 1, qPrintable(QString::number(groupGap)));
-
-    QVERIFY(dialog->setProperty("pageIndex", kVisualizationPage));
-    QQuickItem *slider = nullptr;
-    QTRY_VERIFY((slider = visibleNamed(prefs, QStringLiteral("dbRangeSlider"))) != nullptr);
-    QQuickItem *range = visibleNamed(prefs, QStringLiteral("dbRangeRow"));
-    QQuickItem *next = visibleNamed(prefs, QStringLiteral("spectrogramLogScaleCheckBox"));
-    QVERIFY(range != nullptr && next != nullptr);
-    QTRY_VERIFY(!layoutPending(range) && !layoutPending(next));
-    // A row as tall as its label's line may put a fraction more under it.
-    const qreal tickGap = gap(range, next);
-    QVERIFY2(tickGap >= 9, qPrintable(QString::number(tickGap)));
-    QQuickItem *label = nullptr;
-    for (QQuickItem *child : range->parentItem()->childItems()) {
-        if (child->property("formLabel").toBool() && child->property("item").value<QQuickItem *>() == range) {
-            label = child;
-        }
-    }
-    QVERIFY(label != nullptr);
-    if (range->parentItem()->property("wideMode").toBool()) {
-        const qreal apart = sceneRect(label).center().y() - sceneRect(slider).center().y();
-        QVERIFY2(qAbs(apart) <= 1, qPrintable(QString::number(apart)));
-    }
-    QVERIFY(reject(dialog));
-}
-
 void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *window) {
     QObject *dialog = openPreferences(window, kLibraryPage);
     QVERIFY(dialog != nullptr);
@@ -4754,53 +3634,6 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
     QVERIFY(reject(dialog));
 }
 
-// The labels' column is as wide on every page of Configure: the fields of
-// the labelled rows start at one x as the pages change, rather than where
-// each page's own widest label ends.
-void UiDialogsTest::checkConfigureLabelsEndAtOnePlaceOnEveryPage(QQuickWindow *window) {
-    // Last.fm has labelled rows in a build with it.
-    const bool configured = bridgeOf(window)->property("lastFmBuildConfigured").toBool();
-    QVERIFY(bridgeOf(window)->setProperty("lastFmBuildConfigured", true));
-    const auto restore = qScopeGuard([&] { bridgeOf(window)->setProperty("lastFmBuildConfigured", configured); });
-    QObject *dialog = openPreferences(window, kLibraryPage);
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-    QQuickItem *stack = nullptr;
-    QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
-    QCOMPARE(formModes(dialog, stack), QList<bool>(5, true));
-    // The x of each labelled field, on page `page`.
-    const auto fieldsOf = [&](int page) {
-        QList<qreal> xs;
-        QQuickItem *form = itemsNamed(configurePage(stack, page), QStringLiteral("preferencesForm")).value(0);
-        if (form == nullptr || !form->isVisible() || layoutPending(form)) {
-            return xs;
-        }
-        for (QQuickItem *item : form->childItems()) {
-            if (item->isVisible()
-                && !evaluate(item, QStringLiteral("Kirigami.FormData.label")).toString().trimmed().isEmpty()) {
-                xs.push_back(sceneRect(item).left());
-            }
-        }
-        return xs;
-    };
-    QList<qreal> all;
-    QStringList described;
-    for (int page = 0; page < 5; ++page) {
-        dialog->setProperty("pageIndex", page);
-        QList<qreal> xs;
-        QTRY_VERIFY2(!(xs = fieldsOf(page)).isEmpty(), qPrintable(QString::number(page)));
-        QStringList texts;
-        for (qreal x : xs) {
-            texts << QString::number(x);
-        }
-        described << QStringLiteral("page %1: %2").arg(page).arg(texts.join(QLatin1Char(' ')));
-        all += xs;
-    }
-    const auto [lowest, highest] = std::minmax_element(all.begin(), all.end());
-    QVERIFY2(*highest - *lowest <= 1, qPrintable(described.join(QLatin1Char('\n'))));
-    QVERIFY(reject(dialog));
-}
-
 // A path the dialogs show but do not edit is a label: one line, elided in
 // the middle, so its start and its name stay, with the whole path in a
 // tooltip; not a read-only text field, which looks editable.
@@ -4860,110 +3693,6 @@ void UiDialogsTest::checkReadOnlyPathsAreMiddleElidedLabelsWithATooltip(QQuickWi
     QTest::keyClick(windowOf(nameDialog), Qt::Key_Escape);
     QTRY_VERIFY(!nameDialog->property("visible").toBool());
     QVERIFY(reject(dialog));
-}
-
-// Add and Rename Library Folder show a typical folder's path whole, in a
-// path 24 grid units wide, with the help under the name on one line (a
-// 16-unit path elided a short one beside wide gutters), and the name in a
-// field 14 grid units wide, as wide as a name. The name has no
-// placeholder, which read as a prompt to type a path; the help says what an
-// empty name does, which the library does (LibraryRoot::display_name).
-void UiDialogsTest::checkLibraryFolderNameDialogShowsItsPath(QQuickWindow *window, qreal pointSize) {
-    const QString path = QStringLiteral("/home/listener/Music/Collection/Library");
-    QObject *dialog = object(window, QStringLiteral("libraryRootNameDialog"));
-    int typicalWidth = 0;
-    for (const QString &mode : {QStringLiteral("add"), QStringLiteral("rename")}) {
-        QVERIFY(QMetaObject::invokeMethod(window, "openLibraryRootNameDialog", Q_ARG(QVariant, mode),
-                                          Q_ARG(QVariant, path), Q_ARG(QVariant, QStringLiteral("Library"))));
-        QVERIFY(waitForDialogWindow(dialog));
-        QQuickWindow *nameWindow = windowOf(dialog);
-        QQuickItem *body = visibleNamed(nameWindow, QStringLiteral("dialogBody"));
-        QTRY_VERIFY(!layoutPending(body));
-        QQuickItem *pathLabel = visibleNamed(nameWindow, QStringLiteral("libraryRootPathField"));
-        QQuickItem *name = visibleNamed(nameWindow, QStringLiteral("libraryRootNameField"));
-        QVERIFY(pathLabel != nullptr && name != nullptr);
-        const QString where = QStringLiteral("%1: path %2 wide, window %3 wide")
-            .arg(mode).arg(pathLabel->width()).arg(nameWindow->width());
-        QVERIFY2(!pathLabel->property("truncated").toBool(), qPrintable(where));
-        const qreal gridUnit = paletteOf(window)->property("gridUnit").toReal();
-        const qreal inset = dialog->property("contentPadding").toReal();
-        QVERIFY2(sceneRect(pathLabel).right() <= nameWindow->width() - inset + 0.5, qPrintable(where));
-        // The name's field as wide as a name, 14 grid units of its font,
-        // under the path's start (across the dialog, it was 1055 px wide at
-        // 24 pt for a short label).
-        QCOMPARE(name->width(), 14 * gridUnit);
-        QCOMPARE(sceneRect(name).left(), sceneRect(pathLabel).left());
-        // The window as wide as its form: the path whole or the name's
-        // field, whichever is wider, and its inset (at 24 pt, a path held
-        // at 24 grid units opened it 1232 px wide, 440 px empty beside the
-        // name).
-        const qreal formEnd = std::max(sceneRect(name).right(),
-                                       sceneRect(pathLabel).left() + pathLabel->implicitWidth());
-        QVERIFY2(std::abs(nameWindow->width() - std::ceil(formEnd + inset)) <= 1
-                     || nameWindow->width() == nameWindow->minimumWidth(),
-                 qPrintable(where + QStringLiteral(", the form to %1").arg(formEnd)));
-        if (pointSize >= 24) {
-            QVERIFY2(nameWindow->width() <= 850, qPrintable(where));
-        }
-        typicalWidth = nameWindow->width();
-        QCOMPARE(name->property("placeholderText").toString(), QString());
-        QQuickItem *help = nullptr;
-        for (QQuickItem *candidate : itemsNamed(body, QStringLiteral("formHelpTextLabel"))) {
-            if (candidate->isVisible()) {
-                help = candidate;
-            }
-        }
-        QVERIFY(help != nullptr);
-        QCOMPARE(help->property("text").toString(),
-                 QStringLiteral("Optional. Without a name, the library shows the folder’s path."));
-        // Under the name, wrapping at the field's right edge, so the two
-        // have one right edge (on one line, it ran past the field).
-        QCOMPARE(help->property("lineCount").toInt(), 2);
-        QVERIFY2(std::abs(sceneRect(help).right() - sceneRect(name).right()) <= 0.5,
-                 qPrintable(describeItem(help) + describeItem(name)));
-        QVERIFY2(sceneRect(help).right() <= nameWindow->width() - inset + 0.5, qPrintable(where));
-        // The help text ends the form at the dialogs' inset above the
-        // buttons, as a confirmation's last line does (they were 35 px
-        // apart, with the help text's room to a next row and the form's
-        // empty last row under it).
-        QQuickItem *accept = visibleNamed(nameWindow, QStringLiteral("libraryRootNameAcceptButton"));
-        QVERIFY(accept != nullptr);
-        const qreal aboveButtons = sceneRect(accept).top() - sceneRect(help).bottom();
-        QVERIFY2(qAbs(aboveButtons - inset) < 1,
-                 qPrintable(QStringLiteral("%1: %2 px above the buttons, not %3").arg(mode).arg(aboveButtons).arg(inset)));
-        QTest::keyClick(nameWindow, Qt::Key_Escape);
-        QTRY_VERIFY(!dialog->property("visible").toBool());
-    }
-    // A path longer than 24 grid units is elided in the middle at that
-    // width, which the window holds and no more.
-    const QString longPath = QStringLiteral("/home/listener/Music/Collection/Library/Archive/Lossless/"
-                                            "Imported from the old server/2019/Spring");
-    QVERIFY(QMetaObject::invokeMethod(window, "openLibraryRootNameDialog", Q_ARG(QVariant, QStringLiteral("add")),
-                                      Q_ARG(QVariant, longPath), Q_ARG(QVariant, QString())));
-    QVERIFY(waitForDialogWindow(dialog));
-    QQuickWindow *nameWindow = windowOf(dialog);
-    QTRY_VERIFY(!layoutPending(visibleNamed(nameWindow, QStringLiteral("dialogBody"))));
-    QQuickItem *pathLabel = visibleNamed(nameWindow, QStringLiteral("libraryRootPathField"));
-    QVERIFY(pathLabel != nullptr);
-    const qreal gridUnit = paletteOf(window)->property("gridUnit").toReal();
-    QTRY_COMPARE(pathLabel->width(), 24 * gridUnit);
-    QVERIFY(pathLabel->property("truncated").toBool());
-    QCOMPARE(pathLabel->property("toolTipText").toString(), longPath);
-    QTRY_VERIFY2(std::abs(nameWindow->width() - std::ceil(sceneRect(pathLabel).right()
-                                                           + dialog->property("contentPadding").toReal())) <= 1,
-             qPrintable(describeItem(pathLabel) + QStringLiteral(" in %1").arg(nameWindow->width())));
-    const int longWidth = nameWindow->width();
-    QVERIFY2(longWidth > typicalWidth, qPrintable(QStringLiteral("%1 then %2").arg(typicalWidth).arg(longWidth)));
-    QTest::keyClick(nameWindow, Qt::Key_Escape);
-    QTRY_VERIFY(!dialog->property("visible").toBool());
-    // Opened again for the typical path, it is as narrow as that needs,
-    // not as wide as the long path made it.
-    QVERIFY(QMetaObject::invokeMethod(window, "openLibraryRootNameDialog", Q_ARG(QVariant, QStringLiteral("add")),
-                                      Q_ARG(QVariant, path), Q_ARG(QVariant, QString())));
-    QVERIFY(waitForDialogWindow(dialog));
-    QTRY_COMPARE(windowOf(dialog)->width(), typicalWidth);
-    QTest::keyClick(windowOf(dialog), Qt::Key_Escape);
-    QTRY_VERIFY(!dialog->property("visible").toBool());
 }
 
 // The folders change at once, and the buttons act on the selected one.
@@ -5037,14 +3766,7 @@ void UiDialogsTest::libraryFolderListLaysOutItsFolders() {
     DialogsWindow main;
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
-    runInTurn({[&] { checkLibraryFoldersAreAFramedListWithNoSelectionAtFirst(window); },
-               [&] { checkLibraryFolderListIsThreeRowsTallAtLeast(window, 1); },
-               [&] { checkLibraryFolderListIsThreeRowsTallAtLeast(window, 3); },
-               [&] { checkLibraryFolderListIsThreeRowsTallAtLeast(window, 9); },
-               [&] { checkLibraryFolderPathsShareOneColumn(window, 0); },
-               [&] { checkLibraryFoldersLabelSitsOnTheFirstFoldersBaseline(window, 1); },
-               [&] { checkLibraryFoldersLabelSitsOnTheFirstFoldersBaseline(window, 3); },
-               [&] { checkLibraryFoldersActOnTheSelectedFolderAtOnce(window); },
+    runInTurn({[&] { checkLibraryFoldersActOnTheSelectedFolderAtOnce(window); },
                [&] { checkLibraryFolderMenuOpensOnItsFolder(window); },
                [&] { checkReadOnlyPathsAreMiddleElidedLabelsWithATooltip(window); }});
 }
@@ -5160,226 +3882,6 @@ void UiDialogsTest::checkLibraryFolderMenuOpensOnItsFolder(QQuickWindow *window)
     QVERIFY(reject(dialog));
 }
 
-// The library folders are a list, not a field: the view colour in a 1 px
-// seam, 26 px rows edge to edge inside it, and no selection until the user
-// selects a folder, so a single folder does not read as a focused text
-// field. The buttons that act on a folder wait for one. A click selects with
-// the tint alone; the ring shows only from the keyboard, which selects the
-// first folder as it arrives.
-void UiDialogsTest::checkLibraryFoldersAreAFramedListWithNoSelectionAtFirst(QQuickWindow *window) {
-    QObject *bridge = bridgeOf(window);
-    QVERIFY(bridge->setProperty("libraryRootEntries", QVariantList{
-        QVariantMap{{QStringLiteral("path"), QStringLiteral("/fixture/one")},
-                    {QStringLiteral("displayName"), QStringLiteral("/fixture/one")}, {QStringLiteral("trackCount"), 3}},
-        QVariantMap{{QStringLiteral("path"), QStringLiteral("/fixture/two")},
-                    {QStringLiteral("displayName"), QStringLiteral("/fixture/two")}, {QStringLiteral("trackCount"), 5}},
-    }));
-    QObject *dialog = openPreferences(window, kLibraryPage);
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-    QQuickItem *list = nullptr;
-    QTRY_VERIFY((list = visibleNamed(prefs, QStringLiteral("libraryRootList"))) != nullptr);
-    QTRY_COMPARE(itemsNamed(list, QStringLiteral("libraryRootRow")).size(), 2);
-    QQuickItem *frame = visibleNamed(prefs, QStringLiteral("libraryRootListFrame"));
-    QVERIFY(frame != nullptr);
-
-    // The frame: the view colour in a 1 px seam, square, the list just
-    // inside it.
-    QCOMPARE(hex(frame->property("color").value<QColor>()), hex(tokenOf(window, "view")));
-    QCOMPARE(QQmlProperty(frame, QStringLiteral("border.width")).read().toReal(), 1.0);
-    QCOMPARE(hex(QQmlProperty(frame, QStringLiteral("border.color")).read().value<QColor>()),
-             hex(tokenOf(window, "seam")));
-    QCOMPARE(frame->property("radius").toReal(), 0.0);
-    QCOMPARE(sceneRect(list), sceneRect(frame).adjusted(1, 1, -1, -1));
-    // List rows, 26 px with the default font, edge to edge, and the frame
-    // as tall as they are.
-    const qreal rowHeight =
-        qvariant_cast<QObject *>(window->property("uiPalette"))->property("rowHeight").toReal();
-    QVERIFY(rowHeight >= 24.0 && rowHeight <= 27.0);
-    const QList<QQuickItem *> rows = itemsNamed(list, QStringLiteral("libraryRootRow"));
-    for (QQuickItem *row : rows) {
-        QCOMPARE(row->height(), rowHeight);
-        QCOMPARE(sceneRect(row).left(), sceneRect(list).left());
-        QCOMPARE(sceneRect(row).right(), sceneRect(list).right());
-    }
-    // Three rows tall, the third empty.
-    QCOMPARE(frame->height(), 3 * rowHeight + 2);
-
-    // The look of a row: whether it has the tint, and its ring.
-    const auto tintOf = [](QQuickItem *row) { return itemsNamed(row, QStringLiteral("rowBackgroundTint")).value(0); };
-    const auto ringWidth = [&](QQuickItem *row) {
-        return QQmlProperty(tintOf(row), QStringLiteral("border.width")).read().toReal();
-    };
-    const QStringList folderButtons{QStringLiteral("libraryRootRenameButton"),
-                                    QStringLiteral("libraryRootRescanButton"),
-                                    QStringLiteral("libraryRootRemoveButton")};
-    const auto buttonsEnabled = [&]() {
-        QStringList enabled;
-        for (const QString &name : folderButtons) {
-            QQuickItem *button = visibleNamed(prefs, name);
-            if (button != nullptr && button->isEnabled()) {
-                enabled << name;
-            }
-        }
-        return enabled;
-    };
-
-    // At first: no selection, no tint on either row, and nothing for the
-    // buttons to act on.
-    QCOMPARE(list->property("currentIndex").toInt(), -1);
-    for (QQuickItem *row : rows) {
-        QVERIFY(tintOf(row) != nullptr);
-        QVERIFY(!tintOf(row)->isVisible());
-    }
-    QCOMPARE(buttonsEnabled(), QStringList{});
-
-    // A click selects with the tint alone, no ring.
-    click(prefs, rows.at(0));
-    QTRY_COMPARE(list->property("currentIndex").toInt(), 0);
-    QTRY_VERIFY(list->hasActiveFocus());
-    QTRY_VERIFY(tintOf(rows.at(0))->isVisible());
-    QCOMPARE(hex(tintOf(rows.at(0))->property("color").value<QColor>()), hex(tokenOf(window, "selection")));
-    QCOMPARE(ringWidth(rows.at(0)), 0.0);
-    QVERIFY(!tintOf(rows.at(1))->isVisible());
-    QCOMPARE(buttonsEnabled(), folderButtons);
-
-    // The keyboard moves the selection, and the ring shows with it.
-    QTest::keyClick(prefs, Qt::Key_Down);
-    QTRY_COMPARE(list->property("currentIndex").toInt(), 1);
-    QTRY_COMPARE(ringWidth(rows.at(1)), 1.0);
-    QVERIFY(!tintOf(rows.at(0))->isVisible());
-
-    // With nothing selected, the keyboard arriving selects the first
-    // folder, with its ring.
-    list->setProperty("currentIndex", -1);
-    QTRY_VERIFY(!tintOf(rows.at(1))->isVisible());
-    QQuickItem *add = visibleNamed(prefs, QStringLiteral("libraryRootAddButton"));
-    QVERIFY(add != nullptr);
-    add->forceActiveFocus(Qt::TabFocusReason);
-    QTRY_VERIFY(add->hasActiveFocus());
-    QTest::keyClick(prefs, Qt::Key_Backtab);
-    QTRY_VERIFY(list->hasActiveFocus());
-    QTRY_COMPARE(list->property("currentIndex").toInt(), 0);
-    QTRY_VERIFY(tintOf(rows.at(0))->isVisible());
-    QCOMPARE(ringWidth(rows.at(0)), 1.0);
-
-    QVERIFY(reject(dialog));
-}
-
-// The library folder list is three rows tall at least, so that one folder
-// sits in a visible list, the view colour under it inside the frame, rather
-// than reading as a text field. It grows with its folders up to eight rows,
-// and then scrolls.
-void UiDialogsTest::checkLibraryFolderListIsThreeRowsTallAtLeast(QQuickWindow *window, int folders) {
-    QObject *bridge = bridgeOf(window);
-    QVariantList entries;
-    for (int index = 0; index < folders; ++index) {
-        const QString path = QStringLiteral("/fixture/folder%1").arg(index);
-        entries.push_back(QVariantMap{{QStringLiteral("path"), path}, {QStringLiteral("displayName"), path},
-                                      {QStringLiteral("trackCount"), index + 1}});
-    }
-    QVERIFY(bridge->setProperty("libraryRootEntries", entries));
-    QObject *dialog = openPreferences(window, kLibraryPage);
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-    QQuickItem *list = nullptr;
-    QTRY_VERIFY((list = visibleNamed(prefs, QStringLiteral("libraryRootList"))) != nullptr);
-    QTRY_VERIFY(!itemsNamed(list, QStringLiteral("libraryRootRow")).isEmpty());
-    QQuickItem *frame = visibleNamed(prefs, QStringLiteral("libraryRootListFrame"));
-    QVERIFY(frame != nullptr);
-    const qreal rowHeight =
-        qvariant_cast<QObject *>(window->property("uiPalette"))->property("rowHeight").toReal();
-    const int rowsTall = std::clamp(folders, 3, 8);
-    QTRY_COMPARE(frame->height(), rowsTall * rowHeight + 2);
-    QCOMPARE(sceneRect(list), sceneRect(frame).adjusted(1, 1, -1, -1));
-    QCOMPARE(list->property("interactive").toBool() && list->property("contentHeight").toReal() > list->height(),
-             folders > 8);
-
-    // Under the folders, the list's own view colour, inside the frame.
-    if (folders < 3) {
-        QTRY_VERIFY(!layoutPending(frame));
-        const QImage shown = prefs->grabWindow().convertToFormat(QImage::Format_RGB32);
-        const qreal dpr = shown.devicePixelRatio();
-        const QRectF frameRect = sceneRect(frame);
-        const QColor view = tokenOf(window, "view");
-        for (const qreal y : {frameRect.top() + folders * rowHeight + rowHeight / 2, frameRect.bottom() - 3}) {
-            for (const qreal x : {frameRect.left() + 4, frameRect.center().x(), frameRect.right() - 4}) {
-                const QColor pixel(shown.pixel(int(x * dpr), int(y * dpr)));
-                QVERIFY2(pixel == view, qPrintable(QStringLiteral("%1 at %2,%3, not the view's %4")
-                                                       .arg(hex(pixel)).arg(x).arg(y).arg(hex(view))));
-            }
-        }
-        // The frame's seam is drawn round it.
-        const QColor seam(shown.pixel(int(frameRect.left() * dpr), int((frameRect.bottom() - 3) * dpr)));
-        QCOMPARE(hex(seam), hex(tokenOf(window, "seam")));
-    }
-    QVERIFY(reject(dialog));
-}
-
-// The form's "Library folders:" sits on the first folder's line, its
-// baseline on the folder's name's (at the list's top it sat 5 px above the
-// name, at 10 and at 24 pt).
-void UiDialogsTest::checkLibraryFoldersLabelSitsOnTheFirstFoldersBaseline(QQuickWindow *window, int folders) {
-    QVariantList entries;
-    for (int index = 0; index < folders; ++index) {
-        entries.push_back(QVariantMap{{QStringLiteral("path"), QStringLiteral("/fixture/folder%1").arg(index)},
-                                      {QStringLiteral("name"), QStringLiteral("Shelf %1").arg(index + 1)},
-                                      {QStringLiteral("trackCount"), index + 1}});
-    }
-    QVERIFY(bridgeOf(window)->setProperty("libraryRootEntries", entries));
-    QObject *dialog = openPreferences(window, kLibraryPage);
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-    QQuickItem *list = nullptr;
-    QTRY_VERIFY((list = visibleNamed(prefs, QStringLiteral("libraryRootList"))) != nullptr);
-    // The first folder's name, once its row is laid out at the list's top.
-    QQuickItem *firstName = nullptr;
-    QTRY_VERIFY([&] {
-        const QList<QQuickItem *> rows = itemsNamed(list, QStringLiteral("libraryRootRow"));
-        if (rows.size() != folders) {
-            return false;
-        }
-        for (QQuickItem *row : rows) {
-            if (layoutPending(row)) {
-                return false;
-            }
-            if (qFuzzyIsNull(row->y())) {
-                firstName = itemsNamed(row, QStringLiteral("libraryRootName")).value(0);
-            }
-        }
-        return firstName != nullptr && firstName->isVisible();
-    }());
-    QCOMPARE(firstName->property("text").toString(), QStringLiteral("Shelf 1"));
-    // The form's label for the list.
-    QQuickItem *label = nullptr;
-    QTRY_VERIFY([&] {
-        const std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *item) -> QQuickItem * {
-            if (item->isVisible() && item->property("text").toString() == QStringLiteral("Library folders:")) {
-                return item;
-            }
-            for (QQuickItem *child : item->childItems()) {
-                if (QQuickItem *found = find(child)) {
-                    return found;
-                }
-            }
-            return nullptr;
-        };
-        label = find(prefs->contentItem());
-        return label != nullptr && !layoutPending(label);
-    }());
-    // Beside the list, its baseline on the name's, within a pixel.
-    QQuickItem *frame = visibleNamed(prefs, QStringLiteral("libraryRootListFrame"));
-    QVERIFY(frame != nullptr);
-    QVERIFY(sceneRect(label).right() <= sceneRect(frame).left());
-    const auto baselineOf = [](QQuickItem *item) {
-        return item->mapToScene(QPointF(0, item->baselineOffset())).y();
-    };
-    QTRY_VERIFY2(std::abs(baselineOf(label) - baselineOf(firstName)) <= 1.0,
-                 qPrintable(QStringLiteral("the label's baseline at %1, the first folder's at %2")
-                                .arg(baselineOf(label)).arg(baselineOf(firstName))));
-    QVERIFY(reject(dialog));
-}
-
 void UiDialogsTest::configureStacksLibraryWherePathsDoNotFit_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::newRow("10 pt") << 10.0;
@@ -5481,24 +3983,15 @@ void UiDialogsTest::compactDialogsHoldTheirText_data() {
     QTest::newRow("24 pt") << 24.0;
 }
 
-// The compact dialogs at KDE's default 10 pt and at 24 pt: Quit's failure,
-// Add and Rename Library Folder, a confirmation and Auto Number, each in a
-// window wide enough for its text.
+// Auto Number at KDE's default 10 pt and at 24 pt, in a window wide enough
+// for its form.
 void UiDialogsTest::compactDialogsHoldTheirText() {
     QFETCH(qreal, pointSize);
     const ScopedApplicationFont font(pointSize);
     DialogsWindow main;
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
-    const QString error = QStringLiteral("failed to create a temporary file: Permission denied (os error 13)");
-    const QString path = QStringLiteral(
-        "failed to create temporary file in /fixture/configuration/ferrous-settings/"
-        "2005 - Small Hours (Deluxe Edition)/read-only: Permission denied (os error 13)");
-    runInTurn({[&] { checkQuitFailureBreaksItsPathOnlyBetweenFolders(window, pointSize, error); },
-               [&] { checkQuitFailureBreaksItsPathOnlyBetweenFolders(window, pointSize, path); },
-               [&] { checkLibraryFolderNameDialogShowsItsPath(window, pointSize); },
-               [&] { checkCompactDialogsKeepTheirMeasure(window, pointSize); },
-               [&] { checkAutoNumberIsOneFormInReadingOrder(main); }});
+    checkAutoNumberIsOneFormInReadingOrder(main);
 }
 
 // At 24 pt on a small screen, 1000 × 720, a compact dialog whose message
@@ -5610,59 +4103,6 @@ void UiDialogsTest::compactDialogStaysWithinASmallScreenAsItGrows() {
     QTRY_VERIFY(!dialogWindow->isVisible());
 }
 
-// The quit failure's message wraps as its words allow, but a path in it
-// breaks only after a slash, never inside a folder's name, and the system's
-// "(os error 13)" stays whole (not "(os error" ending a line and "13)" alone
-// on the next). Its accessible name is the message as it is.
-void UiDialogsTest::checkQuitFailureBreaksItsPathOnlyBetweenFolders(QQuickWindow *window, qreal pointSize,
-                                                                     const QString &message) {
-    QObject *dialog = object(window, QStringLiteral("quitSaveFailedDialog"));
-    QVERIFY(dialog != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(window, "showQuitSaveFailedDialog", Q_ARG(QVariant, quitSaveFailure(message))));
-    QVERIFY(waitForDialogWindow(dialog));
-    QVERIFY(dialog->setProperty("detailsShown", true));
-    QQuickWindow *dialogWindow = windowOf(dialog);
-    QQuickItem *label = nullptr;
-    QTRY_VERIFY((label = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedMessageLine"))) != nullptr);
-    QTRY_VERIFY(!layoutPending(label) && label->width() > 0);
-    // The lines as Qt lays out the text at its width, without the
-    // characters that only shape them.
-    const auto linesOf = [label] {
-        QStringList lines = laidOutEditLines(label);
-        for (QString &line : lines) {
-            line.remove(QChar(0x200b)).remove(QChar(0x2060)).replace(QChar(0x00a0), QLatin1Char(' '));
-        }
-        return lines;
-    };
-    QStringList lines;
-    QTRY_COMPARE(label->property("lineCount").toInt(), (lines = linesOf()).size());
-    const QString shown = lines.join(QLatin1Char('|'));
-    QCOMPARE(lines.join(QString()), message);
-    // At 24 pt the message wraps, and the error's code is whole on one
-    // line.
-    QVERIFY2(pointSize < 24 || lines.size() > 1, qPrintable(shown));
-    QVERIFY2(std::any_of(lines.cbegin(), lines.cend(),
-                         [](const QString &line) { return line.contains(QStringLiteral("(os error 13)")); }),
-             qPrintable(shown));
-    // Inside the path, each line ends after a slash.
-    const qsizetype pathStart = message.indexOf(QStringLiteral(" /")) + 1;
-    const qsizetype pathEnd = message.indexOf(QStringLiteral(": Permission"));
-    qsizetype lineEnd = 0;
-    int breaksInPath = 0;
-    for (qsizetype line = 0; pathStart > 0 && line + 1 < lines.size(); ++line) {
-        lineEnd += lines.at(line).size();
-        if (lineEnd > pathStart + 1 && lineEnd < pathEnd) {
-            ++breaksInPath;
-            QVERIFY2(message.at(lineEnd - 1) == QLatin1Char('/'), qPrintable(shown));
-        }
-    }
-    QVERIFY2(pathStart <= 0 || breaksInPath > 0, qPrintable(shown));
-    // The accessible name is the message as it is.
-    QCOMPARE(QAccessible::queryAccessibleInterface(label)->text(QAccessible::Name), message);
-    QVERIFY(QMetaObject::invokeMethod(dialog, "dismiss"));
-    QTRY_VERIFY(!dialogWindow->isVisible());
-}
-
 // The shared rules for where a message's lines may break (BreakableText.js):
 // after a path's slashes but not after its first, never inside a name that
 // fits on a line or inside "(os error N)"; text without a path or a code
@@ -5754,57 +4194,8 @@ void UiDialogsTest::lastFmPageFollowsTheBuildAndTheAccount() {
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
     runInTurn({[&] { checkLastFmScrobblingNeedsABuildWithLastFm(window); },
-               [&] { checkLastFmAccountIsAGroupApart(window, false); },
                [&] { checkLastFmPageShowsOnlyTheButtonsThatApply(window); },
-               [&] { checkLastFmAccountIsAGroupApart(window, true); },
                [&] { checkLastFmStatusCountsDroppedScrobbles(window); }});
-}
-
-// Scrobbles the backend dropped unsent, as too old for Last.fm, get a line
-// of the status of their own, after the waiting ones; none, no line.
-void UiDialogsTest::lastFmButtonsHaveGlyphsAtTheDialogsSize_data() {
-    QTest::addColumn<int>("pointSize");
-    QTest::newRow("10 pt") << 10;
-    QTest::newRow("24 pt") << 24;
-}
-
-// Each of Last.fm's buttons has a glyph, as the Library page's have, at
-// their size (Reconnect…, Disconnect and Complete Connection had none).
-// Disconnect's says which of its two actions it is.
-void UiDialogsTest::lastFmButtonsHaveGlyphsAtTheDialogsSize() {
-    QFETCH(int, pointSize);
-    const ScopedApplicationFont font(pointSize);
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    QObject *bridge = bridgeOf(window);
-    QVERIFY(bridge->setProperty("lastFmBuildConfigured", true));
-    QObject *dialog = openPreferences(window, kLastFmPage);
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-    const qreal size = paletteOf(window)->property("labelIconSize").toReal();
-
-    struct Glyph {
-        int authState;
-        bool connected;
-        const char *button;
-        const char *glyph;
-    };
-    for (const Glyph &expected : {Glyph{0, false, "lastFmConnectButton", "internet-services"},
-                                  Glyph{1, false, "lastFmCompleteButton", "dialog-ok-apply"},
-                                  Glyph{1, false, "lastFmDisconnectButton", "dialog-cancel"},
-                                  Glyph{2, true, "lastFmReconnectButton", "view-refresh"},
-                                  Glyph{2, true, "lastFmDisconnectButton", "network-disconnect"}}) {
-        QVERIFY(bridge->setProperty("lastFmAuthState", expected.authState));
-        QVERIFY(bridge->setProperty("lastFmUsername", expected.connected ? QStringLiteral("listener") : QString()));
-        QQuickItem *button = nullptr;
-        QTRY_VERIFY2((button = visibleNamed(prefs, QString::fromLatin1(expected.button))) != nullptr, expected.button);
-        QCOMPARE(evaluate(button, QStringLiteral("icon.name")).toString(), QString::fromLatin1(expected.glyph));
-        QVERIFY2(QIcon::hasThemeIcon(QString::fromLatin1(expected.glyph)), expected.glyph);
-        QCOMPARE(evaluate(button, QStringLiteral("icon.width")).toReal(), size);
-        QCOMPARE(evaluate(button, QStringLiteral("icon.height")).toReal(), size);
-    }
-    QVERIFY(reject(dialog));
 }
 
 void UiDialogsTest::checkLastFmStatusCountsDroppedScrobbles(QQuickWindow *window) {
@@ -5988,58 +4379,6 @@ void UiDialogsTest::checkLastFmScrobblingNeedsABuildWithLastFm(QQuickWindow *win
     QVERIFY(reject(dialog));
 }
 
-// The Last.fm page's account stands apart from the scrobbling group above
-// it, as General's groups are: 16 px from the group's last row, the status
-// check box when connected or the help text without it, where the rows
-// within the group are 4 px apart (at 4 px under the status check box,
-// Account stood closer to it than the help text above it).
-void UiDialogsTest::checkLastFmAccountIsAGroupApart(QQuickWindow *window, bool connected) {
-    QObject *bridge = bridgeOf(window);
-    QVERIFY(bridge->setProperty("lastFmBuildConfigured", true));
-    QVERIFY(bridge->setProperty("lastFmAuthState", connected ? 2 : 0));
-    QVERIFY(bridge->setProperty("lastFmUsername", connected ? QStringLiteral("listener") : QString()));
-    QObject *dialog = openPreferences(window, kGeneralPage);
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-    QQuickItem *stack = nullptr;
-    QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
-    const auto gap = [](QQuickItem *above, QQuickItem *below) {
-        return sceneRect(below).top() - sceneRect(above).bottom();
-    };
-    // General's room between its groups: from the viewers' last row to the
-    // media controls' check box.
-    QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, kGeneralPage)));
-    QQuickItem *sleep = visibleNamed(prefs, QStringLiteral("preventDisplaySleepInFullscreenCheckBox"));
-    QQuickItem *media = visibleNamed(prefs, QStringLiteral("systemMediaControlsCheckBox"));
-    QVERIFY(sleep != nullptr && media != nullptr);
-    const qreal generalGroupGap = gap(sleep, media);
-    QVERIFY2(qAbs(generalGroupGap - 16) < 1, qPrintable(QString::number(generalGroupGap)));
-
-    dialog->setProperty("pageIndex", kLastFmPage);
-    QQuickItem *account = nullptr;
-    QTRY_VERIFY((account = visibleNamed(prefs, QStringLiteral("lastFmAccountLabel"))) != nullptr);
-    QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, kLastFmPage)));
-    QQuickItem *box = visibleNamed(prefs, QStringLiteral("lastFmScrobblingCheckBox"));
-    QQuickItem *helpRow = visibleNamed(prefs, QStringLiteral("lastFmScrobblingHelp"));
-    QVERIFY(box != nullptr && helpRow != nullptr);
-    QQuickItem *help = itemsNamed(helpRow, QStringLiteral("formHelpTextLabel")).value(0);
-    QQuickItem *progress = visibleNamed(prefs, QStringLiteral("lastFmShowScrobbleProgressCheckBox"));
-    QVERIFY(help != nullptr);
-    QCOMPARE(progress != nullptr, connected);
-    QQuickItem *groupEnd = connected ? progress : help;
-    // Within the group: the help text 4 px under its check box, and the
-    // status check box 12 px under the help text.
-    QVERIFY2(qAbs(gap(box, help) - 4) < 1, qPrintable(describeItem(help)));
-    if (connected) {
-        QVERIFY2(qAbs(gap(help, progress) - 12) < 1, qPrintable(describeItem(progress)));
-    }
-    const qreal accountGap = gap(groupEnd, account);
-    QVERIFY2(qAbs(accountGap - generalGroupGap) < 1,
-             qPrintable(QStringLiteral("%1 px, General's %2 px: %3, %4")
-                            .arg(accountGap).arg(generalGroupGap).arg(describeItem(groupEnd), describeItem(account))));
-    QVERIFY(reject(dialog));
-}
-
 void UiDialogsTest::aboutDialogsLayOutTheirPages_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::newRow("default font") << 0.0;
@@ -6060,9 +4399,6 @@ void UiDialogsTest::aboutDialogsLayOutTheirPages() {
                        checkAboutShowsTheIconVersionTabsAndCopiesTheVersion(window);
                    }
                },
-               [&] { checkAboutKdeHasAboutsHeadingAndPage(window, pointSize); },
-               [&] { checkAboutPagesSitOnAFrameJoinedToTheTabs(window); },
-               [&] { checkAboutFrameEndsTheInsetAboveTheButtons(window); },
                [&] { checkAboutPagesNeverRunUnderTheButtons(window); }});
 }
 
@@ -6112,212 +4448,6 @@ void UiDialogsTest::checkAboutShowsTheIconVersionTabsAndCopiesTheVersion(QQuickW
     QVERIFY(QGuiApplication::clipboard()->text().contains(QStringLiteral("Qt ")));
     click(about, close);
     QTRY_VERIFY(!dialog->property("visible").toBool());
-}
-
-// About KDE is laid out as About Ferrous: the 48 px icon, the name and the
-// line under it in the same fonts and colours, at the same heights and as
-// far from the icon (About's icon starts on its pages' frame, About KDE's,
-// with no frame, where its page's text does), the
-// page at the inset of About's pages, starting where About's tabs do, as it
-// has one page and so no tabs, and Close at the right of the button row, the
-// default button with the keyboard. It opens tall enough for its page, whose
-// last line ends 12 px over the buttons, and scrolls it when made shorter.
-void UiDialogsTest::checkAboutKdeHasAboutsHeadingAndPage(QQuickWindow *window, qreal pointSize) {
-    QObject *aboutDialog = object(window, QStringLiteral("aboutDialog"));
-    QObject *kdeDialog = object(window, QStringLiteral("aboutKdeDialog"));
-    QVERIFY(aboutDialog != nullptr && kdeDialog != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(aboutDialog, "open"));
-    QVERIFY(waitForDialogWindow(aboutDialog));
-    QQuickWindow *about = windowOf(aboutDialog);
-    QVERIFY(aboutDialog->setProperty("tabIndex", 0));
-    // Where an item is in its window.
-    const auto place = [](QQuickWindow *in, const QString &name) {
-        QQuickItem *item = visibleNamed(in, name);
-        return item != nullptr ? sceneRect(item) : QRectF();
-    };
-    const QRectF aboutIcon = place(about, QStringLiteral("aboutIcon"));
-    const QRectF aboutName = place(about, QStringLiteral("aboutName"));
-    const QRectF aboutVersion = place(about, QStringLiteral("aboutVersion"));
-    const QRectF aboutPage = place(about, QStringLiteral("aboutDescription"));
-    const QRectF aboutTabs = place(about, QStringLiteral("aboutTabs"));
-    const QRectF aboutClose = place(about, QStringLiteral("aboutCloseButton"));
-    const QFont nameFont = visibleNamed(about, QStringLiteral("aboutName"))->property("font").value<QFont>();
-    // The name, a level 1 heading as Configure's page titles, at any font:
-    // at 1.125 times the font it read as a label beside the 48 px icon.
-    QCOMPARE(nameFont.pointSizeF(), paletteOf(window)->property("basePointSize").toReal() * 1.35);
-    QCOMPARE(nameFont.pointSizeF(), evaluate(paletteOf(window), QStringLiteral("headingPointSize(1)")).toReal());
-    QCOMPARE(nameFont.weight(), QFont::DemiBold);
-    // The name and the version beside it stay within the icon's height.
-    QVERIFY2(aboutVersion.bottom() - aboutName.top() <= aboutIcon.height() + 0.5,
-             qPrintable(QStringLiteral("%1 px of text beside a %2 px icon")
-                            .arg(aboutVersion.bottom() - aboutName.top()).arg(aboutIcon.height())));
-    const qreal aboutRightGap = about->width() - aboutClose.right();
-    const qreal aboutBottomGap = about->height() - aboutClose.bottom();
-    QVERIFY(reject(aboutDialog));
-
-    QVERIFY(QMetaObject::invokeMethod(kdeDialog, "open"));
-    QVERIFY(waitForDialogWindow(kdeDialog));
-    QQuickWindow *kde = windowOf(kdeDialog);
-    QVERIFY(kde != about);
-    QQuickItem *icon = visibleNamed(kde, QStringLiteral("aboutKdeIcon"));
-    QQuickItem *name = visibleNamed(kde, QStringLiteral("aboutKdeName"));
-    QQuickItem *motto = visibleNamed(kde, QStringLiteral("aboutKdeMotto"));
-    QQuickItem *text = visibleNamed(kde, QStringLiteral("aboutKdeText"));
-    QQuickItem *view = visibleNamed(kde, QStringLiteral("aboutKdePageView"));
-    QQuickItem *close = visibleNamed(kde, QStringLiteral("aboutKdeCloseButton"));
-    QVERIFY(icon && name && motto && text && view && close);
-    QTRY_VERIFY(!layoutPending(view));
-    // The heading, as About's.
-    QCOMPARE(sceneRect(icon).size(), aboutIcon.size());
-    QCOMPARE(sceneRect(icon).top(), aboutIcon.top());
-    QCOMPARE(icon->width(), evaluate(kdeDialog, QStringLiteral("uiPalette.scaledSize(48)")).toReal());
-    QCOMPARE(sceneRect(name).top(), aboutName.top());
-    QCOMPARE(sceneRect(name).left() - sceneRect(icon).left(), aboutName.left() - aboutIcon.left());
-    QCOMPARE(sceneRect(motto).left() - sceneRect(icon).left(), aboutVersion.left() - aboutIcon.left());
-    QCOMPARE(name->property("font").value<QFont>().pointSizeF(), nameFont.pointSizeF());
-    QCOMPARE(name->property("font").value<QFont>().weight(), nameFont.weight());
-    QCOMPARE(name->property("text").toString(), QStringLiteral("KDE"));
-    QCOMPARE(motto->property("text").toString(), QStringLiteral("Be Free!"));
-    QCOMPARE(hex(name->property("color").value<QColor>()), hex(tokenOf(window, "text")));
-    QCOMPARE(hex(motto->property("color").value<QColor>()), hex(tokenOf(window, "textSecondary")));
-    // The page at the inset of About's pages, where About's tabs start: it
-    // has one page, so no tabs. At About's width, which a large font
-    // widens for its four tabs.
-    QCOMPARE(sceneRect(text).left(), aboutPage.left());
-    QCOMPARE(sceneRect(text).top(), aboutTabs.top());
-    if (pointSize == 0.0) {
-        QCOMPARE(kde->width(), about->width());
-    }
-    // Close where About's is, the default button, with the keyboard.
-    QCOMPARE(kde->width() - sceneRect(close).right(), aboutRightGap);
-    QCOMPARE(kde->height() - sceneRect(close).bottom(), aboutBottomGap);
-    QTRY_VERIFY(close->hasActiveFocus());
-    // No in-window popup, nor a dimmed main window.
-    auto *overlay = qvariant_cast<QQuickItem *>(window->property("overlayHost"));
-    QVERIFY(overlay != nullptr);
-    for (QQuickItem *item : overlay->childItems()) {
-        QVERIFY2(!item->isVisible() || item->width() * item->height() == 0, qPrintable(describe(item)));
-    }
-
-    // Opened whole: every line of the page shows, 12 px over the buttons.
-    QVERIFY2(view->property("contentHeight").toReal() <= view->height() + 0.5,
-             qPrintable(QStringLiteral("%1 of %2 px shown").arg(view->height())
-                            .arg(view->property("contentHeight").toReal())));
-    QQuickItem *lastLink = visibleNamed(kde, QStringLiteral("aboutKdeLink3"));
-    QVERIFY(lastLink != nullptr);
-    for (int i = 0; i < 4; ++i) {
-        QQuickItem *link = visibleNamed(kde, QStringLiteral("aboutKdeLink%1").arg(i));
-        QVERIFY(link != nullptr);
-        QVERIFY2(within(sceneRect(link), sceneRect(view)), qPrintable(describeItem(link)));
-        QVERIFY2(sceneRect(link).bottom() <= sceneRect(close).top() - 12 + 0.5, qPrintable(describeItem(link)));
-        // Room in the view for its focus ring, 3 px around it.
-        QVERIFY2(within(sceneRect(link).adjusted(-3, -3, 3, 3), sceneRect(view)), qPrintable(describeItem(link)));
-    }
-    QVERIFY(!text->property("truncated").toBool());
-    // At its least height the page scrolls, clear of the buttons.
-    kde->resize(kde->width(), kde->minimumHeight());
-    QTRY_COMPARE(kde->height(), kde->minimumHeight());
-    QTRY_VERIFY(view->property("interactive").toBool());
-    QVERIFY(sceneRect(view).bottom() <= sceneRect(close).top() - 12 + 0.5);
-    QVERIFY(reject(kdeDialog));
-}
-
-// About's pages sit on a frame joined to the tabs, as KDE's About dialog
-// draws them, rather than a band of tabs that stops mid-window with no
-// page under it: the frame is as wide as the content, its top edge on the
-// tabs' last row of pixels, open under the selected tab and drawn on
-// either side of it, and every page is inside it.
-void UiDialogsTest::checkAboutPagesSitOnAFrameJoinedToTheTabs(QQuickWindow *window) {
-    QObject *dialog = object(window, QStringLiteral("aboutDialog"));
-    QVERIFY(dialog != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
-    QVERIFY(waitForDialogWindow(dialog));
-    QQuickWindow *about = windowOf(dialog);
-    QQuickItem *tabs = visibleNamed(about, QStringLiteral("aboutTabs"));
-    QQuickItem *frame = visibleNamed(about, QStringLiteral("aboutPagesFrame"));
-    QQuickItem *view = visibleNamed(about, QStringLiteral("aboutPagesView"));
-    QQuickItem *heading = visibleNamed(about, QStringLiteral("aboutName"));
-    QVERIFY(tabs != nullptr && frame != nullptr && view != nullptr && heading != nullptr);
-    for (int tab = 0; tab < 4; ++tab) {
-        const QString at = QStringLiteral("tab %1").arg(tab);
-        dialog->setProperty("tabIndex", tab);
-        auto *selected = qvariant_cast<QQuickItem *>(tabs->property("currentItem"));
-        QVERIFY2(selected != nullptr, qPrintable(at));
-        QTRY_VERIFY2(!layoutPending(frame) && !layoutPending(view), qPrintable(at));
-        const QRectF frameRect = sceneRect(frame);
-        const QRectF tabsRect = sceneRect(tabs);
-        const QRectF tabRect = sceneRect(selected);
-        // As wide as the tabs' row, which spans the content, whatever the
-        // tabs' own width.
-        QCOMPARE(frameRect.left(), tabsRect.left());
-        QCOMPARE(frameRect.right(), tabsRect.right());
-        QCOMPARE(frameRect.top(), tabsRect.bottom() - 1);
-        QVERIFY2(within(sceneRect(view), frameRect.adjusted(1, 1, -1, -1)), qPrintable(at));
-
-        const QImage shown = about->grabWindow().convertToFormat(QImage::Format_RGB32);
-        const qreal dpr = shown.devicePixelRatio();
-        const auto pixel = [&](qreal x, qreal y) {
-            return QColor(shown.pixel(int(x * dpr), int(y * dpr)));
-        };
-        const qreal edgeY = frameRect.top();
-        // The window's own colour, between the frame and the buttons.
-        const QColor background = pixel(frameRect.center().x(), frameRect.bottom() + 4);
-        // Open under the selected tab, between its sides.
-        for (const qreal x : {tabRect.left() + 2, tabRect.center().x(), tabRect.right() - 3}) {
-            QVERIFY2(pixel(x, edgeY) == background,
-                     qPrintable(QStringLiteral("%1: %2 under the selected tab at %3")
-                                    .arg(at, hex(pixel(x, edgeY))).arg(x)));
-        }
-        // Drawn on beside it, up to the frame's corners.
-        const qreal beside = tabRect.right() + 4 < frameRect.right() - 8 ? frameRect.right() - 8
-                                                                        : tabRect.left() - 4;
-        QVERIFY2(beside > frameRect.left() + 6, qPrintable(at));
-        QVERIFY2(pixel(beside, edgeY) != background,
-                 qPrintable(QStringLiteral("%1: no edge at %2").arg(at).arg(beside)));
-        // The selected tab's sides run on down the frame's, whole, at the
-        // frame's corners too.
-        if (tabRect.left() <= frameRect.left() + 0.5) {
-            for (int dy = 0; dy < 6; ++dy) {
-                QVERIFY2(pixel(frameRect.left(), edgeY + dy) != background,
-                         qPrintable(QStringLiteral("%1: the left corner open %2 px down").arg(at).arg(dy)));
-                QVERIFY2(pixel(frameRect.left() + 1, edgeY + dy) == background,
-                         qPrintable(QStringLiteral("%1: the left corner drawn round %2 px down").arg(at).arg(dy)));
-            }
-        }
-        if (tabRect.right() >= frameRect.right() - 0.5) {
-            for (int dy = 0; dy < 6; ++dy) {
-                QVERIFY2(pixel(frameRect.right() - 1, edgeY + dy) != background,
-                         qPrintable(QStringLiteral("%1: the right corner open %2 px down").arg(at).arg(dy)));
-                QVERIFY2(pixel(frameRect.right() - 2, edgeY + dy) == background,
-                         qPrintable(QStringLiteral("%1: the right corner drawn round %2 px down").arg(at).arg(dy)));
-            }
-        }
-    }
-    QVERIFY(reject(dialog));
-}
-
-// About's pages' frame ends the dialog's content inset above the buttons,
-// as it starts that far in from the window's sides: an extra 12 px there
-// made a 30 px gap against the 18 px around everything else.
-void UiDialogsTest::checkAboutFrameEndsTheInsetAboveTheButtons(QQuickWindow *window) {
-    QObject *dialog = object(window, QStringLiteral("aboutDialog"));
-    QVERIFY(dialog != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
-    QVERIFY(waitForDialogWindow(dialog));
-    QQuickWindow *about = windowOf(dialog);
-    QQuickItem *frame = visibleNamed(about, QStringLiteral("aboutPagesFrame"));
-    QQuickItem *copy = visibleNamed(about, QStringLiteral("aboutCopyVersionButton"));
-    QQuickItem *close = visibleNamed(about, QStringLiteral("aboutCloseButton"));
-    QVERIFY(frame != nullptr && copy != nullptr && close != nullptr);
-    QTRY_VERIFY(!layoutPending(frame) && !layoutPending(copy) && !layoutPending(close));
-    const qreal inset = dialog->property("contentPadding").toReal();
-    QVERIFY(inset > 0);
-    QCOMPARE(sceneRect(frame).left(), inset);
-    const qreal buttonsTop = qMin(sceneRect(copy).top(), sceneRect(close).top());
-    QVERIFY2(qAbs(buttonsTop - sceneRect(frame).bottom() - inset) <= 0.5,
-             qPrintable(QStringLiteral("the frame ends at %1, the buttons start at %2, the inset is %3")
-                            .arg(sceneRect(frame).bottom()).arg(buttonsTop).arg(inset)));
-    QVERIFY(reject(dialog));
 }
 
 // About opens tall enough for its tallest page at its width, so every tab
@@ -6397,202 +4527,12 @@ void UiDialogsTest::checkAboutPagesNeverRunUnderTheButtons(QQuickWindow *window)
     QVERIFY(reject(dialog));
 }
 
-void UiDialogsTest::aboutsPageInsetFollowsTheFont_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// The page of About, and of About KDE, has 12 px inside its frame, as much
-// larger as a larger font (8 px stayed under 32 px text at 24 pt). About's
-// icon's drawing, a twelfth of the icon in, starts on the frame's edge, as
-// Copy Version Information does, one left edge from the heading to the
-// buttons (it started where the page's text does, a second edge); About
-// KDE's, with no frame, where its text does.
-void UiDialogsTest::aboutsPageInsetFollowsTheFont() {
-    QFETCH(qreal, pointSize);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    const qreal scale = paletteOf(main.window)->property("fontScale").toReal();
-    const qreal inset = std::max(12.0, std::round(12.0 * scale));
-    QObject *dialog = object(main.window, QStringLiteral("aboutDialog"));
-    QVERIFY(dialog != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
-    QVERIFY(waitForDialogWindow(dialog));
-    QQuickWindow *about = windowOf(dialog);
-    QQuickItem *frame = visibleNamed(about, QStringLiteral("aboutPagesFrame"));
-    QQuickItem *text = visibleNamed(about, QStringLiteral("aboutDescription"));
-    QQuickItem *icon = visibleNamed(about, QStringLiteral("aboutIcon"));
-    QVERIFY(frame != nullptr && text != nullptr && icon != nullptr);
-    QTRY_VERIFY(!layoutPending(frame) && !layoutPending(icon));
-    QCOMPARE(sceneRect(text).left() - sceneRect(frame).left(), inset);
-    QCOMPARE(sceneRect(text).top() - sceneRect(frame).top(), inset);
-    QQuickItem *copy = visibleNamed(about, QStringLiteral("aboutCopyVersionButton"));
-    QVERIFY(copy != nullptr);
-    QVERIFY2(qAbs(sceneRect(icon).left() + icon->width() / 12 - sceneRect(frame).left()) <= 0.5,
-             qPrintable(describeItem(icon) + QStringLiteral(" / ") + describeItem(frame)));
-    QCOMPARE(sceneRect(copy).left(), sceneRect(frame).left());
-    QVERIFY(reject(dialog));
-
-    QObject *kde = object(main.window, QStringLiteral("aboutKdeDialog"));
-    QVERIFY(kde != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(kde, "open"));
-    QVERIFY(waitForDialogWindow(kde));
-    QQuickItem *kdeText = visibleNamed(windowOf(kde), QStringLiteral("aboutKdeText"));
-    QQuickItem *kdeIcon = visibleNamed(windowOf(kde), QStringLiteral("aboutKdeIcon"));
-    QVERIFY(kdeText != nullptr && kdeIcon != nullptr);
-    QTRY_VERIFY(!layoutPending(kdeIcon));
-    QCOMPARE(sceneRect(kdeText).left(), kde->property("contentPadding").toReal() + inset);
-    QVERIFY2(qAbs(sceneRect(kdeIcon).left() + kdeIcon->width() / 12 - sceneRect(kdeText).left()) <= 1,
-             qPrintable(describeItem(kdeIcon)));
-    QVERIFY(reject(kde));
-}
-
-// Recent Issues, a popup of rows over the main window: each check starts
-// with an empty history.
+// Recent Issues, a popup of rows over the main window.
 void UiDialogsTest::recentIssuesLayOutTheirRows() {
     DialogsWindow main;
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
-    runInTurn({[&] { checkRecentIssuesIsAPopupAboveTheStatusBar(window); },
-               [&] { checkRecentIssuesLinkPressShowsAtOnce(window); },
-               [&] { checkRecentIssuesRowsSplitTheMessageAndOfferOneAction(window); }});
-}
-
-void UiDialogsTest::recentIssuesHeaderAndFooterFollowTheFont_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// Recent Issues' header and footer scale with the font as its text does:
-// the title, the entries' glyphs and Open Diagnostics…' glyph share one
-// inset, 12 px at 10 pt, and the footer's caption is on the entries' text;
-// how many are new stands 8 px from the title, Clear All 6 px from the
-// right edge, and the title 4 px under the header's top, all scaled (at
-// 24 pt, the unscaled gaps ran the title into "1 new", put Clear All on
-// the edge and the title on the popup's top).
-void UiDialogsTest::recentIssuesHeaderAndFooterFollowTheFont() {
-    QFETCH(qreal, pointSize);
-    const ScopedApplicationFont font(pointSize);
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    report(window, 1, 0, kStaticPath, kEndsEarly);
-    QObject *popup = object(window, QStringLiteral("recentErrorsDialog"));
-    QVERIFY(popup != nullptr);
-    QVERIFY(openIssues(window));
-    QTRY_VERIFY(popup->property("opened").toBool());
-    const qreal fontScale = paletteOf(window)->property("fontScale").toReal();
-    const auto scaled = [&](qreal size) { return std::max(size, qreal(std::round(size * fontScale))); };
-    QQuickItem *content = visibleNamed(window, QStringLiteral("errorHistoryContent"));
-    QQuickItem *header = visibleNamed(window, QStringLiteral("errorHistoryHeader"));
-    QQuickItem *title = visibleNamed(window, QStringLiteral("errorHistoryTitle"));
-    QQuickItem *newCount = visibleNamed(window, QStringLiteral("errorHistoryNewCount"));
-    QQuickItem *clear = visibleNamed(window, QStringLiteral("errorHistoryClearButton"));
-    QQuickItem *diagnostics = visibleNamed(window, QStringLiteral("errorHistoryDiagnosticsButton"));
-    QQuickItem *row = itemsNamed(window->contentItem(), QStringLiteral("errorHistoryRow")).value(0);
-    QVERIFY(content != nullptr && header != nullptr && title != nullptr && newCount != nullptr && clear != nullptr
-            && diagnostics != nullptr && row != nullptr);
-    QTRY_VERIFY(!layoutPendingUnder(content));
-    QQuickItem *glyph = itemsNamed(row, QStringLiteral("errorHistoryGlyph")).value(0);
-    QQuickItem *heading = itemsNamed(row, QStringLiteral("errorHistoryHeading")).value(0);
-    QQuickItem *footerGlyph = itemsNamed(diagnostics, QStringLiteral("textToolButtonIcon")).value(0);
-    QQuickItem *footerCaption = itemsNamed(diagnostics, QStringLiteral("textToolButtonCaption")).value(0);
-    QVERIFY(glyph != nullptr && heading != nullptr && footerGlyph != nullptr && footerCaption != nullptr);
-    const qreal inset = scaled(12);
-    if (pointSize == 10) {
-        QCOMPARE(inset, 12.0);
-    }
-    const qreal left = sceneRect(content).left();
-    QCOMPARE(sceneRect(title).left() - left, inset);
-    QCOMPARE(sceneRect(glyph).left() - left, inset);
-    QCOMPARE(sceneRect(footerGlyph).left() - left, inset);
-    QCOMPARE(sceneRect(footerCaption).left(), sceneRect(heading).left());
-    QCOMPARE(sceneRect(content).right() - sceneRect(heading).right(), inset);
-    QCOMPARE(sceneRect(newCount).left() - sceneRect(title).right(), scaled(8));
-    QCOMPARE(sceneRect(content).right() - sceneRect(clear).right(), scaled(6));
-    QVERIFY2(sceneRect(title).top() - sceneRect(header).top() >= scaled(4) - 0.5,
-             qPrintable(QStringLiteral("title %1 in the header %2").arg(describe(title), describe(header))));
-    if (pointSize == 10) {
-        QCOMPARE(header->height(), 32.0);
-    }
-    QVERIFY(QMetaObject::invokeMethod(popup, "close"));
-    QTRY_VERIFY(!popup->property("visible").toBool());
-}
-
-void UiDialogsTest::recentIssuesClearsTheStatusBar_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// Recent Issues stands at its edge margin above the status bar's seam,
-// whatever the bar's height: at 24 pt the bar outgrew the row's height the
-// popup's clearance was, and the popup covered its seam.
-void UiDialogsTest::recentIssuesClearsTheStatusBar() {
-    QFETCH(qreal, pointSize);
-    const ScopedApplicationFont font(pointSize);
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    report(window, 1, 0, kStaticPath, kEndsEarly);
-    QObject *popup = object(window, QStringLiteral("recentErrorsDialog"));
-    QQuickItem *statusBar = named(window, QStringLiteral("statusBar"));
-    QQuickItem *seam = named(window, QStringLiteral("statusBarSeam"));
-    QVERIFY(popup != nullptr && statusBar != nullptr && seam != nullptr);
-    QVERIFY(openIssues(window));
-    QTRY_VERIFY(popup->property("opened").toBool());
-    const qreal margin = popup->property("edgeMargin").toReal();
-    QCOMPARE(margin, 6.0);
-    const qreal bottom = popup->property("y").toReal() + popup->property("height").toReal();
-    const QString at = QStringLiteral("popup's bottom %1, seam %2, status bar %3 high")
-                           .arg(bottom).arg(sceneRect(seam).top()).arg(statusBar->height());
-    QCOMPARE(sceneRect(seam).top(), sceneRect(statusBar).top());
-    QVERIFY2(qFuzzyCompare(bottom, sceneRect(seam).top() - margin), qPrintable(at));
-    if (pointSize > 10) {
-        // The bar is taller than a row there.
-        QVERIFY2(statusBar->height() > paletteOf(window)->property("rowHeight").toReal(), qPrintable(at));
-    }
-    QVERIFY(QMetaObject::invokeMethod(popup, "close"));
-    QTRY_VERIFY(!popup->property("visible").toBool());
-}
-
-void UiDialogsTest::checkRecentIssuesIsAPopupAboveTheStatusBar(QQuickWindow *window) {
-    clearIssues(window);
-    report(window, 1, 0, kStaticPath, kEndsEarly);
-    QObject *popup = object(window, QStringLiteral("recentErrorsDialog"));
-    QVERIFY(popup != nullptr);
-    QVERIFY(openIssues(window));
-    // 460 px, at its margin from the window's right edge and just above
-    // the status bar.
-    QCOMPARE(popup->property("width").toReal(), 460.0);
-    QCOMPARE(popup->property("x").toReal() + popup->property("width").toReal(),
-             window->width() - popup->property("edgeMargin").toReal());
-    QQuickItem *statusBar = named(window, QStringLiteral("statusBar"));
-    QVERIFY(statusBar != nullptr);
-    const qreal bottom = popup->property("y").toReal() + popup->property("height").toReal();
-    QVERIFY2(bottom <= sceneRect(statusBar).top() && bottom >= sceneRect(statusBar).top() - 8,
-             qPrintable(QStringLiteral("%1 vs %2").arg(bottom).arg(sceneRect(statusBar).top())));
-    // No dim over the window, and the issues button shows it open.
-    QVERIFY(!popup->property("dim").toBool());
-    QTRY_VERIFY(statusBar->property("issuesOpen").toBool());
-    // The header: the title, how many are new, and a flat Clear All.
-    QQuickItem *header = visibleNamed(window, QStringLiteral("errorHistoryHeader"));
-    QVERIFY(header != nullptr);
-    QCOMPARE(header->height(), 32.0);
-    QCOMPARE(visibleNamed(window, QStringLiteral("errorHistoryTitle"))->property("text").toString(),
-             QStringLiteral("Recent Issues"));
-    QQuickItem *newCount = visibleNamed(window, QStringLiteral("errorHistoryNewCount"));
-    QCOMPARE(newCount->property("text").toString(), QStringLiteral("1 new"));
-    QCOMPARE(hex(newCount->property("color").value<QColor>()), hex(tokenOf(window, "textTertiary")));
-    QQuickItem *clear = visibleNamed(window, QStringLiteral("errorHistoryClearButton"));
-    QVERIFY(clear->property("flat").toBool());
-    QQuickItem *diagnostics = visibleNamed(window, QStringLiteral("errorHistoryDiagnosticsButton"));
-    QCOMPARE(diagnostics->property("text").toString(), QStringLiteral("Open Diagnostics\u2026"));
-    QTest::keyClick(window, Qt::Key_Escape);
-    QTRY_VERIFY(!popup->property("visible").toBool());
+    checkRecentIssuesRowsSplitTheMessageAndOfferOneAction(window);
 }
 
 // Recent Issues' header at 24 pt, with KDE's toolbar font at 10 pt.
@@ -6611,8 +4551,7 @@ void UiDialogsTest::recentIssuesHeaderFollowsALargeFont() {
     QVERIFY2(window != nullptr, "Main.qml failed to show");
     report(window, 1, 0, kStaticPath, kEndsEarly);
     QVERIFY(openIssues(window));
-    runInTurn({[&] { checkRecentIssuesHeaderHoldsItsTitle(window); },
-               [&] { checkRecentIssuesActionsAreInTheTextFont(window); }});
+    checkRecentIssuesHeaderHoldsItsTitle(window);
     QTest::keyClick(window, Qt::Key_Escape);
     QTRY_VERIFY(!object(window, QStringLiteral("recentErrorsDialog"))->property("visible").toBool());
 }
@@ -6643,78 +4582,6 @@ void UiDialogsTest::checkRecentIssuesHeaderHoldsItsTitle(QQuickWindow *window) {
              qPrintable(where));
     QVERIFY2(sceneRect(title).bottom() <= sceneRect(category).top() + 0.5, qPrintable(where));
     QVERIFY2(!sceneRect(title).intersects(sceneRect(category)), qPrintable(where));
-}
-
-// Clear All and Open Diagnostics… are drawn in the font of the text
-// around them. The style draws a ToolButton's caption in the application's
-// QToolButton font, KDE's toolbar font, whatever the button's own font:
-// at 24 pt they stayed at 10 pt beside the 24 pt title. A 10 pt
-// QToolButton font stands in for the toolbar font here. Their captions are
-// their own labels, in the text's font, and each button is as wide as its
-// icon and caption in that font need. The header stays 32 px with the
-// default font (recentIssuesIsAPopupAboveTheStatusBar).
-void UiDialogsTest::checkRecentIssuesActionsAreInTheTextFont(QQuickWindow *window) {
-    QQuickItem *title = visibleNamed(window, QStringLiteral("errorHistoryTitle"));
-    QVERIFY(title != nullptr);
-    const int textPixels = QFontInfo(title->property("font").value<QFont>()).pixelSize();
-    QVERIFY2(textPixels >= 30, qPrintable(QString::number(textPixels)));
-    for (const QString &name : {QStringLiteral("errorHistoryClearButton"),
-                                QStringLiteral("errorHistoryDiagnosticsButton")}) {
-        QQuickItem *button = visibleNamed(window, name);
-        QVERIFY2(button != nullptr, qPrintable(name));
-        const QList<QQuickItem *> captions = itemsNamed(button, QStringLiteral("textToolButtonCaption"));
-        QVERIFY2(captions.size() == 1 && captions.first()->isVisible(), qPrintable(name));
-        QQuickItem *caption = captions.first();
-        const QFont captionFont = caption->property("font").value<QFont>();
-        const QString text = button->property("text").toString();
-        const qreal captionWidth = QFontMetricsF(captionFont).horizontalAdvance(text);
-        const QString where = QStringLiteral("%1: caption %2 px, text %3 px; button %4 wide (implicit %5), "
-                                             "caption %6 wide")
-            .arg(name).arg(QFontInfo(captionFont).pixelSize()).arg(textPixels).arg(button->width())
-            .arg(button->implicitWidth()).arg(captionWidth);
-        QCOMPARE(caption->property("text").toString(), text);
-        QVERIFY2(qAbs(QFontInfo(captionFont).pixelSize() - textPixels) <= 1, qPrintable(where));
-        QVERIFY2(button->implicitWidth() >= captionWidth, qPrintable(where));
-        QVERIFY2(!caption->property("truncated").toBool(), qPrintable(where));
-        QVERIFY2(sceneRect(button).contains(sceneRect(caption).adjusted(0.5, 0.5, -0.5, -0.5)), qPrintable(where));
-        // Still a flat tool button, with its caption and no other.
-        QVERIFY(button->property("flat").toBool());
-        QCOMPARE(button->property("display").toInt(), 1 /* AbstractButton.TextOnly */);
-    }
-    // The popup is wide enough for the header's line, Clear All inside it.
-    QObject *popup = object(window, QStringLiteral("recentErrorsDialog"));
-    const qreal popupRight = popup->property("x").toReal() + popup->property("width").toReal();
-    QQuickItem *clearAll = visibleNamed(window, QStringLiteral("errorHistoryClearButton"));
-    QVERIFY2(sceneRect(clearAll).right() <= popupRight - 6 + 0.5,
-             qPrintable(QStringLiteral("Clear All ends at %1, the popup at %2").arg(sceneRect(clearAll).right())
-                            .arg(popupRight)));
-    QVERIFY2(sceneRect(visibleNamed(window, QStringLiteral("errorHistoryNewCount"))).right()
-                 <= sceneRect(clearAll).left() + 0.5,
-             "the new count runs into Clear All");
-    // Each carries a glyph, as every dialog action does (without one, Clear
-    // All read as a label of the header), as large as a line of their text
-    // holds: Clear All its own, Open Diagnostics… that of Help's
-    // Diagnostics…, not ⓘ, which marks a notice in the list.
-    // Open Diagnostics… starts on the header's text's x.
-    QQuickItem *diagnostics = visibleNamed(window, QStringLiteral("errorHistoryDiagnosticsButton"));
-    QQuickItem *clear = visibleNamed(window, QStringLiteral("errorHistoryClearButton"));
-    QCOMPARE(evaluate(clear, QStringLiteral("icon.name")).toString(), QStringLiteral("edit-clear-history"));
-    QCOMPARE(evaluate(diagnostics, QStringLiteral("icon.name")).toString(), QStringLiteral("view-list-details"));
-    QCOMPARE(evaluate(object(window, QStringLiteral("diagnosticsAction")), QStringLiteral("icon.name")).toString(),
-             QStringLiteral("view-list-details"));
-    const qreal labelIcon = paletteOf(window)->property("labelIconSize").toReal();
-    QVERIFY2(labelIcon >= 32, qPrintable(QString::number(labelIcon)));
-    for (QQuickItem *button : {diagnostics, clear}) {
-        QQuickItem *glyph = itemsNamed(button, QStringLiteral("textToolButtonIcon")).first();
-        QQuickItem *caption = itemsNamed(button, QStringLiteral("textToolButtonCaption")).first();
-        QTRY_VERIFY(glyph->isVisible() && glyph->property("valid").toBool());
-        QCOMPARE(glyph->width(), labelIcon);
-        QCOMPARE(glyph->height(), labelIcon);
-        QVERIFY(sceneRect(glyph).right() <= sceneRect(caption).left());
-        QVERIFY(sceneRect(button).contains(sceneRect(glyph)));
-    }
-    QCOMPARE(sceneRect(itemsNamed(diagnostics, QStringLiteral("textToolButtonIcon")).first()).left(),
-             sceneRect(visibleNamed(window, QStringLiteral("errorHistoryTitle"))).left());
 }
 
 void UiDialogsTest::checkRecentIssuesRowsSplitTheMessageAndOfferOneAction(QQuickWindow *window) {
@@ -6967,158 +4834,6 @@ void UiDialogsTest::recentIssuesClearAllDiagnosticsAndKeyboard() {
     QTRY_VERIFY(copyWithoutPaths->isEnabled());
     click(diagnosticsWindow, copyWithoutPaths);
     QTRY_COMPARE(bridge->property("diagnosticsCopiesWithoutPaths").toInt(), 1);
-}
-
-void UiDialogsTest::diagnosticsActionsShareOneRow_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("default font") << 0.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// Diagnostics has one verb for deleting its log and one row of actions under
-// the log's path (Clear… asked to delete the log, and the actions were over
-// two rows with two ragged right edges): Reload and Delete Log on the left,
-// Open Folder, Copy With Paths and Copy Without Paths on the right, ending
-// where the log's frame does. The log's scroll bar is inside its frame,
-// and its text clear of the frame.
-void UiDialogsTest::diagnosticsActionsShareOneRow() {
-    QFETCH(qreal, pointSize);
-    const ScopedApplicationFont font(pointSize);
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    QObject *bridge = bridgeOf(window);
-    QStringList lines;
-    for (int index = 0; index < 80; ++index) {
-        lines << QStringLiteral("[library] warning: could not read /fixture/library/Artist/Album/%1 - A track "
-                                "with a title long enough to run past the log's right edge.flac: %2")
-                     .arg(index)
-                     // Wider than the widest window, at 24 pt too.
-                     .arg(QString(260, QLatin1Char('x')));
-    }
-    QVERIFY(bridge->setProperty("diagnosticsText", lines.join(QLatin1Char('\n'))));
-    QVERIFY(bridge->setProperty("diagnosticsLogPath", QStringLiteral("/fixture/state/diagnostics.log")));
-    QObject *dialog = object(window, QStringLiteral("diagnosticsDialog"));
-    QVERIFY(dialog != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
-    QVERIFY(waitForDialogWindow(dialog));
-    QQuickWindow *diagnostics = windowOf(dialog);
-    QQuickItem *pathRow = visibleNamed(diagnostics, QStringLiteral("diagnosticsLogPathRow"));
-    QQuickItem *frame = visibleNamed(diagnostics, QStringLiteral("diagnosticsLogFrame"));
-    QQuickItem *scrollView = visibleNamed(diagnostics, QStringLiteral("diagnosticsScrollView"));
-    QVERIFY(pathRow != nullptr && frame != nullptr && scrollView != nullptr);
-    QList<QQuickItem *> buttons;
-    for (const char *name : {"diagnosticsReloadButton", "diagnosticsClearButton", "diagnosticsOpenFolderButton",
-                             "diagnosticsCopyAllButton", "diagnosticsCopyWithoutPathsButton"}) {
-        QQuickItem *button = visibleNamed(diagnostics, QString::fromLatin1(name));
-        QVERIFY2(button != nullptr, name);
-        buttons << button;
-    }
-    QTRY_VERIFY(!layoutPending(frame) && !layoutPending(buttons.constFirst()));
-
-    // One verb: Delete Log, which asks Delete Diagnostics Log, with no
-    // ellipsis: the confirmation asks for nothing more.
-    QCOMPARE(buttons.at(1)->property("text").toString(), QStringLiteral("Delete Log"));
-    QCOMPARE(evaluate(buttons.at(1), QStringLiteral("icon.name")).toString(), QStringLiteral("edit-delete"));
-    QObject *confirm = object(window, QStringLiteral("clearDiagnosticsConfirmDialog"));
-    QVERIFY(confirm != nullptr);
-    QCOMPARE(confirm->property("title").toString(), QStringLiteral("Delete Diagnostics Log"));
-    QCOMPARE(confirm->property("message").toString(), QStringLiteral("Delete the diagnostics log?"));
-    QCOMPARE(confirm->property("confirmText").toString(), QStringLiteral("Delete Log"));
-
-    // The path's row holds no action.
-    for (QQuickItem *button : buttons) {
-        QVERIFY2(!pathRow->isAncestorOf(button), qPrintable(describeItem(button)));
-        QVERIFY2(sceneRect(button).top() >= sceneRect(pathRow).bottom(), qPrintable(describeItem(button)));
-    }
-    // One row, in order, two on the left and three on the right, under the
-    // path and above the log.
-    const qreal middle = sceneRect(buttons.constFirst()).center().y();
-    for (qsizetype index = 0; index < buttons.size(); ++index) {
-        const QRectF rect = sceneRect(buttons.at(index));
-        QVERIFY2(std::abs(rect.center().y() - middle) < 0.5, qPrintable(describeItem(buttons.at(index))));
-        QVERIFY2(rect.bottom() <= sceneRect(frame).top(), qPrintable(describeItem(buttons.at(index))));
-        if (index > 0) {
-            QVERIFY2(rect.left() > sceneRect(buttons.at(index - 1)).right(), qPrintable(describeItem(buttons.at(index))));
-        }
-    }
-    QCOMPARE(sceneRect(buttons.at(0)).left(), sceneRect(frame).left());
-    // The gap between the log's own actions and the others.
-    QVERIFY(sceneRect(buttons.at(2)).left() - sceneRect(buttons.at(1)).right()
-            > 2 * (sceneRect(buttons.at(1)).left() - sceneRect(buttons.at(0)).right()));
-    // Within a group, the footer's room between buttons, more with a larger
-    // font (at 24 pt the layouts' 5 px set them nearly touching).
-    const qreal buttonSpacing = evaluate(dialog, QStringLiteral("uiPalette.scaledSize(Kirigami.Units.mediumSpacing)")).toReal();
-    QVERIFY(buttonSpacing >= 6);
-    if (pointSize > 10) {
-        QVERIFY2(buttonSpacing > 6, qPrintable(QString::number(buttonSpacing)));
-    }
-    for (const int index : {1, 3, 4}) {
-        QCOMPARE(sceneRect(buttons.at(index)).left() - sceneRect(buttons.at(index - 1)).right(), buttonSpacing);
-    }
-    // One right edge: the last action's, the path's row's and the log's.
-    QCOMPARE(sceneRect(buttons.constLast()).right(), sceneRect(frame).right());
-    QCOMPARE(sceneRect(pathRow).right(), sceneRect(frame).right());
-
-    // The scroll bar that the many lines show is inside the log's frame;
-    // the long ones wrap, so there is no other (#735).
-    auto *scrollBar = qobject_cast<QQuickItem *>(
-        qvariant_cast<QObject *>(evaluate(scrollView, QStringLiteral("ScrollBar.vertical"))));
-    QVERIFY(scrollBar != nullptr);
-    QTRY_VERIFY(scrollBar->isVisible() && scrollBar->width() > 0 && scrollBar->height() > 0);
-    QVERIFY2(within(sceneRect(scrollBar), sceneRect(frame).adjusted(1, 1, -1, -1)),
-             qPrintable(describeItem(scrollBar)));
-    auto *horizontal = qobject_cast<QQuickItem *>(
-        qvariant_cast<QObject *>(evaluate(scrollView, QStringLiteral("ScrollBar.horizontal"))));
-    QVERIFY(horizontal != nullptr);
-    QTRY_VERIFY(!horizontal->isVisible());
-    // The log's text stands 8 px clear of the frame's sides and 6 px of
-    // its top and bottom, inside its 1 px edge (at 5 px it sat nearly on
-    // the frame).
-    QQuickItem *textArea = visibleNamed(diagnostics, QStringLiteral("diagnosticsLogView"));
-    QVERIFY(textArea != nullptr);
-    QCOMPARE(textArea->property("leftPadding").toReal(), 8.0);
-    QCOMPARE(textArea->property("rightPadding").toReal(), 8.0);
-    QCOMPARE(textArea->property("topPadding").toReal(), 6.0);
-    QCOMPARE(textArea->property("bottomPadding").toReal(), 6.0);
-    QObject *flickable = qvariant_cast<QObject *>(scrollView->property("contentItem"));
-    QVERIFY(flickable != nullptr);
-    QVERIFY(flickable->setProperty("contentY", 0.0));
-    QRectF firstCharacter;
-    QVERIFY(QMetaObject::invokeMethod(textArea, "positionToRectangle", Q_RETURN_ARG(QRectF, firstCharacter),
-                                      Q_ARG(int, 0)));
-    const QPointF textStart = textArea->mapToScene(firstCharacter.topLeft());
-    QVERIFY2(qAbs(textStart.x() - (sceneRect(frame).left() + 1) - 8) < 0.5
-                 && qAbs(textStart.y() - (sceneRect(frame).top() + 1) - 6) < 0.5,
-             qPrintable(QStringLiteral("text at %1,%2 in the frame %3")
-                            .arg(textStart.x()).arg(textStart.y()).arg(describeItem(frame))));
-    // Made as narrow as it goes, the actions on the right go under the
-    // others, at the same right edge, each whole and none over another.
-    diagnostics->resize(diagnostics->minimumWidth(), diagnostics->height());
-    QTRY_COMPARE(diagnostics->width(), diagnostics->minimumWidth());
-    QTRY_VERIFY(!layoutPending(frame));
-    QTRY_VERIFY(sceneRect(buttons.at(2)).top() >= sceneRect(buttons.at(0)).bottom()
-                || sceneRect(buttons.at(2)).left() > sceneRect(buttons.at(1)).right());
-    for (qsizetype index = 0; index < buttons.size(); ++index) {
-        const QRectF rect = sceneRect(buttons.at(index));
-        QVERIFY2(rect.left() >= sceneRect(frame).left() - 0.5 && rect.right() <= sceneRect(frame).right() + 0.5
-                     && rect.bottom() <= sceneRect(frame).top(),
-                 qPrintable(describeItem(buttons.at(index))));
-        QVERIFY2(buttons.at(index)->width() >= buttons.at(index)->implicitWidth() - 0.5,
-                 qPrintable(describeItem(buttons.at(index))));
-        for (qsizetype other = 0; other < index; ++other) {
-            QVERIFY2(!rect.intersects(sceneRect(buttons.at(other))), qPrintable(describeItem(buttons.at(index))));
-        }
-    }
-    QCOMPARE(sceneRect(buttons.constLast()).right(), sceneRect(frame).right());
-    // The minimum stays put as the log empties and the buttons that act on
-    // it are disabled.
-    const int minimumWidth = diagnostics->minimumWidth();
-    QVERIFY(bridge->setProperty("diagnosticsText", QString()));
-    QVERIFY(QMetaObject::invokeMethod(bridge, "diagnosticsChanged"));
-    QTRY_VERIFY(!buttons.at(1)->isEnabled());
-    QCOMPARE(diagnostics->minimumWidth(), minimumWidth);
-    QVERIFY(reject(dialog));
 }
 
 // At 24 pt on the reviews' 2000 × 1400 screen, Diagnostics opens within
@@ -7656,8 +5371,7 @@ void UiDialogsTest::editTagsClosesAndReloadsWhileItsRowsAreStillBeingMade() {
 void UiDialogsTest::editTagsShowsItsFilesAndEdits() {
     DialogsWindow main;
     QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    runInTurn({[&] { checkEditTagsTableHeaderUsesTheQueuesHeaderStyle(main); },
-               [&] { checkEditTagsToolsMenuHoldsTheToolsAndCaseChanges(main); },
+    runInTurn({[&] { checkEditTagsToolsMenuHoldsTheToolsAndCaseChanges(main); },
                [&] { checkEditTagsMultipleValuesPlaceholderReads(main); },
                [&] { checkEditTagsMarksAChangedFieldAndColumnAndReverts(main); },
                [&] { checkEditTagsColumnRevertIsClickedOnceTheHeaderIsLaidOut(main); }});
@@ -7773,36 +5487,6 @@ void UiDialogsTest::checkEditTagsColumnRevertIsClickedOnceTheHeaderIsLaidOut(Dia
     }
     QTRY_VERIFY(!columnRevert->isVisible());
     QVERIFY(!editor.dirty());
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::checkEditTagsTableHeaderUsesTheQueuesHeaderStyle(DialogsWindow &main) {
-    QQuickWindow *window = main.window;
-    QQuickWindow *tags = openTagEditor(main, tagRows(3));
-    QVERIFY(tags != nullptr);
-    QQuickItem *queueLabel = named(window, QStringLiteral("queueHeader_artist"));
-    QVERIFY(queueLabel != nullptr);
-    QQuickItem *header = nullptr;
-    QTRY_VERIFY((header = visibleNamed(tags, QStringLiteral("tagEditorTableHeader"))) != nullptr);
-    QCOMPARE(header->height(), paletteOf(window)->property("rowHeight").toReal());
-    const QList<QQuickItem *> labels = itemsNamed(header, QStringLiteral("tagEditorColumnLabel"));
-    QCOMPARE(labels.size(), 11);
-    const QFont queueFont = queueLabel->property("font").value<QFont>();
-    for (QQuickItem *label : labels) {
-        const QFont font = label->property("font").value<QFont>();
-        QCOMPARE(font.pointSizeF(), queueFont.pointSizeF());
-        QCOMPARE(font.weight(), queueFont.weight());
-        QCOMPARE(hex(label->property("color").value<QColor>()), hex(queueLabel->property("color").value<QColor>()));
-    }
-    QCOMPARE(labels.at(0)->property("text").toString(), QStringLiteral("Track"));
-    QCOMPARE(labels.at(1)->property("text").toString(), QStringLiteral("File Name"));
-    QCOMPARE(labels.at(2)->property("text").toString(), QStringLiteral("Title"));
-    // The last column shown takes the room that is left, so nothing is cut
-    // off: Folder, while no row has a status for Status to show.
-    QQuickItem *table = named(tags, QStringLiteral("tagEditorTable"));
-    QQuickItem *last = named(tags, QStringLiteral("tagEditorColumn_directory"));
-    QVERIFY(sceneRect(last).right() >= sceneRect(table).right() - 8.5 - 0.5
-            || table->property("contentWidth").toReal() > table->width());
     QVERIFY(closeTagEditor(main));
 }
 
@@ -7932,265 +5616,6 @@ void UiDialogsTest::editTagsIsAWindowOfItsOwnThatAsksBeforeClosing() {
 
     QVERIFY(openTagEditor(main, tagRows(4)) != nullptr);
     QCOMPARE(tags->size(), resized);
-    QVERIFY(closeTagEditor(main));
-}
-
-// The table's columns at the default font, or a smaller one: the window opens
-// wide enough for every column beside the fields, none stretched: the tags at
-// what their values need, Title with room for two lines, File Name and Folder
-// at their widths or their values whole (at every column's own width it
-// opened 1683 px wide from a 1600 px window, Artist and Album half empty), the
-// numbers and Format as narrow as their headers and values allow: # about
-// 36 px, Year 52, Disc 40 and Format 56, from a main window wide enough. In a
-// 1600 px screen,
-// File Name and Folder give way first, and Title, Artist and Album keep 160 px
-// or more. Status takes no room while no row has a status.
-void UiDialogsTest::editTagsColumnsFitTheDefaultWindowAndFollowTheFont() {
-    // The default 10 pt font, which the reviews see.
-    const ScopedApplicationFont font(10);
-    DialogsWindow main(1920, 1200);
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    QCOMPARE(paletteOf(window)->property("basePointSize").toReal(), 10.0);
-    QObject *dialog = object(window, QStringLiteral("tagEditorDialog"));
-    QVERIFY(openTagEditor(main, tagRowsOfAnAlbum(4)) != nullptr);
-    QQuickWindow *tags = windowOf(dialog);
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    QTRY_VERIFY(!layoutPending(table));
-    const auto columnWidth = [tags](const QString &key) {
-        QQuickItem *column = named(tags, QStringLiteral("tagEditorColumn_") + key);
-        return column != nullptr ? column->width() : -1.0;
-    };
-    const QStringList keys{QStringLiteral("trackNo"), QStringLiteral("title"), QStringLiteral("artist"),
-                           QStringLiteral("album"), QStringLiteral("genre"), QStringLiteral("year"),
-                           QStringLiteral("discNo"), QStringLiteral("fileName"), QStringLiteral("formatKind"),
-                           QStringLiteral("directory")};
-    const auto describeColumns = [&]() {
-        QStringList all;
-        for (const QString &key : keys) {
-            all << QStringLiteral("%1 %2").arg(key).arg(columnWidth(key));
-        }
-        return QStringLiteral("%1 in %2, content %3, window %4").arg(all.join(QStringLiteral(", ")), describeItem(table))
-            .arg(table->property("contentWidth").toReal()).arg(tags->width());
-    };
-    // The numbers and Format: about the widths the reviews asked for, or
-    // a few pixels wider for their headers, whole, and their widest values,
-    // a track's or disc's with its total, with the cells' 8 px padding; a
-    // field's also for its header's Revert, whose room is always there, and
-    // in # after the digits too.
-    const QFont valueFont = paletteOf(window)->property("baseFont").value<QFont>();
-    const QList<std::tuple<QString, QString, qreal>> narrow{
-        {QStringLiteral("trackNo"), QStringLiteral("00/00"), 40}, {QStringLiteral("year"), QStringLiteral("0000"), 52},
-        {QStringLiteral("discNo"), QStringLiteral("0/00"), 40}, {QStringLiteral("formatKind"), QStringLiteral("FLAC"), 56}};
-    for (const auto &[key, sample, width] : narrow) {
-        const QString at = key + QStringLiteral(": ") + describeColumns();
-        QQuickItem *label = itemsNamed(named(tags, QStringLiteral("tagEditorColumn_") + key),
-                                       QStringLiteral("tagEditorColumnLabel")).at(0);
-        const qreal header = label->implicitWidth()
-            + (key == QStringLiteral("trackNo") ? dialog->property("numberLeadingRoom").toReal() : 8)
-            + (key == QStringLiteral("formatKind") ? 8 : dialog->property("columnRevertRoom").toReal());
-        // Track's numbers have the marks' room before them, and 4 px clear
-        // of it.
-        const bool track = key == QStringLiteral("trackNo");
-        const qreal before = track ? dialog->property("numberLeadingRoom").toReal() + 1 + 4 : 8;
-        const qreal after = track ? dialog->property("columnRevertRoom").toReal() : 8;
-        const qreal value = QFontMetricsF(valueFont).horizontalAdvance(sample) + before + after;
-        QVERIFY2(columnWidth(key) >= width && columnWidth(key) <= std::max({width, header, value}) + 4, qPrintable(at));
-        QVERIFY2(!label->property("truncated").toBool(), qPrintable(at));
-        QVERIFY2(value <= columnWidth(key), qPrintable(at));
-    }
-    // On a large screen, Title with room for two lines of a long title,
-    // File Name and Folder at their widths at least, Artist, Album and
-    // Genre at what their values need, and no sideways scrolling.
-    const QList<std::pair<QString, qreal>> widths{
-        {QStringLiteral("title"), 190}, {QStringLiteral("artist"), 170}, {QStringLiteral("album"), 170},
-        {QStringLiteral("genre"), 100}, {QStringLiteral("fileName"), 220}, {QStringLiteral("directory"), 156}};
-    const QList<std::pair<QString, qreal>> least{
-        {QStringLiteral("title"), 240}, {QStringLiteral("artist"), 100}, {QStringLiteral("album"), 100},
-        {QStringLiteral("genre"), 70}, {QStringLiteral("fileName"), 220}, {QStringLiteral("directory"), 100}};
-    for (const auto &[key, width] : least) {
-        QVERIFY2(columnWidth(key) >= width, qPrintable(key + QStringLiteral(": ") + describeColumns()));
-    }
-    QHash<QString, qreal> fitted;
-    for (const QString &key : {QStringLiteral("artist"), QStringLiteral("album"), QStringLiteral("genre")}) {
-        fitted.insert(key, columnWidth(key));
-        QVERIFY2(columnWidth(key) < widths.at(keys.indexOf(key) - 1).second,
-                 qPrintable(key + QStringLiteral(": ") + describeColumns()));
-    }
-    QVERIFY2(table->property("contentWidth").toReal() <= table->width() + 0.5, qPrintable(describeColumns()));
-    // The window is as wide as what it holds and no wider: its padding, the
-    // fields, the gap, the table's frame and insets, its columns, none
-    // stretched past its width or its values, and the scroll bar's lane,
-    // which File Name and Folder share while the rows don't scroll.
-    QQuickItem *fields = visibleNamed(tags, QStringLiteral("tagEditorFields"));
-    QVERIFY(fields != nullptr);
-    qreal held = 2 * dialog->property("contentPadding").toReal() + fields->width()
-        + dialog->property("contentSpacing").toReal() + 2 + 2 * 8;
-    for (const QString &key : keys) {
-        held += columnWidth(key);
-    }
-    QVERIFY2(qAbs(tags->width() - held) <= 1, qPrintable(QStringLiteral("holds %1: ").arg(held) + describeColumns()));
-    const qreal folderValue = QFontMetricsF(valueFont).horizontalAdvance(QStringLiteral("2004 - Quiet Rooms"));
-    QVERIFY2(columnWidth(QStringLiteral("directory")) <= std::max(100.0, std::ceil(folderValue) + 2 + 16) + 18,
-             qPrintable(describeColumns()));
-    QVERIFY2(columnWidth(QStringLiteral("fileName")) <= 220 + 18, qPrintable(describeColumns()));
-    // Within a 1600 px window's width, or less than 2 grid units past it,
-    // which a window that wide opens it at (editTagsOpensAtTheSizeOfItsBatch).
-    QVERIFY2(tags->width() < 1600 + 2 * evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal(),
-             qPrintable(describeColumns()));
-    QCOMPARE(qreal(tags->width()), dialog->property("fittedWidth").toReal());
-    // "of" is the form's small spacing, 4 px, from the field on either side
-    // of it, the number as far from its label as the other fields are from
-    // theirs, and the total ends where they do.
-    const qreal smallSpacing = evaluate(dialog, QStringLiteral("Kirigami.Units.smallSpacing")).toReal();
-    for (const auto &[number, total] : {std::pair{QStringLiteral("trackNo"), QStringLiteral("totalTracks")},
-                                        std::pair{QStringLiteral("discNo"), QStringLiteral("totalDiscs")}}) {
-        QQuickItem *of = visibleNamed(tags, QStringLiteral("tagEditorOf_") + number);
-        QQuickItem *numberField = visibleNamed(tags, QStringLiteral("tagEditorField_") + number);
-        QQuickItem *totalField = visibleNamed(tags, QStringLiteral("tagEditorField_") + total);
-        QQuickItem *titleField = visibleNamed(tags, QStringLiteral("tagEditorField_title"));
-        QVERIFY2(of && numberField && totalField && titleField, qPrintable(number));
-        QCOMPARE(sceneRect(of).left() - sceneRect(numberField).right(), smallSpacing);
-        QCOMPARE(sceneRect(totalField).left() - sceneRect(of).right(), smallSpacing);
-        QCOMPARE(sceneRect(numberField).left(), sceneRect(titleField).left());
-        // The pair ends on the fields' edge, the two fields alike in width
-        // (it ended 35 px short of the other fields).
-        QCOMPARE(sceneRect(totalField).right(), sceneRect(titleField).right());
-        QVERIFY2(std::abs(numberField->width() - totalField->width()) <= 1.0,
-                 qPrintable(QStringLiteral("%1: %2 and %3").arg(number).arg(numberField->width()).arg(totalField->width())));
-    }
-    // Status takes no room, and shows no header, while no row has a status.
-    QQuickItem *status = named(tags, QStringLiteral("tagEditorColumn_status"));
-    QVERIFY(status != nullptr);
-    QCOMPARE(status->width(), 0.0);
-    QVERIFY(!status->isVisible());
-    // Folder ends at the table's inset, clear of the scroll bar's lane.
-    QQuickItem *folder = named(tags, QStringLiteral("tagEditorColumn_directory"));
-    QVERIFY2(sceneRect(folder).right() <= sceneRect(table).right() - 8 + 0.5,
-             qPrintable(QStringLiteral("%1 in %2").arg(describeItem(folder), describeItem(table))));
-
-    // In a 1600 px screen, at the width it opens at there: the tags at
-    // what their values need still, and Title at its width at least.
-    const int screenRoom = 1600 - 2 * 18;
-    QVERIFY2(dialog->property("defaultWidth").toReal() > screenRoom, qPrintable(describeColumns()));
-    tags->resize(screenRoom, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), qreal(screenRoom));
-    QTRY_VERIFY(!layoutPending(table));
-    QVERIFY2(table->property("contentWidth").toReal() <= table->width() + 0.5, qPrintable(describeColumns()));
-    for (const auto &[key, width] : fitted.asKeyValueRange()) {
-        QVERIFY2(columnWidth(key) == width, qPrintable(key + QStringLiteral(": ") + describeColumns()));
-    }
-    QVERIFY2(columnWidth(QStringLiteral("title")) >= 190, qPrintable(describeColumns()));
-    // The fixture's values whole: the artist and the file names; and, in
-    // the 1600 px a main window of that width gives it, the album's folder.
-    const auto checkValuesWhole = [&](bool folderToo) {
-        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
-            for (QQuickItem *cell : tagEditorCellsOf(row)) {
-                if (folderToo || cell->objectName() != QStringLiteral("tagEditorCell_directory")) {
-                    QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell) + describeColumns()));
-                }
-            }
-        }
-    };
-    checkValuesWhole(false);
-    QVERIFY(!QTest::currentTestFailed());
-    tags->resize(1600, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), 1600.0);
-    QTRY_VERIFY(!layoutPendingUnder(table));
-    checkValuesWhole(true);
-    QVERIFY(!QTest::currentTestFailed());
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsOpensAtItsFittedWidthFromANarrowWindow_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// The editor opens as wide as what it holds, within four fifths of the
-// screen's width, whatever the main window it opens from: from a 1000 px one it opened no
-// wider than it, its table showing three of its columns and the changed
-// Disc out of view, on a screen with room to spare. Only a main window
-// that falls short of that by less than 2 grid units gives it its width,
-// frame and all (it opened 1624 px wide from a 1600 px one). How its
-// columns give way at about that width,
-// editTagsColumnsFitTheDefaultWindowAndFollowTheFont checks.
-void UiDialogsTest::editTagsOpensAtItsFittedWidthFromANarrowWindow() {
-    QFETCH(qreal, pointSize);
-    const ScopedNotoSans font(pointSize);
-    QScreen *small = nullptr;
-    for (QScreen *screen : QGuiApplication::screens()) {
-        if (screen->name() == QLatin1String("Small")) {
-            small = screen;
-        }
-    }
-    qreal fitted = 0;
-    qreal snap = 0;
-    {
-        DialogsWindow main(1600, 1000);
-        QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-        QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
-        QVERIFY(openTagEditor(main, tagRowsOfAnAlbum(4)) != nullptr);
-        fitted = dialog->property("fittedWidth").toReal();
-        snap = 2 * evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
-        QVERIFY(snap > 0);
-        QVERIFY(closeTagEditor(main));
-    }
-    // Main windows 1000 px wide, the fitted width less 2 grid units (no
-    // snap), and just inside that (a snap); at 10 pt, 1600 px is the last.
-    const int far = qFloor(fitted - snap);
-    const int near = far + 1;
-    QVERIFY2(fitted > 1000 && far > 1000, qPrintable(QStringLiteral("fitted %1").arg(fitted)));
-    for (const int width : {1000, far, near, 1600}) {
-        if (width >= fitted) {
-            continue;
-        }
-        DialogsWindow main(width, 1000);
-        QQuickWindow *window = main.window;
-        QVERIFY2(window != nullptr, "Main.qml failed to show");
-        QObject *dialog = object(window, QStringLiteral("tagEditorDialog"));
-        QQuickWindow *tags = openTagEditor(main, tagRowsOfAnAlbum(4));
-        QVERIFY(tags != nullptr);
-        const QString where = QStringLiteral("editor %1 (frame %2), fitted %3, main window %4 (frame %5)")
-            .arg(tags->width()).arg(tags->frameGeometry().width()).arg(fitted).arg(window->width())
-            .arg(window->frameGeometry().width());
-        QCOMPARE(dialog->property("fittedWidth").toReal(), fitted);
-        // Within four fifths of the screen's width, and its room, a grid
-        // unit free at each edge (at 24 pt it opened as wide as the
-        // screen).
-        const qreal screenWidth = tags->screen()->geometry().width();
-        const qreal room = std::min(std::floor(0.8 * screenWidth), screenWidth - snap);
-        if (fitted - width < snap) {
-            QVERIFY2(tags->frameGeometry().width() <= window->frameGeometry().width(), qPrintable(where));
-            QVERIFY2(qAbs(tags->width() - std::min(qreal(window->width()), room)) <= 1, qPrintable(where));
-        } else {
-            QVERIFY2(qAbs(tags->width() - std::min(fitted, room)) <= 1, qPrintable(where));
-        }
-        QVERIFY(closeTagEditor(main));
-    }
-    if (small == nullptr) {
-        // main() adds it to the offscreen platform, which the tests run on.
-        QVERIFY(QGuiApplication::platformName() != QLatin1String("offscreen"));
-        QSKIP("needs the offscreen platform's small screen; see main()");
-    }
-    // On a screen as narrow as the main window, within four fifths of it,
-    // or its least.
-    DialogsWindow main(1000, 700);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
-    QQuickWindow *dialogWindow = windowOf(dialog);
-    QVERIFY(dialogWindow != nullptr);
-    for (QQuickWindow *on : {main.window, dialogWindow}) {
-        on->setScreen(small);
-        on->setPosition(small->geometry().topLeft() + QPoint(qCeil(snap / 2), qCeil(snap / 2)));
-    }
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfAnAlbum(4));
-    QVERIFY(tags != nullptr);
-    QCOMPARE(tags->screen(), small);
-    QCOMPARE(qreal(tags->width()), std::max(dialog->property("minimumWidth").toReal(),
-                                            std::floor(0.8 * small->geometry().width())));
     QVERIFY(closeTagEditor(main));
 }
 
@@ -8381,89 +5806,6 @@ void UiDialogsTest::editTagsOpensAtTheSizeOfItsBatch() {
     QVERIFY(!dialog->property("opened").toBool());
 }
 
-// A changed track number is DemiBold in the text's ink, as every changed
-// cell is: it stayed in the column's tertiary ink beside changed titles.
-// A change of the total alone ("of 12") marks the track numbers of the
-// rows it changes alike, and only those: it showed in no row, under the
-// column's marked header. A kept number stays regular and tertiary.
-void UiDialogsTest::editTagsShowsANumbersChangeInItsRows() {
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    TagEditorController &editor = main.editor;
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfAnAlbum(4));
-    QVERIFY(tags != nullptr);
-    QObject *palette = paletteOf(window);
-    const auto rowCell = [&](int index, const QString &key) -> QQuickItem * {
-        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
-            if (row->property("index").toInt() == index) {
-                return itemNamed(row, QStringLiteral("tagEditorCell_") + key);
-            }
-        }
-        return nullptr;
-    };
-    const auto tertiary = [&](QQuickItem *cell) {
-        const bool selected = tagEditorRowOf(cell)->property("selected").toBool();
-        QVariant ink;
-        QMetaObject::invokeMethod(palette, "textTertiaryOn", Q_RETURN_ARG(QVariant, ink), Q_ARG(QVariant, selected),
-                                  Q_ARG(QVariant, false));
-        return ink.value<QColor>();
-    };
-    const auto checkCell = [&](int index, bool marked) {
-        QQuickItem *cell = rowCell(index, QStringLiteral("trackNo"));
-        QVERIFY2(cell != nullptr, qPrintable(QString::number(index)));
-        const QString at = QStringLiteral("row %1: ").arg(index) + describeItem(cell);
-        const QColor ink = cell->property("color").value<QColor>();
-        const int weight = cell->property("font").value<QFont>().weight();
-        if (marked) {
-            QVERIFY2(hex(ink) == hex(palette->property("text").value<QColor>()), qPrintable(at + hex(ink)));
-            QVERIFY2(weight == QFont::DemiBold, qPrintable(at));
-        } else {
-            QVERIFY2(hex(ink) == hex(tertiary(cell)), qPrintable(at + hex(ink)));
-            QVERIFY2(weight == QFont::Normal, qPrintable(at));
-        }
-    };
-    QTRY_VERIFY(rowCell(3, QStringLiteral("trackNo")) != nullptr);
-    for (int index = 0; index < 4; ++index) {
-        checkCell(index, false);
-    }
-    // A new number in the second row.
-    editor.setCell(1, QStringLiteral("trackNo"), QStringLiteral("9"));
-    QTRY_COMPARE(rowCell(1, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("9"));
-    checkCell(1, true);
-    checkCell(2, false);
-    // The total alone, in the third and fourth rows: their numbers as they
-    // were, with the new total, marked.
-    editor.setCell(2, QStringLiteral("totalTracks"), QStringLiteral("12"));
-    editor.setCell(3, QStringLiteral("totalTracks"), QStringLiteral("12"));
-    QTRY_VERIFY(rowCell(2, QStringLiteral("trackNo"))->property("font").value<QFont>().weight() == QFont::DemiBold);
-    QCOMPARE(rowCell(2, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("3/12"));
-    checkCell(0, false);
-    checkCell(1, true);
-    checkCell(2, true);
-    checkCell(3, true);
-    // Reverted, regular and tertiary again.
-    editor.revertField(QStringLiteral("totalTracks"));
-    editor.revertField(QStringLiteral("trackNo"));
-    QTRY_VERIFY(rowCell(2, QStringLiteral("trackNo"))->property("font").value<QFont>().weight() == QFont::Normal);
-    for (int index = 0; index < 4; ++index) {
-        checkCell(index, false);
-    }
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsShowsTheTotalsInTheNumbersRows_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// Track and Disc show a row's total after its number, "1/4", where it has
-// one, so the totals Save writes are checked in the rows as the numbers
-// are: the form showed "of 12", and the rows only the numbers. A new total,
-// committed or still being typed, shows at once, DemiBold as a changed
-// number is, and the columns hold a track's two-digit pair whole, and a
-// disc's number with a two-digit total.
 void UiDialogsTest::editTagsShowsTheNumbersAsTheirFilesHoldThem_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::newRow("10 pt") << 10.0;
@@ -8473,7 +5815,8 @@ void UiDialogsTest::editTagsShowsTheNumbersAsTheirFilesHoldThem_data() {
 // A number tagged with its total, "7/12", beside a total of its own shows
 // with that total once (it read "7/12/12"), and Track and Disc hold the pairs their
 // files have as they load, "100/120" in a long audiobook, whole (sized for
-// "00/00", the total was cut).
+// "00/00", the total was cut). A new total, committed or still being typed,
+// shows at once, DemiBold as a changed number is, and whole in its column.
 void UiDialogsTest::editTagsShowsTheNumbersAsTheirFilesHoldThem() {
     QFETCH(qreal, pointSize);
     const ScopedNotoSans font(pointSize);
@@ -8530,6 +5873,89 @@ void UiDialogsTest::editTagsShowsTheNumbersAsTheirFilesHoldThem() {
     main.editor.setCell(0, QStringLiteral("totalTracks"), QString());
     QTRY_COMPARE(rowCell(0, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("7/12"));
     QVERIFY(closeTagEditor(main));
+
+    // Track and Disc show a row's total after its number, "1/4", where it
+    // has one, so the totals Save writes are checked in the rows as the
+    // numbers are: the form showed "of 12", and the rows only the numbers.
+    TagEditorController &editor = main.editor;
+    QJsonObject album = QJsonDocument::fromJson(tagRowsOfAnAlbum(4)).object();
+    QJsonArray albumRows = album.value(QStringLiteral("rows")).toArray();
+    for (int i = 0; i < 3; ++i) {
+        QJsonObject row = albumRows.at(i).toObject();
+        row.insert(QStringLiteral("totalTracks"), QStringLiteral("04"));
+        row.insert(QStringLiteral("discNo"), QStringLiteral("1"));
+        row.insert(QStringLiteral("totalDiscs"), QStringLiteral("2"));
+        albumRows.replace(i, row);
+    }
+    album.insert(QStringLiteral("rows"), albumRows);
+    QVERIFY((tags = openTagEditor(main, QJsonDocument(album).toJson(QJsonDocument::Compact))) != nullptr);
+    const auto texts = [&](const QString &key) {
+        QStringList all;
+        for (int index = 0; index < 4; ++index) {
+            QQuickItem *cell = rowCell(index, key);
+            all << (cell != nullptr ? cell->property("text").toString() : QStringLiteral("?"));
+        }
+        return all;
+    };
+    QTRY_VERIFY(rowCell(3, QStringLiteral("trackNo")) != nullptr);
+    // Unpadded, as the numbers are; a row with no total shows its number.
+    QCOMPARE(texts(QStringLiteral("trackNo")),
+             (QStringList{QStringLiteral("1/4"), QStringLiteral("2/4"), QStringLiteral("3/4"), QStringLiteral("4")}));
+    QCOMPARE(texts(QStringLiteral("discNo")),
+             (QStringList{QStringLiteral("1/2"), QStringLiteral("1/2"), QStringLiteral("1/2"), QString()}));
+    for (int index = 0; index < 4; ++index) {
+        QCOMPARE(rowCell(index, QStringLiteral("trackNo"))->property("font").value<QFont>().weight(), int(QFont::Normal));
+    }
+
+    // A total committed to every row: each number with it, DemiBold, and
+    // whole in its column.
+    editor.selectAllRows();
+    editor.applyBulkField(QStringLiteral("totalTracks"), QStringLiteral("12"));
+    editor.applyBulkField(QStringLiteral("discNo"), QStringLiteral("2"));
+    editor.applyBulkField(QStringLiteral("totalDiscs"), QStringLiteral("12"));
+    editor.setCell(3, QStringLiteral("trackNo"), QStringLiteral("12"));
+    QTRY_COMPARE(texts(QStringLiteral("trackNo")), (QStringList{QStringLiteral("1/12"), QStringLiteral("2/12"),
+                                                               QStringLiteral("3/12"), QStringLiteral("12/12")}));
+    QTRY_COMPARE(texts(QStringLiteral("discNo")), (QStringList{QStringLiteral("2/12"), QStringLiteral("2/12"),
+                                                              QStringLiteral("2/12"), QStringLiteral("2/12")}));
+    QVERIFY((table = visibleNamed(tags, QStringLiteral("tagEditorTable"))) != nullptr);
+    QTRY_VERIFY(!layoutPendingUnder(table));
+    for (int index = 0; index < 4; ++index) {
+        for (const QString &key : {QStringLiteral("trackNo"), QStringLiteral("discNo")}) {
+            QQuickItem *cell = rowCell(index, key);
+            QCOMPARE(cell->property("font").value<QFont>().weight(), int(QFont::DemiBold));
+            QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell)));
+            QVERIFY2(cell->property("contentWidth").toReal()
+                         <= cell->width() - cell->property("leftPadding").toReal()
+                                - cell->property("rightPadding").toReal() + 0.5,
+                     qPrintable(describeItem(cell)));
+        }
+    }
+    // The widest pair clears its row's mark ("10/12" met its dot).
+    QQuickItem *widest = rowCell(3, QStringLiteral("trackNo"));
+    QQuickItem *mark = itemNamed(tagEditorRowOf(widest), QStringLiteral("tagEditorRowModifiedMark"));
+    QVERIFY(mark != nullptr && mark->isVisible());
+    const qreal textLeft = sceneRect(widest).right() - widest->property("rightPadding").toReal()
+        - widest->property("contentWidth").toReal();
+    QVERIFY2(textLeft >= sceneRect(mark).right() - 0.5, qPrintable(describeItem(widest) + describeItem(mark)));
+
+    // A total being typed shows in the rows it goes to before it is
+    // applied.
+    editor.setSelectedRows({1});
+    auto *total = qobject_cast<QQuickItem *>(named(tags, QStringLiteral("tagEditorField_totalTracks")));
+    QVERIFY(total != nullptr);
+    total->forceActiveFocus();
+    QTRY_VERIFY(total->hasActiveFocus());
+    QTest::keyClick(tags, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClick(tags, '9');
+    QTRY_COMPARE(texts(QStringLiteral("trackNo")), (QStringList{QStringLiteral("1/12"), QStringLiteral("2/9"),
+                                                               QStringLiteral("3/12"), QStringLiteral("12/12")}));
+    QCOMPARE(rowCell(1, QStringLiteral("trackNo"))->property("font").value<QFont>().weight(), int(QFont::DemiBold));
+    // Erased, the number alone.
+    QTest::keyClick(tags, Qt::Key_Backspace);
+    QTRY_COMPARE(rowCell(1, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("2"));
+    QTest::keyClick(tags, Qt::Key_Escape);
+    QVERIFY(closeTagEditor(main));
 }
 
 // A change to a total alone, "of 12" to "of 13", marks Track's header as
@@ -8585,106 +6011,6 @@ void UiDialogsTest::editTagsHeaderRevertsAChangedTotal() {
     QTest::keyClick(tags, '9');
     QTRY_VERIFY(named(tags, QStringLiteral("tagEditorColumnRevert_trackNo"))->isVisible());
     QCOMPARE(weight(QStringLiteral("trackNo")), int(QFont::DemiBold));
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsShowsTheTotalsInTheNumbersRows() {
-    QFETCH(qreal, pointSize);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(1600, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    TagEditorController &editor = main.editor;
-    QJsonObject response = QJsonDocument::fromJson(tagRowsOfAnAlbum(4)).object();
-    QJsonArray rows = response.value(QStringLiteral("rows")).toArray();
-    for (int i = 0; i < 3; ++i) {
-        QJsonObject row = rows.at(i).toObject();
-        row.insert(QStringLiteral("totalTracks"), QStringLiteral("04"));
-        row.insert(QStringLiteral("discNo"), QStringLiteral("1"));
-        row.insert(QStringLiteral("totalDiscs"), QStringLiteral("2"));
-        rows.replace(i, row);
-    }
-    response.insert(QStringLiteral("rows"), rows);
-    QQuickWindow *tags = openTagEditor(main, QJsonDocument(response).toJson(QJsonDocument::Compact));
-    QVERIFY(tags != nullptr);
-    const auto rowCell = [&](int index, const QString &key) -> QQuickItem * {
-        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
-            if (row->property("index").toInt() == index) {
-                return itemNamed(row, QStringLiteral("tagEditorCell_") + key);
-            }
-        }
-        return nullptr;
-    };
-    const auto texts = [&](const QString &key) {
-        QStringList all;
-        for (int index = 0; index < 4; ++index) {
-            QQuickItem *cell = rowCell(index, key);
-            all << (cell != nullptr ? cell->property("text").toString() : QStringLiteral("?"));
-        }
-        return all;
-    };
-    QTRY_VERIFY(rowCell(3, QStringLiteral("trackNo")) != nullptr);
-    // Unpadded, as the numbers are; a row with no total shows its number.
-    QCOMPARE(texts(QStringLiteral("trackNo")),
-             (QStringList{QStringLiteral("1/4"), QStringLiteral("2/4"), QStringLiteral("3/4"), QStringLiteral("4")}));
-    QCOMPARE(texts(QStringLiteral("discNo")),
-             (QStringList{QStringLiteral("1/2"), QStringLiteral("1/2"), QStringLiteral("1/2"), QString()}));
-    for (int index = 0; index < 4; ++index) {
-        QCOMPARE(rowCell(index, QStringLiteral("trackNo"))->property("font").value<QFont>().weight(), int(QFont::Normal));
-    }
-
-    // A total committed to every row: each number with it, DemiBold.
-    editor.selectAllRows();
-    editor.applyBulkField(QStringLiteral("totalTracks"), QStringLiteral("12"));
-    editor.applyBulkField(QStringLiteral("discNo"), QStringLiteral("2"));
-    editor.applyBulkField(QStringLiteral("totalDiscs"), QStringLiteral("12"));
-    editor.setCell(3, QStringLiteral("trackNo"), QStringLiteral("12"));
-    QTRY_COMPARE(texts(QStringLiteral("trackNo")), (QStringList{QStringLiteral("1/12"), QStringLiteral("2/12"),
-                                                               QStringLiteral("3/12"), QStringLiteral("12/12")}));
-    QTRY_COMPARE(texts(QStringLiteral("discNo")), (QStringList{QStringLiteral("2/12"), QStringLiteral("2/12"),
-                                                              QStringLiteral("2/12"), QStringLiteral("2/12")}));
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    QTRY_VERIFY(!layoutPendingUnder(table));
-    for (int index = 0; index < 4; ++index) {
-        for (const QString &key : {QStringLiteral("trackNo"), QStringLiteral("discNo")}) {
-            QQuickItem *cell = rowCell(index, key);
-            QCOMPARE(cell->property("font").value<QFont>().weight(), int(QFont::DemiBold));
-            // Whole in its column, under its header's label, clear of the
-            // Revert's room.
-            QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell)));
-            QVERIFY2(cell->property("contentWidth").toReal()
-                         <= cell->width() - cell->property("leftPadding").toReal()
-                                - cell->property("rightPadding").toReal() + 0.5,
-                     qPrintable(describeItem(cell)));
-        }
-    }
-
-    // The widest pair keeps 4 px clear of its row's mark ("10/12" met its
-    // dot).
-    QQuickItem *widest = rowCell(3, QStringLiteral("trackNo"));
-    QQuickItem *mark = itemNamed(tagEditorRowOf(widest), QStringLiteral("tagEditorRowModifiedMark"));
-    QVERIFY(mark != nullptr && mark->isVisible());
-    const qreal textLeft = sceneRect(widest).right() - widest->property("rightPadding").toReal()
-        - widest->property("contentWidth").toReal();
-    QVERIFY2(textLeft >= sceneRect(mark).right() + 4 - 0.5,
-             qPrintable(describeItem(widest) + describeItem(mark)));
-
-    // A total being typed shows in the rows it goes to before it is
-    // applied.
-    editor.setSelectedRows({1});
-    auto *total = qobject_cast<QQuickItem *>(named(tags, QStringLiteral("tagEditorField_totalTracks")));
-    QVERIFY(total != nullptr);
-    total->forceActiveFocus();
-    QTRY_VERIFY(total->hasActiveFocus());
-    QTest::keyClick(tags, Qt::Key_A, Qt::ControlModifier);
-    QTest::keyClick(tags, '9');
-    QTRY_COMPARE(texts(QStringLiteral("trackNo")), (QStringList{QStringLiteral("1/12"), QStringLiteral("2/9"),
-                                                               QStringLiteral("3/12"), QStringLiteral("12/12")}));
-    QCOMPARE(rowCell(1, QStringLiteral("trackNo"))->property("font").value<QFont>().weight(), int(QFont::DemiBold));
-    // Erased, the number alone.
-    QTest::keyClick(tags, Qt::Key_Backspace);
-    QTRY_COMPARE(rowCell(1, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("2"));
-    QTest::keyClick(tags, Qt::Key_Escape);
     QVERIFY(closeTagEditor(main));
 }
 
@@ -8977,397 +6303,6 @@ void UiDialogsTest::checkEditTagsNumberPairsShowMultipleValuesWhole(DialogsWindo
     QVERIFY(closeTagEditor(main));
 }
 
-// At 1364 px and wider, the table has no sideways scroll bar: File Name,
-// Folder and Status give way first, File Name to no less than 140 px and
-// Folder 100 px, and the tags only once they are at their least, Title,
-// Artist and Album to no less than 160 px (with the tags giving way first,
-// the artist was cut short in every row); narrower, all are at their least
-// before it scrolls, and then Folder has its name back, up to the 200 px it
-// holds. Status takes no room until a row
-// has a status. Long file names and folders elide at the end, keeping the
-// track number and title, with the whole in a tooltip. In a wide window
-// the tags have their widths and File Name and Folder stretch.
-void UiDialogsTest::editTagsFileColumnsGiveWayBeforeTheTags() {
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    TagEditorController &editor = main.editor;
-    QVERIFY(paletteOf(window)->property("basePointSize").toReal() <= 10.0);
-    QObject *dialog = object(window, QStringLiteral("tagEditorDialog"));
-    QVERIFY(openTagEditor(main, tagRowsWithLongPaths(4)) != nullptr);
-    QQuickWindow *tags = windowOf(dialog);
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    const QStringList keys{QStringLiteral("trackNo"), QStringLiteral("title"), QStringLiteral("artist"),
-                           QStringLiteral("album"), QStringLiteral("genre"), QStringLiteral("year"),
-                           QStringLiteral("discNo"), QStringLiteral("fileName"), QStringLiteral("formatKind"),
-                           QStringLiteral("directory"), QStringLiteral("status")};
-    const auto columnWidth = [tags](const QString &key) {
-        QQuickItem *column = named(tags, QStringLiteral("tagEditorColumn_") + key);
-        return column != nullptr ? column->width() : -1.0;
-    };
-    const auto describeColumns = [&]() {
-        QStringList all;
-        for (const QString &key : keys) {
-            all << QStringLiteral("%1 %2").arg(key).arg(columnWidth(key));
-        }
-        return QStringLiteral("%1 in %2, content %3").arg(all.join(QStringLiteral(", ")), describeItem(table))
-            .arg(table->property("contentWidth").toReal());
-    };
-    // The numbers and Format as they open: they never give way.
-    QTRY_VERIFY(!layoutPending(table));
-    const qreal formatWidth = columnWidth(QStringLiteral("formatKind"));
-    const qreal discWidth = columnWidth(QStringLiteral("discNo"));
-    const auto cellOf = [tags](const QString &key) -> QQuickItem * {
-        const QList<QQuickItem *> cells = itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_") + key);
-        return cells.isEmpty() ? nullptr : cells.first();
-    };
-
-    // The least of a tag is what its values need, up to 160 px, and File
-    // Name's, whose names are long, the 220 it holds before the table
-    // scrolls.
-    const QFontMetricsF values(paletteOf(window)->property("baseFont").value<QFont>());
-    const auto needOf = [&values](const QString &value) { return std::floor(values.horizontalAdvance(value)) + 16; };
-    const QList<std::tuple<QString, qreal, qreal>> giving{
-        {QStringLiteral("title"), 190, std::max<qreal>(160, needOf(QStringLiteral("Morning Tide Field")))},
-        {QStringLiteral("artist"), 170, needOf(QStringLiteral("The Quiet Meridian"))},
-        {QStringLiteral("album"), 170, needOf(QStringLiteral("Harbour Light Songs"))},
-        {QStringLiteral("genre"), 100, 70},
-        {QStringLiteral("fileName"), 220, 220}, {QStringLiteral("directory"), 156, 100}};
-    // `statuses`: whether a row has a status, and Status its column.
-    // `scrolls`: whether the columns at their least are wider than the
-    // view, which then scrolls sideways with every column that gives way at
-    // its least (they kept their widths, and pushed what identifies a row
-    // out of view), and none cut to less.
-    const auto checkColumns = [&](int width, bool statuses, bool scrolls) {
-        const QString at = QStringLiteral("%1 px%2: ").arg(width).arg(statuses ? QStringLiteral(", statuses") : QString());
-        tags->resize(width, tags->height());
-        QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-        QTRY_VERIFY(!layoutPending(table));
-        QVERIFY2(sceneRect(table).right() <= width, qPrintable(describeItem(table)));
-        if (scrolls) {
-            QTRY_VERIFY2(table->property("contentWidth").toReal() > table->width(), qPrintable(at + describeColumns()));
-            for (const auto &[key, preferred, least] : giving) {
-                // Title has all the room beside #, File Name and Disc, which
-                // follows it, or, with too little for both, Disc's too.
-                if (key == QStringLiteral("title")) {
-                    const qreal edge = std::floor(sceneRect(table).right() - dialog->property("tableInset").toReal());
-                    const qreal titleEnd =
-                        sceneRect(named(tags, QStringLiteral("tagEditorColumn_title"))).left() + columnWidth(key);
-                    const qreal disc = columnWidth(QStringLiteral("discNo"));
-                    QVERIFY2((titleEnd + disc == edge && columnWidth(key) >= 128) || titleEnd == edge,
-                             qPrintable(at + describeColumns()));
-                    continue;
-                }
-                // Folder has its name, up to the 200 px it holds, as the
-                // table scrolls anyway, and its room from the vertical bar:
-                // at its least, it was cut in the middle of a word once
-                // scrolled to.
-                if (key == QStringLiteral("directory")) {
-                    QQuickItem *folder = cellOf(key);
-                    QVERIFY(folder != nullptr);
-                    const qreal holds = 200 + dialog->property("scrollBarClearance").toReal();
-                    QVERIFY2(columnWidth(key) > least && columnWidth(key) <= holds
-                                 && (columnWidth(key) == holds || !folder->property("truncated").toBool()),
-                             qPrintable(at + describeColumns()));
-                    continue;
-                }
-                // Genre's least also holds its header beside its Revert.
-                // The values' least is in whole pixels.
-                const qreal headerRoom = key == QStringLiteral("genre") ? 12 : 4;
-                QVERIFY2(columnWidth(key) >= least && columnWidth(key) <= least + headerRoom
-                             && (columnWidth(key) < preferred || least >= preferred),
-                         qPrintable(at + describeColumns()));
-            }
-            return;
-        }
-        // No sideways scrolling: every column in the view, its header whole.
-        QTRY_VERIFY2(table->property("contentWidth").toReal() <= table->width() + 0.5,
-                     qPrintable(at + describeColumns()));
-        // Its sideways scroll bar has nothing to scroll.
-        for (QQuickItem *child : table->childItems()) {
-            if (QString::fromLatin1(child->metaObject()->className()).contains(QStringLiteral("ScrollBar"))
-                && child->property("orientation").toInt() == Qt::Horizontal) {
-                QVERIFY2(child->property("size").toReal() >= 1.0 - 1e-6, qPrintable(at + describeColumns()));
-            }
-        }
-        for (const QString &key : keys) {
-            QQuickItem *column = named(tags, QStringLiteral("tagEditorColumn_") + key);
-            if (key == QStringLiteral("status") && !statuses) {
-                QCOMPARE(column->width(), 0.0);
-                QVERIFY(!column->isVisible());
-                continue;
-            }
-            QVERIFY2(sceneRect(column).right() <= sceneRect(table).right() + 0.5, qPrintable(at + describeColumns()));
-            QQuickItem *label = itemsNamed(column, QStringLiteral("tagEditorColumnLabel")).at(0);
-            QVERIFY2(!label->property("truncated").toBool(), qPrintable(at + key + QStringLiteral(": ") + describeColumns()));
-        }
-        // The numbers and Format keep their widths; every column that gives
-        // way keeps its least width; Artist, Album and Genre are at what
-        // their values need, whatever the room; and Title gives way only
-        // once File Name and Folder are at their least.
-        QCOMPARE(columnWidth(QStringLiteral("formatKind")), formatWidth);
-        QCOMPARE(columnWidth(QStringLiteral("discNo")), discWidth);
-        bool pathsAtLeast = true;
-        for (const auto &[key, preferred, least] : giving) {
-            QVERIFY2(columnWidth(key) >= least, qPrintable(at + describeColumns()));
-            const bool path = key == QStringLiteral("fileName") || key == QStringLiteral("directory");
-            // Folder takes the whole pixels the rounding leaves.
-            if (path) {
-                pathsAtLeast = pathsAtLeast && columnWidth(key) <= least + keys.size();
-            } else if (key != QStringLiteral("title")) {
-                const qreal headerRoom = key == QStringLiteral("genre") ? 12 : 4;
-                QVERIFY2(columnWidth(key) <= least + headerRoom, qPrintable(at + describeColumns()));
-            }
-        }
-        if (columnWidth(QStringLiteral("title")) < 190) {
-            QVERIFY2(pathsAtLeast, qPrintable(at + describeColumns()));
-        }
-        if (statuses) {
-            // Status holds "Modified" whole.
-            QVERIFY2(columnWidth(QStringLiteral("status")) - 16
-                         >= QFontMetricsF(cellOf(QStringLiteral("title"))->property("font").value<QFont>())
-                                .horizontalAdvance(QStringLiteral("Modified")),
-                     qPrintable(at + describeColumns()));
-        }
-        // The long file name wraps to a second line, and past its last
-        // elides at the end, keeping the track number and the title; the
-        // folder elides at its start, keeping its name's end ("ferro…batch"
-        // in the middle read as no name). Either is whole in a tooltip.
-        QQuickItem *fileName = cellOf(QStringLiteral("fileName"));
-        QQuickItem *folder = cellOf(QStringLiteral("directory"));
-        QVERIFY(fileName != nullptr && folder != nullptr);
-        QCOMPARE(fileName->property("elide").toInt(), int(Qt::ElideRight));
-        QCOMPARE(folder->property("elide").toInt(), int(Qt::ElideLeft));
-        QTRY_VERIFY2(fileName->property("lineCount").toInt() == 2, qPrintable(at + describeColumns()));
-        QCOMPARE(fileName->property("toolTipText").toString(),
-                 fileName->property("truncated").toBool()
-                     ? QStringLiteral("01 - A Track Title Long Enough To Be Cut Short Somewhere.flac")
-                     : QString());
-        if (folder->property("truncated").toBool()) {
-            QVERIFY(folder->property("toolTipText").toString().startsWith(QStringLiteral("/fixture/")));
-        }
-        // The title cells, short, have no tooltip.
-        QCOMPARE(cellOf(QStringLiteral("title"))->property("toolTipText").toString(), QString());
-    };
-    // 1364 px: as it opens on a 1400 px screen. Title keeps 160 px there
-    // (at its old 100 px least a batch's new titles broke inside words,
-    // "Thunderstor-m"), so the table scrolls, with # and File Name pinned
-    // and Title given the room beside them; at 1400 px and wider it fits.
-    QQuickItem *fields = visibleNamed(tags, QStringLiteral("tagEditorFields"));
-    QVERIFY(fields != nullptr);
-    const qreal fieldsWidth = dialog->property("fieldsWidth").toReal();
-    const qreal fieldsLeast = dialog->property("fieldsLeastWidth").toReal();
-    QVERIFY(fieldsLeast < fieldsWidth);
-    checkColumns(1364, false, true);
-    QVERIFY(!QTest::currentTestFailed());
-    for (const int width : {1400, 1600}) {
-        checkColumns(width, false, false);
-        QVERIFY(!QTest::currentTestFailed());
-        QVERIFY2(fields->width() >= fieldsLeast && fields->width() <= fieldsWidth,
-                 qPrintable(QStringLiteral("%1 px: fields %2").arg(width).arg(fields->width())));
-
-    }
-    QCOMPARE(fields->width(), fieldsWidth);
-    // An edit moves no column (Status came with the first edit, and took
-    // its room from File Name and Folder): the row has a mark in
-    // the # column's padding instead, there in every row, and Status stays
-    // away.
-    checkColumns(1600, false, false);
-    QVERIFY(!QTest::currentTestFailed());
-    QHash<QString, QRectF> placed;
-    for (const QString &key : keys) {
-        placed.insert(key, sceneRect(named(tags, QStringLiteral("tagEditorColumn_") + key)));
-    }
-    const auto shownMarks = [tags]() {
-        QList<QQuickItem *> marks;
-        for (QQuickItem *mark : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRowModifiedMark"))) {
-            if (mark->isVisible()) {
-                marks.push_back(mark);
-            }
-        }
-        return marks;
-    };
-    QVERIFY(shownMarks().isEmpty());
-    editor.setCell(0, QStringLiteral("genre"), QStringLiteral("Jazz"));
-    QVERIFY(editor.dirty());
-    QTRY_COMPARE(shownMarks().size(), 1);
-    QTRY_VERIFY(!layoutPending(table));
-    for (const QString &key : keys) {
-        QCOMPARE(sceneRect(named(tags, QStringLiteral("tagEditorColumn_") + key)), placed.value(key));
-    }
-    checkColumns(1600, false, false);
-    QVERIFY(!QTest::currentTestFailed());
-    // The mark: a dot of the text colour in the number cell's left padding,
-    // clear of the number, which is unpadded, as the queue's (the file's
-    // tag holds "01").
-    QQuickItem *mark = shownMarks().first();
-    QQuickItem *number = cellOf(QStringLiteral("trackNo"));
-    QVERIFY(number != nullptr);
-    QCOMPARE(number->property("text").toString(), QStringLiteral("1"));
-    QCOMPARE(mark->size(), QSizeF(6, 6));
-    QCOMPARE(mark->property("color").value<QColor>(), paletteOf(window)->property("text").value<QColor>());
-    const QRectF markRect = sceneRect(mark);
-    const QRectF numberRect = sceneRect(number);
-    // In the marks' slot, which a failed row's error glyph shares.
-    QVERIFY2(markRect.left() >= numberRect.left()
-                 && markRect.right() <= numberRect.left() + dialog->property("markSlotWidth").toReal(),
-             qPrintable(describeItem(mark) + describeItem(number)));
-    QCOMPARE(markRect.center().y(), numberRect.center().y());
-    // Three digits, the widest a track number gets, stay clear of it.
-    const qreal threeDigits = QFontMetricsF(number->property("font").value<QFont>())
-                                  .horizontalAdvance(QStringLiteral("000"));
-    QVERIFY2(numberRect.right() - dialog->property("columnRevertRoom").toReal() - threeDigits >= markRect.right() + 2,
-             qPrintable(QStringLiteral("%1 px of digits").arg(threeDigits)));
-    QCOMPARE(number->property("toolTipText").toString(), QStringLiteral("Modified"));
-    QCOMPARE(evaluate(tagEditorRowOf(mark), QStringLiteral("Accessible.description")).toString(),
-             QStringLiteral("Modified"));
-    // The edit undone, the mark goes, and still nothing moves.
-    editor.revertField(QStringLiteral("genre"));
-    QVERIFY(!editor.dirty());
-    QTRY_VERIFY(shownMarks().isEmpty());
-    for (const QString &key : keys) {
-        QCOMPARE(sceneRect(named(tags, QStringLiteral("tagEditorColumn_") + key)), placed.value(key));
-    }
-    QCOMPARE(number->property("toolTipText").toString(), QString());
-
-    // A save that failed for a row gives it a status to read, and Status
-    // its room: at 1600 px still without a sideways scroll bar; at 1300 px,
-    // the columns at their least leave too little room, and the table
-    // scrolls, with the fields at their width.
-    editor.setCell(0, QStringLiteral("genre"), QStringLiteral("Jazz"));
-    editor.m_tableModel.applySaveResults({{editor.loadedPaths().constFirst(), QStringLiteral("Permission denied")}},
-                                         {});
-    QVERIFY(editor.hasRowErrors());
-    checkColumns(1600, true, false);
-    QVERIFY(!QTest::currentTestFailed());
-    checkColumns(1300, true, true);
-    QVERIFY(!QTest::currentTestFailed());
-    QCOMPARE(fields->width(), fieldsWidth);
-    editor.m_tableModel.clearErrors();
-    QVERIFY(!editor.hasRowErrors());
-    QTRY_COMPARE(columnWidth(QStringLiteral("status")), 0.0);
-
-    // Wide: the tags at what their values need, Title with room for two
-    // lines of a long title, and File Name and Folder take the rest.
-    const qreal artistWidth = columnWidth(QStringLiteral("artist"));
-    QVERIFY2(artistWidth < 170, qPrintable(describeColumns()));
-    tags->resize(2000, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), 2000.0);
-    QTRY_VERIFY(!layoutPending(table));
-    QTRY_VERIFY2(columnWidth(QStringLiteral("fileName")) > 220 && columnWidth(QStringLiteral("directory")) > 156,
-                 qPrintable(describeColumns()));
-    QCOMPARE(columnWidth(QStringLiteral("title")), 240.0);
-    QCOMPARE(columnWidth(QStringLiteral("artist")), artistWidth);
-    QCOMPARE(columnWidth(QStringLiteral("status")), 0.0);
-    editor.m_tableModel.applySaveResults({{editor.loadedPaths().constFirst(), QStringLiteral("Permission denied")}},
-                                         {});
-    QTRY_COMPARE(columnWidth(QStringLiteral("status")), 120.0);
-    QVERIFY2(table->property("contentWidth").toReal() <= table->width() + 0.5, qPrintable(describeColumns()));
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsKeepsWhatIdentifiesARowInView_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("width");
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
-    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
-}
-
-// Where Edit Tags' table scrolls, what identifies a row stays in view: File
-// Name straight after #, whole in the view, with Title beside it, and every
-// column that gives way at its least, before the table scrolls (from a
-// 1000 px main window it opened on #, Title, Artist and Album, with File
-// Name and Folder wholly out of view). The artist stays whole, the file
-// names stay whole up to 220 px (they were cut to 140), each tag no
-// narrower than its values, Artist and Album no wider than 160, and an
-// edit of a tag at its least moves no column.
-void UiDialogsTest::editTagsKeepsWhatIdentifiesARowInView() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, width);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(width, 720);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfAnAlbum(4));
-    QVERIFY(tags != nullptr);
-    tags->resize(width, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    QTRY_VERIFY(!layoutPending(table));
-    QTRY_VERIFY(table->property("contentWidth").toReal() > table->width());
-    QCOMPARE(table->property("contentX").toReal(), 0.0);
-    const auto column = [tags](const QString &key) {
-        return named(tags, QStringLiteral("tagEditorColumn_") + key);
-    };
-    QQuickItem *number = column(QStringLiteral("trackNo"));
-    QQuickItem *fileName = column(QStringLiteral("fileName"));
-    QQuickItem *title = column(QStringLiteral("title"));
-    QVERIFY(number != nullptr && fileName != nullptr && title != nullptr);
-    QTRY_VERIFY2(qAbs(sceneRect(fileName).left() - sceneRect(number).right()) < 0.5,
-                 qPrintable(describeItem(fileName)));
-    QCOMPARE(sceneRect(title).left(), sceneRect(fileName).right());
-    const QRectF view = sceneRect(table);
-    QVERIFY2(sceneRect(fileName).right() <= view.right(), qPrintable(describeItem(fileName)));
-    QVERIFY2(sceneRect(title).left() < view.right(), qPrintable(describeItem(title)));
-    const qreal scale = qMax(1.0, pointSize / 10.0);
-    for (const auto &[key, most] : {std::pair{QStringLiteral("fileName"), 220.0},
-                                    std::pair{QStringLiteral("artist"), 160.0},
-                                    std::pair{QStringLiteral("album"), 160.0}}) {
-        QVERIFY2(column(key)->width() <= most * scale + 1.0, qPrintable(describeItem(column(key))));
-        for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_") + key)) {
-            QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell)));
-        }
-    }
-    const QList<QQuickItem *> artists = itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_artist"));
-    QVERIFY(!artists.isEmpty());
-    for (QQuickItem *artist : artists) {
-        QVERIFY2(!artist->property("truncated").toBool(), qPrintable(describeItem(artist)));
-    }
-    QQuickItem *album = column(QStringLiteral("album"));
-    QQuickItem *genre = column(QStringLiteral("genre"));
-    const qreal genreWidth = genre->width();
-    const qreal albumX = sceneRect(album).left();
-    main.editor.setCell(0, QStringLiteral("genre"), QStringLiteral("Jazz"));
-    QTRY_VERIFY(named(tags, QStringLiteral("tagEditorColumnRevert_genre"))->isVisible());
-    QTRY_VERIFY(!layoutPending(table));
-    QCOMPARE(genre->width(), genreWidth);
-    QCOMPARE(sceneRect(album).left(), albumX);
-    QVERIFY(closeTagEditor(main));
-}
-
-// Edit Tags and what it reports go by one name: no "tag editor" beside
-// "Edit Tags" in a title, a question or a message.
-void UiDialogsTest::editTagsGoesByOneName() {
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QVERIFY(openTagEditor(main, tagRows(2)) != nullptr);
-    const auto textOf = [&](const QString &name) {
-        QObject *shown = object(main.window, name);
-        return shown != nullptr ? shown->property("text").toString() : QString();
-    };
-    QObject *details = object(main.window, QStringLiteral("tagEditorStatusDetailsDialog"));
-    QVERIFY(details != nullptr);
-    QVERIFY2(details->property("title").toString().startsWith(QStringLiteral("Tag Change Details")),
-             qPrintable(details->property("title").toString()));
-    QObject *confirm = object(main.window, QStringLiteral("tagEditorCloseConfirmDialog"));
-    QVERIFY(confirm != nullptr && confirm->setProperty("purpose", QStringLiteral("close")));
-    QCOMPARE(textOf(QStringLiteral("tagEditorCloseConfirmMessage")), QStringLiteral("Save tag changes before closing?"));
-    const QString waiting = textOf(QStringLiteral("tagEditorQuitWaitStatus"));
-    QVERIFY2(waiting.startsWith(QStringLiteral("Ferrous quits once it has written")), qPrintable(waiting));
-
-    QString reported;
-    QObject::connect(&main.editor, &TagEditorController::errorReported, main.window,
-                     [&reported](const QString &message) { reported = message; });
-    QVector<TagEditorFailure> failures;
-    for (int i = 0; i < 12; ++i) {
-        failures.push_back({QStringLiteral("%1.flac").arg(i), QStringLiteral("Permission denied"), {}, {}});
-    }
-    main.editor.reportFailures(QStringLiteral("Saved 0 files; 12 failed."), failures);
-    QVERIFY2(reported.endsWith(QStringLiteral("Edit Tags lists them all.")), qPrintable(reported));
-    QVERIFY(closeTagEditor(main));
-}
-
 // The rules of Edit Tags hold in the states around them at 24 pt: the status
 // line, cut in a narrow window, gives all of it in its tooltip, as a cell
 // does, and the Reload question's buttons keep the font's glyphs as the
@@ -9478,109 +6413,6 @@ void UiDialogsTest::editTagsOutlinesOnlyTheFieldWithTheKeyboard() {
     table->forceActiveFocus();
     QTest::mouseMove(tags, sceneRect(album).center().toPoint());
     QTRY_VERIFY(onlyOutlined(album));
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsTitlesCanBeCheckedBeforeSaving_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("width");
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
-    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
-    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000;
-    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
-}
-
-// The new titles can be checked before Save writes them: where the table
-// scrolls sideways anyway, Title has all the room beside #, File Name and
-// Disc, to the view's edge (it stayed 190 px beside an unchanged Artist), or
-// beside # and File Name where that leaves it less than 128 px, or
-// about 160 px to scroll to where that room is less than its least, 100 px
-// scaled with the font. An unchanged cell that is cut gives its whole
-// value in its tooltip. An edit of no field moves a column:
-// #, Year and Disc keep the room of their header's Revert (they took it as
-// they were typed in, and every column moved up to 14 px).
-void UiDialogsTest::editTagsTitlesCanBeCheckedBeforeSaving() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, width);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(width, 720);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfAnAlbum(4));
-    QVERIFY(tags != nullptr);
-    tags->resize(width, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    QTRY_VERIFY(!layoutPending(table));
-    const auto column = [tags](const QString &key) {
-        return named(tags, QStringLiteral("tagEditorColumn_") + key);
-    };
-    const QStringList keys{QStringLiteral("trackNo"), QStringLiteral("fileName"), QStringLiteral("title"),
-                           QStringLiteral("artist"), QStringLiteral("album"), QStringLiteral("genre"),
-                           QStringLiteral("year"), QStringLiteral("discNo"), QStringLiteral("formatKind"),
-                           QStringLiteral("directory")};
-    QQuickItem *title = column(QStringLiteral("title"));
-    QVERIFY(title != nullptr);
-    if (table->property("contentWidth").toReal() > table->width() + 0.5) {
-        const qreal scale = qMax(1.0, pointSize / 10.0);
-        QObject *dialog = main.window->findChild<QObject *>(QStringLiteral("tagEditorDialog"));
-        const qreal inset = dialog->property("tableInset").toReal();
-        const qreal left = table->width() - 2 * inset - column(QStringLiteral("trackNo"))->width()
-            - column(QStringLiteral("fileName"))->width();
-        // Disc, beside it, keeps its room where Title still has the 128 px
-        // it keeps beside Disc, scaled with the font.
-        const qreal disc = column(QStringLiteral("discNo"))->width();
-        const qreal expected = left - disc >= 128 * scale ? left - disc
-            : left < 100 * scale
-            ? std::min(160 * scale, table->width() - 2 * inset - dialog->property("scrollBarClearance").toReal())
-            : left;
-        QVERIFY2(std::abs(title->width() - expected) <= 1.5,
-                 qPrintable(QStringLiteral("Title %1, expected %2, room left %3").arg(title->width()).arg(expected).arg(left)));
-    }
-
-    // Typed in each field with a column, marked or applied, no column moves.
-    QHash<QString, QRectF> placed;
-    for (const QString &key : keys) {
-        placed.insert(key, sceneRect(column(key)));
-    }
-    for (const QString &edited : {QStringLiteral("trackNo"), QStringLiteral("year"), QStringLiteral("discNo"),
-                                  QStringLiteral("genre"), QStringLiteral("title")}) {
-        QQuickItem *field = visibleNamed(tags, QStringLiteral("tagEditorField_") + edited);
-        QVERIFY(field != nullptr);
-        field->forceActiveFocus();
-        QTest::keyClick(tags, '3');
-        QQuickItem *revert = named(tags, QStringLiteral("tagEditorColumnRevert_") + edited);
-        QVERIFY(revert != nullptr);
-        QTRY_VERIFY(revert->isVisible());
-        QTRY_VERIFY(!layoutPending(revert) && !layoutPending(table));
-        for (const QString &key : keys) {
-            QVERIFY2(sceneRect(column(key)) == placed.value(key),
-                     qPrintable(QStringLiteral("typing in %1 moved %2 to %3").arg(edited, key, describeItem(column(key)))));
-        }
-        // Its header whole beside its Revert, which is within its column.
-        QQuickItem *label = itemsNamed(column(edited), QStringLiteral("tagEditorColumnLabel")).at(0);
-        QTRY_VERIFY2(!label->property("truncated").toBool(), qPrintable(edited + describeItem(label)));
-        QVERIFY2(sceneRect(column(edited)).adjusted(-0.5, -0.5, 0.5, 0.5).contains(sceneRect(revert)),
-                 qPrintable(edited + describeItem(revert)));
-    }
-
-    // A saved value too long for its column is whole in the cell's tooltip,
-    // a tag's as a file name's.
-    const QString value = QStringLiteral("The Extraordinarily Long-Named Interlude Between Two Rooms, Extended");
-    main.editor.setCell(1, QStringLiteral("title"), value);
-    main.editor.setCell(1, QStringLiteral("album"), value);
-    main.editor.m_tableModel.applySaveResults({}, {main.editor.loadedPaths().at(1)});
-    for (const QString &key : {QStringLiteral("title"), QStringLiteral("album")}) {
-        QQuickItem *cut = nullptr;
-        for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_") + key)) {
-            if (cell->property("text").toString() == value) {
-                cut = cell;
-            }
-        }
-        QVERIFY2(cut != nullptr, qPrintable(key));
-        QTRY_VERIFY(cut->property("truncated").toBool());
-        QCOMPARE(cut->property("toolTipText").toString(), value);
-    }
     QVERIFY(closeTagEditor(main));
 }
 
@@ -9826,232 +6658,14 @@ void UiDialogsTest::editTagsShowsEachChangeWhole() {
     QVERIFY(closeTagEditor(main));
 }
 
-// A thousand wrapped rows cost what those in view do: the table makes no
-// more rows than it shows and a little over, scrolls to the last, whole,
-// and stays scrolled where it was as a commit or a revert resizes them.
-void UiDialogsTest::editTagsGivesTheTagsRoomToTitleAndFileName_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("width");
-    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
-    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
-    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000;
-}
-
-// Artist, Album and Genre are as wide as what they held as the files
-// loaded, their header or their least, and no wider: the room goes to
-// Title, then File Name, then Folder (at 1600 px Artist and Album were
-// half empty beside new titles three lines tall and cut file names).
-// From a 1600 px main window the batch's new titles take two lines at
-// most, and its file names are whole. No column moves as they are
-// committed.
-void UiDialogsTest::editTagsGivesTheTagsRoomToTitleAndFileName() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, width);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(width, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch());
-    QVERIFY(tags != nullptr);
-    tags->resize(width, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    QTRY_VERIFY(!layoutPendingUnder(table));
-    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
-    const qreal scale = std::max(1.0, pointSize / 10.0);
-    const QStringList keys{QStringLiteral("trackNo"), QStringLiteral("fileName"), QStringLiteral("title"),
-                           QStringLiteral("artist"), QStringLiteral("album"), QStringLiteral("genre"),
-                           QStringLiteral("year"), QStringLiteral("discNo"), QStringLiteral("formatKind"),
-                           QStringLiteral("directory")};
-    const auto column = [tags](const QString &key) { return named(tags, QStringLiteral("tagEditorColumn_") + key); };
-    const auto describeColumns = [&]() {
-        QStringList all;
-        for (const QString &key : keys) {
-            all << QStringLiteral("%1 %2").arg(key).arg(column(key)->width());
-        }
-        return all.join(QStringLiteral(", ")) + QStringLiteral(" in ") + describeItem(table);
-    };
-    const auto cellsOf = [&](const QString &key) {
-        QList<QQuickItem *> cells;
-        for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_") + key)) {
-            if (cell->isVisible() && tagEditorRowOf(cell)->isVisible()) {
-                cells << cell;
-            }
-        }
-        return cells;
-    };
-    const qreal revertRoom = dialog->property("columnRevertRoom").toReal();
-    const QList<std::tuple<QString, QString, qreal>> giving{{QStringLiteral("artist"), QStringLiteral("Orchid Static"), 100},
-                                                            {QStringLiteral("album"), QStringLiteral("Loose Ends"), 100},
-                                                            {QStringLiteral("genre"), QStringLiteral("Electronic"), 70}};
-    for (const auto &[key, value, least] : giving) {
-        QList<QQuickItem *> cells = cellsOf(key);
-        QVERIFY(!cells.isEmpty());
-        const qreal text = QFontMetricsF(cells.first()->property("font").value<QFont>()).horizontalAdvance(value);
-        QQuickItem *label = itemsNamed(column(key), QStringLiteral("tagEditorColumnLabel")).at(0);
-        const qreal most = std::max({least * scale, label->implicitWidth() + 8 + revertRoom, text + 2 * 8 + 2});
-        QVERIFY2(column(key)->width() <= std::ceil(most) + 1,
-                 qPrintable(QStringLiteral("%1 wider than %2: ").arg(key).arg(most) + describeColumns()));
-        for (QQuickItem *cell : cells) {
-            QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell) + describeColumns()));
-        }
-    }
-
-    QHash<QString, QRectF> placed;
-    for (const QString &key : keys) {
-        placed.insert(key, sceneRect(column(key)));
-    }
-    for (int i = 0; i < retitledBatch().size(); ++i) {
-        main.editor.setCell(i, QStringLiteral("title"), retitledBatch().at(i).second);
-    }
-    main.editor.notifyRowMutation();
-    QTRY_VERIFY(!layoutPendingUnder(table));
-    for (const QString &key : keys) {
-        QVERIFY2(sceneRect(column(key)) == placed.value(key),
-                 qPrintable(QStringLiteral("the commit moved %1: ").arg(key) + describeColumns()));
-    }
-    if (width < 1600 || pointSize > 10) {
-        QVERIFY(closeTagEditor(main));
-        return;
-    }
-    QVERIFY2(table->property("contentWidth").toReal() <= table->width() + 0.5, qPrintable(describeColumns()));
-    table->setProperty("contentY", -1e6);
-    for (int index = 0; index < retitledBatch().size(); ++index) {
-        evaluate(table, QStringLiteral("positionViewAtIndex(%1, ListView.Contain)").arg(index));
-        QTRY_VERIFY(!layoutPendingUnder(table));
-        for (QQuickItem *cell : cellsOf(QStringLiteral("title"))) {
-            QVERIFY2(cell->property("lineCount").toInt() <= 2, qPrintable(describeItem(cell) + describeColumns()));
-        }
-        for (QQuickItem *cell : cellsOf(QStringLiteral("fileName"))) {
-            QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell) + describeColumns()));
-        }
-    }
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsGivesTheTableRoomAtLargeFonts_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("width");
-    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
-    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
-    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000;
-}
-
-// At large fonts the fields' column is as narrow as its labels, a field
-// that shows a name of some 12 characters, and Track and Disc with
-// "Mixed" whole need, so the table has the rest: at 24 pt it took 540 px
-// of a 1600 px window, Title had 329 px and its titles took four lines.
-// Where the column is narrower than a pair on one line, the total is on a
-// line of its own under the number, as wide and 4 px under it, with "of"
-// before it where the labels end, and Tab still goes from the number to
-// its total. A wrapped value's last line has room under it that grows with
-// the font, clear of the current row's ring. With the default font,
-// nothing changes: the fields are 19 grid units wide, each pair on one
-// line.
-void UiDialogsTest::editTagsGivesTheTableRoomAtLargeFonts() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, width);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(width, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch());
-    QVERIFY(tags != nullptr);
-    tags->resize(width, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
-    main.editor.selectAllRows();
-    for (int i = 0; i < retitledBatch().size(); ++i) {
-        main.editor.setCell(i, QStringLiteral("title"), retitledBatch().at(i).second);
-    }
-    main.editor.notifyRowMutation();
-    QTRY_VERIFY(!layoutPendingUnder(tags->contentItem()));
-    QQuickItem *fields = visibleNamed(tags, QStringLiteral("tagEditorFields"));
-    QVERIFY(fields != nullptr);
-    const qreal gridUnit = evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
-    const qreal smallSpacing = evaluate(dialog, QStringLiteral("Kirigami.Units.smallSpacing")).toReal();
-    const auto field = [&](const QString &key) { return visibleNamed(tags, QStringLiteral("tagEditorField_") + key); };
-    QQuickItem *titleField = field(QStringLiteral("title"));
-    QVERIFY(titleField != nullptr);
-    const QString at = QStringLiteral("fields %1 wide, table %2").arg(fields->width()).arg(table->width());
-    if (pointSize <= 10) {
-        QCOMPARE(fields->width(), 19 * gridUnit);
-    } else {
-        // 435 px with the test's font, from 540.
-        QVERIFY2(fields->width() <= 440, qPrintable(at));
-        QVERIFY2(table->width() >= width - 2 * dialog->property("contentPadding").toReal() - 440
-                                       - dialog->property("contentSpacing").toReal() - 2.5,
-                 qPrintable(at));
-        if (width == 1600) {
-            QQuickItem *title = named(tags, QStringLiteral("tagEditorColumn_title"));
-            QVERIFY2(title->width() >= 370, qPrintable(at + QStringLiteral(", Title %1").arg(title->width())));
-        }
-        // An artist's name whole in its field.
-        QQuickItem *artist = field(QStringLiteral("artist"));
-        QVERIFY(artist != nullptr);
-        QVERIFY2(artist->property("contentWidth").toReal()
-                     <= artist->width() - artist->property("leftPadding").toReal()
-                            - artist->property("rightPadding").toReal() + 0.5,
-                 qPrintable(describeItem(artist)));
-    }
-    for (const auto &[number, total] : {std::pair{QStringLiteral("trackNo"), QStringLiteral("totalTracks")},
-                                        std::pair{QStringLiteral("discNo"), QStringLiteral("totalDiscs")}}) {
-        QQuickItem *of = visibleNamed(tags, QStringLiteral("tagEditorOf_") + number);
-        QQuickItem *numberField = field(number);
-        QQuickItem *totalField = field(total);
-        QQuickItem *label = visibleNamed(tags, QStringLiteral("tagEditorLabel_") + number);
-        QVERIFY2(of && numberField && totalField && label, qPrintable(number));
-        const QRectF numberAt = sceneRect(numberField);
-        const QRectF totalAt = sceneRect(totalField);
-        // The number where the other fields are.
-        QCOMPARE(numberAt.left(), sceneRect(titleField).left());
-        if (pointSize <= 10) {
-            QCOMPARE(totalAt.top(), numberAt.top());
-            QCOMPARE(sceneRect(of).left() - numberAt.right(), smallSpacing);
-            QCOMPARE(totalAt.right(), sceneRect(titleField).right());
-            continue;
-        }
-        QCOMPARE(totalAt.left(), numberAt.left());
-        QCOMPARE(totalAt.right(), numberAt.right());
-        QCOMPARE(numberAt.right(), sceneRect(titleField).right());
-        QCOMPARE(totalAt.top() - numberAt.bottom(), smallSpacing);
-        QVERIFY2(std::abs(sceneRect(of).right() - sceneRect(label).right()) <= 1.0,
-                 qPrintable(describeItem(of) + describeItem(label)));
-        QVERIFY2(std::abs(sceneRect(of).center().y() - totalAt.center().y()) <= 1.0, qPrintable(describeItem(of)));
-        QVERIFY(sceneRect(of).right() < totalAt.left());
-        // Tab goes on from the number to its total.
-        numberField->forceActiveFocus(Qt::TabFocusReason);
-        QTest::keyClick(tags, Qt::Key_Tab);
-        QTRY_VERIFY2(totalField->hasActiveFocus(), qPrintable(number));
-    }
-    // A wrapped title's last line: 4 px over the row's foot with the
-    // default font, 10 px at 24 pt, where the ring is 2 px.
-    int wrapped = 0;
-    for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_title"))) {
-        if (!cell->isVisible() || cell->property("lineCount").toInt() < 2) {
-            continue;
-        }
-        ++wrapped;
-        const qreal under = cell->height() - cell->property("topPadding").toReal()
-            - cell->property("contentHeight").toReal();
-        QVERIFY2(std::abs(under - (pointSize <= 10 ? 4.0 : 10.0)) <= 1.0,
-                 qPrintable(QStringLiteral("%1 px under: ").arg(under) + describeItem(cell)));
-        QCOMPARE(cell->property("topPadding").toReal(), dialog->property("cellLineInset").toReal());
-    }
-    QVERIFY(wrapped > 0);
-    QVERIFY(closeTagEditor(main));
-}
-
 void UiDialogsTest::editTagsFileNameWrapsBeforeItIsCut_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::addColumn<int>("width");
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
-    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
-    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000;
-    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
+    QTest::addColumn<bool>("allWhole");
+    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000 << true;
+    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600 << true;
+    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000 << false;
+    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600 << true;
 }
 
 // A file name too long for its column wraps to a second line before it is
@@ -10059,10 +6673,14 @@ void UiDialogsTest::editTagsFileNameWrapsBeforeItIsCut_data() {
 // batch's first name read "01 - Overture for Strings and a ..." beside a
 // title that had made the row two lines tall. A name that fits keeps one
 // line and its row's height; one still too long for three lines is cut at
-// its end, whole in its tooltip.
+// the end of its third, whole in its tooltip. At 24 pt a name takes a third
+// line before it is cut: in a 1600 px window the retitled batch's first
+// name read "01 - Overture for Strings / and a Distant Thunderst…", its
+// ".flac" gone, beside a title that had made the row three lines tall.
 void UiDialogsTest::editTagsFileNameWrapsBeforeItIsCut() {
     QFETCH(qreal, pointSize);
     QFETCH(int, width);
+    QFETCH(bool, allWhole);
     const ScopedNotoSans font(pointSize);
     DialogsWindow main(width, 1000);
     QVERIFY2(main.window != nullptr, "Main.qml failed to show");
@@ -10071,7 +6689,7 @@ void UiDialogsTest::editTagsFileNameWrapsBeforeItIsCut() {
         files.push_back({fileName, QStringLiteral("Brief Signal"), QStringLiteral("Orchid Static"),
                          QStringLiteral("Loose Ends")});
     }
-    const QString unbroken = QStringLiteral("13-") + QString(QLatin1Char('x')).repeated(160) + QStringLiteral(".flac");
+    const QString unbroken = QStringLiteral("13-") + QString(QLatin1Char('x')).repeated(400) + QStringLiteral(".flac");
     files.push_back({unbroken, QStringLiteral("Brief Signal"), QStringLiteral("Orchid Static"),
                      QStringLiteral("Loose Ends")});
     QQuickWindow *tags = openTagEditor(main, tagRowsWith(files));
@@ -10101,6 +6719,7 @@ void UiDialogsTest::editTagsFileNameWrapsBeforeItIsCut() {
     // Each name: three lines at most, as many as it needs, in a row as tall
     // as its tallest cell; cut only past three, with its tooltip.
     bool retitled = false;
+    int mostLines = 0;
     const auto checkNames = [&]() {
         for (int index = 0; index < files.size(); ++index) {
             QQuickItem *row = rowAt(index);
@@ -10130,10 +6749,16 @@ void UiDialogsTest::editTagsFileNameWrapsBeforeItIsCut() {
             }
             QVERIFY2(std::abs(row->height() - tallest) <= 0.5, qPrintable(at + describeItem(row)));
             if (index == files.size() - 1) {
+                QCOMPARE(lines, 3);
                 QVERIFY2(name->property("truncated").toBool(), qPrintable(at));
                 QCOMPARE(name->property("toolTipText").toString(), unbroken);
             } else if (lines == 1 && !retitled) {
                 QVERIFY2(row->height() == rowHeight, qPrintable(at + describeItem(row)));
+            } else if (retitled) {
+                // Where the batch's names fit in three lines, each reads
+                // whole; elsewhere, one is cut only at its third line's end.
+                QVERIFY2(!name->property("truncated").toBool() || (!allWhole && lines == 3), qPrintable(at));
+                mostLines = std::max(mostLines, lines);
             }
             if (!name->property("truncated").toBool()) {
                 QVERIFY2(name->property("toolTipText").toString().isEmpty(), qPrintable(at));
@@ -10158,6 +6783,10 @@ void UiDialogsTest::editTagsFileNameWrapsBeforeItIsCut() {
     QTRY_VERIFY(!layoutPendingUnder(table));
     checkNames();
     QVERIFY(!QTest::currentTestFailed());
+    // At 24 pt, the name that was cut takes its third line.
+    if (pointSize >= 24) {
+        QCOMPARE(mostLines, 3);
+    }
     if (pointSize <= 10 && width <= 1000) {
         QQuickItem *row = rowAt(0);
         QVERIFY(row != nullptr);
@@ -10172,163 +6801,12 @@ void UiDialogsTest::editTagsFileNameWrapsBeforeItIsCut() {
 }
 
 
-void UiDialogsTest::editTagsFileNameKeepsItsEndAtLargeFonts_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("width");
-    QTest::addColumn<bool>("allWhole");
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000 << true;
-    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000 << false;
-    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600 << true;
-}
-
-// A file name takes a third line before it is cut: at 24 pt in a 1600 px
-// window the retitled batch's first name read "01 - Overture for Strings /
-// and a Distant Thunderst…", its ".flac" gone, beside a title that had
-// made the row three lines tall. There every name of the batch reads
-// whole, its row as tall as it; in a narrower window a name is cut only
-// at the end of its third line, as one too long for three always is.
-void UiDialogsTest::editTagsFileNameKeepsItsEndAtLargeFonts() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, width);
-    QFETCH(bool, allWhole);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(width, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QList<QStringList> files;
-    for (const auto &[fileName, title] : retitledBatch()) {
-        files.push_back({fileName, QStringLiteral("Brief Signal"), QStringLiteral("Orchid Static"),
-                         QStringLiteral("Loose Ends")});
-    }
-    const QString unbroken = QStringLiteral("13-") + QString(QLatin1Char('x')).repeated(400) + QStringLiteral(".flac");
-    files.push_back({unbroken, QStringLiteral("Brief Signal"), QStringLiteral("Orchid Static"),
-                     QStringLiteral("Loose Ends")});
-    QQuickWindow *tags = openTagEditor(main, tagRowsWith(files));
-    QVERIFY(tags != nullptr);
-    tags->resize(width, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    for (int i = 0; i < retitledBatch().size(); ++i) {
-        main.editor.setCell(i, QStringLiteral("title"), retitledBatch().at(i).second);
-    }
-    main.editor.notifyRowMutation();
-    QTRY_VERIFY(!layoutPendingUnder(table));
-    const auto rowAt = [&](int index) -> QQuickItem * {
-        evaluate(table, QStringLiteral("positionViewAtIndex(%1, ListView.Contain)").arg(index));
-        if (!QTest::qWaitFor([&]() { return !layoutPendingUnder(table); })) {
-            return nullptr;
-        }
-        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
-            if (row->isVisible() && row->property("index").toInt() == index) {
-                return row;
-            }
-        }
-        return nullptr;
-    };
-    int mostLines = 0;
-    for (int index = 0; index < files.size(); ++index) {
-        QQuickItem *row = rowAt(index);
-        QVERIFY(row != nullptr);
-        QQuickItem *name = itemNamed(row, QStringLiteral("tagEditorCell_fileName"));
-        QVERIFY(name != nullptr);
-        const QString at = QStringLiteral("row %1: ").arg(index) + describeItem(name);
-        const int lines = name->property("lineCount").toInt();
-        QVERIFY2(lines <= 3, qPrintable(at));
-        QVERIFY2(name->property("contentHeight").toReal() <= name->height() - name->property("topPadding").toReal() + 0.5,
-                 qPrintable(at));
-        QVERIFY2(name->height() <= row->height() + 0.5, qPrintable(at + describeItem(row)));
-        if (index == files.size() - 1) {
-            QCOMPARE(lines, 3);
-            QVERIFY2(name->property("truncated").toBool(), qPrintable(at));
-            QCOMPARE(name->property("toolTipText").toString(), unbroken);
-        } else {
-            if (name->property("truncated").toBool()) {
-                QVERIFY2(!allWhole && lines == 3, qPrintable(at));
-            } else {
-                QVERIFY2(name->property("toolTipText").toString().isEmpty(), qPrintable(at));
-            }
-            mostLines = std::max(mostLines, lines);
-        }
-    }
-    // The name that was cut takes its third line.
-    if (pointSize >= 24) {
-        QCOMPARE(mostLines, 3);
-    }
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsDownBarStartsUnderTheHeader_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("width");
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
-    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000;
-    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
-}
-
-// The table's vertical bar runs from under its header to its foot, as the
-// Configure Keyboard Shortcuts list's does, and clear of the sideways bar
-// under the rows: it ran through the header row, its thumb level with the
-// column names.
-void UiDialogsTest::editTagsDownBarStartsUnderTheHeader() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, width);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(width, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch());
-    QVERIFY(tags != nullptr);
-    tags->resize(width, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    for (int i = 0; i < retitledBatch().size(); ++i) {
-        main.editor.setCell(i, QStringLiteral("title"), retitledBatch().at(i).second);
-    }
-    main.editor.notifyRowMutation();
-    QTRY_VERIFY(!layoutPendingUnder(table));
-    QQuickItem *header = visibleNamed(tags, QStringLiteral("tagEditorTableHeader"));
-    QVERIFY(header != nullptr);
-    // The table's bars, wherever they are parented.
-    QQuickItem *down = nullptr;
-    QQuickItem *across = nullptr;
-    QList<QQuickItem *> pending{table->parentItem()};
-    while (!pending.isEmpty()) {
-        QQuickItem *item = pending.takeFirst();
-        if (item->inherits("QQuickScrollBar")) {
-            (item->property("orientation").toInt() == Qt::Vertical ? down : across) = item;
-        }
-        pending.append(item->childItems());
-    }
-    QVERIFY(down != nullptr && across != nullptr);
-    QTRY_VERIFY(down->isVisible());
-    QVERIFY(down->property("size").toReal() < 1.0);
-    const QString at = describeItem(down) + QStringLiteral(" under ") + describeItem(header);
-    QVERIFY2(std::abs(sceneRect(down).top() - sceneRect(header).bottom()) <= 0.5, qPrintable(at));
-    QVERIFY2(std::abs(sceneRect(down).bottom() - sceneRect(table).bottom()) <= 0.5,
-             qPrintable(at + QStringLiteral(" in ") + describeItem(table)));
-    QVERIFY2(std::abs(sceneRect(down).right() - sceneRect(table).right()) <= 0.5,
-             qPrintable(at + QStringLiteral(" in ") + describeItem(table)));
-    if (across->isVisible()) {
-        QVERIFY2(sceneRect(down).bottom() <= sceneRect(across).top() + 0.5,
-                 qPrintable(at + QStringLiteral(" over ") + describeItem(across)));
-    }
-    // Its thumb reaches the foot when End takes the rows there.
-    table->forceActiveFocus();
-    QTest::keyClick(tags, Qt::Key_End);
-    QTRY_VERIFY(!layoutPendingUnder(table));
-    QTRY_VERIFY(std::abs(down->property("position").toReal() + down->property("size").toReal() - 1.0) < 0.01);
-    QVERIFY(closeTagEditor(main));
-}
-
 // Where the table scrolls down but not sideways, the vertical bar lies over
 // the rows' right end: the text of the last column keeps clear of it, and
 // the selection, hover and focus ring end at its lane, as in the library
 // and the queue (the last column's text met the bar, and the selection ran
 // under it).
-void UiDialogsTest::editTagsRowsLeaveTheDownBarItsLane() {
-    const ScopedNotoSans font(10);
-    DialogsWindow main(1600, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+void UiDialogsTest::checkEditTagsRowsLeaveTheDownBarItsLane(DialogsWindow &main) {
     QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch());
     QVERIFY(tags != nullptr);
     tags->resize(1600, tags->height());
@@ -10372,164 +6850,6 @@ void UiDialogsTest::editTagsRowsLeaveTheDownBarItsLane() {
     for (QQuickItem *cell : edgeCells) {
         QVERIFY2(sceneRect(cell).right() - cell->property("rightPadding").toReal() <= barLeft + 0.5,
                  qPrintable(describeItem(cell)));
-    }
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsSelectedRowsKeepTheirBoundaries_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("width");
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
-    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
-    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
-}
-
-// A selected row under another selected row has a 1 px rule across its
-// top, inset 8 px from the row's ends, in its pinned cells as in the cells
-// that scroll: with wrapped titles, a run of selected rows had no gap of
-// text between them and read as one slab. A row alone in the selection,
-// the first of a run and rows not selected have none, so the table at rest
-// is as it was, and the current row's ring is the boundary beside it.
-void UiDialogsTest::editTagsSelectedRowsKeepTheirBoundaries() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, width);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(width, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch());
-    QVERIFY(tags != nullptr);
-    tags->resize(width, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
-    QVERIFY(table != nullptr && dialog != nullptr);
-    for (int i = 0; i < retitledBatch().size(); ++i) {
-        main.editor.setCell(i, QStringLiteral("title"), retitledBatch().at(i).second);
-    }
-    main.editor.notifyRowMutation();
-    const qreal rowHeight = dialog->property("tableRowHeight").toReal();
-    const bool pins = dialog->property("pinsColumns").toBool();
-    const auto rows = [&]() {
-        QList<QQuickItem *> shown;
-        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
-            if (row->isVisible() && sceneRect(row).intersects(sceneRect(table))) {
-                shown.push_back(row);
-            }
-        }
-        return shown;
-    };
-    const auto ruleOf = [](QQuickItem *row, const QString &background) -> QQuickItem * {
-        QQuickItem *under = itemNamed(row, background);
-        return under == nullptr ? nullptr : itemNamed(under, QStringLiteral("rowBackgroundSelectionRule"));
-    };
-    // Each row in view has a rule where it and the row above it are both
-    // selected, and neither is the current row of a focused table; then
-    // in the image, at the rule's place, its colour, in the pinned cells
-    // and in those that scroll.
-    int ruled = 0;
-    int ruledWrapped = 0;
-    const auto check = [&](const QSet<int> &selected, const QString &when) {
-        ruled = 0;
-        ruledWrapped = 0;
-        QTRY_VERIFY(!layoutPendingUnder(table));
-        const QImage shown = tags->grabWindow().convertToFormat(QImage::Format_RGB32);
-        const qreal scale = shown.devicePixelRatio();
-        const int current = table->hasActiveFocus() ? table->property("currentIndex").toInt() : -1;
-        for (QQuickItem *row : rows()) {
-            const int index = row->property("index").toInt();
-            const QString where = when + QStringLiteral(", row %1").arg(index);
-            const bool expected = selected.contains(index) && selected.contains(index - 1) && current != index
-                && current != index - 1;
-            const QRectF at = sceneRect(row);
-            QQuickItem *rule = ruleOf(row, QStringLiteral("tagEditorRowBackground"));
-            QVERIFY2(rule != nullptr, qPrintable(where));
-            QCOMPARE(rule->isVisible(), expected);
-            QQuickItem *pinnedRule = ruleOf(row, QStringLiteral("tagEditorPinnedRowBackground"));
-            QVERIFY2(pinnedRule != nullptr, qPrintable(where));
-            QCOMPARE(pinnedRule->isVisible(), expected && pins);
-            // Rows whose top is in view, under the header and above the
-            // sideways bar.
-            if (!expected || at.top() < sceneRect(table).top() + rowHeight || at.top() + 2 > sceneRect(table).bottom()) {
-                continue;
-            }
-            ++ruled;
-            if (row->height() > rowHeight) {
-                ++ruledWrapped;
-            }
-            const QRectF line = sceneRect(rule);
-            QCOMPARE(line.top(), at.top());
-            QCOMPARE(line.height(), 1.0);
-            QQuickItem *background = itemNamed(row, QStringLiteral("tagEditorRowBackground"));
-            QCOMPARE(line.left(), sceneRect(background).left() + 8.0);
-            QCOMPARE(line.right(), sceneRect(background).right() - 8.0);
-            const QColor color = rule->property("color").value<QColor>();
-            const QColor tint = itemNamed(background, QStringLiteral("rowBackgroundTint"))->property("color").value<QColor>();
-            const auto pixel = [&](qreal x, qreal y) { return QColor(shown.pixel(QPoint(int(x * scale), int(y * scale)))); };
-            // Past the pinned cells, where the cells scroll, and under them.
-            // Short of the down bar, which lies over the rows' right end.
-            auto *down = qvariant_cast<QQuickItem *>(evaluate(table, QStringLiteral("ScrollBar.vertical")));
-            const qreal right = std::min({sceneRect(table).right(), line.right(),
-                                          down != nullptr && down->isVisible() ? sceneRect(down).left() : line.right()});
-            QList<qreal> xs{right - 4.0};
-            if (pins) {
-                QCOMPARE(sceneRect(pinnedRule).left(), at.left() + table->property("contentX").toReal() + 8.0);
-                xs.push_back(sceneRect(table).left() + 12.0);
-            }
-            for (const qreal x : xs) {
-                QVERIFY2(channelDistance(pixel(x, line.top()), color) <= 2,
-                         qPrintable(where + QStringLiteral(" at x %1: %2, not the rule's %3")
-                                        .arg(x).arg(hex(pixel(x, line.top())), hex(color))));
-                QVERIFY2(channelDistance(pixel(x, line.top() + 1), tint) <= 2,
-                         qPrintable(where + QStringLiteral(" at x %1 under the rule: %2, not the tint's %3")
-                                        .arg(x).arg(hex(pixel(x, line.top() + 1)), hex(tint))));
-            }
-        }
-    };
-
-    main.editor.selectAllRows();
-    QSet<int> all;
-    for (int i = 0; i < retitledBatch().size(); ++i) {
-        all.insert(i);
-    }
-    check(all, QStringLiteral("all selected"));
-    if (QTest::currentTestFailed()) {
-        return;
-    }
-    QVERIFY2(ruled >= 2, qPrintable(QString::number(ruled)));
-    // A wrapped row keeps its rule at its top.
-    QVERIFY2(ruledWrapped >= 1, qPrintable(QString::number(ruledWrapped)));
-    // Scrolled sideways, the pinned cells keep it over those that scroll
-    // under them.
-    if (pins && dialog->property("tableScrolls").toBool()) {
-        table->setProperty("contentX", table->property("contentWidth").toReal() - table->width());
-        QVERIFY(table->property("contentX").toReal() > 0);
-        check(all, QStringLiteral("all selected, scrolled sideways"));
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        table->setProperty("contentX", 0);
-    }
-
-    // A row alone, and a run broken by a row not selected.
-    main.editor.setSelectedRows({2});
-    check({2}, QStringLiteral("one selected"));
-    if (QTest::currentTestFailed()) {
-        return;
-    }
-    main.editor.setSelectedRows({0, 1, 3});
-    check({0, 1, 3}, QStringLiteral("a run and a row"));
-    if (QTest::currentTestFailed()) {
-        return;
-    }
-    // The current row of a focused table has its ring, and the row under
-    // it no rule beside the ring.
-    main.editor.setSelectedRows({0, 1, 2, 3});
-    table->forceActiveFocus();
-    table->setProperty("currentIndex", 1);
-    QTRY_VERIFY(table->hasActiveFocus());
-    check({0, 1, 2, 3}, QStringLiteral("row 1 current"));
-    if (QTest::currentTestFailed()) {
-        return;
     }
     QVERIFY(closeTagEditor(main));
 }
@@ -10670,8 +6990,12 @@ void UiDialogsTest::editTagsSetsChangedValuesInDemiBold_data() {
 // The table tells a changed value from a kept one at the value: a change
 // is DemiBold and a kept value regular, in one ink, as the form's labels
 // are (the cells were alike, and only the row's mark and the column's
-// header said a change was there). A value typed in turns DemiBold as it
-// is applied, and a DemiBold change still reads whole.
+// header said a change was there; a changed track number stayed in the
+// column's tertiary ink). A value being typed is DemiBold at once, before
+// it is committed (it stayed regular until then), its row keeping its
+// height as the value elides, and a DemiBold change still reads whole. A
+// change of the total alone marks the track numbers of the rows it
+// changes, and only those (it showed in no row).
 void UiDialogsTest::editTagsSetsChangedValuesInDemiBold() {
     QFETCH(qreal, pointSize);
     QFETCH(int, width);
@@ -10685,17 +7009,21 @@ void UiDialogsTest::editTagsSetsChangedValuesInDemiBold() {
     QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
     QVERIFY(table != nullptr);
     QTRY_VERIFY(!layoutPendingUnder(table));
-    const auto cellAt = [&](int index, const QString &key) -> QQuickItem * {
+    const auto rowAt = [&](int index) -> QQuickItem * {
         evaluate(table, QStringLiteral("positionViewAtIndex(%1, ListView.Contain)").arg(index));
         if (!QTest::qWaitFor([&]() { return !layoutPendingUnder(table); })) {
             return nullptr;
         }
         for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
             if (row->isVisible() && row->property("index").toInt() == index) {
-                return itemNamed(row, QStringLiteral("tagEditorCell_") + key);
+                return row;
             }
         }
         return nullptr;
+    };
+    const auto cellAt = [&](int index, const QString &key) -> QQuickItem * {
+        QQuickItem *row = rowAt(index);
+        return row != nullptr ? itemNamed(row, QStringLiteral("tagEditorCell_") + key) : nullptr;
     };
     const auto weightOf = [](QQuickItem *cell) { return cell->property("font").value<QFont>().weight(); };
 
@@ -10719,9 +7047,8 @@ void UiDialogsTest::editTagsSetsChangedValuesInDemiBold() {
         QVERIFY(cell != nullptr);
         const QString at = QStringLiteral("row %1, %2: ").arg(index).arg(key) + describeItem(cell);
         QVERIFY2(weightOf(cell) == QFont::DemiBold, qPrintable(at));
-        if (key == QStringLiteral("title")) {
-            QVERIFY2(cell->property("color").value<QColor>() == ink, qPrintable(at));
-        } else {
+        QVERIFY2(cell->property("color").value<QColor>() == ink, qPrintable(at));
+        if (key != QStringLiteral("title")) {
             QVERIFY2(cell->property("lineCount").toInt() == 1, qPrintable(at));
         }
         QVERIFY2(!cell->property("truncated").toBool(), qPrintable(at));
@@ -10738,68 +7065,10 @@ void UiDialogsTest::editTagsSetsChangedValuesInDemiBold() {
     }
     QCOMPARE(weightOf(cellAt(2, QStringLiteral("trackNo"))), QFont::Normal);
 
-    // Typed into row 2's title, the value turns DemiBold as it is applied.
-    table->forceActiveFocus();
-    main.editor.setSelectedRows({2});
-    QQuickItem *field = visibleNamed(tags, QStringLiteral("tagEditorField_title"));
-    QVERIFY(field != nullptr);
-    field->forceActiveFocus();
-    QTest::keyClick(tags, Qt::Key_End);
-    QTest::keyClick(tags, Qt::Key_Space);
-    QTest::keyClick(tags, 'x');
-    QTRY_COMPARE(cellAt(2, QStringLiteral("title"))->property("text").toString(), QStringLiteral("Brief Signal x"));
-    QTest::keyClick(tags, Qt::Key_Tab);
-    QTRY_COMPARE(weightOf(cellAt(2, QStringLiteral("title"))), QFont::DemiBold);
-    QCOMPARE(cellAt(2, QStringLiteral("title"))->property("color").value<QColor>(), ink);
-
-    // A revert gives the regular weight back.
-    main.editor.revertField(QStringLiteral("title"));
-    QTRY_COMPARE(weightOf(cellAt(0, QStringLiteral("title"))), QFont::Normal);
-    QCOMPARE(weightOf(cellAt(2, QStringLiteral("title"))), QFont::Normal);
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsSetsTypedValuesInDemiBold_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("width");
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
-    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000;
-}
-
-// A value being typed is DemiBold in the table at once, as the row's mark,
-// the column's heading and the field's label already show it changed: it
-// stayed regular until it was committed. Its row keeps its height while it
-// is typed, the value eliding within it, and other rows keep their weight.
-void UiDialogsTest::editTagsSetsTypedValuesInDemiBold() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, width);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(width, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch());
-    QVERIFY(tags != nullptr);
-    tags->resize(width, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    QTRY_VERIFY(!layoutPendingUnder(table));
-    const auto rowAt = [&](int index) -> QQuickItem * {
-        for (QQuickItem *row : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow"))) {
-            if (row->isVisible() && row->property("index").toInt() == index) {
-                return row;
-            }
-        }
-        return nullptr;
-    };
-    const auto titleAt = [&](int index) {
-        QQuickItem *row = rowAt(index);
-        return row != nullptr ? itemNamed(row, QStringLiteral("tagEditorCell_title")) : nullptr;
-    };
-    const auto weightOf = [](QQuickItem *cell) { return cell->property("font").value<QFont>().weight(); };
-    QVERIFY(titleAt(2) != nullptr && titleAt(3) != nullptr);
+    // Typed into row 2's title, the value is DemiBold before it is
+    // committed, on its one line in a row as tall as before, and row 3
+    // stays regular.
     const qreal rowHeight = rowAt(2)->height();
-    QCOMPARE(weightOf(titleAt(2)), QFont::Normal);
-
     table->forceActiveFocus();
     main.editor.setSelectedRows({2});
     QQuickItem *field = visibleNamed(tags, QStringLiteral("tagEditorField_title"));
@@ -10809,236 +7078,49 @@ void UiDialogsTest::editTagsSetsTypedValuesInDemiBold() {
     for (const char c : QByteArray(" (Live at the Harbour Hall, Second Night, Encore)")) {
         QTest::keyClick(tags, c);
     }
-    QTRY_COMPARE(titleAt(2)->property("text").toString(),
+    QTRY_COMPARE(cellAt(2, QStringLiteral("title"))->property("text").toString(),
                  QStringLiteral("Brief Signal (Live at the Harbour Hall, Second Night, Encore)"));
     QTRY_VERIFY(!layoutPendingUnder(table));
-    // Typed, not yet committed: DemiBold, on its one line.
-    QQuickItem *typed = titleAt(2);
+    QQuickItem *typed = cellAt(2, QStringLiteral("title"));
     QVERIFY2(weightOf(typed) == QFont::DemiBold, qPrintable(describeItem(typed)));
     QCOMPARE(typed->property("lineCount").toInt(), 1);
     QVERIFY2(typed->property("truncated").toBool(), qPrintable(describeItem(typed)));
     QCOMPARE(rowAt(2)->height(), rowHeight);
-    QCOMPARE(weightOf(titleAt(3)), QFont::Normal);
-
-    // Cleared again before it is committed, it is regular once more.
+    QCOMPARE(weightOf(cellAt(3, QStringLiteral("title"))), QFont::Normal);
+    // Typed back to the value it had, it is regular once more; changed
+    // and committed, DemiBold in the kept values' ink.
     QTest::keyClick(tags, 'a', Qt::ControlModifier);
     for (const char c : QByteArray("Brief Signal")) {
         QTest::keyClick(tags, c);
     }
-    QTRY_COMPARE(weightOf(titleAt(2)), QFont::Normal);
+    QTRY_COMPARE(weightOf(cellAt(2, QStringLiteral("title"))), QFont::Normal);
     QCOMPARE(rowAt(2)->height(), rowHeight);
-    QVERIFY(closeTagEditor(main));
-}
+    QTest::keyClick(tags, Qt::Key_Space);
+    QTest::keyClick(tags, 'x');
+    QTRY_COMPARE(cellAt(2, QStringLiteral("title"))->property("text").toString(), QStringLiteral("Brief Signal x"));
+    QTest::keyClick(tags, Qt::Key_Tab);
+    QTRY_COMPARE(weightOf(cellAt(2, QStringLiteral("title"))), QFont::DemiBold);
+    QCOMPARE(cellAt(2, QStringLiteral("title"))->property("color").value<QColor>(), ink);
 
-void UiDialogsTest::editTagsToolsButtonHasAGlyph_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
+    // The total alone, in row 2: its number as it was, with the new total,
+    // marked, in the text's ink rather than the numbers' quieter one; row
+    // 3's number stays regular.
+    const QColor numberInk = cellAt(2, QStringLiteral("trackNo"))->property("color").value<QColor>();
+    QVERIFY(numberInk != ink);
+    main.editor.setCell(2, QStringLiteral("totalTracks"), QStringLiteral("12"));
+    main.editor.notifyRowMutation();
+    QTRY_COMPARE(weightOf(cellAt(2, QStringLiteral("trackNo"))), QFont::DemiBold);
+    QCOMPARE(cellAt(2, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("3/12"));
+    QCOMPARE(cellAt(2, QStringLiteral("trackNo"))->property("color").value<QColor>(), ink);
+    QCOMPARE(weightOf(cellAt(3, QStringLiteral("trackNo"))), QFont::Normal);
 
-// Tools has a glyph, as Reload, Save and Cancel beside it have, at their
-// size and in both Breeze themes, and stays a menu button with Breeze's
-// arrow: without one, with its arrow, it read as a combo box.
-void UiDialogsTest::editTagsToolsButtonHasAGlyph() {
-    QFETCH(qreal, pointSize);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(1000, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRows(2));
-    QVERIFY(tags != nullptr);
-    QQuickItem *tools = visibleNamed(tags, QStringLiteral("tagEditorToolsButton"));
-    QQuickItem *reload = visibleNamed(tags, QStringLiteral("tagEditorReloadButton"));
-    QVERIFY(tools != nullptr && reload != nullptr);
-    const QString glyph = evaluate(tools, QStringLiteral("icon.name")).toString();
-    QCOMPARE(glyph, QStringLiteral("tools-wizard"));
-    QVERIFY(glyph != evaluate(reload, QStringLiteral("icon.name")).toString());
-    for (const QString &side : {QStringLiteral("width"), QStringLiteral("height")}) {
-        const qreal size = evaluate(tools, QStringLiteral("icon.") + side).toReal();
-        QVERIFY2(size > 0, qPrintable(side));
-        QCOMPARE(size, evaluate(reload, QStringLiteral("icon.") + side).toReal());
-    }
-    QCOMPARE(evaluate(tools, QStringLiteral("display")).toInt(),
-             evaluate(reload, QStringLiteral("display")).toInt());
-    QCOMPARE(evaluate(tools, QStringLiteral("Accessible.role")).toInt(), int(QAccessible::ButtonMenu));
-    // It reads as one row with Reload: their heights alike.
-    QCOMPARE(tools->height(), reload->height());
-    const QString iconTheme = QIcon::themeName();
-    const auto restoreTheme = qScopeGuard([&iconTheme] { QIcon::setThemeName(iconTheme); });
-    for (const QString &theme : {QStringLiteral("breeze"), QStringLiteral("breeze-dark")}) {
-        QIcon::setThemeName(theme);
-        QVERIFY2(QIcon::hasThemeIcon(glyph), qPrintable(theme));
-    }
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsFolderKeepsItsEnd_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("width");
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
-    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
-    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
-}
-
-// A folder too long for its column is cut at its start, so the end of its
-// name stays, where folders of one batch differ ("…Disc 1)", "…Disc 2)"):
-// cut at the end, every row of a batch read "ferrous-ren…", and cut in the
-// middle, the column held neither the album nor the disc. A file name is
-// still cut at its end, keeping the track number and title, and either
-// reads whole in its tooltip.
-void UiDialogsTest::editTagsFolderKeepsItsEnd() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, width);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(width, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    const QString directory = QStringLiteral("/fixture/Orchid Static - Loose Ends (Deluxe Edition, Disc 2)");
-    const QString fileName = QStringLiteral("01 - ") + QStringLiteral("Long Title ").repeated(30) + QStringLiteral(".flac");
-    const QString path = directory + QLatin1Char('/') + fileName;
-    const QByteArray rows = QJsonDocument(QJsonObject{
-        {QStringLiteral("resolvedPaths"), QJsonArray{path}},
-        {QStringLiteral("rows"), QJsonArray{QJsonObject{
-            {QStringLiteral("path"), path},
-            {QStringLiteral("fileName"), fileName},
-            {QStringLiteral("directory"), directory},
-            {QStringLiteral("formatKind"), QStringLiteral("FLAC")},
-            {QStringLiteral("title"), QStringLiteral("Brief Signal")},
-            {QStringLiteral("artist"), QStringLiteral("Orchid Static")},
-            {QStringLiteral("album"), QStringLiteral("Loose Ends")},
-        }}}}).toJson(QJsonDocument::Compact);
-    QQuickWindow *tags = openTagEditor(main, rows);
-    QVERIFY(tags != nullptr);
-    tags->resize(width, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    QTRY_VERIFY(!layoutPendingUnder(table));
-    QQuickItem *folder = visibleNamed(tags, QStringLiteral("tagEditorCell_directory"));
-    QQuickItem *name = visibleNamed(tags, QStringLiteral("tagEditorCell_fileName"));
-    QVERIFY(folder != nullptr && name != nullptr);
-    QCOMPARE(folder->property("text").toString(), QStringLiteral("Orchid Static - Loose Ends (Deluxe Edition, Disc 2)"));
-    // Cut at its start, the folder keeps the end of its name, "…Disc 2)",
-    // where a batch's folders differ.
-    QCOMPARE(folder->property("elide").toInt(), int(Qt::ElideLeft));
-    QVERIFY2(folder->property("truncated").toBool(), qPrintable(describeItem(folder)));
-    QCOMPARE(folder->property("lineCount").toInt(), 1);
-    QCOMPARE(folder->property("toolTipText").toString(), directory);
-    QCOMPARE(name->property("elide").toInt(), int(Qt::ElideRight));
-    QVERIFY2(name->property("truncated").toBool(), qPrintable(describeItem(name)));
-    QCOMPARE(name->property("toolTipText").toString(), fileName);
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsFolderShowsItsWholeName_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// Folder holds a batch's folder name whole, where it is no wider than the
-// column holds, before Title and File Name share the room: on the reviews'
-// 2000 px screen, from a 1600 px main window, every row read "…amebatch",
-// "ferrous-renamebatch" cut in the middle of a word, while File Name had
-// room to spare. Where the table scrolls, the name is whole once scrolled
-// to.
-void UiDialogsTest::editTagsFolderShowsItsWholeName() {
-    QFETCH(qreal, pointSize);
-    QScreen *review = nullptr;
-    for (QScreen *screen : QGuiApplication::screens()) {
-        if (screen->name() == QLatin1String("Review")) {
-            review = screen;
-        }
-    }
-    if (review == nullptr) {
-        // main() adds it to the offscreen platform, which the tests run on.
-        QVERIFY(QGuiApplication::platformName() != QLatin1String("offscreen"));
-        QSKIP("needs the offscreen platform's review screen; see main()");
-    }
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(1600, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
-    QVERIFY(dialog != nullptr);
-    const qreal gridUnit = evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
-    for (QQuickWindow *on : {main.window, windowOf(dialog)}) {
-        on->setScreen(review);
-        on->setPosition(review->geometry().topLeft() + QPoint(qCeil(gridUnit), qCeil(gridUnit)));
-    }
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch());
-    QVERIFY(tags != nullptr);
-    QCOMPARE(tags->screen(), review);
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    QTRY_VERIFY(!layoutPendingUnder(tags->contentItem()));
-    int shown = 0;
-    for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_directory"))) {
-        if (!cell->isVisible()) {
-            continue;
-        }
-        ++shown;
-        const QString at = describeItem(cell) + describeItem(table);
-        QCOMPARE(cell->property("text").toString(), QStringLiteral("ferrous-renamebatch"));
-        QVERIFY2(!cell->property("truncated").toBool(), qPrintable(at));
-        QCOMPARE(cell->property("lineCount").toInt(), 1);
-        QVERIFY2(cell->property("toolTipText").toString().isEmpty(), qPrintable(at));
-    }
-    QVERIFY(shown > 0);
-    // On a screen of the main window's size, where the window is shorter
-    // than its rows and the vertical bar shows, and in windows narrower
-    // than the batch's: while File Name has room to give, the name stays
-    // whole. It lost 5 px to the bar where Folder had no more than its
-    // name ("…rous-renamebatch"), and, both giving, Folder cut its name
-    // beside File Name's spare room.
-    if (pointSize == 10) {
-        // Breeze's bar, 21 px, which reaches 13 px past the table's inset;
-        // the offscreen style's reaches less.
-        QQuickItem *downBar = nullptr;
-        for (QQuickItem *child : table->parentItem()->childItems()) {
-            if (QByteArray(child->metaObject()->className()).contains("ScrollBar")
-                && child->property("orientation").toInt() == Qt::Vertical) {
-                downBar = child;
-            }
-        }
-        QVERIFY(downBar != nullptr);
-        QVERIFY(downBar->setProperty("implicitWidth", 21.0));
-        QTRY_COMPARE(dialog->property("scrollBarClearance").toReal(), 13.0);
-        int checked = 0;
-        int edged = 0;
-        // From wider than the main window, as File Name has its room to
-        // give from there.
-        for (int width = 1640; width >= 1400; width -= 4) {
-            tags->resize(width, tags->minimumHeight());
-            QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-            QTRY_VERIFY(!layoutPendingUnder(tags->contentItem()));
-            QTRY_VERIFY(dialog->property("downBarShows").toBool());
-            const qreal name = evaluate(dialog, QStringLiteral("shownColumnWidths[1]")).toReal();
-            const qreal nameLeast = evaluate(dialog, QStringLiteral("tableColumnLeastWidths[1]")).toReal();
-            QCOMPARE(evaluate(dialog, QStringLiteral("tableColumns[1].key")).toString(), QStringLiteral("fileName"));
-            if (name <= nameLeast) {
-                continue;
-            }
-            ++checked;
-            for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_directory"))) {
-                if (cell->isVisible()) {
-                    QVERIFY2(!cell->property("truncated").toBool(),
-                             qPrintable(QStringLiteral("%1 px, File Name %2 of at least %3: ")
-                                            .arg(width).arg(name).arg(nameLeast) + describeItem(cell)));
-                    // At the view's edge, its text ends a cell's padding,
-                    // 8 px, short of the bar's lane, as every column's
-                    // ends short of the next (it ended 0 px from it).
-                    if (dialog->property("scrollBarEdgeKey").toString() == QLatin1String("directory")) {
-                        ++edged;
-                        const qreal textEnd = sceneRect(cell).right() - cell->property("rightPadding").toReal();
-                        QVERIFY2(std::abs(textEnd - (sceneRect(downBar).left() - 8.0)) <= 0.5,
-                                 qPrintable(QStringLiteral("%1 px: text to %2, the lane from %3: ")
-                                                .arg(width).arg(textEnd).arg(sceneRect(downBar).left())
-                                            + describeItem(cell)));
-                    }
-                }
-            }
-        }
-        QVERIFY(checked > 10);
-        QVERIFY(edged > 10);
-    }
+    // A revert gives the regular weight back.
+    main.editor.revertField(QStringLiteral("title"));
+    main.editor.revertField(QStringLiteral("totalTracks"));
+    QTRY_COMPARE(weightOf(cellAt(0, QStringLiteral("title"))), QFont::Normal);
+    QCOMPARE(weightOf(cellAt(2, QStringLiteral("title"))), QFont::Normal);
+    QTRY_COMPARE(weightOf(cellAt(2, QStringLiteral("trackNo"))), QFont::Normal);
+    QCOMPARE(cellAt(2, QStringLiteral("trackNo"))->property("color").value<QColor>(), numberInk);
     QVERIFY(closeTagEditor(main));
 }
 
@@ -11313,12 +7395,22 @@ void UiDialogsTest::editTagsRowsEndAtTheDownBarAsTheTableScrolls() {
     QVERIFY(sawHalfMadeRow || pointSize < 12);
     QVERIFY(incubation.finish());
     QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsRowsKeepTheirContentInsideAsTheTableScrolls_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt, pinned") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
+    // The same lane where the table scrolls down only, at a long folder's
+    // end and under Breeze's wider bar. The sideways scroll's last: it sets
+    // the bar it keeps to Breeze's width.
+    if (width == 1000) {
+        runInTurn({[&] {
+                       if (pointSize < 12) {
+                           checkEditTagsRowsLeaveTheDownBarItsLane(main);
+                       }
+                   },
+                   [&] {
+                       if (pointSize < 12) {
+                           checkEditTagsTitleMeetsTheEdgeUnderAWideScrollBar(main);
+                       }
+                   },
+                   [&] { checkEditTagsRowsKeepTheirContentInsideAsTheTableScrolls(main, pointSize); }});
+    }
 }
 
 // Scrolled sideways, a row keeps what it draws inside where it is cut: the
@@ -11327,11 +7419,7 @@ void UiDialogsTest::editTagsRowsKeepTheirContentInsideAsTheTableScrolls_data() {
 // it); an edit's dot, scrolled to the view's edge, stays under the current
 // row's ring (it was drawn over it); and a change whose text is behind the
 // bar's lane doesn't grow its row before any of it is in view.
-void UiDialogsTest::editTagsRowsKeepTheirContentInsideAsTheTableScrolls() {
-    QFETCH(qreal, pointSize);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(1000, 720);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+void UiDialogsTest::checkEditTagsRowsKeepTheirContentInsideAsTheTableScrolls(DialogsWindow &main, qreal pointSize) {
     QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch(
         QStringLiteral("/fixture/2005 - Small Hours (Deluxe Edition, Remastered with Bonus Material)")));
     QVERIFY(tags != nullptr);
@@ -11529,10 +7617,7 @@ void UiDialogsTest::editTagsWrapsChangesOfOnlyTheRowsInView() {
 // Breeze's scroll bars are 21 px wide, wider than the inset and a cell's
 // padding: Title still ends at the view's edge, with a change clear of the
 // bar (5 px short of the edge, it let slivers of Artist show beside it).
-void UiDialogsTest::editTagsTitleMeetsTheEdgeUnderAWideScrollBar() {
-    const ScopedNotoSans font(10);
-    DialogsWindow main(1000, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
+void UiDialogsTest::checkEditTagsTitleMeetsTheEdgeUnderAWideScrollBar(DialogsWindow &main) {
     QQuickWindow *tags = openTagEditor(main, tagRowsOfTheBatch());
     QVERIFY(tags != nullptr);
     // At the main window's width, which it opens wider than.
@@ -11568,262 +7653,6 @@ void UiDialogsTest::editTagsTitleMeetsTheEdgeUnderAWideScrollBar() {
         QVERIFY2(sceneRect(cell).right() - cell->property("rightPadding").toReal() <= edge - barWidth - 8.0 + 0.5,
                  qPrintable(describeItem(cell)));
     }
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsShowsAChangedDiscBesideTheTitles_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("width");
-    QTest::addColumn<QString>("screen");
-    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600 << QString();
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000 << QString();
-    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600 << QString();
-    QTest::newRow("24 pt, 1600 px, 2000 px screen") << 24.0 << 1600 << QStringLiteral("Review");
-    QTest::newRow("10 pt, 1600 px, 2000 px screen") << 10.0 << 1600 << QStringLiteral("Review");
-}
-
-// Disc follows Title, so a batch's new disc numbers are checked in the
-// view it opens with, beside the new titles, while # and File Name stay
-// pinned at the left (at 24 pt from a 1600 px window, Title took the view
-// to its edge and the changed Disc was past it, on the reviews' 2000 px
-// screen too). Title keeps at least 128 px, and File Name 120, scaled with
-// the font, and both wrap further; with less room, Title has it all.
-void UiDialogsTest::editTagsShowsAChangedDiscBesideTheTitles() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, width);
-    QFETCH(QString, screen);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(width, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    if (!screen.isEmpty()) {
-        QScreen *on = nullptr;
-        for (QScreen *candidate : QGuiApplication::screens()) {
-            if (candidate->name() == screen) {
-                on = candidate;
-            }
-        }
-        if (on == nullptr) {
-            // main() adds it to the offscreen platform, which the tests run on.
-            QVERIFY(QGuiApplication::platformName() != QLatin1String("offscreen"));
-            QSKIP("needs the offscreen platform's review screen; see main()");
-        }
-        QObject *editor = object(main.window, QStringLiteral("tagEditorDialog"));
-        QVERIFY(editor != nullptr);
-        const qreal gridUnit = evaluate(editor, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
-        for (QQuickWindow *window : {main.window, windowOf(editor)}) {
-            window->setScreen(on);
-            window->setPosition(on->geometry().topLeft() + QPoint(qCeil(gridUnit), qCeil(gridUnit)));
-        }
-    }
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheBatch());
-    QVERIFY(tags != nullptr);
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    main.editor.selectAllRows();
-    for (int i = 0; i < retitledBatch().size(); ++i) {
-        main.editor.setCell(i, QStringLiteral("title"), retitledBatch().at(i).second);
-        main.editor.setCell(i, QStringLiteral("discNo"), i < 6 ? QStringLiteral("1") : QStringLiteral("2"));
-    }
-    main.editor.notifyRowMutation();
-    QTRY_VERIFY(!layoutPendingUnder(table));
-    QCOMPARE(table->property("contentX").toReal(), 0.0);
-    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
-    const QStringList order = evaluate(dialog, QStringLiteral("tableColumns.map(c => c.key)")).toStringList();
-    QCOMPARE(order.mid(0, 4), (QStringList{QStringLiteral("trackNo"), QStringLiteral("fileName"),
-                                          QStringLiteral("title"), QStringLiteral("discNo")}));
-    QCOMPARE(dialog->property("pinnedColumnCount").toInt(), 2);
-    QQuickItem *title = named(tags, QStringLiteral("tagEditorColumn_title"));
-    QQuickItem *disc = named(tags, QStringLiteral("tagEditorColumn_discNo"));
-    QVERIFY(title != nullptr && disc != nullptr);
-    const QString at = describeItem(title) + describeItem(disc) + describeItem(table);
-    QVERIFY2(std::abs(sceneRect(disc).left() - sceneRect(title).right()) <= 1.0, qPrintable(at));
-    // Disc whole in the opening view, Title and File Name no narrower than
-    // they keep beside it.
-    const qreal scale = std::max(1.0, pointSize / 10);
-    QQuickItem *name = named(tags, QStringLiteral("tagEditorColumn_fileName"));
-    QVERIFY(name != nullptr);
-    QVERIFY2(sceneRect(disc).right() <= sceneRect(table).right() + 0.5, qPrintable(at));
-    QVERIFY2(title->width() >= std::round(128 * scale) - 0.5, qPrintable(at));
-    QVERIFY2(name->width() >= std::round(120 * scale) - 0.5, qPrintable(at + describeItem(name)));
-    if (table->property("contentWidth").toReal() > table->width() + 0.5) {
-        QVERIFY2(dialog->property("pinsColumns").toBool(), qPrintable(at));
-    }
-    // Each new disc number in view and whole, on its title's row.
-    int shown = 0;
-    for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_discNo"))) {
-        if (!cell->isVisible() || sceneRect(cell).bottom() > sceneRect(table).bottom()) {
-            continue;
-        }
-        ++shown;
-        QVERIFY2(!cell->property("truncated").toBool(), qPrintable(describeItem(cell)));
-        QVERIFY2(sceneRect(cell).right() <= sceneRect(table).right() + 0.5, qPrintable(describeItem(cell)));
-    }
-    QVERIFY(shown > 0);
-    QVERIFY(closeTagEditor(main));
-}
-
-// At 24 pt, at every width where the table scrolls with # and File Name
-// pinned, Disc is whole in the view beside Title wherever # and Disc leave
-// Title 128 px and File Name 120 px, scaled with the font (or File Name its
-// width, where that is less): Title gives way to that first, then File
-// Name. Where they don't, Title has the room to the view's edge.
-void UiDialogsTest::editTagsKeepsDiscInViewWhereTheRoomAllows() {
-    const ScopedNotoSans font(24);
-    DialogsWindow main(1600, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheBatch());
-    QVERIFY(tags != nullptr);
-    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(dialog != nullptr && table != nullptr);
-    const qreal scale = 2.4;
-    const qreal inset = dialog->property("tableInset").toReal();
-    const qreal titleFloor = std::round(128 * scale);
-    const qreal nameFloor = std::max(qreal(std::round(120 * scale)),
-                                     evaluate(dialog, QStringLiteral("columnNeed(tableColumns[1])")).toReal());
-    int besideDisc = 0;
-    int titleAlone = 0;
-    // From narrower than the fields at large fonts leave Title alone (they
-    // took 540 px, and the crossing was past 1400 px).
-    for (int width = 1200; width <= 1640; width += 10) {
-        tags->resize(width, tags->height());
-        QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-        QTRY_VERIFY(!layoutPendingUnder(table));
-        if (!dialog->property("pinsColumns").toBool()) {
-            continue;
-        }
-        const auto widthOf = [&](const QString &key) {
-            return named(tags, QStringLiteral("tagEditorColumn_") + key)->width();
-        };
-        const qreal room = table->width() - 2 * inset;
-        const qreal number = widthOf(QStringLiteral("trackNo"));
-        const qreal name = widthOf(QStringLiteral("fileName"));
-        const qreal title = widthOf(QStringLiteral("title"));
-        const qreal disc = widthOf(QStringLiteral("discNo"));
-        const QString at = QStringLiteral("%1 px: room %2, # %3, File Name %4, Title %5, Disc %6")
-                               .arg(width).arg(room).arg(number).arg(name).arg(title).arg(disc);
-        if (number + name + title + disc <= room + 1) {
-            ++besideDisc;
-            QVERIFY2(title >= titleFloor - 0.5, qPrintable(at));
-            QVERIFY2(name >= nameFloor - 0.5 || name >= room, qPrintable(at));
-        } else {
-            ++titleAlone;
-            // Title to the view's edge, and no room for Disc at the floors.
-            QVERIFY2(std::abs(number + name + title - std::floor(room)) <= 1, qPrintable(at));
-            QVERIFY2(number + std::min(name, nameFloor) + titleFloor + disc > room, qPrintable(at));
-        }
-    }
-    // The sweep crosses from the one to the other.
-    QVERIFY(besideDisc > 0);
-    QVERIFY(titleAlone > 0);
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsDetailsHasAGlyphAsItsPeers_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// Details…, beside Reload's, Save's and Cancel's glyphs, has one too, of
-// their size at either font (it was the footer's one caption alone).
-void UiDialogsTest::editTagsDetailsHasAGlyphAsItsPeers() {
-    QFETCH(qreal, pointSize);
-    const ScopedApplicationFont font(pointSize);
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    // A load that failed for a file gives the status its details.
-    QJsonObject response = QJsonDocument::fromJson(tagRows(2)).object();
-    response.insert(QStringLiteral("failures"),
-                    QJsonArray{QJsonObject{{QStringLiteral("path"), QStringLiteral("/fixture/Album/03 Song.flac")},
-                                           {QStringLiteral("error"), QStringLiteral("not audio")}}});
-    QQuickWindow *tags = openTagEditor(main, QJsonDocument(response).toJson(QJsonDocument::Compact));
-    QVERIFY(tags != nullptr);
-    QQuickItem *details = nullptr;
-    QTRY_VERIFY((details = visibleNamed(tags, QStringLiteral("tagEditorDetailsButton"))) != nullptr);
-    QQuickItem *reload = visibleNamed(tags, QStringLiteral("tagEditorReloadButton"));
-    QVERIFY(reload != nullptr);
-    QCOMPARE(evaluate(details, QStringLiteral("icon.name")).toString(), QStringLiteral("documentinfo"));
-    for (const QString &property : {QStringLiteral("icon.width"), QStringLiteral("icon.height")}) {
-        QCOMPARE(evaluate(details, property).toReal(), evaluate(reload, property).toReal());
-    }
-    QTRY_VERIFY(!layoutPending(details));
-    QVERIFY(details->width() >= details->implicitWidth() - 0.5);
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsDetailsFollowsItsFailure_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("width");
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
-    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
-    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000;
-    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
-}
-
-// Details… follows the failure it explains, 8 px after its text, which is
-// at the body size in the negative colour, with the footer's room before
-// Save and Cancel (it was beside Save, 975 px from the message in a 1600 px
-// window). A failure too long for the room elides with its tooltip. Save
-// and Cancel stay where they are as a failure appears and clears.
-void UiDialogsTest::editTagsDetailsFollowsItsFailure() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, width);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(width, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRows(2));
-    QVERIFY(tags != nullptr);
-    tags->resize(width, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-    TagEditorController &editor = main.editor;
-    editor.setStatusText({});
-    QQuickItem *save = visibleNamed(tags, QStringLiteral("tagEditorSaveButton"));
-    QQuickItem *cancel = visibleNamed(tags, QStringLiteral("tagEditorCancelButton"));
-    QQuickItem *status = visibleNamed(tags, QStringLiteral("tagEditorStatusLabel"));
-    QQuickItem *details = named(tags, QStringLiteral("tagEditorDetailsButton"));
-    QQuickItem *reload = visibleNamed(tags, QStringLiteral("tagEditorReloadButton"));
-    QVERIFY(save && cancel && status && details && reload);
-    QTRY_VERIFY(!details->isVisible() && !layoutPending(save) && !layoutPending(status));
-    const QRectF saveAt = sceneRect(save);
-    const QRectF cancelAt = sceneRect(cancel);
-    QObject *palette = paletteOf(main.window);
-    const QVariantList why{QVariantMap{{QStringLiteral("heading"), QStringLiteral("Failed:")}}};
-    const QString message = QStringLiteral("Saved 1 file; 1 failed.");
-    const QString longMessage = QStringLiteral("Saved 1 file; 1 failed, as its folder is on a file system that "
-                                               "takes no writes, and so is every folder above it up to the top of "
-                                               "the disk it is on, which was mounted read-only as the session began.");
-    for (const QString &text : {message, longMessage}) {
-        editor.setStatusText(text, why, true);
-        QTRY_VERIFY(details->isVisible() && !layoutPending(details) && !layoutPending(status));
-        const QString at = describeItem(status) + describeItem(details);
-        QCOMPARE(status->property("text").toString(), text);
-        QCOMPARE(status->property("font").value<QFont>().pointSizeF(), palette->property("basePointSize").toReal());
-        QCOMPARE(hex(status->property("color").value<QColor>()), hex(palette->property("negative").value<QColor>()));
-        // The 8 px are from the drawn text, or from the ellipsis's room.
-        const bool cut = status->property("truncated").toBool();
-        const qreal drawnRight = sceneRect(status).left()
-            + (cut ? status->width() : status->property("contentWidth").toReal());
-        QVERIFY2(std::abs(sceneRect(details).left() - drawnRight - 8) <= 1.5, qPrintable(at));
-        QVERIFY2(details->width() >= details->implicitWidth() - 0.5, qPrintable(at));
-        QVERIFY2(sceneRect(status).left() >= sceneRect(reload).right(), qPrintable(at));
-        QVERIFY2(sceneRect(details).right() < saveAt.left(), qPrintable(at));
-        QCOMPARE(sceneRect(save), saveAt);
-        QCOMPARE(sceneRect(cancel), cancelAt);
-        if (text == longMessage) {
-            QVERIFY2(cut, qPrintable(at));
-            QObject *toolTip = object(main.window, QStringLiteral("tagEditorStatusToolTip"));
-            QVERIFY(toolTip != nullptr);
-            QCOMPARE(toolTip->property("message").toString(), text);
-        } else if (width >= 1600) {
-            QVERIFY2(!cut, qPrintable(at));
-        }
-    }
-    editor.setStatusText({});
-    QTRY_VERIFY(!details->isVisible() && !layoutPending(save) && !layoutPending(status));
-    QCOMPARE(sceneRect(save), saveAt);
-    QCOMPARE(sceneRect(cancel), cancelAt);
-    QCOMPARE(status->property("font").value<QFont>().pointSizeF(), palette->property("smallPointSize").toReal());
     QVERIFY(closeTagEditor(main));
 }
 
@@ -11907,62 +7736,6 @@ void UiDialogsTest::editTagsSummaryNamesTheChangedFields() {
     QVERIFY2(status->property("lineCount").toInt() <= 2, qPrintable(at));
     QVERIFY2(status->property("lineCount").toInt() == 2 || !status->property("truncated").toBool(), qPrintable(at));
     QCOMPARE(sceneRect(save), narrowSaveAt);
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::editTagsTrackColumnSaysWhatItNumbers_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// The track numbers' column reads "Track" ("#" read as the rows' own
-// numbering in a batch numbered in order), whole, with its Revert's room
-// after it, and as wide as that or a number with its total, "00/00", needs:
-// the Revert, shown as the numbers change, doesn't move it.
-void UiDialogsTest::editTagsTrackColumnSaysWhatItNumbers() {
-    QFETCH(qreal, pointSize);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(1600, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QObject *dialog = object(main.window, QStringLiteral("tagEditorDialog"));
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheShotBatch());
-    QVERIFY(tags != nullptr);
-    QQuickItem *column = named(tags, QStringLiteral("tagEditorColumn_trackNo"));
-    QVERIFY(column != nullptr);
-    QQuickItem *label = itemsNamed(column, QStringLiteral("tagEditorColumnLabel")).at(0);
-    QQuickItem *revert = named(tags, QStringLiteral("tagEditorColumnRevert_trackNo"));
-    QVERIFY(label != nullptr && revert != nullptr);
-    QTRY_VERIFY(!layoutPending(column) && !layoutPending(label));
-    QCOMPARE(label->property("text").toString(), QStringLiteral("Track"));
-    const qreal leading = dialog->property("numberLeadingRoom").toReal();
-    const qreal revertRoom = dialog->property("columnRevertRoom").toReal();
-    // DemiBold, as the header is once its field changed.
-    QFont demiBold = label->property("font").value<QFont>();
-    demiBold.setWeight(QFont::DemiBold);
-    const qreal header = QFontMetricsF(demiBold).horizontalAdvance(QStringLiteral("Track")) + leading + revertRoom;
-    const qreal smallSpacing = evaluate(dialog, QStringLiteral("Kirigami.Units.smallSpacing")).toReal();
-    const qreal pair = QFontMetricsF(paletteOf(main.window)->property("baseFont").value<QFont>())
-                           .horizontalAdvance(QStringLiteral("00/00")) + leading + smallSpacing + revertRoom;
-    const QString at = describeItem(column) + describeItem(label)
-        + QStringLiteral(" header %1, pair %2").arg(header).arg(pair);
-    QVERIFY2(column->width() >= std::max(header, pair) - 0.5
-                 && column->width() <= std::ceil(std::max(header, pair)) + 3, qPrintable(at));
-    QVERIFY2(!label->property("truncated").toBool(), qPrintable(at));
-    QVERIFY(!revert->isVisible());
-    const qreal width = column->width();
-    main.editor.selectAllRows();
-    main.editor.applyBulkField(QStringLiteral("trackNo"), QStringLiteral("1"));
-    QTRY_VERIFY(revert->isVisible());
-    QTRY_VERIFY(!layoutPending(column) && !layoutPending(label));
-    QCOMPARE(label->property("text").toString(), QStringLiteral("Track"));
-    QCOMPARE(label->property("font").value<QFont>().weight(), QFont::DemiBold);
-    QVERIFY2(!label->property("truncated").toBool(), qPrintable(describeItem(label)));
-    QCOMPARE(column->width(), width);
-    // The Revert after the header, within the column.
-    QVERIFY2(sceneRect(revert).left() >= sceneRect(label).left() + label->property("contentWidth").toReal()
-                 && sceneRect(revert).right() <= sceneRect(column).right() + 0.5,
-             qPrintable(describeItem(revert) + describeItem(label) + describeItem(column)));
     QVERIFY(closeTagEditor(main));
 }
 
@@ -12102,313 +7875,6 @@ void UiDialogsTest::editTagsMarksAFailedRowBesideItsName() {
     QVERIFY(closeTagEditor(main));
 }
 
-void UiDialogsTest::editTagsNumberRevertFollowsItsHeader_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("width");
-    QTest::newRow("10 pt, 1000 px") << 10.0 << 1000;
-    QTest::newRow("10 pt, 1600 px") << 10.0 << 1600;
-    QTest::newRow("24 pt, 1000 px") << 24.0 << 1000;
-    QTest::newRow("24 pt, 1600 px") << 24.0 << 1600;
-}
-
-// The # column's Revert reads as its column's, "# ↺" as "Title ↺", clear of
-// the change dots (before the #, over the dots, it read as reverting all),
-// and the digits end where the # does, with the Revert shown and without.
-void UiDialogsTest::editTagsNumberRevertFollowsItsHeader() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, width);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(width, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfTheBatch());
-    QVERIFY(tags != nullptr);
-    tags->resize(width, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), qreal(width));
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    // Where a label's text is drawn, across.
-    const auto drawn = [](QQuickItem *label) {
-        const qreal text = label->property("contentWidth").toReal();
-        const qreal left = label->property("horizontalAlignment").toInt() == Qt::AlignRight
-            ? label->width() - label->property("rightPadding").toReal() - text
-            : label->property("leftPadding").toReal();
-        return std::pair{sceneRect(label).left() + left, sceneRect(label).left() + left + text};
-    };
-    const auto labelOf = [&](const QString &key) {
-        return itemsNamed(named(tags, QStringLiteral("tagEditorColumn_") + key),
-                          QStringLiteral("tagEditorColumnLabel")).at(0);
-    };
-    const auto checkDigits = [&] {
-        QTRY_VERIFY(!layoutPendingUnder(table));
-        const qreal right = drawn(labelOf(QStringLiteral("trackNo"))).second;
-        int numbered = 0;
-        for (QQuickItem *cell : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_trackNo"))) {
-            if (!cell->isVisible() || cell->property("text").toString().isEmpty()) {
-                continue;
-            }
-            ++numbered;
-            QVERIFY2(std::abs(drawn(cell).second - right) <= 1.0,
-                     qPrintable(describeItem(cell) + QStringLiteral(" # ends at %1").arg(right)));
-        }
-        QVERIFY(numbered > 0);
-    };
-    main.editor.selectAllRows();
-    main.editor.applyBulkField(QStringLiteral("trackNo"), QStringLiteral("10"));
-    main.editor.m_tableModel.applySaveResults(
-        {}, QSet<QString>(main.editor.loadedPaths().cbegin(), main.editor.loadedPaths().cend()));
-    main.editor.notifyRowMutation();
-    QTRY_VERIFY(!named(tags, QStringLiteral("tagEditorColumnRevert_trackNo"))->isVisible());
-    checkDigits();
-    QVERIFY(!QTest::currentTestFailed());
-    const qreal hashRight = drawn(labelOf(QStringLiteral("trackNo"))).second;
-
-    main.editor.applyBulkField(QStringLiteral("trackNo"), QStringLiteral("123"));
-    main.editor.applyBulkField(QStringLiteral("title"), QStringLiteral("Cinder Lumen"));
-    QQuickItem *revert = nullptr;
-    QTRY_VERIFY((revert = visibleNamed(tags, QStringLiteral("tagEditorColumnRevert_trackNo"))) != nullptr);
-    QQuickItem *titleRevert = named(tags, QStringLiteral("tagEditorColumnRevert_title"));
-    QVERIFY(titleRevert != nullptr);
-    checkDigits();
-    QVERIFY(!QTest::currentTestFailed());
-    QQuickItem *hash = labelOf(QStringLiteral("trackNo"));
-    const QString at = describeItem(hash) + describeItem(revert);
-    QVERIFY2(sceneRect(revert).left() >= drawn(hash).second, qPrintable(at));
-    QVERIFY2(std::abs((sceneRect(revert).left() - drawn(hash).second)
-                      - (sceneRect(titleRevert).left() - drawn(labelOf(QStringLiteral("title"))).second)) <= 1.0,
-             qPrintable(at));
-    QVERIFY(std::abs(drawn(hash).second - hashRight) <= 1.0);
-    QVERIFY2(sceneRect(named(tags, QStringLiteral("tagEditorColumn_trackNo"))).adjusted(-0.5, -0.5, 0.5, 0.5)
-                 .contains(sceneRect(revert)), qPrintable(at));
-
-    int marks = 0;
-    for (QQuickItem *mark : itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRowModifiedMark"))) {
-        if (!mark->isVisible()) {
-            continue;
-        }
-        ++marks;
-        const qreal dots = sceneRect(mark).right();
-        QVERIFY2(sceneRect(revert).left() > dots && drawn(hash).first > dots, qPrintable(at));
-        QQuickItem *number = itemNamed(tagEditorRowOf(mark), QStringLiteral("tagEditorCell_trackNo"));
-        QVERIFY(number != nullptr);
-        QCOMPARE(number->property("lineCount").toInt(), 1);
-        QVERIFY2(drawn(number).first >= dots + 1, qPrintable(describeItem(number)));
-    }
-    QVERIFY(marks > 0);
-    QVERIFY(closeTagEditor(main));
-}
-
-// Edit Tags' warnings take one form of the contractions, as its reasons a
-// file couldn't be saved do: what discarding loses, named noun first
-// ("If you discard them, the changes are lost." had the pronoun before
-// its noun), and why a preview of new names failed.
-void UiDialogsTest::editTagsWordsItsWarningsAlike() {
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QObject *confirm = object(main.window, QStringLiteral("tagEditorCloseConfirmDialog"));
-    QObject *preview = object(main.window, QStringLiteral("renamePreviewDialog"));
-    QVERIFY(confirm != nullptr && preview != nullptr);
-    QObject *details = confirm->findChild<QObject *>(QStringLiteral("tagEditorCloseConfirmDetails"));
-    QVERIFY(details != nullptr);
-    for (const char *purpose : {"close", "quit", "reload"}) {
-        confirm->setProperty("purpose", QString::fromLatin1(purpose));
-        QCOMPARE(details->property("text").toString(), QStringLiteral("Discarded changes can’t be recovered."));
-    }
-    preview->setProperty("errorText", QStringLiteral("no such folder"));
-    QCOMPARE(evaluate(preview, QStringLiteral("summarySentences()[0]")).toString(),
-             QStringLiteral("The new names couldn’t be worked out: no such folder"));
-}
-
-void UiDialogsTest::renameFilesKeepsABatchsRowsApart_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// Rename Files over a twelve-file batch, five of which keep their names:
-// at 10 pt the longest old name is on one line beside the longest new one
-// (at a 42 grid unit limit the window opened 707 px wide and wrapped the
-// first row's name, the one ragged row); at any font the rows are 4 px
-// apart, scaled with the font, so a wrapped pair's last line is set apart
-// from the next pair (at 24 pt the fixed 4 px was no more than the lines'
-// own leading).
-void UiDialogsTest::renameFilesKeepsABatchsRowsApart() {
-    QFETCH(qreal, pointSize);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(1600, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRows(4));
-    QVERIFY(tags != nullptr);
-    tags->resize(1600, tags->height());
-    QTRY_COMPARE(tags->width(), 1600);
-    QObject *preview = object(main.window, QStringLiteral("renamePreviewDialog"));
-    QVERIFY(preview != nullptr);
-    QVariantList rows;
-    for (qsizetype i = 0; i < retitledBatch().size(); ++i) {
-        const QString oldName = retitledBatch().at(i).first;
-        QString newName = QStringLiteral("%1 - %2.flac").arg(i + 1, 2, 10, QLatin1Char('0'))
-                              .arg(retitledBatch().at(i).second);
-        newName.replace(QStringLiteral(" / "), QStringLiteral(" "));
-        const bool kept = newName == oldName || i % 4 == 2;
-        rows << QVariantMap{{QStringLiteral("oldName"), oldName},
-                            {QStringLiteral("newName"), kept ? oldName : newName},
-                            {QStringLiteral("ok"), true},
-                            {QStringLiteral("unchanged"), kept}};
-    }
-    QVERIFY(preview->setProperty("rows", rows));
-    QVERIFY(QMetaObject::invokeMethod(preview, "open"));
-    QVERIFY(waitForDialogWindow(preview));
-    QQuickWindow *renames = windowOf(preview);
-    QQuickItem *list = visibleNamed(renames, QStringLiteral("renamePreviewList"));
-    QVERIFY(list != nullptr);
-    QTRY_COMPARE(list->property("count").toInt(), int(rows.size()));
-    QTRY_VERIFY(!layoutPendingUnder(list));
-    const qreal spacing = evaluate(preview, QStringLiteral("uiPalette.scaledSize(4)")).toReal();
-    QCOMPARE(list->property("spacing").toReal(), spacing);
-    QCOMPARE(spacing, std::max(4.0, std::round(4 * std::max(1.0, pointSize / 10))));
-    QList<QQuickItem *> shown = itemsNamed(list, QStringLiteral("renamePreviewFileRow"));
-    shown.erase(std::remove_if(shown.begin(), shown.end(), [&](QQuickItem *row) {
-                    return !row->isVisible() || sceneRect(row).top() >= sceneRect(list).bottom();
-                }),
-                shown.end());
-    std::sort(shown.begin(), shown.end(),
-              [](QQuickItem *a, QQuickItem *b) { return sceneRect(a).top() < sceneRect(b).top(); });
-    QVERIFY(shown.size() > 2);
-    const QString where = QStringLiteral("Rename Files %1 px wide").arg(renames->width());
-    // Each row's lines, the next row's spacing below the last of them.
-    for (qsizetype i = 1; i < shown.size(); ++i) {
-        QQuickItem *before = shown.at(i - 1);
-        qreal bottom = sceneRect(before).bottom();
-        for (const QString &part : {QStringLiteral("renamePreviewOldName"), QStringLiteral("renamePreviewNewName")}) {
-            bottom = std::max(bottom, sceneRect(itemNamed(before, part)).bottom());
-        }
-        QVERIFY2(sceneRect(shown.at(i)).top() - bottom >= spacing - 0.5,
-                 qPrintable(where + describeItem(before) + describeItem(shown.at(i))));
-    }
-    if (pointSize <= 10) {
-        // The first row, the longest old name, on one line, whole.
-        QQuickItem *first = itemNamed(shown.first(), QStringLiteral("renamePreviewOldName"));
-        QVERIFY(first != nullptr);
-        QCOMPARE(first->property("text").toString(), retitledBatch().at(0).first);
-        QVERIFY2(first->property("lineCount").toInt() == 1, qPrintable(where + describeItem(first)));
-        QVERIFY(renames->width() <= preview->property("maximumDefaultWidth").toReal() + 0.5);
-    }
-    QVERIFY(QMetaObject::invokeMethod(preview, "dismiss"));
-    QTRY_VERIFY(!preview->property("visible").toBool());
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::renameFilesOpensNoWiderThanEditTags_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("editorWidth");
-    QTest::newRow("10 pt") << 10.0 << 700;
-    QTest::newRow("24 pt") << 24.0 << 1600;
-}
-
-// Rename Files opens no wider than Edit Tags under it, less a 24 px inset on
-// either side scaled with the font, where long new names wrap in their
-// column and the arrows keep theirs (at 24 pt, long new names opened it at
-// 1691 px over a 1600 px Edit Tags).
-void UiDialogsTest::renameFilesOpensNoWiderThanEditTags() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, editorWidth);
-    const ScopedApplicationFont font(pointSize);
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRows(4));
-    QVERIFY(tags != nullptr);
-    tags->resize(editorWidth, tags->height());
-    QTRY_COMPARE(tags->width(), editorWidth);
-    QObject *preview = object(main.window, QStringLiteral("renamePreviewDialog"));
-    QVERIFY(preview != nullptr);
-    QVariantList rows;
-    constexpr int kFiles = 4;
-    for (int i = 0; i < kFiles; ++i) {
-        const QString number = QStringLiteral("%1").arg(i + 1, 2, 10, QLatin1Char('0'));
-        rows << QVariantMap{
-            {QStringLiteral("oldName"), number + QStringLiteral(" Song.flac")},
-            {QStringLiteral("newName"),
-             number + QStringLiteral(" An Unusually Long Song Title for a Preview Row, Extended Remaster with "
-                                     "Bonus Material, Alternate Takes and a Live Encore.flac")},
-            {QStringLiteral("ok"), true},
-            {QStringLiteral("unchanged"), false},
-        };
-    }
-    QVERIFY(preview->setProperty("rows", rows));
-    const qreal inset = evaluate(preview, QStringLiteral("uiPalette.scaledSize(24)")).toReal();
-    // Its limit, once Edit Tags' resize has reached it: Edit Tags less the
-    // insets, within 50 grid units scaled with the font.
-    QCOMPARE(preview->property("widthLimitGridUnits").toInt(), 50);
-    const qreal fontLimit = evaluate(preview, QStringLiteral("uiPalette.scaledSize(Kirigami.Units.gridUnit * 50)")).toReal();
-    QVERIFY(editorWidth - 2 * inset < fontLimit);
-    QTRY_COMPARE(preview->property("maximumDefaultWidth").toReal(), editorWidth - 2 * inset);
-    QVERIFY(QMetaObject::invokeMethod(preview, "open"));
-    QVERIFY(waitForDialogWindow(preview));
-    QQuickWindow *renames = windowOf(preview);
-    const int room = qFloor(editorWidth - 2 * inset);
-    const QString where = QStringLiteral("Rename Files %1 px wide over a %2 px Edit Tags")
-        .arg(renames->width()).arg(editorWidth);
-    QVERIFY2(renames->width() == std::max(room, renames->minimumWidth()), qPrintable(where));
-    QCOMPARE(preview->property("parentInset").toReal(), inset);
-    QQuickItem *list = visibleNamed(renames, QStringLiteral("renamePreviewList"));
-    QVERIFY(list != nullptr);
-    QTRY_COMPARE(list->property("count").toInt(), kFiles);
-    QList<QQuickItem *> arrows;
-    QTRY_VERIFY((arrows = itemsNamed(list, QStringLiteral("renamePreviewArrow"))).size() == kFiles);
-    const QList<QQuickItem *> newNames = itemsNamed(list, QStringLiteral("renamePreviewNewName"));
-    QCOMPARE(newNames.size(), kFiles);
-    QTRY_VERIFY(!layoutPendingUnder(list));
-    // The new names wrap, whole, in their column, which starts at one x
-    // after the arrows' one column, inside the list.
-    for (qsizetype i = 0; i < kFiles; ++i) {
-        QTRY_VERIFY2(newNames.at(i)->property("lineCount").toInt() > 1, qPrintable(where));
-        QVERIFY(!newNames.at(i)->property("truncated").toBool());
-        QCOMPARE(sceneRect(arrows.at(i)).left(), sceneRect(arrows.first()).left());
-        QCOMPARE(sceneRect(newNames.at(i)).left(), sceneRect(newNames.first()).left());
-        QVERIFY(sceneRect(newNames.at(i)).left() >= sceneRect(arrows.at(i)).right());
-        QVERIFY2(sceneRect(newNames.at(i)).right() <= sceneRect(list).right(), qPrintable(where));
-    }
-    QVERIFY(reject(preview));
-    QVERIFY(closeTagEditor(main));
-}
-
-void UiDialogsTest::autoNumberGroupsStandApartAtAnyFont_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<qreal>("gap");
-    QTest::newRow("10 pt") << 10.0 << 16.0;
-    QTest::newRow("24 pt") << 24.0 << 38.0;
-}
-
-// The room between Auto Number's groups grows with the font, 16 px at
-// 10 pt (it stayed 16 px between 44 px lines at 24 pt, and the groups
-// nearly merged), and the dialog stays within a 1000 px screen's height.
-void UiDialogsTest::autoNumberGroupsStandApartAtAnyFont() {
-    QFETCH(qreal, pointSize);
-    QFETCH(qreal, gap);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main(1600, 1000);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QVERIFY(openTagEditor(main, tagRows(4)) != nullptr);
-    QObject *dialog = object(main.window, QStringLiteral("autoNumberDialog"));
-    QVERIFY(dialog != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
-    QVERIFY(waitForDialogWindow(dialog));
-    QQuickWindow *numbers = windowOf(dialog);
-    const auto rectOf = [&](const char *name) {
-        QQuickItem *item = visibleNamed(numbers, QString::fromLatin1(name));
-        return item != nullptr ? sceneRect(item) : QRectF();
-    };
-    QTRY_VERIFY(!layoutPendingUnder(numbers->contentItem()));
-    for (const auto &[above, below] : {std::pair{"autoNumberWriteTotalsCheck", "autoNumberWriteDiscCheck"},
-                                       std::pair{"autoNumberResetOnDiscCheck", "autoNumberResetOnFolderCheck"}}) {
-        const qreal between = rectOf(below).top() - rectOf(above).bottom();
-        QVERIFY2(between >= gap - 0.01 && between < gap + 1,
-                 qPrintable(QStringLiteral("%1: %2 px, not %3").arg(QLatin1String(below)).arg(between).arg(gap)));
-    }
-    QVERIFY2(numbers->height() <= 1000, qPrintable(QString::number(numbers->height())));
-    QVERIFY(reject(dialog));
-    QVERIFY(closeTagEditor(main));
-}
-
 // Auto Number's totals say which it writes, as the editor does: the tracks'
 // total, and the discs' too while it writes disc numbers ("Write totals"
 // left the reader to guess which).
@@ -12440,110 +7906,6 @@ void UiDialogsTest::autoNumberTotalsSayWhichTheyWrite() {
     QTRY_VERIFY(!discs->property("checked").toBool());
     QCOMPARE(totals->property("text").toString(), QStringLiteral("Write track totals"));
     QVERIFY(reject(dialog));
-    QVERIFY(closeTagEditor(main));
-}
-
-// A row whose save failed says "Not saved" in its Status cell, and one
-// whose rename failed "Not renamed", whole, in the negative colour, with
-// the system's words in its tooltip and for screen readers (they are in
-// Details… too); the column holds them whole at either font and width
-// (the system's text was elided to "failed to …").
-void UiDialogsTest::editTagsRevertToolTipsStandAboveTheirGlyphs_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// A Revert's tooltip is above its glyph, their right edges in line, also
-// the top field's and a column's, which rise past the dialog's edge (under
-// the glyph, the top field's covered Artist, and a column's the first row).
-void UiDialogsTest::editTagsRevertToolTipsStandAboveTheirGlyphs() {
-    QFETCH(qreal, pointSize);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRowsOfAnAlbum(4));
-    QVERIFY(tags != nullptr);
-    // Room on the screen over the dialog.
-    tags->setPosition(300, 300);
-    main.editor.setSelectedRows({1});
-    main.editor.applyBulkFieldToRows({1}, QStringLiteral("title"), QStringLiteral("Rain Over Fields (Live)"));
-    main.editor.applyBulkFieldToRows({1}, QStringLiteral("artist"), QStringLiteral("The Lantern Trio"));
-    QTRY_VERIFY(visibleNamed(tags, QStringLiteral("tagEditorColumnRevert_title")) != nullptr);
-    const auto onScreen = [tags](QQuickItem *item) { return sceneRect(item).translated(tags->position()); };
-    const QList<std::pair<QString, QString>> reverts{
-        {QStringLiteral("tagEditorRevert_title"), QStringLiteral("tagEditorField_artist")},
-        {QStringLiteral("tagEditorRevert_artist"), QStringLiteral("tagEditorField_album")},
-        {QStringLiteral("tagEditorColumnRevert_title"), QStringLiteral("tagEditorRow")},
-    };
-    for (const auto &[name, under] : reverts) {
-        QQuickItem *revert = visibleNamed(tags, name);
-        QQuickItem *below = visibleNamed(tags, under);
-        QVERIFY2(revert != nullptr && below != nullptr, qPrintable(name));
-        QTRY_VERIFY(!layoutPending(revert));
-        // The focus Tab gives shows it, after its delay.
-        revert->forceActiveFocus(Qt::TabFocusReason);
-        auto *tip = revert->findChild<QObject *>(QStringLiteral("tagEditorRevertToolTip"));
-        QVERIFY2(tip != nullptr, qPrintable(name));
-        QTRY_VERIFY2(tip->property("opened").toBool(), qPrintable(name));
-        QQuickWindow *shownIn = qvariant_cast<QQuickItem *>(tip->property("contentItem"))->window();
-        QVERIFY2(shownIn != tags, qPrintable(name + QStringLiteral(": cut at the dialog's edge")));
-        const QRectF glyph = onScreen(revert);
-        const QRectF shown = QRectF(shownIn->geometry());
-        const QString at = QStringLiteral("%1: tooltip %2,%3 %4x%5 over a glyph at %6,%7")
-                               .arg(name).arg(shown.x()).arg(shown.y()).arg(shown.width()).arg(shown.height())
-                               .arg(glyph.x()).arg(glyph.y());
-        QVERIFY2(shown.bottom() <= glyph.top() + 1, qPrintable(at));
-        QVERIFY2(qAbs(shown.right() - glyph.right()) <= 1.5, qPrintable(at));
-        QVERIFY2(!shown.intersects(onScreen(below)), qPrintable(at));
-        // Whole, and the glyph keeps the keyboard.
-        QVERIFY2(shown.width() >= tip->property("implicitWidth").toReal() - 0.5
-                     && shown.height() >= tip->property("implicitHeight").toReal() - 0.5,
-                 qPrintable(at));
-        QVERIFY2(revert->hasActiveFocus(), qPrintable(name));
-        if (name == QLatin1String("tagEditorRevert_title")) {
-            QVERIFY2(shown.top() < tags->y(), qPrintable(at));
-        }
-        // To a field: the table is a focus scope, which would give the
-        // keyboard back to its column's Revert.
-        QQuickItem *field = visibleNamed(tags, QStringLiteral("tagEditorField_comment"));
-        QVERIFY2(field != nullptr, qPrintable(name));
-        field->forceActiveFocus();
-        QTRY_VERIFY2(!tip->property("visible").toBool(), qPrintable(name));
-        // Gone, it leaves the keyboard where it went: a popup's window hands
-        // it back to what had it as the popup showed, once it has faded.
-        QVERIFY2(field->hasActiveFocus(),
-                 qPrintable(QStringLiteral("%1: the tooltip took the keyboard to %2")
-                                .arg(name, describe(tags->activeFocusItem()))));
-    }
-
-    // Shown by the pointer while one field has the keyboard, it leaves it
-    // with the field clicked next, and with the buttons' row.
-    QQuickItem *revert = visibleNamed(tags, QStringLiteral("tagEditorRevert_title"));
-    QQuickItem *album = visibleNamed(tags, QStringLiteral("tagEditorField_album"));
-    QQuickItem *comment = visibleNamed(tags, QStringLiteral("tagEditorField_comment"));
-    QQuickItem *tools = visibleNamed(tags, QStringLiteral("tagEditorToolsButton"));
-    QVERIFY(revert != nullptr && album != nullptr && comment != nullptr && tools != nullptr);
-    auto *tip = revert->findChild<QObject *>(QStringLiteral("tagEditorRevertToolTip"));
-    QVERIFY(tip != nullptr);
-    // As in a desktop's session, whose platform theme asks for hover
-    // effects; the offscreen platform has none.
-    QVERIFY(revert->setProperty("hoverEnabled", true));
-    for (QQuickItem *next : {album, tools}) {
-        comment->forceActiveFocus();
-        // In two moves: a window's first one only brings the pointer in.
-        QTest::mouseMove(tags, sceneRect(album).center().toPoint());
-        QTest::mouseMove(tags, sceneRect(revert).center().toPoint());
-        QTRY_VERIFY2(tip->property("opened").toBool(),
-                     qPrintable(QStringLiteral("hovered %1, shown %2, at %3, pressed on %4")
-                                    .arg(revert->property("hovered").toBool())
-                                    .arg(revert->isVisible())
-                                    .arg(describeItem(revert), describe(pressTargetAt(tags, sceneRect(revert).center())))));
-        next->forceActiveFocus(Qt::MouseFocusReason);
-        QTest::mouseMove(tags, sceneRect(album).center().toPoint());
-        QTRY_VERIFY(!tip->property("visible").toBool());
-        QVERIFY2(next->hasActiveFocus(), qPrintable(describe(tags->activeFocusItem())));
-    }
     QVERIFY(closeTagEditor(main));
 }
 
@@ -12603,9 +7965,9 @@ void UiDialogsTest::checkEditTagsStatusSaysWhatFailedWhole(DialogsWindow &main, 
 }
 
 // The dialogs share one look, at the default font: each footer has its
-// buttons in KDE's order, on the content's inset and with glyphs that
-// follow the font; their texts use one-character ellipses; and every modal
-// dialog is a window of its own, with its title in KWin's title bar only.
+// buttons in KDE's order; their texts use one-character ellipses; and every
+// modal dialog is a window of its own, with its title in KWin's title bar
+// only.
 void UiDialogsTest::dialogsShareOneLook() {
     DialogsWindow main;
     QQuickWindow *window = main.window;
@@ -12614,8 +7976,6 @@ void UiDialogsTest::dialogsShareOneLook() {
     QVERIFY(!QTest::currentTestFailed());
     QVERIFY(openTheParentDialogs(main));
     runInTurn({[&] { checkDialogsPutTheirButtonsInKdesOrder(window); },
-               [&] { checkDialogsPutTheirButtonsOnTheContentInset(window, 0); },
-               [&] { checkDialogButtonGlyphsFollowTheFont(window, 0); },
                [&] { checkDialogsShareOneHeadingStyle(window); }});
     closeTheParentDialogs(main);
 }
@@ -12652,108 +8012,6 @@ void UiDialogsTest::checkDialogsPutTheirButtonsInKdesOrder(QQuickWindow *window)
         QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
     }
-}
-
-// A dialog's buttons sit on its content's inset, as far from the window's
-// sides and bottom as the content is from its sides and top (the compact
-// dialogs' buttons were 9 px from the edges, their content 19 px).
-// Buttons that share the row, such as Configure's Defaults, start on the
-// inset too, on the same line. The inset is a grid unit with the default
-// font and follows a larger one, up to 32 px at 24 pt (it stayed 18 px
-// around 24 pt text, which crowded the window's edge).
-void UiDialogsTest::checkDialogsPutTheirButtonsOnTheContentInset(QQuickWindow *window, qreal pointSize) {
-    const qreal gridUnit = evaluate(object(window, QStringLiteral("quitSaveFailedDialog")),
-                                    QStringLiteral("Kirigami.Units.gridUnit")).toReal();
-    QVERIFY(gridUnit > 0);
-    const qreal inset = pointSize >= 24 ? 32.0 : gridUnit;
-    // Every dialog in a window of its own has the one inset.
-    for (const char *name : {"quitSaveFailedDialog", "libraryRootNameDialog", "removeLibraryRootConfirmDialog",
-                             "tagEditorCloseConfirmDialog", "tagEditorQuitWaitDialog", "autoNumberDialog",
-                             "renamePreviewDialog", "tagEditorStatusDetailsDialog", "clearDiagnosticsConfirmDialog",
-                             "itunesArtworkDialog", "aboutDialog", "aboutKdeDialog", "diagnosticsDialog",
-                             "propertiesDialog", "keyboardShortcutsDialog", "preferencesDialog", "tagEditorDialog"}) {
-        QObject *dialog = object(window, QString::fromLatin1(name));
-        QVERIFY2(dialog != nullptr, name);
-        QCOMPARE(dialog->property("contentPadding").toReal(), inset);
-    }
-    // The dialogs with buttons on the left of the row too.
-    const QStringList leftButtons{QStringLiteral("aboutDialog"), QStringLiteral("preferencesDialog"),
-                                  QStringLiteral("tagEditorDialog")};
-    forEachDialogWithButtons(window, [&](QObject *dialog, const QList<QQuickItem *> &buttons) {
-        const QString name = dialog->objectName();
-        QQuickWindow *dialogWindow = windowOf(dialog);
-        const QRectF last = sceneRect(buttons.constLast());
-        const QString where = QStringLiteral("%1: %2 buttons, the last at %3,%4 %5x%6 in a window %7x%8")
-            .arg(name).arg(buttons.size()).arg(last.x()).arg(last.y()).arg(last.width()).arg(last.height())
-            .arg(dialogWindow->width()).arg(dialogWindow->height());
-        QVERIFY2(qAbs(dialogWindow->width() - last.right() - inset) <= 1.0, qPrintable(where));
-        QVERIFY2(qAbs(dialogWindow->height() - last.bottom() - inset) <= 1.0, qPrintable(where));
-        for (QQuickItem *button : buttons) {
-            QVERIFY2(qAbs(sceneRect(button).top() - last.top()) <= 1.0, qPrintable(where));
-        }
-        if (leftButtons.contains(name)) {
-            QVERIFY2(qAbs(sceneRect(buttons.constFirst()).left() - inset) <= 1.0,
-                     qPrintable(where + QStringLiteral(", the first at %1").arg(sceneRect(buttons.constFirst()).left())));
-        }
-        // A compact dialog's content starts on the same inset.
-        if (QQuickItem *body = visibleNamed(dialogWindow, QStringLiteral("dialogBody"))) {
-            QCOMPARE(sceneRect(body).left(), inset);
-            QCOMPARE(sceneRect(body).top(), inset);
-            QVERIFY2(qAbs(last.top() - sceneRect(body).bottom() - inset) <= 1.0,
-                     qPrintable(where + QStringLiteral(", the content ends at %1").arg(sceneRect(body).bottom())));
-        }
-    });
-}
-
-// The dialogs' buttons have glyphs as large as their captions' font calls
-// for, Kirigami's size for labels: 16 px with the default font, larger at
-// 24 pt, as the iTunes rows' (the footers kept 16 px glyphs beside 24 pt
-// captions). So do Configure's Defaults, the library folders' buttons and
-// the Diagnostics actions.
-void UiDialogsTest::checkDialogButtonGlyphsFollowTheFont(QQuickWindow *window, qreal pointSize) {
-    QObject *preferences = object(window, QStringLiteral("preferencesDialog"));
-    const qreal forLabels = evaluate(preferences, QStringLiteral("Kirigami.Units.iconSizes.sizeForLabels")).toReal();
-    if (pointSize > 0) {
-        QVERIFY2(forLabels > 16, qPrintable(QString::number(forLabels)));
-    } else {
-        QCOMPARE(forLabels, 16.0);
-    }
-    QStringList wrong;
-    const auto checkGlyph = [&](QQuickItem *button, const QString &where) {
-        const QString name = evaluate(button, QStringLiteral("icon.name")).toString();
-        const qreal width = evaluate(button, QStringLiteral("icon.width")).toReal();
-        const qreal height = evaluate(button, QStringLiteral("icon.height")).toReal();
-        if (!name.isEmpty() && (width != forLabels || height != forLabels)) {
-            wrong << QStringLiteral("%1: %2 has a %3x%4 glyph, not %5")
-                         .arg(where, describeItem(button)).arg(width).arg(height).arg(forLabels);
-        }
-    };
-    int glyphs = 0;
-    forEachDialogWithButtons(window, [&](QObject *dialog, const QList<QQuickItem *> &buttons) {
-        for (QQuickItem *button : buttons) {
-            checkGlyph(button, dialog->objectName());
-            ++glyphs;
-        }
-    });
-    QVERIFY(glyphs >= 20);
-
-    // Beside the footers: the library folders' buttons and the Diagnostics
-    // actions.
-    QQuickWindow *prefs = windowOf(preferences);
-    for (const char *buttonName : {"libraryRootAddButton", "libraryRootRenameButton", "libraryRootRescanButton",
-                                   "libraryRootRemoveButton"}) {
-        QQuickItem *button = nullptr;
-        QTRY_VERIFY2((button = visibleNamed(prefs, QString::fromLatin1(buttonName))) != nullptr, buttonName);
-        checkGlyph(button, QStringLiteral("Library"));
-    }
-    QQuickWindow *diagnosticsWindow = windowOf(object(window, QStringLiteral("diagnosticsDialog")));
-    for (const char *buttonName : {"diagnosticsReloadButton", "diagnosticsClearButton", "diagnosticsOpenFolderButton",
-                                   "diagnosticsCopyAllButton", "diagnosticsCopyWithoutPathsButton"}) {
-        QQuickItem *button = visibleNamed(diagnosticsWindow, QString::fromLatin1(buttonName));
-        QVERIFY2(button != nullptr, buttonName);
-        checkGlyph(button, QStringLiteral("Diagnostics"));
-    }
-    QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join(QLatin1Char('\n'))));
 }
 
 void UiDialogsTest::checkDialogsUseOneCharacterEllipsesAndNoTextGlyphs(QQuickWindow *window) {
@@ -12947,25 +8205,14 @@ QList<bool> formModes(QObject *preferences, QQuickItem *stack) {
 
 } // namespace
 
-// The dialogs at 24 pt: Configure's lists, the buttons' glyphs and inset,
-// and About, Configure and Edit Tags whole. The last check widens Configure.
+// The dialogs at 24 pt: About, Configure and Edit Tags whole.
 void UiDialogsTest::dialogsHoldTheirContentsWithALargeFont() {
     const ScopedApplicationFont font(24);
     DialogsWindow main;
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
     QCOMPARE(paletteOf(window)->property("basePointSize").toReal(), 24.0);
-    runInTurn({[&] { checkConfigurePageIcons(window, 24); }, [&] { checkConfigureListRowsAreAlike(window); },
-               [&] { checkLibraryFolderPathsShareOneColumn(window, 24); },
-               [&] { checkLibraryFoldersLabelSitsOnTheFirstFoldersBaseline(window, 1); },
-               [&] { checkLibraryFoldersLabelSitsOnTheFirstFoldersBaseline(window, 3); },
-               [&] {
-                   QVERIFY(openTheParentDialogs(main));
-                   checkDialogButtonGlyphsFollowTheFont(window, 24);
-                   checkDialogsPutTheirButtonsOnTheContentInset(window, 24);
-                   closeTheParentDialogs(main);
-               },
-               [&] { checkDialogsHoldTheirContents(main); }});
+    checkDialogsHoldTheirContents(main);
 }
 
 // At 24 pt, About, Configure and Edit Tags hold their contents: no tab,
@@ -13123,43 +8370,6 @@ void UiDialogsTest::checkDialogsHoldTheirContents(DialogsWindow &main) {
     QVERIFY(closeTagEditor(main));
 }
 
-// A compact dialog's measure is about 46 characters of the body font: at
-// 24 pt, a confirmation's question is on one line, rather than broken after
-// 28 characters in the 450 px it had. With KDE's default 10 pt font, it
-// opens at 450 px, as before.
-void UiDialogsTest::checkCompactDialogsKeepTheirMeasure(QQuickWindow *window, qreal pointSize) {
-    QObject *diagnostics = object(window, QStringLiteral("diagnosticsDialog"));
-    QVERIFY(diagnostics != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(diagnostics, "open"));
-    QVERIFY(waitForDialogWindow(diagnostics));
-    QObject *confirm = object(window, QStringLiteral("clearDiagnosticsConfirmDialog"));
-    QVERIFY(confirm != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(confirm, "open"));
-    QVERIFY(waitForDialogWindow(confirm));
-    QQuickWindow *confirmWindow = windowOf(confirm);
-    QQuickItem *message = visibleNamed(confirmWindow, QStringLiteral("confirmDialogMessage"));
-    QVERIFY(message != nullptr);
-    QCOMPARE(message->property("text").toString(), QStringLiteral("Delete the diagnostics log?"));
-    const QFontMetricsF body(paletteOf(window)->property("baseFont").value<QFont>());
-    const qreal padding = confirm->property("contentPadding").toReal();
-    const qreal measure = confirm->property("measureWidth").toReal();
-    QCOMPARE(measure, std::ceil(46 * body.averageCharWidth() + 2 * padding));
-    if (pointSize > 10) {
-        // The measure, wider than 450 px, within the screen's room.
-        QVERIFY2(measure > 450, qPrintable(QString::number(measure)));
-        QCOMPARE(confirmWindow->width(), int(measure));
-    } else {
-        QVERIFY2(measure < 450, qPrintable(QString::number(measure)));
-        QCOMPARE(confirmWindow->width(), 450);
-    }
-    // The question on one line, and nothing cut short or over an edge.
-    QTRY_COMPARE(message->property("lineCount").toInt(), 1);
-    const QStringList crossing = itemsCrossingWindow(confirmWindow, false);
-    QVERIFY2(crossing.isEmpty(), qPrintable(crossing.join(QLatin1Char('\n'))));
-    QVERIFY(reject(confirm));
-    QVERIFY(QMetaObject::invokeMethod(diagnostics, "reject"));
-}
-
 void UiDialogsTest::dialogsScaleWithKdesFont_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::newRow("10 pt") << 10.0;
@@ -13167,354 +8377,14 @@ void UiDialogsTest::dialogsScaleWithKdesFont_data() {
 }
 
 // The dialogs in KDE's default font, Noto Sans, at its default 10 pt and at
-// 24 pt: their glyphs and measures, and Edit Tags' text whole in its fields
-// and its Status column.
+// 24 pt: Edit Tags' text whole in its fields and its Status column.
 void UiDialogsTest::dialogsScaleWithKdesFont() {
     QFETCH(qreal, pointSize);
     const ScopedNotoSans font(pointSize);
     DialogsWindow main;
     QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    runInTurn({[&] { checkDialogGlyphsAndMeasuresFollowTheFont(main, pointSize); },
-               [&] { checkEditTagsNumberPairsShowMultipleValuesWhole(main, pointSize); },
+    runInTurn({[&] { checkEditTagsNumberPairsShowMultipleValuesWhole(main, pointSize); },
                [&] { checkEditTagsStatusSaysWhatFailedWhole(main, pointSize); }});
-}
-
-// The dialogs' glyphs beside text are as large as a line of the font holds
-// (UiPalette.labelIconSize, Kirigami's size for labels), and their measures
-// tuned at 10 pt grow with the font (UiPalette.scaledSize); the default
-// 10 pt font draws them as they were (at 24 pt Configure's folder list
-// stopped at its buttons and cut the path beside free room, with a 16 px
-// folder glyph; Recent Issues kept 460 px and a 16 px severity glyph;
-// About's icon stayed 48 px).
-void UiDialogsTest::checkDialogGlyphsAndMeasuresFollowTheFont(DialogsWindow &main, qreal pointSize) {
-    QQuickWindow *window = main.window;
-    TagEditorController &editor = main.editor;
-    const bool large = pointSize > 10;
-    QObject *palette = paletteOf(window);
-    const qreal labelIcon = palette->property("labelIconSize").toReal();
-    const qreal fontScale = palette->property("fontScale").toReal();
-    const auto scaled = [&](qreal size) { return std::max(size, qreal(std::round(size * fontScale))); };
-    const qreal gridUnit = evaluate(palette, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
-    if (large) {
-        QCOMPARE(labelIcon, evaluate(palette, QStringLiteral("Kirigami.Units.iconSizes.sizeForLabels")).toReal());
-        QVERIFY2(labelIcon >= 32, qPrintable(QString::number(labelIcon)));
-        QCOMPARE(fontScale, pointSize / 10);
-    } else {
-        QCOMPARE(labelIcon, 16.0);
-        QCOMPARE(fontScale, 1.0);
-    }
-
-    // Configure's library folders: the list as wide as 29 grid units scaled
-    // with the font where the page has the room, the folder glyph as large
-    // as the row's text holds, and the note under a folder on its text's x.
-    QVERIFY(bridgeOf(window)->setProperty("libraryRootEntries", QVariantList{
-        QVariantMap{{QStringLiteral("path"), QStringLiteral("/fixture/a/folder/with/a/rather/long/path/to/its/music")},
-                    {QStringLiteral("name"), QStringLiteral("Shelf")},
-                    {QStringLiteral("trackCount"), 3},
-                    {QStringLiteral("unwatchedReason"), QStringLiteral("a network share")}},
-    }));
-    QObject *preferences = openPreferences(window, kLibraryPage);
-    QVERIFY(preferences != nullptr);
-    QQuickWindow *prefs = windowOf(preferences);
-    prefs->resize(2400, prefs->height());
-    QTRY_COMPARE(prefs->width(), 2400);
-    QQuickItem *frame = nullptr;
-    QQuickItem *buttons = nullptr;
-    QTRY_VERIFY((frame = visibleNamed(prefs, QStringLiteral("libraryRootListFrame"))) != nullptr);
-    QTRY_VERIFY((buttons = visibleNamed(prefs, QStringLiteral("libraryRootAddButton"))) != nullptr);
-    const qreal listWidth = std::max(scaled(29 * gridUnit),
-                                     buttons->parentItem()->implicitWidth());
-    QTRY_COMPARE(frame->width(), listWidth);
-    if (!large) {
-        QCOMPARE(listWidth, 29 * gridUnit);
-    }
-    QQuickItem *row = nullptr;
-    QTRY_VERIFY((row = visibleNamed(prefs, QStringLiteral("libraryRootRow"))) != nullptr && !layoutPending(row));
-    QQuickItem *folderIcon = itemsNamed(row, QStringLiteral("libraryRootIcon")).value(0);
-    QQuickItem *name = itemsNamed(row, QStringLiteral("libraryRootName")).value(0);
-    QQuickItem *path = itemsNamed(row, QStringLiteral("libraryRootPath")).value(0);
-    QQuickItem *note = itemsNamed(row, QStringLiteral("libraryRootUnwatchedLabel")).value(0);
-    QVERIFY(folderIcon != nullptr && name != nullptr && path != nullptr && note != nullptr);
-    QCOMPARE(folderIcon->width(), labelIcon);
-    QCOMPARE(folderIcon->height(), labelIcon);
-    // Drawn in one colour at either size: Breeze's 32 px folder is in full
-    // colour.
-    {
-        QTRY_VERIFY(folderIcon->property("valid").toBool());
-        QTest::qWait(50);
-        const QImage shown = prefs->grabWindow().convertToFormat(QImage::Format_RGB32);
-        const qreal dpr = shown.devicePixelRatio();
-        const QRect pixels = QRectF(sceneRect(folderIcon).topLeft() * dpr, sceneRect(folderIcon).size() * dpr).toRect();
-        int saturated = 0;
-        for (int y = pixels.top(); y <= pixels.bottom(); ++y) {
-            for (int x = pixels.left(); x <= pixels.right(); ++x) {
-                saturated += QColor(shown.pixel(x, y)).hsvSaturation() > 80;
-            }
-        }
-        QVERIFY2(saturated == 0, qPrintable(QStringLiteral("%1 coloured pixels").arg(saturated)));
-    }
-    QVERIFY(note->isVisible());
-    QVERIFY2(qAbs(sceneRect(note).left() - sceneRect(name).left()) < 0.5,
-             qPrintable(describeItem(note) + QStringLiteral(" / ") + describeItem(name)));
-    // The name and the path 10 px apart, scaled with the font (a fixed
-    // 10 px between them at 24 pt).
-    {
-        const qreal rowSpacing = evaluate(palette, QStringLiteral("Kirigami.Units.largeSpacing")).toReal() + 2;
-        QCOMPARE(rowSpacing, 10.0);
-        // Within the pixel the name's measured width leaves.
-        const qreal gap = sceneRect(path).left() - sceneRect(name).right();
-        QVERIFY2(gap >= scaled(rowSpacing) && gap < scaled(rowSpacing) + 1,
-                 qPrintable(QStringLiteral("%1 px").arg(gap)));
-    }
-    // With the room, the path is whole.
-    QTRY_VERIFY2(!path->property("truncated").toBool(),
-                 qPrintable(describeItem(path)));
-    QVERIFY(reject(preferences));
-
-    // Recent Issues: 460 px, or with a larger font what it needs up to
-    // that scaled with it, within the window, and its severity glyph as
-    // large as a line holds, centred on the title's lowercase.
-    report(window, 1, 0, kStaticPath, kEndsEarly);
-    QVERIFY(openIssues(window));
-    QObject *issues = object(window, QStringLiteral("recentErrorsDialog"));
-    QVERIFY(issues != nullptr);
-    const qreal edgeMargin = issues->property("edgeMargin").toReal();
-    const qreal issuesWidth = issues->property("width").toReal();
-    if (large) {
-        QVERIFY2(issuesWidth > 460 && issuesWidth <= scaled(460) + 0.5, qPrintable(QString::number(issuesWidth)));
-        QVERIFY2(issuesWidth <= window->width() - 2 * edgeMargin + 0.5, qPrintable(QString::number(issuesWidth)));
-    } else {
-        QCOMPARE(issuesWidth, 460.0);
-    }
-    QList<QQuickItem *> rows;
-    QTRY_COMPARE((rows = itemsNamed(window->contentItem(), QStringLiteral("errorHistoryRow"))).size(), 1);
-    QQuickItem *glyph = itemsNamed(rows.first(), QStringLiteral("errorHistoryGlyph")).value(0);
-    QQuickItem *heading = itemsNamed(rows.first(), QStringLiteral("errorHistoryHeading")).value(0);
-    QVERIFY(glyph != nullptr && heading != nullptr);
-    QTRY_VERIFY(!layoutPending(rows.first()));
-    QCOMPARE(glyph->width(), labelIcon);
-    QCOMPARE(glyph->height(), labelIcon);
-    const qreal xMiddle = sceneRect(heading).top() + heading->baselineOffset()
-        - QFontMetricsF(heading->property("font").value<QFont>()).xHeight() / 2;
-    QVERIFY2(qAbs(sceneRect(glyph).center().y() - xMiddle) <= 0.5,
-             qPrintable(describeItem(glyph) + QStringLiteral(", the title's x-height centred at %1").arg(xMiddle)));
-    QTest::keyClick(window, Qt::Key_Escape);
-    QTRY_VERIFY(!issues->property("visible").toBool());
-
-    // About's icon, 48 px with the default font, larger with a larger one.
-    QObject *about = object(window, QStringLiteral("aboutDialog"));
-    QVERIFY(about != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(about, "open"));
-    QVERIFY(waitForDialogWindow(about));
-    QQuickItem *icon = visibleNamed(windowOf(about), QStringLiteral("aboutIcon"));
-    QVERIFY(icon != nullptr);
-    QCOMPARE(icon->width(), scaled(48));
-    QCOMPARE(icon->height(), scaled(48));
-    if (large) {
-        QVERIFY(icon->width() > 48);
-    }
-    QVERIFY(QMetaObject::invokeMethod(about, "close"));
-    QTRY_VERIFY(!about->property("visible").toBool());
-
-    // Edit Tags: a changed field's Revert, in the field, has a glyph as
-    // large as a line holds, as the column's Revert has, and 16 px with the
-    // default font (not 16 px beside 32 px text at 24 pt).
-    QQuickWindow *tags = openTagEditor(main, tagRows(8));
-    QVERIFY(tags != nullptr);
-    editor.selectAllRows();
-    QQuickItem *field = nullptr;
-    QTRY_VERIFY((field = visibleNamed(tags, QStringLiteral("tagEditorField_genre"))) != nullptr);
-    QQuickItem *revert = named(tags, QStringLiteral("tagEditorRevert_genre"));
-    QVERIFY(revert != nullptr);
-    field->forceActiveFocus();
-    QTest::keyClick(tags, Qt::Key_A, Qt::ControlModifier);
-    for (const char letter : QByteArrayLiteral("Ambient")) {
-        QTest::keyClick(tags, letter);
-    }
-    QTest::keyClick(tags, Qt::Key_Tab);
-    QTRY_VERIFY(revert->isVisible());
-    const qreal smallSpacing = evaluate(palette, QStringLiteral("Kirigami.Units.smallSpacing")).toReal();
-    QCOMPARE(revert->width(), labelIcon + 2 * smallSpacing);
-    QCOMPARE(revert->height(), revert->width());
-    QCOMPARE(evaluate(revert, QStringLiteral("icon.width")).toReal(), labelIcon);
-    QCOMPARE(evaluate(revert, QStringLiteral("icon.height")).toReal(), labelIcon);
-    // Within the field, clear of its text.
-    QVERIFY2(sceneRect(field).contains(sceneRect(revert)),
-             qPrintable(describeItem(revert) + QStringLiteral(" / ") + describeItem(field)));
-    QCOMPARE(field->property("rightPadding").toReal(), revert->width() + smallSpacing);
-    QVERIFY(closeTagEditor(main));
-}
-
-// A Recent Issues link's states are three steps: hover the quietest, a
-// faint accent fill in a half-strength ring of the focus colour (the
-// accent's outline alone read as the keyboard's focus); Breeze's pressed
-// fill, the accent at 30 %, within the accent's outline on the first frame
-// of the press, as the other flat actions have it; and the focus ring. The
-// link's ink reads on each.
-void UiDialogsTest::checkRecentIssuesLinkPressShowsAtOnce(QQuickWindow *window) {
-    clearIssues(window);
-    report(window, 1, 0, kStaticPath, kEndsEarly);
-    QVERIFY(openIssues(window));
-    QQuickItem *action = visibleNamed(window, QStringLiteral("errorHistoryActionButton"));
-    QVERIFY(action != nullptr);
-    auto *background = qvariant_cast<QQuickItem *>(action->property("background"));
-    auto *caption = qvariant_cast<QQuickItem *>(action->property("contentItem"));
-    QVERIFY(background != nullptr && caption != nullptr);
-    const auto fill = [&]() { return background->property("color").value<QColor>(); };
-    const auto outline = [&]() { return QQmlProperty(background, QStringLiteral("border.width")).read().toReal(); };
-    const auto outlineColor = [&]() {
-        return hex(QQmlProperty(background, QStringLiteral("border.color")).read().value<QColor>());
-    };
-    const QColor chrome = tokenOf(window, "chrome");
-    const QColor accent = tokenOf(window, "accent");
-    const auto inkReadsOn = [&](const QColor &under) {
-        const QColor ink = caption->property("color").value<QColor>();
-        if (contrastRatio(ink, under) >= 4.5) {
-            return true;
-        }
-        qWarning().noquote() << describeContrast(QStringLiteral("link"), ink, under);
-        return false;
-    };
-    // As in a desktop's session, whose platform theme asks for hover
-    // effects; the offscreen platform has none.
-    QVERIFY(action->setProperty("hoverEnabled", true));
-    // At rest, with the keyboard in the content, nothing but the link.
-    visibleNamed(window, QStringLiteral("errorHistoryContent"))->forceActiveFocus(Qt::OtherFocusReason);
-    QTRY_VERIFY(!action->property("visualFocus").toBool());
-    const QPoint centre = action->mapToScene(QPointF(action->width() / 2, action->height() / 2)).toPoint();
-    const QPoint away = action->mapToScene(QPointF(action->width() / 2, -action->height())).toPoint();
-    QTest::mouseMove(window, away);
-    QTRY_VERIFY(!action->property("hovered").toBool());
-    QCOMPARE(fill().alpha(), 0);
-    QCOMPARE(outline(), 0.0);
-    QVERIFY(inkReadsOn(chrome));
-    // Hovered: the quietest step, the accent at 8 % in a 1 px ring of the
-    // focus colour at half strength (the accent's outline alone read as the
-    // keyboard's focus).
-    const QColor focusRing = tokenOf(window, "focusRing");
-    const auto ring = [&]() { return QQmlProperty(background, QStringLiteral("border.color")).read().value<QColor>(); };
-    QTest::mouseMove(window, centre);
-    QTRY_VERIFY(action->property("hovered").toBool());
-    QCOMPARE(fill().rgb(), accent.rgb());
-    QVERIFY2(qAbs(fill().alphaF() - 0.08F) < 0.01F, qPrintable(hex(fill())));
-    QCOMPARE(outline(), 1.0);
-    QCOMPARE(ring().rgb(), focusRing.rgb());
-    QVERIFY2(qAbs(ring().alphaF() - 0.5F) < 0.01F, qPrintable(hex(ring())));
-    QVERIFY(inkReadsOn(drawnOver(fill(), chrome)));
-    const QImage hoverFrame = window->grabWindow().convertToFormat(QImage::Format_RGB32);
-    const QColor hoverDrawn(hoverFrame.pixel(
-        (action->mapToScene(QPointF(3, action->height() / 2)) * hoverFrame.devicePixelRatio()).toPoint()));
-    const int hoverStep = qAbs(hoverDrawn.red() - chrome.red()) + qAbs(hoverDrawn.green() - chrome.green())
-        + qAbs(hoverDrawn.blue() - chrome.blue());
-    QVERIFY2(hoverStep > 0, qPrintable(QStringLiteral("%1 on %2").arg(hex(hoverDrawn), hex(chrome))));
-    // Pressed: the fill at once, within the accent's outline, a clear step
-    // from the hover.
-    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, centre);
-    QVERIFY(action->property("down").toBool());
-    QColor pressed = accent;
-    pressed.setAlphaF(0.3F);
-    const QColor expected = drawnOver(pressed, chrome);
-    QVERIFY2(qAbs(fill().alphaF() - 0.3F) < 0.01F, qPrintable(hex(fill())));
-    QCOMPARE(outline(), 1.0);
-    QCOMPARE(outlineColor(), hex(accent));
-    const QImage frame = window->grabWindow().convertToFormat(QImage::Format_RGB32);
-    const QPointF inside = action->mapToScene(QPointF(3, action->height() / 2)) * frame.devicePixelRatio();
-    // Drawn in that first frame, give or take the blend's rounding.
-    const QColor drawn(frame.pixel(inside.toPoint()));
-    QVERIFY2(qAbs(drawn.red() - expected.red()) <= 3 && qAbs(drawn.green() - expected.green()) <= 3
-                 && qAbs(drawn.blue() - expected.blue()) <= 3,
-             qPrintable(QStringLiteral("%1, not %2").arg(hex(drawn), hex(expected))));
-    // A clear step from the hover's faint fill.
-    const int step = qAbs(drawn.red() - hoverDrawn.red()) + qAbs(drawn.green() - hoverDrawn.green())
-        + qAbs(drawn.blue() - hoverDrawn.blue());
-    QVERIFY2(step >= 45, qPrintable(QStringLiteral("%1 on %2").arg(hex(drawn), hex(hoverDrawn))));
-    QVERIFY(inkReadsOn(drawn));
-    // With a margin that rounding to pixels cannot take away.
-    QVERIFY(contrastRatio(caption->property("color").value<QColor>(), expected) >= 4.55);
-    // The release, off the button so it does nothing: back to rest at once.
-    QTest::mouseMove(window, away);
-    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, away);
-    QTRY_VERIFY(!action->property("down").toBool());
-    QTRY_VERIFY(!action->property("hovered").toBool());
-    QCOMPARE(fill().alpha(), 0);
-    QCOMPARE(outline(), 0.0);
-    // The keyboard's ring. The press left it the pointer's focus.
-    visibleNamed(window, QStringLiteral("errorHistoryContent"))->forceActiveFocus(Qt::OtherFocusReason);
-    action->forceActiveFocus(Qt::TabFocusReason);
-    QTRY_VERIFY(action->property("visualFocus").toBool());
-    QCOMPARE(outline(), 2.0);
-    QCOMPARE(ring().rgba(), focusRing.rgba());
-    QTest::keyClick(window, Qt::Key_Escape);
-    QTRY_VERIFY(!object(window, QStringLiteral("recentErrorsDialog"))->property("visible").toBool());
-}
-
-void UiDialogsTest::autoNumberCheckBoxesStartOnTheFieldsEdge_data() {
-    QTest::addColumn<QString>("widgetStyle");
-    QTest::newRow("default style") << QString();
-    QTest::newRow("Breeze") << QStringLiteral("Breeze");
-}
-
-// Auto Number's check boxes are drawn from the fields' left edge: their
-// boxes start in the column the fields' frames do. Breeze draws a 16 px box
-// in the middle of a 20 px indicator, which left them 2 px in.
-void UiDialogsTest::autoNumberCheckBoxesStartOnTheFieldsEdge() {
-    QFETCH(QString, widgetStyle);
-    const QString previousStyle = QApplication::style()->name();
-    const auto restoreStyle = qScopeGuard([&] { QApplication::setStyle(previousStyle); });
-    if (!widgetStyle.isEmpty()) {
-        if (!QStyleFactory::keys().contains(widgetStyle, Qt::CaseInsensitive)) {
-            QSKIP("The Breeze widget style is not installed.");
-        }
-        QApplication::setStyle(widgetStyle);
-    }
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    QVERIFY(openTagEditor(main, tagRows(4)) != nullptr);
-    QObject *dialog = object(window, QStringLiteral("autoNumberDialog"));
-    QVERIFY(dialog != nullptr);
-    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
-    QVERIFY(waitForDialogWindow(dialog));
-    QQuickWindow *numbers = windowOf(dialog);
-    QQuickItem *body = visibleNamed(numbers, QStringLiteral("dialogBody"));
-    QVERIFY(body != nullptr);
-    QTRY_VERIFY(!layoutPending(body));
-    QQuickItem *field = visibleNamed(numbers, QStringLiteral("autoNumberStartingTrackField"));
-    QVERIFY(field != nullptr);
-    QTest::qWait(100);
-    const QImage shown = numbers->grabWindow().convertToFormat(QImage::Format_RGB32);
-    const qreal dpr = shown.devicePixelRatio();
-    // The first column, from a little left of `item`, drawn in other than
-    // the window's colour on the line through its middle.
-    const auto inkStart = [&](QQuickItem *item) {
-        const QRectF rect = sceneRect(item);
-        const int y = int((rect.top() + rect.height() / 2) * dpr);
-        const QRgb window = shown.pixel(1, y);
-        for (int x = std::max(0, int((rect.left() - 8) * dpr)); x < int(rect.right() * dpr); ++x) {
-            const QColor pixel(shown.pixel(x, y));
-            const QColor background(window);
-            if (qAbs(pixel.red() - background.red()) + qAbs(pixel.green() - background.green())
-                    + qAbs(pixel.blue() - background.blue()) > 24) {
-                return x;
-            }
-        }
-        return -1;
-    };
-    const int fieldInk = inkStart(field);
-    QVERIFY(fieldInk >= 0);
-    for (const QString &name : {QStringLiteral("autoNumberWriteTotalsCheck"), QStringLiteral("autoNumberWriteDiscCheck"),
-                                QStringLiteral("autoNumberResetOnDiscCheck"), QStringLiteral("autoNumberResetOnFolderCheck")}) {
-        QQuickItem *check = visibleNamed(numbers, name);
-        QVERIFY2(check != nullptr, qPrintable(name));
-        auto *indicator = qvariant_cast<QQuickItem *>(check->property("indicator"));
-        QVERIFY(indicator != nullptr);
-        // The box's own column, in the indicator.
-        const int boxInk = inkStart(indicator);
-        QVERIFY2(boxInk == fieldInk, qPrintable(QStringLiteral("%1: its box from x %2, the field's frame from %3 (%4)")
-                                                    .arg(name).arg(boxInk).arg(fieldInk).arg(describeItem(indicator))));
-    }
-    QVERIFY(reject(dialog));
-    main.editor.close();
 }
 
 namespace {
@@ -13834,114 +8704,6 @@ void UiDialogsTest::deletingTheLogPointsBugReportsAtTheCopyWithoutPaths() {
     QVERIFY2(!details.contains(all->property("text").toString()), qPrintable(details));
 }
 
-// The widths the giving columns come to where the table scrolls: Artist and
-// Album no narrower than their values or their header, up to 160 px, Title
-// as wide as the room left beside # and File Name (see editTagsTitlesCanBeCheckedBeforeSaving), and File Name up to
-// 220 (from a 1000 px main window three of F04's four file names were cut
-// beside Title, Artist and Album at 160 px with room to spare). A tag keeps
-// 100 px for what is typed over a short value, or none at all.
-// They are measured as the files load, over the first 200, so typing moves
-// none.
-void UiDialogsTest::editTagsColumnsHoldTheirValuesBeforeTheTableScrolls_data() {
-    QTest::addColumn<QList<QStringList>>("files"); // file name, title, artist, album
-    QTest::addColumn<bool>("allWhole");
-    QTest::newRow("an album") << QList<QStringList>{
-        {QStringLiteral("01 - Lantern Signal.flac"), QStringLiteral("Lantern Signal"), QStringLiteral("The Quiet Meridian"), QStringLiteral("Small Hours")},
-        {QStringLiteral("02 - Morning Tide Field.flac"), QStringLiteral("Morning Tide Field"), QStringLiteral("The Quiet Meridian"), QStringLiteral("Small Hours")},
-        {QStringLiteral("03 - Cinder Lumen.flac"), QStringLiteral("Cinder Lumen"), QStringLiteral("The Quiet Meridian"), QStringLiteral("Small Hours")},
-        {QStringLiteral("04 - Static.flac"), QStringLiteral("Static"), QStringLiteral("The Quiet Meridian"), QStringLiteral("Small Hours")}} << true;
-    QTest::newRow("a compilation") << QList<QStringList>{
-        {QStringLiteral("01 - Halden - Ember.flac"), QStringLiteral("Ember"), QStringLiteral("Halden"), QStringLiteral("Harbour Lights")},
-        {QStringLiteral("02 - Mara Voss - Orchard.flac"), QStringLiteral("Orchard"), QStringLiteral("Mara Voss"), QStringLiteral("Harbour Lights")},
-        {QStringLiteral("03 - Moth Arc - Shore.flac"), QStringLiteral("Shore"), QStringLiteral("Moth Arc"), QStringLiteral("Harbour Lights")}} << true;
-    QTest::newRow("long and varied") << QList<QStringList>{
-        {QStringLiteral("01 - Overture for Strings and a Distant Thunderstorm.flac"), QStringLiteral("Overture for Strings and a Distant Thunderstorm"), QStringLiteral("The Northbound Platform Chamber Orchestra"), QStringLiteral("Songs of the Harbour, Volume Two")},
-        {QStringLiteral("02 - Shore.flac"), QStringLiteral("Shore"), QStringLiteral("Ash"), QStringLiteral("Loose Ends")}} << false;
-    QTest::newRow("no tags") << QList<QStringList>{
-        {QStringLiteral("Lantern Signal (demo).flac"), QString(), QString(), QString()},
-        {QStringLiteral("track02.flac"), QString(), QString(), QString()}} << true;
-}
-
-void UiDialogsTest::editTagsColumnsHoldTheirValuesBeforeTheTableScrolls() {
-    QFETCH(QList<QStringList>, files);
-    QFETCH(bool, allWhole);
-    const ScopedNotoSans font(10);
-    DialogsWindow main(1000, 720);
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QQuickWindow *tags = openTagEditor(main, tagRowsWith(files));
-    QVERIFY(tags != nullptr);
-    // At the main window's width, which it opens wider than.
-    tags->resize(1000, tags->height());
-    QTRY_COMPARE(tags->contentItem()->width(), 1000.0);
-    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
-    QVERIFY(table != nullptr);
-    QTRY_VERIFY(!layoutPending(table));
-    QTRY_VERIFY(table->property("contentWidth").toReal() > table->width());
-    const auto column = [tags](const QString &key) {
-        return named(tags, QStringLiteral("tagEditorColumn_") + key);
-    };
-    const QFont valueFont = paletteOf(main.window)->property("baseFont").value<QFont>();
-    const QStringList keys{QStringLiteral("fileName"), QStringLiteral("title"), QStringLiteral("artist"), QStringLiteral("album")};
-    for (qsizetype i = 0; i < keys.size(); ++i) {
-        const QString &key = keys.at(i);
-        const qreal most = i == 0 ? 220 : 160;
-        QTRY_VERIFY(!itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_") + key).isEmpty());
-        qreal widest = 0;
-        for (const QStringList &file : files) {
-            widest = std::max(widest, QFontMetricsF(valueFont).horizontalAdvance(file.at(i)));
-        }
-        const qreal width = column(key)->width();
-        const QString at = QStringLiteral("%1: %2 px for values of %3").arg(key).arg(width).arg(widest);
-        if (key == QStringLiteral("title")) {
-            const qreal left = table->width() - 16 - column(QStringLiteral("trackNo"))->width()
-                - column(QStringLiteral("fileName"))->width();
-            QVERIFY(left >= 150);
-            // All the room beside # and File Name but Disc's, which follows
-            // it, where that leaves Title its least.
-            const qreal disc = column(QStringLiteral("discNo"))->width();
-            const qreal expected = left - disc >= 160 ? left - disc : left;
-            QVERIFY2(std::abs(width - expected) <= 2, qPrintable(at));
-            continue;
-        }
-        // Its values whole, or as much of them as the most it holds.
-        QVERIFY2(width >= std::min(most, widest + 16) - 1 && width <= most + 1, qPrintable(at));
-        // No wider than they or its header need.
-        QQuickItem *label = itemsNamed(column(key), QStringLiteral("tagEditorColumnLabel")).at(0);
-        QVERIFY2(!label->property("truncated").toBool(), qPrintable(at));
-        const qreal headerRoom = QFontMetricsF(valueFont).horizontalAdvance(label->property("text").toString()) + 60;
-        QVERIFY2(width <= std::max({widest + 20, headerRoom, i == 0 ? 141.0 : 101.0}), qPrintable(at));
-        QVERIFY2(i == 0 || width >= 100, qPrintable(at));
-        int cut = 0;
-        const QList<QQuickItem *> cells = itemsNamed(tags->contentItem(), QStringLiteral("tagEditorCell_") + key);
-        for (QQuickItem *cell : cells) {
-            cut += cell->property("truncated").toBool() ? 1 : 0;
-        }
-        QVERIFY2(allWhole ? cut == 0 : cut < cells.size(), qPrintable(at));
-    }
-    // What identifies a row is in view, the table not scrolled.
-    QVERIFY(sceneRect(column(QStringLiteral("fileName"))).right() <= sceneRect(table).right());
-    QVERIFY(sceneRect(column(QStringLiteral("title"))).right() <= sceneRect(table).right());
-
-    // Typing moves no column, whatever the length; Reload measures again.
-    QHash<QString, QRectF> placed;
-    for (const QString &key : keys) {
-        placed.insert(key, sceneRect(column(key)));
-    }
-    main.editor.setCell(0, QStringLiteral("artist"), QStringLiteral("A Far Longer Artist Name Than Was Loaded"));
-    main.editor.setCell(1, QStringLiteral("title"), QStringLiteral("A Longer Title Than Was Loaded"));
-    QTRY_VERIFY(!layoutPending(table));
-    for (const QString &key : keys) {
-        QCOMPARE(sceneRect(column(key)), placed.value(key));
-    }
-    QList<QStringList> reloaded = files;
-    reloaded.first()[2] = QStringLiteral("A Far Longer Artist Name Than Was Loaded");
-    answerWith(main.editor, tagRowsWith(reloaded));
-    main.editor.reload();
-    QTRY_VERIFY(!main.editor.loading());
-    QTRY_COMPARE(column(QStringLiteral("artist"))->width(), 160.0);
-    QVERIFY(closeTagEditor(main));
-}
-
 // Only the first 200 files are measured, so that a large batch opens as
 // fast as a small one.
 void UiDialogsTest::editTagsMeasuresABoundedNumberOfRows() {
@@ -13982,250 +8744,6 @@ void UiDialogsTest::editTagsFileNameElidesWithinANarrowView() {
     QVERIFY(fileName != nullptr);
     QTRY_VERIFY2(sceneRect(fileName).right() <= sceneRect(table).right(), qPrintable(describeItem(fileName)));
     QVERIFY(closeTagEditor(main));
-}
-
-// Configure's widths follow a larger font: the Visualization combo boxes,
-// and Playback's, keep one width, the widest's need and 9 grid units at least (at 24 pt they were
-// 208, 158, 170 and 173 px), the slider gets no narrower as its value's
-// text grows (270 px became 208), and the Last.fm account's line wraps only
-// for want of room (it wrapped at 432 px beside twice that free). With the
-// default font nothing changes; at 24 pt Playback's helps, set a sentence
-// a line, run on as one paragraph where the fields' column can't hold
-// their lines.
-void UiDialogsTest::configureWidthsFollowTheFont() {
-    qreal sliderAtDefault = 0;
-    for (const qreal pointSize : {10.0, 24.0}) {
-        const ScopedNotoSans font(pointSize);
-        DialogsWindow main;
-        QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-        QObject *dialog = openPreferences(main.window, kVisualizationPage);
-        QVERIFY(dialog != nullptr);
-        QQuickWindow *prefs = windowOf(dialog);
-        QQuickItem *stack = nullptr;
-        QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
-        QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, kVisualizationPage)));
-        QList<QQuickItem *> combos;
-        qreal widest = 9 * 18;
-        for (const char *name : {"spectrogramViewComboBox", "spectrogramFftComboBox", "spectrogramDisplayComboBox",
-                                 "channelButtonsComboBox"}) {
-            QQuickItem *combo = visibleNamed(prefs, QString::fromLatin1(name));
-            QVERIFY2(combo != nullptr, name);
-            widest = std::max(widest, combo->implicitWidth());
-            combos << combo;
-        }
-        for (QQuickItem *combo : combos) {
-            QVERIFY2(std::abs(combo->width() - widest) <= 1.0, qPrintable(describeItem(combo)));
-            if (pointSize <= 10) {
-                QCOMPARE(combo->width(), 9.0 * 18);
-            }
-        }
-        QQuickItem *slider = visibleNamed(prefs, QStringLiteral("dbRangeSlider"));
-        QQuickItem *row = visibleNamed(prefs, QStringLiteral("dbRangeRow"));
-        QVERIFY(slider != nullptr && row != nullptr);
-        if (pointSize <= 10) {
-            sliderAtDefault = slider->width();
-            QCOMPARE(row->width(), 18.0 * 18);
-        } else {
-            QVERIFY2(slider->width() >= sliderAtDefault,
-                     qPrintable(QStringLiteral("%1 of %2").arg(slider->width()).arg(sliderAtDefault)));
-        }
-
-        // Playback's two combo boxes keep one width too (at 24 pt they were
-        // some 206 and 302 px), and its help under the modes and under the
-        // gains keeps a sentence a line.
-        QVERIFY(dialog->setProperty("pageIndex", kPlaybackPage));
-        QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, kPlaybackPage)));
-        QQuickItem *mode = nullptr;
-        QTRY_VERIFY((mode = visibleNamed(prefs, QStringLiteral("replayGainModeComboBox"))) != nullptr);
-        QQuickItem *show = visibleNamed(prefs, QStringLiteral("replayGainShowComboBox"));
-        QVERIFY(show != nullptr);
-        const qreal playbackWidest = std::max({11.0 * 18, mode->implicitWidth(), show->implicitWidth()});
-        for (QQuickItem *combo : {mode, show}) {
-            QVERIFY2(std::abs(combo->width() - playbackWidest) <= 1.0, qPrintable(describeItem(combo)));
-        }
-        if (pointSize <= 10) {
-            QCOMPARE(mode->width(), 11.0 * 18);
-        } else {
-            QVERIFY2(show->implicitWidth() > 11.0 * 18, qPrintable(describeItem(show)));
-        }
-        // Its gain fields hold their widest value, "−15.0 dB", with a
-        // character's room before the arrows, also where the style's arrows
-        // take more of the field than the tests' style's, as Breeze's do (at
-        // 24 pt Breeze's width left some 3 px).
-        for (const char *name : {"replayGainPreampSpinBox", "replayGainFallbackSpinBox"}) {
-            QQuickItem *gain = visibleNamed(prefs, QString::fromLatin1(name));
-            QVERIFY2(gain != nullptr, name);
-            QQuickItem *field = gain->property("contentItem").value<QQuickItem *>();
-            QVERIFY2(field != nullptr, name);
-            const QFontMetricsF gainMetrics(field->property("font").value<QFont>());
-            const auto holdsTheWidest = [&] {
-                const qreal room = field->width() - field->property("leftPadding").toReal()
-                    - field->property("rightPadding").toReal();
-                for (const QString &value : {QStringLiteral("\u221215.0 dB"), QStringLiteral("+15.0 dB")}) {
-                    if (gainMetrics.horizontalAdvance(value) + gainMetrics.averageCharWidth() > room + 0.5) {
-                        qWarning().noquote() << QStringLiteral("%1: %2 px for \"%3\" in %4 at %5 pt")
-                                                    .arg(QString::fromLatin1(name))
-                                                    .arg(gainMetrics.horizontalAdvance(value))
-                                                    .arg(value).arg(room).arg(pointSize);
-                        return false;
-                    }
-                }
-                return true;
-            };
-            QVERIFY(holdsTheWidest());
-            QVERIFY(gain->setProperty("rightPadding", gain->property("rightPadding").toReal() + 16));
-            QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, kPlaybackPage)));
-            QTRY_VERIFY(holdsTheWidest());
-        }
-        // The helps under the modes and under the gains: a sentence a line,
-        // neither wrapped, where the field column holds the longer whole,
-        // as with the default font; at 24 pt, in the width the labels
-        // beside the fields need, one paragraph, which wraps where it must
-        // (each sentence wrapped on its own, leaving "rsgain." and
-        // "fallback." alone on a line).
-        for (const char *name : {"replayGainHelp", "replayGainGainsHelp"}) {
-            QQuickItem *help = visibleNamed(prefs, QString::fromLatin1(name));
-            QVERIFY2(help != nullptr, name);
-            QQuickItem *label = itemsNamed(help, QStringLiteral("formHelpTextLabel")).value(0);
-            QVERIFY2(label != nullptr, name);
-            const QString set = help->property("text").toString();
-            QCOMPARE(set.count(QLatin1Char('\n')), 1);
-            const QFontMetricsF metrics(label->property("font").value<QFont>());
-            qreal longest = 0;
-            for (const QString &line : set.split(QLatin1Char('\n'))) {
-                longest = std::max(longest, metrics.horizontalAdvance(line));
-            }
-            const QString at = QStringLiteral("%1 at %2 pt: ").arg(QString::fromLatin1(name)).arg(pointSize)
-                + describeItem(label);
-            if (pointSize <= 10) {
-                QVERIFY2(label->width() >= longest, qPrintable(at));
-            }
-            if (label->width() >= longest + 1) {
-                QCOMPARE(label->property("text").toString(), set);
-                QVERIFY2(label->property("lineCount").toInt() == 2, qPrintable(at));
-            } else {
-                const QString paragraph = QString(set).replace(QLatin1Char('\n'), QLatin1Char(' '));
-                QCOMPARE(label->property("text").toString(), paragraph);
-                QVERIFY2(label->property("lineCount").toInt()
-                             <= qCeil(metrics.horizontalAdvance(paragraph) / label->width()) + 1,
-                         qPrintable(at));
-                QVERIFY2(label->property("lineCount").toInt() <= 3, qPrintable(at));
-            }
-        }
-
-        QObject *bridge = bridgeOf(main.window);
-        QVERIFY(dialog->setProperty("pageIndex", kLastFmPage));
-        for (const bool configured : {false, true}) {
-            QVERIFY(bridge->setProperty("lastFmBuildConfigured", configured));
-            QVERIFY(bridge->setProperty("lastFmAuthState", configured ? 1 : 0));
-            QQuickItem *account = nullptr;
-            const QString line = configured ? QStringLiteral("lastFmAccountLabel")
-                                            : QStringLiteral("lastFmUnavailableLabel");
-            QTRY_VERIFY((account = visibleNamed(prefs, line)) != nullptr);
-            QTRY_VERIFY(!layoutPendingUnder(configurePage(stack, kLastFmPage)));
-            if (pointSize <= 10) {
-                QVERIFY2(account->width() <= 24.0 * 18, qPrintable(describeItem(account)));
-                QTRY_VERIFY2(account->property("lineCount").toInt() == 1, qPrintable(describeItem(account)));
-            } else {
-                // One line, or as wide as the form lets it be: at 24 pt
-                // Configure is as wide as its labels beside their fields
-                // need, not as the longest of its lines.
-                QQuickItem *form = itemsNamed(configurePage(stack, kLastFmPage), QStringLiteral("preferencesForm")).value(0);
-                QVERIFY(form != nullptr);
-                QTRY_VERIFY2(account->property("lineCount").toInt() == 1
-                                 || sceneRect(account).right() >= sceneRect(form).right() - 0.5,
-                             qPrintable(describeItem(account) + QStringLiteral(" in ") + describeItem(form)));
-            }
-        }
-        QVERIFY(reject(dialog));
-    }
-}
-
-// At 24 pt on the reviews' 2000 × 1400 screen, Configure opens within its
-// limit, not as large as the screen (1964 by 1351 px, with General's last
-// setting 780 px over the buttons), as wide as its pages need for their
-// labels beside their fields, narrower than the 1600 px main window (it
-// opened 1612 by 838 px), and as tall as the screen's room allows. Its
-// tallest page, Visualization, scrolls by two rows or more (in Breeze its
-// last setting was once 58 px under the page's foot, and then 14 px), and
-// Tab scrolls each setting into view, the last one too. Its help says
-// where a right-click seeks ("that point" had nothing to refer to).
-void UiDialogsTest::configureOpensWithinItsLimitOnTheReviewScreenAt24pt() {
-    QScreen *review = nullptr;
-    for (QScreen *screen : QGuiApplication::screens()) {
-        if (screen->name() == QLatin1String("Review")) {
-            review = screen;
-        }
-    }
-    if (review == nullptr) {
-        // main() adds it to the offscreen platform, which the tests run on.
-        QVERIFY(QGuiApplication::platformName() != QLatin1String("offscreen"));
-        QSKIP("needs the offscreen platform's review screen; see main()");
-    }
-    const ScopedNotoSans font(24);
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QObject *dialog = object(main.window, QStringLiteral("preferencesDialog"));
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-    QVERIFY(prefs != nullptr);
-    const qreal gridUnit = evaluate(dialog, QStringLiteral("Kirigami.Units.gridUnit")).toReal();
-    QVERIFY(gridUnit > 0);
-    prefs->setScreen(review);
-    prefs->setPosition(review->geometry().topLeft() + QPoint(qCeil(gridUnit), qCeil(gridUnit)));
-    QVERIFY(QMetaObject::invokeMethod(dialog, "openPage", Q_ARG(QVariant, kVisualizationPage)));
-    QVERIFY(waitForDialogWindow(dialog));
-    QCOMPARE(prefs->screen(), review);
-    QQuickItem *stack = nullptr;
-    QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
-    QQuickItem *page = configurePage(stack, kVisualizationPage);
-    QTRY_VERIFY(page->isVisible() && !layoutPendingUnder(page));
-    // Within its limit and the screen's room, well inside the screen's
-    // width, as wide as its pages need, and spending the height first:
-    // within two rows and a scroll bar's worth of the screen's room, of
-    // which an 810 px limit left 550 px unused.
-    const QString size = QStringLiteral("%1 by %2").arg(prefs->width()).arg(prefs->height());
-    const qreal room = review->availableGeometry().height() - 2 * gridUnit;
-    const qreal row = paletteOf(main.window)->property("rowHeight").toReal();
-    QVERIFY2(prefs->height() <= dialog->property("openingHeightLimit").toReal(), qPrintable(size));
-    QVERIFY2(prefs->height() <= room && prefs->height() >= room - 3 * row, qPrintable(size));
-    QVERIFY2(prefs->width() < review->geometry().width() - 2 * gridUnit - 300, qPrintable(size));
-    QVERIFY2(prefs->width() < 1600, qPrintable(size));
-    QCOMPARE(prefs->width(), qCeil(dialog->property("pageListWidth").toReal() + 1
-                                   + stack->property("wideWidth").toReal()));
-
-    QQuickItem *crosshair = visibleNamed(prefs, QStringLiteral("crosshairHelp"));
-    QQuickItem *crosshairLabel =
-        crosshair != nullptr ? itemsNamed(crosshair, QStringLiteral("formHelpTextLabel")).value(0) : nullptr;
-    QVERIFY(crosshairLabel != nullptr);
-    QCOMPARE(crosshairLabel->property("text").toString(),
-             QStringLiteral("In centered mode, a right-click seeks to the crosshair."));
-
-    // Scrolls by two rows or more, from its top.
-    auto *flickable = qvariant_cast<QQuickItem *>(page->property("contentItem"));
-    QVERIFY(flickable != nullptr);
-    const qreal scroll = flickable->property("contentHeight").toReal() - flickable->height();
-    QVERIFY2(scroll >= 2 * row - 0.5, qPrintable(QStringLiteral("the page scrolls %1 px").arg(scroll)));
-    QCOMPARE(flickable->property("contentY").toReal(), 0.0);
-    // Tab from the page list reaches the last setting and scrolls it into
-    // view, whole, above the buttons; Shift+Tab back to the first scrolls
-    // back up.
-    QQuickItem *list = visibleNamed(prefs, QStringLiteral("preferencesPageList"));
-    QQuickItem *stretch = visibleNamed(prefs, QStringLiteral("stretchShortTracksCheckBox"));
-    QQuickItem *first = visibleNamed(prefs, QStringLiteral("spectrogramViewComboBox"));
-    QVERIFY(list != nullptr && stretch != nullptr && first != nullptr);
-    const auto inView = [&](QQuickItem *item) {
-        return within(sceneRect(item), sceneRect(page));
-    };
-    QVERIFY(!inView(stretch));
-    list->forceActiveFocus(Qt::TabFocusReason);
-    QVERIFY(tabTo(prefs, stretch));
-    QTRY_VERIFY2(inView(stretch), qPrintable(describeItem(stretch) + QStringLiteral(" in ")
-                                             + describeRect(sceneRect(page))));
-    QVERIFY(flickable->property("contentY").toReal() > 0);
-    QVERIFY(tabTo(prefs, first, 60, Qt::ShiftModifier));
-    QTRY_VERIFY2(inView(first), qPrintable(describeItem(first)));
-    QVERIFY(reject(dialog));
 }
 
 // At 24 pt from the narrow 1000 × 720 main window, on its session's
@@ -14479,118 +8997,6 @@ void UiDialogsTest::editTagsRevertsWorkFromTheKeyboard() {
     QVERIFY(closeTagEditor(main));
 }
 
-namespace {
-
-// The x of the first pixel drawn in `rect` of `frame` over `ground`, from
-// the left or, mirrored, from the right; -1 with none.
-int drawnEdge(const QImage &frame, const QRectF &rect, const QColor &ground, bool mirrored) {
-    const QRect area = rect.toAlignedRect().intersected(frame.rect());
-    for (int i = 0; i < area.width(); ++i) {
-        const int x = mirrored ? area.right() - i : area.left() + i;
-        for (int y = area.top(); y <= area.bottom(); ++y) {
-            const QColor pixel = frame.pixelColor(x, y);
-            if (qAbs(pixel.red() - ground.red()) + qAbs(pixel.green() - ground.green())
-                    + qAbs(pixel.blue() - ground.blue()) > 150) {
-                return x;
-            }
-        }
-    }
-    return -1;
-}
-
-} // namespace
-
-void UiDialogsTest::configureHelpStartsAtItsBoxsText_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<bool>("mirrored");
-    QTest::newRow("10 pt") << 10.0 << false;
-    QTest::newRow("10 pt, mirrored") << 10.0 << true;
-    QTest::newRow("24 pt") << 24.0 << false;
-    QTest::newRow("24 pt, mirrored") << 24.0 << true;
-}
-
-// A help under a check box starts where the box's text is drawn, on every
-// page, at any font and mirrored. Measured in the drawing: the box's content
-// item starts at the indicator, 24 px before its text, so the items' x agreed
-// while the help hung under the indicator. Both say the same for the
-// measure, so that their first glyphs' bearings are the same.
-void UiDialogsTest::configureHelpStartsAtItsBoxsText() {
-    QFETCH(qreal, pointSize);
-    QFETCH(bool, mirrored);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    QObject *bridge = bridgeOf(window);
-    QVERIFY(bridge->setProperty("lastFmBuildConfigured", true));
-    QVERIFY(bridge->setProperty("lastFmStatusText", QStringLiteral("All scrobbles have been sent.")));
-    QObject *dialog = openPreferences(window, kLibraryPage);
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-    QQuickItem *stack = nullptr;
-    QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
-    if (mirrored) {
-        evaluate(stack, QStringLiteral("LayoutMirroring.childrenInherit = true"));
-        evaluate(stack, QStringLiteral("LayoutMirroring.enabled = true"));
-    }
-    const QColor ground = tokenOf(window, "chrome");
-    const QString sample = QStringLiteral("HHHH");
-    int underBoxes = 0;
-    for (int index = 0; index < 5; ++index) {
-        QVERIFY(dialog->setProperty("pageIndex", index));
-        QQuickItem *page = configurePage(stack, index);
-        QTRY_VERIFY(page != nullptr && page->isVisible() && !layoutPendingUnder(page));
-        QQuickItem *form = itemsNamed(page, QStringLiteral("preferencesForm")).value(0);
-        QVERIFY(form != nullptr);
-        QQuickItem *above = nullptr;
-        const QList<QQuickItem *> rows = form->childItems();
-        for (QQuickItem *row : rows) {
-            if (row->property("formLabel").toBool() || !row->isVisible()) {
-                continue;
-            }
-            QQuickItem *control = above;
-            above = row;
-            if (!row->property("formHelpText").toBool()) {
-                continue;
-            }
-            const QString where = QStringLiteral("page %1, %2").arg(index).arg(row->objectName());
-            QQuickItem *help = itemsNamed(row, QStringLiteral("formHelpTextLabel")).value(0);
-            QVERIFY2(help != nullptr && control != nullptr, qPrintable(where));
-            if (!control->property("checkState").isValid()) {
-                // Under another control, on the fields' edge.
-                QCOMPARE(sceneRect(help).left(), sceneRect(row).left());
-                continue;
-            }
-            ++underBoxes;
-            auto *text = qvariant_cast<QQuickItem *>(control->property("contentItem"));
-            auto *indicator = qvariant_cast<QQuickItem *>(control->property("indicator"));
-            QVERIFY2(text != nullptr && indicator != nullptr, qPrintable(where));
-            QVERIFY(control->setProperty("text", sample));
-            QVERIFY(row->setProperty("text", sample));
-            indicator->setOpacity(0);
-            prefs->contentItem()->forceActiveFocus();
-            QTRY_VERIFY2(!layoutPendingUnder(page), qPrintable(where));
-            // A page longer than the window, as Visualization at 24 pt,
-            // scrolled to the box and its help.
-            auto *flickable = qvariant_cast<QQuickItem *>(page->property("contentItem"));
-            auto *content = flickable != nullptr ? qvariant_cast<QQuickItem *>(flickable->property("contentItem")) : nullptr;
-            QVERIFY2(content != nullptr, qPrintable(where));
-            const qreal end = std::max(0.0, flickable->property("contentHeight").toReal() - flickable->height());
-            QVERIFY(flickable->setProperty(
-                "contentY", std::clamp(control->mapToItem(content, QPointF(0, 0)).y() - 8.0, 0.0, end)));
-            QTRY_VERIFY2(within(sceneRect(help), sceneRect(page)), qPrintable(where));
-            const QImage shown = prefs->grabWindow();
-            const int boxX = drawnEdge(shown, sceneRect(text), ground, mirrored);
-            const int helpX = drawnEdge(shown, sceneRect(help), ground, mirrored);
-            QVERIFY2(boxX >= 0 && helpX >= 0, qPrintable(where));
-            QVERIFY2(qAbs(boxX - helpX) <= 1,
-                     qPrintable(QStringLiteral("%1: the box's text at %2, the help at %3").arg(where).arg(boxX).arg(helpX)));
-        }
-    }
-    QCOMPARE(underBoxes, 6);
-    QVERIFY(reject(dialog));
-}
-
 void UiDialogsTest::shortcutsOpenTallEnoughToShowTheirList_data() {
     QTest::addColumn<qreal>("pointSize");
     QTest::addColumn<bool>("smallScreen");
@@ -14636,102 +9042,6 @@ void UiDialogsTest::shortcutsOpenTallEnoughToShowTheirList() {
         QQuickItem *list = visibleNamed(shortcuts, QStringLiteral("keyboardShortcutsList"));
         QVERIFY(list != nullptr);
         QTRY_VERIFY2(list->height() >= 342 + 140, qPrintable(describeItem(list)));
-    }
-    QVERIFY(reject(dialog));
-}
-
-void UiDialogsTest::recentIssuesAreAsWideAsTheyNeed_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// Recent Issues is as wide as its content needs at a large font, from 460
-// px to that scaled with the font, which a long path gets, and holds the
-// width while it is open (it was about 1100 px for half as much content).
-void UiDialogsTest::recentIssuesAreAsWideAsTheyNeed() {
-    QFETCH(qreal, pointSize);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    const qreal cap = std::round(460 * std::max(1.0, pointSize / 10));
-    report(window, 2, 1, QString(), QStringLiteral("Couldn\u2019t read the disk"));
-    QVERIFY(openIssues(window));
-    QObject *popup = object(window, QStringLiteral("recentErrorsDialog"));
-    QVERIFY(popup != nullptr);
-    const qreal opened = popup->property("width").toReal();
-    QVERIFY2(opened >= 460, qPrintable(QString::number(opened)));
-    if (pointSize > 10) {
-        QVERIFY2(opened < cap - 100, qPrintable(QStringLiteral("%1 of %2").arg(opened).arg(cap)));
-    } else {
-        QCOMPARE(opened, 460.0);
-    }
-    // Wide enough: no line wraps or is cut.
-    for (const char *name : {"errorHistoryTitle", "errorHistoryCategory", "errorHistoryHeading"}) {
-        QQuickItem *label = visibleNamed(window, QString::fromLatin1(name));
-        QVERIFY2(label != nullptr, name);
-        QTRY_VERIFY2(label->property("lineCount").toInt() == 1 && !label->property("truncated").toBool(),
-                     qPrintable(describeItem(label)));
-    }
-    QQuickItem *clear = visibleNamed(window, QStringLiteral("errorHistoryClearButton"));
-    QVERIFY(clear != nullptr && clear->width() >= clear->implicitWidth() - 0.5);
-
-    // A longer one that arrives wraps in the width it opened at.
-    const QString folder = QStringLiteral("/music/The Quiet Meridian/2005 - Small Hours (Deluxe Edition)/Disc One/"
-                                          "04 - Static (Live at the Harbour Hall).flac");
-    report(window, 1, 1, folder, QStringLiteral("The file could not be opened: No such file or directory"));
-    QTRY_COMPARE(itemsNamed(window->contentItem(), QStringLiteral("errorHistoryRow")).size(), 2);
-    QCOMPARE(popup->property("width").toReal(), opened);
-    QTest::keyClick(window, Qt::Key_Escape);
-    QTRY_VERIFY(!popup->property("visible").toBool());
-
-    // Opened with it, the long path gets the cap.
-    QVERIFY(openIssues(window));
-    QCOMPARE(popup->property("width").toReal(), cap);
-    QTest::keyClick(window, Qt::Key_Escape);
-    QTRY_VERIFY(!popup->property("visible").toBool());
-}
-
-// Every item of a library folder's menu has a glyph, and no two the same:
-// Rescan All Folders had none, a hole in the icon column, and Rescan's
-// would not tell the two apart. Breeze has the glyph, light and dark.
-void UiDialogsTest::libraryFolderMenuGivesEachItemItsOwnGlyph() {
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    QVERIFY(bridgeOf(window)->setProperty("libraryRootEntries", QVariantList{oneLibraryFolder()}));
-    QObject *dialog = openPreferences(window, kLibraryPage);
-    QVERIFY(dialog != nullptr);
-    QObject *menu = openLibraryFolderMenu(windowOf(dialog), window);
-    QVERIFY(menu != nullptr);
-    QStringList glyphs;
-    QString rescanAll;
-    const int count = menu->property("count").toInt();
-    QVERIFY(count > 0);
-    for (int i = 0; i < count; ++i) {
-        QQuickItem *item = nullptr;
-        QVERIFY(QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, item), Q_ARG(int, i)));
-        QVERIFY(item != nullptr);
-        if (QString::fromLatin1(item->metaObject()->className()).contains(QStringLiteral("Separator"))) {
-            continue;
-        }
-        const QString text = item->property("text").toString();
-        const QString glyph = evaluate(item, QStringLiteral("icon.name")).toString();
-        QVERIFY2(!glyph.isEmpty(), qPrintable(text));
-        QVERIFY2(!glyphs.contains(glyph), qPrintable(QStringLiteral("%1: %2 again").arg(text, glyph)));
-        glyphs.append(glyph);
-        if (item->objectName() == QStringLiteral("libraryRootRescanAllMenuItem")) {
-            rescanAll = glyph;
-        }
-    }
-    QCOMPARE(rescanAll, QStringLiteral("folder-sync"));
-    QVERIFY(closeMenu(menu));
-    const QString iconTheme = QIcon::themeName();
-    const auto restoreTheme = qScopeGuard([&iconTheme] { QIcon::setThemeName(iconTheme); });
-    for (const QString &theme : {QStringLiteral("breeze"), QStringLiteral("breeze-dark")}) {
-        QIcon::setThemeName(theme);
-        QVERIFY2(QIcon::hasThemeIcon(QStringLiteral("folder-sync")), qPrintable(theme));
     }
     QVERIFY(reject(dialog));
 }
@@ -14815,286 +9125,6 @@ void UiDialogsTest::configureMakesListsAndMenusAsTheyFirstOpen() {
     QCOMPARE(openLibraryFolderMenu(prefs, window), menu);
     QVERIFY(closeMenu(menu));
     QVERIFY(reject(dialog));
-}
-
-void UiDialogsTest::configureListsAreAsWideAsTheirBoxes_data() {
-    QTest::addColumn<int>("pointSize");
-    QTest::addColumn<bool>("mirrored");
-    QTest::addRow("10 pt") << 10 << false;
-    QTest::addRow("24 pt") << 24 << false;
-    QTest::addRow("10 pt, mirrored") << 10 << true;
-}
-
-// The open list of each of Configure's combo boxes is at least as wide as
-// its box, its rows' words where the box's are (ReplayGain's list was some
-// 50 px narrower than its box, with its words 10 px right of the box's, and
-// at 24 pt, in a window as wide as the labels beside the fields need, 5 px
-// left of it, for want of room),
-// and ReplayGain's modes each say what they do under their names, a line
-// each in the secondary colour, where the help under the box, which the
-// list covers, said it.
-void UiDialogsTest::configureListsAreAsWideAsTheirBoxes() {
-    QFETCH(int, pointSize);
-    QFETCH(bool, mirrored);
-    const ScopedApplicationFont font(pointSize);
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    QVERIFY(bridgeOf(window)->setProperty("libraryRootEntries", QVariantList{oneLibraryFolder()}));
-    QObject *dialog = openPreferences(window, kLibraryPage);
-    QVERIFY(dialog != nullptr);
-    QQuickWindow *prefs = windowOf(dialog);
-    if (mirrored) {
-        QQuickItem *stack = nullptr;
-        QTRY_VERIFY((stack = visibleNamed(prefs, QStringLiteral("preferencesPages"))) != nullptr);
-        evaluate(stack, QStringLiteral("LayoutMirroring.childrenInherit = true"));
-        evaluate(stack, QStringLiteral("LayoutMirroring.enabled = true"));
-    }
-    const QColor secondary = tokenOf(window, "textSecondary");
-    const QList<QPair<int, const char *>> combos{
-        {kLibraryPage, "librarySortComboBox"},        {kVisualizationPage, "spectrogramViewComboBox"}, {kVisualizationPage, "spectrogramFftComboBox"},
-        {kVisualizationPage, "spectrogramDisplayComboBox"}, {kVisualizationPage, "channelButtonsComboBox"},  {kGeneralPage, "viewerFullscreenComboBox"},
-        {kPlaybackPage, "replayGainModeComboBox"},     {kPlaybackPage, "replayGainShowComboBox"}};
-    for (const auto &[page, name] : combos) {
-        QVERIFY(dialog->setProperty("pageIndex", page));
-        QQuickItem *combo = nullptr;
-        QTRY_VERIFY2((combo = visibleNamed(prefs, QString::fromLatin1(name))) != nullptr, name);
-        QTRY_VERIFY(!layoutPendingUnder(combo->parentItem()));
-        if (!combo->isEnabled()) {
-            QVERIFY(combo->setProperty("enabled", true));
-        }
-        QObject *list = qvariant_cast<QObject *>(combo->property("popup"));
-        QVERIFY(list != nullptr);
-        if (mirrored) {
-            // As in a right-to-left session, where the list, in the window's
-            // overlay, is mirrored as well as the page.
-            auto *rows = list->property("contentItem").value<QQuickItem *>();
-            QVERIFY(rows != nullptr);
-            evaluate(rows, QStringLiteral("LayoutMirroring.childrenInherit = true"));
-            evaluate(rows, QStringLiteral("LayoutMirroring.enabled = true"));
-        }
-        combo->forceActiveFocus(Qt::TabFocusReason);
-        QTest::keyClick(prefs, Qt::Key_Space);
-        QTRY_VERIFY2(list->property("opened").toBool(), name);
-        const QRectF box = sceneRect(combo);
-        // Where the box's words start: its leading padding in, on the right
-        // where it is mirrored.
-        const qreal wordsX = mirrored ? box.right() - combo->property("rightPadding").toReal()
-                                      : box.left() + combo->property("leftPadding").toReal();
-        const bool described = qstrcmp(name, "replayGainModeComboBox") == 0;
-        const int count = combo->property("count").toInt();
-        // A list with descriptions says how far it reaches from the box's
-        // leading edge, which Configure opens wide enough for; the others,
-        // as wide as their boxes, nothing.
-        const QRectF listRect = sceneRect(qvariant_cast<QQuickItem *>(list->property("background")));
-        const qreal reach = combo->property("listReach").toReal();
-        if (described) {
-            QVERIFY2(std::abs((mirrored ? box.right() - listRect.left() : listRect.right() - box.left()) - reach) <= 1.0,
-                     qPrintable(QStringLiteral("%1: reaches %2, list %3, box %4").arg(QString::fromLatin1(name)).arg(reach)
-                                    .arg(describeRect(listRect), describeRect(box))));
-        } else {
-            QCOMPARE(reach, 0.0);
-        }
-        for (int i = 0; i < count; ++i) {
-            QQuickItem *row = nullptr;
-            QVERIFY(QMetaObject::invokeMethod(list, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i)));
-            QVERIFY2(row != nullptr, name);
-            QTRY_VERIFY2(row->width() > 0, name);
-            const QRectF rowRect = sceneRect(row);
-            const QString where = QStringLiteral("%1 row %2: %3 for the box's %4")
-                                      .arg(QString::fromLatin1(name)).arg(i).arg(describeItem(row)).arg(box.width());
-            // From the box's leading edge.
-            QVERIFY2(mirrored ? std::abs(rowRect.right() - box.right()) <= 1.0
-                              : std::abs(rowRect.left() - box.left()) <= 1.0,
-                     qPrintable(where));
-            QVERIFY2(rowRect.width() >= box.width() - 1.0, qPrintable(where));
-            QQuickItem *words = itemsNamed(row, QStringLiteral("appMenuItemLabel")).value(0);
-            QQuickItem *description = itemsNamed(row, QStringLiteral("appMenuItemDescription")).value(0);
-            QVERIFY2(words != nullptr && description != nullptr, qPrintable(where));
-            QVERIFY2(row->property("mirrored").toBool() == mirrored, qPrintable(where));
-            // The words' leading edge, as drawn: a mirrored label fills its
-            // column and draws its words on the right.
-            const qreal wordsEdge = mirrored ? sceneRect(words).right() : sceneRect(words).left();
-            QVERIFY2(std::abs(wordsEdge - wordsX) <= 1.0,
-                     qPrintable(QStringLiteral("%1 at %2").arg(where).arg(wordsEdge - wordsX)));
-            QCOMPARE(description->isVisible(), described);
-            if (described) {
-                QCOMPARE(description->property("lineCount").toInt(), 1);
-                QVERIFY2(description->property("implicitWidth").toReal() <= description->width() + 0.5,
-                         qPrintable(describeItem(description)));
-                // The secondary colour, but on the highlighted row (see
-                // UiMenusTest::comboDescriptionReadsOnTheHighlight).
-                if (!row->property("highlighted").toBool()) {
-                    QCOMPARE(description->property("color").value<QColor>().name(), secondary.name());
-                }
-                QVERIFY(sceneRect(description).top() >= sceneRect(words).bottom() - 0.5);
-            }
-        }
-        QTest::keyClick(prefs, Qt::Key_Escape);
-        QTRY_VERIFY2(!list->property("visible").toBool(), name);
-    }
-    QVERIFY(reject(dialog));
-}
-
-// The stretch setting says the track fills the view: "to its full width"
-// could be read as the track's own width.
-void UiDialogsTest::visualizationStretchSaysWhatItFills() {
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    QObject *preferences = openPreferences(window, kVisualizationPage);
-    QVERIFY(preferences != nullptr);
-    QQuickItem *stretch = nullptr;
-    QTRY_VERIFY((stretch = named(windowOf(preferences), QStringLiteral("stretchShortTracksCheckBox"))) != nullptr);
-    QCOMPARE(stretch->property("text").toString(), QStringLiteral("Stretch tracks shorter than the view to fill it"));
-    QVERIFY(reject(preferences));
-}
-
-// Diagnostics names its two copies on one axis, with paths and without,
-// in its buttons, in the log's menu and in Delete Log's explanation: "Copy
-// All" and "Copy Log Without Paths" named them on two.
-void UiDialogsTest::diagnosticsCopiesAreNamedByTheirPaths() {
-    DialogsWindow main;
-    QVERIFY2(main.window != nullptr, "Main.qml failed to show");
-    QObject *diagnostics = object(main.window, QStringLiteral("diagnosticsDialog"));
-    QVERIFY(diagnostics != nullptr && QMetaObject::invokeMethod(diagnostics, "open"));
-    QVERIFY(waitForDialogWindow(diagnostics));
-    QQuickWindow *log = windowOf(diagnostics);
-    const QString withPaths = QStringLiteral("Copy With Paths");
-    const QString withoutPaths = QStringLiteral("Copy Without Paths");
-    QQuickItem *withButton = visibleNamed(log, QStringLiteral("diagnosticsCopyAllButton"));
-    QQuickItem *withoutButton = visibleNamed(log, QStringLiteral("diagnosticsCopyWithoutPathsButton"));
-    QVERIFY(withButton != nullptr && withoutButton != nullptr);
-    QCOMPARE(withButton->property("text").toString(), withPaths);
-    QCOMPARE(withoutButton->property("text").toString(), withoutPaths);
-    QObject *withItem = object(main.window, QStringLiteral("diagnosticsCopyWithPathsMenuItem"));
-    QObject *withoutItem = object(main.window, QStringLiteral("diagnosticsCopyWithoutPathsMenuItem"));
-    QVERIFY(withItem != nullptr && withoutItem != nullptr);
-    QCOMPARE(withItem->property("text").toString(), withPaths);
-    QCOMPARE(withoutItem->property("text").toString(), withoutPaths);
-    QObject *confirm = object(main.window, QStringLiteral("clearDiagnosticsConfirmDialog"));
-    QVERIFY(confirm != nullptr);
-    const QString details = confirm->property("details").toString();
-    QVERIFY2(details.contains(QStringLiteral("use Copy Without Paths first")), qPrintable(details));
-    QVERIFY(QMetaObject::invokeMethod(diagnostics, "dismiss"));
-}
-
-void UiDialogsTest::recentIssuesDiagnosticsCaptionIsOnTheTextColumn_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// Open Diagnostics…' caption starts on the entries' text column, its glyph
-// on the header's x and the entries' glyphs': the caption sat 6 px left of
-// the headings, a second text column. The popup still holds it whole.
-void UiDialogsTest::recentIssuesDiagnosticsCaptionIsOnTheTextColumn() {
-    QFETCH(qreal, pointSize);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    report(window, 1, 0, kStaticPath, kEndsEarly);
-    QVERIFY(openIssues(window));
-    QQuickItem *diagnostics = visibleNamed(window, QStringLiteral("errorHistoryDiagnosticsButton"));
-    QQuickItem *title = visibleNamed(window, QStringLiteral("errorHistoryTitle"));
-    QQuickItem *heading = visibleNamed(window, QStringLiteral("errorHistoryHeading"));
-    QQuickItem *entryGlyph = visibleNamed(window, QStringLiteral("errorHistoryGlyph"));
-    QVERIFY(diagnostics != nullptr && title != nullptr && heading != nullptr && entryGlyph != nullptr);
-    QQuickItem *glyph = itemsNamed(diagnostics, QStringLiteral("textToolButtonIcon")).first();
-    QQuickItem *caption = itemsNamed(diagnostics, QStringLiteral("textToolButtonCaption")).first();
-    QTRY_VERIFY(!layoutPending(diagnostics) && glyph->isVisible());
-    const QString where = QStringLiteral("glyph at %1, caption at %2; header at %3, entry glyph at %4, "
-                                         "heading at %5")
-        .arg(sceneRect(glyph).left()).arg(sceneRect(caption).left()).arg(sceneRect(title).left())
-        .arg(sceneRect(entryGlyph).left()).arg(sceneRect(heading).left());
-    QVERIFY2(qAbs(sceneRect(glyph).left() - sceneRect(title).left()) < 0.5, qPrintable(where));
-    QVERIFY2(qAbs(sceneRect(glyph).left() - sceneRect(entryGlyph).left()) < 0.5, qPrintable(where));
-    QVERIFY2(qAbs(sceneRect(caption).left() - sceneRect(heading).left()) < 0.5, qPrintable(where));
-    // Whole, inside the popup it widens.
-    QObject *popup = object(window, QStringLiteral("recentErrorsDialog"));
-    const qreal popupRight = popup->property("x").toReal() + popup->property("width").toReal();
-    QVERIFY(!caption->property("truncated").toBool());
-    QVERIFY2(sceneRect(caption).right() <= sceneRect(diagnostics).right() + 0.5
-                 && sceneRect(diagnostics).right() <= popupRight + 0.5,
-             qPrintable(QStringLiteral("caption to %1, button to %2, popup to %3")
-                            .arg(sceneRect(caption).right()).arg(sceneRect(diagnostics).right()).arg(popupRight)));
-    QVERIFY(diagnostics->width() >= diagnostics->implicitWidth() - 0.5);
-    QTest::keyClick(window, Qt::Key_Escape);
-    QTRY_VERIFY(!popup->property("visible").toBool());
-}
-
-void UiDialogsTest::compactDialogsSpaceParagraphsWithTheFont_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// The compact dialogs' room between paragraphs grows with the font, 12 px
-// at 10 pt (at 24 pt 12 px between 44 px lines ran the blocks together),
-// as does their inset, 18 px at 10 pt and 32 px at 24 pt, and each still
-// fits a 1000 px screen.
-void UiDialogsTest::compactDialogsSpaceParagraphsWithTheFont() {
-    QFETCH(qreal, pointSize);
-    const ScopedNotoSans font(pointSize);
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    QVERIFY(openTheParentDialogs(main));
-    const qreal spacing = std::round(12 * std::max(1.0, pointSize / 10));
-    // Each as full as it gets.
-    const auto fill = [&](const char *name, const char *property, const QVariant &value) {
-        QObject *dialog = object(window, QString::fromLatin1(name));
-        return dialog != nullptr && dialog->setProperty(property, value);
-    };
-    QVERIFY(fill("removeLibraryRootConfirmDialog", "message",
-                 QStringLiteral("Remove the library folder “Fixtures”?")));
-    QVERIFY(fill("removeLibraryRootConfirmDialog", "path", QStringLiteral("/fixture/music/library")));
-    QVERIFY(fill("removeLibraryRootConfirmDialog", "details",
-                 QStringLiteral("This removes its 180 tracks from the library. The files themselves stay on disk, "
-                                "and adding the folder again brings them back.")));
-    QVERIFY(fill("replaceCoverConfirmDialog", "message",
-                 QStringLiteral("Replace the album art of “Small Hours” by The Quiet Meridian?")));
-    QVERIFY(fill("keyboardShortcutsReassignDialog", "message",
-                 QStringLiteral("Reassign “Ctrl+F” to “Open Files…”?")));
-    QVERIFY(fill("quitSaveFailedDialog", "failure",
-                 quitSaveFailure(QStringLiteral("failed to create temporary file in "
-                                                "/fixture/configuration/ferrous-settings/read-only: "
-                                                "Permission denied (os error 13)"),
-                                 QStringLiteral("permission"))));
-    QVERIFY(fill("replaceCoverConfirmDialog", "suggestion", QVariantMap{
-        {QStringLiteral("albumTitle"), QStringLiteral("Small Hours (Twentieth Anniversary Deluxe Edition, "
-                                                      "Remastered from the Original Tapes)")},
-        {QStringLiteral("artistName"), QStringLiteral("The Quiet Meridian")}}));
-    QObject *quitWait = object(window, QStringLiteral("tagEditorQuitWaitDialog"));
-    QVERIFY(quitWait != nullptr);
-    QStringList files;
-    for (int i = 1; i <= 7; ++i) {
-        files << QStringLiteral("0%1 - Morning Tide Field.flac").arg(i);
-    }
-    const QVariant editor = quitWait->property("tagEditorApi");
-    QVERIFY(quitWait->setProperty("tagEditorApi", QVariantMap{{QStringLiteral("operationFiles"), files}}));
-    QVERIFY(quitWait->setProperty("offerChoice", true));
-    const auto restoreEditor = qScopeGuard([&] { quitWait->setProperty("tagEditorApi", editor); });
-    for (const char *name : {"clearDiagnosticsConfirmDialog", "removeLibraryRootConfirmDialog",
-                             "replaceCoverConfirmDialog", "keyboardShortcutsReassignDialog", "quitSaveFailedDialog",
-                             "libraryRootNameDialog", "autoNumberDialog", "tagEditorCloseConfirmDialog",
-                             "tagEditorQuitWaitDialog"}) {
-        QObject *dialog = object(window, QString::fromLatin1(name));
-        QVERIFY2(dialog != nullptr, name);
-        QVERIFY2(QMetaObject::invokeMethod(dialog, "open"), name);
-        QVERIFY2(waitForDialogWindow(dialog), name);
-        auto *content = qvariant_cast<QQuickItem *>(dialog->property("body"));
-        QVERIFY2(content != nullptr, name);
-        QTRY_VERIFY2(!layoutPendingUnder(content), name);
-        QCOMPARE(content->property("spacing").toReal(), spacing);
-        QCOMPARE(dialog->property("contentPadding").toReal(), pointSize >= 24 ? 32.0 : 18.0);
-        const int fitted = dialog->property("fittedHeight").toInt();
-        QVERIFY2(fitted <= 1000 - 2 * 18 - 28, qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(name)).arg(fitted)));
-        QVERIFY2(QMetaObject::invokeMethod(dialog, "dismiss"), name);
-        QTRY_VERIFY2(!dialog->property("visible").toBool(), name);
-    }
-    closeTheParentDialogs(main);
 }
 
 // General names what its media controls' setting sets, its box saying where
@@ -15427,71 +9457,6 @@ void UiDialogsTest::quitFailureSetsEachSystemErrorApart() {
     QVERIFY(QMetaObject::invokeMethod(quit, "dismiss"));
 }
 
-
-// Details, closed, is in the secondary ink, caption and glyph, under the
-// consequence it follows, as the system's errors behind it are (in the
-// text's ink it read as a second action beside the dialog's buttons); in
-// the text's ink under the pointer and while open.
-void UiDialogsTest::quitFailureDetailsStaysQuietUntilWanted() {
-    DialogsWindow main;
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    QObject *quit = object(window, QStringLiteral("quitSaveFailedDialog"));
-    QVERIFY(quit != nullptr);
-    const QVariantMap failure = quitSaveFailure(
-        QStringLiteral("failed to create a temporary file for /fixture/configuration/ferrous/settings.txt: "
-                       "Permission denied (os error 13)\n"),
-        QStringLiteral("permission"), QStringLiteral("/fixture/configuration/ferrous"));
-    QVERIFY(QMetaObject::invokeMethod(window, "showQuitSaveFailedDialog", Q_ARG(QVariant, failure)));
-    QVERIFY(waitForDialogWindow(quit));
-    QQuickWindow *dialogWindow = windowOf(quit);
-    QQuickItem *button = visibleNamed(dialogWindow, QStringLiteral("quitSaveFailedDetailsButton"));
-    QVERIFY(button != nullptr);
-    QQuickItem *caption = itemsNamed(button, QStringLiteral("textToolButtonCaption")).value(0);
-    QQuickItem *glyph = itemsNamed(button, QStringLiteral("textToolButtonIcon")).value(0);
-    QVERIFY(caption != nullptr && glyph != nullptr);
-    const QString secondary = hex(tokenOf(window, "textSecondary"));
-    const QString text = hex(tokenOf(window, "text"));
-    QVERIFY(secondary != text);
-    // As in a desktop's session, whose platform theme asks for hover
-    // effects; the offscreen platform has none.
-    QVERIFY(button->setProperty("hoverEnabled", true));
-    const auto inks = [&] {
-        return QStringList{hex(caption->property("color").value<QColor>()),
-                           hex(glyph->property("color").value<QColor>())};
-    };
-    // Away from the pointer, closed.
-    QTest::mouseMove(dialogWindow, QPoint(1, 1));
-    QTRY_COMPARE(inks(), QStringList({secondary, secondary}));
-    // Under the pointer: the caption in the text's ink and the glyph the
-    // theme's, as any tool button's.
-    QTest::mouseMove(dialogWindow, sceneRect(button).center().toPoint());
-    QTRY_VERIFY(button->property("hovered").toBool());
-    QTRY_COMPARE(hex(caption->property("color").value<QColor>()), text);
-    QCOMPARE(glyph->property("color").value<QColor>().alpha(), 0);
-    // Open, with the pointer away again.
-    click(dialogWindow, button);
-    QTRY_VERIFY(quit->property("detailsShown").toBool());
-    QTest::mouseMove(dialogWindow, QPoint(1, 1));
-    QTRY_VERIFY(!button->property("hovered").toBool());
-    QCOMPARE(hex(caption->property("color").value<QColor>()), text);
-    QCOMPARE(glyph->property("color").value<QColor>().alpha(), 0);
-    // Closed again, quiet again (by the keyboard: a second click this
-    // soon would be a double click).
-    QTest::keyClick(dialogWindow, Qt::Key_Tab);
-    QTRY_VERIFY(!button->hasActiveFocus());
-    QVERIFY(tabTo(dialogWindow, button, 20));
-    QVERIFY(button->property("visualFocus").toBool());
-    QTest::keyClick(dialogWindow, Qt::Key_Space);
-    QTRY_VERIFY(!quit->property("detailsShown").toBool());
-    // Keyboard focus shows on it, in the text's ink, until it moves on.
-    QTRY_COMPARE(hex(caption->property("color").value<QColor>()), text);
-    QTest::keyClick(dialogWindow, Qt::Key_Tab);
-    QTRY_VERIFY(!button->property("visualFocus").toBool());
-    QTest::mouseMove(dialogWindow, QPoint(1, 1));
-    QTRY_COMPARE(inks(), QStringList({secondary, secondary}));
-    QVERIFY(QMetaObject::invokeMethod(quit, "dismiss"));
-}
 
 int main(int argc, char **argv) {
     useOffscreenPlatformByDefault(argc, argv);

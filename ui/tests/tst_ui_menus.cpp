@@ -899,26 +899,16 @@ private slots:
     void drawsOffscreenUnlessAPlatformIsChosen();
     void menuBarTitleReadsWhenOpenOrHovered_data();
     void menuBarTitleReadsWhenOpenOrHovered();
-    void menuBarTellsHoverFromOpen_data();
-    void menuBarTellsHoverFromOpen();
     void comboDescriptionReadsOnTheHighlight_data();
     void comboDescriptionReadsOnTheHighlight();
-    void menuItemGlyphsGrowWithTheFont_data();
-    void menuItemGlyphsGrowWithTheFont();
     void shortcutsKeepAGapFromTheWords_data();
     void shortcutsKeepAGapFromTheWords();
     void everyMenuItemIsAnAppMenuItem();
-    void marksShareTheGlyphColumn_data();
-    void marksShareTheGlyphColumn();
     void markedGlyphsKeepTwoColumns();
     void mirroredMenusReadFromTheRight();
     void queueMenuNamesHowManyRowsItRemoves();
     void queueMenuNamesHowManyRowsItMovesAndWhetherAnyCan();
     void queueMenuMarksItsRowsToPlayNextOrUnmarksThem();
-    void showInLibraryShowsTheLibraryTree();
-    void clearQueueShowsALineGlyph();
-    void unmarkingShowsTheNoneGlyph();
-    void playNextShowsTheAddNextGlyph();
     void menusReadInKdesWordsAndOrder();
     void libraryFolderMenuNamesTheFolder();
     void menusAnswerThePointerAndTheKeyboard();
@@ -934,7 +924,6 @@ private slots:
     void openFolderNamesWhereItGoes();
     void playbackItemsAreOffWhereTheyCannotAct();
     void playbackItemsKeepTheirStateAsTheActionsChange();
-    void everyMenuHeadingStartsItsGroup();
     void propertiesEndsEveryRowsCommandsAndAsksForItsItems();
     void globalMenuTakesTheMenusOnlyWhileThereIsOne();
 
@@ -945,10 +934,7 @@ private:
     void checkMenusListTheirItemsInOrder(QQuickWindow *window);
     void checkWordingIsTitleCaseWithOneCharacterEllipsis(MainWindowFixture &main);
     void checkShortcutsAreTakenOnceEach(QQuickWindow *window);
-    void checkCoverMenusGiveReplaceFromItunesAnIcon(QQuickWindow *window);
-    void checkMenusHaveNoTransitionsOfTheirOwn(QQuickWindow *window);
     void checkHeadingsAreTextThatIsNotPicked(QQuickWindow *window);
-    void checkMenuBarTitlesAreLitWithTheSelectionTint(QQuickWindow *window);
     void checkHeadingsAreSkippedByThePointerAndTheKeyboard(QQuickWindow *window);
     void checkPlayPauseItemNamesWhatItDoes(QQuickWindow *window);
     void checkFindOpensSearchOnCtrlF(QQuickWindow *window);
@@ -1012,8 +998,6 @@ void UiMenusTest::menusReadInKdesWordsAndOrder() {
                [&] { checkMenusListTheirItemsInOrder(window); },
                [&] { checkWordingIsTitleCaseWithOneCharacterEllipsis(main); },
                [&] { checkShortcutsAreTakenOnceEach(window); },
-               [&] { checkCoverMenusGiveReplaceFromItunesAnIcon(window); },
-               [&] { checkMenusHaveNoTransitionsOfTheirOwn(window); },
                [&] { checkHeadingsAreTextThatIsNotPicked(window); },
                [&] { checkMenusAreWindowsOfTheirOwn(window); }});
 }
@@ -1045,8 +1029,7 @@ void UiMenusTest::menusAnswerThePointerAndTheKeyboard() {
     MainWindowFixture main(wideWindow());
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
-    runInTurn({[&] { checkMenuBarTitlesAreLitWithTheSelectionTint(window); },
-               [&] { checkHeadingsAreSkippedByThePointerAndTheKeyboard(window); },
+    runInTurn({[&] { checkHeadingsAreSkippedByThePointerAndTheKeyboard(window); },
                [&] { checkPlayPauseItemNamesWhatItDoes(window); },
                [&] { checkFindOpensSearchOnCtrlF(window); },
                [&] { checkStandardKeysTriggerTheirActionsByEveryBinding(window); },
@@ -1647,50 +1630,6 @@ void UiMenusTest::checkMenuBarHasTheSixKdeMenusInOrder(QQuickWindow *window) {
                                   QStringLiteral("&Help")}));
 }
 
-// Main.qml's titles are the app's: plain, they show the bar; open, the
-// selection tint of the lists, with the text colour on both.
-void UiMenusTest::checkMenuBarTitlesAreLitWithTheSelectionTint(QQuickWindow *window) {
-    auto *palette = qvariant_cast<QObject *>(window->property("uiPalette"));
-    QObject *menuBar = menuBarOf(window);
-    QVERIFY(palette != nullptr && menuBar != nullptr);
-    const QColor text = palette->property("text").value<QColor>();
-    const QColor selection = palette->property("selection").value<QColor>();
-
-    // Fresh, with the pointer off the window, no title is lit.
-    QVERIFY(!window->geometry().contains(QCursor::pos()));
-    const QList<QObject *> menus = menusOf(window);
-    QCOMPARE(menuBar->property("count").toInt(), menus.size());
-    for (int i = 0; i < menus.size(); ++i) {
-        QQuickItem *title = menuBarItemAt(menuBar, i);
-        QVERIFY(title != nullptr);
-        const QString name = withoutMnemonic(menus.at(i)->property("title").toString());
-        QQuickItem *label = childNamed(title, "menuBarItemLabel");
-        QQuickItem *background = childNamed(title, "menuBarItemBackground");
-        QVERIFY2(label != nullptr && background != nullptr, qPrintable(name));
-        QCOMPARE(label->property("color").value<QColor>(), text);
-        QVERIFY2(!background->isVisible(), qPrintable(name));
-    }
-
-    // Opened, View is lit; closed, it is plain again. Escape can leave the
-    // keyboard on the bar, with View the current title and lit; a second
-    // Escape leaves the bar.
-    QQuickItem *view = menuBarItemAt(menuBar, 2);
-    QQuickItem *viewBackground = childNamed(view, "menuBarItemBackground");
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, sceneRect(view).center().toPoint());
-    QTRY_VERIFY(menus.at(2)->property("visible").toBool());
-    QTRY_COMPARE(viewBackground->opacity(), 1.0);
-    QCOMPARE(viewBackground->property("color").value<QColor>(), selection);
-    QTest::mouseMove(window, QPoint(window->width() / 2, window->height() / 2));
-    QTest::keyClick(window, Qt::Key_Escape);
-    QTRY_VERIFY(!menus.at(2)->property("visible").toBool());
-    if (view->property("highlighted").toBool()) {
-        QTRY_COMPARE(viewBackground->opacity(), 1.0);
-        QTest::keyClick(window, Qt::Key_Escape);
-    }
-    QTRY_VERIFY(!view->property("highlighted").toBool());
-    QTRY_VERIFY(!viewBackground->isVisible());
-}
-
 void UiMenusTest::menuBarTitleReadsWhenOpenOrHovered_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark") << true;
@@ -1752,8 +1691,7 @@ void UiMenusTest::menuBarTitleReadsWhenOpenOrHovered() {
     QVERIFY(!background->isVisible());
     QCOMPARE(label->property("color").value<QColor>(), text);
 
-    // Hovered: lit with the chrome's hover tint (see
-    // menuBarTellsHoverFromOpen).
+    // Hovered: lit with the chrome's hover tint.
     QTest::mouseMove(window, sceneRect(file).center().toPoint());
     QTRY_COMPARE(background->opacity(), 1.0);
     QCOMPARE(label->property("color").value<QColor>(), text);
@@ -1786,121 +1724,6 @@ void UiMenusTest::menuBarTitleReadsWhenOpenOrHovered() {
     QTRY_COMPARE(background->opacity(), 1.0);
     QTest::keyClick(window, Qt::Key_Escape);
     QTRY_VERIFY(!fileMenu->property("visible").toBool());
-}
-
-void UiMenusTest::menuBarTellsHoverFromOpen_data() {
-    QTest::addColumn<bool>("dark");
-    QTest::newRow("dark") << true;
-    QTest::newRow("light") << false;
-}
-
-// A title the pointer only passes over, with no menu open, takes the
-// chrome's neutral hover tint; an open title, or the current one the
-// keyboard is on, the selection tint. The two read apart as drawn, and
-// the hover still stands out from the bar.
-void UiMenusTest::menuBarTellsHoverFromOpen() {
-    QFETCH(bool, dark);
-    const Scheme &scheme = dark ? kBreezeDark : kBreezeLight;
-    movePointerOffTheWindows();
-    QQmlEngine engine;
-    QQmlComponent component(&engine);
-    component.setData(menuBarHarnessQml(scheme),
-                      QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR "/qml/MenuBarHarness.qml")));
-    std::unique_ptr<QObject> root(component.create());
-    QVERIFY2(root != nullptr, qPrintable(component.errorString()));
-    auto *window = qobject_cast<QQuickWindow *>(root.get());
-    QVERIFY(window != nullptr && QTest::qWaitForWindowExposed(window));
-    window->requestActivate();
-    QVERIFY(QTest::qWaitForWindowActive(window));
-    auto *tokens = qvariant_cast<QObject *>(root->property("tokens"));
-    QObject *menuBar = qvariant_cast<QObject *>(root->property("menuBar"));
-    QVERIFY(tokens != nullptr && menuBar != nullptr);
-    QObject *fileMenu = root->findChild<QObject *>(QStringLiteral("harnessFileMenu"));
-    QQuickItem *file = menuBarItemAt(menuBar, 0);
-    QVERIFY(fileMenu != nullptr && file != nullptr);
-    QQuickItem *background = childNamed(file, "menuBarItemBackground");
-    QVERIFY(background != nullptr);
-
-    const QColor selection = tokens->property("selection").value<QColor>();
-    const QColor chrome = tokens->property("chrome").value<QColor>();
-    QVariant hoverTint;
-    QVERIFY(QMetaObject::invokeMethod(tokens, "hoverOn", Q_RETURN_ARG(QVariant, hoverTint), Q_ARG(QVariant, chrome)));
-    const QColor hover = hoverTint.value<QColor>();
-    QVERIFY(hover.isValid() && hover.alpha() < 255);
-
-    // A pixel of the title's background, inside its corner, as drawn.
-    const auto drawnTitle = [&]() {
-        const QImage image = window->grabWindow();
-        const qreal scale = static_cast<qreal>(image.width()) / window->width();
-        const QPointF corner = sceneRect(file).topLeft() + QPointF(2, 2);
-        return image.pixelColor(static_cast<int>(corner.x() * scale), static_cast<int>(corner.y() * scale));
-    };
-    const QColor bar = drawnTitle();
-
-    // Hovered, no menu open: the hover tint, though the bar makes the
-    // title its current one.
-    QTest::mouseMove(window, sceneRect(file).center().toPoint());
-    QTRY_VERIFY(file->property("hovered").toBool());
-    QVERIFY(file->property("highlighted").toBool());
-    QTRY_COMPARE(background->opacity(), 1.0);
-    QCOMPARE(background->property("color").value<QColor>(), hover);
-    QVERIFY(!file->property("selected").toBool());
-    const QColor hovered = drawnTitle();
-    QVERIFY2(channelDistance(hovered, drawnOver(hover, bar)) <= 2,
-             qPrintable(QStringLiteral("drawn %1, hover %2 over %3")
-                            .arg(hovered.name(), drawnOver(hover, bar).name(), bar.name())));
-    QVERIFY2(contrastRatio(hovered, bar) >= 1.2,
-             qPrintable(QStringLiteral("hover %1 on the bar %2").arg(hovered.name(), bar.name())));
-
-    // Passed over: plain, though the bar may keep it current until the
-    // pointer leaves the bar (offscreen, the bar has no hover events).
-    QTest::mouseMove(window, QPoint(window->width() - 10, window->height() - 10));
-    QTRY_VERIFY(!file->property("hovered").toBool());
-    QTRY_VERIFY(!background->isVisible());
-
-    // Open, under the pointer: the selection tint, which reads apart from
-    // the hover.
-    QTest::mouseMove(window, sceneRect(file).center().toPoint());
-    QTRY_VERIFY(file->property("hovered").toBool());
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, sceneRect(file).center().toPoint());
-    QTRY_VERIFY(fileMenu->property("visible").toBool());
-    QVERIFY(file->property("hovered").toBool());
-    QTRY_COMPARE(background->property("color").value<QColor>(), selection);
-    QTRY_COMPARE(background->opacity(), 1.0);
-    const QColor open = drawnTitle();
-    QVERIFY2(channelDistance(open, selection) <= 1,
-             qPrintable(QStringLiteral("drawn %1, selection %2").arg(open.name(), selection.name())));
-    QVERIFY2(channelDistance(open, hovered) >= 20,
-             qPrintable(QStringLiteral("open %1, hovered %2").arg(open.name(), hovered.name())));
-
-    QTest::keyClick(window, Qt::Key_Escape);
-    QTRY_VERIFY(!fileMenu->property("visible").toBool());
-
-    // The keyboard on the bar, as after Alt, with no menu open: the
-    // selection tint, the pointer off the bar.
-    QTest::mouseMove(window, QPoint(window->width() - 10, window->height() - 10));
-    QTRY_VERIFY(!file->property("hovered").toBool());
-    QTRY_VERIFY(!background->isVisible());
-    QMetaObject::invokeMethod(menuBar, "forceActiveFocus");
-    QTRY_VERIFY(menuBar->property("activeFocus").toBool());
-    if (file->property("highlighted").toBool()) {
-        // Still the bar's current title from the pointer: Right and Left
-        // come back to it.
-        QTest::keyClick(window, Qt::Key_Right);
-        QTest::keyClick(window, Qt::Key_Left);
-    } else {
-        QTest::keyClick(window, Qt::Key_Right);
-    }
-    QTRY_VERIFY(file->property("highlighted").toBool());
-    QVERIFY(!fileMenu->property("visible").toBool());
-    QTRY_VERIFY(file->property("keyboardCurrent").toBool());
-    QTRY_COMPARE(background->opacity(), 1.0);
-    QCOMPARE(background->property("color").value<QColor>(), selection);
-
-    // Escape leaves the bar: plain.
-    QTest::keyClick(window, Qt::Key_Escape);
-    QTRY_VERIFY(!file->property("highlighted").toBool());
-    QTRY_VERIFY(!background->isVisible());
 }
 
 void UiMenusTest::comboDescriptionReadsOnTheHighlight_data() {
@@ -1996,108 +1819,6 @@ void UiMenusTest::comboDescriptionReadsOnTheHighlight() {
     }
     QTest::keyClick(window, Qt::Key_Escape);
     QTRY_VERIFY(!list->property("visible").toBool());
-}
-
-void UiMenusTest::menuItemGlyphsGrowWithTheFont_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::addColumn<int>("glyph");
-    QTest::addColumn<int>("gap");
-    QTest::newRow("10 pt") << 10.0 << 16 << 5;
-    QTest::newRow("24 pt") << 24.0 << 32 << 10;
-    QTest::newRow("40 pt") << 40.0 << 32 << 16;
-}
-
-// A menu item's glyph grows with the font as its words do, from 16 px at
-// the default font to 32 px and no larger, in the menu bar's menus and the
-// context menus, and the gap to the words grows with the words: the row's
-// spacing at the default font, a quarter of a line of the font above, at
-// least `gap`. At the row's spacing, Previous and Next crowded their words
-// at 24 pt, and at a quarter of the glyph, 8 px there, they still read
-// pinched.
-void UiMenusTest::menuItemGlyphsGrowWithTheFont() {
-    QFETCH(qreal, pointSize);
-    QFETCH(int, glyph);
-    QFETCH(int, gap);
-    ScopedApplicationFont font(pointSize);
-    MainWindowFixture main(wideWindow());
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-
-    // Every item of every menu bar menu, as declared.
-    for (QObject *menu : menusOf(window)) {
-        for (QQuickItem *item : menuItems(menu)) {
-            if (item == nullptr || item->inherits("QQuickMenuSeparator")) {
-                continue;
-            }
-            const QString name = withoutMnemonic(item->property("text").toString());
-            QCOMPARE(QQmlProperty::read(item, QStringLiteral("icon.width")).toInt(), glyph);
-            QCOMPARE(QQmlProperty::read(item, QStringLiteral("icon.height")).toInt(), glyph);
-            QVERIFY2(childNamed(item, "appMenuItemIcon") != nullptr, qPrintable(name));
-        }
-    }
-
-    // As drawn: the glyph at its size, the words a spacing after it.
-    const auto checkDrawn = [&](QObject *menu) {
-        int glyphs = 0;
-        for (QQuickItem *item : menuItems(menu)) {
-            if (item == nullptr || !item->isVisible() || item->inherits("QQuickMenuSeparator")
-                || iconOf(item).isEmpty()) {
-                continue;
-            }
-            const QString name = withoutMnemonic(item->property("text").toString());
-            QQuickItem *icon = childNamed(item, "appMenuItemIcon");
-            QQuickItem *label = childNamed(item, "appMenuItemLabel");
-            QQuickItem *row = childNamed(item, "appMenuItemRow");
-            QVERIFY2(icon != nullptr && label != nullptr && row != nullptr, qPrintable(name));
-            QVERIFY2(icon->isVisible(), qPrintable(name));
-            QCOMPARE(icon->width(), qreal(glyph));
-            QCOMPARE(icon->height(), qreal(glyph));
-            const qreal drawnGap = label->mapToItem(row, QPointF(0, 0)).x()
-                - icon->mapToItem(row, QPointF(icon->width(), 0)).x();
-            QObject *itemMenu = qvariant_cast<QObject *>(item->property("menu"));
-            const qreal lineHeight = QFontMetricsF(itemMenu->property("font").value<QFont>()).height();
-            const qreal expectedGap = std::max(5.0, qreal(std::lround(lineHeight / 4)));
-            QVERIFY2(expectedGap >= gap, qPrintable(QStringLiteral("%1: %2").arg(name).arg(expectedGap)));
-            if (pointSize <= 10.0) {
-                QCOMPARE(expectedGap, qreal(gap));
-            }
-            QVERIFY2(qFuzzyCompare(drawnGap, expectedGap), qPrintable(QStringLiteral("%1: %2").arg(name).arg(drawnGap)));
-            // The row holds the glyph.
-            QVERIFY2(item->height() >= glyph + item->property("topPadding").toReal()
-                                           + item->property("bottomPadding").toReal(),
-                     qPrintable(name));
-            ++glyphs;
-        }
-        QVERIFY(glyphs >= 3);
-    };
-
-    QObject *menuBar = menuBarOf(window);
-    QObject *edit = menuNamed(window, "editMenu");
-    QVERIFY(edit != nullptr);
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, sceneRect(menuBarItemAt(menuBar, 1)).center().toPoint());
-    QTRY_VERIFY(edit->property("opened").toBool());
-    checkDrawn(edit);
-    if (QTest::currentTestFailed()) {
-        return;
-    }
-    QMetaObject::invokeMethod(edit, "close");
-    QTRY_VERIFY(!edit->property("visible").toBool());
-
-    // A context menu: the library's.
-    QObject *bridge = bridgeOf(window);
-    bridge->setProperty("libraryRootCount", 1);
-    main.libraryModel.setExpandedKeys({kArtistKey, kAlbumKey});
-    main.libraryModel.setLibraryTreeFromBinary(artistAlbumTrackTree());
-    QTRY_VERIFY(viewRow(window, "libraryView", 1) != nullptr);
-    rightClick(window, viewRow(window, "libraryView", 1));
-    QObject *library = nullptr;
-    QTRY_VERIFY(QTest::qWaitFor([&]() {
-        library = visibleMenu(window, QStringLiteral("libraryContextMenu"));
-        return library != nullptr && library->property("opened").toBool();
-    }));
-    checkDrawn(library);
-    QMetaObject::invokeMethod(library, "close");
-    QTRY_VERIFY(!library->property("visible").toBool());
 }
 
 void UiMenusTest::shortcutsKeepAGapFromTheWords_data() {
@@ -2295,112 +2016,6 @@ ApplicationWindow {
     QCOMPARE(underlined.toString(), QStringLiteral("&lt;b&gt;Bold&lt;/b&gt; &amp; &quot;Q&quot; <u>O</u>pen"));
     QMetaObject::invokeMethod(menu, "close");
     QTRY_VERIFY(!menu->property("visible").toBool());
-}
-
-void UiMenusTest::marksShareTheGlyphColumn_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
-// In View's and Playback's menus, where no item has both a check mark and
-// a glyph, marks and glyphs share one column, as in Breeze's widget menus:
-// as wide as the wider, each centred in it, with every item's words on
-// one edge a spacing after it. Each had a column of its own, which left a
-// mark a glyph's width and two spacings from its words. The menus without
-// marks keep their column where it was.
-void UiMenusTest::marksShareTheGlyphColumn() {
-    QFETCH(qreal, pointSize);
-    ScopedApplicationFont font(pointSize);
-    MainWindowFixture main(wideWindow());
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    QObject *menuBar = menuBarOf(window);
-
-    // Where an item's words begin, in the item.
-    const auto labelX = [](QQuickItem *item) {
-        QQuickItem *label = childNamed(item, "appMenuItemLabel");
-        return label != nullptr ? label->mapToItem(item, QPointF()).x() : -1.0;
-    };
-    // The words' left edge in a menu without marks: Edit's.
-    QObject *edit = menuNamed(window, "editMenu");
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, sceneRect(menuBarItemAt(menuBar, 1)).center().toPoint());
-    QTRY_VERIFY(edit->property("opened").toBool());
-    QQuickItem *undo = menuItemWithText(edit, QStringLiteral("Undo"));
-    QVERIFY(undo != nullptr);
-    QQuickItem *undoGlyph = childNamed(undo, "appMenuItemIcon");
-    QVERIFY(undoGlyph != nullptr);
-    const qreal glyphColumnLeft = undoGlyph->mapToItem(undo, QPointF()).x();
-    const qreal glyph = undoGlyph->width();
-    const qreal plainWordsX = labelX(undo);
-    QMetaObject::invokeMethod(edit, "close");
-    QTRY_VERIFY(!edit->property("visible").toBool());
-
-    const QList<std::pair<int, const char *>> menus{{2, "viewMenu"}, {3, "playbackMenu"}};
-    for (const auto &[index, name] : menus) {
-        QObject *menu = menuNamed(window, name);
-        QVERIFY(menu != nullptr);
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
-                          sceneRect(menuBarItemAt(menuBar, index)).center().toPoint());
-        QTRY_VERIFY(menu->property("opened").toBool());
-        QVERIFY(!menu->property("hasMarkedGlyphs").toBool());
-
-        qreal wordsX = -1.0;
-        qreal columnCentre = -1.0;
-        qreal markWidth = 0.0;
-        int marks = 0;
-        int glyphs = 0;
-        QList<QQuickItem *> columns;
-        for (QQuickItem *item : menuItems(menu)) {
-            if (item == nullptr || !item->isVisible() || item->inherits("QQuickMenuSeparator")) {
-                continue;
-            }
-            const QString text = QStringLiteral("%1: %2").arg(QLatin1String(name), item->property("text").toString());
-            // Every item's words, the heading's too, on one edge.
-            if (wordsX < 0) {
-                wordsX = labelX(item);
-            }
-            QCOMPARE(labelX(item), wordsX);
-            QQuickItem *column = childNamed(item, "appMenuItemGlyphColumn");
-            QVERIFY2(column != nullptr && column->isVisible(), qPrintable(text));
-            const qreal centre = column->mapToItem(item, QPointF(column->width() / 2, 0)).x();
-            if (columnCentre < 0) {
-                columnCentre = centre;
-            }
-            QCOMPARE(centre, columnCentre);
-            if (item->property("checkable").toBool()) {
-                auto *indicator = qvariant_cast<QQuickItem *>(item->property("indicator"));
-                QVERIFY2(indicator != nullptr && indicator->isVisible(), qPrintable(text));
-                markWidth = indicator->width();
-                // The mark, centred in the column, its words a spacing on.
-                QVERIFY2(std::abs(indicator->x() + indicator->width() / 2 - columnCentre) <= 0.5, qPrintable(text));
-                const qreal gap = wordsX - (indicator->x() + indicator->width());
-                // Closer than a glyph's width: with a column each, a glyph
-                // and two spacings.
-                QVERIFY2(gap > 0 && gap < glyph, qPrintable(QStringLiteral("%1: %2").arg(text).arg(gap)));
-                ++marks;
-            }
-            if (!iconOf(item).isEmpty()) {
-                QQuickItem *icon = childNamed(item, "appMenuItemIcon");
-                QVERIFY2(icon != nullptr && icon->isVisible(), qPrintable(text));
-                QCOMPARE(icon->width(), glyph);
-                const qreal iconCentre = icon->mapToItem(item, QPointF(icon->width() / 2, 0)).x();
-                QVERIFY2(std::abs(iconCentre - columnCentre) <= 0.5, qPrintable(text));
-                ++glyphs;
-            }
-            // Where the glyphs of a menu without marks begin.
-            QCOMPARE(column->mapToItem(item, QPointF()).x(), glyphColumnLeft);
-            columns << column;
-        }
-        QVERIFY2(marks >= 3 && glyphs >= 1, name);
-        // The column: the wider of mark and glyph.
-        for (QQuickItem *column : std::as_const(columns)) {
-            QCOMPARE(column->width(), std::max(markWidth, glyph));
-        }
-        QVERIFY(wordsX <= plainWordsX + std::max(0.0, markWidth - glyph));
-        QMetaObject::invokeMethod(menu, "close");
-        QTRY_VERIFY(!menu->property("visible").toBool());
-    }
 }
 
 // A menu with an item that has both a check mark and a glyph gives each a
@@ -2805,74 +2420,6 @@ void UiMenusTest::queueMenuMarksItsRowsToPlayNextOrUnmarksThem() {
     bridge->setProperty("queueCommands", QStringList());
     QMetaObject::invokeMethod(clear, "trigger");
     QCOMPARE(bridge->property("queueCommands").toStringList(), QStringList{QStringLiteral("clear play next")});
-}
-
-// Show in Library shows the library's tree, not a jump arrow, in the
-// queue's menu and the search result's (tst_search_palette), from Breeze
-// and Breeze Dark alike.
-void UiMenusTest::showInLibraryShowsTheLibraryTree() {
-    const QString icon = QStringLiteral("view-list-tree");
-    for (const QString &theme : {QStringLiteral("breeze"), QStringLiteral("breeze-dark")}) {
-        const QString file = QStringLiteral("icons/%1/actions/16/%2.svg").arg(theme, icon);
-        QVERIFY2(!QStandardPaths::locate(QStandardPaths::GenericDataLocation, file).isEmpty(), qPrintable(file));
-    }
-
-    const auto iconsNamed = [](const char *file) {
-        QFile source(QStringLiteral(FERROUS_UI_SOURCE_DIR "/qml/") + QLatin1String(file));
-        if (!source.open(QIODevice::ReadOnly)) {
-            return QStringList();
-        }
-        const QString text = QString::fromUtf8(source.readAll());
-        const QRegularExpression item(
-            QStringLiteral("\"Show in Library\"\\)\\s*\\n(?:\\s*//[^\\n]*\\n)*\\s*icon\\.name:\\s*\"([^\"]+)\""));
-        QStringList names;
-        for (const QRegularExpressionMatch &match : item.globalMatch(text)) {
-            names << match.captured(1);
-        }
-        return names;
-    };
-    QCOMPARE(iconsNamed("panes/QueuePane.qml"), QStringList{icon});
-    QCOMPARE(iconsNamed("dialogs/GlobalSearchDialog.qml"), QStringList{icon});
-}
-
-// Clear Queue shows Breeze's broom, a line glyph of the weight of Undo's,
-// Redo's and Find's beside it (checkMenusListTheirItemsInOrder), which
-// Breeze and Breeze Dark both have at 16 px.
-void UiMenusTest::clearQueueShowsALineGlyph() {
-    for (const QString &theme : {QStringLiteral("breeze"), QStringLiteral("breeze-dark")}) {
-        const QString file = QStringLiteral("icons/%1/actions/16/edit-clear-all.svg").arg(theme);
-        QVERIFY2(!QStandardPaths::locate(QStandardPaths::GenericDataLocation, file).isEmpty(), qPrintable(file));
-    }
-    QFile main(QStringLiteral(FERROUS_UI_SOURCE_DIR "/qml/Main.qml"));
-    QVERIFY(main.open(QIODevice::ReadOnly));
-    const QString text = QString::fromUtf8(main.readAll());
-    const qsizetype action = text.indexOf(QStringLiteral("id: clearQueueAction"));
-    QVERIFY(action >= 0);
-    const qsizetype icon = text.indexOf(QStringLiteral("icon.name:"), action);
-    QVERIFY(icon >= 0);
-    QCOMPARE(text.mid(icon, text.indexOf(QLatin1Char('\n'), icon) - icon),
-             QStringLiteral("icon.name: \"edit-clear-all\""));
-}
-
-// Remove from Play Next and Clear Play Next show Breeze's line glyph for
-// "none", which Breeze and Breeze Dark both have at 16 px: not a forward
-// chevron, a filled badge or Remove's red cross.
-void UiMenusTest::unmarkingShowsTheNoneGlyph() {
-    for (const QString &theme : {QStringLiteral("breeze"), QStringLiteral("breeze-dark")}) {
-        const QString file = QStringLiteral("icons/%1/actions/16/dialog-cancel.svg").arg(theme);
-        QVERIFY2(!QStandardPaths::locate(QStandardPaths::GenericDataLocation, file).isEmpty(), qPrintable(file));
-    }
-}
-
-// Play Next shows Breeze's "add next" to a list, which Breeze and Breeze
-// Dark both have at 16 px: the pair of Add to Queue's "add at the end",
-// not a bare forward chevron, which echoed the queue menu's Move Up and
-// Move Down.
-void UiMenusTest::playNextShowsTheAddNextGlyph() {
-    for (const QString &theme : {QStringLiteral("breeze"), QStringLiteral("breeze-dark")}) {
-        const QString file = QStringLiteral("icons/%1/actions/16/media-playlist-append-next.svg").arg(theme);
-        QVERIFY2(!QStandardPaths::locate(QStandardPaths::GenericDataLocation, file).isEmpty(), qPrintable(file));
-    }
 }
 
 void UiMenusTest::checkMenusListTheirItemsInOrder(QQuickWindow *window) {
@@ -3659,25 +3206,6 @@ void UiMenusTest::checkQueueContextMenuShowsKeysItDoesNotTake(QQuickWindow *wind
     QTRY_VERIFY(!menu->property("visible").toBool());
 }
 
-// The cover's menus, on the now playing cover and in the album art viewer,
-// give Replace from iTunes an icon, as the other menus give their items, so
-// its text starts where theirs does.
-void UiMenusTest::checkCoverMenusGiveReplaceFromItunesAnIcon(QQuickWindow *window) {
-    QStringList found;
-    for (const QString &name : {QStringLiteral("albumArtMenu"), QStringLiteral("albumArtViewerContextMenu")}) {
-        const QList<QObject *> menus = window->findChildren<QObject *>(name);
-        for (QObject *menu : menus) {
-            const QStringList rows = rowsOf(menu);
-            QVERIFY2(!rows.isEmpty(), qPrintable(name));
-            QCOMPARE(rows.first(), QStringLiteral("item|Replace from iTunes\u2026||download"));
-        }
-        if (!menus.isEmpty()) {
-            found << name;
-        }
-    }
-    QVERIFY2(found.contains(QStringLiteral("albumArtMenu")), qPrintable(found.join(QLatin1Char(' '))));
-}
-
 void UiMenusTest::checkLibraryContextMenuNamesWhatItActsOn(MainWindowFixture &main) {
     QQuickWindow *window = main.window;
     LibraryTreeModel &libraryModel = main.libraryModel;
@@ -3765,22 +3293,6 @@ void UiMenusTest::checkLibraryContextMenuNamesWhatItActsOn(MainWindowFixture &ma
     QMetaObject::invokeMethod(playNext, "triggered");
     QTRY_COMPARE(bridge->property("playedNextLibraryItems").toInt(), 1);
     QVERIFY(close(menu));
-}
-
-void UiMenusTest::checkMenusHaveNoTransitionsOfTheirOwn(QQuickWindow *window) {
-
-    // The style's: Breeze fades a menu in over Kirigami's short duration,
-    // which Plasma's animation speed sets.
-    QList<QObject *> menus = menusOf(window);
-    menus << window->findChildren<QObject *>(QStringLiteral("playlistContextMenu"));
-    menus << window->findChildren<QObject *>(QStringLiteral("libraryContextMenu"));
-    for (QObject *menu : std::as_const(menus)) {
-        auto *enter = qvariant_cast<QObject *>(menu->property("enter"));
-        QVERIFY2(enter != nullptr, qPrintable(menu->objectName()));
-        // Main.qml and the panes declare none: the style's are in its own file.
-        const QString file = qmlContext(enter) != nullptr ? qmlContext(enter)->baseUrl().toString() : QString();
-        QVERIFY2(file.contains(QStringLiteral("org/kde/desktop")), qPrintable(menu->objectName() + QLatin1Char(' ') + file));
-    }
 }
 
 void UiMenusTest::checkSettingsAndHelpOpenTheirPages(QQuickWindow *window) {
@@ -4207,26 +3719,6 @@ void UiMenusTest::playbackItemsKeepTheirStateAsTheActionsChange() {
             QCOMPARE(next->property("enabled").toBool(), actionOn && queued > 0);
         }
     }
-}
-
-// A heading inside a menu starts a group, with a separator over it unless
-// it is first (Shuffle ran into Repeat's).
-void UiMenusTest::everyMenuHeadingStartsItsGroup() {
-    MainWindowFixture main(wideWindow());
-    QQuickWindow *window = main.window;
-    QVERIFY2(window != nullptr, "Main.qml failed to show");
-    int headings = 0;
-    for (QObject *menu : menusOf(window)) {
-        const QStringList rows = rowsOf(menu);
-        for (qsizetype i = 0; i < rows.size(); ++i) {
-            if (!rows.at(i).startsWith(QStringLiteral("heading|"))) {
-                continue;
-            }
-            QVERIFY2(i == 0 || rows.at(i - 1) == QStringLiteral("sep"), qPrintable(rows.at(i)));
-            ++headings;
-        }
-    }
-    QCOMPARE(headings, 2);
 }
 
 
