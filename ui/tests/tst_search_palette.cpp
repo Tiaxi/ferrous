@@ -1406,6 +1406,18 @@ void SearchPaletteTest::suggestionIsASelectableRow() {
     QTRY_VERIFY((clickRow = harness.drawn(QStringLiteral("globalSearchSuggestionRow"))) != nullptr);
     QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier, sceneCentre(clickRow));
     QCOMPARE(harness.field()->property("text").toString(), QStringLiteral("lantern"));
+
+    // Enter on the held suggestion waits for the new results, and searches
+    // their own suggestion.
+    harness.bridge->setProperty("globalSearchBusy", true);
+    harness.field()->setProperty("text", QStringLiteral("lantrnz"));
+    QTRY_VERIFY(harness.drawn(QStringLiteral("globalSearchSuggestionRow")) != nullptr);
+    QTest::keyClick(harness.window, Qt::Key_Return);
+    QCOMPARE(harness.field()->property("text").toString(), QStringLiteral("lantrnz"));
+    harness.bridge->setProperty("globalSearchSuggestion", QStringLiteral("lanterns"));
+    harness.search(QStringLiteral("lantrnz"), {});
+    harness.bridge->setProperty("globalSearchBusy", false);
+    QCOMPARE(harness.field()->property("text").toString(), QStringLiteral("lanterns"));
 }
 
 // The searches whose results were used show before typing, newest first;
