@@ -25,7 +25,8 @@ jobs:
   # image was first built or when its package is gone or private, in plain
   # Fedora, where they install the packages themselves. Checking here keeps
   # a missing image from failing the jobs: a job whose container cannot be
-  # pulled fails before its first step.
+  # pulled fails before its first step; the runner tries a pull three times,
+  # so a pull fails after this check only if the image goes in the meantime.
   image:
     name: Choose CI image
     runs-on: ubuntu-latest
@@ -355,52 +356,19 @@ jobs:
       - name: Run UI tests
         run: ctest --test-dir ui/build --output-on-failure --parallel "$(nproc)" -I "${{ matrix.part }},,2"
 
-      - name: Compare native waveform and spectrogram rendering and texture reuse
+      # The rendering and Global Menu tests that need a native platform,
+      # under Xvfb.
+      - name: Run the native platform's UI tests
         if: matrix.part == 2
-        run: |
-          Xvfb :99 -screen 0 3440x1440x24 -nolisten tcp &
-          trap 'kill $!' EXIT
-          for _ in 1 2 3 4 5; do
-            [ -S /tmp/.X11-unix/X99 ] && break
-            sleep 1
-          done
-          export DISPLAY=:99 QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=rhi
-          export QSG_RHI_BACKEND=opengl QSG_RENDER_LOOP=basic LIBGL_ALWAYS_SOFTWARE=1
-          ./ui/build/ferrous_qml_smoke_tests waveformSceneGraphMatchesRaster waveformSceneGraphReusesTextures \
-            waveformSceneGraphDrawsEveryLaneAtDeepZoom
-          QT_SCALE_FACTOR=2 ./ui/build/ferrous_qml_smoke_tests waveformSceneGraphMatchesRaster \
-            waveformSceneGraphDrawsEveryLaneAtDeepZoom
-          QSG_RENDER_LOOP=threaded ./ui/build/ferrous_qml_smoke_tests waveformSceneGraphMatchesRaster
-          # The spectrogram's canvas textures, updated in place, against the
-          # canvas: each scale's rows run where the window has that scale.
-          ./ui/build/ferrous_qml_smoke_tests spectrogramSceneGraphDrawsTheCanvas \
-            spectrogramScrollingFramesMoveAPixelAtATime spectrogramWideCanvasDrawsEveryTile \
-            spectrogramCanvasTexturesSurviveSceneGraphChanges
-          for scale in 1.25 1.5 2; do
-            QT_SCALE_FACTOR=$scale ./ui/build/ferrous_qml_smoke_tests spectrogramSceneGraphDrawsTheCanvas
-          done
-          QSG_RENDER_LOOP=threaded ./ui/build/ferrous_qml_smoke_tests spectrogramSceneGraphDrawsTheCanvas
-
-      # Qt exports the menus of X11 and Wayland windows only: offscreen,
-      # the export's test skips.
-      - name: Export the menus to a Global Menu over DBusMenu
-        if: matrix.part == 2
-        run: |
-          Xvfb :98 -screen 0 1280x800x24 -nolisten tcp &
-          trap 'kill $!' EXIT
-          for _ in 1 2 3 4 5; do
-            [ -S /tmp/.X11-unix/X98 ] && break
-            sleep 1
-          done
-          DISPLAY=:98 QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ./ui/build/ferrous_global_menu_tests \
-            windowsMenusGoToTheGlobalMenuOverDBusMenu nativeMenuTakesItsItemsOnceInItsMenuBar
+        run: ./scripts/ci-native-ui-tests.sh ui/build
 
   # The release's build type, RelWithDebInfo without the profiling
   # instrumentation, so that its compiler and CMake warnings fail the run as
   # the Debug build's do, and the tests whose code the instrumentation changes
   # in this build: the spectrogram's trace logging (BridgeClientTest) and seek
-  # and smoothness profiles (the smoke tests' spectrogram area). The whole
-  # suite runs in this build type in the RPM spec's %check at each release.
+  # and smoothness profiles (the smoke tests' spectrogram area), and the
+  # native platform's tests, which the RPM spec's %check does not run. The
+  # whole CTest suite runs in this build type in that %check at each release.
   # Fedora's own FFmpeg, as in that %check.
   ui-release-build:
     name: UI Build (RelWithDebInfo, no profiling) + Its Tests
@@ -486,3 +454,6 @@ jobs:
         run: >-
           ctest --test-dir ui/build --output-on-failure --parallel "$(nproc)" --no-tests=error
           -R '^ferrous_(bridge_client_tests|qml_smoke_spectrogram)'
+
+      - name: Run the native platform's UI tests
+        run: ./scripts/ci-native-ui-tests.sh ui/build

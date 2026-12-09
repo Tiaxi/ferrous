@@ -4,9 +4,8 @@ name: CI image
 # tests and pushes it to ghcr.io/<owner>/ferrous-ci:f<release>, where the CI
 # workflow's jobs pull it. A push to main that changes what decides its
 # packages builds it again, and so does the weekly run, so that the image
-# keeps up with Fedora's updates. A pull request that changes them builds it
-# without pushing, to check it. A run dispatched on another branch pushes
-# under that branch's own tag, test-<branch>-f<release>, which CI does not use.
+# keeps up with Fedora's updates. A pull request that changes them, or a run
+# dispatched on another branch, builds it without pushing, to check it.
 #
 # Until the image is pushed and its package is public, CI's jobs install
 # their packages on plain Fedora instead; GitHub makes a new package private,
@@ -54,26 +53,17 @@ jobs:
         with:
           persist-credentials: false
 
-      # main's image is the one CI uses; another branch's goes under a tag of
-      # its own; a pull request's is not pushed.
+      # Only main's image is pushed: it is the one CI uses. Elsewhere, as in
+      # a pull request, the build only checks the image.
       - name: Choose the tag
         id: tag
-        env:
-          EVENT: ${{ github.event_name }}
         run: |
-          repository="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ferrous-ci"
-          if [ "$EVENT" = pull_request ]; then
-            tag="pr-${GITHUB_HEAD_REF//[^A-Za-z0-9_.-]/-}-f$FEDORA"
-            push=false
-          elif [ "$GITHUB_REF" = refs/heads/main ]; then
-            tag="f$FEDORA"
-            push=true
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ferrous-ci:f$FEDORA" >>"$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "push=true" >>"$GITHUB_OUTPUT"
           else
-            tag="test-${GITHUB_REF_NAME//[^A-Za-z0-9_.-]/-}-f$FEDORA"
-            push=true
+            echo "push=false" >>"$GITHUB_OUTPUT"
           fi
-          echo "image=$repository:${tag:0:128}" >>"$GITHUB_OUTPUT"
-          echo "push=$push" >>"$GITHUB_OUTPUT"
 
       # --pull: the newest Fedora base image, with its updates.
       - name: Build the image
