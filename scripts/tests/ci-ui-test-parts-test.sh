@@ -28,7 +28,7 @@ cd "${WORK_DIR}"
 cat >ctest.xml <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <testsuite name="(empty)" tests="3" failures="1">
-	<testcase name="long_shard_1_of_2" classname="long_shard_1_of_2" time="40.25" status="run">
+	<testcase name="long_shard_1_of_2" classname="long_shard_1_of_2" time="120.5" status="run">
 	</testcase>
 	<testcase name="short" classname="short" time="0.004" status="run">
 	</testcase>
@@ -37,12 +37,24 @@ cat >ctest.xml <<'EOF'
 	</testcase>
 </testsuite>
 EOF
-bash "${PARTS}" times ctest.xml 12 part1.txt native=21
-expected="$(printf '%s\n' '# run 12' 'long_shard_1_of_2 40.25' 'short 0.00' 'failed 7.50' 'native 21')"
+bash "${PARTS}" times ctest.xml 12 /nonexistent part1.txt native=21 2>/dev/null
+expected="$(printf '%s\n' '# run 12' 'long_shard_1_of_2 120.50' 'short 0.00' 'failed 7.50' 'native 21.00')"
 [[ "$(cat part1.txt)" == "${expected}" ]] || fail "unexpected times: $(cat part1.txt)"
-if bash "${PARTS}" times ctest.xml run12 bad.txt 2>/dev/null; then
+if bash "${PARTS}" times ctest.xml run12 /nonexistent bad.txt 2>/dev/null; then
     fail "a run that is no number was taken"
 fi
+
+# A runner that took twice the planned seconds of the tests over 1 s, 128
+# against 64 s here, has its times halved.
+printf '%s\n' '# run 11' 'long_shard_1_of_2 60.25' 'failed 3.75' 'short 0.5' >planned.txt
+bash "${PARTS}" times ctest.xml 12 planned.txt scaled.txt native=21 2>scaled.log
+expected="$(printf '%s\n' '# run 12' 'long_shard_1_of_2 60.25' 'short 0.00' 'failed 3.75' 'native 10.50')"
+[[ "$(cat scaled.txt)" == "${expected}" ]] || fail "unexpected scaled times: $(cat scaled.txt)"
+grep -q '^The runner took 2.00 times the planned seconds.$' scaled.log || fail "no speed: $(cat scaled.log)"
+# Planned times of under a minute in all say too little to scale by.
+printf '%s\n' 'long_shard_1_of_2 20' >few.txt
+bash "${PARTS}" times ctest.xml 12 few.txt unscaled.txt 2>/dev/null
+grep -qx 'long_shard_1_of_2 120.50' unscaled.txt || fail "scaled by too few times: $(cat unscaled.txt)"
 
 # merge: every test, a later run's seconds over an earlier's, whatever the
 # order of the files; a missing file is skipped; the output may be an input.
@@ -50,7 +62,7 @@ printf '%s\n' '# run 9' 'short 3' 'old 5' >older.txt
 printf '%s\n' '# run 13' 'other 2' >part2.txt
 cp older.txt merged.txt
 bash "${PARTS}" merge merged.txt part1.txt merged.txt part2.txt missing.txt
-expected="$(printf '%s\n' '# run 13' 'failed 7.50' 'long_shard_1_of_2 40.25' 'native 21' 'old 5' 'other 2' 'short 0.00')"
+expected="$(printf '%s\n' '# run 13' 'failed 7.50' 'long_shard_1_of_2 120.50' 'native 21.00' 'old 5' 'other 2' 'short 0.00')"
 [[ "$(cat merged.txt)" == "${expected}" ]] || fail "unexpected merge: $(cat merged.txt)"
 bash "${PARTS}" merge none.txt missing.txt
 [[ -f none.txt && ! -s none.txt ]] || fail "a merge of nothing is not an empty file"

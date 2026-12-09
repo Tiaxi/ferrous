@@ -445,7 +445,8 @@ jobs:
           ./scripts/ci-native-ui-tests.sh ui/build
           echo "$(($(date +%s) - start))" >ui-test-reports/native-seconds
 
-      # For the time budget and the next runs' parts (ui-test-budget).
+      # For the time budget and the next runs' parts (ui-test-budget), on
+      # the scale of the earlier times, whatever this runner's speed.
       - name: Record the test times
         if: ${{ !cancelled() && hashFiles('ui-test-reports/ctest.xml') != '' }}
         run: |
@@ -454,7 +455,7 @@ jobs:
             extra+=("ci_native_ui_tests=$(cat ui-test-reports/native-seconds)")
           fi
           ./scripts/ci-ui-test-parts.sh times ui-test-reports/ctest.xml "${{ github.run_id }}" \
-            ui-test-reports/times.txt "${extra[@]}"
+            ui-test-reports/earlier-times.txt ui-test-reports/times.txt "${extra[@]}"
 
       - name: Upload the test reports
         if: ${{ !cancelled() && hashFiles('ui-test-reports/times.txt') != '' }}

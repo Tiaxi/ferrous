@@ -4,10 +4,15 @@
 # Splits the UI tests between CI's parallel jobs by what each test took in
 # earlier runs, so that the parts take about as long, and records those times.
 #
-#   ci-ui-test-parts.sh times <ctest-junit> <run> <out> [<name>=<seconds>...]
+#   ci-ui-test-parts.sh times <ctest-junit> <run> <costs> <out>
+#                             [<name>=<seconds>...]
 #       Writes each test's seconds from CTest's JUnit file (ctest
 #       --output-junit), and the extra entries given, to <out>, marked as
 #       run <run>, a number that grows with each run, such as GitHub's run ID.
+#       The seconds are scaled to the times in <costs>, which the part was
+#       planned with: CI's runners differ in speed, a part's by half again
+#       from the other's in one run, and a slow runner's times would make
+#       its tests look slow to the next runs' plans.
 #   ci-ui-test-parts.sh merge <out> [<times>...]
 #       Writes every test's seconds from the times files to <out>; for a test
 #       in more than one, those of the latest run. Missing files are skipped.
@@ -49,20 +54,40 @@ junit_times() {
 }
 
 command_times() {
-    [[ $# -ge 3 ]] || usage
-    local junit="$1" run="$2" out="$3"
-    shift 3
+    [[ $# -ge 4 ]] || usage
+    local junit="$1" run="$2" costs="$3" out="$4"
+    shift 4
     [[ "${run}" =~ ^[0-9]+$ ]] || { echo "ci-ui-test-parts: the run must be a number, not '${run}'." >&2; exit 2; }
-    {
-        echo "# run ${run}"
+    [[ -f "${costs}" ]] || costs=/dev/null
+    local measured entry
+    measured="$(
         junit_times "${junit}"
-        local entry
         for entry in "$@"; do
             [[ "${entry}" =~ ^[^=[:space:]]+=[0-9]+([.][0-9]+)?$ ]] \
                 || { echo "ci-ui-test-parts: '${entry}' is not <name>=<seconds>." >&2; exit 2; }
             echo "${entry%%=*} ${entry#*=}"
         done
-    } >"${out}"
+    )"
+    # The runner's speed: the measured seconds of the tests over 1 s in the
+    # costs, over their costs, when those add up to a minute or more.
+    awk -v costs="${costs}" -v run="${run}" '
+        BEGIN {
+            while ((getline line < costs) > 0) {
+                if (line ~ /^#/ || split(line, field, " ") != 2) continue
+                known[field[1]] = field[2] + 0
+            }
+        }
+        { name[++count] = $1; seconds[count] = $2 + 0 }
+        END {
+            for (i = 1; i <= count; i++) {
+                if (known[name[i]] > 1) { planned += known[name[i]]; measured += seconds[i] }
+            }
+            scale = planned >= 60 ? measured / planned : 1
+            printf "The runner took %.2f times the planned seconds.\n", scale > "/dev/stderr"
+            print "# run " run
+            for (i = 1; i <= count; i++) printf "%s %.2f\n", name[i], seconds[i] / scale
+        }
+    ' <<<"${measured}" >"${out}"
 }
 
 command_merge() {
