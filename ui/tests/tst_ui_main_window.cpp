@@ -1345,9 +1345,13 @@ void UiMainWindowTest::nowPlayingNarrowBlockIsOneHeightForEveryTrack() {
         QTRY_COMPARE(album->property("lineCount").toInt(), 1);
         QVERIFY(!album->property("elided").toBool());
         QTRY_COMPARE(tail->property("text").toString(), QStringLiteral("2005"));
+        QVERIFY(shown(tail));
         QCOMPARE(sceneRect(tail).left(), sceneRect(album).left());
         QTRY_VERIFY(sceneRect(tail).top() >= sceneRect(album).bottom() - 1);
         QTRY_VERIFY(sceneRect(details).top() >= sceneRect(tail).bottom());
+        // Within the block, which keeps its height.
+        settle();
+        QCOMPARE(sample(), common);
     }
 }
 
@@ -1356,10 +1360,12 @@ void UiMainWindowTest::nowPlayingHoldsItsHeightOnEveryFrameOfACoverChange_data()
     QTest::addColumn<bool>("dark");
     QTest::addColumn<qreal>("pointSize");
     // The wide layout, the narrow one beside the cover, and the large-font
-    // header in a narrow sidebar.
+    // header in a narrow sidebar and, with its details line, in a tall
+    // window.
     QTest::newRow("1600x1000, light, default font") << false << false << 0.0;
     QTest::newRow("1000x720, dark, default font") << true << true << 0.0;
     QTest::newRow("1000x720, light, 24 pt") << true << false << 24.0;
+    QTest::newRow("1600x1000, dark, 24 pt") << false << true << 24.0;
 }
 
 // The now-playing panel is one height, and the library under it in one
