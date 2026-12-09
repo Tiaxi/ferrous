@@ -1354,11 +1354,18 @@ if(BUILD_TESTING)
     )
     set_tests_properties(ferrous_test_fonts_resolve_as_the_systems PROPERTIES TIMEOUT 120)
 
+    # One GStreamer registry for the build's tests, apart from the user's:
+    # each test process built one of its own, for seconds on a busy machine
+    # (#994). TestUserDirectories.h sets it.
+    set(FERROUS_TEST_GSTREAMER_REGISTRY_DIR "${CMAKE_CURRENT_BINARY_DIR}/test-gstreamer")
+    file(MAKE_DIRECTORY "${FERROUS_TEST_GSTREAMER_REGISTRY_DIR}")
+
     # Last, for every test added above.
     get_property(ferrous_tests DIRECTORY PROPERTY TESTS)
     set_property(TEST ${ferrous_tests} APPEND PROPERTY ENVIRONMENT_MODIFICATION
         "QML_DISK_CACHE_PATH=set:${FERROUS_TEST_QML_DISK_CACHE}"
         "FONTCONFIG_FILE=set:${CMAKE_CURRENT_BINARY_DIR}/test-fonts.conf"
         "FONTCONFIG_PATH=unset:"
+        "FERROUS_TEST_GSTREAMER_REGISTRY=set:${FERROUS_TEST_GSTREAMER_REGISTRY_DIR}/registry.bin"
     )
 endif()

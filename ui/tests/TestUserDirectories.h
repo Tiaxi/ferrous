@@ -30,10 +30,16 @@
 // an empty cache, it rebuilds the registry, which takes seconds on a busy
 // machine, and was still writing it then. Call this in main(), before any
 // bridge starts, to keep the registry in `directory`, a directory of the
-// whole test process.
+// whole test process, or, run by CTest, in the one registry of the build's
+// tests ($FERROUS_TEST_GSTREAMER_REGISTRY; ui/CMakeLists.txt), so that each
+// process does not build one again (#994). GStreamer writes a registry to
+// a file of its own and renames it over the old one, so processes that
+// share one never read a registry half written.
 inline void keepGStreamerRegistryIn(const QString &directory) {
-    qputenv("GST_REGISTRY", QFile::encodeName(QDir(directory).filePath(
-        QStringLiteral("gstreamer-registry.bin"))));
+    const QByteArray shared = qgetenv("FERROUS_TEST_GSTREAMER_REGISTRY");
+    qputenv("GST_REGISTRY", !shared.isEmpty() ? shared
+                                              : QFile::encodeName(QDir(directory).filePath(
+                                                    QStringLiteral("gstreamer-registry.bin"))));
     qunsetenv("GST_REGISTRY_1_0");
 }
 
