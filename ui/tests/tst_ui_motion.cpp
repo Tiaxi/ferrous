@@ -7196,6 +7196,10 @@ void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking() {
     QObject *autoHide = window->findChild<QObject *>(QStringLiteral("spectrogramFullscreenControlsAutoHide"));
     QQuickItem *spectrogram = named(window, "mainSpectrogramSurface");
     QVERIFY(viewer && autoHide && spectrogram);
+    // The controls stay up until the test hides them, on its own time: on
+    // real time, they hid after their 5 s of it, however far the test was
+    // by then (CI, #994).
+    autoHide->setProperty("hideDelay", 600000);
     bridge->setProperty("viewerFullscreenMode", wholeScreen ? 1 : 0);
     bridge->setProperty("spectrogramViewMode", 1);
     bridge->setProperty("channelButtonsVisibility", 1);
@@ -7277,8 +7281,6 @@ void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking() {
     QVERIFY2(apart(QStringLiteral("shown")).isEmpty(), qPrintable(apart(QStringLiteral("shown"))));
 
     if (openingDone) {
-        // The controls kept up meanwhile, however long it takes.
-        autoHide->setProperty("hideDelay", 600000);
         // Qt stops the animation driver once only timers run.
         QTRY_VERIFY(!animationsDriven());
     }
