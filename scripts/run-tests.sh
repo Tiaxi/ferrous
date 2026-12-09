@@ -140,7 +140,10 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 # Tests run against throwaway user and temporary directories so they never
-# touch real settings, library, or cache data and leave nothing behind.
+# touch real settings, library, or cache data and leave nothing behind, and
+# on a session bus that starts no services (ui/tests/session-bus.conf), so
+# that they never reach the desktop's bus nor start its services (#1000).
+# CTest's launcher gives each UI test program a bus of its own as well.
 TEST_STATE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/ferrous-test.XXXXXX")"
 trap 'rm -rf "${TEST_STATE_ROOT}"' EXIT
 mkdir -p "${TEST_STATE_ROOT}/tmp"
@@ -150,7 +153,7 @@ with_test_user_dirs() {
         XDG_CONFIG_HOME="${TEST_STATE_ROOT}/config" \
         XDG_DATA_HOME="${TEST_STATE_ROOT}/data" \
         XDG_CACHE_HOME="${TEST_STATE_ROOT}/cache" \
-        "$@"
+        dbus-run-session --config-file="${UI_DIR}/tests/session-bus.conf" -- "$@"
 }
 
 if [[ ${RUN_RUST} -eq 1 ]]; then

@@ -62,9 +62,10 @@ BuildRequires:  appstream
 BuildRequires:  desktop-file-utils
 # flock, which scripts/build-slot.sh and its test use.
 BuildRequires:  util-linux-core
-# dbus-daemon, which the Global Menu's tests start session buses of their
-# own with.
+# dbus-daemon, with dbus-run-session, and dbus-send, which the tests start
+# and check session buses of their own with.
 BuildRequires:  dbus-daemon
+BuildRequires:  dbus-tools
 
 Requires:       qt6-qtbase
 Requires:       qt6-qtdeclarative

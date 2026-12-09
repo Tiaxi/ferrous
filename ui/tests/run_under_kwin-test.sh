@@ -30,8 +30,13 @@ mkdir -p "${long_tmpdir}"
 (($(printf '%s' "${long_tmpdir}" | wc -c) > 61)) || fail "the long TMPDIR is too short: ${long_tmpdir}"
 touch "${WORK_DIR}/renderD128"
 
+# Records the bus configuration it is given.
 cat >"${WORK_DIR}/bin/dbus-run-session" <<'EOF'
 #!/usr/bin/env bash
+if [[ "${1:-}" == --config-file=* ]]; then
+    echo "${1#--config-file=}" >"${STUB_LOG}/bus-config"
+    shift
+fi
 [[ "${1:-}" == -- ]] && shift
 exec "$@"
 EOF
@@ -83,6 +88,9 @@ run_runner 0 >"${WORK_DIR}/output" 2>&1 || status=$?
 socket="$(cat "${WORK_DIR}/socket")"
 (($(printf '%s' "${socket}" | wc -c) <= 107)) || fail "the socket's path is too long: ${socket}"
 [[ "$(cat "${WORK_DIR}/runtime-mode")" == 700 ]] || fail "the runtime folder is not private"
+# The bus starts no services (#1000).
+[[ "$(cat "${WORK_DIR}/bus-config" 2>/dev/null)" == "$(realpath "$(dirname -- "${RUNNER}")/session-bus.conf")" ]] \
+    || fail "the session bus is not the tests' own: $(cat "${WORK_DIR}/bus-config" 2>/dev/null)"
 runtime="$(dirname "${socket}")"
 [[ "$(cat "${WORK_DIR}/program-runtime")" == "${runtime}" ]] \
     || fail "the program's XDG_RUNTIME_DIR is not KWin's: $(cat "${WORK_DIR}/program-runtime")"
