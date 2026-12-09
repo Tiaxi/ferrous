@@ -850,10 +850,15 @@ if(BUILD_TESTING)
     # Debug job, and 111-115 s of its 120 s on a busy machine: its cases
     # each open the window and go through the viewer's and the iTunes
     # dialog's states, none of them long, so it runs in three shards.
+    # `tag_editor` (46 s) was among the longest areas left in a parallel
+    # run once the tests shared their QML disk cache and font
+    # configuration, and runs in two shards (#994). The costs here are each
+    # shard's seconds in a parallel run (ctest -j8).
     set(FERROUS_QML_SMOKE_SHARDED_AREAS
-        transport_input 5 40
-        waveform 2 22
-        album_art 3 20
+        transport_input 5 39
+        waveform 2 21
+        album_art 3 16
+        tag_editor 2 23
     )
     set(ferrous_smoke_area_names "")
     list(LENGTH FERROUS_QML_SMOKE_AREAS ferrous_smoke_area_values)
@@ -933,9 +938,10 @@ if(BUILD_TESTING)
         Qt6::QuickTest
     )
     # Run alone, the binary takes about a minute. In CI's Debug build, two
-    # shards took up to 171 s of their 180 s, and one ran over; three keep
-    # each well within it.
-    ferrous_add_sharded_test(ferrous_ui_main_window_tests 3 24)
+    # shards took up to 171 s of their 180 s, and one ran over; three kept
+    # each well within it. In a parallel run, each of three took 77-84 s,
+    # the longest tests of the run; five take about 48 s each (#994).
+    ferrous_add_sharded_test(ferrous_ui_main_window_tests 5 48)
     ferrous_add_default_platform_test(ferrous_ui_main_window_tests drawsOffscreenUnlessAPlatformIsChosen)
 
     # Diagnostics' log view (#724): its cost, its selection and its copy.
@@ -959,8 +965,9 @@ if(BUILD_TESTING)
         Qt6::QuickTest
     )
     # Run alone, the binary takes about two and a half minutes, near one
-    # test's 180 s under the load of a parallel run.
-    ferrous_add_sharded_test(ferrous_ui_dialogs_tests 4 40)
+    # test's 180 s under the load of a parallel run. Four shards took 66-78 s
+    # each in a parallel run; six take about 49 s each (#994).
+    ferrous_add_sharded_test(ferrous_ui_dialogs_tests 6 49)
     ferrous_add_default_platform_test(ferrous_ui_dialogs_tests drawsOffscreenUnlessAPlatformIsChosen)
 
     # The motion of the main window (#373), in a session of its own: no
@@ -973,8 +980,9 @@ if(BUILD_TESTING)
         Qt6::QuickTest
         KF6::KirigamiPlatform
     )
-    # Run alone, the binary takes over a minute.
-    ferrous_add_sharded_test(ferrous_ui_motion_tests 3 35)
+    # Run alone, the binary takes over a minute. Three shards took 70-76 s
+    # each in a parallel run; five take about 43 s each (#994).
+    ferrous_add_sharded_test(ferrous_ui_motion_tests 5 43)
     ferrous_add_default_platform_test(ferrous_ui_motion_tests drawsOffscreenUnlessAPlatformIsChosen)
 
     # The menus of #373, in a session of its own: no desktop's platform
@@ -1297,21 +1305,23 @@ if(BUILD_TESTING)
     # ctest -j starts the tests of most COST first, so that a run does not
     # end waiting on a long test that started last. CTest takes the times of
     # the build directory's last run instead where it has them; these, about
-    # each test's seconds when run alone, are for a first run, as in CI.
-    # Sharded tests, such as ferrous_ui_motion_tests and the smoke tests'
-    # transport_input, have theirs where they are added.
+    # each test's seconds in a parallel run (ctest -j8, #994), are for a
+    # first run, as in CI. Sharded tests, such as ferrous_ui_motion_tests
+    # and the smoke tests' transport_input, have theirs where they are added.
     foreach(test_and_cost IN ITEMS
-            ferrous_qml_smoke_tag_editor:36
-            ferrous_qml_smoke_waveform_scene_graph:15
-            ferrous_qml_smoke_waveform_follow:9
-            ferrous_qml_smoke_errors:18
-            ferrous_qml_smoke_spectrogram:14
-            ferrous_accessibility_tests:14
-            ferrous_bridge_client_tests:14
-            ferrous_ui_menus_tests:7
-            ferrous_menu_window_tests:25
-            ferrous_qml_smoke_library_queue:6
-            ferrous_qml_smoke_window:11)
+            ferrous_qml_smoke_spectrogram:60
+            ferrous_transport_status_tests:49
+            ferrous_ui_menus_tests:32
+            ferrous_menu_window_tests:30
+            ferrous_accessibility_tests:28
+            ferrous_qml_smoke_keyboard_shortcuts:27
+            ferrous_search_palette_tests:25
+            ferrous_bridge_client_tests:24
+            ferrous_qml_smoke_window:23
+            ferrous_qml_smoke_waveform_scene_graph:17
+            ferrous_qml_smoke_errors:15
+            ferrous_qml_smoke_waveform_follow:8
+            ferrous_qml_smoke_library_queue:6)
         string(REPLACE ":" ";" test_and_cost "${test_and_cost}")
         list(GET test_and_cost 0 test)
         list(GET test_and_cost 1 cost)
