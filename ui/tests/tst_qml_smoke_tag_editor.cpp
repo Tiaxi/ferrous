@@ -831,6 +831,46 @@ void TagEditorSmokeTest::tagEditorStaysOpenWhileSavingAndShowsTheResult() {
     QVERIFY(errors != nullptr);
     QCOMPARE(errorHistoryMessages(errors),
              QStringList{QStringLiteral("Saved 0 files; 1 failed.\n01 Song.flac: permission denied")});
+
+    // A save that fails for both files, one with a cause the backend names
+    // and one without: the details list each file over its own reasons, in
+    // order, a cause only where the backend sent one (though the other's
+    // words say "permission denied"), and Copy keeps every message whole,
+    // in that order.
+    fixture.saves->setHold(false);
+    fixture.saves->setResponse(QByteArray(
+        R"json({"results":[{"path":"/fixture/Album 000/01 Song.flac","ok":false,"error":"disk full (os error 28)","cause":"noSpace"},)json"
+        R"json({"path":"/fixture/Album 000/02 Song.flac","ok":false,"error":"permission denied (os error 13)"}],)json"
+        R"json("successfulPaths":[]})json"));
+    QSignalSpy saved(&fixture.editor, &TagEditorController::saveFinished);
+    QVERIFY(fixture.editor.save());
+    QTRY_COMPARE(saved.size(), 1);
+    QCOMPARE(fixture.editor.statusText(), QStringLiteral("Saved 0 files; 2 failed."));
+    QObject *details = fixture.window->findChild<QObject *>(QStringLiteral("tagEditorStatusDetailsDialog"));
+    QVERIFY(details != nullptr);
+    QTRY_VERIFY(clickVisibleButton(fixture.tags(), QStringLiteral("tagEditorDetailsButton")));
+    QTRY_VERIFY(details->property("opened").toBool());
+    QQuickWindow *detailsWindow = dialogWindowOf(details);
+    QVERIFY(QTest::qWaitForWindowExposed(detailsWindow));
+    QQuickItem *text = visibleItemNamed(detailsWindow, QStringLiteral("tagEditorStatusDetailsText"));
+    QVERIFY(text != nullptr);
+    auto *quickDocument = qvariant_cast<QQuickTextDocument *>(text->property("textDocument"));
+    QVERIFY(quickDocument != nullptr);
+    QStringList blocks;
+    for (QTextBlock block = quickDocument->textDocument()->begin(); block.isValid(); block = block.next()) {
+        blocks << block.text().remove(QChar(0x200b)).remove(QChar(0x2060)).replace(QChar(0x00a0), QLatin1Char(' '));
+    }
+    QCOMPARE(blocks, (QStringList{QStringLiteral("Failed:"), QStringLiteral("01 Song.flac"),
+                                  QStringLiteral("There isn’t enough free space on the disk."),
+                                  QStringLiteral("disk full (os error 28)"), QStringLiteral("02 Song.flac"),
+                                  QStringLiteral("permission denied (os error 13)")}));
+    text->forceActiveFocus(Qt::OtherFocusReason);
+    QVERIFY(QMetaObject::invokeMethod(text, "selectAll"));
+    QGuiApplication::clipboard()->clear();
+    evaluateOn(text, QStringLiteral("copy()"));
+    QTRY_COMPARE(QGuiApplication::clipboard()->text(), blocks.join(QLatin1Char('\n')));
+    QVERIFY(clickVisibleButton(detailsWindow, QStringLiteral("tagEditorStatusDetailsCloseButton")));
+    QTRY_VERIFY(!details->property("visible").toBool());
     QVERIFY(finishIncubation(fixture.engine));
     QCOMPARE(takeCapturedMessagesText(), QString());
 }

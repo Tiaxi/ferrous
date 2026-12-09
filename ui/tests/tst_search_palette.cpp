@@ -844,6 +844,7 @@ void SearchPaletteTest::tooltipKeepsClearOfTheField() {
     auto *content = toolTip->property("contentItem").value<QQuickItem *>();
     QVERIFY(content != nullptr);
     const QRectF field = sceneRect(harness.item(QStringLiteral("globalSearchQueryField")));
+    const QRectF footer = sceneRect(harness.item(QStringLiteral("globalSearchFooter")));
     const QRectF view = sceneRect(harness.view());
     QList<QQuickItem *> results;
     for (int i = 0; i < harness.model.rowCount(); ++i) {
@@ -855,6 +856,8 @@ void SearchPaletteTest::tooltipKeepsClearOfTheField() {
     }
     QVERIFY(results.size() >= 3);
     bool below = false;
+    // Rows whose tooltip, put under them, would reach the footer.
+    int nearTheFooter = 0;
     for (QQuickItem *row : std::as_const(results)) {
         QTest::mouseMove(harness.window, sceneCentre(row));
         QTRY_VERIFY(toolTip->property("opened").toBool());
@@ -863,10 +866,15 @@ void SearchPaletteTest::tooltipKeepsClearOfTheField() {
         QTRY_VERIFY2(tip().top() >= sceneRect(row).bottom() || tip().bottom() <= sceneRect(row).top(),
                      "the tooltip is over its row");
         QVERIFY2(tip().top() >= field.bottom(), "the tooltip is over the field");
+        // In this short window, clear of the footer and inside the window.
+        QVERIFY2(!tip().intersects(footer.adjusted(1, 1, -1, -1)), "the tooltip is over the footer");
+        nearTheFooter += sceneRect(row).bottom() + tip().height() > footer.top() ? 1 : 0;
         QVERIFY(tip().bottom() <= harness.window->height());
+        QVERIFY(tip().left() >= 0 && tip().right() <= harness.window->width());
         if (row == results.first()) below = tip().top() >= sceneRect(row).bottom();
     }
     QVERIFY(below);
+    QVERIFY(nearTheFooter > 0);
 
     // Back on the first row, then off the list: it fades where it was.
     QTest::mouseMove(harness.window, sceneCentre(results.first()));
@@ -1639,6 +1647,80 @@ void SearchPaletteTest::firstResultsReachTheirHeightAtOnce() {
                  qPrintable(QStringLiteral("a %1 px palette between %2 and %3").arg(height).arg(fieldOnly).arg(fitted)));
     }
     QCOMPARE(drawn.last(), fitted);
+
+    // In a window too short for the rows, the list ends on a whole result:
+    // no row is cut at its end, and a section's heading never ends it with
+    // nothing of its section under it. Around the window height that leaves
+    // room for the first heading after a section, but not for its first row.
+    QQuickItem *view = harness.view();
+    QQuickItem *footer = harness.item(QStringLiteral("globalSearchFooter"));
+    QVERIFY(view != nullptr && footer != nullptr);
+    const auto kindAt = [&](int index) {
+        return harness.model.rowDataAt(index).value(QStringLiteral("kind")).toString();
+    };
+    int heading = -1;
+    for (int i = 1; i < harness.model.rowCount() && heading < 0; ++i) {
+        if (kindAt(i) == QStringLiteral("section")) heading = i;
+    }
+    QVERIFY(heading > 0 && heading + 1 < harness.model.rowCount());
+    // The body's room for the heading alone, and for it with its first row,
+    // by the rows as laid out.
+    qreal headingAlone = 0;
+    for (int i = 0; i <= heading; ++i) {
+        QQuickItem *row = harness.row(i);
+        QVERIFY(row != nullptr);
+        headingAlone += row->height();
+    }
+    QVERIFY(harness.row(heading + 1) != nullptr);
+    const qreal withItsRow = headingAlone + harness.row(heading + 1)->height();
+    const auto bodyRoom = [&]() { return harness.dialog->property("bodyRoom").toReal(); };
+    QVERIFY(withItsRow < bodyRoom());
+    // What is wrong with the end of the list as laid out; nothing where it
+    // ends on a whole result.
+    int lastShown = -1;
+    const auto endProblem = [&]() -> QString {
+        const QRectF list = sceneRect(view);
+        lastShown = -1;
+        for (int i = 0; i < harness.model.rowCount(); ++i) {
+            QQuickItem *row = harness.row(i);
+            if (row == nullptr || !row->isVisible() || row->height() <= 0) continue;
+            const QRectF rect = sceneRect(row);
+            if (rect.top() < list.bottom() - 0.5 && rect.bottom() > list.bottom() + 0.5) {
+                return QStringLiteral("row %1 at %2..%3 cut at %4").arg(i).arg(rect.top()).arg(rect.bottom()).arg(list.bottom());
+            }
+            if (std::abs(rect.bottom() - list.bottom()) < 0.5) lastShown = i;
+        }
+        return lastShown >= 0 && kindAt(lastShown) == QStringLiteral("item")
+            ? QString()
+            : QStringLiteral("the list ends on a \"%1\" row").arg(lastShown >= 0 ? kindAt(lastShown) : QString());
+    };
+    int headingsHeldBack = 0;
+    for (const qreal slack : {-2.0, 0.0, 2.0, 6.0}) {
+        // The window height that leaves the body this room; the palette's
+        // place moves with the window's height, so from the room it has.
+        const qreal target = headingAlone + slack;
+        int windowHeight = harness.window->height();
+        for (int attempt = 0; attempt < 4 && bodyRoom() != target; ++attempt) {
+            windowHeight += int(std::ceil(target - bodyRoom()));
+            harness.window->resize(harness.window->width(), windowHeight);
+            QTRY_COMPARE(harness.palette()->parentItem()->height(), qreal(windowHeight));
+        }
+        const qreal room = bodyRoom();
+        QVERIFY2(std::abs(room - target) < 1.0, qPrintable(QStringLiteral("%1 px room for %2").arg(room).arg(target)));
+        QTRY_VERIFY2(endProblem().isEmpty() && view->height() <= room,
+                     qPrintable(QStringLiteral("%1 px room: ").arg(room) + endProblem()));
+        harness.drawFrame();
+        QVERIFY2(endProblem().isEmpty(), qPrintable(QStringLiteral("%1 px room: ").arg(room) + endProblem()));
+        QVERIFY(sceneRect(view).bottom() <= sceneRect(footer).top());
+        // Room for the heading, but not for its first result: it waits under
+        // the list's end with them.
+        if (room >= headingAlone && room < withItsRow) {
+            QCOMPARE(lastShown + 1, heading);
+            ++headingsHeldBack;
+        }
+        QTRY_VERIFY(harness.item(QStringLiteral("globalSearchScrollBar"))->isVisible());
+    }
+    QVERIFY2(headingsHeldBack >= 3, qPrintable(QString::number(headingsHeldBack)));
 }
 
 // Up and Down move between results (wrapping, skipping headings), Page Up

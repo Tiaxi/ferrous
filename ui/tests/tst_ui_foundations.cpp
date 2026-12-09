@@ -1610,6 +1610,31 @@ void UiFoundationsTest::viewerToolButtonShowsAKeyPressAtOnce() {
     QVERIFY2(channelDistance(drawnReleased, surface) <= 3,
              qPrintable(QStringLiteral("the first frame after the release is %1, not %2")
                             .arg(drawnReleased.name(), surface.name())));
+
+    // Under the pointer, a press replaces the hover's fill with the
+    // pressed one on its first frame (the hover's wash stayed under it, and
+    // a press barely showed), and the release brings the hover back.
+    QQuickItem *hover = childNamed(button, QStringLiteral("viewerToolButtonHover"));
+    QQuickItem *pressedFill = childNamed(button, QStringLiteral("viewerToolButtonPressed"));
+    QVERIFY(hover != nullptr && pressedFill != nullptr);
+    const QPoint inside = button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint();
+    QTest::mouseMove(window, inside);
+    QTRY_VERIFY(button->property("hovered").toBool());
+    (void)animations.step(1000);
+    QVERIFY(hover->isVisible());
+    QCOMPARE(hover->opacity(), 1.0);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, inside);
+    QVERIFY(button->property("down").toBool());
+    QVERIFY(!hover->isVisible());
+    QVERIFY(pressedFill->isVisible());
+    const QColor drawnPointerPress = drawnFill();
+    QVERIFY2(channelDistance(drawnPointerPress, drawnOver(pressed, surface)) <= 3,
+             qPrintable(QStringLiteral("the first frame of the pointer's press is %1, not %2")
+                            .arg(drawnPointerPress.name(), drawnOver(pressed, surface).name())));
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, inside);
+    QVERIFY(!button->property("down").toBool());
+    QVERIFY(!pressedFill->isVisible());
+    QVERIFY(hover->isVisible());
 }
 
 namespace {

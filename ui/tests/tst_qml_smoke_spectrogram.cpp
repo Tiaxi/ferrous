@@ -3200,6 +3200,37 @@ void SpectrogramSmokeTest::spectrogramRestGridShowsOnlyWhileTheLaneIsEmpty() {
     item->clearPrecomputed();
     QTRY_COMPARE(grab().pixelColor(100, rest.lines.constFirst().y()), line);
     QVERIFY(!item->viewFilled());
+
+    // A session that has started but drawn no columns yet, its pane's
+    // ground still that of rest: the lane keeps its rest lines and draws no
+    // playhead until its columns come (the lines went and the white
+    // playhead came over the rest ground, a frame before the columns).
+    const auto brightest = [](const QImage &image) {
+        int value = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                value = std::max(value, image.pixelColor(x, y).red());
+            }
+        }
+        return value;
+    };
+    // The lane at rest, as drawn, its labels the brightest of it.
+    item->setGroundAtRest(true);
+    const QImage restPane = grab();
+    QVERIFY2(brightest(restPane) < 200, qPrintable(QString::number(brightest(restPane))));
+    // At the lane's own rate, so that the rest pane's scale stays as it was.
+    item->feedPrecomputedChunk(QByteArray(), bins, 0, 0, 0, columns, 48'000, 1'024, false, true, 2, false);
+    QTRY_VERIFY(item->precomputedReady());
+    QVERIFY(!item->columnsShown());
+    item->update();
+    // As at rest: its lines and labels, no scale of the session's own over
+    // them, and no playhead.
+    QCOMPARE(grab(), restPane);
+    // Off the rest ground, as columns come: the session's own floor, and
+    // its playhead.
+    item->setGroundAtRest(false);
+    QTRY_COMPARE(grab().pixelColor(100, rest.lines.constFirst().y()), floor);
+    QTRY_VERIFY(brightest(grab()) > 200);
 }
 
 // Rolling, the view shows the columns up to the playhead: it is filled once

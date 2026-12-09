@@ -6404,6 +6404,57 @@ void TransportInputSmokeTest::viewerKeysWorkAfterAPressOnItsPlot() {
         QTRY_VERIFY2(followed.count() == before + 1, where.constData());
         QVERIFY2(!waveform->detached(), where.constData());
 
+        // One tooltip at a time among the viewer's controls: the pointer's
+        // over the keyboard focus's (the two overlapped), clear of the
+        // plate or the title strip they are on; with the pointer gone, the
+        // focus's again.
+        {
+            QQuickItem *chrome = visibleItemNamed(host, fullscreenMode == 1
+                ? QStringLiteral("spectrogramFullscreenStrip")
+                : QStringLiteral("spectrogramPopupControls"));
+            QVERIFY2(chrome != nullptr, where.constData());
+            QObject *closeTip = close->findChild<QObject *>(QStringLiteral("viewerToolButtonToolTip"));
+            QQuickItem *focused = nullptr;
+            QList<QQuickItem *> pending{chrome};
+            while (!pending.isEmpty() && focused == nullptr) {
+                QQuickItem *item = pending.takeFirst();
+                if (item != close && item->isVisible() && item->property("toolTipText").isValid()
+                    && item->findChild<QObject *>(QStringLiteral("viewerToolButtonToolTip")) != nullptr) {
+                    focused = item;
+                }
+                pending.append(item->childItems());
+            }
+            QVERIFY2(closeTip != nullptr && focused != nullptr, where.constData());
+            QObject *focusedTip = focused->findChild<QObject *>(QStringLiteral("viewerToolButtonToolTip"));
+            // Without the style's delay: the check is which shows, and where.
+            closeTip->setProperty("delay", 0);
+            focusedTip->setProperty("delay", 0);
+            focused->forceActiveFocus(Qt::TabFocusReason);
+            QTRY_VERIFY2(focused->property("visualFocus").toBool(), where.constData());
+            QTRY_VERIFY2(focusedTip->property("visible").toBool(), where.constData());
+            const QPoint onClose = sceneRectOf(close).center().toPoint();
+            QTest::mouseMove(host, onClose + QPoint(0, 1));
+            QTest::mouseMove(host, onClose);
+            QTRY_VERIFY2(close->property("hovered").toBool(), where.constData());
+            QTRY_VERIFY2(closeTip->property("opened").toBool(), where.constData());
+            QTRY_VERIFY2(!focusedTip->property("visible").toBool(), where.constData());
+            auto *background = qvariant_cast<QQuickItem *>(closeTip->property("background"));
+            QVERIFY2(background != nullptr && background->parentItem() != nullptr, where.constData());
+            const QRectF tip = sceneRectOf(background->parentItem());
+            // The controls with their plate's edge, drawn outside them.
+            qreal chromeBottom = sceneRectOf(chrome).bottom();
+            for (QQuickItem *edge : chrome->findChildren<QQuickItem *>(QStringLiteral("plotPlateEdge"))) {
+                if (edge->isVisible()) chromeBottom = std::max(chromeBottom, sceneRectOf(edge).bottom());
+            }
+            QVERIFY2(tip.top() >= chromeBottom - 0.5,
+                     qPrintable(QStringLiteral("%1: the tooltip from %2, the controls to %3")
+                                    .arg(QString::fromLatin1(where)).arg(tip.top()).arg(chromeBottom)));
+            QTest::mouseMove(host, QPoint(host->width() / 2, host->height() / 2));
+            QTRY_VERIFY2(!close->property("hovered").toBool(), where.constData());
+            QTRY_VERIFY2(focusedTip->property("visible").toBool(), where.constData());
+            QTRY_VERIFY2(!closeTip->property("visible").toBool(), where.constData());
+        }
+
         // Tab reaches the viewer's controls, and Space presses the one
         // focused, as before.
         QTest::mouseClick(host, Qt::RightButton, Qt::NoModifier,
