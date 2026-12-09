@@ -226,10 +226,21 @@ Item {
         // The focus a click gave one of them goes to the view as they hide,
         // as a press on the view takes it.
         onHiding: {
-            if (root.viewFocus !== null && root.focusedItem !== root.viewFocus
-                    && root.isInside(root.focusedItem, root.viewerScope)) {
+            if (root.inControls(root.focusedItem)) {
                 root.viewFocus.forceActiveFocus(Qt.MouseFocusReason)
             }
+        }
+    }
+    // Whether `item` is one of the controls, in the viewer and not its view.
+    function inControls(item) {
+        return root.viewFocus !== null && item !== root.viewFocus && root.isInside(item, root.viewerScope)
+    }
+    // A click on one of them as they fade, with the pointer still, brings
+    // them back, as a move does: they hide again after the delay, and its
+    // focus goes to the view then, not left in them as they turn off.
+    onFocusedItemChanged: {
+        if (!root.fullscreenControlsVisible && root.inControls(root.focusedItem)) {
+            fullscreenControlsAutoHide.wake()
         }
     }
 

@@ -3398,6 +3398,41 @@ void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard() {
     QCoreApplication::sendPostedEvents();
     QVERIFY(settled());
 
+    // A click on `button` as the controls fade, the pointer still, brings
+    // them back, and they hide again, and again once shown: its focus was
+    // still in them as they turned off. What failed, or nothing.
+    const auto clickAsTheyFade = [](QObject *hiding, QQuickWindow *in, QQuickItem *button,
+                                    SteppedAnimationDriver &steps) -> QString {
+        const auto visible = [hiding]() { return hiding->property("controlsVisible").toBool(); };
+        const auto hidden = [hiding, visible]() {
+            return !visible() && !hiding->property("held").toBool()
+                && hiding->property("level").toReal() == 0.0;
+        };
+        hiding->setProperty("hideDelay", 600000);
+        QMetaObject::invokeMethod(hiding, "wake");
+        (void)steps.step(500);
+        hiding->setProperty("hideDelay", 1);
+        const QPoint on = centerInWindow(button) + QPoint(2, 0);
+        QTest::mouseMove(in, on);
+        for (int frame = 0; frame < 10 && visible(); ++frame) {
+            (void)steps.step(16);
+        }
+        if (visible() || hiding->property("level").toReal() == 0.0) {
+            return QStringLiteral("not fading");
+        }
+        QTest::mouseClick(in, Qt::LeftButton, Qt::NoModifier, on);
+        if (!button->hasActiveFocus() || !visible()) {
+            return QStringLiteral("the click brought them back");
+        }
+        (void)steps.step(1000);
+        if (!hidden()) {
+            return QStringLiteral("hidden again after the click");
+        }
+        QMetaObject::invokeMethod(hiding, "wake");
+        (void)steps.step(1000);
+        return hidden() ? QString() : QStringLiteral("hidden again once shown");
+    };
+
     // With the fade, on the test's time: clicked again, the button lets
     // the controls hide, and they stay hidden through the fade and after.
     autoHide->setProperty("hideDelay", 600000);
@@ -3427,6 +3462,8 @@ void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard() {
         QVERIFY2(!controlsVisible(), qPrintable(QStringLiteral("frame %1").arg(frame)));
     }
     QVERIFY(settled());
+    const QString fadeClick = clickAsTheyFade(autoHide, host, spectrogramButton, *animations);
+    QVERIFY2(fadeClick.isEmpty(), qPrintable(fadeClick));
     animations.reset();
     units->setShortDuration(0);
 
@@ -3478,6 +3515,12 @@ void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard() {
     QVERIFY(QMetaObject::invokeMethod(artAutoHide, "wake"));
     QVERIFY(artAutoHide->property("controlsVisible").toBool());
     QTRY_VERIFY(artSettled());
+    units->setShortDuration(150);
+    animations = std::make_unique<SteppedAnimationDriver>();
+    const QString artFadeClick = clickAsTheyFade(artAutoHide, artHost, info, *animations);
+    QVERIFY2(artFadeClick.isEmpty(), qPrintable(artFadeClick));
+    animations.reset();
+    units->setShortDuration(0);
 
     artAutoHide->setProperty("hideDelay", 600000);
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
