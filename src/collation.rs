@@ -5,17 +5,18 @@
 //! [`fold`] spells text with lowercase base letters: it decomposes it
 //! (NFKD), drops the combining marks, lowercases it, and spells the letters
 //! that have no decomposition, such as `ø`, `æ`, `ß` and `ł`, with the base
-//! letters they are written with in ASCII. Searches compare folded text, and
-//! [`CollationKey`] sorts by it, with numbers in their natural order.
+//! letters they are written with in ASCII. Curly quotes and dashes fold to
+//! their ASCII forms. Searches compare folded text, and [`CollationKey`]
+//! sorts by it, with numbers in their natural order.
 
 use std::cmp::Ordering;
 
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
-/// `text` in lowercase base letters, for comparisons that ignore case and
-/// accents: "Øystein Sørensen" folds to "oystein sorensen", and "Straße" to
-/// "strasse".
+/// `text` in lowercase base letters, for comparisons that ignore case,
+/// accents and typographic punctuation: "Øystein Sørensen" folds to
+/// "oystein sorensen", "Straße" to "strasse", and "Don’t" to "don't".
 #[must_use]
 pub(crate) fn fold(text: &str) -> String {
     if text.is_ascii() {
@@ -27,6 +28,10 @@ pub(crate) fn fold(text: &str) -> String {
             out.push(ch.to_ascii_lowercase());
             continue;
         }
+        if let Some(plain) = plain_punctuation(ch) {
+            out.push(plain);
+            continue;
+        }
         for lower in ch.to_lowercase().filter(|ch| !is_combining_mark(*ch)) {
             match base_letters(lower) {
                 Some(spelled) => out.push_str(spelled),
@@ -35,6 +40,18 @@ pub(crate) fn fold(text: &str) -> String {
         }
     }
     out
+}
+
+/// The ASCII form of a typographic quote or dash, which NFKD keeps: curly
+/// quotes fold to straight ones and the hyphen and dash family to `-`, so
+/// "Don’t" matches "don't" and "Live – 1995" matches "live - 1995".
+fn plain_punctuation(ch: char) -> Option<char> {
+    Some(match ch {
+        '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' => '\'',
+        '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' => '"',
+        '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+        _ => return None,
+    })
 }
 
 /// The base letters of a lowercase letter that NFKD does not decompose.
@@ -162,6 +179,26 @@ mod tests {
     }
 
     #[test]
+    fn typographic_quotes_and_dashes_fold_to_their_plain_forms() {
+        assert_eq!(fold("Don\u{2019}t \u{2018}Stop\u{2019}"), "don't 'stop'");
+        assert_eq!(fold("\u{201A}a\u{201B}"), "'a'");
+        assert_eq!(
+            fold("\u{201C}Weird\u{201D} \u{201E}Al\u{201F}"),
+            "\"weird\" \"al\""
+        );
+        assert_eq!(
+            fold("a\u{2010}b\u{2011}c\u{2012}d\u{2013}e\u{2014}f\u{2015}g\u{2212}h"),
+            "a-b-c-d-e-f-g-h"
+        );
+        assert_eq!(fold("\u{FE58}\u{FE63}\u{FF0D}\u{FF07}\u{FF02}"), "---'\"");
+        // Other punctuation, and letters written as apostrophes, stay.
+        assert_eq!(
+            fold("\u{00AB}\u{00BB}\u{2032}\u{02BC}\u{00B7}"),
+            "\u{00AB}\u{00BB}\u{2032}\u{02BC}\u{00B7}"
+        );
+    }
+
+    #[test]
     fn accented_names_sort_with_their_base_letters() {
         assert_eq!(
             sorted(&[
@@ -205,7 +242,7 @@ mod tests {
     fn the_order_is_total() {
         let names = [
             "a1", "a01", "a/", "a:", "a", "a1b", "a10", "a 1", "A1", "á1", "a0", "a00", "1", "01",
-            "", "/", ":", "ß", "ss", "Ss",
+            "", "/", ":", "ß", "ss", "Ss", "a'", "a’", "a-", "a–",
         ];
         for a in names {
             for b in names {

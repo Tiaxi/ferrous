@@ -2532,6 +2532,46 @@ mod tests {
     }
 
     #[test]
+    fn typographic_apostrophes_and_dashes_match_and_rank_as_their_plain_forms() {
+        let tracks = vec![
+            fixture_track("Stop", "Night Owls", "Live \u{2013} 1995", "01"),
+            fixture_track(
+                "Don\u{2019}t Stop Me Now",
+                "Night Owls",
+                "Live \u{2013} 1995",
+                "02",
+            ),
+            fixture_track(
+                "Don\u{2019}t Stop",
+                "Night Owls",
+                "Live \u{2013} 1995",
+                "03",
+            ),
+            fixture_track("Rock 'n' Roll", "Night Owls", "Studio \u{2014} Takes", "01"),
+        ];
+        let tracks_found = |query: &str| -> Vec<String> {
+            fixture_search(query, tracks.clone(), 20)
+                .into_iter()
+                .filter(|row| row.row_type == BridgeSearchResultRowType::Track)
+                .map(|row| row.label)
+                .collect()
+        };
+        // A straight apostrophe in the query finds the curly one in the tags,
+        // and the name that is the whole query ranks first.
+        assert_eq!(
+            tracks_found("don't stop"),
+            ["Don\u{2019}t Stop", "Don\u{2019}t Stop Me Now"]
+        );
+        // And curly quotes in the query find straight ones in the tags.
+        assert_eq!(tracks_found("rock \u{2018}n\u{2019}"), ["Rock 'n' Roll"]);
+        // The hyphen and dash family matches `-`, as albums too.
+        let rows = fixture_search("live - 1995", tracks.clone(), 20);
+        assert_eq!(rows[0].row_type, BridgeSearchResultRowType::Album);
+        assert_eq!(rows[0].label, "Live \u{2013} 1995");
+        assert_eq!(tracks_found("studio \u{2010} takes"), ["Rock 'n' Roll"]);
+    }
+
+    #[test]
     fn a_search_that_finds_nothing_suggests_a_correction_that_finds_something() {
         let library = Arc::new(LibrarySnapshot {
             roots: vec![library_root(&p("/music"))],
@@ -2544,6 +2584,7 @@ mod tests {
                 ),
                 fixture_track("Lantern Signal", "The Quiet Meridian", "Small Hours", "02"),
                 fixture_track("Afterglow", "Lumen Drift", "Afterimage", "01"),
+                fixture_track("Don\u{2019}t Wait", "Lumen Drift", "Afterimage", "02"),
             ]),
             ..LibrarySnapshot::default()
         });
@@ -2590,6 +2631,8 @@ mod tests {
             search("afterimge type:album").suggestion,
             "afterimage type:album"
         );
+        // A word with an apostrophe keeps it, curly in the tags or not.
+        assert_eq!(search("don't wiat").suggestion, "don't wait");
         assert_eq!(search("merdian type:podcast").suggestion, "");
         assert_eq!(search("merdian type:album type:track").suggestion, "");
         // Whatever is suggested shows results when it is searched.

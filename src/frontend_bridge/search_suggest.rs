@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::library::LibraryTrack;
@@ -328,21 +329,74 @@ pub(super) fn corrected_query<Q>(
             }
             _ => (None, token),
         };
-        let folded = normalize_for_search(value);
-        if token.contains('"') || folded.is_empty() || vocabulary.knows(&folded, &mut poll)? {
+        if token.contains('"') {
             tokens.push(token.to_string());
             continue;
         }
-        let Some(word) = vocabulary.nearest(&folded, &mut poll)? else {
+        let folded = normalize_for_search(value);
+        // Words joined by apostrophes, quotes or dashes keep them; other
+        // punctuation, and any at either end, is corrected away with the word.
+        let joined = folded.trim_matches(|ch| !is_word(ch)).len() == folded.len()
+            && folded
+                .chars()
+                .all(|ch| is_word(ch) || matches!(ch, '\'' | '"' | '-'));
+        let value = if joined {
+            corrected_words(value, vocabulary, &mut poll, &mut corrected_any)?
+        } else if vocabulary.knows(&folded, &mut poll)? {
+            Some(value.to_string())
+        } else {
+            vocabulary.nearest(&folded, &mut poll)?.map(|word| {
+                corrected_any = true;
+                word.spelling.clone()
+            })
+        };
+        let Some(value) = value else {
             return Ok(None);
         };
-        corrected_any = true;
         tokens.push(match prefix {
-            Some(name) => format!("{name}:{}", word.spelling),
-            None => word.spelling.clone(),
+            Some(name) => format!("{name}:{value}"),
+            None => value,
         });
     }
     Ok(corrected_any.then(|| tokens.join(" ")))
+}
+
+/// Whether `ch` belongs to a word, as the library's names split into words.
+fn is_word(ch: char) -> bool {
+    ch.is_alphanumeric() || is_combining_mark(ch)
+}
+
+/// `value`, whose words are joined by apostrophes, quotes and dashes, with
+/// each word that the library has nowhere replaced by the closest word it
+/// has, keeping the punctuation: "don't wiat" corrects to "don't wait".
+/// `None` when a word has no correction.
+fn corrected_words<Q>(
+    value: &str,
+    vocabulary: &SearchVocabulary,
+    poll: &mut Poll<'_, Q>,
+    corrected_any: &mut bool,
+) -> Result<Option<String>, Q> {
+    let mut corrected = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find(is_word) {
+        corrected.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest.find(|ch| !is_word(ch)).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        rest = after;
+        let folded = normalize_for_search(word);
+        if folded.is_empty() || vocabulary.knows(&folded, poll)? {
+            corrected.push_str(word);
+            continue;
+        }
+        let Some(nearest) = vocabulary.nearest(&folded, poll)? else {
+            return Ok(None);
+        };
+        *corrected_any = true;
+        corrected.push_str(&nearest.spelling);
+    }
+    corrected.push_str(rest);
+    Ok(Some(corrected))
 }
 
 #[cfg(test)]
@@ -495,6 +549,26 @@ mod tests {
             correct("lumiere cafx", &words).as_deref(),
             Some("lumiere café")
         );
+    }
+
+    #[test]
+    fn corrects_the_words_of_a_token_and_keeps_its_punctuation() {
+        let words = vocabulary(&[track("Don\u{2019}t Wait", "Rock-a-Bye", "Live")]);
+        assert_eq!(correct("don't wiat", &words).as_deref(), Some("don't wait"));
+        assert_eq!(
+            correct("don\u{2019}t wiat", &words).as_deref(),
+            Some("don\u{2019}t wait")
+        );
+        assert_eq!(correct("rock-a-bey", &words).as_deref(), Some("rock-a-bye"));
+        assert_eq!(
+            correct("title:don't wiat", &words).as_deref(),
+            Some("title:don't wait")
+        );
+        assert_eq!(correct("don't wait", &words), None, "every word is known");
+        // Other punctuation, and any at either end, is corrected away with
+        // the word, as the library's words have none.
+        assert_eq!(correct("wiat!", &words).as_deref(), Some("wait"));
+        assert_eq!(correct("wait-", &words).as_deref(), Some("wait"));
     }
 
     #[test]
