@@ -20,6 +20,7 @@
 
 #include "../src/LibraryTreeModel.h"
 #include "../src/QmlNetworkAccess.h"
+#include "TestMainWindowLoads.h"
 #include "TestPlatform.h"
 
 // Loading the main window from the QML sources, with its fallback bridge,
@@ -126,6 +127,7 @@ inline QQuickWindow *loadMainWindow(QQmlApplicationEngine &engine, LibraryTreeMo
     if (options.appComponents.isValid()) {
         context->setContextProperty(QStringLiteral("appComponents"), options.appComponents);
     }
+    MainWindowLoads::count(__FILE__, __LINE__);
     engine.load(QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/Main.qml")));
     if (engine.rootObjects().isEmpty()) {
         return nullptr;

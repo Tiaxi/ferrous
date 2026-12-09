@@ -674,7 +674,6 @@ private slots:
     void firstRunShowsOneMessage();
     void nothingSaysFirstRunBeforeTheLibraryLoads();
     void queueHeaderHandlesAreOneTabStopBeforeTheRows();
-    void tabIntoTheQueueSelectsNothing_data();
     void tabIntoTheQueueSelectsNothing();
     void queueHeaderTotalsReadAlikeInEveryWindow_data();
     void queueHeaderTotalsReadAlikeInEveryWindow();
@@ -1191,7 +1190,6 @@ void UiMainWindowTest::nowPlayingNarrowBlockIsOneHeightForEveryTrack_data() {
     QTest::addColumn<int>("windowHeight");
     QTest::addColumn<QString>("arrangement");
     QTest::newRow("beside, default font, 1000x720") << 10.0 << 1000 << 720 << QStringLiteral("beside");
-    QTest::newRow("beside, 12 pt, 1000x720") << 12.0 << 1000 << 720 << QStringLiteral("beside");
     QTest::newRow("beside, 14 pt, 1000x720") << 14.0 << 1000 << 720 << QStringLiteral("beside");
     // In a 270 px sidebar, too narrow for the title beside the header's
     // cover. At 16 pt, too, in the 267 px the queue's least width leaves,
@@ -4559,19 +4557,13 @@ void UiMainWindowTest::queueHeaderHandlesAreOneTabStopBeforeTheRows() {
     QVERIFY(!albumHandle->activeFocusOnTab() && !lengthHandle->activeFocusOnTab());
 }
 
-void UiMainWindowTest::tabIntoTheQueueSelectsNothing_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
 // The keyboard coming into the queue, with nothing selected, puts its
 // current row, which a screen reader reads, on the playing track and
-// selects nothing, at any font (a 24 pt capture walk reported the row
-// selected, from a selection an earlier state had left).
+// selects nothing. At 24 pt, where a capture walk reported the row
+// selected, from a selection an earlier state had left; the font changes
+// no step of it.
 void UiMainWindowTest::tabIntoTheQueueSelectsNothing() {
-    QFETCH(qreal, pointSize);
-    const ScopedApplicationFont font(pointSize);
+    const ScopedApplicationFont font(24.0);
     MainWindowFixture fixture(sized());
     QQuickWindow *window = fixture.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");

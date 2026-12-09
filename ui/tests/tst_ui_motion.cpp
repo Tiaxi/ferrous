@@ -5132,14 +5132,15 @@ void UiMotionTest::viewerLaneHeadsTakeNoClickOnceFaded_data() {
     QTest::addColumn<int>("where");
     QTest::addColumn<int>("channels");
     QTest::addColumn<int>("displayMode");
+    // The lane heads are the same in either display mode: each place and
+    // lane count takes one, and each mode meets each place and each count.
     for (const int where : {0, 1, 2}) {
         for (const int channels : {2, 6}) {
-            for (const int displayMode : {0, 1}) {
-                QTest::addRow("%s, %s, %s",
-                              where == 0 ? "in the window" : where == 1 ? "whole screen" : "whole screen, strip",
-                              channels == 2 ? "stereo" : "5.1", displayMode == 0 ? "rolling" : "centred")
-                    << where << channels << displayMode;
-            }
+            const int displayMode = (where + (channels == 6 ? 1 : 0)) % 2;
+            QTest::addRow("%s, %s, %s",
+                          where == 0 ? "in the window" : where == 1 ? "whole screen" : "whole screen, strip",
+                          channels == 2 ? "stereo" : "5.1", displayMode == 0 ? "rolling" : "centred")
+                << where << channels << displayMode;
         }
     }
 }

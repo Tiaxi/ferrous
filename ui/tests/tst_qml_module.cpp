@@ -25,6 +25,7 @@
 
 #include "../src/LibraryTreeModel.h"
 #include "../src/QmlTypes.h"
+#include "TestMainWindowLoads.h"
 #include "TestMessages.h"
 #include "TestPlatform.h"
 #include "TestSessionIsolation.h"
@@ -114,6 +115,7 @@ void QmlModuleTest::loadsMainFromTheModule() {
         errors += warnings;
     });
 
+    MainWindowLoads::count(__FILE__, __LINE__);
     engine.loadFromModule("FerrousUi", "Main");
     QCOMPARE(engine.rootObjects().size(), 1);
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
