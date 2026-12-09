@@ -396,7 +396,7 @@ jobs:
           key: v0-ccache-ui-fedora-44-Debug-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Save Rust library objects
-        if: matrix.part == 1
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 1
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/sccache
@@ -608,7 +608,7 @@ jobs:
           key: v0-ccache-ui-fedora-44-RelWithDebInfo-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Save Rust library objects
-        if: true
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/sccache
