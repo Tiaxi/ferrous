@@ -1200,7 +1200,11 @@ void TransportInputSmokeTest::visualizationModeSwitchShowsOnlyWithThePointerOrFo
     QObject *popup = window->findChild<QObject *>(QStringLiteral("spectrogramViewerPopup"));
     QVERIFY(popup != nullptr);
     QTRY_VERIFY(popup->property("opened").toBool());
-    QTRY_VERIFY(surface->isVisible());
+    // The plot moves into the viewer once the pane has kept its last frame,
+    // on a frame drawn after the viewer opened: until then the pointer on it
+    // was on the pane, and showed the pane's switch (#994).
+    QTRY_VERIFY(popup->property("revealDue").toBool());
+    QVERIFY(surface->isVisible());
     QTest::mouseMove(window, sceneRectOf(surface).center().toPoint());
     QTRY_VERIFY(visibleItemNamed(window, QStringLiteral("spectrogramPopupModeSwitch")) != nullptr);
     QVERIFY(!modeSwitch->isVisible());
