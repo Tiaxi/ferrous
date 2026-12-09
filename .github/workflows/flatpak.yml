@@ -98,7 +98,7 @@ jobs:
       # Only a bundle that passed the lint and the smoke test, for trying the
       # Flatpak on other distributions and for the release.
       - name: Upload bundle
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: flatpak-bundle
           if-no-files-found: error
