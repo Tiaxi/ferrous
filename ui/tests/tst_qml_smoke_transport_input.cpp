@@ -5225,7 +5225,8 @@ void TransportInputSmokeTest::seekBarBandMovesInTheFrameThePlotDraws() {
     }
     QVERIFY2(failure.isEmpty(), qPrintable(failure + QLatin1Char('\n') + log.join(QLatin1Char('\n'))));
     QVERIFY2(plotMoved, qPrintable(QStringLiteral("the view stayed\n") + log.join(QLatin1Char('\n'))));
-    if (action == QStringLiteral("seek a moved view") || action == QStringLiteral("repeat one")) {
+    if (action == QStringLiteral("follow") || action == QStringLiteral("seek a moved view")
+        || action == QStringLiteral("repeat one")) {
         // The band lands with the plot, shown, away from where it was.
         QVERIFY2(frames.last().shown, qPrintable(log.join(QLatin1Char('\n'))));
         QVERIFY2(moved(frames.last().left, frames.at(actionAt - 1).left), qPrintable(log.join(QLatin1Char('\n'))));
@@ -6652,15 +6653,23 @@ void TransportInputSmokeTest::viewerDragsCountAsPointerActivity() {
             return view == 1 ? waveform->zoomLevel() : spectrogram->property("_viewerZoomLevel").toDouble();
         };
         const double before = zoom();
+        // The plot's report of its activity, kept and passed on to the
+        // controls as the viewer passes it.
+        QJSValue activity = engine.evaluate(QStringLiteral(
+            "(function(controls) { const seen = []; const f = function(x, y) { seen.push([x, y]);"
+            " controls.pointerMoved(x, y) }; f.seen = seen; return f })"))
+                                .call({engine.toScriptValue(autoHide)});
+        QVERIFY(activity.isCallable());
+        surface->setProperty("pointerActivity", QVariant::fromValue(activity));
         QSignalSpy woken(autoHide, SIGNAL(controlsVisibleChanged()));
         wheelAt(host, from + QPoint(7, 3));
         QTRY_VERIFY(zoom() > before);
         QTRY_VERIFY(!woken.isEmpty());
-        // At the wheel's place in the scene.
-        auto *pointer = qvariant_cast<QObject *>(autoHide->property("state"));
-        QVERIFY(pointer != nullptr);
-        QCOMPARE(pointer->property("pointerX").toDouble(), double(from.x() + 7));
-        QCOMPARE(pointer->property("pointerY").toDouble(), double(from.y() + 3));
+        // Once, at the wheel's place in the scene.
+        const QJSValue seen = activity.property(QStringLiteral("seen"));
+        QCOMPARE(seen.property(QStringLiteral("length")).toInt(), 1);
+        QCOMPARE(seen.property(0).property(0).toNumber(), double(from.x() + 7));
+        QCOMPARE(seen.property(0).property(1).toNumber(), double(from.y() + 3));
     }
     autoHide->setProperty("hideDelay", 600000);
     QVERIFY(QMetaObject::invokeMethod(viewer, albumArt ? "closeAlbumArtViewer" : "closeSpectrogramViewer"));

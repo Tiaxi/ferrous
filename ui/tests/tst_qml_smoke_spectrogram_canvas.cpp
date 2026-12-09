@@ -228,7 +228,12 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredModeSeekPreservesRing_data()
 // decoded the view again.
 void SpectrogramCanvasSmokeTest::spectrogramCenteredModeSeekPreservesRing() {
     QFETCH(bool, restarts);
-    SpectrogramItem item;
+    // In a window, so the scene graph draws the canvas's tiles.
+    QQuickWindow window;
+    window.resize(360, 220);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+    SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
     item.setWidth(320);
     item.setHeight(180);
     item.setDisplayMode(1);
@@ -288,7 +293,18 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredModeSeekPreservesRing() {
         }
         return drawn > 0 ? -1 : 0;
     };
+    // The plot, whole, in the first frame drawn after the reset and in
+    // those after it.
+    const auto coversThePlot = [&]() -> QString {
+        const QPair<double, double> extent = drawnCanvasExtent(node.get());
+        return extent.first <= 0.5 && extent.second >= item.width() - 0.5
+            ? QString()
+            : QStringLiteral("drawn from %1 to %2").arg(extent.first).arg(extent.second);
+    };
+    node.reset(item.updatePaintNode(node.release(), nullptr));
+    QCOMPARE(coversThePlot(), QString());
     node.reset(paintSettled(item, node.release()));
+    QCOMPARE(coversThePlot(), QString());
     QVERIFY(!item.m_canvas.isNull());
     QCOMPARE(missingAt(), -1);
 
@@ -311,6 +327,7 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredModeSeekPreservesRing() {
     QVERIFY(item.m_precomputedCanvasDisplayLeft < 1200);
     QVERIFY(item.m_precomputedCanvasDisplayRight > 1200);
     QVERIFY(item.m_precomputedCanvasDisplayRight < 1500);
+    QCOMPARE(coversThePlot(), QString());
     QCOMPARE(missingAt(), -1);
     // Drawn as the ring holds them: the kept columns alike, the session's
     // own apart from them.
