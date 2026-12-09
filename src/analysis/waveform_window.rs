@@ -263,7 +263,6 @@ pub(super) fn decode_window(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use std::io::Write;
 
     #[test]
     fn meter_windows_preserve_single_sample_peaks_in_every_channel() {
@@ -616,24 +615,28 @@ pub(super) mod tests {
         sample_rate: u32,
         channels: u16,
     ) {
+        // The whole file in one buffer and one write: a write per sample
+        // costs a system call each, which made the fixtures of the longer
+        // tests take most of their time.
         let data_bytes = u32::try_from(samples.len().saturating_mul(2)).unwrap();
-        let mut file = std::fs::File::create(path).unwrap();
-        file.write_all(b"RIFF").unwrap();
-        file.write_all(&(36 + data_bytes).to_le_bytes()).unwrap();
-        file.write_all(b"WAVEfmt ").unwrap();
-        file.write_all(&16_u32.to_le_bytes()).unwrap();
-        file.write_all(&1_u16.to_le_bytes()).unwrap();
-        file.write_all(&channels.to_le_bytes()).unwrap();
-        file.write_all(&sample_rate.to_le_bytes()).unwrap();
+        let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&channels.to_le_bytes());
+        bytes.extend_from_slice(&sample_rate.to_le_bytes());
         let byte_rate = sample_rate * u32::from(channels) * 2;
-        file.write_all(&byte_rate.to_le_bytes()).unwrap();
-        file.write_all(&(channels * 2).to_le_bytes()).unwrap();
-        file.write_all(&16_u16.to_le_bytes()).unwrap();
-        file.write_all(b"data").unwrap();
-        file.write_all(&data_bytes.to_le_bytes()).unwrap();
+        bytes.extend_from_slice(&byte_rate.to_le_bytes());
+        bytes.extend_from_slice(&(channels * 2).to_le_bytes());
+        bytes.extend_from_slice(&16_u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_bytes.to_le_bytes());
         for sample in samples {
-            file.write_all(&sample.to_le_bytes()).unwrap();
+            bytes.extend_from_slice(&sample.to_le_bytes());
         }
+        std::fs::write(path, bytes).unwrap();
     }
 
     #[test]

@@ -3362,26 +3362,14 @@ mod tests {
             std::process::id(),
             NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
         ));
-        let data_bytes = u32::try_from(samples_len.saturating_mul(2)).unwrap();
-        let mut file = std::fs::File::create(&path).unwrap();
-        file.write_all(b"RIFF").unwrap();
-        file.write_all(&(36 + data_bytes).to_le_bytes()).unwrap();
-        file.write_all(b"WAVEfmt ").unwrap();
-        file.write_all(&16_u32.to_le_bytes()).unwrap();
-        file.write_all(&1_u16.to_le_bytes()).unwrap();
-        file.write_all(&1_u16.to_le_bytes()).unwrap();
-        file.write_all(&sample_rate.to_le_bytes()).unwrap();
-        file.write_all(&(sample_rate * 2).to_le_bytes()).unwrap();
-        file.write_all(&2_u16.to_le_bytes()).unwrap();
-        file.write_all(&16_u16.to_le_bytes()).unwrap();
-        file.write_all(b"data").unwrap();
-        file.write_all(&data_bytes.to_le_bytes()).unwrap();
-        for i in 0..samples_len {
-            let t = i as f32 / sample_rate as f32;
-            let sample = (t * 440.0).sin() * 0.5;
-            let value = (sample * 32_767.0) as i16;
-            file.write_all(&value.to_le_bytes()).unwrap();
-        }
+        let samples: Vec<i16> = (0..samples_len)
+            .map(|i| {
+                let t = i as f32 / sample_rate as f32;
+                let sample = (t * 440.0).sin() * 0.5;
+                (sample * 32_767.0) as i16
+            })
+            .collect();
+        super::waveform_window::tests::write_test_wave_to(&path, &samples, sample_rate, 1);
         path
     }
 
