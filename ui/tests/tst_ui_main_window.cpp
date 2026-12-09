@@ -1436,6 +1436,7 @@ void UiMainWindowTest::nowPlayingHoldsItsHeightOnEveryFrameOfACoverChange_data()
 // (the growth's last step reached the sidebar a frame late, and a panel
 // read in between was 1 px short of it).
 void UiMainWindowTest::nowPlayingHoldsItsHeightOnEveryFrameOfACoverChange() {
+    const KeepKirigamiDurations kirigamiDurations;
     QFETCH(bool, narrow);
     QFETCH(bool, dark);
     QFETCH(qreal, pointSize);
@@ -2675,6 +2676,7 @@ void UiMainWindowTest::selectedQueueRowsNumberIsReadableAsDrawn_data() {
 // made readable on the selection (on dark the map's amber is 4.18:1 on the
 // hovered selection), an unselected one the map's own.
 void UiMainWindowTest::selectedQueueRowsNumberIsReadableAsDrawn() {
+    const KeepKirigamiDurations kirigamiDurations;
     QFETCH(bool, dark);
     const auto restorePalette = useDarkPalette(dark);
     MainWindowFixture fixture(sized());
@@ -4085,9 +4087,13 @@ void UiMainWindowTest::libraryRowShowsItsCutTitleWholeInItsToolTip() {
     QTest::mouseMove(window, sceneRect(year).center().toPoint());
     QObject *tip = nullptr;
     QTRY_VERIFY((tip = rowReasonOf(album, QStringLiteral("libraryRowTitleToolTip"))) != nullptr);
-    QVERIFY(tip->property("delay").toInt() > 100);
-    QTest::qWait(100);
-    QVERIFY(!reasonOpen(tip));
+    // The style's delay, which a test's window has at a millisecond.
+    Kirigami::Platform::Units *units = kirigamiUnitsOf(window);
+    QVERIFY(units != nullptr);
+    const int testDelay = units->toolTipDelay();
+    units->setToolTipDelay(700);
+    QCOMPARE(tip->property("delay").toInt(), 700);
+    units->setToolTipDelay(testDelay);
     QTRY_VERIFY(reasonOpen(tip));
     QCOMPARE(tip->property("message").toString(), longAlbum);
     QCOMPARE(tip->property("text").toString(), longAlbum);
@@ -4104,8 +4110,7 @@ void UiMainWindowTest::libraryRowShowsItsCutTitleWholeInItsToolTip() {
     const QPoint onArtist = sceneRect(artist).center().toPoint();
     QTest::mouseMove(window, onArtist);
     QTRY_VERIFY(!reasonOpen(tip));
-    QTest::qWait(1000);
-    QVERIFY(!tip->property("visible").toBool());
+    QTRY_VERIFY(!tip->property("visible").toBool());
     QCOMPARE(rowReasonOf(artist, QStringLiteral("libraryRowTitleToolTip")), nullptr);
     QCOMPARE(rowReasonOf(artist, QStringLiteral("libraryRowReason")), nullptr);
 

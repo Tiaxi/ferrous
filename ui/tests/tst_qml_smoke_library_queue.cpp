@@ -1882,6 +1882,7 @@ int callIntFunction(QObject *object, const char *function) {
 // The queue's rows, the library's and their keys in the main window, each
 // group in a window of its own. Each check sets the rows it needs.
 void LibraryQueueSmokeTest::mainWindowQueueAnswersTheWheelTheKeysAndUndo() {
+    const KeepKirigamiDurations kirigamiDurations;
     MainWindowFixture main;
     QVERIFY2(main.window != nullptr, "Main.qml failed to show");
     runInTurn({[&] { checkWheelScrollsListsByTheWheelDelta(main.window); },

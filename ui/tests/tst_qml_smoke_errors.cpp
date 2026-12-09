@@ -204,6 +204,7 @@ void ErrorsSmokeTest::consecutiveErrorsAreBothVisible() {
 }
 
 void ErrorsSmokeTest::clearAllAsTheDialogFadesKeepsAnIssueThatArrives() {
+    const KeepKirigamiDurations kirigamiDurations;
     ErrorsWindow ui;
     QVERIFY2(ui.loaded(), "Main.qml failed to show");
     // The popups' fades, each to its end, on the test's time.

@@ -20,7 +20,6 @@
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
-#include <QQmlExpression>
 #include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -97,14 +96,6 @@ QQuickItem *itemAtIndex(QQuickItem *view, int index) {
     return row;
 }
 
-// The engine's Kirigami.Units, whose durations Plasma's animation speed
-// sets: 0 with animations off.
-Kirigami::Platform::Units *unitsOf(QQuickWindow *window) {
-    QQmlExpression expression(qmlContext(window), window, QStringLiteral("Kirigami.Units"));
-    const QVariant value = expression.evaluate();
-    return qobject_cast<Kirigami::Platform::Units *>(qvariant_cast<QObject *>(value));
-}
-
 // The main window of a test, and what the tests drive and read in it: the
 // bridge, the now-playing panel and its fade, and Kirigami's durations.
 struct Motion : MainWindowFixture {
@@ -114,7 +105,7 @@ struct Motion : MainWindowFixture {
             bridge = bridgeOf(window);
             panel = named(window, "nowPlayingPanel");
             handover = panel != nullptr ? qvariant_cast<QObject *>(panel->property("handoverAnimation")) : nullptr;
-            units = unitsOf(window);
+            units = kirigamiUnitsOf(window);
         }
     }
 
@@ -1151,6 +1142,11 @@ private slots:
     void albumArtDetailsRestAsTheViewerOpens();
     void windowedViewerGivesThePlotBackOnEveryClose_data();
     void windowedViewerGivesThePlotBackOnEveryClose();
+
+private:
+    // The durations whose motion these tests check, which Plasma's
+    // animation speed sets: 0 with animations off.
+    KeepKirigamiDurations m_kirigamiDurations;
 };
 
 void UiMotionTest::initTestCase() {
@@ -3915,7 +3911,7 @@ void UiMotionTest::treeToggleOpensChildrenThatArriveLater() {
     QQuickItem *view = named(window, "libraryView");
     QVERIFY(QTest::qWaitFor([&]() { return view->property("count").toInt() == 3; }));
     QObject *controller = qvariant_cast<QObject *>(named(window, "libraryPane")->property("controller"));
-    Kirigami::Platform::Units *units = unitsOf(window);
+    Kirigami::Platform::Units *units = kirigamiUnitsOf(window);
     QVERIFY(units != nullptr);
     QQuickItem *albumA = libraryRowWithKey(window, kAlbumAKey);
     QQuickItem *albumB = libraryRowWithKey(window, kAlbumBKey);
@@ -4017,7 +4013,7 @@ void UiMotionTest::animationsOffMakeEveryChangeInstant() {
     QQmlApplicationEngine engine;
     QQuickWindow *window = loadMainWindow(engine, libraryModel, windowSize());
     QVERIFY(window != nullptr);
-    Kirigami::Platform::Units *units = unitsOf(window);
+    Kirigami::Platform::Units *units = kirigamiUnitsOf(window);
     QVERIFY(units != nullptr);
     units->setShortDuration(0);
     units->setLongDuration(0);

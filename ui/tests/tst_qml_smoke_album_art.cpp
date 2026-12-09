@@ -4698,6 +4698,7 @@ void AlbumArtSmokeTest::viewerReopenedInTheOtherModeTakesTheKeys_data() {
 // itself. The whole screen's window is made as the viewer first opens
 // there, then kept.
 void AlbumArtSmokeTest::viewerReopenedInTheOtherModeTakesTheKeys() {
+    const KeepKirigamiDurations kirigamiDurations;
     QFETCH(bool, albumArt);
     QFETCH(FadePace, pace);
     const ViewerNames &names = albumArt ? kAlbumArtViewer : kVisualizationViewer;
