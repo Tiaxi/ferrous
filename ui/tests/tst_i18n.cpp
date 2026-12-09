@@ -33,6 +33,7 @@
 #include "../src/Localization.h"
 #include "../src/QmlTypes.h"
 #include "TestBridgeStart.h"
+#include "TestMainWindowLoads.h"
 #include "TestMessages.h"
 #include "TestPlatform.h"
 #include "TestSessionIsolation.h"
@@ -124,6 +125,7 @@ QQuickItem *findQuickItemByObjectName(QQuickItem *root, const QString &objectNam
 QQuickWindow *loadMainWindow(QQmlApplicationEngine &engine, LibraryTreeModel &libraryModel) {
     engine.rootContext()->setContextProperty(QStringLiteral("libraryModel"), &libraryModel);
     engine.rootContext()->setContextProperty(QStringLiteral("appVersion"), QStringLiteral("test"));
+    MainWindowLoads::count(__FILE__, __LINE__);
     engine.load(sourceUrl(QStringLiteral("qml/Main.qml")));
     if (engine.rootObjects().isEmpty()) {
         return nullptr;

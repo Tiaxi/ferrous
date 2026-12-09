@@ -648,6 +648,14 @@ if(BUILD_TESTING)
     add_test(NAME ferrous_playback_clock_tests COMMAND ferrous_playback_clock_tests)
     set_tests_properties(ferrous_playback_clock_tests PROPERTIES TIMEOUT 60)
 
+    # The budget of Main.qml loads each UI test keeps (#994), on its counter
+    # alone; tests/main-window-loads.txt gives the budgets, below.
+    qt_add_executable(ferrous_main_window_loads_tests tests/tst_main_window_loads.cpp)
+    target_link_libraries(ferrous_main_window_loads_tests PRIVATE Qt6::Core Qt6::Test)
+    ferrous_enable_strict_warnings(ferrous_main_window_loads_tests)
+    add_test(NAME ferrous_main_window_loads_tests COMMAND ferrous_main_window_loads_tests)
+    set_tests_properties(ferrous_main_window_loads_tests PROPERTIES TIMEOUT 60)
+
     qt_add_executable(ferrous_console_tee_tests
         tests/tst_console_tee.cpp
         src/ConsoleTee.cpp
@@ -1358,4 +1366,27 @@ if(BUILD_TESTING)
         "FONTCONFIG_PATH=unset:"
         "FERROUS_TEST_GSTREAMER_REGISTRY=set:${FERROUS_TEST_GSTREAMER_REGISTRY_DIR}/registry.bin"
     )
+    # Each test's budget of Main.qml loads, from tests/main-window-loads.txt:
+    # none for a test it doesn't name.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tests/main-window-loads.txt)
+    file(STRINGS tests/main-window-loads.txt ferrous_load_budgets REGEX "^[^#]")
+    foreach(budget_line IN LISTS ferrous_load_budgets)
+        if(NOT budget_line MATCHES "^([A-Za-z0-9_]+) ([0-9]+)$")
+            message(FATAL_ERROR "tests/main-window-loads.txt: \"${budget_line}\" is not \"<test> <loads>\".")
+        endif()
+        if(NOT CMAKE_MATCH_1 IN_LIST ferrous_tests)
+            message(FATAL_ERROR "tests/main-window-loads.txt names ${CMAKE_MATCH_1}, which is no test.")
+        endif()
+        set(ferrous_load_budget_${CMAKE_MATCH_1} ${CMAKE_MATCH_2})
+    endforeach()
+    foreach(test IN LISTS ferrous_tests)
+        set(budget 0)
+        if(DEFINED ferrous_load_budget_${test})
+            set(budget ${ferrous_load_budget_${test}})
+        endif()
+        set_property(TEST ${test} APPEND PROPERTY ENVIRONMENT_MODIFICATION
+            "FERROUS_TEST_NAME=set:${test}"
+            "FERROUS_TEST_MAIN_WINDOW_LOADS=set:${budget}"
+        )
+    endforeach()
 endif()

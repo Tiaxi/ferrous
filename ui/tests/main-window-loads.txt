@@ -1,0 +1,49 @@
+# The Main.qml loads each UI test process may make, as `<CTest test> <loads>`
+# (#994; tests/TestMainWindowLoads.h). A test not named here may make none.
+# A load builds the whole window and costs about half a second, so the
+# budget keeps a fixture made for every row or check from creeping in.
+# Each number is the test's loads when it was set, plus a tenth and 2. The
+# shards of a test share one number, that of its busiest shard, as rows
+# move between shards when tests are added. Lower a number when you remove
+# loads; raise one only with the reason in the commit.
+ferrous_accessibility_tests 13
+ferrous_i18n_tests 4
+ferrous_menu_window_tests 5
+ferrous_qml_module_tests 3
+ferrous_qml_smoke_album_art_shard_1_of_3 14
+ferrous_qml_smoke_album_art_shard_2_of_3 14
+ferrous_qml_smoke_album_art_shard_3_of_3 14
+ferrous_qml_smoke_errors 25
+ferrous_qml_smoke_keyboard_shortcuts 11
+ferrous_qml_smoke_library_queue 6
+ferrous_qml_smoke_plain_text 9
+ferrous_qml_smoke_scrobble 3
+ferrous_qml_smoke_spectrogram 3
+ferrous_qml_smoke_split_grab_150 3
+ferrous_qml_smoke_tag_editor_shard_1_of_2 27
+ferrous_qml_smoke_tag_editor_shard_2_of_2 27
+ferrous_qml_smoke_transport_input_shard_1_of_5 26
+ferrous_qml_smoke_transport_input_shard_2_of_5 26
+ferrous_qml_smoke_transport_input_shard_3_of_5 26
+ferrous_qml_smoke_transport_input_shard_4_of_5 26
+ferrous_qml_smoke_transport_input_shard_5_of_5 26
+ferrous_qml_smoke_waveform_shard_1_of_2 14
+ferrous_qml_smoke_waveform_shard_2_of_2 14
+ferrous_qml_smoke_window 18
+ferrous_ui_dialogs_tests_shard_1_of_6 26
+ferrous_ui_dialogs_tests_shard_2_of_6 26
+ferrous_ui_dialogs_tests_shard_3_of_6 26
+ferrous_ui_dialogs_tests_shard_4_of_6 26
+ferrous_ui_dialogs_tests_shard_5_of_6 26
+ferrous_ui_dialogs_tests_shard_6_of_6 26
+ferrous_ui_main_window_tests_shard_1_of_5 16
+ferrous_ui_main_window_tests_shard_2_of_5 16
+ferrous_ui_main_window_tests_shard_3_of_5 16
+ferrous_ui_main_window_tests_shard_4_of_5 16
+ferrous_ui_main_window_tests_shard_5_of_5 16
+ferrous_ui_menus_tests 20
+ferrous_ui_motion_tests_shard_1_of_5 27
+ferrous_ui_motion_tests_shard_2_of_5 27
+ferrous_ui_motion_tests_shard_3_of_5 27
+ferrous_ui_motion_tests_shard_4_of_5 27
+ferrous_ui_motion_tests_shard_5_of_5 27
