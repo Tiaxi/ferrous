@@ -3537,7 +3537,7 @@ void UiMainWindowTest::unreadableTracksAreMarkedFromTheIssueHistory() {
     QVERIFY(QQmlProperty(queueRow, QStringLiteral("Accessible.name"), qmlContext(queueRow))
                 .read().toString().endsWith(QStringLiteral(", The file cannot be read.")));
     // Selected, the unreadable titles step up with the rows' other secondary
-    // text, over their figures (selectedRowTextsNeverReadUnderTheirFigures).
+    // text, over their figures.
     QObject *queueController = window->findChild<QObject *>(QStringLiteral("queueController"));
     QVERIFY(queueController != nullptr);
     QVERIFY(QMetaObject::invokeMethod(queueController, "setSingleSelection", Q_ARG(QVariant, 1)));
