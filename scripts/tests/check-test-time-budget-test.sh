@@ -92,4 +92,9 @@ if GITHUB_ACTIONS=true bash "${CHECK}" budget.txt shard1.xml shard2.xml >out.log
 fi
 grep -q '^::error title=Test time budget::DialogsTest::sweeps: ' out.log || fail "no annotation: $(cat out.log)"
 
+# With --warn, it warns and passes.
+GITHUB_ACTIONS=true bash "${CHECK}" --warn budget.txt shard1.xml shard2.xml >out.log 2>&1 \
+    || fail "--warn failed: $(cat out.log)"
+grep -q '^::warning title=Test time budget::DialogsTest::sweeps: ' out.log || fail "no warning: $(cat out.log)"
+
 echo PASS

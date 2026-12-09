@@ -7,22 +7,28 @@
 # every process that ran them, its function seconds. A function the budget
 # file names is exempt.
 #
-#   check-test-time-budget.sh <budget> <report>...
+#   check-test-time-budget.sh [--warn] <budget> <report>...
 #
 # The budget file has the lines
 #   row <seconds>
 #   function <seconds>
 #   allow <Class>::<function> <reason>
-# and comments that start with #. Prints the longest functions; with
-# GITHUB_ACTIONS set, each function over the budget is also an error
-# annotation.
+# and comments that start with #. Prints the longest functions, and fails
+# for a function over the budget; with --warn, it only warns. With
+# GITHUB_ACTIONS set, each function over the budget is also an error (or a
+# warning) annotation.
 
 set -euo pipefail
 # Numbers with a decimal point, and file names sorted alike, in any locale.
 export LC_ALL=C
 
+warn_only=""
+if [[ "${1:-}" == --warn ]]; then
+    warn_only=1
+    shift
+fi
 if [[ $# -lt 1 ]]; then
-    echo "usage: $(basename "$0") <budget> <report>..." >&2
+    echo "usage: $(basename "$0") [--warn] <budget> <report>..." >&2
     exit 2
 fi
 budget="$1"
@@ -78,7 +84,7 @@ if [[ -z "${cases}" ]]; then
     exit 1
 fi
 
-awk -v budget="${budget}" -v annotate="${GITHUB_ACTIONS:-}" '
+awk -v budget="${budget}" -v annotate="${GITHUB_ACTIONS:-}" -v warn_only="${warn_only}" '
     BEGIN {
         row_limit = function_limit = -1
         while ((getline line < budget) > 0) {
@@ -124,11 +130,11 @@ awk -v budget="${budget}" -v annotate="${GITHUB_ACTIONS:-}" '
             if (over == "") continue
             failed++
             message = f ": " over ". Make it faster, or add it to the budget with the reason it needs the time."
-            if (annotate != "") printf "::error title=Test time budget::%s\n", message
+            if (annotate != "") printf "::%s title=Test time budget::%s\n", (warn_only ? "warning" : "error"), message
             else print message > "/dev/stderr"
         }
         for (f in allowed) if (!(f in used) && !(f in total)) unused = unused " " f
         if (unused != "") print "Not run in these reports, though the budget allows them:" unused
-        exit failed ? 1 : 0
+        exit failed && !warn_only ? 1 : 0
     }
 ' <<<"${cases}"

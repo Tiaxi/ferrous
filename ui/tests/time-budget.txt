@@ -1,9 +1,10 @@
 # The time each UI test function may take in CI's Debug UI jobs, which
 # scripts/check-test-time-budget.sh checks after both parts have run (#994):
 # a row (one data tag) up to `row` seconds, and the function, all its rows
-# together, up to `function` seconds. The limits are about 1.5 times the
-# longest of the others in CI, so that a slower runner does not fail them. A
-# function that needs longer is named below with the reason, as
+# together, up to `function` seconds. CI warns for a function over them, as
+# a function's time varies up to twofold between runners. The limits are
+# about 1.5 times the longest of the others on a fast runner. A function
+# that needs longer is named below with the reason, as
 # `allow <Class>::<function> <reason>`; lower its time and take it out.
 row 10
 function 30

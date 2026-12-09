@@ -508,9 +508,12 @@ jobs:
           path: ui-test-times.txt
           key: v0-ui-test-times-${{ github.run_id }}-${{ github.run_attempt }}
 
+      # As warnings: the same function took up to twice as long from one run
+      # to the next on GitHub's runners, so a limit that no test reaches on a
+      # fast runner fails on a slow one.
       - name: Check the test time budget
         if: ${{ hashFiles('ui-test-reports/*/qtest/*.xml') != '' }}
-        run: ./scripts/check-test-time-budget.sh ui/tests/time-budget.txt ui-test-reports/*/qtest/*.xml
+        run: ./scripts/check-test-time-budget.sh --warn ui/tests/time-budget.txt ui-test-reports/*/qtest/*.xml
 
   # The release's build type, RelWithDebInfo without the profiling
   # instrumentation, so that its compiler and CMake warnings fail the run as
