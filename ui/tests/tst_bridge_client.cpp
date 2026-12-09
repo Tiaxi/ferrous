@@ -3580,6 +3580,11 @@ void BridgeClientTest::gstreamerKeepsItsRegistryOutOfTheTestsDirectories() {
     QVERIFY(!registry.isEmpty());
     QVERIFY(!cache.isEmpty());
     QVERIFY(!registry.startsWith(QDir(cache).absolutePath() + QLatin1Char('/')));
+    // Run by CTest, in the build's one registry for its tests.
+    const QString shared = qEnvironmentVariable("FERROUS_TEST_GSTREAMER_REGISTRY");
+    if (!shared.isEmpty()) {
+        QCOMPARE(registry, shared);
+    }
     {
         BridgeClient client;
         // As long as a rebuild may take a loaded machine.
@@ -11083,7 +11088,8 @@ void BridgeClientTest::quittingSendsNothingToTheStoppedBackend() {
     QVERIFY(client->m_ffiBridge != nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(client->connected(), 10000);
     // Playback confirms its stop only once it has started, which waits for
-    // the GStreamer registry: the first bridge of a test process rebuilds it.
+    // the GStreamer registry: the first bridge of a test process rebuilds it,
+    // where it has none of the build's tests to read.
     // As long as a rebuild may take a loaded machine.
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(qEnvironmentVariable("GST_REGISTRY")), 60000);
     const QString logPath = client->diagnosticsLogPath();

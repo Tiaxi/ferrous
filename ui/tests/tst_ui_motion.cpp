@@ -7196,6 +7196,10 @@ void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking() {
     QObject *autoHide = window->findChild<QObject *>(QStringLiteral("spectrogramFullscreenControlsAutoHide"));
     QQuickItem *spectrogram = named(window, "mainSpectrogramSurface");
     QVERIFY(viewer && autoHide && spectrogram);
+    // The controls stay up until the test hides them, on its own time: on
+    // real time, they hid after their 5 s of it, however far the test was
+    // by then (CI, #994).
+    autoHide->setProperty("hideDelay", 600000);
     bridge->setProperty("viewerFullscreenMode", wholeScreen ? 1 : 0);
     bridge->setProperty("spectrogramViewMode", 1);
     bridge->setProperty("channelButtonsVisibility", 1);
@@ -7277,8 +7281,6 @@ void UiMotionTest::viewerLaneHeadsKeepMuteAndSoloOnTheirBacking() {
     QVERIFY2(apart(QStringLiteral("shown")).isEmpty(), qPrintable(apart(QStringLiteral("shown"))));
 
     if (openingDone) {
-        // The controls kept up meanwhile, however long it takes.
-        autoHide->setProperty("hideDelay", 600000);
         // Qt stops the animation driver once only timers run.
         QTRY_VERIFY(!animationsDriven());
     }
@@ -8649,8 +8651,8 @@ void UiMotionTest::windowedViewersFadeAsOnePicture() {
         QVERIFY(preload != nullptr);
         QTRY_COMPARE(preload->property("status").toInt(), 1);
     }
-    // The fades a new track and the mode start are over.
-    QTest::qWait(700);
+    // The fades a new track and the mode start are over: no animation runs.
+    QTRY_VERIFY(!animationsDriven());
 
     const auto picture = [&]() {
         // What the first frame settles, such as a kept frame's grab, is in
@@ -8728,8 +8730,8 @@ void UiMotionTest::windowedViewersFadeAsOnePicture() {
             QTRY_VERIFY(!popup->property("visible").toBool());
         }
         QVERIFY2(!layered(), "a layer at rest");
-        // The chrome's reveals are over.
-        QTest::qWait(200);
+        // The chrome's reveals are over: no animation runs.
+        QTRY_VERIFY(!animationsDriven());
         const QImage to = picture();
         const std::array<std::tuple<QRect, double Step::*, const char *>, 2> parts{
             {{whole, &Step::wholeLuma, "the window"}, {plot, &Step::plotLuma, "the plot"}}};

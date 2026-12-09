@@ -31,6 +31,9 @@ BuildRequires:  breeze-icon-theme
 # Noto Sans, Plasma's font: the UI tests that pin the main window's heights
 # at 10 and 24 pt measure its lines.
 BuildRequires:  google-noto-sans-vf-fonts
+# fc-match, with which a test checks that the tests' font configuration
+# resolves the app's fonts as the system's does.
+BuildRequires:  fontconfig
 # KDE's key capture control for Configure Keyboard Shortcuts, which the UI
 # tests load with the main window.
 BuildRequires:  kf6-kdeclarative
