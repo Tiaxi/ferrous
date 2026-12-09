@@ -649,26 +649,32 @@ void SearchPaletteTest::sectionsFollowTheirBestMatch() {
     }
     QCOMPARE(order, (QStringList{QStringLiteral("album"), QStringLiteral("track"), QStringLiteral("artist")}));
 
-    // Tracks that match better than an album lead, but show their first
-    // five and their link, so that the album shows under them without
-    // scrolling (#1041). The keys move through the link to the album.
+    // Tracks that match better than the albums and the artist lead, but
+    // show their first five and their link, as the albums do before the
+    // artist, so that every section shows without scrolling (#1041). The
+    // keys move through the links.
     QVector<Row> harbor;
     for (int i = 0; i < 20; ++i) {
         Row track = result(QStringLiteral("track"), QStringLiteral("Harbor Lights %1").arg(i, 2, 10, QLatin1Char('0')), 1.0f);
         track.trackPath = QStringLiteral("/fixture/harbor%1.flac").arg(i, 2, 10, QLatin1Char('0'));
         harbor << track;
     }
-    harbor << result(QStringLiteral("album"), QStringLiteral("Harbor Lights (Deluxe Edition)"), 2.0f);
-    harness.search(QStringLiteral("harbor lights"), harbor, {0, 1, 20});
+    for (int i = 0; i < 8; ++i) {
+        harbor << result(QStringLiteral("album"), QStringLiteral("Harbor Lights Vol. %1").arg(i + 1), 2.0f);
+    }
+    harbor << result(QStringLiteral("artist"), QStringLiteral("The Harbor Lights"), 3.0f);
+    harness.search(QStringLiteral("harbor lights"), harbor, {1, 8, 26});
     const int albumRow = harness.model.indexOfResult(QStringLiteral("album"), 0);
+    const int artistRow = harness.model.indexOfResult(QStringLiteral("artist"), 0);
     QCOMPARE(albumRow, 8);
-    QCOMPARE(harness.model.rowDataAt(6).value(QStringLiteral("kind")).toString(), QStringLiteral("more"));
+    QCOMPARE(artistRow, 15);
     QQuickItem *link = visibleChildNamed(harness.row(6), QStringLiteral("globalSearchMoreLink"));
     QVERIFY(link != nullptr);
-    QCOMPARE(link->property("text").toString(), QStringLiteral("Show all 20 tracks"));
-    QQuickItem *album = harness.row(albumRow);
-    QVERIFY(album != nullptr);
-    QTRY_VERIFY(sceneRect(album).bottom() <= sceneRect(harness.view()).bottom());
+    QCOMPARE(link->property("text").toString(), QStringLiteral("Show all 26 tracks"));
+    QCOMPARE(harness.model.rowDataAt(13).value(QStringLiteral("kind")).toString(), QStringLiteral("more"));
+    QQuickItem *artist = harness.row(artistRow);
+    QVERIFY(artist != nullptr);
+    QTRY_VERIFY(sceneRect(artist).bottom() <= sceneRect(harness.view()).bottom());
     QCOMPARE(harness.view()->property("contentY").toReal(), harness.view()->property("originY").toReal());
     QCOMPARE(harness.selection(), 1);
     for (int i = 0; i < 5; ++i) QTest::keyClick(harness.window, Qt::Key_Down);
@@ -680,16 +686,35 @@ void SearchPaletteTest::sectionsFollowTheirBestMatch() {
     QTest::keyClick(harness.window, Qt::Key_PageUp);
     QCOMPARE(harness.selection(), 1);
     QTest::keyClick(harness.window, Qt::Key_PageDown);
-    QCOMPARE(harness.selection(), albumRow);
-    // Its link shows the other 15 the search has, with nothing to fetch,
-    // and selects the first of them.
+    QCOMPARE(harness.selection(), artistRow);
+    // The tracks' link fetches the six the search has yet to show. Until
+    // they arrive, the albums' link does nothing.
     QMetaObject::invokeMethod(harness.controller, "selectDisplayIndex", Q_ARG(QVariant, 6));
     QTest::keyClick(harness.window, Qt::Key_Return);
-    QVERIFY(harness.strings("expanded").isEmpty());
+    QCOMPARE(harness.strings("expanded"), QStringList{QStringLiteral("track")});
+    harness.bridge->setProperty("globalSearchBusy", true);
+    QMetaObject::invokeMethod(harness.controller, "selectDisplayIndex", Q_ARG(QVariant, 13));
+    QTest::keyClick(harness.window, Qt::Key_Return);
+    QCOMPARE(harness.model.indexOfResult(QStringLiteral("album"), 5), -1);
+    for (int i = 20; i < 26; ++i) {
+        Row track = harbor.first();
+        track.label = QStringLiteral("Harbor Lights %1").arg(i);
+        track.score = 1.5f;
+        harbor << track;
+    }
+    harness.model.presentSearchRows(harbor, {1, 8, 26}, true);
+    harness.bridge->setProperty("globalSearchBusy", false);
     QCOMPARE(harness.selection(), harness.model.indexOfResult(QStringLiteral("track"), 5));
-    QCOMPARE(harness.model.indexOfResult(QStringLiteral("album"), 0), 22);
+    QCOMPARE(harness.model.indexOfResult(QStringLiteral("track"), 25), 26);
+    // The albums' link shows the three the search has, with nothing to
+    // fetch, and selects the first of them.
+    QCOMPARE(harness.model.rowDataAt(33).value(QStringLiteral("kind")).toString(), QStringLiteral("more"));
+    QMetaObject::invokeMethod(harness.controller, "selectDisplayIndex", Q_ARG(QVariant, 33));
+    QTest::keyClick(harness.window, Qt::Key_Return);
+    QCOMPARE(harness.strings("expanded"), QStringList{QStringLiteral("track")});
+    QCOMPARE(harness.selection(), harness.model.indexOfResult(QStringLiteral("album"), 5));
     // Alone, the 20 tracks all show.
-    harbor.removeLast();
+    harbor.resize(20);
     harness.search(QStringLiteral("harbor light"), harbor, {0, 0, 20});
     QCOMPARE(harness.model.rowCount(), 21);
     QCOMPARE(harness.selection(), 1);

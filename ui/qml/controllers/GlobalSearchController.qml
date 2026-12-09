@@ -315,7 +315,7 @@ QtObject {
     // search has, as a section with another after it shows its first few
     // (#1041), and the rest when the bridge has fetched them.
     function expandRow(row) {
-        if (!row || row.kind !== "more" || !root.globalSearchModelApi) {
+        if (!row || row.kind !== "more" || !root.globalSearchModelApi || root.uiBridge.globalSearchBusy) {
             return
         }
         const rowType = row.rowType || ""
