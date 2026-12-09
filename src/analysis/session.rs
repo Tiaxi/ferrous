@@ -8741,77 +8741,92 @@ mod tests {
         columns
     }
 
-    #[test]
-    fn a_capped_session_sends_the_bins_up_to_its_rate_familys_cap() {
-        // (rate, bins of a 512-point spectrum with the cap): a bin is
-        // rate / 512 Hz, so 96 kHz stops at bin 128 (24 kHz) and 192 kHz
-        // at bin 64; 44.1 kHz is below its cap and keeps all 257.
-        for (rate, capped_bins) in [(96_000, 129), (192_000, 65), (44_100, 257)] {
-            let path = write_surround_fixture(1, rate, 6);
-            for view_mode in [
-                SpectrogramViewMode::PerChannel,
-                SpectrogramViewMode::Downmix,
-            ] {
-                let channels = if view_mode == SpectrogramViewMode::PerChannel {
-                    6
-                } else {
-                    1
-                };
-                let run = |frequency_cap: bool| {
-                    let mut command = session_on(&path, 1, 1);
-                    if let SpectrogramWorkerCommand::NewTrack {
-                        frequency_cap: cap,
-                        view_mode: mode,
-                        channel_count,
-                        ..
-                    } = &mut command
-                    {
-                        *cap = frequency_cap;
-                        *mode = view_mode;
-                        *channel_count = channels;
-                    }
-                    let worker = QueuedWorker::start(vec![command]);
-                    let chunks = worker.chunks_until(|chunk| chunk.complete);
-                    worker.finish();
-                    chunks
-                };
-                let full = columns_of_shape(&run(false), 257, 512, channels);
-                let capped = columns_of_shape(&run(true), capped_bins, 512, channels);
-                assert!(!full.is_empty());
-                assert_eq!(
-                    full.keys().collect::<Vec<_>>(),
-                    capped.keys().collect::<Vec<_>>(),
-                    "{rate} Hz {view_mode:?}"
-                );
-                // The same spectra, each channel's cut at the cap.
-                for (column, bytes) in &full {
-                    let expected: Vec<u8> = bytes
-                        .chunks_exact(257)
-                        .flat_map(|channel| channel[..capped_bins].iter().copied())
-                        .collect();
-                    assert_eq!(
-                        capped[column], expected,
-                        "{rate} Hz {view_mode:?} column {column}"
-                    );
+    /// A capped session of a `rate` file sends `capped_bins` bins of a
+    /// 512-point spectrum, which are rate / 512 Hz each.
+    fn assert_capped_session_sends_bins_up_to_the_cap(rate: u32, capped_bins: usize) {
+        let path = write_surround_fixture(1, rate, 6);
+        for view_mode in [
+            SpectrogramViewMode::PerChannel,
+            SpectrogramViewMode::Downmix,
+        ] {
+            let channels = if view_mode == SpectrogramViewMode::PerChannel {
+                6
+            } else {
+                1
+            };
+            let run = |frequency_cap: bool| {
+                let mut command = session_on(&path, 1, 1);
+                if let SpectrogramWorkerCommand::NewTrack {
+                    frequency_cap: cap,
+                    view_mode: mode,
+                    channel_count,
+                    ..
+                } = &mut command
+                {
+                    *cap = frequency_cap;
+                    *mode = view_mode;
+                    *channel_count = channels;
                 }
-            }
-
-            // A centered gapless successor's staged columns are cut too.
-            let (tx, rx) = unbounded();
-            centered_staging_decode(
-                &path,
-                512,
-                true,
-                1.0,
-                SpectrogramViewMode::PerChannel,
-                &AtomicBool::new(false),
-                &tx,
+                let worker = QueuedWorker::start(vec![command]);
+                let chunks = worker.chunks_until(|chunk| chunk.complete);
+                worker.finish();
+                chunks
+            };
+            let full = columns_of_shape(&run(false), 257, 512, channels);
+            let capped = columns_of_shape(&run(true), capped_bins, 512, channels);
+            assert!(!full.is_empty());
+            assert_eq!(
+                full.keys().collect::<Vec<_>>(),
+                capped.keys().collect::<Vec<_>>(),
+                "{rate} Hz {view_mode:?}"
             );
-            drop(tx);
-            let staged: Vec<_> = rx.try_iter().collect();
-            assert!(!columns_of_shape(&staged, capped_bins, 512, 6).is_empty());
-            std::fs::remove_file(path).expect("remove fixture");
+            // The same spectra, each channel's cut at the cap.
+            for (column, bytes) in &full {
+                let expected: Vec<u8> = bytes
+                    .chunks_exact(257)
+                    .flat_map(|channel| channel[..capped_bins].iter().copied())
+                    .collect();
+                assert_eq!(
+                    capped[column], expected,
+                    "{rate} Hz {view_mode:?} column {column}"
+                );
+            }
         }
+
+        // A centered gapless successor's staged columns are cut too.
+        let (tx, rx) = unbounded();
+        centered_staging_decode(
+            &path,
+            512,
+            true,
+            1.0,
+            SpectrogramViewMode::PerChannel,
+            &AtomicBool::new(false),
+            &tx,
+        );
+        drop(tx);
+        let staged: Vec<_> = rx.try_iter().collect();
+        assert!(!columns_of_shape(&staged, capped_bins, 512, 6).is_empty());
+        std::fs::remove_file(path).expect("remove fixture");
+    }
+
+    /// 96 kHz stops at bin 128 (24 kHz). One test a rate family, so that
+    /// they run in parallel.
+    #[test]
+    fn a_capped_96_khz_session_sends_the_bins_up_to_its_rate_familys_cap() {
+        assert_capped_session_sends_bins_up_to_the_cap(96_000, 129);
+    }
+
+    /// 192 kHz stops at bin 64.
+    #[test]
+    fn a_capped_192_khz_session_sends_the_bins_up_to_its_rate_familys_cap() {
+        assert_capped_session_sends_bins_up_to_the_cap(192_000, 65);
+    }
+
+    /// 44.1 kHz is below its cap and keeps all 257 bins.
+    #[test]
+    fn a_capped_44_1_khz_session_keeps_every_bin_below_its_rate_familys_cap() {
+        assert_capped_session_sends_bins_up_to_the_cap(44_100, 257);
     }
 
     #[cfg(feature = "gst")]

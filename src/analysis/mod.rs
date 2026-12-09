@@ -4233,28 +4233,40 @@ mod tests {
     /// of its sessions' windows, in the pane and in the wider full-screen
     /// view: each time it moves the view, the columns it uncovers on the
     /// left come first, so that the view fills while the drag goes on, from
-    /// its columns' side (#830).
+    /// its columns' side (#830). From 300 s to before 300 s less two
+    /// full-screen views, 2.5 s a move: past where each session starts, 2 s
+    /// left of its view. One test a width, so that they run in parallel.
     #[test]
-    fn a_pan_back_decodes_the_columns_it_uncovers_first() {
-        // From 300 s to before 300 s less two full-screen views, 2.5 s a
-        // move: past where each session starts, 2 s left of its view.
+    fn a_pan_back_in_the_pane_decodes_the_columns_it_uncovers_first() {
         pan_decodes_the_columns_it_uncovers_first(1_165, 300.0, -2.5, 24);
+    }
+
+    /// [`a_pan_back_in_the_pane_decodes_the_columns_it_uncovers_first`] in
+    /// the full-screen view.
+    #[test]
+    fn a_pan_back_in_full_screen_decodes_the_columns_it_uncovers_first() {
         pan_decodes_the_columns_it_uncovers_first(3_440, 300.0, -2.5, 64);
     }
 
-    /// The mirror of [`a_pan_back_decodes_the_columns_it_uncovers_first`]:
-    /// a drag on, later in time, uncovers the right of the view, and those
+    /// The mirror of
+    /// [`a_pan_back_in_the_pane_decodes_the_columns_it_uncovers_first`]: a
+    /// drag on, later in time, uncovers the right of the view, and those
     /// columns come first, not after the left and the middle that the UI's
-    /// ring shows still.
+    /// ring shows still. From 100 s, 2.5 s a move: past where each session's
+    /// window ends, and past where the first session decodes to before it
+    /// parks (twice the view and 10 s past the furthest view it takes,
+    /// which is in its window), even if it takes no move until the drag is
+    /// over, as a busy analysis thread may: the drag then still uncovers
+    /// columns that only a newer session sends (#873).
     #[test]
-    fn a_pan_on_decodes_the_columns_it_uncovers_first() {
-        // From 100 s, 2.5 s a move: past where each session's window ends,
-        // and past where the first session decodes to before it parks
-        // (twice the view and 10 s past the furthest view it takes, which
-        // is in its window), even if it takes no move until the drag is
-        // over, as a busy analysis thread may: the drag then still uncovers
-        // columns that only a newer session sends (#873).
+    fn a_pan_on_in_the_pane_decodes_the_columns_it_uncovers_first() {
         pan_decodes_the_columns_it_uncovers_first(1_165, 100.0, 2.5, 48);
+    }
+
+    /// [`a_pan_on_in_the_pane_decodes_the_columns_it_uncovers_first`] in
+    /// the full-screen view.
+    #[test]
+    fn a_pan_on_in_full_screen_decodes_the_columns_it_uncovers_first() {
         pan_decodes_the_columns_it_uncovers_first(3_440, 100.0, 2.5, 108);
     }
 
