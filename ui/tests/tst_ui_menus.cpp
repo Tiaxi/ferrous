@@ -2640,6 +2640,9 @@ void UiMenusTest::checkHeadingsAreSkippedByThePointerAndTheKeyboard(QQuickWindow
     QTRY_VERIFY(menu->property("opened").toBool());
     QQuickWindow *menuWindow = heading->window();
     QVERIFY(menuWindow != nullptr);
+    // Opened without the style's fade, the menu is opened before it lays
+    // out its rows: the heading, under Shuffle, is then still at the top.
+    QTRY_VERIFY(heading->y() > shuffle->y());
 
     // The pointer: no highlight, and a click neither picks nor closes.
     const QPoint headingAt = heading->mapToScene(QPointF(heading->width() / 2, heading->height() / 2)).toPoint();

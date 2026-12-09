@@ -3728,6 +3728,7 @@ void WaveformSmokeTest::modeSwitchKeepsTheSpectrogramUntilTheWaveformHasItsPictu
 // stays whole, and the waveform at 0 over it, until the waveform reports
 // its first frame of the track (pictureReady); then the cross-fade runs.
 void WaveformSmokeTest::modeSwitchKeepsTheSpectrogramUntilTheWaveformHasItsPicture() {
+    const KeepKirigamiDurations kirigamiDurations;
     QFETCH(int, viewMode);
     QFETCH(bool, decodes);
     QFETCH(int, channels);
@@ -4022,6 +4023,7 @@ void WaveformSmokeTest::modeSwitchSettlesOnAnOverviewThatEndsEmpty_data() {
 // an overview whole and empty: the switch then settles on the waveform,
 // empty, with nothing said over it.
 void WaveformSmokeTest::modeSwitchSettlesOnAnOverviewThatEndsEmpty() {
+    const KeepKirigamiDurations kirigamiDurations;
     QFETCH(int, viewMode);
     QFETCH(int, displayMode);
     QFETCH(bool, animated);
@@ -4098,8 +4100,9 @@ void WaveformSmokeTest::modeSwitchSettlesOnAnOverviewThatEndsEmpty() {
     QTRY_VERIFY(!surface->property("modeSwitching").toBool());
     QCOMPARE(waveformSurface->opacity(), 1.0);
     QTRY_VERIFY(spectrogramSurface->property("standby").toBool());
-    // Well past the moment "Analysing…" waits before it shows (PlotLayer).
-    QTest::qWait(500);
+    // Well past the moment "Analysing…" waits before it shows (PlotLayer),
+    // on a timer of the test's clock.
+    QVERIFY(animations.step(500));
     QVERIFY(!analysing->isVisible());
 }
 
@@ -4124,6 +4127,7 @@ void WaveformSmokeTest::hiddenWaveformFetchesTheDetailItsFirstSwitchNeeds_data()
 // its picture at the click, as later ones, without decoding again. A track
 // change while hidden fetches the new track's.
 void WaveformSmokeTest::hiddenWaveformFetchesTheDetailItsFirstSwitchNeeds() {
+    const KeepKirigamiDurations kirigamiDurations;
     QFETCH(int, viewMode);
     QFETCH(int, channels);
     QFETCH(bool, fetches);
@@ -4798,8 +4802,12 @@ void WaveformSmokeTest::gstreamerStoppedTrackPlaysAgainWithItsOverview() {
     QVERIFY(!awaiting());
     QVERIFY(bridge.waveformComplete());
     QCOMPARE(bridge.waveformPeaksPacked(), overview);
-    // Well past the moment "Analysing…" waits before it shows (PlotLayer).
-    QTest::qWait(1000);
+    // Well past the moment "Analysing…" waits before it shows (PlotLayer),
+    // on a timer of the test's clock.
+    {
+        SteppedAnimationDriver animations;
+        QVERIFY(animations.step(1000));
+    }
     QVERIFY(!analysing->isVisible());
     QVERIFY(!awaiting());
 }

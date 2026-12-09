@@ -4726,6 +4726,7 @@ void UiDialogsTest::checkRecentIssuesRowsSplitTheMessageAndOfferOneAction(QQuick
 }
 
 void UiDialogsTest::recentIssuesActionsShowTheFileOrOpenTheSettings() {
+    const KeepKirigamiDurations kirigamiDurations;
     DialogsWindow main;
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");

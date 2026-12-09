@@ -3280,6 +3280,10 @@ void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard_data() {
 // after the pointer rests as before, nor Space, which plays and pauses.
 void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard() {
     QFETCH(int, fullscreenMode);
+    // With no durations, the whole-screen viewer's controls loop between
+    // hiding and the focus given back to the clicked button holding them
+    // (#1055).
+    const KeepKirigamiDurations kirigamiDurations;
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
     QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
@@ -3973,6 +3977,7 @@ void TransportInputSmokeTest::movedViewSaysSoInTheCorner_data() {
 // The plate grows to the left; Reset and the switch keep their places.
 // Never while autoscroll runs, whose cursor alone says so (#655).
 void TransportInputSmokeTest::movedViewSaysSoInTheCorner() {
+    const KeepKirigamiDurations kirigamiDurations;
     QFETCH(int, mode);
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
@@ -4303,6 +4308,7 @@ void TransportInputSmokeTest::notFollowingLeavesOneWay_data() {
 // in: it stood whole over the view that follows for a frame, Qt showing
 // an animation's first step only in the frame after it started.
 void TransportInputSmokeTest::notFollowingLeavesOneWay() {
+    const KeepKirigamiDurations kirigamiDurations;
     QFETCH(int, mode);
     QFETCH(bool, cornerWanted);
     QFETCH(bool, zoomed);
@@ -4485,6 +4491,7 @@ void TransportInputSmokeTest::notFollowingGoingWithTheRowLeavesAsItComesBack_dat
 // come back onto the pane before the row is gone, while the row comes
 // back. It never shows again on the view that follows.
 void TransportInputSmokeTest::notFollowingGoingWithTheRowLeavesAsItComesBack() {
+    const KeepKirigamiDurations kirigamiDurations;
     QFETCH(int, mode);
     QFETCH(bool, zoomed);
     LibraryTreeModel libraryModel;
@@ -4786,6 +4793,7 @@ void TransportInputSmokeTest::notFollowingLeavesWithTheSeekBarsCut_data() {
 // stays whole over each such frame: it faded over the moved view. A click
 // on the seek bar while the view follows shows no row, in no frame.
 void TransportInputSmokeTest::notFollowingLeavesWithTheSeekBarsCut() {
+    const KeepKirigamiDurations kirigamiDurations;
     QFETCH(int, mode);
     PlaybackClock clock;
     LibraryTreeModel libraryModel;
@@ -5442,6 +5450,7 @@ void TransportInputSmokeTest::cornerHoldsWhileAutoscrollRuns_data() {
 // (H16). "Not following" stays absent while it runs (#655): the row shows
 // what it showed with the pointer on the pane, and nothing more.
 void TransportInputSmokeTest::cornerHoldsWhileAutoscrollRuns() {
+    const KeepKirigamiDurations kirigamiDurations;
     QFETCH(int, mode);
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
@@ -5922,6 +5931,7 @@ void TransportInputSmokeTest::followPlayheadBringsTheShownPlotBack() {
 // Zoom, or while the track's length is unknown; and the seek bar's value
 // and what assistive technology reads of it stay as they were.
 void TransportInputSmokeTest::seekBarMarksTheZoomedViewOfTheShownPlot() {
+    const KeepKirigamiDurations kirigamiDurations;
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
     QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);

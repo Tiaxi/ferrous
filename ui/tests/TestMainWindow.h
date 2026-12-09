@@ -2,11 +2,13 @@
 
 #pragma once
 
+#include <Kirigami/Platform/Units>
 #include <QCoreApplication>
 #include <QFont>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlExpression>
 #include <QQuickWindow>
 #include <QString>
 #include <QUrl>
@@ -55,6 +57,57 @@ struct MainWindowOptions {
     QVariant appComponents;
 };
 
+// While one lives, the main windows loadMainWindow loads keep Kirigami's
+// durations: for a test of a fade or a move, which checks a frame of it or
+// lets it run on the test's clock (TestMotion.h). Their tooltips still
+// wait no longer than a millisecond.
+class KeepKirigamiDurations {
+public:
+    KeepKirigamiDurations() { ++count(); }
+    ~KeepKirigamiDurations() { --count(); }
+    KeepKirigamiDurations(const KeepKirigamiDurations &) = delete;
+    KeepKirigamiDurations &operator=(const KeepKirigamiDurations &) = delete;
+
+    static bool any() { return count() > 0; }
+
+private:
+    static int &count() {
+        static int keepers = 0;
+        return keepers;
+    }
+};
+
+// Kirigami's Units in `window`'s engine, which the app's and the style's
+// tooltips, transitions and behaviours take their delay and durations from.
+inline Kirigami::Platform::Units *kirigamiUnitsOf(QQuickWindow *window) {
+    QQmlExpression expression(qmlContext(window), window, QStringLiteral("Kirigami.Units"));
+    return qobject_cast<Kirigami::Platform::Units *>(qvariant_cast<QObject *>(expression.evaluate()));
+}
+
+// Makes the tooltips of `window`'s engine show a millisecond after the
+// pointer comes and, unless a KeepKirigamiDurations lives, its fades and
+// moves take no time, as with Plasma's animations turned off: no test waits
+// for a tooltip or a fade it does not check, on any machine (#994). Whether
+// it found the units.
+//
+// Not a delay of 0: Plasma's is never 0, and Qt opens a tooltip with none
+// at once rather than on its timer, where the attached tooltip the level
+// meter's lanes share never showed for the lane under the pointer.
+inline bool useInstantKirigamiTimes(QQuickWindow *window) {
+    Kirigami::Platform::Units *units = kirigamiUnitsOf(window);
+    if (units == nullptr) {
+        return false;
+    }
+    units->setToolTipDelay(1);
+    if (!KeepKirigamiDurations::any()) {
+        units->setVeryShortDuration(0);
+        units->setShortDuration(0);
+        units->setLongDuration(0);
+        units->setVeryLongDuration(0);
+    }
+    return true;
+}
+
 // Main.qml, shown, at the options' size, and active unless they say not,
 // with the pointer off it. Null when it failed to load or to show. Its
 // engine loads nothing from the network, as the app's, unless the test has
@@ -78,7 +131,8 @@ inline QQuickWindow *loadMainWindow(QQmlApplicationEngine &engine, LibraryTreeMo
         return nullptr;
     }
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
-    if (window == nullptr || !QTest::qWaitForWindowExposed(window)) {
+    if (window == nullptr || !useInstantKirigamiTimes(window)
+        || !QTest::qWaitForWindowExposed(window)) {
         return nullptr;
     }
     const bool resize = options.width > 0 && options.height > 0;

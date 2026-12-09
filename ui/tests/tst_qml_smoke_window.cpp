@@ -1944,6 +1944,7 @@ void checkTrackHeldAsThePanelShrinks(const NowPlayingWindow &ui, const QString &
 // checks above, each at 1600 x 1000, and at 24 pt in a 1000 x 720 window
 // the tagless file's.
 void WindowSmokeTest::nowPlayingFollowsBridgeClientsSnapshots() {
+    const KeepKirigamiDurations kirigamiDurations;
     BridgeClient bridge;
     detachFromTheBackend(bridge);
     QTemporaryDir covers;

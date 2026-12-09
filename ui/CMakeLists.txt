@@ -504,7 +504,8 @@ if(BUILD_TESTING)
         target_compile_definitions(${target} PRIVATE
             FERROUS_UI_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
         )
-        target_link_libraries(${target} PRIVATE ferrous_ui_core Qt6::Test)
+        # KirigamiPlatform for the Units setters TestMainWindow.h calls.
+        target_link_libraries(${target} PRIVATE ferrous_ui_core Qt6::Test KF6::KirigamiPlatform)
         ferrous_enable_strict_warnings(${target})
         set_target_properties(${target} PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
     endfunction()
@@ -735,6 +736,7 @@ if(BUILD_TESTING)
     )
     target_link_libraries(ferrous_ui_foundations_tests PRIVATE
         Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::Test
+        KF6::KirigamiPlatform
     )
     ferrous_enable_strict_warnings(ferrous_ui_foundations_tests)
     add_test(NAME ferrous_ui_foundations_tests COMMAND ferrous_ui_foundations_tests)
@@ -983,7 +985,6 @@ if(BUILD_TESTING)
     target_link_libraries(ferrous_ui_motion_tests PRIVATE
         ferrous_app_icon
         Qt6::QuickTest
-        KF6::KirigamiPlatform
     )
     # Run alone, the binary takes over a minute. Three shards took 70-76 s
     # each in a parallel run; five take about 43 s each (#994).
