@@ -4290,8 +4290,8 @@ void TransportInputSmokeTest::notFollowingLeavesOneWay_data() {
 // As the view follows again, "Not following" leaves the same way in both
 // plots. With the corner's row staying, zoomed, its text fades out as the
 // plate narrows from its width to its new one at its left edge over 90 ms,
-// Reset and the switch staying (its edge jumped 89 px in a frame, H15;
-// notFollowingMovesAsOnePlate has it frame by frame). At the default zoom,
+// Reset and the switch staying (its edge jumped 89 px in a frame, H15).
+// At the default zoom,
 // with nothing else on it, the plate fades at its width with its text over
 // 120 ms, OutCubic: the text went in a frame while the empty plate faded
 // on (H16). With the row fading out, the notice goes with the row from the
@@ -5225,6 +5225,11 @@ void TransportInputSmokeTest::seekBarBandMovesInTheFrameThePlotDraws() {
     }
     QVERIFY2(failure.isEmpty(), qPrintable(failure + QLatin1Char('\n') + log.join(QLatin1Char('\n'))));
     QVERIFY2(plotMoved, qPrintable(QStringLiteral("the view stayed\n") + log.join(QLatin1Char('\n'))));
+    if (action == QStringLiteral("seek a moved view") || action == QStringLiteral("repeat one")) {
+        // The band lands with the plot, shown, away from where it was.
+        QVERIFY2(frames.last().shown, qPrintable(log.join(QLatin1Char('\n'))));
+        QVERIFY2(moved(frames.last().left, frames.at(actionAt - 1).left), qPrintable(log.join(QLatin1Char('\n'))));
+    }
     if (action == QStringLiteral("seek ahead")) {
         // At the newest column, where the view ends, and not the playhead.
         QVERIFY2(std::abs(frames.last().right - pixel(130.0)) <= 2.0 / ratio + 1e-6,
@@ -5584,13 +5589,15 @@ void TransportInputSmokeTest::laneHeadsCloseOnTheMiddlePress() {
             end = (QPointF(from) + QPointF(-12.0 * step, corner.layer->height() * 0.05 * step)).toPoint();
             QTest::mouseMove(window, end);
             QVERIFY2(!laneHovered(), qPrintable(QStringLiteral("step %1, at %2,%3").arg(step).arg(end.x()).arg(end.y())));
-            QVERIFY2(step < 2 || plot->property("panning").toBool(), qPrintable(QStringLiteral("step %1").arg(step)));
+            QVERIFY2(step < 2 || (plot->property("panning").toBool() && corner.surface->property("panning").toBool()),
+                     qPrintable(QStringLiteral("step %1").arg(step)));
         }
         QVERIFY(corner.surface->property("panning").toBool());
         QCOMPARE(plotSurface->property("pointerCursorShape").toInt(), int(Qt::ClosedHandCursor));
     }
     QTest::mouseRelease(window, Qt::MiddleButton, Qt::NoModifier, end);
     QVERIFY(!corner.surface->property("panPressed").toBool());
+    QVERIFY(!corner.surface->property("panning").toBool());
     // Let go, still: nothing opens, also as the events the release brings
     // are handled.
     QTest::qWait(50);
@@ -6649,6 +6656,11 @@ void TransportInputSmokeTest::viewerDragsCountAsPointerActivity() {
         wheelAt(host, from + QPoint(7, 3));
         QTRY_VERIFY(zoom() > before);
         QTRY_VERIFY(!woken.isEmpty());
+        // At the wheel's place in the scene.
+        auto *pointer = qvariant_cast<QObject *>(autoHide->property("state"));
+        QVERIFY(pointer != nullptr);
+        QCOMPARE(pointer->property("pointerX").toDouble(), double(from.x() + 7));
+        QCOMPARE(pointer->property("pointerY").toDouble(), double(from.y() + 3));
     }
     autoHide->setProperty("hideDelay", 600000);
     QVERIFY(QMetaObject::invokeMethod(viewer, albumArt ? "closeAlbumArtViewer" : "closeSpectrogramViewer"));

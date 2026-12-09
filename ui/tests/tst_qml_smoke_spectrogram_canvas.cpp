@@ -277,6 +277,20 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredModeSeekPreservesRing() {
     item.feedPrecomputedChunk(QByteArray(), bins, 0, 0, 1000, total, rate, hop, false, true, token, false,
         generation, 0, 2'048, 0, 0, true);
     QCOMPARE(ringUnlike(0, 1499, '\x40'), QString());
+    // Until the session's columns come, the view draws what it had: no
+    // column of it is missing.
+    const auto missingAt = [&]() {
+        const qint64 drawn = item.m_precomputedCanvasDisplayRight - item.m_precomputedCanvasDisplayLeft + 1;
+        for (int x = 0; x < drawn && x < item.m_canvas.width(); ++x) {
+            if (item.m_canvas.pixel(x, 90) == kSpectrogramNoColumn) {
+                return x;
+            }
+        }
+        return drawn > 0 ? -1 : 0;
+    };
+    node.reset(paintSettled(item, node.release()));
+    QVERIFY(!item.m_canvas.isNull());
+    QCOMPARE(missingAt(), -1);
 
     // The playhead's columns first: the ring keeps the rest from the
     // session's first column on, and none before it.
@@ -297,6 +311,14 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredModeSeekPreservesRing() {
     QVERIFY(item.m_precomputedCanvasDisplayLeft < 1200);
     QVERIFY(item.m_precomputedCanvasDisplayRight > 1200);
     QVERIFY(item.m_precomputedCanvasDisplayRight < 1500);
+    QCOMPARE(missingAt(), -1);
+    // Drawn as the ring holds them: the kept columns alike, the session's
+    // own apart from them.
+    const auto drawnAt = [&](qint64 column) {
+        return item.m_canvas.pixel(static_cast<int>(column - item.m_precomputedCanvasDisplayLeft), 90);
+    };
+    QCOMPARE(drawnAt(1100), drawnAt(1300));
+    QVERIFY(drawnAt(1220) != drawnAt(1100));
 }
 
 void SpectrogramCanvasSmokeTest::spectrogramEndSeekReleasesCanvasOnFinalize() {
