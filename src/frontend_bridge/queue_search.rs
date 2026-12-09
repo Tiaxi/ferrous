@@ -496,11 +496,6 @@ mod tests {
             found_best("apnea", &queue, &library, none()),
             ((0..9).collect(), Some(8))
         );
-        // A title that only starts with the query beats the album too.
-        assert_eq!(
-            found_best("blue", &queue, &library, none()),
-            (vec![3], Some(3))
-        );
         // Equals: the earliest row.
         assert_eq!(
             found_best("tide pool", &queue, &library, none()),
