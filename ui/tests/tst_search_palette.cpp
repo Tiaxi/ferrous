@@ -2663,6 +2663,9 @@ void SearchPaletteTest::textMeetsItsContrastAsDrawn() {
     // a click empties the query and leaves the focus in the field.
     QQuickItem *clear = harness.item(QStringLiteral("globalSearchClearButton"));
     QVERIFY(clear != nullptr && clear->isVisible());
+    // At rest: the pointer away from it.
+    QTest::mouseMove(harness.window, QPoint(2, 2));
+    QTRY_VERIFY(!clear->property("hovered").toBool());
     QQmlExpression clearColor(qmlContext(clear), clear, QStringLiteral("icon.color"));
     check(QStringLiteral("clear glyph"), clearColor.evaluate().value<QColor>(), view, 3.0);
     QCOMPARE(QAccessible::queryAccessibleInterface(clear)->text(QAccessible::Name), QStringLiteral("Clear"));

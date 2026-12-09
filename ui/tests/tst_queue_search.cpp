@@ -423,6 +423,9 @@ void QueueSearchTest::paletteSearchesOnlyWhileOpenAndShowsRowsInQueueOrder() {
     QVERIFY(harness.field()->hasActiveFocus());
     QTRY_VERIFY(harness.item(QStringLiteral("queueSearchClearButton")) == nullptr);
 
+    // Closing ends the search: an empty query after "beta".
+    harness.search(QStringLiteral("beta"), {1, 3});
+    QCOMPARE(harness.strings("queries").last(), QStringLiteral("beta"));
     QTest::keyClick(harness.window, Qt::Key_Escape);
     QTRY_VERIFY(!harness.dialog->property("visible").toBool());
     QCOMPARE(harness.strings("queries").last(), QString());
