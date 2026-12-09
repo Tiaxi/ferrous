@@ -5,4 +5,4 @@ qwait-computed 7
 qsleep 5
 thread-sleep 4
 frames-over 1
-rust-sleep 47
+rust-sleep 48

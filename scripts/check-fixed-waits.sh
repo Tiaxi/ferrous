@@ -19,8 +19,9 @@
 #   frames-over     framesOver, which counts real frames, in ui/tests
 #   rust-sleep      thread::sleep and sleep(), in Rust test code: the files
 #                   named tests.rs, *_tests.rs or test_*.rs, and the inline
-#                   test module of a file (`#[cfg(test)]` before `mod x {`)
-#                   to its end
+#                   test-only modules of a file (`#[cfg(test)]` or
+#                   `#[cfg(all(test, ...))]` before `mod x {`), to the brace
+#                   that closes them
 
 set -euo pipefail
 # Numbers with a decimal point, and file names sorted alike, in any locale.
@@ -67,17 +68,28 @@ sites() {
             FNR == 1 {
                 name = FILENAME
                 sub(/.*\//, "", name)
-                in_tests = name ~ /^(tests|test_[a-z0-9_]+|[a-z0-9_]+_tests)\.rs$/
+                test_file = name ~ /^(tests|test_[a-z0-9_]+|[a-z0-9_]+_tests)\.rs$/
                 after_cfg_test = 0
+                depth = 0
             }
             {
                 line = $0
                 sub(/\/\/.*/, "", line)
-                if (!in_tests && after_cfg_test && line ~ /^[ \t]*(pub(\([a-z]+\))? )?mod [A-Za-z0-9_]+ *\{/) in_tests = 1
-                if (line ~ /^[ \t]*#\[cfg\(test\)\][ \t]*$/) after_cfg_test = 1
+                if (!depth && after_cfg_test && line ~ /^[ \t]*(pub(\([a-z]+\))? )?mod [A-Za-z0-9_]+ *\{/) depth = -1
+                if (line ~ /^[ \t]*#\[cfg\((test|all\(test,.*\))\)\][ \t]*$/) after_cfg_test = 1
                 else if (line !~ /^[ \t]*(#\[.*\])?[ \t]*$/) after_cfg_test = 0
-                if (in_tests && line ~ /(thread::sleep|(^|[^A-Za-z0-9_:])sleep)\(/ && line !~ /fn sleep\(/)
+                in_module = depth != 0
+                if ((test_file || in_module) && line ~ /(thread::sleep|(^|[^A-Za-z0-9_:])sleep)\(/ && line !~ /fn sleep\(/)
                     print "rust-sleep", FILENAME ":" FNR
+                # The module ends at the brace that closes its own, counted
+                # from its line; braces in strings count too.
+                if (depth) {
+                    if (depth < 0) depth = 0
+                    copy = line
+                    depth += gsub(/\{/, "", copy)
+                    copy = line
+                    depth -= gsub(/\}/, "", copy)
+                }
             }
         ' "${rust[@]}")
     fi

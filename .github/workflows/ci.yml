@@ -467,6 +467,8 @@ jobs:
             ui-test-reports/qtest/
           retention-days: 7
           if-no-files-found: error
+          # A rerun of the part replaces its earlier attempt's reports.
+          overwrite: true
 
   # Each UI test function against the time budget in
   # ui/tests/time-budget.txt, over both parts' reports, since a function's

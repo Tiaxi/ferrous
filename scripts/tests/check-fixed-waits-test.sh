@@ -57,6 +57,18 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         sleep(Duration::from_millis(5)); // counted
         // thread::sleep(...) in a comment does not count.
+        let text = format!("{}", 1);
+    }
+}
+
+fn production_after_the_tests() {
+    std::thread::sleep(Duration::from_millis(5));
+}
+
+#[cfg(all(test, feature = "gst"))]
+pub(crate) mod gst_tests {
+    fn waits() {
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 EOF
@@ -72,27 +84,28 @@ fn waits() {
 EOF
 
 expected="$(printf '%s\n' 'qwait-literal: 2' 'qwait-computed: 2' 'qsleep: 1' 'thread-sleep: 2' \
-    'frames-over: 1' 'rust-sleep: 3')"
+    'frames-over: 1' 'rust-sleep: 4')"
 counts() {
     printf '%s\n' "qwait-literal $1" "qwait-computed $2" "qsleep $3" "thread-sleep $4" \
         "frames-over $5" "rust-sleep $6" >counts.txt
 }
 
-counts 2 2 1 2 1 3
+counts 2 2 1 2 1 4
 output="$(bash "${CHECK}" repo counts.txt)" || fail "the check failed at its counts: ${output}"
 [[ "${output}" == "${expected}" ]] || fail "unexpected counts: ${output}"
 
 # More than allowed fails and lists the kind's sites.
-counts 2 2 1 2 1 2
+counts 2 2 1 2 1 3
 if bash "${CHECK}" repo counts.txt >out.log 2>&1; then
     fail "the check passed with more Rust sleeps than allowed"
 fi
-grep -q '^rust-sleep: 3 fixed waits, more than the 2' out.log || fail "no message: $(cat out.log)"
+grep -q '^rust-sleep: 4 fixed waits, more than the 3' out.log || fail "no message: $(cat out.log)"
 grep -qx '  src/a/b_tests.rs:2' out.log || fail "the sites are not listed: $(cat out.log)"
-grep -q 'src/a/mod.rs:2$' out.log && fail "a sleep outside the tests was counted: $(cat out.log)"
+grep -qx '  src/a/mod.rs:26' out.log || fail "a cfg(all(test, ...)) module is not counted: $(cat out.log)"
+grep -qE 'src/a/mod.rs:(2|21)$' out.log && fail "a sleep outside the tests was counted: $(cat out.log)"
 
 # Fewer passes, and asks for the lower number.
-counts 3 2 1 2 1 3
+counts 3 2 1 2 1 4
 output="$(bash "${CHECK}" repo counts.txt)" || fail "the check failed below its counts: ${output}"
 grep -q '^qwait-literal: 2, below the 3 in counts.txt; lower it to 2.$' <<<"${output}" \
     || fail "no request to lower the count: ${output}"

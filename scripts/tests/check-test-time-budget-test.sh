@@ -44,8 +44,16 @@ EOF
 budget() {
     printf '%s\n' '# A comment.' "row $1" "function $2" "${@:3}" >budget.txt
 }
+# A report that runs `closes` again, as a test at another scale does, which
+# counts once, at its longest.
+cat >rerun.xml <<'EOF'
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuite name="DialogsTest" tests="1" failures="0" errors="0" skipped="0" time="1.000">
+  <testcase name="closes" classname="DialogsTest" time="0.800"/>
+</testsuite>
+EOF
 check() {
-    GITHUB_ACTIONS="" bash "${CHECK}" budget.txt shard1.xml shard2.xml >out.log 2>&1
+    GITHUB_ACTIONS="" bash "${CHECK}" budget.txt shard1.xml shard2.xml rerun.xml >out.log 2>&1
 }
 
 # Within the budget.
@@ -53,6 +61,8 @@ budget 7 10
 check || fail "the check failed within the budget: $(cat out.log)"
 grep -q '^ *9.50 s  DialogsTest::sweeps (2 rows, longest 6.50 s)$' out.log \
     || fail "the longest functions are not listed: $(cat out.log)"
+grep -q '^ *1.00 s  DialogsTest::closes (1 rows, longest 1.00 s)$' out.log \
+    || fail "a row run twice is not counted once at its longest: $(cat out.log)"
 
 # opens' rows add up to 8.5 s, over 8 s a function.
 budget 7 8

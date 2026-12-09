@@ -4,8 +4,9 @@
 # Checks QTest's JUnit reports against a time budget for each test function,
 # so that no test grows slow unnoticed (#994): a row (one data tag) may take
 # up to the budget's row seconds, and a function, all its rows together in
-# every process that ran them, its function seconds. A function the budget
-# file names is exempt.
+# every process that ran them, its function seconds; a row that ran more
+# than once counts once, at its longest. A function the budget file names is
+# exempt.
 #
 #   check-test-time-budget.sh [--warn] <budget> <report>...
 #
@@ -101,13 +102,21 @@ awk -v budget="${budget}" -v annotate="${GITHUB_ACTIONS:-}" -v warn_only="${warn
         }
         if (bad) exit 2
     }
+    # A row that ran more than once, as under another scale factor, counts
+    # once, at its longest.
     {
-        total[$1] += $3
-        if ($3 > longest[$1]) { longest[$1] = $3; longest_tag[$1] = $2 }
-        rows[$1]++
+        key = $1 SUBSEP $2
+        if (!(key in row) || $3 > row[key]) row[key] = $3
     }
     END {
         if (bad) exit 2
+        for (key in row) {
+            split(key, part, SUBSEP)
+            f = part[1]
+            total[f] += row[key]
+            if (row[key] > longest[f]) { longest[f] = row[key]; longest_tag[f] = part[2] }
+            rows[f]++
+        }
         for (f in total) {
             order[++count] = f
         }
