@@ -223,6 +223,14 @@ Item {
         held: root.focusedItem !== root.viewFocus
             && root.isInside(root.focusedItem, root.viewerScope)
             && root.focusedItem.focusReason !== Qt.MouseFocusReason
+        // The focus a click gave one of them goes to the view as they hide,
+        // as a press on the view takes it.
+        onHiding: {
+            if (root.viewFocus !== null && root.focusedItem !== root.viewFocus
+                    && root.isInside(root.focusedItem, root.viewerScope)) {
+                root.viewFocus.forceActiveFocus(Qt.MouseFocusReason)
+            }
+        }
     }
 
     // Sees a press on the view and where it moves, whatever takes it, for a

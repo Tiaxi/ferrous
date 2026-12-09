@@ -131,6 +131,25 @@ Item {
                 // Focus from a click doesn't hold them, as in the
                 // visualization viewer's plate.
                 && root.windowRoot.activeFocusItem.focusReason !== Qt.MouseFocusReason
+        // The focus a click gave one of them goes to the art as they hide,
+        // as a press on the art takes it.
+        onHiding: {
+            const focused = root.wholeScreenOpen
+                ? (root.fullscreenWindow !== null ? root.fullscreenWindow.activeFocusItem : null)
+                : (root.windowRoot !== null ? root.windowRoot.activeFocusItem : null)
+            const inControls = focused !== null && (root.wholeScreenOpen
+                ? root.isInside(focused, root.fullscreenWindow.strip)
+                    || root.isInside(focused, root.fullscreenWindow.corner)
+                : root.isInside(focused, albumArtPopupControls))
+            if (!inControls) {
+                return
+            }
+            if (root.wholeScreenOpen) {
+                root.fullscreenWindow.viewFocus.forceActiveFocus(Qt.MouseFocusReason)
+            } else {
+                albumArtPopupViewFocus.forceActiveFocus(Qt.MouseFocusReason)
+            }
+        }
     }
 
     // Made the first time the viewer opens over the whole screen and kept,
