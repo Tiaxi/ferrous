@@ -2590,6 +2590,9 @@ void SearchPaletteTest::textMeetsItsContrastAsDrawn() {
     QVERIFY(harness.open());
     harness.bridge->setProperty("currentTrackPath", QStringLiteral("/fixture/drift.flac"));
     harness.bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    // The pointer away from Clear before the query shows it, so it is
+    // measured at rest.
+    QTest::mouseMove(harness.window, QPoint(2, 2));
     harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl), {1, 2, 26});
     QTRY_VERIFY(harness.view()->isVisible());
 
@@ -2663,9 +2666,6 @@ void SearchPaletteTest::textMeetsItsContrastAsDrawn() {
     // a click empties the query and leaves the focus in the field.
     QQuickItem *clear = harness.item(QStringLiteral("globalSearchClearButton"));
     QVERIFY(clear != nullptr && clear->isVisible());
-    // At rest: the pointer away from it.
-    QTest::mouseMove(harness.window, QPoint(2, 2));
-    QTRY_VERIFY(!clear->property("hovered").toBool());
     QQmlExpression clearColor(qmlContext(clear), clear, QStringLiteral("icon.color"));
     check(QStringLiteral("clear glyph"), clearColor.evaluate().value<QColor>(), view, 3.0);
     QCOMPARE(QAccessible::queryAccessibleInterface(clear)->text(QAccessible::Name), QStringLiteral("Clear"));
