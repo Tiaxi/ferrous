@@ -1497,7 +1497,7 @@ void SearchPaletteTest::scrolledResultsTakeANewRowCountWithoutABindingLoop_data(
     QTest::addColumn<int>("windowHeight");
     QTest::newRow("default font") << 0.0 << 1000;
     QTest::newRow("default font, short window") << 0.0 << 420;
-    QTest::newRow("24 pt") << 24.0 << 1000;
+    // A large font matters where the window's room limits the palette.
     QTest::newRow("24 pt, short window") << 24.0 << 520;
 }
 

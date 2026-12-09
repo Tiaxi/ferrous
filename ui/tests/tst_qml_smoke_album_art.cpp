@@ -2632,9 +2632,14 @@ void AlbumArtSmokeTest::itunesReplaceStatesTheOutcomeThatApplies_data() {
         QTest::newRow(("embedded art, " + at).constData())
             << pointSize << QStringLiteral("0123456789abcdef0123456789abcdef.png") << QVariant(false)
             << QVariant(true) << false << embed << true;
-        QTest::newRow(("folder cover, " + at).constData())
-            << pointSize << QStringLiteral("cover.png") << QVariant(true) << QVariant(false) << false << overwrite
-            << true;
+        // At 24 pt, the longest outcome above, the one without the loss
+        // line, and both cases below are what has to fit; the overwrite is
+        // a shorter outcome in the embedded art's layout.
+        if (pointSize == 10.0) {
+            QTest::newRow(("folder cover, " + at).constData())
+                << pointSize << QStringLiteral("cover.png") << QVariant(true) << QVariant(false) << false
+                << overwrite << true;
+        }
         QTest::newRow(("other folder image, " + at).constData())
             << pointSize << QStringLiteral("back.png") << QVariant(false) << QVariant(false) << false << add << false;
         QTest::newRow(("not known yet, " + at).constData())

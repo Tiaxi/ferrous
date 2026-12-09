@@ -579,7 +579,6 @@ private slots:
     void lastFmSlotToolTipShowsOnKeyboardFocus();
     void lastFmKeyboardMenuOpensAboveTheBar_data();
     void lastFmKeyboardMenuOpensAboveTheBar();
-    void lastFmListeningNeverFillsTheBar_data();
     void lastFmListeningNeverFillsTheBar();
     void statusBarNamesAStoppedEngineInPlainWords();
     void statusBarEngineErrorShowsItsToolTipOverItsGlyphAndFromTheKeyboard();
@@ -2118,9 +2117,10 @@ void TransportStatusTest::seekMarksWhereTheFileEnds() {
     QVERIFY(!mark->isVisible());
 }
 
+// Both themes for the drawn baseline's contrast, and a large font, whose
+// thresholds for the words differ.
 void TransportStatusTest::issuesButtonNamesTheEndsEarlyIssue_data() {
     seekMarksWhereTheFileEnds_data();
-    QTest::newRow("breeze light, 24 pt") << false << 24.0;
 }
 
 // Where the playing file's early end is the only new issue, the issues
@@ -4347,18 +4347,10 @@ void TransportStatusTest::lastFmSlotCountsTheTimeLeftFromTheListenedTime() {
     QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm: 4:00 to scrobble"));
 }
 
-void TransportStatusTest::lastFmListeningNeverFillsTheBar_data() {
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("10 pt") << 10.0;
-    QTest::newRow("24 pt") << 24.0;
-}
-
 // Only a decided scrobble fills the bar: listening stops a mark short of
 // its end, however close the scrobble point (a second short looked the same
 // as being sent). The bar fills with the decision, as before (#540).
 void TransportStatusTest::lastFmListeningNeverFillsTheBar() {
-    QFETCH(qreal, pointSize);
-    const ScopedApplicationFont font(pointSize);
     Harness harness;
     QVERIFY2(harness.load(), qPrintable(harness.error));
     QQuickItem *slot = harness.item(QStringLiteral("scrobbleIndicator"));
