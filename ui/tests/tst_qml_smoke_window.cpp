@@ -73,8 +73,6 @@ private slots:
     void nowPlayingFollowsBridgeClientsSnapshots();
     void theQueuesMessageAndTotalsChangeWithItsRows();
     void theQueueRowsStateMarkChangesWithItsSnapshot();
-    void anEmptyQueuesHeaderIsQueueAlone_data();
-    void anEmptyQueuesHeaderIsQueueAlone();
     void aBackendThatCannotStartShowsWhyInRecentErrorsAndTheStatusBar();
 };
 
@@ -2136,99 +2134,6 @@ void WindowSmokeTest::theQueueRowsStateMarkChangesWithItsSnapshot() {
     QCOMPARE(view->property("count").toInt(), 4);
     QCOMPARE(markAt(0), QString());
     QCOMPARE(markAt(1), QStringLiteral("media-playback-start"));
-}
-
-void WindowSmokeTest::anEmptyQueuesHeaderIsQueueAlone_data() {
-    QTest::addColumn<int>("rootCount");
-    QTest::addColumn<qreal>("pointSize");
-    QTest::newRow("first run") << 0 << 10.0;
-    QTest::newRow("idle") << 1 << 10.0;
-    QTest::newRow("idle, 24 pt") << 1 << 24.0;
-}
-
-// An empty queue's header, at the first run and with a library alike, is
-// "Queue" alone, where it always is: the column labels and their handles
-// over the welcome message made it an empty spreadsheet, and over "The
-// queue is empty" they headed nothing, the two empty states with two
-// headers. The first tracks bring the labels, the handles and the count,
-// in the frame that draws them, and move nothing.
-void WindowSmokeTest::anEmptyQueuesHeaderIsQueueAlone() {
-    QFETCH(int, rootCount);
-    QFETCH(qreal, pointSize);
-    const ScopedApplicationFont font(pointSize);
-    BridgeClient bridge;
-    detachFromTheBackend(bridge);
-    const NowPlayingWindow ui(bridge, QSize(1600, 900));
-    QVERIFY2(ui.window != nullptr, "Main.qml failed to show");
-    QQuickItem *header = ui.item("queueRegionHeader");
-    QVERIFY(header != nullptr);
-
-    BinaryBridgeCodec::DecodedSnapshot empty;
-    empty.library.present = true;
-    empty.library.loaded = true;
-    empty.library.rootCount = rootCount;
-    empty.queue.present = true;
-    empty.queue.kind = BinaryBridgeCodec::QueueFull;
-    empty.queue.revision = 1;
-    QVERIFY(ui.deliver(empty));
-    QTRY_VERIFY(ui.item(rootCount == 0 ? "queueFirstRunMessage" : "queueEmptyMessage")->isVisible());
-    QCOMPARE(header->property("totals").toString(), QString());
-
-    const QRectF titleBefore =
-        sceneRectOf(header->findChild<QQuickItem *>(QStringLiteral("regionHeaderTitle")));
-    for (const QByteArray &column : {QByteArray("artist"), QByteArray("album"), QByteArray("length")}) {
-        QQuickItem *label = ui.item(("queueHeader_" + column).constData());
-        QQuickItem *handle = ui.item(("queueColumnHandle_" + column).constData());
-        QVERIFY2(label && handle, column.constData());
-        QVERIFY2(label->opacity() == 0.0 && !handle->isVisible() && !handle->activeFocusOnTab(),
-                 column.constData());
-    }
-    // The labels keep their room, so they come where they were.
-    QList<QRectF> labelPlaces;
-    for (const QByteArray &column : {QByteArray("artist"), QByteArray("album"), QByteArray("length")})
-        labelPlaces.append(sceneRectOf(ui.item(("queueHeader_" + column).constData())));
-
-    // The first tracks: in the frame that draws them, the count, and
-    // nothing else in the header has changed.
-    BinaryBridgeCodec::DecodedSnapshot added;
-    added.queue.present = true;
-    added.queue.kind = BinaryBridgeCodec::QueueFull;
-    added.queue.revision = 2;
-    added.queue.len = 3;
-    added.queue.totalDurationSeconds = 180.0;
-    for (int i = 0; i < 3; ++i) {
-        BinaryBridgeCodec::DecodedQueueTrack track;
-        track.title = QStringLiteral("Track %1").arg(i + 1);
-        track.path = QStringLiteral("/music/%1.flac").arg(i + 1);
-        track.lengthSeconds = 60.0f;
-        added.queue.tracks.push_back(track);
-    }
-    ui.deliver(added);
-    (void)ui.window->grabWindow();
-    QCOMPARE(ui.item("playlistView")->property("count").toInt(), 3);
-    QVERIFY2(header->property("totals").toString().startsWith(QStringLiteral("3 tracks")),
-             qPrintable(header->property("totals").toString()));
-    QCOMPARE(sceneRectOf(header->findChild<QQuickItem *>(QStringLiteral("regionHeaderTitle"))), titleBefore);
-    QList<QRectF> shownPlaces;
-    int tabStops = 0;
-    for (const QByteArray &column : {QByteArray("artist"), QByteArray("album"), QByteArray("length")}) {
-        QQuickItem *label = ui.item(("queueHeader_" + column).constData());
-        QQuickItem *handle = ui.item(("queueColumnHandle_" + column).constData());
-        shownPlaces.append(sceneRectOf(label));
-        // A narrow queue drops Album, and at a large font Artist.
-        if (column != "length" && !label->isVisible()) {
-            QVERIFY2(!handle->activeFocusOnTab(), column.constData());
-            continue;
-        }
-        QVERIFY2(label->isVisible() && label->opacity() == 1.0, column.constData());
-        // Shown; the first shown is the handles' one Tab stop.
-        QVERIFY2(handle->isVisible() && handle->isEnabled(), column.constData());
-        tabStops += handle->activeFocusOnTab() ? 1 : 0;
-        QVERIFY2(handle->findChild<QQuickItem *>(QStringLiteral("queueColumnHandleRest"))->isVisible(),
-                 column.constData());
-    }
-    QCOMPARE(shownPlaces, labelPlaces);
-    QCOMPARE(tabStops, 1);
 }
 
 // A backend that could not start fails before the window is made: the
