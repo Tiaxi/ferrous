@@ -2,12 +2,8 @@
 
 #include "QmlSmokeTest.h"
 
-#include <QApplication>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
-#include <QIcon>
-#include <QStyle>
-#include <QStyleFactory>
 
 #include "../src/StandardKeys.h"
 
@@ -137,17 +133,6 @@ struct ShortcutsFixture {
         return StandardKeys::portableText(item(editorName)->property("keySequence"));
     }
 
-    // Gives the dialog the size it opens at on a large screen with the
-    // font at `pointSize`, 10 or 24, and lays it out; whether it took it.
-    bool showAtSizeFor(int pointSize) const {
-        const QSize size = pointSize > 10 ? QSize(1728, 1364) : QSize(720, 828);
-        dialog->resize(size);
-        // The window has the size at once, and what is in it once the
-        // platform has answered.
-        return QTest::qWaitFor([&] { return dialog->contentItem()->size() == QSizeF(size); })
-            && !dialog->grabWindow().isNull();
-    }
-
     bool click(const char *buttonName) const {
         return clickVisibleButton(dialog, QString::fromLatin1(buttonName));
     }
@@ -164,39 +149,6 @@ QQuickItem *visibleItemIn(QQuickItem *root, const QString &objectName) {
             return child;
         }
         if (QQuickItem *found = visibleItemIn(child, objectName)) {
-            return found;
-        }
-    }
-    return nullptr;
-}
-
-// The widget style named, until the end of the scope; none keeps the test's.
-class ScopedWidgetStyle {
-public:
-    explicit ScopedWidgetStyle(const QString &name)
-        : m_previous(QApplication::style()->name()) {
-        if (!name.isEmpty()) {
-            QApplication::setStyle(name);
-        }
-    }
-    ~ScopedWidgetStyle() { QApplication::setStyle(m_previous); }
-    ScopedWidgetStyle(const ScopedWidgetStyle &) = delete;
-    ScopedWidgetStyle &operator=(const ScopedWidgetStyle &) = delete;
-
-private:
-    QString m_previous;
-};
-
-// The item at or under `root` that says `text`, if one shows.
-QQuickItem *visibleTextIn(QQuickItem *root, const QString &text) {
-    for (QQuickItem *child : root->childItems()) {
-        if (!child->isVisible()) {
-            continue;
-        }
-        if (child->inherits("QQuickText") && child->property("text").toString() == text) {
-            return child;
-        }
-        if (QQuickItem *found = visibleTextIn(child, text)) {
             return found;
         }
     }

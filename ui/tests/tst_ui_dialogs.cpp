@@ -571,6 +571,14 @@ QQuickWindow *openTagEditor(DialogsWindow &main, const QByteArray &rows) {
     return windowOf(dialog);
 }
 
+// The Edit Tags row that `item`, a cell or a part of one, is in.
+QQuickItem *tagEditorRowOf(QQuickItem *item) {
+    while (item != nullptr && item->objectName() != QLatin1String("tagEditorRow")) {
+        item = item->parentItem();
+    }
+    return item;
+}
+
 // The rows Edit Tags' table holds, `table` a ListView: those it has made
 // and laid out. A row it makes past the visible ones, in the background,
 // is in its content from its start, at the top and not laid out, until it
@@ -5923,6 +5931,13 @@ void UiDialogsTest::editTagsShowsTheNumbersAsTheirFilesHoldThem() {
                      qPrintable(describeItem(cell)));
         }
     }
+    // The widest pair clears its row's mark ("10/12" met its dot).
+    QQuickItem *widest = rowCell(3, QStringLiteral("trackNo"));
+    QQuickItem *mark = itemNamed(tagEditorRowOf(widest), QStringLiteral("tagEditorRowModifiedMark"));
+    QVERIFY(mark != nullptr && mark->isVisible());
+    const qreal textLeft = sceneRect(widest).right() - widest->property("rightPadding").toReal()
+        - widest->property("contentWidth").toReal();
+    QVERIFY2(textLeft >= sceneRect(mark).right() - 0.5, qPrintable(describeItem(widest) + describeItem(mark)));
 
     // A total being typed shows in the rows it goes to before it is
     // applied.
@@ -7088,11 +7103,15 @@ void UiDialogsTest::editTagsSetsChangedValuesInDemiBold() {
     QCOMPARE(cellAt(2, QStringLiteral("title"))->property("color").value<QColor>(), ink);
 
     // The total alone, in row 2: its number as it was, with the new total,
-    // marked; row 3's number stays regular.
+    // marked, in the text's ink rather than the numbers' quieter one; row
+    // 3's number stays regular.
+    const QColor numberInk = cellAt(2, QStringLiteral("trackNo"))->property("color").value<QColor>();
+    QVERIFY(numberInk != ink);
     main.editor.setCell(2, QStringLiteral("totalTracks"), QStringLiteral("12"));
     main.editor.notifyRowMutation();
     QTRY_COMPARE(weightOf(cellAt(2, QStringLiteral("trackNo"))), QFont::DemiBold);
     QCOMPARE(cellAt(2, QStringLiteral("trackNo"))->property("text").toString(), QStringLiteral("3/12"));
+    QCOMPARE(cellAt(2, QStringLiteral("trackNo"))->property("color").value<QColor>(), ink);
     QCOMPARE(weightOf(cellAt(3, QStringLiteral("trackNo"))), QFont::Normal);
 
     // A revert gives the regular weight back.
@@ -7101,6 +7120,7 @@ void UiDialogsTest::editTagsSetsChangedValuesInDemiBold() {
     QTRY_COMPARE(weightOf(cellAt(0, QStringLiteral("title"))), QFont::Normal);
     QCOMPARE(weightOf(cellAt(2, QStringLiteral("title"))), QFont::Normal);
     QTRY_COMPARE(weightOf(cellAt(2, QStringLiteral("trackNo"))), QFont::Normal);
+    QCOMPARE(cellAt(2, QStringLiteral("trackNo"))->property("color").value<QColor>(), numberInk);
     QVERIFY(closeTagEditor(main));
 }
 
@@ -7376,10 +7396,10 @@ void UiDialogsTest::editTagsRowsEndAtTheDownBarAsTheTableScrolls() {
     QVERIFY(incubation.finish());
     QVERIFY(closeTagEditor(main));
     // The same lane where the table scrolls down only, at a long folder's
-    // end and under Breeze's wider bar.
+    // end and under Breeze's wider bar. The sideways scroll's last: it sets
+    // the bar it keeps to Breeze's width.
     if (width == 1000) {
-        runInTurn({[&] { checkEditTagsRowsKeepTheirContentInsideAsTheTableScrolls(main, pointSize); },
-                   [&] {
+        runInTurn({[&] {
                        if (pointSize < 12) {
                            checkEditTagsRowsLeaveTheDownBarItsLane(main);
                        }
@@ -7388,7 +7408,8 @@ void UiDialogsTest::editTagsRowsEndAtTheDownBarAsTheTableScrolls() {
                        if (pointSize < 12) {
                            checkEditTagsTitleMeetsTheEdgeUnderAWideScrollBar(main);
                        }
-                   }});
+                   },
+                   [&] { checkEditTagsRowsKeepTheirContentInsideAsTheTableScrolls(main, pointSize); }});
     }
 }
 
@@ -7944,9 +7965,9 @@ void UiDialogsTest::checkEditTagsStatusSaysWhatFailedWhole(DialogsWindow &main, 
 }
 
 // The dialogs share one look, at the default font: each footer has its
-// buttons in KDE's order, on the content's inset and with glyphs that
-// follow the font; their texts use one-character ellipses; and every modal
-// dialog is a window of its own, with its title in KWin's title bar only.
+// buttons in KDE's order; their texts use one-character ellipses; and every
+// modal dialog is a window of its own, with its title in KWin's title bar
+// only.
 void UiDialogsTest::dialogsShareOneLook() {
     DialogsWindow main;
     QQuickWindow *window = main.window;
@@ -8184,8 +8205,7 @@ QList<bool> formModes(QObject *preferences, QQuickItem *stack) {
 
 } // namespace
 
-// The dialogs at 24 pt: Configure's lists, the buttons' glyphs and inset,
-// and About, Configure and Edit Tags whole. The last check widens Configure.
+// The dialogs at 24 pt: About, Configure and Edit Tags whole.
 void UiDialogsTest::dialogsHoldTheirContentsWithALargeFont() {
     const ScopedApplicationFont font(24);
     DialogsWindow main;
