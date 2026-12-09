@@ -637,6 +637,8 @@ private slots:
     void nowPlayingNarrowShowsEveryLineAtAnyFontSize();
     void nowPlayingNarrowBlockIsOneHeightForEveryTrack_data();
     void nowPlayingNarrowBlockIsOneHeightForEveryTrack();
+    void nowPlayingHoldsItsHeightOnEveryFrameOfACoverChange_data();
+    void nowPlayingHoldsItsHeightOnEveryFrameOfACoverChange();
     void nowPlayingNarrowDetailsKeepTheAlbumPosition();
     void nowPlayingTakesTheNarrowLayoutWhereTheLibraryWouldBeShort_data();
     void nowPlayingTakesTheNarrowLayoutWhereTheLibraryWouldBeShort();
@@ -1148,8 +1150,7 @@ void UiMainWindowTest::nowPlayingNarrowBlockIsOneHeightForEveryTrack_data() {
 // track's text needed, and a longer title moved the library's header by
 // 28 px): an untagged track's, a title's alone, a common one's and those
 // with a long title, artist or album take the same height, the lines that
-// wrap wrapping within the room the block keeps for them. It holds on every
-// frame of a cover's cross-fade with its stand-in, as a cover goes or comes.
+// wrap wrapping within the room the block keeps for them.
 void UiMainWindowTest::nowPlayingNarrowBlockIsOneHeightForEveryTrack() {
     QFETCH(qreal, pointSize);
     QFETCH(int, windowWidth);
@@ -1168,11 +1169,6 @@ void UiMainWindowTest::nowPlayingNarrowBlockIsOneHeightForEveryTrack() {
     QVERIFY(panel && header && seam && details);
     playTrack(bridge);
     QVERIFY(grown(window));
-    // Grown, the panel is as high as its layout, and the library under it
-    // (the growth's last step reached the sidebar a frame late, and a panel
-    // read in between was 1 px short of it).
-    QCOMPARE(panel->height(), panel->property("layoutHeight").toReal());
-    QCOMPARE(sceneRect(header).top(), sceneRect(panel).bottom());
     QTRY_COMPARE(panel->property("layoutMode").toString(), QStringLiteral("narrow"));
     QCOMPARE(panel->property("narrowStacked").toBool(), arrangement == QStringLiteral("stacked"));
     QCOMPARE(panel->property("compactLayout").toBool(),
@@ -1247,8 +1243,6 @@ void UiMainWindowTest::nowPlayingNarrowBlockIsOneHeightForEveryTrack() {
         const char *name;
         std::function<void()> set;
         QQuickItem *wraps = nullptr;
-        // The cover and its stand-in cross-fade: every frame is sampled.
-        bool coverChange = false;
     };
     const QString longTitle = QStringLiteral("Lantern Signal Over The Harbour At Night");
     const QString longArtist = QStringLiteral("The Quiet Meridian Chamber Ensemble Of The North");
@@ -1287,25 +1281,11 @@ void UiMainWindowTest::nowPlayingNarrowBlockIsOneHeightForEveryTrack() {
                        {"currentTrackArtist", longArtist.repeated(2)},
                        {"currentTrackAlbum", longAlbum.repeated(2)}});
          }},
-        {"no cover", [&]() { playWith({{"currentTrackCoverPath", QString()}}); }, nullptr, true},
-        {"common again", [&]() { playTrack(bridge); }, nullptr, true},
+        {"no cover", [&]() { playWith({{"currentTrackCoverPath", QString()}}); }},
+        {"common again", [&]() { playTrack(bridge); }},
     };
     for (const Track &track : tracks) {
-        int frames = 0;
-        QStringList moved;
-        const FrameSampler sampler(window, [&]() {
-            ++frames;
-            if (track.coverChange && sample() != common) {
-                moved.push_back(QStringLiteral("frame %1: %2").arg(frames).arg(sample()));
-            }
-        });
         track.set();
-        if (track.coverChange) {
-            QVERIFY2(QTest::qWaitFor([&]() { return !running(panel, "handoverAnimation") && frames > 2; }, 5000),
-                     track.name);
-            QVERIFY2(moved.isEmpty(), qPrintable(QString::fromLatin1(track.name) + QLatin1Char('\n')
-                                                 + moved.join(QLatin1Char('\n'))));
-        }
         settle();
         if (QTest::currentTestFailed()) {
             return;
@@ -1318,6 +1298,17 @@ void UiMainWindowTest::nowPlayingNarrowBlockIsOneHeightForEveryTrack() {
             QVERIFY2(track.wraps->property("lineCount").toInt() == 2, track.name);
             QVERIFY2(!track.wraps->property("elided").toBool(), track.name);
         }
+    }
+
+    // The large-font header's title, cut off on its second line, reads
+    // whole.
+    if (arrangement == QStringLiteral("header")) {
+        const QString cutTitle = longTitle.repeated(3);
+        playWith({{"currentTrackTitle", cutTitle}});
+        QTRY_VERIFY(titleLine->property("elided").toBool());
+        QCOMPARE(titleLine->property("lineCount").toInt(), 2);
+        QCOMPARE(QQmlProperty(titleLine, QStringLiteral("Accessible.name"), qmlContext(titleLine)).read().toString(),
+                 cutTitle);
     }
 
     // A long album cut off keeps its year whole after the ellipsis, within
@@ -1336,15 +1327,130 @@ void UiMainWindowTest::nowPlayingNarrowBlockIsOneHeightForEveryTrack() {
                  qPrintable(QStringLiteral("%1 past %2").arg(sceneRect(tail).right()).arg(sceneRect(panel).right() - 12)));
         QCOMPARE(QQmlProperty(album, QStringLiteral("Accessible.name"), qmlContext(album)).read().toString(),
                  cutAlbum + QStringLiteral(" · 2005"));
+
+        // An album that fills its first line: the year at the start of the
+        // next, without the separator before it (a line that started
+        // "· 2005" read as a stray mark), and the details under it.
+        const QFontMetricsF metrics(album->property("font").value<QFont>());
+        const qreal width = album->width();
+        QString filling = QStringLiteral("Harbour");
+        for (const QString &word : {QStringLiteral(" Harbour"), QStringLiteral(" i")}) {
+            while (metrics.horizontalAdvance(filling + word) < width - 2) {
+                filling += word;
+            }
+        }
+        QVERIFY(metrics.horizontalAdvance(filling + QStringLiteral(" · 2005")) > width);
+        playWith({{"currentTrackAlbum", filling}});
+        QTRY_COMPARE(album->property("text").toString(), filling);
+        QTRY_COMPARE(album->property("lineCount").toInt(), 1);
+        QVERIFY(!album->property("elided").toBool());
+        QTRY_COMPARE(tail->property("text").toString(), QStringLiteral("2005"));
+        QCOMPARE(sceneRect(tail).left(), sceneRect(album).left());
+        QTRY_VERIFY(sceneRect(tail).top() >= sceneRect(album).bottom() - 1);
+        QTRY_VERIFY(sceneRect(details).top() >= sceneRect(tail).bottom());
     }
 }
 
-// A line the panel cuts off has no space before its ellipsis (not "Track
-// Title That …"): where Text would elide after a space, the panel elides
-// the line itself, "Title That…", on one line under the wide cover and on
-// the second of the large-font header's title, its first line as it was;
-// the whole of it stays the accessible name and the tooltip's. A line cut
-// within a word is elided as Text elides it, "Long Track T…".
+void UiMainWindowTest::nowPlayingHoldsItsHeightOnEveryFrameOfACoverChange_data() {
+    QTest::addColumn<bool>("narrow");
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<qreal>("pointSize");
+    // The wide layout, the narrow one beside the cover, and the large-font
+    // header in a narrow sidebar.
+    QTest::newRow("1600x1000, light, default font") << false << false << 0.0;
+    QTest::newRow("1000x720, dark, default font") << true << true << 0.0;
+    QTest::newRow("1000x720, light, 24 pt") << true << false << 24.0;
+}
+
+// The now-playing panel is one height, and the library under it in one
+// place, on every frame drawn while a cover goes or comes, as the stand-in
+// and the cover cross-fade: for the playing track and for a track without
+// one after a track with one, and back, in the wide layout and the narrow
+// one, at any font size. Once grown, the panel is as high as its layout
+// (the growth's last step reached the sidebar a frame late, and a panel
+// read in between was 1 px short of it).
+void UiMainWindowTest::nowPlayingHoldsItsHeightOnEveryFrameOfACoverChange() {
+    QFETCH(bool, narrow);
+    QFETCH(bool, dark);
+    QFETCH(qreal, pointSize);
+    const auto restorePalette = useDarkPalette(dark);
+    const ScopedApplicationFont font(pointSize);
+    MainWindowFixture fixture(narrow ? sized(1000, 720) : sized());
+    QQuickWindow *window = fixture.window;
+    QVERIFY2(window != nullptr, "Main.qml failed to show");
+    QObject *bridge = bridgeOf(window);
+    QQuickItem *panel = named(window, "nowPlayingPanel");
+    QQuickItem *cover = named(window, "nowPlayingCover");
+    QQuickItem *header = named(window, "libraryHeader");
+    QVERIFY(panel && cover && header);
+    QObject *handover = panelAnimation(panel, "handoverAnimation");
+    QVERIFY(handover != nullptr);
+
+    // Grown, the panel is as high as its layout, and the library under it.
+    // The growth ends here between two frames, as its last step does after
+    // its frame's polish: the sidebar lays the whole height out only at
+    // the next one, which grown() waits for.
+    QObject *growth = panelAnimation(panel, "presenceAnimation");
+    QVERIFY(growth != nullptr);
+    playTrack(bridge);
+    QTRY_VERIFY(panel->property("presence").toDouble() > 0.0);
+    QVERIFY(growth->property("running").toBool());
+    QVERIFY(QMetaObject::invokeMethod(growth, "complete"));
+    QCOMPARE(panel->property("presence").toDouble(), 1.0);
+    QVERIFY(grown(window));
+    QCOMPARE(panel->height(), panel->property("layoutHeight").toReal());
+    const QRectF panelRect = sceneRect(panel);
+    const qreal headerTop = sceneRect(header).top();
+    QCOMPARE(headerTop, panelRect.bottom());
+    QTRY_VERIFY(cover->property("hasCover").toBool());
+    QVERIFY(settled(panel));
+    QCOMPARE(sceneRect(panel), panelRect);
+
+    int frames = 0;
+    QStringList moved;
+    const FrameSampler sampler(window, [&]() {
+        ++frames;
+        const QRectF now = sceneRect(panel);
+        const qreal top = sceneRect(header).top();
+        if (now != panelRect || top != headerTop) {
+            moved.push_back(QStringLiteral("frame %1: the panel %2 px high at %3, the library's header at %4")
+                                .arg(frames).arg(now.height()).arg(now.top()).arg(top));
+        }
+    });
+    // Each change cross-fades over frames of its own, every one sampled.
+    const auto crossFaded = [&](int before) {
+        return QTest::qWaitFor([&]() { return !handover->property("running").toBool() && frames > before + 2; },
+                               5000);
+    };
+    // The cover gone, then back; another track without a cover after the
+    // one with it (its tags the same: the narrow layout's height follows
+    // the lines' text, which this leaves out); and the track with the
+    // cover after it.
+    const std::pair<const char *, std::function<void()>> changes[] = {
+        {"the cover gone", [&]() { bridge->setProperty("currentTrackCoverPath", QString()); }},
+        {"the cover back", [&]() { bridge->setProperty("currentTrackCoverPath", testCoverUrl()); }},
+        {"a track without one",
+         [&]() {
+             bridge->setProperty("currentTrackPath", QStringLiteral("/music/Artist A/Album A/03.flac"));
+             bridge->setProperty("currentTrackCoverPath", QString());
+         }},
+        {"the track with one", [&]() { playTrack(bridge); }},
+    };
+    bool hasCover = true;
+    for (const auto &[change, apply] : changes) {
+        const int before = frames;
+        apply();
+        hasCover = !hasCover;
+        QVERIFY2(handover->property("running").toBool(), change);
+        QVERIFY2(crossFaded(before), change);
+        QCOMPARE(cover->property("hasCover").toBool(), hasCover);
+    }
+
+    QVERIFY2(moved.isEmpty(), qPrintable(moved.join(QLatin1Char('\n'))));
+    QCOMPARE(sceneRect(panel), panelRect);
+    QCOMPARE(sceneRect(header).top(), headerTop);
+}
+
 // The narrow details keep the track's place on its album before they drop
 // its total ("Classical · Track 1" lost it in the narrow sidebar, with the
 // room for "Classical · 1 of 4"): the whole, then "Track n of m", then
@@ -2337,6 +2443,8 @@ void UiMainWindowTest::queueHeaderTotalsReadAlikeInEveryWindow_data() {
     QTest::newRow("24 pt, wide") << 24.0 << 1600;
     QTest::newRow("24 pt, narrow") << 24.0 << 1000;
     QTest::newRow("24 pt, 1650 px") << 24.0 << 1650;
+    // Room for the library's totals whole at 24 pt.
+    QTest::newRow("24 pt, 2400 px") << 24.0 << 2400;
 }
 
 // The queue's header reads the same in the wide window and the narrow one:
@@ -2468,6 +2576,8 @@ void UiMainWindowTest::queueHeaderTotalsReadAlikeInEveryWindow() {
     QVERIFY2(libraryText == all || libraryText == shortened, qPrintable(libraryText));
     if (points <= 10.0) {
         QCOMPARE(libraryText, width > 1000 ? all : shortened);
+    } else if (points >= 24.0) {
+        QCOMPARE(libraryText, width >= 2400 ? all : shortened);
     }
     QVERIFY(!libraryTotals->property("truncated").toBool());
     QVERIFY(!libraryTitle->property("truncated").toBool());
@@ -2578,6 +2688,19 @@ void UiMainWindowTest::selectedQueueRowsNumberIsReadableAsDrawn() {
     QTRY_VERIFY(rowTinted(view, 1));
     QTRY_COMPARE(cellColor(1, "queueCell_order"), tokenHex(window, "textTertiarySelected"));
     QCOMPARE(cellColor(1, "queueRowPlayNext"), tokenHex(window, "playNextSelectedHovered"));
+    // The selection's tint drawn over the hover's, at the row's left end,
+    // where it has no text.
+    {
+        QQuickItem *row = viewRowAt(view, 1);
+        QQuickItem *tint = itemNamed(row, QStringLiteral("rowBackgroundTint"));
+        QVERIFY(tint != nullptr && shown(tint));
+        QVERIFY(itemNamed(row, QStringLiteral("rowBackgroundHover"))->isVisible());
+        const QPointF corner = sceneRect(row).topLeft() + QPointF(2.5, 2.5);
+        const QColor selected = tint->property("color").value<QColor>();
+        QVERIFY(!near(selected, tokenOf(window, "hoveredRow")));
+        QTRY_VERIFY2(near(Drawn(window).at(corner), selected),
+                     qPrintable(Drawn(window).at(corner).name() + QStringLiteral(" for ") + selected.name()));
+    }
     QTest::mouseMove(window, away);
     QTRY_COMPARE(cellColor(1, "queueRowPlayNext"), tokenHex(window, "playNextSelected"));
 
@@ -4250,6 +4373,8 @@ void UiMainWindowTest::queueHeaderHandlesAreOneTabStopBeforeTheRows() {
     QCOMPARE(evaluateOn(artistHandle, QStringLiteral("ToolTip.text")).toString(),
              QStringLiteral("Resize the Artist column · Left or Right to resize, Home for the default width, "
                             "Up or Down for another column"));
+    // and opens on the focus, after the desktop's tooltip delay;
+    QTRY_VERIFY(evaluateOn(artistHandle, QStringLiteral("ToolTip.visible")).toBool());
     // where Down and Up go from handle to handle, and stop at the ends,
     QTest::keyClick(window, Qt::Key_Up);
     QVERIFY2(artistHandle->hasActiveFocus(), qPrintable(focusName()));
@@ -4257,6 +4382,8 @@ void UiMainWindowTest::queueHeaderHandlesAreOneTabStopBeforeTheRows() {
         QTest::keyClick(window, Qt::Key_Down);
         QTRY_VERIFY2(handle->hasActiveFocus(), qPrintable(QStringLiteral("Down went to %1").arg(focusName())));
     }
+    // the tooltip of the handle left closing;
+    QTRY_VERIFY(!evaluateOn(artistHandle, QStringLiteral("ToolTip.visible")).toBool());
     // Left and Right still resize the focused one,
     const qreal lengthWidth = named(window, "queueHeader_length")->width();
     QTest::keyClick(window, Qt::Key_Left);
