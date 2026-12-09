@@ -52,10 +52,11 @@ jobs:
           done
           echo "images=$images" >>"$GITHUB_OUTPUT"
 
-  # Each UI test's seconds in main's latest run, which the UI jobs split the
-  # tests by (scripts/ci-ui-test-parts.sh). Restored once, here, so that both
-  # parts split them by the same times, and between them run every test once,
-  # even when a run on main saves new times as they start.
+  # Each UI test's seconds in the latest run, a pull request's own or else
+  # main's, which the UI jobs split the tests by (scripts/ci-ui-test-parts.sh).
+  # Restored once, here, so that both parts split them by the same times, and
+  # between them run every test once, even when another run saves new times
+  # as they start.
   ui-test-times:
     name: Restore UI Test Times
     runs-on: ubuntu-latest
@@ -274,8 +275,8 @@ jobs:
   # each on a runner of its own that builds the app through ccache and
   # sccache, so that it takes about half the time: a part's build takes about
   # a minute, less than sharing one build's programs, over 2 GB, between the
-  # parts would. The parts split the tests by their times in main's latest
-  # run. The release's build type, RelWithDebInfo without the
+  # parts would. The parts split the tests by their times in the latest run.
+  # The release's build type, RelWithDebInfo without the
   # instrumentation, runs the whole suite in the RPM spec's %check when a
   # release is built; the ui-release-build job builds it here.
   ui:
@@ -410,7 +411,7 @@ jobs:
             echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg/cache"
           } >> "$GITHUB_ENV"
 
-      # The part's tests, by main's latest times of each, which also order
+      # The part's tests, by the latest times of each, which also order
       # the part's run: the longest first, so that it does not end waiting
       # on one. Part 2 also runs the native platform's tests after CTest.
       - name: Choose the part's tests
@@ -468,8 +469,9 @@ jobs:
 
   # Each UI test function against the time budget in
   # ui/tests/time-budget.txt, over both parts' reports, since a function's
-  # rows may run in both; and on main, the times that the next runs split the
-  # tests by, when both parts recorded theirs.
+  # rows may run in both; and the times that the next runs split the tests
+  # by, when both parts recorded theirs: main's for every run, and a pull
+  # request's for its own later runs, which restore them first.
   ui-test-budget:
     name: UI Test Time Budget
     needs: [ui]
@@ -492,15 +494,10 @@ jobs:
           pattern: ui-test-reports-part-*
           path: ui-test-reports
 
-      - name: Check the test time budget
-        if: ${{ hashFiles('ui-test-reports/*/qtest/*.xml') != '' }}
-        run: ./scripts/check-test-time-budget.sh ui/tests/time-budget.txt ui-test-reports/*/qtest/*.xml
-
       - name: Merge the test times
         id: merge
         if: >-
-          github.event_name == 'push' && github.ref == 'refs/heads/main'
-          && hashFiles('ui-test-reports/ui-test-reports-part-1/times.txt') != ''
+          hashFiles('ui-test-reports/ui-test-reports-part-1/times.txt') != ''
           && hashFiles('ui-test-reports/ui-test-reports-part-2/times.txt') != ''
         run: ./scripts/ci-ui-test-parts.sh merge ui-test-times.txt ui-test-reports/*/times.txt
 
@@ -511,11 +508,15 @@ jobs:
           path: ui-test-times.txt
           key: v0-ui-test-times-${{ github.run_id }}-${{ github.run_attempt }}
 
+      - name: Check the test time budget
+        if: ${{ hashFiles('ui-test-reports/*/qtest/*.xml') != '' }}
+        run: ./scripts/check-test-time-budget.sh ui/tests/time-budget.txt ui-test-reports/*/qtest/*.xml
+
   # The release's build type, RelWithDebInfo without the profiling
   # instrumentation, so that its compiler and CMake warnings fail the run as
   # the Debug build's do, and the tests whose code the instrumentation changes
   # in this build: the spectrogram's trace logging (BridgeClientTest) and seek
-  # and smoothness profiles (the smoke tests' spectrogram area), and the
+  # and smoothness profiles (the smoke tests' spectrogram areas), and the
   # native platform's tests, which the RPM spec's %check does not run. The
   # whole CTest suite runs in this build type in that %check at each release.
   # Fedora's own FFmpeg, as in that %check.

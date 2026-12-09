@@ -1,7 +1,14 @@
 # The time each UI test function may take in CI's Debug UI jobs, which
 # scripts/check-test-time-budget.sh checks after both parts have run (#994):
 # a row (one data tag) up to `row` seconds, and the function, all its rows
-# together, up to `function` seconds. A function that needs longer is named
-# below with the reason, as `allow <Class>::<function> <reason>`.
-row 5
-function 15
+# together, up to `function` seconds. The limits are about 1.5 times the
+# longest of the others in CI, so that a slower runner does not fail them. A
+# function that needs longer is named below with the reason, as
+# `allow <Class>::<function> <reason>`; lower its time and take it out.
+row 10
+function 30
+
+allow TransportInputSmokeTest::seekBarBandMovesInTheFrameThePlotDraws 35 rows, each drawing frames 16 ms apart in real time (about 25 s)
+allow WaveformSmokeTest::pointerOverTheMeterBringsTheViewerControlsBack every strip, channel count and mode, each lane's tooltip shown after its real delay (about 9 s)
+allow SpectrogramFollowSmokeTest::gstreamerMovedViewIsDecodedAndSeeksBringItBack plays GStreamer in real time through a seek, a gapless successor and Repeat-One (about 9 s)
+allow UiMainWindowTest::anUnreadableRowTellsWhyToThePointerAndTheKeyboard waits out the tooltip's real delay for the pointer and the keyboard on each row (about 8 s)
