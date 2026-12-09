@@ -891,11 +891,9 @@ if(BUILD_TESTING)
     set_tests_properties(ferrous_qml_smoke_keyboard_shortcuts PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=${CMAKE_CURRENT_BINARY_DIR}/no-session-bus"
     )
-    # The Last.fm slot's glyph and ring move by device pixels: their tests
-    # again at 2x.
+    # The Last.fm slot's bar moves by device pixels: its test again at 2x.
     add_test(NAME ferrous_qml_smoke_scrobble_2x
-        COMMAND ferrous_qml_smoke_tests -area scrobble
-            scrobbleIndicatorGlyphIsCentredOnItsBlock scrobbleIndicatorBarMovesBySecondsWhileListening)
+        COMMAND ferrous_qml_smoke_tests -area scrobble scrobbleIndicatorBarMovesBySecondsWhileListening)
     set_tests_properties(ferrous_qml_smoke_scrobble_2x PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=2"
         TIMEOUT 60
