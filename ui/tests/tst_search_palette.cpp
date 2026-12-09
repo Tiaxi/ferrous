@@ -1659,19 +1659,22 @@ void SearchPaletteTest::firstResultsReachTheirHeightAtOnce() {
         return harness.model.rowDataAt(index).value(QStringLiteral("kind")).toString();
     };
     int heading = -1;
-    qreal before = 0;
     for (int i = 1; i < harness.model.rowCount() && heading < 0; ++i) {
-        before += rowHeightFor(kindAt(i - 1), i - 1);
-        if (kindAt(i) == QStringLiteral("section")) {
-            heading = i;
-        }
+        if (kindAt(i) == QStringLiteral("section")) heading = i;
     }
     QVERIFY(heading > 0 && heading + 1 < harness.model.rowCount());
-    // The body's room for the heading alone, and for it with its first row.
-    const qreal headingAlone = before + rowHeightFor(kindAt(heading), heading);
-    const qreal withItsRow = headingAlone + rowHeightFor(kindAt(heading + 1), heading + 1);
-    QVERIFY(withItsRow < 16 * 32.0);
+    // The body's room for the heading alone, and for it with its first row,
+    // by the rows as laid out.
+    qreal headingAlone = 0;
+    for (int i = 0; i <= heading; ++i) {
+        QQuickItem *row = harness.row(i);
+        QVERIFY(row != nullptr);
+        headingAlone += row->height();
+    }
+    QVERIFY(harness.row(heading + 1) != nullptr);
+    const qreal withItsRow = headingAlone + harness.row(heading + 1)->height();
     const auto bodyRoom = [&]() { return harness.dialog->property("bodyRoom").toReal(); };
+    QVERIFY(withItsRow < bodyRoom());
     // What is wrong with the end of the list as laid out; nothing where it
     // ends on a whole result.
     int lastShown = -1;

@@ -6441,9 +6441,14 @@ void TransportInputSmokeTest::viewerKeysWorkAfterAPressOnItsPlot() {
             auto *background = qvariant_cast<QQuickItem *>(closeTip->property("background"));
             QVERIFY2(background != nullptr && background->parentItem() != nullptr, where.constData());
             const QRectF tip = sceneRectOf(background->parentItem());
-            QVERIFY2(tip.top() >= sceneRectOf(chrome).bottom() - 0.5,
+            // The controls with their plate's edge, drawn outside them.
+            qreal chromeBottom = sceneRectOf(chrome).bottom();
+            for (QQuickItem *edge : chrome->findChildren<QQuickItem *>(QStringLiteral("plotPlateEdge"))) {
+                if (edge->isVisible()) chromeBottom = std::max(chromeBottom, sceneRectOf(edge).bottom());
+            }
+            QVERIFY2(tip.top() >= chromeBottom - 0.5,
                      qPrintable(QStringLiteral("%1: the tooltip from %2, the controls to %3")
-                                    .arg(QString::fromLatin1(where)).arg(tip.top()).arg(sceneRectOf(chrome).bottom())));
+                                    .arg(QString::fromLatin1(where)).arg(tip.top()).arg(chromeBottom)));
             QTest::mouseMove(host, QPoint(host->width() / 2, host->height() / 2));
             QTRY_VERIFY2(!close->property("hovered").toBool(), where.constData());
             QTRY_VERIFY2(focusedTip->property("visible").toBool(), where.constData());

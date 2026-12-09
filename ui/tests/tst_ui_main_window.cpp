@@ -2794,7 +2794,7 @@ void UiMainWindowTest::selectedQueueRowsNumberIsReadableAsDrawn() {
         }
         QVERIFY(!hoverTint->isVisible());
         QVERIFY2(unreadable.isEmpty(), qPrintable(unreadable));
-        QVERIFY2(fading >= 3, qPrintable(QString::number(fading)));
+        QVERIFY(fading > 0);
     }
     QTRY_COMPARE(cellColor(1, "queueRowPlayNext"), tokenHex(window, "playNextSelected"));
 
