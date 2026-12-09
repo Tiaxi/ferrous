@@ -5,9 +5,10 @@
 # Usage: tests/run_under_kwin.sh <test program> [test arguments...]
 #
 # Everything is private to the run: a session bus of its own
-# (dbus-run-session), temporary HOME and XDG folders, and no display
-# variables, so nothing opens on the desktop and nothing reaches a Ferrous
-# that is running there. The program's .desktop file in the run's data
+# (dbus-run-session), which starts no services (session-bus.conf),
+# temporary HOME and XDG folders, and no display variables, so nothing
+# opens on the desktop and nothing reaches a Ferrous that is running
+# there. The program's .desktop file in the run's data
 # folder lets it use KWin's fake-input protocol (tests/KWinFakeInput.h).
 #
 # Exits 77, which CTest counts as a skip, when kwin_wayland or
@@ -26,6 +27,7 @@ if [[ $# -lt 1 ]]; then
 fi
 program="$(realpath "$1")"
 shift
+bus_config="$(realpath "$(dirname -- "${BASH_SOURCE[0]}")/session-bus.conf")"
 
 skip() {
     if [[ "${FERROUS_TEST_REQUIRE_KWIN:-0}" == 1 ]]; then
@@ -114,7 +116,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DBUS_SESSION_BUS_ADDRESS 
     LIBGL_ALWAYS_SOFTWARE=1 \
     FERROUS_KWIN_RUN="${run}" \
     timeout --kill-after=10 "${FERROUS_KWIN_TEST_TIMEOUT:-170}" \
-    dbus-run-session -- \
+    dbus-run-session --config-file="${bus_config}" -- \
     kwin_wayland --virtual --socket ferrous-test --width 1920 --height 1200 \
         --no-lockscreen --no-global-shortcuts --no-kactivities --inputmethod /bin/true \
         --exit-with-session "${run}/launch.sh" \

@@ -7,9 +7,14 @@
 # real ones. scripts/run-tests.sh points $TMPDIR at a directory it removes
 # when the run ends.
 #
-# The command replaces this script rather than running below it: CTest
-# stops a test that times out by killing the process it started, which
-# would leave a child of this script running.
+# The command also has a session bus of its own (session-bus.conf), which
+# starts no services: a test never reaches the desktop's bus, nor starts
+# the desktop portal or the secret store on its own (#1000).
+#
+# dbus-run-session replaces this script rather than running below it:
+# CTest stops a test that times out by killing the process it started,
+# which would leave a child of this script running. CTest kills the
+# process's children with it, the bus and the command.
 
 set -euo pipefail
 
@@ -34,4 +39,4 @@ if [[ -n "${FERROUS_TEST_JUNIT_DIR:-}" && "$(basename -- "$1")" == *_tests ]]; t
     report="$(mktemp --suffix=.xml "${FERROUS_TEST_JUNIT_DIR}/$(basename -- "$1").XXXXXX")"
     set -- "$1" -o "${report},junitxml" -o -,txt "${@:2}"
 fi
-exec "$@"
+exec dbus-run-session --config-file="$(dirname -- "${BASH_SOURCE[0]}")/session-bus.conf" -- "$@"

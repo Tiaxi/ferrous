@@ -86,6 +86,62 @@ mapfile -t second_args < <(run_with_junit "${WORK_DIR}/bin/fake_tests")
 other="$(run_with_junit bash -c 'printf "%s|" "$@"' _ x)"
 [[ "${other}" == "x|" ]] || fail "a command that is no test program got arguments: ${other}"
 
+# The command has a session bus of its own, never the caller's, and the
+# bus starts no services: one that the system's session.conf would start
+# from the data directories stays unknown, and nothing of the run is left
+# running once the launcher returns (#1000). Activated services take the
+# bus daemon's environment, so FERROUS_LAUNCHER_TEST marks them too.
+mkdir -p "${WORK_DIR}/services/dbus-1/services"
+cat >"${WORK_DIR}/activated.sh" <<EOF
+#!/usr/bin/env bash
+touch "${WORK_DIR}/activated"
+exec sleep 300
+EOF
+chmod +x "${WORK_DIR}/activated.sh"
+cat >"${WORK_DIR}/services/dbus-1/services/org.ferrous.TestActivation.service" <<EOF
+[D-BUS Service]
+Name=org.ferrous.TestActivation
+Exec=${WORK_DIR}/activated.sh
+EOF
+marker="${WORK_DIR}/bus-run"
+# Prints the processes that carry the marker, a line each.
+marked_processes() {
+    local process
+    for process in /proc/[0-9]*; do
+        if grep -qzxF "FERROUS_LAUNCHER_TEST=${marker}" "${process}/environ" 2>/dev/null; then
+            echo "${process#/proc/} $(tr '\0' ' ' <"${process}/cmdline" 2>/dev/null)"
+        fi
+    done
+}
+caller_bus="unix:path=${WORK_DIR}/caller-bus"
+status=0
+reply="$(TMPDIR="${WORK_DIR}/parent" XDG_DATA_DIRS="${WORK_DIR}/services" \
+    DBUS_SESSION_BUS_ADDRESS="${caller_bus}" FERROUS_LAUNCHER_TEST="${marker}" \
+    bash "${LAUNCHER}" bash -c '
+        [[ "${DBUS_SESSION_BUS_ADDRESS}" != "$1" ]] || exit 10
+        dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+            org.freedesktop.DBus.ListNames >/dev/null || exit 11
+        dbus-send --session --print-reply --reply-timeout=5000 --dest=org.freedesktop.DBus \
+            /org/freedesktop/DBus org.freedesktop.DBus.StartServiceByName string:org.ferrous.TestActivation uint32:0
+    ' _ "${caller_bus}" 2>&1)" || status=$?
+# The bus daemon gets SIGTERM as the command ends; wait for it to exit.
+left=""
+for _ in $(seq 100); do
+    left="$(marked_processes)"
+    [[ -n "${left}" ]] || break
+    sleep 0.1
+done
+if [[ -n "${left}" ]]; then
+    # Stopped, so that they hold no pipe of the caller's open.
+    awk '{ print $1 }' <<<"${left}" | xargs -r kill 2>/dev/null || true
+    fail "processes of the test's bus outlived it: ${left}"
+fi
+[[ ${status} -ne 10 ]] || fail "the command had the caller's session bus"
+[[ ${status} -ne 11 ]] || fail "the command had no session bus: ${reply}"
+[[ ! -e "${WORK_DIR}/activated" ]] || fail "the test's bus started a service: ${reply}"
+[[ ${status} -ne 0 && "${reply}" == *org.freedesktop.DBus.Error.ServiceUnknown* ]] \
+    || fail "the test's bus did not refuse to start a service (${status}): ${reply}"
+
 # Without a command, it fails rather than doing nothing.
 if TMPDIR="${WORK_DIR}/parent" bash "${LAUNCHER}" 2>/dev/null; then
     fail "it succeeded without a command"

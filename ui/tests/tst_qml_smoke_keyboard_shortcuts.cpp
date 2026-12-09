@@ -724,7 +724,7 @@ void KeyboardShortcutsSmokeTest::captureWorksWithoutKdesGlobalShortcuts() {
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (bus.isConnected() && bus.interface() != nullptr
         && bus.interface()->isServiceRegistered(QStringLiteral("org.kde.kglobalaccel"))) {
-        QSKIP("The session bus has kglobalaccel; CTest runs this test without a session bus.");
+        QSKIP("The session bus has kglobalaccel; CTest runs this test on a bus of its own, which has none.");
     }
     ShortcutsFixture fixture;
     QVERIFY(fixture.open(true));

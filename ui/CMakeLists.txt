@@ -902,12 +902,9 @@ if(BUILD_TESTING)
         endif()
     endforeach()
     # The shortcut editor's KeySequenceItem asks kglobalaccel on the session
-    # bus about KDE's global shortcuts: these tests have a bus that is not
-    # there, so they never reach the desktop's, and check that a capture
-    # does not wait on it.
-    set_tests_properties(ferrous_qml_smoke_keyboard_shortcuts PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=${CMAKE_CURRENT_BINARY_DIR}/no-session-bus"
-    )
+    # bus about KDE's global shortcuts. These tests' bus, as every test
+    # program's (tests/own_directories.sh), has no kglobalaccel and starts
+    # none, and they check that a capture does not wait on it.
     # The Last.fm slot's bar moves by device pixels: its test again at 2x.
     add_test(NAME ferrous_qml_smoke_scrobble_2x
         COMMAND ferrous_qml_smoke_tests -area scrobble scrobbleIndicatorBarMovesBySecondsWhileListening)
