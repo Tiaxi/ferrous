@@ -1,7 +1,7 @@
 # The tests' fixed real-time waits that scripts/check-fixed-waits.sh allows,
 # by kind (#994). Lower a number when you remove waits; never raise one.
 qwait-literal 103
-qwait-computed 7
+qwait-computed 6
 qsleep 5
 thread-sleep 4
 frames-over 1

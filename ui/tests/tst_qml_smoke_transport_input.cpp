@@ -9,6 +9,8 @@
 #include <QFontMetricsF>
 #include <QScopeGuard>
 
+#include <optional>
+
 // Playback controls, keyboard and wheel input, and the fullscreen viewers.
 class TransportInputSmokeTest : public QmlSmokeTest {
     Q_OBJECT
@@ -6655,6 +6657,10 @@ void TransportInputSmokeTest::viewerDragsCountAsPointerActivity() {
     const Qt::MouseButton button = albumArt ? Qt::LeftButton : Qt::MiddleButton;
     constexpr int delay = 120;
 
+    // The hide delay's timer, a QML Timer, on the test's own time, as the
+    // drag goes on for longer than the delay.
+    std::optional<SteppedAnimationDriver> animations;
+    animations.emplace();
     QTest::mousePress(host, button, Qt::NoModifier, from);
     QPoint at = from;
     at.rx() -= 40;
@@ -6686,7 +6692,7 @@ void TransportInputSmokeTest::viewerDragsCountAsPointerActivity() {
     };
     // Dragging for longer than the delay, then resting in the drag as long.
     for (int step = 0; step < 14; ++step) {
-        QTest::qWait(delay / 4);
+        QVERIFY(animations->step(delay / 4));
         if (step < 7) {
             at.rx() -= 4;
             QTest::mouseMove(host, at);
@@ -6695,7 +6701,14 @@ void TransportInputSmokeTest::viewerDragsCountAsPointerActivity() {
     }
     QTest::mouseRelease(host, button, Qt::NoModifier, at);
     QVERIFY(autoHide->property("controlsVisible").toBool());
-    QTRY_VERIFY(!autoHide->property("controlsVisible").toBool());
+    // Hidden after the delay again, not before.
+    QVERIFY(animations->step(delay / 2));
+    QVERIFY(autoHide->property("controlsVisible").toBool());
+    for (int waited = delay / 2; autoHide->property("controlsVisible").toBool() && waited < 4 * delay; waited += 16) {
+        QVERIFY(animations->step(16));
+    }
+    QVERIFY(!autoHide->property("controlsVisible").toBool());
+    animations.reset();
 
     // A press that moves nothing holds nothing.
     autoHide->setProperty("hideDelay", 600000);

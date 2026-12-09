@@ -9,7 +9,7 @@
 row 10
 function 30
 
-allow TransportInputSmokeTest::seekBarBandMovesInTheFrameThePlotDraws 35 rows, each drawing frames 16 ms apart in real time (about 25 s)
+allow TransportInputSmokeTest::seekBarBandMovesInTheFrameThePlotDraws 20 rows, each an action of its own in a window of its own, drawing frames 16 ms apart in real time (about 21 s)
 allow WaveformSmokeTest::pointerOverTheMeterBringsTheViewerControlsBack every strip, channel count and mode, each lane's tooltip shown after its real delay (about 9 s)
 allow SpectrogramFollowSmokeTest::gstreamerMovedViewIsDecodedAndSeeksBringItBack plays GStreamer in real time through a seek, a gapless successor and Repeat-One (about 9 s)
 allow UiMainWindowTest::anUnreadableRowTellsWhyToThePointerAndTheKeyboard waits out the tooltip's real delay for the pointer and the keyboard on each row (about 8 s)
