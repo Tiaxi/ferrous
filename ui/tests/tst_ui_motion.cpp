@@ -5543,10 +5543,43 @@ void UiMotionTest::windowedViewerOpensOverThePanesLastFrame() {
         return {};
     };
 
+    // #976: the viewer shows the spectrogram only once it is drawn at the
+    // viewer's size. Its canvas is rasterized for the new size on a worker,
+    // and until then the pane's smaller canvas stays: the viewer's first
+    // visible frame showed it. In no frame while any of the viewer shows
+    // does a lane draw a canvas of another size, though the move into the
+    // viewer makes them so for a while.
+    QList<SpectrogramItem *> canvases;
+    for (QQuickItem *lane : std::as_const(lanes)) {
+        canvases.push_back(qobject_cast<SpectrogramItem *>(lane));
+        QVERIFY(canvases.last() != nullptr);
+    }
+    const auto allCurrent = [&]() {
+        return std::all_of(canvases.cbegin(), canvases.cend(),
+                           [](SpectrogramItem *item) { return item->canvasCurrent(); });
+    };
+    QTRY_VERIFY(canvases.first()->columnsShown());
+    QTRY_VERIFY(allCurrent());
+    bool sawStale = false;
+    QString staleShown;
+    int revealFrames = 0;
+    FrameSampler revealing(window, [&]() {
+        ++revealFrames;
+        sawStale = sawStale || !allCurrent();
+        if (staleShown.isEmpty() && popup->property("visible").toBool() && popup->property("opacity").toReal() > 0.0
+            && !allCurrent()) {
+            staleShown = QStringLiteral("frame %1: the viewer at %2 over a canvas of another size")
+                             .arg(revealFrames).arg(popup->property("opacity").toReal());
+        }
+    });
     openInWindow();
+    revealing.stop();
     if (QTest::currentTestFailed()) {
         return;
     }
+    QVERIFY2(staleShown.isEmpty(), qPrintable(staleShown));
+    QVERIFY(sawStale);
+    QVERIFY(allCurrent());
     QVERIFY(closingFrame() == nullptr);
     units->setShortDuration(400);
     failure.clear();
@@ -5577,6 +5610,35 @@ void UiMotionTest::windowedViewerOpensOverThePanesLastFrame() {
     QTRY_VERIFY(closingFrame() == nullptr);
     QVERIFY(!shell->property("keepsVisualization").toBool());
     QVERIFY(pane->isAncestorOf(surface));
+
+    // #976: closed with Escape before its reveal is due, while its canvas
+    // is still being drawn at its size, the viewer starts no fade in on its
+    // way out.
+    QObject *reveal = window->findChild<QObject *>(QStringLiteral("spectrogramViewerReveal"));
+    QVERIFY(reveal != nullptr);
+    QTRY_VERIFY(allCurrent());
+    units->setLongDuration(1000);
+    bool revealedClosing = false;
+    bool closedStale = false;
+    FrameSampler closingEarly(window, [&]() {
+        revealedClosing = revealedClosing || reveal->property("running").toBool()
+            || (closedStale && popup->property("revealDue").toBool());
+    });
+    const QMetaObject::Connection closeOnStale =
+        connect(canvases.first(), &SpectrogramItem::canvasCurrentChanged, popup, [&]() {
+            if (!closedStale && !canvases.first()->canvasCurrent() && popup->property("visible").toBool()) {
+                closedStale = QMetaObject::invokeMethod(popup, "close");
+            }
+        });
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openSpectrogramViewer"));
+    QTRY_VERIFY(closedStale);
+    disconnect(closeOnStale);
+    QTRY_VERIFY(allCurrent());
+    QTRY_VERIFY(!popup->property("visible").toBool());
+    closingEarly.stop();
+    QVERIFY(!revealedClosing);
+    QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+    QTRY_VERIFY(pane->isAncestorOf(surface));
 
     // The kept frame shows what the viewer showed: with the fade too slow
     // to move, the window draws as it did before the viewer closed. The

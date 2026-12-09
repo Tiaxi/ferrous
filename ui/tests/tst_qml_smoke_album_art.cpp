@@ -898,6 +898,46 @@ void AlbumArtSmokeTest::albumArtViewerShowsTheArtAndItsControls_data() {
     QTest::newRow("whole screen") << 1;
 }
 
+// A viewer's buttons show one tooltip at a time: the pointer's over the
+// keyboard focus's (the two overlapped), and with the pointer gone, the
+// focus's again; in the window, on the corner plate, and over the whole
+// screen, on the title strip.
+void checkViewerToolTipsShowOneAtATime(AlbumArtWindow &ui, int viewerMode) {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QQuickWindow *shownIn = ui.openViewer(QUrl::fromLocalFile(savedCover(dir, 400, 400)).toString(), viewerMode);
+    QVERIFY(shownIn != nullptr);
+    auto *units = qobject_cast<Kirigami::Platform::Units *>(
+        evaluateOn(ui.surface, QStringLiteral("Kirigami.Units")).value<QObject *>());
+    QVERIFY(units != nullptr);
+    const int toolTipDelay = units->toolTipDelay();
+    units->setToolTipDelay(0);
+    const auto restoreDelay = qScopeGuard([&] { units->setToolTipDelay(toolTipDelay); });
+    QQuickItem *info = visibleItemNamed(shownIn, viewerMode == 1 ? QStringLiteral("albumArtFullscreenInfoButton")
+                                                                 : QStringLiteral("albumArtPopupInfoButton"));
+    QQuickItem *close = visibleItemNamed(shownIn, viewerMode == 1 ? QStringLiteral("albumArtFullscreenCloseButton")
+                                                                  : QStringLiteral("albumArtPopupCloseButton"));
+    QVERIFY(info != nullptr && close != nullptr);
+    QObject *focusedTip = info->findChild<QObject *>(QStringLiteral("viewerToolButtonToolTip"));
+    QObject *hoveredTip = close->findChild<QObject *>(QStringLiteral("viewerToolButtonToolTip"));
+    QVERIFY(focusedTip != nullptr && hoveredTip != nullptr);
+    info->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(info->property("visualFocus").toBool());
+    QTRY_VERIFY(focusedTip->property("visible").toBool());
+    const QPoint onClose = close->mapToScene(QPointF(close->width() / 2, close->height() / 2)).toPoint();
+    QTest::mouseMove(shownIn, onClose + QPoint(0, 1));
+    QTest::mouseMove(shownIn, onClose);
+    QTRY_VERIFY(close->property("hovered").toBool());
+    QTRY_VERIFY(hoveredTip->property("opened").toBool());
+    QTRY_VERIFY(!focusedTip->property("visible").toBool());
+    QTest::mouseMove(shownIn, QPoint(shownIn->width() / 2, shownIn->height() / 2));
+    QTRY_VERIFY(!close->property("hovered").toBool());
+    QTRY_VERIFY(focusedTip->property("visible").toBool());
+    QTRY_VERIFY(!hoveredTip->property("visible").toBool());
+    QVERIFY(focusedTip->property("visible").toBool());
+    QVERIFY(ui.closeViewer(shownIn));
+}
+
 // The album art viewer in the main window and over the whole screen: the
 // checks above in turn, each with a cover of its own, in one window.
 void AlbumArtSmokeTest::albumArtViewerShowsTheArtAndItsControls() {
@@ -909,6 +949,10 @@ void AlbumArtSmokeTest::albumArtViewerShowsTheArtAndItsControls() {
         return;
     }
     checkArtFitsLeftOfTheDetails(ui, viewerMode);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    checkViewerToolTipsShowOneAtATime(ui, viewerMode);
 }
 
 // As albumArtViewerShowsTheArtAndItsControls's check of the preload, in a

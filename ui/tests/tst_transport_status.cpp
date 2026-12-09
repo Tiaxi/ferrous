@@ -896,6 +896,41 @@ void TransportStatusTest::transportToolTipsOpenUnderTheBand() {
     QTest::mouseMove(harness.window, QPointF(band.center().x(), band.bottom() + 120).toPoint());
     QTRY_VERIFY(!next->property("hovered").toBool());
 
+    // With the style's delay, the tooltips pass along the row: with one
+    // shown, the next button's opens at once as the pointer goes on to it,
+    // and the seek bar's time box too. Off the transport, the last one
+    // goes, and the next one waits the delay again.
+    unitsOf(transport)->setToolTipDelay(200);
+    QTRY_VERIFY(!transport->property("popupsWarm").toBool());
+    QList<QQuickItem *> row;
+    for (const QString &name : {QStringLiteral("transportButton_previous"), QStringLiteral("transportButton_playPause"),
+                                QStringLiteral("transportButton_stop")}) {
+        QQuickItem *button = harness.item(name);
+        QVERIFY2(button != nullptr, qPrintable(name));
+        button->setProperty("hoverEnabled", true);
+        row.append(button);
+    }
+    QTest::mouseMove(harness.window, sceneCentre(row.at(0)));
+    QVERIFY(!buttonToolTip(row.at(0))->property("visible").toBool());
+    QTRY_VERIFY(buttonToolTip(row.at(0))->property("opened").toBool());
+    QTest::mouseMove(harness.window, sceneCentre(row.at(1)));
+    QVERIFY(buttonToolTip(row.at(1))->property("visible").toBool());
+    QVERIFY(!buttonToolTip(row.at(0))->property("opened").toBool());
+    QObject *passedSeekTip = harness.root->findChild<QObject *>(QStringLiteral("seekTimeBox"));
+    QQuickItem *passedSeek = harness.item(QStringLiteral("seekSlider"));
+    QVERIFY(passedSeekTip && passedSeek);
+    QTest::mouseMove(harness.window,
+                     QPointF(sceneRect(passedSeek).left() + 2, sceneRect(passedSeek).center().y()).toPoint());
+    QVERIFY(passedSeekTip->property("visible").toBool());
+    QTest::mouseMove(harness.window, QPointF(band.center().x(), band.bottom() + 120).toPoint());
+    QTRY_VERIFY(!transport->property("popupsWarm").toBool());
+    QTest::mouseMove(harness.window, sceneCentre(row.at(2)));
+    QVERIFY(!buttonToolTip(row.at(2))->property("visible").toBool());
+    QTRY_VERIFY(buttonToolTip(row.at(2))->property("opened").toBool());
+    QTest::mouseMove(harness.window, QPointF(band.center().x(), band.bottom() + 120).toPoint());
+    QTRY_VERIFY(!transport->property("popupsWarm").toBool());
+    showToolTipsAtOnce(transport);
+
     // The seek bar's box, at the playhead while a key is held, over the
     // row, clear of the bar's ring.
     QQuickItem *seek = harness.item(QStringLiteral("seekSlider"));

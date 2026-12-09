@@ -513,6 +513,21 @@ void KeyboardShortcutsSmokeTest::keysTheWindowKeepsAreRefused() {
     QVERIFY(note->isVisible());
     QCOMPARE(note->property("text").toString(),
              QStringLiteral("While the library or a text field has the keyboard focus, “G” types there instead."));
+    // At the dialog's least height, the note's line is still over the
+    // buttons, clear of them.
+    {
+        const QSize size = fixture.dialog->size();
+        const QSize least(fixture.dialog->width(), fixture.dialog->minimumHeight());
+        fixture.dialog->resize(least);
+        QTRY_COMPARE(fixture.dialog->contentItem()->size(), QSizeF(least));
+        // A grab lays the window out.
+        fixture.dialog->grabWindow();
+        const QRectF buttons = sceneRect(fixture.item("keyboardShortcutsButtons"));
+        QVERIFY(note->isVisible());
+        QVERIFY2(sceneRect(note).bottom() <= buttons.top() + 0.5,
+                 qPrintable(describeRect(sceneRect(note)) + QStringLiteral(" over ") + describeRect(buttons)));
+        fixture.dialog->resize(size);
+    }
 
     // The album art viewer's I, for an action the viewers repeat; a key
     // any other action may take.

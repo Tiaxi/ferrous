@@ -896,6 +896,63 @@ void UiMainWindowTest::seekTimeBoxGivesWayToAnOpenMenu() {
     QVERIFY(!backdrop->isVisible());
     QTest::qWait(50);
     QVERIFY(!backdrop->isVisible());
+
+    // A drag of the seek bar holds the backdrop from its press to its
+    // release, past the last title and back (it faded out as the time box
+    // crossed the last title, and in again on its way back). Let go past
+    // the titles, it goes. A drag from past the titles holds it at once.
+    QTest::mouseMove(window, away);
+    QTRY_VERIFY(!tip->property("visible").toBool());
+    QTRY_VERIFY(!backdrop->isVisible());
+    const qreal titlesEnd = sceneRect(lastTitle).right();
+    const qreal pastTitles = std::min(bar.right() - 2, titlesEnd + 200);
+    QVERIFY(pastTitles > titlesEnd + 100);
+    qreal least = 1.0;
+    const QMetaObject::Connection opacityWatch = connect(backdrop, &QQuickItem::opacityChanged, backdrop, [&]() {
+        least = std::min(least, backdrop->isVisible() ? backdrop->opacity() : 0.0);
+    });
+    const QMetaObject::Connection visibleWatch = connect(backdrop, &QQuickItem::visibleChanged, backdrop, [&]() {
+        least = std::min(least, backdrop->isVisible() ? backdrop->opacity() : 0.0);
+    });
+    auto unwatch = qScopeGuard([&]() {
+        disconnect(opacityWatch);
+        disconnect(visibleWatch);
+    });
+    const auto dragTo = [&](qreal x) {
+        QTest::mouseMove(window, QPointF(x, bar.center().y()).toPoint());
+        return backdrop->property("held").toBool();
+    };
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPointF(bar.left() + 2, bar.center().y()).toPoint());
+    QVERIFY(seek->property("pressed").toBool());
+    QVERIFY(backdrop->property("held").toBool());
+    QTRY_COMPARE(backdrop->opacity(), 1.0);
+    least = 1.0;
+    for (qreal x = bar.left() + 2; x < pastTitles; x += 40) {
+        QVERIFY2(dragTo(x), qPrintable(QStringLiteral("let go at %1").arg(x)));
+    }
+    QVERIFY(dragTo(pastTitles));
+    QTRY_VERIFY(sceneRect(tipBox).left() > titlesEnd + 4);
+    QVERIFY(backdrop->property("held").toBool());
+    QVERIFY(dragTo(titlesEnd - 40));
+    QVERIFY(dragTo(pastTitles));
+    QTRY_VERIFY(sceneRect(tipBox).left() > titlesEnd + 4);
+    QVERIFY2(least >= 0.99, qPrintable(QStringLiteral("the backdrop at %1 during the drag").arg(least)));
+    unwatch.dismiss();
+    disconnect(opacityWatch);
+    disconnect(visibleWatch);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPointF(pastTitles, bar.center().y()).toPoint());
+    QTRY_VERIFY(!seek->property("pressed").toBool());
+    QVERIFY(!backdrop->property("held").toBool());
+    QTRY_VERIFY(!backdrop->isVisible());
+    const qreal farRight = bar.right() - 2;
+    QTest::mouseMove(window, QPointF(farRight, bar.center().y()).toPoint());
+    QTRY_VERIFY(sceneRect(tipBox).left() > titlesEnd + 4);
+    QTRY_VERIFY(!backdrop->isVisible());
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPointF(farRight, bar.center().y()).toPoint());
+    QVERIFY(seek->property("pressed").toBool());
+    QVERIFY(backdrop->property("held").toBool());
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPointF(farRight, bar.center().y()).toPoint());
+    QTRY_VERIFY(!backdrop->property("held").toBool());
 }
 
 void UiMainWindowTest::nowPlayingNarrowShowsEveryLineAtAnyFontSize_data() {
@@ -2707,7 +2764,37 @@ void UiMainWindowTest::selectedQueueRowsNumberIsReadableAsDrawn() {
         QTRY_VERIFY2(near(Drawn(window).at(corner), selected),
                      qPrintable(Drawn(window).at(corner).name() + QStringLiteral(" for ") + selected.name()));
     }
-    QTest::mouseMove(window, away);
+    // With the pointer gone, the place to play next stays readable on the
+    // selection's tint in every step of the hover's fade (#937: the
+    // selected row's colour, at once, read 4.35:1 on the fading tint on
+    // dark), and once the fade is done it is the selected row's.
+    {
+        QQuickItem *row = viewRowAt(view, 1);
+        QQuickItem *hoverTint = itemNamed(row, QStringLiteral("rowBackgroundHover"));
+        QQuickItem *tint = itemNamed(row, QStringLiteral("rowBackgroundTint"));
+        QQuickItem *place = itemNamed(row, QStringLiteral("queueRowPlayNext"));
+        QVERIFY(hoverTint && tint && place);
+        QTest::mouseMove(window, away);
+        QVERIFY(hoverTint->isVisible());
+        int fading = 0;
+        QString unreadable;
+        QVERIFY(QTest::qWaitFor([&]() {
+            if (!hoverTint->isVisible()) {
+                return true;
+            }
+            const QColor ink = place->property("color").value<QColor>();
+            const QColor ground = tint->property("color").value<QColor>();
+            if (hoverTint->opacity() < 1.0) {
+                ++fading;
+            }
+            if (unreadable.isEmpty() && contrastRatio(ink, ground) < 4.5) {
+                unreadable = describeContrast(QStringLiteral("at hover %1").arg(hoverTint->opacity()), ink, ground);
+            }
+            return false;
+        }, 5000));
+        QVERIFY2(unreadable.isEmpty(), qPrintable(unreadable));
+        QVERIFY(fading > 0);
+    }
     QTRY_COMPARE(cellColor(1, "queueRowPlayNext"), tokenHex(window, "playNextSelected"));
 
     // The queue has the focus: the selection's own tint.
@@ -3859,6 +3946,42 @@ void UiMainWindowTest::anUnreadableRowTellsWhyToThePointerAndTheKeyboard() {
     QVERIFY(QMetaObject::invokeMethod(controller, "selectIndex", Q_ARG(QVariant, trackIndex)));
     QTRY_VERIFY(track->property("rowCurrent").toBool());
     QTRY_VERIFY(reasonOpen(treeReason));
+
+    // In a long queue: the reason keeps clear of the playing row just below
+    // its row, above it then, and at the view's bottom it opens above its
+    // row, inside the view, where below would be cut off.
+    QVariantList longRows = sampleQueueRows(60);
+    for (const int index : {3, 59}) {
+        QVariantMap unreadable = longRows.at(index).toMap();
+        unreadable.insert(QStringLiteral("path"), kTrackPath);
+        longRows[index] = unreadable;
+    }
+    setQueue(bridge, longRows);
+    QTRY_COMPARE(queueView->property("count").toInt(), 60);
+    bridge->setProperty("currentTrackPath", QStringLiteral("/music/4.flac"));
+    bridge->setProperty("playingQueueIndex", 4);
+    bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    tabInto(window, queueView);
+    QTest::keyClick(window, Qt::Key_Home);
+    for (int step = 0; step < 3; ++step) {
+        QTest::keyClick(window, Qt::Key_Down);
+    }
+    QTRY_VERIFY((row = viewRowAt(queueView, 3)) != nullptr && row->property("rowCurrent").toBool());
+    QTRY_VERIFY((reason = rowReasonOf(row, QStringLiteral("queueRowReason"))) != nullptr);
+    QTRY_VERIFY(reasonOpen(reason));
+    QTRY_VERIFY(viewRowAt(queueView, 4) != nullptr && viewRowAt(queueView, 4)->property("isNow").toBool());
+    QTRY_VERIFY2(!reasonSceneRect(row, reason).intersects(sceneRect(viewRowAt(queueView, 4))),
+                 qPrintable(describeRect(reasonSceneRect(row, reason)) + QStringLiteral(" over the playing row ")
+                            + describeRect(sceneRect(viewRowAt(queueView, 4)))));
+    QTest::keyClick(window, Qt::Key_End);
+    QQuickItem *lastRow = nullptr;
+    QTRY_VERIFY((lastRow = viewRowAt(queueView, 59)) != nullptr && lastRow->property("rowCurrent").toBool());
+    QObject *lastReason = nullptr;
+    QTRY_VERIFY((lastReason = rowReasonOf(lastRow, QStringLiteral("queueRowReason"))) != nullptr);
+    QTRY_VERIFY(reasonOpen(lastReason));
+    QTRY_VERIFY2(reasonSceneRect(lastRow, lastReason).bottom() <= sceneRect(queueView).bottom(),
+                 qPrintable(describeRect(reasonSceneRect(lastRow, lastReason)) + QStringLiteral(" in the view ")
+                            + describeRect(sceneRect(queueView))));
 }
 
 // The reason on an unreadable file's rows says what failed and why, the

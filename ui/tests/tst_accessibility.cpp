@@ -4434,6 +4434,40 @@ void AccessibilityTest::checkModeSwitchIsOneTabStopThatArrowsMove(QQuickWindow *
                  qPrintable(QStringLiteral("Shift+Tab went to %1").arg(focusName())));
     QVERIFY(QMetaObject::invokeMethod(viewer, "setVisualizationMode", Q_ARG(QVariant, 0)));
     QTRY_VERIFY(spectrogramButton->property("checked").toBool());
+
+    // One tooltip at a time: the pointer's over the keyboard focus's (the
+    // two overlapped), and it stays inside the pane (the top row's opened
+    // above it, over the queue's last row). The pointer gone, the focus's
+    // shows again.
+    QObject *focusedTip = spectrogramButton->findChild<QObject *>(QStringLiteral("plotToolButtonToolTip"));
+    QObject *hoveredTip = waveformButton->findChild<QObject *>(QStringLiteral("plotToolButtonToolTip"));
+    QQuickItem *layer = window->findChild<QQuickItem *>(QStringLiteral("plotLayer"));
+    QVERIFY(focusedTip != nullptr && hoveredTip != nullptr && layer != nullptr);
+    // Without the style's delay: the check is which shows, not how soon.
+    focusedTip->setProperty("delay", 0);
+    hoveredTip->setProperty("delay", 0);
+    QTest::mouseMove(window, QPoint(5, 5));
+    QVERIFY(tabTo(window, spectrogramButton));
+    QTRY_VERIFY(spectrogramButton->property("visualFocus").toBool());
+    QTRY_VERIFY(focusedTip->property("opened").toBool());
+    const QPoint onWaveform = waveformButton->mapToScene(QPointF(waveformButton->width() / 2,
+                                                                 waveformButton->height() / 2)).toPoint();
+    QTest::mouseMove(window, onWaveform + QPoint(0, 1));
+    QTest::mouseMove(window, onWaveform);
+    QTRY_VERIFY(waveformButton->property("hovered").toBool());
+    QTRY_VERIFY(hoveredTip->property("opened").toBool());
+    QTRY_VERIFY(!focusedTip->property("visible").toBool());
+    auto *tipBackground = qvariant_cast<QQuickItem *>(hoveredTip->property("background"));
+    QVERIFY(tipBackground != nullptr && tipBackground->parentItem() != nullptr);
+    QQuickItem *tipItem = tipBackground->parentItem();
+    const QRectF tipRect = tipItem->mapRectToScene(QRectF(0, 0, tipItem->width(), tipItem->height()));
+    const QRectF pane = layer->mapRectToScene(QRectF(0, 0, layer->width(), layer->height()));
+    QVERIFY2(pane.contains(tipRect), qPrintable(QStringLiteral("tooltip %1,%2 %3x%4 outside the pane")
+                                                    .arg(tipRect.x()).arg(tipRect.y())
+                                                    .arg(tipRect.width()).arg(tipRect.height())));
+    QTest::mouseMove(window, QPoint(5, 5));
+    QTRY_VERIFY(!hoveredTip->property("visible").toBool());
+    QTRY_VERIFY(focusedTip->property("visible").toBool());
 }
 
 void AccessibilityTest::checkVisualizationsHaveAccessibleRoles(QQuickWindow *window) {
@@ -4630,6 +4664,36 @@ void AccessibilityTest::checkLaneButtonsAreCheckableToggles(QQuickWindow *window
     QVERIFY(heads[1]->setProperty("soloed", true));
     QTRY_VERIFY2(problem(mute, true).isEmpty(), qPrintable(problem(mute, true)));
     QTRY_VERIFY2(problem(solo, true).isEmpty(), qPrintable(problem(solo, true)));
+    // Their tooltips say what a press does; their names stay the lane's.
+    QCOMPARE(mute->property("toolTipText").toString(), QStringLiteral("Unmute Left"));
+    QCOMPARE(solo->property("toolTipText").toString(), QStringLiteral("Unsolo Right"));
+    QCOMPARE(accessibleText(mute, QAccessible::Name), QStringLiteral("Mute Left"));
+    QCOMPARE(accessibleText(solo, QAccessible::Name), QStringLiteral("Solo Right"));
+    // As shown, on the lower lane too, inside the pane.
+    {
+        QVERIFY(layer->setProperty("hoveredLane", 1));
+        QTRY_COMPARE(itemsNamed(heads[1], QStringLiteral("plotLaneButtons")).value(0)->opacity(), 1.0);
+        QObject *soloTip = solo->findChild<QObject *>(QStringLiteral("plotToolButtonToolTip"));
+        QVERIFY(soloTip != nullptr);
+        // Without the style's delay: the check is where it shows.
+        soloTip->setProperty("delay", 0);
+        const QPoint onSolo = solo->mapToScene(QPointF(solo->width() / 2, solo->height() / 2)).toPoint();
+        QTest::mouseMove(window, onSolo + QPoint(0, 1));
+        QTest::mouseMove(window, onSolo);
+        QTRY_VERIFY(soloTip->property("opened").toBool());
+        QCOMPARE(soloTip->property("text").toString(), QStringLiteral("Unsolo Right"));
+        auto *tipBackground = qvariant_cast<QQuickItem *>(soloTip->property("background"));
+        QVERIFY(tipBackground != nullptr && tipBackground->parentItem() != nullptr);
+        QQuickItem *tipItem = tipBackground->parentItem();
+        const QRectF tipRect = tipItem->mapRectToScene(QRectF(0, 0, tipItem->width(), tipItem->height()));
+        const QRectF pane = layer->mapRectToScene(QRectF(0, 0, layer->width(), layer->height()));
+        QVERIFY2(pane.contains(tipRect), qPrintable(QStringLiteral("tooltip %1,%2 %3x%4 outside the pane")
+                                                        .arg(tipRect.x()).arg(tipRect.y())
+                                                        .arg(tipRect.width()).arg(tipRect.height())));
+        QTest::mouseMove(window, QPoint(5, 5));
+        QTRY_VERIFY(!soloTip->property("visible").toBool());
+        QVERIFY(layer->setProperty("hoveredLane", -1));
+    }
 
     // A click asks the lane to change, and the button stays as the lane
     // is, which this test's bridge leaves alone; it still follows the lane.

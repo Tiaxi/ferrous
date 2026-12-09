@@ -3717,6 +3717,23 @@ void UiDialogsTest::checkLibraryFoldersActOnTheSelectedFolderAtOnce(QQuickWindow
     QVERIFY(itemsNamed(second, QStringLiteral("libraryRootUnwatchedLabel")).at(0)->isVisible());
     QVERIFY(!itemsNamed(itemsNamed(list, QStringLiteral("libraryRootRow")).at(0),
                         QStringLiteral("libraryRootUnwatchedLabel")).at(0)->isVisible());
+    // No folder is selected at first, and the buttons that act on one wait
+    // for it.
+    const QStringList folderButtons{QStringLiteral("libraryRootRenameButton"),
+                                    QStringLiteral("libraryRootRescanButton"),
+                                    QStringLiteral("libraryRootRemoveButton")};
+    const auto buttonsEnabled = [&]() {
+        QStringList enabled;
+        for (const QString &name : folderButtons) {
+            QQuickItem *button = visibleNamed(prefs, name);
+            if (button != nullptr && button->isEnabled()) {
+                enabled << name;
+            }
+        }
+        return enabled;
+    };
+    QCOMPARE(list->property("currentIndex").toInt(), -1);
+    QCOMPARE(buttonsEnabled(), QStringList{});
     // The folders change at once, and the buttons act on the selected one.
     click(prefs, second);
     QTRY_COMPARE(list->property("currentIndex").toInt(), 1);
@@ -3755,6 +3772,20 @@ void UiDialogsTest::checkLibraryFoldersActOnTheSelectedFolderAtOnce(QQuickWindow
     QVERIFY(dialog->property("opened").toBool());
     // Nothing waits for Apply.
     QVERIFY(!dialog->property("modified").toBool());
+    QCOMPARE(buttonsEnabled(), folderButtons);
+
+    // With nothing selected, the keyboard arriving with Shift+Tab selects
+    // the first folder, and the buttons can act on it.
+    list->setProperty("currentIndex", -1);
+    QTRY_COMPARE(buttonsEnabled(), QStringList{});
+    QQuickItem *add = visibleNamed(prefs, QStringLiteral("libraryRootAddButton"));
+    QVERIFY(add != nullptr);
+    add->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(add->hasActiveFocus());
+    QTest::keyClick(prefs, Qt::Key_Backtab);
+    QTRY_VERIFY(list->hasActiveFocus());
+    QTRY_COMPARE(list->property("currentIndex").toInt(), 0);
+    QCOMPARE(buttonsEnabled(), folderButtons);
     QVERIFY(reject(dialog));
 }
 
@@ -8944,6 +8975,23 @@ void UiDialogsTest::editTagsRevertsWorkFromTheKeyboard() {
     comment->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(tags, Qt::Key_Tab);
     QCOMPARE(focusedName(tags), QStringLiteral("tagEditorRevert_title"));
+    // Its tooltip, which the keyboard's focus shows in a window of its own,
+    // leaves the keyboard where it goes next as it closes: a popup's window
+    // handed the focus back to what had it as the popup showed.
+    {
+        QQuickItem *titleRevert = visibleNamed(tags, QStringLiteral("tagEditorRevert_title"));
+        QVERIFY(titleRevert != nullptr);
+        auto *tip = titleRevert->findChild<QObject *>(QStringLiteral("tagEditorRevertToolTip"));
+        QVERIFY(tip != nullptr);
+        tip->setProperty("delay", 0);
+        QTRY_VERIFY(tip->property("opened").toBool());
+        comment->forceActiveFocus();
+        QTRY_VERIFY(!tip->property("visible").toBool());
+        QVERIFY2(comment->hasActiveFocus(),
+                 qPrintable(QStringLiteral("the tooltip took the keyboard to %1").arg(describe(tags->activeFocusItem()))));
+        QTest::keyClick(tags, Qt::Key_Tab);
+        QCOMPARE(focusedName(tags), QStringLiteral("tagEditorRevert_title"));
+    }
     QTest::keyClick(tags, Qt::Key_Space);
     QTRY_COMPARE(value(1, "title"), QStringLiteral("Rain Over Fields"));
     QCOMPARE(focusedName(tags), QStringLiteral("tagEditorField_title"));
@@ -9418,6 +9466,9 @@ void UiDialogsTest::quitFailureSetsEachSystemErrorApart() {
     for (int i = 0; i < lines.size(); ++i) {
         QQuickItem *line = lines.at(i);
         QCOMPARE(line->property("message").toString(), errors.at(i));
+        // Read out as it is, without the characters that only shape its
+        // lines.
+        QCOMPARE(QAccessible::queryAccessibleInterface(line)->text(QAccessible::Name), errors.at(i));
         QCOMPARE(line->property("font").value<QFont>().pointSizeF(), palette->property("smallPointSize").toReal());
         QVERIFY(line->property("font").value<QFont>().pointSizeF()
                 < consequence->property("font").value<QFont>().pointSizeF());
