@@ -3265,6 +3265,11 @@ void UiMotionTest::nowPlayingMoveTurnedBackJumpsNowhere() {
         clearPlayback(bridge);
     }
     QVERIFY(growth->property("running").toBool());
+    if (!closing) {
+        // A growth cut short shrinks from where it got to.
+        QCOMPARE(growth->property("from").toDouble(), at);
+        QCOMPARE(panel->implicitHeight(), turning.at(0));
+    }
     QVERIFY(QMetaObject::invokeMethod(growth, "pause"));
     panel->setProperty("presence", at);
     const QList<double> turned = state();
@@ -3277,15 +3282,23 @@ void UiMotionTest::nowPlayingMoveTurnedBackJumpsNowhere() {
     }
     QVERIFY(QMetaObject::invokeMethod(growth, "resume"));
     QVERIFY(finish(growth));
-    if (!closing) {
-        // Shrunk into the compact row: its row whole, the cover gone.
-        QTRY_VERIFY(libraryFollows(panel, header));
-        QCOMPARE(panel->height(), panel->property("restHeight").toDouble());
-        QQuickItem *row = named(window, "nowPlayingIdleRow");
-        QVERIFY(row->isVisible());
-        QCOMPARE(row->opacity(), 1.0);
-        QVERIFY(!area->isVisible());
+    if (closing) {
+        // Grown again, a shrink left to run from the full height.
+        QVERIFY(grown(panel));
+        QVERIFY(finish(handover));
+        const double height = panel->implicitHeight();
+        clearPlayback(bridge);
+        QVERIFY(growth->property("running").toBool());
+        QCOMPARE(panel->implicitHeight(), height);
+        QVERIFY(finish(growth));
     }
+    // Shrunk into the compact row: its row whole, the cover gone.
+    QTRY_VERIFY(libraryFollows(panel, header));
+    QCOMPARE(panel->height(), panel->property("restHeight").toDouble());
+    QQuickItem *row = named(window, "nowPlayingIdleRow");
+    QVERIFY(row->isVisible());
+    QCOMPARE(row->opacity(), 1.0);
+    QVERIFY(!area->isVisible());
 }
 
 // Play while the panel shrinks into the compact row turns the move back
