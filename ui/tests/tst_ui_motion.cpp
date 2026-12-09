@@ -2816,25 +2816,6 @@ void clearPlayback(QObject *bridge) {
     }
 }
 
-// The panel's height at `presence` of the way from the compact row to the
-// playing track's layout of `full` px.
-double grownHeight(QQuickItem *panel, double presence, double full) {
-    const double rest = panel->property("restHeight").toDouble();
-    return rest + (full - rest) * presence;
-}
-
-// The compact row's and the cover's opacity `elapsed` ms into the move
-// from the compact row, by its time, both from its first frame (from 20 ms,
-// "Nothing playing" stood whole beside a queue already playing): the row
-// out over 45 % of shortDuration, linear; the cover in over all of it,
-// OutCubic.
-double idleRowOpacityAt(double elapsed, double shortDuration) {
-    return 1.0 - std::clamp(elapsed / (0.45 * shortDuration), 0.0, 1.0);
-}
-double coverOpacityAt(double elapsed, double shortDuration) {
-    const double rest = 1.0 - std::clamp(elapsed / shortDuration, 0.0, 1.0);
-    return 1.0 - rest * rest * rest;
-}
 // The panel's move curve, in speeds of its mean: off at once at 0.9 times
 // it, up to 1.15 times it by a tenth of the way, held, then an even
 // deceleration into place, so the whole way is covered by its end.
@@ -2844,7 +2825,6 @@ constexpr double kMoveRise = 0.1;
 constexpr double kMoveCruise = (1 - kMoveRise * (kMoveStart + kMoveTop) / 2 + kMoveTop * kMoveRise - kMoveTop / 2)
     / (kMoveTop / 2);
 constexpr double kMoveRisen = kMoveRise * (kMoveStart + kMoveTop) / 2;
-constexpr double kMoveCruised = 1 - kMoveTop * (1 - kMoveCruise) / 2;
 double movePresenceAt(double time) {
     const double t = std::clamp(time, 0.0, 1.0);
     if (t <= kMoveRise) {
@@ -2854,33 +2834,6 @@ double movePresenceAt(double time) {
         return kMoveRisen + kMoveTop * (t - kMoveRise);
     }
     return 1 - kMoveTop * (1 - t) * (1 - t) / (2 * (1 - kMoveCruise));
-}
-// How far into the move, from 0 to 1, it is `presence` of the way.
-double moveTimeAt(double presence) {
-    const double p = std::clamp(presence, 0.0, 1.0);
-    if (p >= kMoveCruised) {
-        return 1 - std::sqrt(2 * (1 - kMoveCruise) * (1 - p) / kMoveTop);
-    }
-    if (p >= kMoveRisen) {
-        return kMoveRise + (p - kMoveRisen) / kMoveTop;
-    }
-    const double gain = (kMoveTop - kMoveStart) / kMoveRise;
-    return (std::sqrt(kMoveStart * kMoveStart + 2 * gain * p) - kMoveStart) / gain;
-}
-// Whether `animation` runs on the panel's move curve: the animation's own
-// curve is the one movePresenceAt computes.
-bool onTheMoveCurve(const QObject *animation) {
-    const QEasingCurve curve = animation->property("easing").value<QEasingCurve>();
-    if (curve.type() != QEasingCurve::BezierSpline) {
-        return false;
-    }
-    for (int step = 0; step <= 20; ++step) {
-        const double time = step / 20.0;
-        if (std::abs(curve.valueForProgress(time) - movePresenceAt(time)) > 1e-3) {
-            return false;
-        }
-    }
-    return true;
 }
 
 // Whether the library's header is laid out right under the panel.
