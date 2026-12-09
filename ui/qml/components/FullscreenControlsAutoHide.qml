@@ -41,6 +41,13 @@ QtObject {
         }
     }
 
+    // Just before the controls hide as the pointer rests, while what hides
+    // with them still takes focus: the focus a click left in them goes
+    // elsewhere here. Left in a control that then turns off, Qt gives it
+    // back as the control turns on again, for no reason it names, as
+    // though from the keyboard, and it holds the controls (#1055).
+    signal hiding()
+
     function pointerMoved(x, y) {
         if (!root.active) {
             return
@@ -123,9 +130,13 @@ QtObject {
         interval: root.hideDelay
         repeat: false
         onTriggered: {
-            if (root.active) {
-                state.controlsVisible = false
+            if (!root.active) {
+                return
             }
+            if (!root.held && !root.dragging) {
+                root.hiding()
+            }
+            state.controlsVisible = false
         }
     }
 }

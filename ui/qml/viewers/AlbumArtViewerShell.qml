@@ -131,6 +131,40 @@ Item {
                 // Focus from a click doesn't hold them, as in the
                 // visualization viewer's plate.
                 && root.windowRoot.activeFocusItem.focusReason !== Qt.MouseFocusReason
+        // The focus a click gave one of them goes to the art as they hide,
+        // as a press on the art takes it.
+        onHiding: {
+            if (!root.inControls(root.focusedItem)) {
+                return
+            }
+            if (root.wholeScreenOpen) {
+                root.fullscreenWindow.viewFocus.forceActiveFocus(Qt.MouseFocusReason)
+            } else {
+                albumArtPopupViewFocus.forceActiveFocus(Qt.MouseFocusReason)
+            }
+        }
+    }
+    // The item with keyboard focus in the viewer's window.
+    readonly property Item focusedItem: root.wholeScreenOpen
+        ? (root.fullscreenWindow !== null ? root.fullscreenWindow.activeFocusItem : null)
+        : (root.windowRoot !== null ? root.windowRoot.activeFocusItem : null)
+    // Whether `item` is in the controls that hide.
+    function inControls(item) {
+        if (item === null) {
+            return false
+        }
+        return root.wholeScreenOpen
+            ? root.fullscreenWindow !== null && (root.isInside(item, root.fullscreenWindow.strip)
+                || root.isInside(item, root.fullscreenWindow.corner))
+            : root.isInside(item, albumArtPopupControls)
+    }
+    // A click on one of them as they fade, with the pointer still, brings
+    // them back, as a move does: they hide again after the delay, and its
+    // focus goes to the art then, not left in them as they turn off.
+    onFocusedItemChanged: {
+        if (!root.fullscreenControlsVisible && root.inControls(root.focusedItem)) {
+            fullscreenControlsAutoHide.wake()
+        }
     }
 
     // Made the first time the viewer opens over the whole screen and kept,

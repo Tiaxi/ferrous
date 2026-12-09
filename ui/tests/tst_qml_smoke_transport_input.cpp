@@ -3279,13 +3279,13 @@ void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard_data() {
 // it go with its ring (Close kept its ring while the pointer pressed
 // another button, two buttons marked at once), and the pressed one shows
 // none. The focus a click gave holds neither the controls, which hide
-// after the pointer rests as before, nor Space, which plays and pauses.
+// after the pointer rests as before and stay hidden, nor Space, which
+// plays and pauses.
 void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard() {
     QFETCH(int, fullscreenMode);
-    // With no durations, the whole-screen viewer's controls loop between
-    // hiding and the focus given back to the clicked button holding them
-    // (#1055).
-    const KeepKirigamiDurations kirigamiDurations;
+    // The focus Qt gave back to a clicked button as the controls turned on
+    // again changed the hold while they turned on: a binding loop (#1055).
+    QTest::failOnWarning(QRegularExpression(QStringLiteral("Binding loop detected")));
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
     QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
@@ -3369,13 +3369,162 @@ void TransportInputSmokeTest::viewerButtonsRingOnlyForTheKeyboard() {
     QCOMPARE(toggled.count(), 1);
     QCOMPARE(viewer->property("visualizationMode").toInt(), 0);
 
-    // Nor does it hold the controls: they hide after the pointer rests.
+    // Nor does it hold the controls: they hide after the pointer rests, and
+    // stay hidden, with Plasma's animations off (Kirigami's durations at 0)
+    // and with the fade, and hide again once shown. Hidden, the whole
+    // screen's strip turned off with the clicked button's focus in it, and
+    // as it turned on again Qt gave the focus back to the button, for no
+    // reason it names, which held them as the keyboard's focus does
+    // (#1055).
+    const auto controlsVisible = [autoHide]() {
+        return autoHide->property("controlsVisible").toBool();
+    };
+    const auto settled = [autoHide, controlsVisible]() {
+        return !controlsVisible() && !autoHide->property("held").toBool()
+            && autoHide->property("level").toReal() == 0.0;
+    };
+    // A new delay forgets where the pointer was: it moves a pixel, still on
+    // the button, so the view's hover under the strip, where the pointer
+    // rests, does not count as a move once the strip has gone.
     autoHide->setProperty("hideDelay", 1);
-    QTRY_VERIFY(!autoHide->property("controlsVisible").toBool());
+    QTest::mouseMove(host, inside + QPoint(1, 0));
+    QTRY_VERIFY(!controlsVisible());
+    QCoreApplication::sendPostedEvents();
+    QVERIFY(settled());
+    // Shown again, they hide again.
+    QVERIFY(QMetaObject::invokeMethod(autoHide, "wake"));
+    QVERIFY(controlsVisible());
+    QTRY_VERIFY(!controlsVisible());
+    QCoreApplication::sendPostedEvents();
+    QVERIFY(settled());
+
+    // A click on `button` as the controls fade, the pointer still, brings
+    // them back, and they hide again, and again once shown: its focus was
+    // still in them as they turned off. What failed, or nothing.
+    const auto clickAsTheyFade = [](QObject *hiding, QQuickWindow *in, QQuickItem *button,
+                                    SteppedAnimationDriver &steps) -> QString {
+        const auto visible = [hiding]() { return hiding->property("controlsVisible").toBool(); };
+        const auto hidden = [hiding, visible]() {
+            return !visible() && !hiding->property("held").toBool()
+                && hiding->property("level").toReal() == 0.0;
+        };
+        hiding->setProperty("hideDelay", 600000);
+        QMetaObject::invokeMethod(hiding, "wake");
+        (void)steps.step(500);
+        hiding->setProperty("hideDelay", 1);
+        const QPoint on = centerInWindow(button) + QPoint(2, 0);
+        QTest::mouseMove(in, on);
+        for (int frame = 0; frame < 10 && visible(); ++frame) {
+            (void)steps.step(16);
+        }
+        if (visible() || hiding->property("level").toReal() == 0.0) {
+            return QStringLiteral("not fading");
+        }
+        QTest::mouseClick(in, Qt::LeftButton, Qt::NoModifier, on);
+        if (!button->hasActiveFocus() || !visible()) {
+            return QStringLiteral("the click brought them back");
+        }
+        (void)steps.step(1000);
+        if (!hidden()) {
+            return QStringLiteral("hidden again after the click");
+        }
+        QMetaObject::invokeMethod(hiding, "wake");
+        (void)steps.step(1000);
+        return hidden() ? QString() : QStringLiteral("hidden again once shown");
+    };
+
+    // With the fade, on the test's time: clicked again, the button lets
+    // the controls hide, and they stay hidden through the fade and after.
+    autoHide->setProperty("hideDelay", 600000);
+    Kirigami::Platform::Units *units = kirigamiUnitsOf(window);
+    QVERIFY(units != nullptr);
+    // Kirigami's own short duration.
+    units->setShortDuration(150);
+    auto animations = std::make_unique<SteppedAnimationDriver>();
+    QVERIFY(QMetaObject::invokeMethod(autoHide, "wake"));
+    (void)animations->step(500);
+    QCOMPARE(autoHide->property("level").toReal(), 1.0);
+    QQuickItem *spectrogramButton = visibleItemNamed(host, modeName + QLatin1Char('0'));
+    QVERIFY(spectrogramButton != nullptr);
+    const QPoint onSpectrogram = centerInWindow(spectrogramButton);
+    QTest::mouseClick(host, Qt::LeftButton, Qt::NoModifier, onSpectrogram);
+    QVERIFY(spectrogramButton->hasActiveFocus());
+    QCOMPARE(spectrogramButton->property("focusReason").toInt(), int(Qt::MouseFocusReason));
+    autoHide->setProperty("hideDelay", 1);
+    QTest::mouseMove(host, onSpectrogram + QPoint(1, 0));
+    for (int frame = 0; frame < 10 && controlsVisible(); ++frame) {
+        (void)animations->step(16);
+    }
+    QVERIFY(!controlsVisible());
+    QVERIFY(autoHide->property("level").toReal() > 0.0);
+    for (int frame = 0; frame < 40; ++frame) {
+        (void)animations->step(16);
+        QVERIFY2(!controlsVisible(), qPrintable(QStringLiteral("frame %1").arg(frame)));
+    }
+    QVERIFY(settled());
+    const QString fadeClick = clickAsTheyFade(autoHide, host, spectrogramButton, *animations);
+    QVERIFY2(fadeClick.isEmpty(), qPrintable(fadeClick));
+    animations.reset();
+    units->setShortDuration(0);
 
     autoHide->setProperty("hideDelay", 600000);
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
+    if (fullscreenMode == 1) {
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+    }
+
+    // So do the album art viewer's, its strip's or its plate's in the
+    // window, after a click on its Info button.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString coverPath = savedCover(dir);
+    QVERIFY(!coverPath.isEmpty());
+    bridge->setProperty("currentTrackCoverPath", QUrl::fromLocalFile(coverPath).toString());
+    QObject *artAutoHide = window->findChild<QObject *>(QStringLiteral("albumArtFullscreenControlsAutoHide"));
+    QVERIFY(artAutoHide != nullptr);
+    artAutoHide->setProperty("hideDelay", 600000);
+    QVERIFY(QMetaObject::invokeMethod(viewer, "openAlbumArtViewer"));
+    QTRY_VERIFY(viewer->property("albumArtViewerOpen").toBool());
+    QQuickWindow *artHost = window;
+    QString infoName = QStringLiteral("albumArtPopupInfoButton");
+    if (fullscreenMode == 1) {
+        artHost = viewerWindowNamed(engine, QStringLiteral("albumArtFullscreenWindow"));
+        QVERIFY(artHost != nullptr);
+        QVERIFY(QTest::qWaitForWindowActive(artHost));
+        infoName = QStringLiteral("albumArtFullscreenInfoButton");
+    }
+    QQuickItem *info = nullptr;
+    QTRY_VERIFY((info = visibleItemNamed(artHost, infoName)) != nullptr);
+    // The view has the keys once the viewer has opened.
+    const QString artViewFocus = fullscreenMode == 1 ? QStringLiteral("albumArtFullscreenViewFocus")
+                                                     : QStringLiteral("albumArtPopupViewFocus");
+    QTRY_VERIFY(artHost->activeFocusItem() != nullptr
+                && artHost->activeFocusItem()->objectName() == artViewFocus);
+    const QPoint onInfo = centerInWindow(info);
+    QTest::mouseClick(artHost, Qt::LeftButton, Qt::NoModifier, onInfo);
+    QVERIFY(info->hasActiveFocus());
+    const auto artSettled = [artAutoHide]() {
+        return !artAutoHide->property("controlsVisible").toBool() && !artAutoHide->property("held").toBool()
+            && artAutoHide->property("level").toReal() == 0.0;
+    };
+    artAutoHide->setProperty("hideDelay", 1);
+    QTest::mouseMove(artHost, onInfo + QPoint(1, 0));
+    QTRY_VERIFY(artSettled());
+    QVERIFY(QMetaObject::invokeMethod(artAutoHide, "wake"));
+    QVERIFY(artAutoHide->property("controlsVisible").toBool());
+    QTRY_VERIFY(artSettled());
+    units->setShortDuration(150);
+    animations = std::make_unique<SteppedAnimationDriver>();
+    const QString artFadeClick = clickAsTheyFade(artAutoHide, artHost, info, *animations);
+    QVERIFY2(artFadeClick.isEmpty(), qPrintable(artFadeClick));
+    animations.reset();
+    units->setShortDuration(0);
+
+    artAutoHide->setProperty("hideDelay", 600000);
+    QVERIFY(QMetaObject::invokeMethod(viewer, "closeAlbumArtViewer"));
+    QTRY_VERIFY(!viewer->property("albumArtViewerOpen").toBool());
     if (fullscreenMode == 1) {
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
