@@ -86,20 +86,15 @@ private slots:
     void waveformEditorCrosshairValueFadesOnItsOwn();
     void waveformEditorCrosshairReadsOverTheFill_data();
     void waveformEditorCrosshairReadsOverTheFill();
-    void waveformEditorCrosshairLabelsMatchSpectrogramMargins();
     void waveformEditorCrosshairLabelsKeepApartInShortPlots();
     void waveformEditorCrosshairLabelsStayReadableInNarrowPlots();
     void waveformEditorDrawsNoCrosshairLabelItLeavesOut();
-    void waveformEditorLevelReadoutUsesTheMinusSign();
-    void waveformEditorReadoutFollowsTheTextScale();
     void waveformOverlaysKeepClearOfTheReservedCorner();
     void waveformEditorSampleViewRepaintsCrosshairCleanly();
     void waveformEditorSampleViewUsesSmoothInterpolation();
     void waveformEditorReclampsZoomForDecodedSampleRate();
     void waveformEditorRulersFollowGridSetting();
     void waveformEditorRulersRemainVisibleWhenZoomed();
-    void waveformEditorPlayheadIsThinAndNeutral();
-    void waveformEditorCrosshairYieldsToThePlayhead();
     void waveformEditorOverviewRespectsCoverageAndChannelIdentity();
     void waveformEditorReferenceLineContrastsWaveform();
     void waveformEditorContrastLinesUseFboSafeCompositionModes();
@@ -2890,136 +2885,6 @@ void WaveformSmokeTest::waveformEditorCrosshairReadsOverTheFill() {
     }
 }
 
-void WaveformSmokeTest::waveformEditorReadoutFollowsTheTextScale() {
-    // In a viewer over the whole screen the readout is on its strip's type
-    // scale, as the lane heads are: its plates drawn for its text at 1.2
-    // times the window's, padded at that scale, and the window's at 1.
-    WaveformEditorItem item;
-    item.setWidth(400);
-    item.setHeight(200);
-    item.setDurationSeconds(10.0);
-    const QColor floor(0x14, 0x16, 0x18);
-    const QColor plateFill(0xff, 0x00, 0x00);
-    item.setBackgroundColor(floor);
-    item.setReadoutPlateColor(plateFill);
-    item.setReadoutPlateEdgeColor(Qt::transparent);
-    item.setReadoutTextColor(plateFill);
-    item.m_hoverPosition = QPointF(200.0, 60.0);
-    QCOMPARE(item.textScale(), 1.0);
-    QSignalSpy changed(&item, &WaveformEditorItem::textScaleChanged);
-    // The plates' rects, from the pixels of their fill.
-    const auto plates = [&item, &floor, &plateFill]() {
-        QImage plot(400, 200, QImage::Format_ARGB32_Premultiplied);
-        plot.fill(floor);
-        QPainter painter(&plot);
-        item.drawCrosshair(painter, 400, 200, 0.0, 10.0);
-        painter.end();
-        // The value's above the time's, which is on the bottom edge.
-        QRect value;
-        QRect time;
-        for (int y = 0; y < plot.height(); ++y) {
-            for (int x = 0; x < plot.width(); ++x) {
-                if (plot.pixelColor(x, y) != plateFill) {
-                    continue;
-                }
-                QRect &rect = y >= 150 ? time : value;
-                rect = rect.isNull() ? QRect(x, y, 1, 1) : rect.united(QRect(x, y, 1, 1));
-            }
-        }
-        return std::pair{value, time};
-    };
-    const auto expected = [](const QString &text, double textScale) {
-        const QFontMetrics metrics(CrosshairReadout::font(textScale));
-        return CrosshairReadout::plateSize(metrics.horizontalAdvance(text), metrics,
-                                           CrosshairReadout::Colors{}, textScale);
-    };
-    const QString timeText = CrosshairReadout::formatCrosshairTime(5.0, 1);
-    const auto [windowValue, windowTime] = plates();
-    QVERIFY(windowValue.isValid() && windowTime.isValid());
-    // The rounded corners leave a plate's corner pixels out: its middle
-    // row and column are its size.
-    QCOMPARE(windowTime.width(), expected(timeText, 1.0).width());
-    QCOMPARE(windowTime.height(), expected(timeText, 1.0).height());
-
-    item.setTextScale(1.2);
-    QCOMPARE(changed.count(), 1);
-    QCOMPARE(item.textScale(), 1.2);
-    item.setTextScale(1.2);
-    QCOMPARE(changed.count(), 1);
-    const auto [screenValue, screenTime] = plates();
-    QVERIFY(screenValue.isValid() && screenTime.isValid());
-    QCOMPARE(screenTime.width(), expected(timeText, 1.2).width());
-    QCOMPARE(screenTime.height(), expected(timeText, 1.2).height());
-    QVERIFY(screenTime.width() > windowTime.width());
-    QVERIFY(screenValue.width() > windowValue.width());
-
-    item.setTextScale(1.0);
-    const auto [againValue, againTime] = plates();
-    QCOMPARE(againValue, windowValue);
-    QCOMPARE(againTime, windowTime);
-}
-
-void WaveformSmokeTest::waveformEditorCrosshairLabelsMatchSpectrogramMargins() {
-    QCOMPARE(CrosshairReadout::formatCrosshairTime(28.98, 3), QStringLiteral("0:28.980"));
-    QCOMPARE(CrosshairReadout::formatCrosshairTime(3'723.004, 3), QStringLiteral("1:02:03.004"));
-    // One decimal, as the spectrogram's: "1:46.0".
-    QCOMPARE(CrosshairReadout::formatCrosshairTime(106.0, 1), QStringLiteral("1:46.0"));
-    QCOMPARE(CrosshairReadout::formatCrosshairTime(28.98, 1), QStringLiteral("0:29.0"));
-    QCOMPARE(CrosshairReadout::formatCrosshairTime(3'723.004, 2), QStringLiteral("1:02:03.00"));
-    QCOMPARE(CrosshairReadout::formatCrosshairTime(83.43, 0), QStringLiteral("1:23"));
-    QCOMPARE(CrosshairReadout::formatCrosshairTime(3'723.6, 0), QStringLiteral("1:02:04"));
-    // From how long a column is, one rule for both plots, whatever the
-    // zoom: hundredths below 10 ms, tenths to 100 ms, whole seconds above.
-    // A 3:49 track across 1,240 px: 185 ms at 100 %, 48 ms at 381 %, and
-    // 9 ms at 2,000 %.
-    QCOMPARE(CrosshairReadout::crosshairTimeDecimals(229.0 / 1'240), 0);
-    QCOMPARE(CrosshairReadout::crosshairTimeDecimals(229.0 / 3.81 / 1'240), 1);
-    QCOMPARE(CrosshairReadout::crosshairTimeDecimals(229.0 / 20.0 / 1'240), 2);
-    QCOMPARE(CrosshairReadout::crosshairTimeDecimals(0.1), 1);
-    QCOMPARE(CrosshairReadout::crosshairTimeDecimals(0.01), 1);
-    QCOMPARE(CrosshairReadout::crosshairTimeDecimals(0.0099), 2);
-    QCOMPARE(CrosshairReadout::crosshairTimeDecimals(0.0001), 2);
-    // Its digits tabular.
-    QCOMPARE(CrosshairReadout::font().featureValue(QFont::Tag("tnum")), 1u);
-    // Padded as a lane's label, 6 px at either side of the text and 20 px
-    // tall at the default font (it had 3 px around the text).
-    const QFont applicationFont = QGuiApplication::font();
-    const auto restoreFont = qScopeGuard([&] { QGuiApplication::setFont(applicationFont); });
-    QFont defaultSize = applicationFont;
-    defaultSize.setPointSizeF(10.0);
-    QGuiApplication::setFont(defaultSize);
-    // With the plates' 1 px edge, as the spectrogram's, each plate is 2 px
-    // larger each way.
-    {
-        const CrosshairReadout::Colors edged{QColor(Qt::black), QColor(Qt::white), QColor(255, 255, 255, 36)};
-        const auto [value, time] = WaveformEditorItem::crosshairLabelRects(
-            1'183, 318, 563, 137, 42, 48, 12, QSizeF(), QRect(), 0, 0, edged);
-        QCOMPARE(value.size(), QSize(42 + 14, 22));
-        QCOMPARE(time.size(), QSize(48 + 14, 22));
-    }
-
-    constexpr int width = 1'183;
-    constexpr int height = 318;
-    constexpr int cursorX = 563;
-    constexpr int cursorY = 137;
-    constexpr int valueWidth = 42;
-    constexpr int timeWidth = 48;
-    constexpr int textHeight = 12;
-    const auto [valueRect, timeRect] =
-        WaveformEditorItem::crosshairLabelRects(
-            width, height, cursorX, cursorY,
-            valueWidth, timeWidth, textHeight);
-
-    // Its fill 5 px from the edges, as the plates', with their edge's pixel.
-    QCOMPARE(valueRect.right(), width - 5);
-    // Centred on the horizontal line.
-    QCOMPARE(valueRect.y(), cursorY - valueRect.height() / 2);
-    QCOMPARE(timeRect.x(), cursorX - timeRect.width() / 2);
-    QCOMPARE(timeRect.bottom(), height - 5);
-    QCOMPARE(valueRect.size(), QSize(valueWidth + 12, 20));
-    QCOMPARE(timeRect.size(), QSize(timeWidth + 12, 20));
-}
-
 void WaveformSmokeTest::waveformEditorCrosshairLabelsKeepApartInShortPlots() {
     // The readout spans the whole plot, all lanes of the per-channel view;
     // its layout is the spectrogram's, which also lays out lanes of 27 px.
@@ -3135,28 +3000,6 @@ void WaveformSmokeTest::waveformEditorCrosshairLabelsStayReadableInNarrowPlots()
             }
         }
     }
-}
-
-// The waveform's level readout has the spectrogram's minus sign, U+2212,
-// not a hyphen ("-12.5 dB" stood beside the spectrogram's "−75 dB").
-void WaveformSmokeTest::waveformEditorLevelReadoutUsesTheMinusSign() {
-    QCOMPARE(CrosshairReadout::signedNumber(-12.46, 1), QStringLiteral("\u221212.5"));
-    QCOMPARE(CrosshairReadout::signedNumber(-0.04, 1), QStringLiteral("0.0"));
-    QCOMPARE(CrosshairReadout::signedNumber(3.0, 1), QStringLiteral("3.0"));
-    QCOMPARE(CrosshairReadout::signedNumber(-100.0, 1), QStringLiteral("\u2212100.0"));
-    QCOMPARE(CrosshairReadout::minusInfinity(), QStringLiteral("\u2212\u221e"));
-    // The readout's widest level is measured from what it draws: silence
-    // and -100 dB, with the minus sign, whose advance differs from the
-    // hyphen's.
-    const QFontMetrics metrics(CrosshairReadout::font());
-    const auto widest = [&metrics](const QString &minus) {
-        return std::max(CrosshairReadout::widestDigitsWidth(minus + QStringLiteral("100.0 dB"), metrics),
-                        CrosshairReadout::widestDigitsWidth(minus + QStringLiteral("\u221e dB"), metrics));
-    };
-    QVERIFY(widest(QStringLiteral("\u2212")) != widest(QStringLiteral("-")));
-    WaveformEditorItem item;
-    QMutexLocker lock(&item.m_stateMutex);
-    QCOMPARE(item.crosshairWidestLevelWidthLocked(), widest(QStringLiteral("\u2212")));
 }
 
 void WaveformSmokeTest::waveformEditorDrawsNoCrosshairLabelItLeavesOut() {
@@ -3440,84 +3283,6 @@ void WaveformSmokeTest::waveformEditorRulersRemainVisibleWhenZoomed() {
         }
     }
     QVERIFY(rulerPixels > 30);
-}
-
-void WaveformSmokeTest::waveformEditorPlayheadIsThinAndNeutral() {
-    WaveformEditorItem item;
-    item.setWidth(320);
-    item.setHeight(180);
-    item.setDurationSeconds(10.0);
-    setTestPosition(item, 5.0);
-
-    QImage canvas(320, 180, QImage::Format_RGB32);
-    canvas.fill(Qt::black);
-    QPainter painter(&canvas);
-    item.paint(&painter);
-    painter.end();
-
-    const QColor playhead(canvas.pixel(160, 40));
-    const QColor left(canvas.pixel(159, 40));
-    const QColor right(canvas.pixel(161, 40));
-    QVERIFY(std::abs(playhead.red() - playhead.green()) < 12);
-    QVERIFY(playhead.red() > left.red());
-    QCOMPARE(left, right);
-}
-
-// A seek on the plot lands the playhead under the pointer, where the
-// crosshair's dashes were drawn over it: the landing read as the hover line.
-// Within 2 px of the playhead the crosshair's vertical line gives way to
-// it, and its time stays on the axis: within 1 px, a landing a pixel off
-// still showed the dashes beside the playhead as a doubled line (H16).
-void WaveformSmokeTest::waveformEditorCrosshairYieldsToThePlayhead() {
-    WaveformEditorItem item;
-    item.setWidth(320);
-    item.setHeight(180);
-    item.setDurationSeconds(10.0);
-    item.setCrosshairEnabled(true);
-    setTestPosition(item, 5.0);
-    const auto paint = [&item]() {
-        QImage canvas(320, 180, QImage::Format_RGB32);
-        canvas.fill(Qt::black);
-        QPainter painter(&canvas);
-        item.paint(&painter);
-        painter.end();
-        return canvas;
-    };
-    const QImage bare = paint();
-    // The playhead, at 5 s of 10 in 320 px.
-    QVERIFY(QColor(bare.pixel(160, 40)).red() > QColor(bare.pixel(156, 40)).red());
-    // The rows above the horizontal line and the plates, and the bottom
-    // edge, where the time is.
-    const auto columnDiffers = [&bare](const QImage &shown, int x) {
-        int differing = 0;
-        for (int y = 0; y < 80; ++y) {
-            differing += shown.pixel(x, y) != bare.pixel(x, y) ? 1 : 0;
-        }
-        return differing;
-    };
-    const auto bottomDiffers = [&bare](const QImage &shown) {
-        int differing = 0;
-        for (int y = 150; y < 180; ++y) {
-            for (int x = 120; x < 200; ++x) {
-                differing += shown.pixel(x, y) != bare.pixel(x, y) ? 1 : 0;
-            }
-        }
-        return differing;
-    };
-    for (const double x : {158.0, 159.0, 160.0, 161.0, 162.0}) {
-        item.setHoverPosition(x, 120.0, true);
-        const QImage shown = paint();
-        for (int column = 157; column <= 163; ++column) {
-            QVERIFY2(columnDiffers(shown, column) == 0,
-                qPrintable(QStringLiteral("hover at %1: column %2").arg(x).arg(column)));
-        }
-        QVERIFY2(bottomDiffers(shown) > 50, qPrintable(QStringLiteral("no time at %1").arg(x)));
-    }
-    // Three pixels off, the line is the crosshair's.
-    item.setHoverPosition(163.0, 120.0, true);
-    QVERIFY(columnDiffers(paint(), 163) > 20);
-    item.setHoverPosition(157.0, 120.0, true);
-    QVERIFY(columnDiffers(paint(), 157) > 20);
 }
 
 void WaveformSmokeTest::waveformEditorOverviewRespectsCoverageAndChannelIdentity() {

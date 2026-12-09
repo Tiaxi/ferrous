@@ -15,6 +15,7 @@ public:
 private slots:
     void hiddenSpectrogramDefersPaintingAndRetainsIncomingData();
     void releasedSpectrogramFreesItsColumnsAndCanvasUntilRetained();
+    void spectrogramCenteredModeSeekPreservesRing_data();
     void spectrogramCenteredModeSeekPreservesRing();
     void spectrogramReferenceHopDataIsDrawnAtTheBackendsZoom();
     void spectrogramEndSeekReleasesCanvasOnFinalize();
@@ -210,31 +211,131 @@ QImage freshCanvas(
 
 } // namespace
 
+void SpectrogramCanvasSmokeTest::spectrogramCenteredModeSeekPreservesRing_data() {
+    QTest::addColumn<bool>("restarts");
+    // A seek the session takes itself, its reset in the same generation, and
+    // one past its window, which the analysis thread refills: its reset,
+    // which ends the session, comes first, then the next session's.
+    QTest::newRow("inside the session's window") << false;
+    QTest::newRow("past it") << true;
+}
+
+// A centered seek in the playing track, as the analysis sends it: the
+// session's reset keeps the history, its columns placed by column. The ring
+// keeps the track's columns the next session has room for, and the view,
+// frozen over the seek, shows them with the session's own once the
+// playhead's arrive. Cleared, the view went black until the session had
+// decoded the view again.
 void SpectrogramCanvasSmokeTest::spectrogramCenteredModeSeekPreservesRing() {
-    // In centered mode, seeking should NOT clear the ring.
-    // The position just moves the display window.
-    SpectrogramItem item;
+    QFETCH(bool, restarts);
+    // In a window, so the scene graph draws the canvas's tiles.
+    QQuickWindow window;
+    window.resize(360, 220);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+    SpectrogramItem &item = *new SpectrogramItem(window.contentItem());
     item.setWidth(320);
     item.setHeight(180);
-    item.setDisplayMode(1); // Centered
-
+    item.setDisplayMode(1);
     constexpr int bins = 8;
-    constexpr int total = 1024;
+    constexpr int total = 4000;
+    constexpr int rate = 48'000;
+    constexpr int hop = 1024;
+    constexpr quint64 token = 5;
+    const auto chunk = [&](int start, int count, char value, quint64 generation) {
+        item.feedPrecomputedChunk(QByteArray(count * bins, value), bins, 0, count, start, total, rate,
+            hop, false, false, token, false, generation, 0, 2'048);
+    };
+    const auto ringUnlike = [&](qint64 left, qint64 right, char value) -> QString {
+        QMutexLocker lock(&item.m_stateMutex);
+        for (qint64 column = left; column <= right; ++column) {
+            const quint8 *data = item.ringColumnLocked(column, false);
+            if (data == nullptr || data[0] != static_cast<quint8>(value)) {
+                return QStringLiteral("column %1 of %2..%3 is %4").arg(column).arg(left).arg(right)
+                    .arg(data == nullptr ? QStringLiteral("missing") : QStringLiteral("another value"));
+            }
+        }
+        return QString();
+    };
+    const auto seconds = [](double column) { return column * hop / rate; };
 
-    // Reset and write some data.
-    item.feedPrecomputedChunk(
-        QByteArray(), bins, 0, 0, 0, total, 48000, 1024, false, true, 5);
-    QByteArray data(100 * bins, '\x40');
-    item.feedPrecomputedChunk(
-        data, bins, 0, 100, 0, total, 48000, 1024, false, false, 5);
-    QCOMPARE(item.m_ringWriteSeq, 100);
+    // The track's columns from its start, the view around column 300.
+    item.feedPrecomputedChunk(QByteArray(), bins, 0, 0, 0, total, rate, hop, false, true, token, true,
+        1, 0, 2'048);
+    chunk(0, 1500, '\x40', 1);
+    QVERIFY(item.m_ringCapacity >= 1500);
+    setTestPosition(item, seconds(300), token);
+    std::unique_ptr<QSGNode> node(paintSettled(item, nullptr));
+    QVERIFY(!item.m_canvas.isNull());
 
-    // Simulate a position change (seek) — ring must be preserved.
-    setTestPosition(item, 50.0);
-    QCOMPARE(item.m_ringWriteSeq, 100);
+    // The seek to column 1200; its session starts at 1000, left of the view.
+    setTestPosition(item, seconds(1200), token);
+    quint64 generation = 1;
+    if (restarts) {
+        item.feedPrecomputedChunk({}, 0, 0, 0, 0, 0, 0, 0, false, true, token, false, 0);
+        QVERIFY(item.m_awaitingWorkerReset);
+        QVERIFY(item.m_zoomFillActive);
+        // The ended session's columns still on their way are dropped.
+        chunk(1500, 20, '\x10', 1);
+        generation = 2;
+    }
+    item.feedPrecomputedChunk(QByteArray(), bins, 0, 0, 1000, total, rate, hop, false, true, token, false,
+        generation, 0, 2'048, 0, 0, true);
+    QCOMPARE(ringUnlike(0, 1499, '\x40'), QString());
+    // Until the session's columns come, the view draws what it had: no
+    // column of it is missing.
+    const auto missingAt = [&]() {
+        const qint64 drawn = item.m_precomputedCanvasDisplayRight - item.m_precomputedCanvasDisplayLeft + 1;
+        for (int x = 0; x < drawn && x < item.m_canvas.width(); ++x) {
+            if (item.m_canvas.pixel(x, 90) == kSpectrogramNoColumn) {
+                return x;
+            }
+        }
+        return drawn > 0 ? -1 : 0;
+    };
+    // The plot, whole, in the first frame drawn after the reset and in
+    // those after it.
+    const auto coversThePlot = [&]() -> QString {
+        const QPair<double, double> extent = drawnCanvasExtent(node.get());
+        return extent.first <= 0.5 && extent.second >= item.width() - 0.5
+            ? QString()
+            : QStringLiteral("drawn from %1 to %2").arg(extent.first).arg(extent.second);
+    };
+    node.reset(item.updatePaintNode(node.release(), nullptr));
+    QCOMPARE(coversThePlot(), QString());
+    node.reset(paintSettled(item, node.release()));
+    QCOMPARE(coversThePlot(), QString());
+    QVERIFY(!item.m_canvas.isNull());
+    QCOMPARE(missingAt(), -1);
 
-    // Data at the new position must still be valid in the ring.
-    QVERIFY(item.m_ringCapacity > 0);
+    // The playhead's columns first: the ring keeps the rest from the
+    // session's first column on, and none before it.
+    chunk(1200, 40, '\x60', generation);
+    QCOMPARE(ringUnlike(1000, 1199, '\x40'), QString());
+    QCOMPARE(ringUnlike(1200, 1239, '\x60'), QString());
+    QCOMPARE(ringUnlike(1240, 1499, '\x40'), QString());
+    {
+        QMutexLocker lock(&item.m_stateMutex);
+        QVERIFY(item.ringColumnLocked(999, false) == nullptr);
+        QVERIFY(item.ringColumnLocked(1500, false) == nullptr);
+    }
+    // The view, around the playhead, shows them at once.
+    node.reset(paintSettled(item, node.release()));
+    QVERIFY(!item.m_zoomFillActive);
+    QVERIFY(!item.m_seekFillActive);
+    QVERIFY(item.m_precomputedCanvasDisplayLeft > 1000);
+    QVERIFY(item.m_precomputedCanvasDisplayLeft < 1200);
+    QVERIFY(item.m_precomputedCanvasDisplayRight > 1200);
+    QVERIFY(item.m_precomputedCanvasDisplayRight < 1500);
+    QCOMPARE(coversThePlot(), QString());
+    QCOMPARE(missingAt(), -1);
+    // Drawn as the ring holds them: the kept columns alike, the session's
+    // own apart from them.
+    const auto drawnAt = [&](qint64 column) {
+        return item.m_canvas.pixel(static_cast<int>(column - item.m_precomputedCanvasDisplayLeft), 90);
+    };
+    QCOMPARE(drawnAt(1100), drawnAt(1300));
+    QVERIFY(drawnAt(1220) != drawnAt(1100));
 }
 
 void SpectrogramCanvasSmokeTest::spectrogramEndSeekReleasesCanvasOnFinalize() {
