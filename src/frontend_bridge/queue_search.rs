@@ -341,6 +341,38 @@ mod tests {
         ])
     }
 
+    #[test]
+    fn typographic_apostrophes_and_dashes_match_their_plain_forms() {
+        let library = library(vec![
+            library_track(
+                "/music/Night Owls/Live/01 Track.flac",
+                "Don\u{2019}t Stop",
+                "Night Owls",
+                "Live \u{2013} 1995",
+            ),
+            library_track(
+                "/music/Night Owls/Live/02 Track.flac",
+                "Rock 'n' Roll",
+                "Night Owls",
+                "Live \u{2013} 1995",
+            ),
+        ]);
+        let queue = [
+            "/music/Night Owls/Live/01 Track.flac",
+            "/music/Night Owls/Live/02 Track.flac",
+        ];
+        let none = HashMap::new;
+        assert_eq!(found("don't stop", &queue, &library, none()), vec![0]);
+        assert_eq!(
+            found("rock \u{2018}n\u{2019}", &queue, &library, none()),
+            vec![1]
+        );
+        assert_eq!(
+            found("album:\"live - 1995\"", &queue, &library, none()),
+            vec![0, 1]
+        );
+    }
+
     const QUEUE: [&str; 4] = [
         "/music/Other/Songs/01 Morning.flac",
         "/music/Ensemble/Suite/01 Opening.flac",
