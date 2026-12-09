@@ -65,6 +65,27 @@ output="$(printf 'in' | TMPDIR="${WORK_DIR}/parent" bash "${LAUNCHER}" \
 [[ ${status} -eq 7 ]] || fail "exit status ${status}, expected 7"
 [[ "${output}" == "a b||in" ]] || fail "unexpected output: ${output}"
 
+# With FERROUS_TEST_JUNIT_DIR, a test program gets QTest's JUnit report
+# options first, with a file of its own; another command keeps its
+# arguments.
+mkdir -p "${WORK_DIR}/junit" "${WORK_DIR}/bin"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@"\n' >"${WORK_DIR}/bin/fake_tests"
+chmod +x "${WORK_DIR}/bin/fake_tests"
+run_with_junit() {
+    TMPDIR="${WORK_DIR}/parent" FERROUS_TEST_JUNIT_DIR="${WORK_DIR}/junit" bash "${LAUNCHER}" "$@"
+}
+mapfile -t first_args < <(run_with_junit "${WORK_DIR}/bin/fake_tests" -check-areas a b)
+mapfile -t second_args < <(run_with_junit "${WORK_DIR}/bin/fake_tests")
+[[ ${#first_args[@]} -eq 7 && "${first_args[0]}" == -o
+    && "${first_args[1]}" == "${WORK_DIR}/junit/fake_tests."*".xml,junitxml"
+    && "${first_args[2]}" == -o && "${first_args[3]}" == "-,txt"
+    && "${first_args[*]:4}" == "-check-areas a b" ]] \
+    || fail "unexpected test program arguments: ${first_args[*]}"
+[[ ${#second_args[@]} -eq 4 && "${second_args[1]}" != "${first_args[1]}" ]] \
+    || fail "two runs share a report: ${first_args[1]} / ${second_args[1]}"
+other="$(run_with_junit bash -c 'printf "%s|" "$@"' _ x)"
+[[ "${other}" == "x|" ]] || fail "a command that is no test program got arguments: ${other}"
+
 # Without a command, it fails rather than doing nothing.
 if TMPDIR="${WORK_DIR}/parent" bash "${LAUNCHER}" 2>/dev/null; then
     fail "it succeeded without a command"

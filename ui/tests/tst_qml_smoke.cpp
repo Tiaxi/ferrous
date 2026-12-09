@@ -74,9 +74,9 @@ struct SmokeTestArea {
 // may have several classes, which run in turn in its process.
 const std::array<SmokeTestArea, 18> kSmokeTestAreas{{
     {"spectrogram", &makeSpectrogramSmokeTest},
-    {"spectrogram", &makeSpectrogramPlaybackSmokeTest},
-    {"spectrogram", &makeSpectrogramCanvasSmokeTest},
-    {"spectrogram", &makeSpectrogramFollowSmokeTest},
+    {"spectrogram_playback", &makeSpectrogramPlaybackSmokeTest},
+    {"spectrogram_canvas", &makeSpectrogramCanvasSmokeTest},
+    {"spectrogram_follow", &makeSpectrogramFollowSmokeTest},
     {"waveform", &makeWaveformSmokeTest},
     {"waveform_scene_graph", &makeWaveformSceneGraphSmokeTest},
     {"waveform_follow", &makeWaveformFollowSmokeTest},

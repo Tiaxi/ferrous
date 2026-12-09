@@ -24,4 +24,14 @@ export TMPDIR="${root}/tmp"
 export XDG_CONFIG_HOME="${root}/config"
 export XDG_DATA_HOME="${root}/data"
 export XDG_CACHE_HOME="${root}/cache"
+
+# With FERROUS_TEST_JUNIT_DIR set, as in CI, a test program (a name that ends
+# in _tests) also writes QTest's JUnit report, with each test function's and
+# row's time, to a file of its own there; its output is as without. The
+# options go first: the smoke tests' -check-areas takes every argument after
+# it.
+if [[ -n "${FERROUS_TEST_JUNIT_DIR:-}" && "$(basename -- "$1")" == *_tests ]]; then
+    report="$(mktemp --suffix=.xml "${FERROUS_TEST_JUNIT_DIR}/$(basename -- "$1").XXXXXX")"
+    set -- "$1" -o "${report},junitxml" -o -,txt "${@:2}"
+fi
 exec "$@"

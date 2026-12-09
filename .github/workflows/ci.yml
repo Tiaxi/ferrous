@@ -52,6 +52,36 @@ jobs:
           done
           echo "images=$images" >>"$GITHUB_OUTPUT"
 
+  # Each UI test's seconds in main's latest run, which the UI jobs split the
+  # tests by (scripts/ci-ui-test-parts.sh). Restored once, here, so that both
+  # parts split them by the same times, and between them run every test once,
+  # even when a run on main saves new times as they start.
+  ui-test-times:
+    name: Restore UI Test Times
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      times: ${{ steps.times.outputs.times }}
+    steps:
+      - name: Restore UI test times
+        uses: actions/cache/restore@v6
+        with:
+          path: ui-test-times.txt
+          key: v0-ui-test-times-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: v0-ui-test-times-
+
+      # Empty without times: the parts then split the tests by count.
+      - name: Pass them on
+        id: times
+        run: |
+          {
+            echo "times<<END_OF_TIMES"
+            if [[ -f ui-test-times.txt ]]; then
+              grep -E '^[^[:space:]]+ [0-9.]+$' ui-test-times.txt || true
+            fi
+            echo "END_OF_TIMES"
+          } >>"$GITHUB_OUTPUT"
+
   rust-backend:
     name: "Rust ${{ matrix.check }}${{ matrix.toolchain == 'fedora' && ' (Fedora Rust)' || '' }}${{ matrix.fedora != '44' && format(' (Fedora {0}{1})', matrix.fedora, matrix.experimental && ', non-blocking' || '') || '' }}"
     needs: [image]
@@ -241,13 +271,16 @@ jobs:
   # Debug enables Q_ASSERT in the app and in Qt's headers, such as Qt's check
   # that a slot does not run on a half-destroyed object, and the
   # instrumentation compiles its code paths in. The suite runs in two parts,
-  # each on a runner of its own that builds the app through ccache, so that it
-  # takes about half the time. The release's build type, RelWithDebInfo
-  # without the instrumentation, runs the whole suite in the RPM spec's %check
-  # when a release is built; the next job builds it here.
+  # each on a runner of its own that builds the app through ccache and
+  # sccache, so that it takes about half the time: a part's build takes about
+  # a minute, less than sharing one build's programs, over 2 GB, between the
+  # parts would. The parts split the tests by their times in main's latest
+  # run. The release's build type, RelWithDebInfo without the
+  # instrumentation, runs the whole suite in the RPM spec's %check when a
+  # release is built; the ui-release-build job builds it here.
   ui:
     name: "UI Tests (Debug, profiling, part ${{ matrix.part }} of 2)"
-    needs: [image]
+    needs: [image, ui-test-times]
     strategy:
       fail-fast: false
       matrix:
@@ -314,11 +347,27 @@ jobs:
           key: v0-ccache-ui-fedora-44-Debug-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: v0-ccache-ui-fedora-44-Debug-
 
+      # sccache keeps the Rust library's own compilation, which the Rust
+      # cache leaves out, as for every crate of the workspace: without it,
+      # Cargo compiled the library for most of the build, even when no Rust
+      # source had changed. Saved and restored as the C++ objects are.
+      - name: Restore Rust library objects
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/sccache
+          key: v0-sccache-ui-fedora-44-Debug-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: v0-sccache-ui-fedora-44-Debug-
+
+      # After the Rust cache has made its key, which the compiler wrapper
+      # would change.
       - name: Configure UI
         run: |
           {
             echo "CCACHE_DIR=$HOME/.cache/ccache"
             echo "CCACHE_MAXSIZE=1G"
+            echo "SCCACHE_DIR=$HOME/.cache/sccache"
+            echo "SCCACHE_CACHE_SIZE=300M"
+            echo "RUSTC_WRAPPER=sccache"
           } >> "$GITHUB_ENV"
           # Fails on a CMake warning, as the build fails on a compiler's.
           ./scripts/cmake-configure.sh -S ui -B ui/build -G Ninja \
@@ -326,12 +375,16 @@ jobs:
             -DFERROUS_ENABLE_PROFILE_LOGS=ON \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
-      # With every CPU of the runner; Cargo does the same.
+      # With every CPU of the runner; Cargo does the same. Stopping sccache's
+      # server writes out what it has cached.
       - name: Build UI
         run: |
           ccache --zero-stats
+          sccache --zero-stats
           cmake --build ui/build --parallel "$(nproc)"
           ccache --show-stats
+          sccache --show-stats
+          sccache --stop-server
 
       # After the build, whatever the tests then say: the objects are as good.
       - name: Save C++ objects
@@ -340,6 +393,13 @@ jobs:
         with:
           path: ~/.cache/ccache
           key: v0-ccache-ui-fedora-44-Debug-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Save Rust library objects
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 1
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/sccache
+          key: v0-sccache-ui-fedora-44-Debug-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Isolate test user directories
         run: |
@@ -350,19 +410,106 @@ jobs:
             echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg/cache"
           } >> "$GITHUB_ENV"
 
-      # Every other test, by CTest's numbering, from the part's number: the
-      # shards of a sharded test are numbered in a row, so they go to both
-      # parts. As many at a time as the runner has CPUs; each test program
-      # has directories of its own. scripts/run-tests.sh takes half the CPUs,
-      # to leave room for other work on a desktop; a runner has none.
+      # The part's tests, by main's latest times of each, which also order
+      # the part's run: the longest first, so that it does not end waiting
+      # on one. Part 2 also runs the native platform's tests after CTest.
+      - name: Choose the part's tests
+        env:
+          TIMES: ${{ needs.ui-test-times.outputs.times }}
+        run: |
+          mkdir -p ui-test-reports/qtest ui/build/Testing/Temporary
+          printf '%s\n' "$TIMES" >ui-test-reports/earlier-times.txt
+          ./scripts/ci-ui-test-parts.sh plan ui-test-reports/earlier-times.txt ui/build \
+            "${{ matrix.part }}" 2 ui-test-reports/tests.txt \
+            ui/build/Testing/Temporary/CTestCostData.txt 2=ci_native_ui_tests
+
+      # As many at a time as the runner has CPUs; each test program has
+      # directories of its own. scripts/run-tests.sh takes half the CPUs, to
+      # leave room for other work on a desktop; a runner has none. Each test
+      # program also writes QTest's JUnit report, with each function's time
+      # (tests/own_directories.sh).
       - name: Run UI tests
-        run: ctest --test-dir ui/build --output-on-failure --parallel "$(nproc)" -I "${{ matrix.part }},,2"
+        run: >-
+          FERROUS_TEST_JUNIT_DIR="$GITHUB_WORKSPACE/ui-test-reports/qtest"
+          ctest --test-dir ui/build --output-on-failure --parallel "$(nproc)" --no-tests=error
+          --tests-from-file "$GITHUB_WORKSPACE/ui-test-reports/tests.txt"
+          --output-junit "$GITHUB_WORKSPACE/ui-test-reports/ctest.xml"
 
       # The rendering and Global Menu tests that need a native platform,
       # under Xvfb.
       - name: Run the native platform's UI tests
         if: matrix.part == 2
-        run: ./scripts/ci-native-ui-tests.sh ui/build
+        run: |
+          start="$(date +%s)"
+          ./scripts/ci-native-ui-tests.sh ui/build
+          echo "$(($(date +%s) - start))" >ui-test-reports/native-seconds
+
+      # For the time budget and the next runs' parts (ui-test-budget).
+      - name: Record the test times
+        if: ${{ !cancelled() && hashFiles('ui-test-reports/ctest.xml') != '' }}
+        run: |
+          extra=()
+          if [[ -f ui-test-reports/native-seconds ]]; then
+            extra+=("ci_native_ui_tests=$(cat ui-test-reports/native-seconds)")
+          fi
+          ./scripts/ci-ui-test-parts.sh times ui-test-reports/ctest.xml "${{ github.run_id }}" \
+            ui-test-reports/times.txt "${extra[@]}"
+
+      - name: Upload the test reports
+        if: ${{ !cancelled() && hashFiles('ui-test-reports/times.txt') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-test-reports-part-${{ matrix.part }}
+          path: |
+            ui-test-reports/times.txt
+            ui-test-reports/qtest/
+          retention-days: 7
+          if-no-files-found: error
+
+  # Each UI test function against the time budget in
+  # ui/tests/time-budget.txt, over both parts' reports, since a function's
+  # rows may run in both; and on main, the times that the next runs split the
+  # tests by, when both parts recorded theirs.
+  ui-test-budget:
+    name: UI Test Time Budget
+    needs: [ui]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            ui/tests/time-budget.txt
+          sparse-checkout-cone-mode: false
+
+      - name: Download the test reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ui-test-reports-part-*
+          path: ui-test-reports
+
+      - name: Check the test time budget
+        if: ${{ hashFiles('ui-test-reports/*/qtest/*.xml') != '' }}
+        run: ./scripts/check-test-time-budget.sh ui/tests/time-budget.txt ui-test-reports/*/qtest/*.xml
+
+      - name: Merge the test times
+        id: merge
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && hashFiles('ui-test-reports/ui-test-reports-part-1/times.txt') != ''
+          && hashFiles('ui-test-reports/ui-test-reports-part-2/times.txt') != ''
+        run: ./scripts/ci-ui-test-parts.sh merge ui-test-times.txt ui-test-reports/*/times.txt
+
+      - name: Save the test times
+        if: steps.merge.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: ui-test-times.txt
+          key: v0-ui-test-times-${{ github.run_id }}-${{ github.run_attempt }}
 
   # The release's build type, RelWithDebInfo without the profiling
   # instrumentation, so that its compiler and CMake warnings fail the run as
@@ -409,7 +556,7 @@ jobs:
           key: profile-logs-OFF
           workspaces: ". -> ui/build/cargo"
 
-      # As in the Debug job, under the build type's own key.
+      # As in the Debug job, under the build type's own keys.
       - name: Restore C++ objects
         uses: actions/cache/restore@v6
         with:
@@ -417,11 +564,21 @@ jobs:
           key: v0-ccache-ui-fedora-44-RelWithDebInfo-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: v0-ccache-ui-fedora-44-RelWithDebInfo-
 
+      - name: Restore Rust library objects
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/sccache
+          key: v0-sccache-ui-fedora-44-RelWithDebInfo-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: v0-sccache-ui-fedora-44-RelWithDebInfo-
+
       - name: Configure UI
         run: |
           {
             echo "CCACHE_DIR=$HOME/.cache/ccache"
             echo "CCACHE_MAXSIZE=1G"
+            echo "SCCACHE_DIR=$HOME/.cache/sccache"
+            echo "SCCACHE_CACHE_SIZE=300M"
+            echo "RUSTC_WRAPPER=sccache"
           } >> "$GITHUB_ENV"
           # Fails on a CMake warning, as the build fails on a compiler's.
           ./scripts/cmake-configure.sh -S ui -B ui/build -G Ninja \
@@ -432,8 +589,11 @@ jobs:
       - name: Build UI
         run: |
           ccache --zero-stats
+          sccache --zero-stats
           cmake --build ui/build --parallel "$(nproc)"
           ccache --show-stats
+          sccache --show-stats
+          sccache --stop-server
 
       - name: Save C++ objects
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -441,6 +601,13 @@ jobs:
         with:
           path: ~/.cache/ccache
           key: v0-ccache-ui-fedora-44-RelWithDebInfo-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Save Rust library objects
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/sccache
+          key: v0-sccache-ui-fedora-44-RelWithDebInfo-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Isolate test user directories
         run: |

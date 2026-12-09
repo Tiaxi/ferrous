@@ -32,7 +32,7 @@ dnf_opts=(--setopt=retries=3 --setopt=timeout=30 --setopt=minrate=10240)
 
 # What CI needs besides the spec's BuildRequires: the Rust jobs' C compiler
 # and test user tools (util-linux has setpriv, shadow-utils useradd), the UI
-# jobs' ccache, and Xvfb with Mesa's software OpenGL for the native rendering
+# jobs' ccache and sccache, and Xvfb with Mesa's software OpenGL for the native rendering
 # tests. distribution-gpg-keys has RPM Fusion's signing keys, which
 # `rpmfusion` checks the RPM Fusion release package against. The packages the
 # spec's BuildRequires name by pkgconfig are named here too, as CI installed
@@ -49,6 +49,7 @@ ci_packages=(
     gcc
     gcc-c++
     ccache
+    sccache
     cmake
     ninja-build
     rust

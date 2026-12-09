@@ -102,12 +102,24 @@ add_custom_target(ferrous_rust_bridge ALL
     VERBATIM
 )
 
+# A program that links the Rust library builds after it. Ninja orders only
+# the link: the library's file, which the program links by its path, is the
+# Cargo build's byproduct, so the program's own sources compile while Cargo
+# runs. Ordered by target, as other generators need, they would wait for
+# Cargo too, which took most of a CI build.
+function(ferrous_link_after_rust_library target)
+    if(NOT CMAKE_GENERATOR MATCHES "Ninja")
+        add_dependencies(${target} ferrous_rust_bridge)
+    endif()
+endfunction()
+
 # The app's classes are a library of their own, which the app and the test
 # programs that use those classes link, so that each source compiles once for
 # a build, not once for each program. What it is compiled with and links is
 # public: a program that links it sees the same classes and needs the same
 # libraries. Its sources don't wait for the Rust library, so they compile
-# while Cargo runs; a program that links it waits, with add_dependencies.
+# while Cargo runs; a program that links it waits, with
+# ferrous_link_after_rust_library.
 qt_add_library(ferrous_ui_core STATIC
     src/AboutComponents.cpp
     src/ApplicationFontWatch.cpp
@@ -215,7 +227,7 @@ qt_add_executable(ferrous
 
 target_include_directories(ferrous PRIVATE src)
 target_compile_definitions(ferrous PRIVATE FERROUS_APP_VERSION="${FERROUS_APP_VERSION}")
-add_dependencies(ferrous ferrous_rust_bridge)
+ferrous_link_after_rust_library(ferrous)
 ferrous_enable_strict_warnings(ferrous)
 
 # The app icon: a drawing of its own for each size (src/AppIcon.h), the 24
@@ -488,7 +500,7 @@ if(BUILD_TESTING)
     # with the app's library and, behind it, the Rust library.
     function(ferrous_add_app_test target)
         qt_add_executable(${target} ${ARGN})
-        add_dependencies(${target} ferrous_rust_bridge)
+        ferrous_link_after_rust_library(${target})
         target_compile_definitions(${target} PRIVATE
             FERROUS_UI_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
         )
@@ -500,13 +512,15 @@ if(BUILD_TESTING)
     # The tests of `target` in `shards` shards, each in a process of its own
     # and in parallel with the others, offscreen, as `<name>_shard_<n>_of_
     # <shards>`; FERROUS_TEST_SHARD picks a shard's tests (tests/TestShard.h).
-    # `cost` is about each shard's seconds when run alone, for ctest -j, as
-    # the costs at the end of this file. A test of its own checks that the
-    # shards together run every test once. NAME is `target` unless given,
-    # ARGS go to every run of `target`, such as the smoke tests' -area, and
-    # TIMEOUT, each shard's, is 180 s unless given.
-    function(ferrous_add_sharded_test target shards cost)
-        cmake_parse_arguments(PARSE_ARGV 3 sharded "" "NAME;TIMEOUT" "ARGS")
+    # A test of its own checks that the shards together run every test once.
+    # NAME is `target` unless given, ARGS go to every run of `target`, such
+    # as the smoke tests' -area, and TIMEOUT, each shard's, is 180 s unless
+    # given. No test here has a COST: ctest -j starts the tests that took
+    # longest in the build directory's last run first, and CI's parts start
+    # theirs by main's times (scripts/ci-ui-test-parts.sh). Costs written
+    # here went out of date as the tests changed (#994).
+    function(ferrous_add_sharded_test target shards)
+        cmake_parse_arguments(PARSE_ARGV 2 sharded "" "NAME;TIMEOUT" "ARGS")
         if(NOT sharded_NAME)
             set(sharded_NAME ${target})
         endif()
@@ -519,7 +533,6 @@ if(BUILD_TESTING)
             set_tests_properties(${shard_test} PROPERTIES
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;FERROUS_TEST_SHARD=${shard}/${shards}"
                 TIMEOUT ${sharded_TIMEOUT}
-                COST ${cost}
             )
         endforeach()
         list(JOIN sharded_ARGS " " sharded_arguments)
@@ -573,13 +586,21 @@ if(BUILD_TESTING)
     # The other repository scripts, run on scratch copies and stand-in
     # commands.
     foreach(_script_test IN ITEMS
-            build-slot bump-version cmake-configure collect-release-assets extract-messages
-            install-rpm run-ui-cleanup stress-tests)
+            build-slot bump-version check-fixed-waits check-test-time-budget ci-ui-test-parts
+            cmake-configure collect-release-assets extract-messages install-rpm run-ui-cleanup
+            stress-tests)
         add_test(NAME ferrous_script_${_script_test}
             COMMAND "${FERROUS_BASH}" "${FERROUS_ROOT_DIR}/scripts/tests/${_script_test}-test.sh"
                 "${CMAKE_CURRENT_BINARY_DIR}/script-tests/${_script_test}"
         )
     endforeach()
+    # The tests' fixed real-time waits, by kind, are no more than
+    # scripts/fixed-waits.txt allows (#994).
+    add_test(NAME ferrous_test_fixed_waits
+        COMMAND "${FERROUS_BASH}" "${FERROUS_ROOT_DIR}/scripts/check-fixed-waits.sh"
+            "${FERROUS_ROOT_DIR}" "${FERROUS_ROOT_DIR}/scripts/fixed-waits.txt"
+    )
+    set_tests_properties(ferrous_test_fixed_waits PROPERTIES TIMEOUT 60)
     add_test(NAME ferrous_test_launcher_own_directories
         COMMAND "${FERROUS_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/own_directories-test.sh"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/own_directories.sh"
@@ -667,7 +688,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(ferrous_level_meter_tests PRIVATE src)
     set_target_properties(ferrous_level_meter_tests PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
-    add_dependencies(ferrous_level_meter_tests ferrous_rust_bridge)
+    ferrous_link_after_rust_library(ferrous_level_meter_tests)
     target_link_libraries(ferrous_level_meter_tests PRIVATE
         Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Concurrent Qt6::Test
         "${FERROUS_RUST_STATIC_LIB}" PkgConfig::FERROUS_GSTREAMER dl m pthread
@@ -801,11 +822,17 @@ if(BUILD_TESTING)
     target_link_libraries(ferrous_qml_smoke_tests PRIVATE ferrous_app_icon Qt6::QuickTest)
     # The smoke tests run by area, each area in a process of its own, so a
     # crash or hang in one area costs only that area's results, and quickly.
-    # An area has one or more test classes; see kSmokeTestAreas in
-    # tst_qml_smoke.cpp. Each timeout is many times the area's run time in
-    # CI, for slower machines.
+    # An area may have more than one test class (kSmokeTestAreas in
+    # tst_qml_smoke.cpp), but each has one: the spectrogram's four, in one
+    # area, were the longest test of a CI run (80 s, #994), and in one process
+    # each class's QTest report (tests/own_directories.sh) replaced the last.
+    # Each timeout is many times the area's run time in CI, for slower
+    # machines.
     set(FERROUS_QML_SMOKE_AREAS
-        spectrogram 180
+        spectrogram 120
+        spectrogram_playback 120
+        spectrogram_canvas 120
+        spectrogram_follow 120
         waveform 120
         waveform_scene_graph 120
         waveform_follow 120
@@ -821,9 +848,7 @@ if(BUILD_TESTING)
         keyboard_shortcuts 120
         plain_text 120
     )
-    # The areas that run in shards, as `<area> <shards> <cost>`, the cost
-    # each shard's seconds when run alone, as ferrous_add_sharded_test takes
-    # it: in one process, transport_input took most of its timeout in the
+    # The areas that run in shards, as `<area> <shards>`: in one process, transport_input took most of its timeout in the
     # Debug CI job, and the longest of the run; in two shards each took
     # 89-103 s of its 120 s on a busy machine. Its tests have grown since:
     # 158 cases, 202 s in all, so three shards took 66-70 s each alone and
@@ -837,13 +862,12 @@ if(BUILD_TESTING)
     # dialog's states, none of them long, so it runs in three shards.
     # `tag_editor` (46 s) was among the longest areas left in a parallel
     # run once the tests shared their QML disk cache and font
-    # configuration, and runs in two shards (#994). The costs here are each
-    # shard's seconds in a parallel run (ctest -j8).
+    # configuration, and runs in two shards (#994).
     set(FERROUS_QML_SMOKE_SHARDED_AREAS
-        transport_input 5 39
-        waveform 2 21
-        album_art 3 16
-        tag_editor 2 23
+        transport_input 5
+        waveform 2
+        album_art 3
+        tag_editor 2
     )
     set(ferrous_smoke_area_names "")
     list(LENGTH FERROUS_QML_SMOKE_AREAS ferrous_smoke_area_values)
@@ -856,10 +880,8 @@ if(BUILD_TESTING)
         list(FIND FERROUS_QML_SMOKE_SHARDED_AREAS ${area} sharded_index)
         if(sharded_index GREATER_EQUAL 0)
             math(EXPR shards_index "${sharded_index} + 1")
-            math(EXPR cost_index "${sharded_index} + 2")
             list(GET FERROUS_QML_SMOKE_SHARDED_AREAS ${shards_index} shards)
-            list(GET FERROUS_QML_SMOKE_SHARDED_AREAS ${cost_index} cost)
-            ferrous_add_sharded_test(ferrous_qml_smoke_tests ${shards} ${cost}
+            ferrous_add_sharded_test(ferrous_qml_smoke_tests ${shards}
                 NAME ferrous_qml_smoke_${area} ARGS -area ${area} TIMEOUT ${timeout})
         else()
             add_test(NAME ferrous_qml_smoke_${area} COMMAND ferrous_qml_smoke_tests -area ${area})
@@ -924,7 +946,7 @@ if(BUILD_TESTING)
     # shards took up to 171 s of their 180 s, and one ran over; three kept
     # each well within it. In a parallel run, each of three took 77-84 s,
     # the longest tests of the run; five take about 48 s each (#994).
-    ferrous_add_sharded_test(ferrous_ui_main_window_tests 5 48)
+    ferrous_add_sharded_test(ferrous_ui_main_window_tests 5)
     ferrous_add_default_platform_test(ferrous_ui_main_window_tests drawsOffscreenUnlessAPlatformIsChosen)
 
     # Diagnostics' log view (#724): its cost, its selection and its copy.
@@ -950,7 +972,7 @@ if(BUILD_TESTING)
     # Run alone, the binary takes about two and a half minutes, near one
     # test's 180 s under the load of a parallel run. Four shards took 66-78 s
     # each in a parallel run; six take about 49 s each (#994).
-    ferrous_add_sharded_test(ferrous_ui_dialogs_tests 6 49)
+    ferrous_add_sharded_test(ferrous_ui_dialogs_tests 6)
     ferrous_add_default_platform_test(ferrous_ui_dialogs_tests drawsOffscreenUnlessAPlatformIsChosen)
 
     # The motion of the main window (#373), in a session of its own: no
@@ -965,7 +987,7 @@ if(BUILD_TESTING)
     )
     # Run alone, the binary takes over a minute. Three shards took 70-76 s
     # each in a parallel run; five take about 43 s each (#994).
-    ferrous_add_sharded_test(ferrous_ui_motion_tests 5 43)
+    ferrous_add_sharded_test(ferrous_ui_motion_tests 5)
     ferrous_add_default_platform_test(ferrous_ui_motion_tests drawsOffscreenUnlessAPlatformIsChosen)
 
     # The menus of #373, in a session of its own: no desktop's platform
@@ -1284,32 +1306,6 @@ if(BUILD_TESTING)
             endforeach()
         endforeach()
     endif()
-
-    # ctest -j starts the tests of most COST first, so that a run does not
-    # end waiting on a long test that started last. CTest takes the times of
-    # the build directory's last run instead where it has them; these, about
-    # each test's seconds in a parallel run (ctest -j8, #994), are for a
-    # first run, as in CI. Sharded tests, such as ferrous_ui_motion_tests
-    # and the smoke tests' transport_input, have theirs where they are added.
-    foreach(test_and_cost IN ITEMS
-            ferrous_qml_smoke_spectrogram:60
-            ferrous_transport_status_tests:49
-            ferrous_ui_menus_tests:32
-            ferrous_menu_window_tests:30
-            ferrous_accessibility_tests:28
-            ferrous_qml_smoke_keyboard_shortcuts:27
-            ferrous_search_palette_tests:25
-            ferrous_bridge_client_tests:24
-            ferrous_qml_smoke_window:23
-            ferrous_qml_smoke_waveform_scene_graph:17
-            ferrous_qml_smoke_errors:15
-            ferrous_qml_smoke_waveform_follow:8
-            ferrous_qml_smoke_library_queue:6)
-        string(REPLACE ":" ";" test_and_cost "${test_and_cost}")
-        list(GET test_and_cost 0 test)
-        list(GET test_and_cost 1 cost)
-        set_tests_properties(${test} PROPERTIES COST ${cost})
-    endforeach()
 
     # The QML files a test loads from disk, the app's own and Kirigami's,
     # are compiled once for every test, into a QML disk cache of the

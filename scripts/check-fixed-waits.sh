@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Counts the tests' fixed real-time waits and fails when a kind has more than
+# the committed number. A fixed wait costs its time in every run and assumes
+# how fast the machine is; a test should wait for its condition (QTRY_*,
+# QTest::qWaitFor) or step time instead (#994).
+#
+#   check-fixed-waits.sh <repository> <counts>
+#
+# <counts> has a line "<kind> <number>" for each kind below. Remove waits and
+# lower the number with them; the check fails only when a number grows, and
+# then lists that kind's sites.
+#
+#   qwait-literal   QTest::qWait(<n>) with n >= 50 ms, in ui/tests
+#   qwait-computed  QTest::qWait(<expression>), in ui/tests
+#   qsleep          QTest::qSleep, in ui/tests
+#   thread-sleep    msleep, usleep and sleep_for, in ui/tests
+#   frames-over     framesOver, which counts real frames, in ui/tests
+#   rust-sleep      thread::sleep and sleep(), in Rust test code: the files
+#                   named tests.rs, *_tests.rs or test_*.rs, and the inline
+#                   test module of a file (`#[cfg(test)]` before `mod x {`)
+#                   to its end
+
+set -euo pipefail
+# Numbers with a decimal point, and file names sorted alike, in any locale.
+export LC_ALL=C
+
+if [[ $# -ne 2 ]]; then
+    echo "usage: $(basename "$0") <repository> <counts>" >&2
+    exit 2
+fi
+repository="$1"
+counts="$2"
+
+# Prints "<kind> <file>:<line>" for each site.
+sites() {
+    local cpp=()
+    mapfile -t cpp < <(cd "${repository}" && find ui/tests -type f \( -name '*.cpp' -o -name '*.h' \) | LC_ALL=C sort)
+    if [[ ${#cpp[@]} -gt 0 ]]; then
+        (cd "${repository}" && awk '
+            # Comments do not wait.
+            { line = $0; sub(/\/\/.*/, "", line) }
+            {
+                rest = line
+                while (match(rest, /qWait\([^;]*/)) {
+                    call = substr(rest, RSTART, RLENGTH)
+                    rest = substr(rest, RSTART + RLENGTH)
+                    argument = call
+                    sub(/^qWait\( */, "", argument)
+                    if (argument ~ /^[0-9]+(ms)? *\)/) {
+                        if (argument + 0 >= 50) print "qwait-literal", FILENAME ":" FNR
+                    } else if (argument !~ /^\)/) {
+                        print "qwait-computed", FILENAME ":" FNR
+                    }
+                }
+            }
+            line ~ /qSleep\(/ { print "qsleep", FILENAME ":" FNR }
+            line ~ /(^|[^A-Za-z0-9_])(msleep|usleep|sleep_for)\(/ { print "thread-sleep", FILENAME ":" FNR }
+            line ~ /framesOver\(/ && line !~ /^inline .*framesOver\(/ { print "frames-over", FILENAME ":" FNR }
+        ' "${cpp[@]}")
+    fi
+    local rust=()
+    mapfile -t rust < <(cd "${repository}" && find src -type f -name '*.rs' | LC_ALL=C sort)
+    if [[ ${#rust[@]} -gt 0 ]]; then
+        (cd "${repository}" && awk '
+            FNR == 1 {
+                name = FILENAME
+                sub(/.*\//, "", name)
+                in_tests = name ~ /^(tests|test_[a-z0-9_]+|[a-z0-9_]+_tests)\.rs$/
+                after_cfg_test = 0
+            }
+            {
+                line = $0
+                sub(/\/\/.*/, "", line)
+                if (!in_tests && after_cfg_test && line ~ /^[ \t]*(pub(\([a-z]+\))? )?mod [A-Za-z0-9_]+ *\{/) in_tests = 1
+                if (line ~ /^[ \t]*#\[cfg\(test\)\][ \t]*$/) after_cfg_test = 1
+                else if (line !~ /^[ \t]*(#\[.*\])?[ \t]*$/) after_cfg_test = 0
+                if (in_tests && line ~ /(thread::sleep|(^|[^A-Za-z0-9_:])sleep)\(/ && line !~ /fn sleep\(/)
+                    print "rust-sleep", FILENAME ":" FNR
+            }
+        ' "${rust[@]}")
+    fi
+}
+
+all_sites="$(sites)"
+status=0
+kinds=(qwait-literal qwait-computed qsleep thread-sleep frames-over rust-sleep)
+for kind in "${kinds[@]}"; do
+    allowed="$(awk -v kind="${kind}" '$1 == kind { print $2 }' "${counts}")"
+    if ! [[ "${allowed}" =~ ^[0-9]+$ ]]; then
+        echo "${counts} has no count for ${kind}." >&2
+        status=1
+        continue
+    fi
+    found="$(awk -v kind="${kind}" '$1 == kind' <<<"${all_sites}" | wc -l)"
+    if ((found > allowed)); then
+        echo "${kind}: ${found} fixed waits, more than the ${allowed} in ${counts}. Wait for a condition or step time instead (docs/DEVELOPMENT.md). The sites:" >&2
+        awk -v kind="${kind}" '$1 == kind { print "  " $2 }' <<<"${all_sites}" >&2
+        status=1
+    elif ((found < allowed)); then
+        echo "${kind}: ${found}, below the ${allowed} in ${counts}; lower it to ${found}."
+    else
+        echo "${kind}: ${found}"
+    fi
+done
+exit "${status}"
