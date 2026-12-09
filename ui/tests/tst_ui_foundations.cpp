@@ -762,12 +762,11 @@ void UiFoundationsTest::plotColorsFollowThePlot() {
         QVERIFY2(std::min(hueApart, 360 - hueApart) <= 15, qPrintable(seam.name()));
         QVERIFY2(seam.blue() > seam.green() + 20 && seam.red() > seam.green(), qPrintable(seam.name()));
     }
-    // At rest, no track loaded (the lines as drawn in
-    // TransportInputSmokeTest::paneAtRestIsAStereoInstrument): the ground
-    // is the app icon's indigo, the no-cover stand-in's; the seam between
-    // lanes is a cut, the plot's deep violet, all but that ground, the
-    // meter's seam, in the plot's hue rather than the playing seam's grey,
-    // under a lit edge well apart from the rest lines.
+    // At rest, no track loaded: the ground is the app icon's indigo, the
+    // no-cover stand-in's; the seam between lanes is a cut, the plot's deep
+    // violet, all but that ground, the meter's seam, in the plot's hue
+    // rather than the playing seam's grey, under a lit edge well apart from
+    // the rest lines.
     {
         const QColor floor = colorOf(tokens, "plotRestFloor");
         QVERIFY(sameColor(floor, fromHex(QStringLiteral("#14062e"))));
