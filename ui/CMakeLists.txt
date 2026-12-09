@@ -1337,9 +1337,28 @@ if(BUILD_TESTING)
     )
     set_tests_properties(ferrous_test_qml_disk_cache_follows_edits PROPERTIES TIMEOUT 120)
 
+    # The system's fonts, as Fedora resolves them for the app, without its
+    # many rules, which fontconfig ran each time Kirigami asked it for a
+    # default font: a third of a test's time (#994). The test below checks
+    # that the families the app uses resolve to the same fonts as with the
+    # system's configuration.
+    set(FERROUS_TEST_FONTCONFIG_CACHE "${CMAKE_CURRENT_BINARY_DIR}/test-fontconfig-cache")
+    file(MAKE_DIRECTORY "${FERROUS_TEST_FONTCONFIG_CACHE}")
+    configure_file(tests/fonts.conf.in "${CMAKE_CURRENT_BINARY_DIR}/test-fonts.conf" @ONLY)
+    find_program(FERROUS_FC_MATCH fc-match REQUIRED)
+    add_test(NAME ferrous_test_fonts_resolve_as_the_systems
+        COMMAND "${CMAKE_COMMAND}"
+            -DFC_MATCH=${FERROUS_FC_MATCH}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/script-tests/test-fonts
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test_fonts.cmake"
+    )
+    set_tests_properties(ferrous_test_fonts_resolve_as_the_systems PROPERTIES TIMEOUT 120)
+
     # Last, for every test added above.
     get_property(ferrous_tests DIRECTORY PROPERTY TESTS)
     set_property(TEST ${ferrous_tests} APPEND PROPERTY ENVIRONMENT_MODIFICATION
         "QML_DISK_CACHE_PATH=set:${FERROUS_TEST_QML_DISK_CACHE}"
+        "FONTCONFIG_FILE=set:${CMAKE_CURRENT_BINARY_DIR}/test-fonts.conf"
+        "FONTCONFIG_PATH=unset:"
     )
 endif()

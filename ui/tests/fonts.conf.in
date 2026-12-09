@@ -1,0 +1,78 @@
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<!--
+SPDX-License-Identifier: GPL-3.0-or-later
+
+The tests' font configuration (FONTCONFIG_FILE, set where the tests are
+added): the system's fonts, as Fedora's configuration resolves them for the
+app, without its 130-odd rules. The tests run without a platform theme
+(TestSessionIsolation.h), so Kirigami's theme asks fontconfig for the
+default font of each item it styles, and fontconfig ran every rule for each
+ask: a third of a test's time went there (#994).
+
+The families the app uses, and the fonts that stand in for the characters
+of the app's and the tests' text that Noto Sans lacks, are the ones that
+Fedora's own configuration gives, here and in CI's image. Only the system's
+font folder is read: no fonts of the user's.
+-->
+<fontconfig>
+  <dir>/usr/share/fonts</dir>
+  <!-- The system's caches, which its font packages keep; the build's own
+       for what they lack. -->
+  <cachedir>/usr/lib/fontconfig/cache</cachedir>
+  <cachedir>@FERROUS_TEST_FONTCONFIG_CACHE@</cachedir>
+
+  <!-- How the system draws its fonts, as far as it sets that. -->
+  <include ignore_missing="yes">/etc/fonts/conf.d/10-hinting-slight.conf</include>
+  <include ignore_missing="yes">/etc/fonts/conf.d/10-scale-bitmap-fonts.conf</include>
+  <include ignore_missing="yes">/etc/fonts/conf.d/10-sub-pixel-rgb-for-kde.conf</include>
+  <include ignore_missing="yes">/etc/fonts/conf.d/10-yes-antialias.conf</include>
+  <include ignore_missing="yes">/etc/fonts/conf.d/11-lcdfilter-default.conf</include>
+  <include ignore_missing="yes">/etc/fonts/conf.d/25-no-bitmap-fedora.conf</include>
+
+  <!-- Qt's default family, and every family that is not one of the
+       generic ones, falls back to sans-serif. -->
+  <alias binding="same">
+    <family>Sans Serif</family>
+    <prefer><family>sans-serif</family></prefer>
+  </alias>
+  <match target="pattern">
+    <test qual="all" name="family" compare="not_eq"><string>sans-serif</string></test>
+    <test qual="all" name="family" compare="not_eq"><string>serif</string></test>
+    <test qual="all" name="family" compare="not_eq"><string>monospace</string></test>
+    <edit name="family" mode="append_last"><string>sans-serif</string></edit>
+  </match>
+  <!-- Japanese, Korean and Chinese text in the Noto CJK face of its
+       language. -->
+  <include ignore_missing="yes">/etc/fonts/conf.d/65-0-google-noto-sans-cjk-vf-fonts.conf</include>
+  <!-- In Fedora's order: Hebrew and symbols such as arrows in DejaVu Sans,
+       or Adwaita Sans where it is the one there, as in CI. -->
+  <alias>
+    <family>sans-serif</family>
+    <prefer>
+      <family>Noto Sans</family>
+      <family>Noto Sans Arabic</family>
+      <family>DejaVu Sans</family>
+      <family>Adwaita Sans</family>
+      <family>Droid Sans Fallback</family>
+      <family>Noto Sans CJK KR</family>
+      <family>Noto Sans Hebrew</family>
+      <family>Noto Sans Symbols 2</family>
+    </prefer>
+  </alias>
+  <alias>
+    <family>serif</family>
+    <prefer><family>Noto Serif</family></prefer>
+  </alias>
+  <!-- Adwaita Mono where Noto Sans Mono is not there, as in CI. -->
+  <alias>
+    <family>monospace</family>
+    <prefer>
+      <family>Noto Sans Mono</family>
+      <family>Adwaita Mono</family>
+    </prefer>
+  </alias>
+
+  <!-- Bold and italic made up for a face that has none. -->
+  <include ignore_missing="yes">/etc/fonts/conf.d/90-synthetic.conf</include>
+</fontconfig>
