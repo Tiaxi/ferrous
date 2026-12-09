@@ -21,7 +21,6 @@
 #include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
-#include <QFileInfo>
 #include <QHash>
 #include <QKeySequence>
 #include <QMutex>
@@ -42,6 +41,7 @@
 #include <QUrl>
 #include <QtTest/QtTest>
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -88,22 +88,21 @@ public:
         config.close();
         m_daemon.setProgram(daemon);
         m_daemon.setArguments({QStringLiteral("--config-file=") + config.fileName(), QStringLiteral("--nofork"),
-                               QStringLiteral("--nopidfile")});
+                               QStringLiteral("--nopidfile"), QStringLiteral("--print-address")});
         m_daemon.setProcessChannelMode(QProcess::ForwardedErrorChannel);
         m_daemon.start();
         if (!m_daemon.waitForStarted(5000)) {
             m_address.clear();
             return;
         }
-        // The socket is there once the daemon listens.
+        // The daemon prints its address once it listens. Its socket's file
+        // is there from bind(), before listen(): a connection made in
+        // between was refused, and the registrar took no name (CI, #994).
         QDeadlineTimer deadline(5000);
-        while (!QFileInfo::exists(m_dir.filePath(QStringLiteral("bus"))) && !deadline.hasExpired()
-               && m_daemon.state() == QProcess::Running) {
-            QThread::msleep(10);
+        while (!m_daemon.canReadLine() && !deadline.hasExpired() && m_daemon.state() == QProcess::Running) {
+            m_daemon.waitForReadyRead(static_cast<int>(std::max<qint64>(1, deadline.remainingTime())));
         }
-        if (!QFileInfo::exists(m_dir.filePath(QStringLiteral("bus")))) {
-            m_address.clear();
-        }
+        m_address = m_daemon.canReadLine() ? QString::fromUtf8(m_daemon.readLine()).trimmed() : QString();
     }
     ~PrivateBus() {
         for (const QString &name : std::as_const(m_connections)) {
