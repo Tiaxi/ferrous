@@ -387,6 +387,9 @@ ApplicationWindow {
         // globalSearchModelFallback, and the results view, which took that
         // object for a model of one row, has none.
         property var globalSearchModel: null
+        // The query the results answer, which tests set: nothing was
+        // found for it where there are no rows.
+        property string globalSearchResultsQuery: ""
         property var itunesArtworkResults: []
         property var itunesArtworkTarget: ({})
         property bool itunesArtworkLoading: false
@@ -488,6 +491,7 @@ ApplicationWindow {
         // Find in Queue: the results model tests set, and the queries.
         property var queueSearchModel: null
         property bool queueSearchBusy: false
+        property string queueSearchResultsQuery: ""
         property var queueSearchQueries: []
         function setQueueSearchQuery(query) { queueSearchQueries = queueSearchQueries.concat([query]) }
         function jumpToQueueRow(index) { queueCommands = queueCommands.concat(["jump to " + index]) }

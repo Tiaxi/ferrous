@@ -105,6 +105,7 @@ ApplicationWindow {
         property bool globalSearchCanExpand: true
         property var globalSearchTotals: [0, 0, 0]
         property string globalSearchSuggestion: ""
+        property string globalSearchResultsQuery: ""
         property int libraryRootCount: 1
         property string currentTrackPath: ""
         property string playbackState: "Stopped"
@@ -115,7 +116,11 @@ ApplicationWindow {
         property var expanded: []
         property var revealed: []
         property var properties: []
-        function setGlobalSearchQuery(query) { queries = queries.concat([query]) }
+        // As the bridge's: clearing the query leaves results of none.
+        function setGlobalSearchQuery(query) {
+            queries = queries.concat([query])
+            if (query.trim().length === 0) globalSearchResultsQuery = ""
+        }
         function expandGlobalSearch(rowType) { expanded = expanded.concat([rowType]) }
         function replaceWithPaths(paths) { played = played.concat(["track:" + paths.join(",")]) }
         function replaceAlbumByKey(artist, album) { played = played.concat(["album:" + album]) }
@@ -437,6 +442,7 @@ struct Harness {
     void search(const QString &query, const QVector<Row> &rows, const QVector<int> &totals = {}, bool canShowMore = true) {
         field()->setProperty("text", query);
         model.presentSearchRows(rows, totals, canShowMore);
+        bridge->setProperty("globalSearchResultsQuery", query.simplified());
         drawFrame();
     }
 
@@ -1360,13 +1366,58 @@ void SearchPaletteTest::suggestionIsASelectableRow() {
     QTRY_VERIFY(harness.item(QStringLiteral("globalSearchNoResultsHint"))->isVisible());
     QVERIFY(harness.drawn(QStringLiteral("globalSearchSuggestionRow")) == nullptr);
 
-    // A click on the suggestion.
+    // Typing on keeps the message, and the palette's height, while the
+    // new query's search runs: it blinked out for a frame or two at each
+    // key. It names the new query once that query's results arrive
+    // (#1039).
+    harness.drawFrame();
+    const qreal noResultsHeight = harness.palette()->height();
+    QCOMPARE(title->property("text").toString(), QStringLiteral("No matches for “zzzz”"));
+    harness.bridge->setProperty("globalSearchBusy", true);
+    harness.field()->setProperty("text", QStringLiteral("zzzzq"));
+    harness.drawFrame();
+    QVERIFY(title->isVisible());
+    QVERIFY(harness.item(QStringLiteral("globalSearchNoResultsHint"))->isVisible());
+    QCOMPARE(title->property("text").toString(), QStringLiteral("No matches for “zzzz”"));
+    QCOMPARE(harness.palette()->height(), noResultsHeight);
+    harness.search(QStringLiteral("zzzzq"), {});
+    harness.bridge->setProperty("globalSearchBusy", false);
+    QTRY_COMPARE(title->property("text").toString(), QStringLiteral("No matches for “zzzzq”"));
+    QVERIFY(title->isVisible());
+    QCOMPARE(harness.palette()->height(), noResultsHeight);
+
+    // A click on the suggestion. While a newer query's search runs, the
+    // suggestion stays with the message, as the stale rows do: with the
+    // inactive selection, and a click on it waits for the new results.
     harness.bridge->setProperty("globalSearchSuggestion", QStringLiteral("lantern"));
     harness.search(QStringLiteral("lantren"), {});
     QQuickItem *clickRow = nullptr;
+    QTRY_VERIFY(harness.drawn(QStringLiteral("globalSearchSuggestionRow")) != nullptr);
+    harness.bridge->setProperty("globalSearchBusy", true);
+    harness.field()->setProperty("text", QStringLiteral("lantrenx"));
+    harness.drawFrame();
+    QTRY_VERIFY((clickRow = harness.drawn(QStringLiteral("globalSearchSuggestionRow"))) != nullptr);
+    QCOMPARE(hex(colorOf(visibleChildNamed(clickRow, QStringLiteral("rowBackgroundTint")))),
+             hex(harness.token("selectionInactive")));
+    QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier, sceneCentre(clickRow));
+    QCOMPARE(harness.field()->property("text").toString(), QStringLiteral("lantrenx"));
+    harness.search(QStringLiteral("lantrenx"), {});
+    harness.bridge->setProperty("globalSearchBusy", false);
     QTRY_VERIFY((clickRow = harness.drawn(QStringLiteral("globalSearchSuggestionRow"))) != nullptr);
     QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier, sceneCentre(clickRow));
     QCOMPARE(harness.field()->property("text").toString(), QStringLiteral("lantern"));
+
+    // Enter on the held suggestion waits for the new results, and searches
+    // their own suggestion.
+    harness.bridge->setProperty("globalSearchBusy", true);
+    harness.field()->setProperty("text", QStringLiteral("lantrnz"));
+    QTRY_VERIFY(harness.drawn(QStringLiteral("globalSearchSuggestionRow")) != nullptr);
+    QTest::keyClick(harness.window, Qt::Key_Return);
+    QCOMPARE(harness.field()->property("text").toString(), QStringLiteral("lantrnz"));
+    harness.bridge->setProperty("globalSearchSuggestion", QStringLiteral("lanterns"));
+    harness.search(QStringLiteral("lantrnz"), {});
+    harness.bridge->setProperty("globalSearchBusy", false);
+    QCOMPARE(harness.field()->property("text").toString(), QStringLiteral("lanterns"));
 }
 
 // The searches whose results were used show before typing, newest first;

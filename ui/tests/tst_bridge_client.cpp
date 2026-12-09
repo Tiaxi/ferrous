@@ -4681,9 +4681,11 @@ void BridgeClientTest::queueSearchTakesOnlyResultsOfItsQueryForTheRowsShown() {
     client.processBinarySnapshot(results(first, 3, {1}));
     QCOMPARE(model->rowCount(), 0);
     QVERIFY(client.queueSearchBusy());
+    QCOMPARE(client.queueSearchResultsQuery(), QString());
     client.processBinarySnapshot(results(first, 4, {1, 3}));
     QCOMPARE(rows(), (QVector<int>{1, 3}));
     QVERIFY(!client.queueSearchBusy());
+    QCOMPARE(client.queueSearchResultsQuery(), tune);
 
     // A row put first: the results follow their rows, and the query is
     // searched again for the rows now, without the results waiting on it.
@@ -4706,12 +4708,16 @@ void BridgeClientTest::queueSearchTakesOnlyResultsOfItsQueryForTheRowsShown() {
     client.processBinarySnapshot(results(again, 5, {4}));
     QCOMPARE(rows(), (QVector<int>{0, 2, 4}));
     QVERIFY(client.queueSearchBusy());
+    // The rows, and the query they answer, stay until its own results
+    // arrive (#1039).
+    QCOMPARE(client.queueSearchResultsQuery(), tune);
     QTRY_COMPARE(sent.size(), 3);
     const quint32 other = seqOf(sent[2], QStringLiteral("other"));
     QVERIFY(other > again);
     client.processBinarySnapshot(results(other, 5, {2}));
     QCOMPARE(rows(), (QVector<int>{2}));
     QVERIFY(!client.queueSearchBusy());
+    QCOMPARE(client.queueSearchResultsQuery(), QStringLiteral("other"));
 
     client.jumpToQueueRow(model->queueRowAt(0));
     QCOMPARE(sent.size(), 4);
@@ -4729,6 +4735,7 @@ void BridgeClientTest::queueSearchTakesOnlyResultsOfItsQueryForTheRowsShown() {
     QVERIFY(client.processBinarySnapshot(same));
     QCOMPARE(model->rowCount(), 0);
     QVERIFY(client.queueSearchBusy());
+    QCOMPARE(client.queueSearchResultsQuery(), QString());
     QTRY_COMPARE(sent.size(), 5);
     const quint32 replaced = seqOf(sent[4], QStringLiteral("other"));
     QVERIFY(replaced > other);
@@ -4736,9 +4743,11 @@ void BridgeClientTest::queueSearchTakesOnlyResultsOfItsQueryForTheRowsShown() {
     // one that found nothing for the new rows.
     client.processBinarySnapshot(results(replaced, 6, {}));
     QVERIFY(!client.queueSearchBusy());
+    QCOMPARE(client.queueSearchResultsQuery(), QStringLiteral("other"));
     same.queue.revision = 7;
     QVERIFY(client.processBinarySnapshot(same));
     QVERIFY(client.queueSearchBusy());
+    QCOMPARE(client.queueSearchResultsQuery(), QString());
     QTRY_COMPARE(sent.size(), 6);
     const quint32 refound = seqOf(sent[5], QStringLiteral("other"));
     QVERIFY(refound > replaced);
@@ -4748,9 +4757,11 @@ void BridgeClientTest::queueSearchTakesOnlyResultsOfItsQueryForTheRowsShown() {
 
     // Cleared, at once: results on their way are dropped, and the queue's
     // changes start no searches.
+    QCOMPARE(client.queueSearchResultsQuery(), QStringLiteral("other"));
     client.setQueueSearchQuery(QString());
     QVERIFY(!client.queueSearchBusy());
     QCOMPARE(model->rowCount(), 0);
+    QCOMPARE(client.queueSearchResultsQuery(), QString());
     QCOMPARE(sent.size(), 7);
     QVERIFY(seqOf(sent[6], QString()) > refound);
     client.processBinarySnapshot(results(refound, 7, {0}));
@@ -13163,14 +13174,29 @@ void BridgeClientTest::searchSuggestionAndMoreRowsArriveWithTheirResults() {
     QCOMPARE(client.m_globalSearchModel.rowDataAt(2).value("kind").toString(), QStringLiteral("truncated"));
     QVERIFY(!client.m_globalSearchModel.isSelectableIndex(2));
 
-    // Clearing the query drops the suggestion.
+    // The query the results answer, which the palette's message names:
+    // kept, with the suggestion, while a newer query's search runs, that
+    // query once its results arrive (#1039). Clearing the query drops
+    // both. (No backend here sends the queries; the test does.)
     client.setGlobalSearchQuery(QStringLiteral("merdian"));
     client.m_globalSearchDebounceTimer.stop();
+    client.m_lastGlobalSearchQuerySent = QStringLiteral("merdian");
     QVERIFY(present(6, {0, 0, 0}, QStringLiteral("meridian"), false));
     client.applyDeferredSearchDisplayRows();
     QCOMPARE(client.property("globalSearchSuggestion").toString(), QStringLiteral("meridian"));
+    QCOMPARE(client.property("globalSearchResultsQuery").toString(), QStringLiteral("merdian"));
+    client.setGlobalSearchQuery(QStringLiteral("merdiann"));
+    QVERIFY(client.m_globalSearchBusy);
+    QCOMPARE(client.property("globalSearchSuggestion").toString(), QStringLiteral("meridian"));
+    QCOMPARE(client.property("globalSearchResultsQuery").toString(), QStringLiteral("merdian"));
+    client.m_globalSearchDebounceTimer.stop();
+    client.m_lastGlobalSearchQuerySent = QStringLiteral("merdiann");
+    QVERIFY(present(7, {0, 0, 0}, QStringLiteral("meridian"), false));
+    client.applyDeferredSearchDisplayRows();
+    QCOMPARE(client.property("globalSearchResultsQuery").toString(), QStringLiteral("merdiann"));
     client.setGlobalSearchQuery(QString());
     QCOMPARE(client.property("globalSearchSuggestion").toString(), QString());
+    QCOMPARE(client.property("globalSearchResultsQuery").toString(), QString());
 }
 
 void BridgeClientTest::searchModelDelegateTypeValuesCorrect() {

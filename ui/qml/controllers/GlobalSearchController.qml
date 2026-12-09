@@ -346,12 +346,16 @@ QtObject {
     }
 
     // Takes the held action on the selection, now that the rows are the
-    // results it was pressed for: on none when they found nothing.
+    // results it was pressed for: on none when they found nothing, but
+    // Enter searches their suggested spelling, as it does on the
+    // suggestion held while they were searched (#1039).
     function takePendingAction() {
         const action = root.pendingAction
         root.pendingAction = ""
         if (!root.dialogVisible) return
-        if (action === "activate") root.activateSelection()
+        const suggestion = root.uiBridge.globalSearchSuggestion || ""
+        if (action === "activate" && !root.selectedRow() && suggestion.length > 0) root.searchInstead(suggestion)
+        else if (action === "activate") root.activateSelection()
         else if (action === "queue") root.queueSelection()
         else if (action === "playNext") root.playNextSelection()
         else if (action === "reveal") root.navigateSelectionToLibrary()

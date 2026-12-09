@@ -23,8 +23,14 @@ Components.SearchPalette {
     // palette's height, bound to it, sets off when it scrolls the view
     // back into bounds (#619).
     readonly property int rowCount: root.controller.globalSearchModelApi.count || 0
+    // The query the rows answer: nothing was found for it where there are
+    // none. The message that says so stays while a newer query's search
+    // runs, as rows do, and names that query once its results arrive, so
+    // the palette's body neither blinks nor changes its height between
+    // keystrokes (#1039).
+    readonly property string foundQuery: root.controller.uiBridge.globalSearchResultsQuery || ""
     resultsShown: root.queryText.length > 0 && !root.retained && root.rowCount > 0
-    noResults: root.queryText.length > 0 && !root.searching && !root.retained && root.rowCount === 0
+    noResults: root.queryText.length > 0 && root.foundQuery.length > 0 && !root.retained && root.rowCount === 0
     highlighter: root.controller.globalSearchModelApi
     playbackPaused: (root.controller.uiBridge.playbackState || "") === "Paused"
     resultMenu: resultMenu
@@ -72,6 +78,11 @@ Components.SearchPalette {
         return []
     }
     property int auxIndex: 0
+    // Whether the rows here stand for the query as typed: the suggestion
+    // stays while a newer query's search runs, as the results do, with
+    // the inactive selection, and the keys wait for the new results as
+    // they do for the results' (#1039).
+    readonly property bool auxRowsMatchQuery: root.queryText.length === 0 || root.rowsMatchQuery
     onAuxRowsChanged: root.auxIndex = root.auxRows.length > 0 ? 0 : -1
     readonly property var selectedAuxRow: root.auxIndex >= 0 && root.auxIndex < root.auxRows.length
         ? root.auxRows[root.auxIndex] : null
@@ -335,7 +346,8 @@ Components.SearchPalette {
         const page = event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp
         if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_F) {
             root.controller.focusQueryField(true)
-        } else if (!root.resultsShown && root.auxRows.length > 0 && (enterKey || upDown || page)) {
+        } else if (!root.resultsShown && root.auxRows.length > 0 && root.auxRowsMatchQuery
+                   && (enterKey || upDown || page)) {
             // Only Enter acts on these rows, which nothing queues.
             if (enterKey && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.ShiftModifier))) {
                 root.activateAuxRow(root.auxIndex)
@@ -664,7 +676,7 @@ Components.SearchPalette {
     Components.SearchPaletteNoResults {
         id: noResultsMessage
         searchPalette: root
-        titleText: I18n.i18nc("@info", "No matches for “%1”", root.queryText)
+        titleText: I18n.i18nc("@info", "No matches for “%1”", root.foundQuery)
         hintShown: root.suggestion.length === 0
     }
 
@@ -710,7 +722,7 @@ Components.SearchPalette {
                     uiPalette: root.uiPalette
                     hovered: auxMouse.containsMouse
                     selected: auxRow.selected
-                    active: root.selectionActive
+                    active: root.selectionActive && root.auxRowsMatchQuery
                     focused: false
                     scrollbarLane: 0
                 }
@@ -747,6 +759,7 @@ Components.SearchPalette {
                     anchors.fill: parent
                     hoverEnabled: true
                     onClicked: {
+                        if (!root.auxRowsMatchQuery) return
                         root.auxIndex = auxRow.index
                         root.activateAuxRow(auxRow.index)
                     }
