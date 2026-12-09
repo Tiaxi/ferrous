@@ -45,6 +45,11 @@ jobs:
   #
   # The newer Fedoras build too, with the spec's %check, so that the UI tests
   # run against their Qt; those packages are not published.
+  #
+  # The %check runs the whole UI suite in the release's build type, which CI
+  # runs only some tests of. The builds run on plain Fedora rather than CI's
+  # image, which has more than the spec's BuildRequires, so that a missing
+  # BuildRequires fails here.
   build-rpm:
     name: "Build RPM (Fedora ${{ matrix.fedora }}${{ matrix.publish && ', published' || ', test only' }}${{ matrix.experimental && ', non-blocking' || '' }})"
     needs: [version]
@@ -130,7 +135,7 @@ jobs:
 
       - name: Upload RPM artifact
         if: matrix.publish
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: rpm-package
           if-no-files-found: error
@@ -164,7 +169,7 @@ jobs:
           persist-credentials: false
 
       - name: Download RPM artifact
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: rpm-package
           path: packages
@@ -205,13 +210,13 @@ jobs:
           persist-credentials: false
 
       - name: Download RPM artifact
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: rpm-package
           path: packages/rpm-package
 
       - name: Download Flatpak artifact
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: flatpak-bundle
           path: packages/flatpak-bundle
@@ -224,7 +229,7 @@ jobs:
         run: ./scripts/collect-release-assets.sh packages release-assets
 
       - name: Create release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           fail_on_unmatched_files: true

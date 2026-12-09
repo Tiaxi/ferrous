@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# CI's container image: Fedora with the packages that CI's jobs need, which
+# packages.sh lists (the RPM spec's BuildRequires and CI's own tools), so that
+# a job does not install them from Fedora's mirrors each time. The CI image
+# workflow (.github/workflows/ci-image.yml) builds it for each Fedora release
+# CI tests, as ghcr.io/tiaxi/ferrous-ci:f<release>, from the repository root:
+#
+#   podman build -f .github/ci-image/Containerfile --build-arg FEDORA=44 .
+#
+# Only Fedora's own packages: the image is public, and RPM Fusion's are
+# patent-encumbered. The jobs that need RPM Fusion's FFmpeg add it when they
+# start (packages.sh rpmfusion).
+
+ARG FEDORA=44
+FROM docker.io/library/fedora:${FEDORA}
+
+LABEL org.opencontainers.image.source="https://github.com/Tiaxi/ferrous"
+LABEL org.opencontainers.image.description="Fedora with the packages Ferrous's CI builds and tests with"
+LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
+
+# The same layout as in the repository, where packages.sh finds the spec.
+COPY .github/ci-image/Containerfile .github/ci-image/packages.sh /tmp/ferrous-ci/.github/ci-image/
+COPY packaging/rpm/ferrous.spec /tmp/ferrous-ci/packaging/rpm/
+
+RUN /tmp/ferrous-ci/.github/ci-image/packages.sh install \
+    && dnf clean all \
+    && rm -rf /tmp/ferrous-ci /var/cache/dnf /var/cache/libdnf5

@@ -20,24 +20,61 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The jobs run in CI's container image, which has the Fedora packages they
+  # need (.github/ci-image), when it can be pulled; otherwise, as before the
+  # image was first built or when its package is gone or private, in plain
+  # Fedora, where they install the packages themselves. Checking here keeps
+  # a missing image from failing the jobs: a job whose container cannot be
+  # pulled fails before its first step.
+  image:
+    name: Choose CI image
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      images: ${{ steps.choose.outputs.images }}
+    steps:
+      - name: Choose each Fedora release's image
+        id: choose
+        run: |
+          repository="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ferrous-ci"
+          images="{}"
+          for fedora in 44 45; do
+            image="$repository:f$fedora"
+            # Anonymously, as the jobs pull it: a private package is not used.
+            if timeout 60 docker manifest inspect "$image" >/dev/null 2>&1; then
+              echo "Fedora $fedora: $image"
+            else
+              echo "::notice title=CI image::$image cannot be pulled; the Fedora $fedora jobs install their packages on fedora:$fedora."
+              image="fedora:$fedora"
+            fi
+            images="$(jq --compact-output --arg fedora "$fedora" --arg image "$image" '.[$fedora] = $image' <<<"$images")"
+          done
+          echo "images=$images" >>"$GITHUB_OUTPUT"
+
   rust-backend:
     name: "Rust ${{ matrix.check }}${{ matrix.toolchain == 'fedora' && ' (Fedora Rust)' || '' }}${{ matrix.fedora != '44' && format(' (Fedora {0}{1})', matrix.fedora, matrix.experimental && ', non-blocking' || '') || '' }}"
+    needs: [image]
     strategy:
       fail-fast: false
       matrix:
         # pinned: the reviewed toolchain, which also runs formatting, Clippy
         # and cargo audit on the release platform.
-        # fedora: Fedora's rust and cargo packages, which build the release RPMs.
-        # Each other supported Fedora release tests the pinned toolchain
-        # against its system libraries. experimental: a Fedora release that
+        # fedora: Fedora's rust and cargo packages, which build the release
+        # RPMs; it tests the GStreamer backend without the profiling
+        # instrumentation, as the release builds it.
+        # The newer Fedora release tests the pinned toolchain against its
+        # system libraries; the mock backend links none of them, so it runs
+        # on the release platform only. experimental: a Fedora release that
         # is not out yet, which does not block merges.
         # deny_warnings: fail the build on compiler warnings. Clippy already
         # denies them on the lint entry.
         # Each check is a job of its own, so that they run at once: each test
         # suite builds the crate for its own features anyway. features: the
-        # suite's Cargo features. cache: the build cache it shares; the
-        # profiling instrumentation builds the same dependencies as the
-        # GStreamer backend.
+        # suite's Cargo features; the profiling instrumentation builds on the
+        # GStreamer backend, so its suite runs the backend's tests too, and
+        # Clippy's --all-features lints both. cache: the build cache it
+        # shares. rpmfusion: the GStreamer tests play through RPM Fusion's
+        # full FFmpeg.
         include:
           - fedora: '44'
             toolchain: pinned
@@ -46,14 +83,10 @@ jobs:
             cache: lint
           - fedora: '44'
             toolchain: pinned
-            check: Tests (GStreamer backend)
-            features: --features gst
-            cache: gst
-          - fedora: '44'
-            toolchain: pinned
-            check: Tests (profiling instrumentation)
+            check: Tests (GStreamer backend, profiling instrumentation)
             features: --features "gst profiling-logs"
             cache: gst
+            rpmfusion: true
           # The mock backend builds code that the GStreamer features leave
           # out. gst is a default feature, so it builds without the defaults.
           - fedora: '44'
@@ -67,78 +100,48 @@ jobs:
             features: --features gst
             cache: gst
             deny_warnings: true
+            rpmfusion: true
           - fedora: '45'
             toolchain: pinned
-            check: Tests (GStreamer backend)
-            features: --features gst
-            cache: gst
-            deny_warnings: true
-          - fedora: '45'
-            toolchain: pinned
-            check: Tests (profiling instrumentation)
+            check: Tests (GStreamer backend, profiling instrumentation)
             features: --features "gst profiling-logs"
             cache: gst
             deny_warnings: true
-          - fedora: '45'
-            toolchain: pinned
-            check: Tests (mock backend)
-            features: --no-default-features --features cli
-            cache: mock
-            deny_warnings: true
+            rpmfusion: true
     runs-on: ubuntu-latest
     continue-on-error: ${{ matrix.experimental == true }}
     timeout-minutes: 30
     container:
-      image: fedora:${{ matrix.fedora }}
+      image: ${{ fromJSON(needs.image.outputs.images)[matrix.fedora] }}
     env:
-      # Give up on a stalled mirror instead of waiting on it.
-      DNF_OPTS: --setopt=retries=3 --setopt=timeout=30 --setopt=minrate=10240
-      FEDORA: ${{ matrix.fedora }}
       # Most tests wait on real-time playback rather than use the CPU, so
       # run more of them at once than the runner has CPUs.
       RUST_TEST_THREADS: 16
     steps:
-      - name: Install system dependencies
-        timeout-minutes: 10
+      # Plain Fedora only: the image has git, which checkout clones with.
+      # Gives up on a stalled mirror instead of waiting on it.
+      - name: Install git
+        timeout-minutes: 5
         run: |
-          # RPM Fusion's full FFmpeg, as on the release platform, so the libav
-          # plugin has the AC-3, DTS, AAC and MP3 codecs the fixture tests use.
-          # The release RPM comes from a mirror, so check its signature
-          # against RPM Fusion's key from Fedora's signed distribution-gpg-keys.
-          # Retry refused connections and other errors too: the mirror
-          # redirector sometimes refuses them.
-          dnf -y $DNF_OPTS install distribution-gpg-keys
-          rpm --import "/usr/share/distribution-gpg-keys/rpmfusion/RPM-GPG-KEY-rpmfusion-free-fedora-$FEDORA"
-          release_rpm="$RUNNER_TEMP/rpmfusion-free-release-$FEDORA.noarch.rpm"
-          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --max-time 120 \
-            --output "$release_rpm" \
-            "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$FEDORA.noarch.rpm"
-          rpm --checksig "$release_rpm"
-          dnf -y $DNF_OPTS --setopt=localpkg_gpgcheck=1 install "$release_rpm"
-          # util-linux has setpriv and shadow-utils has useradd, which the
-          # test user steps need; newer images no longer bring util-linux.
-          dnf -y $DNF_OPTS install --allowerasing \
-            git \
-            curl \
-            tar \
-            zstd \
-            util-linux \
-            shadow-utils \
-            gcc \
-            pkgconf-pkg-config \
-            dbus-devel \
-            glib2-devel \
-            gstreamer1-devel \
-            gstreamer1-plugins-base-devel \
-            gstreamer1-plugins-good \
-            gstreamer1-plugins-bad-free \
-            gstreamer1-plugin-libav \
-            ffmpeg-libs
+          for _ in 1 2 3; do
+            command -v git >/dev/null && break
+            dnf -y --setopt=retries=3 --setopt=timeout=30 --setopt=minrate=10240 install git || sleep 15
+          done
+          command -v git
 
       - name: Checkout
         uses: actions/checkout@v5
         with:
           persist-credentials: false
+
+      - name: Install system dependencies
+        timeout-minutes: 15
+        run: .github/ci-image/packages.sh ensure
+
+      - name: Install RPM Fusion's FFmpeg
+        if: matrix.rpmfusion
+        timeout-minutes: 10
+        run: .github/ci-image/packages.sh rpmfusion
 
       - name: Install Rust toolchain
         if: matrix.toolchain == 'pinned'
@@ -146,20 +149,22 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Install Fedora's Rust toolchain
-        if: matrix.toolchain == 'fedora'
-        timeout-minutes: 10
-        run: dnf -y $DNF_OPTS install rust cargo
-
+      # Fedora's rust and cargo are among the image's packages; the pinned
+      # toolchain comes first on the path.
       - name: Show Rust toolchain
         run: |
           command -v rustc cargo
           rustc --version
           cargo --version
+          rustc="$(realpath "$(command -v rustc)")"
+          cargo="$(realpath "$(command -v cargo)")"
           if [ "${{ matrix.toolchain }}" = fedora ]; then
             # The tools on the path must be the packaged ones, not a rustup
             # toolchain; rpm fails for files that no package owns.
-            rpm -qf "$(realpath "$(command -v rustc)")" "$(realpath "$(command -v cargo)")"
+            rpm -qf "$rustc" "$cargo"
+          elif rpm -qf "$rustc" "$cargo"; then
+            echo "The pinned toolchain must come before Fedora's on the path." >&2
+            exit 1
           fi
 
       # Before the cache step, so that the cache key includes RUSTFLAGS and
@@ -229,91 +234,68 @@ jobs:
         shell: setpriv --reuid=tester --regid=tester --init-groups bash -e {0}
         run: cargo test --locked ${{ matrix.features }}
 
+  # The whole UI suite, in a Debug build with the profiling instrumentation:
+  # Debug enables Q_ASSERT in the app and in Qt's headers, such as Qt's check
+  # that a slot does not run on a half-destroyed object, and the
+  # instrumentation compiles its code paths in. The suite runs in two parts,
+  # each on a runner of its own that builds the app through ccache, so that it
+  # takes about half the time. The release's build type, RelWithDebInfo
+  # without the instrumentation, runs the whole suite in the RPM spec's %check
+  # when a release is built; the next job builds it here.
   ui:
-    name: "UI Build + Smoke Tests${{ matrix.profile_logs == 'ON' && ' (profiling, Debug)' || '' }}"
+    name: "UI Tests (Debug, profiling, part ${{ matrix.part }} of 2)"
+    needs: [image]
     strategy:
+      fail-fast: false
       matrix:
-        # The profiling build is a Debug build too, which enables Q_ASSERT in
-        # the app and in Qt's headers, such as Qt's check that a slot does not
-        # run on a half-destroyed object.
-        include:
-          - profile_logs: 'OFF'
-            build_type: RelWithDebInfo
-          - profile_logs: 'ON'
-            build_type: Debug
+        part: [1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     container:
-      image: fedora:44
+      image: ${{ fromJSON(needs.image.outputs.images)['44'] }}
     env:
-      # Give up on a stalled mirror instead of waiting on it.
-      DNF_OPTS: --setopt=retries=3 --setopt=timeout=30 --setopt=minrate=10240
-      FEDORA: '44'
       # The job installs the libav plugin for the tests that play AC-3, so
       # they fail rather than skip without its decoder.
       FERROUS_TEST_REQUIRE_DECODERS: '1'
     steps:
-      - name: Install system dependencies
-        timeout-minutes: 10
+      # Plain Fedora only: the image has git, which checkout clones with.
+      # Gives up on a stalled mirror instead of waiting on it.
+      - name: Install git
+        timeout-minutes: 5
         run: |
-          # RPM Fusion's full FFmpeg for the libav plugin, as in the Rust job;
-          # Fedora's own build of the plugin, which the RPM's %check uses,
-          # also has the AC-3 decoder the GStreamer tests of AC-3 streams play.
-          dnf -y $DNF_OPTS install distribution-gpg-keys
-          rpm --import "/usr/share/distribution-gpg-keys/rpmfusion/RPM-GPG-KEY-rpmfusion-free-fedora-$FEDORA"
-          release_rpm="$RUNNER_TEMP/rpmfusion-free-release-$FEDORA.noarch.rpm"
-          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --max-time 120 \
-            --output "$release_rpm" \
-            "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$FEDORA.noarch.rpm"
-          rpm --checksig "$release_rpm"
-          dnf -y $DNF_OPTS --setopt=localpkg_gpgcheck=1 install "$release_rpm"
-          dnf -y $DNF_OPTS install --allowerasing \
-            git \
-            cmake \
-            ninja-build \
-            gcc-c++ \
-            ccache \
-            rust \
-            cargo \
-            pkgconf-pkg-config \
-            dbus-devel \
-            glib2-devel \
-            gstreamer1-devel \
-            gstreamer1-plugins-base-devel \
-            gstreamer1-plugins-good \
-            gstreamer1-plugins-bad-free \
-            gstreamer1-plugin-libav \
-            ffmpeg-libs \
-            qt6-qtbase-devel \
-            qt6-qtdeclarative-devel \
-            qt6-qtquickcontrols2-devel \
-            kf6-kirigami-devel \
-            kf6-ki18n-devel \
-            kf6-qqc2-desktop-style \
-            kf6-kdeclarative \
-            breeze-icon-theme \
-            google-noto-sans-vf-fonts \
-            gettext \
-            glibc-langpack-en \
-            util-linux-core \
-            dbus-daemon \
-            xorg-x11-server-Xvfb \
-            mesa-dri-drivers
+          for _ in 1 2 3; do
+            command -v git >/dev/null && break
+            dnf -y --setopt=retries=3 --setopt=timeout=30 --setopt=minrate=10240 install git || sleep 15
+          done
+          command -v git
 
       - name: Checkout
         uses: actions/checkout@v5
         with:
           persist-credentials: false
 
+      - name: Install system dependencies
+        timeout-minutes: 15
+        run: .github/ci-image/packages.sh ensure
+
+      # As in the Rust jobs; Fedora's own build of the libav plugin, which
+      # the next job and the RPM's %check use, also has the AC-3 decoder the
+      # GStreamer tests of AC-3 streams play.
+      - name: Install RPM Fusion's FFmpeg
+        timeout-minutes: 10
+        run: .github/ci-image/packages.sh rpmfusion
+
       # The UI jobs build the Rust library with Fedora's Rust, as the release
       # RPMs do; the Rust job covers the pinned toolchain. CMake builds it in
-      # the build directory's own Cargo target directory.
+      # the build directory's own Cargo target directory. Both parts build
+      # the same, so one saves the cache.
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
           prefix-key: v0-ui-fedora-44-fedora-rust
-          key: profile-logs-${{ matrix.profile_logs }}
+          key: profile-logs-ON
           workspaces: ". -> ui/build/cargo"
+          save-if: ${{ matrix.part == 1 }}
 
       # ccache keeps the C++ objects of earlier runs, so a run compiles only
       # what its change affects. A run restores the newest cache that main
@@ -326,8 +308,8 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ccache
-          key: v0-ccache-ui-fedora-44-${{ matrix.build_type }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: v0-ccache-ui-fedora-44-${{ matrix.build_type }}-
+          key: v0-ccache-ui-fedora-44-Debug-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: v0-ccache-ui-fedora-44-Debug-
 
       - name: Configure UI
         run: |
@@ -337,8 +319,8 @@ jobs:
           } >> "$GITHUB_ENV"
           # Fails on a CMake warning, as the build fails on a compiler's.
           ./scripts/cmake-configure.sh -S ui -B ui/build -G Ninja \
-            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
-            -DFERROUS_ENABLE_PROFILE_LOGS=${{ matrix.profile_logs }} \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DFERROUS_ENABLE_PROFILE_LOGS=ON \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       # With every CPU of the runner; Cargo does the same.
@@ -350,11 +332,11 @@ jobs:
 
       # After the build, whatever the tests then say: the objects are as good.
       - name: Save C++ objects
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 1
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/ccache
-          key: v0-ccache-ui-fedora-44-${{ matrix.build_type }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: v0-ccache-ui-fedora-44-Debug-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Isolate test user directories
         run: |
@@ -365,17 +347,20 @@ jobs:
             echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg/cache"
           } >> "$GITHUB_ENV"
 
-      # As many at a time as the runner has CPUs; each test program has
-      # directories of its own. scripts/run-tests.sh takes half the CPUs, to
-      # leave room for other work on a desktop; a runner has none.
-      - name: Run UI smoke tests
-        run: ctest --test-dir ui/build --output-on-failure --parallel "$(nproc)"
+      # Every other test, by CTest's numbering, from the part's number: the
+      # shards of a sharded test are numbered in a row, so they go to both
+      # parts. As many at a time as the runner has CPUs; each test program
+      # has directories of its own. scripts/run-tests.sh takes half the CPUs,
+      # to leave room for other work on a desktop; a runner has none.
+      - name: Run UI tests
+        run: ctest --test-dir ui/build --output-on-failure --parallel "$(nproc)" -I "${{ matrix.part }},,2"
 
       - name: Compare native waveform and spectrogram rendering and texture reuse
+        if: matrix.part == 2
         run: |
           Xvfb :99 -screen 0 3440x1440x24 -nolisten tcp &
           trap 'kill $!' EXIT
-          for attempt in 1 2 3 4 5; do
+          for _ in 1 2 3 4 5; do
             [ -S /tmp/.X11-unix/X99 ] && break
             sleep 1
           done
@@ -399,12 +384,105 @@ jobs:
       # Qt exports the menus of X11 and Wayland windows only: offscreen,
       # the export's test skips.
       - name: Export the menus to a Global Menu over DBusMenu
+        if: matrix.part == 2
         run: |
           Xvfb :98 -screen 0 1280x800x24 -nolisten tcp &
           trap 'kill $!' EXIT
-          for attempt in 1 2 3 4 5; do
+          for _ in 1 2 3 4 5; do
             [ -S /tmp/.X11-unix/X98 ] && break
             sleep 1
           done
           DISPLAY=:98 QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ./ui/build/ferrous_global_menu_tests \
             windowsMenusGoToTheGlobalMenuOverDBusMenu nativeMenuTakesItsItemsOnceInItsMenuBar
+
+  # The release's build type, RelWithDebInfo without the profiling
+  # instrumentation, so that its compiler and CMake warnings fail the run as
+  # the Debug build's do, and the tests whose code the instrumentation changes
+  # in this build: the spectrogram's trace logging (BridgeClientTest) and seek
+  # and smoothness profiles (the smoke tests' spectrogram area). The whole
+  # suite runs in this build type in the RPM spec's %check at each release.
+  # Fedora's own FFmpeg, as in that %check.
+  ui-release-build:
+    name: UI Build (RelWithDebInfo, no profiling) + Its Tests
+    needs: [image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: ${{ fromJSON(needs.image.outputs.images)['44'] }}
+    env:
+      FERROUS_TEST_REQUIRE_DECODERS: '1'
+    steps:
+      # Plain Fedora only: the image has git, which checkout clones with.
+      # Gives up on a stalled mirror instead of waiting on it.
+      - name: Install git
+        timeout-minutes: 5
+        run: |
+          for _ in 1 2 3; do
+            command -v git >/dev/null && break
+            dnf -y --setopt=retries=3 --setopt=timeout=30 --setopt=minrate=10240 install git || sleep 15
+          done
+          command -v git
+
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install system dependencies
+        timeout-minutes: 15
+        run: .github/ci-image/packages.sh ensure
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v0-ui-fedora-44-fedora-rust
+          key: profile-logs-OFF
+          workspaces: ". -> ui/build/cargo"
+
+      # As in the Debug job, under the build type's own key.
+      - name: Restore C++ objects
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ccache
+          key: v0-ccache-ui-fedora-44-RelWithDebInfo-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: v0-ccache-ui-fedora-44-RelWithDebInfo-
+
+      - name: Configure UI
+        run: |
+          {
+            echo "CCACHE_DIR=$HOME/.cache/ccache"
+            echo "CCACHE_MAXSIZE=1G"
+          } >> "$GITHUB_ENV"
+          # Fails on a CMake warning, as the build fails on a compiler's.
+          ./scripts/cmake-configure.sh -S ui -B ui/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DFERROUS_ENABLE_PROFILE_LOGS=OFF \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build UI
+        run: |
+          ccache --zero-stats
+          cmake --build ui/build --parallel "$(nproc)"
+          ccache --show-stats
+
+      - name: Save C++ objects
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/ccache
+          key: v0-ccache-ui-fedora-44-RelWithDebInfo-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Isolate test user directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/xdg/config" "$RUNNER_TEMP/xdg/data" "$RUNNER_TEMP/xdg/cache"
+          {
+            echo "XDG_CONFIG_HOME=$RUNNER_TEMP/xdg/config"
+            echo "XDG_DATA_HOME=$RUNNER_TEMP/xdg/data"
+            echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg/cache"
+          } >> "$GITHUB_ENV"
+
+      # By name, with their shards if they get any; fails if none matches.
+      - name: Run the tests that the profiling instrumentation changes
+        run: >-
+          ctest --test-dir ui/build --output-on-failure --parallel "$(nproc)" --no-tests=error
+          -R '^ferrous_(bridge_client_tests|qml_smoke_spectrogram)'

@@ -1,0 +1,112 @@
+name: CI image
+
+# Builds CI's container image (.github/ci-image) for each Fedora release CI
+# tests and pushes it to ghcr.io/<owner>/ferrous-ci:f<release>, where the CI
+# workflow's jobs pull it. A push to main that changes what decides its
+# packages builds it again, and so does the weekly run, so that the image
+# keeps up with Fedora's updates. A pull request that changes them builds it
+# without pushing, to check it. A run dispatched on another branch pushes
+# under that branch's own tag, test-<branch>-f<release>, which CI does not use.
+#
+# Until the image is pushed and its package is public, CI's jobs install
+# their packages on plain Fedora instead; GitHub makes a new package private,
+# and its owner makes it public once in the package's settings.
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/ci-image/**
+      - .github/workflows/ci-image.yml
+      - packaging/rpm/ferrous.spec
+  pull_request:
+    paths:
+      - .github/ci-image/**
+      - .github/workflows/ci-image.yml
+      - packaging/rpm/ferrous.spec
+  schedule:
+    - cron: '41 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-image-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: "CI image (Fedora ${{ matrix.fedora }})"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ['44', '45']
+    env:
+      FEDORA: ${{ matrix.fedora }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # main's image is the one CI uses; another branch's goes under a tag of
+      # its own; a pull request's is not pushed.
+      - name: Choose the tag
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          repository="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ferrous-ci"
+          if [ "$EVENT" = pull_request ]; then
+            tag="pr-${GITHUB_HEAD_REF//[^A-Za-z0-9_.-]/-}-f$FEDORA"
+            push=false
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
+            tag="f$FEDORA"
+            push=true
+          else
+            tag="test-${GITHUB_REF_NAME//[^A-Za-z0-9_.-]/-}-f$FEDORA"
+            push=true
+          fi
+          echo "image=$repository:${tag:0:128}" >>"$GITHUB_OUTPUT"
+          echo "push=$push" >>"$GITHUB_OUTPUT"
+
+      # --pull: the newest Fedora base image, with its updates.
+      - name: Build the image
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+        run: |
+          docker build --pull \
+            --file .github/ci-image/Containerfile \
+            --build-arg "FEDORA=$FEDORA" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --tag "$IMAGE" \
+            .
+          docker image ls "$IMAGE"
+
+      # The jobs skip installing packages when the image has this checkout's
+      # package lists.
+      - name: Check that the image is current
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+        run: |
+          docker run --rm --volume "$PWD:/src:ro" --workdir /src "$IMAGE" \
+            bash -c '.github/ci-image/packages.sh current && rustc --version && cmake --version && git --version'
+
+      - name: Push the image
+        if: steps.tag.outputs.push == 'true'
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          for attempt in 1 2 3; do
+            docker push "$IMAGE" && exit 0
+            sleep $((attempt * 15))
+          done
+          exit 1

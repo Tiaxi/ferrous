@@ -78,6 +78,29 @@ cargo install cargo-llvm-cov
 ./scripts/run-tests.sh --rust-only --coverage
 ```
 
+### Continuous integration
+
+The [CI workflow](../.github/workflows/ci.yml) runs on each pull request and each push to `main`, and on the tagged commit of a release. Its jobs:
+
+| Job | What it checks |
+| --- | --- |
+| Rust Lint | Formatting, Clippy with all features and with the mock backend's, and cargo-audit, on the pinned toolchain |
+| Rust Tests (GStreamer backend, profiling instrumentation), Fedora 44 and 45 | The backend's tests with the profiling instrumentation built in, on the pinned toolchain, against each supported Fedora's libraries |
+| Rust Tests (mock backend) | The mock playback backend, which links no GStreamer, on Fedora 44 |
+| Rust Tests (GStreamer backend) (Fedora Rust) | The backend as the release builds it: Fedora's Rust, without the instrumentation |
+| UI Tests (Debug, profiling, part 1 and 2 of 2) | The whole UI suite in a Debug build with the profiling instrumentation, so that `Q_ASSERT` fires; each part runs every other test by CTest's numbering (`ctest -I <part>,,2`), and part 2 also the native OpenGL rendering and Global Menu tests under Xvfb |
+| UI Build (RelWithDebInfo, no profiling) + Its Tests | The release's build type, which must build without compiler or CMake warnings, and the tests whose code the instrumentation changes: `ferrous_bridge_client_tests` and the smoke tests' `spectrogram` area |
+
+The whole UI suite runs in the release's build type in the RPM spec's `%check`, when the [release workflow](../.github/workflows/release.yml) builds the packages, rather than on each pull request. The Rust GStreamer tests and the Debug UI tests play through RPM Fusion's full FFmpeg; the RelWithDebInfo job and `%check` use Fedora's own.
+
+The jobs run in CI's container image, `ghcr.io/tiaxi/ferrous-ci:f44` and `:f45`: Fedora with the RPM spec's BuildRequires and the tools only CI needs, which [`.github/ci-image/packages.sh`](../.github/ci-image/packages.sh) lists, so that a job does not install them from Fedora's mirrors. It has only Fedora's own packages, as the image is public: the jobs that need RPM Fusion's FFmpeg, which is patent-encumbered, add it when they start (`packages.sh rpmfusion`). The [CI image workflow](../.github/workflows/ci-image.yml) builds the image with [its Containerfile](../.github/ci-image/Containerfile) each week and when a push to `main` changes the Containerfile, `packages.sh` or the spec; a pull request that changes them builds it without pushing it. CI's first job checks that each image can be pulled; where one cannot, as before its first build, the jobs run on plain Fedora and install the packages themselves. A job also installs them when its checkout's package lists differ from the image's, as in a pull request that adds a dependency. A new package on ghcr.io is private, and CI pulls only public ones, so after the image's first push its package must be made public once, in the package's settings. To build the image locally:
+
+```bash
+podman build -f .github/ci-image/Containerfile --build-arg FEDORA=44 -t ferrous-ci:f44 .
+```
+
+The release builds its packages on plain Fedora with only the spec's BuildRequires, not in CI's image, so that a missing BuildRequires fails there.
+
 ### Builds in several checkouts at once
 
 Builds and test runs in several checkouts or worktrees at once, for example by agents working in parallel, can together take more memory than the machine has: some test sources take over 1 GB per compiler process. `./scripts/build-slot.sh <command> [args...]` runs a command once it holds one of a fixed number of slots, which every checkout of the same user shares, and waits for one to come free otherwise:
