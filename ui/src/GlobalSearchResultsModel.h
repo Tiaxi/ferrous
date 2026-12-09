@@ -138,13 +138,28 @@ public:
     // The most results of a type a search shows; see
     // BridgeClient::expandGlobalSearch.
     static constexpr int kMaxShownPerType = 2000;
+    // The most results a section with another after it shows, so that
+    // every section starts on the first screen (#1041).
+    static constexpr int kFirstSectionRows = 5;
 
     // Shows the result rows of a search in sections, one per result type,
     // in the order of their best match. `totals` are how many artists,
     // albums and tracks the search found; a section that shows fewer ends
     // in a "more" row, or a "truncated" note when `canShowMore` is false.
+    // A section with another after it shows its first kFirstSectionRows,
+    // until showAllOf expands it.
     void presentSearchRows(QVector<SearchDisplayRow> rows, const QVector<int> &totals = {},
                            bool canShowMore = false);
+    // Whether the search found results of `rowType` ("artist", "album" or
+    // "track"), or with no type of any, that it has yet to fetch.
+    Q_INVOKABLE bool hasMoreToFetch(const QString &rowType) const;
+    // Shows every result of `rowType`'s section: at once when the search
+    // has them all, or else as the results with the rest arrive. With no
+    // type, of every section.
+    Q_INVOKABLE void showAllOf(const QString &rowType);
+    // For a new query: its sections show their first results again. The
+    // rows shown stay until its results arrive.
+    Q_INVOKABLE void resetShownSections();
     Q_INVOKABLE QString highlightText(const QString &text, const QString &query) const;
     // `text` cut where the query's matches start and end: a list of
     // {text, match} maps, in order, that join to `text`.
@@ -174,5 +189,7 @@ private:
     QVector<SearchDisplayRow> m_sourceSearchRows;
     QVector<int> m_sourceTotals;
     bool m_canShowMore{false};
+    // The artists, albums and tracks sections expanded by showAllOf.
+    bool m_showAll[3]{};
     QVector<SearchDisplayRow> m_rows;
 };

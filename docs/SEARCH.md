@@ -10,7 +10,7 @@ Each result appears once in a single-line row: the album cover (or the artist gl
 
 The first result is selected automatically, and the bar at the bottom names what the keys do for the selected row. The help button opens search syntax and keyboard help.
 
-A section that shows fewer results than were found ends in a link, such as "Show all 26 tracks"; Enter or a click shows them, and the selection moves to the first one revealed. Initial budgets default to 5 artists, 10 albums, and 20 tracks. Results are bounded at 2,000 per type to keep interaction responsive; past that, a note says how many show, and refining the query narrows them.
+A section that shows fewer results than were found ends in a link, such as "Show all 26 tracks"; Enter or a click shows them, and the selection moves to the first one revealed. A section with another after it shows its first 5 results, so that every section starts on the first screen; the last section, or the only one, shows up to 5 artists, 10 albums or 20 tracks by default. Results are bounded at 2,000 per type to keep interaction responsive; past that, a note says how many show, and refining the query narrows them.
 
 When a search finds nothing and a misspelled word has a close match in the library's titles, artists and albums, the palette offers "Search ‘meridian’ instead" as a selected row; Enter or a click searches it. A correction is offered only when it finds something. Before typing, the palette lists the searches whose results were used in this session.
 
