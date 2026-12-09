@@ -227,7 +227,9 @@ jobs:
       - name: Test
         if: ${{ !matrix.lint }}
         shell: setpriv --reuid=tester --regid=tester --init-groups bash -e {0}
-        run: cargo test --locked ${{ matrix.features }}
+        # --lib --bins: the doctest pass finds nothing and costs about 10 s;
+        # Rust Lint builds the example (clippy --all-targets).
+        run: cargo test --locked ${{ matrix.features }} --lib --bins
 
   ui:
     name: "UI Build + Smoke Tests${{ matrix.profile_logs == 'ON' && ' (profiling, Debug)' || '' }}"
