@@ -348,6 +348,17 @@ QtObject {
         return false
     }
 
+    // After the rows were searched again for a library change: the
+    // selection stays on its result, or where that is gone, on the row now
+    // in its place (#1045). Nothing scrolls, and the focus stays.
+    function keepSelectionAfterRefresh() {
+        if (!root.globalSearchModelApi) {
+            return
+        }
+        const index = root.globalSearchModelApi.indexAfterRefresh(root.selectedDisplayIndex)
+        root.selectedDisplayIndex = index >= 0 ? index : root.searchFirstSelectableIndex()
+    }
+
     // Holds `action` for the results of the query as typed when the rows
     // are not yet them; true when it was held.
     function deferUntilRowsMatchQuery(action) {

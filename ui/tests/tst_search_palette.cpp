@@ -553,6 +553,7 @@ private slots:
     void suggestionIsASelectableRow();
     void recentSearchesShowBeforeTyping();
     void moreRowShowsTheWholeSectionAndKeepsTheSelection();
+    void refreshedResultsKeepTheSelectionThePlaceAndTheFocus();
     void scrolledResultsTakeANewRowCountWithoutABindingLoop_data();
     void scrolledResultsTakeANewRowCountWithoutABindingLoop();
     void modelNotifiesItsCountAsRowsChange();
@@ -1648,6 +1649,86 @@ void SearchPaletteTest::moreRowShowsTheWholeSectionAndKeepsTheSelection() {
     QCOMPARE(note->property("text").toString(),
              QStringLiteral("Showing 4 of 5,312 tracks. Add words to narrow the search."));
     QCOMPARE(hex(colorOf(note)), hex(harness.token("textSecondary")));
+}
+
+// The open query's rows, searched again after the library changed, are a
+// refresh: the selection stays on its result, under its new title, or
+// where that is gone, on the row now in its place; the list stays where
+// the user scrolled it, its sections as expanded; and the focus stays
+// where it was (#1045).
+void SearchPaletteTest::refreshedResultsKeepTheSelectionThePlaceAndTheFocus() {
+    Harness harness;
+    QString errorText;
+    QVERIFY2(harness.load(kBreezeDark, &errorText, 1600, 420), qPrintable(errorText));
+    QVERIFY(harness.open());
+    const auto rowsWith = [](const QString &retitledPath, const QStringList &gonePaths) {
+        QVector<Row> rows;
+        for (int i = 0; i < 20; ++i) {
+            const QString path = QStringLiteral("/fixture/signal%1.flac").arg(i, 2, 10, QLatin1Char('0'));
+            if (gonePaths.contains(path)) continue;
+            Row track = result(QStringLiteral("track"),
+                               path == retitledPath ? QStringLiteral("Retitled Signal")
+                                                    : QStringLiteral("Signal %1").arg(i, 2, 10, QLatin1Char('0')),
+                               0.5f + float(i));
+            track.trackPath = path;
+            track.lengthText = QStringLiteral("3:00");
+            rows << track;
+        }
+        for (int i = 0; i < 2; ++i) {
+            Row album = result(QStringLiteral("album"), QStringLiteral("Signal Album %1").arg(i), 30.0f);
+            album.albumKey = QStringLiteral("album|/fixture|Artist|Signal Album %1").arg(i);
+            rows << album;
+        }
+        return rows;
+    };
+    const auto tracks = [&harness] {
+        int count = 0;
+        while (harness.model.indexOfResult(QStringLiteral("track"), count) >= 0) ++count;
+        return count;
+    };
+    harness.search(QStringLiteral("signal"), rowsWith({}, {}), {0, 2, 20});
+    QTRY_VERIFY(harness.view()->isVisible());
+    // The tracks lead, shown all, and the list scrolled down to a track.
+    harness.model.showAllOf(QStringLiteral("track"));
+    harness.drawFrame();
+    QCOMPARE(tracks(), 20);
+    QTest::keyClick(harness.window, Qt::Key_PageDown);
+    QTest::keyClick(harness.window, Qt::Key_PageDown);
+    harness.drawFrame();
+    QQuickItem *view = harness.view();
+    const qreal scrolled = view->property("contentY").toReal();
+    QVERIFY(scrolled > 0);
+    const int selected = harness.selection();
+    const QString path = harness.model.rowDataAt(selected).value(QStringLiteral("trackPath")).toString();
+    QVERIFY(!path.isEmpty());
+    QVERIFY(harness.field()->hasActiveFocus());
+
+    // A tag edit retitled the selected track, and a track above it went.
+    const auto refresh = [&harness](const QVector<Row> &rows, int trackTotal) {
+        harness.model.presentSearchRows(inBridgeOrder(rows), {0, 2, trackTotal}, true, true);
+        harness.drawFrame();
+    };
+    refresh(rowsWith(path, {QStringLiteral("/fixture/signal00.flac")}), 19);
+    QCOMPARE(harness.selection(), selected - 1);
+    QCOMPARE(harness.model.rowDataAt(harness.selection()).value(QStringLiteral("trackPath")).toString(), path);
+    QCOMPARE(harness.model.rowDataAt(harness.selection()).value(QStringLiteral("label")).toString(),
+             QStringLiteral("Retitled Signal"));
+    QCOMPARE(view->property("contentY").toReal(), scrolled);
+    QCOMPARE(tracks(), 19);
+    QVERIFY(harness.field()->hasActiveFocus());
+    QVERIFY(harness.dialog->property("visible").toBool());
+
+    // The selected track's file is gone: the row now in its place is
+    // selected, and the focus in the list stays there.
+    view->forceActiveFocus();
+    QVERIFY(view->hasActiveFocus());
+    const int place = harness.selection();
+    refresh(rowsWith(path, {QStringLiteral("/fixture/signal00.flac"), path}), 18);
+    QCOMPARE(harness.selection(), place);
+    QVERIFY(harness.model.isSelectableIndex(place));
+    QVERIFY(harness.model.rowDataAt(place).value(QStringLiteral("trackPath")).toString() != path);
+    QCOMPARE(view->property("contentY").toReal(), scrolled);
+    QVERIFY(view->hasActiveFocus());
 }
 
 void SearchPaletteTest::scrolledResultsTakeANewRowCountWithoutABindingLoop_data() {

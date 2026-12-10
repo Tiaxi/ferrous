@@ -147,9 +147,16 @@ public:
     // albums and tracks the search found; a section that shows fewer ends
     // in a "more" row, or a "truncated" note when `canShowMore` is false.
     // A section with another after it shows its first kFirstSectionRows,
-    // until showAllOf expands it.
+    // until showAllOf expands it. With `refresh`, the rows are those of the
+    // query shown, searched again after the library changed (#1045): the
+    // sections stay as expanded, and indexAfterRefresh finds where a row
+    // went.
     void presentSearchRows(QVector<SearchDisplayRow> rows, const QVector<int> &totals = {},
-                           bool canShowMore = false);
+                           bool canShowMore = false, bool refresh = false);
+    // After a refresh, the row that was at `index` before it: the same
+    // result, or where it was gone, the selectable row now in its place.
+    // -1 for no row.
+    Q_INVOKABLE int indexAfterRefresh(int index) const;
     // Whether the search found results of `rowType` ("artist", "album" or
     // "track"), or with no type of any, that it has yet to fetch.
     Q_INVOKABLE bool hasMoreToFetch(const QString &rowType) const;
@@ -179,11 +186,13 @@ public:
     Q_INVOKABLE int indexOfResult(const QString &rowType, int ordinal) const;
 
 signals:
-    void searchRowsChanged();
+    // `refreshed`: the rows refresh those of the same query; see
+    // presentSearchRows.
+    void searchRowsChanged(bool refreshed);
     void countChanged();
 
 private:
-    void rebuildSearchRows();
+    void rebuildSearchRows(bool refresh = false);
     // Which characters of `text` the query matches.
     static QVector<bool> matchedCharacters(const QString &text, const QString &query);
     QVector<SearchDisplayRow> m_sourceSearchRows;
@@ -192,4 +201,6 @@ private:
     // The artists, albums and tracks sections expanded by showAllOf.
     bool m_showAll[3]{};
     QVector<SearchDisplayRow> m_rows;
+    // The identities of the rows before a refresh, for indexAfterRefresh.
+    QStringList m_rowsBeforeRefresh;
 };
