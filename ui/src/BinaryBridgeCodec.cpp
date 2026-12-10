@@ -1083,14 +1083,15 @@ QByteArray encodeCommandQueueColumnWidths(const QueueColumnWidths &widths, quint
     return finalizeCommand(CmdSetQueueColumnWidths, payload);
 }
 
-QByteArray encodeCommandSearchQuery(quint16 cmdId, quint32 seq, const QString &query, quint32 limit) {
+QByteArray encodeCommandSearchQuery(quint16 cmdId, quint32 seq, const QString &query,
+                                    const std::array<quint32, 3> &limits) {
     QByteArray payload;
-    payload.reserve(12 + query.size());
+    payload.reserve(20 + query.size());
     appendLe<quint32>(payload, seq);
     if (!appendUtf8(payload, query)) {
         return {};
     }
-    appendLe<quint32>(payload, limit);
+    for (const quint32 limit : limits) appendLe<quint32>(payload, limit);
     return finalizeCommand(cmdId, payload);
 }
 

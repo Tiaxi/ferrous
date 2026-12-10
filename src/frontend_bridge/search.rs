@@ -65,6 +65,10 @@ struct HitAlbumAcc {
     genre_counts: HashMap<String, usize>,
 }
 
+/// The most results of a type a search shows, as the UI's
+/// `GlobalSearchResultsModel::kMaxShownPerType`.
+const MAX_SEARCH_ROWS_PER_TYPE: usize = 2_000;
+
 struct SearchResultLimits {
     artist: usize,
     album: usize,
@@ -404,7 +408,10 @@ struct AlbumInventoryAcc {
 
 #[derive(Debug)]
 pub(super) struct SearchWorkerQuery {
-    pub(super) limit: u32,
+    /// How many artists, albums and tracks to show: each at least its
+    /// default limit, and 0 keeps that limit. A section's "Show all" raises
+    /// only its own (#1043).
+    pub(super) limits: [u32; 3],
     pub(super) seq: u32,
     pub(super) query: String,
     pub(super) library: Arc<LibrarySnapshot>,
@@ -1555,7 +1562,7 @@ fn build_search_results_frame(
         };
     let (totals, rows) = match search_rows(
         query_text,
-        query.limit,
+        query.limits,
         prepared.as_ref(),
         &library.roots,
         query_rx,
@@ -1579,24 +1586,29 @@ fn build_search_results_frame(
     })
 }
 
-/// The totals and the rows `query_text` shows: up to `limit` of each type,
-/// or the default limits when it is 0. Stops with a newer query.
+/// The totals and the rows `query_text` shows: up to `limits` of artists,
+/// albums and tracks, each at least its default limit and at most
+/// [`MAX_SEARCH_ROWS_PER_TYPE`]; 0 keeps the default. Stops with a newer
+/// query.
 fn search_rows(
     query_text: &str,
-    limit: u32,
+    limits: [u32; 3],
     prepared: &PreparedSearchLibrary,
     roots: &[LibraryRoot],
     query_rx: &Receiver<SearchWorkerQuery>,
 ) -> Result<([u32; 3], Vec<BridgeSearchResultRow>), SearchWorkerQuery> {
-    let mut limits = search_result_limits(query_text);
-    if limit > 0 {
-        let limit = usize::try_from(limit).unwrap_or(2_000).clamp(20, 2_000);
-        limits = SearchResultLimits {
-            artist: limit,
-            album: limit,
-            track: limit,
-        };
-    }
+    let defaults = search_result_limits(query_text);
+    let raised = |default: usize, limit: u32| {
+        usize::try_from(limit)
+            .unwrap_or(MAX_SEARCH_ROWS_PER_TYPE)
+            .min(MAX_SEARCH_ROWS_PER_TYPE)
+            .max(default)
+    };
+    let limits = SearchResultLimits {
+        artist: raised(defaults.artist, limits[0]),
+        album: raised(defaults.album, limits[1]),
+        track: raised(defaults.track, limits[2]),
+    };
     let buckets = match search_tracks_prepared(query_text, prepared, roots, limits.track, query_rx)
     {
         PreparedSearchOutcome::Hits(rows) => rows,
@@ -1644,7 +1656,7 @@ fn search_suggestion(
     };
     // Offer it only if searching it shows results: the same search, with
     // its type filters and the rules of which artists and albums show.
-    let (_, rows) = search_rows(&suggestion, 0, prepared, roots, query_rx)?;
+    let (_, rows) = search_rows(&suggestion, [0; 3], prepared, roots, query_rx)?;
     Ok(if rows.is_empty() {
         String::new()
     } else {
@@ -1962,7 +1974,7 @@ mod tests {
         let prepared = prepare_search_library(&snapshot);
         let (tx, rx) = crossbeam_channel::unbounded::<SearchWorkerQuery>();
         tx.send(SearchWorkerQuery {
-            limit: 0,
+            limits: [0; 3],
             seq: 99,
             query: "new".to_string(),
             library: Arc::new(snapshot),
@@ -2095,7 +2107,7 @@ mod tests {
             search_revision: 1,
         });
         let mut newer = Some(SearchWorkerQuery {
-            limit: 0,
+            limits: [0; 3],
             seq: 9,
             query: "newer".to_string(),
             library: Arc::clone(&library),
@@ -2157,7 +2169,7 @@ mod tests {
         let mut prepared_cache = SearchWorkerPreparedCache::default();
         let outcome = build_search_results_frame(
             &SearchWorkerQuery {
-                limit: 0,
+                limits: [0; 3],
                 seq: 1,
                 query: "album".to_string(),
                 library: Arc::new(library),
@@ -2603,7 +2615,7 @@ mod tests {
                     seq: 1,
                     query: query.into(),
                     library: Arc::clone(&library),
-                    limit: 0,
+                    limits: [0; 3],
                 },
                 &mut cache,
                 &rx,
@@ -2683,7 +2695,7 @@ mod tests {
             seq,
             query: query.into(),
             library: Arc::clone(&library),
-            limit: 0,
+            limits: [0; 3],
         };
         let prepared = cache.prepared_for(&library, || None).expect("prepared");
         tx.send(query(3, "song 1")).expect("send");
@@ -2735,7 +2747,7 @@ mod tests {
                     seq: 1,
                     query: query.into(),
                     library: Arc::clone(&library),
-                    limit: 20,
+                    limits: [20; 3],
                 },
                 &mut cache,
                 &rx,
@@ -2875,7 +2887,7 @@ mod tests {
                     seq: 1,
                     query: "song".into(),
                     library: Arc::clone(&library),
-                    limit,
+                    limits: [0, 0, limit],
                 },
                 &mut cache,
                 &rx,
@@ -2885,6 +2897,58 @@ mod tests {
             assert_eq!(frame.totals, [0, 0, 65]);
             assert_eq!(frame.rows.len(), expected);
         }
+    }
+    #[test]
+    fn expanding_one_type_keeps_the_others_at_their_budgets() {
+        let library = Arc::new(LibrarySnapshot {
+            roots: vec![library_root(&p("/music"))],
+            tracks: (0..60)
+                .map(|i| {
+                    fixture_track(
+                        &format!("Cobalt Song {i:02}"),
+                        &format!("Cobalt Artist {i:02}"),
+                        &format!("Cobalt Album {i:02}"),
+                        &format!("{i:02}"),
+                    )
+                })
+                .map(std::sync::Arc::new)
+                .collect(),
+            ..LibrarySnapshot::default()
+        });
+        let (_tx, rx) = crossbeam_channel::unbounded();
+        let mut cache = SearchWorkerPreparedCache::default();
+        let budgets = search_result_limits("cobalt");
+        let mut shown = |limits| {
+            let SearchBuildOutcome::Frame(frame) = build_search_results_frame(
+                &SearchWorkerQuery {
+                    seq: 1,
+                    query: "cobalt".into(),
+                    library: Arc::clone(&library),
+                    limits,
+                },
+                &mut cache,
+                &rx,
+            ) else {
+                panic!("unexpected cancellation")
+            };
+            assert_eq!(frame.totals, [60, 60, 60]);
+            [
+                BridgeSearchResultRowType::Artist,
+                BridgeSearchResultRowType::Album,
+                BridgeSearchResultRowType::Track,
+            ]
+            .map(|kind| frame.rows.iter().filter(|row| row.row_type == kind).count())
+        };
+        // Show all tracks, then albums: the albums expand, the tracks stay
+        // expanded, and the artists keep their limit (#1043).
+        assert_eq!(shown([0, 0, 60]), [budgets.artist, budgets.album, 60]);
+        assert_eq!(shown([0, 60, 0]), [budgets.artist, 60, budgets.track]);
+        assert_eq!(shown([0, 60, 60]), [budgets.artist, 60, 60]);
+        // A limit below the default keeps the default.
+        assert_eq!(
+            shown([1, 1, 1]),
+            [budgets.artist, budgets.album, budgets.track]
+        );
     }
     #[test]
     fn searches_extended_tags_filters_and_phrases_with_match_details() {
@@ -3023,14 +3087,14 @@ mod tests {
         let (tx, rx) = crossbeam_channel::unbounded();
         let (results_tx, results_rx) = crossbeam_channel::unbounded();
         tx.send(SearchWorkerQuery {
-            limit: 0,
+            limits: [0; 3],
             seq: 42,
             query: "blue".into(),
             library: Arc::clone(&library),
         })
         .expect("query");
         tx.send(SearchWorkerQuery {
-            limit: 0,
+            limits: [0; 3],
             seq: 0,
             query: String::new(),
             library,
@@ -3057,7 +3121,7 @@ mod tests {
         let prepared = prepare_search_library(&library);
         let (tx, rx) = crossbeam_channel::unbounded();
         tx.send(SearchWorkerQuery {
-            limit: 0,
+            limits: [0; 3],
             seq: 0,
             query: String::new(),
             library: Arc::new(library.clone()),

@@ -2538,10 +2538,12 @@ fn parse_library_ui_command(
         36 => BridgeLibraryCommand::SetSearchQuery {
             seq: reader.read_u32()?,
             query: reader.read_string()?,
-            limit: if reader.offset == reader.bytes.len() {
-                0
+            // The artists, albums and tracks to show, or none for the
+            // default limits.
+            limits: if reader.offset == reader.bytes.len() {
+                [0; 3]
             } else {
-                reader.read_u32()?
+                [reader.read_u32()?, reader.read_u32()?, reader.read_u32()?]
             },
         },
         45 => BridgeLibraryCommand::RenameRoot {
@@ -5404,19 +5406,26 @@ mod tests {
         let mut payload = Vec::new();
         push_u32(&mut payload, 9);
         push_string(&mut payload, "blue");
-        push_u32(&mut payload, 80);
+        for limit in [0, 12, 500] {
+            push_u32(&mut payload, limit);
+        }
         assert!(matches!(
             parse_binary_command(&encode_command(36, &payload)).expect("parse"),
             Some(BridgeCommand::Library(
                 BridgeLibraryCommand::SetSearchQuery {
                     seq: 9,
-                    limit: 80,
+                    limits: [0, 12, 500],
                     ..
                 }
             ))
         ));
         payload.pop();
         assert!(parse_binary_command(&encode_command(36, &payload)).is_err());
+        payload.truncate(payload.len() - 7);
+        assert!(
+            parse_binary_command(&encode_command(36, &payload)).is_err(),
+            "one limit is not three"
+        );
         let bytes = encode_search_results_frame(&BridgeSearchResultsFrame {
             seq: 9,
             totals: [7, 12, 500],
@@ -5487,9 +5496,9 @@ mod tests {
             BridgeCommand::Library(BridgeLibraryCommand::SetSearchQuery {
                 seq,
                 query: q,
-                limit,
+                limits,
             }) => {
-                assert_eq!(limit, 0);
+                assert_eq!(limits, [0; 3]);
                 assert_eq!(seq, 42);
                 assert_eq!(q, query);
             }

@@ -13119,31 +13119,43 @@ void BridgeClientTest::searchProtocolTotalsAndExpansion() {
     QCOMPARE(decoded.seq, 9u); QCOMPARE(decoded.totals[2], 500u);
     bytes.chop(1);
     QVERIFY(!BinaryBridgeCodec::decodeSearchResultsFrame(bytes, &decoded, &error));
-    const auto command = BinaryBridgeCodec::encodeCommandSearchQuery(BinaryBridgeCodec::CmdSetSearchQuery, 9, "blue", 80);
-    QCOMPARE(qFromLittleEndian<quint32>(command.constData() + command.size() - 4), 80u);
+    // The limits of the artists, albums and tracks follow the query.
+    const auto command = BinaryBridgeCodec::encodeCommandSearchQuery(BinaryBridgeCodec::CmdSetSearchQuery, 9, "blue",
+                                                                     {0, 12, 500});
+    QCOMPARE(qFromLittleEndian<quint32>(command.constData() + command.size() - 12), 0u);
+    QCOMPARE(qFromLittleEndian<quint32>(command.constData() + command.size() - 8), 12u);
+    QCOMPARE(qFromLittleEndian<quint32>(command.constData() + command.size() - 4), 500u);
     BridgeClient client; isolateBridgeClient(client);
     client.m_globalSearchTotals = {7, 12, 500};
+    client.m_globalSearchArtistCount = 5;
+    client.m_globalSearchAlbumCount = 10;
     client.m_globalSearchTrackCount = 20;
     client.m_pendingGlobalSearchQuery = "blue";
     QVERIFY(client.globalSearchCanExpand());
-    // A section's "Show all": every result of its type, at least 40.
-    client.expandGlobalSearch(QStringLiteral("artist"));
-    QCOMPARE(client.m_globalSearchLimit, 40u);
+    // A section's "Show all": every result of its type; the others keep
+    // their limits, and with them their own "Show all" (#1043).
+    using Limits = std::array<quint32, 3>;
+    client.expandGlobalSearch(QStringLiteral("track"));
+    QCOMPARE(client.m_globalSearchLimits, (Limits{0, 0, 500}));
     QVERIFY(client.m_globalSearchBusy);
     QVERIFY(!client.globalSearchCanExpand());
+    // A section expanded before stays so.
     client.m_globalSearchBusy = false;
-    client.expandGlobalSearch(QStringLiteral("track"));
-    QCOMPARE(client.m_globalSearchLimit, 500u);
-    // Never fewer of another type than already shown.
-    client.m_globalSearchBusy = false;
+    client.m_globalSearchTrackCount = 500;
     client.expandGlobalSearch(QStringLiteral("album"));
-    QCOMPARE(client.m_globalSearchLimit, 500u);
-    // Without a type, the type with the most; at most 2,000.
+    QCOMPARE(client.m_globalSearchLimits, (Limits{0, 12, 500}));
+    // A section that shows every result fetches nothing.
     client.m_globalSearchBusy = false;
-    client.m_globalSearchLimit = 0;
+    client.m_globalSearchArtistCount = 7;
+    client.expandGlobalSearch(QStringLiteral("artist"));
+    QCOMPARE(client.m_globalSearchLimits, (Limits{0, 12, 500}));
+    QVERIFY(!client.m_globalSearchBusy);
+    // Without a type, every type; at most 2,000.
+    client.m_globalSearchLimits = {};
+    client.m_globalSearchArtistCount = 5;
     client.m_globalSearchTotals = {7, 12, 5000};
     client.expandGlobalSearch();
-    QCOMPARE(client.m_globalSearchLimit, 2000u);
+    QCOMPARE(client.m_globalSearchLimits, (Limits{7, 12, 2000}));
     // A section expanded for one query shows its first results again for
     // the next, once they arrive; until then the rows shown stay.
     QVector<GlobalSearchResultsModel::SearchDisplayRow> rows;
@@ -13160,7 +13172,7 @@ void BridgeClientTest::searchProtocolTotalsAndExpansion() {
     model.showAllOf(QStringLiteral("track"));
     QCOMPARE(model.indexOfResult(QStringLiteral("track"), 7), 8);
     client.setGlobalSearchQuery("new query");
-    QCOMPARE(client.m_globalSearchLimit, 0u);
+    QCOMPARE(client.m_globalSearchLimits, Limits{});
     QCOMPARE(model.indexOfResult(QStringLiteral("track"), 7), 8);
     model.presentSearchRows(rows, {0, 8, 8}, false);
     QCOMPARE(model.indexOfResult(QStringLiteral("track"), 5), -1);
@@ -13269,7 +13281,7 @@ void BridgeClientTest::searchSuggestionAndMoreRowsArriveWithTheirResults() {
     QCOMPARE(client.m_globalSearchModel.nextSelectableIndex(1, 1, false), 2);
 
     // At the most a search shows, a note that cannot be selected.
-    client.m_globalSearchLimit = GlobalSearchResultsModel::kMaxShownPerType;
+    client.m_globalSearchLimits.fill(GlobalSearchResultsModel::kMaxShownPerType);
     QVERIFY(present(5, {0, 0, 5000}, QString(), true));
     client.applyDeferredSearchDisplayRows();
     QCOMPARE(client.m_globalSearchModel.rowDataAt(2).value("kind").toString(), QStringLiteral("truncated"));

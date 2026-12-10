@@ -4200,26 +4200,35 @@ void BridgeClient::setLibrarySortMode(int mode) {
 }
 
 bool BridgeClient::globalSearchCanExpand() const {
-    return !m_globalSearchBusy && m_globalSearchLimit < static_cast<quint32>(GlobalSearchResultsModel::kMaxShownPerType)
-        && (m_globalSearchArtistCount < m_globalSearchTotals.value(0).toInt()
-            || m_globalSearchAlbumCount < m_globalSearchTotals.value(1).toInt()
-            || m_globalSearchTrackCount < m_globalSearchTotals.value(2).toInt());
+    if (m_globalSearchBusy) return false;
+    const int counts[3] = {m_globalSearchArtistCount, m_globalSearchAlbumCount, m_globalSearchTrackCount};
+    for (int i = 0; i < 3; ++i) {
+        if (m_globalSearchLimits[i] < static_cast<quint32>(GlobalSearchResultsModel::kMaxShownPerType)
+            && counts[i] < m_globalSearchTotals.value(i).toInt()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void BridgeClient::expandGlobalSearch(const QString &rowType) {
     if (!globalSearchCanExpand() || m_pendingGlobalSearchQuery.isEmpty()) return;
-    // The search shows up to the limit of each type: enough for every
-    // result of this type, without showing fewer of another.
+    // Enough for every result of this type; the other types keep their
+    // limits, so a section expanded before stays so and the rest keep
+    // their first results and their "Show all" (#1043).
     const int type = QStringList{QStringLiteral("artist"), QStringLiteral("album"), QStringLiteral("track")}
                          .indexOf(rowType);
-    int wanted = 0;
-    for (int i = 0; i < 3; ++i) {
-        if (type < 0 || i == type) wanted = std::max(wanted, m_globalSearchTotals.value(i).toInt());
-    }
+    const int counts[3] = {m_globalSearchArtistCount, m_globalSearchAlbumCount, m_globalSearchTrackCount};
     const auto maxLimit = static_cast<quint32>(GlobalSearchResultsModel::kMaxShownPerType);
-    // Below 40, Rust's own limits (5 artists, 10 albums, 20 tracks) can be
-    // larger than the one sent.
-    m_globalSearchLimit = std::min(maxLimit, std::max({40u, m_globalSearchLimit, static_cast<quint32>(wanted)}));
+    bool raised = false;
+    for (int i = 0; i < 3; ++i) {
+        const int total = m_globalSearchTotals.value(i).toInt();
+        if ((type >= 0 && i != type) || counts[i] >= total) continue;
+        const quint32 wanted = std::min(maxLimit, std::max(m_globalSearchLimits[i], static_cast<quint32>(total)));
+        raised = raised || wanted != m_globalSearchLimits[i];
+        m_globalSearchLimits[i] = wanted;
+    }
+    if (!raised) return;
     m_globalSearchBusy = true;
     emit globalSearchResultsChanged();
     flushGlobalSearchQuery();
@@ -4244,7 +4253,7 @@ void BridgeClient::setGlobalSearchQuery(const QString &query) {
         return;
     }
     m_pendingGlobalSearchQuery = nextQuery;
-    m_globalSearchLimit = 0;
+    m_globalSearchLimits = {};
     m_globalSearchModel.resetShownSections();
     m_globalSearchBusy = !nextQuery.isEmpty();
     m_searchModelApplyTimer.stop();
@@ -5439,8 +5448,11 @@ void BridgeClient::applyDeferredSearchDisplayRows() {
     m_deferredSearchSuggestion.clear();
     // The latest query sent, and no edit since: these are its results.
     m_globalSearchResultsQuery = m_lastGlobalSearchQuerySent;
-    m_globalSearchModel.presentSearchRows(std::move(m_deferredSearchDisplayRows), totals,
-                                          m_globalSearchLimit < static_cast<quint32>(GlobalSearchResultsModel::kMaxShownPerType));
+    m_globalSearchModel.presentSearchRows(
+        std::move(m_deferredSearchDisplayRows), totals,
+        std::any_of(m_globalSearchLimits.cbegin(), m_globalSearchLimits.cend(), [](quint32 limit) {
+            return limit < static_cast<quint32>(GlobalSearchResultsModel::kMaxShownPerType);
+        }));
     m_globalSearchBusy = false;
     emit globalSearchResultsChanged();
 }
@@ -5457,7 +5469,7 @@ void BridgeClient::flushGlobalSearchQuery() {
     // A query typed back to the one sent last is sent again while busy:
     // only its answer ends the search the edits started (#723).
     if (m_pendingGlobalSearchQuery == m_lastGlobalSearchQuerySent
-        && m_globalSearchLimit == m_lastGlobalSearchLimitSent && !m_globalSearchBusy) {
+        && m_globalSearchLimits == m_lastGlobalSearchLimitsSent && !m_globalSearchBusy) {
         if (m_profileUiEnabled) {
             FERROUS_PROFILE_LOG_DIAGNOSTIC(
                 QStringLiteral("search"),
@@ -5472,7 +5484,7 @@ void BridgeClient::flushGlobalSearchQuery() {
         m_globalSearchSentAtMs.clear();
     }
     m_lastGlobalSearchQuerySent = m_pendingGlobalSearchQuery;
-    m_lastGlobalSearchLimitSent = m_globalSearchLimit;
+    m_lastGlobalSearchLimitsSent = m_globalSearchLimits;
     const QString trimmedQuery = m_pendingGlobalSearchQuery.trimmed();
     QString preview = trimmedQuery;
     if (preview.size() > 64) {
@@ -5489,7 +5501,7 @@ void BridgeClient::flushGlobalSearchQuery() {
     sendBinaryCommand(BinaryBridgeCodec::encodeCommandSearchQuery(
         BinaryBridgeCodec::CmdSetSearchQuery,
         seq,
-        m_pendingGlobalSearchQuery, m_globalSearchLimit));
+        m_pendingGlobalSearchQuery, m_globalSearchLimits));
 }
 
 void BridgeClient::processAnalysisBytes(const QByteArray &chunk) {
