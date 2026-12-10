@@ -2703,6 +2703,7 @@ fn parse_settings_command(
         81 => BridgeSettingsCommand::SetReplayGain(read_replay_gain_settings(reader)?),
         82 => BridgeSettingsCommand::SetShowReplayGainInStatusBar(reader.read_u8()? != 0),
         87 => BridgeSettingsCommand::SetLastFmNowPlayingShortTracks(reader.read_u8()? != 0),
+        88 => BridgeSettingsCommand::SetLastFmSendScrobblesAtPlayEnd(reader.read_u8()? != 0),
         _ => return Ok(None),
     };
     reader.expect_done()?;
@@ -3575,16 +3576,17 @@ fn encode_settings_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
         &mut out,
         u8::from(snapshot.settings.show_replay_gain_in_status_bar),
     );
-    // Whether a track too short to scrobble is sent as now playing, last,
-    // as command 87 lays it out.
+    // Whether a track too short to scrobble is sent as now playing, as
+    // command 87 lays it out, then, last, whether a scrobble is sent once
+    // its play ends, as command 88 does.
+    let integrations = &snapshot.settings.integrations;
     push_u8(
         &mut out,
-        u8::from(
-            snapshot
-                .settings
-                .integrations
-                .lastfm_now_playing_short_tracks,
-        ),
+        u8::from(integrations.lastfm_now_playing_short_tracks),
+    );
+    push_u8(
+        &mut out,
+        u8::from(integrations.lastfm_send_scrobbles_at_play_end),
     );
     out
 }
@@ -4368,6 +4370,7 @@ mod tests {
                     lastfm_username: "tester".to_string(),
                     lastfm_show_scrobble_progress: true,
                     lastfm_now_playing_short_tracks: true,
+                    lastfm_send_scrobbles_at_play_end: false,
                 },
                 window: WindowLayout::default(),
                 queue_columns: super::super::QueueColumnSettings::default(),
@@ -6306,7 +6309,7 @@ mod tests {
     #[test]
     fn switch_setting_commands_and_snapshot_share_protocol() {
         let after_flags = SETTINGS_VOLUME_REQUESTS_BYTES + SETTINGS_NO_KEYBOARD_SHORTCUTS_BYTES;
-        let switches: [SwitchProtocol; 7] = [
+        let switches: [SwitchProtocol; 8] = [
             // Followed by library watching and the queue's column widths.
             (
                 65,
@@ -6348,11 +6351,17 @@ mod tests {
                 |settings, on| settings.display.stretch_short_tracks = on,
                 1 + after_flags,
             ),
-            // The last byte of the section.
             (
                 87,
                 BridgeSettingsCommand::SetLastFmNowPlayingShortTracks,
                 |settings, on| settings.integrations.lastfm_now_playing_short_tracks = on,
+                2,
+            ),
+            // The last byte of the section.
+            (
+                88,
+                BridgeSettingsCommand::SetLastFmSendScrobblesAtPlayEnd,
+                |settings, on| settings.integrations.lastfm_send_scrobbles_at_play_end = on,
                 1,
             ),
         ];
@@ -6392,8 +6401,9 @@ mod tests {
     const SETTINGS_REPLAY_GAIN_BYTES: usize = 10;
 
     /// The bytes after the ReplayGain settings, which end the settings
-    /// section: whether a track too short to scrobble shows as now playing.
-    const SETTINGS_AFTER_REPLAY_GAIN_BYTES: usize = 1;
+    /// section: whether a track too short to scrobble shows as now playing,
+    /// and whether a scrobble is sent once its play ends.
+    const SETTINGS_AFTER_REPLAY_GAIN_BYTES: usize = 2;
 
     /// The bytes of no changed keyboard shortcuts and their generation,
     /// then of the ReplayGain settings and those after them, which end the
@@ -7224,6 +7234,12 @@ mod tests {
                 ScrobbleIndicatorState::Skipped,
                 ScrobbleIneligibility::None,
                 7,
+                0,
+            ),
+            (
+                ScrobbleIndicatorState::Queued,
+                ScrobbleIneligibility::None,
+                8,
                 0,
             ),
         ];

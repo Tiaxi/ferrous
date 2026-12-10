@@ -4182,6 +4182,16 @@ void TransportStatusTest::lastFmSlotShowsEachState() {
     QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm: scrobbled"));
     bridge->setProperty("lastFmScrobbleState", 2);
     QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm: sending the scrobble"));
+    // Held until the track ends, it says it is queued, not sent, with the
+    // bar full as the listening is done.
+    bridge->setProperty("lastFmScrobbleState", 8);
+    QTRY_VERIFY(bar->isVisible());
+    QCOMPARE(progress(), 1.0);
+    QVERIFY(!label->isVisible());
+    QCOMPARE(toolTipText(slot), QStringLiteral("Last.fm: scrobble queued until the track ends or changes"));
+    QCOMPARE(accessibleText(slot, QAccessible::Name),
+             QStringLiteral("Last.fm: scrobble queued until the track ends or changes"));
+    bridge->setProperty("lastFmScrobbleState", 2);
 
     // Queued: the words, with why they wait, and the Last.fm glyph in the
     // secondary colour, where it is, without the bar (a generic offline

@@ -717,6 +717,10 @@ bool decodeSettingsSection(const QByteArray &payload, DecodedSettings *out) {
     if (!reader.atEnd() && !reader.readU8(&lastFmNowPlayingShortTracks)) {
         return false;
     }
+    quint8 lastFmSendScrobblesAtPlayEnd = 0;
+    if (!reader.atEnd() && !reader.readU8(&lastFmSendScrobblesAtPlayEnd)) {
+        return false;
+    }
     if (!reader.atEnd()) {
         return false;
     }
@@ -739,6 +743,7 @@ bool decodeSettingsSection(const QByteArray &payload, DecodedSettings *out) {
     out->spectrogramFrequencyCap = spectrogramFrequencyCap != 0;
     out->lastFmShowScrobbleProgress = lastFmShowScrobbleProgress != 0;
     out->lastFmNowPlayingShortTracks = lastFmNowPlayingShortTracks != 0;
+    out->lastFmSendScrobblesAtPlayEnd = lastFmSendScrobblesAtPlayEnd != 0;
     out->showFullscreenTitleStrip = showFullscreenTitleStrip != 0;
     out->stretchShortTracks = stretchShortTracks != 0;
     return true;

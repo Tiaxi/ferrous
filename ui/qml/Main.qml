@@ -335,6 +335,7 @@ ApplicationWindow {
         property string lastFmStatusText: ""
         property bool lastFmShowScrobbleProgress: true
         property bool lastFmNowPlayingShortTracks: true
+        property bool lastFmSendScrobblesAtPlayEnd: false
         property int replayGainMode: 0
         property double replayGainPreampDb: 0
         property double replayGainUntaggedDb: 0
@@ -464,7 +465,7 @@ ApplicationWindow {
                 showSpectrogramScale: false, channelButtonsVisibility: 1,
                 spectrogramZoomEnabled: true, libraryWatchEnabled: true,
                 spectrogramFrequencyCap: false, lastFmShowScrobbleProgress: true,
-                lastFmNowPlayingShortTracks: true,
+                lastFmNowPlayingShortTracks: true, lastFmSendScrobblesAtPlayEnd: false,
                 lastFmScrobblingEnabled: false, replayGainMode: 0, replayGainPreampDb: 0,
                 replayGainUntaggedDb: 0, showReplayGainInStatusBar: true
             }
@@ -485,6 +486,7 @@ ApplicationWindow {
         function setLastFmScrobblingPaused(value) { lastFmScrobblingPaused = value }
         function setLastFmShowScrobbleProgress(value) { lastFmShowScrobbleProgress = value }
         function setLastFmNowPlayingShortTracks(value) { lastFmNowPlayingShortTracks = value }
+        function setLastFmSendScrobblesAtPlayEnd(value) { lastFmSendScrobblesAtPlayEnd = value }
         function setReplayGainMode(value) { replayGainMode = value }
         function setReplayGainPreampDb(value) { replayGainPreampDb = value }
         function setReplayGainUntaggedDb(value) { replayGainUntaggedDb = value }

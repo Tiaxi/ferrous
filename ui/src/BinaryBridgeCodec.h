@@ -248,6 +248,9 @@ enum CommandId : quint16 {
     // Whether a track too short to scrobble is sent to Last.fm as now
     // playing (u8).
     CmdSetLastFmNowPlayingShortTracks = 87,
+    // Whether a scrobble is sent to Last.fm once its play ends rather than
+    // as soon as the play qualifies (u8).
+    CmdSetLastFmSendScrobblesAtPlayEnd = 88,
 };
 
 // How ReplayGain levels playback. Mirrors ReplayGainMode in
@@ -619,8 +622,11 @@ struct DecodedSettings {
     float replayGainUntaggedDb{0.0f};
     bool showReplayGainInStatusBar{true};
     // Whether a track too short to scrobble is sent to Last.fm as now
-    // playing, which ends the section; older backends send none.
+    // playing; older backends send none.
     bool lastFmNowPlayingShortTracks{true};
+    // Whether a scrobble is sent once its play ends, which ends the
+    // section; older backends send none.
+    bool lastFmSendScrobblesAtPlayEnd{false};
 };
 
 // What the scrobble progress indicator shows. Mirrors ScrobbleIndicatorState
@@ -642,7 +648,10 @@ enum ScrobbleState : quint8 {
     ScrobbleStateIneligible = 6,
     // Scrobbling was paused while the play played: it is never scrobbled.
     ScrobbleStateSkipped = 7,
-    ScrobbleStateLast = ScrobbleStateSkipped,
+    // At the scrobble point; the scrobble is queued and is sent once the
+    // play ends.
+    ScrobbleStateQueued = 8,
+    ScrobbleStateLast = ScrobbleStateQueued,
 };
 
 // Why a play cannot be, or was not, scrobbled. Mirrors ScrobbleIneligibility in

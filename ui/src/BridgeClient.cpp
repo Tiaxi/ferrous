@@ -2328,6 +2328,10 @@ bool BridgeClient::lastFmNowPlayingShortTracks() const {
     return m_lastFmNowPlayingShortTracks;
 }
 
+bool BridgeClient::lastFmSendScrobblesAtPlayEnd() const {
+    return m_lastFmSendScrobblesAtPlayEnd;
+}
+
 int BridgeClient::replayGainMode() const {
     return m_replayGainMode;
 }
@@ -2826,6 +2830,7 @@ QVariantMap BridgeClient::settingDefaults() const {
         {QStringLiteral("spectrogramFrequencyCap"), defaults.spectrogramFrequencyCap},
         {QStringLiteral("lastFmShowScrobbleProgress"), defaults.lastFmShowScrobbleProgress},
         {QStringLiteral("lastFmNowPlayingShortTracks"), defaults.lastFmNowPlayingShortTracks},
+        {QStringLiteral("lastFmSendScrobblesAtPlayEnd"), defaults.lastFmSendScrobblesAtPlayEnd},
         {QStringLiteral("replayGainMode"), defaults.replayGainMode},
         {QStringLiteral("replayGainPreampDb"), double(defaults.replayGainPreampDb)},
         {QStringLiteral("replayGainUntaggedDb"), double(defaults.replayGainUntaggedDb)},
@@ -3409,6 +3414,16 @@ void BridgeClient::setLastFmNowPlayingShortTracks(bool value) {
     }
     sendBinaryCommand(BinaryBridgeCodec::encodeCommandU8(
         BinaryBridgeCodec::CmdSetLastFmNowPlayingShortTracks,
+        static_cast<quint8>(value ? 1 : 0)));
+}
+
+void BridgeClient::setLastFmSendScrobblesAtPlayEnd(bool value) {
+    if (m_lastFmSendScrobblesAtPlayEnd != value) {
+        m_lastFmSendScrobblesAtPlayEnd = value;
+        scheduleSnapshotChanged();
+    }
+    sendBinaryCommand(BinaryBridgeCodec::encodeCommandU8(
+        BinaryBridgeCodec::CmdSetLastFmSendScrobblesAtPlayEnd,
         static_cast<quint8>(value ? 1 : 0)));
 }
 
@@ -7209,6 +7224,15 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         : m_lastFmNowPlayingShortTracks;
     if (m_lastFmNowPlayingShortTracks != lastFmNowPlayingShortTracks) {
         m_lastFmNowPlayingShortTracks = lastFmNowPlayingShortTracks;
+        changed = true;
+        snapshotSignalChanged = true;
+    }
+
+    const bool lastFmSendScrobblesAtPlayEnd = snapshot.settings.present
+        ? snapshot.settings.lastFmSendScrobblesAtPlayEnd
+        : m_lastFmSendScrobblesAtPlayEnd;
+    if (m_lastFmSendScrobblesAtPlayEnd != lastFmSendScrobblesAtPlayEnd) {
+        m_lastFmSendScrobblesAtPlayEnd = lastFmSendScrobblesAtPlayEnd;
         changed = true;
         snapshotSignalChanged = true;
     }

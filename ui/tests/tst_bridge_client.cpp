@@ -250,6 +250,7 @@ private slots:
     void settingsAreSentAndDecodedAsTheBackendHasThem();
     void replayGainSettingsAreSentAndDecodedAsTheBackendHasThem();
     void lastFmNowPlayingShortTracksIsSentAndEndsTheSettingsSection();
+    void lastFmSendScrobblesAtPlayEndIsSentAndEndsTheSettingsSection();
     void appliedReplayGainIsShownForTheCurrentTrackOnly();
     void lastFmScrobbleIndicatorIsDecodedAsTheBackendSendsIt();
     void lastFmScrobbleIndicatorFollowsSnapshotsAndPausingIsSent();
@@ -3311,10 +3312,10 @@ void BridgeClientTest::replayGainSettingsAreSentAndDecodedAsTheBackendHasThem() 
     QVERIFY(client.showReplayGainInStatusBar());
 }
 
-// Whether a track too short to scrobble shows as now playing ends the
-// settings section, after ReplayGain's; an older backend's section ends
-// before it, and it is on, as for a new install. The client sends a change
-// at once, as command 87, and takes the backend's value.
+// Whether a track too short to scrobble shows as now playing follows
+// ReplayGain's settings; an older backend's section ends before it, and it
+// is on, as for a new install. The client sends a change at once, as
+// command 87, and takes the backend's value.
 void BridgeClientTest::lastFmNowPlayingShortTracksIsSentAndEndsTheSettingsSection() {
     const auto decode = [](const QByteArray &payload, BinaryBridgeCodec::DecodedSnapshot *decoded) {
         QString error;
@@ -3333,8 +3334,8 @@ void BridgeClientTest::lastFmNowPlayingShortTracksIsSentAndEndsTheSettingsSectio
         QCOMPARE(decoded.settings.replayGainMode, int(BinaryBridgeCodec::ReplayGainAlbum));
         QVERIFY(!decoded.settings.showReplayGainInStatusBar);
     }
-    // Nothing follows it.
-    QVERIFY(!decode(older + QByteArray(2, '\1'), &decoded));
+    // Only whether a scrobble is sent once its play ends follows it.
+    QVERIFY(!decode(older + QByteArray(3, '\1'), &decoded));
 
     BridgeClient client;
     isolateBridgeClient(client);
@@ -3359,6 +3360,57 @@ void BridgeClientTest::lastFmNowPlayingShortTracksIsSentAndEndsTheSettingsSectio
     snapshot.settings.lastFmNowPlayingShortTracks = true;
     QVERIFY(client.processBinarySnapshot(snapshot));
     QVERIFY(client.lastFmNowPlayingShortTracks());
+}
+
+// Whether a scrobble is sent once its play ends ends the settings section,
+// after whether short tracks show as now playing; an older backend's
+// section ends before it, and it is off, as for a new install: sent as
+// soon as the play qualifies. The client sends a change at once, as command
+// 88, and takes the backend's value (#988).
+void BridgeClientTest::lastFmSendScrobblesAtPlayEndIsSentAndEndsTheSettingsSection() {
+    const auto decode = [](const QByteArray &payload, BinaryBridgeCodec::DecodedSnapshot *decoded) {
+        QString error;
+        return BinaryBridgeCodec::decodeSnapshotPacket(
+            packetWithSection(BinaryBridgeCodec::SectionSettings, payload), decoded, &error);
+    };
+    // Short tracks left out of now playing, so that each byte reads apart.
+    const QByteArray older = replayGainSettingsPayload(2, -2.5f, 6.0f, false) + QByteArray(1, '\0');
+    BinaryBridgeCodec::DecodedSnapshot decoded;
+    QVERIFY(decode(older, &decoded));
+    QVERIFY(!decoded.settings.lastFmSendScrobblesAtPlayEnd);
+    for (const bool atEnd : {false, true}) {
+        decoded = {};
+        QVERIFY(decode(older + QByteArray(1, atEnd ? '\1' : '\0'), &decoded));
+        QCOMPARE(decoded.settings.lastFmSendScrobblesAtPlayEnd, atEnd);
+        // The setting before it keeps its own.
+        QVERIFY(!decoded.settings.lastFmNowPlayingShortTracks);
+    }
+    // Nothing follows it.
+    QVERIFY(!decode(older + QByteArray(2, '\1'), &decoded));
+
+    BridgeClient client;
+    isolateBridgeClient(client);
+    QList<QByteArray> sent;
+    client.m_sendCommandOverride = [&sent](const QByteArray &payload) {
+        sent.push_back(payload);
+        return true;
+    };
+    QCOMPARE(quint16(BinaryBridgeCodec::CmdSetLastFmSendScrobblesAtPlayEnd), quint16(88));
+    QVERIFY(!client.lastFmSendScrobblesAtPlayEnd());
+    QCOMPARE(client.settingDefaults().value(QStringLiteral("lastFmSendScrobblesAtPlayEnd")), QVariant(false));
+    client.setLastFmSendScrobblesAtPlayEnd(true);
+    QVERIFY(client.lastFmSendScrobblesAtPlayEnd());
+    QCOMPARE(sent.size(), 1);
+    QCOMPARE(sent[0].size(), BinaryBridgeCodec::kCommandHeaderBytes + 1);
+    QCOMPARE(qFromLittleEndian<quint16>(sent[0].constData()), quint16(88));
+    QCOMPARE(sent[0].at(BinaryBridgeCodec::kCommandHeaderBytes), char(1));
+
+    // The backend's value wins.
+    BinaryBridgeCodec::DecodedSnapshot snapshot;
+    snapshot.settings.present = true;
+    snapshot.settings.lastFmSendScrobblesAtPlayEnd = false;
+    QVERIFY(client.processBinarySnapshot(snapshot));
+    QVERIFY(!client.lastFmSendScrobblesAtPlayEnd());
 }
 
 void BridgeClientTest::appliedReplayGainIsShownForTheCurrentTrackOnly() {
@@ -11218,7 +11270,7 @@ void BridgeClientTest::settingDefaultsAreANewBackendsSettings() {
     QVERIFY(snapshots.wait(5000));
     // Configure Ferrous's Defaults: what the backend starts with.
     const QVariantMap defaults = client->settingDefaults();
-    QCOMPARE(defaults.size(), 26);
+    QCOMPARE(defaults.size(), 27);
     // The level meter is off for new installs.
     QCOMPARE(defaults.value(QStringLiteral("showLevelMeter")), QVariant(false));
     for (auto it = defaults.cbegin(); it != defaults.cend(); ++it) {
