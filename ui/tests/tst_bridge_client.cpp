@@ -13302,6 +13302,20 @@ void BridgeClientTest::searchRefreshAfterALibraryChangeKeepsTheQuerysState() {
     reordered.presentSearchRows(rows(2), {0, 8, 2}, false, true);
     QCOMPARE(reordered.indexOfResult(QStringLiteral("album"), 7), 8);
     QCOMPARE(reordered.indexAfterRefresh(lastAlbum), 8);
+    // In a section that shows its first five, a shown result a refresh
+    // moves past them stays shown.
+    GlobalSearchResultsModel cutoff;
+    cutoff.presentSearchRows(rows(2), {0, 8, 2});
+    const int fifth = cutoff.indexOfResult(QStringLiteral("album"), 4);
+    QCOMPARE(cutoff.indexOfResult(QStringLiteral("album"), 5), -1);
+    auto better = rows(2);
+    better.front().score = 0.5f;
+    better.front().label = QStringLiteral("Signal Album New");
+    better.front().albumKey = QStringLiteral("album|/fixture|Artist|Signal Album New");
+    better.push_back(rows(2).front());
+    cutoff.presentSearchRows(better, {0, 9, 2}, false, true);
+    const int moved = cutoff.indexAfterRefresh(fifth);
+    QCOMPARE(cutoff.rowDataAt(moved).value("label").toString(), QStringLiteral("Signal Album 4"));
 }
 
 void BridgeClientTest::searchDeferredResultsRejectSupersededQuery() {

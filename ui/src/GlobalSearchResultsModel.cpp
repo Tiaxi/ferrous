@@ -414,10 +414,13 @@ void GlobalSearchResultsModel::resetShownSections() {
 
 void GlobalSearchResultsModel::rebuildSearchRows(bool refresh) {
     const QStringList &types = resultTypes();
-    // A refresh collapses no section that showed all its rows: one that
-    // now has another after it would hide rows from where the user is.
+    // A refresh hides no result that showed, such as the selected one: a
+    // section that would cut one off shows all of its results.
+    QSet<QString> shownBefore;
     if (refresh) {
-        for (int i = 0; i < 3; ++i) m_showAll[i] = m_showAll[i] || m_shownWhole[i];
+        for (const auto &row : std::as_const(m_rows)) {
+            if (row.kind == QLatin1String(kItemKind)) shownBefore.insert(rowIdentity(row));
+        }
     }
     QVector<SearchDisplayRow> sections[3];
     for (const auto &row : m_sourceSearchRows) {
@@ -452,7 +455,6 @@ void GlobalSearchResultsModel::rebuildSearchRows(bool refresh) {
     });
     static const QString titles[3] = {QStringLiteral("Artists"), QStringLiteral("Albums"), QStringLiteral("Tracks")};
     QVector<SearchDisplayRow> displayRows;
-    bool shownWhole[3]{};
     const int *const end = std::remove_if(std::begin(order), std::end(order),
                                           [&sections](int type) { return sections[type].isEmpty(); });
     for (const int *it = std::begin(order); it != end; ++it) {
@@ -466,8 +468,14 @@ void GlobalSearchResultsModel::rebuildSearchRows(bool refresh) {
         // A section with another after it shows its first few, so that
         // the next one's heading is on the first screen.
         const int held = static_cast<int>(section.size());
+        if (held > kFirstSectionRows
+            && std::any_of(section.cbegin() + kFirstSectionRows, section.cend(),
+                           [&shownBefore](const SearchDisplayRow &row) {
+                               return shownBefore.contains(rowIdentity(row));
+                           })) {
+            m_showAll[type] = true;
+        }
         const int shown = it + 1 != end && !m_showAll[type] ? std::min(held, kFirstSectionRows) : held;
-        shownWhole[type] = shown == held;
         const int total = type < m_sourceTotals.size() ? m_sourceTotals[type] : held;
         for (int i = 0; i < shown; ++i) displayRows.push_back(std::move(section[i]));
         if (total > shown) {
@@ -480,7 +488,6 @@ void GlobalSearchResultsModel::rebuildSearchRows(bool refresh) {
             displayRows.push_back(std::move(more));
         }
     }
-    std::copy(std::begin(shownWhole), std::end(shownWhole), std::begin(m_shownWhole));
     m_rowsBeforeRefresh.clear();
     if (refresh) {
         m_rowsBeforeRefresh.reserve(m_rows.size());

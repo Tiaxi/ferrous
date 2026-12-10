@@ -201,8 +201,6 @@ private:
     bool m_canShowMore{false};
     // The artists, albums and tracks sections expanded by showAllOf.
     bool m_showAll[3]{};
-    // The sections that show all the rows they have.
-    bool m_shownWhole[3]{};
     QVector<SearchDisplayRow> m_rows;
     // The identities of the rows before a refresh, for indexAfterRefresh.
     QStringList m_rowsBeforeRefresh;
