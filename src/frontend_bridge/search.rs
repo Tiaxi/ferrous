@@ -193,8 +193,11 @@ impl SearchRowAccumulator {
             hit_path_string,
             row_cover,
         );
-        let album_place =
-            (!title_matches(query, &hit.title)).then(|| AlbumTrackPlace::of(&row, hit, &context));
+        let album_place = if title_matches(query, fields) {
+            None
+        } else {
+            AlbumTrackPlace::of(hit, &context)
+        };
         Some(RankedSearchRow { row, album_place })
     }
 
@@ -446,13 +449,13 @@ struct RankedSearchRow {
 /// Where a track is among the tracks of its album, in the order the
 /// library tree plays them: the album folder's own tracks, then its disc
 /// sections, then its other sections, each section by name; within each,
-/// by [`tree_track_rank`], then by path. The album's name and artist come
-/// first, so that each album's tracks stay together.
+/// by [`tree_track_rank`], then by path. The album's artist and folder,
+/// as the tree has them, come first, so that each album's tracks stay
+/// together whatever their tags say, as on a compilation.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct AlbumTrackPlace {
-    album: String,
-    artist: String,
-    artist_key: String,
+    artist: (CollationKey, String),
+    album: (CollationKey, String),
     album_key: String,
     section_rank: u8,
     section: (CollationKey, String),
@@ -461,28 +464,28 @@ struct AlbumTrackPlace {
 }
 
 impl AlbumTrackPlace {
-    fn of(
-        row: &BridgeSearchResultRow,
-        hit: &LibrarySearchTrack,
-        context: &TreePathContext,
-    ) -> Self {
+    /// The place of `hit`, or `None` for a track in no album of the tree.
+    fn of(hit: &LibrarySearchTrack, context: &TreePathContext) -> Option<Self> {
+        let album_key = context.album_key.clone()?;
+        let album = context.album_folder.clone().unwrap_or_default();
         let section = context.section_name.clone().unwrap_or_default();
-        Self {
-            album: row.album.to_lowercase(),
-            artist: row.artist.to_lowercase(),
-            artist_key: row.artist_key.clone(),
-            album_key: row.album_key.clone(),
-            section_rank: if context.section_name.is_none() {
-                0
-            } else if context.is_disc_section_album_track {
-                1
-            } else {
-                2
+        let path = hit.path.to_string_lossy().into_owned();
+        Some(Self {
+            artist: (
+                CollationKey::new(&context.artist_name),
+                context.artist_name.clone(),
+            ),
+            album: (CollationKey::new(&album), album),
+            album_key,
+            section_rank: match &context.section_name {
+                None => 0,
+                Some(name) if is_main_album_disc_section(name) => 1,
+                Some(_) => 2,
             },
             section: (CollationKey::new(&section), section),
             track_rank: tree_track_rank(hit.track_no, filename_track_number(&hit.path)),
-            path: (CollationKey::new(&row.track_path), row.track_path.clone()),
-        }
+            path: (CollationKey::new(&path), path),
+        })
     }
 }
 
@@ -1451,14 +1454,11 @@ pub(super) fn track_score(query: &SearchQuery, title: &str, fields: &SearchField
     entity_score(query, "title", title.trim(), fields)
 }
 
-/// Whether a word of `query` that can match a title is in `title`.
-fn title_matches(query: &SearchQuery, title: &str) -> bool {
-    let folded = normalize_for_search(title.trim());
-    query.terms.iter().any(|term| {
-        term.field.is_none_or(|field| field == "title")
-            && !term.value.is_empty()
-            && folded.contains(&term.value)
-    })
+/// Whether a word of `query` matches the titles in `fields`.
+fn title_matches(query: &SearchQuery, fields: &SearchFields) -> bool {
+    fields
+        .get("title")
+        .is_some_and(|titles| query.terms.iter().any(|term| term.matches("title", titles)))
 }
 
 fn metadata_score(query: &SearchQuery, fields: &SearchFields, include_title: bool) -> f32 {
@@ -2474,13 +2474,19 @@ mod tests {
                 "CD2/a",
                 Some(1),
             ),
-            numbered(
-                "Marble Steps",
-                "Nella Vire",
-                "Quiet Orchard",
-                "CD1/b",
-                Some(2),
-            ),
+            // A guest's track, tagged for a deluxe edition: still the album's.
+            {
+                let mut track = numbered(
+                    "Marble Steps",
+                    "Nella Vire",
+                    "Quiet Orchard",
+                    "CD1/b",
+                    Some(2),
+                );
+                track.artist = "Arlo Fenn".into();
+                track.album = "Quiet Orchard (Deluxe)".into();
+                track
+            },
             numbered(
                 "Zephyr Lane",
                 "Nella Vire",
@@ -2492,7 +2498,8 @@ mod tests {
                 "Dune Echo",
                 "Nella Vire",
                 "Quiet Orchard",
-                "CD1/03 dune",
+                // In a folder of its disc, which the tree plays with it.
+                "CD1/x/03 dune",
                 None,
             ),
             numbered(
