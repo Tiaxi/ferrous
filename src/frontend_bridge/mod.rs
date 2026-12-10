@@ -969,6 +969,9 @@ struct LastFmPlaybackTracker {
     active_path: Option<PathBuf>,
     /// `TrackChangeMarker::generation` when this play started.
     track_change_generation: u64,
+    /// `BridgeState::play_serial` when this play started, which tells a
+    /// stopped track played again even when the tracker never saw it stop.
+    play_serial: u64,
     artist: String,
     track: String,
     album: String,

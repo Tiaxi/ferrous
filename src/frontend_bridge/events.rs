@@ -825,11 +825,17 @@ pub(super) fn tick_lastfm_playback_at(
     let restarted = track_change.path.is_some()
         && track_change.path == current_path
         && track_change.generation != tracker.track_change_generation;
-    if restarted || tracker.active_path != current_path {
+    // A stopped track played again from its start, without a track change,
+    // when its stop and its play reached the bridge between two ticks.
+    let replayed = tracker.active_path.is_some()
+        && track_change.generation == tracker.track_change_generation
+        && state.play_serial != tracker.play_serial;
+    if restarted || replayed || tracker.active_path != current_path {
         let ended_early = end_lastfm_play(state, lastfm_handle, tracker, now);
         *tracker = LastFmPlaybackTracker {
             active_path: current_path,
             track_change_generation: track_change.generation,
+            play_serial: state.play_serial,
             duration_seconds: match u32::try_from(state.playback.duration.as_secs()) {
                 Ok(value) if value > 0 => Some(value),
                 _ => None,
@@ -843,6 +849,7 @@ pub(super) fn tick_lastfm_playback_at(
         let ended_early = end_lastfm_play(state, lastfm_handle, tracker, now);
         *tracker = LastFmPlaybackTracker {
             track_change_generation: tracker.track_change_generation,
+            play_serial: state.play_serial,
             ended_early,
             ..LastFmPlaybackTracker::default()
         };
@@ -4316,6 +4323,43 @@ mod tests {
                 assert!(scrobble_sends(&commands).is_empty(), "{case}");
             }
         }
+    }
+
+    /// A stop and a play of the same track that reach the bridge between
+    /// two ticks still end one play and start the next: the held scrobble
+    /// is released, and the new play counts towards its own.
+    #[test]
+    fn a_stop_and_a_replay_between_two_ticks_end_the_held_play() {
+        let (analysis, _analysis_rx) = AnalysisEngine::new();
+        let (metadata, _metadata_rx) = MetadataService::new();
+        let (playback_tx, playback_rx) = crossbeam_channel::unbounded::<PlaybackEvent>();
+        let (handle, commands) = lastfm::test_support::command_handle();
+        let track_path = p("/fixtures/held-replayed.flac");
+        let mut state = lastfm_playing_state(&track_path);
+        state
+            .settings
+            .integrations
+            .lastfm_send_scrobbles_at_play_end = true;
+        let mut tracker = LastFmPlaybackTracker::default();
+        let start = Instant::now();
+        tick_at(&state, &handle, &mut tracker, start, 0);
+        tick_at(&state, &handle, &mut tracker, start, 130);
+        assert_eq!(scrobble_sends(&commands), vec!["hold 1700000000"]);
+
+        let mut stopped = state.playback.clone();
+        stopped.state = PlaybackState::Stopped;
+        let playing = state.playback.clone();
+        for snapshot in [stopped, playing] {
+            playback_tx
+                .send(PlaybackEvent::Snapshot(snapshot))
+                .expect("send snapshot");
+        }
+        pump_playback_events(&playback_rx, &analysis, &metadata, &mut state);
+        assert_eq!(state.playback.state, PlaybackState::Playing);
+        tick_at(&state, &handle, &mut tracker, start, 140);
+        assert_eq!(scrobble_sends(&commands), vec!["release"]);
+        tick_at(&state, &handle, &mut tracker, start, 270);
+        assert_eq!(scrobble_sends(&commands), vec!["hold 1700000140"]);
     }
 
     /// A play that reaches its scrobble point only as it ends is held and
