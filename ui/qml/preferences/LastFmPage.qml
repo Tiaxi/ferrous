@@ -92,10 +92,18 @@ Preferences.PreferencesPage {
         checkBox: scrobblingCheckBox
         // When the app would scrobble is nothing to a build that can't.
         visible: root.buildConfigured
-        // Without the status check box, it ends the scrobbling group.
-        endsGroup: !root.showsScrobbleProgress
         text: I18n.i18nc("@info", "Tracks longer than 30 seconds are scrobbled when playback stops or the track "
             + "ends, once half of the track or 4 minutes has been played, whichever comes first.")
+    }
+
+    // Last.fm's own clients send a track of any length as now playing, so
+    // this is on for a new install.
+    CheckBox {
+        objectName: "lastFmNowPlayingShortTracksCheckBox"
+        visible: root.buildConfigured
+        text: I18n.i18nc("@option:check", "Show tracks too short to scrobble as now playing")
+        checked: root.settings.value("lastFmNowPlayingShortTracks")
+        onToggled: root.settings.setValue("lastFmNowPlayingShortTracks", checked)
     }
 
     CheckBox {
@@ -112,7 +120,7 @@ Preferences.PreferencesPage {
     Components.FormGroupGap {
         objectName: "lastFmAccountGap"
         uiPalette: root.uiPalette
-        visible: root.showsScrobbleProgress && root.buildConfigured
+        visible: root.buildConfigured
     }
 
     // The line's measure grows with the font (it wrapped at 432 px at

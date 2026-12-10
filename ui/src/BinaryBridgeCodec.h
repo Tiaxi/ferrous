@@ -245,6 +245,9 @@ enum CommandId : quint16 {
     // Find in Queue's query: the u32 seq that SectionQueueSearch echoes,
     // then the query; see encodeCommandQueueSearch.
     CmdSetQueueSearchQuery = 86,
+    // Whether a track too short to scrobble is sent to Last.fm as now
+    // playing (u8).
+    CmdSetLastFmNowPlayingShortTracks = 87,
 };
 
 // How ReplayGain levels playback. Mirrors ReplayGainMode in
@@ -615,6 +618,9 @@ struct DecodedSettings {
     float replayGainPreampDb{0.0f};
     float replayGainUntaggedDb{0.0f};
     bool showReplayGainInStatusBar{true};
+    // Whether a track too short to scrobble is sent to Last.fm as now
+    // playing, which ends the section; older backends send none.
+    bool lastFmNowPlayingShortTracks{true};
 };
 
 // What the scrobble progress indicator shows. Mirrors ScrobbleIndicatorState

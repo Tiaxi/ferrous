@@ -399,7 +399,8 @@ fn handle_settings_bridge_command(
         | BridgeSettingsCommand::CompleteLastFmAuth
         | BridgeSettingsCommand::DisconnectLastFm
         | BridgeSettingsCommand::SetLastFmScrobblingPaused(_)
-        | BridgeSettingsCommand::SetLastFmShowScrobbleProgress(_) => {
+        | BridgeSettingsCommand::SetLastFmShowScrobbleProgress(_)
+        | BridgeSettingsCommand::SetLastFmNowPlayingShortTracks(_) => {
             handle_lastfm_settings_command(cmd, state, context);
         }
     }
@@ -494,6 +495,12 @@ fn handle_lastfm_settings_command(
         }
         BridgeSettingsCommand::SetLastFmShowScrobbleProgress(show) => {
             state.settings.integrations.lastfm_show_scrobble_progress = *show;
+            *context.settings_dirty = true;
+        }
+        // In effect from the next tick: turned on during a short track that
+        // was not sent, it is sent then; turned off after it was, it stays.
+        BridgeSettingsCommand::SetLastFmNowPlayingShortTracks(send) => {
+            state.settings.integrations.lastfm_now_playing_short_tracks = *send;
             *context.settings_dirty = true;
         }
         _ => {}

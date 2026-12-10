@@ -2740,6 +2740,7 @@ void UiDialogsTest::everyConfigureSettingReachesTheBridge() {
         {kVisualizationPage, "stretchShortTracksCheckBox", "stretchShortTracks"},
         {kLastFmPage, "lastFmScrobblingCheckBox", "lastFmScrobblingEnabled"},
         {kLastFmPage, "lastFmShowScrobbleProgressCheckBox", "lastFmShowScrobbleProgress"},
+        {kLastFmPage, "lastFmNowPlayingShortTracksCheckBox", "lastFmNowPlayingShortTracks"},
         {kGeneralPage, "systemMediaControlsCheckBox", "systemMediaControlsEnabled"},
     };
     QHash<QString, bool> expected;
@@ -3412,7 +3413,7 @@ void UiDialogsTest::configureMeasuresAPageThatGrowsOutOfView() {
     QVERIFY2(second.window != nullptr, "Main.qml failed to show");
     QObject *secondBridge = bridgeOf(second.window);
     QVERIFY(secondBridge->setProperty("lastFmBuildConfigured", true));
-    QVERIFY(secondBridge->setProperty("lastFmStatusText", status.mid(0, 28).join(QLatin1Char(' '))));
+    QVERIFY(secondBridge->setProperty("lastFmStatusText", status.mid(0, 25).join(QLatin1Char(' '))));
     QVERIFY(secondBridge->setProperty("lastFmPendingScrobbleCount", 3));
     QObject *secondDialog = openPreferences(second.window, kLibraryPage);
     QVERIFY(secondDialog != nullptr);

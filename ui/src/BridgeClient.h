@@ -218,6 +218,7 @@ class BridgeClient : public QObject {
     Q_PROPERTY(int lastFmDroppedScrobbleCount READ lastFmDroppedScrobbleCount NOTIFY snapshotChanged)
     // Whether the status bar shows the scrobble progress indicator.
     Q_PROPERTY(bool lastFmShowScrobbleProgress READ lastFmShowScrobbleProgress NOTIFY snapshotChanged)
+    Q_PROPERTY(bool lastFmNowPlayingShortTracks READ lastFmNowPlayingShortTracks NOTIFY snapshotChanged)
     // Whether scrobbling is paused until the app quits.
     Q_PROPERTY(bool lastFmScrobblingPaused READ lastFmScrobblingPaused NOTIFY lastFmScrobbleChanged)
     // The current play's scrobble progress, as the scrobbler counts it: a
@@ -430,6 +431,7 @@ public:
     QString lastFmStatusText() const;
     int lastFmDroppedScrobbleCount() const;
     bool lastFmShowScrobbleProgress() const;
+    bool lastFmNowPlayingShortTracks() const;
     int replayGainMode() const;
     double replayGainPreampDb() const;
     double replayGainUntaggedDb() const;
@@ -595,6 +597,7 @@ public:
     Q_INVOKABLE void disconnectLastFm();
     Q_INVOKABLE void setLastFmScrobblingPaused(bool value);
     Q_INVOKABLE void setLastFmShowScrobbleProgress(bool value);
+    Q_INVOKABLE void setLastFmNowPlayingShortTracks(bool value);
     // Each sends all three ReplayGain settings, with the one changed.
     Q_INVOKABLE void setReplayGainMode(int mode);
     Q_INVOKABLE void setReplayGainPreampDb(double db);
@@ -1272,6 +1275,7 @@ private:
     int m_lastFmDroppedScrobbleCount{0};
     QString m_lastFmAuthUrl;
     bool m_lastFmShowScrobbleProgress{true};
+    bool m_lastFmNowPlayingShortTracks{true};
     int m_replayGainMode{BinaryBridgeCodec::ReplayGainOff};
     double m_replayGainPreampDb{0.0};
     double m_replayGainUntaggedDb{0.0};

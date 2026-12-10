@@ -89,7 +89,7 @@ Components.DialogWindow {
             "channelButtonsVisibility",
             "viewerFullscreenMode", "showFullscreenTitleStrip", "preventDisplaySleepInFullscreen",
             "showLevelMeter", "stretchShortTracks",
-            "lastFmScrobblingEnabled", "lastFmShowScrobbleProgress",
+            "lastFmScrobblingEnabled", "lastFmNowPlayingShortTracks", "lastFmShowScrobbleProgress",
             "systemMediaControlsEnabled",
             "replayGainMode", "replayGainPreampDb", "replayGainUntaggedDb", "showReplayGainInStatusBar"
         ]

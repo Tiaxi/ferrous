@@ -238,6 +238,7 @@ Item {
         property string lastFmUsername: ""
         property int lastFmAuthState: 0
         property bool lastFmShowScrobbleProgress: true
+        property bool lastFmNowPlayingShortTracks: true
         property bool lastFmScrobblingPaused: false
         property int lastFmScrobbleState: 0
         property int lastFmScrobbleIneligibility: 0
@@ -298,6 +299,7 @@ Item {
         function disconnectLastFm() {}
         function setLastFmScrobblingPaused(value) {}
         function setLastFmShowScrobbleProgress(value) {}
+        function setLastFmNowPlayingShortTracks(value) {}
         function setSystemMediaControlsEnabled(value) {}
         function setLibraryWatchEnabled(value) { libraryWatchEnabled = value }
         function openContainingFolder(path) {}

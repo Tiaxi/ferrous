@@ -249,6 +249,7 @@ private slots:
     void settingsAreSentAndDecodedAsTheBackendHasThem_data();
     void settingsAreSentAndDecodedAsTheBackendHasThem();
     void replayGainSettingsAreSentAndDecodedAsTheBackendHasThem();
+    void lastFmNowPlayingShortTracksIsSentAndEndsTheSettingsSection();
     void appliedReplayGainIsShownForTheCurrentTrackOnly();
     void lastFmScrobbleIndicatorIsDecodedAsTheBackendSendsIt();
     void lastFmScrobbleIndicatorFollowsSnapshotsAndPausingIsSent();
@@ -3245,7 +3246,6 @@ void BridgeClientTest::replayGainSettingsAreSentAndDecodedAsTheBackendHasThem() 
     QVERIFY(!decode(replayGainSettingsPayload(1, std::numeric_limits<float>::quiet_NaN(), 0.0f, true),
                     &decoded));
     QVERIFY(!decode(replayGainSettingsPayload(1, 0.0f, 0.0f, true).chopped(1), &decoded));
-    QVERIFY(!decode(replayGainSettingsPayload(1, 0.0f, 0.0f, true) + QByteArray(1, '\0'), &decoded));
 
     BridgeClient client;
     isolateBridgeClient(client);
@@ -3309,6 +3309,56 @@ void BridgeClientTest::replayGainSettingsAreSentAndDecodedAsTheBackendHasThem() 
     QCOMPARE(client.replayGainPreampDb(), 1.0);
     QCOMPARE(client.replayGainUntaggedDb(), -4.0);
     QVERIFY(client.showReplayGainInStatusBar());
+}
+
+// Whether a track too short to scrobble shows as now playing ends the
+// settings section, after ReplayGain's; an older backend's section ends
+// before it, and it is on, as for a new install. The client sends a change
+// at once, as command 87, and takes the backend's value.
+void BridgeClientTest::lastFmNowPlayingShortTracksIsSentAndEndsTheSettingsSection() {
+    const auto decode = [](const QByteArray &payload, BinaryBridgeCodec::DecodedSnapshot *decoded) {
+        QString error;
+        return BinaryBridgeCodec::decodeSnapshotPacket(
+            packetWithSection(BinaryBridgeCodec::SectionSettings, payload), decoded, &error);
+    };
+    const QByteArray older = replayGainSettingsPayload(2, -2.5f, 6.0f, false);
+    BinaryBridgeCodec::DecodedSnapshot decoded;
+    QVERIFY(decode(older, &decoded));
+    QVERIFY(decoded.settings.lastFmNowPlayingShortTracks);
+    for (const bool send : {false, true}) {
+        decoded = {};
+        QVERIFY(decode(older + QByteArray(1, send ? '\1' : '\0'), &decoded));
+        QCOMPARE(decoded.settings.lastFmNowPlayingShortTracks, send);
+        // The settings before it keep theirs.
+        QCOMPARE(decoded.settings.replayGainMode, int(BinaryBridgeCodec::ReplayGainAlbum));
+        QVERIFY(!decoded.settings.showReplayGainInStatusBar);
+    }
+    // Nothing follows it.
+    QVERIFY(!decode(older + QByteArray(2, '\1'), &decoded));
+
+    BridgeClient client;
+    isolateBridgeClient(client);
+    QList<QByteArray> sent;
+    client.m_sendCommandOverride = [&sent](const QByteArray &payload) {
+        sent.push_back(payload);
+        return true;
+    };
+    QCOMPARE(quint16(BinaryBridgeCodec::CmdSetLastFmNowPlayingShortTracks), quint16(87));
+    QVERIFY(client.lastFmNowPlayingShortTracks());
+    QCOMPARE(client.settingDefaults().value(QStringLiteral("lastFmNowPlayingShortTracks")), QVariant(true));
+    client.setLastFmNowPlayingShortTracks(false);
+    QVERIFY(!client.lastFmNowPlayingShortTracks());
+    QCOMPARE(sent.size(), 1);
+    QCOMPARE(sent[0].size(), BinaryBridgeCodec::kCommandHeaderBytes + 1);
+    QCOMPARE(qFromLittleEndian<quint16>(sent[0].constData()), quint16(87));
+    QCOMPARE(sent[0].at(BinaryBridgeCodec::kCommandHeaderBytes), char(0));
+
+    // The backend's value wins.
+    BinaryBridgeCodec::DecodedSnapshot snapshot;
+    snapshot.settings.present = true;
+    snapshot.settings.lastFmNowPlayingShortTracks = true;
+    QVERIFY(client.processBinarySnapshot(snapshot));
+    QVERIFY(client.lastFmNowPlayingShortTracks());
 }
 
 void BridgeClientTest::appliedReplayGainIsShownForTheCurrentTrackOnly() {
@@ -11168,7 +11218,7 @@ void BridgeClientTest::settingDefaultsAreANewBackendsSettings() {
     QVERIFY(snapshots.wait(5000));
     // Configure Ferrous's Defaults: what the backend starts with.
     const QVariantMap defaults = client->settingDefaults();
-    QCOMPARE(defaults.size(), 25);
+    QCOMPARE(defaults.size(), 26);
     // The level meter is off for new installs.
     QCOMPARE(defaults.value(QStringLiteral("showLevelMeter")), QVariant(false));
     for (auto it = defaults.cbegin(); it != defaults.cend(); ++it) {

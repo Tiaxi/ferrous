@@ -2324,6 +2324,10 @@ bool BridgeClient::lastFmShowScrobbleProgress() const {
     return m_lastFmShowScrobbleProgress;
 }
 
+bool BridgeClient::lastFmNowPlayingShortTracks() const {
+    return m_lastFmNowPlayingShortTracks;
+}
+
 int BridgeClient::replayGainMode() const {
     return m_replayGainMode;
 }
@@ -2821,6 +2825,7 @@ QVariantMap BridgeClient::settingDefaults() const {
         {QStringLiteral("libraryWatchEnabled"), defaults.libraryWatchEnabled},
         {QStringLiteral("spectrogramFrequencyCap"), defaults.spectrogramFrequencyCap},
         {QStringLiteral("lastFmShowScrobbleProgress"), defaults.lastFmShowScrobbleProgress},
+        {QStringLiteral("lastFmNowPlayingShortTracks"), defaults.lastFmNowPlayingShortTracks},
         {QStringLiteral("replayGainMode"), defaults.replayGainMode},
         {QStringLiteral("replayGainPreampDb"), double(defaults.replayGainPreampDb)},
         {QStringLiteral("replayGainUntaggedDb"), double(defaults.replayGainUntaggedDb)},
@@ -3394,6 +3399,16 @@ void BridgeClient::setLastFmShowScrobbleProgress(bool value) {
     }
     sendBinaryCommand(BinaryBridgeCodec::encodeCommandU8(
         BinaryBridgeCodec::CmdSetLastFmShowScrobbleProgress,
+        static_cast<quint8>(value ? 1 : 0)));
+}
+
+void BridgeClient::setLastFmNowPlayingShortTracks(bool value) {
+    if (m_lastFmNowPlayingShortTracks != value) {
+        m_lastFmNowPlayingShortTracks = value;
+        scheduleSnapshotChanged();
+    }
+    sendBinaryCommand(BinaryBridgeCodec::encodeCommandU8(
+        BinaryBridgeCodec::CmdSetLastFmNowPlayingShortTracks,
         static_cast<quint8>(value ? 1 : 0)));
 }
 
@@ -7185,6 +7200,15 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         : m_lastFmShowScrobbleProgress;
     if (m_lastFmShowScrobbleProgress != lastFmShowScrobbleProgress) {
         m_lastFmShowScrobbleProgress = lastFmShowScrobbleProgress;
+        changed = true;
+        snapshotSignalChanged = true;
+    }
+
+    const bool lastFmNowPlayingShortTracks = snapshot.settings.present
+        ? snapshot.settings.lastFmNowPlayingShortTracks
+        : m_lastFmNowPlayingShortTracks;
+    if (m_lastFmNowPlayingShortTracks != lastFmNowPlayingShortTracks) {
+        m_lastFmNowPlayingShortTracks = lastFmNowPlayingShortTracks;
         changed = true;
         snapshotSignalChanged = true;
     }
