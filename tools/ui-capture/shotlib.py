@@ -113,7 +113,7 @@ class Session:
         if not frame:
             raise RuntimeError("KWin knows no frame of the main window: the pointer cannot be put in it")
         fx, fy, fw, fh = frame
-        inp = kwin_input.KWinInput(kwin_input.socket_path(os.path.join(self.a.iso, "runtime")))
+        inp = kwin_input.KWinInput(kwin_input.socket_path(self.a.runtime))
         try:
             ow, oh = kwin_output_size(self.size)
             x, y = self.neutral_point()
@@ -134,7 +134,7 @@ class Session:
     def kwin_key(self, name):
         """A real key through the session's KWin, to the window that has the keyboard."""
         import kwin_input
-        inp = kwin_input.KWinInput(kwin_input.socket_path(os.path.join(self.a.iso, "runtime")))
+        inp = kwin_input.KWinInput(kwin_input.socket_path(self.a.runtime))
         try:
             inp.key(kwin_input.KEYS[name])
         finally:

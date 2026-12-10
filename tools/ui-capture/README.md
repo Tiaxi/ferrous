@@ -52,7 +52,7 @@ checkout of the same source needs no rebuild):
 | --- | --- | --- |
 | `<source-dir>` (2nd argument) | the checkout that holds this folder | the tree under test |
 | `--out DIR` or `SHOT_OUT_ROOT` | `$SHOT_WORK/rounds` | where `<round>/` and `<round>-focus/` go |
-| `SHOT_WORK` | `$XDG_CACHE_HOME/ferrous-ui-capture` | source mirror (`src/`), build (`build/`), probes (`probe/`), fixtures (`fixtures/`), app folders and the template library DB (`run/`), bus sockets (`b/`), `tmp-<round>/` |
+| `SHOT_WORK` | `$XDG_CACHE_HOME/ferrous-ui-capture` | source mirror (`src/`), build (`build/`), probes (`probe/`), fixtures (`fixtures/`), app folders and the template library DB (`run/`), `tmp-<round>/` |
 | `SHOT_BUILD_WRAPPER` | none | a command the compiles run under, e.g. one that holds a build slot or lowers priority |
 | `SHOT_BUILD_TAG` | none | a separate mirror and build (`src$TAG`, `build$TAG`), so a test of the harness never shares a binary with a real round; runs of every tag still take turns (see the run lock below) |
 | `SHOT_NEUTRAL=0` | `1` | run the app at the real paths instead of `/mnt/ferrous` |
@@ -311,7 +311,9 @@ pack like a path left in a shot (exit 3; a focus-only run then publishes nothing
 - **Offscreen and private only.** Each app runs in its own `dbus-run-session` with a private bus socket and its
   own XDG folders, so the single-instance handoff and MPRIS never reach a Ferrous you are running; the driver
   records the private bus's names at start, and the template scan refuses to run if a Ferrous or MPRIS name is
-  already there. Run it from a terminal session; it unsets `DISPLAY` and `WAYLAND_DISPLAY` for the app and opens
+  already there. Its `XDG_RUNTIME_DIR`, which holds the sockets of KWin and the bus, is a short private folder of
+  its own in `/run/user/<uid>` (or `/tmp`), so no work folder or round name can make a socket's path too long; the
+  driver removes it when the app quits. Run it from a terminal session; it unsets `DISPLAY` and `WAYLAND_DISPLAY` for the app and opens
   no window. Use `SHOT_KWIN=1` (the default in `shoot_round.sh`): plain `QT_QPA_PLATFORM=offscreen` uses the
   software renderer, which draws the plots wrong.
 - **A grab takes as long as the machine is busy** (it encodes a PNG and walks the layout). Never make one race

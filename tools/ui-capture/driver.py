@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Drives a Ferrous build offscreen with shotprobe.so for screenshots.
 
-Isolation: own HOME/XDG_* dirs, XDG_RUNTIME_DIR and TMPDIR under <work>/run/<name>,
-a private session bus (dbus-run-session), no display variables, fakeaudiosink. The app falls back to
-autoaudiosink (a real device) when it cannot create the sink it is given, so no app starts unless
+Isolation: own HOME/XDG_* dirs and TMPDIR under <work>/run/<name>, a short private XDG_RUNTIME_DIR
+(session_runtime_dir), a private session bus (dbus-run-session), no display variables, fakeaudiosink. The app
+falls back to autoaudiosink (a real device) when it cannot create the sink it is given, so no app starts unless
 fakeaudiosink can be created (require_fake_sink). No network: every app runs behind a proxy that refuses
 every request (REFUSING_PROXY; offline_env, App.block_network), so a state that starts a real request (the
 iTunes dialog's search) fails at once and nothing leaves the machine.
@@ -11,7 +11,7 @@ iTunes dialog's search) fails at once and nothing leaves the machine.
 Environment:
   SHOT_APP   the ferrous binary to run (required)
   SHOT_OUT   where grab() writes PNGs (default <work>/shots)
-  SHOT_WORK  the work folder: fixtures/, run/, b/ (bus sockets) and probe/ (the built probes);
+  SHOT_WORK  the work folder: fixtures/, run/ and probe/ (the built probes);
              default $XDG_CACHE_HOME/ferrous-ui-capture
   SHOT_PROBE_DIR  where build_probes.sh put shotprobe.so and iconprobe (default <work>/probe); PROBE_DIR
              below is the one place the harness's Python resolves it
@@ -20,7 +20,9 @@ import os
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
+import weakref
 
 
 
@@ -183,6 +185,18 @@ def app_caches():
                 MESA_SHADER_CACHE_DIR=os.path.join(WORK, "run", f"mesa-cache-{slot}"))
 
 
+def session_runtime_dir():
+    """A new XDG_RUNTIME_DIR for one session, private (mkdtemp makes it 700) and short: KWin's Wayland socket and
+    the session bus's socket go in it, and a Unix socket's path has room for 107 bytes. Under <work>/run/<name>, a
+    long work folder or round name put KWin's socket past that, and KWin could not start (#1012; #913 in
+    run_under_kwin.sh). In the user's runtime folder where there is one, else in /tmp; a fresh name each, so
+    parallel sessions never share one."""
+    base = f"/run/user/{os.getuid()}"
+    if not (os.path.isdir(base) and os.access(base, os.W_OK | os.X_OK)):
+        base = "/tmp"
+    return tempfile.mkdtemp(prefix="ferrous-shot-", dir=base)
+
+
 class App:
     def __init__(self, name, scheme="BreezeLight", scale=1, size=(1600, 1000), fresh=True,
                  db_from=None, extra_env=None, font_pt=10, settings_extra="", anim_off=False, app_defaults=False):
@@ -191,9 +205,8 @@ class App:
         self.iso = os.path.join(WORK, "run", name)
         if fresh and os.path.isdir(self.iso):
             shutil.rmtree(self.iso)
-        for d in ("home", "config/ferrous", "data/ferrous", "cache", "tmp", "runtime", "probe"):
+        for d in ("home", "config/ferrous", "data/ferrous", "cache", "tmp", "probe"):
             os.makedirs(os.path.join(self.iso, d), exist_ok=True)
-        os.chmod(os.path.join(self.iso, "runtime"), 0o700)
         write_text(os.path.join(self.iso, "config", "kdeglobals"), kdeglobals(scheme, font_pt, anim_off))
         # Lets this harness's Python call KWin's restricted org.kde.KWin.ScreenShot2 (window captures with
         # their decoration) and send input through its fake-input protocol (kwin_input.py) inside this isolated
@@ -226,6 +239,10 @@ class App:
         os.mkfifo(fifo)
         self.replies = os.path.join(self.pdir, "reply.log")
         open(self.replies, "w").close()
+        # Removed by quit(), which a failed start calls too; past that, at best once the App is collected or Python
+        # exits normally (not when a signal kills it).
+        self.runtime = session_runtime_dir()
+        self._remove_runtime = weakref.finalize(self, shutil.rmtree, self.runtime, ignore_errors=True)
         env = {k: v for k, v in os.environ.items()
                if k not in ("WAYLAND_DISPLAY", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS",
                             "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID", "SESSION_MANAGER")}
@@ -236,7 +253,7 @@ class App:
             "XDG_CONFIG_HOME": os.path.join(self.iso, "config"),
             "XDG_DATA_HOME": os.path.join(self.iso, "data"),
             "XDG_CACHE_HOME": os.path.join(self.iso, "cache"),
-            "XDG_RUNTIME_DIR": os.path.join(self.iso, "runtime"),
+            "XDG_RUNTIME_DIR": self.runtime,
             "TMPDIR": os.path.join(self.iso, "tmp"),
             "QT_QPA_PLATFORM": "offscreen",
             "QT_QPA_PLATFORMTHEME": "kde",
@@ -259,11 +276,7 @@ class App:
                   'echo "$DBUS_SESSION_BUS_ADDRESS" > "$SHOTPROBE_DIR/bus-address.txt"; '
                   f'exec "{APP}"')
         busconf = os.path.join(self.iso, "session-bus.conf")
-        os.makedirs(os.path.join(WORK, "b"), exist_ok=True)
-        import hashlib
-        sock = os.path.join(WORK, "b", name[:12] + "-" + hashlib.sha1(name.encode()).hexdigest()[:7] + ".sock")
-        if os.path.exists(sock):
-            os.remove(sock)
+        sock = os.path.join(self.runtime, "bus")
         write_text(busconf,
             '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" '
             '"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n'
@@ -292,12 +305,13 @@ class App:
                                      env=env, stdout=self.log, stderr=subprocess.STDOUT,
                                      start_new_session=True)
         self.n = 0
-        self.fifo = os.fdopen(os.open(fifo, os.O_RDWR), "w")
-        self.wait_reply("0", 30)
+        self.fifo = None
         try:
+            self.fifo = os.fdopen(os.open(fifo, os.O_RDWR), "w")
+            self.wait_reply("0", 30)
             self.block_network()
         except Exception:
-            self.quit()
+            self.quit()  # (an app that never answered is stopped too, and its runtime folder removed)
             raise
 
     def block_network(self):
@@ -377,13 +391,17 @@ class App:
 
     def quit(self):
         try:
-            self.cmd("quit", timeout=5)
-        except Exception:
-            pass
-        try:
-            self.proc.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            os.killpg(self.proc.pid, signal.SIGTERM)  # own session: dbus-run-session + app only
-            self.proc.wait(timeout=10)
-        self.fifo.close()
-        self.log.close()
+            try:
+                self.cmd("quit", timeout=5)
+            except Exception:
+                pass
+            try:
+                self.proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.proc.pid, signal.SIGTERM)  # own session: dbus-run-session + app only
+                self.proc.wait(timeout=10)
+            if self.fifo:
+                self.fifo.close()
+            self.log.close()
+        finally:
+            self._remove_runtime()

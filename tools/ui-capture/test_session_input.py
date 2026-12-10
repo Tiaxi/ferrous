@@ -53,7 +53,7 @@ class PrimeInput(unittest.TestCase):
 
         s = shotlib.Session.__new__(shotlib.Session)
         s.size = (1600, 1000)
-        s.a = types.SimpleNamespace(iso=_TMP, wait_for=lambda *a, **kw: True)
+        s.a = types.SimpleNamespace(runtime=_TMP, wait_for=lambda *a, **kw: True)
         s.ev, s.kwin_frame, s.cmd = (lambda js: "Ferrous"), (lambda title: frame), cmd
         with mock.patch.object(kwin_input, "KWinInput", lambda path: FakeInput(log)):
             try:
