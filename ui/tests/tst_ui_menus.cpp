@@ -1164,6 +1164,24 @@ void UiMenusTest::menusAreWindowsThatReachPastASmallWindow() {
     QTest::keyClick(contextWindow, Qt::Key_Escape);
     QTRY_VERIFY(!contextMenu->property("visible").toBool());
     QTRY_VERIFY(field->hasActiveFocus());
+
+    // A menu that closes before the offscreen platform has handed it the
+    // keyboard, as when a test's wait ends in the pass that opened it,
+    // gives the keyboard back all the same (returnFocusFromClosedPopups,
+    // #1070).
+    if (QGuiApplication::platformName() == QLatin1String("offscreen")) {
+        QSignalSpy focusMoves(qGuiApp, &QGuiApplication::focusWindowChanged);
+        QVERIFY(QMetaObject::invokeMethod(contextMenu, "popupAt", Q_ARG(QVariant, QVariant::fromValue(area)),
+                                          Q_ARG(QVariant, point.x()), Q_ARG(QVariant, point.y())));
+        QVERIFY(contextWindow->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(contextMenu, "close"));
+        QVERIFY(!contextWindow->isVisible());
+        QCOMPARE(focusMoves.count(), 0);
+        QTRY_VERIFY(!focusMoves.isEmpty());
+        QCOMPARE(qvariant_cast<QWindow *>(focusMoves.first().at(0)), contextWindow);
+        QTRY_COMPARE(QGuiApplication::focusWindow(), window);
+        QVERIFY(field->hasActiveFocus());
+    }
 }
 
 namespace {
