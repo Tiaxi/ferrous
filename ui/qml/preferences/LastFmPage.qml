@@ -92,8 +92,8 @@ Preferences.PreferencesPage {
         checkBox: scrobblingCheckBox
         // When the app would scrobble is nothing to a build that can't.
         visible: root.buildConfigured
-        text: I18n.i18nc("@info", "Tracks longer than 30 seconds are scrobbled when playback stops or the track "
-            + "ends, once half of the track or 4 minutes has been played, whichever comes first.")
+        text: I18n.i18nc("@info", "Tracks longer than 30 seconds are scrobbled once half of the track or 4 minutes "
+            + "has been played, whichever comes first.")
     }
 
     // Last.fm's own clients send a track of any length as now playing, so
@@ -113,6 +113,24 @@ Preferences.PreferencesPage {
         text: I18n.i18nc("@option:check", "Show the Last.fm status in the status bar")
         checked: root.settings.value("lastFmShowScrobbleProgress")
         onToggled: root.settings.setValue("lastFmShowScrobbleProgress", checked)
+    }
+
+    // When a scrobble goes to Last.fm, a choice of its own after the
+    // scrobbling switches. Either way it is saved as soon as the play
+    // qualifies, so quitting doesn't lose it; held until the track ends, it
+    // is sent then, or after the next start if the app quits first. At once
+    // is what Ferrous always did, so it is a new install's.
+    Components.DialogComboBox {
+        objectName: "lastFmSendScrobblesComboBox"
+        visible: root.buildConfigured
+        Kirigami.FormData.label: root.buildConfigured ? I18n.i18nc("@label:listbox", "Send scrobbles:") : ""
+        Layout.preferredWidth: Math.max(Kirigami.Units.gridUnit * 11, implicitWidth)
+        model: [
+            I18n.i18nc("@item:inlistbox when a scrobble is sent to Last.fm", "As soon as a track qualifies"),
+            I18n.i18nc("@item:inlistbox when a scrobble is sent to Last.fm", "When the track ends or changes")
+        ]
+        currentIndex: root.settings.value("lastFmSendScrobblesAtPlayEnd") === true ? 1 : 0
+        onActivated: function(index) { root.settings.setValue("lastFmSendScrobblesAtPlayEnd", index === 1) }
     }
 
     // The account is a group of its own, as General's groups are apart

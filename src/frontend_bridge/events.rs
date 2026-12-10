@@ -825,11 +825,17 @@ pub(super) fn tick_lastfm_playback_at(
     let restarted = track_change.path.is_some()
         && track_change.path == current_path
         && track_change.generation != tracker.track_change_generation;
-    if restarted || tracker.active_path != current_path {
+    // A stopped track played again from its start, without a track change,
+    // when its stop and its play reached the bridge between two ticks.
+    let replayed = tracker.active_path.is_some()
+        && track_change.generation == tracker.track_change_generation
+        && state.play_serial != tracker.play_serial;
+    if restarted || replayed || tracker.active_path != current_path {
         let ended_early = end_lastfm_play(state, lastfm_handle, tracker, now);
         *tracker = LastFmPlaybackTracker {
             active_path: current_path,
             track_change_generation: track_change.generation,
+            play_serial: state.play_serial,
             duration_seconds: match u32::try_from(state.playback.duration.as_secs()) {
                 Ok(value) if value > 0 => Some(value),
                 _ => None,
@@ -843,6 +849,7 @@ pub(super) fn tick_lastfm_playback_at(
         let ended_early = end_lastfm_play(state, lastfm_handle, tracker, now);
         *tracker = LastFmPlaybackTracker {
             track_change_generation: tracker.track_change_generation,
+            play_serial: state.play_serial,
             ended_early,
             ..LastFmPlaybackTracker::default()
         };
@@ -893,6 +900,14 @@ pub(super) fn tick_lastfm_playback_at(
     // Queue as soon as the play qualifies, so that quitting or crashing
     // later in the track cannot lose it.
     queue_lastfm_scrobble_if_ready(state, lastfm_handle, tracker);
+    // Sending at once again, the held scrobble need not wait any longer.
+    if !state
+        .settings
+        .integrations
+        .lastfm_send_scrobbles_at_play_end
+    {
+        release_held_lastfm_scrobble(lastfm_handle, tracker);
+    }
 
     if state.lastfm.enabled
         && !state.lastfm_scrobbling_paused
@@ -928,7 +943,9 @@ fn now_playing_allowed_for_length(state: &BridgeState, tracker: &LastFmPlaybackT
 }
 
 /// Credits listening up to `now` and queues the scrobble if the play
-/// qualifies. Runs when a play ends, including at shutdown.
+/// qualifies. Runs when a play ends, including at shutdown, which sends
+/// nothing: a scrobble held until its play ends stays queued and is sent
+/// after the next start.
 pub(super) fn finalize_lastfm_track(
     state: &BridgeState,
     lastfm_handle: &LastFmHandle,
@@ -947,9 +964,18 @@ fn advance_lastfm_listened_duration(tracker: &mut LastFmPlaybackTracker, now: In
     }
 }
 
+/// Sends the scrobble held until the play `tracker` follows ends, if it
+/// holds one.
+fn release_held_lastfm_scrobble(lastfm_handle: &LastFmHandle, tracker: &mut LastFmPlaybackTracker) {
+    if std::mem::take(&mut tracker.scrobble_held) {
+        lastfm_handle.command(LastFmCommand::ReleaseScrobble);
+    }
+}
+
 /// Ends the play `tracker` follows, as [`finalize_lastfm_track`] does, and
-/// returns it if it ended before its scrobble point. Without a play, which
-/// a tracker that has been reset has, it keeps the play that ended last.
+/// sends its scrobble if it held it until now. Returns the play if it
+/// ended before its scrobble point. Without a play, which a tracker that
+/// has been reset has, it keeps the play that ended last.
 fn end_lastfm_play(
     state: &BridgeState,
     lastfm_handle: &LastFmHandle,
@@ -957,6 +983,7 @@ fn end_lastfm_play(
     now: Instant,
 ) -> Option<EndedEarlyPlay> {
     finalize_lastfm_track(state, lastfm_handle, tracker, now);
+    release_held_lastfm_scrobble(lastfm_handle, tracker);
     if tracker.started_at_utc.is_none() {
         return tracker.ended_early;
     }
@@ -1008,15 +1035,27 @@ fn queue_lastfm_scrobble_if_ready(
     if tracker.artist.is_empty() || tracker.track.is_empty() {
         return;
     }
-    let ordinal = lastfm_handle.queue_scrobble(LastFmScrobbleEntry {
+    let entry = LastFmScrobbleEntry {
         artist: tracker.artist.clone(),
         track: tracker.track.clone(),
         album: lastfm::normalize_album_for_submission(&tracker.album),
         track_number: tracker.track_number,
         duration_seconds: tracker.duration_seconds,
         timestamp_utc: tracker.started_at_utc.unwrap_or_else(unix_timestamp_now),
-    });
+    };
+    // Held, it is queued and saved now all the same; only the send waits
+    // for the play to end.
+    let held = state
+        .settings
+        .integrations
+        .lastfm_send_scrobbles_at_play_end;
+    let ordinal = if held {
+        lastfm_handle.queue_held_scrobble(entry)
+    } else {
+        lastfm_handle.queue_scrobble(entry)
+    };
     tracker.scrobble = PlayScrobble::Queued(ordinal);
+    tracker.scrobble_held = held;
 }
 
 /// What the scrobble progress indicator shows for the play `tracker`
@@ -1052,7 +1091,10 @@ pub(super) fn scrobble_indicator(
         threshold_ms: threshold_seconds.map_or(0, |seconds| seconds.saturating_mul(1000)),
         ..ScrobbleIndicator::default()
     };
-    if let PlayScrobble::Queued(ordinal) = tracker.scrobble {
+    if tracker.scrobble_held {
+        // Nothing is sent until the play ends.
+        indicator.state = ScrobbleIndicatorState::Queued;
+    } else if let PlayScrobble::Queued(ordinal) = tracker.scrobble {
         let latest = state
             .lastfm
             .latest_scrobble
@@ -4118,6 +4160,297 @@ mod tests {
         state.settings.integrations.lastfm_now_playing_short_tracks = true;
         tick_at(&state, &handle, &mut tracker, start, 8);
         assert!(sent(&commands).is_empty());
+    }
+
+    /// The scrobble commands sent, in order: a scrobble sent at once or
+    /// held, by its play's start, and a release.
+    fn scrobble_sends(commands: &Receiver<LastFmCommand>) -> Vec<String> {
+        commands
+            .try_iter()
+            .filter_map(|command| match command {
+                LastFmCommand::QueueScrobble(entry) => {
+                    Some(format!("send {}", entry.timestamp_utc))
+                }
+                LastFmCommand::QueueHeldScrobble(entry) => {
+                    Some(format!("hold {}", entry.timestamp_utc))
+                }
+                LastFmCommand::ReleaseScrobble => Some("release".to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// How a test ends a play.
+    #[derive(Debug, Clone)]
+    enum PlayEnd {
+        Stop,
+        /// Another track, skipped to by hand or played gaplessly.
+        Change(TrackChangeKind),
+        /// Repeat One plays the track again, gaplessly.
+        RepeatOne,
+        /// The queue is cleared.
+        Clear,
+    }
+
+    /// Ends the play of `path` that `state` shows, as `end` does.
+    fn end_play(
+        end: PlayEnd,
+        path: &Path,
+        state: &mut BridgeState,
+        playback_tx: &Sender<PlaybackEvent>,
+        playback_rx: &Receiver<PlaybackEvent>,
+    ) {
+        let (analysis, _analysis_rx) = AnalysisEngine::new();
+        let (metadata, _metadata_rx) = MetadataService::new();
+        let change = |to: PathBuf, kind: TrackChangeKind, state: &mut BridgeState| {
+            let token = state.last_track_change.track_token + 1;
+            playback_tx
+                .send(PlaybackEvent::track_change(
+                    to,
+                    0,
+                    kind,
+                    token,
+                    &state.playback,
+                ))
+                .expect("send track change");
+            pump_playback_events(playback_rx, &analysis, &metadata, state);
+        };
+        match end {
+            PlayEnd::Stop => state.playback.state = PlaybackState::Stopped,
+            PlayEnd::Change(kind) => change(p("/fixtures/held-next.flac"), kind, state),
+            PlayEnd::RepeatOne => change(path.to_path_buf(), TrackChangeKind::Gapless, state),
+            PlayEnd::Clear => {
+                state.playback.current = None;
+                state.playback.state = PlaybackState::Stopped;
+            }
+        }
+    }
+
+    /// At once, a play's scrobble is sent as soon as it qualifies; held,
+    /// it is queued then all the same, and released only once the play
+    /// ends, whichever way it ends: a pause or a seek is not an end. The
+    /// next play, after a gapless change or Repeat One's, starts unheld and
+    /// holds its own (#988).
+    #[test]
+    fn a_scrobble_is_sent_at_once_or_held_until_its_play_ends() {
+        let track_path = p("/fixtures/held.flac");
+        let ends = [
+            PlayEnd::Stop,
+            PlayEnd::Change(TrackChangeKind::Manual),
+            PlayEnd::Change(TrackChangeKind::Gapless),
+            PlayEnd::RepeatOne,
+            PlayEnd::Clear,
+        ];
+        for at_end in [false, true] {
+            for end in ends.clone() {
+                let case = format!("{end:?}, held {at_end}");
+                let (handle, commands) = lastfm::test_support::command_handle();
+                let (playback_tx, playback_rx) = crossbeam_channel::unbounded::<PlaybackEvent>();
+                let mut state = lastfm_playing_state(&track_path);
+                state
+                    .settings
+                    .integrations
+                    .lastfm_send_scrobbles_at_play_end = at_end;
+                let mut tracker = LastFmPlaybackTracker::default();
+                let start = Instant::now();
+                tick_at(&state, &handle, &mut tracker, start, 0);
+                let shown = tick_at(&state, &handle, &mut tracker, start, 130);
+                let queued = if at_end { "hold" } else { "send" };
+                assert_eq!(
+                    scrobble_sends(&commands),
+                    vec![format!("{queued} 1700000000")],
+                    "{case}"
+                );
+                assert_eq!(
+                    shown.state,
+                    if at_end {
+                        ScrobbleIndicatorState::Queued
+                    } else {
+                        ScrobbleIndicatorState::Sending
+                    },
+                    "{case}"
+                );
+
+                // Paused, sought and resumed: the play goes on.
+                state.playback.state = PlaybackState::Paused;
+                let shown = tick_at(&state, &handle, &mut tracker, start, 140);
+                assert_eq!(
+                    shown.state == ScrobbleIndicatorState::Queued,
+                    at_end,
+                    "{case}"
+                );
+                state.playback.position = Duration::from_secs(20);
+                tick_at(&state, &handle, &mut tracker, start, 150);
+                state.playback.state = PlaybackState::Playing;
+                state.playback.position = Duration::from_secs(200);
+                tick_at(&state, &handle, &mut tracker, start, 160);
+                assert!(scrobble_sends(&commands).is_empty(), "{case}");
+
+                end_play(end, &track_path, &mut state, &playback_tx, &playback_rx);
+                let shown = tick_at(&state, &handle, &mut tracker, start, 170);
+                let released = if at_end {
+                    vec!["release".to_string()]
+                } else {
+                    vec![]
+                };
+                assert_eq!(scrobble_sends(&commands), released, "{case}");
+                assert_ne!(shown.state, ScrobbleIndicatorState::Queued, "{case}");
+                assert!(!tracker.scrobble_held, "{case}");
+
+                // A play after it counts afresh and holds its own scrobble,
+                // released when it ends in turn.
+                if state.playback.state == PlaybackState::Playing {
+                    state.metadata.source_path = state
+                        .playback
+                        .current
+                        .as_ref()
+                        .map(|path| path.to_string_lossy().into_owned());
+                    let shown = tick_at(&state, &handle, &mut tracker, start, 200);
+                    assert_eq!(shown.state, ScrobbleIndicatorState::Listening, "{case}");
+                    assert!(scrobble_sends(&commands).is_empty(), "{case}");
+                    tick_at(&state, &handle, &mut tracker, start, 300);
+                    assert_eq!(
+                        scrobble_sends(&commands),
+                        vec![format!("{queued} 1700000170")],
+                        "{case}"
+                    );
+                    state.playback.state = PlaybackState::Stopped;
+                    tick_at(&state, &handle, &mut tracker, start, 310);
+                    assert_eq!(scrobble_sends(&commands), released, "{case}");
+                }
+                // Nothing is released twice.
+                tick_at(&state, &handle, &mut tracker, start, 320);
+                assert!(scrobble_sends(&commands).is_empty(), "{case}");
+            }
+        }
+    }
+
+    /// A stop and a play of the same track that reach the bridge between
+    /// two ticks still end one play and start the next: the held scrobble
+    /// is released, and the new play counts towards its own.
+    #[test]
+    fn a_stop_and_a_replay_between_two_ticks_end_the_held_play() {
+        let (analysis, _analysis_rx) = AnalysisEngine::new();
+        let (metadata, _metadata_rx) = MetadataService::new();
+        let (playback_tx, playback_rx) = crossbeam_channel::unbounded::<PlaybackEvent>();
+        let (handle, commands) = lastfm::test_support::command_handle();
+        let track_path = p("/fixtures/held-replayed.flac");
+        let mut state = lastfm_playing_state(&track_path);
+        state
+            .settings
+            .integrations
+            .lastfm_send_scrobbles_at_play_end = true;
+        let mut tracker = LastFmPlaybackTracker::default();
+        let start = Instant::now();
+        tick_at(&state, &handle, &mut tracker, start, 0);
+        tick_at(&state, &handle, &mut tracker, start, 130);
+        assert_eq!(scrobble_sends(&commands), vec!["hold 1700000000"]);
+
+        let mut stopped = state.playback.clone();
+        stopped.state = PlaybackState::Stopped;
+        let playing = state.playback.clone();
+        for snapshot in [stopped, playing] {
+            playback_tx
+                .send(PlaybackEvent::Snapshot(snapshot))
+                .expect("send snapshot");
+        }
+        pump_playback_events(&playback_rx, &analysis, &metadata, &mut state);
+        assert_eq!(state.playback.state, PlaybackState::Playing);
+        tick_at(&state, &handle, &mut tracker, start, 140);
+        assert_eq!(scrobble_sends(&commands), vec!["release"]);
+        tick_at(&state, &handle, &mut tracker, start, 270);
+        assert_eq!(scrobble_sends(&commands), vec!["hold 1700000140"]);
+    }
+
+    /// A play that reaches its scrobble point only as it ends is held and
+    /// released at once; one that ends as the app quits is held and stays
+    /// queued, for the next start to send: quitting sends nothing.
+    #[test]
+    fn a_held_scrobble_is_released_when_its_play_ends_but_not_when_the_app_quits() {
+        let track_path = p("/fixtures/held-at-the-end.flac");
+        for quit in [false, true] {
+            let (handle, commands) = lastfm::test_support::command_handle();
+            let mut state = lastfm_playing_state(&track_path);
+            state
+                .settings
+                .integrations
+                .lastfm_send_scrobbles_at_play_end = true;
+            let mut tracker = LastFmPlaybackTracker::default();
+            let start = Instant::now();
+            tick_at(&state, &handle, &mut tracker, start, 0);
+            tick_at(&state, &handle, &mut tracker, start, 100);
+            if quit {
+                finalize_lastfm_track(
+                    &state,
+                    &handle,
+                    &mut tracker,
+                    start + Duration::from_secs(130),
+                );
+                assert_eq!(scrobble_sends(&commands), vec!["hold 1700000000"]);
+            } else {
+                state.playback.state = PlaybackState::Stopped;
+                tick_at(&state, &handle, &mut tracker, start, 130);
+                assert_eq!(
+                    scrobble_sends(&commands),
+                    vec!["hold 1700000000", "release"]
+                );
+            }
+        }
+    }
+
+    /// Turned off while a scrobble is held, the setting sends it at the
+    /// next tick, and the play's end sends nothing more; turned on after a
+    /// scrobble was sent, it changes nothing for that play.
+    #[test]
+    fn changing_when_scrobbles_are_sent_mid_play_takes_effect_at_once() {
+        let track_path = p("/fixtures/held-toggled.flac");
+        let (handle, commands) = lastfm::test_support::command_handle();
+        let mut state = lastfm_playing_state(&track_path);
+        state
+            .settings
+            .integrations
+            .lastfm_send_scrobbles_at_play_end = true;
+        let mut tracker = LastFmPlaybackTracker::default();
+        let start = Instant::now();
+        tick_at(&state, &handle, &mut tracker, start, 0);
+        tick_at(&state, &handle, &mut tracker, start, 130);
+        assert_eq!(scrobble_sends(&commands), vec!["hold 1700000000"]);
+
+        state
+            .settings
+            .integrations
+            .lastfm_send_scrobbles_at_play_end = false;
+        let shown = tick_at(&state, &handle, &mut tracker, start, 131);
+        assert_eq!(scrobble_sends(&commands), vec!["release"]);
+        assert_eq!(shown.state, ScrobbleIndicatorState::Sending);
+        state
+            .settings
+            .integrations
+            .lastfm_send_scrobbles_at_play_end = true;
+        tick_at(&state, &handle, &mut tracker, start, 132);
+        state.playback.state = PlaybackState::Stopped;
+        tick_at(&state, &handle, &mut tracker, start, 133);
+        assert!(scrobble_sends(&commands).is_empty());
+
+        // Sent at once, then the setting turned on: the play's end has
+        // nothing to release.
+        state
+            .settings
+            .integrations
+            .lastfm_send_scrobbles_at_play_end = false;
+        state.playback.state = PlaybackState::Playing;
+        tick_at(&state, &handle, &mut tracker, start, 200);
+        tick_at(&state, &handle, &mut tracker, start, 330);
+        assert_eq!(scrobble_sends(&commands), vec!["send 1700000200"]);
+        state
+            .settings
+            .integrations
+            .lastfm_send_scrobbles_at_play_end = true;
+        let shown = tick_at(&state, &handle, &mut tracker, start, 331);
+        assert_eq!(shown.state, ScrobbleIndicatorState::Sending);
+        state.playback.state = PlaybackState::Stopped;
+        tick_at(&state, &handle, &mut tracker, start, 332);
+        assert!(scrobble_sends(&commands).is_empty());
     }
 
     #[test]

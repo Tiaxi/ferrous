@@ -239,6 +239,7 @@ Item {
         property int lastFmAuthState: 0
         property bool lastFmShowScrobbleProgress: true
         property bool lastFmNowPlayingShortTracks: true
+        property bool lastFmSendScrobblesAtPlayEnd: false
         property bool lastFmScrobblingPaused: false
         property int lastFmScrobbleState: 0
         property int lastFmScrobbleIneligibility: 0
@@ -300,6 +301,7 @@ Item {
         function setLastFmScrobblingPaused(value) {}
         function setLastFmShowScrobbleProgress(value) {}
         function setLastFmNowPlayingShortTracks(value) {}
+        function setLastFmSendScrobblesAtPlayEnd(value) {}
         function setSystemMediaControlsEnabled(value) {}
         function setLibraryWatchEnabled(value) { libraryWatchEnabled = value }
         function openContainingFolder(path) {}

@@ -135,7 +135,9 @@ AbstractButton {
         if (root.scrobbleState === 1) {
             return "listening"
         }
-        if (root.scrobbleState === 2 || root.scrobbleState === 3) {
+        // A scrobble held until the track ends looks as one being sent:
+        // the listening is done either way. Its tooltip tells them apart.
+        if (root.scrobbleState === 2 || root.scrobbleState === 3 || root.scrobbleState === 8) {
             return "scrobbled"
         }
         if (root.scrobbleState === 6 && root.ineligibility === 3) {
@@ -281,8 +283,12 @@ AbstractButton {
                 FormatUtils.formatClockTime(root.listenedSeconds),
                 FormatUtils.formatClockTime(root.thresholdSeconds))
         case "scrobbled":
-            return root.scrobbleState === 3
-                ? I18n.i18nc("@info:tooltip", "Last.fm: scrobbled")
+            if (root.scrobbleState === 3) {
+                return I18n.i18nc("@info:tooltip", "Last.fm: scrobbled")
+            }
+            return root.scrobbleState === 8
+                ? I18n.i18nc("@info:tooltip the scrobble is sent once the track ends or another starts",
+                    "Last.fm: scrobble queued until the track ends or changes")
                 : I18n.i18nc("@info:tooltip", "Last.fm: sending the scrobble")
         case "queued":
             return root.uiBridge.lastFmScrobbleMessage.length > 0

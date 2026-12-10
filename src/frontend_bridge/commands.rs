@@ -400,7 +400,8 @@ fn handle_settings_bridge_command(
         | BridgeSettingsCommand::DisconnectLastFm
         | BridgeSettingsCommand::SetLastFmScrobblingPaused(_)
         | BridgeSettingsCommand::SetLastFmShowScrobbleProgress(_)
-        | BridgeSettingsCommand::SetLastFmNowPlayingShortTracks(_) => {
+        | BridgeSettingsCommand::SetLastFmNowPlayingShortTracks(_)
+        | BridgeSettingsCommand::SetLastFmSendScrobblesAtPlayEnd(_) => {
             handle_lastfm_settings_command(cmd, state, context);
         }
     }
@@ -501,6 +502,17 @@ fn handle_lastfm_settings_command(
         // was not sent, it is sent then; turned off after it was, it stays.
         BridgeSettingsCommand::SetLastFmNowPlayingShortTracks(send) => {
             state.settings.integrations.lastfm_now_playing_short_tracks = *send;
+            *context.settings_dirty = true;
+        }
+        // In effect from the next tick: turned off while the current play's
+        // scrobble is held, it is sent then; turned on after it was sent,
+        // nothing changes. Only a scrobble queued after it waits for its
+        // play to end.
+        BridgeSettingsCommand::SetLastFmSendScrobblesAtPlayEnd(at_end) => {
+            state
+                .settings
+                .integrations
+                .lastfm_send_scrobbles_at_play_end = *at_end;
             *context.settings_dirty = true;
         }
         _ => {}

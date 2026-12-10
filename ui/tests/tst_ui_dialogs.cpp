@@ -2767,6 +2767,7 @@ void UiDialogsTest::everyConfigureSettingReachesTheBridge() {
         {kVisualizationPage, "spectrogramFftComboBox", 1, "fftSize", 1024},
         {kVisualizationPage, "channelButtonsComboBox", 2, "channelButtonsVisibility", 2},
         {kGeneralPage, "viewerFullscreenComboBox", 0, "viewerFullscreenMode", 0},
+        {kLastFmPage, "lastFmSendScrobblesComboBox", 1, "lastFmSendScrobblesAtPlayEnd", true},
     };
     for (const Choice &choice : choices) {
         QVERIFY(dialog->setProperty("pageIndex", choice.page));

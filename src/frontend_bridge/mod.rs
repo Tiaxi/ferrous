@@ -427,6 +427,9 @@ pub enum BridgeSettingsCommand {
     SetLastFmShowScrobbleProgress(bool),
     /// Whether a track too short to scrobble is sent as now playing.
     SetLastFmNowPlayingShortTracks(bool),
+    /// Whether a scrobble is sent once its play ends rather than as soon
+    /// as the play qualifies.
+    SetLastFmSendScrobblesAtPlayEnd(bool),
 }
 
 impl SpectrogramViewMode {
@@ -671,6 +674,9 @@ pub enum ScrobbleIndicatorState {
     /// Scrobbling was paused while the play was playing, so it is never
     /// scrobbled.
     Skipped,
+    /// The play reached the scrobble point; the scrobble is queued and is
+    /// sent once the play ends.
+    Queued,
 }
 
 impl ScrobbleIndicatorState {
@@ -685,6 +691,7 @@ impl ScrobbleIndicatorState {
             Self::Waiting => 5,
             Self::Ineligible => 6,
             Self::Skipped => 7,
+            Self::Queued => 8,
         }
     }
 }
@@ -777,6 +784,10 @@ pub struct BridgeIntegrationSettings {
     /// playing. Off, a track is sent once its length is known and long
     /// enough to scrobble.
     pub lastfm_now_playing_short_tracks: bool,
+    /// Whether a scrobble is sent to Last.fm only once its play ends: the
+    /// track ends, another starts or playback stops. Either way it is
+    /// queued and saved as soon as the play qualifies.
+    pub lastfm_send_scrobbles_at_play_end: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -851,6 +862,7 @@ impl Default for BridgeSettings {
                 lastfm_username: String::new(),
                 lastfm_show_scrobble_progress: true,
                 lastfm_now_playing_short_tracks: true,
+                lastfm_send_scrobbles_at_play_end: false,
             },
             window: WindowLayout::default(),
             queue_columns: QueueColumnSettings::default(),
@@ -957,6 +969,9 @@ struct LastFmPlaybackTracker {
     active_path: Option<PathBuf>,
     /// `TrackChangeMarker::generation` when this play started.
     track_change_generation: u64,
+    /// `BridgeState::play_serial` when this play started, which tells a
+    /// stopped track played again even when the tracker never saw it stop.
+    play_serial: u64,
     artist: String,
     track: String,
     album: String,
@@ -969,6 +984,9 @@ struct LastFmPlaybackTracker {
     last_listen_tick: Option<Instant>,
     now_playing_sent: bool,
     scrobble: PlayScrobble,
+    /// Whether the play's scrobble is queued but held until the play ends;
+    /// see [`crate::lastfm::Command::QueueHeldScrobble`].
+    scrobble_held: bool,
     /// Whether the current track's metadata has been read.
     metadata_seen: bool,
     /// The last play, when it ended before its scrobble point, until
@@ -4681,7 +4699,7 @@ mod tests {
             fn(bool) -> BridgeSettingsCommand,
             fn(&BridgeSettings) -> bool,
         );
-        let switches: [Switch; 6] = [
+        let switches: [Switch; 7] = [
             (BridgeSettingsCommand::SetShowLevelMeter, |settings| {
                 settings.display.show_level_meter
             }),
@@ -4696,6 +4714,10 @@ mod tests {
             (
                 BridgeSettingsCommand::SetLastFmNowPlayingShortTracks,
                 |settings| settings.integrations.lastfm_now_playing_short_tracks,
+            ),
+            (
+                BridgeSettingsCommand::SetLastFmSendScrobblesAtPlayEnd,
+                |settings| settings.integrations.lastfm_send_scrobbles_at_play_end,
             ),
             (BridgeSettingsCommand::SetStretchShortTracks, |settings| {
                 settings.display.stretch_short_tracks
@@ -8665,6 +8687,220 @@ mod tests {
         bytes.extend_from_slice(&data.to_le_bytes());
         bytes.extend_from_slice(&samples);
         std::fs::write(path, bytes).expect("fixture track");
+    }
+
+    /// With the GStreamer engine, a gapless change to the next track and
+    /// Repeat One's replay each end a play without a stop: the scrobble
+    /// held until the play ends is released at that boundary, and the next
+    /// play holds its own, released when playback stops (#988). The
+    /// listening is counted on the test's clock; playback is real.
+    #[cfg(feature = "gst")]
+    #[test]
+    fn a_held_scrobble_is_released_at_a_gapless_change_and_at_repeat_one() {
+        /// What a tick of the play the test follows did.
+        struct Ticked {
+            /// The scrobble commands sent.
+            sends: Vec<String>,
+            path: Option<PathBuf>,
+            started_utc: Option<i64>,
+            /// Whether the play counts towards a scrobble of its own.
+            fresh: bool,
+        }
+        impl Ticked {
+            fn sent(self) -> (Vec<String>, Option<PathBuf>) {
+                (self.sends, self.path)
+            }
+        }
+        let _guard = test_guard();
+        let dir = std::env::temp_dir().join(format!(
+            "ferrous-bridge-held-scrobble-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("fixture dir");
+        // Long enough to scrobble: its scrobble point is at 31 s.
+        let long = dir.join("long.wav");
+        let next = dir.join("next.wav");
+        write_tone_wav(&long, 62_000);
+        write_tone_wav(&next, 62_000);
+        for repeat_one in [false, true] {
+            let case = if repeat_one { "Repeat One" } else { "gapless" };
+            let (runtime_lastfm, _runtime_commands) = crate::lastfm::test_support::command_handle();
+            let mut runtime = BridgeLoopRuntime::new(
+                BridgeRuntimeOptions {
+                    lastfm: Some((runtime_lastfm, never())),
+                    ..BridgeRuntimeOptions::default()
+                },
+                None,
+            );
+            cut_off_workers(&mut runtime, &[Worker::Playback]);
+            let (analysis_tx, _analysis) = unbounded();
+            let (playback, engine_events) =
+                crate::playback::PlaybackEngine::on_test_output(analysis_tx);
+            runtime.playback = playback;
+            // The engine's events reach the loop one per wake.
+            let (forward, playback_rx) = unbounded();
+            runtime.playback_rx = playback_rx;
+            let (event_tx, event_rx) = unbounded();
+            let deadline = Instant::now() + Duration::from_secs(20);
+            runtime.state.lastfm.enabled = true;
+            runtime.state.lastfm.build_configured = true;
+            runtime.state.lastfm.auth_state = crate::lastfm::AuthState::Connected;
+            runtime
+                .state
+                .settings
+                .integrations
+                .lastfm_send_scrobbles_at_play_end = true;
+            // The play the test follows, on its own clock.
+            let (lastfm, commands) = crate::lastfm::test_support::command_handle();
+            let mut tracker = LastFmPlaybackTracker::default();
+            let start = Instant::now();
+            let mut seconds = 0;
+            // Moves the clock on by `advance` seconds and ticks: the
+            // scrobble commands sent, and the play followed.
+            let mut tick = |runtime: &mut BridgeLoopRuntime, advance: u64| {
+                seconds += advance;
+                // The tags of whichever track plays.
+                runtime.state.metadata.source_path = runtime
+                    .state
+                    .playback
+                    .current
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned());
+                runtime.state.metadata.artist = "Artist".to_string();
+                runtime.state.metadata.title = "Title".to_string();
+                super::events::tick_lastfm_playback_at(
+                    &runtime.state,
+                    &lastfm,
+                    &mut tracker,
+                    start + Duration::from_secs(seconds),
+                    1_700_000_000 + i64::try_from(seconds).expect("small"),
+                );
+                let sends = commands
+                    .try_iter()
+                    .filter_map(|command| match command {
+                        LastFmCommand::QueueScrobble(entry) => {
+                            Some(format!("send {}", entry.timestamp_utc))
+                        }
+                        LastFmCommand::QueueHeldScrobble(entry) => {
+                            Some(format!("hold {}", entry.timestamp_utc))
+                        }
+                        LastFmCommand::ReleaseScrobble => Some("release".to_string()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                Ticked {
+                    sends,
+                    path: tracker.active_path.clone(),
+                    started_utc: tracker.started_at_utc,
+                    fresh: tracker.scrobble == PlayScrobble::Counting && !tracker.scrobble_held,
+                }
+            };
+            let wake = |runtime: &mut BridgeLoopRuntime, what: &str| {
+                runtime.playback.command(PlaybackCommand::Poll);
+                let event = engine_events
+                    .recv_deadline(deadline)
+                    .unwrap_or_else(|_| panic!("{case}: {what}"));
+                forward.send(event).expect("forward the event");
+                runtime.handle_wake(BridgeLoopWake::Tick, &event_tx);
+                while event_rx.try_recv().is_ok() {}
+            };
+            let command = |runtime: &mut BridgeLoopRuntime, cmd: BridgeCommand| {
+                runtime.handle_wake(BridgeLoopWake::Command(cmd), &event_tx);
+            };
+
+            if repeat_one {
+                command(
+                    &mut runtime,
+                    BridgeCommand::Playback(BridgePlaybackCommand::SetRepeatMode(RepeatMode::One)),
+                );
+            }
+            command(
+                &mut runtime,
+                BridgeCommand::Queue(BridgeQueueCommand::Replace {
+                    tracks: vec![long.clone(), next.clone()],
+                    autoplay: true,
+                }),
+            );
+            while !(runtime.state.playback.current.as_ref() == Some(&long)
+                && runtime.state.playback.state == PlaybackState::Playing
+                && runtime.state.playback.duration >= Duration::from_secs(60))
+            {
+                wake(&mut runtime, "the long track did not play");
+            }
+            assert_eq!(
+                tick(&mut runtime, 0).sent(),
+                (vec![], Some(long.clone())),
+                "{case}"
+            );
+            assert_eq!(
+                tick(&mut runtime, 40).sent(),
+                (vec!["hold 1700000000".to_string()], Some(long.clone())),
+                "{case}"
+            );
+
+            // To just before the end, where the engine moves on by itself.
+            let generation = runtime.state.last_track_change.generation;
+            command(
+                &mut runtime,
+                BridgeCommand::Playback(BridgePlaybackCommand::Seek(Duration::from_millis(61_000))),
+            );
+            loop {
+                wake(&mut runtime, "the next play did not start");
+                assert_ne!(
+                    runtime.state.playback.state,
+                    PlaybackState::Stopped,
+                    "{case}: playback stopped between the plays"
+                );
+                if runtime.state.last_track_change.generation != generation
+                    || runtime.state.playback.current.as_ref() != Some(&long)
+                {
+                    break;
+                }
+                // The seek is not the play's end.
+                assert_eq!(
+                    tick(&mut runtime, 1).sent(),
+                    (vec![], Some(long.clone())),
+                    "{case}"
+                );
+            }
+            let played = if repeat_one { &long } else { &next };
+            assert_eq!(
+                runtime.state.playback.current.as_ref(),
+                Some(played),
+                "{case}"
+            );
+            // The next play starts with this tick, which releases the last
+            // play's scrobble.
+            let ticked = tick(&mut runtime, 1);
+            assert!(ticked.fresh, "{case}");
+            let next_play = ticked.started_utc.expect("the next play started");
+            assert_eq!(
+                ticked.sent(),
+                (vec!["release".to_string()], Some(played.clone())),
+                "{case}"
+            );
+
+            // The next play holds its own scrobble, by its own start.
+            assert_eq!(
+                tick(&mut runtime, 40).sent(),
+                (vec![format!("hold {next_play}")], Some(played.clone())),
+                "{case}"
+            );
+            command(
+                &mut runtime,
+                BridgeCommand::Playback(BridgePlaybackCommand::Stop),
+            );
+            while runtime.state.playback.state != PlaybackState::Stopped {
+                wake(&mut runtime, "playback did not stop");
+            }
+            assert_eq!(
+                tick(&mut runtime, 1).sends,
+                vec!["release".to_string()],
+                "{case}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Starting a row, or a new queue, from Stop and from Pause publishes
