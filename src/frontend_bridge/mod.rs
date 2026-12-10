@@ -8691,6 +8691,7 @@ mod tests {
     /// held until the play ends is released at that boundary, and the next
     /// play holds its own, released when playback stops (#988). The
     /// listening is counted on the test's clock; playback is real.
+    #[cfg(feature = "gst")]
     #[test]
     fn a_held_scrobble_is_released_at_a_gapless_change_and_at_repeat_one() {
         /// What a tick of the play the test follows did.

@@ -638,18 +638,8 @@ struct Service {
     state: RuntimeState,
     /// Failures not yet published; see [`RuntimeState::problems`].
     problems: Vec<Problem>,
-    /// Whether [`RuntimeState::latest_scrobble`] is still queued. Queued, it
-    /// is the queue's last entry: entries are only appended, and leave the
-    /// queue in order.
-    latest_queued: bool,
-    /// Whether the latest scrobble is queued for the flush that follows it
-    /// at once, which can send it: until then it does not wait. Cleared
-    /// when a flush starts.
-    latest_on_first_send: bool,
-    /// Whether the latest scrobble, the queue's last entry, is held until
-    /// its play ends; see [`Command::QueueHeldScrobble`]. Flushes leave it
-    /// queued, and it does not wait. Never saved.
-    latest_held: bool,
+    /// Whether [`RuntimeState::latest_scrobble`] is still queued, and how.
+    latest: LatestInQueue,
     /// Whether scrobbling is paused for this run of the app, shared with
     /// the [`Handle`], which sets it; see [`Handle::set_paused`]. Never
     /// saved.
@@ -687,6 +677,25 @@ enum RequestError {
 struct Answered {
     accepted: usize,
     ignored: usize,
+}
+
+/// Where [`RuntimeState::latest_scrobble`] stands. Queued, it is the
+/// queue's last entry: entries are only appended, and leave the queue in
+/// order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LatestInQueue {
+    /// Not queued: there is none, or it left the queue.
+    Gone,
+    /// Queued.
+    Queued,
+    /// Queued for the flush that follows it at once, which can send it:
+    /// until then it does not wait. A flush that starts makes it
+    /// [`Self::Queued`].
+    OnFirstSend,
+    /// Queued and held until its play ends; see
+    /// [`Command::QueueHeldScrobble`]. Flushes leave it queued, and it does
+    /// not wait. Never saved.
+    Held,
 }
 
 /// A wait Last.fm asked for; see [`Service::hold`].
@@ -872,9 +881,7 @@ impl Service {
             session: None,
             pending_auth: None,
             problems: Vec::new(),
-            latest_queued: false,
-            latest_on_first_send: false,
-            latest_held: false,
+            latest: LatestInQueue::Gone,
             paused: Arc::new(AtomicBool::new(false)),
             logged_auth_state: AuthState::Disconnected,
             state: RuntimeState {
@@ -935,9 +942,10 @@ impl Service {
     fn published_state(&self) -> RuntimeState {
         let mut state = self.state.clone();
         state.pending_scrobble_count = self.queue.len();
-        state.waiting_scrobble_count = self.queue.len().saturating_sub(usize::from(
-            self.latest_held || (self.latest_queued && self.latest_on_first_send),
-        ));
+        state.waiting_scrobble_count = self.queue.len().saturating_sub(usize::from(matches!(
+            self.latest,
+            LatestInQueue::OnFirstSend | LatestInQueue::Held
+        )));
         state.queue_load_problem.clone_from(&self.queue_load_notice);
         state.queue_save_problem = self
             .queue_save_error
@@ -1034,27 +1042,32 @@ impl Service {
     /// play ended before this one's.
     fn queue_scrobble(&mut self, entry: ScrobbleEntry, held: bool) {
         self.queue.push(entry);
-        self.latest_held = held;
         self.state.scrobbles_received += 1;
         self.state.latest_scrobble = Some(LatestScrobble {
             ordinal: self.state.scrobbles_received,
             delivery: ScrobbleDelivery::Pending,
             message: String::new(),
         });
-        self.latest_queued = true;
+        self.latest = if held {
+            LatestInQueue::Held
+        } else {
+            LatestInQueue::Queued
+        };
         self.drop_unsendable();
         self.save_queue();
         // A flush follows at once; whether it can send the scrobble is
         // known now.
-        self.latest_on_first_send = !self.latest_held && !self.holding() && self.can_send();
+        if self.latest == LatestInQueue::Queued && !self.holding() && self.can_send() {
+            self.latest = LatestInQueue::OnFirstSend;
+        }
     }
 
     /// Sends the held scrobble with the rest of the queue: its play ended.
     fn release_held_scrobble(&mut self) {
-        if !self.latest_held {
+        if self.latest != LatestInQueue::Held {
             return;
         }
-        self.latest_held = false;
+        self.latest = LatestInQueue::Queued;
         self.flush_queue();
     }
 
@@ -1063,7 +1076,7 @@ impl Service {
     fn sendable_len(&self) -> usize {
         self.queue
             .len()
-            .saturating_sub(usize::from(self.latest_held))
+            .saturating_sub(usize::from(self.latest == LatestInQueue::Held))
     }
 
     /// Drops the queued scrobbles that Last.fm would no longer accept, and
@@ -1121,7 +1134,7 @@ impl Service {
             );
         }
         if latest_dropped {
-            self.latest_held = false;
+            self.latest = LatestInQueue::Queued;
             self.set_latest_delivery(
                 ScrobbleDelivery::Failed,
                 "Too old for Last.fm to accept",
@@ -1137,14 +1150,16 @@ impl Service {
     /// and whether it still is. One held until its play ends was not sent,
     /// so what became of the scrobbles before it says nothing of it.
     fn set_latest_delivery(&mut self, delivery: ScrobbleDelivery, message: &str, queued: bool) {
-        if !self.latest_queued || self.latest_held {
+        if matches!(self.latest, LatestInQueue::Gone | LatestInQueue::Held) {
             return;
         }
         if let Some(latest) = self.state.latest_scrobble.as_mut() {
             latest.delivery = delivery;
             latest.message = message.to_string();
         }
-        self.latest_queued = queued;
+        if !queued {
+            self.latest = LatestInQueue::Gone;
+        }
     }
 
     fn begin_desktop_auth(&mut self) {
@@ -1305,8 +1320,7 @@ impl Service {
         if clear_queue {
             self.queue.clear();
             self.listed_scrobbles = 0;
-            self.latest_queued = false;
-            self.latest_held = false;
+            self.latest = LatestInQueue::Gone;
             self.save_queue();
         }
     }
@@ -1407,7 +1421,9 @@ impl Service {
     /// resumes.
     fn flush_queue(&mut self) {
         // Whatever this flush leaves queued waits.
-        self.latest_on_first_send = false;
+        if self.latest == LatestInQueue::OnFirstSend {
+            self.latest = LatestInQueue::Queued;
+        }
         if self.holding() {
             // What is queued waits for the end of the wait Last.fm asked
             // for, when the service loop flushes again.
@@ -3321,9 +3337,11 @@ mod tests {
         ] {
             cmd_tx.send(command).expect("queue command");
         }
-        // The shutdown comes on its own, after the scrobble was taken.
+        // The shutdown comes on its own, after the scrobble was saved.
         let loop_thread = std::thread::spawn(move || run_service_loop(&cmd_rx, &event_tx, service));
+        let deadline = Instant::now() + Duration::from_secs(10);
         while read_queue_file_if_any(&queue_path).is_empty() {
+            assert!(Instant::now() < deadline, "the held scrobble was not saved");
             std::thread::yield_now();
         }
         cmd_tx.send(Command::Shutdown(done_tx)).expect("shutdown");
@@ -4540,7 +4558,7 @@ mod tests {
         // The new scrobble itself is queued as usual.
         let latest = state.latest_scrobble.expect("latest scrobble");
         assert_eq!(latest.delivery, ScrobbleDelivery::Pending);
-        assert!(service.latest_queued);
+        assert_eq!(service.latest, LatestInQueue::Queued);
     }
 
     #[test]
@@ -4560,7 +4578,7 @@ mod tests {
         assert_eq!(state.dropped_scrobble_count, 1);
         let latest = state.latest_scrobble.expect("latest scrobble");
         assert_eq!(latest.delivery, ScrobbleDelivery::Failed);
-        assert!(!service.latest_queued);
+        assert_eq!(service.latest, LatestInQueue::Gone);
     }
 
     #[test]
