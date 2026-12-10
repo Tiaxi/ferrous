@@ -22,6 +22,7 @@
 #include <QVariantList>
 #include <QVector>
 
+#include <array>
 #include <condition_variable>
 #include <limits>
 #include <functional>
@@ -689,8 +690,8 @@ public:
     Q_INVOKABLE void setLibrarySortMode(int mode);
     Q_INVOKABLE void setGlobalSearchQuery(const QString &query);
     // Shows every result of `rowType` ("artist", "album" or "track"), up to
-    // GlobalSearchResultsModel::kMaxShownPerType; with no type, of the
-    // type with the most.
+    // GlobalSearchResultsModel::kMaxShownPerType; with no type, of every
+    // type. The other types keep the results they show (#1043).
     Q_INVOKABLE void expandGlobalSearch(const QString &rowType = QString());
     bool globalSearchCanExpand() const;
     Q_INVOKABLE void searchCurrentTrackArtworkSuggestions();
@@ -1327,8 +1328,10 @@ private:
     bool m_globalSearchModelRetained{false};
     bool m_globalSearchBusy{false};
     QVariantList m_globalSearchTotals{0, 0, 0};
-    quint32 m_globalSearchLimit{0};
-    quint32 m_lastGlobalSearchLimitSent{0};
+    // How many artists, albums and tracks the search shows; 0 for the
+    // backend's default. The sections expanded for this query keep theirs.
+    std::array<quint32, 3> m_globalSearchLimits{};
+    std::array<quint32, 3> m_lastGlobalSearchLimitsSent{};
     quint32 m_deferredSearchSeq{0};
     GlobalSearchResultsModel m_globalSearchModel;
     quint32 m_nextGlobalSearchSeq{1};

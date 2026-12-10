@@ -10,6 +10,7 @@
 #include <QVariantList>
 #include <QMetaType>
 #include <QVector>
+#include <array>
 #include <limits>
 
 namespace BinaryBridgeCodec {
@@ -936,7 +937,10 @@ QByteArray encodeCommandLibraryViewState(
     const QString &selectionKey,
     const QString &anchorKey,
     float anchorOffset);
-QByteArray encodeCommandSearchQuery(quint16 cmdId, quint32 seq, const QString &query, quint32 limit = 0);
+// CmdSetSearchQuery: the u32 seq, the query, then the u32 limits of the
+// artists, albums and tracks shown; 0 for the backend's default.
+QByteArray encodeCommandSearchQuery(quint16 cmdId, quint32 seq, const QString &query,
+                                    const std::array<quint32, 3> &limits = {});
 // CmdSetQueueSearchQuery: the u32 seq, then the query.
 QByteArray encodeCommandQueueSearch(quint32 seq, const QString &query);
 

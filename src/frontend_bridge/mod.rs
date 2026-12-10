@@ -338,7 +338,9 @@ pub enum BridgeLibraryCommand {
         anchor_offset: f32,
     },
     SetSearchQuery {
-        limit: u32,
+        /// The artists, albums and tracks to show; see
+        /// `search::SearchWorkerQuery::limits`.
+        limits: [u32; 3],
         seq: u32,
         query: String,
     },
@@ -2839,7 +2841,7 @@ impl BridgeLoopRuntime {
         if self.search_library_stale && !scanning {
             self.search_library_stale = false;
             let _ = self.search_query_tx.send(SearchWorkerQuery {
-                limit: 0,
+                limits: [0; 3],
                 seq: 0,
                 query: String::new(),
                 library: Arc::clone(&self.state.library),

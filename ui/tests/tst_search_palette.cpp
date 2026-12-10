@@ -1592,6 +1592,29 @@ void SearchPaletteTest::moreRowShowsTheWholeSectionAndKeepsTheSelection() {
     QCOMPARE(selected.value(QStringLiteral("label")).toString(), QStringLiteral("Extra 00"));
     QCOMPARE(harness.model.indexOfResult(QStringLiteral("track"), 4), harness.selection());
 
+    // Showing every track leaves the albums at their first results, with
+    // their own link; expanding them keeps every track shown (#1043).
+    harness.model.presentSearchRows(rows, {1, 12, 26}, true);
+    harness.drawFrame();
+    int albumMoreIndex = -1;
+    for (int i = 0; i < harness.model.rowCount(); ++i) {
+        const QVariantMap row = harness.model.rowDataAt(i);
+        if (row.value(QStringLiteral("kind")) == QStringLiteral("more")
+            && row.value(QStringLiteral("rowType")) == QStringLiteral("album")) {
+            albumMoreIndex = i;
+        }
+    }
+    QVERIFY(albumMoreIndex > 0);
+    QVERIFY(QMetaObject::invokeMethod(harness.controller, "selectDisplayIndex", Q_ARG(QVariant, albumMoreIndex)));
+    QQuickItem *albumMore = harness.row(albumMoreIndex);
+    QVERIFY(albumMore != nullptr);
+    QQuickItem *albumLink = visibleChildNamed(albumMore, QStringLiteral("globalSearchMoreLink"));
+    QVERIFY(albumLink != nullptr);
+    QCOMPARE(albumLink->property("text").toString(), QStringLiteral("Show all 12 albums"));
+    QTest::keyClick(harness.window, Qt::Key_Return);
+    QCOMPARE(harness.strings("expanded"), (QStringList{QStringLiteral("track"), QStringLiteral("album")}));
+    QVERIFY(harness.model.indexOfResult(QStringLiteral("track"), 25) >= 0);
+
     // Mouse: a click on the link expands.
     harness.search(QStringLiteral("meridian"), meridianRows(harness.coverUrl), {12, 2, 4});
     QTRY_VERIFY(harness.view()->isVisible());
