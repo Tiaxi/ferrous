@@ -73,6 +73,13 @@ inline void movePointerOffTheWindows() {
 // Menus are windows of their own (AppMenu.qml), which take the keyboard
 // while open. The offscreen platform leaves a closed popup the focus
 // window, so the window under it took no keys after a menu had closed.
+//
+// The platform hands a popup the keyboard with an event that waits in the
+// queue, and a popup can close before it is handled: a QTRY whose wait ran
+// out in the pass that opened a menu returns with the event still queued,
+// and the test's Escape closes the menu. The closed popup then took the
+// keyboard, and kept it (#1070), so the keyboard goes back from a closed
+// popup that is handed it too.
 inline void returnFocusFromClosedPopups() {
     if (QGuiApplication::platformName() != QLatin1String("offscreen")) {
         return;
@@ -81,13 +88,19 @@ inline void returnFocusFromClosedPopups() {
     public:
         using QObject::QObject;
 
+        // To the window the popup opened from.
+        static void returnFocus(QWindow *popup) {
+            if (popup->transientParent() != nullptr) {
+                popup->transientParent()->requestActivate();
+            }
+        }
+
     protected:
         bool eventFilter(QObject *watched, QEvent *event) override {
             if (event->type() == QEvent::Hide) {
                 auto *window = qobject_cast<QWindow *>(watched);
-                if (window != nullptr && window->type() == Qt::Popup && QGuiApplication::focusWindow() == window
-                    && window->transientParent() != nullptr) {
-                    window->transientParent()->requestActivate();
+                if (window != nullptr && window->type() == Qt::Popup && QGuiApplication::focusWindow() == window) {
+                    returnFocus(window);
                 }
             }
             return false;
@@ -97,6 +110,11 @@ inline void returnFocusFromClosedPopups() {
     if (installed == nullptr) {
         installed = new PopupFocusReturn(QCoreApplication::instance());
         QCoreApplication::instance()->installEventFilter(installed);
+        QObject::connect(qGuiApp, &QGuiApplication::focusWindowChanged, installed, [](QWindow *window) {
+            if (window != nullptr && window->type() == Qt::Popup && !window->isVisible()) {
+                PopupFocusReturn::returnFocus(window);
+            }
+        });
     }
 }
 
