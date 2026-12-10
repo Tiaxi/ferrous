@@ -9782,10 +9782,14 @@ mod tests {
             AfterStop,
         }
         let _guard = test_guard();
-        let dir =
-            std::env::temp_dir().join(format!("ferrous-cleared-analysis-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("fixture dir");
+        let dir = std::env::temp_dir().join(format!(
+            "ferrous-cleared-analysis-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_nanos())
+        ));
+        std::fs::create_dir(&dir).expect("fixture dir");
         let cleared = dir.join("cleared.wav");
         let next = dir.join("next.wav");
         write_tone_wav(&cleared, 60_000);

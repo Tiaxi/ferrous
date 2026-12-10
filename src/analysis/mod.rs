@@ -4997,6 +4997,7 @@ mod tests {
                 position_seconds: 0.0,
                 clear_history: true,
             },
+            AnalysisCommand::ClearTrack,
         ] {
             let previous = generation.load(Ordering::Relaxed);
             engine.command(command);

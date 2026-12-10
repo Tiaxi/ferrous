@@ -1840,7 +1840,15 @@ mod tests {
         cleared.state = PlaybackState::Stopped;
         cleared.current = None;
         cleared.current_queue_index = None;
-        snapshot_commands(cleared, harness, &mut state);
+        // The track's analysis ends once, with no seek of its spectrogram
+        // before (#962).
+        let commands = snapshot_commands(cleared.clone(), harness, &mut state);
+        assert!(
+            matches!(commands.as_slice(), [AnalysisCommand::ClearTrack]),
+            "{commands:?}"
+        );
+        let commands = snapshot_commands(cleared, harness, &mut state);
+        assert!(commands.is_empty(), "{commands:?}");
         for (seconds, complete) in [(120.0, false), (600.0, true)] {
             analysis_tx
                 .send(progress(7, seconds, complete))
