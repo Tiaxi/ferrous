@@ -4566,6 +4566,9 @@ mod tests {
         runtime.state.playback.current = Some(track.clone());
         runtime.state.playback.state = PlaybackState::Playing;
         runtime.state.playback.duration = Duration::from_secs(240);
+        runtime.state.metadata.source_path = Some(track.to_string_lossy().into_owned());
+        runtime.state.metadata.artist = "Artist".to_string();
+        runtime.state.metadata.title = "Track".to_string();
 
         assert_eq!(
             runtime.pump_bridge_events(&event_tx),
@@ -4594,6 +4597,119 @@ mod tests {
             runtime.state.scrobble_indicator.state,
             ScrobbleIndicatorState::Skipped
         );
+    }
+
+    /// Until a new track's tags are read, the indicator shows nothing:
+    /// whether the track can be scrobbled is not known yet, so a track
+    /// without tags never shows as listening (#987). Its tags then decide at
+    /// once, and a track played again, which keeps the tags shown, needs no
+    /// new read.
+    #[test]
+    fn the_scrobble_indicator_waits_for_the_tags_of_each_new_track() {
+        let _guard = test_guard();
+        let (lastfm, _commands) = crate::lastfm::test_support::command_handle();
+        let mut runtime = BridgeLoopRuntime::new(
+            BridgeRuntimeOptions {
+                lastfm: Some((lastfm, never())),
+                ..BridgeRuntimeOptions::default()
+            },
+            None,
+        );
+        cut_off_workers(&mut runtime, &[]);
+        let (playback_tx, playback_rx) = unbounded();
+        runtime.playback_rx = playback_rx;
+        let (metadata_tx, metadata_rx) = unbounded();
+        runtime.metadata_rx = metadata_rx;
+        let (event_tx, _event_rx) = event_channel();
+        let dir = std::env::temp_dir().join(format!(
+            "ferrous-scrobble-indicator-tags-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("fixture dir");
+        let (tagged, untagged, other_tagged) =
+            (dir.join("01.wav"), dir.join("02.wav"), dir.join("03.wav"));
+        crate::metadata::write_tagged_test_wave(&tagged, Some("Title"), Some("Artist"));
+        crate::metadata::write_tagged_test_wave(&untagged, None, None);
+        crate::metadata::write_tagged_test_wave(&other_tagged, Some("Other"), Some("Artist"));
+        runtime.state.lastfm.enabled = true;
+        runtime.state.lastfm.auth_state = crate::lastfm::AuthState::Connected;
+        let playing = PlaybackSnapshot {
+            state: PlaybackState::Playing,
+            duration: Duration::from_secs(240),
+            ..PlaybackSnapshot::default()
+        };
+        let mut token = 0;
+        let mut change_to = |runtime: &mut BridgeLoopRuntime, path: &Path, kind| {
+            token += 1;
+            playback_tx
+                .send(PlaybackEvent::track_change(
+                    path.to_path_buf(),
+                    0,
+                    kind,
+                    token,
+                    &playing,
+                ))
+                .expect("send track change");
+            runtime.pump_bridge_events(&event_tx)
+        };
+        let read_tags = |runtime: &mut BridgeLoopRuntime, path: &Path| {
+            metadata_tx
+                .send(MetadataEvent::Loaded(Box::new(
+                    crate::metadata::load_metadata_for_path(path),
+                )))
+                .expect("send metadata");
+            runtime.pump_bridge_events(&event_tx)
+        };
+        let shown = |runtime: &BridgeLoopRuntime| {
+            let indicator = &runtime.state.scrobble_indicator;
+            (indicator.state, indicator.ineligibility)
+        };
+        let listening = (
+            ScrobbleIndicatorState::Listening,
+            ScrobbleIneligibility::None,
+        );
+        let missing_tags = (
+            ScrobbleIndicatorState::Ineligible,
+            ScrobbleIneligibility::MissingTags,
+        );
+        let unknown = (ScrobbleIndicatorState::Idle, ScrobbleIneligibility::None);
+
+        // A tagged track plays, and listens once its tags are read.
+        change_to(&mut runtime, &tagged, TrackChangeKind::Manual);
+        assert_eq!(shown(&runtime), unknown);
+        assert_eq!(read_tags(&mut runtime, &tagged), SnapshotUrgency::Immediate);
+        assert_eq!(shown(&runtime), listening);
+
+        for kind in [TrackChangeKind::Gapless, TrackChangeKind::Manual] {
+            // A track without tags follows. While its tags are on their
+            // way, the tags shown are the track before's.
+            change_to(&mut runtime, &untagged, kind.clone());
+            assert_eq!(shown(&runtime), unknown, "{kind:?}");
+            runtime.pump_bridge_events(&event_tx);
+            assert_eq!(shown(&runtime), unknown, "{kind:?}");
+            assert_eq!(
+                read_tags(&mut runtime, &untagged),
+                SnapshotUrgency::Immediate
+            );
+            assert_eq!(shown(&runtime), missing_tags, "{kind:?}");
+
+            // Repeat One plays it again without a new read.
+            change_to(&mut runtime, &untagged, TrackChangeKind::Gapless);
+            assert_eq!(shown(&runtime), missing_tags, "{kind:?}");
+
+            // A tagged track after it listens as soon as its tags arrive.
+            change_to(&mut runtime, &other_tagged, kind.clone());
+            assert_eq!(shown(&runtime), unknown, "{kind:?}");
+            assert_eq!(
+                read_tags(&mut runtime, &other_tagged),
+                SnapshotUrgency::Immediate
+            );
+            assert_eq!(shown(&runtime), listening, "{kind:?}");
+            change_to(&mut runtime, &other_tagged, TrackChangeKind::Gapless);
+            assert_eq!(shown(&runtime), listening, "{kind:?}");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
