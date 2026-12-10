@@ -1053,7 +1053,12 @@ pub(super) fn scrobble_indicator(
     } else if tracker.duration_seconds.is_some() && threshold_seconds.is_none() {
         indicator.state = ScrobbleIndicatorState::Ineligible;
         indicator.ineligibility = ScrobbleIneligibility::TooShort;
-    } else if tracker.metadata_seen && (tracker.artist.is_empty() || tracker.track.is_empty()) {
+    } else if !tracker.metadata_seen {
+        // Until the track's tags are read, whether it can be scrobbled is
+        // unknown, so it shows nothing rather than listening (#987). A
+        // track played again keeps the metadata already shown.
+        return ScrobbleIndicator::default();
+    } else if tracker.artist.is_empty() || tracker.track.is_empty() {
         indicator.state = ScrobbleIndicatorState::Ineligible;
         indicator.ineligibility = ScrobbleIneligibility::MissingTags;
     }
@@ -3970,12 +3975,13 @@ mod tests {
         assert_eq!(shown.state, ScrobbleIndicatorState::Listening);
         assert_eq!(shown.threshold_ms, 15_000);
 
-        // Without the track's metadata yet, it may still be scrobbled.
+        // Without the track's metadata yet, whether it can be scrobbled is
+        // unknown, so nothing shows (#987).
         let mut state = lastfm_playing_state(&track_path);
         state.metadata.source_path = None;
         let mut tracker = LastFmPlaybackTracker::default();
         let shown = tick_at(&state, &handle, &mut tracker, start, 0);
-        assert_eq!(shown.state, ScrobbleIndicatorState::Listening);
+        assert_eq!(shown, ScrobbleIndicator::default());
         // With metadata that lacks a title, it cannot.
         state.metadata.source_path = Some(track_path.to_string_lossy().into_owned());
         state.metadata.title = String::new();
