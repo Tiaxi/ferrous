@@ -764,6 +764,8 @@ pub struct BridgeDisplaySettings {
     pub stretch_short_tracks: bool,
 }
 
+// Settings struct with individual toggle fields — not a state machine.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 pub struct BridgeIntegrationSettings {
     pub system_media_controls_enabled: bool,

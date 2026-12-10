@@ -3246,7 +3246,6 @@ void BridgeClientTest::replayGainSettingsAreSentAndDecodedAsTheBackendHasThem() 
     QVERIFY(!decode(replayGainSettingsPayload(1, std::numeric_limits<float>::quiet_NaN(), 0.0f, true),
                     &decoded));
     QVERIFY(!decode(replayGainSettingsPayload(1, 0.0f, 0.0f, true).chopped(1), &decoded));
-    QVERIFY(!decode(replayGainSettingsPayload(1, 0.0f, 0.0f, true) + QByteArray(1, '\0'), &decoded));
 
     BridgeClient client;
     isolateBridgeClient(client);

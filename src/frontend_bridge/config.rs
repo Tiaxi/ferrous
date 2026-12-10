@@ -583,6 +583,29 @@ fn parse_replay_gain_setting(settings: &mut BridgeSettings, key: &str, value: &s
     true
 }
 
+/// Reads a Last.fm setting into `integrations` if `key` is one of its
+/// keys. Returns whether it is.
+fn parse_lastfm_setting(
+    integrations: &mut super::BridgeIntegrationSettings,
+    key: &str,
+    value: &str,
+) -> bool {
+    match key {
+        "lastfm_scrobbling_enabled" => {
+            parse_flag(value, &mut integrations.lastfm_scrobbling_enabled);
+        }
+        "lastfm_show_scrobble_progress" => {
+            parse_flag(value, &mut integrations.lastfm_show_scrobble_progress);
+        }
+        "lastfm_now_playing_short_tracks" => {
+            parse_flag(value, &mut integrations.lastfm_now_playing_short_tracks);
+        }
+        "lastfm_username" => integrations.lastfm_username = value.to_string(),
+        _ => return false,
+    }
+    true
+}
+
 /// A `ReplayGain` gain in dB, clamped to the range the settings offer.
 fn parse_replay_gain_db(value: &str) -> Option<f32> {
     let db = value.parse::<f32>().ok().filter(|db| db.is_finite())?;
@@ -692,21 +715,8 @@ pub(super) fn parse_settings_text(settings: &mut BridgeSettings, text: &str) {
                     settings.library_sort_mode = LibrarySortMode::from_i32(x);
                 }
             }
-            "lastfm_scrobbling_enabled" => {
-                parse_flag(value, &mut settings.integrations.lastfm_scrobbling_enabled);
-            }
-            "lastfm_show_scrobble_progress" => parse_flag(
-                value,
-                &mut settings.integrations.lastfm_show_scrobble_progress,
-            ),
-            "lastfm_now_playing_short_tracks" => parse_flag(
-                value,
-                &mut settings.integrations.lastfm_now_playing_short_tracks,
-            ),
-            "lastfm_username" => {
-                settings.integrations.lastfm_username = value.to_string();
-            }
             "library_watch_enabled" => parse_flag(value, &mut settings.library_watch_enabled),
+            _ if parse_lastfm_setting(&mut settings.integrations, key, value) => {}
             _ if parse_replay_gain_setting(settings, key, value) => {}
             _ if parse_ui_setting(settings, key, value) => {}
             // Kept for the build that wrote it.
