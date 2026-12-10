@@ -553,6 +553,9 @@ pub struct BridgeSearchResultsFrame {
     /// When the query found nothing: a spelling correction of it that finds
     /// something, or empty.
     pub suggestion: String,
+    /// The rows of the query `seq`, answered before, searched again
+    /// because the library changed (#1045).
+    pub refresh: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1494,8 +1497,8 @@ struct BridgeLoopRuntime {
     rows_changed_since_tree: usize,
     /// Whether the library changed since the tree was last requested.
     tree_stale: bool,
-    /// Whether the library changed since the search worker last got it.
-    search_library_stale: bool,
+    /// The search revision of the library the search worker last got.
+    search_revision_sent: u64,
     deferred_tree_rebuild_at: Option<Instant>,
     persisted_state_enabled: bool,
     /// How often each worker was restarted after it stopped.
@@ -1762,7 +1765,7 @@ impl BridgeLoopRuntime {
             last_tree_emit_at: None,
             rows_changed_since_tree: 0,
             tree_stale: false,
-            search_library_stale: false,
+            search_revision_sent: 0,
             deferred_tree_rebuild_at: None,
             persisted_state_enabled: options.persisted_state_enabled,
             worker_restarts: HashMap::new(),
@@ -1976,6 +1979,7 @@ impl BridgeLoopRuntime {
         };
         urgency = urgency.max(self.drain_pending_updates(event_tx));
         self.read_patched_library_rows();
+        self.send_library_to_search();
         if commands::finish_pending_reveal(&mut self.state, event_tx) {
             // The rows it opened, which a tree asked for before would
             // close again.
@@ -2108,6 +2112,29 @@ impl BridgeLoopRuntime {
     fn renames_on_their_way(&self) -> bool {
         self.imports
             .renames_sent_after(self.applied_rename_sequence)
+    }
+
+    /// Change the queue as `cmd` asked, resolved to `request`.
+    fn submit_queue_request(
+        &mut self,
+        cmd: &BridgeCommand,
+        request: imports::QueueRequest,
+        event_tx: &Sender<BridgeEvent>,
+    ) -> SnapshotUrgency {
+        if commands::queues_what_is_gone(cmd, &request) {
+            send_error(
+                event_tx,
+                BridgeError::warning(ErrorCategory::Library, commands::GONE_SELECTION_MESSAGE),
+            );
+            return SnapshotUrgency::None;
+        }
+        match self.imports.submit(request) {
+            Ok(changes) => self.apply_queue_changes(changes, event_tx),
+            Err(error) => {
+                send_error(event_tx, BridgeError::error(ErrorCategory::Playback, error));
+                SnapshotUrgency::None
+            }
+        }
     }
 
     fn apply_queue_changes(
@@ -2373,13 +2400,7 @@ impl BridgeLoopRuntime {
             cmd => cmd,
         };
         if let Some(request) = commands::queue_request(&cmd, &self.state) {
-            return match self.imports.submit(request) {
-                Ok(changes) => self.apply_queue_changes(changes, event_tx),
-                Err(error) => {
-                    send_error(event_tx, BridgeError::error(ErrorCategory::Playback, error));
-                    SnapshotUrgency::None
-                }
-            };
+            return self.submit_queue_request(&cmd, request, event_tx);
         }
         let cmd = match cmd {
             BridgeCommand::Library(BridgeLibraryCommand::RefreshEditedPaths(paths)) => {
@@ -2810,16 +2831,14 @@ impl BridgeLoopRuntime {
         urgency
     }
 
-    /// Rebuild the tree and the search index for library changes. While a
-    /// scan runs, the tree is rebuilt at intervals, for enough changed rows,
-    /// and the search index after the scan.
+    /// Rebuild the tree for library changes. While a scan runs, it is
+    /// rebuilt at intervals, for enough changed rows.
     fn handle_library_refresh(&mut self, applied: events::LibraryEventsApplied) {
         if applied.rows_changed > 0 {
             self.flags.session_dirty = true;
             self.deferred_tree_rebuild_at = None;
             self.state.refresh_queue_rows();
             self.tree_stale = true;
-            self.search_library_stale = true;
             self.rows_changed_since_tree = self
                 .rows_changed_since_tree
                 .saturating_add(applied.rows_changed);
@@ -2838,15 +2857,23 @@ impl BridgeLoopRuntime {
                 self.note_snapshot_urgency(SnapshotUrgency::Immediate);
             }
         }
-        if self.search_library_stale && !scanning {
-            self.search_library_stale = false;
-            let _ = self.search_query_tx.send(SearchWorkerQuery {
-                limits: [0; 3],
-                seq: 0,
-                query: String::new(),
-                library: Arc::clone(&self.state.library),
-            });
+    }
+
+    /// Give the search worker the library, after any change of what a
+    /// search reads (a scan, a tag edit, a rename, covers), but not while a
+    /// scan runs. The worker prepares its index of the library, and searches
+    /// the open query, if any, again in it (#1045).
+    fn send_library_to_search(&mut self) {
+        let revision = self.state.library.search_revision;
+        if revision == self.search_revision_sent || self.state.library_status.scan_in_progress {
+            return;
         }
+        self.search_revision_sent = revision;
+        let _ = self
+            .search_query_tx
+            .send(SearchWorkerQuery::library_change(Arc::clone(
+                &self.state.library,
+            )));
     }
 
     fn maybe_rebuild_tree_after_deferred_update(&mut self) {
@@ -3774,6 +3801,194 @@ mod tests {
         let frame = queue_search_answer(&mut runtime, &event_tx, &event_rx, 5, " ");
         assert!(frame.rows.is_empty());
         assert_eq!(frame.best, None);
+    }
+
+    /// The next global search frame `found` accepts, running the loop's
+    /// wakes for it.
+    fn next_search_frame(
+        runtime: &mut BridgeLoopRuntime,
+        event_tx: &Sender<BridgeEvent>,
+        event_rx: &Receiver<BridgeEvent>,
+        found: impl Fn(&BridgeSearchResultsFrame) -> bool,
+    ) -> BridgeSearchResultsFrame {
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(frame) = event_rx.try_iter().find_map(|event| match event {
+                BridgeEvent::SearchResults(frame) if found(&frame) => Some(*frame),
+                _ => None,
+            }) {
+                return frame;
+            }
+            assert!(Instant::now() < deadline, "a search frame arrived");
+            let wake = runtime.wait_for_wake(&cmd_rx);
+            runtime.handle_wake(wake, event_tx);
+        }
+    }
+
+    fn search_labels(frame: &BridgeSearchResultsFrame) -> Vec<&str> {
+        frame
+            .rows
+            .iter()
+            .filter(|row| row.row_type == BridgeSearchResultRowType::Track)
+            .map(|row| row.label.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn open_search_results_follow_library_changes() {
+        let _guard = test_guard();
+        let mut runtime = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
+        cut_off_workers(&mut runtime, &[Worker::Search]);
+        let (event_tx, event_rx) = unbounded();
+        let root = p("/fixture/music");
+        let track = |path: &str, title: &str| {
+            let mut track = library_track(
+                path,
+                &root,
+                "Lantern Artist",
+                "Harbour Lights",
+                Some(2011),
+                Some(1),
+            );
+            track.title = title.to_string();
+            Arc::new(track)
+        };
+        let first = "/fixture/music/Lantern Artist/Harbour Lights/01.flac";
+        let second = "/fixture/music/Lantern Artist/Harbour Lights/02.flac";
+        let scanned = |removed: Vec<PathBuf>, scan_in_progress: bool| {
+            BridgeLoopWake::Library(LibraryEvent {
+                changes: crate::library::LibraryChanges {
+                    roots: None,
+                    upserted: Vec::new(),
+                    removed,
+                    changed_files: Vec::new(),
+                },
+                status: crate::library::LibraryStatus {
+                    loaded: true,
+                    scan_in_progress,
+                    ..crate::library::LibraryStatus::default()
+                },
+                read_after: 0,
+                stopped: false,
+            })
+        };
+        runtime.handle_wake(
+            BridgeLoopWake::Library(LibraryEvent::with_library(LibrarySnapshot {
+                roots: vec![library_root(&root)],
+                tracks: vec![track(first, "Signal Fire"), track(second, "Signal Path")],
+                ..LibrarySnapshot::default()
+            })),
+            &event_tx,
+        );
+        let search = |seq: u32, query: &str| {
+            BridgeLoopWake::Command(BridgeCommand::Library(
+                BridgeLibraryCommand::SetSearchQuery {
+                    limits: [0, 0, 40],
+                    seq,
+                    query: query.to_string(),
+                },
+            ))
+        };
+        runtime.handle_wake(search(1, "signal"), &event_tx);
+        let frame = next_search_frame(&mut runtime, &event_tx, &event_rx, |frame| frame.seq == 1);
+        assert_eq!(search_labels(&frame), ["Signal Fire", "Signal Path"]);
+        assert!(!frame.refresh);
+
+        // Tags saved in the tag editor: the open query is searched again,
+        // as the same query.
+        let refreshes = gated_refreshes(&mut runtime);
+        refreshes.set(&[(&p(first), "Signal Flare")]);
+        save(&mut runtime, &refreshes, &[&p(first)], &event_tx);
+        accept_refresh(&mut runtime, &refreshes, &event_tx);
+        let frame = next_search_frame(&mut runtime, &event_tx, &event_rx, |frame| {
+            frame.seq == 1 && search_labels(frame).contains(&"Signal Flare")
+        });
+        assert!(frame.refresh, "a refresh of the rows shown");
+        assert_eq!(search_labels(&frame), ["Signal Flare", "Signal Path"]);
+
+        // A scan found a file removed: its row goes once the scan ends,
+        // not batch by batch.
+        let sent = runtime.search_revision_sent;
+        runtime.handle_wake(scanned(vec![p(second)], true), &event_tx);
+        assert_eq!(runtime.search_revision_sent, sent, "not while it scans");
+        runtime.handle_wake(scanned(Vec::new(), false), &event_tx);
+        let frame = next_search_frame(&mut runtime, &event_tx, &event_rx, |frame| {
+            frame.seq == 1 && !search_labels(frame).contains(&"Signal Path")
+        });
+        assert_eq!(search_labels(&frame), ["Signal Flare"]);
+        assert_eq!(frame.totals[2], 1);
+    }
+
+    #[test]
+    fn queueing_an_album_or_artist_the_library_no_longer_holds_says_so() {
+        let _guard = test_guard();
+        let mut runtime = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
+        cut_off_workers(&mut runtime, &[]);
+        let (event_tx, event_rx) = unbounded();
+        let root = p("/fixture/music");
+        let track = |path: &str| {
+            Arc::new(library_track(
+                path,
+                &root,
+                "Lantern Artist",
+                "Harbour Lights",
+                Some(2011),
+                Some(1),
+            ))
+        };
+        runtime.handle_wake(
+            BridgeLoopWake::Library(LibraryEvent::with_library(LibrarySnapshot {
+                roots: vec![library_root(&root)],
+                tracks: vec![track(
+                    "/fixture/music/Lantern Artist/Harbour Lights/01.flac",
+                )],
+                ..LibrarySnapshot::default()
+            })),
+            &event_tx,
+        );
+        let _ = error_messages(&event_rx);
+        let run = |runtime: &mut BridgeLoopRuntime, command| {
+            runtime.handle_wake(
+                BridgeLoopWake::Command(BridgeCommand::Library(command)),
+                &event_tx,
+            );
+        };
+        // Results shown before the album and the artist were removed.
+        let gone_album = || BridgeLibraryCommand::AppendAlbumByKey {
+            artist: "artist|/fixture/music|Ember Artist".into(),
+            album: "album|/fixture/music|Ember Artist|Cold Rooms".into(),
+        };
+        for command in [
+            gone_album(),
+            BridgeLibraryCommand::ReplaceArtistByKey {
+                artist: "artist|/fixture/music|Ember Artist".into(),
+            },
+            BridgeLibraryCommand::QueueItems {
+                items: vec![LibraryQueueItem::Album {
+                    artist: "artist|/fixture/music|Ember Artist".into(),
+                    album: "album|/fixture/music|Ember Artist|Cold Rooms".into(),
+                }],
+                placement: QueuePlacement::PlayNext,
+            },
+        ] {
+            run(&mut runtime, command);
+            assert_eq!(
+                error_messages(&event_rx),
+                [commands::GONE_SELECTION_MESSAGE]
+            );
+            assert!(runtime.state.queue.is_empty());
+        }
+        // One the library holds is queued, without a word.
+        run(
+            &mut runtime,
+            BridgeLibraryCommand::AppendAlbumByKey {
+                artist: "artist|/fixture/music|Lantern Artist".into(),
+                album: "album|/fixture/music|Lantern Artist|Harbour Lights".into(),
+            },
+        );
+        assert_eq!(error_messages(&event_rx), Vec::<String>::new());
+        assert_eq!(runtime.state.queue.len(), 1);
     }
 
     /// Runs the loop's wakes until the library worker's channel closes,

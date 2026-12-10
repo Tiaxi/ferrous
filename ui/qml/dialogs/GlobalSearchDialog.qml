@@ -377,9 +377,15 @@ Components.SearchPalette {
     Connections {
         target: root.controller.globalSearchModelApi
         ignoreUnknownSignals: true
-        function onSearchRowsChanged() {
+        function onSearchRowsChanged(refreshed) {
             root.resultsQuery = root.queryField.text
             root.rowsRevision += 1
+            // The same query's rows, searched again after the library
+            // changed: the selection and the view stay where they are (#1045).
+            if (refreshed) {
+                root.controller.keepSelectionAfterRefresh()
+                return
+            }
             resultsView.cancelFlick()
             if (!root.controller.selectAfterRowsChanged()) {
                 resultsView.positionViewAtBeginning()

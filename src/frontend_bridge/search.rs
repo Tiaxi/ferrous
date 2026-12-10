@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -922,6 +923,7 @@ fn empty_search_results_frame(seq: u32) -> SearchBuildOutcome {
         rows: Vec::new(),
         totals: [0; 3],
         suggestion: String::new(),
+        refresh: false,
     })
 }
 
@@ -1559,7 +1561,7 @@ fn search_tracks_prepared(
     prepared: &PreparedSearchLibrary,
     roots: &[LibraryRoot],
     limit: usize,
-    query_rx: &Receiver<SearchWorkerQuery>,
+    queries: &SearchQueries<'_>,
 ) -> PreparedSearchOutcome {
     let query = SearchQuery::parse(query);
     let mut accumulator = SearchRowAccumulator::new(roots.to_vec());
@@ -1567,7 +1569,7 @@ fn search_tracks_prepared(
     let cancel_poll_rows = search_cancel_poll_rows();
     for (index, entry) in prepared.tracks.iter().enumerate() {
         if index % cancel_poll_rows == 0 {
-            if let Some(next) = poll_latest_search_query(query_rx) {
+            if let Some(next) = queries.latest() {
                 return PreparedSearchOutcome::Cancelled(next);
             }
         }
@@ -1618,7 +1620,7 @@ fn search_tracks_prepared(
             }
         }
     }
-    if let Some(next) = poll_latest_search_query(query_rx) {
+    if let Some(next) = queries.latest() {
         return PreparedSearchOutcome::Cancelled(next);
     }
     accumulator.track_rows = ranked
@@ -1636,7 +1638,7 @@ fn search_tracks_prepared(
 fn build_search_results_frame(
     query: &SearchWorkerQuery,
     prepared_cache: &mut SearchWorkerPreparedCache,
-    query_rx: &Receiver<SearchWorkerQuery>,
+    queries: &SearchQueries<'_>,
 ) -> SearchBuildOutcome {
     let seq = query.seq;
     let query_text = query.query.trim();
@@ -1647,23 +1649,22 @@ fn build_search_results_frame(
     if library.roots.is_empty() {
         return empty_search_results_frame(seq);
     }
-    let prepared =
-        match prepared_cache.prepared_for(&query.library, || poll_latest_search_query(query_rx)) {
-            Ok(prepared) => prepared,
-            Err(next) => return SearchBuildOutcome::Cancelled(next),
-        };
+    let prepared = match prepared_cache.prepared_for(&query.library, || queries.latest()) {
+        Ok(prepared) => prepared,
+        Err(next) => return SearchBuildOutcome::Cancelled(next),
+    };
     let (totals, rows) = match search_rows(
         query_text,
         query.limits,
         prepared.as_ref(),
         &library.roots,
-        query_rx,
+        queries,
     ) {
         Ok(found) => found,
         Err(next) => return SearchBuildOutcome::Cancelled(next),
     };
     let suggestion = if rows.is_empty() {
-        match search_suggestion(query_text, prepared.as_ref(), &library.roots, query_rx) {
+        match search_suggestion(query_text, prepared.as_ref(), &library.roots, queries) {
             Ok(suggestion) => suggestion,
             Err(next) => return SearchBuildOutcome::Cancelled(next),
         }
@@ -1675,6 +1676,7 @@ fn build_search_results_frame(
         totals,
         rows,
         suggestion,
+        refresh: false,
     })
 }
 
@@ -1687,7 +1689,7 @@ fn search_rows(
     limits: [u32; 3],
     prepared: &PreparedSearchLibrary,
     roots: &[LibraryRoot],
-    query_rx: &Receiver<SearchWorkerQuery>,
+    queries: &SearchQueries<'_>,
 ) -> Result<([u32; 3], Vec<BridgeSearchResultRow>), SearchWorkerQuery> {
     let defaults = search_result_limits(query_text);
     let raised = |default: usize, limit: u32| {
@@ -1701,8 +1703,7 @@ fn search_rows(
         album: raised(defaults.album, limits[1]),
         track: raised(defaults.track, limits[2]),
     };
-    let buckets = match search_tracks_prepared(query_text, prepared, roots, limits.track, query_rx)
-    {
+    let buckets = match search_tracks_prepared(query_text, prepared, roots, limits.track, queries) {
         PreparedSearchOutcome::Hits(rows) => rows,
         PreparedSearchOutcome::Cancelled(next) => return Err(next),
     };
@@ -1729,26 +1730,24 @@ fn search_suggestion(
     query_text: &str,
     prepared: &PreparedSearchLibrary,
     roots: &[LibraryRoot],
-    query_rx: &Receiver<SearchWorkerQuery>,
+    queries: &SearchQueries<'_>,
 ) -> Result<String, SearchWorkerQuery> {
     let vocabulary = if let Some(vocabulary) = prepared.vocabulary.get() {
         Arc::clone(vocabulary)
     } else {
         let built = Arc::new(SearchVocabulary::build(
             prepared.tracks.iter().map(|entry| entry.track.as_ref()),
-            || poll_latest_search_query(query_rx),
+            || queries.latest(),
         )?);
         Arc::clone(prepared.vocabulary.get_or_init(|| built))
     };
-    let Some(suggestion) = corrected_query(query_text, &vocabulary, &mut || {
-        poll_latest_search_query(query_rx)
-    })?
+    let Some(suggestion) = corrected_query(query_text, &vocabulary, &mut || queries.latest())?
     else {
         return Ok(String::new());
     };
     // Offer it only if searching it shows results: the same search, with
     // its type filters and the rules of which artists and albums show.
-    let (_, rows) = search_rows(&suggestion, [0; 3], prepared, roots, query_rx)?;
+    let (_, rows) = search_rows(&suggestion, [0; 3], prepared, roots, queries)?;
     Ok(if rows.is_empty() {
         String::new()
     } else {
@@ -1767,6 +1766,145 @@ enum SearchWorkerWake {
     Closed,
 }
 
+/// Global search's queries, as the worker reads them before and during a
+/// search. A newer query stops the search running; a library change does
+/// not, and is kept for after it, so that the open query is then searched
+/// again in the newer library (#1045).
+pub(super) struct SearchQueries<'a> {
+    rx: &'a Receiver<SearchWorkerQuery>,
+    /// The library of a change that came during a search, for after it.
+    changed_library: Cell<Option<Arc<LibrarySnapshot>>>,
+}
+
+impl<'a> SearchQueries<'a> {
+    pub(super) fn new(rx: &'a Receiver<SearchWorkerQuery>) -> Self {
+        Self {
+            rx,
+            changed_library: Cell::new(None),
+        }
+    }
+
+    /// The newest query that came, if any, to search instead: in the
+    /// library of any change that came after it.
+    fn latest(&self) -> Option<SearchWorkerQuery> {
+        let mut latest: Option<SearchWorkerQuery> = None;
+        while let Ok(next) = self.rx.try_recv() {
+            if !next.is_library_change() {
+                // It has a library newer than any change before it.
+                self.changed_library.take();
+                latest = Some(next);
+            } else if let Some(query) = &mut latest {
+                query.library = next.library;
+            } else {
+                self.changed_library.set(Some(next.library));
+            }
+        }
+        latest
+    }
+
+    /// `query`, or the newest query that came since; a library change
+    /// that came after either gives it the newer library.
+    fn newest(&self, mut query: SearchWorkerQuery) -> SearchWorkerQuery {
+        while let Ok(next) = self.rx.try_recv() {
+            if next.is_library_change() && !query.is_library_change() {
+                query.library = next.library;
+            } else {
+                query = next;
+            }
+        }
+        query
+    }
+
+    /// The change that came during the search before, if any.
+    fn take_library_change(&self) -> Option<SearchWorkerQuery> {
+        self.changed_library
+            .take()
+            .map(SearchWorkerQuery::library_change)
+    }
+}
+
+impl SearchWorkerQuery {
+    /// The bridge's message that the library changed: no query.
+    pub(super) fn library_change(library: Arc<LibrarySnapshot>) -> Self {
+        Self {
+            limits: [0; 3],
+            seq: 0,
+            query: String::new(),
+            library,
+        }
+    }
+
+    fn is_library_change(&self) -> bool {
+        self.seq == 0 && self.query.is_empty()
+    }
+}
+
+/// The query whose results the UI shows, to search again when the library
+/// changes: the last one asked, unless it was empty.
+struct OpenSearch {
+    seq: u32,
+    query: String,
+    limits: [u32; 3],
+}
+
+/// Global search's side of the worker: the index of the library, and the
+/// open query.
+#[derive(Default)]
+struct GlobalSearch {
+    prepared_cache: SearchWorkerPreparedCache,
+    open: Option<OpenSearch>,
+}
+
+impl GlobalSearch {
+    /// Answers `query`, or for a library change prepares the index of the
+    /// new library and searches the open query again in it, as a refresh
+    /// of its rows. `None` when there is nothing to answer.
+    fn handle(
+        &mut self,
+        query: &SearchWorkerQuery,
+        queries: &SearchQueries<'_>,
+    ) -> Option<SearchBuildOutcome> {
+        if !query.is_library_change() {
+            self.open = (!split_search_terms(&query.query).is_empty()).then(|| OpenSearch {
+                seq: query.seq,
+                query: query.query.clone(),
+                limits: query.limits,
+            });
+            return Some(build_search_results_frame(
+                query,
+                &mut self.prepared_cache,
+                queries,
+            ));
+        }
+        let Some(open) = &self.open else {
+            // An interactive query that stops the preparation keeps what
+            // was prepared.
+            return self
+                .prepared_cache
+                .prepared_for(&query.library, || queries.latest())
+                .err()
+                .map(SearchBuildOutcome::Cancelled);
+        };
+        let again = SearchWorkerQuery {
+            limits: open.limits,
+            seq: open.seq,
+            query: open.query.clone(),
+            library: Arc::clone(&query.library),
+        };
+        Some(
+            match build_search_results_frame(&again, &mut self.prepared_cache, queries) {
+                SearchBuildOutcome::Frame(frame) => {
+                    SearchBuildOutcome::Frame(BridgeSearchResultsFrame {
+                        refresh: true,
+                        ..frame
+                    })
+                }
+                cancelled @ SearchBuildOutcome::Cancelled(_) => cancelled,
+            },
+        )
+    }
+}
+
 /// The search worker: global search's queries, and Find in Queue's, which
 /// shares global search's index of the library. A query of one never
 /// cancels a search of the other; each waits for the search running.
@@ -1776,52 +1914,44 @@ pub(super) fn run_search_worker(
     queue_rx: &Receiver<QueueSearchJob>,
     queue_results_tx: &Sender<QueueSearchFrame>,
 ) {
-    let mut prepared_cache = SearchWorkerPreparedCache::default();
+    let queries = SearchQueries::new(query_rx);
+    let mut global = GlobalSearch::default();
     let mut queue_cache = QueueSearchCache::default();
     let profile_search = search_profile_enabled();
     let mut queue_rx = queue_rx.clone();
-    // A library query to run next: one that cancelled the search before.
+    // A library query to run next: one that cancelled the search before,
+    // or a library change that came during it.
     let mut next_query: Option<SearchWorkerQuery> = None;
     loop {
-        let mut query = match next_query.take() {
+        let query = match next_query.take().or_else(|| queries.take_library_change()) {
             Some(query) => query,
             None => match wait_for_search(query_rx, &mut queue_rx) {
                 SearchWorkerWake::Library(query) => query,
                 SearchWorkerWake::Queue(job) => {
-                    let frame =
-                        run_queue_search(job, &mut prepared_cache, &mut queue_cache, &queue_rx);
+                    let frame = run_queue_search(
+                        job,
+                        &mut global.prepared_cache,
+                        &mut queue_cache,
+                        &queue_rx,
+                    );
                     let _ = queue_results_tx.send(frame);
                     continue;
                 }
                 SearchWorkerWake::Closed => break,
             },
         };
-        while let Ok(next) = query_rx.try_recv() {
-            // Cache warmups are advisory; a library refresh must never erase
-            // the response owed to an interactive query (including a clear).
-            if next.seq == 0 && next.query.is_empty() && query.seq != 0 {
-                continue;
-            }
-            query = next;
-        }
+        let query = queries.newest(query);
 
         #[allow(unused_variables)]
         let query_started = Instant::now();
-        if query.seq == 0 && query.query.is_empty() {
-            if let Err(next) =
-                prepared_cache.prepared_for(&query.library, || poll_latest_search_query(query_rx))
-            {
-                // An interactive query arrived; what was prepared is kept.
-                next_query = Some(next);
-            }
-            continue;
-        }
-        match build_search_results_frame(&query, &mut prepared_cache, query_rx) {
-            SearchBuildOutcome::Frame(frame) => {
+        match global.handle(&query, &queries) {
+            None => {}
+            Some(SearchBuildOutcome::Frame(frame)) => {
                 if profile_search {
                     profile_eprintln!(
-                        "[search-worker] seq={} chars={} tracks={} rows={} elapsed_ms={}",
-                        query.seq,
+                        "[search-worker] seq={} refresh={} chars={} tracks={} rows={} elapsed_ms={}",
+                        frame.seq,
+                        frame.refresh,
                         query.query.chars().count(),
                         query.library.tracks.len(),
                         frame.rows.len(),
@@ -1830,7 +1960,7 @@ pub(super) fn run_search_worker(
                 }
                 let _ = results_tx.send(frame);
             }
-            SearchBuildOutcome::Cancelled(next) => {
+            Some(SearchBuildOutcome::Cancelled(next)) => {
                 if profile_search {
                     profile_eprintln!(
                         "[search-worker] cancel seq={} -> {} elapsed_ms={}",
@@ -1906,16 +2036,6 @@ pub(super) fn drain_search_results(
     if let Some(frame) = latest {
         process_search_results(frame, state);
     }
-}
-
-fn poll_latest_search_query(query_rx: &Receiver<SearchWorkerQuery>) -> Option<SearchWorkerQuery> {
-    let mut latest = None;
-    while let Ok(next) = query_rx.try_recv() {
-        if next.seq != 0 || !next.query.is_empty() {
-            latest = Some(next);
-        }
-    }
-    latest
 }
 
 // ---------------------------------------------------------------------------
@@ -2073,7 +2193,13 @@ mod tests {
         })
         .expect("queue newer search");
 
-        match search_tracks_prepared("song", &prepared, &[library_root(&p("/music"))], 10, &rx) {
+        match search_tracks_prepared(
+            "song",
+            &prepared,
+            &[library_root(&p("/music"))],
+            10,
+            &SearchQueries::new(&rx),
+        ) {
             PreparedSearchOutcome::Cancelled(next) => assert_eq!(next.seq, 99),
             PreparedSearchOutcome::Hits(_) => panic!("expected cancellation"),
         }
@@ -2154,7 +2280,13 @@ mod tests {
     ) -> usize {
         let (_query_tx, query_rx) = crossbeam_channel::unbounded();
         let prepared = cache.prepared_for(library, || None).expect("prepared");
-        match search_tracks_prepared(query, &prepared, &library.roots, 100, &query_rx) {
+        match search_tracks_prepared(
+            query,
+            &prepared,
+            &library.roots,
+            100,
+            &SearchQueries::new(&query_rx),
+        ) {
             PreparedSearchOutcome::Hits(buckets) => buckets.track_rows.len(),
             PreparedSearchOutcome::Cancelled(_) => panic!("not cancelled"),
         }
@@ -2267,7 +2399,7 @@ mod tests {
                 library: Arc::new(library),
             },
             &mut prepared_cache,
-            &rx,
+            &SearchQueries::new(&rx),
         );
 
         let frame = match outcome {
@@ -2347,9 +2479,13 @@ mod tests {
         let prepared = prepare_search_library(&library);
         let (_tx, rx) = crossbeam_channel::unbounded();
         let tracks_for = |query: &str| -> Vec<String> {
-            let PreparedSearchOutcome::Hits(buckets) =
-                search_tracks_prepared(query, &prepared, &library.roots, 20, &rx)
-            else {
+            let PreparedSearchOutcome::Hits(buckets) = search_tracks_prepared(
+                query,
+                &prepared,
+                &library.roots,
+                20,
+                &SearchQueries::new(&rx),
+            ) else {
                 panic!("unexpected cancellation")
             };
             let mut paths: Vec<_> = buckets
@@ -2420,9 +2556,13 @@ mod tests {
         };
         let prepared = prepare_search_library(&library);
         let (_tx, rx) = crossbeam_channel::unbounded();
-        let PreparedSearchOutcome::Hits(buckets) =
-            search_tracks_prepared(query, &prepared, &library.roots, limit, &rx)
-        else {
+        let PreparedSearchOutcome::Hits(buckets) = search_tracks_prepared(
+            query,
+            &prepared,
+            &library.roots,
+            limit,
+            &SearchQueries::new(&rx),
+        ) else {
             panic!("unexpected cancellation")
         };
         finalize_search_rows(
@@ -2826,7 +2966,7 @@ mod tests {
                     limits: [0; 3],
                 },
                 &mut cache,
-                &rx,
+                &SearchQueries::new(&rx),
             ) else {
                 panic!("unexpected cancellation")
             };
@@ -2907,13 +3047,14 @@ mod tests {
         };
         let prepared = cache.prepared_for(&library, || None).expect("prepared");
         tx.send(query(3, "song 1")).expect("send");
-        let next = search_suggestion("sonx", &prepared, &library.roots, &rx)
+        let next = search_suggestion("sonx", &prepared, &library.roots, &SearchQueries::new(&rx))
             .expect_err("stops for the newer query");
         assert_eq!(next.seq, 3);
         // What was left half made is not kept: the next suggestion is whole.
         assert!(prepared.vocabulary.get().is_none());
         assert_eq!(
-            search_suggestion("sonx", &prepared, &library.roots, &rx).expect("whole"),
+            search_suggestion("sonx", &prepared, &library.roots, &SearchQueries::new(&rx))
+                .expect("whole"),
             "song"
         );
         assert!(prepared.vocabulary.get().is_some());
@@ -2958,7 +3099,7 @@ mod tests {
                     limits: [20; 3],
                 },
                 &mut cache,
-                &rx,
+                &SearchQueries::new(&rx),
             ) else {
                 panic!("unexpected cancellation")
             };
@@ -3099,7 +3240,7 @@ mod tests {
                     limits: [0, 0, limit],
                 },
                 &mut cache,
-                &rx,
+                &SearchQueries::new(&rx),
             ) else {
                 panic!("unexpected cancellation")
             };
@@ -3136,7 +3277,7 @@ mod tests {
                     limits,
                 },
                 &mut cache,
-                &rx,
+                &SearchQueries::new(&rx),
             ) else {
                 panic!("unexpected cancellation")
             };
@@ -3336,12 +3477,124 @@ mod tests {
             library: Arc::new(library.clone()),
         })
         .expect("warmup");
-        let PreparedSearchOutcome::Hits(rows) =
-            search_tracks_prepared("blue", &prepared, &library.roots, 20, &rx)
-        else {
+        let PreparedSearchOutcome::Hits(rows) = search_tracks_prepared(
+            "blue",
+            &prepared,
+            &library.roots,
+            20,
+            &SearchQueries::new(&rx),
+        ) else {
             panic!("warmup cancelled query")
         };
         assert_eq!(rows.track_count, 1);
+    }
+
+    fn song_library(titles: impl Fn(usize) -> String, count: usize) -> Arc<LibrarySnapshot> {
+        Arc::new(LibrarySnapshot {
+            roots: vec![library_root(&p("/music"))],
+            tracks: (0..count)
+                .map(|i| {
+                    Arc::new(fixture_track(
+                        &titles(i),
+                        "Artist",
+                        "Album",
+                        &format!("{i:03}"),
+                    ))
+                })
+                .collect(),
+            ..LibrarySnapshot::default()
+        })
+    }
+
+    fn handled_frame(
+        global: &mut GlobalSearch,
+        query: &SearchWorkerQuery,
+    ) -> Option<BridgeSearchResultsFrame> {
+        let (_tx, rx) = crossbeam_channel::unbounded();
+        global
+            .handle(query, &SearchQueries::new(&rx))
+            .map(|outcome| match outcome {
+                SearchBuildOutcome::Frame(frame) => frame,
+                SearchBuildOutcome::Cancelled(_) => panic!("unexpected cancellation"),
+            })
+    }
+
+    #[test]
+    fn a_library_change_searches_the_open_query_again_with_its_limits() {
+        let mut global = GlobalSearch::default();
+        let library = song_library(|i| format!("Song {i:03}"), 45);
+        let query = |seq: u32, text: &str, library: &Arc<LibrarySnapshot>| SearchWorkerQuery {
+            limits: [0, 0, 40],
+            seq,
+            query: text.into(),
+            library: Arc::clone(library),
+        };
+        let frame = handled_frame(&mut global, &query(4, "song", &library)).expect("answer");
+        assert!(!frame.refresh);
+        assert_eq!((frame.rows.len(), frame.totals[2]), (40, 45));
+
+        // Five songs renamed: the same query, with the same limits, finds
+        // what the library now holds.
+        let renamed = song_library(
+            |i| {
+                if i < 5 {
+                    format!("Tune {i:03}")
+                } else {
+                    format!("Song {i:03}")
+                }
+            },
+            45,
+        );
+        let frame = handled_frame(&mut global, &SearchWorkerQuery::library_change(renamed))
+            .expect("the open query searched again");
+        assert!(frame.refresh);
+        assert_eq!(frame.seq, 4);
+        assert_eq!((frame.rows.len(), frame.totals[2]), (40, 40));
+        assert_eq!(frame.rows[0].label, "Song 005");
+
+        // Closed: a change only prepares the index.
+        let cleared = handled_frame(&mut global, &query(5, "", &library)).expect("answer");
+        assert!(cleared.rows.is_empty());
+        assert!(handled_frame(&mut global, &SearchWorkerQuery::library_change(library)).is_none());
+    }
+
+    #[test]
+    fn a_library_change_during_a_search_waits_for_it_and_is_kept() {
+        let first = song_library(|i| format!("Song {i}"), 1);
+        let second = song_library(|i| format!("Song {i}"), 2);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let queries = SearchQueries::new(&rx);
+        tx.send(SearchWorkerQuery::library_change(Arc::clone(&first)))
+            .expect("change");
+        assert!(queries.latest().is_none(), "a change stops no search");
+        let kept = queries.take_library_change().expect("kept for after it");
+        assert!(Arc::ptr_eq(&kept.library, &first));
+        assert!(queries.take_library_change().is_none());
+
+        // A newer query searches the library of a change after it, and
+        // makes a change before it moot.
+        let query = |seq: u32, library: &Arc<LibrarySnapshot>| SearchWorkerQuery {
+            limits: [0; 3],
+            seq,
+            query: "song".into(),
+            library: Arc::clone(library),
+        };
+        tx.send(SearchWorkerQuery::library_change(Arc::clone(&first)))
+            .expect("change");
+        tx.send(query(6, &first)).expect("query");
+        tx.send(SearchWorkerQuery::library_change(Arc::clone(&second)))
+            .expect("change");
+        let newer = queries.latest().expect("a newer query");
+        assert_eq!(newer.seq, 6);
+        assert!(Arc::ptr_eq(&newer.library, &second));
+        assert!(queries.take_library_change().is_none());
+
+        // Before a search starts, as well.
+        tx.send(SearchWorkerQuery::library_change(Arc::clone(&second)))
+            .expect("change");
+        let newest = queries.newest(query(7, &first));
+        assert_eq!(newest.seq, 7);
+        assert!(Arc::ptr_eq(&newest.library, &second));
     }
 
     /// The normalized fields of `track` as the index built them in a map

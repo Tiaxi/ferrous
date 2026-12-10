@@ -17,6 +17,20 @@ const QStringList &resultTypes() {
     static const QStringList types{QStringLiteral("artist"), QStringLiteral("album"), QStringLiteral("track")};
     return types;
 }
+
+// What a row is, whatever the library now calls it: a result by its file
+// or its tree key, which a tag edit keeps, and a section's other rows by
+// their section.
+QString rowIdentity(const GlobalSearchResultsModel::SearchDisplayRow &row) {
+    QString id;
+    if (row.kind == QLatin1String(kItemKind)) {
+        id = row.rowType == QLatin1String("track") ? row.trackPath
+            : row.rowType == QLatin1String("album") ? row.albumKey
+                                                     : row.artistKey;
+        if (id.isEmpty()) id = row.label;
+    }
+    return row.kind + QLatin1Char('\n') + row.rowType + QLatin1Char('\n') + id;
+}
 }
 
 GlobalSearchResultsModel::GlobalSearchResultsModel(QObject *parent)
@@ -146,7 +160,7 @@ QHash<int, QByteArray> GlobalSearchResultsModel::roleNames() const {
     };
 }
 
-void GlobalSearchResultsModel::replaceRows(QVector<SearchDisplayRow> rows) {
+void GlobalSearchResultsModel::replaceRows(QVector<SearchDisplayRow> rows, bool keepPlace) {
     if (m_rows.isEmpty() && rows.isEmpty()) {
         return;
     }
@@ -196,9 +210,10 @@ void GlobalSearchResultsModel::replaceRows(QVector<SearchDisplayRow> rows) {
     const int overlap = std::min(oldSize, newSize);
 
     // For large non-empty cardinality shifts, overlap updates can trigger costly
-    // delegate churn in QML. A direct rebuild has proven smoother in practice.
-    const bool largeCardinalityShift =
-        (oldSize > 0 && newSize > 0)
+    // delegate churn in QML. A direct rebuild has proven smoother in practice,
+    // but it empties the list on the way, which loses its place.
+    const bool largeCardinalityShift = !keepPlace
+        && (oldSize > 0 && newSize > 0)
         && (diff >= 64)
         && (std::min(oldSize, newSize) <= 64);
 
@@ -350,14 +365,25 @@ int GlobalSearchResultsModel::indexOfResult(const QString &rowType, int ordinal)
 }
 
 void GlobalSearchResultsModel::presentSearchRows(QVector<SearchDisplayRow> rows, const QVector<int> &totals,
-                                                 bool canShowMore) {
+                                                 bool canShowMore, bool refresh) {
     m_sourceSearchRows.clear();
     for (auto &row : rows) {
         if (row.kind == QStringLiteral("item")) m_sourceSearchRows.push_back(std::move(row));
     }
     m_sourceTotals = totals;
     m_canShowMore = canShowMore;
-    rebuildSearchRows();
+    rebuildSearchRows(refresh);
+}
+
+int GlobalSearchResultsModel::indexAfterRefresh(int index) const {
+    if (index < 0 || index >= m_rowsBeforeRefresh.size()) return -1;
+    const QString &id = m_rowsBeforeRefresh.at(index);
+    for (int i = 0; i < static_cast<int>(m_rows.size()); ++i) {
+        if (isSelectableIndex(i) && rowIdentity(m_rows.at(i)) == id) return i;
+    }
+    // Gone: the row now in its place, or the last.
+    const int next = nextSelectableIndex(std::min(index, static_cast<int>(m_rows.size())) - 1, 1, false);
+    return next >= 0 ? next : nextSelectableIndex(static_cast<int>(m_rows.size()), -1, false);
 }
 
 bool GlobalSearchResultsModel::hasMoreToFetch(const QString &rowType) const {
@@ -386,8 +412,16 @@ void GlobalSearchResultsModel::resetShownSections() {
     std::fill(std::begin(m_showAll), std::end(m_showAll), false);
 }
 
-void GlobalSearchResultsModel::rebuildSearchRows() {
+void GlobalSearchResultsModel::rebuildSearchRows(bool refresh) {
     const QStringList &types = resultTypes();
+    // A refresh hides no result that showed, such as the selected one: a
+    // section that would cut one off shows all of its results.
+    QSet<QString> shownBefore;
+    if (refresh) {
+        for (const auto &row : std::as_const(m_rows)) {
+            if (row.kind == QLatin1String(kItemKind)) shownBefore.insert(rowIdentity(row));
+        }
+    }
     QVector<SearchDisplayRow> sections[3];
     for (const auto &row : m_sourceSearchRows) {
         const auto type = types.indexOf(row.rowType);
@@ -434,6 +468,13 @@ void GlobalSearchResultsModel::rebuildSearchRows() {
         // A section with another after it shows its first few, so that
         // the next one's heading is on the first screen.
         const int held = static_cast<int>(section.size());
+        if (held > kFirstSectionRows
+            && std::any_of(section.cbegin() + kFirstSectionRows, section.cend(),
+                           [&shownBefore](const SearchDisplayRow &row) {
+                               return shownBefore.contains(rowIdentity(row));
+                           })) {
+            m_showAll[type] = true;
+        }
         const int shown = it + 1 != end && !m_showAll[type] ? std::min(held, kFirstSectionRows) : held;
         const int total = type < m_sourceTotals.size() ? m_sourceTotals[type] : held;
         for (int i = 0; i < shown; ++i) displayRows.push_back(std::move(section[i]));
@@ -447,8 +488,13 @@ void GlobalSearchResultsModel::rebuildSearchRows() {
             displayRows.push_back(std::move(more));
         }
     }
-    replaceRows(std::move(displayRows));
-    emit searchRowsChanged();
+    m_rowsBeforeRefresh.clear();
+    if (refresh) {
+        m_rowsBeforeRefresh.reserve(m_rows.size());
+        for (const auto &row : std::as_const(m_rows)) m_rowsBeforeRefresh.push_back(rowIdentity(row));
+    }
+    replaceRows(std::move(displayRows), refresh);
+    emit searchRowsChanged(refresh);
 }
 
 QVector<bool> GlobalSearchResultsModel::matchedCharacters(const QString &text, const QString &query) {

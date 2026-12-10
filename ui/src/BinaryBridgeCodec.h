@@ -907,6 +907,9 @@ struct DecodedSearchResults {
     // Version 6: when the query found nothing, a spelling correction of it
     // that finds something, or empty.
     QString suggestion;
+    // Version 7: the rows of the same query, answered before, searched
+    // again because the library changed (#1045).
+    bool refresh{false};
     QVector<DecodedSearchRow> rows;
 };
 

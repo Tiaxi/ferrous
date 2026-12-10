@@ -500,6 +500,7 @@ private slots:
     void searchResultsRankFilterAndHighlight();
     void searchProtocolTotalsAndExpansion();
     void searchSuggestionAndMoreRowsArriveWithTheirResults();
+    void searchRefreshAfterALibraryChangeKeepsTheQuerysState();
     void searchDeferredResultsRejectSupersededQuery();
     void searchTypedBackToTheQuerySentEndsItsSearch();
     void searchModelDelegateTypeValuesCorrect();
@@ -13197,9 +13198,124 @@ void BridgeClientTest::searchProtocolTotalsAndExpansion() {
     appendTo(quint32(8)); suggested.append("meridian");
     QVERIFY2(BinaryBridgeCodec::decodeSearchResultsFrame(suggested, &decoded, &error), qPrintable(error));
     QCOMPARE(decoded.suggestion, QStringLiteral("meridian"));
+    QVERIFY(!decoded.refresh);
     suggested.chop(1);
     QVERIFY(!BinaryBridgeCodec::decodeSearchResultsFrame(suggested, &decoded, &error));
+    // Version 7 carries after it whether the rows refresh the query's
+    // after a library change (#1045).
+    suggested.append('n');
+    suggested[1] = char(7);
+    QVERIFY(!BinaryBridgeCodec::decodeSearchResultsFrame(suggested, &decoded, &error));
+    appendTo(quint8(1));
+    QVERIFY2(BinaryBridgeCodec::decodeSearchResultsFrame(suggested, &decoded, &error), qPrintable(error));
+    QVERIFY(decoded.refresh);
+}
 
+// Rows of the query shown, searched again after a library change, replace
+// its rows as a refresh: with its limits, its sections as expanded, and
+// only for the query shown (#1045).
+void BridgeClientTest::searchRefreshAfterALibraryChangeKeepsTheQuerysState() {
+    BridgeClient client; isolateBridgeClient(client);
+    using Limits = std::array<quint32, 3>;
+    client.m_pendingGlobalSearchQuery = client.m_lastGlobalSearchQuerySent = QStringLiteral("signal");
+    client.m_globalSearchLimits = client.m_lastGlobalSearchLimitsSent = {0, 0, 40};
+    client.m_latestGlobalSearchSeqSent = 5;
+    const auto frameOf = [](quint32 seq, bool refresh, const QString &retitled) {
+        BridgeClient::SearchWorkerOutputFrame frame;
+        frame.seq = seq;
+        frame.refresh = refresh;
+        frame.totals = {0, 2, 8};
+        frame.albumCount = 2;
+        frame.trackCount = 8;
+        for (int i = 0; i < 8; ++i) {
+            GlobalSearchResultsModel::SearchDisplayRow row;
+            row.kind = "item"; row.rowType = "track"; row.score = 0;
+            row.label = i == 2 && !retitled.isEmpty() ? retitled : QStringLiteral("Signal %1").arg(i);
+            row.trackPath = QStringLiteral("/fixture/signal%1.flac").arg(i);
+            frame.displayRows.push_back(row);
+        }
+        for (int i = 0; i < 2; ++i) {
+            GlobalSearchResultsModel::SearchDisplayRow row;
+            row.kind = "item"; row.rowType = "album"; row.score = 1;
+            row.label = QStringLiteral("Signal Album %1").arg(i);
+            row.albumKey = QStringLiteral("album|/fixture|Artist|Signal Album %1").arg(i);
+            frame.displayRows.push_back(row);
+        }
+        return frame;
+    };
+    GlobalSearchResultsModel &model = client.m_globalSearchModel;
+    QSignalSpy shown(&model, &GlobalSearchResultsModel::searchRowsChanged);
+    QVERIFY(client.applyPreparedSearchResultsFrame(frameOf(5, false, {})));
+    client.applyDeferredSearchDisplayRows();
+    QCOMPARE(shown.count(), 1);
+    QVERIFY(!shown.last().at(0).toBool());
+    // The tracks lead and show five, until the user shows them all.
+    QCOMPARE(model.indexOfResult(QStringLiteral("track"), 7), -1);
+    model.showAllOf(QStringLiteral("track"));
+    QCOMPARE(model.indexOfResult(QStringLiteral("track"), 7), 8);
+
+    // A tag edit retitled a track: the refresh shows it, and keeps the
+    // section expanded and the query's limits.
+    QVERIFY(client.applyPreparedSearchResultsFrame(frameOf(5, true, QStringLiteral("Signal Flare"))));
+    client.applyDeferredSearchDisplayRows();
+    QVERIFY(shown.last().at(0).toBool());
+    QCOMPARE(model.rowDataAt(3).value("label").toString(), QStringLiteral("Signal Flare"));
+    QCOMPARE(model.indexOfResult(QStringLiteral("track"), 7), 8);
+    QCOMPARE(client.m_globalSearchLimits, (Limits{0, 0, 40}));
+    QVERIFY(!client.m_globalSearchBusy);
+    QCOMPARE(client.m_globalSearchResultsQuery, QStringLiteral("signal"));
+    // The same answer again is no refresh.
+    QVERIFY(!client.applyPreparedSearchResultsFrame(frameOf(5, false, {})));
+
+    // A newer query was sent: the shown query's refresh is stale, and the
+    // newer one's first rows are new rows, whatever they say.
+    client.m_latestGlobalSearchSeqSent = 6;
+    QVERIFY(!client.applyPreparedSearchResultsFrame(frameOf(5, true, {})));
+    QVERIFY(client.applyPreparedSearchResultsFrame(frameOf(6, true, {})));
+    client.applyDeferredSearchDisplayRows();
+    QVERIFY(!shown.last().at(0).toBool());
+
+    // A section shown whole stays so when a refresh puts another before
+    // it, so the result selected in it stays shown and selected.
+    GlobalSearchResultsModel reordered;
+    const auto rows = [](float trackScore) {
+        QVector<GlobalSearchResultsModel::SearchDisplayRow> rows;
+        for (int i = 0; i < 8; ++i) {
+            GlobalSearchResultsModel::SearchDisplayRow row;
+            row.kind = "item"; row.rowType = "album"; row.score = 1;
+            row.label = QStringLiteral("Signal Album %1").arg(i);
+            row.albumKey = QStringLiteral("album|/fixture|Artist|Signal Album %1").arg(i);
+            rows.push_back(row);
+        }
+        for (int i = 0; i < 2; ++i) {
+            GlobalSearchResultsModel::SearchDisplayRow row;
+            row.kind = "item"; row.rowType = "track"; row.score = trackScore;
+            row.label = QStringLiteral("Signal %1").arg(i);
+            row.trackPath = QStringLiteral("/fixture/signal%1.flac").arg(i);
+            rows.push_back(row);
+        }
+        return rows;
+    };
+    reordered.presentSearchRows(rows(0), {0, 8, 2});
+    const int lastAlbum = reordered.indexOfResult(QStringLiteral("album"), 7);
+    QVERIFY(lastAlbum > 0);
+    reordered.presentSearchRows(rows(2), {0, 8, 2}, false, true);
+    QCOMPARE(reordered.indexOfResult(QStringLiteral("album"), 7), 8);
+    QCOMPARE(reordered.indexAfterRefresh(lastAlbum), 8);
+    // In a section that shows its first five, a shown result a refresh
+    // moves past them stays shown.
+    GlobalSearchResultsModel cutoff;
+    cutoff.presentSearchRows(rows(2), {0, 8, 2});
+    const int fifth = cutoff.indexOfResult(QStringLiteral("album"), 4);
+    QCOMPARE(cutoff.indexOfResult(QStringLiteral("album"), 5), -1);
+    auto better = rows(2);
+    better.front().score = 0.5f;
+    better.front().label = QStringLiteral("Signal Album New");
+    better.front().albumKey = QStringLiteral("album|/fixture|Artist|Signal Album New");
+    better.push_back(rows(2).front());
+    cutoff.presentSearchRows(better, {0, 9, 2}, false, true);
+    const int moved = cutoff.indexAfterRefresh(fifth);
+    QCOMPARE(cutoff.rowDataAt(moved).value("label").toString(), QStringLiteral("Signal Album 4"));
 }
 
 void BridgeClientTest::searchDeferredResultsRejectSupersededQuery() {
@@ -13411,7 +13527,7 @@ void BridgeClientTest::searchModelInsertsAFirstResultListAtOnce() {
 
     QSignalSpy insertSpy(&model, SIGNAL(rowsInserted(QModelIndex,int,int)));
     QSignalSpy countSpy(&model, SIGNAL(countChanged()));
-    QSignalSpy shownSpy(&model, SIGNAL(searchRowsChanged()));
+    QSignalSpy shownSpy(&model, SIGNAL(searchRowsChanged(bool)));
     model.presentSearchRows(rows, {0, 0, 30});
 
     // The heading and the 30 tracks.

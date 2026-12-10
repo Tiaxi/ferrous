@@ -1527,7 +1527,7 @@ bool decodeSearchResultsFrame(
         }
         return false;
     }
-    if (version < 2 || version > 6) {
+    if (version < 2 || version > 7) {
         if (errorMessage) {
             *errorMessage = QStringLiteral("unsupported search frame version: %1").arg(version);
         }
@@ -1546,6 +1546,12 @@ bool decodeSearchResultsFrame(
         if (errorMessage) *errorMessage = QStringLiteral("search suggestion truncated");
         return false;
     }
+    quint8 refresh = 0;
+    if (version >= 7 && !reader.readU8(&refresh)) {
+        if (errorMessage) *errorMessage = QStringLiteral("search refresh flag truncated");
+        return false;
+    }
+    out->refresh = refresh != 0;
     QVector<DecodedSearchRow> rows;
     rows.reserve(static_cast<int>(rowCount));
     for (quint16 i = 0; i < rowCount; ++i) {

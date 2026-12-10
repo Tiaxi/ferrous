@@ -1639,6 +1639,7 @@ void BridgeClient::searchApplyWorkerLoop() {
         SearchWorkerOutputFrame out;
         out.seq = decoded.seq;
         out.suggestion = decoded.suggestion;
+        out.refresh = decoded.refresh;
         out.decodeError = decodedOk ? QString{} : decodeError;
         out.ffiPoppedAtMs = input.ffiPoppedAtMs;
         out.ffiPopMs = input.ffiPopMs;
@@ -5156,6 +5157,7 @@ bool BridgeClient::processSearchResultsFrame(const BinaryBridgeCodec::DecodedSea
     SearchWorkerOutputFrame out;
     out.seq = frame.seq;
     out.suggestion = frame.suggestion;
+    out.refresh = frame.refresh;
     for (auto total : frame.totals) out.totals.push_back(total);
     QHash<QString, QString> coverUrlCache;
     coverUrlCache.reserve(frame.rows.size());
@@ -5360,7 +5362,8 @@ bool BridgeClient::applyPreparedSearchResultsFrame(SearchWorkerOutputFrame frame
         }
         return false;
     }
-    if (frame.seq != 0 && frame.seq == m_globalSearchSeq) {
+    // The same query's rows again only when the library changed (#1045).
+    if (frame.seq != 0 && frame.seq == m_globalSearchSeq && !frame.refresh) {
         return false;
     }
 
@@ -5401,6 +5404,7 @@ bool BridgeClient::applyPreparedSearchResultsFrame(SearchWorkerOutputFrame frame
     // fires, the stored rows are overwritten and the timer is restarted,
     // giving latest-wins coalescing for free.
     m_deferredSearchSeq = frame.seq;
+    m_deferredSearchRefresh = frame.refresh;
     m_deferredSearchDisplayRows = std::move(frame.displayRows);
     m_deferredSearchSuggestion = std::move(frame.suggestion);
     m_searchModelApplyTimer.start();
@@ -5448,11 +5452,16 @@ void BridgeClient::applyDeferredSearchDisplayRows() {
     m_deferredSearchSuggestion.clear();
     // The latest query sent, and no edit since: these are its results.
     m_globalSearchResultsQuery = m_lastGlobalSearchQuerySent;
+    // Rows searched again after a library change refresh those shown of
+    // the same query, which keep their place; otherwise they are new.
+    const bool refresh = m_deferredSearchRefresh && m_shownGlobalSearchSeq == m_deferredSearchSeq;
+    m_shownGlobalSearchSeq = m_deferredSearchSeq;
     m_globalSearchModel.presentSearchRows(
         std::move(m_deferredSearchDisplayRows), totals,
         std::any_of(m_globalSearchLimits.cbegin(), m_globalSearchLimits.cend(), [](quint32 limit) {
             return limit < static_cast<quint32>(GlobalSearchResultsModel::kMaxShownPerType);
-        }));
+        }),
+        refresh);
     m_globalSearchBusy = false;
     emit globalSearchResultsChanged();
 }

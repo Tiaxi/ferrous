@@ -814,6 +814,41 @@ pub(super) fn queue_request(cmd: &BridgeCommand, state: &BridgeState) -> Option<
     Some(QueueRequest::Tracks { tracks, replace })
 }
 
+/// What the user is told when a command queues albums or artists the
+/// library no longer holds; see [`queues_what_is_gone`].
+pub(super) const GONE_SELECTION_MESSAGE: &str = "The selection is no longer in the library.";
+
+/// Whether `cmd`, resolved to `request`, queues albums or artists the
+/// library no longer holds: a search result or a row shown before the
+/// library changed (#1045). A root or the whole library can be empty, and
+/// the import reports files that are gone.
+pub(super) fn queues_what_is_gone(cmd: &BridgeCommand, request: &QueueRequest) -> bool {
+    let QueueRequest::Tracks { tracks, .. } = request else {
+        return false;
+    };
+    let BridgeCommand::Library(library) = cmd else {
+        return false;
+    };
+    tracks.is_empty()
+        && match library {
+            BridgeLibraryCommand::ReplaceAlbumByKey { .. }
+            | BridgeLibraryCommand::AppendAlbumByKey { .. }
+            | BridgeLibraryCommand::ReplaceArtistByKey { .. }
+            | BridgeLibraryCommand::AppendArtistByKey { .. } => true,
+            BridgeLibraryCommand::QueueItems { items, .. } => {
+                !items.is_empty()
+                    && items.iter().all(|item| {
+                        matches!(
+                            item,
+                            super::LibraryQueueItem::Album { .. }
+                                | super::LibraryQueueItem::Artist(_)
+                        )
+                    })
+            }
+            _ => false,
+        }
+}
+
 // ---------------------------------------------------------------------------
 // Collection path helpers
 // ---------------------------------------------------------------------------

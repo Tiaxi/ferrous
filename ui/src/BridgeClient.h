@@ -826,6 +826,8 @@ private:
         int trackCount{0};
         QVector<GlobalSearchResultsModel::SearchDisplayRow> displayRows;
         QString suggestion;
+        // See BinaryBridgeCodec::DecodedSearchResults::refresh.
+        bool refresh{false};
         QString decodeError;
         qint64 ffiPoppedAtMs{0};
         qint64 ffiPopMs{0};
@@ -1333,6 +1335,11 @@ private:
     std::array<quint32, 3> m_globalSearchLimits{};
     std::array<quint32, 3> m_lastGlobalSearchLimitsSent{};
     quint32 m_deferredSearchSeq{0};
+    // Whether the deferred rows refresh the rows of their query after a
+    // library change (#1045).
+    bool m_deferredSearchRefresh{false};
+    // The query whose rows the model shows.
+    quint32 m_shownGlobalSearchSeq{0};
     GlobalSearchResultsModel m_globalSearchModel;
     quint32 m_nextGlobalSearchSeq{1};
     quint32 m_latestGlobalSearchSeqSent{0};
