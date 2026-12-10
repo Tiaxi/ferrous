@@ -10,11 +10,15 @@ use std::time::Instant;
 use crossbeam_channel::{Receiver, Sender};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::collation::CollationKey;
 use crate::library::{
     KeyedText, LibraryRoot, LibrarySearchTrack, LibrarySnapshot, LibraryTrack, SearchTags,
 };
 
-use super::library_tree::{album_row_key, artist_row_key, section_row_key, track_row_key};
+use super::library_tree::{
+    album_row_key, artist_row_key, filename_track_number, section_row_key, track_row_key,
+    tree_track_rank,
+};
 use super::queue_search::{
     newer_job, search_queue, QueueSearchCache, QueueSearchFrame, QueueSearchJob,
 };
@@ -49,6 +53,8 @@ pub(super) struct TreePathContext {
     pub(super) album_folder: Option<String>,
     pub(super) album_key: Option<String>,
     pub(super) section_key: Option<String>,
+    /// The folder between the album folder and the track.
+    pub(super) section_name: Option<String>,
     pub(super) track_key: String,
     pub(super) is_main_level_album_track: bool,
     pub(super) is_disc_section_album_track: bool,
@@ -83,6 +89,7 @@ type SearchCover = (String, u64);
 
 struct SearchRowBuckets {
     track_count: u32,
+    /// The best track rows, best first.
     track_rows: Vec<BridgeSearchResultRow>,
     album_cover_paths: HashMap<String, SearchCover>,
     artist_groups: SearchGroupMap,
@@ -120,7 +127,7 @@ impl SearchRowAccumulator {
         hit: &LibrarySearchTrack,
         query: &SearchQuery,
         fields: &SearchFields,
-    ) -> Option<BridgeSearchResultRow> {
+    ) -> Option<RankedSearchRow> {
         let context = derive_hit_context(hit, &self.roots, &self.roots_by_path)?;
 
         let hit_path_string = hit.path.to_string_lossy().to_string();
@@ -177,7 +184,7 @@ impl SearchRowAccumulator {
             return None;
         }
         self.track_count = self.track_count.saturating_add(1);
-        Some(build_track_search_result_row(
+        let row = build_track_search_result_row(
             hit,
             &context,
             &hit_artist,
@@ -185,7 +192,10 @@ impl SearchRowAccumulator {
             album_key,
             hit_path_string,
             row_cover,
-        ))
+        );
+        let album_place =
+            (!title_matches(query, &hit.title)).then(|| AlbumTrackPlace::of(&row, hit, &context));
+        Some(RankedSearchRow { row, album_place })
     }
 
     fn push_album(
@@ -424,7 +434,57 @@ pub(super) struct PreparedSearchRoot {
     pub(super) root_label: String,
 }
 
-struct RankedSearchRow(BridgeSearchResultRow);
+/// A track row as the search ranks it.
+struct RankedSearchRow {
+    row: BridgeSearchResultRow,
+    /// Its place in its album, for a track whose title the query does not
+    /// match: tracks that match through their album, or another detail
+    /// they share, equally well show in their album's order.
+    album_place: Option<AlbumTrackPlace>,
+}
+
+/// Where a track is among the tracks of its album, in the order the
+/// library tree plays them: the album folder's own tracks, then its disc
+/// sections, then its other sections, each section by name; within each,
+/// by [`tree_track_rank`], then by path. The album's name and artist come
+/// first, so that each album's tracks stay together.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct AlbumTrackPlace {
+    album: String,
+    artist: String,
+    artist_key: String,
+    album_key: String,
+    section_rank: u8,
+    section: (CollationKey, String),
+    track_rank: (u8, u32),
+    path: (CollationKey, String),
+}
+
+impl AlbumTrackPlace {
+    fn of(
+        row: &BridgeSearchResultRow,
+        hit: &LibrarySearchTrack,
+        context: &TreePathContext,
+    ) -> Self {
+        let section = context.section_name.clone().unwrap_or_default();
+        Self {
+            album: row.album.to_lowercase(),
+            artist: row.artist.to_lowercase(),
+            artist_key: row.artist_key.clone(),
+            album_key: row.album_key.clone(),
+            section_rank: if context.section_name.is_none() {
+                0
+            } else if context.is_disc_section_album_track {
+                1
+            } else {
+                2
+            },
+            section: (CollationKey::new(&section), section),
+            track_rank: tree_track_rank(hit.track_no, filename_track_number(&hit.path)),
+            path: (CollationKey::new(&row.track_path), row.track_path.clone()),
+        }
+    }
+}
 
 impl PartialEq for RankedSearchRow {
     fn eq(&self, other: &Self) -> bool {
@@ -439,7 +499,16 @@ impl PartialOrd for RankedSearchRow {
 }
 impl Ord for RankedSearchRow {
     fn cmp(&self, other: &Self) -> Ordering {
-        search_row_cmp(&self.0, &other.0)
+        // Score first, then one order for each kind of equal match, so
+        // that rows of an album and rows of others sort consistently.
+        score_cmp(&self.row, &other.row)
+            .then_with(|| match (&self.album_place, &other.album_place) {
+                (Some(a), Some(b)) => a.cmp(b),
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Less,
+                (Some(_), None) => Ordering::Greater,
+            })
+            .then_with(|| tie_cmp(&self.row, &other.row))
     }
 }
 
@@ -621,6 +690,7 @@ pub(super) fn derive_tree_path_context_for_root(
             album_folder: None,
             album_key: None,
             section_key: None,
+            section_name: None,
             track_key,
             is_main_level_album_track: false,
             is_disc_section_album_track: false,
@@ -649,6 +719,7 @@ pub(super) fn derive_tree_path_context_for_root(
         album_folder: Some(album_folder.clone()),
         album_key: Some(album_key),
         section_key,
+        section_name: (components.len() >= 4).then(|| components[2].clone()),
         track_key,
         is_main_level_album_track,
         is_disc_section_album_track,
@@ -993,7 +1064,6 @@ fn finalize_search_rows(
 
     artist_rows.sort_by(search_row_cmp);
     album_rows.sort_by(search_row_cmp);
-    track_rows.sort_by(search_row_cmp);
     artist_rows.truncate(limits.artist);
     album_rows.truncate(limits.album);
     track_rows.truncate(limits.track);
@@ -1006,10 +1076,18 @@ fn finalize_search_rows(
 }
 
 fn search_row_cmp(a: &BridgeSearchResultRow, b: &BridgeSearchResultRow) -> Ordering {
-    a.score
-        .partial_cmp(&b.score)
-        .unwrap_or(Ordering::Equal)
-        .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+    score_cmp(a, b).then_with(|| tie_cmp(a, b))
+}
+
+fn score_cmp(a: &BridgeSearchResultRow, b: &BridgeSearchResultRow) -> Ordering {
+    a.score.partial_cmp(&b.score).unwrap_or(Ordering::Equal)
+}
+
+/// The order of rows that match equally well: by name, A–Z.
+fn tie_cmp(a: &BridgeSearchResultRow, b: &BridgeSearchResultRow) -> Ordering {
+    a.label
+        .to_lowercase()
+        .cmp(&b.label.to_lowercase())
         .then_with(|| a.artist.to_lowercase().cmp(&b.artist.to_lowercase()))
         .then_with(|| a.artist_key.cmp(&b.artist_key))
         .then_with(|| a.album_key.cmp(&b.album_key))
@@ -1373,6 +1451,16 @@ pub(super) fn track_score(query: &SearchQuery, title: &str, fields: &SearchField
     entity_score(query, "title", title.trim(), fields)
 }
 
+/// Whether a word of `query` that can match a title is in `title`.
+fn title_matches(query: &SearchQuery, title: &str) -> bool {
+    let folded = normalize_for_search(title.trim());
+    query.terms.iter().any(|term| {
+        term.field.is_none_or(|field| field == "title")
+            && !term.value.is_empty()
+            && folded.contains(&term.value)
+    })
+}
+
 fn metadata_score(query: &SearchQuery, fields: &SearchFields, include_title: bool) -> f32 {
     if query.matches_with(
         fields,
@@ -1505,7 +1593,8 @@ fn search_tracks_prepared(
         };
         // Collect every matching group before bounding track rows: one large
         // album must not consume the candidate budget for all other albums.
-        if let Some(mut row) = accumulator.push_hit(&hit, &query, &entry.fields) {
+        if let Some(mut candidate) = accumulator.push_hit(&hit, &query, &entry.fields) {
+            let row = &mut candidate.row;
             row.match_detail = hidden_match_detail(
                 &query,
                 &entry.fields,
@@ -1521,7 +1610,6 @@ fn search_tracks_prepared(
                     ),
                 ],
             );
-            let candidate = RankedSearchRow(row);
             if ranked.len() < limit {
                 ranked.push(candidate);
             } else if ranked.peek().is_some_and(|worst| candidate < *worst) {
@@ -1533,7 +1621,11 @@ fn search_tracks_prepared(
     if let Some(next) = poll_latest_search_query(query_rx) {
         return PreparedSearchOutcome::Cancelled(next);
     }
-    accumulator.track_rows = ranked.into_iter().map(|row| row.0).collect();
+    accumulator.track_rows = ranked
+        .into_sorted_vec()
+        .into_iter()
+        .map(|ranked| ranked.row)
+        .collect();
     PreparedSearchOutcome::Hits(accumulator.finish())
 }
 
@@ -2348,6 +2440,115 @@ mod tests {
         )
     }
 
+    fn track_labels(rows: &[BridgeSearchResultRow]) -> Vec<&str> {
+        rows.iter()
+            .filter(|row| row.row_type == BridgeSearchResultRowType::Track)
+            .map(|row| row.label.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn tracks_that_match_through_their_album_keep_the_album_order() {
+        let numbered = |title: &str, artist: &str, album: &str, file: &str, number| {
+            let mut track = fixture_track(title, artist, album, file);
+            track.track_no = number;
+            track
+        };
+        // Their titles A–Z are not their album order. The tree plays the
+        // album folder's own tracks, then each disc by name; in each, the
+        // tagged tracks by number, then those whose file name starts with
+        // a number by it, then the others by path.
+        let tracks = vec![
+            numbered("Ember Gate", "Nella Vire", "Quiet Orchard", "CD2/hum", None),
+            numbered(
+                "Copper Bell",
+                "Nella Vire",
+                "Quiet Orchard",
+                "CD2/b",
+                Some(2),
+            ),
+            numbered(
+                "Amber Road",
+                "Nella Vire",
+                "Quiet Orchard",
+                "CD2/a",
+                Some(1),
+            ),
+            numbered(
+                "Marble Steps",
+                "Nella Vire",
+                "Quiet Orchard",
+                "CD1/b",
+                Some(2),
+            ),
+            numbered(
+                "Zephyr Lane",
+                "Nella Vire",
+                "Quiet Orchard",
+                "CD1/a",
+                Some(1),
+            ),
+            numbered(
+                "Dune Echo",
+                "Nella Vire",
+                "Quiet Orchard",
+                "CD1/03 dune",
+                None,
+            ),
+            numbered(
+                "Wren Song",
+                "Nella Vire",
+                "Quiet Orchard",
+                "prelude",
+                Some(1),
+            ),
+            // Another album that matches as well ranks the same: its tracks
+            // follow as a run of their own, in its order.
+            numbered(
+                "Birch Hollow",
+                "Osk Tamm",
+                "Quiet Orchard Sessions",
+                "a",
+                Some(2),
+            ),
+            numbered(
+                "Ash Tide",
+                "Osk Tamm",
+                "Quiet Orchard Sessions",
+                "b",
+                Some(3),
+            ),
+            numbered(
+                "Moss Field",
+                "Osk Tamm",
+                "Quiet Orchard Sessions",
+                "c",
+                Some(1),
+            ),
+        ];
+        let album_order = [
+            "Wren Song",
+            "Zephyr Lane",
+            "Marble Steps",
+            "Dune Echo",
+            "Amber Road",
+            "Copper Bell",
+            "Ember Gate",
+            "Moss Field",
+            "Birch Hollow",
+            "Ash Tide",
+        ];
+        assert_eq!(
+            track_labels(&fixture_search("quiet orchard", tracks.clone(), 20)),
+            album_order
+        );
+        // A limit keeps the first tracks of the album, not the first titles.
+        assert_eq!(
+            track_labels(&fixture_search("quiet orchard", tracks, 3)),
+            album_order[..3]
+        );
+    }
+
     #[test]
     fn artist_album_counts_use_full_inventory_and_distinct_root_groups() {
         let mut tracks = vec![
@@ -2851,16 +3052,17 @@ mod tests {
     }
 
     #[test]
-    fn equal_relevance_uses_title_before_path() {
+    fn equal_title_matches_use_title_before_album_order_and_path() {
         let rows = fixture_search(
-            "artist",
+            "lantern",
             vec![
-                fixture_track("Zulu", "Artist", "Album", "01"),
-                fixture_track("Alpha", "Artist", "Album", "99"),
+                fixture_track("Lantern Zulu", "Artist", "Album", "01"),
+                fixture_track("Lantern Alpha", "Artist", "Album", "99"),
+                fixture_track("Lantern Bay", "Other", "Second", "01"),
             ],
-            1,
+            2,
         );
-        assert_eq!(rows.last().expect("track result").label, "Alpha");
+        assert_eq!(track_labels(&rows), ["Lantern Alpha", "Lantern Bay"]);
     }
     #[test]
     fn totals_count_all_matches_and_expansion_retrieves_more_rows() {
