@@ -9769,6 +9769,175 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Clearing the queue while a track plays, is paused, or after a stop
+    /// ends the track's analysis: its session sends no more columns, and the
+    /// next track queued and played is analysed as usual, in either display
+    /// mode (#962).
+    #[test]
+    fn clearing_the_queue_ends_the_unloaded_tracks_analysis() {
+        #[derive(Debug, Clone, Copy)]
+        enum Clear {
+            WhilePlaying,
+            WhilePaused,
+            AfterStop,
+        }
+        let _guard = test_guard();
+        let dir =
+            std::env::temp_dir().join(format!("ferrous-cleared-analysis-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("fixture dir");
+        let cleared = dir.join("cleared.wav");
+        let next = dir.join("next.wav");
+        write_tone_wav(&cleared, 60_000);
+        write_tone_wav(&next, 4_000);
+        for mode in [
+            SpectrogramDisplayMode::Rolling,
+            SpectrogramDisplayMode::Centered,
+        ] {
+            for clear in [Clear::WhilePlaying, Clear::WhilePaused, Clear::AfterStop] {
+                let case = format!("{clear:?} in {mode:?}");
+                let (spectral_tx, spectral_rx) = unbounded();
+                let generation = Arc::new(AtomicU64::new(0));
+                let route = SpectrogramOutputRoute {
+                    sender: spectral_tx,
+                    generation: Arc::clone(&generation),
+                    stops: Arc::default(),
+                };
+                let mut runtime =
+                    BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), Some(route));
+                // The test reads the analysis thread's snapshots itself.
+                let analysis_events = std::mem::replace(&mut runtime.analysis_rx, never());
+                cut_off_workers(&mut runtime, &[Worker::Playback]);
+                let (playback, engine_events) =
+                    PlaybackEngine::on_test_output(runtime.analysis.sender());
+                runtime.playback = playback;
+                let (forward, playback_rx) = unbounded();
+                runtime.playback_rx = playback_rx;
+                runtime.state.settings.spectrogram_display_mode = mode;
+                runtime
+                    .analysis
+                    .command(AnalysisCommand::SetSpectrogramDisplayMode(mode));
+                let (event_tx, event_rx) = unbounded();
+                let deadline = Instant::now() + Duration::from_secs(20);
+                let wake_until =
+                    |runtime: &mut BridgeLoopRuntime,
+                     what: &str,
+                     done: &dyn Fn(&BridgeState) -> bool| {
+                        while !done(&runtime.state) {
+                            runtime.playback.command(PlaybackCommand::Poll);
+                            let event = engine_events
+                                .recv_deadline(deadline)
+                                .unwrap_or_else(|_| panic!("{case}: {what}"));
+                            forward.send(event).expect("forward the event");
+                            runtime.handle_wake(BridgeLoopWake::Tick, &event_tx);
+                            while event_rx.try_recv().is_ok() {}
+                        }
+                    };
+                let command = |runtime: &mut BridgeLoopRuntime, cmd: BridgeCommand| {
+                    runtime.handle_wake(BridgeLoopWake::Command(cmd), &event_tx);
+                };
+                let next_chunk = || match spectral_rx.recv_deadline(deadline) {
+                    Ok(AnalysisEvent::PrecomputedSpectrogramChunk(chunk)) => chunk,
+                    other => panic!("{case}: expected a spectral chunk, got {other:?}"),
+                };
+
+                command(
+                    &mut runtime,
+                    BridgeCommand::Queue(BridgeQueueCommand::Replace {
+                        tracks: vec![cleared.clone()],
+                        autoplay: true,
+                    }),
+                );
+                wake_until(&mut runtime, "the track did not play", &|state| {
+                    state.playback.current.as_ref() == Some(&cleared)
+                        && state.playback.state == PlaybackState::Playing
+                        && state.playback.position >= Duration::from_millis(200)
+                        && state.analysis_track_token != 0
+                });
+                let token = runtime.state.analysis_track_token;
+                while next_chunk().track_token != token {}
+                match clear {
+                    Clear::WhilePlaying => {}
+                    Clear::WhilePaused => {
+                        command(
+                            &mut runtime,
+                            BridgeCommand::Playback(BridgePlaybackCommand::Pause),
+                        );
+                        wake_until(&mut runtime, "the track did not pause", &|state| {
+                            state.playback.state == PlaybackState::Paused
+                        });
+                    }
+                    Clear::AfterStop => {
+                        command(
+                            &mut runtime,
+                            BridgeCommand::Playback(BridgePlaybackCommand::Stop),
+                        );
+                        wake_until(&mut runtime, "the track did not stop", &|state| {
+                            state.playback.state == PlaybackState::Stopped
+                        });
+                    }
+                }
+
+                command(
+                    &mut runtime,
+                    BridgeCommand::Queue(BridgeQueueCommand::Clear),
+                );
+                wake_until(&mut runtime, "the queue did not clear", &|state| {
+                    state.playback.current.is_none() && state.analysis_track_token == 0
+                });
+                // The analysis thread takes its commands in order: once it
+                // has taken this one, it has taken the clear's.
+                runtime
+                    .analysis
+                    .command(AnalysisCommand::SetSampleRate(12_345));
+                let analysed = loop {
+                    match analysis_events.recv_deadline(deadline) {
+                        Ok(AnalysisEvent::Snapshot(snapshot))
+                            if snapshot.sample_rate_hz == 12_345 =>
+                        {
+                            break snapshot.track_token;
+                        }
+                        Ok(_) => {}
+                        Err(error) => panic!("{case}: no analysis snapshot: {error}"),
+                    }
+                };
+                assert_eq!(analysed, 0, "{case}: the cleared track is still analysed");
+                // Every session of the cleared track is older than this.
+                let ended = generation.load(Ordering::Relaxed);
+
+                command(
+                    &mut runtime,
+                    BridgeCommand::Queue(BridgeQueueCommand::Replace {
+                        tracks: vec![next.clone()],
+                        autoplay: true,
+                    }),
+                );
+                wake_until(&mut runtime, "the next track did not play", &|state| {
+                    state.playback.current.as_ref() == Some(&next)
+                        && state.playback.state == PlaybackState::Playing
+                        && state.analysis_track_token != 0
+                });
+                let next_token = runtime.state.analysis_track_token;
+                assert!(next_token > token, "{case}");
+                let first = loop {
+                    let chunk = next_chunk();
+                    if chunk.track_token == next_token {
+                        break chunk;
+                    }
+                    assert!(
+                        chunk.track_token == token && chunk.generation < ended,
+                        "{case}: a column of token {} generation {} after the clear (ended at {ended})",
+                        chunk.track_token,
+                        chunk.generation,
+                    );
+                };
+                assert!(first.generation > ended, "{case}");
+                assert!(first.buffer_reset, "{case}");
+            }
+        }
+        std::fs::remove_dir_all(dir).expect("remove fixture");
+    }
+
     #[test]
     fn analysis_worker_failures_reach_the_ui_as_errors() {
         let _guard = test_guard();

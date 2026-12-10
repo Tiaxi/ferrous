@@ -165,6 +165,11 @@ pub enum AnalysisCommand {
         /// Preserve continuous spectrogram history on compatible gapless transitions.
         gapless: bool,
     },
+    /// The track was unloaded with none after it, as when the queue is
+    /// cleared: its spectrogram session, staged successor and overview
+    /// decode end, as the next track's `SetTrack` would end them, and no
+    /// setting restarts them until a track is set again.
+    ClearTrack,
     ResetSpectrogram,
     SetSampleRate(u32),
     SetFftSize(usize),
@@ -875,6 +880,7 @@ impl AnalysisRuntimeState {
                     ctx,
                 );
             }
+            AnalysisCommand::ClearTrack => self.clear_track(ctx),
             AnalysisCommand::ResetSpectrogram => {
                 self.clear_early_continuation(ctx);
                 self.cancel_centered_staging();
@@ -1104,6 +1110,42 @@ impl AnalysisRuntimeState {
                 }
             }
         }
+    }
+
+    /// End the analysis of the active track, which was unloaded with no
+    /// track after it. A new generation makes what its session decodes
+    /// stale, as a session of the next track would, and the worker stops
+    /// decoding; the overview decode stops at its next check of the token.
+    /// With no active track, a setting changed before the next track
+    /// starts no session.
+    fn clear_track(&mut self, ctx: &AnalysisContext<'_>) {
+        profile_eprintln!("[analysis] ClearTrack token={}", self.active_track_token);
+        ctx.spectrogram_decode_generation
+            .fetch_add(1, Ordering::Relaxed);
+        self.clear_early_continuation(ctx);
+        self.cancel_centered_staging();
+        let _ = ctx
+            .spectrogram_cmd_tx
+            .send(SpectrogramWorkerCommand::StopSession);
+        self.active_track_token = 0;
+        ctx.waveform_decode_active_token.store(0, Ordering::Relaxed);
+        self.active_track_path = None;
+        self.replay_origin_token = 0;
+        self.pending_track_load = None;
+        self.unconfirmed_continuation = None;
+        self.worker_format_track = None;
+        self.worker_file = None;
+        self.worker_continuation = None;
+        self.spectrogram_view_anchor = None;
+        self.spectrogram_session_moved = false;
+        self.reset_position_offset();
+        self.last_spectrogram_position = 0.0;
+        self.reset_spectrogram_state();
+        self.snapshot.waveform_peaks.clear();
+        self.snapshot.waveform_coverage_seconds = 0.0;
+        self.snapshot.waveform_complete = false;
+        self.snapshot.waveform_ends_early = false;
+        self.waveform_dirty = false;
     }
 
     /// Follow files renamed on disk without restarting anything: a later
@@ -4357,6 +4399,110 @@ mod tests {
             }]
         ));
         assert_eq!(state.spectrogram_view_anchor, None);
+    }
+
+    /// A cleared track's session ends as a track change ends it, and no
+    /// setting starts another until the next track, which starts its own
+    /// (#962).
+    #[test]
+    fn a_cleared_track_ends_its_analysis_until_the_next_track() {
+        for mode in [
+            SpectrogramDisplayMode::Rolling,
+            SpectrogramDisplayMode::Centered,
+        ] {
+            let harness = AnchorHarness::new();
+            let ctx = harness.ctx();
+            let mut state = AnalysisRuntimeState::new();
+            state.handle_command(AnalysisCommand::SetSpectrogramDisplayMode(mode), &ctx);
+            state.handle_command(
+                AnalysisCommand::SetTrack {
+                    path: PathBuf::from("/tmp/cleared.flac"),
+                    reset_spectrogram: true,
+                    track_token: 1,
+                    gapless: false,
+                },
+                &ctx,
+            );
+            state.handle_command(AnalysisCommand::PositionUpdate(12.0), &ctx);
+            let started = harness.sent();
+            assert!(
+                started.iter().any(|command| matches!(
+                    command,
+                    SpectrogramWorkerCommand::NewTrack { track_token: 1, .. }
+                )),
+                "{mode:?}"
+            );
+            let session = harness
+                .spectrogram_decode_generation
+                .load(Ordering::Relaxed);
+
+            state.handle_command(AnalysisCommand::ClearTrack, &ctx);
+            let cleared = harness
+                .spectrogram_decode_generation
+                .load(Ordering::Relaxed);
+            assert!(
+                cleared > session,
+                "{mode:?}: the session's columns are stale"
+            );
+            assert!(
+                matches!(
+                    harness.sent().as_slice(),
+                    [SpectrogramWorkerCommand::StopSession]
+                ),
+                "{mode:?}"
+            );
+            // The overview decode of the track stops at its next check.
+            assert_eq!(
+                harness.waveform_decode_active_token.load(Ordering::Relaxed),
+                0
+            );
+
+            for command in [
+                AnalysisCommand::SetFftSize(4096),
+                AnalysisCommand::SetSpectrogramFrequencyCap(true),
+                AnalysisCommand::SetSpectrogramZoomLevel(2.0),
+                AnalysisCommand::SetSpectrogramViewMode(SpectrogramViewMode::PerChannel),
+                AnalysisCommand::SetSpectrogramWidgetWidth(3_440),
+                AnalysisCommand::SetSpectrogramActive(false),
+                AnalysisCommand::SetSpectrogramActive(true),
+                AnalysisCommand::RestartCurrentTrack {
+                    position_seconds: 0.0,
+                    clear_history: true,
+                },
+            ] {
+                state.handle_command(command, &ctx);
+            }
+            assert!(
+                !harness
+                    .sent()
+                    .iter()
+                    .any(|command| matches!(command, SpectrogramWorkerCommand::NewTrack { .. })),
+                "{mode:?}: no session starts with no track"
+            );
+
+            state.handle_command(
+                AnalysisCommand::SetTrack {
+                    path: PathBuf::from("/tmp/next.flac"),
+                    reset_spectrogram: true,
+                    track_token: 2,
+                    gapless: false,
+                },
+                &ctx,
+            );
+            let next = harness.sent();
+            assert!(
+                next.iter().any(|command| matches!(
+                    command,
+                    SpectrogramWorkerCommand::NewTrack { track_token: 2, generation, path, .. }
+                        if *generation > cleared && path == Path::new("/tmp/next.flac")
+                )),
+                "{mode:?}: {next:?}"
+            );
+            assert_eq!(
+                harness.waveform_decode_active_token.load(Ordering::Relaxed),
+                2
+            );
+        }
     }
 
     #[test]
