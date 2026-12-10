@@ -175,8 +175,9 @@ public:
     // same syntax matched, such as Find in Queue's.
     static QVariantList segmentsOf(const QString &text, const QString &query);
     // The rows, all at once: a palette's height follows their count, and
-    // a first list that arrived in steps grew it over several frames.
-    void replaceRows(QVector<SearchDisplayRow> rows);
+    // a first list that arrived in steps grew it over several frames. With
+    // `keepPlace`, a view of them keeps its place however many change.
+    void replaceRows(QVector<SearchDisplayRow> rows, bool keepPlace = false);
 
     int count() const { return rowCount(); }
     Q_INVOKABLE QVariantMap rowDataAt(int index) const;
@@ -200,6 +201,8 @@ private:
     bool m_canShowMore{false};
     // The artists, albums and tracks sections expanded by showAllOf.
     bool m_showAll[3]{};
+    // The sections that show all the rows they have.
+    bool m_shownWhole[3]{};
     QVector<SearchDisplayRow> m_rows;
     // The identities of the rows before a refresh, for indexAfterRefresh.
     QStringList m_rowsBeforeRefresh;

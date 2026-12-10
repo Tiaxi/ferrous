@@ -1661,9 +1661,9 @@ void SearchPaletteTest::refreshedResultsKeepTheSelectionThePlaceAndTheFocus() {
     QString errorText;
     QVERIFY2(harness.load(kBreezeDark, &errorText, 1600, 420), qPrintable(errorText));
     QVERIFY(harness.open());
-    const auto rowsWith = [](const QString &retitledPath, const QStringList &gonePaths) {
+    const auto rowsWith = [](const QString &retitledPath, const QStringList &gonePaths, int count = 20) {
         QVector<Row> rows;
-        for (int i = 0; i < 20; ++i) {
+        for (int i = 0; i < count; ++i) {
             const QString path = QStringLiteral("/fixture/signal%1.flac").arg(i, 2, 10, QLatin1Char('0'));
             if (gonePaths.contains(path)) continue;
             Row track = result(QStringLiteral("track"),
@@ -1729,6 +1729,13 @@ void SearchPaletteTest::refreshedResultsKeepTheSelectionThePlaceAndTheFocus() {
     QVERIFY(harness.model.rowDataAt(place).value(QStringLiteral("trackPath")).toString() != path);
     QCOMPARE(view->property("contentY").toReal(), scrolled);
     QVERIFY(view->hasActiveFocus());
+
+    // A scan added many tracks: the list keeps its place, the selection
+    // its result.
+    const QString kept = harness.model.rowDataAt(place).value(QStringLiteral("trackPath")).toString();
+    refresh(rowsWith(path, {QStringLiteral("/fixture/signal00.flac"), path}, 100), 98);
+    QCOMPARE(harness.model.rowDataAt(harness.selection()).value(QStringLiteral("trackPath")).toString(), kept);
+    QCOMPARE(view->property("contentY").toReal(), scrolled);
 }
 
 void SearchPaletteTest::scrolledResultsTakeANewRowCountWithoutABindingLoop_data() {

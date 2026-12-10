@@ -1497,8 +1497,8 @@ struct BridgeLoopRuntime {
     rows_changed_since_tree: usize,
     /// Whether the library changed since the tree was last requested.
     tree_stale: bool,
-    /// Whether the library changed since the search worker last got it.
-    search_library_stale: bool,
+    /// The search revision of the library the search worker last got.
+    search_revision_sent: u64,
     deferred_tree_rebuild_at: Option<Instant>,
     persisted_state_enabled: bool,
     /// How often each worker was restarted after it stopped.
@@ -1765,7 +1765,7 @@ impl BridgeLoopRuntime {
             last_tree_emit_at: None,
             rows_changed_since_tree: 0,
             tree_stale: false,
-            search_library_stale: false,
+            search_revision_sent: 0,
             deferred_tree_rebuild_at: None,
             persisted_state_enabled: options.persisted_state_enabled,
             worker_restarts: HashMap::new(),
@@ -1979,6 +1979,7 @@ impl BridgeLoopRuntime {
         };
         urgency = urgency.max(self.drain_pending_updates(event_tx));
         self.read_patched_library_rows();
+        self.send_library_to_search();
         if commands::finish_pending_reveal(&mut self.state, event_tx) {
             // The rows it opened, which a tree asked for before would
             // close again.
@@ -2830,16 +2831,14 @@ impl BridgeLoopRuntime {
         urgency
     }
 
-    /// Rebuild the tree and the search index for library changes. While a
-    /// scan runs, the tree is rebuilt at intervals, for enough changed rows,
-    /// and the search index after the scan.
+    /// Rebuild the tree for library changes. While a scan runs, it is
+    /// rebuilt at intervals, for enough changed rows.
     fn handle_library_refresh(&mut self, applied: events::LibraryEventsApplied) {
         if applied.rows_changed > 0 {
             self.flags.session_dirty = true;
             self.deferred_tree_rebuild_at = None;
             self.state.refresh_queue_rows();
             self.tree_stale = true;
-            self.search_library_stale = true;
             self.rows_changed_since_tree = self
                 .rows_changed_since_tree
                 .saturating_add(applied.rows_changed);
@@ -2858,16 +2857,23 @@ impl BridgeLoopRuntime {
                 self.note_snapshot_urgency(SnapshotUrgency::Immediate);
             }
         }
-        if self.search_library_stale && !scanning {
-            self.search_library_stale = false;
-            // The worker prepares its index of the library, and searches
-            // the open query, if any, again in it (#1045).
-            let _ = self
-                .search_query_tx
-                .send(SearchWorkerQuery::library_change(Arc::clone(
-                    &self.state.library,
-                )));
+    }
+
+    /// Give the search worker the library, after any change of what a
+    /// search reads (a scan, a tag edit, a rename, covers), but not while a
+    /// scan runs. The worker prepares its index of the library, and searches
+    /// the open query, if any, again in it (#1045).
+    fn send_library_to_search(&mut self) {
+        let revision = self.state.library.search_revision;
+        if revision == self.search_revision_sent || self.state.library_status.scan_in_progress {
+            return;
         }
+        self.search_revision_sent = revision;
+        let _ = self
+            .search_query_tx
+            .send(SearchWorkerQuery::library_change(Arc::clone(
+                &self.state.library,
+            )));
     }
 
     fn maybe_rebuild_tree_after_deferred_update(&mut self) {
@@ -3850,16 +3856,17 @@ mod tests {
         };
         let first = "/fixture/music/Lantern Artist/Harbour Lights/01.flac";
         let second = "/fixture/music/Lantern Artist/Harbour Lights/02.flac";
-        let changed = |upserted: Vec<Arc<LibraryTrack>>, removed: Vec<PathBuf>| {
+        let scanned = |removed: Vec<PathBuf>, scan_in_progress: bool| {
             BridgeLoopWake::Library(LibraryEvent {
                 changes: crate::library::LibraryChanges {
                     roots: None,
-                    upserted,
+                    upserted: Vec::new(),
                     removed,
                     changed_files: Vec::new(),
                 },
                 status: crate::library::LibraryStatus {
                     loaded: true,
+                    scan_in_progress,
                     ..crate::library::LibraryStatus::default()
                 },
                 read_after: 0,
@@ -3888,19 +3895,24 @@ mod tests {
         assert_eq!(search_labels(&frame), ["Signal Fire", "Signal Path"]);
         assert!(!frame.refresh);
 
-        // A tag edit: the open query is searched again, as the same query.
-        runtime.handle_wake(
-            changed(vec![track(first, "Signal Flare")], vec![]),
-            &event_tx,
-        );
+        // Tags saved in the tag editor: the open query is searched again,
+        // as the same query.
+        let refreshes = gated_refreshes(&mut runtime);
+        refreshes.set(&[(&p(first), "Signal Flare")]);
+        save(&mut runtime, &refreshes, &[&p(first)], &event_tx);
+        accept_refresh(&mut runtime, &refreshes, &event_tx);
         let frame = next_search_frame(&mut runtime, &event_tx, &event_rx, |frame| {
             frame.seq == 1 && search_labels(frame).contains(&"Signal Flare")
         });
         assert!(frame.refresh, "a refresh of the rows shown");
         assert_eq!(search_labels(&frame), ["Signal Flare", "Signal Path"]);
 
-        // A file removed: its row goes.
-        runtime.handle_wake(changed(vec![], vec![p(second)]), &event_tx);
+        // A scan found a file removed: its row goes once the scan ends,
+        // not batch by batch.
+        let sent = runtime.search_revision_sent;
+        runtime.handle_wake(scanned(vec![p(second)], true), &event_tx);
+        assert_eq!(runtime.search_revision_sent, sent, "not while it scans");
+        runtime.handle_wake(scanned(Vec::new(), false), &event_tx);
         let frame = next_search_frame(&mut runtime, &event_tx, &event_rx, |frame| {
             frame.seq == 1 && !search_labels(frame).contains(&"Signal Path")
         });

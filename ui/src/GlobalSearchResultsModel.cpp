@@ -160,7 +160,7 @@ QHash<int, QByteArray> GlobalSearchResultsModel::roleNames() const {
     };
 }
 
-void GlobalSearchResultsModel::replaceRows(QVector<SearchDisplayRow> rows) {
+void GlobalSearchResultsModel::replaceRows(QVector<SearchDisplayRow> rows, bool keepPlace) {
     if (m_rows.isEmpty() && rows.isEmpty()) {
         return;
     }
@@ -210,9 +210,10 @@ void GlobalSearchResultsModel::replaceRows(QVector<SearchDisplayRow> rows) {
     const int overlap = std::min(oldSize, newSize);
 
     // For large non-empty cardinality shifts, overlap updates can trigger costly
-    // delegate churn in QML. A direct rebuild has proven smoother in practice.
-    const bool largeCardinalityShift =
-        (oldSize > 0 && newSize > 0)
+    // delegate churn in QML. A direct rebuild has proven smoother in practice,
+    // but it empties the list on the way, which loses its place.
+    const bool largeCardinalityShift = !keepPlace
+        && (oldSize > 0 && newSize > 0)
         && (diff >= 64)
         && (std::min(oldSize, newSize) <= 64);
 
@@ -413,6 +414,11 @@ void GlobalSearchResultsModel::resetShownSections() {
 
 void GlobalSearchResultsModel::rebuildSearchRows(bool refresh) {
     const QStringList &types = resultTypes();
+    // A refresh collapses no section that showed all its rows: one that
+    // now has another after it would hide rows from where the user is.
+    if (refresh) {
+        for (int i = 0; i < 3; ++i) m_showAll[i] = m_showAll[i] || m_shownWhole[i];
+    }
     QVector<SearchDisplayRow> sections[3];
     for (const auto &row : m_sourceSearchRows) {
         const auto type = types.indexOf(row.rowType);
@@ -446,6 +452,7 @@ void GlobalSearchResultsModel::rebuildSearchRows(bool refresh) {
     });
     static const QString titles[3] = {QStringLiteral("Artists"), QStringLiteral("Albums"), QStringLiteral("Tracks")};
     QVector<SearchDisplayRow> displayRows;
+    bool shownWhole[3]{};
     const int *const end = std::remove_if(std::begin(order), std::end(order),
                                           [&sections](int type) { return sections[type].isEmpty(); });
     for (const int *it = std::begin(order); it != end; ++it) {
@@ -460,6 +467,7 @@ void GlobalSearchResultsModel::rebuildSearchRows(bool refresh) {
         // the next one's heading is on the first screen.
         const int held = static_cast<int>(section.size());
         const int shown = it + 1 != end && !m_showAll[type] ? std::min(held, kFirstSectionRows) : held;
+        shownWhole[type] = shown == held;
         const int total = type < m_sourceTotals.size() ? m_sourceTotals[type] : held;
         for (int i = 0; i < shown; ++i) displayRows.push_back(std::move(section[i]));
         if (total > shown) {
@@ -472,12 +480,13 @@ void GlobalSearchResultsModel::rebuildSearchRows(bool refresh) {
             displayRows.push_back(std::move(more));
         }
     }
+    std::copy(std::begin(shownWhole), std::end(shownWhole), std::begin(m_shownWhole));
     m_rowsBeforeRefresh.clear();
     if (refresh) {
         m_rowsBeforeRefresh.reserve(m_rows.size());
         for (const auto &row : std::as_const(m_rows)) m_rowsBeforeRefresh.push_back(rowIdentity(row));
     }
-    replaceRows(std::move(displayRows));
+    replaceRows(std::move(displayRows), refresh);
     emit searchRowsChanged(refresh);
 }
 

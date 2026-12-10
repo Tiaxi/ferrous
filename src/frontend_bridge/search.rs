@@ -3597,45 +3597,6 @@ mod tests {
         assert!(Arc::ptr_eq(&newest.library, &second));
     }
 
-    #[test]
-    fn the_worker_answers_the_open_query_again_after_a_library_change() {
-        let first = song_library(|i| format!("Song {i}"), 1);
-        let second = song_library(|i| format!("Song {i}"), 2);
-        let (tx, rx) = crossbeam_channel::unbounded();
-        let (results_tx, results_rx) = crossbeam_channel::unbounded();
-        tx.send(SearchWorkerQuery {
-            limits: [0; 3],
-            seq: 3,
-            query: "song".into(),
-            library: first,
-        })
-        .expect("query");
-        let (_queue_tx, queue_rx) = crossbeam_channel::unbounded();
-        let (queue_results_tx, _queue_results) = crossbeam_channel::unbounded();
-        let worker = std::thread::spawn(move || {
-            run_search_worker(&rx, &results_tx, &queue_rx, &queue_results_tx);
-        });
-        let answer = results_rx
-            .recv_timeout(std::time::Duration::from_secs(20))
-            .expect("answer");
-        assert_eq!(
-            (answer.seq, answer.refresh, answer.totals[2]),
-            (3, false, 1)
-        );
-        tx.send(SearchWorkerQuery::library_change(second))
-            .expect("change");
-        let refresh = results_rx
-            .recv_timeout(std::time::Duration::from_secs(20))
-            .expect("refresh");
-        assert_eq!(
-            (refresh.seq, refresh.refresh, refresh.totals[2]),
-            (3, true, 2)
-        );
-        drop(tx);
-        worker.join().expect("worker");
-        assert!(results_rx.try_recv().is_err(), "one refresh per change");
-    }
-
     /// The normalized fields of `track` as the index built them in a map
     /// of its own, before it kept them compactly.
     fn fields_as_a_map(

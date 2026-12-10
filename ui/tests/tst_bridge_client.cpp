@@ -13274,6 +13274,34 @@ void BridgeClientTest::searchRefreshAfterALibraryChangeKeepsTheQuerysState() {
     QVERIFY(client.applyPreparedSearchResultsFrame(frameOf(6, true, {})));
     client.applyDeferredSearchDisplayRows();
     QVERIFY(!shown.last().at(0).toBool());
+
+    // A section shown whole stays so when a refresh puts another before
+    // it, so the result selected in it stays shown and selected.
+    GlobalSearchResultsModel reordered;
+    const auto rows = [](float trackScore) {
+        QVector<GlobalSearchResultsModel::SearchDisplayRow> rows;
+        for (int i = 0; i < 8; ++i) {
+            GlobalSearchResultsModel::SearchDisplayRow row;
+            row.kind = "item"; row.rowType = "album"; row.score = 1;
+            row.label = QStringLiteral("Signal Album %1").arg(i);
+            row.albumKey = QStringLiteral("album|/fixture|Artist|Signal Album %1").arg(i);
+            rows.push_back(row);
+        }
+        for (int i = 0; i < 2; ++i) {
+            GlobalSearchResultsModel::SearchDisplayRow row;
+            row.kind = "item"; row.rowType = "track"; row.score = trackScore;
+            row.label = QStringLiteral("Signal %1").arg(i);
+            row.trackPath = QStringLiteral("/fixture/signal%1.flac").arg(i);
+            rows.push_back(row);
+        }
+        return rows;
+    };
+    reordered.presentSearchRows(rows(0), {0, 8, 2});
+    const int lastAlbum = reordered.indexOfResult(QStringLiteral("album"), 7);
+    QVERIFY(lastAlbum > 0);
+    reordered.presentSearchRows(rows(2), {0, 8, 2}, false, true);
+    QCOMPARE(reordered.indexOfResult(QStringLiteral("album"), 7), 8);
+    QCOMPARE(reordered.indexAfterRefresh(lastAlbum), 8);
 }
 
 void BridgeClientTest::searchDeferredResultsRejectSupersededQuery() {
