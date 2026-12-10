@@ -75,6 +75,7 @@ pub(super) fn resets_spectral_stream(command: &AnalysisCommand) -> bool {
         command,
         AnalysisCommand::RestartCurrentTrack { .. }
             | AnalysisCommand::SetTrack { gapless: false, .. }
+            | AnalysisCommand::ClearTrack
             | AnalysisCommand::SetFftSize(_)
             | AnalysisCommand::SetSpectrogramFrequencyCap(_)
             | AnalysisCommand::SetSpectrogramActive(false)

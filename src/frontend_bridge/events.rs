@@ -483,6 +483,11 @@ fn process_playback_snapshot_event(
         super::sync_queue_details(state);
     }
     if next_state == PlaybackState::Stopped {
+        // A stop that leaves no track, as a cleared queue makes, has no
+        // track to move the spectrogram of: its analysis ends.
+        if state.playback.current.is_none() {
+            return urgency.max(forget_analysed_track(analysis, state));
+        }
         if previous_playback.state != PlaybackState::Stopped {
             // Stop resets the transport to the beginning (the backend
             // always reports position 0 once stopped), and the Qt side
@@ -505,9 +510,6 @@ fn process_playback_snapshot_event(
         // The stopped track keeps its overview, as the analysis does: no
         // decode follows when it plays again, so the overview would stay
         // missing until the next track.
-        if state.playback.current.is_none() {
-            urgency = urgency.max(forget_analysed_track(state));
-        }
         return urgency;
     }
     let mut fired_pending_track_change = false;
@@ -579,9 +581,13 @@ fn process_playback_snapshot_event(
 }
 
 /// A stop that leaves no track: the overview goes, and the analysis of the
-/// track before, whose overview decode may still be running, is no track's,
-/// so its token is taken no more (#671).
-fn forget_analysed_track(state: &mut BridgeState) -> SnapshotUrgency {
+/// track before is no track's. Its spectrogram session and overview decode
+/// end, as the next track's would end them (#962), and what they sent before
+/// that is still on its way under its token, which is taken no more (#671).
+fn forget_analysed_track(analysis: &AnalysisEngine, state: &mut BridgeState) -> SnapshotUrgency {
+    if state.analysis_track_token != 0 {
+        analysis.command(AnalysisCommand::ClearTrack);
+    }
     state.analysis_track_token = 0;
     if state.analysis.waveform_peaks.is_empty() && !state.analysis.waveform_complete {
         return SnapshotUrgency::None;
@@ -1834,7 +1840,15 @@ mod tests {
         cleared.state = PlaybackState::Stopped;
         cleared.current = None;
         cleared.current_queue_index = None;
-        snapshot_commands(cleared, harness, &mut state);
+        // The track's analysis ends once, with no seek of its spectrogram
+        // before (#962).
+        let commands = snapshot_commands(cleared.clone(), harness, &mut state);
+        assert!(
+            matches!(commands.as_slice(), [AnalysisCommand::ClearTrack]),
+            "{commands:?}"
+        );
+        let commands = snapshot_commands(cleared, harness, &mut state);
+        assert!(commands.is_empty(), "{commands:?}");
         for (seconds, complete) in [(120.0, false), (600.0, true)] {
             analysis_tx
                 .send(progress(7, seconds, complete))
