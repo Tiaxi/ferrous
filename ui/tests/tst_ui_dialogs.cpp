@@ -2740,6 +2740,7 @@ void UiDialogsTest::everyConfigureSettingReachesTheBridge() {
         {kVisualizationPage, "stretchShortTracksCheckBox", "stretchShortTracks"},
         {kLastFmPage, "lastFmScrobblingCheckBox", "lastFmScrobblingEnabled"},
         {kLastFmPage, "lastFmShowScrobbleProgressCheckBox", "lastFmShowScrobbleProgress"},
+        {kLastFmPage, "lastFmNowPlayingShortTracksCheckBox", "lastFmNowPlayingShortTracks"},
         {kGeneralPage, "systemMediaControlsCheckBox", "systemMediaControlsEnabled"},
     };
     QHash<QString, bool> expected;

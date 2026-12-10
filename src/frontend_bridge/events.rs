@@ -902,6 +902,7 @@ pub(super) fn tick_lastfm_playback_at(
         && tracker.started_at_utc.is_some()
         && !tracker.artist.is_empty()
         && !tracker.track.is_empty()
+        && now_playing_allowed_for_length(state, tracker)
     {
         lastfm_handle.command(LastFmCommand::SendNowPlaying(LastFmNowPlayingTrack {
             artist: tracker.artist.clone(),
@@ -912,6 +913,18 @@ pub(super) fn tick_lastfm_playback_at(
         }));
         tracker.now_playing_sent = true;
     }
+}
+
+/// Whether the play's length lets it show as now playing: any length with
+/// the setting on, as before it; off, only a length known and long enough
+/// to scrobble, so a play whose length playback has not told yet waits
+/// for it.
+fn now_playing_allowed_for_length(state: &BridgeState, tracker: &LastFmPlaybackTracker) -> bool {
+    state.settings.integrations.lastfm_now_playing_short_tracks
+        || tracker
+            .duration_seconds
+            .and_then(lastfm::scrobble_threshold_seconds)
+            .is_some()
 }
 
 /// Credits listening up to `now` and queues the scrobble if the play
@@ -4010,6 +4023,101 @@ mod tests {
         let shown = tick_at(&state, &handle, &mut tracker, start, 0);
         assert_eq!(shown.state, ScrobbleIndicatorState::Listening);
         assert_eq!(shown.threshold_ms, 0);
+    }
+
+    /// The lengths now-playing updates were sent with.
+    fn now_playing_durations(commands: &[LastFmCommand]) -> Vec<Option<u32>> {
+        commands
+            .iter()
+            .filter_map(|command| match command {
+                LastFmCommand::SendNowPlaying(track) => Some(track.duration_seconds),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// With the setting on, as before it, a track of any length shows as
+    /// now playing; off, one too short to scrobble does not (#989).
+    #[test]
+    fn now_playing_for_a_track_too_short_to_scrobble_follows_its_setting() {
+        let track_path = p("/fixtures/now-playing-length.flac");
+        let start = Instant::now();
+        for (send_short, seconds, expected) in [
+            (true, 30, vec![Some(30)]),
+            (true, 240, vec![Some(240)]),
+            (false, 30, vec![]),
+            (false, 31, vec![Some(31)]),
+            (false, 240, vec![Some(240)]),
+        ] {
+            let (handle, commands) = lastfm::test_support::command_handle();
+            let mut state = lastfm_playing_state(&track_path);
+            state.settings.integrations.lastfm_now_playing_short_tracks = send_short;
+            state.playback.duration = Duration::from_secs(seconds);
+            let mut tracker = LastFmPlaybackTracker::default();
+            for at in [0, 1, 25] {
+                tick_at(&state, &handle, &mut tracker, start, at);
+            }
+            assert_eq!(
+                now_playing_durations(&sent(&commands)),
+                expected,
+                "setting {send_short}, {seconds} s"
+            );
+        }
+    }
+
+    /// With short tracks left out, a play whose length playback has not
+    /// told yet waits for it: sent once the length is long enough, never
+    /// for one too short. With them in, it is sent at once, as before.
+    #[test]
+    fn now_playing_waits_for_the_length_when_short_tracks_are_left_out() {
+        let track_path = p("/fixtures/now-playing-unknown-length.flac");
+        let start = Instant::now();
+        for (send_short, seconds, expected) in [
+            (false, 240, vec![Some(240)]),
+            (false, 20, vec![]),
+            (true, 240, vec![None]),
+        ] {
+            let (handle, commands) = lastfm::test_support::command_handle();
+            let mut state = lastfm_playing_state(&track_path);
+            state.settings.integrations.lastfm_now_playing_short_tracks = send_short;
+            state.playback.duration = Duration::ZERO;
+            let mut tracker = LastFmPlaybackTracker::default();
+            tick_at(&state, &handle, &mut tracker, start, 0);
+            tick_at(&state, &handle, &mut tracker, start, 1);
+            state.playback.duration = Duration::from_secs(seconds);
+            for at in [2, 3, 10] {
+                tick_at(&state, &handle, &mut tracker, start, at);
+            }
+            assert_eq!(
+                now_playing_durations(&sent(&commands)),
+                expected,
+                "setting {send_short}, {seconds} s"
+            );
+        }
+    }
+
+    /// Turned on during a short track that was not sent, the setting sends
+    /// it; turned off after, nothing is taken back or sent again.
+    #[test]
+    fn turning_short_tracks_on_mid_play_sends_the_current_track() {
+        let (handle, commands) = lastfm::test_support::command_handle();
+        let track_path = p("/fixtures/now-playing-toggled.flac");
+        let mut state = lastfm_playing_state(&track_path);
+        state.settings.integrations.lastfm_now_playing_short_tracks = false;
+        state.playback.duration = Duration::from_secs(20);
+        let mut tracker = LastFmPlaybackTracker::default();
+        let start = Instant::now();
+        tick_at(&state, &handle, &mut tracker, start, 0);
+        tick_at(&state, &handle, &mut tracker, start, 5);
+        assert!(sent(&commands).is_empty());
+        state.settings.integrations.lastfm_now_playing_short_tracks = true;
+        tick_at(&state, &handle, &mut tracker, start, 6);
+        assert_eq!(now_playing_durations(&sent(&commands)), vec![Some(20)]);
+        state.settings.integrations.lastfm_now_playing_short_tracks = false;
+        tick_at(&state, &handle, &mut tracker, start, 7);
+        state.settings.integrations.lastfm_now_playing_short_tracks = true;
+        tick_at(&state, &handle, &mut tracker, start, 8);
+        assert!(sent(&commands).is_empty());
     }
 
     #[test]

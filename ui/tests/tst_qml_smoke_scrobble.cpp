@@ -171,8 +171,10 @@ ApplicationWindow {
         property int lastFmDroppedScrobbleCount: 0
         property string lastFmStatusText: ""
         property bool lastFmShowScrobbleProgress: true
+        property bool lastFmNowPlayingShortTracks: true
         property int settingChanges: 0
         function setLastFmScrobblingEnabled(value) {}
+        function setLastFmNowPlayingShortTracks(value) { lastFmNowPlayingShortTracks = value }
         function setLastFmShowScrobbleProgress(value) {
             lastFmShowScrobbleProgress = value
             settingChanges += 1

@@ -425,6 +425,8 @@ pub enum BridgeSettingsCommand {
     SetLastFmScrobblingPaused(bool),
     /// Whether the status bar shows the scrobble progress indicator.
     SetLastFmShowScrobbleProgress(bool),
+    /// Whether a track too short to scrobble is sent as now playing.
+    SetLastFmNowPlayingShortTracks(bool),
 }
 
 impl SpectrogramViewMode {
@@ -769,6 +771,10 @@ pub struct BridgeIntegrationSettings {
     pub lastfm_username: String,
     /// Whether the status bar shows the scrobble progress indicator.
     pub lastfm_show_scrobble_progress: bool,
+    /// Whether a track too short to scrobble is sent to Last.fm as now
+    /// playing. Off, a track is sent once its length is known and long
+    /// enough to scrobble.
+    pub lastfm_now_playing_short_tracks: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -842,6 +848,7 @@ impl Default for BridgeSettings {
                 lastfm_scrobbling_enabled: false,
                 lastfm_username: String::new(),
                 lastfm_show_scrobble_progress: true,
+                lastfm_now_playing_short_tracks: true,
             },
             window: WindowLayout::default(),
             queue_columns: QueueColumnSettings::default(),
@@ -4672,7 +4679,7 @@ mod tests {
             fn(bool) -> BridgeSettingsCommand,
             fn(&BridgeSettings) -> bool,
         );
-        let switches: [Switch; 5] = [
+        let switches: [Switch; 6] = [
             (BridgeSettingsCommand::SetShowLevelMeter, |settings| {
                 settings.display.show_level_meter
             }),
@@ -4683,6 +4690,10 @@ mod tests {
             (
                 BridgeSettingsCommand::SetLastFmShowScrobbleProgress,
                 |settings| settings.integrations.lastfm_show_scrobble_progress,
+            ),
+            (
+                BridgeSettingsCommand::SetLastFmNowPlayingShortTracks,
+                |settings| settings.integrations.lastfm_now_playing_short_tracks,
             ),
             (BridgeSettingsCommand::SetStretchShortTracks, |settings| {
                 settings.display.stretch_short_tracks

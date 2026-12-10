@@ -713,6 +713,10 @@ bool decodeSettingsSection(const QByteArray &payload, DecodedSettings *out) {
         out->replayGainMode = static_cast<int>(mode);
         out->showReplayGainInStatusBar = showInStatusBar != 0;
     }
+    quint8 lastFmNowPlayingShortTracks = 1;
+    if (!reader.atEnd() && !reader.readU8(&lastFmNowPlayingShortTracks)) {
+        return false;
+    }
     if (!reader.atEnd()) {
         return false;
     }
@@ -734,6 +738,7 @@ bool decodeSettingsSection(const QByteArray &payload, DecodedSettings *out) {
     out->libraryWatchEnabled = libraryWatchEnabled != 0;
     out->spectrogramFrequencyCap = spectrogramFrequencyCap != 0;
     out->lastFmShowScrobbleProgress = lastFmShowScrobbleProgress != 0;
+    out->lastFmNowPlayingShortTracks = lastFmNowPlayingShortTracks != 0;
     out->showFullscreenTitleStrip = showFullscreenTitleStrip != 0;
     out->stretchShortTracks = stretchShortTracks != 0;
     return true;

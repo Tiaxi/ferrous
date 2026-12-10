@@ -2702,6 +2702,7 @@ fn parse_settings_command(
         80 => read_keyboard_shortcuts_command(reader)?,
         81 => BridgeSettingsCommand::SetReplayGain(read_replay_gain_settings(reader)?),
         82 => BridgeSettingsCommand::SetShowReplayGainInStatusBar(reader.read_u8()? != 0),
+        87 => BridgeSettingsCommand::SetLastFmNowPlayingShortTracks(reader.read_u8()? != 0),
         _ => return Ok(None),
     };
     reader.expect_done()?;
@@ -3567,12 +3568,23 @@ fn encode_settings_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     // generation of the latest request the bridge took.
     push_keyboard_shortcuts(&mut out, &snapshot.settings.keyboard_shortcuts);
     push_u32(&mut out, snapshot.keyboard_shortcuts_generation);
-    // ReplayGain, last, as command 81 lays it out, then whether the status
-    // bar shows the gain, as command 82 does.
+    // ReplayGain, as command 81 lays it out, then whether the status bar
+    // shows the gain, as command 82 does.
     push_replay_gain_settings(&mut out, &snapshot.settings.replay_gain);
     push_u8(
         &mut out,
         u8::from(snapshot.settings.show_replay_gain_in_status_bar),
+    );
+    // Whether a track too short to scrobble is sent as now playing, last,
+    // as command 87 lays it out.
+    push_u8(
+        &mut out,
+        u8::from(
+            snapshot
+                .settings
+                .integrations
+                .lastfm_now_playing_short_tracks,
+        ),
     );
     out
 }
@@ -4355,6 +4367,7 @@ mod tests {
                     lastfm_scrobbling_enabled: true,
                     lastfm_username: "tester".to_string(),
                     lastfm_show_scrobble_progress: true,
+                    lastfm_now_playing_short_tracks: true,
                 },
                 window: WindowLayout::default(),
                 queue_columns: super::super::QueueColumnSettings::default(),
@@ -6293,7 +6306,7 @@ mod tests {
     #[test]
     fn switch_setting_commands_and_snapshot_share_protocol() {
         let after_flags = SETTINGS_VOLUME_REQUESTS_BYTES + SETTINGS_NO_KEYBOARD_SHORTCUTS_BYTES;
-        let switches: [SwitchProtocol; 6] = [
+        let switches: [SwitchProtocol; 7] = [
             // Followed by library watching and the queue's column widths.
             (
                 65,
@@ -6335,6 +6348,13 @@ mod tests {
                 |settings, on| settings.display.stretch_short_tracks = on,
                 1 + after_flags,
             ),
+            // The last byte of the section.
+            (
+                87,
+                BridgeSettingsCommand::SetLastFmNowPlayingShortTracks,
+                |settings, on| settings.integrations.lastfm_now_playing_short_tracks = on,
+                1,
+            ),
         ];
         for (id, command, set, from_end) in switches {
             for on in [false, true] {
@@ -6368,12 +6388,18 @@ mod tests {
     const SETTINGS_VOLUME_REQUESTS_BYTES: usize = 8;
 
     /// The bytes of the ReplayGain settings and whether the status bar
-    /// shows the gain, which end the settings section.
+    /// shows the gain.
     const SETTINGS_REPLAY_GAIN_BYTES: usize = 10;
 
+    /// The bytes after the ReplayGain settings, which end the settings
+    /// section: whether a track too short to scrobble shows as now playing.
+    const SETTINGS_AFTER_REPLAY_GAIN_BYTES: usize = 1;
+
     /// The bytes of no changed keyboard shortcuts and their generation,
-    /// then of the ReplayGain settings, which end the settings section.
-    const SETTINGS_NO_KEYBOARD_SHORTCUTS_BYTES: usize = 8 + SETTINGS_REPLAY_GAIN_BYTES;
+    /// then of the ReplayGain settings and those after them, which end the
+    /// settings section.
+    const SETTINGS_NO_KEYBOARD_SHORTCUTS_BYTES: usize =
+        8 + SETTINGS_REPLAY_GAIN_BYTES + SETTINGS_AFTER_REPLAY_GAIN_BYTES;
 
     /// The bytes that end the settings section: the queue's column widths
     /// and their generation, then the spectrogram's frequency cap, whether
@@ -6565,14 +6591,16 @@ mod tests {
         snapshot.settings.keyboard_shortcuts = shortcuts;
         snapshot.keyboard_shortcuts_generation = 9;
         let settings = encode_settings_section(&snapshot);
-        let settings = &settings[..settings.len() - SETTINGS_REPLAY_GAIN_BYTES];
+        let settings = &settings
+            [..settings.len() - SETTINGS_REPLAY_GAIN_BYTES - SETTINGS_AFTER_REPLAY_GAIN_BYTES];
         let tail =
             keyboard_shortcuts_payload(&[("play_pause", "Media Play; Space"), ("stop", "")], 9);
         assert!(settings.ends_with(&tail), "{settings:?}");
         let mut snapshot = sample_snapshot();
         snapshot.keyboard_shortcuts_generation = 2;
         let settings = encode_settings_section(&snapshot);
-        assert!(settings[..settings.len() - SETTINGS_REPLAY_GAIN_BYTES]
+        assert!(settings
+            [..settings.len() - SETTINGS_REPLAY_GAIN_BYTES - SETTINGS_AFTER_REPLAY_GAIN_BYTES]
             .ends_with(&keyboard_shortcuts_payload(&[], 2)));
     }
 
@@ -6610,7 +6638,8 @@ mod tests {
             );
 
             // The settings section ends with them, as the command lays them
-            // out, then whether the status bar shows the gain.
+            // out, then whether the status bar shows the gain, before the
+            // bytes after them.
             for show in [false, true] {
                 let mut snapshot = sample_snapshot();
                 snapshot.settings.replay_gain = settings;
@@ -6618,7 +6647,8 @@ mod tests {
                 let section = encode_settings_section(&snapshot);
                 let mut tail = replay_gain_payload(code, -2.5, 6.0);
                 tail.push(u8::from(show));
-                assert_eq!(&section[section.len() - SETTINGS_REPLAY_GAIN_BYTES..], tail);
+                let end = section.len() - SETTINGS_AFTER_REPLAY_GAIN_BYTES;
+                assert_eq!(&section[end - SETTINGS_REPLAY_GAIN_BYTES..end], tail);
             }
         }
         // Out of range, clamped; not a number, or an unknown mode, refused.

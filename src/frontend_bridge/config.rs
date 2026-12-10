@@ -699,6 +699,10 @@ pub(super) fn parse_settings_text(settings: &mut BridgeSettings, text: &str) {
                 value,
                 &mut settings.integrations.lastfm_show_scrobble_progress,
             ),
+            "lastfm_now_playing_short_tracks" => parse_flag(
+                value,
+                &mut settings.integrations.lastfm_now_playing_short_tracks,
+            ),
             "lastfm_username" => {
                 settings.integrations.lastfm_username = value.to_string();
             }
@@ -789,7 +793,7 @@ fn write_config_file(path: &Path, bytes: &[u8]) -> Result<(), SaveFailure> {
 pub(super) fn format_settings_text(settings: &BridgeSettings) -> String {
     // `volume` keeps the linear gain so older builds play at the same loudness.
     let mut text = format!(
-        "volume_cubic={:.4}\nvolume={:.6}\nfft_size={}\nspectrogram_view_mode={}\nspectrogram_display_mode={}\nviewer_fullscreen_mode={}\ndb_range={:.2}\nlog_scale={}\nshow_fps={}\nshow_level_meter={}\nprevent_display_sleep_in_fullscreen={}\nshow_fullscreen_title_strip={}\nshow_spectrogram_crosshair={}\nshow_spectrogram_scale={}\nchannel_buttons_visibility={}\nspectrogram_zoom_enabled={}\nspectrogram_frequency_cap={}\nstretch_short_tracks={}\nsystem_media_controls_enabled={}\nlibrary_sort_mode={}\nlastfm_scrobbling_enabled={}\nlastfm_username={}\nlastfm_show_scrobble_progress={}\nlibrary_watch_enabled={}\nreplaygain_mode={}\nreplaygain_preamp_db={:.1}\nreplaygain_untagged_db={:.1}\nreplaygain_show_in_status_bar={}\n",
+        "volume_cubic={:.4}\nvolume={:.6}\nfft_size={}\nspectrogram_view_mode={}\nspectrogram_display_mode={}\nviewer_fullscreen_mode={}\ndb_range={:.2}\nlog_scale={}\nshow_fps={}\nshow_level_meter={}\nprevent_display_sleep_in_fullscreen={}\nshow_fullscreen_title_strip={}\nshow_spectrogram_crosshair={}\nshow_spectrogram_scale={}\nchannel_buttons_visibility={}\nspectrogram_zoom_enabled={}\nspectrogram_frequency_cap={}\nstretch_short_tracks={}\nsystem_media_controls_enabled={}\nlibrary_sort_mode={}\nlastfm_scrobbling_enabled={}\nlastfm_username={}\nlastfm_show_scrobble_progress={}\nlastfm_now_playing_short_tracks={}\nlibrary_watch_enabled={}\nreplaygain_mode={}\nreplaygain_preamp_db={:.1}\nreplaygain_untagged_db={:.1}\nreplaygain_show_in_status_bar={}\n",
         settings.volume,
         volume_level_to_gain(settings.volume),
         settings.fft_size,
@@ -813,6 +817,7 @@ pub(super) fn format_settings_text(settings: &BridgeSettings) -> String {
         i32::from(settings.integrations.lastfm_scrobbling_enabled),
         settings.integrations.lastfm_username,
         i32::from(settings.integrations.lastfm_show_scrobble_progress),
+        i32::from(settings.integrations.lastfm_now_playing_short_tracks),
         i32::from(settings.library_watch_enabled),
         settings.replay_gain.mode.settings_value(),
         settings.replay_gain.preamp_db,
@@ -915,6 +920,7 @@ mod tests {
                 lastfm_scrobbling_enabled: true,
                 lastfm_username: "tester".to_string(),
                 lastfm_show_scrobble_progress: false,
+                lastfm_now_playing_short_tracks: false,
             },
             window: WindowLayout::default(),
             queue_columns: QueueColumnSettings::default(),
@@ -949,6 +955,7 @@ mod tests {
         assert!(parsed.integrations.lastfm_scrobbling_enabled);
         assert_eq!(parsed.integrations.lastfm_username, "tester");
         assert!(!parsed.integrations.lastfm_show_scrobble_progress);
+        assert!(!parsed.integrations.lastfm_now_playing_short_tracks);
         assert!(!parsed.library_watch_enabled);
         assert_eq!(parsed.replay_gain, settings.replay_gain);
         assert!(!parsed.show_replay_gain_in_status_bar);
@@ -1040,6 +1047,16 @@ mod tests {
                 default: true,
                 get: |settings| settings.integrations.lastfm_show_scrobble_progress,
                 set: |settings, on| settings.integrations.lastfm_show_scrobble_progress = on,
+            },
+            // On: a track too short to scrobble shows as now playing, as
+            // before the setting.
+            SwitchSetting {
+                key: "lastfm_now_playing_short_tracks",
+                older_file:
+                    "volume=0.5\nlastfm_scrobbling_enabled=1\nlastfm_show_scrobble_progress=0\n",
+                default: true,
+                get: |settings| settings.integrations.lastfm_now_playing_short_tracks,
+                set: |settings, on| settings.integrations.lastfm_now_playing_short_tracks = on,
             },
             SwitchSetting {
                 key: "spectrogram_frequency_cap",
