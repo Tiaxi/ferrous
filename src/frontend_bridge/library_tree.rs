@@ -1104,11 +1104,25 @@ impl<'a> TrackSortInput<'a> {
         Self {
             path: track.path.to_string_lossy(),
             track_no: track.track_no,
-            filename_number: track
-                .path
-                .file_stem()
-                .and_then(|stem| leading_track_number(&stem.to_string_lossy())),
+            filename_number: filename_track_number(&track.path),
         }
+    }
+}
+
+/// The number the file name of `path` starts with.
+pub(super) fn filename_track_number(path: &Path) -> Option<u32> {
+    path.file_stem()
+        .and_then(|stem| leading_track_number(&stem.to_string_lossy()))
+}
+
+/// How the tree ranks a track among the others of its album folder or
+/// section, before their paths: by its track number tag, then by the
+/// number its file name starts with, then the rest, which go by path.
+pub(super) fn tree_track_rank(track_no: Option<u32>, filename_number: Option<u32>) -> (u8, u32) {
+    match (track_no, filename_number) {
+        (Some(number), _) => (0, number),
+        (None, Some(number)) => (1, number),
+        (None, None) => (2, 0),
     }
 }
 
@@ -1129,16 +1143,12 @@ fn tree_track_order(tracks: &[TrackSortInput<'_>]) -> Vec<(usize, u32)> {
         .enumerate()
         .map(|(position, index)| {
             let track = &tracks[index];
-            let number = track
-                .track_no
-                .or(track.filename_number)
-                .unwrap_or_else(|| u32::try_from(position + 1).unwrap_or(u32::MAX));
-            let rank: u8 = if track.track_no.is_some() {
-                0
-            } else if track.filename_number.is_some() {
-                1
+            let (rank, number) = tree_track_rank(track.track_no, track.filename_number);
+            // The others show their place in path order.
+            let number = if rank == 2 {
+                u32::try_from(position + 1).unwrap_or(u32::MAX)
             } else {
-                2
+                number
             };
             (rank, number, index)
         })

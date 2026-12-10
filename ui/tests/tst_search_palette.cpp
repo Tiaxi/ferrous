@@ -251,6 +251,16 @@ QVector<Row> merRows(const QString &coverUrl) {
     return rows;
 }
 
+// `rows` in the order the bridge sends them, which the model keeps: best
+// first, and these fixtures' equal title matches A–Z.
+QVector<Row> inBridgeOrder(QVector<Row> rows) {
+    std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+        if (a.score != b.score) return a.score < b.score;
+        return QString::compare(a.label, b.label, Qt::CaseInsensitive) < 0;
+    });
+    return rows;
+}
+
 // Results for "meridian": the tracks match best, then the artist, then the
 // albums. `coverUrl` is the albums' and tracks' cover.
 QVector<Row> meridianRows(const QString &coverUrl) {
@@ -441,9 +451,9 @@ struct Harness {
     }
 
     // Types `query` and shows `rows` as its results.
-    void search(const QString &query, const QVector<Row> &rows, const QVector<int> &totals = {}, bool canShowMore = true) {
+    void search(const QString &query, QVector<Row> rows, const QVector<int> &totals = {}, bool canShowMore = true) {
         field()->setProperty("text", query);
-        model.presentSearchRows(rows, totals, canShowMore);
+        model.presentSearchRows(inBridgeOrder(std::move(rows)), totals, canShowMore);
         bridge->setProperty("globalSearchResultsQuery", query.simplified());
         drawFrame();
     }
@@ -2354,7 +2364,7 @@ void SearchPaletteTest::enterWhileSearchingActsOnTheQueryAsTyped() {
     // The results of the query typed last arrive: the rows first, then the
     // end of the search, as the bridge applies them.
     const auto answer = [](Harness &harness, const QVector<Row> &rows, const QVector<int> &totals = {}) {
-        harness.model.presentSearchRows(rows, totals, !totals.isEmpty());
+        harness.model.presentSearchRows(inBridgeOrder(rows), totals, !totals.isEmpty());
         harness.bridge->setProperty("globalSearchModelRetained", false);
         harness.bridge->setProperty("globalSearchBusy", false);
         harness.drawFrame();

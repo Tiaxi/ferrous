@@ -13073,6 +13073,18 @@ void BridgeClientTest::searchResultsRankFilterAndHighlight() {
     QTRY_COMPARE(model.rowCount(), 11);
     QCOMPARE(kindAndType(0), QStringLiteral("section:track"));
     QCOMPARE(kindAndType(model.rowCount() - 2), QStringLiteral("section:album"));
+    // Equal matches keep the bridge's order: an album's tracks in its
+    // order, not A–Z (#1044).
+    QVector<GlobalSearchResultsModel::SearchDisplayRow> albumOrder;
+    for (const QString &label : {QStringLiteral("Zephyr Lane"), QStringLiteral("Marble Steps"), QStringLiteral("Amber Road")}) {
+        GlobalSearchResultsModel::SearchDisplayRow row;
+        row.kind = "item"; row.rowType = "track"; row.label = label; row.score = 5.5f;
+        albumOrder.push_back(row);
+    }
+    model.presentSearchRows(albumOrder);
+    QCOMPARE(model.rowDataAt(1).value("label").toString(), QStringLiteral("Zephyr Lane"));
+    QCOMPARE(model.rowDataAt(2).value("label").toString(), QStringLiteral("Marble Steps"));
+    QCOMPARE(model.rowDataAt(3).value("label").toString(), QStringLiteral("Amber Road"));
     // The match's runs, for the title's emphasis.
     const auto segments = [&model](const QString &text, const QString &query) {
         QStringList out;

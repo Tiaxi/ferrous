@@ -403,10 +403,10 @@ void GlobalSearchResultsModel::rebuildSearchRows() {
     }
     for (auto &section : sections) {
         for (auto &row : section) row.showRoot = roots.value(identity(row)).size() > 1;
-        std::stable_sort(section.begin(), section.end(), [](const auto &a, const auto &b) {
-            if (a.score != b.score) return a.score < b.score;
-            return QString::compare(a.label, b.label, Qt::CaseInsensitive) < 0;
-        });
+        // Equal matches keep the bridge's order, which shows an album's
+        // tracks in the album's order (#1044).
+        std::stable_sort(section.begin(), section.end(),
+                         [](const auto &a, const auto &b) { return a.score < b.score; });
     }
     // The sections in the order of their best match. On a tie, albums come
     // first, then tracks: a weak album or artist never goes before a
