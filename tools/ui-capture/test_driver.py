@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Unit tests of driver.py's KWin session: how a session's scale reaches KWin and the app (#665).
+"""Unit tests of driver.py's KWin session: how a session's scale reaches KWin and the app (#665), and the short
+runtime folder that holds its sockets (#1012).
 
 Self-contained: a temporary work folder, no KWin, no app. Run with
   python3 -m unittest discover -s tools/ui-capture -p 'test_*.py'
@@ -7,8 +8,11 @@ Self-contained: a temporary work folder, no KWin, no app. Run with
 import json
 import os
 import sys
+import re
+import stat
 import tempfile
 import unittest
+from unittest import mock
 
 _WORK = tempfile.TemporaryDirectory(prefix="ui-capture-test-")
 # driver.py reads these when imported; never the real work folder or a real binary
@@ -18,6 +22,10 @@ os.environ.pop("SHOT_NEUTRAL_WORK", None)
 os.environ.pop("SHOT_PROBE_DIR", None)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import driver  # noqa: E402
+import kwin_input  # noqa: E402
+
+# A Unix socket's path has room for 107 bytes and its terminating NUL (sun_path).
+MAX_SOCKET_PATH = 107
 
 
 def tearDownModule():
@@ -90,6 +98,100 @@ class KWinSessionTest(unittest.TestCase):
         argv, config, _ = self.session(2, size=(1000, 720))
         self.assertEqual((argv[argv.index("--width") + 1], argv[argv.index("--height") + 1]), ("1400", "1120"))
         self.assertEqual(config[0]["data"][0]["mode"]["basic"]["width"], 2800)
+
+
+class FakeProc:
+    """An app that has exited by the time a test quits it: quit()'s own quit command fails at once."""
+    pid = 0
+    returncode = 0
+
+    def poll(self):
+        return 0
+
+    def wait(self, timeout=None):
+        return 0
+
+
+class RuntimeDirTest(unittest.TestCase):
+    """KWin's and the bus's sockets are in a short folder of the session's own, whatever the work folder and the
+    round name (#1012: under <work>/run/<name>, KWin's socket path grew past 107 bytes and KWin never started)."""
+
+    # the round name that failed, at the length a session gives it (prefix, round, state, theme), and longer
+    NAME = "r1-w3-fix-wide-stand-in-margins-and-large-font-year-firstplay-noart-light" * 3
+
+    def start(self, name=NAME, hello="started"):
+        work = tempfile.mkdtemp(dir=_WORK.name, prefix="a-deep-work-folder-" + "w" * 80)
+        envs = []
+
+        def cmd(app, text, timeout=20):
+            return "3 127.0.0.1 9" if text.startswith("netproxy") else "ok"
+
+        def wait_reply(app, rid, timeout=20):
+            if isinstance(hello, Exception):
+                raise hello
+            return hello
+
+        def fake_popen(argv, env=None, **kw):
+            envs.append(env)
+            return FakeProc()
+
+        with mock.patch.object(driver, "WORK", work), \
+                mock.patch.object(driver, "require_fake_sink", lambda: None), \
+                mock.patch.object(driver, "kdeglobals", lambda *a: "[General]\n"), \
+                mock.patch.object(driver.subprocess, "Popen", fake_popen), \
+                mock.patch.object(driver.App, "wait_reply", wait_reply), \
+                mock.patch.object(driver.App, "cmd", cmd), \
+                mock.patch.dict(os.environ, {"SHOT_KWIN": "1"}):
+            app = driver.App(name)
+        return app, envs[0]
+
+    def bus_socket(self, app):
+        with open(os.path.join(app.iso, "session-bus.conf")) as f:
+            return re.search(r"<listen>unix:path=([^<]+)</listen>", f.read()).group(1)
+
+    def test_a_long_round_name_leaves_the_sockets_short(self):
+        app, env = self.start()
+        try:
+            self.assertGreater(len(os.path.join(app.iso, "runtime", "shotwl").encode()), MAX_SOCKET_PATH)  # (as before)
+            self.assertEqual(env["XDG_RUNTIME_DIR"], app.runtime)
+            for sock in (kwin_input.socket_path(app.runtime), self.bus_socket(app)):
+                self.assertEqual(os.path.dirname(sock), app.runtime)
+                self.assertLessEqual(len(sock.encode()), MAX_SOCKET_PATH, sock)
+            st = os.stat(app.runtime)
+            self.assertEqual(stat.S_IMODE(st.st_mode), 0o700)
+            self.assertEqual(st.st_uid, os.getuid())
+        finally:
+            app.quit()
+        self.assertFalse(os.path.exists(app.runtime))
+
+    def test_parallel_sessions_share_no_runtime_folder(self):
+        a, _ = self.start()
+        b, _ = self.start()  # (the same name: workers of two runs)
+        try:
+            self.assertNotEqual(a.runtime, b.runtime)
+            self.assertNotEqual(self.bus_socket(a), self.bus_socket(b))
+        finally:
+            a.quit()
+            b.quit()
+
+    def test_a_failed_start_removes_it(self):
+        made = []
+        real = driver.session_runtime_dir
+
+        def recording():
+            made.append(real())
+            return made[-1]
+
+        with mock.patch.object(driver, "session_runtime_dir", recording):
+            try:
+                self.start(hello=TimeoutError("no reply 0"))  # (an app that never answers)
+            except TimeoutError:
+                # checked while the exception still holds the App: removed by the start's own cleanup, not
+                # by the finalizer once the App is gone
+                self.assertEqual(len(made), 1)
+                self.assertFalse(os.path.exists(made[0]))
+            else:
+                self.fail("the start did not fail")
 
 
 if __name__ == "__main__":
