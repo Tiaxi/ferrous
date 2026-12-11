@@ -753,6 +753,16 @@ def focus_jobs(spec, jobs):
     return out
 
 
+def session_order(want, scopes):
+    """Sessions in table order. A full capture includes metadata only with --focus metadata."""
+    order = dict.fromkeys(line[0] for line in states.STATES)
+    if want:
+        return [s for s in order if s in want]
+    if "metadata" in scopes.split(","):
+        return list(order)
+    return [s for s in order if s not in states.METADATA_SESSIONS]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
@@ -766,10 +776,6 @@ def main():
     o = ap.parse_args()
     only = [x for x in o.only.split(",") if x]
     want = [x for x in o.sessions.split(",") if x]
-    order = []
-    for line in states.STATES:
-        if line[0] not in order:
-            order.append(line[0])
     if o.list:
         for line in states.STATES:
             print("\t".join(line[:3]) + "\t" + line[4])
@@ -779,9 +785,7 @@ def main():
         jobs = [decode_job(j) for j in o.jobs.split(",")]
     else:
         jobs = []
-        for name in order:
-            if want and name not in want:
-                continue
+        for name in session_order(want, o.focus or os.environ.get("SHOT_FOCUS", "")):
             lines = [l for l in states.STATES if l[0] == name]
             if only and not any(in_only(name, l[1], l[2], only) for l in lines):
                 continue

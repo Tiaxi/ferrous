@@ -350,6 +350,52 @@ class LibrarySearchPack(unittest.TestCase):
         self.assertIn(("sheet", "lib-density"), [i[:2] for i in self.sc["images"]])
 
 
+class MetadataPack(unittest.TestCase):
+    def test_only_requested_sessions_run(self):
+        extra = set(focus.SCOPES["metadata"]["sessions"])
+        ordinary = runner.session_order([], "")
+        self.assertTrue(extra.isdisjoint(ordinary))
+        self.assertTrue(extra.isdisjoint(focus.sessions_of(focus.CENSUS)))
+        self.assertEqual(runner.session_order([], "census"), ordinary)
+        self.assertEqual(set(runner.session_order([], "dialogs,metadata")), set(ordinary) | extra)
+        want = focus.sessions_of(["metadata"])
+        self.assertEqual(set(runner.session_order(want, "metadata")), set(want))
+
+    def test_find_and_play_at_both_fonts(self):
+        sc = focus.SCOPES["metadata"]
+        for name in sc["sessions"]:
+            self.assertFalse(states.SESSIONS[name]["db"])
+        tiles = {(c[1], c[4].get("variant", "")) for _, _, _, rows in sc["sheets"] for c in cells(rows)}
+        for state in ("metadata-find", "metadata-playing"):
+            self.assertEqual({v for s, v in tiles if s == state}, {"", "font24"})
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "no ffmpeg")
+    def test_recordings_in_queue_order(self):
+        import make_metadata_fixtures
+        try:
+            from mutagen.flac import FLAC
+        except ImportError:
+            self.skipTest("no mutagen")
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = make_metadata_fixtures.make(os.path.join(tmp, "recordings"), duration=0.1)
+            tracks = [FLAC(p) for p in paths]
+            studio, live = tracks[1:3]
+            self.assertEqual(studio["title"], live["title"])
+            self.assertEqual(studio["artist"], live["artist"])
+            self.assertNotEqual(studio["album"], live["album"])
+            self.assertEqual(live["album"], ["Live · Glass Hall"])
+            self.assertNotEqual(live["artist"], tracks[4]["artist"])
+            self.assertRegex(live["artist"][0], "[A-Za-z].*[А-Яа-я]")
+            self.assertTrue(all(t["title"][0].startswith(make_metadata_fixtures.WORK) for t in tracks))
+            self.assertGreater(len({t["title"][0] for t in tracks}), 1)
+            self.assertNotIn("artist", tracks[-1])
+            self.assertNotIn("album", tracks[-1])
+            covers = [os.path.join(os.path.dirname(p), "cover.jpg") for p in paths]
+            self.assertFalse(os.path.exists(covers[-1]))
+            with Image.open(covers[1]) as a, Image.open(covers[2]) as b:
+                self.assertNotEqual(a.tobytes(), b.tobytes())
+
+
 class ShowcasePack(unittest.TestCase):
     """The README's and AppStream's screenshots: each a whole window of its own state, in both themes."""
     sc = focus.SCOPES["showcase"]

@@ -111,10 +111,23 @@ reviewer task:
 | `configure-playback` | Configure › Playback (ReplayGain) and the status bar's ReplayGain readout |
 | `queue-marks` | the queue's play-next marks, its menus, selection and undo; View › Lock Panes; the crosshair in a pan; silence in the spectrogram |
 
-`app-icon` and `showcase` are scopes outside the census. `showcase` shoots the README's and AppStream's
+`app-icon`, `showcase` and `metadata` are scopes outside the census. `showcase` shoots the README's and AppStream's
 screenshots (`docs/assets/screenshots`): whole windows in both themes, from the showcase library (below). Its pack
 is fitted for a look; the images published are the full-size shots in `<round>-focus/shots/`, saved again losslessly
 with Pillow (`optimize=True`; an opaque shot as RGB).
+
+To follow one recording through the library, Find in Queue, the queue and Now Playing, run
+
+```bash
+tools/ui-capture/shoot_round.sh r1 --focus-only metadata
+```
+
+Open `r1/focus/metadata/FOCUS.md` under the output folder. Compare queue rows 2 and 3 of *The Lantern Atlas*
+at the default font (10 pt) and 24 pt in Breeze Dark. Both are the same ensemble’s Nocturne. The harness selects
+the *Live · Glass Hall* recording in the library, then selects row 3 in Find in Queue and presses Enter.
+Look for the movement at the end of each title, the album name, the other performers and the last row’s
+missing tags. Each session generates six fictional FLAC recordings and two covers in its own folder.
+The metadata sessions run only on request and stay out of the census and ordinary full captures.
 
 Of each session and theme, a focus capture runs the lines up to the last one that makes something any of the packs
 reads (`focus_select.py`), and none of a session they read nothing of. A state's lines before it always run, so it
