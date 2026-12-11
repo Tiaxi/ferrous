@@ -4,6 +4,7 @@
 
 #include <QImageReader>
 #include <QQuickTextureFactory>
+#include <QUrl>
 
 #include <algorithm>
 
@@ -97,7 +98,10 @@ QString CoverImageProvider::urlForPath(const QString &filePath, quint64 stamp) {
     if (filePath.isEmpty()) {
         return {};
     }
-    QString url = QStringLiteral("image://covers/") + filePath;
+    // Keep path separators, but escape URL delimiters and literal '%' signs
+    // so a name like "%7B" stays distinct from "{" through QML's URL parser.
+    QString url = QStringLiteral("image://covers/")
+        + QString::fromLatin1(QUrl::toPercentEncoding(filePath, "/"));
     if (stamp != 0) {
         url += kStampMarker + QString::number(stamp);
     }
@@ -124,7 +128,9 @@ qsizetype stampMarkerIndex(const QString &id) {
 
 QString CoverImageProvider::pathForId(const QString &id) {
     const qsizetype marker = stampMarkerIndex(id);
-    return marker < 0 ? id : id.left(marker);
+    // Qt leaves some characters (such as braces) escaped in the image id.
+    // Strip the stamp before decoding so only the URL's fragment counts.
+    return QUrl::fromPercentEncoding(id.left(marker).toUtf8());
 }
 
 quint64 CoverImageProvider::stampForId(const QString &id) {

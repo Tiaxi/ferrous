@@ -54,8 +54,8 @@ public:
     // stamp loads the new image.
     static QString urlForPath(const QString &filePath, quint64 stamp = 0);
 
-    // The file path of a provider image id: the URL after "image://covers/",
-    // which Qt passes with its fragment, so without the stamp suffix.
+    // Qt passes everything after "image://covers/", including the fragment.
+    // Remove the stamp suffix and percent-decode the remaining path.
     static QString pathForId(const QString &id);
     // The stamp of a provider image id; zero if it has none.
     static quint64 stampForId(const QString &id);
