@@ -272,6 +272,8 @@ private slots:
     void propertiesShowsTheFoundRowsTrack();
     void nextLaneOpensOnlyWithTheQueuesMarks_data();
     void nextLaneOpensOnlyWithTheQueuesMarks();
+    void columnsShareTheirRoomByContent_data();
+    void columnsShareTheirRoomByContent();
 };
 
 void QueueSearchTest::initTestCase() {
@@ -984,6 +986,68 @@ void QueueSearchTest::nextLaneOpensOnlyWithTheQueuesMarks() {
     QTRY_VERIFY(harness.item(QStringLiteral("queueSearchResultsHeadingNext")) == nullptr);
     QCOMPARE(rectOf(QStringLiteral("queueSearchResultPlace")), place);
     QCOMPARE(rectOf(QStringLiteral("queueSearchResultTitle")), title);
+}
+
+void QueueSearchTest::columnsShareTheirRoomByContent_data() {
+    QTest::addColumn<bool>("marked");
+    QTest::newRow("without Next") << false;
+    QTest::newRow("with Next") << true;
+}
+
+// At 24 pt the fixed split cut the album beside unused title space (#1081).
+void QueueSearchTest::columnsShareTheirRoomByContent() {
+    QFETCH(bool, marked);
+    Harness harness;
+    QString error;
+    QVERIFY2(harness.load(&error), qPrintable(error));
+    harness.window->resize(1600, 1000);
+    QFont font = QGuiApplication::font();
+    font.setPointSize(24);
+    harness.window->setProperty("font", font);
+    QVector<QueueRowData> tracks;
+    for (int i = 0; i < 50; ++i) {
+        tracks << queueRow(QStringLiteral("Signal %1").arg(i), QStringLiteral("/fixture/%1.flac").arg(i));
+    }
+    tracks[0].title = QStringLiteral("Lantern Signal");
+    tracks[0].artist = QStringLiteral("The Quiet Meridian");
+    tracks[0].album = QStringLiteral("Small Hours");
+    tracks.last().title = QStringLiteral("A Long Journey Through the Evening Signal");
+    tracks.last().album = QStringLiteral("Night");
+    harness.queue.setRows(tracks);
+    harness.bridge->setProperty("queueLength", tracks.size());
+    if (marked) {
+        harness.queue.setPlayNext({1});
+        harness.bridge->setProperty("playNextCount", 1);
+    }
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("signal"), {0, 1, 2, 3});
+    QTRY_COMPARE(harness.rows().size(), 4);
+    const qreal axis = harness.dialog->property("contextX").toReal();
+    for (auto *row : harness.rows()) {
+        const auto contexts = visibleNamed(row, QStringLiteral("queueSearchResultContext"));
+        QCOMPARE(contexts.size(), 1);
+        QCOMPARE(contexts.first()->x(), axis);
+        QVERIFY2(!contexts.first()->property("truncated").toBool(), qPrintable(contexts.first()->property("text").toString()));
+    }
+
+    // A long title below the first page leaves the axis alone, even
+    // when the selection wraps up to it and it starts playing.
+    QVector<int> all(tracks.size());
+    std::iota(all.begin(), all.end(), 0);
+    harness.search(QStringLiteral("signal"), all);
+    QCOMPARE(harness.dialog->property("contextX").toReal(), axis);
+    QTest::keyClick(harness.window, Qt::Key_Up);
+    QTRY_COMPARE(harness.selected(), all.last());
+    harness.bridge->setProperty("playingQueueIndex", all.last());
+    harness.bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    QCOMPARE(harness.dialog->property("contextX").toReal(), axis);
+
+    // On its own the long title can take the room its short album leaves.
+    harness.bridge->setProperty("playbackState", QStringLiteral("Stopped"));
+    harness.search(QStringLiteral("signal"), {all.last()});
+    const qreal need = harness.dialog->property("titleNeed").toReal();
+    QVERIFY(need > harness.dialog->property("fixedTitleWidth").toReal());
+    QVERIFY(harness.dialog->property("titleWidth").toReal() >= need);
 }
 
 int main(int argc, char **argv) {

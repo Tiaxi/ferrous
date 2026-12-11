@@ -110,20 +110,10 @@ Components.SearchPalette {
     // The widest title and context of the results, for the palette's split
     // between them (SearchPalette.splitColumns): measured once for each set
     // of rows and the query they were found by, not as the query is typed,
-    // so the context's axis moves only when new rows come. Of the results
-    // the palette shows whole before it scrolls, by the rows' heights as
-    // resultsHeight counts them, headings among them (measured further
-    // down the list, a long file name out of sight moved the axis of rows
-    // that fit the fixed split), so a long list costs no more; above the
-    // tallest footer of a result's keys, not the footer shown, which is
-    // shorter while no result is selected, as while typing, and would let
-    // another row move the axis. A context
-    // beside no length, an artist's or an album's, has that room too. A
-    // playing title is measured as any other, so playback never moves the
-    // axis.
-    readonly property real measuredRoom: Math.min(root.maximumBodyHeight,
-        (root.parent ? root.parent.height : 600) - root.paletteTop - 32 - 2 * root.frameBorder - root.fieldHeight - 2
-            - root.leastFooterHeight)
+    // so the context's axis moves only when new rows come. Count headings
+    // against the first page as resultsHeight does. A context beside no
+    // length, an artist's or an album's, has that room too. A playing
+    // title is measured as any other, so playback never moves the axis.
     readonly property var columnNeeds: {
         // advanceWidth() is a function, which a binding cannot follow.
         root.regularMetrics.font
