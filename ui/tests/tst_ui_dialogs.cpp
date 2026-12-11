@@ -799,6 +799,7 @@ private slots:
     void editTagsRevertsWorkFromTheKeyboard();
     void editTagsKeepsItsRulesAtALargeFont();
     void editTagsOutlinesOnlyTheFieldWithTheKeyboard();
+    void editTagsShowsStartOfLongValues();
     void editTagsShowsEachChangeWhole_data();
     void editTagsShowsEachChangeWhole();
     void editTagsWrapsChangesOfOnlyTheRowsInView();
@@ -6447,6 +6448,48 @@ void UiDialogsTest::editTagsOutlinesOnlyTheFieldWithTheKeyboard() {
     table->forceActiveFocus();
     QTest::mouseMove(tags, sceneRect(album).center().toPoint());
     QTRY_VERIFY(onlyOutlined(album));
+    QVERIFY(closeTagEditor(main));
+}
+
+// An unfocused field used to scroll to the caret at the end of the value,
+// cutting off its beginning on open, on a row change and after an edit.
+void UiDialogsTest::editTagsShowsStartOfLongValues() {
+    DialogsWindow main;
+    QVERIFY(main.window != nullptr);
+    const QString first = retitledBatch().at(0).second;
+    const QString second = retitledBatch().at(1).second;
+    QQuickWindow *tags = openTagEditor(main, tagRowsWith({
+        {QStringLiteral("01.flac"), first, QString(), QString()},
+        {QStringLiteral("02.flac"), second, QString(), QString()},
+    }));
+    QVERIFY(tags != nullptr);
+    QQuickItem *title = visibleNamed(tags, QStringLiteral("tagEditorField_title"));
+    QQuickItem *table = visibleNamed(tags, QStringLiteral("tagEditorTable"));
+    QVERIFY(title != nullptr && table != nullptr);
+    QTRY_VERIFY(table->hasActiveFocus() && !layoutPending(title));
+    const auto start = [&] { return evaluate(title, QStringLiteral("positionToRectangle(0).x")).toReal(); };
+    const auto checkStart = [&](const QString &value) {
+        QVERIFY(!title->hasActiveFocus());
+        QCOMPARE(title->property("text").toString(), value);
+        QVERIFY(title->property("contentWidth").toReal() > title->width());
+        QVERIFY2(start() >= 0, qPrintable(QString::number(start())));
+        QQuickItem *preview = visibleNamed(tags, QStringLiteral("tagEditorPreview_title"));
+        QVERIFY(preview != nullptr);
+        QCOMPARE(preview->property("text").toString(), value);
+        QVERIFY(preview->property("truncated").toBool());
+        QCOMPARE(preview->property("elide").toInt(), int(Qt::ElideRight));
+    };
+    checkStart(first);
+    QTest::keyClick(tags, Qt::Key_Down);
+    checkStart(second);
+
+    title->forceActiveFocus();
+    QTest::keyClick(tags, Qt::Key_End);
+    QTest::keyClick(tags, 'x');
+    QVERIFY(start() < 0);
+    QVERIFY(!visibleNamed(tags, QStringLiteral("tagEditorPreview_title")));
+    QTest::keyClick(tags, Qt::Key_Tab);
+    checkStart(second + QLatin1Char('x'));
     QVERIFY(closeTagEditor(main));
 }
 

@@ -1417,6 +1417,34 @@ Components.DialogWindow {
         hoverEnabled: !root.formFieldFocused && !Kirigami.Settings.tabletMode
         selectByMouse: true
         persistentSelection: true
+        // Follow the caret only while editing. Keeping the input at the
+        // start also puts a click on the letter shown in the preview.
+        autoScroll: activeFocus
+        // Elide without changing the editable value, caret or selection.
+        // Leave a persistent selection to the field to draw.
+        Binding on color {
+            when: preview.visible
+            value: "transparent"
+        }
+
+        Text {
+            id: preview
+            objectName: "tagEditorPreview_" + fieldEditor.field.key
+            x: fieldEditor.leftPadding
+            y: fieldEditor.topPadding
+            width: fieldEditor.width - fieldEditor.leftPadding - fieldEditor.rightPadding
+            height: fieldEditor.height - fieldEditor.topPadding - fieldEditor.bottomPadding
+            visible: !fieldEditor.activeFocus && fieldEditor.selectionStart === fieldEditor.selectionEnd
+                && fieldEditor.contentWidth > width
+            text: visible ? fieldEditor.displayText : ""
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            font: fieldEditor.font
+            color: fieldEditor.Kirigami.Theme.textColor
+            verticalAlignment: fieldEditor.verticalAlignment
+            Accessible.ignored: true
+        }
+
         placeholderText: fieldEditor.mixed && !fieldEditor.erased ? root.keepText : ""
         placeholderTextColor: root.uiPalette.placeholderText
         rightPadding: fieldEditor.changed
