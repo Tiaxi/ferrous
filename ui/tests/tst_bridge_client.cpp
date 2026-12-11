@@ -516,6 +516,7 @@ private slots:
     void coverImageProviderCancelDoesNotCrash();
     void coverImageProviderUrlForPathFormat();
     void coverImageProviderReadsTheFileOfAStampedId();
+    void replacedCoverReloadsForANewStampButNotFromTheCache_data();
     void replacedCoverReloadsForANewStampButNotFromTheCache();
     void drawsOffscreenUnlessAPlatformIsChosen();
 private:
@@ -9600,7 +9601,7 @@ void BridgeClientTest::mprisArtUrlConvertsImageProviderToFileUrl() {
     // The async image provider URL of a stamped cover, in a folder whose
     // name has a '#'.
     client.m_currentTrackCoverPath =
-        QStringLiteral("image://covers//music/a#b/cover.jpg#v=12");
+        CoverImageProvider::urlForPath(QStringLiteral("/music/a#b/cover.jpg"), 12);
     client.m_currentTrackCoverTrackPath = client.m_currentTrackPath;
 
     MprisController controller(&client);
@@ -13933,10 +13934,19 @@ QSize shownImageSize(QObject *image, const QString &source) {
 
 } // namespace
 
+void BridgeClientTest::replacedCoverReloadsForANewStampButNotFromTheCache_data() {
+    QTest::addColumn<QString>("folder");
+    QTest::newRow("plain") << QStringLiteral("Album");
+    QTest::newRow("braces") << QStringLiteral("Album [FLAC] {Label, 123}");
+    QTest::newRow("url-delimiters") << QStringLiteral("Disc #1? %20");
+}
+
 void BridgeClientTest::replacedCoverReloadsForANewStampButNotFromTheCache() {
+    QFETCH(QString, folder);
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
-    const QString coverPath = tempDir.filePath(QStringLiteral("cover.png"));
+    QVERIFY(QDir(tempDir.path()).mkdir(folder));
+    const QString coverPath = tempDir.filePath(folder + QStringLiteral("/cover.png"));
     const auto writeCover = [&coverPath](const QSize &size) {
         QImage image(size, QImage::Format_ARGB32);
         image.fill(Qt::green);
