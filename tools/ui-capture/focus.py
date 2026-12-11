@@ -637,6 +637,32 @@ SCOPES = {
         facts=["appicon", "motif"],
         contrast={},
     ),
+    "metadata": dict(
+        title="Following the live Nocturne across editions of The Lantern Atlas",
+        sessions=["metadata", "metadata-24"],
+        sheets=[
+            (f"metadata-find-{pt}", f"Find in Queue at {pt} pt", "dark",
+             [[("search", "metadata-find", "popup", "Row 3 selected", dict(variant=var, margin=4))]])
+            for pt, var in ((10, ""), (24, "font24"))
+        ] + [
+            ("metadata-queue", "Queue after Enter", "dark",
+             [[("queue", "metadata-playing", "subject", f"{pt} pt", dict(variant=var, max_h=height))]
+              for pt, var, height in ((10, "", 200), (24, "font24", 400))]),
+            ("metadata-sidebar", "Now Playing and library", "dark",
+             [[("queue", "metadata-playing", (0, 0.075, 0.225, 0.90), "10 pt", {}),
+               ("queue", "metadata-playing", (0, 0.129, 0.255, 0.812), "24 pt", dict(variant="font24"))]]),
+        ],
+        images=[
+            ("sheet", f"metadata-find-{pt}", "dark", f"Find in Queue at {pt} pt, row 3 selected",
+             "Rows 2 and 3 have identical titles and performers. Which one is Live · Glass Hall?")
+            for pt in (10, 24)
+        ] + [
+            ("sheet", "metadata-queue", "dark", "Queue after Enter at 10 and 24 pt",
+             "Compare the movement endings, performers and album names with the title alone on row 6."),
+            ("sheet", "metadata-sidebar", "dark", "Library and Now Playing at 10 and 24 pt",
+             "Follow row 3, II. Nocturne from Live · Glass Hall, to its selected library row and card."),
+        ],
+    ),
     # The README's and AppStream's screenshots: whole windows of the showcase sessions (states.py), in both themes. The
     # pack is for a look at them; the images published are the full-size shots (docs/assets/screenshots).
     "showcase": dict(

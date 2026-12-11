@@ -61,6 +61,8 @@ SESSIONS = {
     "showcase": dict(db=False),
     # the fullscreen viewer at 1600x1000: KWin's output is the main window's size plus 400 px (kwin_output_size)
     "showcase-fs": dict(db=False, size=(1200, 600)),
+    "metadata": dict(db=False, themes=("dark",)),
+    "metadata-24": dict(db=False, font_pt=24, suffix_extra="_font24", themes=("dark",)),
     # the surfaces added since 0.4.0 (the NEW_SURFACES scopes): Find in Queue, Properties, ReplayGain (Configure ›
     # Playback and the status bar's readout), the queue's play-next marks; at 24 pt and in the narrow window
     "palettes": dict(),
@@ -8023,6 +8025,38 @@ STATES += [
     ("viz-interaction", "main", "vi-rolling-zoomed", "wait 0.4 | until !followPlayheadAction.enabled | js root.uiBridge.setSpectrogramDisplayMode(0) | wait 2 | away",
      "The rolling spectrogram, still zoomed: its band on the seek bar"),
 ]
+
+# Only the metadata scope runs these sessions. Each has a fresh library and its own generated files.
+def m_metadata(r, arg):
+    import make_metadata_fixtures
+    root = os.path.join(r.s.a.iso, "Recordings")
+    paths = make_metadata_fixtures.make(root)
+    r.s.ev(f"root.uiBridge.addLibraryRoot({json.dumps(root)}, 'Recordings')")
+    r.step_until(f"root.uiBridge.libraryTrackCount === {len(paths)} && !root.uiBridge.libraryScanInProgress")
+    r.s.ev(f"root.uiBridge.replaceWithPaths({json.dumps(paths)})")
+    r.step_until(f"root.uiBridge.queueLength === {len(paths)}")
+    # Open each branch, finishing on the live Nocturne, before finding it in the queue.
+    for i in (0, 4, 5, 2):
+        path = json.dumps(paths[i])
+        r.s.ev(f"libraryController.showTrackInLibrary({path})")
+        r.step_until(f"libraryController.selectedTrackPath === {path}")
+
+
+MACROS["metadata"] = m_metadata
+METADATA_SESSIONS = ("metadata", "metadata-24")
+for _session in METADATA_SESSIONS:
+    STATES += [
+        (_session, "_", "_find", "macro metadata | js queueSearchDialog.openPalette() | settle | type lantern | "
+         "until queueSearchDialog.rowsMatchQuery && queueSearchDialog.rowCount === root.uiBridge.queueLength | "
+         "js queueSearchDialog.selectIndex(queueSearchDialog.resultsModel.indexOfQueueRow(2)) | away", ""),
+        (_session, "search", "metadata-find", "expect qsearch-results | until queueSearchDialog.selectedQueueRow() === 2",
+         "Find in Queue with all six recordings and the live Nocturne selected"),
+        (_session, "_", "_play", "key Return | settle | until root.uiBridge.playbackState === 'Playing' && "
+         "root.uiBridge.currentTrackPath === root.uiBridge.queuePathAt(2) && "
+         "libraryController.selectedTrackPath === root.uiBridge.currentTrackPath | ready | away", ""),
+        (_session, "queue", "metadata-playing", "expect playing",
+         "The live Nocturne playing from row 3, selected in the library and shown in Now Playing"),
+    ]
 
 # The showcase: the README's and AppStream's screenshots (the `showcase` focus scope; docs/assets/screenshots). Whole
 # windows, both themes: a track of the synthesized album playing near a phrase's break (its riser, then the drop
