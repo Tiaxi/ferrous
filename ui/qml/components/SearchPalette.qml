@@ -158,10 +158,14 @@ Dialog {
         const spared = room - root.uiPalette.scaledSize(276)
         return Math.max(0, Math.min(root.uiPalette.scaledSize(380), Math.max(least, spared)))
     }
-    // The widest title and context of the rows, as they would be drawn
-    // whole, where a palette measures its rows (global search, once for
-    // each set of results): a context measured against a track's room,
-    // beside its length. -1 where it doesn't: the fixed split then.
+    // Measure only the first page of whole results, above the tallest
+    // footer of a result's keys. A shorter footer while typing or changing
+    // selection must not let another row move the columns.
+    readonly property real measuredRoom: Math.min(root.maximumBodyHeight,
+        (root.parent ? root.parent.height : 600) - root.paletteTop - 32 - 2 * root.frameBorder - root.fieldHeight - 2
+            - root.leastFooterHeight)
+    // The widest title and context as drawn whole, the context measured
+    // against a track's room beside its length. -1 until there are results.
     property real titleNeed: -1
     property real contextNeed: -1
     // Where the rows split between their title and their context: the

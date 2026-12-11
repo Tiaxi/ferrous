@@ -109,8 +109,29 @@ Components.SearchPalette {
     // rows were not yet the results of the query as typed does once they
     // are: "play", "playNext" or "show", as in global search (#723).
     property string pendingAction: ""
-    // Counts the rows' changes, for what reads the selected row's data.
+    // Counts the rows' changes, for bindings that read rowDataAt().
     property int rowsRevision: 0
+    // As in library search, size both columns from the first page, with
+    // match emphasis but without playback emphasis. The heading takes
+    // space above the list and every result has the same height.
+    readonly property var columnNeeds: {
+        // advanceWidth() is a function, which a binding cannot follow.
+        root.regularMetrics.font
+        root.smallMetrics.font
+        const page = Math.floor((root.measuredRoom - root.headingHeight) / root.resultHeight)
+        const count = Math.min(root.rowCount, page)
+        let title = -1
+        let context = -1
+        for (let i = 0; root.rowsRevision >= 0 && i < count; ++i) {
+            const row = root.resultsModel.rowDataAt(i)
+            title = Math.max(title, root.titleNeedOf(row.title))
+            context = Math.max(context, root.contextNeedOf(root.rowContextParts(row), 0, !root.queryMatches(row.title)))
+        }
+        return { title: title, context: context }
+    }
+    titleNeed: root.columnNeeds.title
+    contextNeed: root.columnNeeds.context
+
     // The heading over the results, then as many whole rows as fit, and
     // 6 px under the last where they all fit; the rows are alike in height.
     readonly property real resultsHeight: {
