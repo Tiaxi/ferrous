@@ -29,7 +29,7 @@ use super::{
     library_tree, log_info, log_warning, quoted_path, send_error, ApplyAlbumArtRequest,
     BridgeAnalysisCommand, BridgeCommand, BridgeError, BridgeEvent, BridgeLibraryCommand,
     BridgePlaybackCommand, BridgeQueueCommand, BridgeSettingsCommand, BridgeState, ErrorCategory,
-    LibrarySortMode, SearchWorkerQuery, SettingsSaveTiming,
+    LastFmPlaybackTracker, LibrarySortMode, PlayScrobble, SearchWorkerQuery, SettingsSaveTiming,
 };
 use crate::collation::CollationKey;
 
@@ -38,6 +38,7 @@ pub(super) struct BridgeCommandContext<'a> {
     pub(super) analysis: &'a AnalysisEngine,
     pub(super) library: &'a LibraryService,
     pub(super) lastfm: &'a LastFmHandle,
+    pub(super) lastfm_tracker: &'a mut LastFmPlaybackTracker,
     pub(super) search_query_tx: &'a Sender<SearchWorkerQuery>,
     pub(super) apply_album_art_tx: &'a Sender<ApplyAlbumArtRequest>,
     pub(super) event_tx: &'a Sender<BridgeEvent>,
@@ -482,6 +483,12 @@ fn handle_lastfm_settings_command(
             state.lastfm.username.clear();
             state.lastfm.auth_url.clear();
             state.lastfm.auth_state = lastfm::AuthState::Disconnected;
+            // The service clears the queue. Skip this play so reconnecting
+            // neither shows the old scrobble as queued nor queues it again.
+            if context.lastfm_tracker.scrobble_queued() {
+                context.lastfm_tracker.scrobble = PlayScrobble::Skipped;
+                context.lastfm_tracker.scrobble_held = false;
+            }
             context
                 .lastfm
                 .command(LastFmCommand::Disconnect { clear_queue: true });

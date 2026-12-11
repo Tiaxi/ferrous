@@ -671,8 +671,8 @@ pub enum ScrobbleIndicatorState {
     Waiting,
     /// The play cannot be scrobbled; see [`ScrobbleIneligibility`].
     Ineligible,
-    /// Scrobbling was paused while the play was playing, so it is never
-    /// scrobbled.
+    /// Scrobbling was paused during the play or the account was disconnected
+    /// after the play qualified.
     Skipped,
     /// The play reached the scrobble point; the scrobble is queued and is
     /// sent once the play ends.
@@ -1016,8 +1016,8 @@ enum PlayScrobble {
     /// Sent to Last.fm, with its ordinal from [`LastFmHandle::queue_scrobble`]
     /// unless the service had stopped.
     Queued(Option<u64>),
-    /// The play played while scrobbling was paused, so it is never
-    /// scrobbled.
+    /// Scrobbling was paused during the play or disconnecting cleared its
+    /// scrobble. Never queue it again.
     Skipped,
 }
 
@@ -2461,6 +2461,7 @@ impl BridgeLoopRuntime {
             analysis: &self.analysis,
             library: &self.library,
             lastfm: &self.lastfm,
+            lastfm_tracker: &mut self.lastfm_tracker,
             search_query_tx: &self.search_query_tx,
             apply_album_art_tx: &self.apply_album_art_tx,
             event_tx,

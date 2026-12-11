@@ -4180,6 +4180,76 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn reconnecting_lastfm_does_not_revive_a_discarded_scrobble() {
+        use crate::frontend_bridge::{
+            tests::test_guard, BridgeCommand, BridgeLoopRuntime, BridgeRuntimeOptions,
+            BridgeSettingsCommand,
+        };
+
+        let _guard = test_guard();
+        let (event_tx, _events) = bounded(32);
+        for (held, action, delivery) in [
+            (true, "hold", lastfm::ScrobbleDelivery::Pending),
+            (false, "send", lastfm::ScrobbleDelivery::Waiting),
+        ] {
+            let (handle, commands) = lastfm::test_support::command_handle();
+            let mut runtime = BridgeLoopRuntime::new(
+                BridgeRuntimeOptions {
+                    lastfm: Some((handle, crossbeam_channel::never())),
+                    ..BridgeRuntimeOptions::default()
+                },
+                None,
+            );
+            runtime.state = lastfm_playing_state(&p("/fixtures/disconnect.flac"));
+            runtime
+                .state
+                .settings
+                .integrations
+                .lastfm_send_scrobbles_at_play_end = held;
+            let start = Instant::now();
+            let tick = |runtime: &mut BridgeLoopRuntime, seconds| {
+                tick_at(
+                    &runtime.state,
+                    &runtime.lastfm,
+                    &mut runtime.lastfm_tracker,
+                    start,
+                    seconds,
+                )
+                .state
+            };
+            tick(&mut runtime, 0);
+            tick(&mut runtime, 120);
+            assert_eq!(scrobble_sends(&commands), [format!("{action} 1700000000")]);
+
+            // The service remembers the latest delivery even after clearing its queue.
+            runtime.state.lastfm.latest_scrobble = Some(lastfm::LatestScrobble {
+                ordinal: 1,
+                delivery,
+                message: String::new(),
+            });
+            runtime.handle_command(
+                BridgeCommand::Settings(BridgeSettingsCommand::DisconnectLastFm),
+                &event_tx,
+            );
+            assert!(matches!(
+                commands.try_recv(),
+                Ok(LastFmCommand::Disconnect { clear_queue: true })
+            ));
+            tick(&mut runtime, 125);
+            runtime.state.lastfm.auth_state = lastfm::AuthState::Connected;
+            assert_eq!(tick(&mut runtime, 130), ScrobbleIndicatorState::Skipped);
+
+            // Replaying the track ends the old play without a submission
+            // or release and starts counting again.
+            runtime.state.play_serial += 1;
+            assert_eq!(tick(&mut runtime, 150), ScrobbleIndicatorState::Listening);
+            assert!(scrobble_sends(&commands).is_empty());
+            tick(&mut runtime, 270);
+            assert_eq!(scrobble_sends(&commands), [format!("{action} 1700000150")]);
+        }
+    }
+
     /// How a test ends a play.
     #[derive(Debug, Clone)]
     enum PlayEnd {
