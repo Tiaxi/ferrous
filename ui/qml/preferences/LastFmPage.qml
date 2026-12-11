@@ -92,8 +92,8 @@ Preferences.PreferencesPage {
         checkBox: scrobblingCheckBox
         // When the app would scrobble is nothing to a build that can't.
         visible: root.buildConfigured
-        text: I18n.i18nc("@info", "Tracks longer than 30 seconds are scrobbled once half of the track or 4 minutes "
-            + "has been played, whichever comes first.")
+        text: I18n.i18nc("@info", "Tracks longer than 30 seconds qualify for scrobbling after you listen to half "
+            + "the track or 4 minutes, whichever comes first.")
     }
 
     // Last.fm's own clients send a track of any length as now playing, so
