@@ -646,7 +646,7 @@ enum ScrobbleState : quint8 {
     ScrobbleStateWaiting = 5,
     // The play cannot be scrobbled; see ScrobbleIneligibility.
     ScrobbleStateIneligible = 6,
-    // Scrobbling was paused while the play played: it is never scrobbled.
+    // Scrobbling was paused during the play or the account was disconnected after it qualified.
     ScrobbleStateSkipped = 7,
     // At the scrobble point; the scrobble is queued and is sent once the
     // play ends.
