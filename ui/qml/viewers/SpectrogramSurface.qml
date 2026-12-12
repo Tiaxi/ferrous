@@ -42,14 +42,24 @@ Item {
     // now, before detached, as the waveform tells them (SpectrogramItem's
     // followedAgain).
     signal followedAgain(real fromStartSeconds, real fromEndSeconds)
-    // The lanes, each one's label ("" for none) and the one under the pointer.
-    readonly property int laneCount: Math.max(1, root.channelDescriptors.length)
+    // A restored track can stay stopped without ever sending columns.
+    // Use its metadata until analysis supplies the actual lane count. Keep
+    // the stereo placeholders while the channel count is unknown or the
+    // queue is empty. Later metadata may name lanes but must not rebuild
+    // the panes holding the analysis.
+    property int analysisChannelCount: 0
+    readonly property bool perChannel: root.uiBridge.spectrogramViewMode === 1
+    readonly property int laneCount: {
+        if (root.analysisChannelCount > 0) return root.analysisChannelCount
+        if (!root.perChannel) return 1
+        return !root.atRest && root.uiBridge.currentTrackChannels > 0
+            ? root.uiBridge.currentTrackChannels : 2
+    }
     readonly property var laneLabels: {
         const labels = []
-        for (let i = 0; i < root.channelDescriptors.length; ++i) {
-            labels.push(root.channelDescriptors[i].showLabel
-                ? ChannelLabels.label(root.channelDescriptors.length, i,
-                                      root.uiBridge.currentTrackChannelLabels || [])
+        for (let i = 0; i < root.laneCount; ++i) {
+            labels.push(root.perChannel
+                ? ChannelLabels.label(root.laneCount, i, root.uiBridge.currentTrackChannelLabels || [])
                 : "")
         }
         return labels
@@ -173,7 +183,6 @@ Item {
     readonly property int pointerCursorShape: !root.interactiveOverlaysVisible && root.interactiveOverlaysLevel <= 0
         ? Qt.BlankCursor
         : root.panning ? Qt.ClosedHandCursor : Qt.ArrowCursor
-    property var channelDescriptors: []
     // The crosshair's one x, which every lane draws its line at, the
     // pointer's own too, and what told it: the lane or the seams' area the
     // pointer is on. Only that one takes it back as the pointer leaves it:
@@ -305,29 +314,6 @@ Item {
         }
     }
 
-
-    function descriptorsForChannelCount(count) {
-        const isPerChannel = root.uiBridge.spectrogramViewMode === 1
-        const showLabels = isPerChannel && count > 0
-        let result = []
-        for (let i = 0; i < Math.max(count, 1); ++i) {
-            const lbl = ChannelLabels.label(count, i)
-            const muted = root.uiBridge.isChannelSilent(i)
-            result.push({
-                label: lbl,
-                showLabel: showLabels && lbl.length > 0,
-                muted: muted,
-                channelIndex: i
-            })
-        }
-        return result
-    }
-
-    // Before any track the pane is at rest, as an instrument waiting:
-    // its lanes are those of a stereo track, so that
-    // the first one's columns come in where it already is, each with its
-    // rest lines; per channel, two named lanes with the seam between them,
-    // and mixed, one. A track's own lanes replace them as its columns come.
     readonly property bool atRest: (root.uiBridge.currentTrackPath || "").length === 0
     // Whether the ground is at rest, the indigo of UiPalette's
     // visualizationFloor: while no track is loaded, and once one loads from
@@ -335,7 +321,7 @@ Item {
     // frame they do (columnsShown), which stays across track changes, so the two never
     // show together and the pane never dips through black as a track
     // loads. Only the loaded track's columns end it: while none is loaded
-    // the lanes keep none (followRest; BridgeClient drops a cleared
+    // the lanes keep none (onAtRestChanged; BridgeClient drops a cleared
     // track's late ones). The one state the pane, the viewer and the level
     // meter follow too (Main.qml's visualizationSurface).
     property bool groundAtRest: true
@@ -352,26 +338,13 @@ Item {
     readonly property color floorColor: root.uiPalette.visualizationFloor(0, !root.groundAtRest)
     readonly property color restLineColor: root.groundAtRest ? root.uiPalette.plotRestLine
                                                              : root.uiPalette.plotFloorLine
-    function placeholderDescriptors() {
-        return descriptorsForChannelCount(root.atRest && root.uiBridge.spectrogramViewMode === 1 ? 2 : 0)
-    }
-    function followRest() {
-        if (!root.atRest) {
-            return
-        }
-        // The track gone (Stop and Clear), its columns go with it: a reused
-        // lane keeps a ready canvas through reset(), and they would stay on
-        // the rest ground.
-        root.clearPrecomputedForTrackChange()
-        root.resetForCurrentMode(true)
-        const next = root.placeholderDescriptors()
-        if (!root.sameDescriptors(next)) {
-            root.channelDescriptors = next
+    onAtRestChanged: {
+        if (root.atRest) {
+            // Stop and Clear also drops columns from any lanes we reuse.
+            root.clearPrecomputedForTrackChange()
+            root.resetForCurrentMode(false)
         }
     }
-    // What the lanes at rest follow.
-    readonly property var restInputs: [root.atRest, root.uiBridge.spectrogramViewMode]
-    onRestInputsChanged: root.followRest()
 
     // Reports the pointer's activity at x, y in the scene.
     function notePointerActivity(x, y) {
@@ -380,63 +353,9 @@ Item {
         }
     }
 
-    function sameDescriptors(next) {
-        if (root.channelDescriptors.length !== next.length) {
-            return false
-        }
-        for (let i = 0; i < next.length; ++i) {
-            if (root.channelDescriptors[i].label !== next[i].label
-                    || root.channelDescriptors[i].showLabel !== next[i].showLabel
-                    || root.channelDescriptors[i].muted !== next[i].muted) {
-                return false
-            }
-        }
-        return true
-    }
-
-    function syncChannelDescriptors(channels) {
-        let next = []
-        if (channels && channels.length > 0) {
-            const showLabels = root.uiBridge.spectrogramViewMode === 1
-            for (let i = 0; i < channels.length; ++i) {
-                const labelText = (channels[i].label || "").trim()
-                const muted = root.uiBridge.isChannelSilent(i)
-                next.push({
-                    label: labelText,
-                    showLabel: showLabels && labelText.length > 0,
-                    muted: muted,
-                    channelIndex: i
-                })
-            }
-        }
-        if (next.length === 0) {
-            next = placeholderDescriptors()
-        }
-        if (sameDescriptors(next)) {
-            return
-        }
-        // When the count is unchanged, only allow model replacement if no
-        // pane has precomputed data — replacing the model destroys Repeater
-        // delegates and wipes their precomputed atlases.
-        if (next.length === root.channelDescriptors.length) {
-            let hasPrecomputed = false
-            for (let i = 0; i < spectrogramRepeater.count; ++i) {
-                const pane = spectrogramRepeater.itemAt(i)
-                if (pane && pane.spectrogramItem && pane.spectrogramItem.precomputedReady) {
-                    hasPrecomputed = true
-                    break
-                }
-            }
-            if (hasPrecomputed) {
-                return
-            }
-        }
-        root.channelDescriptors = next
-    }
-
-    function resetForCurrentMode(preserveDescriptors) {
-        if (!preserveDescriptors) {
-            syncChannelDescriptors([])
+    function resetForCurrentMode(preserveChannels) {
+        if (!preserveChannels) {
+            root.analysisChannelCount = 0
         }
         for (let i = 0; i < spectrogramRepeater.count; ++i) {
             const pane = spectrogramRepeater.itemAt(i)
@@ -467,13 +386,10 @@ Item {
     Connections {
         target: root.uiBridge
         function onPrecomputedSpectrogramChannelsReady(channelCount, bufferReset) {
-            // Sync pane count to match the chunk's channel count.
-            // On buffer_reset (track change), allow shrinking; otherwise
-            // only grow to avoid destroying precomputed data mid-track.
-            if (bufferReset && channelCount !== spectrogramRepeater.count) {
-                root.channelDescriptors = descriptorsForChannelCount(channelCount)
-            } else if (channelCount > spectrogramRepeater.count) {
-                root.channelDescriptors = descriptorsForChannelCount(channelCount)
+            // The first chunk replaces the placeholders, even if it has
+            // fewer lanes. Only a reset may shrink an existing session.
+            if (bufferReset || channelCount > root.analysisChannelCount) {
+                root.analysisChannelCount = channelCount
             }
         }
     }
@@ -494,7 +410,6 @@ Item {
     }
 
     Component.onCompleted: {
-        resetForCurrentMode()
         followGround()
     }
     // A fullscreen viewer closing right after a resize still reports it.
@@ -548,7 +463,7 @@ Item {
 
         Repeater {
             id: spectrogramRepeater
-            model: root.channelDescriptors
+            model: root.laneCount
 
             delegate: Item {
                 property alias spectrogramItem: spectrogramPaneItem
@@ -567,7 +482,7 @@ Item {
                     id: spectrogramPaneItem
                     objectName: "spectrogramPaneItem"
                     anchors.fill: parent
-                    channelMuted: modelData.muted || false
+                    channelMuted: root.uiBridge.isChannelSilent(index)
                     floorColor: root.floorColor
                     restLineColor: root.restLineColor
                     playheadVisible: root.playheadVisible

@@ -148,7 +148,7 @@ class BridgeClient : public QObject {
     Q_PROPERTY(bool waveformEndsEarly READ waveformEndsEarly NOTIFY analysisChanged)
     Q_PROPERTY(int sampleRateHz READ sampleRateHz NOTIFY analysisChanged)
     Q_PROPERTY(int fftSize READ fftSize NOTIFY snapshotChanged)
-    Q_PROPERTY(int spectrogramViewMode READ spectrogramViewMode NOTIFY snapshotChanged)
+    Q_PROPERTY(int spectrogramViewMode READ spectrogramViewMode NOTIFY spectrogramViewModeChanged)
     Q_PROPERTY(int spectrogramDisplayMode READ spectrogramDisplayMode NOTIFY spectrogramDisplayModeChanged)
     Q_PROPERTY(int viewerFullscreenMode READ viewerFullscreenMode NOTIFY snapshotChanged)
     Q_PROPERTY(bool preventDisplaySleepInFullscreen READ preventDisplaySleepInFullscreen NOTIFY snapshotChanged)
@@ -759,6 +759,9 @@ signals:
     // snapshot for one of the backend's, such as a change made outside the
     // app.
     void volumeChanged();
+    // The lanes need the saved channel mode before the restored track's
+    // metadata arrives, ahead of the coalesced snapshotChanged.
+    void spectrogramViewModeChanged();
     // The spectrogram's display mode changed: at once for a request of the
     // UI's, before the backend hears of it, and with the snapshot for one of
     // the backend's.
@@ -1086,6 +1089,7 @@ private:
     void scheduleTrackIdentityChanged();
     void scheduleTrackMetadataChanged();
     void scheduleSnapshotChanged();
+    void notifySpectrogramViewMode();
     void notifySpectrogramDisplayMode();
     void scheduleLibraryChanged();
     void scheduleLibraryScanChanged();
@@ -1249,7 +1253,9 @@ private:
     quint64 m_waveformTrackToken{0};
     int m_sampleRateHz{48000};
     int m_fftSize{8192};
-    int m_spectrogramViewMode{0};
+    // Unknown until the saved settings or a request from the UI arrives.
+    std::optional<int> m_spectrogramViewMode;
+    int m_notifiedSpectrogramViewMode{0};
     int m_spectrogramDisplayMode{0};
     // The display mode spectrogramDisplayModeChanged last announced.
     int m_notifiedSpectrogramDisplayMode{0};

@@ -444,7 +444,8 @@ private slots:
     void albumArtistFollowsMatchingMetadataAcrossTracks();
     void mprisPositionReadsThePlaybackClock();
     void mprisRateWritePausesOnlyForZero();
-    void spectrogramDisplayModeReachesTheViewsBeforeTheBackend();
+    void spectrogramModesReachTheViewsBeforeTheBackend_data();
+    void spectrogramModesReachTheViewsBeforeTheBackend();
     void mprisOpenUriOpensOnlyLocalFiles();
     void eventsAreLoggedAsInfoLinesAndCopiedWithoutPaths();
     void loggingDoesNotWaitForAStalledDisk();
@@ -5902,6 +5903,14 @@ void BridgeClientTest::whatPlaysIsToldWithThePlayingRow() {
     QSignalSpy identityTold(&client, &BridgeClient::trackIdentityChanged);
     QSignalSpy metadataTold(&client, &BridgeClient::trackMetadataChanged);
     QSignalSpy queueTold(&client, &BridgeClient::queueChanged);
+    // The saved channel view must reach the plot by the time the track's
+    // metadata does, or the first frame labels a stereo track "Mixed".
+    const auto *meta = client.metaObject();
+    QSignalSpy viewTold(&client, meta->property(meta->indexOfProperty("spectrogramViewMode")).notifySignal());
+    bool viewKnownAtMetadata = false;
+    connect(&client, &BridgeClient::trackMetadataChanged, &client, [&]() {
+        viewKnownAtMetadata = !viewTold.isEmpty() && client.spectrogramViewMode() == 1;
+    });
     // What a binding that the queue's signal re-evaluates finds the other
     // regions told.
     struct Seen {
@@ -5931,6 +5940,9 @@ void BridgeClientTest::whatPlaysIsToldWithThePlayingRow() {
     snapshot.metadata.present = true;
     snapshot.metadata.sourcePath = paths[0];
     snapshot.metadata.title = QStringLiteral("First");
+    snapshot.metadata.channels = 2;
+    snapshot.settings.present = true;
+    snapshot.settings.spectrogramViewMode = 1;
 
     client.resetPollChanges();
     client.processBinarySnapshot(snapshot);
@@ -5939,6 +5951,7 @@ void BridgeClientTest::whatPlaysIsToldWithThePlayingRow() {
     QCOMPARE(seen.playback, 1);
     QCOMPARE(seen.identity, 1);
     QCOMPARE(seen.metadata, 1);
+    QVERIFY(viewKnownAtMetadata);
     QCOMPARE(seen.state, QStringLiteral("Playing"));
     QCOMPARE(seen.path, paths[0]);
     QCOMPARE(seen.title, QStringLiteral("First"));
@@ -10155,15 +10168,21 @@ void BridgeClientTest::mprisOpenUriOpensOnlyLocalFiles() {
     QCOMPARE(sentCommands.count(), 1);
 }
 
-void BridgeClientTest::spectrogramDisplayModeReachesTheViewsBeforeTheBackend() {
+void BridgeClientTest::spectrogramModesReachTheViewsBeforeTheBackend_data() {
+    QTest::addColumn<QByteArray>("mode");
+    QTest::newRow("display") << QByteArray("spectrogramDisplayMode");
+    QTest::newRow("channels") << QByteArray("spectrogramViewMode");
+}
+
+void BridgeClientTest::spectrogramModesReachTheViewsBeforeTheBackend() {
     // The backend's worker answers a display-mode request with columns for
     // the new mode, which go to the views straight from the bridge: the
     // views have the mode before the request leaves (#586).
     BridgeClient client;
     isolateBridgeClient(client);
+    QFETCH(QByteArray, mode);
     const QMetaObject *meta = client.metaObject();
-    const QMetaProperty property =
-        meta->property(meta->indexOfProperty("spectrogramDisplayMode"));
+    const QMetaProperty property = meta->property(meta->indexOfProperty(mode.constData()));
     QVERIFY(property.hasNotifySignal());
     QSignalSpy announced(&client, property.notifySignal());
     QList<int> announcedAtSend;
@@ -10171,8 +10190,15 @@ void BridgeClientTest::spectrogramDisplayModeReachesTheViewsBeforeTheBackend() {
         announcedAtSend.push_back(static_cast<int>(announced.count()));
         return true;
     };
-    client.setSpectrogramDisplayMode(1);
-    client.setSpectrogramDisplayMode(0);
+    const auto setMode = [&](int value) {
+        if (mode == "spectrogramViewMode") {
+            client.setSpectrogramViewMode(value);
+        } else {
+            client.setSpectrogramDisplayMode(value);
+        }
+    };
+    setMode(1);
+    setMode(0);
     QCOMPARE(announcedAtSend, (QList<int>{1, 2}));
     QCOMPARE(property.read(&client).toInt(), 0);
 
@@ -10180,10 +10206,11 @@ void BridgeClientTest::spectrogramDisplayModeReachesTheViewsBeforeTheBackend() {
     // snapshot from before the request, which the next one corrects,
     // announces nothing.
     QSignalSpy snapshots(&client, &BridgeClient::snapshotChanged);
-    const auto applySnapshot = [&client](int displayMode) {
+    const auto applySnapshot = [&client](int value) {
         BinaryBridgeCodec::DecodedSnapshot snapshot;
         snapshot.settings.present = true;
-        snapshot.settings.spectrogramDisplayMode = displayMode;
+        snapshot.settings.spectrogramDisplayMode = value;
+        snapshot.settings.spectrogramViewMode = value;
         client.resetPollChanges();
         QVERIFY(client.processBinarySnapshot(snapshot));
         client.schedulePollChanges();
@@ -14056,8 +14083,7 @@ void BridgeClientTest::spectrogramColumnsOfAClearedTrackAreDropped() {
     feed(40, 0, 3, 1, true);
     QVERIFY(pane.m_precomputedReady);
 
-    // Stop and Clear: no track; the lanes drop their columns
-    // (SpectrogramSurface's followRest).
+    // Stop and Clear unloads the track and clears the lanes' columns.
     client.processBinarySnapshot(trackWithoutMetadata(QString(), 0, 0));
     QCOMPARE(client.m_currentTrackToken, quint64(0));
     pane.clearPrecomputed();

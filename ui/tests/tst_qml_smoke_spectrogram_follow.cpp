@@ -476,16 +476,6 @@ Window {
     auto *surface = qobject_cast<QQuickItem *>(
         root->findChild<QObject *>(QStringLiteral("followSpectrogramSurface")));
     QVERIFY(surface != nullptr);
-    QVariantList descriptors;
-    for (int i = 0; i < 2; ++i) {
-        descriptors.push_back(QVariantMap{
-            {QStringLiteral("label"), i == 0 ? QStringLiteral("L") : QStringLiteral("R")},
-            {QStringLiteral("showLabel"), true},
-            {QStringLiteral("muted"), false},
-            {QStringLiteral("channelIndex"), i},
-        });
-    }
-    surface->setProperty("channelDescriptors", descriptors);
     QList<SpectrogramItem *> lanes;
     QTRY_VERIFY([&]() {
         lanes.clear();
@@ -2978,10 +2968,10 @@ struct SurfaceInAWindow {
         QObject *bridge = window->findChild<QObject *>(QStringLiteral("surfaceBridge"));
         if (surface == nullptr || bridge == nullptr) return QStringLiteral("no surface");
         bridge->setProperty("spectrogramDisplayMode", displayMode);
-        QVariant descriptors;
-        QMetaObject::invokeMethod(surface, "descriptorsForChannelCount",
-            Q_RETURN_ARG(QVariant, descriptors), Q_ARG(QVariant, channels));
-        surface->setProperty("channelDescriptors", descriptors);
+        if (!QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady",
+                                       Q_ARG(int, channels), Q_ARG(bool, true))) {
+            return QStringLiteral("could not supply spectrogram channels");
+        }
         const bool made = QTest::qWaitFor([&]() {
             lanes.clear();
             collectQuickItems(surface, &lanes);
