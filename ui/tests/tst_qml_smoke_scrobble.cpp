@@ -22,7 +22,7 @@ private slots:
     void scrobbleIndicatorFillsTheBarWithoutAWaitingFrame();
     void scrobbleIndicatorClickAndMenuPauseScrobbling();
     void scrobbleIndicatorHidesWithoutLastFmOrWhenTurnedOff();
-    void lastFmPageShowsTheScrobbleProgressSettingWhileConnected();
+    void lastFmPageDistinguishesSavedAndConnectedAccounts();
     void lastFmPageHidesTheScrobbleQueueWithoutLastFm();
     void scrobbleIndicatorPausesScrobbling();
 };
@@ -649,7 +649,7 @@ void ScrobbleSmokeTest::scrobbleIndicatorHidesWithoutLastFmOrWhenTurnedOff() {
     QTRY_VERIFY(indicator->isVisible());
 }
 
-void ScrobbleSmokeTest::lastFmPageShowsTheScrobbleProgressSettingWhileConnected() {
+void ScrobbleSmokeTest::lastFmPageDistinguishesSavedAndConnectedAccounts() {
     QQmlApplicationEngine engine;
     QString errorText;
     QScopedPointer<QObject> root(createLastFmPageHarness(engine, &errorText));
@@ -657,15 +657,27 @@ void ScrobbleSmokeTest::lastFmPageShowsTheScrobbleProgressSettingWhileConnected(
     auto *window = qobject_cast<QQuickWindow *>(root.data());
     QVERIFY(window != nullptr && QTest::qWaitForWindowExposed(window));
     QObject *bridge = root->findChild<QObject *>(QStringLiteral("bridge"));
-    QQuickItem *checkBox = findQuickItemByObjectName(
-        window->contentItem(), QStringLiteral("lastFmShowScrobbleProgressCheckBox"));
-    QVERIFY(bridge != nullptr && checkBox != nullptr);
+    const auto item = [window](const QString &name) {
+        return findQuickItemByObjectName(window->contentItem(), name);
+    };
+    QQuickItem *checkBox = item(QStringLiteral("lastFmShowScrobbleProgressCheckBox"));
+    QQuickItem *account = item(QStringLiteral("lastFmAccountLabel"));
+    QQuickItem *status = item(QStringLiteral("lastFmStatusLabel"));
+    QQuickItem *connectButton = item(QStringLiteral("lastFmConnectButton"));
+    QQuickItem *reconnectButton = item(QStringLiteral("lastFmReconnectButton"));
+    QQuickItem *disconnectButton = item(QStringLiteral("lastFmDisconnectButton"));
+    QVERIFY(bridge && checkBox && account && status && connectButton && reconnectButton && disconnectButton);
 
-    // Only a connected account shows it.
+    // Cancelling the first sign-in has no saved account to disconnect.
     QVERIFY(!checkBox->isVisible());
+    bridge->setProperty("lastFmAuthState", 1);
+    QVERIFY(disconnectButton->isVisible());
+    QCOMPARE(disconnectButton->property("text").toString(), QStringLiteral("Cancel Connection"));
+
     bridge->setProperty("lastFmUsername", QStringLiteral("tester"));
     bridge->setProperty("lastFmAuthState", 2);
     QTRY_VERIFY(checkBox->isVisible());
+    QCOMPARE(account->property("text").toString(), QStringLiteral("Connected as tester."));
     QVERIFY(checkBox->property("checked").toBool());
     QCOMPARE(checkBox->property("text").toString(), QStringLiteral("Show the Last.fm status in the status bar"));
 
@@ -677,8 +689,23 @@ void ScrobbleSmokeTest::lastFmPageShowsTheScrobbleProgressSettingWhileConnected(
     bridge->setProperty("lastFmShowScrobbleProgress", true);
     QTRY_VERIFY(checkBox->property("checked").toBool());
 
-    bridge->setProperty("lastFmAuthState", 3);
-    QTRY_VERIFY(!checkBox->isVisible());
+    // Failures leave the account available to reconnect or remove.
+    const auto checkSavedAccount = [&](int authState, const QString &message, const QString &label) {
+        bridge->setProperty("lastFmAuthState", authState);
+        bridge->setProperty("lastFmStatusText", message);
+        QTRY_VERIFY(!checkBox->isVisible());
+        QVERIFY(account->isVisible() && status->isVisible());
+        QCOMPARE(status->property("text").toString(), message);
+        QVERIFY(!connectButton->isVisible());
+        QVERIFY(reconnectButton->isVisible() && disconnectButton->isVisible());
+        QCOMPARE(disconnectButton->property("text").toString(), QStringLiteral("Disconnect"));
+        QCOMPARE(account->property("text").toString(), label);
+    };
+    const QString disconnected = QStringLiteral("tester is not connected.");
+    checkSavedAccount(3, QStringLiteral("Session expired."), disconnected);
+    checkSavedAccount(0, QStringLiteral("Session key missing."), disconnected);
+    // A failed reconnect can leave the old session active.
+    checkSavedAccount(4, QStringLiteral("Could not save the session key."), QStringLiteral("tester"));
 }
 
 void ScrobbleSmokeTest::lastFmPageHidesTheScrobbleQueueWithoutLastFm() {

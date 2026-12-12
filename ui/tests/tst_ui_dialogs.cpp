@@ -4306,8 +4306,7 @@ void UiDialogsTest::checkLastFmPageShowsOnlyTheButtonsThatApply(QQuickWindow *wi
         return shown;
     };
     QTRY_COMPARE(shownButtons(), QStringList{QStringLiteral("lastFmConnectButton")});
-    // The account's line is a sentence in each state, as the status lines
-    // under it are.
+    // The account line is a sentence in each state shown here.
     QCOMPARE(visibleNamed(prefs, QStringLiteral("lastFmAccountLabel"))->property("text").toString(),
              QStringLiteral("Not connected."));
     QVERIFY(!visibleNamed(prefs, QStringLiteral("lastFmShowScrobbleProgressCheckBox")));
