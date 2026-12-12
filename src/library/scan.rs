@@ -886,11 +886,10 @@ impl ScanRun<'_> {
                     });
                 }
                 RootScanOutcome::log_notes(&outcome.notes);
-                if stopped.is_none() && scope.is_none() && outcome.problem.is_none() {
-                    self.note_root_scanned(root);
-                }
                 if stopped.is_none() {
-                    self.note_root_problem(root, scope.is_some(), outcome.problem);
+                    let partial = scope.is_some();
+                    let skipped = outcome.skipped_mogg;
+                    self.note_root_problem(root, partial, outcome.problem, skipped);
                 } else {
                     // An interrupted scan says nothing lasting about the root.
                     self.problems.extend(outcome.problem);
@@ -906,7 +905,7 @@ impl ScanRun<'_> {
                     self.library.reload(conn);
                 }
                 let problem = format!("failed to scan '{}': {err}", root.display());
-                self.note_root_problem(root, false, Some(problem));
+                self.note_root_problem(root, false, Some(problem), false);
             }
         }
         if stopped == Some(ScanDirective::StopAll) {
@@ -982,9 +981,27 @@ impl ScanRun<'_> {
     /// Record what a finished scan of `root` found, for the command and for
     /// the root. A scan of part of the root says nothing about the rest, so
     /// it does not clear the root's problem.
-    fn note_root_problem(&mut self, root: &Path, partial: bool, problem: Option<String>) {
-        if !partial || problem.is_some() {
-            self.library.status.set_root_problem(root, problem.clone());
+    fn note_root_problem(
+        &mut self,
+        root: &Path,
+        partial: bool,
+        problem: Option<String>,
+        skipped_mogg: bool,
+    ) {
+        if !partial && problem.is_none() {
+            self.note_root_scanned(root);
+        }
+        let status = &mut self.library.status;
+        // A scoped scan can add a warning but cannot clear or downgrade
+        // a failure elsewhere in the root. Only failures fail the command.
+        if !partial
+            || problem.is_some()
+            || (skipped_mogg && !status.root_problems.iter().any(|entry| entry.path == root))
+        {
+            let message = problem
+                .clone()
+                .or_else(|| skipped_mogg.then(|| crate::mogg::UNSUPPORTED.to_owned()));
+            status.set_root_problem(root, message);
         }
         self.problems.extend(problem);
     }
@@ -3494,8 +3511,9 @@ struct LibraryWalk {
     /// Supported audio files encountered that may hold audio (see
     /// [`MIN_AUDIO_FILE_BYTES`]), including unreadable and duplicate ones.
     found: usize,
-    /// The `AppleDouble` sidecars encountered, which are not tracks.
-    sidecars: HashSet<PathBuf>,
+    /// Sidecars and unsupported MOGG files, even if indexed before.
+    non_tracks: HashSet<PathBuf>,
+    skipped_mogg: bool,
     kept: HashSet<PathBuf>,
     /// The files found that have other names; see
     /// [`WorkerLibrary::hard_linked`].
@@ -3532,7 +3550,8 @@ impl LibraryWalk {
             claimed: HashSet::new(),
             linked: VecDeque::new(),
             found: 0,
-            sidecars: HashSet::new(),
+            non_tracks: HashSet::new(),
+            skipped_mogg: false,
             kept: HashSet::new(),
             hard_linked: HashSet::new(),
             read_errors: 0,
@@ -3681,7 +3700,7 @@ impl LibraryWalk {
         }
         let may_be_sidecar = match apple_double_check(path) {
             Some(true) => {
-                self.sidecars.insert(path.to_path_buf());
+                self.non_tracks.insert(path.to_path_buf());
                 return WalkStep::Continue;
             }
             Some(false) => false,
@@ -3691,6 +3710,18 @@ impl LibraryWalk {
             // indexed, as it is not known to be a sidecar.
             None => true,
         };
+        match crate::mogg::supported(path) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.skipped_mogg = true;
+                self.non_tracks.insert(path.to_path_buf());
+                return WalkStep::Continue;
+            }
+            Err(err) => {
+                self.record_unreadable(path.to_path_buf(), &err);
+                return WalkStep::Continue;
+            }
+        }
         let metadata = fs::metadata(path);
         // Nor does a file too short to hold audio, such as one an interrupted
         // copy left empty on such a mount point; it is still indexed too.
@@ -3839,6 +3870,8 @@ struct RootScanOutcome {
     removed: Vec<String>,
     /// A condition that kept the scan from verifying tracks, for the user.
     problem: Option<String>,
+    /// A format skip is shown on the root without failing the scan.
+    skipped_mogg: bool,
     /// What the scan worked around by itself, for the diagnostics log only:
     /// files whose tags or covers it could not read, which keep what was
     /// indexed before, and links it did not follow.
@@ -3868,6 +3901,7 @@ impl RootScanOutcome {
         Self {
             removed: Vec::new(),
             problem: None,
+            skipped_mogg: false,
             notes: Vec::new(),
             needs_full_scan: false,
             hard_linked: None,
@@ -4548,11 +4582,10 @@ fn scan_root_in(
         return Ok(RootScanOutcome::stopped());
     }
 
-    // Rows of sidecars, indexed before sidecars were skipped (#201), are
-    // never tracks, so they go even when the root looks offline.
-    let sidecar_rows: Vec<String> = existing
+    // Confirmed non-tracks go even when the root looks offline.
+    let non_track_rows: Vec<String> = existing
         .keys()
-        .filter(|p| walk.sidecars.contains(Path::new(p)))
+        .filter(|p| walk.non_tracks.contains(Path::new(p)))
         .cloned()
         .collect();
     // Rows reached through links into another root, indexed before that
@@ -4573,7 +4606,7 @@ fn scan_root_in(
     // does not see the whole root, so it looks at the folder, before the
     // write lock is taken.
     let looks_offline = walk.found == 0
-        && previous_index_count > sidecar_rows.len()
+        && previous_index_count > non_track_rows.len()
         && (scope.is_none() || root_looks_offline(&root));
     // The commands checked while the candidates were collected can remove
     // the other root with its rows, and other connections can write, so
@@ -4588,10 +4621,10 @@ fn scan_root_in(
         Some(tx) => still_duplicated(tx, linked_candidates)?,
         None => Vec::new(),
     };
-    let previous_track_count = previous_index_count - sidecar_rows.len() - linked_rows.len();
+    let previous_track_count = previous_index_count - non_track_rows.len() - linked_rows.len();
     let keep_all = looks_offline && previous_track_count > 0;
     let stale: Vec<String> = if keep_all {
-        sidecar_rows.into_iter().chain(linked_rows).collect()
+        non_track_rows.into_iter().chain(linked_rows).collect()
     } else {
         existing
             .keys()
@@ -4637,6 +4670,7 @@ fn scan_root_in(
     Ok(RootScanOutcome {
         removed,
         problem: walk_problem,
+        skipped_mogg: walk.skipped_mogg,
         notes,
         needs_full_scan: walk.needs_full_scan,
         hard_linked: scope.is_none().then_some(walk.hard_linked),
@@ -4717,7 +4751,7 @@ fn linked_duplicate_rows(
     for path in existing.keys() {
         let row_path = Path::new(path);
         // A row inside another root is not reached through a link into it.
-        if walk.sidecars.contains(row_path)
+        if walk.non_tracks.contains(row_path)
             || walk
                 .other_roots
                 .iter()
@@ -4759,9 +4793,13 @@ fn linked_duplicate_rows(
 /// is not an `AppleDouble` sidecar. Track discovery (library walks, imports,
 /// album membership) uses this.
 ///
-/// It reads files named `._*`, so call it only from worker threads; the
+/// It reads MOGG files and files named `._*`, so call it only from worker threads; the
 /// bridge and UI threads use [`is_supported_audio`].
 pub(crate) fn is_audio_track_file(path: &Path) -> bool {
+    is_track_candidate(path) && crate::mogg::supported(path).unwrap_or(false)
+}
+
+pub(crate) fn is_track_candidate(path: &Path) -> bool {
     is_supported_audio(path) && !is_apple_double_sidecar(path)
 }
 
@@ -4825,6 +4863,7 @@ pub(crate) fn is_supported_audio(path: &Path) -> bool {
             | "m4a"
             | "aac"
             | "ogg"
+            | "mogg"
             | "opus"
             | "wav"
             | "ac3"
@@ -5479,11 +5518,12 @@ mod tests {
         assert!(is_supported_audio(Path::new("a.ac3")));
         assert!(is_supported_audio(Path::new("a.dts")));
         for name in [
-            "a.aif", "a.AIFF", "a.aifc", "a.wv", "a.ape", "a.WMA", "a.mka", "a.m4b", "a.au",
+            "a.mogg", "a.MOGG", "a.aif", "a.AIFF", "a.aifc", "a.wv", "a.ape", "a.WMA", "a.mka",
+            "a.m4b", "a.au",
         ] {
             assert!(is_supported_audio(Path::new(name)), "{name}");
         }
-        for name in ["a.wvc", "a.mogg", "a.mkv", "a.mp4", "a.cue", "a.txt"] {
+        for name in ["a.wvc", "a.mkv", "a.mp4", "a.cue", "a.txt"] {
             assert!(!is_supported_audio(Path::new(name)), "{name}");
         }
         assert!(!is_supported_audio(Path::new("a")));
@@ -5674,6 +5714,34 @@ mod tests {
         assert_eq!(last.processed, 3);
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn mogg_scan_indexes_vorbis_and_reports_unsupported_recordings() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let root = test_dir("mogg-scan");
+        fs::create_dir_all(&root).unwrap();
+        let valid = root.join("track.mogg");
+        write_stub(
+            &valid,
+            include_bytes!("../analysis/fixtures/channels-8.mogg"),
+        );
+        write_stub(&root.join("wrapped.mogg"), &[0x55; 128]);
+        let result = scan_root(&conn, &root, &mut |_| {}, &mut |_, _| {}).unwrap();
+        assert!(result.problem.is_none());
+        assert!(result.skipped_mogg);
+        let mut snapshot = LibrarySnapshot::default();
+        load_snapshot(&conn, &mut snapshot);
+        assert_eq!(snapshot.tracks.len(), 1);
+        assert_eq!(snapshot.tracks[0].path, valid);
+        assert!(snapshot.tracks[0].duration_secs.unwrap() > 1.0);
+        // Replacing the last track with an unsupported variant must not
+        // leave its old, playable row behind as if the root went offline.
+        write_stub(&valid, &[0x55; 128]);
+        let result = scan_root(&conn, &root, &mut |_| {}, &mut |_, _| {}).unwrap();
+        assert_eq!(result.removed.len(), 1);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

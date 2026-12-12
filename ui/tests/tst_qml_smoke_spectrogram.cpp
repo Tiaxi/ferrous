@@ -716,6 +716,17 @@ Item {
     QTRY_COMPARE(greyShown(), (QList<bool>{true, false, true}));
     bridge->setProperty("soloedChannels", QVariantList{});
     QTRY_COMPARE(greyShown(), (QList<bool>{false, false, false}));
+
+    // The tenth lane can be soloed even on a stereo output.
+    QVERIFY(QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady",
+                                      Q_ARG(int, 10), Q_ARG(bool, true)));
+    QVariantList solos(10, false);
+    solos[9] = true;
+    bridge->setProperty("soloedChannels", solos);
+    QTRY_COMPARE(soloShown().size(), 10);
+    QTRY_VERIFY(soloShown().last());
+    QTRY_COMPARE(greyShown().count(true), 9);
+    QVERIFY(!greyShown().last());
 }
 
 void SpectrogramSmokeTest::spectrogramForceFpsOverlayDoesNotOverrideQmlBinding() {

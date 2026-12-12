@@ -44,7 +44,17 @@ pub(crate) fn catch<T>(what: &str, body: impl FnOnce() -> T) -> Result<T, String
 
 /// Read the tags of `path`, reporting a panic in the tag reader as an error.
 pub(crate) fn read_tags(path: &Path) -> lofty::error::Result<TaggedFile> {
-    guard_tag_read(path, || lofty::read_from_path(path))
+    guard_tag_read(path, || open_tags(path))
+}
+
+/// Lofty selects its reader by suffix and does not know the MOGG suffix.
+pub(crate) fn open_tags(path: &Path) -> lofty::error::Result<TaggedFile> {
+    let probe = lofty::probe::Probe::open(path)?;
+    if crate::mogg::is_mogg(path) {
+        probe.set_file_type(lofty::file::FileType::Vorbis).read()
+    } else {
+        probe.read()
+    }
 }
 
 /// Run a lofty read of `path`, reporting a panic in it as an error.

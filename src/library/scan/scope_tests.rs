@@ -287,6 +287,13 @@ fn a_root_keeps_its_scan_problem_until_a_scan_of_the_whole_root_finds_none() {
     scan_paths(&conn, &mut library, &tx, &root, &[root.join("a")]);
     assert_eq!(library.status.root_problems, problems);
 
+    // A format skip in a subfolder cannot replace the root's failure.
+    let wrapped = root.join("a/wrapped.mogg");
+    write(&wrapped);
+    scan_paths(&conn, &mut library, &tx, &root, &[root.join("a")]);
+    assert_eq!(library.status.root_problems, problems);
+    fs::remove_file(&wrapped).expect("remove wrapped file");
+
     // A scan of the whole root that finds nothing wrong clears it.
     handle_command(
         &conn,
@@ -296,6 +303,15 @@ fn a_root_keeps_its_scan_problem_until_a_scan_of_the_whole_root_finds_none() {
         &mut Control::detached(),
     );
     assert!(library.status.root_problems.is_empty());
+
+    // Without a failure, the same scoped skip shows a warning.
+    write(&wrapped);
+    scan_paths(&conn, &mut library, &tx, &root, &[root.join("a")]);
+    assert_eq!(library.status.last_error, None);
+    assert_eq!(
+        library.status.root_problems[0].problem,
+        crate::mogg::UNSUPPORTED
+    );
 
     // The problem of a removed root goes with it.
     fs::remove_dir_all(root.join("a")).expect("remove");

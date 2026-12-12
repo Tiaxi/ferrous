@@ -48,8 +48,9 @@ BuildRequires:  pkgconfig(dbus-1)
 BuildRequires:  pkgconfig(gio-2.0)
 BuildRequires:  pkgconfig(gstreamer-1.0)
 BuildRequires:  pkgconfig(gstreamer-app-1.0)
-BuildRequires:  pkgconfig(gstreamer-audio-1.0)
+BuildRequires:  pkgconfig(gstreamer-audio-1.0) >= 1.26
 BuildRequires:  pkgconfig(gstreamer-pbutils-1.0) >= 1.20
+BuildRequires:  gstreamer1-plugins-base >= 1.26
 # The UI tests that play through the GStreamer backend, as CI's do: the bad
 # plugins' fakeaudiosink, which keeps to the clock; the good plugins' FLAC
 # and WAV elements; and the libav plugin's AC-3 decoder (avdec_ac3), which
@@ -81,7 +82,7 @@ Requires:       kf6-qqc2-desktop-style
 # captures keys with; the main window does not load without it.
 Requires:       kf6-kdeclarative
 Requires:       gstreamer1
-Requires:       gstreamer1-plugins-base
+Requires:       gstreamer1-plugins-base >= 1.26
 Requires:       gstreamer1-plugins-good
 Requires:       gstreamer1-plugins-bad-free
 # ASF demuxer for WMA.

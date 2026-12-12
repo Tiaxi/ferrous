@@ -11048,6 +11048,10 @@ void BridgeClientTest::playbackErrorPacketReachesBridgeError() {
     QCOMPARE(errors.count(), 2);
     QCOMPARE(errors.at(1).at(2).toInt(), int(BinaryBridgeCodec::ErrorSeverityError));
     QCOMPARE(errors.at(1).at(5).toBool(), false);
+    decoded.errorMessage = QStringLiteral("Import skipped all entries. [unsupported-mogg]");
+    client.processBinarySnapshot(decoded);
+    QCOMPARE(errors.count(), 3);
+    QVERIFY(errors.last().at(0).toString().contains(QStringLiteral("unencrypted Ogg Vorbis")));
     // A flag past 1 is refused.
     QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(packetWith(1, 0, 2), &decoded, &error));
 
@@ -13072,6 +13076,22 @@ void BridgeClientTest::unwatchedLibraryRootsAreShownAndReportedOnce() {
     snapshot.library.rootEntries[1].unwatchedReason = QStringLiteral("the folder is not available");
     QVERIFY(client.processBinarySnapshot(snapshot));
     QCOMPARE(errors.count(), 2);
+
+    // A skip belongs to its folder. Refreshing the folder shows it in
+    // Preferences without raising an error on every scan.
+    snapshot.library.rootEntries[0].scanProblem = QStringLiteral("[unsupported-mogg]");
+    QVERIFY(client.processBinarySnapshot(snapshot));
+    const auto warning = client.libraryRootEntries()[0].toMap().value(QStringLiteral("scanProblem")).toString();
+    QVERIFY(warning.contains(QStringLiteral("unencrypted Ogg Vorbis")));
+    QCOMPARE(errors.count(), 3);
+    QCOMPARE(errors.last()[0].toString(), warning);
+    QCOMPARE(errors.last()[2].toInt(), int(BinaryBridgeCodec::ErrorSeverityWarning));
+    QCOMPARE(errors.last()[3].toString(), watched.path);
+    snapshot.library.scanInProgress = true;
+    client.processBinarySnapshot(snapshot);
+    snapshot.library.scanInProgress = false;
+    client.processBinarySnapshot(snapshot);
+    QCOMPARE(errors.count(), 3);
 
     // The setting is sent, and shown before the backend answers.
     snapshot.settings.libraryWatchEnabled = true;

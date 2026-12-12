@@ -265,10 +265,16 @@ Ferrous plays MP3, FLAC, M4A/AAC, Ogg Vorbis, Opus, WAV, Monkey’s Audio
 
 | Format | What to expect |
 | --- | --- |
+| MOGG (`.mogg`) | Standalone, unencrypted Ogg Vorbis only. Ferrous skips wrapped or encrypted files. |
 | M4B | An audiobook plays as a single track. |
 | AIFF and AIFF-C (`.aif`, `.aiff`, `.aifc`) | Compressed AIFF-C needs a decoder for the codec inside the file. |
 | WavPack (`.wv`) | Ferrous plays the standalone stream without applying a separate `.wvc` correction file. |
 | WMA, Matroska audio (`.mka`) and Sun/NeXT audio (`.au`) | Read-only in Ferrous. Playback and visualization depend on the codec inside the file. |
+
+For multichannel MOGG recordings, choose **Per channel** to inspect, mute or
+solo each channel before mixing. Eight-channel Vorbis uses the 7.1 speaker
+layout. With more than eight channels (up to 64), Ferrous numbers the lanes
+in decoded order and mixes every channel equally into both stereo speakers.
 
 The [Flatpak](INSTALL.md#flatpak) includes its own codecs. The Fedora RPM
 recommends `gstreamer1-plugin-libav` for Monkey’s Audio, WMA, AC-3 and DTS.

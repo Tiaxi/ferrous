@@ -13,7 +13,7 @@ use walkdir::WalkDir;
 use crate::analysis::{AnalysisCommand, AnalysisEngine};
 use crate::lastfm::{self, Command as LastFmCommand, Handle as LastFmHandle};
 use crate::library::{
-    is_audio_track_file, is_supported_audio, track_file_fingerprint, IndexedTrack, LibraryCommand,
+    is_supported_audio, is_track_candidate, track_file_fingerprint, IndexedTrack, LibraryCommand,
     LibraryService, LibraryTrack, TrackFileFingerprint,
 };
 use crate::metadata::MetadataService;
@@ -1039,6 +1039,7 @@ pub(super) struct ImportExpandOutcome {
     pub(super) tracks: Vec<PathBuf>,
     missing_count: usize,
     unsupported_count: usize,
+    unsupported_mogg: bool,
     unreadable_count: usize,
     non_local_url_count: usize,
     invalid_playlist_count: usize,
@@ -1070,6 +1071,18 @@ impl ImportExpandOutcome {
             + self.unreadable_count
             + self.non_local_url_count
             + self.invalid_playlist_count
+    }
+
+    fn accepts_variant(&mut self, path: &Path) -> bool {
+        match crate::mogg::supported(path) {
+            Ok(true) => return true,
+            Ok(false) => {
+                self.unsupported_mogg = true;
+                self.push_unsupported();
+            }
+            Err(_) => self.push_unreadable(),
+        }
+        false
     }
 
     fn push_missing(&mut self) {
@@ -1236,7 +1249,7 @@ fn append_folder_tracks(
             continue;
         }
         let path = entry.path();
-        if is_playlist_file(path) || !is_audio_track_file(path) {
+        if is_playlist_file(path) || !is_track_candidate(path) || !outcome.accepts_variant(path) {
             continue;
         }
         let track = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -1311,8 +1324,10 @@ fn append_import_path(
         return;
     }
 
-    if path.is_file() && is_audio_track_file(path) {
-        outcome.tracks.push(path.to_path_buf());
+    if path.is_file() && is_track_candidate(path) {
+        if outcome.accepts_variant(path) {
+            outcome.tracks.push(path.to_path_buf());
+        }
         return;
     }
 
@@ -1372,11 +1387,18 @@ pub(super) fn format_import_warning(action: &str, outcome: &ImportExpandOutcome)
         ));
     }
     let joined = parts.join(", ");
+    let reason = if outcome.unsupported_mogg {
+        format!(". {}", crate::mogg::UNSUPPORTED)
+    } else {
+        String::new()
+    };
     if outcome.tracks.is_empty() {
-        Some(format!("Import {action} skipped all entries ({joined})"))
+        Some(format!(
+            "Import {action} skipped all entries ({joined}){reason}"
+        ))
     } else {
         Some(format!(
-            "Import {} queued {} track(s); skipped {} item(s) ({joined})",
+            "Import {} queued {} track(s); skipped {} item(s) ({joined}){reason}",
             action,
             outcome.tracks.len(),
             skipped,
@@ -2024,6 +2046,42 @@ mod tests {
         assert_eq!(listed.tracks, [live, track]);
         assert_eq!(listed.unsupported_count, 2);
         fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn mogg_imports_accept_only_standalone_vorbis_and_explain_skips() {
+        let root = test_dir("mogg-import");
+        fs::create_dir_all(&root).unwrap();
+        let valid = root.join("valid.MOGG");
+        let wrapped = root.join("wrapped.mogg");
+        let playlist = root.join("list.m3u8");
+        let tone = include_bytes!("../analysis/fixtures/channels-10.mogg");
+        write_stub(&valid, tone);
+        write_stub(&wrapped, &[b"wrapper".as_slice(), tone].concat());
+        write_stub(
+            &root.join("other.mogg"),
+            include_bytes!("../analysis/fixtures/tag-tone.opus"),
+        );
+        write_stub(&root.join("short.mogg"), b"OggS");
+        fs::write(&playlist, b"valid.MOGG\nwrapped.mogg\n").unwrap();
+        for (paths, skipped) in [
+            (vec![root.clone()], 3),
+            (vec![playlist], 1),
+            (vec![valid.clone(), wrapped.clone()], 1),
+        ] {
+            let result = expand_import_paths(paths);
+            assert_eq!(result.tracks, std::slice::from_ref(&valid));
+            assert_eq!(result.skipped_count(), skipped);
+            assert!(format_import_warning("append", &result)
+                .unwrap()
+                .contains(crate::mogg::UNSUPPORTED));
+        }
+        let result = expand_import_paths(vec![wrapped]);
+        assert!(result.tracks.is_empty());
+        assert!(format_import_warning("replace", &result)
+            .unwrap()
+            .contains(crate::mogg::UNSUPPORTED));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

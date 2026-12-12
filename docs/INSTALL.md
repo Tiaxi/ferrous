@@ -99,8 +99,8 @@ Use `./scripts/run-ui.sh --no-run` to build without launching.
 - KDE Frameworks 6 Kirigami development files and QML modules, plus KI18n 6.8 or newer.
 - The KDE desktop controls style (`kf6-qqc2-desktop-style`) and KDeclarative’s
   `org.kde.kquickcontrols` module (`kf6-kdeclarative`). Ferrous needs both to start.
-- GLib/GIO, libdbus and GStreamer 1.20 or newer development libraries, including app, audio and pbutils.
-- GStreamer plugins for the [formats](#formats) you play.
+- GLib/GIO, libdbus and GStreamer 1.26 or newer development libraries, including app, audio and pbutils.
+- GStreamer base plugins 1.26 or newer for channel mixing and the plugins for the [formats](#formats) you play.
 
 ### Tests and translations
 

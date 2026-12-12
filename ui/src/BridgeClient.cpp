@@ -595,6 +595,17 @@ QString playbackStateText(int state, const QString &fallback) {
     }
 }
 
+// Import and scan summaries can both carry this reason (src/mogg.rs).
+constexpr QLatin1StringView unsupportedMogg("[unsupported-mogg]");
+
+QString translatedFileProblem(QString message) {
+    if (message.endsWith(unsupportedMogg)) {
+        message.chop(unsupportedMogg.size());
+        message += i18nc("@info", "Ferrous can only play standalone, unencrypted Ogg Vorbis recordings in MOGG files.");
+    }
+    return message;
+}
+
 QString knownChannelLayout(const QStringList &labels) {
     if (labels.size() == 1 && (labels[0] == QStringLiteral("M")
         || labels[0] == QStringLiteral("L") || labels[0] == QStringLiteral("C"))) {
@@ -670,7 +681,7 @@ QString formatLabelFromPath(const QString &path) {
         || ext == QStringLiteral("afc")) {
         return QStringLiteral("AIFF");
     }
-    if (ext == QStringLiteral("ogg")) {
+    if (ext == QStringLiteral("ogg") || ext == QStringLiteral("mogg")) {
         return QStringLiteral("Vorbis");
     }
     if (ext == QStringLiteral("wv")) {
@@ -6358,7 +6369,7 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
 
     if (!snapshot.errorMessage.trimmed().isEmpty()) {
         reportError(static_cast<BinaryBridgeCodec::ErrorCategory>(snapshot.errorCategory),
-                    snapshot.errorMessage, snapshot.errorSubject,
+                    translatedFileProblem(snapshot.errorMessage), snapshot.errorSubject,
                     static_cast<BinaryBridgeCodec::ErrorSeverity>(snapshot.errorSeverity),
                     snapshot.errorDetail, snapshot.errorFailedToPlay);
         return false;
@@ -7436,14 +7447,21 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
                 trimmedName.isEmpty() ? root.path : trimmedName);
             entry.insert(QStringLiteral("searchLabel"), rootSearchLabel(root.path, trimmedName));
             entry.insert(QStringLiteral("unwatchedReason"), root.unwatchedReason);
-            entry.insert(QStringLiteral("scanProblem"), root.scanProblem);
+            const QString scanProblem = translatedFileProblem(root.scanProblem);
+            entry.insert(QStringLiteral("scanProblem"), scanProblem);
             entry.insert(QStringLiteral("trackCount"), root.trackCount);
             rootEntries.push_back(entry);
             // Told once per root and reason; the preferences show it while it
             // lasts. An expected one, a network or FUSE file system, is only logged.
-            const QString reported = root.path + QLatin1Char('\n') + root.unwatchedReason;
-            if (!root.unwatchedReason.isEmpty() && !m_reportedUnwatchedRoots.contains(reported)) {
-                m_reportedUnwatchedRoots.insert(reported);
+            const QString prefix = root.path + QLatin1Char('\n');
+            if (root.scanProblem == unsupportedMogg && !m_reportedRootWarnings.contains(prefix + root.scanProblem)) {
+                m_reportedRootWarnings.insert(prefix + root.scanProblem);
+                reportError(BinaryBridgeCodec::ErrorCategoryLibrary, scanProblem,
+                            root.path, BinaryBridgeCodec::ErrorSeverityWarning);
+            }
+            const QString reported = prefix + root.unwatchedReason;
+            if (!root.unwatchedReason.isEmpty() && !m_reportedRootWarnings.contains(reported)) {
+                m_reportedRootWarnings.insert(reported);
                 if (root.unwatchedExpected) {
                     logDiagnostic(QStringLiteral("library"),
                                   QStringLiteral("not watching %1: %2")

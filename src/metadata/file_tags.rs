@@ -29,7 +29,7 @@ impl FileTags {
         if super::uses_discoverer(path) {
             return discover(path).map_err(Into::into);
         }
-        lofty::read_from_path(path).map(Self::Native)
+        crate::panic_guard::open_tags(path).map(Self::Native)
     }
 
     pub(crate) fn properties(&self) -> &FileProperties {

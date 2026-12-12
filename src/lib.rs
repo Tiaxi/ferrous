@@ -21,6 +21,7 @@ pub mod fuzzy_match;
 pub mod lastfm;
 pub mod library;
 pub mod metadata;
+mod mogg;
 mod no_replace;
 mod panic_guard;
 mod paths;

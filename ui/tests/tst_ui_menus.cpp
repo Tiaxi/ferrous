@@ -3037,7 +3037,7 @@ void UiMenusTest::checkStandardKeysTriggerTheirActionsByEveryBinding(QQuickWindo
     QVERIFY(filters.size() >= 2);
     for (const QString &filter : filters.mid(0, 2)) {
         const auto patterns = filter.section(QLatin1Char('('), -1).chopped(1).split(QLatin1Char(' '));
-        for (const char *name : {"a.aif", "a.aiff", "a.aifc", "a.wv", "a.ape", "a.wma", "a.mka", "a.m4b", "a.au"}) {
+        for (const char *name : {"a.aif", "a.aiff", "a.aifc", "a.wv", "a.ape", "a.wma", "a.mka", "a.m4b", "a.au", "a.mogg"}) {
             QVERIFY2(QDir::match(patterns, QString::fromLatin1(name)), name);
         }
         QVERIFY(!QDir::match(patterns, QStringLiteral("a.wvc")));

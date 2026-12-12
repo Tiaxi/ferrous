@@ -28,6 +28,13 @@ mod waveform_pyramid;
 mod waveform_service;
 mod waveform_window;
 
+/// Symphonia can mistake raw surround for another format and has no Vorbis
+/// channel map beyond 7.1. Use playback's decoder order for all MOGG views.
+#[cfg(feature = "gst")]
+fn prefer_gstreamer(path: &Path) -> bool {
+    is_raw_surround_file(path) || crate::mogg::is_mogg(path)
+}
+
 pub(crate) use waveform_service::{release_reader, release_unread, retain_reader, WaveformReader};
 pub(crate) use waveform_window::{decode_waveform_window_cancellable, WaveformWindow};
 
@@ -2981,7 +2988,7 @@ where
 {
     source.set(None);
     #[cfg(feature = "gst")]
-    if is_raw_surround_file(path) {
+    if prefer_gstreamer(path) {
         return decode_waveform_peaks_stream_gst(
             path,
             max_points,
