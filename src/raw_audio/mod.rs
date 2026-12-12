@@ -32,8 +32,7 @@ pub(crate) use apev2::read_appended_apev2_text_items_at;
 #[cfg(test)]
 pub(crate) use apev2::{build_test_apev2_tag, write_test_apev2_file};
 pub(crate) use apev2::{
-    edit_appended_apev2_text_items, format_ape_number_pair, read_appended_apev2_text_metadata,
-    ApeTextField,
+    edit_appended_apev2_text_items, read_appended_apev2_text_metadata, ApeTextField, ApeValue,
 };
 #[cfg(feature = "gst")]
 pub(crate) use byte_filter::{
