@@ -34,6 +34,8 @@ files that Symphonia cannot open or from which it decodes no audio.
   Vorbis pre-skip. Symphonia 0.5 lacks equivalent trimming for AAC.
 - **Seek.** Decode the preroll the codec needs, then trim by packet timestamps
   to the requested frame. Overlapping packets contribute only new frames.
+- **Matroska.** Map each buffer timestamp to stream time through its GStreamer
+  segment.
 - **Gaps.** The spectrogram and overview fill gaps with silence in bounded
   batches. Waveform detail preserves the difference between missing samples
   and recorded silence.

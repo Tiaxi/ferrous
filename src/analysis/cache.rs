@@ -27,7 +27,8 @@ pub(super) const PERSISTENT_WAVEFORM_CACHE_PRUNE_INTERVAL: usize = 24;
 // file that starts with the marker of its format, where earlier versions
 // read a WavPack file as the WAV header it keeps, and could read any file
 // as the format of a marker its data held; see `is_current_format`.
-const WAVEFORM_CACHE_FORMAT_VERSION: i64 = 7;
+// Version 8 maps Matroska timestamps to stream time.
+const WAVEFORM_CACHE_FORMAT_VERSION: i64 = 8;
 
 /// The extensions of the formats Symphonia has a reader for in this build;
 /// see `Cargo.toml`.
@@ -39,8 +40,8 @@ const SYMPHONIA_EXTENSIONS: [&str; 23] = [
 /// Whether a waveform of `path` saved in format `version` is that of the
 /// current one. Each version since 3 changed only the waveforms of some
 /// files, and keeps those of the others, as far as the extension tells:
-/// version 7 those of files that may have been read as another format,
-/// version 6 those of FLAC files, and versions 4 and 5 those that
+/// version 8 changes Matroska files, version 7 files that may have been
+/// read as another format, version 6 FLAC files, and versions 4 and 5 files that
 /// `GStreamer` decodes. Those are raw AC3 and DTS files, and Opus, which
 /// Symphonia cannot read; the resampled overview of another file that only
 /// `GStreamer` reads, such as Opus in an `.ogg` file, is kept.
@@ -52,6 +53,7 @@ const SYMPHONIA_EXTENSIONS: [&str; 23] = [
 fn is_current_format(version: i64, path: &Path) -> bool {
     match version {
         WAVEFORM_CACHE_FORMAT_VERSION => true,
+        7 => !super::is_matroska(path),
         6 => !may_have_been_misread(path),
         5 => !is_flac(path) && !may_have_been_misread(path),
         3 | 4 => !is_flac(path) && !gstreamer_decodes(path) && !may_have_been_misread(path),
@@ -488,25 +490,25 @@ mod tests {
             modified_nanos: 0,
             file_id: None,
         };
-        // Whether the waveform of each file is kept from versions 3, 4, 5
-        // and 6.
+        // Whether the waveform of each file is kept from versions 3 through 7.
         for (name, kept) in [
-            ("a.flac", [false, false, false, true]),
-            ("A.FLAC", [false, false, false, true]),
-            ("b.mp3", [true, true, true, true]),
-            ("b.wav", [true, true, true, true]),
-            ("b.M4A", [true, true, true, true]),
-            ("c.dts", [false, false, true, true]),
-            ("d.DTS", [false, false, true, true]),
-            ("e.ac3", [false, false, true, true]),
-            ("f.Opus", [false, false, true, true]),
+            ("a.flac", [false, false, false, true, true]),
+            ("A.FLAC", [false, false, false, true, true]),
+            ("b.mp3", [true, true, true, true, true]),
+            ("b.wav", [true, true, true, true, true]),
+            ("b.M4A", [true, true, true, true, true]),
+            ("c.dts", [false, false, true, true, true]),
+            ("d.DTS", [false, false, true, true, true]),
+            ("e.ac3", [false, false, true, true, true]),
+            ("f.Opus", [false, false, true, true, true]),
             // Symphonia may have taken these for another format.
-            ("g.wv", [false, false, false, false]),
-            ("h.APE", [false, false, false, false]),
-            ("i.wma", [false, false, false, false]),
-            ("no-extension", [false, false, false, false]),
+            ("g.wv", [false, false, false, false, true]),
+            ("h.APE", [false, false, false, false, true]),
+            ("i.wma", [false, false, false, false, true]),
+            ("no-extension", [false, false, false, false, true]),
+            ("j.MKA", [false; 5]),
         ] {
-            for (version, kept) in [3, 4, 5, 6].into_iter().zip(kept) {
+            for (version, kept) in [3, 4, 5, 6, 7].into_iter().zip(kept) {
                 let path = Path::new(name);
                 persist_waveform_to_db(&conn, path, stamp, &[0.5], 1.0).expect("save");
                 assert!(
