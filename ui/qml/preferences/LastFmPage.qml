@@ -162,6 +162,9 @@ Preferences.PreferencesPage {
                 return I18n.i18nc("@info", "Allow Ferrous in the browser, then complete the connection.")
             if (!root.hasAccount)
                 return I18n.i18nc("@info", "Not connected.")
+            // A failed reconnect can leave the previous session active.
+            if (root.authState === 4)
+                return root.uiBridge.lastFmUsername
             return root.connected
                 ? I18n.i18nc("@info %1 is the Last.fm account's name", "Connected as %1.", root.uiBridge.lastFmUsername)
                 : I18n.i18nc("@info %1 is the Last.fm account's name", "%1 is not connected.", root.uiBridge.lastFmUsername)
