@@ -833,13 +833,28 @@ Item {
                 : I18n.i18nc("@label", "Level")
             Accessible.description: meterLane.levelsText
 
-            ToolTip.visible: meterLanes.hoveredLane === meterLane.index
-            ToolTip.delay: Kirigami.Units.toolTipDelay
-            ToolTip.text: meterLane.channel.length > 0
+            readonly property string toolTipText: meterLane.channel.length > 0
                 ? I18n.i18nc("@info:tooltip %1 is a channel, %2 its levels", "%1: %2",
                              meterLane.channel, meterLane.levelsText)
                 : meterLane.levelsText
         }
+    }
+
+    // Updating an attached tooltip's text can restart the shared popup.
+    // Keep one popup beside the column and update only its label as the
+    // levels change. Its changing width never puts it under the pointer.
+    Components.PlainToolTip {
+        id: meterTip
+        objectName: "levelMeterToolTip"
+        readonly property Item lane: meterLanes.hoveredLane >= 0
+            ? meterLanes.itemAt(meterLanes.hoveredLane) : null
+        parent: levelMeter
+        x: -implicitWidth - Kirigami.Units.smallSpacing
+        y: lane ? lane.y + (lane.height - implicitHeight) / 2 : 0
+        delay: Kirigami.Units.toolTipDelay
+        timeout: -1
+        visible: levelMeter.visible && lane !== null
+        message: lane ? lane.toolTipText : ""
     }
 
     // "−12.3 dB", or "−∞ dB" below the meter's floor.

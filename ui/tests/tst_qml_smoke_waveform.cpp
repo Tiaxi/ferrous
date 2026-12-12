@@ -4384,11 +4384,9 @@ void WaveformSmokeTest::pointerOverTheMeterBringsTheViewerControlsBack() {
                     // pointer on the column, as before.
                     QVERIFY2(soon([&]() { return meter->readoutWanted() == (lane != nullptr); }),
                              qPrintable(where));
-                    for (QQuickItem *each : std::as_const(lanes)) {
-                        QVERIFY2(soon([&]() {
-                            return evaluateOn(each, QStringLiteral("ToolTip.visible")).toBool() == (each == lane);
-                        }), qPrintable(where));
-                    }
+                    QObject *tip = meter->parentItem()->findChild<QObject *>(QStringLiteral("levelMeterToolTip"));
+                    QVERIFY(tip != nullptr);
+                    QTRY_COMPARE(tip->property("lane").value<QQuickItem *>(), lane);
                 }
             }
         }

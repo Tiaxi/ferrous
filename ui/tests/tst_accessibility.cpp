@@ -4809,8 +4809,21 @@ void AccessibilityTest::checkLevelMeterReservesItsColumnAndReadsOut(QQuickWindow
     QCOMPARE(value->valueInterface()->maximumValue().toDouble(), 0.0);
     // Clipping is said, not only drawn.
     QVERIFY(accessibleText(lanes[1], QAccessible::Description).contains(QStringLiteral("clipping")));
-    QCOMPARE(evaluateOn(lanes[1], QStringLiteral("ToolTip.text")).toString(),
-             QStringLiteral("R: Level 0.0 dB, peak 0.0 dB, clipping"));
+    QObject *tip = layer->findChild<QObject *>(QStringLiteral("levelMeterToolTip"));
+    QVERIFY(tip != nullptr);
+    tip->setProperty("delay", 0);
+    QTest::mouseMove(window, centerOf(lanes[1]));
+    QTRY_VERIFY(tip->property("opened").toBool());
+    QCOMPARE(tip->property("text").toString(), QStringLiteral("R: Level 0.0 dB, peak 0.0 dB, clipping"));
+    QSignalSpy hidden(tip, SIGNAL(aboutToHide()));
+    meter->m_shown[1] = {};
+    meter->m_shown[1].observe(-18.0, 0);
+    meter->announceReadout();
+    QTRY_VERIFY(tip->property("text").toString().contains(QStringLiteral("−18.0 dB")));
+    QVERIFY(tip->property("opened").toBool());
+    QVERIFY(hidden.isEmpty());
+    QTest::mouseMove(window, QPoint(1, 1));
+    QTRY_VERIFY(!tip->property("visible").toBool());
     // Paused, the column is an empty trough, as when stopped, and still
     // reserved; playing again, the meter comes back.
     const auto lampRow = [&]() {
