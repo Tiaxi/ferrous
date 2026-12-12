@@ -28,6 +28,14 @@ mod waveform_pyramid;
 mod waveform_service;
 mod waveform_window;
 
+fn is_matroska(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("mka")
+            || ext.eq_ignore_ascii_case("mkv")
+            || ext.eq_ignore_ascii_case("webm")
+    })
+}
+
 /// Symphonia can mistake raw surround for another format and has no Vorbis
 /// channel map beyond 7.1. Use playback's decoder order for all MOGG views.
 #[cfg(feature = "gst")]

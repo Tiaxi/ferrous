@@ -618,7 +618,14 @@ fn read_gstreamer_frames(
     let pts = buffer
         .pts()
         .ok_or_else(|| anyhow::anyhow!("missing audio timestamp"))?;
-    let first_frame = timestamp_frame(pts.nseconds(), 1, 1_000_000_000, sample_rate);
+    // Playback positions are stream times. The segment origin need not
+    // be zero, even after an accurate seek.
+    let time = sample
+        .segment()
+        .and_then(|segment| segment.downcast_ref::<gst::ClockTime>())
+        .and_then(|segment| segment.to_stream_time(pts))
+        .unwrap_or(pts);
+    let first_frame = timestamp_frame(time.nseconds(), 1, 1_000_000_000, sample_rate);
     let map = buffer.map_readable()?;
     let samples: Vec<f32> = map
         .as_slice()
@@ -1387,6 +1394,24 @@ mod tests {
         audio.trim_before(200);
         assert_eq!(audio.frames, 0);
         assert!(audio.samples.is_empty());
+    }
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn matroska_analysis_counts_from_the_segment_origin_even_after_a_seek() {
+        let path = super::super::tests::encode_tone(
+            "mka",
+            "matroskamux cluster-timestamp-offset=93000000",
+            1,
+            48_000,
+            1,
+        );
+        for seek in [None, Some(24_000)] {
+            let (first, samples) = analysis_decode(&path, seek);
+            assert_eq!(first, Some(seek.unwrap_or(0)));
+            assert!(!samples.is_empty());
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[cfg(feature = "gst")]
