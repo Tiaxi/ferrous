@@ -30,6 +30,8 @@ pub enum SaveCause {
     /// Last.fm was busy, possibly waiting for the network, and did not
     /// save its scrobbles in time.
     Busy = 4,
+    /// A file Ferrous could not load at startup must be preserved.
+    NotLoaded = 5,
 }
 
 impl SaveCause {

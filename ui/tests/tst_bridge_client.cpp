@@ -11443,6 +11443,7 @@ void BridgeClientTest::aFailedSaveBeforeQuitDecodesWhatAndWhy() {
         {BinaryBridgeCodec::QuitSaveCauseReadOnlyFileSystem, QStringLiteral("readOnlyFileSystem")},
         {BinaryBridgeCodec::QuitSaveCauseNoSpace, QStringLiteral("noSpace")},
         {BinaryBridgeCodec::QuitSaveCauseBusy, QStringLiteral("busy")},
+        {BinaryBridgeCodec::QuitSaveCauseNotLoaded, QStringLiteral("notLoaded")},
     };
     for (const auto &[cause, code] : causes) {
         QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(

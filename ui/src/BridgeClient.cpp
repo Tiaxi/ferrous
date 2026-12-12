@@ -4944,6 +4944,8 @@ QVariantMap BridgeClient::quitSaveFailureMap(quint8 subjects, const QList<Binary
             return QStringLiteral("noSpace");
         case BinaryBridgeCodec::QuitSaveCauseBusy:
             return QStringLiteral("busy");
+        case BinaryBridgeCodec::QuitSaveCauseNotLoaded:
+            return QStringLiteral("notLoaded");
         default:
             return {};
         }

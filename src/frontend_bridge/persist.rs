@@ -16,8 +16,8 @@ use crossbeam_channel::Sender;
 use crossbeam_channel::{unbounded, Receiver};
 
 use super::config::{
-    format_settings_text, save_session_snapshot, save_settings, settings_path, SaveFailure,
-    SessionSnapshot,
+    format_session_text, format_settings_text, save_session_snapshot, save_settings, settings_path,
+    SaveFailure, SessionSnapshot, QUEUE_SAVE_FAILED, SETTINGS_SAVE_FAILED,
 };
 use super::{log_info, BridgeSettings, ErrorCategory};
 
@@ -99,12 +99,12 @@ pub(super) struct PersistWorker {
 }
 
 impl PersistWorker {
-    pub(super) fn new() -> Self {
-        Self::with_saver(save_files)
+    pub(super) fn new(mut failed: LoadFailures) -> Self {
+        Self::with_saver(move |request| failed.save_files(request))
     }
 
     /// A worker that saves with `save`, which a test can hold up.
-    fn with_saver(save: fn(&PersistRequest) -> PersistOutcome) -> Self {
+    fn with_saver(save: impl FnMut(&PersistRequest) -> PersistOutcome + Send + 'static) -> Self {
         let (shared, results) = spawn(save);
         Self {
             shared,
@@ -114,9 +114,9 @@ impl PersistWorker {
     }
 
     /// Replace a worker whose thread has ended. Requests keep counting up.
-    pub(super) fn restart(&mut self) {
+    pub(super) fn restart(&mut self, mut failed: LoadFailures) {
         self.shared.close();
-        (self.shared, self.results) = spawn(save_files);
+        (self.shared, self.results) = spawn(move |request| failed.save_files(request));
     }
 
     /// The `id` of the latest request.
@@ -169,11 +169,42 @@ impl Drop for PersistWorker {
     }
 }
 
-fn save_files(request: &PersistRequest) -> PersistOutcome {
-    PersistOutcome {
-        id: request.id,
-        settings: request.settings.as_ref().map(save_settings),
-        session: request.session.as_ref().map(save_session_snapshot),
+/// A file the bridge could not load must not be replaced with defaults.
+/// The writer releases each protection only after creating a fresh file.
+#[derive(Clone, Default)]
+pub(super) struct LoadFailures {
+    pub(super) settings: Option<SaveFailure>,
+    pub(super) session: Option<SaveFailure>,
+}
+
+impl LoadFailures {
+    fn save_files(&mut self, request: &PersistRequest) -> PersistOutcome {
+        let settings = request.settings.as_ref().map(|settings| {
+            if let Some(failure) = &self.settings {
+                failure.save_after_load_failure(SETTINGS_SAVE_FAILED, || {
+                    format_settings_text(settings)
+                })?;
+                self.settings = None;
+                Ok(())
+            } else {
+                save_settings(settings)
+            }
+        });
+        let session = request.session.as_ref().map(|session| {
+            if let Some(failure) = &self.session {
+                failure
+                    .save_after_load_failure(QUEUE_SAVE_FAILED, || format_session_text(session))?;
+                self.session = None;
+                Ok(())
+            } else {
+                save_session_snapshot(session)
+            }
+        });
+        PersistOutcome {
+            id: request.id,
+            settings,
+            session,
+        }
     }
 }
 
@@ -195,7 +226,9 @@ fn next_request(shared: &Shared) -> Option<PersistRequest> {
     }
 }
 
-fn spawn(save: fn(&PersistRequest) -> PersistOutcome) -> (Arc<Shared>, Receiver<PersistOutcome>) {
+fn spawn(
+    mut save: impl FnMut(&PersistRequest) -> PersistOutcome + Send + 'static,
+) -> (Arc<Shared>, Receiver<PersistOutcome>) {
     let shared = Arc::new(Shared::default());
     let writer = Arc::clone(&shared);
     let (result_tx, results) = unbounded();
@@ -299,7 +332,7 @@ fn settings_change_line(before: &str, after: &str) -> Option<String> {
 pub(super) fn stalled_worker() -> PersistWorker {
     PersistWorker::with_saver(|request| {
         let _ = STALL_GATE.1.recv();
-        save_files(request)
+        LoadFailures::default().save_files(request)
     })
 }
 
@@ -357,7 +390,7 @@ mod tests {
     #[test]
     fn saves_land_in_order_and_the_latest_state_wins() {
         let _config = crate::paths::TestConfigDir::new();
-        let mut worker = PersistWorker::new();
+        let mut worker = PersistWorker::new(LoadFailures::default());
         let mut last = 0;
         for index in 0..20 {
             last = worker
@@ -387,7 +420,7 @@ mod tests {
             vec![std::path::PathBuf::from("/music/19.flac")]
         );
         let mut loaded = BridgeSettings::default();
-        super::super::config::load_settings_into(&mut loaded);
+        super::super::config::load_settings_into(&mut loaded).expect("load settings");
         assert!((loaded.volume - 0.25).abs() < 1e-4);
     }
 
@@ -395,7 +428,7 @@ mod tests {
     fn gated_worker() -> PersistWorker {
         PersistWorker::with_saver(|request| {
             let _ = GATE.1.recv();
-            save_files(request)
+            LoadFailures::default().save_files(request)
         })
     }
 
@@ -454,7 +487,7 @@ mod tests {
             vec![std::path::PathBuf::from("/music/newest.flac")]
         );
         let mut loaded = BridgeSettings::default();
-        super::super::config::load_settings_into(&mut loaded);
+        super::super::config::load_settings_into(&mut loaded).expect("load settings");
         assert!((loaded.volume - 0.5).abs() < 1e-4);
     }
 
@@ -475,7 +508,7 @@ mod tests {
         );
         // A restarted worker takes them again.
         let _config = crate::paths::TestConfigDir::new();
-        worker.restart();
+        worker.restart(LoadFailures::default());
         let id = worker
             .request(Some(BridgeSettings::default()), None)
             .expect("request");
@@ -493,7 +526,7 @@ mod tests {
         let path = super::super::config::session_path().expect("session path");
         // Nothing can be renamed over a directory.
         std::fs::create_dir_all(&path).expect("block the session");
-        let mut worker = PersistWorker::new();
+        let mut worker = PersistWorker::new(LoadFailures::default());
         let id = worker
             .request(Some(BridgeSettings::default()), Some(session("/a.flac")))
             .expect("request");

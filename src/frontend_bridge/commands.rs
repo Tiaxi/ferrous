@@ -204,7 +204,10 @@ fn apply_analysis_spectrogram_settings(state: &mut BridgeState, analysis: &Analy
 }
 
 fn handle_load_settings_from_disk(state: &mut BridgeState, context: &mut BridgeCommandContext<'_>) {
-    load_settings_into(&mut state.settings);
+    if let Err(failure) = load_settings_into(&mut state.settings) {
+        send_error(context.event_tx, failure.bridge_error());
+        return;
+    }
     context
         .library
         .set_watching(state.settings.library_watch_enabled);

@@ -109,6 +109,10 @@ Components.CompactDialogWindow {
                 ? I18n.i18nc("@info why files could not be saved, before the folder's path",
                     "The disk that holds this folder is full:")
                 : I18n.i18nc("@info why a file could not be saved", "There isn\u2019t enough free space on the disk.")
+        case "notLoaded":
+            return I18n.i18nc("@info why a save would overwrite unread data, before the folder path",
+                "Ferrous kept the files it couldn\u2019t load at startup. Fix the problem shown in Details "
+                + "and restart Ferrous, or move those files aside and retry saving in this folder:")
         case "busy":
             return I18n.i18nc("@info why Last.fm scrobbles could not be saved before quitting",
                 "Last.fm is busy, possibly waiting for the network, and didn\u2019t save its unsent scrobbles "
