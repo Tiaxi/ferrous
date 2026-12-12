@@ -1524,6 +1524,30 @@ mod tests {
     }
 
     #[test]
+    fn editing_titles_near_the_file_name_byte_limit() {
+        let dir = test_dir("long-flac-names");
+        // Including the extension, these names take 240 and 255 bytes.
+        let names = [
+            format!("{}.flac", "a".repeat(235)),
+            format!("{}.flac", "ä".repeat(125)),
+        ];
+        let rows = names.each_ref().map(|name| {
+            let path = dir.join(name);
+            write_flac(&path, &[("TITLE", "Old")]);
+            let mut row = load_one(&path);
+            row.title = "New".to_string();
+            edited(&row, &["title"])
+        });
+
+        assert_saved(&save_json(&rows));
+        for name in &names {
+            assert_eq!(vorbis_values(&dir.join(name), "TITLE"), ["New"]);
+        }
+        assert_eq!(dir_entries(&dir), names);
+        fs::remove_dir_all(dir).expect("remove test dir");
+    }
+
+    #[test]
     fn requests_without_changed_fields_accept_full_dates() {
         let dir = test_dir("legacy-request");
         let path = flac_with_full_date(&dir);

@@ -277,7 +277,7 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), WriteFileError
             io::Error::new(io::ErrorKind::InvalidInput, "the path has no directory"),
         )
     })?;
-    let mut temp = TempSibling::open(parent, &target, 0o666)
+    let mut temp = TempSibling::open(parent, 0o666)
         .map_err(|error| failed(WriteStep::CreateTemporary, error))?;
     temp.file
         .write_all(bytes)
@@ -625,7 +625,7 @@ impl TempSibling {
         let parent = target
             .parent()
             .ok_or_else(|| format!("missing parent directory for {}", target.display()))?;
-        Self::open(parent, target, mode).map_err(|err| {
+        Self::open(parent, mode).map_err(|err| {
             let message = format!(
                 "failed to create temporary file in {}: {err}",
                 parent.display()
@@ -634,19 +634,16 @@ impl TempSibling {
         })
     }
 
-    /// Create a uniquely named file for `target` in `parent`, its directory.
-    fn open(parent: &Path, target: &Path, mode: u32) -> io::Result<Self> {
-        let name = target
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+    /// Create a uniquely named file in the target's directory. The target's
+    /// name may already use all 255 bytes, so leave it out of the copy's name.
+    fn open(parent: &Path, mode: u32) -> io::Result<Self> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
         // The `.tmp` extension keeps library scans from treating a leftover
         // copy as audio or as a cover image.
         let path = parent.join(format!(
-            ".{name}.ferrous-{}-{}-{nanos}.tmp",
+            ".ferrous-{}-{}-{nanos}.tmp",
             std::process::id(),
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
