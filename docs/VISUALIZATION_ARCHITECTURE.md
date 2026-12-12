@@ -35,7 +35,9 @@ files that Symphonia cannot open or from which it decodes no audio.
 - **Seek.** Decode the preroll the codec needs, then trim by packet timestamps
   to the requested frame. Overlapping packets contribute only new frames.
 - **Matroska.** Map each buffer timestamp to stream time through its GStreamer
-  segment.
+  segment. Between discontinuities, count decoded samples when timestamps
+  differ from the expected position by up to two milliseconds. This keeps
+  sub-millisecond packets intact.
 - **Gaps.** The spectrogram and overview fill gaps with silence in bounded
   batches. Waveform detail preserves the difference between missing samples
   and recorded silence.
