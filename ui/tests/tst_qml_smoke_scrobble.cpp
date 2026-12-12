@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "QmlSmokeTest.h"
+#include "LastFmStatusText.h"
 
 #include <QHash>
 
@@ -657,15 +658,27 @@ void ScrobbleSmokeTest::lastFmPageShowsTheScrobbleProgressSettingWhileConnected(
     auto *window = qobject_cast<QQuickWindow *>(root.data());
     QVERIFY(window != nullptr && QTest::qWaitForWindowExposed(window));
     QObject *bridge = root->findChild<QObject *>(QStringLiteral("bridge"));
-    QQuickItem *checkBox = findQuickItemByObjectName(
-        window->contentItem(), QStringLiteral("lastFmShowScrobbleProgressCheckBox"));
-    QVERIFY(bridge != nullptr && checkBox != nullptr);
+    const auto item = [window](const QString &name) {
+        return findQuickItemByObjectName(window->contentItem(), name);
+    };
+    QQuickItem *checkBox = item(QStringLiteral("lastFmShowScrobbleProgressCheckBox"));
+    QQuickItem *account = item(QStringLiteral("lastFmAccountLabel"));
+    QQuickItem *status = item(QStringLiteral("lastFmStatusLabel"));
+    QQuickItem *connectButton = item(QStringLiteral("lastFmConnectButton"));
+    QQuickItem *reconnectButton = item(QStringLiteral("lastFmReconnectButton"));
+    QQuickItem *disconnectButton = item(QStringLiteral("lastFmDisconnectButton"));
+    QVERIFY(bridge && checkBox && account && status && connectButton && reconnectButton && disconnectButton);
 
-    // Only a connected account shows it.
+    // Cancelling the first sign-in has no saved account to disconnect.
     QVERIFY(!checkBox->isVisible());
+    bridge->setProperty("lastFmAuthState", 1);
+    QVERIFY(disconnectButton->isVisible());
+    QCOMPARE(disconnectButton->property("text").toString(), QStringLiteral("Cancel Connection"));
+
     bridge->setProperty("lastFmUsername", QStringLiteral("tester"));
     bridge->setProperty("lastFmAuthState", 2);
     QTRY_VERIFY(checkBox->isVisible());
+    QCOMPARE(account->property("text").toString(), QStringLiteral("Connected as tester."));
     QVERIFY(checkBox->property("checked").toBool());
     QCOMPARE(checkBox->property("text").toString(), QStringLiteral("Show the Last.fm status in the status bar"));
 
@@ -677,8 +690,23 @@ void ScrobbleSmokeTest::lastFmPageShowsTheScrobbleProgressSettingWhileConnected(
     bridge->setProperty("lastFmShowScrobbleProgress", true);
     QTRY_VERIFY(checkBox->property("checked").toBool());
 
-    bridge->setProperty("lastFmAuthState", 3);
-    QTRY_VERIFY(!checkBox->isVisible());
+    // Both failures leave the account available to reconnect or remove.
+    const auto checkSavedAccount = [&](int authState, int statusKind) {
+        BinaryBridgeCodec::DecodedLastFmStatus failure;
+        failure.kind = statusKind;
+        const QString message = lastFmStatusText(failure);
+        bridge->setProperty("lastFmAuthState", authState);
+        bridge->setProperty("lastFmStatusText", message);
+        QTRY_VERIFY(!checkBox->isVisible());
+        QVERIFY(account->isVisible() && status->isVisible());
+        QCOMPARE(status->property("text").toString(), message);
+        QVERIFY(!connectButton->isVisible());
+        QVERIFY(reconnectButton->isVisible() && disconnectButton->isVisible());
+        QCOMPARE(disconnectButton->property("text").toString(), QStringLiteral("Disconnect"));
+        QCOMPARE(account->property("text").toString(), QStringLiteral("tester is not connected."));
+    };
+    checkSavedAccount(3, BinaryBridgeCodec::LastFmStatusSessionExpired);
+    checkSavedAccount(0, BinaryBridgeCodec::LastFmStatusSessionKeyMissing);
 }
 
 void ScrobbleSmokeTest::lastFmPageHidesTheScrobbleQueueWithoutLastFm() {
