@@ -952,7 +952,12 @@ void TagEditorController::applyRenamePreview(const QByteArray &response,
         row.insert(QStringLiteral("error"), item.value(QStringLiteral("error")).toString());
         rows.push_back(row);
         if (ok && !newPath.isEmpty() && newPath != path) {
-            planned.insert(path, newPath);
+            // Keep the backend's revision opaque. Device and inode numbers
+            // need not be exactly representable as JSON numbers in Qt.
+            planned.insert(path, QJsonObject{
+                {QStringLiteral("newPath"), newPath},
+                {QStringLiteral("sourceRevision"), item.value(QStringLiteral("sourceRevision")).toString()},
+            });
         }
     }
     // Confirming renames only what the preview showed going ahead, from
