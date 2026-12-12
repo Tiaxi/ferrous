@@ -33,10 +33,7 @@ impl SearchTags {
 
     /// The values of `key`, in order.
     pub fn values<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> + 'a {
-        self.0
-            .iter()
-            .filter(move |(other, _)| *other == key)
-            .map(|(_, value)| value)
+        self.0.values(key)
     }
 
     /// Gives `key` the values `values`, in place of the ones it had.
