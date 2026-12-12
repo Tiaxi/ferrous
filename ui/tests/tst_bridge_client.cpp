@@ -14056,8 +14056,7 @@ void BridgeClientTest::spectrogramColumnsOfAClearedTrackAreDropped() {
     feed(40, 0, 3, 1, true);
     QVERIFY(pane.m_precomputedReady);
 
-    // Stop and Clear: no track; the lanes drop their columns
-    // (SpectrogramSurface's followRest).
+    // Stop and Clear unloads the track and clears the lanes' columns.
     client.processBinarySnapshot(trackWithoutMetadata(QString(), 0, 0));
     QCOMPARE(client.m_currentTrackToken, quint64(0));
     pane.clearPrecomputed();

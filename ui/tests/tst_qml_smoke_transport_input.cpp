@@ -816,19 +816,6 @@ void TransportInputSmokeTest::visualizationModeSwitchTakesKeyboardFocus() {
     QCOMPARE(toggled.count(), 0);
 }
 
-namespace {
-
-void setChannelCount(QObject *bridge, QQuickItem *spectrogramSurface, int channels) {
-    bridge->setProperty("currentTrackChannels", channels);
-    QVariant descriptors;
-    QMetaObject::invokeMethod(
-        spectrogramSurface, "descriptorsForChannelCount",
-        Q_RETURN_ARG(QVariant, descriptors), Q_ARG(QVariant, QVariant(channels)));
-    spectrogramSurface->setProperty("channelDescriptors", descriptors);
-}
-
-} // namespace
-
 void TransportInputSmokeTest::visualizationModeSwitchStaysClearOfTheCornerOverlays() {
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
@@ -866,7 +853,7 @@ void TransportInputSmokeTest::visualizationModeSwitchStaysClearOfTheCornerOverla
             for (const int visualizationMode : {0, 1}) {
                 viewer->setProperty("visualizationMode", visualizationMode);
                 for (const int channels : {1, 2, 8}) {
-                    setChannelCount(bridge, spectrogramSurface, channels);
+                    QVERIFY(bridge->setProperty("currentTrackChannels", channels));
                     QQuickItem *surface =
                         visualizationMode == 0 ? spectrogramSurface : waveformSurface;
                     QTRY_VERIFY(surface->isVisible());
@@ -1911,7 +1898,7 @@ void TransportInputSmokeTest::fullscreenStripEndsAtTheLevelMeter() {
                                            .arg(displayMode)
                                            .toUtf8();
                 viewer->setProperty("visualizationMode", mode);
-                setChannelCount(bridge, surface, channels);
+                QVERIFY(bridge->setProperty("currentTrackChannels", channels));
                 bridge->setProperty("spectrogramDisplayMode", displayMode);
                 QTRY_COMPARE(viewer->property("visualizationMode").toInt(), mode);
                 QTRY_COMPARE(surface->property("laneCount").toInt(), channels);
@@ -1978,7 +1965,7 @@ void TransportInputSmokeTest::fullscreenVisualizationKeepsItsControlsBelowTheStr
     bridge->setProperty("channelButtonsVisibility", 2);
     // Per channel, each lane with its head.
     bridge->setProperty("spectrogramViewMode", 1);
-    setChannelCount(bridge, surface, 2);
+    QVERIFY(bridge->setProperty("currentTrackChannels", 2));
     QTRY_COMPARE(surface->property("laneCount").toInt(), 2);
 
     // The pane's: the mode switch and the first lane's head's plates 5 px
@@ -2457,7 +2444,7 @@ void TransportInputSmokeTest::mainPaneCornerAndCrosshairShareOneHover() {
     bridge->setProperty("showSpectrogramCrosshair", true);
     bridge->setProperty("spectrogramDisplayMode", 1);
     bridge->setProperty("spectrogramViewMode", viewMode);
-    setChannelCount(bridge, spectrogramSurface, viewMode == 1 ? 2 : 1);
+    QVERIFY(bridge->setProperty("currentTrackChannels", viewMode == 1 ? 2 : 1));
     QQuickItem *surface = view == 1 ? waveformSurface : spectrogramSurface;
     if (view == 1) {
         viewer->setProperty("visualizationMode", 1);
@@ -2589,7 +2576,8 @@ void TransportInputSmokeTest::spectrogramPointerActivityIsInScene() {
     auto *surface = window->findChild<QQuickItem *>(QStringLiteral("mainSpectrogramSurface"));
     QVERIFY(bridge && surface);
     setPlayingTrack(bridge);
-    setChannelCount(bridge, surface, 2);
+    QVERIFY(bridge->setProperty("spectrogramViewMode", 1));
+    QVERIFY(bridge->setProperty("currentTrackChannels", 2));
     QTRY_COMPARE(surface->property("laneCount").toInt(), 2);
     const QRectF plot = sceneRectOf(surface);
     // Away from the origin, the surface's points and the scene's differ.
@@ -2828,10 +2816,8 @@ void TransportInputSmokeTest::resetZoomResetsOnlyTheShownPlotsZoom() {
 
     // The spectrogram with two channels: the old Reset Visualization View
     // cleared them and drew the spectrogram afresh.
-    QVariant stereo;
-    QVERIFY(QMetaObject::invokeMethod(spectrogramSurface, "descriptorsForChannelCount",
-                                      Q_RETURN_ARG(QVariant, stereo), Q_ARG(QVariant, 2)));
-    spectrogramSurface->setProperty("channelDescriptors", stereo);
+    QVERIFY(QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady",
+                                      Q_ARG(int, 2), Q_ARG(bool, true)));
     QCOMPARE(spectrogramSurface->property("laneCount").toInt(), 2);
     QSignalSpy triggered(resetAction, SIGNAL(triggered(QObject *)));
 
@@ -2872,7 +2858,7 @@ void TransportInputSmokeTest::resetZoomResetsOnlyTheShownPlotsZoom() {
             QVERIFY2(!resetAction->property("enabled").toBool(), label.constData());
             // The spectrogram keeps its channels: nothing was cleared.
             QCOMPARE(spectrogramSurface->property("laneCount").toInt(), 2);
-            QCOMPARE(spectrogramSurface->property("channelDescriptors").toList().size(), 2);
+            QCOMPARE(itemsNamed(spectrogramSurface, QStringLiteral("spectrogramPaneItem")).size(), 2);
         }
         viewer->setProperty("visualizationMode", 0);
     };
