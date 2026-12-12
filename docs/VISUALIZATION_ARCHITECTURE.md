@@ -1,106 +1,456 @@
 # Visualization architecture
 
+At `0:10`, a centered spectrogram can already show a drum hit at `0:12`.
+Playback supplies the clock. Analysis reads the file independently, so it
+can decode ahead, jump to a passage or scan the whole track for peaks.
+
+[Seeks and track changes](#spectrogram-transitions) · [Threads and queues](#ownership-and-backpressure) ·
+[Memory](#memory-limits) · [Waveform](#waveform-queries) · [Rendering](#qt-rendering-and-visibility) ·
+[Frame timing](#frame-scheduling) · [Tests](#validation-and-profiling)
+
 ## Playback and analysis
 
-Playback owns audio output and publishes transport position and track identity. The position is the pipeline's own, with the `CLOCK_MONOTONIC` time the engine read it and whether it advances from there; the UI's `PlaybackClock` extrapolates it once, and the transport bar, spectrogram, waveforms, level meter, and MPRIS all read that clock. It does not forward unused PCM to the visualizations. Analysis opens independent decoders, preserving native sample rate and timestamped frame positions. Symphonia decodes the formats it supports; a file it cannot open, or opens but decodes no audio from, is read with GStreamer, as raw AC-3 and DTS always are. Symphonia cuts an MP3's encoder delay and padding, and an Ogg Vorbis file's pre-skip, as playback does, so frame 0 is the first sample that plays; Symphonia 0.5 cannot do this for AAC. Exact seeks decode codec preroll and trim to the requested frame. A spectrogram column is a fixed time rather than a fixed number of samples, so a track scrolls at the same pace whatever its sample rate: at zoom 1, columns are 1024 samples of 44.1 kHz apart for rates that are multiples of 11,025 Hz, and 1024 samples of 48 kHz apart for every other rate, rounded to a whole sample (`src/analysis/column_hop.rs`). The two families scroll about 9% apart, as 44.1 and 48 kHz always have; the FFT size stays a number of samples. Each chunk carries its session's rate and column hop, and Qt derives the zoom from the reference hop of that rate. The default zoom is 1, except for a track shorter than the view when short tracks are stretched: `ferrous_ffi_spectrogram_fit_zoom` gives the deepest zoom at which the columns a session decodes of the file fit the view's width, up to the backend's limit of 64. `SpectrogramItem` reckons it from the frames a chunk tells, or else the clock's duration of the same track, and from its width, and publishes it as `defaultZoomLevel`; a track change resets the view to it, and `SpectrogramSurface` follows it until the user zooms. Spectrogram sessions align their FFT windows to an absolute sample grid, each centred on its column's time, so a sound shows in the column of the time it plays; timestamp gaps become bounded silence batches and overlaps are trimmed. Every channel of a view gets every decoded frame, also when the decoder's channel count differs from the file header's or changes mid-stream; a mono stream fills every channel. If the sample rate of a stream that GStreamer decodes changes mid-stream, as a DTS 96/24 stream's does where its decoder falls back to the 48 kHz core of a damaged frame, the decode converts the audio at the other rate to the rate the stream started at, on the stream's timeline; audio at that rate passes through untouched. The spectrogram, the overview and waveform detail all decode this way. The spectrogram's frequency mapping, grid and crosshair use the rate of the analysis session whose columns it shows; playback's rate stands in only until a session has supplied one, so a rate playback reports for a few frames redraws nothing. Waveform detail preserves missing coverage separately from actual silence.
+The [engine](../src/playback/clock.rs) timestamps each position sample with
+`CLOCK_MONOTONIC` and reports whether playback is advancing. Qt’s
+[PlaybackClock](../ui/src/PlaybackClock.h) extrapolates that position for
+the transport bar, plots, level meter and MPRIS. Small corrections briefly
+adjust the clock’s speed. A seek or track change resets its starting point.
 
-The analysis control thread owns track identity, display settings, generation changes, and gapless staging. It is the only thread that creates generations, and it neither reads files nor waits for the library database: a file helper thread reads file stamps, probes formats, and keeps decoded overview waveforms in memory and in the database. Stopped staging threads are not waited for until shutdown. A spectrogram worker owns its decoder, FFT scratch storage, peak-hold state, and partial output batch. For a stream of four or more channels that it decodes itself, it splits the channels between itself and up to two helper threads of its own, a batch of 64 FFT rows per channel at a time, and interleaves the columns in channel order, so the output is the one a single thread computes; streams that GStreamer decodes already decode on a thread of their own and stay on the worker. On Linux the spectrogram worker, its helpers, the centered staging thread, and the overview decode thread run ten nice levels below the rest of the app, so they give way to the UI, render, and playback threads when the CPU is busy; the streaming threads of GStreamer's analysis pipelines are not lowered. Seeking resets these objects without recursive decode loops or rebuilding FFT plans. A session of the file the session before read, unchanged since, as each restart of a pan is, seeks the GStreamer pipeline that session leaves open rather than build another: a new pipeline's parser has no seek index of the file, and an accurate seek far into a FLAC or WavPack file then reads it from its start, which takes longer than a pan moves the view again. A stop, a failed session and a session of another file release it; Symphonia decoders, which open in a fraction of a millisecond and seek without reading up to their target, are opened anew. Rolling continuation uses a continuous column timeline; centered transitions use the new track's timeline. A continued file starts on that timeline where the previous file's last frame ends; the worker reports where when it opens the file, and the control thread adds that to the file's playback positions, using the previous track's last position only until the report arrives. A position before the file the worker decodes needs no seek: the previous file is still playing, or its columns are decoded already. A seek that a position needs on a continued timeline reads the file at the position less the file's start, and its columns stay on the timeline. A user seek is in the playing file and puts the session on that file's timeline; while the worker may be decoding another file, a staged successor or the track before the one playing, the seek restarts the session instead. The control thread counts a successor handed to the worker as possibly decoded until the worker reports that it went on with it or rejected it, or a new session opens the playing file: dropping the successor, as a stop near the end of a track does, cannot take it back once the worker went on with it. The worker reports the format of each file it opens, and the control thread judges gapless compatibility from those reports rather than from probes. A continuation whose file does not fit is not decoded: the control thread starts the file afresh at the playback position. A session that cannot read its file clears the spectrogram and reports the error to the user; the worker then waits for the next session. The worker reports every session that ends with no other to follow, a file it cannot open included, and the next seek, such as a stop's, starts a new session; a session parked at the end of its file takes seeks. A session that has to leave the columns it decodes for a playback position they cannot reach seeks where a restart would start: at the playhead when rolling, and before the left edge of the view when centered. It reports where, so the control thread judges later seeks by what is decoded. A seek, unlike a playback position, is passed on to the session as a seek. A rolling session always seeks for it. A centered session keeps its columns only if they cover the view of the target: the UI's ring still holds its left edge, and the playhead's column is decoded or next to be; otherwise it seeks before the left edge of the view at once, rather than decode every column up to it. Once the session has decoded the end of the file, the view it judges and seeks for ends there, as the UI's does, rather than at a duration the file or its decoder told. A seek outside the window a centered session was started for restarts it instead. A centered view takes a stop as a seek to the start, and playing the stopped track again as a seek to where it plays, so a ring that still covers the view keeps its columns; a rolling view's session restarts when the stopped track plays again. A centered session that starts left of its playhead, after a seek or a restart, decodes the playhead's columns first, unless it decodes a view the user moved and its reset keeps the ring's columns (below): from the playhead to 2 seconds past the right edge of the view, then the left of the view from where the session starts up to the playhead, then on from the right. Whenever playback brings the right edge of the view past what it decoded on the right, it goes back there before it finishes the left. Both sides are on the absolute column grid, and the session reports the end of its right side as what it has decoded. A right side that reaches the end of the file gives the file's extent, which every later chunk carries as its estimate, and the session publishes the end only once the left is sent: no column of a session comes after its end. A playhead past the end of the audio, where a duration estimated from a raw stream's bitrate can put it, gives a right side with no columns; the left then reaches the end of the file, and the session ends there, not at the playhead. A centered view that a middle-drag or autoscroll moves away from the playhead is decoded where it is: the UI sends the analysis the time the view is centred on, with the track's token (`CmdSetSpectrogramViewAnchor`), at most every 50 ms while the drag or autoscroll goes on and the last of them always, and that it follows the playhead again at once. The control thread ignores an anchor of a track other than the active one, drops the anchor on a track change or a restart of the track, and judges the view by the anchor wherever it judged it by the playhead: whether the session's window reaches it, where a restart starts, and where a seek leaves it. The worker takes the latest anchor of those queued, and reckons the view, its lookahead, the right edge it decodes to before the left, and where it seeks, from the anchor rather than from the playhead, which it no longer seeks for. A moved view whose columns the session has, or that the session decodes on into from columns the UI's ring holds, keeps them without a seek, so that a drag into what the session decodes does not reset the ring; any other move seeks the session to the view, or restarts it around the view when it is outside the session's window or the spectral stream is full, which supersedes the session decoding the view passed since. Such a session, and any other of a moved view whose reset keeps the ring's columns, decodes first the first column the ring lacks, rather than the view's middle: a pan uncovers one side of the view, and the ring shows the rest. After a pan back in time, the ring lacks the columns from where the session starts, and the session decodes the view from its left edge on, in order. After a pan on, the ring holds them up to the end of what the session before sent, which the analysis thread hands a restarted session, unless the spectral stream is full and the chunks waiting there never reach the ring, and a seeking session reckons from what it sent itself; the session decodes on from there, the right the pan uncovered, and the left after it, and a view moved on over that left needs no seek, as the ring shows it. A ring that holds the view to its right edge lacks none of it, and the session decodes in order. From the middle, the uncovered side would come after columns the view shows already, so that a drag that goes on would move the view again before any of them came. A switch to rolling restarts at the playhead a session told of a moved view since it started, even when the view follows the playhead again by then, so that the history the rolling view shows is the playhead's.
+Three identifiers answer different questions when work finishes late.
 
-A view that becomes rolling shows a whole view left of the playhead, where the centered view showed half: a session that started, or last sought, centered goes on with the rest of the left, then decodes the columns from a view's width left of the playhead up to its first, then goes on with the right; a session parked at the end of its file decodes them and parks there again, publishing the end once more, with its stream as the end of the file left it, so that a continuation goes on from there. These columns decode at once, not at the rolling rate. A view that becomes centered and rolling again gets only the history left of what the session has sent or is decoding of it; a history the session had not begun when the view became centered is planned again. A session whose columns the UI's ring took in the order they came, one that started or last sought rolling, gets the right only. The worker publishes a file's duration only if the file or its decoder tells it; raw AC-3 and DTS files tell it from their first frame header and the length of their frames, and until then a view has no end. Rolling sessions decode at twice realtime once the history a reset needs is filled, counting from the end of that refill.
+| Question | What to check |
+| --- | --- |
+| Is this the same play? | Check the **track token** before applying a snapshot. Even Repeat One starts a new play. |
+| Are these columns still valid? | Check the spectrogram **generation**. A zoom can change it mid-track. A gapless transition can keep it across two plays. |
+| Can we reuse cached audio? | Check the **file identity**. A replacement can have the same path, length and modification time. |
+
+### How samples line up
+
+[Analysis](../src/analysis/decoders.rs) tries Symphonia first, except for
+raw AC-3 and DTS, which go directly to GStreamer. GStreamer also handles
+files that Symphonia cannot open or from which it decodes no audio.
+
+- **Start of track.** Symphonia trims MP3 encoder delay and padding and Ogg
+  Vorbis pre-skip. Symphonia 0.5 lacks equivalent trimming for AAC.
+- **Seek.** Decode the preroll the codec needs, then trim by packet timestamps
+  to the requested frame. Overlapping packets contribute only new frames.
+- **Gaps.** The spectrogram and overview fill gaps with silence in bounded
+  batches. Waveform detail preserves the difference between missing samples
+  and recorded silence.
+- **Format changes.** If the GStreamer decoder changes rate midstream, it
+  converts those samples to the initial rate to keep one timeline. Each
+  spectrogram lane gets every frame, even when the channel count changes.
+  Mono supplies all lanes.
+
+### How to read a spectrogram column
+
+The [column hop](../src/analysis/column_hop.rs) is the number of samples
+between columns. Each column sits on a fixed sample grid, so a drum hit
+stays at the same time after a seek or pan.
+
+The FFT size determines how many samples each analysis window covers.
+The worker centers the windows on the grid. When several windows contribute
+to one column, it keeps the peak in each frequency bin.
+
+| Sample rate | Column spacing at 1× | Optional upper frequency limit |
+| --- | --- | --- |
+| Multiple of 11,025 Hz | About 23.2 ms (1,024 samples at 44.1 kHz) | 22,050 Hz |
+| Other rates | About 21.3 ms (1,024 samples at 48 kHz) | 24,000 Hz |
+
+For example, 48 and 96 kHz files scroll at the same speed. At 1× their
+columns are 1,024 and 2,048 samples apart respectively. Zooming in reduces
+the hop. With short-track stretching enabled, [fit zoom](../src/analysis/centered_view.rs)
+can reach 64× to fill the view. Wheel zoom stops at 16×.
+
+The [frequency cap](../src/analysis/frequency_cap.rs) defaults to off. It
+keeps the full FFT and sends only bins up to the lower of the cap and
+Nyquist. At 96 kHz this roughly halves the bytes per column. Qt uses
+`sampleRate / fftSize` Hz per bin for the image, grid and crosshair.
+Both values come from the displayed session, so a change in playback’s
+reported rate cannot rescale existing columns.
+
+## Spectrogram transitions
+
+The worker decodes columns in **sessions**. Each Qt pane stores them in a
+**ring buffer** that reuses space as old columns fall out of view. A new
+session can reuse columns if their meaning and position still match.
+
+**Rolling** shows what has played. **Centered** shows a window of the file
+that can extend ahead of the playhead.
+
+| Event | Rolling | Centered |
+| --- | --- | --- |
+| Playback advances | Fill history, then decode ahead at up to twice real time. | Prioritize the right edge while filling the left. |
+| User seeks | Seek in the playing file. Keep visible history. | Reuse buffered columns where possible. Otherwise seek or restart around the view. |
+| Stop, then play the same track | Keep history on stop. Restart the session on play. | Seek to zero, then to the new position. A whole track can stay in the ring throughout. |
+| Manual track change | Clear history. | Start on the new timeline. Replaying the same file can transfer matching columns to the new token. |
+| Gapless playback, including Repeat One | Append a compatible successor to the continuous timeline. | Start the successor at column zero, using staged columns if available. |
+| Zoom, FFT size, frequency cap or channel view changes | Rebuild around the playhead. | Rebuild around the current view, even after a pan. |
+
+The [bridge](../src/frontend_bridge/events.rs) distinguishes ordinary
+position updates from explicit seeks. A seek can skip intervening audio.
+If the output queue is full or the worker may be reading another file,
+control starts a fresh session so the seek can supersede the old work.
+
+### Filling a centered view
+
+The [control thread](../src/analysis/mod.rs) first checks whether the running
+session can reach the requested view. The [worker](../src/analysis/session.rs)
+then checks what it has actually decoded. It can keep the view if the ring
+still holds the left edge and the playhead column is available or next in line.
+
+**After a large jump, fill the playhead first.** When at least 64 columns
+precede it in the new window, the worker changes the decoding order.
+
+1. Decode from the playhead to two seconds beyond the right edge.
+2. Fill the missing columns on the left. Return to the right if playback
+   catches up.
+3. Continue forward. If the right side already reached the end of the file,
+   publish the end after the left side arrives.
+
+Use the actual end of the audio even if a duration estimate put the target
+past it. A worker parked at the end can still seek. After a failed session
+the plot clears and the next seek starts a new session.
+
+**Panning changes the priority.** The user can move the view without seeking
+the audio. When the ring still holds part of the view, the worker starts with
+the edge the pan uncovered. A backward pan fills from the left. A forward pan
+continues from the last column sent, unless queued columns would be discarded.
+
+### Gapless playback
+
+GStreamer’s `about-to-finish` lets analysis prepare the next track.
+A probe guides staging. The worker verifies the sample rate and channel
+count when it opens the file.
+
+- **Rolling.** Playback time returns to zero at the boundary. The worker
+  reports where the successor starts on the continuous timeline. Until then,
+  control uses the outgoing track’s last position. A rate or channel count
+  mismatch starts a fresh session. A different bin count also clears the ring.
+- **Centered.** A staging worker prepares a prefix. At the switch, the main
+  worker sends the outgoing track’s actual extent, then the matching prefix.
+  Decoding from zero replaces those columns in place. Qt keeps the outgoing
+  image until the successor’s playback starts.
+
+Cancelling a predicted successor cannot undo a switch the worker already
+made. Control tracks that possibility until the worker confirms or rejects
+the continuation, or a fresh session opens the playing file.
 
 ## Ownership and backpressure
 
-Spectral batches travel through a dedicated bounded channel to an FFI relay. Snapshot/control delivery remains independent. The relay serializes outside the UI queue lock and waits for queue space. The spectrogram worker is the only writer: the control thread hands it the chunks to emit before a session (staged columns, an immediate ring clear) with that session, so every chunk carries its session's generation and arrives in order. Generation changes discard obsolete output and interrupt blocked sends; shutdown wakes the relay explicitly. Rust and Qt must agree on command IDs, payloads, and FFI buffer ownership.
-
-Configure Ferrous → Visualization → “Limit to 22.05 or 24 kHz” (`spectrogram_frequency_cap`, off by default) ends the band a session sends at the audible band of the track's rate family: 22,050 Hz for rates that are multiples of 11,025 Hz, 24,000 Hz for the others, or Nyquist where that is lower, as for 44.1, 48 and 32 kHz. The FFT still computes every bin; the worker quantizes and sends those up to the cap, so the chunks, the FFI queue and the panes' rings take about half the bytes a column for a 96 kHz track and a quarter for a 192 kHz one. The bin count then no longer gives a bin's frequency, so every chunk also carries its FFT size, and Qt maps rows, grid labels and the hover readout at `sampleRate / fftSize` Hz a bin. Changing the setting starts a new session, as a change of FFT size does. A gapless continuation keeps its band, as it needs the same rate; a switch to a track of another rate starts a new session, and where its bin count differs, as between a capped 96 kHz track and a 44.1 kHz one, the rolling view's ring starts again from the new track, since a ring holds columns of one bin count.
-
-| Storage | Policy |
+| Owner | Work it does |
 | --- | --- |
-| GStreamer analysis appsink | Bounded queue; producers wait instead of dropping audio |
-| Spectral output channel | Four batches |
-| Serialized FFI spectral queue | 16 MiB |
-| Centered next-track staging | At most an 8 MiB prefix |
-| Speculative spectral lookahead | 64 MiB across channels, subject to the minimum visible window |
-| Waveform PCM cache | 32 MiB LRU of 16,384-frame tiles that windows read at sample resolution, plus the tile holding the end of the file and the tile decoded last; 2 MiB while only the level meter reads the file |
-| Waveform summary cache, 64–512-frame levels | Separate 16 MiB LRU; 2 MiB while only the level meter reads the file |
-| Waveform summary cache, 1,024–16,384-frame levels | 16 MiB for the open file, filled in order and never evicted |
-| Those levels, waiting for a session of their file | 16 MiB and the PCM of the file's last tile, for one file: from the overview decode, or kept for the current track when its session closed |
+| [Analysis control](../src/analysis/mod.rs) | Tracks the active play, settings and view. Creates generations and decides when to restart, stage or cancel work. |
+| [File helper](../src/analysis/track_io.rs) | Reads file stamps, probes formats and handles overview caches so a slow file or database cannot block seeks on the control thread. |
+| [Spectrogram worker](../src/analysis/session.rs) | Owns the decoder, FFT plans, peak hold and pending batch. It is the only writer of spectral chunks, including resets and staged data. |
+| [Spectral relay](../src/frontend_bridge/ffi.rs) | Serializes batches before taking the queue lock. It can wait for Qt while playback commands and snapshots continue through a separate path. |
+| [Qt pane](../ui/src/SpectrogramItem.cpp) | Owns its raw column ring and rendered canvas under a mutex. Panes can share immutable frequency projections and colour tables. |
 
-The lookahead policy is shared by Rust and Qt through `ferrous_ffi_spectrogram_ring_capacity`. It preserves one viewport of history in centered mode and two in rolling mode, in addition to lookahead. A session decodes for the width of the view when it starts, at least 1920 pixels, and grows with a view that widens while it runs, as when the fullscreen viewer opens; every chunk carries that width, and a pane's ring holds at least what it needs, or what the pane's own width needs if that is more. A ring grows when either does and is sized again when a reset clears it, so after the viewer closes, the main window's panes keep the wider ring until a session for their own width clears it: in centered mode the next session, in rolling mode, which keeps its history across seeks and gapless transitions, the next one that clears it, such as a track change or a zoom. Visible-window requirements can exceed the speculative budget; this is not a hard process-memory ceiling. Decoder storage, render images, metadata, and allocations in flight are additional costs. While analysis is off, no pane holds a ring or a canvas.
+For four or more channels, the worker can split [FFT batches](../src/analysis/stft_batch.rs)
+across itself and up to two helpers. It interleaves results in channel order.
+GStreamer already decodes on separate threads, so its sessions skip these
+helpers. On Linux the [background workers](../src/worker_thread.rs) yield
+CPU priority to playback and the UI.
 
-These budgets bound what the app holds, and with glibc the process also gives back what it frees. glibc raises its mmap threshold to the size of each large block that is freed, up to 32 MiB, after which canvases, PCM tiles, FFI frames and queue snapshots all come from the malloc arenas, and the arenas keep what they free: a long session held hundreds of MiB of free heap. `main` therefore fixes the mmap and trim thresholds at glibc's default of 128 KiB before any thread starts (`ui/src/HeapAllocator.cpp`), which covers the Rust library as well, since it uses the same allocator. Blocks of 128 KiB or more get mappings of their own and go back to the system when freed. The free pages of smaller ones, such as library and queue strings and the spectrogram ring's 64 KiB blocks, stay in the arenas until a trim: `HeapTrimmer` calls `malloc_trim` on a worker thread of its own 5 seconds after the last track change, change of the queue's length, or departure of the main window from the screen. A trim walks every arena; in measurements it took 0.3–7 ms. A threshold set through `GLIBC_TUNABLES` is left as set. Other C libraries keep their own behaviour, and nothing is trimmed.
+Restarting on an unchanged file can reuse GStreamer’s pipeline and seek
+index. This avoids reading from the start on every pan. Stopping the session,
+changing files or encountering a failure releases it. Symphonia decoders
+reopen on restart.
+
+### From Rust to Qt
+
+[The output channel](../src/analysis/output.rs) preserves the active stream’s
+order. Dropping its oldest batch would leave holes in the image. When the
+queue fills, the producer waits. A generation change lets a blocked sender
+abandon obsolete work. Shutdown wakes the relay.
+
+- A **reset** tells Qt how to place subsequent columns and whether to clear
+  history. A centered refill of the same play can keep overlapping columns.
+  A change in the data layout invalidates them.
+- A **chunk** packs all channels of one column together, one byte per bin.
+  It carries the column index, sample rate, hop, FFT size and session width.
+  A newer track token can arrive without a reset during rolling gapless playback.
+- A **completion** gives the decoded extent. Qt applies it to the matching
+  track so a late end marker cannot shorten the next one.
+
+Keep the [Rust interface](../src/frontend_bridge/ffi.rs),
+[C++ declarations](../ui/src/FerrousBridgeFfi.h) and
+[command codec](../ui/src/BinaryBridgeCodec.cpp) in sync. Return each Rust
+buffer to its matching free function with the original length.
+
+### Memory limits
+
+| Storage | Limit and behavior |
+| --- | --- |
+| [GStreamer analysis sink](../src/analysis/decoders.rs) | Eight buffers. A full sink pauses the producer without losing audio. |
+| [Spectral output](../src/frontend_bridge/mod.rs) | Four batches before serialization. The serialized queue holds up to 16 MiB. |
+| Centered successor | Up to 8 MiB of staged columns. |
+| [Spectrogram lookahead](../src/analysis/retention.rs) | 64 MiB across channels for speculative work. The minimum needed to display the view takes precedence. |
+| [Waveform samples](../src/analysis/waveform_service.rs) | 32 MiB of recently used audio samples (PCM), plus the final tile and the last tile decoded. |
+| Fine summaries, 64–512 frames per point | Separate 16 MiB cache. With only the meter reading, this and the PCM cache shrink to 2 MiB each. |
+| Coarse summaries, 1,024–16,384 frames per point | 16 MiB for the open file. One pending file can retain another 16 MiB and its final PCM tile. |
+
+Rust and Qt share `ferrous_ffi_spectrogram_ring_capacity`. In addition to
+lookahead, the ring keeps one view of history in centered mode and two in
+rolling mode. The calculation uses at least 1,920 logical pixels. Opening
+a wider viewer grows the ring. It can shrink on a reset that clears history.
+
+These budgets exclude the rendered images, decoder state and work in flight.
+On glibc, [allocator setup](../ui/src/HeapAllocator.cpp) sets the mapping and
+trim thresholds to 128 KiB unless overridden through `GLIBC_TUNABLES`.
+[HeapTrimmer](../ui/src/HeapTrimmer.cpp) schedules a trim when the track or
+queue length changes or the main window goes off screen. A worker runs it
+after five seconds without another request.
 
 ## Waveform queries
 
-Detail requests run on Qt worker threads, which also parse the reply, so the GUI thread only takes the parsed window. While playing, nine tenths of a request's margins lie ahead of the view, which playback uses up; the next request goes out once less than 60% of a margin is left. Paused, the margins are even. A shared Rust service gives them one persistent decoder, held for one tile at a time, and caches PCM and min/max summaries; the level meter decodes between the tiles of a detail window. File identity includes path, length, modification time, device, inode and change time, so a replacement of the same length and time, such as an atomic save, is another file; one file is opened at a time. A cancelled request does not wait for the service; incomplete cancelled tiles are not cached. The summary pyramid starts at 64-frame blocks and supports coarser power-of-two queries without decoding again. Its levels from 1,024 frames up, about 6% of it, are kept for the whole file outside the LRU: whole-track and zoomed-out windows read every tile, and the full pyramid of a hi-res surround track (about 43 MB for five minutes of 96 kHz 5.1) does not fit the LRU, so they would decode the whole file each time. Once a window has read part of the file, a later window over that part at 1,024 frames a point or more decodes at most the two tiles its ends clip, and a whole-track window decodes nothing. The coarse budget holds about 26 minutes of 96 kHz 5.1, 13 of 192 kHz 5.1, or two hours of 44.1 kHz stereo; coarse windows over the rest of a longer file aggregate its fine levels if the LRU holds them, and otherwise decode it again. Clipped endpoints use PCM to avoid including samples outside the requested interval; a window that reaches the end of the file uses summaries for its last tile, and the PCM of that tile stays cached for windows that end just short of it. Only windows at sample resolution, below 64 frames a point, keep the PCM they read. A window of summaries builds the summaries of the tiles it decodes, its clipped end included, and keeps those, not the PCM: the next window of playback, or of the level meter, reads that end's summaries. The tile decoded last stays at hand, so a request that waited for its decode, or a window ending within it again, does not decode it twice.
+The **overview** is a compact set of peaks for the whole track. The
+**detail window** gives the editor or level meter the extrema for a specific
+time range at a chosen resolution. A saved overview alone cannot answer
+a per-channel query.
 
-The service keeps a session only while a reader in the UI needs it. A waveform view and the level meter each hold their file while they are shown in a window on screen; a hidden view, such as the one the spectrogram replaces, one in a window off screen, a hidden or stopped meter, and an item that moves to another file release it. While only the meter holds a file, the PCM and fine summary caches shrink to 2 MiB each, which its two-second windows need. Once nothing holds it, the session closes, with its decoder and caches; if the file is the current track's, its coarse summaries, the end of the file and the PCM of its last tile wait for the next session of the file, as the overview's do, so a whole-track view shown again decodes nothing, and a zoomed one decodes the tiles it shows. A track change drops what the service holds of another file that nothing reads, and keeps what waits for the track's own, as when it plays again. Readers retain and release on the GUI thread, a new file before the old one; closing a session, which stops a GStreamer decoder's pipeline, runs on the thread pool, and keeps what a reader retained since. A request still reading a closed session finishes with it, and a request whose reader went away while it opened its file keeps no session.
+### Overview and coverage
 
-The overview decode of a track, which runs when the track has no saved overview, builds these coarse levels as well, up to the same budget, so the first whole-track window after it decodes nothing. It reads the packets of the decoder the service opens for the file and places them in tiles as the service's decoder does when it reads the file in order, before the overview's timeline fills gaps with silence, and builds their summaries with the same code, so they are the service's own: gaps stay missing coverage, and only tiles that hold audio are kept. Only a decode that reaches the end of the file hands them over, with the end of the file and the PCM of its last tile, and it does so before its last update. They go to the service's session of the file if one is open, or else wait for the session that opens it. A session takes them only if the identity of the file, read from the handle the overview decoded, is its own, and the decoder, rate and channel count are those it reads with; summaries of its path that do not match are dropped. A session's identity is that of a handle it opens before its decoder opens the path; if the path holds another file once the decoder has opened it, the session takes no summaries. A file that Symphonia opens but reads no audio from is read with GStreamer, and the session reads its first audio when it opens, so it knows which decoder reads the file. A cancelled, superseded or failed overview hands nothing over, and summaries no session took are dropped when another track loads.
+On a cache miss, a background job reads the source at its native rate.
+It sends a [first preview](../src/analysis/fft.rs) once it has enough peaks
+and subsequent previews at least 240 ms apart. Each update says how much
+audio it covers.
 
-The waveform editor has at most one detail request in flight. While playback moves the view on, that request stays as long as it covers part of the view, and its arrival asks for what it misses. A zoom, a resize, another track, or a seek to a view it does not cover cancels it.
+- **Complete.** [The cache](../src/analysis/cache.rs) keeps up to 256 tracks
+  in memory and prunes the database to the 4,096 most recently used entries.
+  Stopping with a track selected keeps its overview.
+- **Interrupted by a read error.** Show the covered portion and try again
+  on the next play. Only complete overviews are saved.
+- **File ends early.** For lossless or PCM audio with a known length,
+  compare the last decoded packet’s end with the header. An interior gap
+  alone does not shorten the track. The bridge reports the cut once per play
+  in Recent Issues. `ANALYSIS_FLAG_WAVEFORM_ENDS_EARLY` tells the plot to
+  mark where the audio ends.
 
-At a deep zoom, playback can move the view past its detail before the next window arrives. Until it does, the view shows what it has. Samples drawn directly are drawn from the detail that still overlaps the view, and playback tiles stay while one is in view. The rest of the view stays empty. A raster that playback has left is drawn again only after a new window arrives or a request fails. Without that limit, a fullscreen view would draw and upload a raster of up to 59 MB on every frame. A seek, pause, zoom or resize still redraws it at once. A zoom out whose detail is not there yet keeps showing the deeper zoom. Playing, it switches as soon as the detail arrives, because playback tiles or samples draw it from then on. Paused, or for the whole track, the new zoom's raster is drawn a part each frame and shown once complete.
+### Detail and cache reuse
 
-Native channels and the arithmetic downmix have separate extrema: averaging channel extrema would destroy phase cancellation. The versioned WVF2 payload carries both. The compact whole-track overview remains a separate background job with a persistent cache, partial-coverage metadata, and peak-preserving reduction. It takes the peak of every decoded sample at the stream's own rate, whether Symphonia decodes the file or GStreamer does, in the analysis's pipeline. Its decode sends the first preview as soon as it has peaks enough to show, and later ones at most every 240 ms; a preview covers only the audio decoded so far. Only an overview whose decode reached the end of the file is saved, with the seconds it covers; one that an error stopped shows what it covers and is decoded again the next time the track plays. Loading a saved overview counts as a use, and the cache keeps the 4,096 used last. A stopped track keeps its overview, as the analysis does, and playing it again decodes none; only a stop that leaves no track clears it. A track that a change while stopped makes current loads its overview once it plays.
+Qt workers request and parse [waveform windows](../src/analysis/waveform_window.rs).
+The `WVF2` reply carries minima and maxima for each native channel, followed
+by those of the arithmetic downmix. **Mix the samples before measuring peaks.**
+Two channels with opposite signals can each peak at full scale while their
+mix is silent.
 
-## Channel positions
+The [Rust service](../src/analysis/waveform_service.rs) shares a decoder
+between readers of the same file. Each request holds it for one 16,384-frame
+tile at a time, so the meter can read between tiles of a long editor request.
 
-Channel positions are probed on the metadata worker using the same decoder selection as visualization analysis. The metadata protocol carries labels in native PCM channel order. Recognized speaker sets restore the status layout name and icon; unknown layouts retain the channel count. Waveform and spectrogram labels use the reported positions, falling back to numbers for unknown surround positions. Late layout metadata updates the lane labels without replacing panes or clearing their history. The meter's columns take the lanes' labels in their tooltips and accessible names.
+- **Close up.** Below 64 frames per point, use PCM. Read clipped endpoints
+  from samples too, so no peak outside the requested range slips in.
+- **Zoomed out.** Use the [summary pyramid](../src/analysis/waveform_pyramid.rs).
+  Keep coarse levels separately so a whole-track query cannot evict its
+  own starting tiles. Beyond that budget, reuse fine summaries or decode again.
+- **After an [overview decode](../src/analysis/waveform_prefill.rs).** Reuse
+  the coarse summaries and final PCM tile only after a complete decode with
+  the same decoder, rate, channel count and file identity. The identity
+  includes the path, device, inode, length, modification time and change time.
 
-## Level meter
+The editor and meter [retain the file](../ui/src/WaveformReaderLease.cpp)
+while they need it. The last release closes the decoder off the GUI thread.
+The current track’s coarse data can wait for the next reader. Cancelled
+requests leave no partially decoded tile in the cache.
 
-Each lane of the visualization, in the main window and in both viewers, carries the meter's 13-pixel column at its right end, out to the pane's edge: a 1-pixel seam, a 1-pixel keyline in the plot's `meterKeyline`, 3:1 on the trough, as the meter's own edge, then an 11-pixel vertical track out to the column's right edge (`LevelMeterItem`). Configure Ferrous → Visualization → “Level meter: Show at the end of each lane” controls it and is persisted as `show_level_meter`. It is off for a new install; a settings file without the key, from a build that showed the meter by default, keeps it on (`config::parse_settings_text`). While the option is on, the column is reserved, also when nothing plays: paused or stopped, it is an empty trough; the plot narrows only when the option changes, never on play, stop or the end of a file. Hiding the meter clears its source, cancels pending queries and releases its file in the waveform detail service. One lane shows the loudest of the channels; a lane per channel shows its own.
+### When playback outruns detail
 
-The meter reads source levels before listening volume and channel mute/solo. It reuses the waveform service through the existing WVF2 interface, requesting at most 2,048 extrema points over two seconds on a Qt worker thread. One request may be in flight, with one current window and one staged replacement. Cancellation and generation checks discard results after seeks, track changes, pause, or hiding the view; failed reads retry after a delay. Only bins whose end has reached the transport playhead contribute to the display.
+The editor keeps one request in flight. While playing, 90% of the extra
+range lies ahead of the view. Paused, the margins are equal. A request
+that still overlaps a moving view can finish. The editor then asks for
+any missing range.
 
-The scale runs from −60 to 0 dBFS, its listed levels evenly spaced: −6, −12, −24 and −48 dB at four fifths to one fifth of its height. The fill rises from the bottom over the plot's `meterTrough` as a ladder of 3-pixel rungs on a 4-pixel pitch, in the plot's `meterFill`: on the spectrogram the app icon's magenta, at least 3:1 on the trough and apart from the clip lamp's red; on the waveform the pane's waveform colour mixed toward the view, at least 3:1 on the trough, and 4.4:1 in a light theme, where at 3:1 the lit ladder read as a hatch. In either mode the fill is on a 6-pixel body with the trough 1 pixel either side of it, after the column's seam and keyline. The meter's marks, at −6, −12 and −24 dB (−6 and −24 in lanes under 64 pixels), are 2-pixel gaps in the ladder, whose rungs start again over each, with a tick as tall beside each on the track's outer 4 pixels, from the body's edge, in the plot's `meterTick`, at 4:1 on the trough, so they show above the fill too. Above the fill the ladder goes on unlit, in the plot's `meterUnlit`, while a track is loaded; before any audio the column shows its marks alone. Both modes draw the one meter, of the same input, scale, marks and geometry; only its colours differ. A 2-pixel line across the body, at full brightness, marks the held peak, and a 3-pixel clip lamp at the top lights for 2 seconds after a bin at full scale; its tooltip and accessible value say “clipping”. Each channel has immediate attack, 20 dB/s release, and a peak held for 1.5 seconds before falling at 20 dB/s. Elapsed-time ballistics apply each bin when it ended, so changing display refresh rate does not change hold or decay. Every bin since the previous frame counts once, also after the meter has been idle, and pausing or resuming first brings the levels up to that moment. During playback the columns show the levels as of the newest bin heard, not partway into the next, so a steady signal draws steady columns. The scene graph draws rectangles, and the fill's rungs as a texture of one texel per device pixel of the scale, drawn again only when the scale's height or the fill's colour changes; fills and ticks end on device pixels. A frame is requested only when a fill, tick or lamp changes by a device pixel, or on a resize or scale change. Each presented frame advances the meter; with nothing to draw, a single-shot timer wakes it for its next change: the next pixel of a decay, the end of a peak hold or of the clip lamp, computed in closed form, or, during playback, the first upcoming bin that changes a column, found by looking up to 0.5 seconds ahead in the current window. Steady levels, silence, held peaks, and a settled pause or stop draw no frames, and a settled pause or stop leaves no timer running. Pause lets the levels and held peaks decay; stop and transport discontinuities clear them. Exact levels go to a reader, the column's tooltip or assistive technology, at most four times a second, and only while one reads them.
-
-## The plot layer
-
-Labels, the Mute and Solo buttons, the mode switch, the meter and the pane's states are one layer over whichever plot shows (`ui/qml/viewers/PlotLayer.qml`), in the plot's own colours (`UiPalette.plotColors`): a fixed set on the spectrogram, which looks the same in both themes, and the view's on the waveform. Lanes share one layout, a 1-pixel seam on the rows at k × height / lanes (`ui/qml/logic/PlotLanes.js`, `LevelMeterItem::laneRows`), which the waveform's own seams follow. A lane shorter than four grid units (72 pixels at the default font), such as each of 5.1's in the main window, has a compact head: a 16-pixel label with 11-pixel text and 20-pixel Mute and Solo buttons, which show on the pointer or keyboard focus but not with a viewer's controls. The spectrogram's scale, when it is on, is drawn by `SpectrogramItem` as outlined text in cached textures, each label over a soft shade of its own, with ticks cased in the labels' outline: frequency labels with their unit and a 4-pixel tick at the right edge (8 pixels clear of the level meter), skipped within 34 pixels of a lane's top, and time labels with a 5-pixel tick along the top of the first lane, 10 seconds apart at zoom 1 and down to a tenth of a second apart zoomed in, clear of the left edge and of the mode switch. The waveform has no scale. The crosshair's readout is drawn on the plot, as the waveform's is, on plates in the plot's colours that clamp inside the lane (`ui/src/CrosshairReadout.h`): the frequency and level on the hovered lane's right edge at the horizontal line, left of the frequency scale while it shows and 16 pixels clear of the mode switch and the plates beside it, and the time on the lowest lane's bottom edge at the vertical line. Each plate follows only its own line, so neither jumps: the value stays above the time where the lane is tall enough, and in a lane too short for that the time stops at the value's left edge; it also stops right of the lowest lane's label and Mute and Solo buttons (`PlotLayer.lowestLaneHeadBounds`), and neither plate goes under them. A plot too narrow for both plates leaves one out, the same one wherever the pointer is: the value where the time fits neither above nor beside it, and the time where it doesn't fit right of the lane head on its own. Whether a plate fits goes by the widest text it can show, with each digit the font's widest and measured again when the font changes, so a plate doesn't come and go as the level and time under the pointer change. Left of a gapless boundary, the time is the previous track's. `SpectrogramItem` lays the plates out with the crosshair and hands their text to the GUI thread (`crosshairReadout`) only when it changes. When the overview decode finds that a lossless or PCM file's timeline ends before the length its header gives (the end of the last packet that decoded, so a damaged packet inside the file is a gap, not an end), the analysis reports it once per play as a warning in Recent Issues and flags it in the analysis frame (`ANALYSIS_FLAG_WAVEFORM_ENDS_EARLY`), with the cut as the waveform's coverage. Analysis snapshots and frames carry the track token they are of: the bridge applies a snapshot only to its own track, so one of the track before that waits in the queue at a track change, Repeat One's included, cannot mark the next; the UI ignores a frame of a track older than the one playback has told it of; the pane shows “The file ends at m:ss.” in the empty part of the plot after the cut, which the plot items report as `markerX` only when it moves by a pixel. Such a file's overview is not saved, so every play finds the cut again.
+At deep zoom, playback can leave the available data behind. Keep overlapping
+samples and tiles visible and leave gaps blank. Redrawing the same incomplete
+raster every frame would waste a full-screen upload. On zoom out, keep the old
+view until the new detail is ready. Both requests and tiles carry generation
+numbers so a late result cannot overwrite a newer one.
 
 ## Qt rendering and visibility
 
-Each spectrogram item owns its raw ring and rendered canvas under its state mutex. The ring takes memory in blocks of 64 columns, each when one of its columns is first written, so making room for a ring on a track, mode or FFT size change costs the GUI thread nothing however large the ring is; columns not written yet draw as missing. A rolling ring is written in the order the columns arrive. A centered session's ring keeps each column at the write sequence of its offset from the session's first column, which the worker's reset gives, so that the columns left of the playhead, which arrive after those right of it, land where they belong, and the ring drops the columns furthest left first; a column further left than the ring reaches from its newest is not written. A session the analysis restarts for the same track and settings, as a pan or a seek of a centered view out of the session's window does, makes the columns the ring already has: its resets do not clear the history, and the ring keeps the track's columns that the new session has room for, from its first column to a capacity on, each in its slot, until the session's own replace them. Two such refills in quick succession then do not blank what the first one drew. A reset that clears the history, as one for another zoom, FFT size, band or channel layout does, or one on a continued timeline or while the worker may go on to another file, starts the ring over, as does a reset of another track; of two resets waiting for their data, the later clears the ring if either does. After a switch to rolling mode the ring goes on so for that session's track, renumbered a capacity on if it needs to be, so that the history the worker then sends left of the session's first column has write sequences too; the columns stay in their slots. The ring is renumbered so too when that history comes after the view became centered again, as the worker goes on with a history it has begun, and keeps it for the next switch to rolling mode; a column of the session's track further left than the ring reaches is not written. The worker's reset says how the ring takes its session's columns: by their column for a session that started, or last sought, centered, whatever the view's mode is when the reset or its data comes, so a view that becomes rolling just before a centered seek's reset or its data comes places them, and the history, so too; a centered view takes every session's columns by their column. `BridgeClient` gives the views a new display mode before it sends it to the backend, since the columns the worker sends for it come to them straight from the bridge. The rolling view shows the ring from its oldest column on, which moves left only once the history reaches the columns it had, so the history shows whole. A rolling ring written in the order its columns arrive drops a column of its track that comes before its newest. Matching panes share immutable frequency-bin projection ranges and color lookup tables through weak references. Render passes retain their projection; image updates preserve previously retained `QImage` copies. This shares reusable rendering calculations without introducing a second global owner for mutable timeline state.
+### Switching plots and hiding windows
 
-A window is on screen while it is visible, not minimized, and exposed (`WindowPresence`). On Wayland, xdg-shell has no minimized state, so a minimized window keeps reporting the visibility it had; Qt marks it unexposed once the compositor stops answering its frame callbacks, as it does for a minimized window, one on another virtual desktop, or one whose display is off. A window that stops being exposed stays on screen for two more seconds, so that a brief unexposure, such as a desktop switch or a live resize, stops and restarts nothing; one exposed again is back at once. `BridgeClient` coalesces item and window changes and enables spectral analysis when at least one registered item is visible in a window on screen. Hiding all views stops decoding, cancels staging, and advances the generation. Transport and track changes still update analysis state. Showing a view starts a fresh generation at the latest position, including a viewport of rolling history. When analysis stops, every spectrogram pane frees its column ring and canvas and takes no columns until analysis starts again; its textures go with its scene node if its window still draws. A pane hidden while another keeps analysis on keeps its columns, so showing it again restarts nothing for the panes on screen. Analysis counts the times it stops and publishes the generation the latest stop made (`ferrous_ffi_bridge_spectrogram_stops`). No session starts while it is off, so `BridgeClient` drops every spectral frame from the stop until one newer than that generation arrives, waiting for the count to reach its own stops first; frames still on their way from before the stop, resets included, never reach the panes. The non-Qt analysis API defaults to enabled.
+[Main.qml](../ui/qml/Main.qml) keeps the spectrogram running under the
+waveform so switching back is immediate. While covered, it ignores input
+and stays out of the accessibility tree. Switching to the waveform keeps
+the spectrogram visible until the waveform has a picture to show.
 
-A hidden pane skips animation ticks and canvas writes while retaining batches needed by another visible pane. Showing it invalidates the canvas. Hidden waveform surfaces clear their detail source, cancelling detail queries and releasing their file in the detail service (see Waveform queries); the one-off overview cache job remains independent. A spectrogram pane or waveform editor that is hidden, such as the view the other visualization mode replaces, or that is in a window off screen asks for no playback frames: it cancels the frame it waits for and follows the clock without frames, through seeks and track changes, including a gapless successor or Repeat-One. Shown again, it asks for one frame, which draws playback where it is then, and its frames follow from there. The waveform editor also decodes no detail then: leaving the screen cancels its request in flight and releases its file in the detail service, and neither the clock nor its frames ask for another; it keeps the detail it has, and shown again asks for the detail of its view if that does not cover it. The level meter in a window off screen clears its levels and cancels its queries, as when it is hidden. Qt asks a hidden item for its scene node as well, whenever the item changes or enters another window; a hidden waveform editor keeps the node it has and draws nothing into it, so the waveform that the spectrogram replaces does not draw a whole screen into the fullscreen viewer's first frame.
+While the window is on screen, a hidden waveform can fetch whole-track
+detail for its first appearance. It does this when the overview alone
+cannot draw the channels or mix accurately. The editor keeps the result
+and releases its reader.
 
-The fullscreen viewers' windows are made the first time each viewer opens over the whole screen, not at startup, and are only hidden when it closes. Qt keeps the graphics context and the scene graph of a hidden window, so a viewer that opens again sets neither up again. The views it shows still make new textures in it, as in any other window: each window draws with a context of its own, on a render thread of its own. A hidden viewer window is off screen, as a minimized one is.
+[WindowPresence](../ui/src/WindowPresence.cpp) checks visibility, minimization
+and exposure. A previously exposed window gets two seconds of grace if it
+loses exposure. This avoids restarting analysis during a brief resize or
+desktop switch. Hiding the window ends its activity immediately.
 
-During playback the spectrogram and the waveform editor ask for a frame only when it would differ from the last one. A zoomed waveform that follows the playhead moves by whole device pixels: its view starts on a device pixel of the track's own grid, with the playhead on its middle pixel, and moves on a pixel when the playhead reaches its next one, so the frames between are the same and it changes only at those steps. A waveform that a middle-drag has detached from the playhead stays still, on the same grid, and changes only as the playhead reaches its next pixel; the playhead reaching 85 % of its width starts a glide back, worked out from the playhead's position rather than a timer, in which the view moves on by more than the playhead and every frame differs, until it follows again with the playhead on its middle pixel. Where the glide starts is decided as the middle press, or autoscroll, lets go of the view, never while it holds it (`ViewFollow::Arm`): a playhead left of 85 % then glides it from there; one past 85 % but still on a column of the view glides it from the view's right edge, as the playhead would leave it, the glide holding the playhead on the last column that draws it and easing it to the middle from there, so that it never leaves the view; one past the view leaves it where it is. A spectrogram that scrolls, rolling or centered, moves by whole device pixels: its canvas stays on the pixel it has reached until the scroll has gone a whole pixel further, so the column under a centered playhead is the one playing, as in a view that stays still. It changes only at those steps and when playback reaches the next column, which comes in at the right edge. A centered spectrogram that stays still, such as one showing the whole track, and a waveform showing the whole track or one of its ends, change only when the playhead reaches its next pixel or the view starts to follow it. The item works out, from the frame it last drew, when playback reaches that point on the clock's course. Once a frame is swapped, Qt's Wayland window delivers a request only with the compositor's next frame callback, which comes with the next refresh: a request made a little after the callback it was due with waits a whole refresh, and the view then jumps by two steps (#799). So as each frame of the window is swapped, a frame due by the window's next one is asked for at once. The next frame starts a refresh after the latest one at most, and draws playback at its start: the waveform editor, like the spectrogram, draws its frame at the time it published the frame's range for. While the view moves on with most refreshes, by two device pixels in three refreshes or more, a frame due with the frame after the next one keeps the window's frames going for that refresh without drawing the view again (`QQuickWindow::update()`), and that frame's swap asks for it: a window left without a frame for a refresh starts its next one at once, where the frames before it waited for a callback, so that it would be shown a refresh sooner after its sample than they were, and the view would jump. A view that moves on less often leaves every refresh between its frames out alike, and a capped waveform leaves refreshes out on purpose. A frame due later is woken by a single-shot timer that the spectrogram panes and the waveform editor of a window share (`PlaybackFrameScheduler`), with the refresh whose frame shows it, on the grid of the window's refreshes taken from the frames that started with a callback, so that it is shown with them; until the grid is known, the item keeps the window's frames going for a refresh to learn it, and the timer wakes the frame at a whole millisecond. Either way, views whose pixels change together are drawn in one frame of the window. While playing, a waveform that scrolls faster than 4,000 logical pixels a second, its pixels a sample times the track's sample rate, is drawn at most about 120 times a second, where every refresh would draw a texture moving too fast to follow: on every n-th refresh of its window's screen, n the whole number nearest the refresh rate over 120, so that its frames are evenly spaced. That is every 3rd refresh at 360 Hz, every 2nd at 240 Hz, and every refresh at 144 Hz and below. The cap comes on above 4,000 px/s and goes off below 3,200 px/s, so that a zoom near the threshold does not switch it back and forth, and it follows the window to another screen and the screen's rate as it changes. Capped frames keep to a grid of their interval from the first, so that a timer that wakes a little late delays only its own frame; one a refresh or more late, or a frame drawn at once, starts the grid again from itself. A pause, a resume, a seek, a track change, a zoom, a resize and an edit are drawn at once, whenever the next capped frame is due; a playback tile or detail window that comes in between shows with the next capped frame. A centered spectrogram that a middle-drag has detached from the playhead stays still, a whole column at a time, and changes only as the playhead reaches its next pixel, leaves the view, or reaches the point it glides back from, 85 % of its width or its right edge, where it glides back as the waveform does, asking for every frame until it follows again; the lanes of a plot share where their view is (`SpectrogramViewFollow`), each takes a clock change or a glide's start once, and each draws it from the same playhead. Autoscroll after a middle click (`ViewAutoscroll`, for both plots) is kept apart from the middle-drag: it watches the plot's window for the pointer, Escape, the middle click that stops it and the loss of focus, and moves the detached view with the window's frames, by the time since the last frame shown and a speed from the pointer's distance to the click (`ViewAutoscroll::viewsPerSecond`): none in a 12 px dead zone, then the square of the distance past it, four view widths a second at half the plot's width, up to eight past the plot. The pointer's x is clamped to the window, and a Leave, which carries no position, is not handled: the speed stays the one where the pointer was last seen: the window learns nothing of the pointer outside it, so the frames go on moving the view at that speed, with no more events, until an Enter or a move takes the speed from the pointer again or autoscroll stops. It asks for the next frame only while the view moves, so a pointer in its dead zone, or a view held at an end of the track, asks for none. Its anchor is kept unrounded, so a scroll slower than a column a frame still moves the view; the centered spectrogram scrolls at most 200 s of the track a second, which at the default zoom throttles none of the four views a second for a view up to 50 s wide and which the centered decode keeps up with on a desktop CPU, and draws the columns still to come as missing. A view brought back to the playhead ends it, and its end arms the re-attach point as the end of a drag does. A moved view shows a canvas it replaces at the canvas's own times, also when it is mostly off the view. While a moved view's columns are decoded again, its canvas is neither frozen nor dropped: a reset that keeps the ring's columns leaves the canvas as drawn, and a rasterization of it under way, as both show those columns still; after any other reset of it, a rasterization with columns still missing keeps it as the backdrop, at the times of its own, until they arrive. A pan moves the canvas with the view in the frame that shows the move, back in time as on, drawing only the pixels it uncovers: up to 128 canvas pixels in a frame, or half again as many as playback has gone since the canvas was drawn when that is more; a move further than that is rasterized on a worker, and a pan replaces that rasterization only once the view is a canvas width away from it, so that one arrives while the drag goes on, however long a canvas as wide as a full screen takes. A spectrogram showing a zoom preview, or holding its position until data arrives, asks for every frame, as does a waveform while it draws a cache over several frames; a playback tile that a worker has made asks for a frame of its own, or hands a zoom over. After a seek outside the decoded columns, a centered pane shows its previous image until the playhead's column arrives; the columns left of it then draw as missing until they arrive. A zoom shows its preview until its data covers the whole view. A clock sample that only corrects the course reschedules that frame; a seek, a track change, including a gapless successor or Repeat-One, and a pause show at once. Data, rasterizations, and property changes still ask for their own frames, except columns that a playing spectrogram receives ahead of the last ones it shows: they show only once playback reaches them, in frames it has already asked for. Texture nodes are only changed when their texture or placement does, so a frame that moves only the playhead leaves the canvas nodes alone.
+| What goes off screen? | What happens |
+| --- | --- |
+| One spectrogram pane, while another remains visible | Keep incoming columns. Skip playback frames and canvas updates until the pane returns. |
+| The last visible spectrogram pane | [BridgeClient](../ui/src/BridgeClient.cpp) stops spectral decoding and staging. All panes release their rings and canvases. Transport and track updates continue. |
+| A waveform window | Cancel detail work and release the reader. On return, request only detail the current view lacks. The overview job runs independently. |
+| The level meter | Clear levels, cancel queries and release the reader. |
 
-With OpenGL, a pane's canvas is one OpenGL texture of the item's own, kept from frame to frame and split only where the canvas is wider than OpenGL's largest texture; Qt's scene graph draws it through `QNativeInterface::QSGOpenGLTexture`. While the scene graph synchronizes, with its context current, a frame uploads into it with `glTexSubImage2D` the canvas columns drawn since the last frame, in the order they were drawn: a rasterization's canvas first, whole, then the columns drawn over it since. Two spans of the texture draw the ring across its wrap and a third the newest column, all with one texture, so the renderer can batch them, and scrolling moves only those spans. A new scene graph or window makes new textures from the whole canvas; the old ones are deleted with their own window's context. Qt's public API cannot update part of a texture with other renderers, so they get the canvas in tiles of 64 columns, each made again when one of its columns changes; so does a canvas taller than OpenGL's largest texture, whose tiles Qt scales to fit.
+**What if a reset is still in the queue?** Qt waits for Rust to acknowledge
+the stops it sent, then accepts only generations newer than the last stop.
+That keeps stale resets and data out of the empty ring. On return, decoding
+starts at the latest position, with a view of history in rolling mode.
 
-The playback clock's own properties, which QML binds, change only when a view would show it: its text once a second, and its position by the step the transport bar asks for, a device pixel of the seek bar. The clock works out when playback reaches the next of either and wakes then with a single-shot timer; a seek, a track change, a pause, a resume or a change of the step shows the exact position at once. What starts from the position, such as a relative seek or a step of the seek bar's keys or wheel, reads the exact position from the clock on demand. A main window off screen (see above) turns off the clock's timer. Its properties then follow the engine's samples, and catch up when the window is back on screen, so the transport bar and the status bar show the position at once. MPRIS reads the clock directly, and Last.fm's scrobble timing follows the backend's playback state, so neither depends on those updates.
+### Frame scheduling
+
+A 60 Hz display can show the same plot on consecutive refreshes. At 48 kHz,
+1× zoom and 100% display scale, a scrolling spectrogram moves **46.875 pixels
+per second** (48,000 ÷ 1,024). It moves in whole device pixels. To investigate
+a jump, compare the distance moved with the elapsed playback time.
+
+[PlaybackFrameScheduler](../ui/src/PlaybackFrameScheduler.h) coordinates the
+spectrogram panes and waveform editor in each window. After a frame swap,
+the items work out when the next pixel or column will change.
+
+| When the next change is due | How Qt schedules it |
+| --- | --- |
+| Next refresh | Request the frame immediately after the swap. Missing the Wayland frame callback can delay it by a full refresh. |
+| One refresh later, during frequent motion | Keep the window updating through the intervening refresh. The plot can reuse its image. |
+| Further ahead | Use one timer shared by the window’s plots, aligned to the observed refresh interval. |
+
+A small clock correction reschedules the next frame. A seek, track change,
+pause or resume draws immediately. QML’s time text changes once per second
+and the seek bar steps by device pixel. Relative seeks and MPRIS read the
+clock directly, even when the main window’s display timer is off.
+
+**Fast waveform scrolling** has a separate limit. Above 4,000 logical pixels
+per second, the editor targets 120 fps at evenly spaced refreshes. That’s
+every third refresh at 360 Hz and every second at 240 Hz. The limit lifts
+below 3,200 pixels per second to avoid repeated switching near the cutoff.
+
+### Panning and following playback
+
+A [middle drag or autoscroll](SHORTCUTS.md#explore-a-passage-while-the-music-plays)
+detaches a zoomed waveform or centered spectrogram. [ViewAutoscroll](../ui/src/ViewAutoscroll.cpp)
+uses pointer distance and elapsed time between frames. It retains fractional
+movement and stops requesting frames in the dead zone or at a track boundary.
+
+[SpectrogramViewFollow](../ui/src/SpectrogramViewFollow.cpp) shares one view
+across lanes. It sends the view’s center time and track token to Rust at
+most once every 50 ms during movement, then sends the final position.
+Returning to the playhead clears the anchor immediately. Rust ignores anchors
+from an earlier play.
+
+On release, [ViewFollow](../ui/src/ViewFollow.h) decides when to glide back.
+
+- **Playhead before 85% of the view.** Start the glide when it reaches 85%.
+- **Past 85% but still visible.** Start at the right edge and keep the
+  playhead in sight as it returns to the middle.
+- **Already beyond the view.** Leave the view where the user put it.
+
+The glide follows playback time. Switching plots returns both to the playhead.
+
+**Switching from centered to rolling** needs a whole view of history behind
+the playhead. A centered session can fill the missing left half. If the session
+followed a user-moved view, analysis restarts around the playhead instead.
+
+### Spectrogram rendering
+
+Each [spectrogram pane](../ui/src/SpectrogramItem.h) keeps three forms of
+the same view.
+
+1. **Ring.** Raw frequency bins occupy blocks of 64 columns allocated on
+   first write. Rolling sessions normally append in arrival order. Centered
+   sessions place columns by index so the left side can arrive last. The
+   reset carries that choice across a mode switch, even if Qt has switched
+   to rolling before the first batch arrives.
+2. **Canvas.** A small pan redraws only the exposed pixels. A worker
+   rasterizes larger moves. While it works, the old image stays aligned
+   to its original times. Only a result matching both the latest request
+   and the current ring generation can replace it.
+3. **Textures.** OpenGL uploads changed spans of a persistent texture.
+   Other renderers replace affected 64-column tiles. Moving to a different
+   window creates textures for its graphics context. Moving just the
+   playhead leaves the canvas textures alone.
+
+After a centered seek, the pane can hold its previous image until the
+playhead column arrives, then show gaps on the left as they fill. A zoom
+preview waits for coverage of the whole view. Columns decoded ahead of
+playback need no extra frame until they enter the visible range.
 
 ### Waveform rendering
 
-The [waveform editor](../ui/src/WaveformEditorItem.cpp) chooses how to draw the
-detail it already has. See [waveform queries](#waveform-queries) for what
-happens when playback outruns that detail.
+The [waveform editor](../ui/src/WaveformEditorItem.cpp) chooses how to draw
+the [available detail](#when-playback-outruns-detail) based on zoom and speed.
 
 | View | What changes as the track plays |
 | --- | --- |
-| Scrolling waveform | Workers draw missing tiles and look up to 50 ms ahead. The scene graph reuses textures as the view moves. While a tile is pending, the available minima and maxima fill its columns. |
-| Individual samples | At two logical pixels per sample, the native renderer switches to geometry. It translates existing chunks and builds new ones at the edge. The software renderer keeps a single raster pass. |
-| Scrolling a whole view or more per frame | The renderer builds only the visible parts of each chunk. It resumes reusing chunks below 80% of the view width per frame. The two thresholds prevent repeated switching. |
+| Scrolling waveform | Workers draw tiles up to 50 ms ahead. The scene graph reuses textures. Available minima and maxima fill the columns of pending tiles. |
+| Individual samples | At two logical pixels per sample, the native renderer moves existing geometry and builds new chunks at the edge. The software renderer keeps one raster pass. |
+| A whole view or more per frame | Build only the visible parts of each chunk. Reuse chunks again when movement falls below 80% of the view width per frame. |
 
 Each chunk owns its sample markers and the segments starting at those samples.
 It reads three neighbouring samples on each side so curves meet at the boundary.
 Changes to the track, detail, zoom, channel selection or geometry invalidate
 affected chunks.
 
-See the [editor’s drawing thresholds](../ui/src/WaveformEditorItem.h) for chunk
-width and marker spacing. The [scene graph](../ui/src/WaveformSceneGraph.cpp)
-limits each geometry node to 65,532 vertices so Qt can batch it with 16-bit indices.
+See the [editor](../ui/src/WaveformEditorItem.h) for chunk sizing and the
+[scene graph](../ui/src/WaveformSceneGraph.cpp) for the vertex limit that
+keeps each node within Qt’s 16-bit index range.
+
+## The plot layer
+
+[PlotLayer.qml](../ui/qml/viewers/PlotLayer.qml) provides the lane labels,
+Mute and Solo buttons, plot switch, meter and end-of-file warning. Both
+plots use the same [lane boundaries](../ui/qml/logic/PlotLanes.js).
+Only the spectrogram draws a frequency and time scale. See the
+[design guide](UI_DESIGN.md#visualization-and-viewers) for layout and
+[plot colours](UI_DESIGN.md#plot-colours).
+
+[Crosshair readouts](../ui/src/CrosshairReadout.h) reserve space using the
+widest possible text so values changing under the pointer cannot make a
+label appear and disappear. Each readout follows its own axis and avoids
+the lane controls. In rolling history, a time left of a gapless boundary
+belongs to the previous track.
+
+### Channel positions
+
+The metadata worker [probes speaker positions](../src/analysis/channel_layout.rs)
+in native PCM order. Known layouts get a name and icon. For an unknown
+layout the status bar keeps the channel count and unidentified surround
+lanes use numbers. Late labels update the lanes, meter tooltips and
+accessible names without clearing the plot.
+
+### Level meter
+
+[LevelMeterItem](../ui/src/LevelMeterItem.cpp) measures the source before
+listening volume, mute and solo. A single lane shows the loudest channel.
+Separate lanes show their own channels. That’s why the meter can still
+light up when a downmixed waveform shows cancellation.
+
+The meter requests up to 2,048 points over two seconds through the editor’s
+`WVF2` interface. It keeps a current window, a staged replacement and at most
+one request in flight. Each bin counts once, when the playhead reaches its
+end. This keeps the decay independent of the display refresh rate.
+
+- The scale runs from −60 to 0 dBFS. The fill rises immediately and falls
+  at 20 dB/s. The peak holds for 1.5 seconds before falling at the same
+  rate. Full scale lights the clip indicator for two seconds.
+- Pause lets levels decay. Stop and discontinuities clear them. Once a
+  paused or stopped meter settles, it requests no frames and runs no timer.
+- The [meter setting](../src/frontend_bridge/config.rs) defaults to off
+  for new installs. Older settings files without `show_level_meter` keep
+  it on. An enabled meter reserves its width even when playback stops.
 
 ## Validation and profiling
 
-Run the [validation checks](DEVELOPMENT.md#validation). Regression fixtures are synthetic or embedded and require no personal media or network access. Tests cover rolling and centered seeks, codec preroll, packet boundaries, timestamp gaps, track transitions, EOF, cancellation, stale generations, memory budgets, and Rust/Qt waveform payloads.
+Run [the full suite](DEVELOPMENT.md#validation) for changes that cross the
+Rust and Qt boundary. Use GStreamer for gapless playback. The mock backend
+has no `about-to-finish` phase.
 
-Use the [rendering benchmarks](PROFILING.md#rendering-benchmarks) for canvas
-rebuilds, texture reuse and waveform geometry. For decoder throughput, seek
-latency or frame pacing on a real display, [choose a performance harness](PROFILING.md).
+| If you change… | Check these cases |
+| --- | --- |
+| [Session scheduling](../src/analysis/session.rs) | Seek near the end, pan both ways and change modes before the reset arrives. Check the [Qt canvas](../ui/tests/tst_qml_smoke_spectrogram_canvas.cpp) for missing or misplaced columns. |
+| [Playback transitions](../ui/tests/tst_qml_smoke_spectrogram_playback.cpp) | Try a compatible successor, a different rate or channel count, Repeat One and a seek while the next file is staged. |
+| [Waveform delivery](../ui/tests/tst_qml_smoke_waveform.cpp) | Cancel a request, switch plots before detail arrives and check [partial coverage](../ui/tests/tst_qml_smoke_waveform_coverage.cpp). |
+| [Clock and frame timing](../ui/tests/tst_playback_clock.cpp) | Compare steady playback, pause and resume. Check [meter decay](../ui/tests/tst_level_meter.cpp) and a window leaving and returning to the screen. |
+
+See [profiling](PROFILING.md) for seek latency, rendering benchmarks and
+frame pacing on a real display.
