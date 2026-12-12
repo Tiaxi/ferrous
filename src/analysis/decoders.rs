@@ -294,17 +294,23 @@ pub(super) enum MatroskaClock {
 
 #[cfg(feature = "gst")]
 impl MatroskaClock {
-    fn place(&mut self, frame: u64, count: u64, rate: u32, discont: bool) -> u64 {
+    /// None means the first indexed cluster was already past the seek.
+    /// Read the unindexed prefix from the beginning in that case.
+    fn place(&mut self, frame: u64, count: u64, rate: u32, discont: bool) -> Option<u64> {
         let tolerance = u64::from(rate).div_ceil(500);
         let first = match *self {
+            Self::Seek(target) if frame > target.saturating_add(tolerance) => {
+                *self = Self::Start;
+                return None;
+            }
             // An accurate seek clips the first buffer at the target. A
             // rounded-up timestamp must not put silence before that buffer.
-            Self::Seek(target) if frame > target && frame - target <= tolerance => target,
+            Self::Seek(target) if frame > target => target,
             Self::Next(next) if !discont && frame.abs_diff(next) <= tolerance => next,
             _ => frame,
         };
         *self = Self::Next(first.saturating_add(count));
-        first
+        Some(first)
     }
 }
 
@@ -473,7 +479,15 @@ impl AudioFrameSource {
                 seek_frame,
                 ..
             } => {
-                let ns = f64_to_u64_saturating(position_seconds * 1_000_000_000.0);
+                // Seek early enough to decode the overlap packet at a
+                // Matroska cue. A late first sample from codec warm-up must
+                // not look like a missing prefix. Trim at the original target.
+                let start = if matroska.is_some() {
+                    (position_seconds - 0.1).max(0.0)
+                } else {
+                    position_seconds
+                };
+                let ns = f64_to_u64_saturating(start * 1_000_000_000.0);
                 pipeline.seek_simple(
                     spectrogram_seek_flags_for_path(path),
                     gst::ClockTime::from_nseconds(ns),
@@ -680,12 +694,20 @@ fn read_gstreamer_frames(
     let frame = timestamp_frame(time.nseconds(), 1, 1_000_000_000, sample_rate);
     let first_frame = if let Some(clock) = matroska {
         let count = usize_to_u64(buffer.size() / 4 / channels);
-        clock.place(
+        let Some(first) = clock.place(
             frame,
             count,
             sample_rate,
             buffer.flags().contains(gst::BufferFlags::DISCONT),
-        )
+        ) else {
+            // Seeking to zero can land on the same late cue. Restart
+            // decodebin instead. next_frames trims to the original target,
+            // returning control to the worker after every preroll packet.
+            pipeline.set_state(gst::State::Null)?;
+            pipeline.set_state(gst::State::Playing)?;
+            return Ok(AudioRead::Pending);
+        };
+        first
     } else {
         frame
     };
@@ -1469,13 +1491,96 @@ mod tests {
         for (index, frame) in [0, 96, 176, 192, 288, 384, 480].into_iter().enumerate() {
             assert_eq!(
                 clock.place(frame, 80, 96_000, false),
-                usize_to_u64(index) * 80
+                Some(usize_to_u64(index) * 80)
             );
         }
-        assert_eq!(clock.place(600, 80, 96_000, true), 600);
-        assert_eq!(clock.place(1920, 80, 96_000, false), 1920);
+        assert_eq!(clock.place(600, 80, 96_000, true), Some(600));
+        assert_eq!(clock.place(1920, 80, 96_000, false), Some(1920));
         let mut sought = MatroskaClock::Seek(512);
-        assert_eq!(sought.place(513, 80, 96_000, true), 512);
+        assert_eq!(sought.place(513, 80, 96_000, true), Some(512));
+    }
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn matroska_vorbis_seek_just_after_a_cue_keeps_the_index() {
+        let path = super::super::tests::encode_tone(
+            "mka",
+            "vorbisenc ! matroskamux min-index-interval=500000000",
+            4,
+            48_000,
+            1,
+        );
+        let (mut source, ..) = open_gstreamer_file(&path).unwrap();
+        let AudioFrameSource::Gst { pipeline, .. } = &source else {
+            unreachable!()
+        };
+        let pipeline = pipeline.clone();
+        let demuxer = || {
+            pipeline
+                .iterate_recurse()
+                .into_iter()
+                .filter_map(Result::ok)
+                .find(|element| {
+                    element
+                        .factory()
+                        .is_some_and(|f| f.name() == "matroskademux")
+                })
+                .expect("Matroska demuxer")
+        };
+        // At 2.56 s, flushing at the preceding cue loses the overlap
+        // packet. Restarting from the beginning would rebuild the demuxer.
+        let original = demuxer();
+        let target = 2560 * 48;
+        source.seek_to_frame(target, 48_000).unwrap();
+        assert!(!frames_from(&mut source, target, 128).is_empty());
+        assert_eq!(demuxer(), original);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn matroska_seeks_keep_the_unindexed_prefix_on_the_stream_timeline() {
+        let path = super::super::tests::encode_tone(
+            "mka",
+            "matroskamux min-cluster-duration=0 min-index-interval=200000000 cluster-timestamp-offset=93000000",
+            1, 48_000, 1,
+        );
+        // Replace the first CuePoint with an EBML Void of the same size.
+        // The first indexed cluster now starts after the first audio.
+        let mut bytes = std::fs::read(&path).unwrap();
+        let cues = bytes
+            .windows(4)
+            .rposition(|id| id == [0x1c, 0x53, 0xbb, 0x6b])
+            .unwrap();
+        let point = bytes[cues + 4..].iter().position(|&id| id == 0xbb).unwrap();
+        bytes[cues + 4 + point] = 0xec;
+        std::fs::write(&path, bytes).unwrap();
+
+        let (mut source, ..) = open_gstreamer_file(&path).expect("open Matroska");
+        let read = |source: &mut AudioFrameSource| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                assert!(std::time::Instant::now() < deadline);
+                match source.next_frames().unwrap() {
+                    AudioRead::Frames(audio) => break audio,
+                    AudioRead::Pending => {}
+                    AudioRead::Eof => panic!("missing audio"),
+                }
+            }
+        };
+        let first = read(&mut source);
+        assert_eq!(first.first_frame, 0);
+        assert_eq!(read(&mut source).first_frame, usize_to_u64(first.frames));
+        for target in [0, 512] {
+            source.seek_to_frame(target, 48_000).unwrap();
+            let audio = read(&mut source);
+            assert_eq!(audio.first_frame, target);
+            assert_eq!(
+                audio.samples,
+                first.samples[usize::try_from(target).unwrap()..]
+            );
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[cfg(feature = "gst")]
