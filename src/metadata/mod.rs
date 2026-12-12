@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod cover_cache;
+mod file_tags;
+
+pub(crate) use file_tags::FileTags;
 
 use std::path::{Path, PathBuf};
 use std::{fs::File, io::ErrorKind};
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use lofty::file::{AudioFile, FileType, TaggedFileExt};
+use lofty::file::FileType;
 use lofty::prelude::{Accessor, ItemKey};
 use symphonia::core::codecs::{
     CodecType, CODEC_TYPE_AAC, CODEC_TYPE_ALAC, CODEC_TYPE_FLAC, CODEC_TYPE_MP1, CODEC_TYPE_MP2,
@@ -196,14 +199,20 @@ pub(crate) fn load_metadata_for_path(path: &Path) -> TrackMetadata {
             .into_cover()
             .map(|cover_path| cover_path.to_string_lossy().into_owned());
     }
-    apply_lofty_metadata(path, &mut metadata);
+    if let Ok(tagged) = FileTags::read(path) {
+        apply_file_tags(path, &tagged, &mut metadata);
+        if metadata.cover_art_path.is_none() {
+            metadata.cover_art_path = tagged
+                .preferred()
+                .and_then(|tag| tag.pictures().first())
+                .and_then(|pic| EmbeddedCoverCache::shared()?.store(pic.data()))
+                .map(|cover| cover.to_string_lossy().into_owned());
+        }
+    }
     apply_raw_surround_tags(path, &mut metadata);
     if metadata.format_label.is_empty() {
         metadata.format_label =
             format_label_from_extension(path.extension().and_then(|value| value.to_str()));
-    }
-    if metadata.current_bitrate_kbps.is_none() {
-        metadata.current_bitrate_kbps = metadata.bitrate_kbps;
     }
     metadata
 }
@@ -230,21 +239,26 @@ pub(crate) fn format_label_for_extension(path: &Path) -> String {
     format_label_from_extension(path.extension().and_then(|value| value.to_str()))
 }
 
-fn apply_lofty_metadata(path: &Path, metadata: &mut TrackMetadata) {
-    let Ok(tagged) = crate::panic_guard::read_tags(path) else {
-        return;
-    };
+/// Containers that lofty cannot read. A single worker-side discovery
+/// supplies both tags and stream properties.
+pub(crate) fn uses_discoverer(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        ["wma", "mka", "au"]
+            .iter()
+            .any(|name| ext.eq_ignore_ascii_case(name))
+    })
+}
+
+pub(crate) fn apply_file_tags(path: &Path, tagged: &FileTags, metadata: &mut TrackMetadata) {
     let props = tagged.properties();
     metadata.sample_rate_hz = props.sample_rate();
     metadata.channels = props.channels();
     metadata.bit_depth = props.bit_depth();
     metadata.bitrate_kbps = props.audio_bitrate();
-    metadata.format_label = format_label_from_lofty_file_type(
-        tagged.file_type(),
-        path.extension().and_then(|value| value.to_str()),
-    );
+    metadata.current_bitrate_kbps = metadata.bitrate_kbps;
+    metadata.format_label = tagged.format(path);
 
-    let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) else {
+    let Some(tag) = tagged.preferred() else {
         return;
     };
     metadata.title = tag
@@ -264,14 +278,6 @@ fn apply_lofty_metadata(path: &Path, metadata: &mut TrackMetadata) {
         .map_or_else(String::new, std::borrow::Cow::into_owned);
     metadata.year = tag.date().map(|value| i32::from(value.year));
     (metadata.track_number, metadata.track_total) = track_number_and_total(tag);
-
-    if let (None, Some(pic)) = (&metadata.cover_art_path, tag.pictures().first()) {
-        if let Some(cover_path) =
-            EmbeddedCoverCache::shared().and_then(|cache| cache.store(pic.data()))
-        {
-            metadata.cover_art_path = Some(cover_path.to_string_lossy().into_owned());
-        }
-    }
 }
 
 /// The track number and the album's track total of `tag`. Most formats
@@ -343,7 +349,7 @@ fn apply_technical_details(
         return;
     }
 
-    if !needs_stream_details_probe(metadata) {
+    if uses_discoverer(path) || !needs_stream_details_probe(metadata) {
         metadata.current_bitrate_kbps = metadata.current_bitrate_kbps.or(metadata.bitrate_kbps);
         return;
     }

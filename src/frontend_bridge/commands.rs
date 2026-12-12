@@ -2026,8 +2026,8 @@ mod tests {
         let root = test_dir("import-expand");
         let folder = root.join("folder");
         fs::create_dir_all(&folder).expect("mkdir folder");
-        let a = folder.join("a.flac");
-        let b = folder.join("b.flac");
+        let a = folder.join("a.AIFC");
+        let b = folder.join("b.mka");
         let text = folder.join("notes.txt");
         let nested_playlist = folder.join("nested.m3u8");
         write_stub(&a, b"not-real-audio");
@@ -2038,8 +2038,8 @@ mod tests {
         let playlist = root.join("mix.m3u8");
         let playlist_text = [
             "#EXTM3U",
-            "folder/b.flac",
-            "folder/a.flac",
+            "folder/b.mka",
+            "folder/a.AIFC",
             "http://example.com/skip.mp3",
             "missing.flac",
         ]
@@ -2049,7 +2049,7 @@ mod tests {
         let outcome = expand_import_paths(vec![playlist.clone(), folder.clone()]);
         assert_eq!(
             outcome.tracks,
-            vec![b, a, folder.join("a.flac"), folder.join("b.flac")]
+            vec![b, a, folder.join("a.AIFC"), folder.join("b.mka")]
         );
         assert_eq!(outcome.non_local_url_count, 1);
         assert_eq!(outcome.missing_count, 1);

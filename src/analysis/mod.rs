@@ -3363,15 +3363,15 @@ mod tests {
         let mut unsized_wave = std::fs::read(&wave).expect("read fixture");
         unsized_wave[40..44].copy_from_slice(&0_u32.to_le_bytes());
         std::fs::remove_file(wave).expect("remove fixture");
-        for (name, bytes) in [
+        let additional = [
             (
                 "tone.opus",
-                include_bytes!("fixtures/tag-tone.opus").to_vec(),
+                include_bytes!("fixtures/tag-tone.opus").as_slice(),
             ),
-            ("tone.wv", include_bytes!("fixtures/tag-tone.wv").to_vec()),
-            ("unsized.wav", unsized_wave),
-        ] {
-            let path = write_fixture(name, &bytes);
+            ("unsized.wav", unsized_wave.as_slice()),
+        ];
+        for &(name, bytes) in additional.iter().chain(crate::audio_fixtures::TONES) {
+            let path = write_fixture(name, bytes);
             let peaks = overview(&path).unwrap_or_else(|| panic!("no overview of {name}"));
             let loudest = peaks.iter().copied().fold(0.0_f32, f32::max);
             assert!(loudest > 0.05, "{name}: {loudest}");

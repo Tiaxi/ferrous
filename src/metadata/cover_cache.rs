@@ -15,7 +15,7 @@ use std::io::{self, Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lofty::file::{TaggedFile, TaggedFileExt};
+use super::FileTags;
 use parking_lot::Mutex;
 
 const DIR_NAME: &str = "embedded_covers";
@@ -72,7 +72,7 @@ impl EmbeddedCoverCache {
         &self,
         track_path: &Path,
     ) -> Result<Option<PathBuf>, String> {
-        let tagged = crate::panic_guard::read_tags(track_path).map_err(|error| {
+        let tagged = FileTags::read(track_path).map_err(|error| {
             format!(
                 "could not read the tags of '{}': {error}",
                 track_path.display()
@@ -86,13 +86,9 @@ impl EmbeddedCoverCache {
     /// error when the entry could not be written.
     pub(crate) fn try_store_tagged_cover(
         &self,
-        tagged: &TaggedFile,
+        tagged: &FileTags,
     ) -> Result<Option<PathBuf>, String> {
-        let Some(picture) = tagged
-            .primary_tag()
-            .or_else(|| tagged.first_tag())
-            .and_then(|tag| tag.pictures().first())
-        else {
+        let Some(picture) = tagged.preferred().and_then(|tag| tag.pictures().first()) else {
             return Ok(None);
         };
         self.try_store(picture.data()).map_err(|error| {
@@ -336,7 +332,7 @@ pub(crate) mod tests {
     use super::*;
     use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
     use lofty::config::WriteOptions;
-    use lofty::file::AudioFile;
+    use lofty::file::{AudioFile, TaggedFileExt};
     use lofty::picture::{MimeType, Picture, PictureType};
     use lofty::tag::Tag;
     use std::time::{Duration, SystemTime};

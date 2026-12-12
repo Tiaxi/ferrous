@@ -127,6 +127,8 @@ Connect an account in the Last.fm page of Configure Ferrous; Ferrous authenticat
 
 ## Supported formats
 
-MP3, FLAC, M4A/AAC, Ogg Vorbis, Opus, WAV, AC-3 and DTS, and M3U/M3U8 playlists. What actually plays depends on the GStreamer plugins installed.
+Ferrous accepts MP3, FLAC, M4A/AAC, M4B, Ogg Vorbis, Opus, WAV, AIFF and AIFF-C (`.aif`, `.aiff`, `.aifc`), WavPack (`.wv`), Monkey’s Audio (`.ape`), WMA, Matroska audio (`.mka`), Sun/NeXT audio (`.au`), AC-3 and DTS. It imports M3U and M3U8 playlists.
 
-On Fedora, the base, good and bad-free GStreamer plugins that the RPM requires play every format above except AC-3 and DTS. Those need `gstreamer1-plugin-libav`, which the RPM recommends, so dnf installs it unless weak dependencies are turned off. Fedora builds that plugin against `ffmpeg-free`, which leaves out some codecs, such as E-AC-3. Replacing `ffmpeg-free` with the full FFmpeg from [RPM Fusion](https://rpmfusion.org/Howto/Multimedia) (`sudo dnf swap ffmpeg-free ffmpeg --allowerasing`) adds them. Ferrous does not require RPM Fusion.
+An M4B audiobook plays as a single track. Ferrous opens the standalone WavPack stream and does not apply a separate `.wvc` correction file. WMA, MKA and AU are read-only in Ferrous. Playback and visualization depend on the codec inside the file and the installed GStreamer plugins. This matters particularly for compressed AIFF-C and Matroska files.
+
+On Fedora, the RPM requires the base, good and bad-free GStreamer plugins. It recommends `gstreamer1-plugin-libav` for Monkey’s Audio, WMA, AC-3 and DTS, and `gstreamer1-plugins-ugly-free` for the ASF demuxer that WMA also needs. DNF installs both unless weak dependencies are turned off. Fedora builds `gstreamer1-plugin-libav` against `ffmpeg-free`, which leaves out some codecs, such as E-AC-3. Replacing `ffmpeg-free` with the full FFmpeg from [RPM Fusion](https://rpmfusion.org/Howto/Multimedia) (`sudo dnf swap ffmpeg-free ffmpeg --allowerasing`) adds them. Ferrous does not require RPM Fusion.

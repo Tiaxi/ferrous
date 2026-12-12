@@ -8,7 +8,6 @@ These are open ideas, not a release schedule. Implemented features are described
 - Add optional crossfade and buffer tuning controls.
 - Add an equalizer.
 - Add Stop After Current Track.
-- Play WavPack, AIFF and Monkey's Audio (APE) files; the library and the queue take only the [supported formats](FEATURES.md#supported-formats) today.
 - Play the tracks of a single-file album image from its CUE sheet.
 
 ## Queue and playlists

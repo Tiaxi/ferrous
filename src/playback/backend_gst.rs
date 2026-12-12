@@ -3294,7 +3294,7 @@ fn start_gst_engine(
     let playbin = gst::ElementFactory::make("playbin3").build().map_err(|_| {
         anyhow!("GStreamer's playbin3 element is missing; install the GStreamer base plugins")
     })?;
-    configure_playbin_buffering(&playbin);
+    configure_playbin_flags(&playbin);
     // The engine discards the messages of a run that ended itself, counting
     // them; see `BusCount`.
     playbin.set_property("auto-flush-bus", false);
@@ -4434,14 +4434,22 @@ fn stream_file(pad: &gst::Pad) -> Option<PathBuf> {
     url::Url::parse(&query.uri()?).ok()?.to_file_path().ok()
 }
 
-fn configure_playbin_buffering(playbin: &gst::Element) {
+fn configure_playbin_flags(playbin: &gst::Element) {
     let flags = playbin.property_value("flags");
     let Some(flags_class) = gst::glib::FlagsClass::with_type(flags.type_()) else {
         return;
     };
     let Some(tuned_flags) = flags_class
         .builder_with_value(flags.clone())
-        .and_then(|builder| builder.unset_by_nick("download").build())
+        // Matroska and ASF can also carry video or subtitles. Never let
+        // playbin create a video window when opening an audio file.
+        .and_then(|builder| {
+            builder
+                .unset_by_nick("download")
+                .unset_by_nick("video")
+                .unset_by_nick("text")
+                .build()
+        })
     else {
         return;
     };
@@ -5931,7 +5939,12 @@ mod gst_integration_tests {
         let playbin = gst::ElementFactory::make("playbin3")
             .build()
             .expect("playbin3");
-        configure_playbin_buffering(&playbin);
+        configure_playbin_flags(&playbin);
+        let flags = playbin.property_value("flags");
+        let class = gst::glib::FlagsClass::with_type(flags.type_()).unwrap();
+        assert!(class.is_set_by_nick(&flags, "audio"));
+        assert!(!class.is_set_by_nick(&flags, "video"));
+        assert!(!class.is_set_by_nick(&flags, "text"));
         install_raw_surround_source_probe(&playbin);
         let activation = SourceActivation::connect(&playbin);
         let set_state = |state| activation.set_state(&playbin, state);
@@ -5980,6 +5993,7 @@ mod gst_integration_tests {
     ) -> Vec<OutputStream> {
         play_twice_through(path, stage, |playbin| {
             configure_raw_surround_decoding();
+            configure_playbin_flags(playbin);
             install_raw_surround_source_probe(playbin);
             if send_file_gain_tags {
                 super::super::source_gain_tags::connect(playbin);
@@ -6058,6 +6072,20 @@ mod gst_integration_tests {
         streams
     }
 
+    #[test]
+    fn audio_formats_reach_the_output_on_both_plays() {
+        let dir = std::env::temp_dir().join(format!("ferrous-formats-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for &(name, bytes) in crate::audio_fixtures::TONES {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let streams = play_twice_as_the_engine(&path, &GainStage::new(), true);
+            assert_eq!(streams.len(), 2, "{name}: {streams:?}");
+            assert!(streams.iter().all(|s| s.buffers > 0), "{name}: {streams:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Each format's demuxer or decoder sends the file's gain tags with its
     /// stream, before its audio, and again when the same file plays again:
     /// what the gain stage applies, also for Repeat-One. WAV files are the
@@ -6092,7 +6120,11 @@ mod gst_integration_tests {
         };
         let r128 = encode(&dir, "r128.opus", &wav, Encoding::Opus);
         write_r128(&r128, -1792, 256);
+        let ape = dir.join("tagged.ape");
+        std::fs::write(&ape, include_bytes!("../analysis/fixtures/tag-tone.ape")).unwrap();
+        write_tag(&ape, TagType::Ape, &items);
         let cases = [
+            (ape, all),
             (
                 tagged("a.flac", Encoding::Flac, TagType::VorbisComments),
                 all,

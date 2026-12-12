@@ -338,6 +338,7 @@ fn text_value(tag: &Tag, key: ItemKey) -> String {
 }
 
 fn load_standard_row(path: &Path) -> Result<TagEditorRow, String> {
+    crate::tag_write::check_editable_format(path)?;
     let tagged = crate::panic_guard::read_tags(path).map_err(|err| {
         format!(
             "failed to read tag data for {}: {err}",
@@ -799,6 +800,7 @@ fn apply_standard_row_to_tag(
     if changed.is_empty() {
         return Ok(());
     }
+    crate::tag_write::check_editable_format(path)?;
     let edit = file_edit_lock::lock(path);
     let mut tagged = crate::panic_guard::read_tags(path).map_err(|err| {
         let message = format!(
@@ -1578,6 +1580,54 @@ mod tests {
         assert_eq!(tag.pictures()[0].data(), b"\xff\xd8\xff\xd9");
         assert!(tagged.properties().duration() > std::time::Duration::ZERO);
         fs::remove_dir_all(dir).expect("remove test dir");
+    }
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn audio_formats_only_edit_native_tags() {
+        let dir = test_dir("audio-formats");
+        for &(name, bytes) in crate::audio_fixtures::TONES {
+            let path = dir.join(name);
+            fs::write(&path, bytes).unwrap();
+            if matches!(name, "tone.wma" | "tone.mka" | "tone.au") {
+                let response = load_rows_for_paths(std::slice::from_ref(&path));
+                assert!(response.rows.is_empty(), "{name}");
+                assert_eq!(response.failures.len(), 1, "{name}");
+                assert!(
+                    response.failures[0].error.contains("files are read-only"),
+                    "{name}: {:?}",
+                    response.failures
+                );
+                // Also refuse a save supplied without loading an editable row.
+                let row = TagEditorRow {
+                    path: path.to_string_lossy().into_owned(),
+                    title: "New title".to_string(),
+                    ..Default::default()
+                };
+                let saved = save_json(&[edited(&row, &["title"])]);
+                assert!(!saved.results[0].ok);
+                assert_eq!(
+                    saved.results[0].error.as_ref(),
+                    Some(&response.failures[0].error)
+                );
+                assert_eq!(fs::read(path).unwrap(), bytes);
+                continue;
+            }
+            let mut row = load_one(&path);
+            row.title = "New title".to_string();
+            assert_saved(&save_json(&[edited(&row, &["title"])]));
+            let saved = load_one(&path);
+            assert_eq!(saved.title, row.title, "{name}");
+            assert_eq!(saved.artist, row.artist, "{name}");
+            assert_eq!(saved.album, row.album, "{name}");
+            assert!(
+                crate::library::read_track_info(&path)
+                    .duration_secs
+                    .is_some(),
+                "{name}"
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
