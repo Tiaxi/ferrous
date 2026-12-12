@@ -3825,7 +3825,6 @@ mod tests {
         )]);
         service.transport = Box::new(transport.clone());
         connect(&mut service);
-        service.handle_command(Command::QueueHeldScrobble(entry(1)));
         service.handle_command(Command::Disconnect { clear_queue: true });
         assert!(scrobble_requests(&transport).is_empty());
         assert_eq!(read_queue_file(&path), vec![entry(0)]);

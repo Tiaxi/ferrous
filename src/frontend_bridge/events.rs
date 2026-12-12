@@ -4194,6 +4194,7 @@ mod tests {
         let (event_tx, _events) = bounded(32);
         for (username, auth, held, action, delivery) in [
             ("", AwaitingBrowserApproval, true, "hold", Pending),
+            ("", AwaitingBrowserApproval, false, "send", Waiting),
             ("tester", AwaitingBrowserApproval, true, "hold", Pending),
             ("tester", Connected, true, "hold", Pending),
             ("tester", Connected, false, "send", Waiting),
@@ -4245,21 +4246,24 @@ mod tests {
             assert_eq!(clear_queue, !username.is_empty());
             tick(&mut runtime, 125);
             runtime.state.lastfm.auth_state = Connected;
-            if username.is_empty() {
-                // Cancel Connection keeps the play held until it ends.
-                assert_eq!(tick(&mut runtime, 130), ScrobbleIndicatorState::Queued);
-                runtime.state.play_serial += 1;
-                tick(&mut runtime, 150);
-                assert_eq!(scrobble_sends(&commands), ["release"]);
-                continue;
-            }
-            assert_eq!(tick(&mut runtime, 130), ScrobbleIndicatorState::Skipped);
+            let expected = if !username.is_empty() {
+                ScrobbleIndicatorState::Skipped
+            } else if held {
+                ScrobbleIndicatorState::Queued
+            } else {
+                ScrobbleIndicatorState::Waiting
+            };
+            assert_eq!(tick(&mut runtime, 130), expected);
 
-            // Replaying the track ends the old play without a submission
-            // or release and starts counting again.
+            // Replaying the track releases only a held play kept by
+            // Cancel Connection, and starts counting again.
             runtime.state.play_serial += 1;
             assert_eq!(tick(&mut runtime, 150), ScrobbleIndicatorState::Listening);
-            assert!(scrobble_sends(&commands).is_empty());
+            if username.is_empty() && held {
+                assert_eq!(scrobble_sends(&commands), ["release"]);
+            } else {
+                assert!(scrobble_sends(&commands).is_empty());
+            }
             tick(&mut runtime, 270);
             assert_eq!(scrobble_sends(&commands), [format!("{action} 1700000150")]);
         }
