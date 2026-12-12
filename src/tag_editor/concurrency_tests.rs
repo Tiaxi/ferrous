@@ -81,6 +81,35 @@ fn apply_artwork_in_background(
 }
 
 #[test]
+fn replacing_a_file_after_the_tag_read_refuses_the_stale_save() {
+    use crate::tag_write::write_test_flac;
+
+    let dir = test_dir("replacement-after-read");
+    let track = dir.join("song.flac");
+    write_test_flac(&track, &[("TITLE", "Old"), ("ALBUM", "First")]);
+    let edits = title_edits(std::slice::from_ref(&track), "New");
+    let observer = pause_first_edit(&track);
+    let save = thread::spawn(move || save_json(&edits));
+    assert_eq!(observer.next_event(), Event::Checkpoint);
+    let other = dir.join("other.flac");
+    write_test_flac(&other, &[("TITLE", "Old"), ("ALBUM", "Other")]);
+    let replacement = fs::read(&other).expect("replacement");
+    fs::rename(&other, &track).expect("replace");
+    observer.resume();
+
+    let response = save.join().expect("save");
+    assert!(response.successful_paths.is_empty());
+    assert!(!response.results[0].ok);
+    assert!(response.results[0]
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("changed")));
+    assert_eq!(fs::read(&track).expect("preserved"), replacement);
+    assert_eq!(dir_entries(&dir), ["song.flac"]);
+    fs::remove_dir_all(dir).expect("cleanup");
+}
+
+#[test]
 fn artwork_apply_waits_for_a_tag_save_and_keeps_its_change() {
     let dir = test_dir("save-then-artwork");
     let track = album_tracks(&dir, &["song.mp3"]).remove(0);

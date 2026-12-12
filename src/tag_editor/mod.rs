@@ -802,6 +802,7 @@ fn apply_standard_row_to_tag(
     }
     crate::tag_write::check_editable_format(path)?;
     let edit = file_edit_lock::lock(path);
+    let original = crate::safe_save::FileRevision::read(path)?;
     let mut tagged = crate::panic_guard::read_tags(path).map_err(|err| {
         let message = format!(
             "failed to read tag data for {}: {err}",
@@ -851,7 +852,7 @@ fn apply_standard_row_to_tag(
     apply_changed_fields(tag, row, changed, target)?;
     #[cfg(test)]
     edit.checkpoint();
-    let saved = save_tag(path, file_type, tag);
+    let saved = save_tag(path, file_type, tag, original);
     drop(edit);
     saved
 }
