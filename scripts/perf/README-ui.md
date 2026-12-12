@@ -1,86 +1,111 @@
 # UI performance harness
 
-Scripts for before/after comparisons of the desktop app's rendering, frame
-rate, uploads, CPU per thread and GUI-thread stalls, on the real display. They
-run the app built by `scripts/run-ui.sh` with a measurement-only probe loaded
-through `LD_PRELOAD`, so no product code changes are needed and the same
-harness measures any commit. Every run gets its own `HOME`, `XDG_*_HOME` and
-`TMPDIR` under its run directory (`ui_driver.App`), so nothing reads or writes
-the real Ferrous config, data or cache. A window opens on the desktop and
-audio plays.
+**These scripts open windows on your desktop and can play audio.** Close
+Ferrous before measuring and leave it closed until the run ends. For
+headless work, use the [rendering benchmarks](../../docs/PROFILING.md#rendering-benchmarks)
+or the [UI capture harness](../../tools/ui-capture/README.md#running).
 
-The app runs on the real session bus, which the scripts use for MPRIS. Ferrous
-is single-instance there, so a Ferrous already running in the session takes
-over the start and the new process quits. `ui_driver.App` then fails. The
-MPRIS calls of `ui_driver.App.mpris()`, `app_states.sh` and `app_library.sh`
-go only to the unique D-Bus connection of the process the script started,
-which fails once that process is gone, so a run never controls another
-instance. Close any other Ferrous, or run the scripts under their own session
-bus (`dbus-run-session`), before measuring.
+**Use a disposable run directory.** [The driver](ui_driver.py) deletes
+and recreates it. Keep samples and databases outside it.
 
-Bring your own audio files; none are included. Name them `<ID>.<ext>` in one
-directory; the scenarios use `S01` (stereo 44.1 kHz) and `S05` (5.1 96 kHz),
-and `ui_stalls.py` queues `S01`–`S06`. `ui_stalls.py` and `ui_startup.py`
-also take a copy of a library database (it is copied into the run directory;
-the app may migrate the copy).
+The driver isolates the app’s home, config, data, cache and temporary
+files. By default it shares your session bus, so an existing instance
+can take over the launch. MPRIS calls target only the process the driver
+started.
 
 ## Build
 
+Run from the repository root. Only the probe needs the Qt Gui and Quick
+private headers. On Fedora, install `qt6-qtbase-private-devel` and
+`qt6-qtdeclarative-devel` matching the app’s Qt version.
+
 ```bash
-# The app, with frame pointers for perf call graphs (Fedora's Qt and Mesa
-# have them too).
 CXXFLAGS="-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
 RUSTFLAGS="-C force-frame-pointers=yes" \
-FERROUS_UI_BUILD_DIR=$PWD/target/perf-ui/ui-build ./scripts/run-ui.sh --no-run
-# The probe.
+FERROUS_UI_BUILD_DIR="$PWD/target/perf-ui/ui-build" ./scripts/run-ui.sh --no-run
+
 cmake -S scripts/perf/ui-probe -B target/perf-ui/probe -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build target/perf-ui/probe
 ```
 
-`FERROUS_PERF_APP` and `FERROUS_PERF_PROBE` point the scripts at other
-builds. The probe links Qt's private headers and interposes private-API QRhi
-symbols, so build it against the Qt the app runs with.
+Set `FERROUS_PERF_APP` or `FERROUS_PERF_PROBE` to use another binary.
+Rebuild the probe when the app’s Qt version changes.
 
-## The probe (`ui-probe/`)
+### Check the setup
 
-Loaded with `LD_PRELOAD` and `FERROUS_PROBE_OUT=<dir>`, it writes
-`<dir>/probe.log` and reads commands from the FIFO `<dir>/cmd`:
+This opens an empty player, prints the window size and a CPU sample,
+then quits. The example uses a private D-Bus session.
 
-- Per frame of every `QQuickWindow` (`F` lines, from the render thread's
-  frame signals): sync and render times, frame wall time, render-thread CPU,
-  Mesa/driver-thread CPU, texture and buffer bytes uploaded through
-  `QRhiResourceUpdateBatch`, textures created, and draw calls
-  (`QRhiCommandBuffer::draw`/`drawIndexed`).
-- GUI-thread stalls: `stall on [ms]` starts a watchdog thread that posts an
-  event to the GUI thread every millisecond and logs every latency of at
-  least `ms` (default 3), plus a histogram at `stall off`.
-  `FERROUS_PROBE_STALL=<ms>` starts it with the app. It wakes the GUI thread
-  1000 times a second, so leave it off when measuring CPU or wakeups.
-- `dirty on` / `dirty off FILE`: which items made each frame, from the
-  window's dirty item list at the start of each sync.
-- Control: `mark TEXT`, `eval JS` (in the main window's QML context),
-  `click X Y`, `drag X0 Y0 X1 Y1 MS`, `move`, `wheel X Y DY`, `key CODE`,
-  `type TEXT`, `resize W H`, `minimize`, `restore`, `maximize`,
-  `cover [off]` (an opaque window over the app), `setprop NAME PROP NUMBER`
-  (on items with that objectName), `winstate`, `dump FILE`
-  (item tree with scene geometry), `quit`.
+```bash
+out=$(mktemp -d "$PWD/target/perf-ui/check.XXXXXXXX")
+dbus-run-session --config-file=ui/tests/session-bus.conf -- \
+  python3 scripts/perf/ui_driver.py smoke "$out/run"
+python3 scripts/perf/ui_summarize.py "$out/run/probe/probe.log"
+```
+
+If the probe never connects, check `$out/run/app.log`. Keep logs and
+item dumps local until you’ve checked for file paths and track names.
 
 ## Scripts
 
-| Script | Measures |
-| --- | --- |
-| `ui_states.py OUT REP SAMPLES [IDS]` | per visualization state: CPU and wakeups per thread, frames, frame times, uploads, and a dirty-item census |
-| `ui_states_table.py OUT` | median [min–max] tables of `ui_states.py` runs |
-| `ui_stalls.py OUT REP SAMPLES DB [NAMES]` | GUI-thread stalls during track changes, seeks, mode switches, the fullscreen viewer, resizing, library and queue scrolling, a 26k-track queue, search typing, a hi-res track start and a rescan; `PERF_RECORD=1` adds `perf record` |
-| `ui_stalls_table.py RUN...` | median [min–max] stall table |
-| `ui_stall_stacks.py RUN [MIN_MS]` | the GUI thread's stacks during each stall of a `PERF_RECORD=1` run |
-| `ui_startup.py OUT REP DB [WATCH]` | time to the first frame and GUI stalls in the first 30 s with a large library |
-| `ui_flame.py OUT FILE NAME [JS...]` | a flame graph of a steady state (`perf record -e cpu-clock:u --call-graph fp`) |
-| `ui_batches.py OUT FILE` | draw calls per frame per state |
-| `ui_waveform_zoom.py OUT FILE` | the waveform view whole-track and zoomed in, with a dirty-item census |
-| `ui_summarize.py probe.log` | per marked interval: fps, frame times, uploads, draws, stalls |
-| `hold_display.py [S]` | holds a screensaver inhibitor; with the display off the compositor sends no frame callbacks and nothing renders |
+Run the scripts with `python3`. Give each script and build its own
+results folder (`OUT`). For repeated runs, `RUN` means `OUT/run-REP/`.
+Use a new `REP` each time to keep the previous run’s probe log.
 
-Check `uptime` first; the scripts wait for a 1-minute load average of at
-most 3. Repeat runs (`REP`) and compare medians; use the same build type,
-window size and display refresh rate for before and after.
+| Question | Script in `scripts/perf/` | Read the results |
+| --- | --- | --- |
+| What does each visualization cost? | `ui_states.py OUT REP SAMPLES [IDS]` | `ui_states_table.py OUT` for median CPU, wakeups, frame times and uploads |
+| Which interactions stall the GUI? | `ui_stalls.py OUT REP SAMPLES DB [NAMES]` | `ui_stalls_table.py RUN...` for stall counts and durations |
+| Where did a stall spend time? | Set `PERF_RECORD=1` for `ui_stalls.py` | `ui_stall_stacks.py RUN [MIN_MS]` for GUI thread stacks, starting at 8 ms by default |
+| How long until the first frame? | `ui_startup.py OUT REP DB [WATCH]` | `startup-times.jsonl`. Compare watching on (`1`, default) and off (`0`). |
+| How much does zoom cost? | `ui_waveform_zoom.py OUT FILE` | Compare the whole waveform with 8× and 64× zoom in `OUT/states.jsonl` and the three probe logs. |
+| How many draw calls per frame? | `ui_batches.py OUT FILE` | Run `ui_summarize.py` on `OUT/run-batches/probe/probe.log`. |
+| Which functions use the CPU? | `ui_flame.py OUT FILE NAME [JS...]` | `NAME.svg` and `NAME.folded`. Requires `perf` and Inferno. |
+
+### Choose inputs
+
+- Use absolute paths for `FILE` and `SAMPLES`. Name samples `<ID>.<ext>`.
+  `ui_states.py` defaults to `S01` (44.1 kHz stereo) and `S05` (96 kHz 5.1).
+  `ui_stalls.py` queues `S01` through `S06` and starts on `S05`.
+- `DB` is a library database. The app can migrate its private copy and
+  rescan the folders named in it. The large-queue scenario uses the tracks
+  in that library. Some interactions use fixed screen coordinates in
+  [ui_stalls.py](ui_stalls.py). Check them against your window layout.
+- Keep the display awake. [hold_display.py](hold_display.py) inhibits
+  sleep for a given number of seconds. Use the same window size and
+  refresh rate for comparisons.
+
+The state, stall, startup and flame graph scripts wait up to 15 minutes
+for the one-minute load average to fall to 3 or below. They then proceed
+even if the machine is still busy.
+
+### Read a run
+
+Pass `RUN/probe/probe.log` to [ui_summarize.py](ui_summarize.py) for
+per-window measurements in each marked interval. Add `--json` for one
+object per interval.
+
+**The missed-refresh and render-budget calculations assume 360 Hz.**
+On other displays, use the frame intervals and render times directly.
+A plot can intentionally skip refreshes when its pixels haven’t changed.
+See [frame scheduling](../../docs/VISUALIZATION_ARCHITECTURE.md#frame-scheduling).
+
+## The probe (`ui-probe/`)
+
+The driver loads [the probe](ui-probe/probe.cpp) with `LD_PRELOAD`.
+It writes `probe.log` and reads commands from the `cmd` FIFO in
+`FERROUS_PROBE_OUT`. Frame records (`F`) include sync, rendering, CPU,
+texture and buffer uploads, texture creation and draw calls.
+
+| Command | Purpose |
+| --- | --- |
+| `mark begin NAME` and `mark end NAME` | Delimit a measurement interval. |
+| `stall on [ms]` and `stall off` | Log GUI delays (`S`) and a histogram. The threshold defaults to 3 ms. Set `FERROUS_PROBE_STALL=3` to start at launch. |
+| `dirty on` and `dirty off FILE` | Record which items needed updates at each sync. |
+| `dump FILE`, `winstate` | Inspect item geometry and window state. |
+| `click`, `drag`, `move`, `wheel`, `key`, `type` | Drive the window. See the [scenario examples](ui_stalls.py) for arguments. |
+| `eval JS`, `setprop NAME PROP NUMBER` | Evaluate QML expressions or change a named item’s property. |
+| `resize W H`, `minimize`, `restore`, `maximize`, `cover [off]`, `quit` | Change the window or end the run. |
+
+**Leave the stall watchdog off when measuring CPU or wakeups.** It posts a GUI
+event every millisecond and changes the measurement itself.

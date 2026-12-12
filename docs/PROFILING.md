@@ -5,13 +5,13 @@ repository root and compare the same build type, machine, renderer and scale.
 
 | Question | Start here |
 | --- | --- |
-| How long does a seek take to land? When is the plot ready? | [Backend harness](../scripts/perf/README.md#the-driver), `seek FILE` |
+| When does a seek land? When do spectrogram columns reach the playhead? | [Seek timings](../scripts/perf/README.md#seek-timings) with `seek FILE` |
 | Does opening the waveform decode the file twice? | [Backend harness](../scripts/perf/README.md#the-driver), `overview-window FILE` |
 | Which part of a frame is expensive? | [Rendering benchmarks](#rendering-benchmarks) with synthetic data |
 | Does the desktop app stall or miss frames? | [UI harness](../scripts/perf/README-ui.md) on the real display |
 | What happened before an error? | [Diagnostics](DEVELOPMENT.md#diagnostics) in a regular build |
 
-**The UI harness opens windows and plays audio.** Close any running Ferrous
+**The UI harness opens windows and can play audio.** Close any running Ferrous
 instance first. Some backend measurements also play audio. For headless
 screenshots or motion review, use [UI capture](../tools/ui-capture/README.md#running).
 

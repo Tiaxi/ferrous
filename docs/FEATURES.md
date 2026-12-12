@@ -44,7 +44,7 @@ picks. Shuffle then resumes.
 | --- | --- |
 | Library or library search | `Shift+Enter` adds new rows at the end of the queue and marks them. A track already in the queue gets a second copy. |
 | Queue | `Q` marks the selected rows without moving them. If all are marked, it unmarks them. |
-| [Find in Queue](SEARCH.md#find-in-queue) | `Shift+Enter` marks or unmarks just the row you found. |
+| [Find in Queue](SEARCH.md#find-in-queue) | `Ctrl+Enter` or `Shift+Enter` marks or unmarks just the row you found. |
 
 The numbers beside the tracks show their play order. A group joins in queue order,
 after any existing marks. In a mixed selection, tracks already marked keep their places.
@@ -98,9 +98,10 @@ ReplayGain uses loudness tags in your files. Choose a mode under
 | **Album gain** | Match albums while preserving the differences between their tracks |
 | **Auto** | Use track gain for shuffle picks and album gain for everything you choose, including Play Next |
 
-Auto keeps its choice through a seek or a repeat of the same track. Changes you make
-in settings take effect immediately. Hover over the status bar’s gain to see which
-value Ferrous used and whether it reduced the gain to avoid clipping.
+Auto keeps its choice through a seek or a repeat of the same track. Changes take
+effect when you choose **Apply** or **OK**, even during playback. Hover over the
+gain in the status bar to see which value Ferrous used and whether it reduced
+the gain to avoid clipping.
 
 ### Why does a track sound different?
 
@@ -235,7 +236,8 @@ Clear **Show tracks too short to scrobble as now playing** to exclude short trac
   Now Playing updates stop and queued scrobbles wait until you resume.
 - If Last.fm is unavailable, Ferrous retries automatically. Right-click the indicator
   and choose **Last.fm Settings…** for the next retry or **Reconnect…** if asked.
-- Ferrous discards scrobbles at 14 days old and the oldest entries beyond 10,000.
+- Ferrous discards queued scrobbles older than 14 days. If more than 10,000 remain,
+  it drops the oldest first.
   Check **Recent Issues** for rejected scrobbles or account problems.
 
 ### Switch accounts
