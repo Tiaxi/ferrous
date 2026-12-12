@@ -4808,6 +4808,33 @@ mod tests {
     }
 
     #[test]
+    fn a_play_can_expire_while_the_previous_batch_is_in_flight() {
+        // The fixture clock advances only once the transport gets a request.
+        thread_local! {
+            static TRANSPORT: ScriptedTransport = ScriptedTransport::with_replies([
+                accepted_reply(MAX_SCROBBLES_PER_BATCH),
+            ]);
+        }
+        let transport = TRANSPORT.with(Clone::clone);
+        let mut queued = entries(0..MAX_SCROBBLES_PER_BATCH);
+        queued.push(ScrobbleEntry {
+            timestamp_utc: test_support::FIXTURE_NOW - MAX_SCROBBLE_AGE_SECONDS,
+            ..entry(MAX_SCROBBLES_PER_BATCH)
+        });
+        let mut service = connected_service(&transport, None, queued);
+        service.now_utc = || {
+            test_support::FIXTURE_NOW
+                + i64::from(TRANSPORT.with(|transport| !transport.requests().is_empty()))
+        };
+
+        service.flush_queue();
+
+        assert_eq!(scrobble_requests(&transport).len(), 1);
+        assert_eq!(service.published_state().dropped_scrobble_count, 1);
+        assert!(service.queue.is_empty());
+    }
+
+    #[test]
     fn a_scheduled_retry_drops_expired_plays_before_sending_the_remaining_batch() {
         let path = scratch_dir("expired-on-retry").join("lastfm_queue.json");
         let transport = ScriptedTransport::with_replies([
