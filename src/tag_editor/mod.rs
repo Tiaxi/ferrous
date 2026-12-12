@@ -626,10 +626,10 @@ fn resolve_selection_paths(selections: &[SelectionEntry]) -> Result<Vec<PathBuf>
     Ok(out)
 }
 
-fn sanitized_file_stem(title: &str) -> String {
+fn sanitized_filename_part(text: &str) -> String {
     let mut out = String::new();
     let mut previous_was_space = false;
-    for ch in title.trim().chars() {
+    for ch in text.trim().chars() {
         let mapped = match ch {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => ' ',
             _ => ch,
@@ -665,14 +665,14 @@ fn rename_target_path_for_row(row: &TagEditorRow) -> Result<PathBuf, String> {
                 current_path.to_string_lossy()
             )
         })?;
-    let track = padded_number_text(&row.track_no, &row.total_tracks, 2);
+    let track = sanitized_filename_part(&padded_number_text(&row.track_no, &row.total_tracks, 2));
     if track.is_empty() {
         return Err(format!(
             "missing track number for {}",
             current_path.to_string_lossy()
         ));
     }
-    let title = sanitized_file_stem(&row.title);
+    let title = sanitized_filename_part(&row.title);
     if title.is_empty() {
         return Err(format!(
             "missing title for {}",

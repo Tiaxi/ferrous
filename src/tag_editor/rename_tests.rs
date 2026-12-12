@@ -144,6 +144,42 @@ fn renaming_an_indexed_track_moves_its_row() {
 }
 
 #[test]
+fn track_labels_cannot_move_files_into_a_subfolder() {
+    let dir = fixture_dir("track-labels");
+    let subfolder = dir.join("A");
+    fs::create_dir(&subfolder).expect("create subfolder");
+    let paths = indexed_fixtures(&dir, &[("x.flac", "One", "A/1"), ("y.flac", "Two", "A1")]);
+    let mut request = RenameRequest {
+        rows: load_rows_for_paths(&paths).rows,
+        planned_renames: None,
+    };
+    let preview = preview_rename_rows(&request);
+    let planned = preview
+        .results
+        .into_iter()
+        .map(|row| {
+            assert!(row.ok, "{:?}", row.error);
+            (row.path, row.new_path.expect("proposed name"))
+        })
+        .collect();
+    request.planned_renames = Some(planned);
+
+    let response = rename_rows(request);
+
+    assert!(file_names(&subfolder).is_empty());
+    let expected = [dir.join("A 1 - One.flac"), dir.join("A1 - Two.flac")];
+    assert_renamed(&response, &expected);
+    assert_eq!(
+        track_rows(&dir)
+            .into_iter()
+            .map(|row| row.1)
+            .collect::<Vec<_>>(),
+        expected
+    );
+    fs::remove_dir_all(dir).expect("cleanup");
+}
+
+#[test]
 fn swapping_two_indexed_tracks_keeps_files_and_rows_consistent() {
     let dir = fixture_dir("swap");
     // Each file is named after the other's tags.
