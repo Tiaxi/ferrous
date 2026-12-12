@@ -49,7 +49,7 @@ A result acts on its own row, wherever the queue's edits have moved it since the
 
 ## Phrases and filters
 
-Put double quotes around words that must occur together. All terms and filters are combined with AND; plain words may match different fields.
+Put double quotes around words that must occur together within a single field value. For example, a quoted phrase must fit within one artist credit. Unquoted words can match different credits or fields. All terms and filters are combined with AND.
 
 | Example | Finds |
 | --- | --- |
