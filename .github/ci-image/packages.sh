@@ -62,6 +62,7 @@ ci_packages=(
     gstreamer1-plugins-base-devel
     gstreamer1-plugins-good
     gstreamer1-plugins-bad-free
+    gstreamer1-plugins-ugly-free
     gstreamer1-plugin-libav
     qt6-qtbase-devel
     qt6-qtdeclarative-devel

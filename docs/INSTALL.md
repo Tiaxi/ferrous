@@ -99,7 +99,7 @@ Use `./scripts/run-ui.sh --no-run` to build without launching.
 - KDE Frameworks 6 Kirigami development files and QML modules, plus KI18n 6.8 or newer.
 - The KDE desktop controls style (`kf6-qqc2-desktop-style`) and KDeclarative’s
   `org.kde.kquickcontrols` module (`kf6-kdeclarative`). Ferrous needs both to start.
-- GLib/GIO, libdbus and GStreamer development libraries, including app, audio and pbutils.
+- GLib/GIO, libdbus and GStreamer 1.20 or newer development libraries, including app, audio and pbutils.
 - GStreamer plugins for the [formats](#formats) you play.
 
 ### Tests and translations
@@ -108,7 +108,8 @@ Use `./scripts/run-ui.sh --no-run` to build without launching.
 - Python 3 for the release notes test. It uses only the standard library.
 - GNU gettext (`xgettext`, `msgen`, `msgfilter`, `msgfmt`) and the `en_US.UTF-8` locale.
 - `flock` from util-linux, `dbus-daemon`, `dbus-run-session`, `dbus-send` and fontconfig’s `fc-match`.
-- GStreamer’s good and bad-free plugins, plus libav for the AC-3 and DTS tests.
+- GStreamer’s good, bad-free and libav plugins. The Rust suite also needs the
+  ASF demuxer from ugly-free for WMA.
 
 See [validation](DEVELOPMENT.md#validation) for Rust tools and test commands.
 The [CI workflow](../.github/workflows/ci.yml) lists the reference distributions and Rust toolchain.
@@ -126,7 +127,13 @@ sudo dnf install git rust cargo cmake ninja-build gcc-c++ \
   dbus-daemon dbus-tools fontconfig python3
 ```
 
-For AC-3 and DTS playback and tests, also install `gstreamer1-plugin-libav`.
+Two more plugins enable [additional audio formats](FEATURES.md#supported-formats).
+Install both to run the full test suite.
+
+```bash
+sudo dnf install gstreamer1-plugins-ugly-free gstreamer1-plugin-libav
+```
+
 You can now [run Ferrous from source](#run-from-source).
 See [continuous integration](DEVELOPMENT.md#continuous-integration) for the codecs used in CI.
 
@@ -193,9 +200,9 @@ RUSTUP_TOOLCHAIN=fedora ./scripts/build-rpm.sh
 
 ## Formats
 
-The Flatpak plays every [supported format](FEATURES.md#supported-formats), including AC-3 and DTS.
-For the RPM and source builds, playback depends on the installed GStreamer plugins.
-File import and visualization also depend on Ferrous's decoders.
+The Flatpak includes its own codecs. The RPM and source builds use your system’s
+GStreamer plugins. See [supported formats](FEATURES.md#supported-formats) for
+codec requirements and limits on tag editing.
 
 ## Data locations
 

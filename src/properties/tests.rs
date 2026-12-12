@@ -83,6 +83,41 @@ fn load_track(path: &Path, conn: Option<&Connection>) -> TrackProperties {
     super::load_track(path, conn, &not_cancelled).expect("not cancelled")
 }
 
+#[cfg(feature = "gst")]
+#[test]
+fn audio_formats_have_consistent_library_and_player_details() {
+    let dir = test_dir("audio-formats");
+    for &(name, bytes) in crate::audio_fixtures::TONES {
+        let path = write(&dir.join(name), bytes);
+        let indexed = crate::library::read_track_info(&path);
+        let player = crate::metadata::load_metadata_for_path(&path);
+        let properties = load_track(&path, None);
+        assert!(properties.failure.is_none(), "{name}: {properties:?}");
+        assert_eq!(properties.format, player.format_label, "{name}");
+        let rate = if name == "tone.wv" { 8000 } else { 16000 };
+        assert_eq!(properties.sample_rate_hz, Some(rate), "{name}");
+        assert_eq!(player.sample_rate_hz, Some(rate), "{name}");
+        assert_eq!(properties.channels, Some(1), "{name}");
+        assert!(indexed.duration_secs.is_some_and(|s| s > 0.0), "{name}");
+        assert_eq!(
+            properties.duration_secs.map(|s| s as f32),
+            indexed.duration_secs,
+            "{name}"
+        );
+        if name == "float.aif" {
+            assert_eq!(properties.bit_depth, Some(32));
+        }
+        if matches!(name, "tone.aiff" | "tone.wma" | "tone.mka" | "tone.m4b") {
+            assert_eq!(indexed.title, "Signal", "{name}");
+            assert_eq!(indexed.artist, "Ensemble", "{name}");
+            assert_eq!(indexed.album, "Suite", "{name}");
+            assert_eq!(player.title, indexed.title, "{name}");
+            assert_eq!(properties.tags.artist, indexed.artist, "{name}");
+            assert_eq!(properties.tags.album, indexed.album, "{name}");
+        }
+    }
+}
+
 fn request(items: Vec<PropertiesItem>) -> PropertiesRequest {
     PropertiesRequest { items }
 }

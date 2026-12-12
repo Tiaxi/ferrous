@@ -58,6 +58,58 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// The extended attribute holding a file's POSIX access ACL.
 const ACCESS_ACL: &CStr = c"system.posix_acl_access";
 
+/// The version of a file an edit started from. The identity catches a
+/// replacement even if the size and dates were preserved. The change time
+/// also catches in-place changes whose modification time was restored.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileRevision {
+    identity: FileId,
+    len: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl FileRevision {
+    pub(crate) fn read(path: &Path) -> Result<Self, EditFailure> {
+        fs::metadata(path)
+            .map(|metadata| Self::of(&metadata))
+            .map_err(|error| {
+                let message = format!("failed to read metadata for {}: {error}", path.display());
+                EditFailure::io(EditStep::OpenToRead, &error, message)
+            })
+    }
+
+    fn of(metadata: &fs::Metadata) -> Self {
+        Self {
+            identity: FileId::of(metadata),
+            len: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }
+    }
+
+    /// Opaque for the round trip through Qt, which could lose precision
+    /// if the device or inode travelled as a JSON number.
+    pub(crate) fn token(self) -> String {
+        let (device, inode) = self.identity.numbers();
+        let (mtime, mtime_ns) = self.modified;
+        let (ctime, ctime_ns) = self.changed;
+        format!(
+            "{device}:{inode}:{}:{mtime}:{mtime_ns}:{ctime}:{ctime_ns}",
+            self.len
+        )
+    }
+
+    fn check(self, current: Self) -> io::Result<()> {
+        if self != current {
+            return Err(io::Error::other(
+                "The file changed during the edit. Try saving again.",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Replace `path` with an edited copy of itself.
 ///
 /// The original is copied to a new, owner-only file in its own directory and
@@ -75,16 +127,32 @@ const ACCESS_ACL: &CStr = c"system.posix_acl_access";
 /// Returns a message naming the failed step, with the step and the system's
 /// error where they tell a cause (see [`EditFailure`]): when the original is
 /// not writable, its directory does not allow new files, or `edit`, the copy,
-/// carrying over its metadata, the flush, or the rename fails.
+/// carrying over its metadata, the flush, or the rename fails. The save is
+/// refused if the original changed while the copy was being edited.
 pub(crate) fn rewrite_via_temp_copy<F>(path: &Path, edit: F) -> Result<(), EditFailure>
 where
     F: FnOnce(&mut File) -> Result<(), EditFailure>,
 {
+    rewrite_if_unchanged(path, None, edit)
+}
+
+/// As `rewrite_via_temp_copy`, checking that the file opened for copying
+/// still matches the one whose tags the caller read.
+pub(crate) fn rewrite_if_unchanged(
+    path: &Path,
+    expected: Option<FileRevision>,
+    edit: impl FnOnce(&mut File) -> Result<(), EditFailure>,
+) -> Result<(), EditFailure> {
     let Writable {
         target,
         mut original,
         metadata,
     } = Writable::open(path)?;
+    if let Some(expected) = expected {
+        expected
+            .check(metadata.revision)
+            .map_err(|error| error.to_string())?;
+    }
     let mut temp = TempSibling::create_private(&target)?;
     io::copy(&mut original, &mut temp.file).map_err(|err| {
         let message = format!(
@@ -109,7 +177,7 @@ where
 /// # Errors
 ///
 /// Returns a message naming the failed step, as [`rewrite_via_temp_copy`]
-/// does.
+/// does, including when the existing file changed during the write.
 pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let Writable {
         target,
@@ -209,12 +277,12 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), WriteFileError
             io::Error::new(io::ErrorKind::InvalidInput, "the path has no directory"),
         )
     })?;
-    let mut temp = TempSibling::open(parent, &target, 0o666)
+    let mut temp = TempSibling::open(parent, 0o666)
         .map_err(|error| failed(WriteStep::CreateTemporary, error))?;
     temp.file
         .write_all(bytes)
         .map_err(|error| failed(WriteStep::Write, error))?;
-    temp.persist(&target)
+    temp.persist(&target, None)
         .map_err(|(step, error)| failed(step, error))
 }
 
@@ -346,7 +414,7 @@ impl Writable {
 /// The metadata of a replaced file that its replacement takes over.
 struct KeptMetadata {
     /// The replaced file.
-    identity: FileId,
+    revision: FileRevision,
     /// Permission bits, including set-id and sticky bits.
     mode: u32,
     uid: u32,
@@ -386,7 +454,7 @@ impl KeptMetadata {
         // the mode leave it out of the list.
         let access_acl = read_access_acl(file, path, calls)?;
         Ok(Self {
-            identity: FileId::of(&metadata),
+            revision: FileRevision::of(&metadata),
             mode: metadata.mode() & 0o7777,
             uid: metadata.uid(),
             gid: metadata.gid(),
@@ -557,7 +625,7 @@ impl TempSibling {
         let parent = target
             .parent()
             .ok_or_else(|| format!("missing parent directory for {}", target.display()))?;
-        Self::open(parent, target, mode).map_err(|err| {
+        Self::open(parent, mode).map_err(|err| {
             let message = format!(
                 "failed to create temporary file in {}: {err}",
                 parent.display()
@@ -566,19 +634,16 @@ impl TempSibling {
         })
     }
 
-    /// Create a uniquely named file for `target` in `parent`, its directory.
-    fn open(parent: &Path, target: &Path, mode: u32) -> io::Result<Self> {
-        let name = target
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+    /// Create a uniquely named file in the target's directory. The target's
+    /// name may already use all 255 bytes, so leave it out of the copy's name.
+    fn open(parent: &Path, mode: u32) -> io::Result<Self> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
         // The `.tmp` extension keeps library scans from treating a leftover
         // copy as audio or as a cover image.
         let path = parent.join(format!(
-            ".{name}.ferrous-{}-{}-{nanos}.tmp",
+            ".ferrous-{}-{}-{nanos}.tmp",
             std::process::id(),
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
@@ -610,10 +675,10 @@ impl TempSibling {
                 let copy = self.file.metadata().map_err(|err| {
                     format!("failed to read metadata for {}: {err}", self.path.display())
                 })?;
-                Ok::<_, String>((replaced.identity, FileId::of(&copy)))
+                Ok::<_, String>((replaced.revision.identity, FileId::of(&copy)))
             })
             .transpose()?;
-        let result = self.persist(target);
+        let result = self.persist(target, replaced.map(|metadata| metadata.revision));
         if let Some((old, new)) = replacement.filter(|_| self.persisted) {
             // Replaced, even when flushing the directory failed after.
             file_identity::replaced(target, old, new);
@@ -642,10 +707,21 @@ impl TempSibling {
 
     /// Flush the file, rename it to `target`, and flush the directory so
     /// the rename survives a crash.
-    fn persist(&mut self, target: &Path) -> Result<(), (WriteStep, io::Error)> {
+    fn persist(
+        &mut self,
+        target: &Path,
+        expected: Option<FileRevision>,
+    ) -> Result<(), (WriteStep, io::Error)> {
         self.file
             .sync_all()
             .map_err(|err| (WriteStep::Flush, err))?;
+        // Check the resolved directory entry after the potentially slow
+        // flush. A new symlink at the target is itself a replacement.
+        if let Some(expected) = expected {
+            fs::symlink_metadata(target)
+                .and_then(|current| expected.check(FileRevision::of(&current)))
+                .map_err(|err| (WriteStep::Replace, err))?;
+        }
         fs::rename(&self.path, target).map_err(|err| (WriteStep::Replace, err))?;
         self.persisted = true;
         let parent = target.parent().ok_or_else(|| {
@@ -1014,7 +1090,7 @@ mod tests {
         let current = copy.metadata().expect("metadata");
         let (uid, gid) = (current.uid() + 1, current.gid() + 1);
         let kept = KeptMetadata {
-            identity: FileId::of(&current),
+            revision: FileRevision::of(&current),
             mode: 0o640,
             uid,
             gid,
@@ -1296,6 +1372,23 @@ mod tests {
             assert_eq!(fs::read(&path).expect("read original"), b"original");
         }
         fs::remove_dir_all(dir).expect("remove test dir");
+    }
+
+    #[test]
+    fn changing_the_original_while_editing_the_copy_refuses_the_save() {
+        let dir = test_dir("changed-during-edit");
+        let path = dir.join("song.flac");
+        fs::write(&path, b"original").expect("write original");
+        let failure = rewrite_via_temp_copy(&path, |copy| {
+            replace_contents(copy, b"edited")?;
+            fs::write(&path, b"external edit").expect("change original in place");
+            Ok(())
+        })
+        .expect_err("refuse a stale copy");
+        assert!(failure.to_string().contains("changed"));
+        assert_eq!(fs::read(&path).expect("preserved"), b"external edit");
+        assert_eq!(dir_entries(&dir), ["song.flac"]);
+        fs::remove_dir_all(dir).expect("cleanup");
     }
 
     #[test]

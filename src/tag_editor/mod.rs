@@ -20,9 +20,10 @@ use crate::library::{
 };
 use crate::panic_guard;
 use crate::raw_audio::{
-    edit_appended_apev2_text_items, format_ape_number_pair, is_raw_surround_file,
-    read_appended_apev2_text_metadata, ApeTextField,
+    edit_appended_apev2_text_items, is_raw_surround_file, read_appended_apev2_text_metadata,
+    ApeTextField, ApeValue,
 };
+use crate::safe_save::FileRevision;
 use crate::tag_write::{save_tag, seeded_tag, writes_id3v23};
 use validation::TagTarget;
 
@@ -189,11 +190,17 @@ impl SaveRequestEnvelope {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RenameRequest {
     rows: Vec<TagEditorRow>,
-    /// The renames a preview showed, old path to new path. When set,
-    /// nothing is renamed unless the rows still plan exactly these, from
-    /// files that are all still there.
+    /// Keyed by old path. A confirmation must still plan the same moves
+    /// of the same files, including every source of a swap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    planned_renames: Option<HashMap<String, String>>,
+    planned_renames: Option<HashMap<String, PlannedRename>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlannedRename {
+    new_path: String,
+    source_revision: String,
 }
 
 /// What a rename confirmed from a preview answers when the files changed.
@@ -261,6 +268,9 @@ pub(crate) struct SaveResponse {
 pub(crate) struct RenameResultRow {
     pub(crate) path: String,
     pub(crate) new_path: Option<String>,
+    /// Only for a previewed move. Qt returns it with the proposed name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_revision: Option<String>,
     pub(crate) ok: bool,
     pub(crate) error: Option<String>,
     /// Why the file was not renamed, where that is sure: the system's
@@ -338,6 +348,7 @@ fn text_value(tag: &Tag, key: ItemKey) -> String {
 }
 
 fn load_standard_row(path: &Path) -> Result<TagEditorRow, String> {
+    crate::tag_write::check_editable_format(path)?;
     let tagged = crate::panic_guard::read_tags(path).map_err(|err| {
         format!(
             "failed to read tag data for {}: {err}",
@@ -625,10 +636,10 @@ fn resolve_selection_paths(selections: &[SelectionEntry]) -> Result<Vec<PathBuf>
     Ok(out)
 }
 
-fn sanitized_file_stem(title: &str) -> String {
+fn sanitized_filename_part(text: &str) -> String {
     let mut out = String::new();
     let mut previous_was_space = false;
-    for ch in title.trim().chars() {
+    for ch in text.trim().chars() {
         let mapped = match ch {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => ' ',
             _ => ch,
@@ -664,14 +675,14 @@ fn rename_target_path_for_row(row: &TagEditorRow) -> Result<PathBuf, String> {
                 current_path.to_string_lossy()
             )
         })?;
-    let track = padded_number_text(&row.track_no, &row.total_tracks, 2);
+    let track = sanitized_filename_part(&padded_number_text(&row.track_no, &row.total_tracks, 2));
     if track.is_empty() {
         return Err(format!(
             "missing track number for {}",
             current_path.to_string_lossy()
         ));
     }
-    let title = sanitized_file_stem(&row.title);
+    let title = sanitized_filename_part(&row.title);
     if title.is_empty() {
         return Err(format!(
             "missing title for {}",
@@ -799,7 +810,9 @@ fn apply_standard_row_to_tag(
     if changed.is_empty() {
         return Ok(());
     }
+    crate::tag_write::check_editable_format(path)?;
     let edit = file_edit_lock::lock(path);
+    let original = FileRevision::read(path)?;
     let mut tagged = crate::panic_guard::read_tags(path).map_err(|err| {
         let message = format!(
             "failed to read tag data for {}: {err}",
@@ -849,7 +862,7 @@ fn apply_standard_row_to_tag(
     apply_changed_fields(tag, row, changed, target)?;
     #[cfg(test)]
     edit.checkpoint();
-    let saved = save_tag(path, file_type, tag);
+    let saved = save_tag(path, file_type, tag, original);
     drop(edit);
     saved
 }
@@ -861,10 +874,6 @@ fn apply_raw_row(
 ) -> Result<(), EditFailure> {
     let target = TagTarget::RAW_APEV2;
     let year = validated_changes(row, changed, target)?;
-    // A number and its total share one item, so the unchanged one is written
-    // back as the file holds it. `validated_changes` has checked the changed
-    // ones, and this tag keeps no labels, so each is empty or a number.
-    let number = |field| number_value(row, field).trim().parse::<u32>().ok();
     let mut edits = Vec::new();
     for (field, ape_field, value) in [
         (TagField::Title, ApeTextField::Title, &row.title),
@@ -879,24 +888,33 @@ fn apply_raw_row(
         (TagField::Comment, ApeTextField::Comment, &row.comment),
     ] {
         if changed.contains(&field) {
-            edits.push((ape_field, Some(value.trim().to_string())));
+            edits.push((ape_field, ApeValue::Text(value)));
         }
     }
-    if let Some(year) = year {
-        edits.push((ApeTextField::Year, Some(year)));
+    if let Some(year) = &year {
+        edits.push((ApeTextField::Year, ApeValue::Text(year)));
     }
-    // APEv2 stores a number and its total in one item.
-    if changed.contains(&TagField::TrackNo) || changed.contains(&TagField::TotalTracks) {
-        edits.push((
+    // Only send the halves the user changed. The writer merges them
+    // with the item in the file it copies under the edit lock.
+    // Only edited values lose their display padding. A validated
+    // number is blank or a positive integer.
+    let change = |field| {
+        changed
+            .contains(&field)
+            .then(|| number_value(row, field).trim().trim_start_matches('0'))
+    };
+    for (field, number, total) in [
+        (
             ApeTextField::Track,
-            format_ape_number_pair(number(TagField::TrackNo), number(TagField::TotalTracks)),
-        ));
-    }
-    if changed.contains(&TagField::DiscNo) || changed.contains(&TagField::TotalDiscs) {
-        edits.push((
-            ApeTextField::Disc,
-            format_ape_number_pair(number(TagField::DiscNo), number(TagField::TotalDiscs)),
-        ));
+            TagField::TrackNo,
+            TagField::TotalTracks,
+        ),
+        (ApeTextField::Disc, TagField::DiscNo, TagField::TotalDiscs),
+    ] {
+        let (number, total) = (change(number), change(total));
+        if number.is_some() || total.is_some() {
+            edits.push((field, ApeValue::Pair { number, total }));
+        }
     }
     if edits.is_empty() {
         return Ok(());
@@ -1019,10 +1037,20 @@ struct RenamePlan {
     renamed_pairs: Vec<(String, String)>,
 }
 
+fn occupied_target(path: String, target: String) -> RenameResultRow {
+    RenameResultRow {
+        path,
+        error: Some(format!("target already exists: {target}")),
+        new_path: Some(target),
+        source_revision: None,
+        ok: false,
+        cause: None,
+    }
+}
+
 fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
     let mut results = Vec::new();
     let mut renames = Vec::new();
-    let mut renamed_pairs = Vec::new();
     let source_paths = rows
         .iter()
         .map(|row| PathBuf::from(&row.path))
@@ -1037,6 +1065,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
                 results.push(RenameResultRow {
                     path: row.path.clone(),
                     new_path: None,
+                    source_revision: None,
                     ok: false,
                     error: Some(error),
                     cause: None,
@@ -1048,6 +1077,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
             results.push(RenameResultRow {
                 path: row.path.clone(),
                 new_path: Some(row.path.clone()),
+                source_revision: None,
                 ok: true,
                 error: None,
                 cause: None,
@@ -1058,6 +1088,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
             results.push(RenameResultRow {
                 path: row.path.clone(),
                 new_path: Some(target_path.to_string_lossy().into_owned()),
+                source_revision: None,
                 ok: false,
                 error: Some(format!(
                     "target conflicts with another selected file: {previous_owner}"
@@ -1068,30 +1099,41 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
         }
         // A target that is the file itself, in another case on a
         // case-insensitive filesystem, matches its source.
-        if path_entry_exists(&target_path) && !path_matches_any_source(&source_paths, &target_path)
+        if !source_paths.contains(&target_path)
+            && path_entry_exists(&target_path)
+            && !path_matches_any_source(&source_paths, &target_path)
+            && current_path.exists()
         {
-            if !current_path.exists() {
-                claimed_targets.insert(target_path.clone(), row.path.clone());
-                renames.push((current_path, target_path.clone()));
-                renamed_pairs.push((row.path.clone(), target_path.to_string_lossy().into_owned()));
-                continue;
-            }
-            results.push(RenameResultRow {
-                path: row.path.clone(),
-                new_path: Some(target_path.to_string_lossy().into_owned()),
-                ok: false,
-                error: Some(format!(
-                    "target already exists: {}",
-                    target_path.to_string_lossy()
-                )),
-                cause: None,
-            });
+            results.push(occupied_target(
+                row.path.clone(),
+                target_path.to_string_lossy().into_owned(),
+            ));
             continue;
         }
         claimed_targets.insert(target_path.clone(), row.path.clone());
-        renames.push((current_path, target_path.clone()));
-        renamed_pairs.push((row.path.clone(), target_path.to_string_lossy().into_owned()));
+        renames.push((current_path, target_path));
     }
+
+    // Unchanged and refused rows keep their names. Follow claims backwards
+    // from each such row, leaving swaps and other cycles intact.
+    let mut index = 0;
+    while index < results.len() {
+        let target = &results[index].path;
+        if let Some(path) = claimed_targets.remove(Path::new(target)) {
+            results.push(occupied_target(path, target.clone()));
+        }
+        index += 1;
+    }
+    renames.retain(|(_, target)| claimed_targets.contains_key(target));
+    let renamed_pairs = renames
+        .iter()
+        .map(|(from, to)| {
+            (
+                from.to_string_lossy().into_owned(),
+                to.to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
     RenamePlan {
         results,
         renames,
@@ -1106,17 +1148,17 @@ pub(crate) fn preview_rename_rows(request: &RenameRequest) -> RenameResponse {
     let mut by_path: HashMap<String, RenameResultRow> = plan
         .results
         .into_iter()
-        .chain(
-            plan.renamed_pairs
-                .into_iter()
-                .map(|(path, new_path)| RenameResultRow {
-                    path,
-                    new_path: Some(new_path),
-                    ok: true,
-                    error: None,
-                    cause: None,
-                }),
-        )
+        .chain(plan.renamed_pairs.into_iter().map(|(path, new_path)| {
+            let revision = FileRevision::read(Path::new(&path));
+            RenameResultRow {
+                path,
+                new_path: Some(new_path),
+                ok: revision.is_ok(),
+                source_revision: revision.as_ref().ok().map(|revision| revision.token()),
+                cause: revision.as_ref().err().and_then(EditFailure::cause),
+                error: revision.err().map(String::from),
+            }
+        }))
         .map(|result| (result.path.clone(), result))
         .collect();
     let results = request
@@ -1142,9 +1184,13 @@ pub(crate) fn rename_rows_with_refresh(request: RenameRequest) -> (RenameRespons
     if let Some(planned) = &request.planned_renames {
         let plan_holds = results.is_empty()
             && renamed_pairs.len() == planned.len()
-            && renamed_pairs
-                .iter()
-                .all(|(old, new)| planned.get(old) == Some(new) && Path::new(old).exists());
+            && renamed_pairs.iter().all(|(old, new)| {
+                planned.get(old).is_some_and(|expected| {
+                    expected.new_path == *new
+                        && FileRevision::read(Path::new(old))
+                            .is_ok_and(|current| current.token() == expected.source_revision)
+                })
+            });
         if !plan_holds {
             let response = RenameResponse {
                 results: Vec::new(),
@@ -1186,6 +1232,7 @@ pub(crate) fn rename_rows_with_refresh(request: RenameRequest) -> (RenameRespons
         results.push(RenameResultRow {
             path: row.path,
             new_path: Some(new_path),
+            source_revision: None,
             ok: true,
             error: None,
             cause: None,
@@ -1241,6 +1288,7 @@ fn failed_rename_results(
             RenameResultRow {
                 path,
                 new_path: Some(new_path),
+                source_revision: None,
                 ok: false,
                 error: Some(error),
                 cause,
@@ -1496,6 +1544,30 @@ mod tests {
     }
 
     #[test]
+    fn editing_titles_near_the_file_name_byte_limit() {
+        let dir = test_dir("long-flac-names");
+        // Including the extension, these names take 240 and 255 bytes.
+        let names = [
+            format!("{}.flac", "a".repeat(235)),
+            format!("{}.flac", "ä".repeat(125)),
+        ];
+        let rows = names.each_ref().map(|name| {
+            let path = dir.join(name);
+            write_flac(&path, &[("TITLE", "Old")]);
+            let mut row = load_one(&path);
+            row.title = "New".to_string();
+            edited(&row, &["title"])
+        });
+
+        assert_saved(&save_json(&rows));
+        for name in &names {
+            assert_eq!(vorbis_values(&dir.join(name), "TITLE"), ["New"]);
+        }
+        assert_eq!(dir_entries(&dir), names);
+        fs::remove_dir_all(dir).expect("remove test dir");
+    }
+
+    #[test]
     fn requests_without_changed_fields_accept_full_dates() {
         let dir = test_dir("legacy-request");
         let path = flac_with_full_date(&dir);
@@ -1580,6 +1652,54 @@ mod tests {
         fs::remove_dir_all(dir).expect("remove test dir");
     }
 
+    #[cfg(feature = "gst")]
+    #[test]
+    fn audio_formats_only_edit_native_tags() {
+        let dir = test_dir("audio-formats");
+        for &(name, bytes) in crate::audio_fixtures::TONES {
+            let path = dir.join(name);
+            fs::write(&path, bytes).unwrap();
+            if matches!(name, "tone.wma" | "tone.mka" | "tone.au") {
+                let response = load_rows_for_paths(std::slice::from_ref(&path));
+                assert!(response.rows.is_empty(), "{name}");
+                assert_eq!(response.failures.len(), 1, "{name}");
+                assert!(
+                    response.failures[0].error.contains("files are read-only"),
+                    "{name}: {:?}",
+                    response.failures
+                );
+                // Also refuse a save supplied without loading an editable row.
+                let row = TagEditorRow {
+                    path: path.to_string_lossy().into_owned(),
+                    title: "New title".to_string(),
+                    ..Default::default()
+                };
+                let saved = save_json(&[edited(&row, &["title"])]);
+                assert!(!saved.results[0].ok);
+                assert_eq!(
+                    saved.results[0].error.as_ref(),
+                    Some(&response.failures[0].error)
+                );
+                assert_eq!(fs::read(path).unwrap(), bytes);
+                continue;
+            }
+            let mut row = load_one(&path);
+            row.title = "New title".to_string();
+            assert_saved(&save_json(&[edited(&row, &["title"])]));
+            let saved = load_one(&path);
+            assert_eq!(saved.title, row.title, "{name}");
+            assert_eq!(saved.artist, row.artist, "{name}");
+            assert_eq!(saved.album, row.album, "{name}");
+            assert!(
+                crate::library::read_track_info(&path)
+                    .duration_secs
+                    .is_some(),
+                "{name}"
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn new_tag_starts_from_the_displayed_tag() {
         let dir = test_dir("id3v1-seed");
@@ -1651,26 +1771,49 @@ mod tests {
     }
 
     #[test]
-    fn raw_surround_total_edits_keep_the_number() {
+    fn raw_surround_edits_keep_the_latest_other_half_of_each_pair() {
         let dir = test_dir("raw-totals");
-        let path = dir.join("song.ac3");
-        crate::raw_audio::write_test_apev2_file(&path, &[("Track", "3"), ("Disc", "1/2")], true);
+        for name in ["song.ac3", "song.dts"] {
+            let path = dir.join(name);
+            crate::raw_audio::write_test_apev2_file(
+                &path,
+                &[("Track", "1/9"), ("Disc", "1")],
+                true,
+            );
+            let mut numbers = load_one(&path);
+            let mut totals = numbers.clone();
+            let check = |expected: [&str; 4]| {
+                let row = load_one(&path);
+                assert_eq!(
+                    [row.track_no, row.total_tracks, row.disc_no, row.total_discs],
+                    expected,
+                    "{name}"
+                );
+            };
 
-        let mut row = load_one(&path);
-        row.total_tracks = "12".to_string();
-        row.total_discs = "3".to_string();
-        assert_saved(&save_json(&[edited(&row, &["totalTracks", "totalDiscs"])]));
+            numbers.track_no = "02".into();
+            numbers.disc_no = "3".into();
+            assert_saved(&save_json(&[edited(&numbers, &["trackNo", "discNo"])]));
+            totals.total_tracks = "10".into();
+            totals.total_discs = "4".into();
+            assert_saved(&save_json(&[edited(
+                &totals,
+                &["totalTracks", "totalDiscs"],
+            )]));
+            check(["02", "10", "3", "4"]);
 
-        let reloaded = load_one(&path);
-        assert_eq!(
-            [
-                reloaded.track_no,
-                reloaded.total_tracks,
-                reloaded.disc_no,
-                reloaded.total_discs
-            ],
-            ["03", "12", "1", "3"]
-        );
+            numbers.track_no.clear();
+            numbers.disc_no.clear();
+            assert_saved(&save_json(&[edited(&numbers, &["trackNo", "discNo"])]));
+            check(["", "10", "", "4"]);
+            totals.total_tracks.clear();
+            totals.total_discs.clear();
+            assert_saved(&save_json(&[edited(
+                &totals,
+                &["totalTracks", "totalDiscs"],
+            )]));
+            check(["", "", "", ""]);
+        }
         fs::remove_dir_all(dir).expect("remove test dir");
     }
 

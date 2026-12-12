@@ -148,11 +148,11 @@ impl KeyedText {
         (0..self.len()).map(|index| self.pair(index))
     }
 
-    /// The value of the first pair with `key`.
-    pub(crate) fn get(&self, key: &str) -> Option<&str> {
+    /// Every value of `key`, in order.
+    pub(crate) fn values<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> + 'a {
         let code = known_key(key);
         (0..self.len())
-            .find(|&index| {
+            .filter(move |&index| {
                 let entry = self.entries[index];
                 match code {
                     Some(code) => entry.key == code,
@@ -233,12 +233,15 @@ mod tests {
                 ("title", "Third"),
             ]
         );
-        assert_eq!(text.get("title"), Some("Second"));
-        assert_eq!(text.get("mood"), Some("calm"));
-        assert_eq!(text.get(""), Some("empty key"));
-        assert_eq!(text.get("comment"), Some(""));
-        assert_eq!(text.get("album"), None);
-        assert_eq!(text.get("year"), None);
+        assert_eq!(
+            text.values("title").collect::<Vec<_>>(),
+            ["Second", "First", "Third"]
+        );
+        assert_eq!(text.values("mood").next(), Some("calm"));
+        assert_eq!(text.values("").next(), Some("empty key"));
+        assert_eq!(text.values("comment").next(), Some(""));
+        assert_eq!(text.values("album").next(), None);
+        assert_eq!(text.values("year").next(), None);
         assert_eq!(
             text.groups()
                 .map(|(key, range)| (key, range.len()))

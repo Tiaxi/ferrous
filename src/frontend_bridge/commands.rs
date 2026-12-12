@@ -204,7 +204,10 @@ fn apply_analysis_spectrogram_settings(state: &mut BridgeState, analysis: &Analy
 }
 
 fn handle_load_settings_from_disk(state: &mut BridgeState, context: &mut BridgeCommandContext<'_>) {
-    load_settings_into(&mut state.settings);
+    if let Err(failure) = load_settings_into(&mut state.settings) {
+        send_error(context.event_tx, failure.bridge_error());
+        return;
+    }
     context
         .library
         .set_watching(state.settings.library_watch_enabled);
@@ -479,19 +482,21 @@ fn handle_lastfm_settings_command(
             context.lastfm.command(LastFmCommand::CompleteDesktopAuth);
         }
         BridgeSettingsCommand::DisconnectLastFm => {
+            // Without an account this is Cancel Connection. Keep plays
+            // queued for the first sign-in, including a held play.
+            let clear_queue = !state.lastfm.username.is_empty();
             state.settings.integrations.lastfm_username.clear();
             state.lastfm.username.clear();
             state.lastfm.auth_url.clear();
             state.lastfm.auth_state = lastfm::AuthState::Disconnected;
-            // The service clears the queue. Skip this play so reconnecting
-            // neither shows the old scrobble as queued nor queues it again.
-            if context.lastfm_tracker.scrobble_queued() {
+            // Don't queue a discarded play again on reconnect.
+            if clear_queue && context.lastfm_tracker.scrobble_queued() {
                 context.lastfm_tracker.scrobble = PlayScrobble::Skipped;
                 context.lastfm_tracker.scrobble_held = false;
             }
             context
                 .lastfm
-                .command(LastFmCommand::Disconnect { clear_queue: true });
+                .command(LastFmCommand::Disconnect { clear_queue });
             *context.settings_dirty = true;
         }
         BridgeSettingsCommand::SetLastFmScrobblingPaused(paused) => {
@@ -2026,8 +2031,8 @@ mod tests {
         let root = test_dir("import-expand");
         let folder = root.join("folder");
         fs::create_dir_all(&folder).expect("mkdir folder");
-        let a = folder.join("a.flac");
-        let b = folder.join("b.flac");
+        let a = folder.join("a.AIFC");
+        let b = folder.join("b.mka");
         let text = folder.join("notes.txt");
         let nested_playlist = folder.join("nested.m3u8");
         write_stub(&a, b"not-real-audio");
@@ -2038,8 +2043,8 @@ mod tests {
         let playlist = root.join("mix.m3u8");
         let playlist_text = [
             "#EXTM3U",
-            "folder/b.flac",
-            "folder/a.flac",
+            "folder/b.mka",
+            "folder/a.AIFC",
             "http://example.com/skip.mp3",
             "missing.flac",
         ]
@@ -2049,7 +2054,7 @@ mod tests {
         let outcome = expand_import_paths(vec![playlist.clone(), folder.clone()]);
         assert_eq!(
             outcome.tracks,
-            vec![b, a, folder.join("a.flac"), folder.join("b.flac")]
+            vec![b, a, folder.join("a.AIFC"), folder.join("b.mka")]
         );
         assert_eq!(outcome.non_local_url_count, 1);
         assert_eq!(outcome.missing_count, 1);

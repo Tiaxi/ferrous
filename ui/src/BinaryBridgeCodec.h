@@ -103,7 +103,8 @@ enum QuitSaveCause : quint8 {
     QuitSaveCauseReadOnlyFileSystem = 2,
     QuitSaveCauseNoSpace = 3,
     QuitSaveCauseBusy = 4,
-    QuitSaveCauseLast = QuitSaveCauseBusy,
+    QuitSaveCauseNotLoaded = 5,
+    QuitSaveCauseLast = QuitSaveCauseNotLoaded,
 };
 
 // The most reasons an answer to CmdSaveState carries. Mirrors

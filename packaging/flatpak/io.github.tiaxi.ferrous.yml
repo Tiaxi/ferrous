@@ -5,9 +5,9 @@
 # (packaging/flatpak/README.md).
 id: io.github.tiaxi.ferrous
 # KDE's runtime: Qt 6.11, KDE Frameworks, the Breeze style and GStreamer 1.26
-# with the base, good and bad plugins. Its codecs-extra extension, which
-# Flatpak installs with it, adds the libav plugin and full FFmpeg: AC-3 and
-# DTS (avdec_ac3, avdec_dca) and AAC.
+# with the base, good and bad plugins and the ASF demuxer. Its codecs-extra
+# extension adds the libav plugin and full FFmpeg for AC-3, DTS, AAC,
+# Monkey’s Audio and WMA.
 runtime: org.kde.Platform
 runtime-version: '6.11'
 sdk: org.kde.Sdk

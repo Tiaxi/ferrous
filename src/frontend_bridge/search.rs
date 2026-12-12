@@ -1286,14 +1286,20 @@ pub(super) struct TrackSearchText<'a> {
 }
 
 impl TrackSearchText<'_> {
-    /// The normalized text of each field: a tag's values, joined, then the
-    /// track's own details.
+    /// Keep each value separate so a phrase cannot span two tags or a
+    /// tag and its display text. Different terms can still match each.
     pub(super) fn fields(&self) -> SearchFields {
-        let mut fields: Vec<(&str, String)> = self
-            .tags
-            .iter()
-            .map(|(key, values)| (key, normalize_for_search(&join_values(values))))
-            .collect();
+        let mut fields = Vec::new();
+        for (key, values) in self.tags.iter() {
+            // The track's own numbers and library root take precedence.
+            if (key == "year" && self.year.is_some())
+                || (key == "track" && self.track_no.is_some())
+                || (key == "root" && self.root_label.is_some())
+            {
+                continue;
+            }
+            fields.extend(values.map(|value| (key, normalize_for_search(value))));
+        }
         for (key, value) in [
             ("title", self.title.trim()),
             ("artist", self.artist.trim()),
@@ -1301,45 +1307,22 @@ impl TrackSearchText<'_> {
             ("genre", self.genre.trim()),
             ("path", self.path),
         ] {
-            let field = field_mut(&mut fields, key);
-            field.push(' ');
-            field.push_str(&normalize_for_search(value));
+            let pair = (key, normalize_for_search(value));
+            if !pair.1.is_empty() && !fields.contains(&pair) {
+                fields.push(pair);
+            }
         }
         if let Some(year) = self.year {
-            *field_mut(&mut fields, "year") = year.to_string();
+            fields.push(("year", year.to_string()));
         }
         if let Some(number) = self.track_no {
-            *field_mut(&mut fields, "track") = number.to_string();
+            fields.push(("track", number.to_string()));
         }
         if let Some(label) = self.root_label {
-            *field_mut(&mut fields, "root") = normalize_for_search(label);
+            fields.push(("root", normalize_for_search(label)));
         }
         KeyedText::from_pairs(fields)
     }
-}
-
-/// `values`, separated by spaces.
-fn join_values<'a>(values: impl Iterator<Item = &'a str>) -> String {
-    let mut joined = String::new();
-    for (index, value) in values.enumerate() {
-        if index > 0 {
-            joined.push(' ');
-        }
-        joined.push_str(value);
-    }
-    joined
-}
-
-/// The text of field `key` in `fields`, added empty if it has none.
-fn field_mut<'f>(fields: &'f mut Vec<(&str, String)>, key: &'static str) -> &'f mut String {
-    let index = fields
-        .iter()
-        .position(|(other, _)| *other == key)
-        .unwrap_or_else(|| {
-            fields.push((key, String::new()));
-            fields.len() - 1
-        });
-    &mut fields[index].1
 }
 
 // ---------------------------------------------------------------------------
@@ -1414,8 +1397,8 @@ fn entity_score(query: &SearchQuery, primary: &str, name: &str, fields: &SearchF
                 && !folded.contains(&term.value)
                 && ((term.value.len() == 4
                     && term.value.chars().all(|ch| ch.is_ascii_digit())
-                    && fields.get("year").is_some_and(|year| year == term.value))
-                    || fields.get("root").is_some_and(|root| {
+                    && fields.values("year").any(|year| year == term.value))
+                    || fields.values("root").any(|root| {
                         root == term.value || root.split_whitespace().any(|word| word == term.value)
                     }));
             !context
@@ -1459,8 +1442,8 @@ pub(super) fn track_score(query: &SearchQuery, title: &str, fields: &SearchField
 /// Whether a word of `query` matches the titles in `fields`.
 fn title_matches(query: &SearchQuery, fields: &SearchFields) -> bool {
     fields
-        .get("title")
-        .is_some_and(|titles| query.terms.iter().any(|term| term.matches("title", titles)))
+        .values("title")
+        .any(|title| query.terms.iter().any(|term| term.matches("title", title)))
 }
 
 fn metadata_score(query: &SearchQuery, fields: &SearchFields, include_title: bool) -> f32 {
@@ -1519,11 +1502,10 @@ fn hidden_match_detail(
             "path",
             "root",
         ];
-        if let Some(field) = priority.iter().find(|field| {
-            fields
-                .get(field)
-                .is_some_and(|value| term.matches(field, value))
-        }) {
+        if let Some(field) = priority
+            .iter()
+            .find(|field| fields.values(field).any(|value| term.matches(field, value)))
+        {
             let label = match *field {
                 "albumartist" => "Album artist",
                 "artist" => "Artist",
@@ -3211,6 +3193,23 @@ mod tests {
             2,
         );
         assert_eq!(track_labels(&rows), ["Lantern Alpha", "Lantern Bay"]);
+
+        // A match in a later title tag is still a title match, even
+        // though only the match detail shows it.
+        let mut tracks = vec![
+            fixture_track("Zulu", "Artist", "Album", "01"),
+            fixture_track("Alpha", "Artist", "Album", "02"),
+        ];
+        for track in &mut tracks {
+            track
+                .search_tags
+                .insert("title", [&track.title, "Paper Lantern"]);
+        }
+        let rows = fixture_search(r#"title:"paper lantern""#, tracks, 2);
+        assert_eq!(track_labels(&rows), ["Alpha", "Zulu"]);
+        assert!(rows
+            .iter()
+            .all(|row| row.match_detail == "Title: paper lantern"));
     }
     #[test]
     fn totals_count_all_matches_and_expansion_retrieves_more_rows() {
@@ -3300,6 +3299,70 @@ mod tests {
             [budgets.artist, budgets.album, budgets.track]
         );
     }
+
+    #[test]
+    fn quoted_phrases_stay_within_one_scanned_value_in_library_and_external_queue() {
+        let root = crate::paths::test_root().join("search-phrases");
+        let folder = root.join("Ensemble/Concert");
+        std::fs::create_dir_all(&folder).expect("fixture folder");
+        let path = folder.join("01.flac");
+        crate::tag_write::write_test_flac(
+            &path,
+            &[
+                ("TITLE", "Blue Skies"),
+                ("ARTIST", "First Singer"),
+                ("ARTIST", "Second Guest"),
+            ],
+        );
+        let scanned = crate::library::read_track_info(&path);
+        std::fs::remove_dir_all(&root).expect("clean up fixture");
+        assert_eq!(scanned.title, "Blue Skies");
+        assert_eq!(
+            scanned.search_tags.values("title").collect::<Vec<_>>(),
+            ["Blue Skies"]
+        );
+        assert_eq!(
+            scanned.search_tags.values("artist").collect::<Vec<_>>(),
+            ["First Singer", "Second Guest"]
+        );
+        let library = Arc::new(LibrarySnapshot::new(
+            vec![library_root(&root)],
+            vec![LibraryTrack {
+                path: path.clone(),
+                root_path: root,
+                title: scanned.title.clone(),
+                artist: scanned.artist.clone(),
+                search_tags: scanned.search_tags.clone(),
+                ..LibraryTrack::default()
+            }],
+        ));
+        let mut job = QueueSearchJob {
+            seq: 1,
+            revision: 1,
+            query: String::new(),
+            paths: Arc::from([path.clone()]),
+            details: Arc::new(HashMap::from([(path, scanned)])),
+            library: Arc::default(),
+        };
+        let mut cache = SearchWorkerPreparedCache::default();
+        let mut queue_cache = QueueSearchCache::default();
+        let (_tx, jobs) = crossbeam_channel::unbounded();
+        for (query, expected) in [
+            (r#"title:"blue skies""#, 1),
+            (r#"title:"skies blue""#, 0),
+            (r#""skies blue""#, 0),
+            (r#"artist:"second guest""#, 1),
+            (r#"artist:"singer second""#, 0),
+            ("artist:first artist:second", 1),
+            ("skies first second", 1),
+        ] {
+            job.query = query.into();
+            let queue = search_queue(&job, None, &mut queue_cache, &jobs).expect("no newer job");
+            let tracks = titles_found(&mut cache, &library, query);
+            assert_eq!([tracks, queue.rows.len()], [expected; 2], "{query}");
+        }
+    }
+
     #[test]
     fn searches_extended_tags_filters_and_phrases_with_match_details() {
         let mut track = fixture_track("Blue Skies", "Soloist", "Concert", "01");
@@ -3597,12 +3660,11 @@ mod tests {
         assert!(Arc::ptr_eq(&newest.library, &second));
     }
 
-    /// The normalized fields of `track` as the index built them in a map
-    /// of its own, before it kept them compactly.
+    /// The normalized fields of `track` as a map of keys to separate values.
     fn fields_as_a_map(
         track: &LibraryTrack,
         roots_by_path: &HashMap<PathBuf, PreparedSearchRoot>,
-    ) -> std::collections::BTreeMap<String, String> {
+    ) -> std::collections::BTreeMap<String, Vec<String>> {
         let relative_path = track
             .path
             .strip_prefix(&track.root_path)
@@ -3612,13 +3674,10 @@ mod tests {
             })
             .unwrap_or(&track.path);
         let path_n = normalize_for_search(&relative_path.to_string_lossy());
-        let mut fields: std::collections::BTreeMap<String, String> = track
+        let mut fields: std::collections::BTreeMap<String, Vec<String>> = track
             .search_tags
             .iter()
-            .map(|(key, values)| {
-                let values: Vec<_> = values.collect();
-                (key.to_string(), normalize_for_search(&values.join(" ")))
-            })
+            .map(|(key, values)| (key.to_string(), values.map(normalize_for_search).collect()))
             .collect();
         for (key, value) in [
             ("title", normalize_for_search(track.title.trim())),
@@ -3627,18 +3686,21 @@ mod tests {
             ("genre", normalize_for_search(track.genre.trim())),
             ("path", path_n),
         ] {
-            let field = fields.entry(key.into()).or_default();
-            field.push(' ');
-            field.push_str(&value);
+            if !value.is_empty() {
+                let field = fields.entry(key.into()).or_default();
+                if !field.contains(&value) {
+                    field.push(value);
+                }
+            }
         }
         if let Some(year) = track.year {
-            fields.insert("year".into(), year.to_string());
+            fields.insert("year".into(), vec![year.to_string()]);
         }
         if let Some(number) = track.track_no {
-            fields.insert("track".into(), number.to_string());
+            fields.insert("track".into(), vec![number.to_string()]);
         }
         if let Some(root) = roots_by_path.get(&track.root_path) {
-            fields.insert("root".into(), normalize_for_search(&root.root_label));
+            fields.insert("root".into(), vec![normalize_for_search(&root.root_label)]);
         }
         fields
     }
@@ -3659,6 +3721,7 @@ mod tests {
             // Known keys, repeated values, and keys the track also has.
             ("artist".into(), vec!["Second".into(), "First".into()]),
             ("title".into(), vec!["Sóng (Live)".into()]),
+            ("album".into(), vec!["ALBUM".into()]),
             ("comment".into(), vec!["Remaster".into(), String::new()]),
             // Tags with the keys of fields the index sets itself.
             ("year".into(), vec!["1996".into()]),
@@ -3680,16 +3743,17 @@ mod tests {
         for track in [plain, tagged, outside, rootless] {
             let track = Arc::new(track);
             let entry = prepare_search_track(&track, &roots_by_path);
-            let fields: std::collections::BTreeMap<String, String> = entry
-                .fields
-                .iter()
-                .map(|(key, value)| (key.to_string(), value.to_string()))
-                .collect();
             let expected = fields_as_a_map(&track, &roots_by_path);
-            assert_eq!(fields, expected, "{}", track.path.display());
-            assert_eq!(entry.fields.len(), expected.len());
-            for (key, value) in &expected {
-                assert_eq!(entry.fields.get(key), Some(value.as_str()), "{key}");
+            assert_eq!(
+                entry.fields.len(),
+                expected.values().map(Vec::len).sum::<usize>()
+            );
+            for (key, values) in &expected {
+                assert_eq!(
+                    entry.fields.values(key).collect::<Vec<_>>(),
+                    *values,
+                    "{key}"
+                );
             }
             assert!(Arc::ptr_eq(&entry.track, &track));
         }

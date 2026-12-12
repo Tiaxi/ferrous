@@ -24,6 +24,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSignalSpy>
 #include <QSemaphore>
 #include <QThreadPool>
@@ -315,6 +316,8 @@ private slots:
     void aFailedArtworkSearchSaysSoApartFromFindingNothing();
     void artworkForATrackMovedSinceTheSearchIsRefusedAndWritesNothing();
     void aConfirmedRenameRunsOnlyThePreviewedRenames();
+    void aConfirmedRenameChecksThePreviewedSources_data();
+    void aConfirmedRenameChecksThePreviewedSources();
     void commandsOverTheBoundAreRefusedVisibly();
     void stringsPastTheOldLengthLimitCrossWhole();
     void playAtDoesNotEmitImmediateSnapshotChanged();
@@ -444,7 +447,8 @@ private slots:
     void albumArtistFollowsMatchingMetadataAcrossTracks();
     void mprisPositionReadsThePlaybackClock();
     void mprisRateWritePausesOnlyForZero();
-    void spectrogramDisplayModeReachesTheViewsBeforeTheBackend();
+    void spectrogramModesReachTheViewsBeforeTheBackend_data();
+    void spectrogramModesReachTheViewsBeforeTheBackend();
     void mprisOpenUriOpensOnlyLocalFiles();
     void eventsAreLoggedAsInfoLinesAndCopiedWithoutPaths();
     void loggingDoesNotWaitForAStalledDisk();
@@ -5693,6 +5697,67 @@ void BridgeClientTest::aConfirmedRenameRunsOnlyThePreviewedRenames() {
     QCOMPARE(QDir(base).entryList(QDir::Files).size(), 2);
 }
 
+void BridgeClientTest::aConfirmedRenameChecksThePreviewedSources_data() {
+    QTest::addColumn<bool>("replace");
+    QTest::newRow("unsaved title") << false;
+    QTest::newRow("replaced source") << true;
+}
+
+void BridgeClientTest::aConfirmedRenameChecksThePreviewedSources() {
+    QFETCH(bool, replace);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = QFileInfo(dir.path()).canonicalFilePath();
+    const QStringList paths{base + QStringLiteral("/x.flac"), base + QStringLiteral("/y.flac")};
+    const QStringList targets{base + QStringLiteral("/01 - Edited.flac"), base + QStringLiteral("/02 - Two.flac")};
+    const auto writeTrack = [](const QString &path, const QByteArray &bytes) {
+        QSaveFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+    };
+    QByteArray first = flacWithComments({QStringLiteral("TITLE=One"), QStringLiteral("TRACKNUMBER=1")});
+    const QByteArray second = flacWithComments({QStringLiteral("TITLE=Two"), QStringLiteral("TRACKNUMBER=2")});
+    QVERIFY(writeTrack(paths[0], first));
+    QVERIFY(writeTrack(paths[1], second));
+    BridgeClient bridge;
+    isolateBridgeClient(bridge);
+    TagEditorController editor(&bridge);
+    QVERIFY(editor.openForPaths(paths));
+    QTRY_VERIFY(!editor.loading());
+    QCOMPARE(editor.loadedPaths(), paths);
+    editor.setCell(0, QStringLiteral("title"), QStringLiteral("Edited"));
+    editor.selectAllRows();
+    QSignalSpy previewed(&editor, &TagEditorController::renamePreviewReady);
+    QVERIFY(editor.previewRenameSelectedFiles());
+    QTRY_COMPARE(previewed.size(), 1);
+    const QVariantList rows = previewed[0][0].toList();
+    QCOMPARE(rows.size(), 2);
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        QVERIFY(rows[i].toMap().value(QStringLiteral("ok")).toBool());
+        QCOMPARE(rows[i].toMap().value(QStringLiteral("newPath")).toString(), targets[i]);
+    }
+
+    if (replace) {
+        first = flacWithComments({QStringLiteral("TITLE=Other"), QStringLiteral("TRACKNUMBER=3")});
+        QVERIFY(writeTrack(paths[0], first));
+    }
+    QSignalSpy renamed(&editor, &TagEditorController::renameFinished);
+    QVERIFY(editor.renamePreviewedFiles());
+    QTRY_COMPARE(renamed.size(), 1);
+    QCOMPARE(editor.statusIsError(), replace);
+    if (replace) {
+        QVERIFY2(editor.statusText().contains(QStringLiteral("nothing was renamed")), qPrintable(editor.statusText()));
+    }
+    const QStringList expected = replace ? paths : targets;
+    QCOMPARE(editor.loadedPaths(), expected);
+    QVERIFY(editor.dirty());
+    QCOMPARE(QDir(base).entryList(QDir::Files | QDir::Hidden).size(), 2);
+    for (qsizetype i = 0; i < expected.size(); ++i) {
+        QFile file(expected[i]);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), i == 0 ? first : second);
+    }
+}
+
 void BridgeClientTest::queueDeltasChangeOnlyTheirRowsWithoutAReset() {
     BridgeClient client;
     isolateBridgeClient(client);
@@ -5902,6 +5967,14 @@ void BridgeClientTest::whatPlaysIsToldWithThePlayingRow() {
     QSignalSpy identityTold(&client, &BridgeClient::trackIdentityChanged);
     QSignalSpy metadataTold(&client, &BridgeClient::trackMetadataChanged);
     QSignalSpy queueTold(&client, &BridgeClient::queueChanged);
+    // The saved channel view must reach the plot by the time the track's
+    // metadata does, or the first frame labels a stereo track "Mixed".
+    const auto *meta = client.metaObject();
+    QSignalSpy viewTold(&client, meta->property(meta->indexOfProperty("spectrogramViewMode")).notifySignal());
+    bool viewKnownAtMetadata = false;
+    connect(&client, &BridgeClient::trackMetadataChanged, &client, [&]() {
+        viewKnownAtMetadata = !viewTold.isEmpty() && client.spectrogramViewMode() == 1;
+    });
     // What a binding that the queue's signal re-evaluates finds the other
     // regions told.
     struct Seen {
@@ -5931,6 +6004,9 @@ void BridgeClientTest::whatPlaysIsToldWithThePlayingRow() {
     snapshot.metadata.present = true;
     snapshot.metadata.sourcePath = paths[0];
     snapshot.metadata.title = QStringLiteral("First");
+    snapshot.metadata.channels = 2;
+    snapshot.settings.present = true;
+    snapshot.settings.spectrogramViewMode = 1;
 
     client.resetPollChanges();
     client.processBinarySnapshot(snapshot);
@@ -5939,6 +6015,7 @@ void BridgeClientTest::whatPlaysIsToldWithThePlayingRow() {
     QCOMPARE(seen.playback, 1);
     QCOMPARE(seen.identity, 1);
     QCOMPARE(seen.metadata, 1);
+    QVERIFY(viewKnownAtMetadata);
     QCOMPARE(seen.state, QStringLiteral("Playing"));
     QCOMPARE(seen.path, paths[0]);
     QCOMPARE(seen.title, QStringLiteral("First"));
@@ -10155,15 +10232,21 @@ void BridgeClientTest::mprisOpenUriOpensOnlyLocalFiles() {
     QCOMPARE(sentCommands.count(), 1);
 }
 
-void BridgeClientTest::spectrogramDisplayModeReachesTheViewsBeforeTheBackend() {
+void BridgeClientTest::spectrogramModesReachTheViewsBeforeTheBackend_data() {
+    QTest::addColumn<QByteArray>("mode");
+    QTest::newRow("display") << QByteArray("spectrogramDisplayMode");
+    QTest::newRow("channels") << QByteArray("spectrogramViewMode");
+}
+
+void BridgeClientTest::spectrogramModesReachTheViewsBeforeTheBackend() {
     // The backend's worker answers a display-mode request with columns for
     // the new mode, which go to the views straight from the bridge: the
     // views have the mode before the request leaves (#586).
     BridgeClient client;
     isolateBridgeClient(client);
+    QFETCH(QByteArray, mode);
     const QMetaObject *meta = client.metaObject();
-    const QMetaProperty property =
-        meta->property(meta->indexOfProperty("spectrogramDisplayMode"));
+    const QMetaProperty property = meta->property(meta->indexOfProperty(mode.constData()));
     QVERIFY(property.hasNotifySignal());
     QSignalSpy announced(&client, property.notifySignal());
     QList<int> announcedAtSend;
@@ -10171,8 +10254,15 @@ void BridgeClientTest::spectrogramDisplayModeReachesTheViewsBeforeTheBackend() {
         announcedAtSend.push_back(static_cast<int>(announced.count()));
         return true;
     };
-    client.setSpectrogramDisplayMode(1);
-    client.setSpectrogramDisplayMode(0);
+    const auto setMode = [&](int value) {
+        if (mode == "spectrogramViewMode") {
+            client.setSpectrogramViewMode(value);
+        } else {
+            client.setSpectrogramDisplayMode(value);
+        }
+    };
+    setMode(1);
+    setMode(0);
     QCOMPARE(announcedAtSend, (QList<int>{1, 2}));
     QCOMPARE(property.read(&client).toInt(), 0);
 
@@ -10180,10 +10270,11 @@ void BridgeClientTest::spectrogramDisplayModeReachesTheViewsBeforeTheBackend() {
     // snapshot from before the request, which the next one corrects,
     // announces nothing.
     QSignalSpy snapshots(&client, &BridgeClient::snapshotChanged);
-    const auto applySnapshot = [&client](int displayMode) {
+    const auto applySnapshot = [&client](int value) {
         BinaryBridgeCodec::DecodedSnapshot snapshot;
         snapshot.settings.present = true;
-        snapshot.settings.spectrogramDisplayMode = displayMode;
+        snapshot.settings.spectrogramDisplayMode = value;
+        snapshot.settings.spectrogramViewMode = value;
         client.resetPollChanges();
         QVERIFY(client.processBinarySnapshot(snapshot));
         client.schedulePollChanges();
@@ -11443,6 +11534,7 @@ void BridgeClientTest::aFailedSaveBeforeQuitDecodesWhatAndWhy() {
         {BinaryBridgeCodec::QuitSaveCauseReadOnlyFileSystem, QStringLiteral("readOnlyFileSystem")},
         {BinaryBridgeCodec::QuitSaveCauseNoSpace, QStringLiteral("noSpace")},
         {BinaryBridgeCodec::QuitSaveCauseBusy, QStringLiteral("busy")},
+        {BinaryBridgeCodec::QuitSaveCauseNotLoaded, QStringLiteral("notLoaded")},
     };
     for (const auto &[cause, code] : causes) {
         QVERIFY2(BinaryBridgeCodec::decodeSnapshotPacket(
@@ -14055,8 +14147,7 @@ void BridgeClientTest::spectrogramColumnsOfAClearedTrackAreDropped() {
     feed(40, 0, 3, 1, true);
     QVERIFY(pane.m_precomputedReady);
 
-    // Stop and Clear: no track; the lanes drop their columns
-    // (SpectrogramSurface's followRest).
+    // Stop and Clear unloads the track and clears the lanes' columns.
     client.processBinarySnapshot(trackWithoutMetadata(QString(), 0, 0));
     QCOMPARE(client.m_currentTrackToken, quint64(0));
     pane.clearPrecomputed();

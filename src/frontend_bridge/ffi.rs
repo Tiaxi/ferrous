@@ -5139,7 +5139,7 @@ mod tests {
         assert!(unsafe { ferrous_ffi_bridge_destroy(handle) });
 
         let mut settings = super::super::BridgeSettings::default();
-        config::load_settings_into(&mut settings);
+        config::load_settings_into(&mut settings).expect("load settings");
         settings.window = saved;
         settings.queue_columns.widths = saved_columns;
         let saved_shortcuts = KeyboardShortcuts::from_entries([
@@ -9088,6 +9088,7 @@ mod tests {
 
     fn scrobble(index: i64) -> crate::lastfm::ScrobbleEntry {
         crate::lastfm::ScrobbleEntry {
+            account: "tester".to_string(),
             artist: "Artist".to_string(),
             track: format!("Track {index}"),
             album: String::new(),
@@ -9342,6 +9343,7 @@ mod tests {
             (SaveCause::ReadOnlyFileSystem, 2),
             (SaveCause::NoSpace, 3),
             (SaveCause::Busy, 4),
+            (SaveCause::NotLoaded, 5),
         ] {
             assert_eq!(cause as u8, value, "{cause:?}");
         }

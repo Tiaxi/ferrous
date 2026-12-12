@@ -264,10 +264,42 @@ pub(super) fn apply_session_restore(
     }
 }
 
-pub(super) fn load_session_snapshot() -> Option<SessionSnapshot> {
-    let path = session_path()?;
-    let text = fs::read_to_string(path).ok()?;
-    parse_session_text(&text)
+/// Only an absent file can safely start from defaults. A dangling
+/// symlink still names a file the user may make available later.
+fn read_config(path: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                && fs::symlink_metadata(path)
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn load_session_snapshot() -> Result<Option<SessionSnapshot>, SaveFailure> {
+    let Some(path) = session_path() else {
+        return Ok(None);
+    };
+    let failed = |error| {
+        SaveFailure::not_loaded(
+            &path,
+            "The saved queue couldn\u{2019}t be loaded. Ferrous will leave the original file unchanged.",
+            &error,
+        )
+    };
+    let Some(text) = read_config(&path).map_err(failed)? else {
+        return Ok(None);
+    };
+    parse_session_text(&text).map(Some).ok_or_else(|| {
+        failed(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid session or missing queue",
+        ))
+    })
 }
 
 pub(super) fn parse_session_text(text: &str) -> Option<SessionSnapshot> {
@@ -524,19 +556,24 @@ pub(super) fn save_session_snapshot(session: &SessionSnapshot) -> Result<(), Sav
     let Some(path) = session_path() else {
         return Err(SaveFailure::no_config_dir());
     };
-    write_config_file(&path, format_session_text(session).as_bytes()).map_err(|failure| {
-        failure.explained("The queue couldn\u{2019}t be saved for the next start")
-    })
+    write_config_file(&path, format_session_text(session).as_bytes())
+        .map_err(|failure| failure.explained(QUEUE_SAVE_FAILED))
 }
 
-pub(super) fn load_settings_into(settings: &mut BridgeSettings) {
+pub(super) fn load_settings_into(settings: &mut BridgeSettings) -> Result<(), SaveFailure> {
     let Some(path) = settings_path() else {
-        return;
+        return Ok(());
     };
-    let Ok(text) = fs::read_to_string(path) else {
-        return;
-    };
-    parse_settings_text(settings, &text);
+    if let Some(text) = read_config(&path).map_err(|error| {
+        SaveFailure::not_loaded(
+            &path,
+            "Settings couldn\u{2019}t be loaded. Ferrous will leave the original file unchanged.",
+            &error,
+        )
+    })? {
+        parse_settings_text(settings, &text);
+    }
+    Ok(())
 }
 
 /// Parse a flag saved as `0` or `1` into `flag`, leaving it as it is if the
@@ -741,11 +778,14 @@ pub(super) fn save_settings(settings: &BridgeSettings) -> Result<(), SaveFailure
         return Err(SaveFailure::no_config_dir());
     };
     write_config_file(&path, format_settings_text(settings).as_bytes())
-        .map_err(|failure| failure.explained("Settings couldn\u{2019}t be saved"))
+        .map_err(|failure| failure.explained(SETTINGS_SAVE_FAILED))
 }
 
+pub(super) const QUEUE_SAVE_FAILED: &str = "The queue couldn\u{2019}t be saved for the next start";
+pub(super) const SETTINGS_SAVE_FAILED: &str = "Settings couldn\u{2019}t be saved";
+
 /// Why a file in the config directory could not be saved.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct SaveFailure {
     /// What could not be saved, such as "Settings couldn't be saved", with
     /// no system's text in it.
@@ -758,6 +798,37 @@ pub(super) struct SaveFailure {
 }
 
 impl SaveFailure {
+    fn not_loaded(path: &Path, what: &'static str, error: &io::Error) -> Self {
+        Self {
+            what,
+            problem: SaveProblem {
+                cause: crate::save_cause::SaveCause::NotLoaded,
+                folder: path.parent().map(Path::to_path_buf),
+                detail: format!("failed to load {}: {error}", path.display()),
+            },
+            identity: (path.to_path_buf(), error.kind()),
+        }
+    }
+
+    /// The original was never loaded. Even if it is readable now, only
+    /// create a new file once the user has moved the original aside.
+    pub(super) fn save_after_load_failure(
+        &self,
+        what: &'static str,
+        format: impl FnOnce() -> String,
+    ) -> Result<(), Self> {
+        let path = &self.identity.0;
+        if !fs::symlink_metadata(path).is_err_and(|err| err.kind() == io::ErrorKind::NotFound) {
+            return Err(self.clone());
+        }
+        ensure_config_folder(path).map_err(|failure| failure.explained(what))?;
+        crate::safe_save::create_file(path, format().as_bytes()).map_err(|error| Self {
+            what,
+            problem: SaveProblem::other(error).saving(path),
+            identity: (path.clone(), io::ErrorKind::Other),
+        })
+    }
+
     fn no_config_dir() -> Self {
         Self {
             what: "Settings and the queue can\u{2019}t be saved",
@@ -779,9 +850,7 @@ impl SaveFailure {
     }
 }
 
-/// Write a file in the config directory without a crash or a concurrent
-/// save leaving it truncated; see [`crate::safe_save::write_file`].
-fn write_config_file(path: &Path, bytes: &[u8]) -> Result<(), SaveFailure> {
+fn ensure_config_folder(path: &Path) -> Result<(), SaveFailure> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| SaveFailure {
             what: "",
@@ -795,6 +864,13 @@ fn write_config_file(path: &Path, bytes: &[u8]) -> Result<(), SaveFailure> {
             identity: (parent.to_path_buf(), error.kind()),
         })?;
     }
+    Ok(())
+}
+
+/// Write a file in the config directory without a crash or a concurrent
+/// save leaving it truncated; see [`crate::safe_save::write_file`].
+fn write_config_file(path: &Path, bytes: &[u8]) -> Result<(), SaveFailure> {
+    ensure_config_folder(path)?;
     crate::safe_save::write_file(path, bytes).map_err(|failure| SaveFailure {
         what: "",
         // In the folder of the file it saves, past a link to it.

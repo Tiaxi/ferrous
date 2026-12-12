@@ -172,9 +172,9 @@ and Ferrous reports the error.
 ### Rename files from tags
 
 Choose **Tools › Rename Files…** and review the old and new names side by side.
-Ferrous flags names it can’t use. If a file moves or a proposed name becomes
-unavailable before you confirm, Ferrous cancels the rename. Open the preview again
-to check the new list.
+Ferrous flags names it can’t use. If a file changes or moves, or a proposed name
+becomes unavailable before you confirm, Ferrous cancels the rename. Open the
+preview again to check the new list.
 
 ## Album art
 
@@ -238,6 +238,15 @@ Clear **Show tracks too short to scrobble as now playing** to exclude short trac
 - Ferrous discards scrobbles at 14 days old and the oldest entries beyond 10,000.
   Check **Recent Issues** for rejected scrobbles or account problems.
 
+### Switch accounts
+
+Use **Reconnect…** to switch accounts and keep pending scrobbles. Ferrous saves
+them for the previous account, even after a restart. Reconnect that account to
+send them. **Disconnect** discards the current account’s pending scrobbles.
+
+Plays queued before your first sign-in go to the first account you connect.
+**Cancel Connection** keeps those plays.
+
 ## Desktop integration
 
 Use Plasma’s media widget, lock screen or media keys to control playback.
@@ -249,12 +258,19 @@ when you turn animations off.
 
 ## Supported formats
 
-- **Audio** — MP3, FLAC, M4A/AAC, Ogg Vorbis, Opus, WAV, AC-3 and DTS
-- **Playlist import** — M3U and M3U8
+Ferrous plays MP3, FLAC, M4A/AAC, Ogg Vorbis, Opus, WAV, Monkey’s Audio
+(`.ape`), AC-3, DTS and the formats below. It imports M3U and M3U8 playlists.
 
-The [Flatpak](INSTALL.md#flatpak) includes codecs for all these formats.
-Other builds use the GStreamer plugins installed on your system.
+| Format | What to expect |
+| --- | --- |
+| M4B | An audiobook plays as a single track. |
+| AIFF and AIFF-C (`.aif`, `.aiff`, `.aifc`) | Compressed AIFF-C needs a decoder for the codec inside the file. |
+| WavPack (`.wv`) | Ferrous plays the standalone stream without applying a separate `.wvc` correction file. |
+| WMA, Matroska audio (`.mka`) and Sun/NeXT audio (`.au`) | Read-only in Ferrous. Playback and visualization depend on the codec inside the file. |
 
-On Fedora, the RPM recommends `gstreamer1-plugin-libav` for AC-3 and DTS.
-If you disabled weak dependencies, install that package separately.
+The [Flatpak](INSTALL.md#flatpak) includes its own codecs. The Fedora RPM
+recommends `gstreamer1-plugin-libav` for Monkey’s Audio, WMA, AC-3 and DTS.
+WMA also needs `gstreamer1-plugins-ugly-free`. DNF installs both by default.
+If you disabled weak dependencies, [install them separately](INSTALL.md#fedora-packages).
+
 Some codecs, such as E-AC-3, need [full FFmpeg from RPM Fusion](https://rpmfusion.org/Howto/Multimedia).

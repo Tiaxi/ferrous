@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context, Result};
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, GenericImageView, ImageFormat};
-use lofty::file::{FileType, TaggedFile, TaggedFileExt};
+use lofty::file::{FileType, TaggedFileExt};
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::Accessor;
 use lofty::tag::Tag;
@@ -255,6 +255,7 @@ fn rewrite_embedded_artwork(
     current_track_path: &Path,
     artwork: &NormalizedArtwork,
 ) -> Result<ApplyArtworkOutcome> {
+    crate::tag_write::check_editable_format(current_track_path).map_err(anyhow::Error::msg)?;
     let album_key = normalize_match_key(&track_album(current_track_path).map_err(|error| {
         anyhow!(
             "the tracks of the album of {} cannot be found: {error}",
@@ -345,11 +346,12 @@ fn rewrite_embedded_artwork_for_file(
     artwork: &NormalizedArtwork,
 ) -> Result<(), String> {
     let edit = file_edit_lock::lock(path);
+    let original = crate::safe_save::FileRevision::read(path)?;
     let (file_type, tag) = edited_artwork_tag(path, artwork)?;
     #[cfg(test)]
     edit.checkpoint();
-    let saved =
-        save_tag(path, file_type, &tag).map_err(|err| format!("failed to update artwork: {err}"));
+    let saved = save_tag(path, file_type, &tag, original)
+        .map_err(|err| format!("failed to update artwork: {err}"));
     drop(edit);
     saved
 }
@@ -364,6 +366,7 @@ fn rewrite_embedded_artwork_for_file(
 /// one that starts from the tag readers show, as the tag editor does, so the
 /// new tag does not hide the title, artist, and album. The other tags stay.
 fn edited_artwork_tag(path: &Path, artwork: &NormalizedArtwork) -> Result<(FileType, Tag), String> {
+    crate::tag_write::check_editable_format(path)?;
     let tagged = crate::panic_guard::read_tags(path)
         .map_err(|err| format!("failed to read tags from {}: {err}", path.display()))?;
     let file_type = tagged.file_type();
@@ -417,11 +420,10 @@ fn sibling_supported_audio_files(track_path: &Path) -> Result<Vec<PathBuf>> {
 fn track_album(path: &Path) -> Result<String, String> {
     let read_error =
         |err: &dyn std::fmt::Display| format!("failed to read tags from {}: {err}", path.display());
-    let tagged = crate::panic_guard::read_tags(path);
-    let album = |tagged: &TaggedFile| {
+    let tagged = crate::metadata::FileTags::read(path);
+    let album = |tagged: &crate::metadata::FileTags| {
         tagged
-            .primary_tag()
-            .or_else(|| tagged.first_tag())
+            .preferred()
             .and_then(|tag| tag.album().map(std::borrow::Cow::into_owned))
     };
     if !is_raw_surround_file(path) {
@@ -751,6 +753,29 @@ mod tests {
         assert_eq!(after, before);
         assert_eq!(dir_entries(&album), ["01.flac", "02.dts"]);
         fs::remove_dir_all(root).expect("remove test dir");
+    }
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn embedded_artwork_reports_a_read_only_format_before_changing_album_tracks() {
+        let root = test_dir("album-format");
+        let album = root.join("Album");
+        fs::create_dir(&album).unwrap();
+        let flac = album.join("01.flac");
+        write_test_flac(&flac, &[("ALBUM", "Suite")]);
+        let mka = album.join("02.mka");
+        fs::write(&mka, include_bytes!("../analysis/fixtures/tag-tone.mka")).unwrap();
+        let before = [&flac, &mka].map(|path| fs::read(path).unwrap());
+        let (artwork, _) = artwork_file(&root, ImageFormat::Png);
+        let error = apply_artwork_to_track(&flac, &artwork)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("02.mka") && error.contains("Tags in MKA files are read-only"),
+            "{error}"
+        );
+        assert_eq!([&flac, &mka].map(|path| fs::read(path).unwrap()), before);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(unix)]

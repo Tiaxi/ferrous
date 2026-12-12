@@ -44,6 +44,7 @@ private slots:
     void paneMessagesKeepOffTheLaneSeams_data();
     void paneMessagesKeepOffTheLaneSeams();
     void mixedLaneIsNamed();
+    void restoredTrackUsesItsChannelsBeforeAnalysis();
     void laneButtonsRestQuieterThanTheLabel_data();
     void laneButtonsRestQuieterThanTheLabel();
     void crosshairReadoutLeavesAPlateOutInNarrowPlots_data();
@@ -338,27 +339,20 @@ Item {
 
     QObject *surface = root->findChild<QObject *>(QStringLiteral("spectrogramSurface"));
     QVERIFY(surface != nullptr);
+    auto *bridge = surface->property("uiBridge").value<QObject *>();
+    QVERIFY(bridge != nullptr);
     for (const int count : {1, 2, 3, 4, 5, 6, 7, 8, 10}) {
-        QVariant descriptors;
-        QVERIFY(QMetaObject::invokeMethod(surface, "descriptorsForChannelCount",
-            Q_RETURN_ARG(QVariant, descriptors), Q_ARG(QVariant, count)));
-        const QVariantList channels = descriptors.value<QJSValue>().toVariant().toList();
-        QCOMPARE(channels.size(), count);
+        QVERIFY(bridge->setProperty("currentTrackChannels", count));
+        const auto labels = surface->property("laneLabels").value<QJSValue>().toVariant().toStringList();
+        QCOMPARE(labels.size(), count);
         for (int i = 0; i < count; ++i) {
             const QString expected = count == 1 ? QStringLiteral("M")
                 : count == 2 ? (i == 0 ? QStringLiteral("L") : QStringLiteral("R"))
                 : QString::number(i + 1);
-            QCOMPARE(channels[i].toMap().value(QStringLiteral("label")).toString(), expected);
-            QVERIFY(channels[i].toMap().value(QStringLiteral("showLabel")).toBool());
+            QCOMPARE(labels[i], expected);
         }
     }
-    const QVariantMap descriptor{
-        {QStringLiteral("label"), QStringLiteral("L")},
-        {QStringLiteral("showLabel"), true},
-        {QStringLiteral("muted"), false},
-        {QStringLiteral("channelIndex"), 0},
-    };
-    surface->setProperty("channelDescriptors", QVariantList{descriptor});
+    QVERIFY(bridge->setProperty("currentTrackChannels", 1));
 
     QQuickItem *surfaceItem = qobject_cast<QQuickItem *>(surface);
     QVERIFY(surfaceItem != nullptr);
@@ -495,12 +489,7 @@ Window {
     QObject *bridge = root->findChild<QObject *>(QStringLiteral("channelButtonBridge"));
     QVERIFY(surface != nullptr);
     QVERIFY(bridge != nullptr);
-    surface->setProperty("channelDescriptors", QVariantList{QVariantMap{
-        {QStringLiteral("label"), QStringLiteral("L")},
-        {QStringLiteral("showLabel"), true},
-        {QStringLiteral("muted"), false},
-        {QStringLiteral("channelIndex"), 0},
-    }});
+    QVERIFY(bridge->setProperty("currentTrackChannels", 1));
 
     QQuickItem *layer = qobject_cast<QQuickItem *>(root->findChild<QObject *>(QStringLiteral("plotLayer")));
     QVERIFY(layer != nullptr);
@@ -668,16 +657,8 @@ Item {
     QVERIFY(surface != nullptr);
     QVERIFY(layer != nullptr);
     QVERIFY(bridge != nullptr);
-    QVariantList descriptors;
-    for (int channel = 0; channel < 3; ++channel) {
-        descriptors.push_back(QVariantMap{
-            {QStringLiteral("label"), QString::number(channel)},
-            {QStringLiteral("showLabel"), true},
-            {QStringLiteral("muted"), false},
-            {QStringLiteral("channelIndex"), channel},
-        });
-    }
-    surface->setProperty("channelDescriptors", descriptors);
+    QVERIFY(QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady",
+                                      Q_ARG(int, 3), Q_ARG(bool, true)));
     bridge->setProperty("soloedChannels", QVariantList{true, false, true});
 
     // Whether each channel's button shows it active, in pane order.
@@ -1733,6 +1714,52 @@ void SpectrogramSmokeTest::mixedLaneIsNamed() {
     QCOMPARE(part(shownHeads().at(1), "plotLaneLabel")->property("text").toString(), QStringLiteral("R"));
 }
 
+void SpectrogramSmokeTest::restoredTrackUsesItsChannelsBeforeAnalysis() {
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadMainWindowShown(engine, libraryModel);
+    QVERIFY(window != nullptr);
+    QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
+    auto *surface = window->findChild<QQuickItem *>(QStringLiteral("mainSpectrogramSurface"));
+    QVERIFY(bridge && surface);
+    const auto labels = [&]() {
+        QStringList result;
+        for (auto *head : visibleItemsNamed(window->contentItem(), QStringLiteral("plotLaneHead"))) {
+            result.append(head->property("label").toString());
+        }
+        return result;
+    };
+
+    // The session restores the current track stopped. Its path can arrive
+    // before the saved view mode and its metadata, with no columns to come.
+    QCOMPARE(bridge->property("playbackState").toString(), QStringLiteral("Stopped"));
+    QVERIFY(bridge->setProperty("currentTrackPath", QStringLiteral("/fixture/restored.flac")));
+    QVERIFY(bridge->setProperty("spectrogramViewMode", 1));
+    QVERIFY(bridge->setProperty("currentTrackChannels", 2));
+    const QStringList stereo{QStringLiteral("L"), QStringLiteral("R")};
+    QTRY_COMPARE(labels(), stereo);
+    QVERIFY(bridge->setProperty("spectrogramViewMode", 0));
+    QTRY_COMPARE(labels(), QStringList{QStringLiteral("Mixed")});
+    QVERIFY(bridge->setProperty("spectrogramViewMode", 1));
+    QVERIFY(bridge->setProperty("currentTrackChannels", 6));
+    QTRY_COMPARE(labels().size(), 6);
+
+    // The first chunk can have fewer channels than the metadata suggested.
+    // Once analysis supplies lanes, late metadata must not replace them.
+    QVERIFY(QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady",
+                                      Q_ARG(int, 1), Q_ARG(bool, false)));
+    QTRY_COMPARE(labels(), QStringList{QStringLiteral("M")});
+    const auto panes = itemsNamed(surface, QStringLiteral("spectrogramPaneItem"));
+    QCOMPARE(panes.size(), 1);
+    QVERIFY(bridge->setProperty("currentTrackChannels", 2));
+    QCOMPARE(itemsNamed(surface, QStringLiteral("spectrogramPaneItem")), panes);
+    QCOMPARE(labels(), QStringList{QStringLiteral("M")});
+
+    QVERIFY(bridge->setProperty("currentTrackPath", QString()));
+    QVERIFY(bridge->setProperty("currentTrackChannels", 0));
+    QTRY_COMPARE(labels(), stereo);
+}
+
 void SpectrogramSmokeTest::laneButtonsRestQuieterThanTheLabel_data() {
     QTest::addColumn<int>("mode");
     QTest::newRow("spectrogram") << 0;
@@ -2446,18 +2473,6 @@ Window {
     auto *layer = qobject_cast<QQuickItem *>(
         root->findChild<QObject *>(QStringLiteral("headPlotLayer")));
     QVERIFY(surface != nullptr && layer != nullptr);
-    QVariantList descriptors;
-    const QStringList labels{QStringLiteral("L"), QStringLiteral("R"), QStringLiteral("C"),
-                             QStringLiteral("LFE"), QStringLiteral("RL"), QStringLiteral("RR")};
-    for (int i = 0; i < labels.size(); ++i) {
-        descriptors.push_back(QVariantMap{
-            {QStringLiteral("label"), labels[i]},
-            {QStringLiteral("showLabel"), true},
-            {QStringLiteral("muted"), false},
-            {QStringLiteral("channelIndex"), i},
-        });
-    }
-    surface->setProperty("channelDescriptors", descriptors);
 
     // The lowest lane and its head.
     SpectrogramItem *pane = nullptr;

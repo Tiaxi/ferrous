@@ -49,7 +49,7 @@ BuildRequires:  pkgconfig(gio-2.0)
 BuildRequires:  pkgconfig(gstreamer-1.0)
 BuildRequires:  pkgconfig(gstreamer-app-1.0)
 BuildRequires:  pkgconfig(gstreamer-audio-1.0)
-BuildRequires:  pkgconfig(gstreamer-pbutils-1.0)
+BuildRequires:  pkgconfig(gstreamer-pbutils-1.0) >= 1.20
 # The UI tests that play through the GStreamer backend, as CI's do: the bad
 # plugins' fakeaudiosink, which keeps to the clock; the good plugins' FLAC
 # and WAV elements; and the libav plugin's AC-3 decoder (avdec_ac3), which
@@ -84,8 +84,9 @@ Requires:       gstreamer1
 Requires:       gstreamer1-plugins-base
 Requires:       gstreamer1-plugins-good
 Requires:       gstreamer1-plugins-bad-free
-# AC-3 and DTS decoders (avdec_ac3, avdec_dca); the plugins above cover the
-# other supported formats.
+# ASF demuxer for WMA.
+Recommends:     gstreamer1-plugins-ugly-free
+# Decoders for AC-3, DTS, Monkey’s Audio and WMA, among others.
 Recommends:     gstreamer1-plugin-libav
 
 %description

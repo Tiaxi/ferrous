@@ -1258,6 +1258,7 @@ struct BridgeRuntimeOptions {
     lastfm: Option<(LastFmHandle, Receiver<LastFmEvent>)>,
     /// The settings, read before the bridge starts its workers.
     settings: Option<BridgeSettings>,
+    load_failures: persist::LoadFailures,
     /// A library database of the test's own, instead of the process's.
     #[cfg(test)]
     library_db: Option<PathBuf>,
@@ -1283,6 +1284,7 @@ impl Default for BridgeRuntimeOptions {
             metadata_read_hook: None,
             persisted_state_enabled: cfg!(not(test)),
             settings: None,
+            load_failures: persist::LoadFailures::default(),
             #[cfg(test)]
             lastfm: None,
             #[cfg(test)]
@@ -1507,6 +1509,7 @@ struct BridgeLoopRuntime {
     /// Saves the settings and the session off the bridge thread.
     persist: persist::PersistWorker,
     save_errors: SaveErrors,
+    load_failures: persist::LoadFailures,
     quit_save: QuitSave,
     playing_poll_interval: Duration,
     last_playing_poll: Instant,
@@ -1766,7 +1769,8 @@ impl BridgeLoopRuntime {
             last_session_save: Instant::now(),
             last_saved_session: None,
             last_position_save: Instant::now(),
-            persist: persist::PersistWorker::new(),
+            persist: persist::PersistWorker::new(options.load_failures.clone()),
+            load_failures: options.load_failures,
             save_errors: SaveErrors::default(),
             quit_save: QuitSave::default(),
             playing_poll_interval,
@@ -1829,6 +1833,14 @@ impl BridgeLoopRuntime {
     }
 
     fn emit_initial_snapshot(&mut self, event_tx: &Sender<BridgeEvent>) {
+        for (failure, reported) in [
+            (&self.load_failures.settings, &mut self.save_errors.settings),
+            (&self.load_failures.session, &mut self.save_errors.session),
+        ] {
+            if let Some(failure) = failure {
+                report_save(Err(failure.clone()), reported, event_tx);
+            }
+        }
         if !self.emit_snapshot(event_tx) {
             self.flags.pending_snapshot = SnapshotUrgency::Immediate;
         }
@@ -2250,7 +2262,7 @@ impl BridgeLoopRuntime {
             Worker::Library => self.library_rx = never(),
             Worker::Persist => {
                 if restart {
-                    self.persist.restart();
+                    self.persist.restart(self.load_failures.clone());
                 } else {
                     self.persist.results = never();
                 }
@@ -3046,12 +3058,22 @@ impl BridgeLoopRuntime {
         outcome: persist::PersistOutcome,
         event_tx: &Sender<BridgeEvent>,
     ) {
-        if matches!(outcome.settings, Some(Err(_))) {
-            self.flags.settings_dirty = true;
+        // Keep the protections across writer restarts. A file we never
+        // loaded can be saved only after the user moves it aside.
+        if let Some(result) = &outcome.settings {
+            if result.is_ok() {
+                self.load_failures.settings = None;
+            } else if self.load_failures.settings.is_none() {
+                self.flags.settings_dirty = true;
+            }
         }
-        if matches!(outcome.session, Some(Err(_))) {
-            self.flags.session_dirty = true;
-            self.last_saved_session = None;
+        if let Some(result) = &outcome.session {
+            if result.is_ok() {
+                self.load_failures.session = None;
+            } else if self.load_failures.session.is_none() {
+                self.flags.session_dirty = true;
+                self.last_saved_session = None;
+            }
         }
         #[cfg(test)]
         {
@@ -3256,7 +3278,7 @@ fn prepare_initial_bridge_state(
     if let Some(settings) = options.settings.take() {
         state.settings = settings;
     } else if options.persisted_state_enabled {
-        load_settings_into(&mut state.settings);
+        options.load_failures.settings = load_settings_into(&mut state.settings).err();
     }
     state.lastfm.enabled = state.settings.integrations.lastfm_scrobbling_enabled;
     #[cfg(test)]
@@ -3266,13 +3288,7 @@ fn prepare_initial_bridge_state(
         .unwrap_or_else(|| spawn_lastfm_service(&state.settings));
     #[cfg(not(test))]
     let (lastfm, lastfm_rx) = spawn_lastfm_service(&state.settings);
-    restore_initial_bridge_state(
-        &mut state,
-        analysis,
-        playback,
-        &lastfm,
-        options.persisted_state_enabled,
-    );
+    restore_initial_bridge_state(&mut state, analysis, playback, &lastfm, options);
     (state, lastfm, lastfm_rx)
 }
 
@@ -3281,7 +3297,7 @@ fn restore_initial_bridge_state(
     analysis: &AnalysisEngine,
     playback: &PlaybackEngine,
     lastfm: &LastFmHandle,
-    persisted_state_enabled: bool,
+    options: &mut BridgeRuntimeOptions,
 ) {
     let volume = state.settings.volume;
     state.playback.volume = volume;
@@ -3302,8 +3318,11 @@ fn restore_initial_bridge_state(
     lastfm.command(LastFmCommand::SetEnabled(
         state.settings.integrations.lastfm_scrobbling_enabled,
     ));
-    if persisted_state_enabled {
-        apply_session_restore(state, playback, load_session_snapshot().as_ref());
+    if options.persisted_state_enabled {
+        match load_session_snapshot() {
+            Ok(session) => apply_session_restore(state, playback, session.as_ref()),
+            Err(failure) => options.load_failures.session = Some(failure),
+        }
     }
     if should_sync_queue_details_on_initial_restore(state) {
         sync_queue_details(state);
@@ -3356,7 +3375,7 @@ fn engine_stopped_after(message: &str) -> String {
 fn send_window_layout(options: &mut BridgeRuntimeOptions, event_tx: &Sender<BridgeEvent>) {
     let mut settings = BridgeSettings::default();
     if options.persisted_state_enabled {
-        load_settings_into(&mut settings);
+        options.load_failures.settings = load_settings_into(&mut settings).err();
     }
     let _ = try_send_event(
         event_tx,
@@ -4342,6 +4361,128 @@ mod tests {
     }
 
     #[test]
+    fn a_startup_read_failure_protects_each_original_through_periodic_and_quit_saves() {
+        use std::fs;
+
+        let _guard = test_guard();
+        for (settings_failed, session_failed) in [(true, true), (true, false), (false, true)] {
+            let _config = crate::paths::TestConfigDir::new();
+            let settings = config::settings_path().expect("settings path");
+            let session = config::session_path().expect("session path");
+            let originals = [
+                (&settings, "future_key=keep\n", settings_failed),
+                (&session, r#"{"queue":["one.flac"]}"#, session_failed),
+            ];
+            fs::create_dir_all(settings.parent().expect("folder")).expect("create folder");
+            for (path, text, failed) in originals {
+                // A directory fails to read even under a privileged test runner.
+                if failed {
+                    fs::create_dir(path).expect("block the read");
+                } else {
+                    fs::write(path, text).expect("save original");
+                }
+            }
+            let (tx, rx) = unbounded();
+            let mut options = BridgeRuntimeOptions {
+                persisted_state_enabled: true,
+                ..BridgeRuntimeOptions::default()
+            };
+            send_window_layout(&mut options, &tx);
+            let mut runtime = BridgeLoopRuntime::new(options, None);
+            runtime.emit_initial_snapshot(&tx);
+            for (path, text, failed) in originals {
+                if failed {
+                    fs::remove_dir(path).expect("unblock the read");
+                    fs::write(path, text).expect("restore original");
+                }
+            }
+            let check = || {
+                for (path, text, failed) in originals {
+                    assert_eq!(
+                        fs::read_to_string(path).expect("read") == text,
+                        failed,
+                        "{path:?}"
+                    );
+                }
+            };
+            runtime.state.queue = vec![p("new.flac")];
+            runtime.flags.settings_dirty = true;
+            runtime.flags.session_dirty = true;
+            runtime.last_settings_save = Instant::now() - Duration::from_secs(3);
+            runtime.last_session_save = runtime.last_settings_save;
+            runtime.maybe_persist();
+            runtime.settle_persistence(&tx);
+            check();
+            assert_eq!(
+                error_messages(&rx).len(),
+                usize::from(settings_failed) + usize::from(session_failed)
+            );
+
+            runtime.save_state_for_quit(1, &tx);
+            runtime.settle_persistence(&tx);
+            let failure = rx
+                .try_iter()
+                .find_map(|event| match event {
+                    BridgeEvent::StateSaved {
+                        result: Err(failure),
+                        ..
+                    } => Some(failure),
+                    _ => None,
+                })
+                .expect("quit explains the failure");
+            assert_eq!(
+                (failure.settings, failure.queue),
+                (settings_failed, session_failed)
+            );
+            assert!(!runtime.shutdown(&tx));
+            check();
+        }
+    }
+
+    #[test]
+    fn an_invalid_session_is_kept_until_moved_aside() {
+        use std::fs;
+
+        let _guard = test_guard();
+        let _config = crate::paths::TestConfigDir::new();
+        let session = config::session_path().expect("session path");
+        let folder = session.parent().expect("folder");
+        fs::create_dir_all(folder).expect("create folder");
+        let settings = config::settings_path().expect("settings path");
+        fs::write(&settings, [0xff]).expect("unreadable settings");
+        let invalid = r#"{"queue":false}"#;
+        fs::write(&session, invalid).expect("invalid session");
+        let (tx, _rx) = unbounded();
+        let mut runtime = BridgeLoopRuntime::new(
+            BridgeRuntimeOptions {
+                persisted_state_enabled: true,
+                ..BridgeRuntimeOptions::default()
+            },
+            None,
+        );
+        assert!(!runtime.flush_persistence(&tx));
+        assert_eq!(fs::read_to_string(&session).expect("original"), invalid);
+        let backup = folder.with_extension("backup");
+        fs::rename(folder, &backup).expect("move the config folder aside");
+        assert!(runtime.flush_persistence(&tx));
+        runtime.state.queue = vec![p("new.flac")];
+        assert!(runtime.shutdown(&tx));
+        assert!(settings.is_file());
+        assert_eq!(
+            fs::read_to_string(backup.join("session.json")).expect("original"),
+            invalid
+        );
+        assert_eq!(
+            fs::read(backup.join("settings.txt")).expect("original"),
+            [0xff]
+        );
+        fs::remove_dir_all(backup).expect("clean up the fixture backup");
+        assert!(fs::read_to_string(session)
+            .expect("new session")
+            .contains("new.flac"));
+    }
+
+    #[test]
     fn saves_wait_off_the_bridge_thread_and_quitting_waits_for_them() {
         let _guard = test_guard();
         let _config = crate::paths::TestConfigDir::new();
@@ -5033,6 +5174,7 @@ mod tests {
         runtime.lastfm = lastfm.clone();
 
         lastfm.command(LastFmCommand::QueueScrobble(crate::lastfm::ScrobbleEntry {
+            account: String::new(),
             artist: "Artist".to_string(),
             track: "Track".to_string(),
             album: String::new(),
@@ -5101,6 +5243,7 @@ mod tests {
         };
 
         lastfm.command(LastFmCommand::QueueScrobble(crate::lastfm::ScrobbleEntry {
+            account: String::new(),
             artist: "Artist".to_string(),
             track: "Track".to_string(),
             album: String::new(),
@@ -5201,6 +5344,7 @@ mod tests {
         runtime
             .lastfm
             .command(LastFmCommand::QueueScrobble(crate::lastfm::ScrobbleEntry {
+                account: String::new(),
                 artist: "Artist".to_string(),
                 track: "Track".to_string(),
                 album: String::new(),

@@ -15,16 +15,16 @@ Preferences.PreferencesPage {
 
     required property var uiBridge
 
-    // 0: no account; 1: waiting for the user to allow Ferrous in the
-    // browser; 2: connected.
+    // 0: disconnected; 1: awaiting browser approval; 2: connected;
+    // 3: reauthentication required; 4: error.
     readonly property int authState: root.uiBridge.lastFmAuthState || 0
-    readonly property bool connected: (root.uiBridge.lastFmUsername || "").length > 0
+    readonly property bool connected: root.authState === 2
+    // A missing session key or an expired session leaves the account saved.
+    readonly property bool hasAccount: (root.uiBridge.lastFmUsername || "").length > 0
     readonly property bool buildConfigured: root.uiBridge.lastFmBuildConfigured === true
     // Which rows show. The rows' spacing follows these, not whether a row
     // shows: while the page is out of view no row does, and the page keeps
     // its height for Configure's.
-    // Only a connected account has scrobbles to show.
-    readonly property bool showsScrobbleProgress: root.authState === 2
     // The first line already says when the build has no Last.fm, and a
     // queue another build left is not this one's to send.
     readonly property bool showsStatus: (root.uiBridge.lastFmStatusText || "").length > 0 && root.buildConfigured
@@ -109,7 +109,7 @@ Preferences.PreferencesPage {
     CheckBox {
         id: showScrobbleProgressCheckBox
         objectName: "lastFmShowScrobbleProgressCheckBox"
-        visible: root.showsScrobbleProgress
+        visible: root.connected
         text: I18n.i18nc("@option:check", "Show the Last.fm status in the status bar")
         checked: root.settings.value("lastFmShowScrobbleProgress")
         onToggled: root.settings.setValue("lastFmShowScrobbleProgress", checked)
@@ -157,11 +157,18 @@ Preferences.PreferencesPage {
         textFormat: Text.PlainText
         // A reconnect keeps the account until it completes; the line asks
         // for the approval then, which no status repeats.
-        text: root.authState === 1
-            ? I18n.i18nc("@info", "Allow Ferrous in the browser, then complete the connection.")
-            : (root.connected
+        text: {
+            if (root.authState === 1)
+                return I18n.i18nc("@info", "Allow Ferrous in the browser, then complete the connection.")
+            if (!root.hasAccount)
+                return I18n.i18nc("@info", "Not connected.")
+            // A failed reconnect can leave the previous session active.
+            if (root.authState === 4)
+                return root.uiBridge.lastFmUsername
+            return root.connected
                 ? I18n.i18nc("@info %1 is the Last.fm account's name", "Connected as %1.", root.uiBridge.lastFmUsername)
-                : I18n.i18nc("@info", "Not connected."))
+                : I18n.i18nc("@info %1 is the Last.fm account's name", "%1 is not connected.", root.uiBridge.lastFmUsername)
+        }
     }
 
     // Only the buttons that apply now, their glyphs at the size of the
@@ -179,7 +186,7 @@ Preferences.PreferencesPage {
 
         Button {
             objectName: "lastFmConnectButton"
-            visible: root.authState === 0 && !root.connected
+            visible: root.authState === 0 && !root.hasAccount
             icon.width: accountButtons.glyphSize
             icon.height: accountButtons.glyphSize
             icon.name: "internet-services"
@@ -199,7 +206,7 @@ Preferences.PreferencesPage {
 
         Button {
             objectName: "lastFmReconnectButton"
-            visible: root.connected && root.authState !== 1
+            visible: root.hasAccount && root.authState !== 1
             icon.width: accountButtons.glyphSize
             icon.height: accountButtons.glyphSize
             icon.name: "view-refresh"
@@ -209,11 +216,11 @@ Preferences.PreferencesPage {
 
         Button {
             objectName: "lastFmDisconnectButton"
-            visible: root.connected || root.authState !== 0
+            visible: root.hasAccount || root.authState !== 0
             icon.width: accountButtons.glyphSize
             icon.height: accountButtons.glyphSize
-            icon.name: root.connected ? "network-disconnect" : "dialog-cancel"
-            text: root.connected
+            icon.name: root.hasAccount ? "network-disconnect" : "dialog-cancel"
+            text: root.hasAccount
                 ? I18n.i18nc("@action:button", "Disconnect")
                 : I18n.i18nc("@action:button", "Cancel Connection")
             onClicked: root.uiBridge.disconnectLastFm()

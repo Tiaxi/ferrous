@@ -19,9 +19,11 @@ to mark the existing copy instead.
 
 ## Phrases and filters
 
-Every word must match, but the words can come from different fields. For example,
-`ambient 1997` can match the genre and year of the same recording.
-Put words in double quotes to keep them together.
+Every word and filter must match. Unquoted words can come from different fields
+or credits. For example, `ambient 1997` can match a recording’s genre and year.
+
+Put a phrase in double quotes to keep the words together in one value.
+For example, `artist:"london symphony"` must match a single artist credit.
 
 | Try | Finds |
 | --- | --- |

@@ -9,6 +9,8 @@
 
 pub mod analysis;
 pub mod artwork;
+#[cfg(all(test, feature = "gst"))]
+mod audio_fixtures;
 mod collation;
 mod edit_failure;
 mod file_edit_lock;

@@ -182,6 +182,7 @@ mod tests {
             .map(|n| RenameResultRow {
                 path: format!("/fixture/library/{n}.flac"),
                 new_path: Some(format!("/fixture/library/{n:02} Title.flac")),
+                source_revision: None,
                 ok: true,
                 error: None,
                 cause: None,
@@ -191,6 +192,7 @@ mod tests {
         results.push(RenameResultRow {
             path: "/fixture/library/kept.flac".to_string(),
             new_path: Some("/fixture/library/kept.flac".to_string()),
+            source_revision: None,
             ok: true,
             error: None,
             cause: None,

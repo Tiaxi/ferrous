@@ -163,6 +163,11 @@ void DiagnosticsLogTest::pathsBecomePlaceholders_data() {
     QTest::newRow("a dts file name in curly quotes")
         << QStringLiteral("Couldn't play \u201cPrivate Song.DTS\u201d (Resource not found); skipped it.")
         << QStringLiteral("Couldn't play \u201c<file>.DTS\u201d (Resource not found); skipped it.");
+    for (const char *suffix : {"AIFC", "mka", "au"}) {
+        QTest::newRow(suffix)
+            << QStringLiteral("Couldn't play \u201cPrivate Song.%1\u201d").arg(QString::fromLatin1(suffix))
+            << QStringLiteral("Couldn't play \u201c<file>.%1\u201d").arg(QString::fromLatin1(suffix));
+    }
     QTest::newRow("words in curly quotes stay")
         << QStringLiteral("Scanning \u201cMusic\u201d: 3 added.")
         << QStringLiteral("Scanning \u201cMusic\u201d: 3 added.");

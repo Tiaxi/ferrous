@@ -4340,11 +4340,8 @@ void WaveformSmokeTest::pointerOverTheMeterBringsTheViewerControlsBack() {
             // The spectrogram's lanes for the channels, as the waveform
             // has them from the channel count.
             bridge->setProperty("currentTrackChannels", channels);
-            QVariant descriptors;
-            QVERIFY(QMetaObject::invokeMethod(spectrogramSurface, "descriptorsForChannelCount",
-                                              Q_RETURN_ARG(QVariant, descriptors),
-                                              Q_ARG(QVariant, QVariant(channels))));
-            spectrogramSurface->setProperty("channelDescriptors", descriptors);
+            QVERIFY(QMetaObject::invokeMethod(bridge, "precomputedSpectrogramChannelsReady",
+                                              Q_ARG(int, channels), Q_ARG(bool, true)));
             for (const int visualization : {1, 0}) {
                 viewer->setProperty("visualizationMode", visualization);
                 QQuickItem *surface = visualization == 1 ? waveformSurface : spectrogramSurface;

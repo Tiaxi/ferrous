@@ -760,6 +760,7 @@ BridgeClient::BridgeClient(std::shared_ptr<DiagnosticsLog::LineQueue> diagnostic
         }
         if (m_snapshotChangedPending) {
             m_snapshotChangedPending = false;
+            notifySpectrogramViewMode();
             notifySpectrogramDisplayMode();
             emit snapshotChanged();
         }
@@ -2172,7 +2173,7 @@ int BridgeClient::fftSize() const {
 }
 
 int BridgeClient::spectrogramViewMode() const {
-    return m_spectrogramViewMode;
+    return m_spectrogramViewMode.value_or(0);
 }
 
 int BridgeClient::spectrogramDisplayMode() const {
@@ -2731,6 +2732,7 @@ void BridgeClient::setSpectrogramViewMode(int value) {
         m_spectrogramViewMode = clamped;
         scheduleSnapshotChanged();
     }
+    notifySpectrogramViewMode();
     sendBinaryCommand(BinaryBridgeCodec::encodeCommandU8(
         BinaryBridgeCodec::CmdSetSpectrogramViewMode,
         static_cast<quint8>(clamped)));
@@ -4944,6 +4946,8 @@ QVariantMap BridgeClient::quitSaveFailureMap(quint8 subjects, const QList<Binary
             return QStringLiteral("noSpace");
         case BinaryBridgeCodec::QuitSaveCauseBusy:
             return QStringLiteral("busy");
+        case BinaryBridgeCodec::QuitSaveCauseNotLoaded:
+            return QStringLiteral("notLoaded");
         default:
             return {};
         }
@@ -5967,6 +5971,13 @@ void BridgeClient::scheduleSnapshotChanged() {
     m_snapshotChangedPending = true;
     if (!m_snapshotNotifyTimer.isActive()) {
         m_snapshotNotifyTimer.start();
+    }
+}
+
+void BridgeClient::notifySpectrogramViewMode() {
+    if (m_notifiedSpectrogramViewMode != spectrogramViewMode()) {
+        m_notifiedSpectrogramViewMode = spectrogramViewMode();
+        emit spectrogramViewModeChanged();
     }
 }
 
@@ -7045,14 +7056,20 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         snapshotSignalChanged = true;
     }
 
-    const int spectrogramViewMode = std::clamp(
-        snapshot.settings.present ? snapshot.settings.spectrogramViewMode : m_spectrogramViewMode,
-        0,
-        1);
-    if (m_spectrogramViewMode != spectrogramViewMode) {
-        m_spectrogramViewMode = spectrogramViewMode;
-        changed = true;
-        snapshotSignalChanged = true;
+    if (snapshot.settings.present) {
+        const bool firstMode = !m_spectrogramViewMode.has_value();
+        const int previousMode = spectrogramViewMode();
+        m_spectrogramViewMode = std::clamp(snapshot.settings.spectrogramViewMode, 0, 1);
+        if (previousMode != spectrogramViewMode()) {
+            // Restore the lanes before the first track's metadata. Later
+            // snapshots coalesce like display mode, so an older snapshot
+            // cannot briefly undo a change in Preferences.
+            if (firstMode) {
+                notifySpectrogramViewMode();
+            }
+            changed = true;
+            snapshotSignalChanged = true;
+        }
     }
 
     const int spectrogramDisplayMode = std::clamp(

@@ -288,6 +288,11 @@ fn has_ape_preamble(file: &mut File, offset: u64) -> bool {
     result
 }
 
+fn is_text_item(flags: u32) -> bool {
+    let item_type = (flags >> 1) & 0b11;
+    item_type == 0
+}
+
 fn parse_apev2_text_items(
     file: &mut File,
     items_start: u64,
@@ -324,8 +329,7 @@ fn parse_apev2_text_items(
         let mut value = vec![0u8; usize::try_from(value_size).ok()?];
         file.read_exact(&mut value).ok()?;
 
-        let item_type = (flags >> 1) & 0b11;
-        if item_type != 0 {
+        if !is_text_item(flags) {
             continue;
         }
 
@@ -478,26 +482,59 @@ struct ApeItem {
     value: Vec<u8>,
 }
 
-/// Format a number and total as an `APEv2` `Track` or `Disc` value.
-pub(crate) fn format_ape_number_pair(number: Option<u32>, total: Option<u32>) -> Option<String> {
-    match (number, total) {
-        (None, None) => None,
-        (Some(number), None) => Some(number.to_string()),
-        (None, Some(total)) => Some(format!("/{total}")),
-        (Some(number), Some(total)) => Some(format!("{number}/{total}")),
+/// A blank value clears a field. In a shared Track or Disc item,
+/// `None` keeps that half as it is on disk.
+#[derive(Clone, Copy)]
+pub(crate) enum ApeValue<'a> {
+    Text(&'a str),
+    Pair {
+        number: Option<&'a str>,
+        total: Option<&'a str>,
+    },
+}
+
+impl ApeValue<'_> {
+    fn merged(self, field: ApeTextField, items: &[ApeItem]) -> Result<String, String> {
+        let (number, total) = match self {
+            Self::Text(text) => return Ok(text.trim().to_string()),
+            Self::Pair { number, total } => (number, total),
+        };
+        let mut current = "";
+        if number.is_none() || total.is_none() {
+            // Like the reader, take the last nonempty value if the
+            // file has more than one item with this key.
+            for item in items.iter().rev().filter(|item| field.matches(&item.key)) {
+                let text = std::str::from_utf8(&item.value)
+                    .ok()
+                    .filter(|_| is_text_item(item.flags))
+                    .ok_or_else(|| format!("cannot read the existing {} value", item.key))?;
+                current = text.trim_end_matches('\0').trim();
+                if !current.is_empty() {
+                    break;
+                }
+            }
+        }
+        let (old_number, old_total) = current.split_once('/').unwrap_or((current, ""));
+        let number = number.unwrap_or(old_number.trim());
+        let total = total.unwrap_or(old_total.trim());
+        Ok(if total.is_empty() {
+            number.to_string()
+        } else {
+            format!("{number}/{total}")
+        })
     }
 }
 
 /// Change the given fields of the `APEv2` tag appended to a raw surround file.
 ///
-/// A `None` or empty value removes the field. All other items, including
+/// An empty value removes the field. All other items, including
 /// binary items and unknown keys, are kept byte for byte. An edited item
 /// keeps the key spelling and read-only flag of the item it replaces. A tag
 /// whose items do not exactly fill its declared size is not rewritten. The
 /// file is replaced through [`crate::safe_save::rewrite_via_temp_copy`].
 pub(crate) fn edit_appended_apev2_text_items(
     path: &Path,
-    edits: &[(ApeTextField, Option<String>)],
+    edits: &[(ApeTextField, ApeValue<'_>)],
 ) -> Result<(), EditFailure> {
     if !is_raw_surround_file(path) {
         return Err(format!(
@@ -520,7 +557,7 @@ pub(crate) fn edit_appended_apev2_text_items(
 
 fn apply_apev2_text_edits(
     file: &mut File,
-    edits: &[(ApeTextField, Option<String>)],
+    edits: &[(ApeTextField, ApeValue<'_>)],
 ) -> Result<(), EditFailure> {
     let failed = |err: std::io::Error| EditFailure::io(EditStep::Write, &err, err.to_string());
     let file_len = file.seek(SeekFrom::End(0)).map_err(|err| err.to_string())?;
@@ -540,19 +577,16 @@ fn apply_apev2_text_edits(
                 (item.key.clone(), item.flags & APE_ITEM_READ_ONLY)
             },
         );
+        let value = value.merged(*field, &items)?;
         items.retain(|item| !field.matches(&item.key));
-        if let Some(value) = value
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
+        if !value.is_empty() {
             let index = first.unwrap_or(items.len()).min(items.len());
             items.insert(
                 index,
                 ApeItem {
                     key,
                     flags,
-                    value: value.as_bytes().to_vec(),
+                    value: value.into_bytes(),
                 },
             );
         }
@@ -702,7 +736,7 @@ mod tests {
     use super::{
         build_test_apev2_tag, edit_appended_apev2_text_items, parse_ape_number_pair,
         parse_ape_track_number, parse_ape_year, read_appended_apev2_text_metadata,
-        write_test_apev2_file, ApeTextField,
+        write_test_apev2_file, ApeTextField, ApeValue,
     };
     use crate::raw_audio::test_path;
     use std::path::Path;
@@ -821,9 +855,9 @@ mod tests {
         edit_appended_apev2_text_items(
             &path,
             &[
-                (ApeTextField::Title, Some("New".to_string())),
-                (ApeTextField::Artist, None),
-                (ApeTextField::AlbumArtist, Some("Album Artist".to_string())),
+                (ApeTextField::Title, ApeValue::Text("New")),
+                (ApeTextField::Artist, ApeValue::Text("")),
+                (ApeTextField::AlbumArtist, ApeValue::Text("Album Artist")),
             ],
         )
         .expect("rewrite tags");
@@ -880,12 +914,21 @@ mod tests {
                     flags: 0b10,
                     value: b"cover.jpg\0\xff\xd8".to_vec(),
                 },
+                ape_item("Track", 0b10, b"binary"),
             ])
             .expect("build tag"),
         );
         std::fs::write(&path, &bytes).expect("write file");
 
-        edit_appended_apev2_text_items(&path, &[(ApeTextField::Title, Some(" New ".to_string()))])
+        let edit = ApeValue::Pair {
+            number: None,
+            total: Some("12"),
+        };
+        edit_appended_apev2_text_items(&path, &[(ApeTextField::Track, edit)])
+            .expect_err("a binary item has no number to merge");
+        assert_eq!(std::fs::read(&path).expect("unchanged file"), bytes);
+
+        edit_appended_apev2_text_items(&path, &[(ApeTextField::Title, ApeValue::Text(" New "))])
             .expect("edit title");
         let items = ape_items(&path);
         assert_eq!(items[0], text_item("Title", "New"));
@@ -894,13 +937,10 @@ mod tests {
 
         let tagless = test_path("tagless", "ac3");
         std::fs::write(&tagless, b"stub").expect("write tagless file");
-        edit_appended_apev2_text_items(
-            &tagless,
-            &[(ApeTextField::Genre, Some("Rock".to_string()))],
-        )
-        .expect("add tag");
+        edit_appended_apev2_text_items(&tagless, &[(ApeTextField::Genre, ApeValue::Text("Rock"))])
+            .expect("add tag");
         assert_eq!(ape_items(&tagless), vec![text_item("Genre", "Rock")]);
-        edit_appended_apev2_text_items(&tagless, &[(ApeTextField::Genre, None)])
+        edit_appended_apev2_text_items(&tagless, &[(ApeTextField::Genre, ApeValue::Text(""))])
             .expect("remove last item");
         assert_eq!(std::fs::read(&tagless).expect("read file"), b"stub");
 
@@ -930,6 +970,9 @@ mod tests {
         let path = test_path("read-only", "ac3");
         let original = [
             ape_item("TITLE", 1, b"Old"),
+            ape_item("TRACK", 1, b"1/9"),
+            ape_item("Track", 0, b"5/20"),
+            ape_item("Disc", 0, b" /12"),
             ape_item("Artist", 1, b"A\0B"),
             ape_item("Locator", 0b101, b"http://example.com"),
         ];
@@ -937,15 +980,29 @@ mod tests {
         bytes.extend_from_slice(&super::build_apev2_tag(&original).expect("build tag"));
         std::fs::write(&path, &bytes).expect("write file");
 
-        edit_appended_apev2_text_items(&path, &[(ApeTextField::Title, Some("New".into()))])
-            .expect("edit title");
+        // The reader shows the last track value, while the writer
+        // keeps the spelling, position and flag of the first item.
+        let total = |value| ApeValue::Pair {
+            number: None,
+            total: Some(value),
+        };
+        edit_appended_apev2_text_items(
+            &path,
+            &[
+                (ApeTextField::Title, ApeValue::Text("New")),
+                (ApeTextField::Track, total("21")),
+                (ApeTextField::Disc, total("")),
+            ],
+        )
+        .expect("edit title and totals");
 
         assert_eq!(
             raw_items(&path),
             vec![
                 ape_item("TITLE", 1, b"New"),
-                original[1].clone(),
-                original[2].clone()
+                ape_item("TRACK", 1, b"5/21"),
+                original[4].clone(),
+                original[5].clone()
             ]
         );
         let _ = std::fs::remove_file(path);
@@ -967,7 +1024,7 @@ mod tests {
         std::fs::write(&path, &bytes).expect("write file");
 
         let error =
-            edit_appended_apev2_text_items(&path, &[(ApeTextField::Title, Some("New".into()))])
+            edit_appended_apev2_text_items(&path, &[(ApeTextField::Title, ApeValue::Text("New"))])
                 .expect_err("tag with uncounted items is not rewritten")
                 .to_string();
 
@@ -1001,7 +1058,7 @@ mod tests {
         assert_eq!(metadata.title.as_deref(), Some("Old"));
 
         // The edit itself; the safe save would copy all 4 GiB.
-        super::apply_apev2_text_edits(&mut file, &[(ApeTextField::Title, Some("New".into()))])
+        super::apply_apev2_text_edits(&mut file, &[(ApeTextField::Title, ApeValue::Text("New"))])
             .expect("edit title");
 
         let new_tag = super::build_apev2_tag(&[
@@ -1035,7 +1092,7 @@ mod tests {
         std::fs::write(&path, &bytes).expect("write file");
 
         let error =
-            edit_appended_apev2_text_items(&path, &[(ApeTextField::Title, Some("New".into()))])
+            edit_appended_apev2_text_items(&path, &[(ApeTextField::Title, ApeValue::Text("New"))])
                 .expect_err("malformed tag is not rewritten")
                 .to_string();
 

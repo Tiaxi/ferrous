@@ -10,8 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection};
 
 use super::{
-    failed_rename_results, load_rows_for_paths, preview_rename_rows, rename_rows, RenameRequest,
-    RenameResponse,
+    failed_rename_results, load_rows_for_paths, preview_rename_rows, rename_rows, PlannedRename,
+    RenameRequest, RenameResponse,
 };
 use crate::edit_failure::{EditFailure, EditStep, FailureCause};
 use crate::library::{index_tracks_for_test, FailedRename, FileAfterFailedRename};
@@ -86,6 +86,43 @@ fn rename_paths(paths: &[PathBuf]) -> RenameResponse {
     })
 }
 
+fn previewed_request(paths: &[PathBuf]) -> RenameRequest {
+    let loaded = load_rows_for_paths(paths);
+    assert!(loaded.failures.is_empty(), "{:?}", loaded.failures);
+    let request = RenameRequest {
+        rows: loaded.rows,
+        planned_renames: None,
+    };
+    let preview = preview_rename_rows(&request);
+    assert!(
+        preview.results.iter().all(|row| row.ok),
+        "{:?}",
+        preview.results
+    );
+    confirmed_request(request, preview)
+}
+
+// Like the controller, submit only rows the preview says will move.
+fn confirmed_request(mut request: RenameRequest, preview: RenameResponse) -> RenameRequest {
+    let planned: std::collections::HashMap<_, _> = preview
+        .results
+        .into_iter()
+        .filter(|row| row.ok && row.new_path.as_ref() != Some(&row.path))
+        .map(|row| {
+            (
+                row.path,
+                PlannedRename {
+                    new_path: row.new_path.expect("proposed name"),
+                    source_revision: row.source_revision.expect("previewed source"),
+                },
+            )
+        })
+        .collect();
+    request.rows.retain(|row| planned.contains_key(&row.path));
+    request.planned_renames = Some(planned);
+    request
+}
+
 fn file_names(dir: &Path) -> Vec<String> {
     let mut names = fs::read_dir(dir)
         .expect("read dir")
@@ -144,6 +181,29 @@ fn renaming_an_indexed_track_moves_its_row() {
 }
 
 #[test]
+fn track_labels_cannot_move_files_into_a_subfolder() {
+    let dir = fixture_dir("track-labels");
+    let subfolder = dir.join("A");
+    fs::create_dir(&subfolder).expect("create subfolder");
+    let paths = indexed_fixtures(&dir, &[("x.flac", "One", "A/1"), ("y.flac", "Two", "A1")]);
+    let request = previewed_request(&paths);
+
+    let response = rename_rows(request);
+
+    assert!(file_names(&subfolder).is_empty());
+    let expected = [dir.join("A 1 - One.flac"), dir.join("A1 - Two.flac")];
+    assert_renamed(&response, &expected);
+    assert_eq!(
+        track_rows(&dir)
+            .into_iter()
+            .map(|row| row.1)
+            .collect::<Vec<_>>(),
+        expected
+    );
+    fs::remove_dir_all(dir).expect("cleanup");
+}
+
+#[test]
 fn swapping_two_indexed_tracks_keeps_files_and_rows_consistent() {
     let dir = fixture_dir("swap");
     // Each file is named after the other's tags.
@@ -157,7 +217,7 @@ fn swapping_two_indexed_tracks_keeps_files_and_rows_consistent() {
         .collect::<Vec<_>>();
     let before = track_rows(&dir);
 
-    let response = rename_paths(&paths);
+    let response = rename_rows(previewed_request(&paths));
 
     assert_renamed(&response, &paths);
     assert_eq!(file_names(&dir), ["01 - One.flac", "02 - Two.flac"]);
@@ -425,28 +485,73 @@ fn a_rename_preview_lists_each_new_name_and_conflict_and_changes_nothing() {
 }
 
 #[test]
+fn a_stationary_file_blocks_only_the_renames_that_depend_on_it() {
+    for reverse in [false, true] {
+        let dir = fixture_dir("stationary");
+        let paths = indexed_fixtures(
+            &dir,
+            &[
+                ("x.flac", "Two", "2"),
+                ("02 - Two.flac", "One", "1"),
+                ("01 - One.flac", "One", "1"),
+                ("free.flac", "Three", "3"),
+            ],
+        );
+        let loaded = load_rows_for_paths(&paths);
+        assert!(loaded.failures.is_empty(), "{:?}", loaded.failures);
+        let mut request = RenameRequest {
+            rows: loaded.rows,
+            planned_renames: None,
+        };
+        if reverse {
+            request.rows.reverse();
+        }
+        let preview = preview_rename_rows(&request);
+        for (index, path) in paths.iter().enumerate() {
+            let row = preview
+                .results
+                .iter()
+                .find(|row| Path::new(&row.path) == path)
+                .expect("preview row");
+            if index < 2 {
+                assert!(!row.ok, "{row:?}");
+                assert_eq!(
+                    row.new_path.as_deref().map(Path::new),
+                    Some(paths[index + 1].as_path())
+                );
+                assert!(row
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("target already exists")));
+            } else {
+                assert!(row.ok, "{:?}", row.error);
+            }
+        }
+        let response = rename_rows(confirmed_request(request, preview));
+        assert_renamed(&response, &[dir.join("03 - Three.flac")]);
+        assert_eq!(
+            file_names(&dir),
+            [
+                "01 - One.flac",
+                "02 - Two.flac",
+                "03 - Three.flac",
+                "x.flac"
+            ]
+        );
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+}
+
+#[test]
 fn a_rename_confirmed_from_a_preview_runs_only_while_its_plan_holds() {
     let dir = fixture_dir("planned");
     let paths = indexed_fixtures(&dir, &[("x.flac", "One", "1"), ("y.flac", "Two", "2")]);
-    let text = |path: &Path| path.to_string_lossy().into_owned();
-    let request = |planned: &[(&PathBuf, PathBuf)]| {
-        let loaded = load_rows_for_paths(&paths[..1]);
-        assert!(loaded.failures.is_empty(), "{:?}", loaded.failures);
-        RenameRequest {
-            rows: loaded.rows,
-            planned_renames: Some(
-                planned
-                    .iter()
-                    .map(|(old, new)| (text(old), text(new)))
-                    .collect(),
-            ),
-        }
-    };
+    let request = previewed_request(&paths[..1]);
     let renamed = dir.join("01 - One.flac");
 
     // The destination was taken after the preview: nothing is renamed.
     fs::write(&renamed, b"not ours").expect("taken destination");
-    let response = rename_rows(request(&[(&paths[0], renamed.clone())]));
+    let response = rename_rows(request.clone());
     assert_eq!(
         response.error.as_deref(),
         Some(super::RENAME_PLAN_CHANGED_MESSAGE)
@@ -456,7 +561,9 @@ fn a_rename_confirmed_from_a_preview_runs_only_while_its_plan_holds() {
     fs::remove_file(&renamed).expect("free the destination");
 
     // A plan that names another destination than the rows give.
-    let response = rename_rows(request(&[(&paths[0], dir.join("elsewhere.flac"))]));
+    let mut changed = request.clone();
+    changed.rows[0].title = "Elsewhere".to_string();
+    let response = rename_rows(changed);
     assert_eq!(
         response.error.as_deref(),
         Some(super::RENAME_PLAN_CHANGED_MESSAGE)
@@ -464,10 +571,47 @@ fn a_rename_confirmed_from_a_preview_runs_only_while_its_plan_holds() {
     assert_eq!(file_names(&dir), ["x.flac", "y.flac"]);
 
     // The plan holds: exactly its rename runs.
-    let response = rename_rows(request(&[(&paths[0], renamed.clone())]));
+    let response = rename_rows(request);
     assert_eq!(response.error, None);
     assert_renamed(&response, std::slice::from_ref(&renamed));
     assert_eq!(file_names(&dir), ["01 - One.flac", "y.flac"]);
+    fs::remove_dir_all(dir).expect("cleanup");
+}
+
+#[test]
+fn replacing_the_last_previewed_source_cancels_the_whole_rename() {
+    let dir = fixture_dir("replaced");
+    let paths = indexed_fixtures(&dir, &[("x.flac", "One", "1"), ("y.flac", "Two", "2")]);
+    let before = track_rows(&dir);
+    let request = previewed_request(&paths);
+
+    // Keep both size and modification time. The old file still exists when
+    // we create its replacement, so they cannot have the same inode.
+    let replacement = dir.join("replacement.flac");
+    write_test_flac(&replacement, &[("TITLE", "New"), ("TRACKNUMBER", "3")]);
+    let original = fs::metadata(&paths[1]).expect("original");
+    let file = fs::File::open(&replacement).expect("replacement");
+    assert_eq!(file.metadata().expect("metadata").len(), original.len());
+    file.set_modified(original.modified().expect("mtime"))
+        .expect("set mtime");
+    fs::rename(replacement, &paths[1]).expect("replace second source");
+    let contents = paths
+        .iter()
+        .map(|path| fs::read(path).expect("read"))
+        .collect::<Vec<_>>();
+
+    let response = rename_rows(request);
+
+    assert_eq!(
+        response.error.as_deref(),
+        Some(super::RENAME_PLAN_CHANGED_MESSAGE)
+    );
+    assert!(response.results.is_empty() && response.successful_paths.is_empty());
+    assert_eq!(file_names(&dir), ["x.flac", "y.flac"]);
+    for (path, bytes) in paths.iter().zip(contents) {
+        assert_eq!(fs::read(path).expect("read"), bytes);
+    }
+    assert_eq!(track_rows(&dir), before);
     fs::remove_dir_all(dir).expect("cleanup");
 }
 

@@ -21,12 +21,24 @@ use lofty::prelude::{SplitTag, TagExt};
 use lofty::tag::{ItemKey, Tag, TagItem, TagType};
 
 use crate::edit_failure::{EditFailure, EditStep};
-use crate::safe_save::rewrite_via_temp_copy;
+use crate::safe_save::{rewrite_if_unchanged, FileRevision};
 use crate::vorbis_comment_scan::skipped_comments;
+
+/// Discovery supplies read-only metadata for formats without a native
+/// writer. Refuse before a tag edit or an album-wide artwork change.
+pub(crate) fn check_editable_format(path: &Path) -> Result<(), String> {
+    if crate::metadata::uses_discoverer(path) {
+        return Err(format!(
+            "Tags in {} files are read-only in Ferrous.",
+            crate::metadata::format_label_for_extension(path)
+        ));
+    }
+    Ok(())
+}
 
 /// Save `tag`, as read from `path` and then edited, back into the file.
 ///
-/// The file is replaced through [`rewrite_via_temp_copy`], so a failure
+/// The file is replaced through [`rewrite_if_unchanged`], so a failure
 /// leaves it unchanged. Two details of the original file are kept:
 ///
 /// * The `ID3v2` version. lofty writes `ID3v2.4` by default, which some
@@ -47,7 +59,12 @@ use crate::vorbis_comment_scan::skipped_comments;
 /// Returns a message when the file cannot be read, the tag cannot be
 /// written without losing what it holds, or the file cannot be replaced.
 /// The file is unchanged then.
-pub(crate) fn save_tag(path: &Path, file_type: FileType, tag: &Tag) -> Result<(), EditFailure> {
+pub(crate) fn save_tag(
+    path: &Path,
+    file_type: FileType,
+    tag: &Tag,
+    original: FileRevision,
+) -> Result<(), EditFailure> {
     let describe = |err: &LoftyError| format!("failed to save tags for {}: {err}", path.display());
     let mut tag = tag.clone();
     let write_options = if writes_id3v23(path, file_type, tag.tag_type())? {
@@ -80,7 +97,7 @@ pub(crate) fn save_tag(path: &Path, file_type: FileType, tag: &Tag) -> Result<()
         )),
         None => None,
     };
-    rewrite_via_temp_copy(path, |file| {
+    rewrite_if_unchanged(path, Some(original), |file| {
         match edited {
             Some(NativeTag::Vorbis(edited)) => edited.save_to(file, write_options),
             Some(NativeTag::Ape(edited)) => edited.save_to(file, write_options),
@@ -821,6 +838,10 @@ mod tests {
     use lofty::wavpack::WavPackFile;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn save_tag(path: &Path, file_type: FileType, tag: &Tag) -> Result<(), EditFailure> {
+        super::save_tag(path, file_type, tag, FileRevision::read(path)?)
+    }
 
     fn test_dir(name: &str) -> PathBuf {
         // Tests run in parallel, and two can ask in the same nanosecond:

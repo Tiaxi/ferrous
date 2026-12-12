@@ -18,7 +18,7 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
+use lofty::file::AudioFile;
 use lofty::prelude::{Accessor, ItemKey};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::frontend_bridge::library_tree::{root_row_key, track_ancestor_keys};
 use crate::frontend_bridge::ResolvedFile;
 use crate::library::{LibraryRoot, LibraryTrack, TrackSummary};
+use crate::metadata::FileTags;
 use crate::playback::replay_gain::{gain_value, parse_r128_comment, r128_to_replay_gain_db};
 use crate::raw_audio::{is_raw_surround_file, probe_raw_surround_technical_details};
 
@@ -358,8 +359,7 @@ pub(crate) fn load_track(
     if is_raw_surround_file(path) {
         read_raw_surround(path, &mut track, cancelled)?;
     } else {
-        match crate::panic_guard::read_tags(path) {
-            // The metadata reads the file's tags again.
+        match FileTags::read(path) {
             Ok(_) if cancelled() => return Err(Cancelled),
             Ok(tagged) => read_tagged(path, &tagged, &mut track, cancelled)?,
             Err(error) => {
@@ -375,11 +375,12 @@ pub(crate) fn load_track(
 /// stream itself tells of what they leave out.
 fn read_tagged(
     path: &Path,
-    tagged: &TaggedFile,
+    tagged: &FileTags,
     track: &mut TrackProperties,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), Cancelled> {
-    let mut metadata = crate::metadata::load_metadata_for_path(path);
+    let mut metadata = crate::metadata::TrackMetadata::default();
+    crate::metadata::apply_file_tags(path, tagged, &mut metadata);
     // Probing the stream for what the tags leave out can read the whole
     // file.
     if cancelled() {
@@ -391,11 +392,7 @@ fn read_tagged(
     if duration > 0.0 {
         track.duration_secs = Some(duration);
     }
-    track.format = if metadata.format_label.is_empty() {
-        crate::metadata::format_label_for(tagged.file_type(), path)
-    } else {
-        metadata.format_label.clone()
-    };
+    track.format.clone_from(&metadata.format_label);
     track.sample_rate_hz = metadata.sample_rate_hz;
     track.bit_depth = metadata.bit_depth;
     track.channels = metadata.channels;
@@ -457,7 +454,7 @@ fn raw_stream_details(
 /// The tags of a track: those the player reads, as `metadata` has them,
 /// and the others from the first tag of `tagged`, the file as lofty reads
 /// it.
-fn tags_of(metadata: &crate::metadata::TrackMetadata, tagged: Option<&TaggedFile>) -> TrackTags {
+fn tags_of(metadata: &crate::metadata::TrackMetadata, tagged: Option<&FileTags>) -> TrackTags {
     let mut tags = TrackTags {
         title: metadata.title.clone(),
         artist: metadata.artist.clone(),
@@ -469,8 +466,7 @@ fn tags_of(metadata: &crate::metadata::TrackMetadata, tagged: Option<&TaggedFile
         track_total: metadata.track_total,
         ..TrackTags::default()
     };
-    if let Some(tag) = tagged.and_then(|tagged| tagged.primary_tag().or_else(|| tagged.first_tag()))
-    {
+    if let Some(tag) = tagged.and_then(FileTags::preferred) {
         tag.get_string(ItemKey::Composer)
             .unwrap_or_default()
             .clone_into(&mut tags.composer);
@@ -487,7 +483,7 @@ fn tags_of(metadata: &crate::metadata::TrackMetadata, tagged: Option<&TaggedFile
 /// The gain tags of `tagged`, the file at `path`. An Opus file's R128 gains
 /// take the place of any `ReplayGain` tags it has, as the Opus format
 /// defines them and as playback reads them.
-fn replay_gain_of(path: &Path, tagged: &TaggedFile) -> ReplayGainValues {
+fn replay_gain_of(path: &Path, tagged: &FileTags) -> ReplayGainValues {
     let find = |key: ItemKey| {
         tagged
             .tags()
@@ -500,7 +496,7 @@ fn replay_gain_of(path: &Path, tagged: &TaggedFile) -> ReplayGainValues {
         album_gain: find(ItemKey::ReplayGainAlbumGain),
         album_peak: find(ItemKey::ReplayGainAlbumPeak),
     };
-    if tagged.file_type() == FileType::Opus {
+    if tagged.is_opus() {
         let (track, album) = opus_r128_gains(path);
         values.track_gain = track.or(values.track_gain);
         values.album_gain = album.or(values.album_gain);
@@ -899,7 +895,7 @@ fn outside_track_totals(path: &Path) -> Result<OutsideTotals, ReadFailure> {
     let duration = if is_raw_surround_file(path) {
         raw_stream_details(path).map(|details| details.duration_secs.map(f64::from))
     } else {
-        crate::panic_guard::read_tags(path)
+        FileTags::read(path)
             .map(|tagged| Some(tagged.properties().duration().as_secs_f64()))
             .map_err(|error| ReadFailure::unreadable(error.to_string()))
     };
@@ -940,18 +936,18 @@ fn brief_details(path: &Path) -> Result<BriefDetails, ReadFailure> {
             album_gain: false,
         });
     }
-    let tagged = crate::panic_guard::read_tags(path)
-        .map_err(|error| ReadFailure::unreadable(error.to_string()))?;
+    let tagged =
+        FileTags::read(path).map_err(|error| ReadFailure::unreadable(error.to_string()))?;
     let properties = tagged.properties();
     let mut details = BriefDetails {
-        format: crate::metadata::format_label_for(tagged.file_type(), path),
+        format: tagged.format(path),
         sample_rate_hz: properties.sample_rate(),
         bit_depth: properties.bit_depth(),
         album_gain: replay_gain_of(path, &tagged).album_gain.is_some(),
     };
     // A format lofty reads without its sample rate, such as some MP4
     // streams: the stream tells.
-    if details.sample_rate_hz.is_none() {
+    if details.sample_rate_hz.is_none() && !crate::metadata::uses_discoverer(path) {
         let mut metadata = crate::metadata::load_metadata_for_path(path);
         crate::metadata::apply_technical_details_at_once(path, &mut metadata);
         details.sample_rate_hz = metadata.sample_rate_hz;
