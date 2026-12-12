@@ -76,8 +76,31 @@ With OpenGL, a pane's canvas is one OpenGL texture of the item's own, kept from 
 
 The playback clock's own properties, which QML binds, change only when a view would show it: its text once a second, and its position by the step the transport bar asks for, a device pixel of the seek bar. The clock works out when playback reaches the next of either and wakes then with a single-shot timer; a seek, a track change, a pause, a resume or a change of the step shows the exact position at once. What starts from the position, such as a relative seek or a step of the seek bar's keys or wheel, reads the exact position from the clock on demand. A main window off screen (see above) turns off the clock's timer. Its properties then follow the engine's samples, and catch up when the window is back on screen, so the transport bar and the status bar show the position at once. MPRIS reads the clock directly, and Last.fm's scrobble timing follows the backend's playback state, so neither depends on those updates.
 
+### Waveform rendering
+
+The [waveform editor](../ui/src/WaveformEditorItem.cpp) chooses how to draw the
+detail it already has. See [waveform queries](#waveform-queries) for what
+happens when playback outruns that detail.
+
+| View | What changes as the track plays |
+| --- | --- |
+| Scrolling waveform | Workers draw missing tiles and look up to 50 ms ahead. The scene graph reuses textures as the view moves. While a tile is pending, the available minima and maxima fill its columns. |
+| Individual samples | At two logical pixels per sample, the native renderer switches to geometry. It translates existing chunks and builds new ones at the edge. The software renderer keeps a single raster pass. |
+| Scrolling a whole view or more per frame | The renderer builds only the visible parts of each chunk. It resumes reusing chunks below 80% of the view width per frame. The two thresholds prevent repeated switching. |
+
+Each chunk owns its sample markers and the segments starting at those samples.
+It reads three neighbouring samples on each side so curves meet at the boundary.
+Changes to the track, detail, zoom, channel selection or geometry invalidate
+affected chunks.
+
+See the [editor’s drawing thresholds](../ui/src/WaveformEditorItem.h) for chunk
+width and marker spacing. The [scene graph](../ui/src/WaveformSceneGraph.cpp)
+limits each geometry node to 65,532 vertices so Qt can batch it with 16-bit indices.
+
 ## Validation and profiling
 
-Run the checks in [DEVELOPMENT.md](DEVELOPMENT.md). Regression fixtures are synthetic or embedded and require no personal media or network access. Tests cover rolling and centered seeks, codec preroll, packet boundaries, timestamp gaps, track transitions, EOF, cancellation, stale generations, memory budgets, and Rust/Qt waveform payloads.
+Run the [validation checks](DEVELOPMENT.md#validation). Regression fixtures are synthetic or embedded and require no personal media or network access. Tests cover rolling and centered seeks, codec preroll, packet boundaries, timestamp gaps, track transitions, EOF, cancellation, stale generations, memory budgets, and Rust/Qt waveform payloads.
 
-The optional [spectrogram benchmark](DEVELOPMENT.md#profiling) measures CPU canvas rebuilding with resident data. Its image checksums permit output comparisons. It does not measure decoder throughput, transport latency, GPU uploads, or end-to-end frame pacing; those require an instrumented application run on the target hardware.
+Use the [rendering benchmarks](PROFILING.md#rendering-benchmarks) for canvas
+rebuilds, texture reuse and waveform geometry. For decoder throughput, seek
+latency or frame pacing on a real display, [choose a performance harness](PROFILING.md).
