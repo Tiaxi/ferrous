@@ -60,6 +60,8 @@ BuildRequires:  gstreamer1-plugins-bad-free
 BuildRequires:  gstreamer1-plugin-libav
 BuildRequires:  appstream
 BuildRequires:  desktop-file-utils
+# The release notes test reads AppStream XML using the Python standard library.
+BuildRequires:  python3
 # flock, which scripts/build-slot.sh and its test use.
 BuildRequires:  util-linux-core
 # dbus-daemon, with dbus-run-session, and dbus-send, which the tests start

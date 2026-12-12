@@ -5,8 +5,9 @@
 
 ## Prebuilt packages
 
-Under **Assets** at the bottom of the [latest release](https://github.com/Tiaxi/ferrous/releases/latest),
-download the `.rpm` or `.flatpak` file. Both packages are for x86_64.
+Choose a download on the [latest release](https://github.com/Tiaxi/ferrous/releases/latest).
+Both packages are for x86_64. The **Assets** section lists the `.rpm`, the `.flatpak`
+and their checksums.
 
 | Package | Where it runs | Last.fm scrobbling |
 | --- | --- | --- |
@@ -104,6 +105,7 @@ Use `./scripts/run-ui.sh --no-run` to build without launching.
 ### Tests and translations
 
 - Qt Test and QuickTest, the Breeze icon theme and Noto Sans.
+- Python 3 for the release notes test. It uses only the standard library.
 - GNU gettext (`xgettext`, `msgen`, `msgfilter`, `msgfmt`) and the `en_US.UTF-8` locale.
 - `flock` from util-linux, `dbus-daemon`, `dbus-run-session`, `dbus-send` and fontconfig’s `fc-match`.
 - GStreamer’s good and bad-free plugins, plus libav for the AC-3 and DTS tests.
@@ -121,7 +123,7 @@ sudo dnf install git rust cargo cmake ninja-build gcc-c++ \
   qt6-qtdeclarative-devel qt6-qtquickcontrols2-devel kf6-kirigami-devel \
   kf6-ki18n-devel kf6-qqc2-desktop-style kf6-kdeclarative breeze-icon-theme \
   google-noto-sans-vf-fonts gettext glibc-langpack-en util-linux-core \
-  dbus-daemon dbus-tools fontconfig
+  dbus-daemon dbus-tools fontconfig python3
 ```
 
 For AC-3 and DTS playback and tests, also install `gstreamer1-plugin-libav`.

@@ -281,10 +281,56 @@ See [local package builds](INSTALL.md#local-package-builds) for RPM instructions
 
 The Flatpak's manifest, its vendored crate list and how to build, lint and maintain it are in [packaging/flatpak](../packaging/flatpak/README.md). After a change to the crates in `Cargo.lock`, run `packaging/flatpak/update-cargo-sources.sh` and commit `packaging/flatpak/cargo-sources.json` with it; the [Flatpak workflow](../.github/workflows/flatpak.yml) fails on a stale list. `packaging/flatpak/smoke-test.sh` starts an installed Flatpak headless on a private bus and checks that it plays, exports MPRIS and quits.
 
-`./scripts/bump-version.sh <version>` updates the version in `Cargo.toml`'s `[package]` table, `Cargo.lock`, the RPM spec, and the AppStream metadata in `ui/io.github.tiaxi.ferrous.metainfo.xml`, where it adds a release dated today. The UI tests fail when the newest AppStream release is not the `Cargo.toml` version, and they validate the metadata and desktop entry when `appstreamcli` and `desktop-file-validate` are installed. CMake configures again when `Cargo.toml` changes, so the next build uses the new version. The RPM changelog has one entry, generated from the version and the packaged commit's date. The UI tests also run `scripts/tests/`, which test the repository scripts on scratch copies.
+### Prepare a release
+
+1. Run `./scripts/bump-version.sh X.Y.Z` to update Cargo.toml, Cargo.lock, the RPM spec
+   and the newest [AppStream release](../ui/io.github.tiaxi.ferrous.metainfo.xml).
+2. In that new `<release>` entry, add a short `<description>` for listeners. Use
+   paragraphs (`<p>`) and, if useful, a list (`<ul>` with `<li>` items).
+   Both software centres and the GitHub release use this text.
+3. Run `./scripts/check-release-version.sh vX.Y.Z` before tagging. It checks Cargo.toml,
+   the RPM spec and the newest AppStream version. Commit the changes before creating the tag.
+
+CMake picks up version changes from Cargo.toml. The UI tests check the AppStream
+version and run the script tests on scratch files. With `appstreamcli` and
+`desktop-file-validate` installed, they also validate the metadata and desktop entry.
+
+### What the tag publishes
+
+Pushing a `vX.Y.Z` tag starts the [release workflow](../.github/workflows/release.yml).
+It checks the version and runs CI on the tagged commit before publishing.
+
+- **RPM.** Every supported Fedora release builds the RPM and runs the full UI suite in
+  `%check`. The workflow publishes only the oldest supported Fedora’s build, which
+  uses the oldest required Qt and glibc. It installs and starts that same RPM on
+  every supported Fedora release. Experimental builds can fail without blocking publication.
+- **Flatpak.** The [Flatpak workflow](../.github/workflows/flatpak.yml) builds, lints,
+  installs and smoke-tests the bundle.
+- **Downloads.** [The collector](../scripts/collect-release-assets.sh) requires exactly
+  one RPM and one Flatpak and writes `SHA256SUMS`. These three files are the release assets.
+
+The [release notes script](../scripts/release-notes.py) links directly to the collected files
+and the tagged installation guide. It adds the newest AppStream description if present.
+The full changelog compares the two newest AppStream versions, so keep them in release
+order, newest first. With only one entry the link opens the tag’s commit history.
+
+To preview the Markdown locally, point the script at the collector’s output directory.
+This reads local files and writes the preview to standard output.
+
+```bash
+python3 scripts/release-notes.py https://github.com/Tiaxi/ferrous \
+  "v$(./scripts/cargo-package-version.sh)" release-assets
+```
+
+### Fedora version changes
+
+Keep the RPM build host until it reaches end of life, then move up one release.
+The published package is `ferrous-X.Y.Z-1.x86_64.rpm`. Its RPM changelog has one
+entry based on the version and the packaged commit’s date.
+
+Never re-release a version that had per-Fedora packages. At the same version,
+RPM ranks `1.fc44` above `1`. A higher version upgrades those packages normally.
+
+### Application icons
 
 The app icon is one hand-drawn SVG per size in `ui/assets/icons/hicolor/<size>/apps/ferrous.svg`: 16, 22, 24, 32, 36, 48, 64, 128 and 256 px, the 24 px one the 22 px drawing moved in on a larger canvas; for 2x scaling the 16 and 22 px drawings at twice the size (`16x16@2`, `22x22@2`), the 64 px composition in the 32, 36 and 48 px slots (`32x32@2`, `36x36@2`, `48x48@2`) and the 64 px drawing doubled (`64x64@2`), each with a 2 px rim; and a scalable drawing for the sizes between. Edit each size on its own pixel grid rather than scaling another. The build installs them into the hicolor icon theme and builds them in, for the window icon and the queue's first-run image. The hicolor theme's own index gives a 24 px slot the 22 px drawing, at 1x and 2x, as its 22 px directories serve 20 to 24 px and come first; the 24 px drawing serves the window icon's 24 px slot, and there is no `24x24@2`. `ferrous_app_icon_tests` draws each size and checks it, then checks a `cmake --install` of the `desktop_integration` component (the desktop file, the AppStream metadata and the icons) into the build directory, that the hicolor theme gives each size its own drawing, at 1x and 2x, and which drawing each slot takes with hicolor's own index.
-
-Pushing a `vX.Y.Z` tag runs the [release workflow](../.github/workflows/release.yml). It first runs `./scripts/check-release-version.sh <tag>`, which fails unless the tag matches the version in `Cargo.toml`, the RPM spec, and the newest AppStream release; run it locally before tagging. The workflow then runs the CI workflow on the tagged commit and builds the RPM with `%check` enabled on each supported Fedora release. Only the build on the oldest supported release is published, with the release `1` and no dist tag (`ferrous-X.Y.Z-1.x86_64.rpm`): the binary needs the Qt minor version and glibc it was built against or newer, so it runs on the newer releases, whose builds only run the tests against their Qt. When a new Fedora comes out, the build host stays; when the oldest release reaches end of life, the build host moves up one. The workflow installs the published package in a fresh container of each supported release and starts it, It also runs the [Flatpak workflow](../.github/workflows/flatpak.yml) on the tagged commit, which builds the Flatpak bundle `ferrous-X.Y.Z.flatpak`, lints it, installs it and starts it headless. The workflow publishes the release, with the RPM, the bundle and a `SHA256SUMS` file for both, only when CI, every package build and install, and the Flatpak's build, lint and smoke test pass. A Fedora release that is not out yet can be built too, marked experimental so that its failure does not block the release. `scripts/collect-release-assets.sh` gathers the downloaded RPM and bundle, fails unless there is exactly one of each, and writes `SHA256SUMS`.
-
-RPM compares the release only when the versions are equal, and ranks `1.fc44` above `1`, so `X.Y.Z-1` upgrades the per-Fedora packages of earlier releases, such as `0.4.0-1.fc44`, only when `X.Y.Z` is a newer version. Do not re-release a version that had per-Fedora packages.
