@@ -811,6 +811,18 @@ void WaveformEditorItem::resetZoom() {
     publishDetached();
 }
 
+void WaveformEditorItem::centerViewOn(double seconds) {
+    {
+        QMutexLocker lock(&m_stateMutex);
+        if (!std::isfinite(seconds) || m_zoomLevel <= 1.0) return;
+        const qint64 now = m_nowNs();
+        detachAtLocked(now, 0.5);
+        m_anchorSeconds = seconds;
+        armReattachLocked(now);
+    }
+    viewMoved(false);
+}
+
 void WaveformEditorItem::followPlayhead() {
     {
         QMutexLocker lock(&m_stateMutex);

@@ -266,6 +266,7 @@ public:
     Q_INVOKABLE void resetZoom();
     // The view follows the playhead again, at once.
     Q_INVOKABLE void followPlayhead();
+    Q_INVOKABLE void centerViewOn(double seconds);
     Q_INVOKABLE double maximumZoomLevel() const;
     Q_INVOKABLE void setHoverPosition(double x, double y, bool active);
 

@@ -119,7 +119,9 @@ and write tags, use a tool such as [rsgain](https://github.com/complexlogic/rsga
 
 Press `Ctrl+1` for the spectrogram or `Ctrl+2` for the waveform. The wheel zooms
 in and out, down to individual samples in the waveform. Double-click either plot
-to open its viewer.
+to open its viewer. After zooming, switch plots to inspect the same passage.
+The spectrogram stops at its zoom limit if the waveform shows individual
+samples. Switch back to return to that detail.
 
 Under **Settings › Configure Ferrous… › Visualization**, choose how to see the track.
 

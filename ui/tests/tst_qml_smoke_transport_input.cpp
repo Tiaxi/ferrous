@@ -74,6 +74,7 @@ private slots:
     void movedViewSaysSoInTheViewers();
     void followPlayheadBringsTheShownPlotBack();
     void seekBarMarksTheZoomedViewOfTheShownPlot();
+    void plotSwitchKeepsThePassage();
     void fTypesInTheLibraryAndFollowsThePlayheadElsewhere();
     void ctrlEnterQueuesInTheLibraryOverAStoredShortcut();
     void usingThePlotTakesTheFocusFromTheLibrary();
@@ -6210,7 +6211,7 @@ void TransportInputSmokeTest::seekBarMarksTheZoomedViewOfTheShownPlot() {
     QTRY_VERIFY(bandIs(spectrogram->visibleStartSeconds(), spectrogram->visibleEndSeconds()));
     QVERIFY(bandOnBar(spectrogram->visibleStartSeconds(), spectrogram->visibleEndSeconds()));
     QCOMPARE(seekState(), seekBefore);
-    // Through a switch to the waveform, at its default zoom: the
+    // Through a switch to the waveform at the same time scale: the
     // spectrogram's band while it is the plot that shows, until the
     // waveform has come in. From the spectrogram shown whole, as on a slow
     // runner: switched back sooner, the waveform still showed under it.
@@ -6223,12 +6224,60 @@ void TransportInputSmokeTest::seekBarMarksTheZoomedViewOfTheShownPlot() {
     QVERIFY(!spectrogramStillShows()
             || bandIs(spectrogram->visibleStartSeconds(), spectrogram->visibleEndSeconds()));
     QTRY_VERIFY(surface->property("settledMode").toInt() == 1);
-    QVERIFY(!band->isVisible());
+    QTRY_VERIFY(bandIsWaveforms());
+    const double span = waveform->visibleEndSeconds() - waveform->visibleStartSeconds();
+    QVERIFY(std::abs(span - spectrogram->width() * 512.0 / 48'000) < 0.02);
     viewer->setProperty("visualizationMode", 0);
     QTRY_VERIFY(bandIs(spectrogram->visibleStartSeconds(), spectrogram->visibleEndSeconds()));
     QVERIFY(QMetaObject::invokeMethod(resetAction, "trigger"));
     QTRY_VERIFY(!band->isVisible());
     QCOMPARE(seekState(), seekBefore);
+}
+
+void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY(window != nullptr);
+    QObject *bridge = window->property("uiBridge").value<QObject *>();
+    QObject *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    auto *surface = window->findChild<QQuickItem *>(QStringLiteral("mainSpectrogramSurface"));
+    auto *wave = window->findChild<WaveformEditorItem *>(QStringLiteral("waveformEditorItem"));
+    QVERIFY(bridge && viewer && surface && wave);
+    setPlayingTrack(bridge);
+    bridge->setProperty("playbackState", QStringLiteral("Paused"));
+    bridge->setProperty("waveformCoverageSeconds", 229.0);
+    bridge->setProperty("waveformComplete", true);
+    bridge->setProperty("spectrogramDisplayMode", 1);
+    auto *plot = qobject_cast<SpectrogramItem *>(surface->property("viewPlot").value<QObject *>());
+    QVERIFY(plot);
+    feedColumnStripes(*plot);
+    QTRY_VERIFY(plot->width() > 100 && std::isfinite(plot->visibleStartSeconds()));
+    viewer->setProperty("visualizationMode", 1);
+    QTRY_VERIFY(wave->isVisible());
+    wave->setZoomLevel(229.0 / 8.0);
+    wave->centerViewOn(30.0);
+    QVERIFY(wave->detached());
+    viewer->setProperty("visualizationMode", 0);
+    QTRY_VERIFY(plot->detached());
+    QTRY_VERIFY(std::abs(plot->visibleStartSeconds() - 26.0) < 0.05);
+    QTRY_VERIFY(std::abs(plot->visibleEndSeconds() - 34.0) < 0.05);
+    viewer->setProperty("visualizationMode", 1);
+    QTRY_VERIFY(wave->detached());
+    QVERIFY(std::abs(wave->visibleStartSeconds() - 26.0) < 0.05);
+    QVERIFY(std::abs(wave->visibleEndSeconds() - 34.0) < 0.05);
+
+    // Switching through a rolling plot stops panning. A waveform zoom
+    // beyond the spectrogram's limit survives the round trip.
+    bridge->setProperty("spectrogramDisplayMode", 0);
+    wave->setZoomLevel(wave->maximumZoomLevel());
+    const double deep = wave->zoomLevel();
+    viewer->setProperty("visualizationMode", 0);
+    QCOMPARE(plot->zoomLevel(), plot->maximumZoomLevel());
+    QVERIFY(!plot->detached());
+    viewer->setProperty("visualizationMode", 1);
+    QCOMPARE(wave->zoomLevel(), deep);
+    QVERIFY(!wave->detached());
 }
 
 // A focused library takes the letters typed for its type-ahead, F too,

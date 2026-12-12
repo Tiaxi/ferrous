@@ -2411,11 +2411,48 @@ ApplicationWindow {
                 waveformSurface.waveformItem.followPlayhead()
             }
         }
-        // A switch between the spectrogram and the waveform shows the
-        // chosen one at the playhead, and leaves the other there.
+        // Switch in seconds. A waveform's 1× is the track, a spectrogram's
+        // is a fixed time per pixel. Each keeps its usual initial view until
+        // the user zooms or moves it. Rolling always ends at the playhead.
         onSpectrogramShownChanged: {
-            spectrogramSurface.followPlayhead()
-            waveformSurface.waveformItem.followPlayhead()
+            const spectrum = spectrogramSurface.viewPlot
+            const wave = waveformSurface.waveformItem
+            if (!spectrum || !wave)
+                return
+            const toSpectrum = visualizationSurface.spectrogramShown
+            const from = toSpectrum ? wave : spectrum
+            const center = from.detached ? (from.visibleStartSeconds + from.visibleEndSeconds) / 2 : NaN
+            const duration = wave.durationSeconds
+            const reference = spectrum.spanAtZoom(1)
+            if (duration > 0 && reference > 0 && plotLayer.trackLoaded) {
+                const requested = reference * wave.zoomLevel / duration
+                const span = spectrum.spanAtZoom(spectrum.zoomLevel)
+                if (toSpectrum) {
+                    const projected = Math.max(spectrum.minimumZoomLevel(),
+                        Math.min(spectrum.maximumZoomLevel, requested))
+                    // A round trip through the waveform need not restart
+                    // analysis just to round the zoom to a whole sample hop.
+                    if (wave.zoomLevel === 1) {
+                        // Keep an explicit fit of the whole track on a round trip.
+                        if (span < duration)
+                            spectrogramSurface.chooseZoom(0)
+                    } else if (!spectrogramSurface.zoomChosen || spectrum.spanAtZoom(projected) !== span) {
+                        spectrogramSurface.chooseZoom(projected)
+                    }
+                    spectrum.centerViewOn(center)
+                } else {
+                    // Preserve sample-level detail on a round trip through
+                    // a spectrogram already at its limit.
+                    const beyondLimit = requested > spectrum.maximumZoomLevel
+                        && spectrum.zoomLevel === spectrum.maximumZoomLevel
+                    if (!spectrogramSurface.zoomChosen && !isFinite(center))
+                        wave.resetZoom()
+                    else if (!beyondLimit)
+                        wave.zoomLevel = duration / span
+                    wave.centerViewOn(center)
+                }
+            }
+            from.followPlayhead()
         }
 
         // The pointer over the visualization, its plot or anything on it,
