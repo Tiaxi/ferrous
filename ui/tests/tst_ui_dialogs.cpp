@@ -9320,6 +9320,10 @@ void UiDialogsTest::quitFailureSaysWhatQuittingLosesAndWhere() {
         {false, true, true, "", "/c/ferrous", false,
          "Quit Anyway loses unsaved queue changes and unsent Last.fm scrobbles.",
          "The system reported an error while saving in this folder:"},
+        {true, true, false, "notLoaded", "/c/ferrous", false,
+         "Quit Anyway loses unsaved settings and queue changes.",
+         "Ferrous kept the files it couldn’t load at startup. Fix the problem shown in Details "
+         "and restart Ferrous, or move those files aside and retry saving in this folder:"},
         {false, false, true, "busy", "", false, "Quit Anyway loses unsent Last.fm scrobbles.",
          "Last.fm is busy, possibly waiting for the network, and didn’t save its unsent scrobbles in time."},
         {true, false, false, "", "", false, "Quit Anyway loses unsaved settings.", ""},

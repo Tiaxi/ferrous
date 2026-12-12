@@ -572,8 +572,8 @@ public:
     // "settings", "queue" and "scrobbles", whether each could not be saved;
     // "reasons", why, once for each folder and cause, each a map of its
     // "cause", a code the dialog puts in words ("permission",
-    // "readOnlyFileSystem", "noSpace", "busy", or empty for none it can
-    // name), and its "folder", empty when no folder is to blame; and
+    // "readOnlyFileSystem", "noSpace", "busy", "notLoaded", or empty for
+    // none it can name), and its "folder", empty when no folder is to blame; and
     // "detail", the system's text, a line for each failed save. `subjects`
     // are BinaryBridgeCodec's QuitSaveSubject bits. A failure Ferrous tells
     // of itself, with no reasons, adds a "cause" of its own, such as
