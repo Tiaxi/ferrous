@@ -1676,6 +1676,15 @@ QtObject {
     dialog->setProperty("uiBridge", shownBridge);
     QVERIFY(closeProperties(main));
 
+    // A nonbreaking space in a filename must survive the clipboard.
+    const QString spaced = longFixturePath(QStringLiteral("Track\u00a0One.flac"));
+    answerProperties(main, trackPropertiesJson(spaced));
+    QVERIFY(openProperties(main, trackRequest(spaced)) != nullptr);
+    QTRY_VERIFY((copy = visibleNamed(dialogWindow, QStringLiteral("propertiesCopyPathButton"))) != nullptr);
+    QVERIFY(QMetaObject::invokeMethod(copy, "click"));
+    QCOMPARE(QGuiApplication::clipboard()->text(), spaced);
+    QVERIFY(closeProperties(main));
+
     // A set has no one folder to open; its folders and the files it could
     // not read show whole.
     const QString folder = longFixturePath(QString()).chopped(1);

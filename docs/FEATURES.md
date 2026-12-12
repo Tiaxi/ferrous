@@ -140,8 +140,8 @@ To inspect another passage while playback continues, see [Scrolling and zooming]
 ## Properties
 
 Right-click an item in the library, queue or search results and choose **Properties**.
-For a track, **Copy Path** copies the full file location to the clipboard.
-**File › Library Properties** opens a read-only view of the whole collection.
+This opens a read-only view. For a track, **Copy Path** copies the full file
+location to the clipboard. **File › Library Properties** covers the whole collection.
 
 | Selection | What you can check |
 | --- | --- |

@@ -614,10 +614,10 @@ Components.DialogWindow {
                     clipboardText.text = ""
                 }
 
-                TextEdit {
+                // TextEdit converts nonbreaking spaces in file names to spaces on copy.
+                TextInput {
                     id: clipboardText
                     visible: false
-                    textFormat: TextEdit.PlainText
                 }
             }
 
