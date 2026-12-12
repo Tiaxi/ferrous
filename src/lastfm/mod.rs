@@ -910,9 +910,7 @@ impl Service {
         match queue_file::load(&path) {
             LoadOutcome::Loaded(entries) => {
                 self.queue = entries;
-                if self.drop_unsendable() {
-                    self.save_queue();
-                }
+                self.prune_queue();
             }
             LoadOutcome::MovedAside { moved_to, reason } => {
                 eprintln!(
@@ -1102,6 +1100,12 @@ impl Service {
             .filter(|entry| entry.account == self.state.username)
     }
 
+    fn prune_queue(&mut self) {
+        if self.drop_unsendable() {
+            self.save_queue();
+        }
+    }
+
     /// Drops the queued scrobbles that Last.fm would no longer accept, and
     /// the oldest beyond [`MAX_QUEUED_SCROBBLES`], so that a queue that
     /// cannot be sent for weeks stays bounded. Counts them for the UI and
@@ -1110,12 +1114,13 @@ impl Service {
         let oldest_accepted = (self.now_utc)().saturating_sub(MAX_SCROBBLE_AGE_SECONDS);
         let expired = |entry: &ScrobbleEntry| entry.timestamp_utc < oldest_accepted;
         if self.latest != LatestInQueue::Gone && self.queue.last().is_some_and(expired) {
-            self.latest = LatestInQueue::Queued;
-            self.set_latest_delivery(
-                ScrobbleDelivery::Failed,
-                "Too old for Last.fm to accept",
-                false,
-            );
+            // Expiry applies even to a held play or one from another
+            // account. No later batch can answer for the removed play.
+            self.latest = LatestInQueue::Gone;
+            if let Some(latest) = self.state.latest_scrobble.as_mut() {
+                latest.delivery = ScrobbleDelivery::Failed;
+                latest.message = "Too old for Last.fm to accept".to_string();
+            }
         }
         let listed_dropped = self
             .account_queue()
@@ -1458,12 +1463,9 @@ impl Service {
             && self.session.is_some()
     }
 
-    /// Submits queued scrobbles in batches. Stops at the first batch that
-    /// fails and keeps it queued; only entries that Last.fm accepted or
-    /// ignored for good leave the queue. Transient failures schedule a retry.
-    /// Between batches, commands that are waiting go first; the flush then
-    /// resumes.
-    fn flush_queue(&mut self) {
+    /// Applies any wait Last.fm asked for and checks whether this account
+    /// still has anything to send after expired plays leave the queue.
+    fn prepare_flush(&mut self) -> bool {
         // Whatever this flush leaves queued waits.
         if self.latest == LatestInQueue::OnFirstSend {
             self.latest = LatestInQueue::Queued;
@@ -1477,10 +1479,33 @@ impl Service {
                     self.set_latest_delivery(ScrobbleDelivery::Waiting, &hold.message, true);
                 }
             }
-            return;
+            return false;
         }
         self.retry_due = None;
-        if !self.can_send() || self.sendable().next().is_none() {
+        if !self.can_send() {
+            return false;
+        }
+        self.prune_queue();
+        if self.sendable().next().is_some() {
+            return true;
+        }
+        if matches!(
+            self.state.status,
+            Status::Retrying { .. }
+                | Status::DailyLimitReached { .. }
+                | Status::ScrobblesStayQueued(_)
+        ) {
+            self.state.status = Status::None;
+        }
+        false
+    }
+
+    /// Submits queued scrobbles in batches, dropping expired plays before
+    /// each batch. Stops at the first batch that fails and keeps it queued.
+    /// Transient failures schedule a retry. Between batches, commands that
+    /// are waiting go first; the flush then resumes.
+    fn flush_queue(&mut self) {
+        if !self.prepare_flush() {
             return;
         }
         let (Some(credentials), Some(session)) = (self.credentials.clone(), self.session.clone())
@@ -1517,6 +1542,8 @@ impl Service {
                     if !self.take_batch_outcome(batch_len, outcome) {
                         return;
                     }
+                    // The request may have taken another play past the cutoff.
+                    self.prune_queue();
                 }
                 Err(err) if is_invalid_session(&err) => {
                     let message = "Last.fm session expired. Reconnect to flush queued scrobbles.";
@@ -4755,6 +4782,137 @@ mod tests {
         let latest = state.latest_scrobble.expect("latest scrobble");
         assert_eq!(latest.delivery, ScrobbleDelivery::Pending);
         assert_eq!(service.latest, LatestInQueue::Queued);
+    }
+
+    #[test]
+    fn resuming_drops_a_scrobble_that_expired_during_the_pause() {
+        let path = scratch_dir("expired-on-resume").join("lastfm_queue.json");
+        let transport = ScriptedTransport::with_replies([accepted_reply(1)]);
+        let mut service = connected_service(&transport, Some(path.clone()), Vec::new());
+        set_paused(&mut service, true);
+        service.handle_command(Command::QueueScrobble(entry_aged(
+            0,
+            MAX_SCROBBLE_AGE_SECONDS - 5 * 60,
+        )));
+        assert_eq!(read_queue_file(&path).len(), 1);
+
+        service.now_utc = || test_support::FIXTURE_NOW + 10 * 60;
+        set_paused(&mut service, false);
+
+        assert!(scrobble_requests(&transport).is_empty());
+        assert!(!path.exists());
+        let state = service.published_state();
+        assert_eq!(state.dropped_scrobble_count, 1);
+        assert_eq!(state.pending_scrobble_count, 0);
+        assert_eq!(latest(&service).1, ScrobbleDelivery::Failed);
+    }
+
+    #[test]
+    fn a_play_can_expire_while_the_previous_batch_is_in_flight() {
+        // The fixture clock advances only once the transport gets a request.
+        thread_local! {
+            static TRANSPORT: ScriptedTransport = ScriptedTransport::with_replies([
+                accepted_reply(MAX_SCROBBLES_PER_BATCH),
+            ]);
+        }
+        let transport = TRANSPORT.with(Clone::clone);
+        let mut queued = entries(0..MAX_SCROBBLES_PER_BATCH);
+        queued.push(ScrobbleEntry {
+            timestamp_utc: test_support::FIXTURE_NOW - MAX_SCROBBLE_AGE_SECONDS,
+            ..entry(MAX_SCROBBLES_PER_BATCH)
+        });
+        let mut service = connected_service(&transport, None, queued);
+        service.now_utc = || {
+            test_support::FIXTURE_NOW
+                + i64::from(TRANSPORT.with(|transport| !transport.requests().is_empty()))
+        };
+
+        service.flush_queue();
+
+        assert_eq!(scrobble_requests(&transport).len(), 1);
+        assert_eq!(service.published_state().dropped_scrobble_count, 1);
+        assert!(service.queue.is_empty());
+    }
+
+    #[test]
+    fn a_scheduled_retry_drops_expired_plays_before_sending_the_remaining_batch() {
+        let path = scratch_dir("expired-on-retry").join("lastfm_queue.json");
+        let transport = ScriptedTransport::with_replies([
+            reply_retry_after(429, "", 600),
+            Err("offline".to_string()),
+        ]);
+        let other = ScrobbleEntry {
+            account: "other".into(),
+            ..entry(1)
+        };
+        let mut service = connected_service(
+            &transport,
+            Some(path.clone()),
+            vec![entry(0), other.clone()],
+        );
+        set_paused(&mut service, true);
+        service.handle_command(Command::QueueScrobble(entry_aged(
+            2,
+            MAX_SCROBBLE_AGE_SECONDS - 5 * 60,
+        )));
+        service.handle_command(Command::QueueScrobble(entry(3)));
+        service.handle_command(Command::QueueHeldScrobble(entry(4)));
+        set_paused(&mut service, false);
+        assert_eq!(batch_size(&scrobble_requests(&transport)[0]), 3);
+        assert!(service.retry_due.is_some());
+
+        service.now_utc = || test_support::FIXTURE_NOW + 10 * 60;
+        end_hold(&mut service);
+        service.flush_queue();
+
+        let requests = scrobble_requests(&transport);
+        assert_eq!(requests.len(), 2);
+        assert_eq!(batch_size(&requests[1]), 2);
+        assert!(requests[1].contains(&("track[0]".into(), "Track 0".into())));
+        assert!(requests[1].contains(&("track[1]".into(), "Track 3".into())));
+        // Even a failed retry must leave the pruned queue on disk.
+        assert_eq!(
+            read_queue_file(&path),
+            [entry(0), other, entry(3), entry(4)]
+        );
+        let state = service.published_state();
+        assert_eq!(state.dropped_scrobble_count, 1);
+        assert_eq!(state.pending_scrobble_count, 4);
+        assert_eq!(state.waiting_scrobble_count, 2);
+        assert_eq!(latest(&service).1, ScrobbleDelivery::Pending);
+
+        // If the rest expire before the next retry, there is nothing to send.
+        service.now_utc = || test_support::FIXTURE_NOW + MAX_SCROBBLE_AGE_SECONDS;
+        service.flush_queue();
+        assert_eq!(scrobble_requests(&transport).len(), 2);
+        assert!(!path.exists());
+        assert_eq!(service.published_state().dropped_scrobble_count, 5);
+        assert!(service.retry_due.is_none());
+        assert_eq!(service.state.status, Status::None);
+    }
+
+    #[test]
+    fn an_expired_held_play_does_not_inherit_another_accounts_delivery() {
+        let transport = ScriptedTransport::with_replies([
+            reply(200, r#"{"session":{"name":"other","key":"second"}}"#),
+            accepted_reply(1),
+        ]);
+        let other = ScrobbleEntry {
+            account: "other".into(),
+            ..entry(0)
+        };
+        let mut service = connected_service(&transport, None, vec![other]);
+        service.handle_command(Command::QueueHeldScrobble(entry_aged(
+            1,
+            MAX_SCROBBLE_AGE_SECONDS - 5 * 60,
+        )));
+
+        service.now_utc = || test_support::FIXTURE_NOW + 10 * 60;
+        connect(&mut service);
+
+        assert_eq!(service.published_state().dropped_scrobble_count, 1);
+        assert!(service.queue.is_empty());
+        assert_eq!(latest(&service).1, ScrobbleDelivery::Failed);
     }
 
     #[test]
