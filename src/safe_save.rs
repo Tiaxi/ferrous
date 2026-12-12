@@ -88,6 +88,18 @@ impl FileRevision {
         }
     }
 
+    /// Opaque for the round trip through Qt, which could lose precision
+    /// if the device or inode travelled as a JSON number.
+    pub(crate) fn token(self) -> String {
+        let (device, inode) = self.identity.numbers();
+        let (mtime, mtime_ns) = self.modified;
+        let (ctime, ctime_ns) = self.changed;
+        format!(
+            "{device}:{inode}:{}:{mtime}:{mtime_ns}:{ctime}:{ctime_ns}",
+            self.len
+        )
+    }
+
     fn check(self, current: Self) -> io::Result<()> {
         if self != current {
             return Err(io::Error::other(

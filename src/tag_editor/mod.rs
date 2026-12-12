@@ -23,6 +23,7 @@ use crate::raw_audio::{
     edit_appended_apev2_text_items, is_raw_surround_file, read_appended_apev2_text_metadata,
     ApeTextField, ApeValue,
 };
+use crate::safe_save::FileRevision;
 use crate::tag_write::{save_tag, seeded_tag, writes_id3v23};
 use validation::TagTarget;
 
@@ -189,11 +190,17 @@ impl SaveRequestEnvelope {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RenameRequest {
     rows: Vec<TagEditorRow>,
-    /// The renames a preview showed, old path to new path. When set,
-    /// nothing is renamed unless the rows still plan exactly these, from
-    /// files that are all still there.
+    /// Keyed by old path. A confirmation must still plan the same moves
+    /// of the same files, including every source of a swap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    planned_renames: Option<HashMap<String, String>>,
+    planned_renames: Option<HashMap<String, PlannedRename>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlannedRename {
+    new_path: String,
+    source_revision: String,
 }
 
 /// What a rename confirmed from a preview answers when the files changed.
@@ -261,6 +268,9 @@ pub(crate) struct SaveResponse {
 pub(crate) struct RenameResultRow {
     pub(crate) path: String,
     pub(crate) new_path: Option<String>,
+    /// Only for a previewed move. Qt returns it with the proposed name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_revision: Option<String>,
     pub(crate) ok: bool,
     pub(crate) error: Option<String>,
     /// Why the file was not renamed, where that is sure: the system's
@@ -802,7 +812,7 @@ fn apply_standard_row_to_tag(
     }
     crate::tag_write::check_editable_format(path)?;
     let edit = file_edit_lock::lock(path);
-    let original = crate::safe_save::FileRevision::read(path)?;
+    let original = FileRevision::read(path)?;
     let mut tagged = crate::panic_guard::read_tags(path).map_err(|err| {
         let message = format!(
             "failed to read tag data for {}: {err}",
@@ -1045,6 +1055,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
                 results.push(RenameResultRow {
                     path: row.path.clone(),
                     new_path: None,
+                    source_revision: None,
                     ok: false,
                     error: Some(error),
                     cause: None,
@@ -1056,6 +1067,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
             results.push(RenameResultRow {
                 path: row.path.clone(),
                 new_path: Some(row.path.clone()),
+                source_revision: None,
                 ok: true,
                 error: None,
                 cause: None,
@@ -1066,6 +1078,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
             results.push(RenameResultRow {
                 path: row.path.clone(),
                 new_path: Some(target_path.to_string_lossy().into_owned()),
+                source_revision: None,
                 ok: false,
                 error: Some(format!(
                     "target conflicts with another selected file: {previous_owner}"
@@ -1087,6 +1100,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
             results.push(RenameResultRow {
                 path: row.path.clone(),
                 new_path: Some(target_path.to_string_lossy().into_owned()),
+                source_revision: None,
                 ok: false,
                 error: Some(format!(
                     "target already exists: {}",
@@ -1114,17 +1128,17 @@ pub(crate) fn preview_rename_rows(request: &RenameRequest) -> RenameResponse {
     let mut by_path: HashMap<String, RenameResultRow> = plan
         .results
         .into_iter()
-        .chain(
-            plan.renamed_pairs
-                .into_iter()
-                .map(|(path, new_path)| RenameResultRow {
-                    path,
-                    new_path: Some(new_path),
-                    ok: true,
-                    error: None,
-                    cause: None,
-                }),
-        )
+        .chain(plan.renamed_pairs.into_iter().map(|(path, new_path)| {
+            let revision = FileRevision::read(Path::new(&path));
+            RenameResultRow {
+                path,
+                new_path: Some(new_path),
+                ok: revision.is_ok(),
+                source_revision: revision.as_ref().ok().map(|revision| revision.token()),
+                cause: revision.as_ref().err().and_then(EditFailure::cause),
+                error: revision.err().map(String::from),
+            }
+        }))
         .map(|result| (result.path.clone(), result))
         .collect();
     let results = request
@@ -1150,9 +1164,13 @@ pub(crate) fn rename_rows_with_refresh(request: RenameRequest) -> (RenameRespons
     if let Some(planned) = &request.planned_renames {
         let plan_holds = results.is_empty()
             && renamed_pairs.len() == planned.len()
-            && renamed_pairs
-                .iter()
-                .all(|(old, new)| planned.get(old) == Some(new) && Path::new(old).exists());
+            && renamed_pairs.iter().all(|(old, new)| {
+                planned.get(old).is_some_and(|expected| {
+                    expected.new_path == *new
+                        && FileRevision::read(Path::new(old))
+                            .is_ok_and(|current| current.token() == expected.source_revision)
+                })
+            });
         if !plan_holds {
             let response = RenameResponse {
                 results: Vec::new(),
@@ -1194,6 +1212,7 @@ pub(crate) fn rename_rows_with_refresh(request: RenameRequest) -> (RenameRespons
         results.push(RenameResultRow {
             path: row.path,
             new_path: Some(new_path),
+            source_revision: None,
             ok: true,
             error: None,
             cause: None,
@@ -1249,6 +1268,7 @@ fn failed_rename_results(
             RenameResultRow {
                 path,
                 new_path: Some(new_path),
+                source_revision: None,
                 ok: false,
                 error: Some(error),
                 cause,
