@@ -9088,6 +9088,7 @@ mod tests {
 
     fn scrobble(index: i64) -> crate::lastfm::ScrobbleEntry {
         crate::lastfm::ScrobbleEntry {
+            account: "tester".to_string(),
             artist: "Artist".to_string(),
             track: format!("Track {index}"),
             album: String::new(),

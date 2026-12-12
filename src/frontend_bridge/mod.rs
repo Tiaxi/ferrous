@@ -5033,6 +5033,7 @@ mod tests {
         runtime.lastfm = lastfm.clone();
 
         lastfm.command(LastFmCommand::QueueScrobble(crate::lastfm::ScrobbleEntry {
+            account: String::new(),
             artist: "Artist".to_string(),
             track: "Track".to_string(),
             album: String::new(),
@@ -5101,6 +5102,7 @@ mod tests {
         };
 
         lastfm.command(LastFmCommand::QueueScrobble(crate::lastfm::ScrobbleEntry {
+            account: String::new(),
             artist: "Artist".to_string(),
             track: "Track".to_string(),
             album: String::new(),
@@ -5201,6 +5203,7 @@ mod tests {
         runtime
             .lastfm
             .command(LastFmCommand::QueueScrobble(crate::lastfm::ScrobbleEntry {
+                account: String::new(),
                 artist: "Artist".to_string(),
                 track: "Track".to_string(),
                 album: String::new(),
