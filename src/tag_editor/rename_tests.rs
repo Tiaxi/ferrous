@@ -89,16 +89,26 @@ fn rename_paths(paths: &[PathBuf]) -> RenameResponse {
 fn previewed_request(paths: &[PathBuf]) -> RenameRequest {
     let loaded = load_rows_for_paths(paths);
     assert!(loaded.failures.is_empty(), "{:?}", loaded.failures);
-    let mut request = RenameRequest {
+    let request = RenameRequest {
         rows: loaded.rows,
         planned_renames: None,
     };
     let preview = preview_rename_rows(&request);
-    let planned = preview
+    assert!(
+        preview.results.iter().all(|row| row.ok),
+        "{:?}",
+        preview.results
+    );
+    confirmed_request(request, preview)
+}
+
+// Like the controller, submit only rows the preview says will move.
+fn confirmed_request(mut request: RenameRequest, preview: RenameResponse) -> RenameRequest {
+    let planned: std::collections::HashMap<_, _> = preview
         .results
         .into_iter()
+        .filter(|row| row.ok && row.new_path.as_ref() != Some(&row.path))
         .map(|row| {
-            assert!(row.ok, "{:?}", row.error);
             (
                 row.path,
                 PlannedRename {
@@ -108,6 +118,7 @@ fn previewed_request(paths: &[PathBuf]) -> RenameRequest {
             )
         })
         .collect();
+    request.rows.retain(|row| planned.contains_key(&row.path));
     request.planned_renames = Some(planned);
     request
 }
@@ -471,6 +482,64 @@ fn a_rename_preview_lists_each_new_name_and_conflict_and_changes_nothing() {
     assert_eq!(file_names(&dir), before, "nothing was renamed");
     assert_eq!(track_rows(&dir), rows_before);
     fs::remove_dir_all(dir).expect("cleanup");
+}
+
+#[test]
+fn a_stationary_file_blocks_only_the_renames_that_depend_on_it() {
+    for reverse in [false, true] {
+        let dir = fixture_dir("stationary");
+        let paths = indexed_fixtures(
+            &dir,
+            &[
+                ("x.flac", "Two", "2"),
+                ("02 - Two.flac", "One", "1"),
+                ("01 - One.flac", "One", "1"),
+                ("free.flac", "Three", "3"),
+            ],
+        );
+        let loaded = load_rows_for_paths(&paths);
+        assert!(loaded.failures.is_empty(), "{:?}", loaded.failures);
+        let mut request = RenameRequest {
+            rows: loaded.rows,
+            planned_renames: None,
+        };
+        if reverse {
+            request.rows.reverse();
+        }
+        let preview = preview_rename_rows(&request);
+        for (index, path) in paths.iter().enumerate() {
+            let row = preview
+                .results
+                .iter()
+                .find(|row| Path::new(&row.path) == path)
+                .expect("preview row");
+            if index < 2 {
+                assert!(!row.ok, "{row:?}");
+                assert_eq!(
+                    row.new_path.as_deref().map(Path::new),
+                    Some(paths[index + 1].as_path())
+                );
+                assert!(row
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("target already exists")));
+            } else {
+                assert!(row.ok, "{:?}", row.error);
+            }
+        }
+        let response = rename_rows(confirmed_request(request, preview));
+        assert_renamed(&response, &[dir.join("03 - Three.flac")]);
+        assert_eq!(
+            file_names(&dir),
+            [
+                "01 - One.flac",
+                "02 - Two.flac",
+                "03 - Three.flac",
+                "x.flac"
+            ]
+        );
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
 }
 
 #[test]
