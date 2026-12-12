@@ -482,19 +482,21 @@ fn handle_lastfm_settings_command(
             context.lastfm.command(LastFmCommand::CompleteDesktopAuth);
         }
         BridgeSettingsCommand::DisconnectLastFm => {
+            // Without an account this is Cancel Connection. Keep plays
+            // queued for the first sign-in, including a held play.
+            let clear_queue = !state.lastfm.username.is_empty();
             state.settings.integrations.lastfm_username.clear();
             state.lastfm.username.clear();
             state.lastfm.auth_url.clear();
             state.lastfm.auth_state = lastfm::AuthState::Disconnected;
-            // The service clears the queue. Skip this play so reconnecting
-            // neither shows the old scrobble as queued nor queues it again.
-            if context.lastfm_tracker.scrobble_queued() {
+            // Don't queue a discarded play again on reconnect.
+            if clear_queue && context.lastfm_tracker.scrobble_queued() {
                 context.lastfm_tracker.scrobble = PlayScrobble::Skipped;
                 context.lastfm_tracker.scrobble_held = false;
             }
             context
                 .lastfm
-                .command(LastFmCommand::Disconnect { clear_queue: true });
+                .command(LastFmCommand::Disconnect { clear_queue });
             *context.settings_dirty = true;
         }
         BridgeSettingsCommand::SetLastFmScrobblingPaused(paused) => {

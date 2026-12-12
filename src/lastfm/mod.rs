@@ -3758,6 +3758,39 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_sign_in_keeps_plays_for_the_first_connection() {
+        let path = scratch_dir("cancel-sign-in").join("lastfm_queue.json");
+        let transport = ScriptedTransport::with_replies([
+            reply(200, r#"{"token":"cancelled"}"#),
+            reply(200, r#"{"token":"approved"}"#),
+            reply(200, r#"{"session":{"name":"tester","key":"first"}}"#),
+            accepted_reply(2),
+        ]);
+        let mut service = unconnected_service(&path);
+        service.transport = Box::new(transport.clone());
+        service.handle_command(Command::QueueScrobble(entry(0)));
+        service.handle_command(Command::QueueScrobble(entry(1)));
+        service.handle_command(Command::BeginDesktopAuth);
+        assert_eq!(service.state.auth_state, AuthState::AwaitingBrowserApproval);
+        service.handle_command(Command::Disconnect { clear_queue: false });
+        assert_eq!(service.state.auth_state, AuthState::Disconnected);
+        assert!(service.state.auth_url.is_empty());
+        assert!(service.pending_auth.is_none());
+        assert_eq!(read_queue_file(&path), [unclaimed(0), unclaimed(1)]);
+
+        service.handle_command(Command::BeginDesktopAuth);
+        service.handle_command(Command::CompleteDesktopAuth);
+        assert_eq!(service.state.auth_state, AuthState::Connected);
+        assert!(!path.exists());
+        service.handle_command(Command::Flush);
+        let requests = scrobble_requests(&transport);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(batch_size(&requests[0]), 2);
+        assert!(requests[0].contains(&("track[0]".into(), "Track 0".into())));
+        assert!(requests[0].contains(&("track[1]".into(), "Track 1".into())));
+    }
+
+    #[test]
     fn the_first_connection_claims_plays_queued_before_sign_in_even_if_sending_fails() {
         let path = scratch_dir("before-sign-in").join("lastfm_queue.json");
         let transport = ScriptedTransport::with_replies([
