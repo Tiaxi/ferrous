@@ -345,14 +345,15 @@ impl AudioFrameSource {
                 native_channels,
                 sample_rate,
                 seek_frame,
+                path,
                 on_failure,
-                ..
             } => (
                 read_gstreamer_frames(
                     pipeline,
                     appsink,
                     *native_channels,
                     *sample_rate,
+                    super::is_matroska(path),
                     on_failure,
                 )?,
                 *seek_frame,
@@ -550,12 +551,31 @@ fn pipeline_failure(pipeline: &gst::Pipeline) -> Option<String> {
     }
 }
 
+/// Matroska may start at a nonzero timestamp, even after an accurate
+/// seek. Use the same stream time as playback. Other formats retain the
+/// timestamp basis of their cached overviews.
+#[cfg(feature = "gst")]
+fn analysis_time(
+    sample: &gst::SampleRef,
+    pts: gst::ClockTime,
+    matroska: bool,
+) -> Option<gst::ClockTime> {
+    if !matroska {
+        return Some(pts);
+    }
+    sample
+        .segment()?
+        .downcast_ref::<gst::ClockTime>()?
+        .to_stream_time(pts)
+}
+
 #[cfg(feature = "gst")]
 fn read_gstreamer_frames(
     pipeline: &gst::Pipeline,
     appsink: &gst_app::AppSink,
     native_channels: usize,
     sample_rate: u32,
+    matroska: bool,
     on_failure: &mut GstFailure,
 ) -> anyhow::Result<AudioRead> {
     if !matches!(on_failure, GstFailure::Draining(_)) {
@@ -618,13 +638,10 @@ fn read_gstreamer_frames(
     let pts = buffer
         .pts()
         .ok_or_else(|| anyhow::anyhow!("missing audio timestamp"))?;
-    // Playback positions are stream times. The segment origin need not
-    // be zero, even after an accurate seek.
-    let time = sample
-        .segment()
-        .and_then(|segment| segment.downcast_ref::<gst::ClockTime>())
-        .and_then(|segment| segment.to_stream_time(pts))
-        .unwrap_or(pts);
+    let Some(time) = analysis_time(&sample, pts, matroska) else {
+        // A buffer outside the segment does not play. Keep reading.
+        return Ok(AudioRead::Pending);
+    };
     let first_frame = timestamp_frame(time.nseconds(), 1, 1_000_000_000, sample_rate);
     let map = buffer.map_readable()?;
     let samples: Vec<f32> = map
@@ -1394,6 +1411,18 @@ mod tests {
         audio.trim_before(200);
         assert_eq!(audio.frames, 0);
         assert!(audio.samples.is_empty());
+    }
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn only_matroska_uses_the_segment_and_skips_out_of_segment_timestamps() {
+        gst::init().unwrap();
+        let mut segment = gst::FormattedSegment::<gst::ClockTime>::new();
+        segment.set_start(gst::ClockTime::from_seconds(1));
+        let sample = gst::Sample::builder().segment(&segment).build();
+        let pts = gst::ClockTime::from_mseconds(900);
+        assert_eq!(analysis_time(&sample, pts, false), Some(pts));
+        assert_eq!(analysis_time(&sample, pts, true), None);
     }
 
     #[cfg(feature = "gst")]
