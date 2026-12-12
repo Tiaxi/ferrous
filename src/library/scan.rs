@@ -12,7 +12,6 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{unbounded, Receiver, RecvTimeoutError, Sender, TryRecvError};
-use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::prelude::{Accessor, ItemKey};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use walkdir::WalkDir;
@@ -4821,7 +4820,24 @@ pub(crate) fn is_supported_audio(path: &Path) -> bool {
     };
     matches!(
         ext.to_ascii_lowercase().as_str(),
-        "mp3" | "flac" | "m4a" | "aac" | "ogg" | "opus" | "wav" | "ac3" | "dts"
+        "mp3"
+            | "flac"
+            | "m4a"
+            | "aac"
+            | "ogg"
+            | "opus"
+            | "wav"
+            | "ac3"
+            | "dts"
+            | "aif"
+            | "aiff"
+            | "aifc"
+            | "wv"
+            | "ape"
+            | "wma"
+            | "mka"
+            | "m4b"
+            | "au"
     )
 }
 
@@ -5052,7 +5068,7 @@ fn indexed_track_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<IndexedTr
 fn read_track_info_with_cover_cache(path: &Path, covers: Option<&EmbeddedCoverCache>) -> TrackRead {
     let mut out = untagged_track(path);
 
-    let (tagged, failure) = match crate::panic_guard::read_tags_catching_panic(path) {
+    let (tagged, failure) = match crate::metadata::FileTags::read_catching_panic(path) {
         Ok(read) => (read.ok(), None),
         Err(failure) => (None, Some(failure)),
     };
@@ -5061,7 +5077,7 @@ fn read_track_info_with_cover_cache(path: &Path, covers: Option<&EmbeddedCoverCa
         for tag in tagged.tags() {
             collect_search_tags(tag, &mut search_tags);
         }
-        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+        if let Some(tag) = tagged.preferred() {
             if let Some(title) = tag.title() {
                 out.title = title.into_owned();
             }
@@ -5462,7 +5478,14 @@ mod tests {
         assert!(is_supported_audio(Path::new("a.wav")));
         assert!(is_supported_audio(Path::new("a.ac3")));
         assert!(is_supported_audio(Path::new("a.dts")));
-        assert!(!is_supported_audio(Path::new("a.txt")));
+        for name in [
+            "a.aif", "a.AIFF", "a.aifc", "a.wv", "a.ape", "a.WMA", "a.mka", "a.m4b", "a.au",
+        ] {
+            assert!(is_supported_audio(Path::new(name)), "{name}");
+        }
+        for name in ["a.wvc", "a.mogg", "a.mkv", "a.mp4", "a.cue", "a.txt"] {
+            assert!(!is_supported_audio(Path::new(name)), "{name}");
+        }
         assert!(!is_supported_audio(Path::new("a")));
     }
 

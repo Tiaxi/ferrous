@@ -18,7 +18,7 @@ gstreamer = { version = "0.25", optional = true }
 gstreamer-app = { version = "0.25", optional = true }
 gstreamer-audio = { version = "0.25", optional = true }
 gstreamer-base = { version = "0.25", optional = true }
-gstreamer-pbutils = { version = "0.25", optional = true }
+gstreamer-pbutils = { version = "0.25", features = ["v1_20"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Linux only, against the system libdbus.
 keyring = { version = "3", default-features = false, features = ["linux-native-sync-persistent"] }

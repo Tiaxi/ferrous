@@ -24,6 +24,18 @@ use crate::edit_failure::{EditFailure, EditStep};
 use crate::safe_save::rewrite_via_temp_copy;
 use crate::vorbis_comment_scan::skipped_comments;
 
+/// Discovery supplies read-only metadata for formats without a native
+/// writer. Refuse before a tag edit or an album-wide artwork change.
+pub(crate) fn check_editable_format(path: &Path) -> Result<(), String> {
+    if crate::metadata::uses_discoverer(path) {
+        return Err(format!(
+            "Tags in {} files are read-only in Ferrous.",
+            crate::metadata::format_label_for_extension(path)
+        ));
+    }
+    Ok(())
+}
+
 /// Save `tag`, as read from `path` and then edited, back into the file.
 ///
 /// The file is replaced through [`rewrite_via_temp_copy`], so a failure

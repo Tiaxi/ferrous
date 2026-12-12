@@ -96,9 +96,9 @@ also fails when the metainfo's Last.fm wording changes under the manifest's edit
 ## What the Flatpak can do
 
 The runtime is KDE's, `org.kde.Platform` 6.11: Qt 6.11, KDE Frameworks with the Breeze style, and GStreamer with
-the base, good and bad plugins. Its `org.freedesktop.Platform.codecs-extra` extension, which Flatpak installs with
-the runtime, adds the libav plugin with full FFmpeg, for AC-3, DTS and AAC. Every format in the
-[format list](../../docs/FEATURES.md#supported-formats) plays.
+the base, good and bad plugins and the ASF demuxer for WMA. Flatpak installs the
+`org.freedesktop.Platform.codecs-extra` extension with the runtime. It adds the libav plugin with full FFmpeg
+for AC-3, DTS, AAC, Monkey’s Audio and WMA. See [supported formats](../../docs/FEATURES.md#supported-formats).
 
 The manifest says why it grants each permission. Beyond them:
 

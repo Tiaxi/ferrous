@@ -63,16 +63,16 @@ Install these tools and development libraries:
 - `flock` from util-linux, for `scripts/build-slot.sh` and its test
 - `dbus-daemon` and `dbus-send` (`dbus-tools` on Fedora), for the tests, which start and check session buses of their own
 - fontconfig's `fc-match`, for the test that checks the tests' font configuration against the system's
-- GLib/GIO and GStreamer development libraries, including app, audio, and pbutils
+- GLib/GIO and GStreamer 1.20 or newer development libraries, including app, audio, and pbutils
 - The D-Bus development library (libdbus), which the Last.fm keyring support links
 - GStreamer runtime codec plugins for the formats you want to play
-- For the GStreamer backend tests, the good and bad-free GStreamer plugins (`gstreamer1-plugins-good` and `gstreamer1-plugins-bad-free` on Fedora); the AC-3 and DTS tests also need `gstreamer1-plugin-libav`
+- For the GStreamer backend tests, `gstreamer1-plugins-good`, `gstreamer1-plugins-bad-free`, `gstreamer1-plugins-ugly-free` (ASF demuxer for WMA) and `gstreamer1-plugin-libav` (including Monkey’s Audio, WMA, AC-3 and DTS decoders) on Fedora
 
 To run Ferrous, also install the KDE `qqc2-desktop-style` QML module (`kf6-qqc2-desktop-style` on Fedora). Ferrous uses its `org.kde.desktop` controls style and does not start without it, and the UI tests use it too, with the Breeze icon theme (`breeze-icon-theme`) and Noto Sans (`google-noto-sans-vf-fonts`), Plasma's font, whose lines the main window's height tests measure. Ferrous and its UI tests also need KDE's `org.kde.kquickcontrols` QML module from KDeclarative (`kf6-kdeclarative` on Fedora), whose key capture control Configure Keyboard Shortcuts uses. Plasma desktops include all of them.
 
 CMake refuses a Qt older than 6.8. See [UI CI](../.github/workflows/ci.yml) for the reference distribution and Rust toolchain.
 
-For Fedora, the build prerequisites are below. To run the tests, add the GStreamer test plugins listed above, as the RPM spec's `%check` does; Fedora's own libav plugin has the AC-3 and DTS decoders. CI's GStreamer tests also install RPM Fusion's full FFmpeg in place of Fedora's `ffmpeg-free` (see [continuous integration](DEVELOPMENT.md#continuous-integration)):
+For Fedora, the build prerequisites are below. To run the tests, add the GStreamer test plugins listed above. The Rust suite exercises WMA, so it needs the ASF demuxer in addition to the plugins used in the RPM’s `%check`. CI's GStreamer tests also install RPM Fusion's full FFmpeg in place of Fedora's `ffmpeg-free` (see [continuous integration](DEVELOPMENT.md#continuous-integration)):
 
 ```bash
 sudo dnf install git rust cargo cmake ninja-build gcc-c++ \

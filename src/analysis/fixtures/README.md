@@ -122,3 +122,26 @@ playhead position, a window and a track duration. The decoder's model of the
 view (`src/analysis/centered_view.rs`) and the Qt view
 (`SpectrogramItem::centeredDisplayRange`) are both tested against it, so the
 two agree.
+
+The additional `tag-tone` files are synthetic 0.4 s mono 440 Hz tones at
+16 kHz. The floating-point AIFF-C file is also tested with the `.aif`
+extension. The MKA recording title is “Signal” and its stream name is
+“Stereo” so the test can tell which one the player shows. The APE file
+contains audio for playback tests. To regenerate the files with FFmpeg 9.0.2 and the
+Monkey’s Audio 13.61 SDK console encoder (neither is needed to run tests):
+
+```bash
+tone() {
+  ffmpeg -f lavfi -i sine=frequency=440:sample_rate=16000:duration=0.4 \
+    -map_metadata -1 -fflags +bitexact -flags:a +bitexact \
+    -metadata title=Signal -metadata artist=Ensemble -metadata album=Suite "$@"
+}
+tone -c:a wmav2 -b:a 32k tag-tone.wma
+tone -c:a flac -metadata:s:a:0 title=Stereo tag-tone.mka
+tone -c:a pcm_mulaw tag-tone.au
+tone -c:a pcm_f32be -f aiff tag-tone.aifc
+tone -c:a pcm_s24be -write_id3v2 1 tag-tone.aiff
+tone -c:a aac -f mp4 tag-tone.m4b
+tone -c:a pcm_s16le -map_metadata -1 -metadata title= -metadata artist= -metadata album= tone.wav
+mac tone.wav tag-tone.ape -c2000
+```
