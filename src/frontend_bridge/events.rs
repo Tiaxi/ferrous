@@ -4182,17 +4182,21 @@ mod tests {
     }
 
     #[test]
-    fn reconnecting_lastfm_does_not_revive_a_discarded_scrobble() {
+    fn only_disconnecting_a_lastfm_account_discards_the_current_scrobble() {
         use crate::frontend_bridge::{
             tests::test_guard, BridgeCommand, BridgeLoopRuntime, BridgeRuntimeOptions,
             BridgeSettingsCommand,
         };
+        use lastfm::AuthState::{AwaitingBrowserApproval, Connected};
+        use lastfm::ScrobbleDelivery::{Pending, Waiting};
 
         let _guard = test_guard();
         let (event_tx, _events) = bounded(32);
-        for (held, action, delivery) in [
-            (true, "hold", lastfm::ScrobbleDelivery::Pending),
-            (false, "send", lastfm::ScrobbleDelivery::Waiting),
+        for (username, auth, held, action, delivery) in [
+            ("", AwaitingBrowserApproval, true, "hold", Pending),
+            ("tester", AwaitingBrowserApproval, true, "hold", Pending),
+            ("tester", Connected, true, "hold", Pending),
+            ("tester", Connected, false, "send", Waiting),
         ] {
             let (handle, commands) = lastfm::test_support::command_handle();
             let mut runtime = BridgeLoopRuntime::new(
@@ -4203,6 +4207,8 @@ mod tests {
                 None,
             );
             runtime.state = lastfm_playing_state(&p("/fixtures/disconnect.flac"));
+            runtime.state.lastfm.username = username.to_string();
+            runtime.state.lastfm.auth_state = auth;
             runtime
                 .state
                 .settings
@@ -4233,12 +4239,20 @@ mod tests {
                 BridgeCommand::Settings(BridgeSettingsCommand::DisconnectLastFm),
                 &event_tx,
             );
-            assert!(matches!(
-                commands.try_recv(),
-                Ok(LastFmCommand::Disconnect { clear_queue: true })
-            ));
+            let Ok(LastFmCommand::Disconnect { clear_queue }) = commands.try_recv() else {
+                panic!("expected Last.fm disconnect");
+            };
+            assert_eq!(clear_queue, !username.is_empty());
             tick(&mut runtime, 125);
-            runtime.state.lastfm.auth_state = lastfm::AuthState::Connected;
+            runtime.state.lastfm.auth_state = Connected;
+            if username.is_empty() {
+                // Cancel Connection keeps the play held until it ends.
+                assert_eq!(tick(&mut runtime, 130), ScrobbleIndicatorState::Queued);
+                runtime.state.play_serial += 1;
+                tick(&mut runtime, 150);
+                assert_eq!(scrobble_sends(&commands), ["release"]);
+                continue;
+            }
             assert_eq!(tick(&mut runtime, 130), ScrobbleIndicatorState::Skipped);
 
             // Replaying the track ends the old play without a submission
