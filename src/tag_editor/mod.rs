@@ -1037,10 +1037,20 @@ struct RenamePlan {
     renamed_pairs: Vec<(String, String)>,
 }
 
+fn occupied_target(path: String, target: String) -> RenameResultRow {
+    RenameResultRow {
+        path,
+        error: Some(format!("target already exists: {target}")),
+        new_path: Some(target),
+        source_revision: None,
+        ok: false,
+        cause: None,
+    }
+}
+
 fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
     let mut results = Vec::new();
     let mut renames = Vec::new();
-    let mut renamed_pairs = Vec::new();
     let source_paths = rows
         .iter()
         .map(|row| PathBuf::from(&row.path))
@@ -1089,31 +1099,41 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
         }
         // A target that is the file itself, in another case on a
         // case-insensitive filesystem, matches its source.
-        if path_entry_exists(&target_path) && !path_matches_any_source(&source_paths, &target_path)
+        if !source_paths.contains(&target_path)
+            && path_entry_exists(&target_path)
+            && !path_matches_any_source(&source_paths, &target_path)
+            && current_path.exists()
         {
-            if !current_path.exists() {
-                claimed_targets.insert(target_path.clone(), row.path.clone());
-                renames.push((current_path, target_path.clone()));
-                renamed_pairs.push((row.path.clone(), target_path.to_string_lossy().into_owned()));
-                continue;
-            }
-            results.push(RenameResultRow {
-                path: row.path.clone(),
-                new_path: Some(target_path.to_string_lossy().into_owned()),
-                source_revision: None,
-                ok: false,
-                error: Some(format!(
-                    "target already exists: {}",
-                    target_path.to_string_lossy()
-                )),
-                cause: None,
-            });
+            results.push(occupied_target(
+                row.path.clone(),
+                target_path.to_string_lossy().into_owned(),
+            ));
             continue;
         }
         claimed_targets.insert(target_path.clone(), row.path.clone());
-        renames.push((current_path, target_path.clone()));
-        renamed_pairs.push((row.path.clone(), target_path.to_string_lossy().into_owned()));
+        renames.push((current_path, target_path));
     }
+
+    // Unchanged and refused rows keep their names. Follow claims backwards
+    // from each such row, leaving swaps and other cycles intact.
+    let mut index = 0;
+    while index < results.len() {
+        let target = &results[index].path;
+        if let Some(path) = claimed_targets.remove(Path::new(target)) {
+            results.push(occupied_target(path, target.clone()));
+        }
+        index += 1;
+    }
+    renames.retain(|(_, target)| claimed_targets.contains_key(target));
+    let renamed_pairs = renames
+        .iter()
+        .map(|(from, to)| {
+            (
+                from.to_string_lossy().into_owned(),
+                to.to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
     RenamePlan {
         results,
         renames,
