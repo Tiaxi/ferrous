@@ -846,7 +846,7 @@ Item {
     Components.PlainToolTip {
         id: meterTip
         objectName: "levelMeterToolTip"
-        readonly property Item lane: meterLanes.hoveredLane >= 0
+        readonly property Item lane: meterLanes.hoveredLane >= 0 && meterLanes.hoveredLane < meterLanes.count
             ? meterLanes.itemAt(meterLanes.hoveredLane) : null
         parent: levelMeter
         x: -implicitWidth - Kirigami.Units.smallSpacing

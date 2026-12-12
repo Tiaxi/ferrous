@@ -4859,6 +4859,13 @@ void AccessibilityTest::checkLevelMeterReservesItsColumnAndReadsOut(QQuickWindow
     std::tie(lamp, gap) = lampRow();
     QVERIFY(!near(lamp, trough));
     QVERIFY(!near(gap, trough));
+    // The pointer stays on lane zero as a downmix replaces the delegates.
+    QTest::mouseMove(window, centerOf(lanes[0]));
+    QTRY_VERIFY(tip->property("opened").toBool());
+    QVERIFY(layer->setProperty("laneCount", 1));
+    QVERIFY(layer->setProperty("laneLabels", QVariantList{QStringLiteral("Mix")}));
+    QTRY_VERIFY(tip->property("opened").toBool()
+                && tip->property("text").toString().startsWith(QStringLiteral("Mix: ")));
     // Off again: the plot takes the column back.
     QVERIFY(bridge->setProperty("showLevelMeter", false));
     QTRY_COMPARE(surface->property("plotWidth").toReal(), layer->width());
