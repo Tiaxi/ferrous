@@ -37,7 +37,8 @@ files that Symphonia cannot open or from which it decodes no audio.
 - **Matroska.** Map each buffer timestamp to stream time through its GStreamer
   segment. Between discontinuities, count decoded samples when timestamps
   differ from the expected position by up to two milliseconds. This keeps
-  sub-millisecond packets intact.
+  sub-millisecond packets intact. If a seek lands on a cue past the target,
+  decode the unindexed prefix from the beginning and trim to the target.
 - **Gaps.** The spectrogram and overview fill gaps with silence in bounded
   batches. Waveform detail preserves the difference between missing samples
   and recorded silence.
