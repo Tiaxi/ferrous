@@ -457,6 +457,7 @@ install(FILES io.github.tiaxi.ferrous.metainfo.xml DESTINATION share/metainfo CO
 if(BUILD_TESTING)
     find_package(Qt6 ${FERROUS_QT_MINIMUM_VERSION} REQUIRED COMPONENTS Test QuickTest)
     find_program(FERROUS_BASH bash REQUIRED)
+    find_program(FERROUS_PYTHON python3 REQUIRED)
 
     # Each test program runs with a temporary directory and XDG config, data
     # and cache directories of its own, so that tests can run in parallel
@@ -575,6 +576,9 @@ if(BUILD_TESTING)
     add_test(NAME ferrous_release_version_consistent
         COMMAND "${FERROUS_BASH}" "${FERROUS_ROOT_DIR}/scripts/check-release-version.sh"
             "v${FERROUS_APP_VERSION}"
+    )
+    add_test(NAME ferrous_script_release-notes
+        COMMAND "${FERROUS_PYTHON}" "${FERROUS_ROOT_DIR}/scripts/tests/release-notes-test.py"
     )
     # Configuring and the scripts read the same [package] version.
     add_test(NAME ferrous_cargo_package_version

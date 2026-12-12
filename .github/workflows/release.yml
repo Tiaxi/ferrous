@@ -198,7 +198,7 @@ jobs:
 
   create-release:
     name: Create GitHub Release
-    needs: [ci, build-rpm, install-rpm, flatpak]
+    needs: [version, ci, build-rpm, install-rpm, flatpak]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -228,10 +228,17 @@ jobs:
       - name: Collect assets and write SHA256SUMS
         run: ./scripts/collect-release-assets.sh packages release-assets
 
+      - name: Prepare downloads and release highlights
+        run: |
+          python3 scripts/release-notes.py "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            "$GITHUB_REF_NAME" release-assets > "$RUNNER_TEMP/ferrous-release.md"
+
       - name: Create release
         uses: softprops/action-gh-release@v3
         with:
-          generate_release_notes: true
+          name: Ferrous ${{ needs.version.outputs.version }}
+          body_path: ${{ runner.temp }}/ferrous-release.md
+          generate_release_notes: false
           fail_on_unmatched_files: true
           files: |
             release-assets/*.rpm

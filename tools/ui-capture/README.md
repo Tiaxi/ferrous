@@ -1,20 +1,99 @@
 # UI capture harness
 
-Takes faithful screenshots and frame-by-frame recordings of the Ferrous UI, measures them, and packs them into
-review-sized images with text reports. It drives a Release build of a source tree through the state table in
-`states.py` (about 550 grabs and recordings, plus setup steps), one fresh, isolated app per session and theme, in
-both Breeze themes, at several window sizes, fonts and scales.
+Capture Ferrous in a private, headless KWin session with generated music
+and silent playback. The harness pairs screenshots and recorded transitions
+with measurements of layout, contrast and motion.
 
-Everything runs headless and private: a nested `kwin_wayland --virtual` (so Qt Quick renders with OpenGL, as on a
-desktop), a private D-Bus session, throwaway `HOME` and XDG folders, `fakeaudiosink`, a generated fixture
-library, and a proxy at 127.0.0.1:9 that refuses every request the app makes. Nothing opens on the screen,
-nothing plays aloud, nothing reaches the network, and nothing reaches a Ferrous you are running.
+[Setup](#setup) · [Choose a scope](#choose-a-scope) · [Reports](#reports) ·
+[Motion metrics](#motion-metrics) · [Release media](#release-media) ·
+[Privacy](#privacy) · [Troubleshooting](#known-traps)
 
-This is an optional developer tool. It is not part of the build, the tests or CI.
+## Running
+
+After [setup](#setup), run this from the repository root. Choose a fresh
+**round** name (`r1` here) to keep earlier results. The **scope**
+(`dialogs`) picks the screens to review.
+
+```bash
+tools/ui-capture/shoot_round.sh r1 --focus-only dialogs
+```
+
+**Open `FOCUS.md` at the path printed after `focus pack published`.**
+By default it’s in `~/.cache/ferrous-ui-capture/rounds/r1/focus/dialogs/`.
+The first run can take several minutes to build Ferrous and generate music.
+
+Here’s how to check a [destructive confirmation](../../docs/UI_DESIGN.md#make-the-safe-action-easy).
+
+1. Find **Confirmations** in `FOCUS.md` and open the numbered PNG it lists.
+2. Look at **Delete Diagnostics Log**. Which button would Enter activate?
+3. Find the same image ID in `FOCUS-FACTS.md`. Check that **Cancel** has
+   keyboard focus and is the default button.
+
+### Choose a scope
+
+| To review | Pass after `--focus-only` |
+| --- | --- |
+| Now Playing and the main visualization pane | `nowplaying-plot` |
+| Zoom, pan, autoscroll, follow and seek | `viz-interaction` |
+| Transport, queue and status bar | `chrome` |
+| Library, search and menus | `library-search` |
+| Dialogs | `dialogs` |
+| Album art and visualization viewers | `viewers` |
+| Consistency, accessibility and motion across the app | `whole-app` |
+
+`--census` runs these seven scopes together. Combine individual scopes with
+commas, as in `--focus-only viewers,dialogs`. Shared states run once.
+
+The following scopes are available separately.
+
+| Scope | What to look for |
+| --- | --- |
+| `search-palettes` | Compare Find in Library and Find in Queue. |
+| `properties` | Check tracks, albums, artists and library folders. |
+| `configure-playback` | Compare ReplayGain settings with the status bar readout. |
+| `queue-marks` | Check Play Next, selection, undo, Lock Panes and plot interactions. |
+| `metadata` | Follow one recording through the library, search, queue and Now Playing at 10 pt and 24 pt in Breeze Dark. |
+| `app-icon` | Compare icon sizes and device pixel ratios. |
+| `showcase` | Review the [README and AppStream screenshots](../../docs/assets/screenshots). Take full-size originals from `<round>-focus/shots/` after a focus-only run. |
+
+`new-surfaces` groups the first four scopes in this table. For `metadata`,
+compare queue rows 2 and 3. They have the same title but different recordings.
+Request this scope explicitly, even on a full run.
+
+### Choose how much to capture
+
+| Arguments to `shoot_round.sh` | Result |
+| --- | --- |
+| `r1 --focus-only dialogs` | Capture the states needed for the dialogs pack. |
+| `r2 --census` | Build all seven review packs. Equivalent to `r2 --focus-only census`. |
+| `r3` | Run all standard sessions, checks and reports. Start at `r3/INDEX.md`. |
+| `r4 --focus census` | Run the full capture and build the seven packs from the same run. |
+
+Add `--compare-chrome r1` to compare with an earlier round by name or path.
+Changes over 3 logical pixels in the heights of the menu, transport, status
+bar or panes are flagged in `chrome.txt` and the facts reports.
+
+### Repeat part of a round
+
+For a quick check, refresh part of an existing round.
+
+```bash
+tools/ui-capture/shoot_round.sh r3 --sessions transport --themes dark
+```
+
+`--sessions` selects whole sequences in [states.py](states.py). Use
+`--only transport` to pick an area across sessions. This skips other areas
+except for setup and the idle shots used to measure window heights. If a
+screen depends on earlier actions, rerun its whole session.
+
+Partial runs keep unrelated shots and rebuild the sheets and `INDEX.md`.
+Reports can mix revisions. Use a fresh round for a clean comparison.
 
 ## Setup
 
-On Fedora, besides the [build dependencies](../../docs/INSTALL.md#build-dependencies):
+Install the [Fedora build dependencies](../../docs/INSTALL.md#fedora-packages)
+and these additional packages. If you already use RPM Fusion’s `ffmpeg`,
+omit `ffmpeg-free`.
 
 ```bash
 sudo dnf install python3-pillow python3-numpy python3-mutagen python3-dbus \
@@ -23,367 +102,284 @@ sudo dnf install python3-pillow python3-numpy python3-mutagen python3-dbus \
   gstreamer1 gstreamer1-plugins-bad-free
 ```
 
-With RPM Fusion's `ffmpeg` installed, leave out `ffmpeg-free`; either has the encoders.
+- Fixture generation needs `magick` and FFmpeg with FLAC, `libmp3lame` and
+  `libopus`. Report images use the regular and bold Noto Sans font files.
+- The script and [driver](driver.py) both check that `gst-launch-1.0` can
+  run `fakeaudiosink`. If either check fails, the capture stops before
+  Ferrous can fall back to a real audio device.
+- [Neutral paths](neutral_ns.sh) require unprivileged user and mount
+  namespaces. Keep the work folder outside `/mnt`.
 
-- Python 3 with Pillow, numpy, mutagen (tags for the large library) and dbus-python (KWin's screenshot and window
-  interfaces).
-- ImageMagick (`magick`) and ffmpeg with the FLAC, MP3 (`libmp3lame`) and Opus encoders, for the fixtures.
-- `kwin_wayland`, `dbus-run-session`, `busctl`; the KDE platform theme (`plasma-integration`), the Breeze colour
-  schemes and icons, and Noto Sans, so the app looks as it does on Plasma.
-- GStreamer's `fakeaudiosink` (`gstreamer1-plugins-bad-free`) and `gst-launch-1.0` (`gstreamer1`). Every app
-  plays to `fakeaudiosink`; the app falls back to a real audio device when it cannot create its sink, so
-  `shoot_round.sh` and `driver.py` refuse to start any app unless `gst-launch-1.0` can create and run it.
-- `unshare` (user and mount namespaces, for the neutral paths below), `flock`, `rsync`, `bc`, `nm`.
-- `g++`, `pkg-config` and the Qt 6 development files for the two probes, and the KF6 IconThemes library, which
-  `iconprobe` links.
-
-The probes are built by `build_probes.sh`, which `shoot_round.sh` runs before each capture. They use public Qt API
-only and are rebuilt when their source, their flags, the compiler or the system Qt change (by content: another
-checkout of the same source needs no rebuild):
-
-- `shotprobe.cpp`: loaded into the app with `LD_PRELOAD`; reads commands from a FIFO (evaluate QML, find, click,
-  key, hover, grab, record frames, walk the item tree) and writes replies to a file;
-- `iconprobe.cpp`: asks Qt's and KDE's icon lookup which `hicolor` folder they take for each size and device
-  pixel ratio.
-
-## Paths and options
-
-| Setting | Default | What it is |
-| --- | --- | --- |
-| `<source-dir>` (2nd argument) | the checkout that holds this folder | the tree under test |
-| `--out DIR` or `SHOT_OUT_ROOT` | `$SHOT_WORK/rounds` | where `<round>/` and `<round>-focus/` go |
-| `SHOT_WORK` | `$XDG_CACHE_HOME/ferrous-ui-capture` | source mirror (`src/`), build (`build/`), probes (`probe/`), fixtures (`fixtures/`), app folders and the template library DB (`run/`), `tmp-<round>/` |
-| `SHOT_BUILD_WRAPPER` | none | a command the compiles run under, e.g. one that holds a build slot or lowers priority |
-| `SHOT_BUILD_TAG` | none | a separate mirror and build (`src$TAG`, `build$TAG`), so a test of the harness never shares a binary with a real round; runs of every tag still take turns (see the run lock below) |
-| `SHOT_NEUTRAL=0` | `1` | run the app at the real paths instead of `/mnt/ferrous` |
-
-The icon comparison sheets read candidate icon trees from outside the source, and only when set:
-`SHOT_ICON_B` with `SHOT_ICON_AB=1`, `SHOT_ICON_VARIANTS_DIR` with `SHOT_ICON_VARIANT_NAMES` (and
-`SHOT_ICON_VARIANTS=1` to require them), `SHOT_ICON_BEFORE`. `SHOT_DIALOG_HOVER=1` adds the dialogs' hovered
-footer and sidebar states. `SHOT_FOCUS_WHOLE=1` makes a focus capture shoot whole sessions (see Running). See
-the comments in `states.py`.
-
-## Running
-
-A full capture: every state, both themes, all reports. About 4.5 minutes once built (a 16-thread machine, 8
-workers: about 210 s shooting, 60 s reports and packing). The first run also
-builds the app into the work folder (about 90 seconds with a warm compiler cache) and generates the fixtures
-(about 8 minutes, mostly the large library); later runs reuse both, and the build is then a no-op of under a second.
-
-```bash
-tools/ui-capture/shoot_round.sh r1                      # this checkout
-tools/ui-capture/shoot_round.sh r2 ~/src/ferrous-branch --out /tmp/ui-rounds
-```
-
-A focus capture shoots what the packs of the named scopes of `focus.py` read, each state once (the union of theirs),
-and packs only their images, into `<round>-focus/`; when the whole run passes (no failed check or state), it
-publishes each to `<round>/focus/<scope>/`. So does a full capture given `--focus`. A scope's folder is the whole of one reviewer task: `FOCUS.md`, `FOCUS-FACTS.md` and the
-images. The round's packs of other scopes stay.
-
-```bash
-tools/ui-capture/shoot_round.sh r1 --census                      # the seven census packs, one run: 4 min
-tools/ui-capture/shoot_round.sh r1 --focus-only dialogs          # one pack: 15 s (app-icon) to 2 min (whole-app)
-tools/ui-capture/shoot_round.sh r1 --focus-only viewers,dialogs  # several, one run
-tools/ui-capture/shoot_round.sh r1 --focus-only new-surfaces     # the four packs of the screens added since 0.4.0: 45 s
-tools/ui-capture/shoot_round.sh r1 --focus census                # the full capture and the census packs: 4.5 min
-```
-
-`census` stands for the seven census scopes in either list, and `--census` is `--focus-only census`. The census
-grades the whole app surface by surface:
-
-| Scope | Areas |
-| --- | --- |
-| `nowplaying-plot` | now playing; the visualization pane |
-| `viz-interaction` | visualization interaction: zoom, the seek bar's view band, pan, autoscroll, follow, seek |
-| `chrome` | transport; queue; status bar |
-| `library-search` | library; search; menus |
-| `dialogs` | dialogs |
-| `viewers` | album art and visualization viewers |
-| `whole-app` | the app as one system: spacing, type, colour, states, motion, consistency, identity, KDE fit, accessibility |
-
-`new-surfaces` stands for the four scopes of the screens added since 0.4.0 (`focus.NEW_SURFACES`), each its own
-reviewer task:
-
-| Scope | Screens |
-| --- | --- |
-| `search-palettes` | Find in Queue; global search and Find in Queue in their shared frame |
-| `properties` | Properties of a track, an album, an artist and a library folder |
-| `configure-playback` | Configure › Playback (ReplayGain) and the status bar's ReplayGain readout |
-| `queue-marks` | the queue's play-next marks, its menus, selection and undo; View › Lock Panes; the crosshair in a pan; silence in the spectrogram |
-
-`app-icon`, `showcase` and `metadata` are scopes outside the census. `showcase` shoots the README's and AppStream's
-screenshots (`docs/assets/screenshots`): whole windows in both themes, from the showcase library (below). Its pack
-is fitted for a look; the images published are the full-size shots in `<round>-focus/shots/`, saved again losslessly
-with Pillow (`optimize=True`; an opaque shot as RGB).
-
-To follow one recording through the library, Find in Queue, the queue and Now Playing, run
-
-```bash
-tools/ui-capture/shoot_round.sh r1 --focus-only metadata
-```
-
-Open `r1/focus/metadata/FOCUS.md` under the output folder. Compare queue rows 2 and 3 of *The Lantern Atlas*
-at the default font (10 pt) and 24 pt in Breeze Dark. Both are the same ensemble’s Nocturne. The harness selects
-the *Live · Glass Hall* recording in the library, then selects row 3 in Find in Queue and presses Enter.
-Look for the movement at the end of each title, the album name, the other performers and the last row’s
-missing tags. Each session generates six fictional FLAC recordings and two covers in its own folder.
-The metadata sessions run only on request and stay out of the census and ordinary full captures.
-
-Of each session and theme, a focus capture runs the lines up to the last one that makes something any of the packs
-reads (`focus_select.py`), and none of a session they read nothing of. A state's lines before it always run, so it
-looks as it does in a full capture. `whole-app` reads every shot of its run (the worst value in the round of each
-layout finding), so a census, or any list with that scope, is cut only after a session's last shot.
-
-Whatever the scopes, a focus capture also shoots the first line of the `main`, `narrow`, `bigfont` and
-`narrow-bigfont` sessions in the dark theme, for the chrome's heights (below): a session that none of its scopes
-lists runs that line alone.
-
-What a line makes is read from the state table and from the few helpers in `states.py` that write facts, shots,
-floors, accessibility events and contrast measures (`_fact`, `_save_shot`, ...): write through those, with the key's
-start as a literal where it can be. A key known only at run time counts as needed by every scope; a write the
-selection cannot read makes focus captures shoot whole sessions, and say so in the log (`whole sessions are shot`).
-`SHOT_FOCUS_WHOLE=1` forces whole sessions, to check a cut.
-
-When a round needs both the census packs and the full capture's checks, `--focus census` is the cheaper way
-(about 270 s, against 240 + 265 s for the two runs): the full capture shoots every census state anyway. But it
-publishes the packs only when the full capture's own checks pass too; while one of those fails, use `--census`.
-
-While fixing one area: `--only AREA[,AREA]`, `--sessions S1,S2` or `--themes dark` re-shoot just those states
-into an existing round (wiping nothing) and rebuild its sheets and `INDEX.md`. `--only` also shoots the chrome's
-rest shots, and the heights of a session or theme the run did not shoot are said to be from an earlier run.
-`--workers N` sets the parallel
-sessions (at most 8; default: half the CPU threads, from 4 to 8). They mostly wait, but as they start and analyse
-their first tracks 8 fill every CPU for a second or two; 12 already cost the recordings' timing fidelity.
-
-`--compare-chrome ROUND` (a round's name under the output folder, or its folder) compares the chrome's heights
-with that earlier round's and flags each that changed by more than 3 px (`chrome.TOLERANCE`).
-
-`--pack-jobs N` sets the worker processes of `pack.py` (default: half the CPU threads, from 2 to 8). Memory grows
-with them: each holds one recording's frames, as tiles, up to 256 MB of them (`framestore.py`). Beside a build, use
-`--pack-jobs 3`.
-
-Where the time went is in `<round>/timings/`: `phases.tsv` (the run's phases and reports), `pack.tsv` (pack.py's
-steps) and one file per session and theme (startup, each line, and each step verb's and macro's total).
-
-The exit status is not 0 when a state failed (`failures.txt`, 4), a check in the pack failed (a dialog shot not
-of its dialog, a missing core image, an image over its size, a home-folder path left in a shot, an image the
-privacy check cannot verify: 3), or `CONTRAST.md` is incomplete (5).
-
-### What a run does
-
-1. Mirrors the source with `rsync` (no `.git` or build folders) into `$SHOT_WORK/src` and builds the `ferrous`
-   target there (Release, `BUILD_TESTING=OFF`). The build always runs; it is a no-op when nothing changed. The
-   mirror compares files by content and writes each changed file with the time of the sync, so a capture builds
-   the tree it was given even after a capture of another branch: the build recompiles what changed and re-runs
-   CMake when `ui/CMakeLists.txt` changed, whatever the times in the source tree.
-2. Builds the probes, generates any missing fixtures, and rescans the fixture library into a template database
-   with the new binary when the Rust sources or the fixtures changed.
-3. Runs `states.py` with `runner.py` in isolated workers, each at `nice 10` and with its own GStreamer registry and
-   shader cache, kept from round to round (`run/gst-registry-w*`, `run/mesa-cache-w*`). They share one queue, the
-   longest sessions first (by the work folder's history of their times, `run/session-times.json`); a session that a
-   worker did not finish fails the run. The recordings of First Play from idle (`states.QUIET_STRIPS`) are the
-   app's response time, and the round's start-up load stretched them (all workers launching their apps at once).
-   So each one records while no other session starts: every session's start-up, from launching its app to its
-   first frames, holds a lock in the shared queue's folder, and a quiet recording waits until no start-up holds it
-   and keeps new ones from starting until it is done (`runner.QuietGate`; the wait is `quiet_wait` in the session's
-   `timings/` file). The rest of the round runs on beside it.
-4. Writes `MOTION.md`, `CONTRAST.md` and `LAYOUT.md`, measures the chrome's heights (`chrome.py`), then `pack.py`
-   builds the sheets, strips and `INDEX.md`.
-
-## Fixtures
-
-Generated, never copied: `make_fixtures.py` (the main library: invented artists, albums and titles, synthesized
-tones and noise in FLAC, MP3 and Opus, mono to 7.1, up to 192 kHz, plain covers), `make_extra_fixtures.py` (a short
-track, a truncated FLAC, an untagged file), `make_cover_art.py` (generated landscape covers), `make_library2.py`
-(a second root), `make_broadband_fixtures.py` (bright, level-moving signals for the plot and meter),
-`make_standin_fixtures.py` (tracks without any art), `make_replaygain_fixtures.py` (an invented album with ReplayGain
-tags, outside the library: track and album gains, a track gain alone, none, a gain the peak limits, and a track at a
-long nested path for Properties), `make_large_library.py` (320 invented artists for the
-density shots) and `make_showcase_fixtures.py` (the showcase library: hard links to the main library and one
-album of synthesized music with rich spectral content, chords, bass, drums and sweeps, and ReplayGain tags, for the showcase shots). `shoot_round.sh` runs each when its output is missing; delete `$SHOT_WORK/fixtures` to regenerate.
+The harness is optional and runs separately from the app build and CI.
 
 ## Output
 
-`<round>/`: `shots/` (every grab at full size, with its `layout/` walk and `index/` entries), `sheets/` (contact
-sheets: tiles cropped to their subject, one theme per sheet, sized so each tile stays at least 700 px wide after a
-1568 px downscale), `strips/` (one merged image per recorded transition, its frame pages in `strips/frames/`),
-`strips-raw/` (every recorded frame and its traces), `timings/`, `run.log`, `worker*.log`, `failures.txt`, and the
-reports below. `INDEX.md` lists every image with an ID: the core set first (S01… sheets, M01… transitions, D1…
-documents), then everything else as reference.
+A `--focus-only` run writes to **two places** under the [output root](#paths-and-options).
+Review `r1/focus/dialogs/` and troubleshoot in `r1-focus/`.
+
+| Where | What’s there |
+| --- | --- |
+| `<round>/focus/<scope>/` | Last successful pack for that scope, including the two reports, numbered images and source metadata. |
+| `<round>-focus/` | Working files from the latest `--focus-only` or `--census` run. Paths in its facts report start here. |
+| `<round>/` | Full or partial run, including `INDEX.md`, reports and working files. Packs built with `--focus` use these files. |
+
+**Check the exit status before reviewing.** Failed checks leave earlier
+packs in place. A successful run replaces only the scopes it built.
+The next focus-only run reuses the working folder even for different
+scopes. A full rerun replaces previous captures but keeps `BUGS.md`.
 
 ### Reports
 
-- **`LAYOUT.md`, `layout.json`**: with every grab, the probe walks the item tree of every shown window (main
-  window, popups, viewers, dialog windows) and records text clipped by its window, an ancestor or its popup; text
-  wider than its box and not elided; items out of bounds; overlapping siblings in layouts; elided text; and each
-  visible text's colour, font and whether a modal dim covers it. `layout.py` drops allow-listed findings
-  (`states.ELIDE_OK`, `LAYOUT_IGNORE`, `CONTRAST_SKIP`), samples each text's rendered background from the shot for
-  WCAG contrast (4.5:1, 3:1 for large text), and groups one line per component and issue with its states, worst
-  value and shots. Findings in QML that is not the app's own (Breeze, Qt Quick Controls, Kirigami) go to a
-  reference section.
-- **The chrome's heights** (`chrome.py`, `chrome.txt`): the probe's layout walk records the main window's chrome
-  items (menu bar, transport band, the seam under it, the panes' split view, status bar: rect and whether shown).
-  From the walk of `main/library-idle`, the first line of the default (1600×1000, 10 pt), narrow (1000×720), 24 pt
-  and least window (1000×720 at 24 pt) sessions, `chrome.py` records each one's height in logical px and the
-  height left for the panes, the menu bar as 0 (hidden) while it is not shown (Plasma's Global Menu has the menus):
-  a `chrome-<session>` fact per theme in `facts.jsonl`, a line in `CORE-FACTS.md` and in every `FOCUS-FACTS.md`, and
-  the run's summary (`chrome.txt`). With `--compare-chrome`, the changes since that round are in all three.
-- **`CONTRAST.md`**: the `contrast` session's `measure` steps record each item's rect, declared colour and palette
-  role; `contrast.py` samples the grab (background: the most frequent colour; foreground: the pixel of highest
-  contrast, a glyph stem's core; focus rings: the band along the rect's edge) and reports WCAG ratios per theme
-  beside the declared colour's ratio, with the shot and pixel box of every sample.
-- **`MOTION.md`**: every QML animation, Behavior, Transition, Timer and tooltip delay in the source, and the C++
-  lines that time visual change, with `file:line` (`motion_inventory.py`).
-- **`MOTION-METRICS.md`** and the **strips**: a recorded transition is every frame the window rendered while the
-  action ran, with the probe's trace of item opacities, rects and running animations. Each gets one merged image
-  (1200 px wide, under the 1568 px downscale) with a caption that keeps apart the latency (input to first change),
-  each transition (a run of changes; runs more than 100 ms apart are separate) and the recording; up to 12 key
-  frames with real timestamps; a graph of the animated items' opacity, ink per scope (text and other) and the
-  runtime animation timeline; and measured flags: blink (a dip and return within 250 ms: of the ink per scope to
-  half or less; of a changed item's opacity, such as a popup's or a list's, to half or less or by over a quarter for
-  over 30 ms, where the frames show it in that item's own rect, so a wide change box cannot average it away); for
-  a pan, whether all lanes' crosshair x agree in every frame (each lane's dashed line found in the pixels); a whole
-  window under the darker end of a transition (its mean luminance, of the sRGB values as the compositor blends them
-  and over the eye's 45 ms, under 97 % of that end); for a cross-fade (`cross_fade` in `states.MOTION_FOCUS`: the
-  windowed viewers' opening and closing) how far any frame falls under the one-layer mix of its two ends, fitted at
-  one opacity, over 3 % failing (a popup whose floor and content fade apart); for a plot recording (`seam` in
-  `states.MOTION_FOCUS`), a seam: a straight edge across most of a lane's height or width, where two parts of the
-  plot show different exposures or resolutions side by side, that shows after the action and is gone by the end
-  (its place, length, frames and time; the plot's own edges are none of them: those of the frames before and after,
-  followed as the content moves, an edge both of whose sides are one blend of those two frames, an edge beside the
-  plot's blank floor as it fills in, and thin lines such as the playhead and the crosshair); text overlap
-  (two texts in one place, one mid-fade), movement after the stated end, and frames that are neither the start nor
-  the end nor a blend of them. Key frames are far slower than real time, so each image also has **real-speed rows**,
-  labelled as a simulation: each cell is the time-weighted mean of the frames on screen in the 45 ms before it (the
-  eye's integration time), 5 moments around the main transition, then 8 cells one 60 Hz frame apart. Some
-  recordings also get a whole-region perceived sheet and a smooth-pursuit simulation of a sliding label. The dark |
-  light pairs of First Play from idle state each theme's time from the action to the first changed frame of the
-  whole window, from the recording's own frames and timestamps, under the title and in the caption; a time over
-  60 ms is marked as a capture-load outlier (measured alone, the app shows its first new frame after about 30 ms).
-- **`CORE-FACTS.md`**: the core images' measured facts as text (tile states, key colours, layout and contrast rows,
-  motion metrics, geometry samples).
-- **`FOCUS.md`, `FOCUS-FACTS.md`** (in `<round>/focus/<scope>/`): that pack's images (`F01_…png`) with what each shows
-  and what to look at; then, for exactly these images, the same facts as `CORE-FACTS.md` plus the scope's sampled
-  facts (`facts.jsonl`: fills, edges, plate and glyph sizes, focus owners), floor regions and accessibility lines.
-- **`BUGS.md`**: a stub for non-visual bugs noticed while driving the app.
+For a full round, start with the core images in `INDEX.md`. Follow an
+image ID to `CORE-FACTS.md` for measurements. Then open the report that
+answers your question.
+
+| Question | Open | What to check |
+| --- | --- | --- |
+| Is a label clipped or a control out of reach? | `LAYOUT.md`, `layout.json` | Worst case by component, affected states and screenshots. Framework findings appear separately. |
+| Is the text or focus ring legible? | `CONTRAST.md` | Rendered pixels alongside declared colours, by theme. Open the cited screenshot at the recorded coordinates. |
+| How much space is left for the panes? | `chrome.txt` | Heights in logical pixels at 10 and 24 pt, each at 1600 × 1000 and 1000 × 720. A hidden menu bar counts as zero. |
+| Which code controls the timing? | `MOTION.md` | Source locations for animations, transitions, timers, tooltips and C++ timing. |
+| What did the window actually draw? | `MOTION-METRICS.md` and `strips/` | Match each transition to its frames using the [metrics below](#motion-metrics). |
+| Why was the capture slow? | `timings/` | `phases.tsv` for the run, `pack.tsv` for packing and a JSON file for each session and theme. |
+
+[Layout checks](layout.py) use each window’s item tree and sample the
+background under text. They flag contrast below 4.5:1 for ordinary text
+or 3:1 for large text. [Contrast checks](contrast.py) measure specific
+controls, including focus rings, from the screenshots. A focused run
+without those samples omits `CONTRAST.md`. Check `FOCUS-FACTS.md` instead.
+
+For more detail, `shots/` contains full-size grabs, `sheets/` groups
+screens by subject and `strips/frames/` shows individual frame pages.
+The raw recordings and item traces live in `strips-raw/`.
+
+### Motion metrics
+
+Open a merged image in `strips/`. It shows timestamped frames, opacity
+and the animation timeline. Time zero is the input. A five-second wait
+before controls fade out belongs to the recording. Only the fade counts
+toward the transition duration.
+
+| Reading | How to interpret it |
+| --- | --- |
+| Latency | Input to first visible change. Subtract the matching baseline, when available, to estimate the app’s response time. |
+| Transitions | First to last change in each burst. A gap over 100 ms separates bursts. A hold between them counts only toward the recording. |
+| Recording | The whole interval, including time before the action and after the UI settles. |
+| Blink | A dip and recovery within 250 ms. Look for text or other content falling to half strength. Per-item checks also catch opacity drops over 25% lasting more than 30 ms. |
+| Window dip | The window briefly falls below 97% of the darker endpoint’s mean brightness. Inspect the fade. |
+| One-layer mix | A cross-fade falls more than 3% below the expected blend. Check whether the background and content fade separately. |
+| Text overlap | Two labels share space above 30% opacity while one fades. Check the titles at the indicated time. |
+| After stated end | Movement after the animation should have finished. The report separates app content from tooltips and popups. |
+| Neither | A frame doesn’t match either endpoint or a blend of the two. Look for an unexpected placeholder or the wrong image. |
+| Seam | A temporary edge spans most of a lane. Inspect whether adjacent parts of a plot briefly use different resolution or brightness. |
+| Crosshair | On a pan, compare the horizontal position of the dashed line in every lane. |
+
+The **real-speed rows** simulate motion by averaging the preceding 45 ms
+of frames, weighted by time on screen. Use the original frames to locate
+a defect. Recordings omit KWin’s own window animations and the pointer.
+
+If the first frame change in **First Play** takes over 60 ms, repeat
+on an idle machine. Other work can delay the capture. The timing file’s
+`quiet_wait` measures time spent waiting for other sessions to start
+before the recording begins.
 
 ### Pack limits
 
-The pack is made for reviewers whose image input downscales anything over about 1568 px on the long side or
-1.15 MP. Every image fits 1.15 MP: a 1:1 image as drawn, or the pack fails; the others are fitted to 1.0 MP.
+A focus pack can contain **14 images** at most, including extra sheets
+for `Neither` frames. Leave room for those when adding a recording.
+[The packer](pack.py) fits most review images to 1.0 megapixel. A 1:1
+crop must fit at its original resolution. The hard limit is 1.15 megapixels
+per focus or core image. These limits let reviewers read small text
+without a second resize.
 
-A focus pack holds at most 14 images, counting the contact sheets of "neither" frames that follow a recording which
-has them. Over 14, or with an image over 1.15 MP, `pack.py` fails (exit 3) and no pack of the run is published,
-so a pack cannot grow round by round: an image added to a full scope replaces another. Keep a scope that shows
-recordings under 14, so a "neither" sheet has room.
+## Release media
 
-The core set in `INDEX.md` is about 20 images under the same per-image limits. The full capture is for the
-automatic checks and whoever leads a review; a reviewer gets one focus pack.
+Run this from the checkout you want to show. It builds Ferrous, plays the
+synthetic showcase album in a private session and writes to `dist/media/`.
+Nothing is uploaded.
+
+```bash
+tools/ui-capture/shoot_round.sh --release-media
+```
+
+For the social card alone, use
+`tools/ui-capture/shoot_round.sh --release-media --preview-only`.
+Both commands accept `--out DIR`. Choose a directory outside `/mnt`.
+A failed capture or verification leaves previous exports in place.
+
+| File | Use |
+| --- | --- |
+| `ferrous-social.png` | GitHub social preview, 1280 × 640 and under 1 MB |
+| `ferrous-social.svg` | Editable card with the icon and screenshot embedded |
+| `ferrous-demo-share.mp4` | Smaller video for announcements |
+| `ferrous-demo.mp4` | Higher-quality copy of the same take, about 25 seconds at 1440 × 810 and 60 fps |
+
+Both modes need [setup](#setup), Inkscape and Inter (`rsms-inter-fonts`).
+The videos also need `ffprobe` and FFmpeg with `libx264` and `aac`. Allow
+about 7 GiB of free RAM and 2 GiB of temporary disk space for recording,
+in addition to the cached build and fixtures.
+
+**Why check motion in a 60 fps file?** At 44.1 kHz and default zoom, the
+spectrogram moves only about 43 pixels per second. The [recorder](release_media.py)
+changes zoom to target 60 and checks four steady passages in each encoded
+video. It rejects a passage with fewer than 57 moving frames per second.
+If that happens, try an idle machine and check whether the controls or
+visualization changed.
+
+Watch the demo with sound and check the card at thumbnail size before
+sharing. Keep exports out of Git. Edit [release_art.py](release_art.py)
+to change the card, key hints or closing title.
 
 ## Privacy
 
-Only generated fixtures are shown. The app runs in a private user and mount namespace (`neutral_ns.sh`) where the
-work folder is bind-mounted at `/mnt/ferrous`, so the folder rows, the art viewer's Folder row and the diagnostics
-log name no home folder. As a second guard, the probe records every text that names the real home folder with its
-rect, and `pack.py` paints those out of every shot and frame and fails if any remain.
+**Review files before sharing.** For a focused review, select the numbered
+images, `FOCUS.md` and `FOCUS-FACTS.md`. Check the source revision, branch
+and commit subject in the report. Leave out `source.json`, which contains
+the absolute checkout path. Logs, layout dumps and raw traces are for
+local debugging.
 
-The check fails closed: an image without the evidence it reads is unverified, and an unverified image fails the
-pack like a path left in a shot (exit 3; a focus-only run then publishes nothing). The evidence is:
+Each app gets a private D-Bus session, a virtual KWin display, disposable
+home and XDG directories, generated media and a silent audio sink.
+[The driver](driver.py) sends the app’s network requests through a local
+proxy that refuses them. Your running Ferrous instance stays separate.
 
-- for a shot, its layout walk, so `SHOT_LAYOUT=0` fails the check;
-- for a composite (an image a macro cuts from grabs that have no entry of their own, such as the 1:1 sheets), the
-  layout walk of every grab it was cut from, none of which may name the home folder, since a composite cannot be
-  painted. Every image a macro saves lists all the grabs and shots that macro has used so far, so each image cut
-  from one grab lists it;
-- for an image drawn without app pixels (the icon sheets, drawn from SVGs), the marker `no_app_pixels`, which a
-  macro sets with `draws_without_app_pixels()`. A macro that saves an image from no grab without it fails its
-  state, and an index entry with neither sources nor the marker fails the check;
-- for a recording, its item trace, and the neutral paths: the trace records where items are, not their text, so
-  frames recorded with `SHOT_NEUTRAL=0` cannot be checked. A run at the real paths therefore fails the check
-  whenever it records a transition. A menu drawn into a recording's frames needs its items in the trace too.
+The harness mounts its work folder at `/mnt/ferrous` inside a private
+namespace. [The packer](pack.py) checks for home paths using recorded
+text and geometry. It can cover known text on a screenshot. It cannot
+read arbitrary text from pixels.
+
+| Capture | Evidence required for the privacy check |
+| --- | --- |
+| Screenshot | The probe’s layout walk. Setting `SHOT_LAYOUT=0` removes this evidence. |
+| Composite of several grabs | A clean layout walk for each source. A cropped composite cannot be redacted afterward. |
+| Image rendered directly from SVGs | Explicit `no_app_pixels` marker from `draws_without_app_pixels()`. |
+| Recording | Neutral paths and an item trace (`opacity.tsv`), including any menu windows drawn into the frames. |
+
+Missing evidence fails the pack with exit 3. `SHOT_NEUTRAL=0` exposes real
+paths to the app. A recording made that way cannot pass verification.
+
+## Paths and options
+
+Pass the round name first and an optional checkout second. This example
+uses a neighbouring checkout and a separate output directory.
+
+```bash
+tools/ui-capture/shoot_round.sh r5 ../ferrous-branch --out /tmp/ui-rounds --focus-only dialogs
+```
+
+| Setting | Default and effect |
+| --- | --- |
+| `SHOT_WORK` | `$XDG_CACHE_HOME/ferrous-ui-capture`, falling back to `~/.cache/ferrous-ui-capture`. Holds the source mirror, build, probes, fixtures and app sessions. |
+| `--out DIR` | Sets the root for rounds. Otherwise use `SHOT_OUT_ROOT` or `$SHOT_WORK/rounds`. Release media uses its own destination. |
+| `--workers N` | Parallel app sessions. Defaults to half the CPU threads, bounded to 4–8. The maximum is eight. |
+| `--pack-jobs N` | Parallel packing processes. Defaults to half the CPU threads, bounded to 2–8. Use `--pack-jobs 3` to reduce peak memory. |
+| `SHOT_BUILD_WRAPPER` | Optional wrapper for compiling the app and probes, such as a [build slot](../../docs/DEVELOPMENT.md#builds-in-several-checkouts-at-once). |
+| `SHOT_BUILD_TAG` | Suffix for a separate mirror and build. Use letters, digits, `-` or `_`. All tags share the work folder’s run lock. |
+
+Keep `SHOT_WORK` dedicated to the harness. The mirror step removes files
+from its own `src` directory that the supplied checkout no longer contains.
+A second run using the same work folder waits for the first to finish.
+
+For extra dialog hover states, set `SHOT_DIALOG_HOVER=1`. For icon
+comparisons, [states.py](states.py) documents `SHOT_ICON_B` with
+`SHOT_ICON_AB=1`, `SHOT_ICON_BEFORE`, `SHOT_ICON_VARIANTS_DIR` and
+`SHOT_ICON_VARIANT_NAMES`. Set `SHOT_ICON_VARIANTS=1` to require the
+named variants.
 
 ## Known traps
 
-- **Always rebuild.** The build step always runs. Never point `SHOT_APP` at a binary someone else may rebuild
-  mid-run, and never skip the build because the mirror looked unchanged: a failed build would leave an older
-  binary under a newer source.
-- **Don't overlap captures with builds.** A census or a full capture uses about 10 GB over the idle baseline at
-  its peak, while packing (shooting with 8 workers: about 5 GB); with a build beside it, a 32 GB machine can run
-  out of memory. The recordings are also timing measurements, which a busy machine skews. Runs take one lock per work folder (`$SHOT_WORK/.run.lock`), whatever
-  their build tag: a second run waits for the first. Every tag shares the probes, the fixtures, the template
-  database, the setup app and the bus sockets, so runs that must go side by side need separate work folders
-  (`SHOT_WORK`). Use `SHOT_BUILD_WRAPPER` to keep the compile step in line with your other builds.
-- **Neutral paths need user namespaces.** `neutral_ns.sh` needs unprivileged user and mount namespaces (on by
-  default on Fedora); the work folder must not be under `/mnt`, which the namespace covers. Paths outside the work
-  folder (such as the source tree) stay real. `SHOT_NEUTRAL=0` runs without; the pack then paints the paths out
-  of the shots, but it cannot check recordings, so its privacy check fails when there are any (see Privacy).
-- **The probe's input goes to the app's windows**: the middle button (`mpress`, `mdmove`, `mrelease`, `mclick`),
-  the pointer leaving the window (`leave`), keys, held keys (`keydown`, `keyup`). Such a key is past Qt's shortcut
-  map, so the focused item gets it: where a shortcut must take it first (the search palette's Menu key), use
-  `kkey`, a real key through KWin. The pointer's cursor is KWin's, so no grab or recording shows it.
-- **Offscreen and private only.** Each app runs in its own `dbus-run-session` with a private bus socket and its
-  own XDG folders, so the single-instance handoff and MPRIS never reach a Ferrous you are running; the driver
-  records the private bus's names at start, and the template scan refuses to run if a Ferrous or MPRIS name is
-  already there. Its `XDG_RUNTIME_DIR`, which holds the sockets of KWin and the bus, is a short private folder of
-  its own in `/run/user/<uid>` (or `/tmp`), so no work folder or round name can make a socket's path too long; the
-  driver removes it when the app quits. Run it from a terminal session; it unsets `DISPLAY` and `WAYLAND_DISPLAY` for the app and opens
-  no window. Use `SHOT_KWIN=1` (the default in `shoot_round.sh`): plain `QT_QPA_PLATFORM=offscreen` uses the
-  software renderer, which draws the plots wrong.
-- **A grab takes as long as the machine is busy** (it encodes a PNG and walks the layout). Never make one race
-  a timer of the app's, as `closeups` once raced a tooltip's 700 ms delay with two: hold the timer back
-  (`states.tooltip_held`) or wait for the state.
-- **Fresh template database.** The library database stores absolute paths. It is rebuilt when its key (Rust
-  sources, fixtures, the library's path, neutral or not) changes; a session fails loudly if the library's roots
-  are not the fixture library.
-- **KWin's own window animations** are not in the recordings: they run in the compositor, and KWin's screenshot
-  interface manages only about 17 frames a second.
-- **Menus are windows of their own** (#642). KWin opens such a popup window only for a client that has had input
-  from the compositor, and the probe's events go to the app's windows directly. So each session first presses
-  Shift once through KWin's fake-input protocol (`kwin_input.py`; the driver's `.desktop` file lets this Python
-  use it). After that the probe sends a key to the open menu's window, and a pointer event to the menu window
-  under it, as KWin would.
-- **Qt's pointer starts at 0, 0.** On Wayland Qt knows the pointer from where it last entered a window, and the
-  probe's events are no enter. Until one, a closing menu hovered what is at 0, 0, File, and later clicks on the
-  menu bar opened File in place of the menu clicked. So each session also moves KWin's pointer into the window
-  at `away`'s neutral spot and out again, and `menu I` fails unless menu I is what shows.
-- **A main-window grab draws in its open menus**, each at its place, and grows right and down for a menu that
-  reaches past the window, mid grey there. The menus' KWin shadows are not in it. A main-window strip does the same
-  for every frame (`popup_frames.py`): the probe records each menu window's frames and notes where it shows, moves
-  and hides, and its item trace has the menus' items at their place in the main window, so the privacy check covers
-  them. A menu is cut at the strip's crop; without one the frames grow for it. A `win=` strip records its window
-  alone.
-- **Scale 2 is KWin's output scale**, as on Plasma: the driver writes the session's `kwinoutputconfig.json` (KWin's
-  `--scale` alone sizes the virtual output but leaves its scale at 1), and the app gets no Qt scale variable. With
-  `QT_SCALE_FACTOR` instead, QtWayland would open a menu window at half its offset from the window (#665). KWin's
-  coordinates (window frames, area captures) are then logical px like the app's, and its captures, its decorations
-  and every grab are in device px. A session fails when its window's device pixel ratio is not its scale.
+If a command fails, start with the last lines of `run.log` in the working
+folder. A focus-only run uses `<round>-focus/`. Errors before the build
+may appear only in the terminal.
+
+| Exit | What to check |
+| --- | --- |
+| 2 | Check the round name, arguments, scope names and the audio sink. The round must be a name without slashes. |
+| 3 | Read the pack checks in `INDEX.md` and `run.log`. Look for an unexpected dialog, missing image, pack over its limit or unverified [privacy evidence](#privacy). |
+| 4 | Find the failed state in `failures.txt` and its session in `worker*.log`. A worker that exits early also leaves an unfinished session. |
+| 5 | The contrast script failed. Check its output in `run.log` before relying on `CONTRAST.md`. |
+| 6 | The capture could not set up neutral paths. Check user and mount namespaces and the location of `SHOT_WORK`. |
+
+Build tools and other subprocesses can return their own codes. A successful
+run can still report visual defects. Read the findings and check the final
+`renderer check: all OpenGL (3)` line.
+
+| Symptom | Next step |
+| --- | --- |
+| Missing core images in a focus-only run | `missing (partial run)` is expected for unrelated images. Check that the requested scope got a fresh `FOCUS.md`. |
+| Memory pressure or erratic timings | Run separately from heavy builds. Reduce `--workers` and `--pack-jobs`. Each packing worker can cache 256 MiB of frame tiles on top of its other allocations. |
+| A grab misses a tooltip | Wait for the state or use `states.tooltip_held`. Encoding a screenshot and walking the layout can outlast an app timer. |
+| A key reaches the wrong item | Use `key` for the focused item and `kkey` through KWin when Qt must match a shortcut first. |
+| A menu is missing or misplaced | Keep the session’s initial Shift and pointer entry through KWin. Let KWin set the output scale. Forcing `QT_SCALE_FACTOR` can halve menu offsets at 2×. |
+| A menu ends at the edge of a strip | A crop clips the menu too. A `win=` strip records just the named window. Main-window captures include open menus without compositor shadows. |
+| A focus run captures more than expected | Look for `whole sessions are shot` in the log. Check how [focus_select.py](focus_select.py) identifies the files a macro writes. |
 
 ## Files
 
-| File | Role |
+### What a run does
+
+1. [shoot_round.sh](shoot_round.sh) records the source revision, mirrors
+   the tree by content and builds the `ferrous` target in Release mode with
+   tests disabled. Always let the incremental build run. A previous build
+   may have failed after updating the mirror.
+2. [build_probes.sh](build_probes.sh) rebuilds the [UI probe](shotprobe.cpp)
+   and [icon probe](iconprobe.cpp) when their inputs change. The harness
+   then prepares [fixtures](#fixtures) and a [template database](setup_db_round.py).
+3. [runner.py](runner.py) starts the longest sessions first using previous
+   timings. During First Play recordings, `QuietGate` keeps new app launches
+   from skewing latency. Other sessions can continue.
+4. The analysers write the [reports](#reports). [pack.py](pack.py) checks
+   privacy, then builds the review images. The shell script copies each
+   requested pack into place only after the checks and states pass.
+
+A `--focus-only` capture runs each session up to the last step its packs need.
+Earlier steps establish the same state as a full run. Each pack also
+needs the idle window at four sizes and font combinations for
+[chrome measurements](chrome.py). `whole-app` uses all shots in its
+sessions to find the worst layout cases.
+
+### Add a state
+
+Add a tuple to `STATES` in [states.py](states.py). Its fields are
+`(session, area, state, steps, description)`. Separate steps with ` | `.
+A state whose name starts with `_` runs setup without taking a screenshot.
+The `motion` area records transitions.
+
+Use `_fact` and `_save_shot` with literal key prefixes where possible.
+[Focus selection](focus_select.py) reads these calls to work out which
+steps a [scope](focus.py) needs. Set `SHOT_FOCUS_WHOLE=1` to compare
+against a run of the same sessions without cutting them short.
+
+Run the harness tests from the repository root. They need no running
+player, KWin session or existing captures.
+
+```bash
+python3 -m unittest discover -s tools/ui-capture -p 'test_*.py'
+```
+
+### Where to change the harness
+
+| Task | Files |
 | --- | --- |
-| `shoot_round.sh` | the entry point: mirror, build, probes, fixtures, template DB, shoot, analyse, pack |
-| `build_probes.sh` | builds `shotprobe.so` and `iconprobe` into `$SHOT_PROBE_DIR` (default `$SHOT_WORK/probe`), where `driver.py` loads both from |
-| `neutral_ns.sh` | runs a command with the work folder at `/mnt/ferrous` |
-| `driver.py` | starts one isolated app (KWin, D-Bus, XDG folders, settings, theme) and talks to the probe |
-| `kwin_input.py` | sends real input through the session's KWin (its fake-input protocol), with no Wayland library; `ui/tests/KWinFakeInput.h` does the same for the UI tests' checks of the menus' windows on KWin |
-| `shotlib.py` | a session: grabs, recordings, KWin window captures, the shot index |
-| `runner.py` | runs the state table in parallel workers; its docstring lists the step syntax |
-| `states.py` | the state table, sessions, macros, sheets, the core set and the checks a state must pass |
-| `focus.py` | the focus scopes and the census: sessions, sheets and images with what to look at |
-| `focus_select.py` | which lines of each session a focus capture shoots, and what its pack builds |
-| `colours.py`, `framestore.py` | exact colour counts, and a recording's frames decoded once, for the analysers |
-| `popup_frames.py` | draws a main-window strip's menus into its frames |
-| `layout.py`, `contrast.py`, `motion_strip.py`, `motion_inventory.py` | the analysers |
-| `chrome.py` | the chrome's heights from the rest shots' layout walks, compared with an earlier round |
-| `pack.py` | sheets, strips, privacy painting, `INDEX.md`, `CORE-FACTS.md`, the focus packs |
-| `setup_db_round.py` | scans the fixture library into the template DB |
-| `make_*.py` | the fixture generators |
-| `shotprobe.cpp`, `iconprobe.cpp` | the probes |
+| Drive the app, capture a window or send compositor input | [driver.py](driver.py), [shotlib.py](shotlib.py), [kwin_input.py](kwin_input.py) |
+| Define sessions, actions or review packs | [states.py](states.py), [runner.py](runner.py), [focus.py](focus.py) |
+| Measure layout, contrast or window heights | [layout.py](layout.py), [contrast.py](contrast.py), [colours.py](colours.py), [chrome.py](chrome.py) |
+| Inspect motion or build frame strips | [motion_inventory.py](motion_inventory.py), [motion_strip.py](motion_strip.py), [framestore.py](framestore.py), [popup_frames.py](popup_frames.py) |
 
-`test_*.py` are unit tests of the harness that need no KWin, app or shots:
-`python3 -m unittest discover -s tools/ui-capture -p 'test_*.py'`.
+## Fixtures
 
-To add a state, add one line to `states.STATES`: `(session, area, state, steps, description)`, with steps separated
-by ` | ` (see `runner.py`). Lines run in order in one app per session and theme; a state starting with `_` is setup
-only.
+The harness generates all media locally. Ordinary captures reuse the library
+in `$SHOT_WORK/fixtures`. Choose a fresh `SHOT_WORK` to regenerate everything
+without disturbing earlier runs.
+
+| What you need | Generator |
+| --- | --- |
+| Synthetic audio, tags and covers | [Main library](make_fixtures.py), [cover art](make_cover_art.py), [second library](make_library2.py) |
+| Missing art, missing tags or truncated audio | [Stand-ins](make_standin_fixtures.py), [extra fixtures](make_extra_fixtures.py) |
+| Dense lists or similar recordings | [Large library](make_large_library.py), [metadata](make_metadata_fixtures.py) |
+| Bright plots, moving levels or gain tags | [Broadband signals](make_broadband_fixtures.py), [ReplayGain](make_replaygain_fixtures.py) |
+| Screenshots, demo and social card | [Showcase album](make_showcase_fixtures.py) |
+
+The template database stores absolute paths. Changes to Rust sources,
+`Cargo.lock`, the library path, neutral mode or fixture names and sizes
+trigger a rescan. A session checks for the expected library root on startup.

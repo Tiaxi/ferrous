@@ -199,7 +199,8 @@ def session_runtime_dir():
 
 class App:
     def __init__(self, name, scheme="BreezeLight", scale=1, size=(1600, 1000), fresh=True,
-                 db_from=None, extra_env=None, font_pt=10, settings_extra="", anim_off=False, app_defaults=False):
+                 db_from=None, extra_env=None, font_pt=10, settings_extra="", anim_off=False, app_defaults=False,
+                 bus_config=None):
         require_fake_sink()  # before anything starts: never an app that could play aloud
         self.name = name
         self.iso = os.path.join(WORK, "run", name)
@@ -275,16 +276,17 @@ class App:
         script = ('busctl --user list --no-legend > "$SHOTPROBE_DIR/bus-before.txt" 2>&1; '
                   'echo "$DBUS_SESSION_BUS_ADDRESS" > "$SHOTPROBE_DIR/bus-address.txt"; '
                   f'exec "{APP}"')
-        busconf = os.path.join(self.iso, "session-bus.conf")
-        sock = os.path.join(self.runtime, "bus")
-        write_text(busconf,
-            '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" '
-            '"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n'
-            '<busconfig><type>session</type>'
-            f'<listen>unix:path={sock}</listen>'
-            '<auth>EXTERNAL</auth>'
-            '<policy context="default"><allow send_destination="*" eavesdrop="true"/>'
-            '<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>\n')
+        if bus_config is None:
+            bus_config = os.path.join(self.iso, "session-bus.conf")
+            sock = os.path.join(self.runtime, "bus")
+            write_text(bus_config,
+                '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" '
+                '"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n'
+                '<busconfig><type>session</type>'
+                f'<listen>unix:path={sock}</listen>'
+                '<auth>EXTERNAL</auth>'
+                '<policy context="default"><allow send_destination="*" eavesdrop="true"/>'
+                '<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>\n')
         screens = os.path.join(self.iso, "screens.json")
         sw, sh = max(size[0], 1600) + 400, max(size[1], 1000) + 400
         write_text(screens,
@@ -301,7 +303,7 @@ class App:
             for k in QT_SCALE_VARS:  # KWin is a Qt program too: it runs unscaled, its output is scaled
                 env.pop(k, None)
             env["QT_QPA_PLATFORM"] = "offscreen"
-        self.proc = subprocess.Popen(["dbus-run-session", f"--config-file={busconf}", "--"] + argv,
+        self.proc = subprocess.Popen(["dbus-run-session", f"--config-file={bus_config}", "--"] + argv,
                                      env=env, stdout=self.log, stderr=subprocess.STDOUT,
                                      start_new_session=True)
         self.n = 0

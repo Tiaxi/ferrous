@@ -22,7 +22,7 @@ SCHEMES = {"dark": "BreezeDark", "light": "BreezeLight"}
 KEY = dict(Escape=16777216, Tab=16777217, Backtab=16777218, Backspace=16777219, Return=16777220,
            Enter=16777221, Delete=16777223, Home=16777232, End=16777233, Left=16777234, Up=16777235,
            Right=16777236, Down=16777237, PageUp=16777238, PageDown=16777239, Space=32, F=70, A=65,
-           Q=81, O=79, Z=90, N=78, Menu=16777301, F10=16777273)
+           Q=81, O=79, Z=90, N=78, Menu=16777301, F10=16777273, F11=16777274)
 SHIFT, CTRL, ALT = 0x02000000, 0x04000000, 0x08000000
 
 # Finds a visible item by objectName anywhere in the window (overlay included).
@@ -54,7 +54,7 @@ def session_suffix(tag, scale=1, size=(1600, 1000), suffix_extra=""):
 
 class Session:
     def __init__(self, name, tag, scale=1, size=(1600, 1000), font_pt=10, db=True, settings_extra="",
-                 suffix_extra="", anim_off=False, app_defaults=False):
+                 suffix_extra="", anim_off=False, app_defaults=False, bus_config=None):
         self.tag = tag
         self.scale = scale
         self.size = size
@@ -66,7 +66,7 @@ class Session:
         prefix = os.environ.get("SHOT_RUN_PREFIX", "run")
         self.a = App(f"{prefix}-{name}-{tag}", scheme=SCHEMES[tag], scale=scale, size=size,
                      db_from=TEMPLATE_DB if db else None, font_pt=font_pt, settings_extra=settings_extra,
-                     anim_off=anim_off, app_defaults=app_defaults)
+                     anim_off=anim_off, app_defaults=app_defaults, bus_config=bus_config)
         t0 = time.time()
         cond = "root.visible && root.uiBridge.connected" + (" && root.uiBridge.libraryTrackCount > 0" if db else "")
         self.a.wait_for(cond, timeout=30, interval=0.05)
