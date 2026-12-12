@@ -20,8 +20,8 @@ use crate::library::{
 };
 use crate::panic_guard;
 use crate::raw_audio::{
-    edit_appended_apev2_text_items, format_ape_number_pair, is_raw_surround_file,
-    read_appended_apev2_text_metadata, ApeTextField,
+    edit_appended_apev2_text_items, is_raw_surround_file, read_appended_apev2_text_metadata,
+    ApeTextField, ApeValue,
 };
 use crate::tag_write::{save_tag, seeded_tag, writes_id3v23};
 use validation::TagTarget;
@@ -864,10 +864,6 @@ fn apply_raw_row(
 ) -> Result<(), EditFailure> {
     let target = TagTarget::RAW_APEV2;
     let year = validated_changes(row, changed, target)?;
-    // A number and its total share one item, so the unchanged one is written
-    // back as the file holds it. `validated_changes` has checked the changed
-    // ones, and this tag keeps no labels, so each is empty or a number.
-    let number = |field| number_value(row, field).trim().parse::<u32>().ok();
     let mut edits = Vec::new();
     for (field, ape_field, value) in [
         (TagField::Title, ApeTextField::Title, &row.title),
@@ -882,24 +878,33 @@ fn apply_raw_row(
         (TagField::Comment, ApeTextField::Comment, &row.comment),
     ] {
         if changed.contains(&field) {
-            edits.push((ape_field, Some(value.trim().to_string())));
+            edits.push((ape_field, ApeValue::Text(value)));
         }
     }
-    if let Some(year) = year {
-        edits.push((ApeTextField::Year, Some(year)));
+    if let Some(year) = &year {
+        edits.push((ApeTextField::Year, ApeValue::Text(year)));
     }
-    // APEv2 stores a number and its total in one item.
-    if changed.contains(&TagField::TrackNo) || changed.contains(&TagField::TotalTracks) {
-        edits.push((
+    // Only send the halves the user changed. The writer merges them
+    // with the item in the file it copies under the edit lock.
+    // Only edited values lose their display padding. A validated
+    // number is blank or a positive integer.
+    let change = |field| {
+        changed
+            .contains(&field)
+            .then(|| number_value(row, field).trim().trim_start_matches('0'))
+    };
+    for (field, number, total) in [
+        (
             ApeTextField::Track,
-            format_ape_number_pair(number(TagField::TrackNo), number(TagField::TotalTracks)),
-        ));
-    }
-    if changed.contains(&TagField::DiscNo) || changed.contains(&TagField::TotalDiscs) {
-        edits.push((
-            ApeTextField::Disc,
-            format_ape_number_pair(number(TagField::DiscNo), number(TagField::TotalDiscs)),
-        ));
+            TagField::TrackNo,
+            TagField::TotalTracks,
+        ),
+        (ApeTextField::Disc, TagField::DiscNo, TagField::TotalDiscs),
+    ] {
+        let (number, total) = (change(number), change(total));
+        if number.is_some() || total.is_some() {
+            edits.push((field, ApeValue::Pair { number, total }));
+        }
     }
     if edits.is_empty() {
         return Ok(());
@@ -1702,26 +1707,49 @@ mod tests {
     }
 
     #[test]
-    fn raw_surround_total_edits_keep_the_number() {
+    fn raw_surround_edits_keep_the_latest_other_half_of_each_pair() {
         let dir = test_dir("raw-totals");
-        let path = dir.join("song.ac3");
-        crate::raw_audio::write_test_apev2_file(&path, &[("Track", "3"), ("Disc", "1/2")], true);
+        for name in ["song.ac3", "song.dts"] {
+            let path = dir.join(name);
+            crate::raw_audio::write_test_apev2_file(
+                &path,
+                &[("Track", "1/9"), ("Disc", "1")],
+                true,
+            );
+            let mut numbers = load_one(&path);
+            let mut totals = numbers.clone();
+            let check = |expected: [&str; 4]| {
+                let row = load_one(&path);
+                assert_eq!(
+                    [row.track_no, row.total_tracks, row.disc_no, row.total_discs],
+                    expected,
+                    "{name}"
+                );
+            };
 
-        let mut row = load_one(&path);
-        row.total_tracks = "12".to_string();
-        row.total_discs = "3".to_string();
-        assert_saved(&save_json(&[edited(&row, &["totalTracks", "totalDiscs"])]));
+            numbers.track_no = "02".into();
+            numbers.disc_no = "3".into();
+            assert_saved(&save_json(&[edited(&numbers, &["trackNo", "discNo"])]));
+            totals.total_tracks = "10".into();
+            totals.total_discs = "4".into();
+            assert_saved(&save_json(&[edited(
+                &totals,
+                &["totalTracks", "totalDiscs"],
+            )]));
+            check(["02", "10", "3", "4"]);
 
-        let reloaded = load_one(&path);
-        assert_eq!(
-            [
-                reloaded.track_no,
-                reloaded.total_tracks,
-                reloaded.disc_no,
-                reloaded.total_discs
-            ],
-            ["03", "12", "1", "3"]
-        );
+            numbers.track_no.clear();
+            numbers.disc_no.clear();
+            assert_saved(&save_json(&[edited(&numbers, &["trackNo", "discNo"])]));
+            check(["", "10", "", "4"]);
+            totals.total_tracks.clear();
+            totals.total_discs.clear();
+            assert_saved(&save_json(&[edited(
+                &totals,
+                &["totalTracks", "totalDiscs"],
+            )]));
+            check(["", "", "", ""]);
+        }
         fs::remove_dir_all(dir).expect("remove test dir");
     }
 
