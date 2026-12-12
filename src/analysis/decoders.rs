@@ -479,7 +479,15 @@ impl AudioFrameSource {
                 seek_frame,
                 ..
             } => {
-                let ns = f64_to_u64_saturating(position_seconds * 1_000_000_000.0);
+                // Seek early enough to decode the overlap packet at a
+                // Matroska cue. A late first sample from codec warm-up must
+                // not look like a missing prefix. Trim at the original target.
+                let start = if matroska.is_some() {
+                    (position_seconds - 0.1).max(0.0)
+                } else {
+                    position_seconds
+                };
+                let ns = f64_to_u64_saturating(start * 1_000_000_000.0);
                 pipeline.seek_simple(
                     spectrogram_seek_flags_for_path(path),
                     gst::ClockTime::from_nseconds(ns),
@@ -1490,6 +1498,43 @@ mod tests {
         assert_eq!(clock.place(1920, 80, 96_000, false), Some(1920));
         let mut sought = MatroskaClock::Seek(512);
         assert_eq!(sought.place(513, 80, 96_000, true), Some(512));
+    }
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn matroska_vorbis_seek_just_after_a_cue_keeps_the_index() {
+        let path = super::super::tests::encode_tone(
+            "mka",
+            "vorbisenc ! matroskamux min-index-interval=500000000",
+            4,
+            48_000,
+            1,
+        );
+        let (mut source, ..) = open_gstreamer_file(&path).unwrap();
+        let AudioFrameSource::Gst { pipeline, .. } = &source else {
+            unreachable!()
+        };
+        let pipeline = pipeline.clone();
+        let demuxer = || {
+            pipeline
+                .iterate_recurse()
+                .into_iter()
+                .filter_map(Result::ok)
+                .find(|element| {
+                    element
+                        .factory()
+                        .is_some_and(|f| f.name() == "matroskademux")
+                })
+                .expect("Matroska demuxer")
+        };
+        // At 2.56 s, flushing at the preceding cue loses the overlap
+        // packet. Restarting from the beginning would rebuild the demuxer.
+        let original = demuxer();
+        let target = 2560 * 48;
+        source.seek_to_frame(target, 48_000).unwrap();
+        assert!(!frames_from(&mut source, target, 128).is_empty());
+        assert_eq!(demuxer(), original);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[cfg(feature = "gst")]
