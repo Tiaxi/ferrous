@@ -10,6 +10,8 @@
 #                  just what their packs read, each state once; --census is --focus-only census)
 #                  [--compare-chrome ROUND]   (flag the chrome's heights that changed by over a few px since that
 #                  earlier round: its name under the output folder, or its folder)
+#   shoot_round.sh --release-media [--preview-only] [--out DIR]
+#     Build the demo videos and social preview in dist/media by default. No upload.
 #
 # <source-dir>: the tree under test (default: the checkout that holds this script). --out DIR: where rounds go
 # (default $SHOT_OUT_ROOT, else $SHOT_WORK/rounds). $SHOT_WORK: the work folder (default
@@ -32,8 +34,21 @@ set -euo pipefail
 
 usage() { sed -n '2,/^set -euo/{/^#/p}' "$0"; exit 2; }
 [ $# -ge 1 ] || usage
-case $1 in -h|--help|-*) usage ;; esac
 H=$(dirname "$(realpath "$0")")
+MEDIA=()
+if [ "$1" = --release-media ]; then
+    # Share the lock, incremental build and synthetic album with a normal round. Keep
+    # the intermediate files in the cache even when --out names a public directory.
+    shift
+    MEDIA=(python3 -u "$H/release_media.py" "$@")
+    for arg in "$@"; do
+        case $arg in -h|--help) exec "${MEDIA[@]}" ;; esac
+    done
+    "${MEDIA[@]}" --check
+    set -- release-media
+    unset SHOT_OUT_ROOT
+fi
+case $1 in -h|--help|-*) usage ;; esac
 ROUND=$1
 shift
 case $ROUND in */*|.|..|"") echo "!!! the round is a name, not a path: $ROUND" >&2; exit 2 ;; esac
@@ -202,7 +217,7 @@ fi
 # every other file keeps the time it had. The build shares the mirror with captures of other trees, so the
 # source's own times would let a file edited before another tree's build look older than its object and be
 # skipped, and a changed ui/CMakeLists.txt older than the build's configure step not re-run CMake (#935).
-rsync -a --no-times --checksum --delete --exclude .git --exclude /target --exclude '/ui/build*' --exclude /build \
+rsync -a --no-times --checksum --delete --exclude .git --exclude /target --exclude /dist --exclude '/ui/build*' --exclude /build \
     "$SRC/" "$CSRC/"
 phase sync
 "${WRAP[@]}" bash -c '
@@ -225,11 +240,15 @@ if [ ! -d "$LIB" ]; then  # made aside and renamed in, so an interrupted run nev
 fi
 [ -f "$LIB/Orchid Static/2019 - Loose Ends/02 - Cut Tape.flac" ] || python3 "$H/make_extra_fixtures.py" "$LIB"
 [ -f "$LIB/The Quiet Meridian/2005 - Small Hours/.cover-illustrated" ] || python3 "$H/make_cover_art.py" "$LIB"
+[ -f "$WORK/fixtures/showcase-library/.done-2" ] || python3 "$H/make_showcase_fixtures.py" "$WORK/fixtures"
+if [ "${#MEDIA[@]}" -gt 0 ]; then
+    "$H/neutral_ns.sh" "${MEDIA[@]}"
+    exit 0
+fi
 [ -f "$(dirname "$LIB")/broadband/04 - Moving Levels.flac" ] || python3 "$H/make_broadband_fixtures.py" "$(dirname "$LIB")/broadband"
 [ -f "$(dirname "$LIB")/standin/03 - Same Name.flac" ] || python3 "$H/make_standin_fixtures.py" "$(dirname "$LIB")/standin"
 [ -f "$(dirname "$LIB")/library-large/.count" ] || python3 "$H/make_large_library.py" "$(dirname "$LIB")/library-large"
 [ -d "$WORK/fixtures/library2/Pale Harbor" ] || python3 "$H/make_library2.py" "$WORK/fixtures/library2"
-[ -f "$WORK/fixtures/showcase-library/.done-2" ] || python3 "$H/make_showcase_fixtures.py" "$WORK/fixtures"
 [ -f "$WORK/fixtures/replaygain/.done" ] || python3 "$H/make_replaygain_fixtures.py" "$WORK/fixtures/replaygain"
 phase probe+fixtures
 # The app runs in a private mount namespace where the work folder is at /mnt/ferrous (neutral_ns.sh), so the

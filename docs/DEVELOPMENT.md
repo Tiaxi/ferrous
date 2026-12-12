@@ -295,6 +295,11 @@ CMake picks up version changes from Cargo.toml. The UI tests check the AppStream
 version and run the script tests on scratch files. With `appstreamcli` and
 `desktop-file-validate` installed, they also validate the metadata and desktop entry.
 
+When the player’s appearance or controls change, run
+`tools/ui-capture/shoot_round.sh --release-media` from the checkout you want to show.
+Review the [demo and social preview](../tools/ui-capture/README.md#release-media)
+in `dist/media/`. This optional step runs locally and leaves the release assets below unchanged.
+
 ### What the tag publishes
 
 Pushing a `vX.Y.Z` tag starts the [release workflow](../.github/workflows/release.yml).

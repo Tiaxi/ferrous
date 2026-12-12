@@ -137,6 +137,8 @@ See [validation](DEVELOPMENT.md#validation) for details.
 
 For screenshots and motion reports, follow the [UI capture setup](../tools/ui-capture/README.md#setup).
 The harness has its own dependencies, including GStreamer’s `fakeaudiosink`.
+The [release media generator](../tools/ui-capture/README.md#release-media) also uses Inkscape
+and Inter. Video export needs FFmpeg with `libx264` and AAC.
 
 ## Manual build and install
 

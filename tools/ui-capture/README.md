@@ -46,6 +46,41 @@ checkout of the same source needs no rebuild):
 - `iconprobe.cpp`: asks Qt's and KDE's icon lookup which `hicolor` folder they take for each size and device
   pixel ratio.
 
+## Release media
+
+Run this from the checkout you want to show. The command builds Ferrous, plays the
+synthetic album from the README screenshots in a private session and writes to
+`dist/media/`. It never uploads anything.
+
+```bash
+tools/ui-capture/shoot_round.sh --release-media
+tools/ui-capture/shoot_round.sh --release-media --preview-only
+```
+
+In addition to [setup](#setup), install `inkscape` and `rsms-inter-fonts`. For the
+videos, use `ffprobe` and an FFmpeg build with the `libx264` and `aac` encoders.
+Allow about 7 GiB of free RAM while recording and 2 GiB of temporary disk space
+for frames, in addition to the cached build and fixtures. The preview alone skips
+the recording and video encoders.
+
+| File | Use |
+| --- | --- |
+| `ferrous-demo-share.mp4` | Smaller video for release announcements |
+| `ferrous-demo.mp4` | Higher-quality copy of the same 25-second take |
+| `ferrous-social.png` | GitHub social preview, 1280 × 640 and under 1 MB |
+| `ferrous-social.svg` | Editable card with the app icon and screenshot embedded |
+
+Use `--out DIR` to keep a separate set. A failed capture or check leaves the previous
+exports in place. Watch the video once with sound and check the card at thumbnail
+size before sharing. Leave the exports out of Git.
+
+The [recording script](release_media.py) times the keys and audio to the track.
+At 44.1 kHz the default spectrogram advances only 43 pixels per second. The demo
+zooms to 60 pixels per second and checks for movement in the encoded video during
+four steady passages. If a check fails, look for a loaded machine or a change to
+the visualization or its controls. Live rendering can vary slightly between takes.
+Edit [the artwork](release_art.py) to change the card, key hints or closing title.
+
 ## Paths and options
 
 | Setting | Default | What it is |
