@@ -6305,6 +6305,19 @@ void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
     surface->setProperty("_widgetZoomLevel", 2.0);
     viewer->setProperty("visualizationMode", 0);
     QCOMPARE(plot->zoomLevel(), 2.0);
+
+    // Wheeling out to the full track is a deliberate zoom change. A
+    // round trip through the spectrogram must not restore the old zoom.
+    viewer->setProperty("visualizationMode", 1);
+    QVERIFY(wave->zoomLevel() > 1.0);
+    const QPointF point = wave->mapToScene(wave->boundingRect().center());
+    QWheelEvent wheel(point, window->mapToGlobal(point), QPoint(), QPoint(0, -120 * 60),
+        Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(wave, &wheel);
+    QCOMPARE(wave->zoomLevel(), 1.0);
+    viewer->setProperty("visualizationMode", 0);
+    viewer->setProperty("visualizationMode", 1);
+    QCOMPARE(wave->zoomLevel(), 1.0);
 }
 
 // A focused library takes the letters typed for its type-ahead, F too,

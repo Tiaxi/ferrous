@@ -1234,7 +1234,7 @@ ApplicationWindow {
         checked: windowLayoutController.panesLocked
         onTriggered: windowLayoutController.setPanesLocked(checked)
     }
-    // The shown plot's zoom back to the default, as the viewer's Reset does.
+    // Restore both plots' default zooms, as the viewer's Reset does.
     // Ctrl+0 is KDE's Actual Size key. The album art viewer zooms the art,
     // not the plot, so it leaves the key alone.
     Components.ShortcutAction {
@@ -2411,6 +2411,16 @@ ApplicationWindow {
                 waveformSurface.waveformItem.followPlayhead()
             }
         }
+        // A wheel zoom out to the whole track, like Reset Zoom, clears
+        // the paired zoom. A waveform simply starting at 1× leaves it alone.
+        Connections {
+            target: waveformSurface.waveformItem
+            function onWheelZoomed() {
+                if (waveformSurface.waveformItem.zoomLevel === 1)
+                    spectrogramSurface.chooseZoom(0)
+            }
+        }
+
         // Switch in seconds. A waveform's 1× is the track, a spectrogram's
         // is a fixed time per pixel. Each keeps its usual initial view until
         // the user zooms or moves it. Rolling always ends at the playhead.
