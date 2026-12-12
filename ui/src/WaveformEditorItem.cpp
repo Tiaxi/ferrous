@@ -811,6 +811,18 @@ void WaveformEditorItem::resetZoom() {
     publishDetached();
 }
 
+void WaveformEditorItem::centerViewOn(double seconds) {
+    {
+        QMutexLocker lock(&m_stateMutex);
+        if (!std::isfinite(seconds) || m_zoomLevel <= 1.0) return;
+        const qint64 now = m_nowNs();
+        detachAtLocked(now, 0.5);
+        m_anchorSeconds = seconds;
+        armReattachLocked(now);
+    }
+    viewMoved(false);
+}
+
 void WaveformEditorItem::followPlayhead() {
     {
         QMutexLocker lock(&m_stateMutex);
@@ -4818,7 +4830,6 @@ void WaveformEditorItem::wheelEvent(QWheelEvent *event) {
         : event->pixelDelta().y() / kWheelPixelsPerNotch;
     if (std::abs(steps) < 0.01) { event->ignore(); return; }
     event->accept();
-    emit wheelZoomed(mapToScene(event->position()));
     {
         QMutexLocker lock(&m_stateMutex);
         const qint64 nowNs = m_nowNs();
@@ -4830,6 +4841,8 @@ void WaveformEditorItem::wheelEvent(QWheelEvent *event) {
         }
     }
     setZoomLevel(zoomLevel() * std::pow(kZoomStep, steps));
+    // The paired plot needs the resulting zoom, including a return to 1×.
+    emit wheelZoomed(mapToScene(event->position()));
     if (m_panning) {
         // A drag goes on from the zoomed view.
         QMutexLocker lock(&m_stateMutex);

@@ -97,7 +97,10 @@ crosses the view, the plot starts following again near the right edge.
 While paused, the view stays put.
 
 Seeking from the keyboard, seek bar or desktop brings the view back to the playhead.
-So do stopping, starting another track, repeating the current one and switching modes.
+So do stopping, starting another track and repeating the current one.
+Switching between the waveform and the **Centered** spectrogram keeps the
+passage you panned to. The **Rolling** spectrogram keeps the time scale
+and shows the history up to the playhead.
 
 ### What Reset Zoom shows
 

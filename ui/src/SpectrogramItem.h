@@ -640,6 +640,10 @@ public:
     Q_INVOKABLE void appendRows(const QVariantList &rows);
 
     Q_INVOKABLE double minimumZoomLevel() const;
+    // The full width in seconds, including the unplayed part of a rolling
+    // view. Use the requested hop even while the previous canvas shows.
+    Q_INVOKABLE double spanAtZoom(double zoom) const;
+    Q_INVOKABLE void centerViewOn(double seconds);
     // The deepest zoom the wheel goes to: 16, or the default zoom where that
     // is deeper.
     double maximumZoomLevel() const;

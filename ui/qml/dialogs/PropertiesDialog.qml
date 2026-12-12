@@ -70,7 +70,7 @@ Components.DialogWindow {
     }
     // At least its buttons, whole: at 24 pt, Open Containing Folder and
     // Close took about 634 px, and 24 grid units, 432 px, let the user cut
-    // them off. A track's footer has both; any other item's, Close alone.
+    // them off. A track also has Copy Path. Other items have Close alone.
     minimumWidth: Math.ceil(Math.max(Kirigami.Units.gridUnit * 24, propertiesFooter.implicitWidth))
     minimumHeight: Kirigami.Units.gridUnit * 16
     defaultWidth: root.uiPalette.scaledSize(Kirigami.Units.gridUnit * 30)
@@ -596,6 +596,29 @@ Components.DialogWindow {
                 icon.name: "document-open-folder"
                 text: I18n.i18nc("@action:button", "Open Containing Folder")
                 onClicked: root.uiBridge.openContainingFolder(root.trackPath)
+            }
+
+            Button {
+                objectName: "propertiesCopyPathButton"
+                visible: root.trackPath.length > 0
+                Layout.leftMargin: Kirigami.Units.smallSpacing
+                Layout.bottomMargin: propertiesButtons.bottomPadding
+                icon.width: propertiesButtons.glyphSize
+                icon.height: propertiesButtons.glyphSize
+                icon.name: "edit-copy"
+                text: I18n.i18nc("@action:button", "Copy Path")
+                onClicked: {
+                    clipboardText.text = root.trackPath
+                    clipboardText.selectAll()
+                    clipboardText.copy()
+                    clipboardText.text = ""
+                }
+
+                // TextEdit converts nonbreaking spaces in file names to spaces on copy.
+                TextInput {
+                    id: clipboardText
+                    visible: false
+                }
             }
 
             Components.DialogButtons {
