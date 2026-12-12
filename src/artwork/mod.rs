@@ -346,11 +346,12 @@ fn rewrite_embedded_artwork_for_file(
     artwork: &NormalizedArtwork,
 ) -> Result<(), String> {
     let edit = file_edit_lock::lock(path);
+    let original = crate::safe_save::FileRevision::read(path)?;
     let (file_type, tag) = edited_artwork_tag(path, artwork)?;
     #[cfg(test)]
     edit.checkpoint();
-    let saved =
-        save_tag(path, file_type, &tag).map_err(|err| format!("failed to update artwork: {err}"));
+    let saved = save_tag(path, file_type, &tag, original)
+        .map_err(|err| format!("failed to update artwork: {err}"));
     drop(edit);
     saved
 }
