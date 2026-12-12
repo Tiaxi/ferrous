@@ -671,10 +671,19 @@ impl GaplessQueue {
         }
     }
 
-    pub(crate) fn add_to_queue(&mut self, items: Vec<PathBuf>) -> Option<CancelledAdvance> {
+    /// Append without restarting the shuffle round. Each staged successor
+    /// has already consumed its own picks. Only the new rows join each
+    /// pool, except row zero when an empty queue gains its current track.
+    fn append_rows(&mut self, items: Vec<PathBuf>) -> std::ops::Range<usize> {
+        let at = self.queue.len();
         self.queue.extend(items);
         let len = self.queue.len();
-        self.for_each_cursor(|cursor| cursor.rebuild_shuffle_pool(len));
+        self.for_each_cursor(|cursor| cursor.shuffle_pool.extend(at.max(1)..len));
+        at..len
+    }
+
+    pub(crate) fn add_to_queue(&mut self, items: Vec<PathBuf>) -> Option<CancelledAdvance> {
+        self.append_rows(items);
         self.revalidate_pending()
     }
 
@@ -684,12 +693,9 @@ impl GaplessQueue {
         &mut self,
         items: Vec<PathBuf>,
     ) -> Option<CancelledAdvance> {
-        let at = self.queue.len();
-        self.queue.extend(items);
-        let len = self.queue.len();
-        self.for_each_cursor(|cursor| cursor.rebuild_shuffle_pool(len));
+        let added = self.append_rows(items);
         let mut list = self.cursor.play_next.to_vec();
-        list.extend(at..len);
+        list.extend(added);
         self.cursor.play_next = list.into();
         self.revalidate_pending()
     }
@@ -2059,6 +2065,53 @@ mod tests {
     fn staged_index(queue: &mut GaplessQueue) -> Option<usize> {
         let staged = queue.stage_natural(gapless)?;
         Some(queue.pending.back()?.cursor.index).filter(|_| !staged.path.as_os_str().is_empty())
+    }
+
+    #[test]
+    fn appending_during_a_staged_shuffle_pick_keeps_the_round() {
+        let (mut queue, paths) = queue_of(3);
+        queue.seed_shuffle(7);
+        queue.set_shuffle_enabled(true);
+        queue.take_eos_successor().unwrap();
+        let last = staged_index(&mut queue).expect("one row left");
+        // A new copy of a played file is a new row. The staged pick stays
+        // ahead of it, and neither of the first two rows plays again.
+        let mut plain = queue.clone();
+        assert_eq!(plain.add_to_queue(vec![paths[0].clone()]), None);
+        assert_eq!(committed_index(&mut plain), Some(last));
+        assert_eq!(plain.take_eos_successor().unwrap().index, 3);
+        assert_eq!(plain.take_eos_successor(), None);
+
+        // Play Next displaces the staged pick, which is still owed a turn.
+        assert_eq!(queue.add_to_queue_play_next(vec![paths[0].clone()]), HANDED);
+        assert_eq!(staged_index(&mut queue), Some(3));
+        let mut unmarked = queue.clone();
+        assert_eq!(committed_index(&mut queue), Some(3));
+        assert_eq!(queue.take_eos_successor().unwrap().index, last);
+        assert_eq!(queue.take_eos_successor(), None);
+
+        // Unmarking before playback leaves both rows in the draw.
+        assert_eq!(unmarked.toggle_play_next(&[3]), HANDED);
+        let mut remaining = [
+            unmarked.take_eos_successor().unwrap().index,
+            unmarked.take_eos_successor().unwrap().index,
+        ];
+        remaining.sort_unstable();
+        assert_eq!(remaining, [last, 3]);
+        assert_eq!(unmarked.take_eos_successor(), None);
+    }
+
+    #[test]
+    fn repeat_all_refreshes_the_shuffle_pool_only_after_the_appended_row() {
+        let mut queue = GaplessQueue::new();
+        queue.seed_shuffle(2);
+        queue.set_shuffle_enabled(true);
+        queue.set_repeat_mode(RepeatMode::All);
+        queue.add_to_queue(paths(2));
+        assert_eq!(queue.take_eos_successor().unwrap().index, 1);
+        queue.add_to_queue(vec![PathBuf::from("/fixture/new.flac")]);
+        assert_eq!(queue.take_eos_successor().unwrap().index, 2);
+        assert!(queue.take_eos_successor().unwrap().index < 2);
     }
 
     #[test]

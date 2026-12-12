@@ -8801,6 +8801,27 @@ mod engine_tests {
         assert_eq!(engine.changes.len(), changes + 1, "{:?}", engine.changes);
     }
 
+    /// Play Next from the library during the last track of a shuffled
+    /// round adds one more track to the round, then playback stops (#1100).
+    #[test]
+    fn play_next_appended_during_the_last_shuffle_pick_ends_the_round() {
+        let fixtures = Fixtures::new("shuffle-append");
+        let queue = [
+            fixtures.wav("a.wav", 4_000),
+            fixtures.wav("b.wav", 4_000),
+            fixtures.wav("c.wav", 1_000),
+        ];
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::SetShuffle(true));
+        engine.send(PlaybackCommand::LoadQueue(queue[..2].to_vec()));
+        engine.send(PlaybackCommand::Play);
+        assert_change(&engine.wait_for_changes(1), &queue[0], 0, Expect::Manual);
+        assert_change(&engine.wait_for_changes(2), &queue[1], 1, Expect::Gapless);
+        engine.send(PlaybackCommand::AddToQueuePlayNext(vec![queue[2].clone()]));
+        finish_round(&mut engine, &queue, [0, 1], 2);
+        assert!(engine.snapshot.play_next.is_empty());
+    }
+
     /// Find in Queue's Enter: a jump to a row, with shuffle on, while a
     /// shuffle pick is staged, plays the row at once and drops the pick
     /// staged for the track before. The round goes on: the next pick is
