@@ -274,8 +274,38 @@ pub(super) enum AudioFrameSource {
         seek_frame: u64,
         /// Stored for seek-flag selection (DTS needs `KEY_UNIT`).
         path: std::path::PathBuf,
+        matroska: Option<MatroskaClock>,
         on_failure: GstFailure,
     },
+}
+
+/// Matroska block times are commonly in milliseconds. A decoded packet
+/// can be shorter than a tick, and a decoder can interpolate a repeated
+/// timestamp before returning to the container clock. Keep the sample
+/// count between discontinuities, allowing one tick at each endpoint.
+#[cfg(feature = "gst")]
+#[derive(Default)]
+pub(super) enum MatroskaClock {
+    #[default]
+    Start,
+    Seek(u64),
+    Next(u64),
+}
+
+#[cfg(feature = "gst")]
+impl MatroskaClock {
+    fn place(&mut self, frame: u64, count: u64, rate: u32, discont: bool) -> u64 {
+        let tolerance = u64::from(rate).div_ceil(500);
+        let first = match *self {
+            // An accurate seek clips the first buffer at the target. A
+            // rounded-up timestamp must not put silence before that buffer.
+            Self::Seek(target) if frame > target && frame - target <= tolerance => target,
+            Self::Next(next) if !discont && frame.abs_diff(next) <= tolerance => next,
+            _ => frame,
+        };
+        *self = Self::Next(first.saturating_add(count));
+        first
+    }
 }
 
 /// What a `GStreamer` source does once its pipeline reports an error.
@@ -345,15 +375,16 @@ impl AudioFrameSource {
                 native_channels,
                 sample_rate,
                 seek_frame,
-                path,
+                matroska,
                 on_failure,
+                ..
             } => (
                 read_gstreamer_frames(
                     pipeline,
                     appsink,
                     *native_channels,
                     *sample_rate,
-                    super::is_matroska(path),
+                    matroska.as_mut(),
                     on_failure,
                 )?,
                 *seek_frame,
@@ -438,6 +469,7 @@ impl AudioFrameSource {
             Self::Gst {
                 pipeline,
                 path,
+                matroska,
                 seek_frame,
                 ..
             } => {
@@ -446,6 +478,9 @@ impl AudioFrameSource {
                     spectrogram_seek_flags_for_path(path),
                     gst::ClockTime::from_nseconds(ns),
                 )?;
+                if let Some(clock) = matroska {
+                    *clock = MatroskaClock::Seek(target);
+                }
                 *seek_frame = target;
             }
         }
@@ -575,7 +610,7 @@ fn read_gstreamer_frames(
     appsink: &gst_app::AppSink,
     native_channels: usize,
     sample_rate: u32,
-    matroska: bool,
+    matroska: Option<&mut MatroskaClock>,
     on_failure: &mut GstFailure,
 ) -> anyhow::Result<AudioRead> {
     if !matches!(on_failure, GstFailure::Draining(_)) {
@@ -638,11 +673,22 @@ fn read_gstreamer_frames(
     let pts = buffer
         .pts()
         .ok_or_else(|| anyhow::anyhow!("missing audio timestamp"))?;
-    let Some(time) = analysis_time(&sample, pts, matroska) else {
+    let Some(time) = analysis_time(&sample, pts, matroska.is_some()) else {
         // A buffer outside the segment does not play. Keep reading.
         return Ok(AudioRead::Pending);
     };
-    let first_frame = timestamp_frame(time.nseconds(), 1, 1_000_000_000, sample_rate);
+    let frame = timestamp_frame(time.nseconds(), 1, 1_000_000_000, sample_rate);
+    let first_frame = if let Some(clock) = matroska {
+        let count = usize_to_u64(buffer.size() / 4 / channels);
+        clock.place(
+            frame,
+            count,
+            sample_rate,
+            buffer.flags().contains(gst::BufferFlags::DISCONT),
+        )
+    } else {
+        frame
+    };
     let map = buffer.map_readable()?;
     let samples: Vec<f32> = map
         .as_slice()
@@ -965,6 +1011,7 @@ pub(super) fn start_gstreamer_decode(
         sample_rate,
         seek_frame: 0,
         path: path.to_path_buf(),
+        matroska: super::is_matroska(path).then(MatroskaClock::default),
         on_failure: GstFailure::Immediate,
     };
 
@@ -1415,6 +1462,24 @@ mod tests {
 
     #[cfg(feature = "gst")]
     #[test]
+    fn short_matroska_packets_keep_every_sample_until_a_discontinuity() {
+        let mut clock = MatroskaClock::Start;
+        // Six 80-frame packets per five milliseconds. Placing each by
+        // timestamp would alternate between gaps and overlaps.
+        for (index, frame) in [0, 96, 176, 192, 288, 384, 480].into_iter().enumerate() {
+            assert_eq!(
+                clock.place(frame, 80, 96_000, false),
+                usize_to_u64(index) * 80
+            );
+        }
+        assert_eq!(clock.place(600, 80, 96_000, true), 600);
+        assert_eq!(clock.place(1920, 80, 96_000, false), 1920);
+        let mut sought = MatroskaClock::Seek(512);
+        assert_eq!(sought.place(513, 80, 96_000, true), 512);
+    }
+
+    #[cfg(feature = "gst")]
+    #[test]
     fn only_matroska_uses_the_segment_and_skips_out_of_segment_timestamps() {
         gst::init().unwrap();
         let mut segment = gst::FormattedSegment::<gst::ClockTime>::new();
@@ -1464,6 +1529,7 @@ mod tests {
             sample_rate: 48000,
             seek_frame: 48_001,
             path: Path::new("fixture.wav").to_owned(),
+            matroska: None,
             on_failure: GstFailure::Immediate,
         };
         let AudioFrameSource::Gst { pipeline, .. } = &source else {
@@ -1528,6 +1594,7 @@ mod tests {
                 sample_rate: 48_000,
                 seek_frame: 0,
                 path: Path::new("fixture.wav").to_owned(),
+                matroska: None,
                 on_failure,
             };
             let reads = Arc::new(AtomicUsize::new(0));
