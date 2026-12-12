@@ -6278,6 +6278,33 @@ void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
     viewer->setProperty("visualizationMode", 1);
     QCOMPARE(wave->zoomLevel(), deep);
     QVERIFY(!wave->detached());
+
+    // A long track can also exceed the widest spectrogram window.
+    bridge->setProperty("durationSeconds", 3600.0);
+    plot->feedPrecomputedChunk(QByteArray(kStripeBins, 'x'), kStripeBins, 0, 1, 0,
+        3600 * 48'000 / 1024, 48'000, 1024, false, true, 2, true, 2);
+    wave->setZoomLevel(2.0);
+    viewer->setProperty("visualizationMode", 0);
+    QCOMPARE(plot->zoomLevel(), plot->minimumZoomLevel());
+    viewer->setProperty("visualizationMode", 1);
+    QCOMPARE(wave->zoomLevel(), 2.0);
+
+    // An automatic spectrogram reset at a track change is not a request
+    // to discard the waveform zoom. An explicit reset is.
+    viewer->setProperty("visualizationMode", 0);
+    QVERIFY(QMetaObject::invokeMethod(surface, "resetZoom"));
+    viewer->setProperty("visualizationMode", 1);
+    QCOMPARE(wave->zoomLevel(), 2.0);
+    viewer->setProperty("visualizationMode", 0);
+    auto *reset = window->findChild<QObject *>(QStringLiteral("resetZoomAction"));
+    QVERIFY(reset && QMetaObject::invokeMethod(reset, "trigger"));
+    viewer->setProperty("visualizationMode", 1);
+    QCOMPARE(wave->zoomLevel(), 1.0);
+
+    // Returning from an unzoomed viewer leaves the pane's zoom alone.
+    surface->setProperty("_widgetZoomLevel", 2.0);
+    viewer->setProperty("visualizationMode", 0);
+    QCOMPARE(plot->zoomLevel(), 2.0);
 }
 
 // A focused library takes the letters typed for its type-ahead, F too,

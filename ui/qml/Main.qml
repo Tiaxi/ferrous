@@ -2356,15 +2356,15 @@ ApplicationWindow {
             : visualizationSurface.viewBandMode === 0
                 ? spectrogramSurface.viewPlot
                 : waveformSurface.waveformItem
-        // View › Reset Zoom, and the viewer's Reset: the shown plot at its
-        // default zoom, following the playhead. Nothing else changes; the
-        // spectrogram keeps what it has drawn.
+        // A deliberate reset returns the paired plots to their defaults.
+        // Simply entering a different viewer or starting another track
+        // does not reset a zoom chosen in the other plot.
         function resetZoom() {
-            if (visualizationSurface.spectrogramShown) {
+            if (visualizationSurface.spectrogramShown)
                 spectrogramSurface.resetZoom()
-            } else {
-                waveformSurface.waveformItem.resetZoom()
-            }
+            else
+                spectrogramSurface.chooseZoom(0)
+            waveformSurface.waveformItem.resetZoom()
         }
 
         // Whether the shown plot stays where a middle-drag panned it rather
@@ -2432,22 +2432,19 @@ ApplicationWindow {
                         Math.min(spectrum.maximumZoomLevel, requested))
                     // A round trip through the waveform need not restart
                     // analysis just to round the zoom to a whole sample hop.
-                    if (wave.zoomLevel === 1) {
-                        // Keep an explicit fit of the whole track on a round trip.
-                        if (span < duration)
-                            spectrogramSurface.chooseZoom(0)
-                    } else if (!spectrogramSurface.zoomChosen || spectrum.spanAtZoom(projected) !== span) {
+                    if (wave.zoomLevel > 1 && (!spectrogramSurface.zoomChosen
+                            || spectrum.spanAtZoom(projected) !== span)) {
                         spectrogramSurface.chooseZoom(projected)
                     }
                     spectrum.centerViewOn(center)
-                } else {
-                    // Preserve sample-level detail on a round trip through
-                    // a spectrogram already at its limit.
-                    const beyondLimit = requested > spectrum.maximumZoomLevel
-                        && spectrum.zoomLevel === spectrum.maximumZoomLevel
-                    if (!spectrogramSurface.zoomChosen && !isFinite(center))
-                        wave.resetZoom()
-                    else if (!beyondLimit)
+                } else if (spectrogramSurface.zoomChosen || isFinite(center)) {
+                    // A round trip through either limit preserves the wider
+                    // or finer waveform view that the spectrogram cannot show.
+                    const minimum = spectrum.minimumZoomLevel()
+                    const beyondLimit = wave.zoomLevel > 1
+                        && ((requested > spectrum.maximumZoomLevel && spectrum.zoomLevel === spectrum.maximumZoomLevel)
+                            || (requested < minimum && spectrum.zoomLevel === minimum))
+                    if (!beyondLimit)
                         wave.zoomLevel = duration / span
                     wave.centerViewOn(center)
                 }

@@ -279,8 +279,10 @@ the spectrogram visible until the waveform has a picture to show.
 After a zoom, switching plots transfers the requested span in seconds.
 The waveform divides the track duration by its zoom factor. The spectrogram
 uses the width and the sample spacing of its columns at the requested zoom,
-including while it waits for new columns. At the spectrogram’s zoom limit,
-the waveform can keep a finer scale for the return trip.
+including while it waits for new columns. At either spectrogram zoom limit,
+the waveform keeps its own scale for the return trip. Reset Zoom restores
+the paired defaults. An automatic change to one plot’s default leaves
+the other plot’s zoom alone.
 
 While the window is on screen, a hidden waveform can fetch whole-track
 detail for its first appearance. It does this when the overview alone
