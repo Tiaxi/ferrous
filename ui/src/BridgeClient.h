@@ -1406,8 +1406,8 @@ private:
     bool m_diagnosticsLoading{false};
     bool m_diagnosticsShown{false};
     QString m_libraryLastError;
-    // The roots, with their reasons, already reported or logged as not watched.
-    QSet<QString> m_reportedUnwatchedRoots;
+    // The roots and reasons already reported or logged for this session.
+    QSet<QString> m_reportedRootWarnings;
     bool m_libraryWatchEnabled{true};
     QString m_pendingAddRootPath;
     qint64 m_pendingAddRootIssuedMs{0};

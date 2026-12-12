@@ -650,12 +650,8 @@ impl Drop for AudioFrameSource {
 /// `GStreamer` for formats Symphonia cannot decode (AC3/DTS).
 /// Returns `(source, native_sample_rate, native_channels, length)`.
 pub(super) fn open_audio_file(path: &Path) -> Option<(AudioFrameSource, u64, usize, TrackLength)> {
-    // Skip Symphonia for raw AC3/DTS — it can't decode them but its probe
-    // can misidentify the bitstream as another format, returning wrong
-    // sample rate and channel count (e.g. 32 kHz stereo for a 48 kHz 5.1
-    // DTS file).
     #[cfg(feature = "gst")]
-    if is_raw_surround_file(path) {
+    if super::prefer_gstreamer(path) {
         return open_gstreamer_file(path);
     }
     if let Some(sf) = open_symphonia_file(path) {
@@ -1869,6 +1865,64 @@ mod tests {
             assert_eq!((rate, channels), (8_000, 1), "{name}");
             drop(source);
             std::fs::remove_file(&path).expect("remove fixture");
+        }
+    }
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn mogg_analysis_keeps_the_playback_channel_order_across_a_seek() {
+        use crate::audio_fixtures::{MOGG, MOGG_HZ};
+        use crate::raw_audio::tone_share;
+        for (channels, bytes) in MOGG {
+            let path = std::env::temp_dir().join(format!(
+                "ferrous-analysis-mogg-{}-{channels}.mogg",
+                std::process::id()
+            ));
+            std::fs::write(&path, bytes).unwrap();
+            let metadata = crate::metadata::load_metadata_for_path(&path);
+            assert_eq!(metadata.channels, Some(channels as u8));
+            assert_eq!(metadata.format_label, "Vorbis");
+            let labels = crate::analysis::probe_source_channel_labels(&path);
+            if channels == 8 {
+                assert_eq!(labels, ["L", "R", "C", "LFE", "RL", "RR", "SL", "SR"]);
+            } else {
+                assert!(labels.iter().all(String::is_empty), "{labels:?}");
+            }
+            for start in [0, 38_400] {
+                let (first, decoded) = analysis_decode(&path, (start > 0).then_some(start));
+                assert_eq!(first, Some(start));
+                let seconds = start as f64 / 48_000.;
+                let window = crate::analysis::waveform_window::decode_waveform_window(
+                    &path,
+                    seconds,
+                    seconds + 0.25,
+                    12_000,
+                )
+                .unwrap();
+                assert_eq!(window.channel_count as usize, channels);
+                assert_eq!(window.frames_per_point, 1);
+                for (i, &hz) in MOGG_HZ[..channels].iter().enumerate() {
+                    let samples: Vec<_> = decoded
+                        .chunks_exact(channels)
+                        .map(|frame| frame[i])
+                        .collect();
+                    let wave: Vec<_> = window
+                        .extrema
+                        .chunks_exact(2 * channels)
+                        .map(|frame| frame[2 * i])
+                        .collect();
+                    for lane in [&samples, &wave] {
+                        let section = &lane[4800..9600];
+                        assert!(
+                            tone_share(section, 48000, hz) > 0.95,
+                            "{channels} ch, {hz} Hz"
+                        );
+                        let peak = section.iter().copied().fold(0f32, f32::max);
+                        assert_eq!(peak > 0.1, start == 0, "peak {peak}");
+                    }
+                }
+            }
+            std::fs::remove_file(path).unwrap();
         }
     }
 

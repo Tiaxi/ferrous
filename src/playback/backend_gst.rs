@@ -4543,9 +4543,7 @@ impl OutputMix {
     }
 }
 
-/// Installs probes on `capsfilter`'s src pad that report the channels of the
-/// stream and silence channels.  Placed after `audioconvert` +
-/// `audioresample` so the format is fully negotiated.
+/// Silence channels of the decoded stream before the output mixes them down.
 ///
 /// The probe works out the silenced channels for each buffer, so a stream
 /// with other channels than the last gets the right ones from its first
@@ -4560,22 +4558,6 @@ fn install_channel_mute_probe(capsfilter: &gst::Element, output_mix: &Arc<Output
     let Some(src_pad) = capsfilter.static_pad("src") else {
         return;
     };
-    let reported = Arc::clone(output_mix);
-    src_pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_pad, info| {
-        if let Some(gst::PadProbeData::Event(ref event)) = info.data {
-            if let gst::EventView::Caps(caps) = event.view() {
-                if let Some(channels) = caps
-                    .caps()
-                    .structure(0)
-                    .and_then(|s| s.get::<i32>("channels").ok())
-                    .and_then(|channels| u32::try_from(channels).ok())
-                {
-                    reported.channels.store(channels, Ordering::Relaxed);
-                }
-            }
-        }
-        gst::PadProbeReturn::Ok
-    });
     let output_mix = Arc::clone(output_mix);
     src_pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
         let mix = output_mix.load();
@@ -4588,66 +4570,22 @@ fn install_channel_mute_probe(capsfilter: &gst::Element, output_mix: &Arc<Output
         let Some(caps) = pad.current_caps() else {
             return gst::PadProbeReturn::Ok;
         };
-        let Some(structure) = caps.structure(0) else {
+        let Ok(audio) = gstreamer_audio::AudioInfo::from_caps(&caps) else {
             return gst::PadProbeReturn::Ok;
         };
-        // Only process interleaved audio.  Planar layouts have a
-        // different memory arrangement; skip gracefully (no common
-        // audio sink negotiates planar).
-        let layout: &str = structure.get::<&str>("layout").unwrap_or("interleaved");
-        if layout != "interleaved" {
-            return gst::PadProbeReturn::Ok;
-        }
-        let channels: i32 = structure.get("channels").unwrap_or(1);
-        if channels <= 0 {
-            return gst::PadProbeReturn::Ok;
-        }
-        let format_str: &str = structure.get::<&str>("format").unwrap_or("S16LE");
-        let bps = gst_audio_format_bytes_per_sample(format_str);
-        if bps == 0 {
-            return gst::PadProbeReturn::Ok;
-        }
-        let is_float = matches!(format_str, "F32LE" | "F32BE" | "F64LE" | "F64BE");
-        let is_big_endian = matches!(
-            format_str,
-            "S16BE"
-                | "U16BE"
-                | "S24BE"
-                | "U24BE"
-                | "S24_32BE"
-                | "U24_32BE"
-                | "S32BE"
-                | "U32BE"
-                | "F32BE"
-                | "F64BE"
-        );
-        // channels is guaranteed positive by the check above.
-        let num_channels = channels.cast_unsigned() as usize;
-        let mask = mix.silenced(channels.cast_unsigned());
+        let mask = mix.silenced(audio.channels());
         if mask == 0 {
             return gst::PadProbeReturn::Ok;
         }
-        let frame_size = num_channels * bps;
-        let buffer = buffer.make_mut();
-        if let Ok(mut map) = buffer.map_writable() {
-            let data = map.as_mut_slice();
-            let mut toggle = false;
-            for frame in data.chunks_exact_mut(frame_size) {
-                toggle = !toggle;
-                for ch in 0..num_channels.min(u64::BITS as usize) {
-                    if mask & (1u64 << ch) != 0 {
-                        let start = ch * bps;
-                        let end = start + bps;
-                        if end <= frame.len() {
-                            write_mute_sample(
-                                &mut frame[start..end],
-                                bps,
-                                is_float,
-                                is_big_endian,
-                                toggle,
-                            );
-                        }
-                    }
+        let width = (audio.width() / 8) as usize;
+        let noise = [true, false].map(|positive| mute_sample(audio.format_info(), positive));
+        if let Ok(mut map) = buffer.make_mut().map_writable() {
+            for (i, frame) in map.chunks_exact_mut(audio.bpf() as usize).enumerate() {
+                let mut muted = mask;
+                while muted != 0 {
+                    let start = muted.trailing_zeros() as usize * width;
+                    frame[start..start + width].copy_from_slice(&noise[i % 2][..width]);
+                    muted &= muted - 1;
                 }
             }
         }
@@ -4655,65 +4593,33 @@ fn install_channel_mute_probe(capsfilter: &gst::Element, output_mix: &Arc<Output
     });
 }
 
-/// Write an inaudible sample that alternates polarity each frame,
-/// producing a ~24 kHz square wave at ±1 LSB (integer) or ±1e-20
-/// (float).  The AC energy prevents DAC auto-mute from engaging.
-fn write_mute_sample(
-    dst: &mut [u8],
-    bps: usize,
-    is_float: bool,
-    is_big_endian: bool,
-    positive: bool,
-) {
-    dst.fill(0);
-    if is_float {
-        // ±1e-20: ~−400 dB, well below any audible threshold.
-        if bps == 4 {
-            let val: f32 = if positive { 1e-20 } else { -1e-20 };
-            let bytes = if is_big_endian {
-                val.to_be_bytes()
-            } else {
-                val.to_le_bytes()
-            };
-            dst[..4].copy_from_slice(&bytes);
+/// The input is interleaved but can have any raw sample format. In
+/// particular, silence in unsigned PCM is the midpoint, not zero.
+fn mute_sample(format: gstreamer_audio::AudioFormatInfo, positive: bool) -> [u8; 8] {
+    let mut bytes = if format.is_float() {
+        let value = if positive { 1e-20 } else { -1e-20 };
+        if format.width() == 32 {
+            u64::from(f32::to_bits(value)).to_le_bytes()
         } else {
-            let val: f64 = if positive { 1e-20 } else { -1e-20 };
-            let bytes = if is_big_endian {
-                val.to_be_bytes()
-            } else {
-                val.to_le_bytes()
-            };
-            dst[..8].copy_from_slice(&bytes);
+            f64::from(value).to_le_bytes()
         }
     } else {
-        // Integer: ±1 LSB.  Two's complement: +1 = 0x01 in LSB,
-        // −1 = 0xFF in all bytes (sign-extended).
-        if positive {
-            if is_big_endian {
-                dst[bps - 1] = 0x01;
-            } else {
-                dst[0] = 0x01;
-            }
+        let zero = if format.is_signed() {
+            0u64
         } else {
-            dst.fill(0xFF);
+            1u64 << (format.depth() - 1)
+        };
+        if positive {
+            zero + 1
+        } else {
+            zero.wrapping_sub(1)
         }
+        .to_le_bytes()
+    };
+    if format.is_big_endian() {
+        bytes[..(format.width() / 8) as usize].reverse();
     }
-}
-
-/// Returns the number of bytes per sample for a `GStreamer` audio format
-/// string (e.g. "F32LE" → 4, "S16LE" → 2).  Returns 0 for unknown
-/// formats.
-fn gst_audio_format_bytes_per_sample(format: &str) -> usize {
-    match format {
-        "S8" | "U8" => 1,
-        "S16LE" | "S16BE" | "U16LE" | "U16BE" => 2,
-        "S24LE" | "S24BE" | "U24LE" | "U24BE" => 3,
-        // 24-bit audio packed in 32-bit containers uses 4 bytes per sample.
-        "S24_32LE" | "S24_32BE" | "U24_32LE" | "U24_32BE" | "S32LE" | "S32BE" | "U32LE"
-        | "U32BE" | "F32LE" | "F32BE" => 4,
-        "F64LE" | "F64BE" => 8,
-        _ => 0,
-    }
+    bytes
 }
 
 fn build_output_sink() -> anyhow::Result<gst::Element> {
@@ -4746,12 +4652,22 @@ fn build_capsfilter(caps: &gst::Caps) -> anyhow::Result<gst::Element> {
     Ok(capsfilter)
 }
 
-/// Observe format renegotiation without copying or converting audio for analysis.
-fn install_caps_change_probe(element: &gst::Element, analysis_tx: Sender<AnalysisCommand>) {
+/// Follow the decoded format at the start of each stream, including gapless
+/// changes of channel layout with no change of sample rate.
+fn install_caps_change_probe(
+    element: &gst::Element,
+    convert: &gst::Element,
+    output: &gst::Element,
+    mix: &Arc<OutputMix>,
+    analysis_tx: Sender<AnalysisCommand>,
+) {
     let Some(sink) = element.static_pad("sink") else {
         return;
     };
     let last_rate = AtomicU64::new(0);
+    let mix = Arc::clone(mix);
+    let output = output.downgrade();
+    let convert = convert.downgrade();
     sink.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_pad, info| {
         if let Some(gst::PadProbeData::Event(ref event)) = info.data {
             if let gst::EventView::Caps(caps_ev) = event.view() {
@@ -4759,15 +4675,35 @@ fn install_caps_change_probe(element: &gst::Element, analysis_tx: Sender<Analysi
                 if cfg!(feature = "profiling-logs") {
                     eprintln!("[ferrous] audio sink caps change: {caps}");
                 }
-                if let Some(rate) = caps
-                    .structure(0)
-                    .and_then(|s| s.get::<i32>("rate").ok())
-                    .and_then(|rate| u32::try_from(rate).ok())
-                    .filter(|rate| *rate > 0)
-                {
-                    if last_rate.swap(u64::from(rate), Ordering::Relaxed) != u64::from(rate) {
-                        let _ = analysis_tx.send(AnalysisCommand::SetSampleRate(rate));
+                let Ok(audio) = gstreamer_audio::AudioInfo::from_caps(caps) else {
+                    return gst::PadProbeReturn::Ok;
+                };
+                mix.channels.store(audio.channels(), Ordering::Relaxed);
+                // A sound server can accept ten unpositioned channels
+                // without knowing where to play them. Request the mix
+                // here and restore normal negotiation for the next track.
+                let downmix = audio.channels() > 8 && audio.is_unpositioned();
+                if let (Some(output), Some(convert)) = (output.upgrade(), convert.upgrade()) {
+                    let caps = gst::Caps::builder("audio/x-raw")
+                        .field_if("channels", gst::IntRange::new(1i32, 2), downmix)
+                        .build();
+                    // Reordering a narrower unpositioned stream can silence
+                    // it even when its width does not change.
+                    convert.set_property_from_str(
+                        "input-channels-reorder-mode",
+                        if audio.channels() <= 8 && audio.is_unpositioned() {
+                            "none"
+                        } else {
+                            "unpositioned"
+                        },
+                    );
+                    if output.property::<gst::Caps>("caps") != caps {
+                        output.set_property("caps", caps);
                     }
+                }
+                let rate = audio.rate();
+                if last_rate.swap(u64::from(rate), Ordering::Relaxed) != u64::from(rate) {
+                    let _ = analysis_tx.send(AnalysisCommand::SetSampleRate(rate));
                 }
             }
         }
@@ -4776,8 +4712,8 @@ fn install_caps_change_probe(element: &gst::Element, analysis_tx: Sender<Analysi
 }
 
 /// The bin that playbin plays to: it reports format changes to analysis,
-/// converts to a format `sink` takes, applies `ReplayGain`, and silences
-/// muted channels.
+/// applies `ReplayGain`, silences muted channels, and converts to a format
+/// `sink` takes.
 ///
 /// The bin holds no queue. Playsink already reads ahead into its own queue,
 /// which also gives the output its own streaming thread. When `sink`
@@ -4794,8 +4730,25 @@ fn build_audio_output_bin(
 ) -> anyhow::Result<gst::Bin> {
     let bin = gst::Bin::new();
     let raw_audio_caps = build_raw_audio_caps();
-    let input_capsfilter = build_capsfilter(&raw_audio_caps)?;
+    let input_capsfilter = build_capsfilter(
+        &gst::Caps::builder("audio/x-raw")
+            .field("layout", "interleaved")
+            .build(),
+    )?;
+    // Vorbis above eight channels has no speaker positions. Let audioconvert
+    // average them when mixing down, leaving positioned surround alone.
     let convert = gst::ElementFactory::make("audioconvert").build()?;
+    anyhow::ensure!(
+        convert
+            .find_property("input-channels-reorder-mode")
+            .is_some()
+            && convert.find_property("input-channels-reorder").is_some(),
+        "audio mixing requires GStreamer base plugins 1.26 or newer"
+    );
+    // Allow wide input during playbin's format queries, before the first
+    // caps event reaches the bin. The probe selects the actual stream mix.
+    convert.set_property_from_str("input-channels-reorder", "mono");
+    convert.set_property_from_str("input-channels-reorder-mode", "unpositioned");
     let resample = gst::ElementFactory::make("audioresample").build()?;
     let output_capsfilter = build_capsfilter(&raw_audio_caps)?;
     let elements = [
@@ -4808,18 +4761,19 @@ fn build_audio_output_bin(
     bin.add_many(elements)
         .context("failed to add audio output elements")?;
     gst::Element::link_many(elements).context("failed to link audio output")?;
-    install_caps_change_probe(&input_capsfilter, analysis_tx);
-    // In the format `sink` plays, and before the channels are silenced, as
-    // the gain would scale the silence's noise away.
-    gain_stage.install(
-        &output_capsfilter
-            .static_pad("sink")
-            .context("missing output capsfilter pad")?,
+    install_caps_change_probe(
+        &input_capsfilter,
+        &convert,
+        &output_capsfilter,
+        output_mix,
+        analysis_tx,
     );
-    install_channel_mute_probe(&output_capsfilter, output_mix);
     let ingress = input_capsfilter
         .static_pad("sink")
         .context("missing ingress pad")?;
+    // Apply the gain before the mutes so it cannot scale away their noise.
+    gain_stage.install(&ingress);
+    install_channel_mute_probe(&input_capsfilter, output_mix);
     let ghost = gst::GhostPad::with_target(&ingress)?;
     ghost.set_active(true)?;
     bin.add_pad(&ghost)?;
@@ -4831,6 +4785,20 @@ mod tests {
     use super::*;
     use crate::playback::PathRenames;
     use std::sync::TryLockError;
+
+    #[test]
+    fn muting_before_conversion_centres_the_noise_on_pcm_silence() {
+        use gstreamer_audio::AudioFormat;
+        gst::init().unwrap();
+        for (format, plus, minus) in [
+            (AudioFormat::U8, &[129][..], &[127][..]),
+            (AudioFormat::U16be, &[128, 1], &[127, 255]),
+            (AudioFormat::S24le, &[1, 0, 0], &[255; 3]),
+        ] {
+            assert_eq!(&mute_sample(format.into(), true)[..plus.len()], plus);
+            assert_eq!(&mute_sample(format.into(), false)[..minus.len()], minus);
+        }
+    }
 
     #[test]
     fn a_mix_is_read_whole_while_the_engine_stores_another() {
@@ -5369,6 +5337,46 @@ mod gst_integration_tests {
             }
         }
         Err(trace.report("timeout waiting for Playing state", ""))
+    }
+
+    #[test]
+    fn a_narrower_unpositioned_stream_keeps_its_channels() {
+        gst::init().unwrap();
+        let caps = gst::Caps::builder("audio/x-raw")
+            .field("format", "S16LE")
+            .field("layout", "interleaved")
+            .field("rate", 48_000i32)
+            .field("channels", 4i32)
+            .field("channel-mask", gst::Bitmask(0))
+            .build();
+        let source = gstreamer_app::AppSrc::builder()
+            .caps(&caps)
+            .format(gst::Format::Time)
+            .build();
+        let sink = gstreamer_app::AppSink::builder()
+            .caps(&caps)
+            .sync(false)
+            .build();
+        let (tx, _rx) = unbounded();
+        let output =
+            build_audio_output_bin(tx, &Arc::default(), &GainStage::new(), sink.upcast_ref())
+                .unwrap();
+        let pipeline = gst::Pipeline::new();
+        pipeline
+            .add_many([source.upcast_ref::<gst::Element>(), output.upcast_ref()])
+            .unwrap();
+        source.link(&output).unwrap();
+        let samples = [1000i16, -2000, 3000, -4000].map(i16::to_le_bytes).concat();
+        source
+            .push_buffer(gst::Buffer::from_mut_slice(samples.clone()))
+            .unwrap();
+        source.end_of_stream().unwrap();
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let sample = sink.try_pull_sample(gst::ClockTime::from_seconds(2));
+        pipeline.set_state(gst::State::Null).unwrap();
+        let sample = sample.expect("four-channel output");
+        let data = sample.buffer().unwrap().map_readable().unwrap();
+        assert_eq!(data.as_slice(), samples);
     }
 
     #[test]
@@ -8095,6 +8103,129 @@ mod engine_tests {
         assert_eq!(output.format, Some(format));
         let share = crate::raw_audio::tone_share(&output.samples[window], 44_100, 440.0);
         assert!(share > 0.9, "the tone has {share} of the power");
+    }
+
+    /// Capture the actual stereo mix. An unconstrained fakesink would
+    /// accept the native layout and never exercise the downmix.
+    fn mogg_stereo(path: &Path, mix: ChannelMix, channels: usize) -> [Vec<f32>; 2] {
+        gst::init().unwrap();
+        let playbin = gst::ElementFactory::make("playbin3").build().unwrap();
+        configure_playbin_flags(&playbin);
+        let caps = gst::Caps::builder("audio/x-raw")
+            .field("format", "F32LE")
+            .field("layout", "interleaved")
+            .field("channels", 2i32)
+            .build();
+        let sink = gstreamer_app::AppSink::builder()
+            .caps(&caps)
+            .sync(false)
+            .wait_on_eos(false)
+            .build();
+        let (tx, _rx) = unbounded();
+        let output_mix = Arc::new(OutputMix::default());
+        output_mix.store(mix);
+        let output =
+            build_audio_output_bin(tx, &output_mix, &GainStage::new(), sink.upcast_ref()).unwrap();
+        playbin.set_property("audio-sink", &output);
+        playbin.set_property("uri", file_uri(path).unwrap());
+        playbin.set_state(gst::State::Playing).unwrap();
+        let message = playbin.bus().unwrap().timed_pop_filtered(
+            gst::ClockTime::from_seconds(10),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        );
+        let mut stereo = [Vec::new(), Vec::new()];
+        while let Some(sample) = sink.try_pull_sample(gst::ClockTime::ZERO) {
+            let buffer = sample.buffer().unwrap().map_readable().unwrap();
+            for frame in buffer.chunks_exact(8) {
+                for (out, sample) in stereo.iter_mut().zip(frame.chunks_exact(4)) {
+                    out.push(f32::from_le_bytes(sample.try_into().unwrap()));
+                }
+            }
+        }
+        playbin.set_state(gst::State::Null).unwrap();
+        assert!(
+            matches!(
+                message.as_ref().map(|m| m.view()),
+                Some(gst::MessageView::Eos(_))
+            ),
+            "{message:?}"
+        );
+        assert_eq!(
+            output_mix.channels.load(Ordering::Relaxed) as usize,
+            channels
+        );
+        stereo
+    }
+
+    #[test]
+    fn mogg_stereo_mix_and_solos_keep_source_channel_identity() {
+        use crate::audio_fixtures::{MOGG, MOGG_HZ};
+        use crate::raw_audio::tone_share;
+        let fixtures = Fixtures::new("mogg-stereo");
+        for (channels, bytes) in MOGG {
+            let path = fixtures.dir.join(format!("{channels}.mogg"));
+            std::fs::write(&path, bytes).unwrap();
+            let stereo = mogg_stereo(&path, ChannelMix::default(), channels);
+            for (index, &hz) in MOGG_HZ[..channels].iter().enumerate() {
+                let shares = stereo
+                    .each_ref()
+                    .map(|side| tone_share(&side[4800..9600], 48000, hz));
+                if channels == 10 {
+                    assert!(
+                        shares.iter().all(|s| (0.08..0.12).contains(s)),
+                        "{hz}: {shares:?}"
+                    );
+                } else {
+                    assert!(shares.iter().any(|s| *s > 0.02), "{hz}: {shares:?}");
+                }
+                let solo = ChannelMix {
+                    soloed: 1 << index,
+                    muted: 0,
+                };
+                let isolated = mogg_stereo(&path, solo, channels);
+                assert!(
+                    isolated
+                        .iter()
+                        .any(|side| tone_share(&side[4800..9600], 48000, hz) > 0.95),
+                    "solo {index} of {channels}"
+                );
+            }
+            let muted = mogg_stereo(
+                &path,
+                ChannelMix {
+                    muted: 1 << (channels - 1),
+                    soloed: 0,
+                },
+                channels,
+            );
+            for side in muted {
+                assert!(tone_share(&side[4800..9600], 48000, MOGG_HZ[channels - 1]) < 0.001);
+            }
+        }
+    }
+
+    #[test]
+    fn mogg_seek_and_gapless_handover_restore_positioned_surround() {
+        let fixtures = Fixtures::new("mogg-handover");
+        let [eight, ten] = crate::audio_fixtures::MOGG.map(|(channels, bytes)| {
+            let path = fixtures.dir.join(format!("{channels}.mogg"));
+            std::fs::write(&path, bytes).unwrap();
+            path
+        });
+        let mut engine = Engine::start();
+        let audio = record_first_channel(&engine.playbin);
+        engine.send(PlaybackCommand::LoadQueue(vec![ten, eight.clone()]));
+        engine.send(PlaybackCommand::Play);
+        engine.wait_until("a stereo mix of the ten channels", |_| {
+            audio.lock().unwrap().format == Some((2, 48_000))
+        });
+        engine.send(PlaybackCommand::Seek(millis(600)));
+        assert_change(&engine.wait_for_changes(2), &eight, 1, Expect::Gapless);
+        assert_eq!(engine.seeked.len(), 1);
+        engine.wait_until("all eight positioned channels", |_| {
+            audio.lock().unwrap().format == Some((8, 48_000))
+        });
+        assert!(engine.errors.is_empty(), "{:?}", engine.errors);
     }
 
     #[test]

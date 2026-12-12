@@ -382,8 +382,20 @@ fn a_finished_scan_of_the_whole_root_records_when_it_was_scanned() {
     let (tx, _rx) = unbounded();
     assert_eq!(scanned_at(&conn, &root), None, "never scanned");
 
+    // A skipped format explains what is missing without failing the scan
+    // or preventing its completion time from advancing.
+    let wrapped = root.join("wrapped.mogg");
+    fs::write(&wrapped, b"wrapper").unwrap();
     let before = unix_ts_i64();
     run_scans(&conn, std::slice::from_ref(&root), None, &mut library, &tx).expect("scan");
+    assert_eq!(
+        library.status.root_problems[0].problem,
+        crate::mogg::UNSUPPORTED
+    );
+    assert!(scanned_at(&conn, &root).is_some());
+    fs::remove_file(wrapped).unwrap();
+    run_scans(&conn, std::slice::from_ref(&root), None, &mut library, &tx).unwrap();
+    assert!(library.status.root_problems.is_empty());
     let first = scanned_at(&conn, &root).expect("a finished scan is recorded");
     assert!(first >= before && first <= unix_ts_i64(), "{first}");
 

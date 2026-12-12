@@ -633,7 +633,7 @@ Item {
     const QString muteButton = QStringLiteral("plotLaneMuteButton");
     const QString soloButton = QStringLiteral("plotLaneSoloButton");
 
-    for (const int channels : {2, 6}) {
+    for (const int channels : {2, 6, 10}) {
         bridge.setChannels(channels);
         QTRY_COMPARE(waveform->channelCount(), channels);
         // Muting some channels, then soloing each one, then soloing two with

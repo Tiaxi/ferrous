@@ -640,6 +640,8 @@ mod tests {
         for (name, bytes, extension) in [
             // 1.024 s at 48 kHz: three whole tiles.
             ("AC-3", TEST_AC3.to_vec(), "ac3"),
+            ("MOGG 8", crate::audio_fixtures::MOGG[0].1.to_vec(), "mogg"),
+            ("MOGG 10", crate::audio_fixtures::MOGG[1].1.to_vec(), "mogg"),
             ("AC-3, three times", TEST_AC3.repeat(3), "ac3"),
             ("DTS, four times", TEST_DTS.repeat(4), "dts"),
             ("ripped AC-3", ripped_surround_bytes(TEST_AC3).0, "AC3"),

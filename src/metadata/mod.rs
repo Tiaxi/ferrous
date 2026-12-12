@@ -579,7 +579,7 @@ fn format_label_from_extension(extension: Option<&str>) -> String {
         "mp1" => "MP1".to_string(),
         "mp2" => "MP2".to_string(),
         "mp3" => "MP3".to_string(),
-        "ogg" => "Vorbis".to_string(),
+        "ogg" | "mogg" => "Vorbis".to_string(),
         "opus" => "Opus".to_string(),
         "wav" | "wave" => "WAV".to_string(),
         "wv" => "WavPack".to_string(),

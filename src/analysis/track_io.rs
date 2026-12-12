@@ -21,8 +21,6 @@ use super::cache::{
 use super::decoders::{open_symphonia_file, SymphoniaFile};
 use crate::file_identity::FileId;
 use crate::playback::{remap_path, PathRenames};
-#[cfg(feature = "gst")]
-use crate::raw_audio::is_raw_surround_file;
 use crate::worker_thread::JoinableThread;
 
 /// What a probe found out about a file's audio.
@@ -32,18 +30,15 @@ pub(super) enum TrackFormat {
         sample_rate: u32,
         channels: usize,
     },
-    /// Symphonia cannot read the file, or it is raw surround audio, which
-    /// it is not asked to read. The spectrogram worker finds the format
-    /// when it opens the file.
+    /// The spectrogram worker finds the format when it opens the file
+    /// with `GStreamer`.
     Unknown,
 }
 
 /// The format of a file without reading it, when its name tells.
 pub(super) fn format_from_name(path: &Path) -> Option<TrackFormat> {
-    // Symphonia misreads raw AC3/DTS and spends long on them on network
-    // storage; only GStreamer opens them.
     #[cfg(feature = "gst")]
-    if is_raw_surround_file(path) {
+    if super::prefer_gstreamer(path) {
         return Some(TrackFormat::Unknown);
     }
     let _ = path;

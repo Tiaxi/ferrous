@@ -1874,7 +1874,7 @@ ApplicationWindow {
             ? I18n.i18nc("@title:window", "Open Files")
             : I18n.i18nc("@title:window", "Add Files")
         fileMode: Platform.FileDialog.OpenFiles
-        readonly property string audioPatterns: "*.mp3 *.flac *.m4a *.aac *.ogg *.opus *.wav *.ac3 *.dts"
+        readonly property string audioPatterns: "*.mp3 *.flac *.m4a *.aac *.ogg *.mogg *.opus *.wav *.ac3 *.dts"
             + " *.aif *.aiff *.aifc *.wv *.ape *.wma *.mka *.m4b *.au"
         nameFilters: [
             I18n.i18nc("@item:inlistbox file type filter; keep the patterns in parentheses",
