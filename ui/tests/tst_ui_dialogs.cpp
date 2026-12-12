@@ -1646,6 +1646,16 @@ void UiDialogsTest::propertiesShowsWholePathsAndOpensTheFolderFromTheFooter() {
     QVERIFY(openFolderInterface != nullptr);
     QCOMPARE(openFolderInterface->role(), QAccessible::Button);
 
+    // Copy the original path, without the indentation or line breaks.
+    QQuickItem *copy = visibleNamed(dialogWindow, QStringLiteral("propertiesCopyPathButton"));
+    QVERIFY(copy != nullptr && footer->isAncestorOf(copy));
+    QVERIFY(sceneRect(openFolder).right() < sceneRect(copy).left());
+    QVERIFY(sceneRect(copy).right() < sceneRect(close).left());
+    QGuiApplication::clipboard()->clear();
+    QVERIFY(tabTo(dialogWindow, copy));
+    QTest::keyClick(dialogWindow, Qt::Key_Space);
+    QCOMPARE(QGuiApplication::clipboard()->text(), path);
+
     // Tab reaches it, and Space shows the track's file in its folder.
     QQmlComponent component(&main.engine);
     component.setData(QByteArrayLiteral(R"QML(
@@ -1682,6 +1692,7 @@ QtObject {
     QVERIFY((dialog = openProperties(main, album)) != nullptr);
     QTRY_VERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesSection_unreadable")) != nullptr);
     QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesOpenFolderButton")) == nullptr);
+    QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesCopyPathButton")) == nullptr);
     QVERIFY(visibleNamed(dialogWindow, QStringLiteral("propertiesCloseButton")) != nullptr);
     QList<QQuickItem *> paths = shownPaths(dialogWindow);
     QCOMPARE(paths.size(), 2);
