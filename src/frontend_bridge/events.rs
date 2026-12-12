@@ -1036,6 +1036,7 @@ fn queue_lastfm_scrobble_if_ready(
         return;
     }
     let entry = LastFmScrobbleEntry {
+        account: String::new(),
         artist: tracker.artist.clone(),
         track: tracker.track.clone(),
         album: lastfm::normalize_album_for_submission(&tracker.album),
