@@ -278,6 +278,14 @@ waveform so switching back is immediate. While covered, it ignores input
 and stays out of the accessibility tree. Switching to the waveform keeps
 the spectrogram visible until the waveform has a picture to show.
 
+After a zoom, switching plots transfers the requested span in seconds.
+The waveform divides the track duration by its zoom factor. The spectrogram
+uses the width and the sample spacing of its columns at the requested zoom,
+including while it waits for new columns. At either spectrogram zoom limit,
+the waveform keeps its own scale for the return trip. Reset Zoom restores
+the paired defaults. An automatic change to one plot’s default leaves
+the other plot’s zoom alone.
+
 While the window is on screen, a hidden waveform can fetch whole-track
 detail for its first appearance. It does this when the overview alone
 cannot draw the channels or mix accurately. The editor keeps the result
@@ -347,7 +355,9 @@ On release, [ViewFollow](../ui/src/ViewFollow.h) decides when to glide back.
   playhead in sight as it returns to the middle.
 - **Already beyond the view.** Leave the view where the user put it.
 
-The glide follows playback time. Switching plots returns both to the playhead.
+The glide follows playback time. Switching between centered plots transfers
+the center of a detached view and arms it again for the current playhead.
+A rolling spectrogram always follows playback.
 
 **Switching from centered to rolling** needs a whole view of history behind
 the playhead. A centered session can fill the missing left half. If the session

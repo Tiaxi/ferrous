@@ -4002,6 +4002,31 @@ double SpectrogramItem::minimumZoomLevel() const {
     return minimumZoomLevelLocked();
 }
 
+double SpectrogramItem::spanAtZoom(double zoom) const {
+    QMutexLocker lock(&m_stateMutex);
+    const int rate = m_precomputedSampleRateKnown ? m_precomputedSampleRateHz : m_sampleRateHz;
+    if (rate <= 0 || width() <= 0.0) return 0.0;
+    const auto hz = static_cast<std::uint32_t>(rate);
+    const auto hop = ferrous_ffi_spectrogram_column_hop(hz, static_cast<float>(zoom));
+    return width() * referenceHopSamples(rate)
+        / (rate * ferrous_ffi_spectrogram_render_zoom(hz, hop, zoom));
+}
+
+void SpectrogramItem::centerViewOn(double seconds) {
+    auto *follow = m_viewFollow.data();
+    if (!follow || !std::isfinite(seconds)) return;
+    double position;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        if (m_displayMode != 1) return;
+        const auto geometry = followGeometryLocked();
+        if (geometry.wholeTrack || geometry.spanSeconds <= 0.0) return;
+        position = std::max(0.0, currentRenderPositionSecondsLocked(m_now()));
+    }
+    follow->detach(seconds, 0.5);
+    follow->arm(position);
+}
+
 double SpectrogramItem::backendZoomForRequestLocked() const {
     // The backend keeps its zoom for a request too close to it; see
     // accepted_spectrogram_zoom in src/analysis.

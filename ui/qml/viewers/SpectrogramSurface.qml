@@ -218,8 +218,9 @@ Item {
         return first && first.spectrogramItem ? first.spectrogramItem.maximumZoomLevel : 16.0
     }
     readonly property real _chosenZoomLevel: root.viewerMode ? root._viewerZoomLevel : root._widgetZoomLevel
+    readonly property bool zoomChosen: root._chosenZoomLevel > 0
     // The zoom shown: the viewer keeps one of its own.
-    readonly property real zoomLevel: root._chosenZoomLevel > 0
+    readonly property real zoomLevel: root.zoomChosen
         ? Math.min(root._chosenZoomLevel, root.maximumZoomLevel) : root.defaultZoomLevel
     onMaximumZoomLevelChanged: {
         // The zoom shown keeps to the new limit from now on.
@@ -229,6 +230,14 @@ Item {
             }
         } else if (root._widgetZoomLevel > root.maximumZoomLevel) {
             root._widgetZoomLevel = root.maximumZoomLevel
+        }
+    }
+
+    function chooseZoom(level) {
+        if (root.viewerMode) {
+            root._viewerZoomLevel = level
+        } else {
+            root._widgetZoomLevel = level
         }
     }
 
@@ -562,18 +571,14 @@ Item {
                     }
                     stretchShortTracks: root.uiBridge.stretchShortTracks
                     // Each lane at its own default, which its data tells.
-                    zoomLevel: root._chosenZoomLevel > 0
+                    zoomLevel: root.zoomChosen
                         ? Math.min(root._chosenZoomLevel, spectrogramPaneItem.maximumZoomLevel)
                         : spectrogramPaneItem.defaultZoomLevel
                     onZoomRequested: (newZoomLevel) => {
                         const minZoom = spectrogramPaneItem.minimumZoomLevel()
                         const clamped = Math.max(minZoom,
                             Math.min(spectrogramPaneItem.maximumZoomLevel, newZoomLevel))
-                        if (root.viewerMode) {
-                            root._viewerZoomLevel = clamped
-                        } else {
-                            root._widgetZoomLevel = clamped
-                        }
+                        root.chooseZoom(clamped)
                     }
                     onZoomResetRequested: root.resetZoom()
                     onBackendZoomRequested: (level) => {
