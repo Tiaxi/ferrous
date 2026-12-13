@@ -269,6 +269,7 @@ ApplicationWindow {
         property real durationSeconds: 0
         property real volume: 1.0
         property int queueLength: 0
+        property bool savingPlaylist: false
         property string queueDurationText: "0:00"
         property var queueRows: []
         property int selectedQueueIndex: -1
@@ -543,6 +544,7 @@ ApplicationWindow {
         function appendAllLibraryTracks() {}
         function replaceWithPaths(paths) {}
         function appendPaths(paths) {}
+        function saveQueueAsPlaylist(destination) {}
         function insertPaths(paths, row) {}
         function playLibraryItems(items) {}
         function appendLibraryItems(items) {}
@@ -925,6 +927,18 @@ ApplicationWindow {
         text: I18n.i18nc("@action:inmenu", "Add &Folder to Queue…")
         icon.name: "folder-add"
         onTriggered: root.addExternalFolder()
+    }
+    Components.ShortcutAction {
+        id: saveQueueAsPlaylistAction
+        objectName: "saveQueueAsPlaylistAction"
+        shortcutId: "save_queue_as_playlist"
+        overrides: root.keyboardShortcutOverrides
+        text: I18n.i18nc("@action:inmenu", "&Save Queue as Playlist…")
+        icon.name: "document-save-as"
+        defaultKeyBindings: ["Ctrl+Shift+S"]
+        enabled: uiBridge.queueLength > 0 && !root.viewerOpen && !uiBridge.savingPlaylist
+            && !savePlaylistDialog.visible && root.quitStateRequestId === 0
+        onTriggered: savePlaylistDialog.open()
     }
     // As Configure Ferrous › Library adds one.
     Components.ShortcutAction {
@@ -1529,8 +1543,8 @@ ApplicationWindow {
             name: "file",
             title: I18n.i18nc("@title:group keyboard shortcuts of the File menu", "File"),
             actions: [
-                openFilesAction, addFilesAction, addFolderAction, addLibraryFolderAction,
-                playAllLibraryTracksAction, appendAllLibraryTracksAction, quitAction
+                openFilesAction, addFilesAction, addFolderAction, saveQueueAsPlaylistAction,
+                addLibraryFolderAction, playAllLibraryTracksAction, appendAllLibraryTracksAction, quitAction
             ]
         },
         {
@@ -1640,6 +1654,7 @@ ApplicationWindow {
             Components.AppMenuItem { action: openFilesAction }
             Components.AppMenuItem { action: addFilesAction }
             Components.AppMenuItem { action: addFolderAction }
+            Components.AppMenuItem { action: saveQueueAsPlaylistAction }
             MenuSeparator {}
             // A setting of the library, apart from the items that play it.
             Components.AppMenuItem { action: addLibraryFolderAction }
@@ -1879,6 +1894,17 @@ ApplicationWindow {
         openLibrarySettings: function() { preferencesDialog.openLibraryPage() }
         openLastFmSettings: function() { preferencesDialog.openLastFmPage() }
         openDiagnostics: root.openDiagnostics
+    }
+
+    Platform.FileDialog {
+        id: savePlaylistDialog
+        objectName: "savePlaylistDialog"
+        title: I18n.i18nc("@title:window", "Save Queue as Playlist")
+        fileMode: Platform.FileDialog.SaveFile
+        defaultSuffix: "m3u8"
+        nameFilters: [I18n.i18nc("@item:inlistbox file type filter; keep the pattern in parentheses",
+            "M3U8 Playlist (%1)", "*.m3u8")]
+        onAccepted: uiBridge.saveQueueAsPlaylist(file)
     }
 
     Platform.FileDialog {

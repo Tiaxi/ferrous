@@ -1117,6 +1117,15 @@ QByteArray encodeCommandSearchQuery(quint16 cmdId, quint32 seq, const QString &q
     return finalizeCommand(cmdId, payload);
 }
 
+QByteArray encodeCommandSaveQueueAsPlaylist(quint64 revision, const QString &path) {
+    QByteArray payload;
+    appendLe<quint64>(payload, revision);
+    if (!appendUtf8(payload, path)) {
+        return {};
+    }
+    return finalizeCommand(CmdSaveQueueAsPlaylist, payload);
+}
+
 QByteArray encodeCommandQueueSearch(quint32 seq, const QString &query) {
     QByteArray payload;
     payload.reserve(8 + query.size());
@@ -1367,6 +1376,13 @@ bool decodeSnapshotPacket(const QByteArray &packet, DecodedSnapshot *out, QStrin
         case SectionPlayNext:
             ok = decodePlayNextSection(sectionPayload, &out->playNext);
             break;
+        case SectionPlaylistSaved: {
+            Reader sectionReader(sectionPayload);
+            ok = sectionReader.readU8(&out->playlistResult) && out->playlistResult <= PlaylistWriteFailed
+                && (out->playlistResult != PlaylistWriteFailed || sectionReader.readUtf8(&out->playlistDetail))
+                && sectionReader.atEnd();
+            break;
+        }
         case SectionQueueSearch:
             ok = decodeQueueSearchSection(sectionPayload, &out->queueSearch);
             break;

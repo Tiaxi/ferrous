@@ -42,6 +42,7 @@ mod library_alias;
 mod library_index;
 pub mod library_tree;
 mod persist;
+mod playlist_export;
 mod queue;
 mod queue_columns;
 mod queue_relay;
@@ -76,6 +77,7 @@ use events::{
 };
 pub use keyboard_shortcuts::KeyboardShortcuts;
 pub(crate) use library_alias::ResolvedFile;
+pub use playlist_export::PlaylistSaveError;
 pub use queue_columns::{QueueColumnSettings, QueueColumnWidths};
 pub use queue_sync::{QueueEdit, QueueUpdate};
 pub use queue_undo::{QueueUndoKind, QueueUndoRestored, QueueUndoState};
@@ -153,6 +155,11 @@ pub enum BridgeCommand {
     /// they are on disk, or tell the user they are not. The answer carries
     /// this request ID, so the UI can tell which of its attempts it settles.
     SaveState(u32),
+    /// Export the queue as displayed, refusing a different revision.
+    SaveQueueAsPlaylist {
+        revision: u64,
+        path: PathBuf,
+    },
     /// Find in Queue: search the queue's rows for `query`, in the query
     /// numbered `seq`, and answer with [`BridgeEvent::QueueSearchResults`].
     /// An empty query finds nothing.
@@ -529,6 +536,7 @@ pub enum BridgeEvent {
     SearchResults(Box<BridgeSearchResultsFrame>),
     /// The rows a [`BridgeCommand::QueueSearch`] found.
     QueueSearchResults(QueueSearchFrame),
+    PlaylistSaved(Result<(), PlaylistSaveError>),
     PrecomputedSpectrogramChunk(crate::analysis::PrecomputedSpectrogramChunk),
     Error(BridgeError),
     Stopped,
@@ -1386,7 +1394,7 @@ impl FrontendBridgeHandle {
     /// Stop the bridge and wait, up to [`BRIDGE_SHUTDOWN_TIMEOUT`], for it
     /// to save the settings, the session, and Last.fm's queue, and to stop
     /// playback. Returns false if it is still running then, if one of them
-    /// was not saved, or if playback left a file open.
+    /// was not saved, if an export timed out, or if playback left a file open.
     #[must_use]
     pub fn shutdown(self) -> bool {
         let _ = self.tx.send(BridgeCommand::Shutdown);
@@ -1457,6 +1465,10 @@ const QUIT_SAVE_LASTFM_TIMEOUT: Duration = Duration::from_secs(2);
 /// does not wait for reads that do not return.
 const PLAYBACK_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// An export runs alongside the other shutdown work, including Last.fm.
+/// A slow destination gets time to flush without extending the bridge bound.
+const PLAYLIST_EXPORT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// How long stopping the bridge waits for its thread to end.
 ///
 /// Its shutdown waits up to [`LASTFM_SHUTDOWN_TIMEOUT`] for Last.fm, which
@@ -1465,8 +1477,10 @@ const PLAYBACK_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 /// [`LIBRARY_SHUTDOWN_TIMEOUT`] for the library worker to stop a scan and
 /// close its database. The second left covers the settings and session
 /// saves, a few small files, and stopping playback, which waits up to
-/// [`PLAYBACK_SHUTDOWN_TIMEOUT`]. A normal shutdown takes milliseconds; the
-/// bound only keeps a stuck one from holding the app open.
+/// [`PLAYBACK_SHUTDOWN_TIMEOUT`]. The playlist export deadline starts before
+/// these saves and must fit within the Last.fm allowance plus that second.
+/// A normal shutdown takes milliseconds. The bound only keeps a stuck one
+/// from holding the app open.
 pub(crate) const BRIDGE_SHUTDOWN_TIMEOUT: Duration = LASTFM_SHUTDOWN_TIMEOUT
     .saturating_add(ANALYSIS_SHUTDOWN_TIMEOUT)
     .saturating_add(LIBRARY_SHUTDOWN_TIMEOUT)
@@ -1474,6 +1488,7 @@ pub(crate) const BRIDGE_SHUTDOWN_TIMEOUT: Duration = LASTFM_SHUTDOWN_TIMEOUT
 
 struct BridgeLoopRuntime {
     imports: imports::ImportWorker,
+    playlist_export: Option<JoinableThread>,
     tree_worker: tree_worker::TreeWorker,
     alias_worker: library_alias::LibraryAliasWorker,
     queue_validator: queue_validation::QueueValidationWorker,
@@ -1734,6 +1749,7 @@ impl BridgeLoopRuntime {
         let paused_snapshot_interval =
             env_duration_ms("FERROUS_BRIDGE_PAUSED_HEARTBEAT_MS", 333, 125, 1000);
         Self {
+            playlist_export: None,
             imports,
             tree_worker: tree_worker::TreeWorker::new(),
             alias_worker: library_alias::LibraryAliasWorker::new(),
@@ -1810,7 +1826,7 @@ impl BridgeLoopRuntime {
     }
 
     /// Run until shutdown. Returns whether the settings, the session, and
-    /// Last.fm's queue were saved then, and playback released its files.
+    /// Last.fm's queue were saved, any export finished and playback released its files.
     fn run(&mut self, cmd_rx: &Receiver<BridgeCommand>, event_tx: &Sender<BridgeEvent>) -> bool {
         log_info(ErrorCategory::System, &event_log::backend_started_line());
         self.emit_initial_snapshot(event_tx);
@@ -2419,6 +2435,13 @@ impl BridgeLoopRuntime {
             });
         }
         let cmd = match cmd {
+            BridgeCommand::SaveQueueAsPlaylist { revision, path } => {
+                if let Some(export) = playlist_export::start(&self.state, revision, path, event_tx)
+                {
+                    self.playlist_export = Some(export);
+                }
+                return SnapshotUrgency::None;
+            }
             BridgeCommand::SelectQueueAt {
                 revision,
                 serial,
@@ -3184,9 +3207,12 @@ impl BridgeLoopRuntime {
     }
 
     /// Save the state and stop the workers. Returns whether the settings,
-    /// the session, and Last.fm's queue were saved, and playback stopped
-    /// with every file released.
+    /// the session, and Last.fm's queue were saved, any playlist export
+    /// finished and playback stopped with every file released.
     fn shutdown(&mut self, event_tx: &Sender<BridgeEvent>) -> bool {
+        // Let an export finish alongside shutdown. A stalled destination
+        // must not hold the window open or delay stopping playback.
+        let export_deadline = Instant::now() + PLAYLIST_EXPORT_SHUTDOWN_TIMEOUT;
         // After the saves asked for before; the worker only writes files.
         let mut saved = self.flush_persistence(event_tx);
         finalize_lastfm_track(
@@ -3213,6 +3239,20 @@ impl BridgeLoopRuntime {
         };
         if let Some(message) = lastfm_problem {
             send_error(event_tx, BridgeError::error(ErrorCategory::LastFm, message));
+            saved = false;
+        }
+        if self
+            .playlist_export
+            .take()
+            .is_some_and(|export| !export.join_by(export_deadline))
+        {
+            send_error(
+                event_tx,
+                BridgeError::error(
+                    ErrorCategory::System,
+                    "Playlist export did not finish before shutdown.",
+                ),
+            );
             saved = false;
         }
         let _ = try_send_event(event_tx, BridgeEvent::Stopped);
@@ -6060,6 +6100,48 @@ mod tests {
         std::fs::write(&track, b"stub").expect("fixture track");
         let track = std::fs::canonicalize(track).expect("canonical track");
         (dir, track)
+    }
+
+    #[test]
+    fn quitting_after_export_finishes_the_playlist_before_the_bridge_stops() {
+        let _guard = test_guard();
+        let (dir, track) = import_fixture("export-on-quit");
+        let path = dir.join("set.m3u8");
+        let (tx, rx) = unbounded();
+        let mut runtime = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
+        runtime.state.queue = vec![track];
+        runtime.handle_command(
+            BridgeCommand::SaveQueueAsPlaylist {
+                revision: runtime.state.queue_sync.revision(),
+                path: path.clone(),
+            },
+            &tx,
+        );
+        // A refused request must leave the earlier export for shutdown to join.
+        let (stale_tx, stale_rx) = unbounded();
+        runtime.handle_command(
+            BridgeCommand::SaveQueueAsPlaylist {
+                revision: 0,
+                path: path.clone(),
+            },
+            &stale_tx,
+        );
+        assert!(matches!(
+            stale_rx.try_recv(),
+            Ok(BridgeEvent::PlaylistSaved(Err(
+                PlaylistSaveError::QueueChanged
+            )))
+        ));
+        assert!(runtime.playlist_export.is_some());
+        assert!(runtime.shutdown(&tx));
+        let mut events = rx.try_iter();
+        assert!(matches!(
+            events.next(),
+            Some(BridgeEvent::PlaylistSaved(Ok(())))
+        ));
+        assert!(matches!(events.next(), Some(BridgeEvent::Stopped)));
+        assert!(path.is_file());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn apply_next_import_result(runtime: &mut BridgeLoopRuntime, event_tx: &Sender<BridgeEvent>) {

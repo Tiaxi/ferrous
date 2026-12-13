@@ -103,6 +103,9 @@ const SECTION_PLAY_NEXT: u16 = 1 << 12;
 /// own: the u32 seq of the query, the u64 queue revision the rows belong
 /// to, then a u32 count of u32 rows, ascending.
 const SECTION_QUEUE_SEARCH: u16 = 1 << 13;
+/// One save at a time: u8 outcome (0 saved, 1 stale queue, 2 write failure)
+/// followed by the diagnostic detail for a write failure.
+const SECTION_PLAYLIST_SAVED: u16 = 1 << 14;
 
 #[cfg(unix)]
 fn create_nonblocking_pipe() -> Option<(RawFd, RawFd)> {
@@ -695,6 +698,9 @@ impl FfiEncoder {
                         frame.seq,
                         encode_search_results_frame(&frame),
                     ));
+                }
+                BridgeEvent::PlaylistSaved(result) => {
+                    prepared.push(PreparedEvent::Binary(encode_playlist_saved_event(&result)));
                 }
                 BridgeEvent::QueueSearchResults(frame) => {
                     prepared.push(PreparedEvent::Binary(encode_queue_search_event(&frame)));
@@ -1408,7 +1414,7 @@ unsafe fn write_reason(reason: &str, buf: *mut c_uchar, capacity: usize, len_out
 /// Stop the bridge and free it. Blocks until the bridge has saved the
 /// settings, the session, and Last.fm's queue, and stopped playback, or for
 /// at most [`BRIDGE_SHUTDOWN_TIMEOUT`]. Returns false if one of them was not
-/// saved, if playback left a file open that it could not close, or if
+/// saved, if an export timed out, if playback left a file open, or if
 /// the bridge was still shutting down then, so they may be missing.
 ///
 /// # Safety
@@ -2395,6 +2401,12 @@ fn parse_queue_command(
             BridgeQueueCommand::ClearPlayNext,
         )));
     }
+    if cmd_id == 90 {
+        let revision = reader.read_u64()?;
+        let path = PathBuf::from(reader.read_string()?);
+        reader.expect_done()?;
+        return Ok(Some(BridgeCommand::SaveQueueAsPlaylist { revision, path }));
+    }
     if cmd_id == 86 {
         // The u32 seq the results echo, then the query.
         let seq = reader.read_u32()?;
@@ -2932,6 +2944,19 @@ fn snapshot_sections(
         sections.push((SECTION_PLAY_NEXT, section));
     }
     sections
+}
+
+fn encode_playlist_saved_event(result: &Result<(), super::PlaylistSaveError>) -> Vec<u8> {
+    let payload = match result {
+        Ok(()) => vec![0],
+        Err(super::PlaylistSaveError::QueueChanged) => vec![1],
+        Err(super::PlaylistSaveError::Write(detail)) => {
+            let mut bytes = vec![2];
+            push_string(&mut bytes, detail);
+            bytes
+        }
+    };
+    encode_packet(&[(SECTION_PLAYLIST_SAVED, payload)])
 }
 
 /// The rows a Find in Queue query found: its seq, the queue revision, the
@@ -4584,6 +4609,20 @@ mod tests {
             Some(BridgeCommand::Queue(BridgeQueueCommand::ClearPlayNext))
         ));
         assert!(parse_binary_command(&encode_command(84, &[0])).is_err());
+    }
+
+    #[test]
+    fn save_queue_as_playlist_requires_a_revision_and_one_complete_path() {
+        let mut payload = Vec::new();
+        push_u64(&mut payload, 17);
+        push_string(&mut payload, "/fixture/ä.m3u8");
+        assert!(matches!(
+            parse_binary_command(&encode_command(90, &payload)).unwrap(),
+            Some(BridgeCommand::SaveQueueAsPlaylist { revision: 17, path })
+                if path == std::path::Path::new("/fixture/ä.m3u8")
+        ));
+        payload.pop();
+        assert!(parse_binary_command(&encode_command(90, &payload)).is_err());
     }
 
     #[test]

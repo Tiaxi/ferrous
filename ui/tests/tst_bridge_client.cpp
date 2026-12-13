@@ -296,6 +296,7 @@ private slots:
     void batchRemovalCodecPreservesIndices();
     void pathListsFarBeyond64KiBAreSentWholeInOneCommand();
     void thousandsOfAppendedPathsReachTheBackendInOrder();
+    void saveQueueAsPlaylistRoundTripsWithoutChangingTheQueue();
     void queueUndoSectionIsDecoded();
     void undoSendsTheOfferedChangeAndSelectsTheRestoredRowsOnce();
     void redoSendsTheOfferedRedoAndFollowsItsKind();
@@ -3755,10 +3756,20 @@ void BridgeClientTest::thousandsOfAppendedPathsReachTheBackendInOrder() {
     QVERIFY(!bridge.queueContainsPath(base + QStringLiteral("/missing.flac")));
     QCOMPARE(bridge.queueIndexOfPath(base + QStringLiteral("/missing.flac")), -1);
     QCOMPARE(bridge.queueIndexOfPath(QString()), -1);
-    QVERIFY2(errors.isEmpty(), qPrintable(errors.isEmpty() ? QString() : errors.first().first().toString()));
-    // Leave no queue of removed fixtures to the tests after this one.
+    // A later edit cannot change the snapshot the save command captured.
+    const QString playlist = dir.filePath(QStringLiteral("large.m3u8"));
+    bridge.saveQueueAsPlaylist(QUrl::fromLocalFile(playlist));
     bridge.clearQueue();
+    QTRY_VERIFY_WITH_TIMEOUT(!bridge.savingPlaylist(), 10000);
     QTRY_COMPARE_WITH_TIMEOUT(bridge.queueLength(), 0, 10000);
+    QFile saved(playlist);
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    const auto lines = QString::fromUtf8(saved.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    QCOMPARE(lines.size(), paths.size() + 1);
+    for (int i = 0; i < paths.size(); ++i) {
+        QCOMPARE(lines[i + 1], QFileInfo(paths[i]).fileName());
+    }
+    QVERIFY2(errors.isEmpty(), qPrintable(errors.isEmpty() ? QString() : errors.first().first().toString()));
     isolateBridgeClient(bridge);
 }
 
@@ -5247,6 +5258,73 @@ bool writeTestWav(const QString &path, int millis) {
 }
 
 } // namespace
+
+void BridgeClientTest::saveQueueAsPlaylistRoundTripsWithoutChangingTheQueue() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString a = dir.filePath(QStringLiteral("01 – Kesä.wav"));
+    const QString b = dir.filePath(QStringLiteral("#two.wav"));
+    QVERIFY(writeTestWav(a, 2000));
+    QVERIFY(writeTestWav(b, 2000));
+    const QStringList queue{b, a, b};
+    const QUrl playlist = QUrl::fromLocalFile(dir.filePath(QStringLiteral("Test set ä.m3u8")));
+    BridgeClient bridge;
+    QSignalSpy errors(&bridge, &BridgeClient::bridgeError);
+    bridge.clearQueue();
+    bridge.appendPaths(queue);
+    QTRY_VERIFY(bridge.queueLength() == 3 && bridge.currentTrackPath() == b);
+    bridge.selectQueueIndex(1);
+    bridge.setShuffleEnabled(true);
+    bridge.togglePlayNext({2});
+    QTRY_VERIFY(bridge.selectedQueueIndex() == 1 && bridge.shuffleEnabled() && bridge.playNextCount() == 1);
+    const double undo = bridge.queueUndoId();
+    const auto revision = bridge.m_queueRevision;
+    bridge.saveQueueAsPlaylist(playlist);
+    QVERIFY(bridge.savingPlaylist());
+    QTRY_VERIFY(!bridge.savingPlaylist());
+    QCOMPARE(bridge.m_queueRevision, revision);
+    QCOMPARE(bridge.queueUndoId(), undo);
+    QCOMPARE(bridge.selectedQueueIndex(), 1);
+    QCOMPARE(bridge.currentTrackPath(), b);
+    QCOMPARE(bridge.playbackState(), QStringLiteral("Stopped"));
+    QCOMPARE(playNextPlaces(bridge), (QVector<int>{0, 0, 1}));
+    QVERIFY(errors.isEmpty());
+
+    // A command still naming the old rows must leave the saved file intact.
+    bridge.removeAt(0);
+    bridge.saveQueueAsPlaylist(playlist);
+    QTRY_VERIFY(!bridge.savingPlaylist());
+    QCOMPARE(errors.size(), 1);
+    QVERIFY(errors.takeFirst().first().toString().contains(QStringLiteral("queue changed")));
+    QTRY_COMPARE(bridge.queueLength(), 2);
+
+    // A bare extension is a hidden file the importer won't recognize as a playlist.
+    const QString hidden = dir.filePath(QStringLiteral(".m3u8"));
+    bridge.saveQueueAsPlaylist(QUrl::fromLocalFile(hidden));
+    QVERIFY(!bridge.savingPlaylist());
+    QCOMPARE(errors.size(), 1);
+    QVERIFY(!QFile::exists(hidden));
+    errors.clear();
+
+    const QString missing = dir.filePath(QStringLiteral("missing/list.m3u8"));
+    bridge.saveQueueAsPlaylist(QUrl::fromLocalFile(missing));
+    QTRY_VERIFY(!bridge.savingPlaylist());
+    QCOMPARE(errors.size(), 1);
+    QCOMPARE(errors.first().at(3).toString(), missing);
+    QVERIFY(!errors.first().at(4).toString().isEmpty());
+
+    bridge.setShuffleEnabled(false);
+    bridge.clearQueue();
+    QTRY_COMPARE(bridge.queueLength(), 0);
+    bridge.appendPaths({playlist.toLocalFile()});
+    QTRY_COMPARE(bridge.queueLength(), queue.size());
+    for (int i = 0; i < queue.size(); ++i) {
+        QCOMPARE(bridge.queuePathAt(i), queue[i]);
+    }
+    bridge.clearQueue();
+    QTRY_COMPARE(bridge.queueLength(), 0);
+    isolateBridgeClient(bridge);
+}
 
 void BridgeClientTest::anUndoOfAClearWhileStoppedKeepsTheStoppedRowOfARepeatedTrack() {
     QTemporaryDir dir;

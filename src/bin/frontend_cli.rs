@@ -223,6 +223,8 @@ fn drain_bridge_events(bridge: &FrontendBridgeHandle) {
                 eprintln!("bridge failed: {err}");
                 return;
             }
+            BridgeEvent::PlaylistSaved(Ok(())) => println!("playlist saved"),
+            BridgeEvent::PlaylistSaved(Err(err)) => eprintln!("playlist not saved: {err:?}"),
             BridgeEvent::StateSaved { result: Ok(()), .. } => println!("state saved"),
             BridgeEvent::StateSaved {
                 result: Err(err), ..

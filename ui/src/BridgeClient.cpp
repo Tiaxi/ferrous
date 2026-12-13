@@ -916,7 +916,7 @@ BridgeClient::~BridgeClient() {
             logDiagnostic(
                 QStringLiteral("bridge"),
                 QStringLiteral("the backend did not stop cleanly before exiting; recent "
-                               "settings, the queue, or Last.fm scrobbles may be missing, or "
+                               "settings, the queue, a playlist or Last.fm scrobbles may be missing, or "
                                "playback left a file open that it could not close"));
         } else {
             logInfo(QStringLiteral("app"), QStringLiteral("Ferrous quit cleanly."));
@@ -2589,6 +2589,10 @@ void BridgeClient::setBackendFailure(const QString &message) {
         return;
     }
     m_backendFailure = message;
+    if (savingPlaylist()) {
+        m_playlistDestination.clear();
+        emit savingPlaylistChanged();
+    }
     logDiagnostic(QStringLiteral("bridge"), QStringLiteral("backend stopped: %1").arg(message));
     emit backendFailureChanged();
 }
@@ -3534,6 +3538,24 @@ void BridgeClient::jumpToQueueRow(int index) {
         BinaryBridgeCodec::CmdJumpTo,
         m_queueRevision,
         static_cast<quint32>(index)));
+}
+
+void BridgeClient::saveQueueAsPlaylist(const QUrl &destination) {
+    if (savingPlaylist()) {
+        return;
+    }
+    const QString path = destination.toLocalFile();
+    const QString suffix = QStringLiteral(".m3u8");
+    if (path.isEmpty() || !destination.host().isEmpty() || destination.fileName().size() <= suffix.size()
+        || !path.endsWith(suffix, Qt::CaseInsensitive)) {
+        reportError(BinaryBridgeCodec::ErrorCategorySystem,
+                    i18nc("@info", "Choose a local file with the .m3u8 extension to save the playlist."));
+        return;
+    }
+    if (sendBinaryCommand(BinaryBridgeCodec::encodeCommandSaveQueueAsPlaylist(m_queueRevision, path))) {
+        m_playlistDestination = path;
+        emit savingPlaylistChanged();
+    }
 }
 
 void BridgeClient::setQueueSearchQuery(const QString &query) {
@@ -6337,6 +6359,20 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
                                      "Restart Ferrous to continue.")
                     : reason);
         }
+        return false;
+    }
+
+    if (snapshot.sectionMask & BinaryBridgeCodec::SectionPlaylistSaved) {
+        const QString path = std::exchange(m_playlistDestination, {});
+        const bool saved = snapshot.playlistResult == BinaryBridgeCodec::PlaylistSaved;
+        if (!saved) {
+            const QString message = snapshot.playlistResult == BinaryBridgeCodec::PlaylistQueueChanged
+                ? i18nc("@info", "The queue changed before the playlist could be saved. Try again.")
+                : i18nc("@info", "Couldn't save the playlist.");
+            reportError(BinaryBridgeCodec::ErrorCategorySystem, message, path,
+                        BinaryBridgeCodec::ErrorSeverityError, snapshot.playlistDetail);
+        }
+        emit savingPlaylistChanged();
         return false;
     }
 

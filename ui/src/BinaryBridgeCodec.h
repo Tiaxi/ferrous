@@ -65,6 +65,8 @@ enum SnapshotSection : quint16 {
     // own: the u32 seq of the query, the u64 queue revision the rows belong
     // to, then a u32 count of u32 rows, ascending.
     SectionQueueSearch = 1u << 13,
+    // A u8 PlaylistSaveResult, then a diagnostic string for a write error.
+    SectionPlaylistSaved = 1u << 14,
 };
 
 // What part of Ferrous an error concerns. Mirrors ErrorCategory in
@@ -254,6 +256,14 @@ enum CommandId : quint16 {
     CmdSetLastFmSendScrobblesAtPlayEnd = 88,
     // u64 play serial, u8 enabled.
     CmdSetStopAfterCurrent = 89,
+    // The displayed queue revision (u64) and the destination path.
+    CmdSaveQueueAsPlaylist = 90,
+};
+
+enum PlaylistSaveResult : quint8 {
+    PlaylistSaved = 0,
+    PlaylistQueueChanged = 1,
+    PlaylistWriteFailed = 2,
 };
 
 // How ReplayGain levels playback. Mirrors ReplayGainMode in
@@ -875,6 +885,8 @@ struct DecodedSnapshot {
     quint8 stateSaveSubjects{0};
     QList<QuitSaveReason> stateSaveReasons;
     QString stateSaveDetail;
+    quint8 playlistResult{PlaylistSaved};
+    QString playlistDetail;
     bool hasWindowLayout{false};
     WindowLayout windowLayout;
     // The queue's column widths, sent with the window layout.
@@ -964,6 +976,7 @@ QByteArray encodeCommandLibraryViewState(
 // artists, albums and tracks shown; 0 for the backend's default.
 QByteArray encodeCommandSearchQuery(quint16 cmdId, quint32 seq, const QString &query,
                                     const std::array<quint32, 3> &limits = {});
+QByteArray encodeCommandSaveQueueAsPlaylist(quint64 revision, const QString &path);
 // CmdSetQueueSearchQuery: the u32 seq, then the query.
 QByteArray encodeCommandQueueSearch(quint32 seq, const QString &query);
 

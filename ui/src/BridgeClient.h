@@ -16,6 +16,7 @@
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <QUrl>
 #include <QSet>
 #include <QVariant>
 #include <QVariantMap>
@@ -63,6 +64,7 @@ class BridgeClient : public QObject {
     // The queue's count and totals change with its rows, in the same
     // turn of the event loop: see queueChanged.
     Q_PROPERTY(int queueLength READ queueLength NOTIFY queueChanged)
+    Q_PROPERTY(bool savingPlaylist READ savingPlaylist NOTIFY savingPlaylistChanged)
     Q_PROPERTY(QString queueDurationText READ queueDurationText NOTIFY queueChanged)
     Q_PROPERTY(QObject* queueRows READ queueRows CONSTANT)
     Q_PROPERTY(int selectedQueueIndex READ selectedQueueIndex NOTIFY snapshotChanged)
@@ -358,6 +360,7 @@ public:
     double durationSeconds() const;
     double volume() const;
     int queueLength() const;
+    bool savingPlaylist() const { return !m_playlistDestination.isEmpty(); }
     double queueUndoId() const;
     int playNextCount() const;
     int queueUndoKind() const;
@@ -662,6 +665,7 @@ public:
     Q_INVOKABLE void appendAllLibraryTracks();
     Q_INVOKABLE void replaceWithPaths(const QStringList &paths);
     Q_INVOKABLE void appendPaths(const QStringList &paths);
+    Q_INVOKABLE void saveQueueAsPlaylist(const QUrl &destination);
     // Files, folders or playlists, inserted before row `row`.
     Q_INVOKABLE void insertPaths(const QStringList &paths, int row);
     // Library rows, as the library model's queue items, as one change to the
@@ -758,6 +762,7 @@ signals:
     // snapshotChanged, and trackIdentityChanged for a new playing row,
     // follow as well, for their handlers.
     void queueChanged();
+    void savingPlaylistChanged();
     // The volume changed: at once for a request of the UI's, and with the
     // snapshot for one of the backend's, such as a change made outside the
     // app.
@@ -1165,6 +1170,7 @@ private:
     quint64 m_volumeRequestsTaken{0};
     // The rows' count, which follows the model's row signals.
     int m_queueLength{0};
+    QString m_playlistDestination;
     QString m_queueDurationText{"0:00"};
     QueueRowsModel m_queueRowsModel;
     // Find in Queue's results, a view of m_queueRowsModel's rows.

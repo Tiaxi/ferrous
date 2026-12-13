@@ -938,6 +938,7 @@ private:
     void checkHeadingsAreSkippedByThePointerAndTheKeyboard(QQuickWindow *window);
     void checkPlayPauseItemNamesWhatItDoes(QQuickWindow *window);
     void checkFindOpensSearchOnCtrlF(QQuickWindow *window);
+    void checkSaveQueueAsPlaylist(QQuickWindow *window);
     void checkStandardKeysTriggerTheirActionsByEveryBinding(QQuickWindow *window);
     void checkSettingsAndHelpOpenTheirPages(QQuickWindow *window);
     void checkAboutKdeLinksTakeTheKeyboard(QQuickWindow *window);
@@ -1033,6 +1034,7 @@ void UiMenusTest::menusAnswerThePointerAndTheKeyboard() {
     runInTurn({[&] { checkHeadingsAreSkippedByThePointerAndTheKeyboard(window); },
                [&] { checkPlayPauseItemNamesWhatItDoes(window); },
                [&] { checkFindOpensSearchOnCtrlF(window); },
+               [&] { checkSaveQueueAsPlaylist(window); },
                [&] { checkStandardKeysTriggerTheirActionsByEveryBinding(window); },
                [&] { checkSettingsAndHelpOpenTheirPages(window); },
                [&] { checkAboutKdeLinksTakeTheKeyboard(window); }});
@@ -2449,6 +2451,7 @@ void UiMenusTest::checkMenusListTheirItemsInOrder(QQuickWindow *window) {
                  QStringLiteral("item|Open Files…|%1|document-open").arg(standardKey(QKeySequence::Open)),
                  QStringLiteral("item|Add Files to Queue…||media-playlist-append"),
                  QStringLiteral("item|Add Folder to Queue…||folder-add"),
+                 QStringLiteral("item|Save Queue as Playlist…|Ctrl+Shift+S|document-save-as"),
                  QStringLiteral("sep"),
                  // Adding a folder changes the library; it is not one of
                  // the two that play it.
@@ -2564,7 +2567,8 @@ void UiMenusTest::checkWordingIsTitleCaseWithOneCharacterEllipsis(MainWindowFixt
             }
             const QString text = withoutMnemonic(item->property("text").toString());
             QVERIFY2(!text.contains(QStringLiteral("...")), qPrintable(text));
-            QVERIFY2(!text.contains(QStringLiteral("Playlist"), Qt::CaseInsensitive), qPrintable(text));
+            QVERIFY2(text == QStringLiteral("Save Queue as Playlist…")
+                     || !text.contains(QStringLiteral("Playlist"), Qt::CaseInsensitive), qPrintable(text));
             QVERIFY2(isTitleCase(text), qPrintable(text));
             if (text == QStringLiteral("Clear Queue")) {
                 ++clearQueueItems;
@@ -2579,7 +2583,8 @@ void UiMenusTest::checkWordingIsTitleCaseWithOneCharacterEllipsis(MainWindowFixt
         }
         const QString text = withoutMnemonic(action->property("text").toString());
         QVERIFY2(!text.contains(QStringLiteral("...")), qPrintable(text));
-        QVERIFY2(!text.contains(QStringLiteral("Playlist"), Qt::CaseInsensitive), qPrintable(text));
+        QVERIFY2(text == QStringLiteral("Save Queue as Playlist…")
+                 || !text.contains(QStringLiteral("Playlist"), Qt::CaseInsensitive), qPrintable(text));
         QVERIFY2(isTitleCase(text), qPrintable(text));
     }
 }
@@ -3122,6 +3127,29 @@ void UiMenusTest::checkStandardKeysTriggerTheirActionsByEveryBinding(QQuickWindo
     }
     // QTest's, as it gives the Open, Undo and Find keys no text.
     dropCapturedMessagesMatching(QRegularExpression(QStringLiteral("^keyToAscii Unhandled key code Qt::Key_\\w+$")));
+}
+
+void UiMenusTest::checkSaveQueueAsPlaylist(QQuickWindow *window) {
+    QObject *bridge = bridgeOf(window);
+    QObject *action = child(window, "saveQueueAsPlaylistAction");
+    QObject *dialog = child(window, "savePlaylistDialog");
+    QVERIFY(action && dialog);
+    bridge->setProperty("queueLength", 0);
+    QVERIFY(!action->property("enabled").toBool());
+    bridge->setProperty("queueLength", 2);
+    QVERIFY(action->property("enabled").toBool());
+    QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY(dialog->property("visible").toBool());
+    QCOMPARE(dialog->property("defaultSuffix").toString(), QStringLiteral("m3u8"));
+    QSignalSpy accepted(dialog, SIGNAL(accepted()));
+    QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+    QTRY_VERIFY(!dialog->property("visible").toBool());
+    QCOMPARE(accepted.count(), 0);
+    bridge->setProperty("savingPlaylist", true);
+    QVERIFY(!action->property("enabled").toBool());
+    bridge->setProperty("savingPlaylist", false);
+    QVERIFY(action->property("enabled").toBool());
+    bridge->setProperty("queueLength", 0);
 }
 
 void UiMenusTest::checkShortcutsAreTakenOnceEach(QQuickWindow *window) {
