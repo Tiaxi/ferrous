@@ -1281,10 +1281,8 @@ QtObject {
         }
     }
 
-    // Moves a view that a reveal placed to the nearest whole rows that show
-    // `row` whole, as the wheel steps: the reveal cut the row under the
-    // header. At the tree's end, to show its last row, the view stays
-    // where it is, as it cannot go further.
+    // Align a reveal to the nearest row boundary that keeps `row` fully
+    // visible. At the end of the tree, leave the last row in view.
     function settleOnRowGrid(row) {
         const height = root.rowHeight()
         if (!root.view || !(height > 0)) {
