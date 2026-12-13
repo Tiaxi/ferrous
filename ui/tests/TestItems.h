@@ -57,6 +57,22 @@ inline QQuickItem *named(QQuickWindow *window, const char *name) {
     return named(window, QString::fromLatin1(name));
 }
 
+// The rows a ListView has made and laid out, in model order. Its content
+// can also hold a row being made in the background, at the top and with
+// no size yet (#1017). A combo box's list can have rows of its own even
+// when the popup menu has no items (#1142).
+inline QList<QQuickItem *> listViewRows(QQuickItem *view) {
+    QList<QQuickItem *> rows;
+    for (int index = 0; index < view->property("count").toInt(); ++index) {
+        QQuickItem *row = nullptr;
+        if (QMetaObject::invokeMethod(view, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index))
+            && row != nullptr) {
+            rows << row;
+        }
+    }
+    return rows;
+}
+
 // The item's rectangle in its window's coordinates.
 inline QRectF sceneRect(QQuickItem *item) {
     return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));

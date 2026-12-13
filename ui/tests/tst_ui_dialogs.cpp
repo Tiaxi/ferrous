@@ -579,23 +579,6 @@ QQuickItem *tagEditorRowOf(QQuickItem *item) {
     return item;
 }
 
-// The rows Edit Tags' table holds, `table` a ListView: those it has made
-// and laid out. A row it makes past the visible ones, in the background,
-// is in its content from its start, at the top and not laid out, until it
-// is done, and only drawn then (it was checked as a row, with a 0×0 tint
-// over the first one: #1017).
-QList<QQuickItem *> tagEditorRowsOf(QQuickItem *table) {
-    QList<QQuickItem *> rows;
-    for (int index = 0; index < table->property("count").toInt(); ++index) {
-        QQuickItem *row = nullptr;
-        if (QMetaObject::invokeMethod(table, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index))
-            && row != nullptr) {
-            rows << row;
-        }
-    }
-    return rows;
-}
-
 // The cells of an Edit Tags row.
 QList<QQuickItem *> tagEditorCellsOf(QQuickItem *row) {
     QList<QQuickItem *> cells;
@@ -7475,7 +7458,7 @@ void UiDialogsTest::editTagsRowsEndAtTheDownBarAsTheTableScrolls() {
         const auto inView = [&](QQuickItem *row) {
             return row->isVisible() && sceneRect(row).bottom() > view.top() && sceneRect(row).top() < view.bottom();
         };
-        const QList<QQuickItem *> rows = tagEditorRowsOf(table);
+        const QList<QQuickItem *> rows = listViewRows(table);
         sawHalfMadeRow = sawHalfMadeRow
             || std::ranges::any_of(itemsNamed(tags->contentItem(), QStringLiteral("tagEditorRow")),
                                    [&](QQuickItem *row) { return !rows.contains(row) && inView(row); });
@@ -9205,12 +9188,9 @@ void UiDialogsTest::shortcutsOpenTallEnoughToShowTheirList() {
     QVERIFY(reject(dialog));
 }
 
-// Configure makes every page before its first frame, so the lists and menus
-// of its pages are made as they first open (#734): each combo box's rows,
-// which are empty items until then, and the library folders' menu. A list
-// opened the first time shows every row, highlights the box's choice, and
-// leaves that choice as it was; a row picked from it is the box's choice.
-// The menu is made once.
+// Configure defers each combo box's rows and the library folders' menu
+// until they first open (#734). The first open shows every choice and
+// highlights the current one without changing it. The menu is made once.
 void UiDialogsTest::configureMakesListsAndMenusAsTheyFirstOpen() {
     DialogsWindow main;
     QQuickWindow *window = main.window;
@@ -9223,29 +9203,28 @@ void UiDialogsTest::configureMakesListsAndMenusAsTheyFirstOpen() {
     QQuickWindow *prefs = windowOf(dialog);
     QVERIFY(object(window, QStringLiteral("libraryRootContextMenu")) == nullptr);
 
-    const auto rowsOf = [](QObject *combo) {
-        QList<QQuickItem *> rows;
-        QObject *list = qvariant_cast<QObject *>(combo->property("popup"));
-        const int count = list != nullptr ? list->property("count").toInt() : 0;
-        for (int i = 0; i < count; ++i) {
-            QQuickItem *row = nullptr;
-            QMetaObject::invokeMethod(list, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i));
-            rows.append(row);
-        }
-        return rows;
-    };
-    // Each on its page, which is made as it first shows.
+    // The style may give the rows to the menu or directly to its view.
+    // Any rows made with the box should still be empty placeholders.
     const QList<QPair<int, const char *>> combos{
-        {kLibraryPage, "librarySortComboBox"},        {kVisualizationPage, "spectrogramViewComboBox"}, {kVisualizationPage, "spectrogramFftComboBox"},
-        {kVisualizationPage, "spectrogramDisplayComboBox"}, {kVisualizationPage, "channelButtonsComboBox"},  {kGeneralPage, "viewerFullscreenComboBox"},
-        {kPlaybackPage, "replayGainModeComboBox"},     {kPlaybackPage, "replayGainShowComboBox"}};
+        {kLibraryPage, "librarySortComboBox"}, {kGeneralPage, "viewerFullscreenComboBox"},
+        {kVisualizationPage, "spectrogramViewComboBox"}, {kVisualizationPage, "spectrogramFftComboBox"},
+        {kVisualizationPage, "spectrogramDisplayComboBox"}, {kVisualizationPage, "channelButtonsComboBox"},
+        {kPlaybackPage, "audioOutputComboBox"}, {kPlaybackPage, "replayGainModeComboBox"},
+        {kPlaybackPage, "replayGainShowComboBox"}};
     for (const auto &[page, name] : combos) {
         QVERIFY(dialog->setProperty("pageIndex", page));
         QObject *combo = object(prefs, QString::fromLatin1(name));
-        QVERIFY2(combo != nullptr, name);
-        const QList<QQuickItem *> rows = rowsOf(combo);
-        QVERIFY2(rows.size() == combo->property("count").toInt() && !rows.isEmpty(), name);
-        for (QQuickItem *row : rows) {
+        QVERIFY2(combo != nullptr && combo->property("count").toInt() > 0, name);
+        QObject *popup = qvariant_cast<QObject *>(combo->property("popup"));
+        QVERIFY2(popup != nullptr && !popup->property("visible").toBool(), name);
+        auto *view = qvariant_cast<QQuickItem *>(popup->property("contentItem"));
+        QVERIFY2(view != nullptr, name);
+        for (QQuickItem *row : listViewRows(view)) {
+            QVERIFY2(!row->inherits("QQuickAbstractButton"), name);
+        }
+        for (int i = 0; i < popup->property("count").toInt(); ++i) {
+            QQuickItem *row = nullptr;
+            QVERIFY(QMetaObject::invokeMethod(popup, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i)));
             QVERIFY2(row != nullptr && !row->inherits("QQuickAbstractButton"), name);
         }
     }
@@ -9260,10 +9239,13 @@ void UiDialogsTest::configureMakesListsAndMenusAsTheyFirstOpen() {
     fft->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(prefs, Qt::Key_Space);
     QTRY_VERIFY(list->property("opened").toBool());
-    const QList<QQuickItem *> rows = rowsOf(fft);
-    QCOMPARE(rows.size(), 5);
+    auto *view = qvariant_cast<QQuickItem *>(list->property("contentItem"));
+    QVERIFY(view != nullptr && view->window() != nullptr);
+    QCOMPARE(fft->property("count").toInt(), 5);
+    QTRY_COMPARE(listViewRows(view).size(), 5);
+    const QList<QQuickItem *> rows = listViewRows(view);
     for (int i = 0; i < rows.size(); ++i) {
-        QVERIFY(rows[i] != nullptr && rows[i]->inherits("QQuickAbstractButton"));
+        QVERIFY(rows[i]->isVisible() && rows[i]->inherits("QQuickAbstractButton"));
         QString text;
         QVERIFY(QMetaObject::invokeMethod(fft, "textAt", Q_RETURN_ARG(QString, text), Q_ARG(int, i)));
         QCOMPARE(rows[i]->property("text").toString(), text);
@@ -9272,7 +9254,7 @@ void UiDialogsTest::configureMakesListsAndMenusAsTheyFirstOpen() {
     QCOMPARE(fft->property("currentIndex").toInt(), choice);
     QCOMPARE(fft->property("displayText").toString(), QStringLiteral("2048"));
     QCOMPARE(indexChanges.count(), 0);
-    QVERIFY(emitClicked(rows[1]));
+    click(view->window(), rows[1]);
     QTRY_VERIFY(!list->property("visible").toBool());
     QCOMPARE(fft->property("displayText").toString(), QStringLiteral("1024"));
     QCOMPARE(pendingValue(dialog, QStringLiteral("fftSize")).toInt(), 1024);

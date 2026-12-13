@@ -13,11 +13,10 @@ import "../logic/KeyUtils.js" as KeyUtils
 // take Enter first. The dialog's content provides handleDialogEnter(event,
 // focusItem); see DialogButtons.handleEnter.
 //
-// Its list's rows are made as the list first opens. The style's list makes
-// a menu item for every row with the box, each about half a millisecond,
-// and Configure makes all its pages, with eight of these, before its first
-// frame (#734). Until then each row is an empty item: the box takes its
-// text, its count and its size from the model, not from the rows.
+// Make the menu items as the list first opens. Where the style makes
+// rows with the box, each is an empty item until then, saving about half
+// a millisecond per row as Configure opens (#734). The box takes its
+// text, count and size from the model.
 ComboBox {
     id: root
 
@@ -99,6 +98,10 @@ ComboBox {
 
             required property var model
             required property int index
+            // The style can give the list the delegates directly. Then
+            // the menu never sizes them, and a short choice takes clicks
+            // only as far as its own implicit width (#1142).
+            width: ListView.view ? ListView.view.width : implicitWidth
             text: model[root.textRole]
             highlighted: root.highlightedIndex === index
             description: root.descriptions ? String(root.descriptions[row.index] || "") : ""
