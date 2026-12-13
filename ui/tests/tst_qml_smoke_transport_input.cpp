@@ -2200,6 +2200,17 @@ void TransportInputSmokeTest::viewerModeSwitchStaysWhileThePointerIsOnTheViewers
     }
 }
 
+namespace {
+
+// The waveform stores its scale as a multiple of the whole track. The
+// window and the viewers show it relative to the spectral default.
+double waveformDefault(QQuickWindow *window) {
+    auto *surface = window->findChild<QObject *>(QStringLiteral("visualizationSurface"));
+    return surface->property("defaultWaveformZoom").toDouble();
+}
+
+} // namespace
+
 void TransportInputSmokeTest::viewerZoomShowsAReadoutAndAResetButton() {
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
@@ -2281,7 +2292,7 @@ void TransportInputSmokeTest::viewerZoomShowsAReadoutAndAResetButton() {
             if (mode == 0) {
                 spectrogramSurface->setProperty("_viewerZoomLevel", 2.0);
             } else {
-                waveform->setZoomLevel(4.0);
+                waveform->setZoomLevel(4.0 * waveformDefault(window));
             }
             QTRY_VERIFY(shownReadout->isVisible() && shownReset->isVisible());
             QCOMPARE(shownReadout->property("text").toString(),
@@ -2325,7 +2336,7 @@ void TransportInputSmokeTest::viewerZoomShowsAReadoutAndAResetButton() {
             if (mode == 0) {
                 QTRY_COMPARE(spectrogramZoom(), 1.0);
             } else {
-                QTRY_COMPARE(waveform->zoomLevel(), 1.0);
+                QTRY_COMPARE(waveform->zoomLevel(), waveformDefault(window));
             }
             QTRY_VERIFY(!shownReadout->isVisible());
             QVERIFY(!shownReset->isVisible());
@@ -2657,7 +2668,7 @@ void TransportInputSmokeTest::mainPaneZoomShowsAReadoutBesideTheModeSwitch() {
         if (mode == 0) {
             spectrogramSurface->setProperty("_widgetZoomLevel", 2.44);
         } else {
-            waveform->setZoomLevel(4.0);
+            waveform->setZoomLevel(4.0 * waveformDefault(window));
         }
         // In its place at once, shown as the switch is, with the viewers'
         // wording, in the plot's colours.
@@ -2694,7 +2705,7 @@ void TransportInputSmokeTest::mainPaneZoomShowsAReadoutBesideTheModeSwitch() {
         if (mode == 0) {
             QTRY_COMPARE(spectrogramSurface->property("zoomLevel").toDouble(), 1.0);
         } else {
-            QTRY_COMPARE(waveform->zoomLevel(), 1.0);
+            QTRY_COMPARE(waveform->zoomLevel(), waveformDefault(window));
         }
         QTRY_VERIFY(!plate->isVisible());
         QCOMPARE(surface->property("reservedCorner").toSizeF(), cornerBefore);
@@ -2833,11 +2844,12 @@ void TransportInputSmokeTest::resetZoomResetsOnlyTheShownPlotsZoom() {
                 viewer->property("spectrogramViewerOpen").toBool() ? "_viewerZoomLevel" : "_widgetZoomLevel",
                 level);
         } else {
-            waveform->setZoomLevel(level);
+            waveform->setZoomLevel(level * waveformDefault(window));
         }
     };
     const auto zoomOf = [&](int mode) {
-        return mode == 0 ? spectrogramSurface->property("zoomLevel").toDouble() : waveform->zoomLevel();
+        return mode == 0 ? spectrogramSurface->property("zoomLevel").toDouble()
+                         : waveform->zoomLevel() / waveformDefault(window);
     };
     // In `host`: disabled at the default zoom, enabled when zoomed, and
     // Ctrl+0 resets the shown plot's zoom and nothing else.
@@ -2927,6 +2939,7 @@ void TransportInputSmokeTest::resetZoomIsOffAtAShortTracksStretchedDefault() {
     const auto width = static_cast<std::uint32_t>(std::floor(item->width()));
 
     // A second at 48 kHz.
+    bridge->setProperty("durationSeconds", 1.0);
     constexpr int bins = 4;
     constexpr quint64 frames = 48'000;
     const int end = static_cast<int>(ferrous_ffi_spectrogram_decoded_end_column(frames, 8192, 1.0f, 48'000));
@@ -2949,6 +2962,15 @@ void TransportInputSmokeTest::resetZoomIsOffAtAShortTracksStretchedDefault() {
     QVERIFY(QMetaObject::invokeMethod(resetAction, "trigger"));
     QTRY_COMPARE(spectrogramSurface->property("zoomLevel").toDouble(), fit);
     QCOMPARE(item->zoomLevel(), fit);
+    QVERIFY(!resetAction->property("enabled").toBool());
+
+    // The waveform fits all samples, including the last half FFT window.
+    bridge->setProperty("waveformComplete", true);
+    viewer->setProperty("visualizationMode", 1);
+    auto *wave = window->findChild<WaveformEditorItem *>(QStringLiteral("waveformEditorItem"));
+    QVERIFY(wave);
+    QTRY_COMPARE(wave->visibleEndSeconds() - wave->visibleStartSeconds(), 1.0);
+    QCOMPARE(visualization->property("zoomLevel").toDouble(), 1.0);
     QVERIFY(!resetAction->property("enabled").toBool());
 }
 
@@ -4325,7 +4347,7 @@ struct PlotCorner {
         if (mode == 0) {
             spectrogramSurface->setProperty("_widgetZoomLevel", level);
         } else {
-            waveform->setZoomLevel(level);
+            waveform->setZoomLevel(level * waveformDefault(window));
         }
     }
     bool moveView() const {
@@ -4423,8 +4445,6 @@ void TransportInputSmokeTest::notFollowingLeavesOneWay_data() {
     for (const int mode : {0, 1}) {
         for (const bool wanted : {true, false}) {
             for (const bool zoomed : {true, false}) {
-                // The waveform is moved only while zoomed.
-                if (mode == 1 && !zoomed) continue;
                 QTest::addRow("%s, corner %s, %s", mode == 0 ? "spectrogram" : "waveform",
                               wanted ? "wanted" : "not wanted", zoomed ? "zoomed" : "at the default zoom")
                     << mode << wanted << zoomed;
@@ -4624,7 +4644,8 @@ void TransportInputSmokeTest::notFollowingGoingWithTheRowLeavesAsItComesBack_dat
     QTest::addColumn<bool>("zoomed");
     QTest::newRow("spectrogram, zoomed") << 0 << true;
     QTest::newRow("spectrogram, at the default zoom") << 0 << false;
-    QTest::newRow("waveform") << 1 << true;
+    QTest::newRow("waveform, zoomed") << 1 << true;
+    QTest::newRow("waveform, at the default zoom") << 1 << false;
 }
 
 // The other order: going with the corner's row as it fades out, "Not
@@ -5437,7 +5458,11 @@ void TransportInputSmokeTest::seekBarBandIsToldOnceAFrame() {
     QTest::mouseMove(window, corner.away());
     // The waveform's view moves by its whole pixels: at a view of 2 s, by
     // one or more at every frame, as the spectrogram's does at 4x.
-    QVERIFY(zoomWithColumns(corner, mode == 0 ? 4.0 : 229.0 / 2.0));
+    if (mode == 0) {
+        QVERIFY(zoomWithColumns(corner, 4.0));
+    } else {
+        corner.waveform->setZoomLevel(229.0 / 2.0);
+    }
     if (display == 0) {
         // The rolling view, with columns from 70 s to 130 s as its history,
         // as seekBarBandMovesInTheFrameThePlotDraws has them.
@@ -5542,9 +5567,7 @@ void TransportInputSmokeTest::waveformZoomOutPaintsInTheFrameItIsPublishedFor() 
     QTest::mouseMove(window, corner.away());
     QVERIFY(zoomWithColumns(corner, 4.0));
     WaveformEditorItem *waveform = corner.waveform;
-    QObject *resetAction = window->findChild<QObject *>(QStringLiteral("resetZoomAction"));
-    QVERIFY(resetAction != nullptr && resetAction->property("enabled").toBool());
-    QVERIFY(QMetaObject::invokeMethod(resetAction, "trigger"));
+    waveform->setZoomLevel(1.0);
     for (int frame = 0; frame < 4; ++frame) {
         window->grabWindow();
         QTest::qWait(16);
@@ -5862,7 +5885,7 @@ void TransportInputSmokeTest::movedViewSaysSoInTheViewers() {
     QQuickItem *reset = itemNamed(controls, QStringLiteral("viewerResetButton"));
     QQuickItem *readout = itemNamed(controls, QStringLiteral("viewerZoomReadout"));
     QVERIFY(notice && reset && readout);
-    waveform->setZoomLevel(4.0);
+    waveform->setZoomLevel(4.0 * waveformDefault(window));
     QTRY_VERIFY(reset->isVisible());
     QTRY_VERIFY(sceneRectOf(reset).right() <= host->width());
     host->grabWindow();
@@ -5895,12 +5918,11 @@ void TransportInputSmokeTest::movedViewSaysSoInTheViewers() {
     // from its text, as from the readout's, and 6 px before what follows
     // (it was 10 px from the text, the notice's plate inset counted); as
     // much more as the font is larger, to 10 px (the controls' dividerGap).
-    // In the window the whole track fits at the default zoom, and the view
-    // follows again.
-    waveform->setZoomLevel(1.0);
+    // The default still shows a passage, so a detached view stays put.
+    waveform->setZoomLevel(waveformDefault(window));
     QTRY_VERIFY(!readout->isVisible());
-    QCOMPARE(notice->isVisible(), fullscreenMode == 1);
-    if (notice->isVisible()) {
+    QVERIFY(notice->isVisible());
+    {
         QQuickItem *divider = itemNamed(controls, QStringLiteral("viewerControlsDivider"));
         QQuickItem *text = itemNamed(notice, QStringLiteral("followNoticeText"));
         QVERIFY(divider != nullptr && divider->isVisible() && text != nullptr);
@@ -5923,7 +5945,7 @@ void TransportInputSmokeTest::movedViewSaysSoInTheViewers() {
             QCOMPARE(sceneRectOf(next).left() - sceneRectOf(divider).right(), dividerGap);
         }
     }
-    waveform->setZoomLevel(4.0);
+    waveform->setZoomLevel(4.0 * waveformDefault(window));
     QTRY_VERIFY(readout->isVisible());
 
     middleClickPlot(waveform, waveform->width() / 2);
@@ -6134,55 +6156,52 @@ void TransportInputSmokeTest::seekBarMarksTheZoomedViewOfTheShownPlot() {
             && std::abs(drawn.right() - (bar.left() + std::round(end / 229.0 * pixels) / ratio)) < 1e-6;
     };
 
-    // The waveform, once it has come in: its default zoom shows the whole
-    // track.
+    // Start in the waveform at the default time scale.
     QObject *surface = window->findChild<QObject *>(QStringLiteral("visualizationSurface"));
     QVERIFY(surface != nullptr);
     viewer->setProperty("visualizationMode", 1);
     QTRY_VERIFY(surface->property("settledMode").toInt() == 1);
     QTRY_VERIFY(waveform->isVisible() && waveform->width() > 100);
-    QTRY_VERIFY(waveform->visibleEndSeconds() == 229.0);
+    const double defaultSpan = 229.0 / waveformDefault(window);
+    QTRY_COMPARE(waveform->visibleEndSeconds() - waveform->visibleStartSeconds(), defaultSpan);
     QVERIFY(!band->isVisible());
     // Zoomed: the band shows the zoomed view at once.
-    waveform->setZoomLevel(4.0);
+    waveform->setZoomLevel(4.0 * waveformDefault(window));
     QVERIFY(bandIsWaveforms());
-    QCOMPARE(waveform->visibleEndSeconds() - waveform->visibleStartSeconds(), 229.0 / 4.0);
+    QCOMPARE(waveform->visibleEndSeconds() - waveform->visibleStartSeconds(), defaultSpan / 4.0);
     QVERIFY(bandOnBar(waveform->visibleStartSeconds(), waveform->visibleEndSeconds()));
     // Panned by a middle-drag.
     const double followingStart = waveform->visibleStartSeconds();
     QVERIFY(detachWaveform(waveform));
-    QTRY_VERIFY(waveform->visibleStartSeconds() > followingStart + 229.0 / 8.0);
+    QTRY_VERIFY(waveform->visibleStartSeconds() > followingStart + defaultSpan / 8.0);
     QTRY_VERIFY(bandIsWaveforms());
     QVERIFY(bandOnBar(waveform->visibleStartSeconds(), waveform->visibleEndSeconds()));
     QCOMPARE(seekState(), seekBefore);
-    // Reset Zoom: the zoom out waits for detail of the whole track, which
-    // the fixture's track never gets, and the view stays zoomed meanwhile;
-    // so does the band, though the zoom asked for is the default. It goes
-    // as the whole track shows.
+    // The band stays until the zoom out has the default view's detail.
     QVERIFY(QMetaObject::invokeMethod(resetAction, "trigger"));
-    QCOMPARE(waveform->zoomLevel(), 1.0);
+    QCOMPARE(waveform->zoomLevel(), waveformDefault(window));
     {
         QMutexLocker lock(&waveform->m_stateMutex);
         QVERIFY(waveform->m_zoomOutHandoffPending);
     }
     QVERIFY(bandIsWaveforms());
-    QCOMPARE(waveform->visibleEndSeconds() - waveform->visibleStartSeconds(), 229.0 / 4.0);
+    QCOMPARE(waveform->visibleEndSeconds() - waveform->visibleStartSeconds(), defaultSpan / 4.0);
     {
         QMutexLocker lock(&waveform->m_stateMutex);
         waveform->invalidateCacheLocked();
     }
     waveform->publishDetached();
-    QCOMPARE(waveform->visibleEndSeconds() - waveform->visibleStartSeconds(), 229.0);
+    QCOMPARE(waveform->visibleEndSeconds() - waveform->visibleStartSeconds(), defaultSpan);
     QVERIFY(!band->isVisible());
     // Without a length.
-    waveform->setZoomLevel(4.0);
+    waveform->setZoomLevel(4.0 * waveformDefault(window));
     QTRY_VERIFY(bandIsWaveforms());
     bridge->setProperty("durationSeconds", std::numeric_limits<double>::quiet_NaN());
     QTRY_VERIFY(!band->isVisible());
     // The waveform keeps no zoom without a length: zoomed again once it
     // has one.
     bridge->setProperty("durationSeconds", 229.0);
-    waveform->setZoomLevel(4.0);
+    waveform->setZoomLevel(4.0 * waveformDefault(window));
     QTRY_VERIFY(bandIsWaveforms());
 
     // In the viewer in the window, as in the pane.
@@ -6190,9 +6209,10 @@ void TransportInputSmokeTest::seekBarMarksTheZoomedViewOfTheShownPlot() {
     QObject *popup = window->findChild<QObject *>(QStringLiteral("spectrogramViewerPopup"));
     QVERIFY(popup != nullptr);
     QTRY_VERIFY(popup->property("opened").toBool());
-    waveform->setZoomLevel(8.0);
+    const double viewerZoom = 8.0 * waveformDefault(window);
+    waveform->setZoomLevel(viewerZoom);
     QTRY_VERIFY(bandIsWaveforms()
-                && std::abs(waveform->visibleEndSeconds() - waveform->visibleStartSeconds() - 229.0 / 8.0) < 1e-9);
+                && std::abs(waveform->visibleEndSeconds() - waveform->visibleStartSeconds() - 229.0 / viewerZoom) < 1e-9);
     QVERIFY(QMetaObject::invokeMethod(viewer, "closeSpectrogramViewer"));
     QTRY_VERIFY(!viewer->property("spectrogramViewerOpen").toBool());
     waveform->resetZoom();
@@ -6370,17 +6390,63 @@ void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
     auto *surface = window->findChild<QQuickItem *>(QStringLiteral("mainSpectrogramSurface"));
     auto *wave = window->findChild<WaveformEditorItem *>(QStringLiteral("waveformEditorItem"));
     QVERIFY(bridge && viewer && surface && wave);
+    auto *plot = qobject_cast<SpectrogramItem *>(surface->property("viewPlot").value<QObject *>());
+    auto *reset = window->findChild<QObject *>(QStringLiteral("resetZoomAction"));
+    QVERIFY(plot && reset);
+
+    // Waveform is already selected when playback starts. It must use
+    // the same time scale even before the first spectral columns arrive.
+    // Playback reports a fallback rate until analysis supplies 48 kHz.
+    bridge->setProperty("sampleRateHz", 44'100);
+    viewer->setProperty("visualizationMode", 1);
     setPlayingTrack(bridge);
-    bridge->setProperty("playbackState", QStringLiteral("Paused"));
     bridge->setProperty("waveformCoverageSeconds", 229.0);
     bridge->setProperty("waveformComplete", true);
+    QTRY_VERIFY(wave->isVisible() && plot->width() > 100);
+    const auto checkDefault = [&]() {
+        const double span = plot->spanAtZoom(plot->defaultZoomLevel());
+        QVERIFY(span > 0 && span < wave->durationSeconds());
+        QTRY_COMPARE(wave->visibleEndSeconds() - wave->visibleStartSeconds(), span);
+        QVERIFY(!reset->property("enabled").toBool());
+    };
+    checkDefault();
     bridge->setProperty("spectrogramDisplayMode", 1);
-    auto *plot = qobject_cast<SpectrogramItem *>(surface->property("viewPlot").value<QObject *>());
-    QVERIFY(plot);
     feedColumnStripes(*plot);
-    QTRY_VERIFY(plot->width() > 100 && std::isfinite(plot->visibleStartSeconds()));
+    QCOMPARE(plot->sampleRateHz(), 48'000);
+    checkDefault();
+    // After wheeling back to 100%, the next track still uses the default span.
+    const auto wheelZoom = [&](int steps) {
+        const QPointF point = wave->mapToScene(wave->boundingRect().center());
+        QWheelEvent wheel(point, window->mapToGlobal(point), QPoint(), QPoint(0, 120 * steps),
+            Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(wave, &wheel);
+    };
+    wheelZoom(1);
+    QVERIFY(reset->property("enabled").toBool());
+    wheelZoom(-1);
+    QVERIFY(!reset->property("enabled").toBool());
+    bridge->setProperty("currentTrackPath", QStringLiteral("/fixture/second.wav"));
+    bridge->setProperty("currentPlaySerial", 2);
+    bridge->setProperty("durationSeconds", 340.0);
+    checkDefault();
+    bridge->setProperty("durationSeconds", 229.0);
+    bridge->setProperty("playbackState", QStringLiteral("Paused"));
+    viewer->setProperty("visualizationMode", 0);
+    QTRY_VERIFY(std::isfinite(plot->visibleStartSeconds()));
+    // The initial scale transfers in both displays,
+    // without turning the return trip into a manual spectrogram zoom.
+    for (int display : {0, 1}) {
+        bridge->setProperty("spectrogramDisplayMode", display);
+        const double span = plot->spanAtZoom(plot->defaultZoomLevel());
+        QVERIFY(span > 0 && span < wave->durationSeconds());
+        viewer->setProperty("visualizationMode", 1);
+        QTRY_VERIFY(wave->isVisible());
+        QCOMPARE(wave->durationSeconds() / wave->zoomLevel(), span);
+        viewer->setProperty("visualizationMode", 0);
+        QVERIFY(!surface->property("zoomChosen").toBool());
+        wave->resetZoom();
+    }
     viewer->setProperty("visualizationMode", 1);
-    QTRY_VERIFY(wave->isVisible());
     wave->setZoomLevel(229.0 / 8.0);
     wave->centerViewOn(30.0);
     QVERIFY(wave->detached());
@@ -6394,13 +6460,11 @@ void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
             bridge->setProperty("spectrogramViewMode", 1);
         viewer->setProperty("visualizationMode", mode);
         QCOMPARE(viewer->property("shownMode").toInt(), mode);
-        // Returning to Per Channel creates new lanes on the shared view.
+        // Returning to Per Channel keeps the first lane's analysis
+        // through the layout change, before any new columns arrive.
         auto *current = qobject_cast<SpectrogramItem *>(surface->property("viewPlot").value<QObject *>());
-        QVERIFY(current && current->detached());
-        if (plot != current) {
-            plot = current;
-            feedColumnStripes(*plot);
-        }
+        QVERIFY(current && current->detached() && current->precomputedReady());
+        plot = current;
         QTRY_VERIFY(std::abs(plot->visibleStartSeconds() - 26.0) < 0.05);
         QTRY_VERIFY(std::abs(plot->visibleEndSeconds() - 34.0) < 0.05);
     }
@@ -6449,10 +6513,9 @@ void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
     viewer->setProperty("visualizationMode", 1);
     QCOMPARE(wave->zoomLevel(), 2.0);
     viewer->setProperty("visualizationMode", 0);
-    auto *reset = window->findChild<QObject *>(QStringLiteral("resetZoomAction"));
-    QVERIFY(reset && QMetaObject::invokeMethod(reset, "trigger"));
+    QVERIFY(QMetaObject::invokeMethod(reset, "trigger"));
     viewer->setProperty("visualizationMode", 1);
-    QCOMPARE(wave->zoomLevel(), 1.0);
+    QCOMPARE(wave->durationSeconds() / wave->zoomLevel(), plot->spanAtZoom(plot->defaultZoomLevel()));
 
     // Returning from an unzoomed viewer leaves the pane's zoom alone.
     surface->setProperty("_widgetZoomLevel", 2.0);
@@ -6463,14 +6526,15 @@ void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
     // round trip through the spectrogram must not restore the old zoom.
     viewer->setProperty("visualizationMode", 1);
     QVERIFY(wave->zoomLevel() > 1.0);
-    const QPointF point = wave->mapToScene(wave->boundingRect().center());
-    QWheelEvent wheel(point, window->mapToGlobal(point), QPoint(), QPoint(0, -120 * 60),
-        Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
-    QCoreApplication::sendEvent(wave, &wheel);
+    wheelZoom(-60);
     QCOMPARE(wave->zoomLevel(), 1.0);
     viewer->setProperty("visualizationMode", 0);
     viewer->setProperty("visualizationMode", 1);
     QCOMPARE(wave->zoomLevel(), 1.0);
+    // A deliberate whole-track view belongs to this play, including
+    // when the next play is of the same file.
+    bridge->setProperty("currentPlaySerial", bridge->property("currentPlaySerial").toDouble() + 1);
+    QCOMPARE(wave->durationSeconds() / wave->zoomLevel(), plot->spanAtZoom(plot->defaultZoomLevel()));
 }
 
 // A focused library takes the letters typed for its type-ahead, F too,
@@ -6505,6 +6569,7 @@ void TransportInputSmokeTest::fTypesInTheLibraryAndFollowsThePlayheadElsewhere()
     QSignalSpy followed(follow, SIGNAL(triggered(QObject *)));
     QSignalSpy toggled(playPause, SIGNAL(triggered(QObject *)));
 
+    waveform->setZoomLevel(2.0 * waveformDefault(window));
     QVERIFY(detachWaveform(waveform));
     QTRY_VERIFY(follow->property("enabled").toBool());
     QVERIFY(QMetaObject::invokeMethod(libraryView, "forceActiveFocus"));
@@ -6523,7 +6588,7 @@ void TransportInputSmokeTest::fTypesInTheLibraryAndFollowsThePlayheadElsewhere()
     // A shortcut with a modifier still works: Ctrl+0 resets the zoom, which
     // follows the playhead again.
     QTest::keyClick(window, Qt::Key_0, Qt::ControlModifier);
-    QTRY_COMPARE(waveform->zoomLevel(), 1.0);
+    QTRY_COMPARE(waveform->zoomLevel(), waveformDefault(window));
     QVERIFY(!waveform->detached());
     QCOMPARE(followed.count(), 0);
 
@@ -6639,7 +6704,7 @@ void TransportInputSmokeTest::usingThePlotTakesTheFocusFromTheLibrary() {
     viewer->setProperty("visualizationMode", 1);
     QTRY_VERIFY(waveform->isVisible());
     QTRY_VERIFY(waveform->width() > 100);
-    waveform->setZoomLevel(4.0);
+    waveform->setZoomLevel(4.0 * waveformDefault(window));
     QSignalSpy followed(follow, SIGNAL(triggered(QObject *)));
     QSignalSpy toggled(playPause, SIGNAL(triggered(QObject *)));
     QSignalSpy seeked(waveform, &WaveformEditorItem::seekRequested);
@@ -6671,7 +6736,7 @@ void TransportInputSmokeTest::usingThePlotTakesTheFocusFromTheLibrary() {
     middleDragAcross(window, waveformSurface);
     QVERIFY(waveform->detached());
     QTest::keyClick(window, Qt::Key_0, Qt::ControlModifier);
-    QTRY_COMPARE(waveform->zoomLevel(), 1.0);
+    QTRY_COMPARE(waveform->zoomLevel(), waveformDefault(window));
     QVERIFY(!waveform->detached());
     QVERIFY(plotHasFocus());
 

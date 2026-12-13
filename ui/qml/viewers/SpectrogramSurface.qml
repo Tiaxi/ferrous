@@ -473,9 +473,23 @@ Item {
         width: root.plotWidth
         height: root.height
 
+        // Keep the first lane, including the Pan and Phase rings it
+        // owns, when the per-channel spectrogram adds or removes lanes.
+        ListModel {
+            id: lanes
+            readonly property int wanted: root.laneCount
+            function resize() {
+                if (count > wanted)
+                    remove(wanted, count - wanted)
+                while (count < wanted)
+                    append({})
+            }
+            onWantedChanged: resize()
+            Component.onCompleted: resize()
+        }
         Repeater {
             id: spectrogramRepeater
-            model: root.laneCount
+            model: lanes
 
             delegate: Item {
                 property alias spectrogramItem: spectrogramPaneItem

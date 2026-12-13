@@ -236,6 +236,17 @@ lookahead, the ring keeps one view of history in centered mode and two in
 rolling mode. The calculation uses at least 1,920 logical pixels. Opening
 a wider viewer grows the ring. It can shrink on a reset that clears history.
 
+The first lane can also keep one ring per inactive single-lane plot
+(downmix, Pan or Phase). Only the selected plot receives new columns.
+On return, the lane can redraw matching columns while the worker refills
+the view. The ordered channel pair, track token and column spacing must
+match. Changing tracks, switching between Rolling and Centered, or
+changing the FFT size or frequency cap discards the saved rings.
+Taking the window off screen releases them along with the active ring.
+Rolling history that still spans a gapless transition belongs to the
+continuous timeline. The first plot switch starts a new timeline for
+the playing file, so that history cannot be restored on return.
+
 These budgets exclude the rendered images, decoder state and work in flight.
 On glibc, [allocator setup](../ui/src/HeapAllocator.cpp) sets the mapping and
 trim thresholds to 128 KiB unless overridden through `GLIBC_TUNABLES`.
@@ -317,18 +328,21 @@ waveform so switching back is immediate. While covered, it ignores input
 and stays out of the accessibility tree. Switching to the waveform keeps
 the spectrogram visible until the waveform has a picture to show.
 
-After a zoom, switching plots transfers the requested span in seconds.
-The waveform divides the track duration by its zoom factor. The spectrogram
-uses the width and the sample spacing of its columns at the requested zoom,
-including while it waits for new columns. At either spectrogram zoom limit,
-the waveform keeps its own scale for the return trip. Reset Zoom restores
-the paired defaults. An automatic change to one plot’s default leaves
-the other plot’s zoom alone.
+All plots share a default time scale. The spectrogram’s width, sample
+rate and column spacing determine the span in seconds. The waveform
+divides the track duration by that span to get its default zoom factor,
+with a minimum of 1 for a track that fits. The controls show zoom
+relative to that default. Reset Zoom restores the shared scale.
 
-While the window is on screen, a hidden waveform can fetch whole-track
-detail for its first appearance. It does this when the overview alone
-cannot draw the channels or mix accurately. The editor keeps the result
-and releases its reader.
+Switching plots transfers the requested span even while the spectrogram
+waits for new columns. At either spectrogram zoom limit, the waveform
+keeps its own scale for the return trip. Scrolling out to the whole
+waveform keeps that choice on a round trip during the same play.
+
+While the window is on screen, a hidden waveform can fetch detail at
+the initial scale for its first appearance. It does this when the overview
+alone cannot draw the channels or mix accurately. The editor keeps the
+result and releases its reader.
 
 [WindowPresence](../ui/src/WindowPresence.cpp) checks visibility, minimization
 and exposure. A previously exposed window gets two seconds of grace if it

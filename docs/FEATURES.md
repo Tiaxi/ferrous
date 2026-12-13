@@ -139,7 +139,8 @@ and write tags, use a tool such as [rsgain](https://github.com/complexlogic/rsga
 
 Press `Ctrl+1` for the spectrogram or `Ctrl+2` for the waveform. The wheel zooms
 in and out, down to individual samples in the waveform. Double-click a plot
-to open its viewer. After zooming, switch plots to inspect the same passage.
+to open its viewer. All plots start at the same time scale. Press `Ctrl+0`
+to return to that scale, or scroll out to see the whole waveform.
 If the waveform shows more time or finer detail than the spectrogram can,
 switch back to return to the original waveform view.
 

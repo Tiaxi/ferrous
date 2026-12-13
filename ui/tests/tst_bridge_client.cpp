@@ -669,8 +669,20 @@ void BridgeClientTest::spectralPlotRejectsOtherPairs() {
     client.setSpectralPlot(pan + 1);
     QVERIFY(!item.m_precomputedReady);
     QVERIFY(!client.parsePrecomputedSpectrogramFrame(raw).valid);
+    client.setSpectralPlot(pan);
+    QVERIFY(item.m_precomputedReady);
     client.setSpectralPlot(pan - (1 << 8));
     QVERIFY(!client.parsePrecomputedSpectrogramFrame(raw).valid);
+    QVERIFY(!item.m_precomputedReady);
+
+    // Per Channel can be chosen while a pair is showing. The mixed
+    // spectrum from before the switch cannot represent its first lane.
+    client.setSpectralPlot(0);
+    QVERIFY(client.parsePrecomputedSpectrogramFrame(makePrecomputedFrame(32, 1, 2, 0, 12, 42, 8)).valid);
+    QVERIFY(item.m_precomputedReady);
+    client.setSpectralPlot(pan);
+    client.setSpectrogramViewMode(1);
+    client.setSpectralPlot(0);
     QVERIFY(!item.m_precomputedReady);
 }
 

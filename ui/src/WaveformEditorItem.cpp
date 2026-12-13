@@ -557,6 +557,7 @@ void WaveformEditorItem::setZoomLevel(double value) {
     emit zoomLevelChanged();
     if (presentationChanged) emit samplePointsVisibleChanged();
     publishDetached();
+    updateStandbyFetch();
     scheduleDetailRequest();
     update();
 }
@@ -2171,9 +2172,10 @@ bool WaveformEditorItem::standbyFetchWantedLocked() const {
     // Once the track's overview has begun to come, as the plot waits for
     // it to come in at all (WaveformSurface's awaitingData).
     if (!m_overviewComplete && m_overviewCoverageSeconds <= 0.0) return false;
-    // The whole track, which playback does not move.
+    // At the initial spectral scale the view may move. Fetch the first
+    // window once, without chasing playback while the plot is hidden.
     if (m_zoomOutHandoffPending
-        || visibleSpanForZoomLocked(m_presentedZoomLevel) < m_durationSeconds) {
+        || (m_detail.pointCount > 0 && visibleSpanForZoomLocked(m_presentedZoomLevel) < m_durationSeconds)) {
         return false;
     }
     // Only when the overview cannot be the picture: per channel, which it

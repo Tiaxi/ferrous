@@ -317,7 +317,62 @@ struct SpectrogramSceneStatistics {
     qint64 overlayTextureBytes{0};
 };
 
-class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client {
+// The columns and their coordinates move together when the lane changes
+// plots. The playback clock, view, session gates and raster jobs stay with
+// the item. Only the active ring is written to.
+struct SpectrogramColumns {
+    quint32 m_spectralPlot{0};
+    // Ring-buffer spectrogram storage.
+    SpectrogramRingStorage m_ring;    // capacity columns of bins_per_column bytes
+    std::vector<qint32> m_ringColumnId; // per write-order slot: track column index, or -1
+    std::vector<qint64> m_ringSequenceId; // per slot: write sequence stored there, or -1
+    std::vector<quint64> m_ringTrackToken; // per slot: track token stored there, or 0
+    QHash<quint64, QHash<qint32, qint64>> m_trackColumnToSeqByToken;
+    // A centered session's columns go to the write sequence of their
+    // offset from m_ringColumnBase, its first column, so that a session
+    // that sends the playhead's columns before those left of them, as the
+    // worker does after a seek, has each where it belongs, and the ring
+    // drops the columns furthest left first. After a switch to rolling
+    // mode the session's columns go on so, and those the worker then sends
+    // left of its first, the history a rolling view shows, go before them
+    // (renumberRingForRollingHistoryLocked), as they do when they come to
+    // a view that became centered again. Unset when the ring is written
+    // in order of arrival; the track of those columns, or 0 for any.
+    std::optional<qint64> m_ringColumnBase;
+    quint64 m_ringColumnToken{0};
+    // The channels of the chunks the ring's columns came in: a channel of
+    // another layout, as of the downmix, is other columns.
+    int m_ringChannelCount{0};
+    // A column-addressed ring of a rolling view that is not allocated yet:
+    // renumberRingForRollingHistoryLocked numbers it once it is.
+    bool m_renumberRingForHistory{false};
+    int m_ringCapacity{0};            // number of column slots
+    qint64 m_ringWriteSeq{0};         // next write-order sequence number
+    qint64 m_ringOldestSeq{0};        // oldest write-order sequence still retained
+    qint64 m_trackEpochSeq{0};        // legacy reset bookkeeping
+    qint64 m_rollingEpoch{0};         // maps track columns to rolling write-order history
+    qint32 m_precomputedMaxColumnIndex{-1}; // highest column for current token
+    int m_precomputedBinsPerColumn{0};
+    // The FFT size of the analysis columns (0 if unknown).
+    int m_precomputedFftSize{0};
+    // A pair's stride is independent of the band the worker analysed.
+    bool m_precomputedFrequencyCap{false};
+    int m_precomputedTotalColumnsEstimate{0};
+    // The frames of the file the session's columns are of (0 if unknown):
+    // where a session at another zoom ends (decodedEndColumnForZoomLocked).
+    quint64 m_precomputedTrackFrames{0};
+    // The column after the session's last, as the decoder reckons it (0 if
+    // unknown): where the centered view ends, in place of the column
+    // estimate, which runs past it by an allowance that sizes buffers.
+    int m_precomputedEndColumn{0};
+    int m_precomputedSampleRateHz{44100};
+    // Whether an analysis chunk has set m_precomputedSampleRateHz.
+    bool m_precomputedSampleRateKnown{false};
+    int m_precomputedHopSize{1024};
+    quint64 m_precomputedTrackToken{0};
+};
+
+class SpectrogramItem : public QQuickItem, public PlaybackFrameScheduler::Client, private SpectrogramColumns {
     Q_OBJECT
     Q_PROPERTY(double dbRange READ dbRange WRITE setDbRange NOTIFY dbRangeChanged)
     Q_PROPERTY(bool logScale READ logScale WRITE setLogScale NOTIFY logScaleChanged)
@@ -635,7 +690,7 @@ public:
         quint64 replacesToken = 0);
     static constexpr int PairRows = 361;
     static constexpr int PairBytes = PairRows * 6;
-    void setSpectralPlot(quint32 tag);
+    void setSpectralPlot(quint32 tag, bool perChannel = false);
     Q_INVOKABLE QColor prismColor(double hz, double range) const;
     Q_INVOKABLE void clearPrecomputed();
 
@@ -923,7 +978,7 @@ private:
     // firstColumn to lastColumn.
     bool ringHoldsColumnsLocked(qint64 firstColumn, qint64 lastColumn) const;
     // keptColumnsRoom: when the session's columns are the ring's (see
-    // resetKeepsColumnsLocked), the capacity the ring takes for them; the
+    // ringMatchesFormatLocked), the capacity the ring takes for them; the
     // ring of a centered view keeps those the session has room for
     // (keepRingColumnsFromLocked). 0 keeps none.
     void applyPrecomputedResetLocked(
@@ -942,11 +997,9 @@ private:
     // Whether the ring's columns are a centered session's of trackToken,
     // each where its column puts it.
     bool ringColumnsAddressedForLocked(quint64 trackToken) const;
-    // Whether a session whose reset does not clear the history, and whose
-    // columns have this format, makes the columns the ring has: the
-    // analysis restarted it for the same track and settings, as a refill
-    // of a centered view the user moves does.
-    bool resetKeepsColumnsLocked(bool clearHistoryOnReset, int bins, int channelCount,
+    // Whether columns from a new session can share the ring's time
+    // grid, channel layout and frequency mapping.
+    bool ringMatchesFormatLocked(int bins, int channelCount,
         int hopSize, int sampleRate, int fftSize) const;
     // Keeps the ring's columns of trackToken that a session from column
     // startIndex has room for, `room` columns, or the ring's capacity if
@@ -1448,7 +1501,6 @@ private:
 #endif
 
     double m_dbRange{132.0};
-    quint32 m_spectralPlot{0};
     bool m_logScale{false};
     // The rate the frequency mapping, grid and crosshair use: the analysis
     // session's once it is known, else playback's.
@@ -1598,56 +1650,14 @@ private:
     // no columns then.
     bool m_storageReleased{false};
 
-    // Ring-buffer spectrogram storage.
-    SpectrogramRingStorage m_ring;    // capacity columns of bins_per_column bytes
-    std::vector<qint32> m_ringColumnId; // per write-order slot: track column index, or -1
-    std::vector<qint64> m_ringSequenceId; // per slot: write sequence stored there, or -1
-    std::vector<quint64> m_ringTrackToken; // per slot: track token stored there, or 0
-    QHash<quint64, QHash<qint32, qint64>> m_trackColumnToSeqByToken;
-    // A centered session's columns go to the write sequence of their
-    // offset from m_ringColumnBase, its first column, so that a session
-    // that sends the playhead's columns before those left of them, as the
-    // worker does after a seek, has each where it belongs, and the ring
-    // drops the columns furthest left first. After a switch to rolling
-    // mode the session's columns go on so, and those the worker then sends
-    // left of its first, the history a rolling view shows, go before them
-    // (renumberRingForRollingHistoryLocked), as they do when they come to
-    // a view that became centered again. Unset when the ring is written
-    // in order of arrival; the track of those columns, or 0 for any.
-    std::optional<qint64> m_ringColumnBase;
-    quint64 m_ringColumnToken{0};
-    // The channels of the chunks the ring's columns came in: a channel of
-    // another layout, as of the downmix, is other columns.
-    int m_ringChannelCount{0};
-    // A column-addressed ring of a rolling view that is not allocated yet:
-    // renumberRingForRollingHistoryLocked numbers it once it is.
-    bool m_renumberRingForHistory{false};
-    int m_ringCapacity{0};            // number of column slots
-    qint64 m_ringWriteSeq{0};         // next write-order sequence number
-    qint64 m_ringOldestSeq{0};        // oldest write-order sequence still retained
-    qint64 m_trackEpochSeq{0};        // legacy reset bookkeeping
-    qint64 m_rollingEpoch{0};         // maps track columns to rolling write-order history
-    qint32 m_precomputedMaxColumnIndex{-1}; // highest column for current token
+    // One ring for each inactive single-lane plot, never one per pair.
+    std::array<std::unique_ptr<SpectrogramColumns>, 3> m_savedPlots;
+    void discardSavedPlotsLocked();
+    void clearPrecomputedLocked();
     bool m_awaitingWorkerReset{false};    // block data until worker's proper reset
     // The worker's reset awaited is a refill's of a centered view, which
     // kept the ring: its session places its columns by column.
     bool m_awaitingCenteredRefillReset{false};
-    int m_precomputedBinsPerColumn{0};
-    // The FFT size of the analysis columns (0 if unknown).
-    int m_precomputedFftSize{0};
-    int m_precomputedTotalColumnsEstimate{0};
-    // The frames of the file the session's columns are of (0 if unknown):
-    // where a session at another zoom ends (decodedEndColumnForZoomLocked).
-    quint64 m_precomputedTrackFrames{0};
-    // The column after the session's last, as the decoder reckons it (0 if
-    // unknown): where the centered view ends, in place of the column
-    // estimate, which runs past it by an allowance that sizes buffers.
-    int m_precomputedEndColumn{0};
-    int m_precomputedSampleRateHz{44100};
-    // Whether an analysis chunk has set m_precomputedSampleRateHz.
-    bool m_precomputedSampleRateKnown{false};
-    int m_precomputedHopSize{1024};
-    quint64 m_precomputedTrackToken{0};
     quint64 m_precomputedCommittedToken{0}; // token from the most recent buffer_reset
     quint64 m_precomputedSessionGeneration{0};
     quint64 m_precomputedCommittedGeneration{0};
