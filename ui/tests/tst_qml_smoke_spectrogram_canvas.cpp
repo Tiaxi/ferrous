@@ -1497,6 +1497,7 @@ void SpectrogramCanvasSmokeTest::spectralPairPreservesColorsAndOrientation() {
         item.setHeight(181);
         item.setDisplayMode(rolling ? 0 : 1);
         item.setSpectralPlot(2 | (1 << 16));
+        item.setDbRange(120);
         constexpr int bins = SpectrogramItem::PairBytes;
         QByteArray data(bins, char(0));
         // Each end pixel covers adjacent rows. A weaker peak of a
@@ -1505,11 +1506,17 @@ void SpectrogramCanvasSmokeTest::spectralPairPreservesColorsAndOrientation() {
         data[6 + 1] = data[6 + 3] = char(210);
         data[bins - 6 + 2] = data[bins - 6 + 3] = char(255);
         data[bins - 12] = data[bins - 12 + 3] = char(210);
+        // A quiet tail at -90 dBFS used to round to black despite being
+        // 30 dB above the selected floor. A bin below it stays black.
+        data[90 * 6 + 1] = data[90 * 6 + 3] = char(103);
+        data[270 * 6 + 1] = data[270 * 6 + 3] = char(35);
         item.feedPrecomputedChunk(data, bins, 0, 1, 0, 100, 48'000, 1024, false, true, 1);
         item.m_binsPerColumn = bins;
         item.ensureMapping(181);
         rebuildCanvasNow(item, 2, 181, 0, 1, rolling);
         QCOMPARE(item.m_canvas.pixel(0, 0), qRgb(0, 0, 255));
+        QVERIFY(qGreen(item.m_canvas.pixel(0, 135)) > 0);
+        QCOMPARE(item.m_canvas.pixel(0, 45), qRgb(0, 0, 0));
         QCOMPARE(item.m_canvas.pixel(0, 90), qRgb(0, 0, 0));
         QCOMPARE(item.m_canvas.pixel(0, 180), qRgb(255, 0, 0));
         if (!rolling) {

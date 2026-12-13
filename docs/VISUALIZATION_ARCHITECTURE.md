@@ -86,14 +86,20 @@ channel silences the pair instead of duplicating a mono signal.
 
 The worker splits each bin between the two nearest positions on a 361-row
 axis. Within a window, it adds the stronger channel’s frequency-weighted
-magnitudes in three overlapping bands. This lets several quieter bins
-contribute color alongside a strong bass tone. The peak comparison uses
-the bin’s power before frequency weighting. For each row, the window
+magnitudes in three overlapping bands. A five-tap binomial filter spreads
+each trace along the axis before conversion to dB. It wraps at ±180° in
+Phase and stops at the channel edges in Pan. Each row retains at least
+its original magnitude. When a column covers fewer than two windows,
+the filter gives neighboring rows more weight to keep sparse traces visible.
+
+The peak comparison uses the bin’s power before frequency weighting,
+with the square of the filter weight for neighboring rows. For each row, the window
 with the strongest individual contribution supplies all three color levels
 and the crosshair’s peak and FFT bin. This keeps simultaneous tones mixed
 without turning successive tones white when zoomed out. Qt uses the same
-peak selection when several rows or columns share a pixel. The legend
-samples the plot’s color curves at −12 dBFS.
+peak selection when several rows or columns share a pixel. Qt maps each
+color level directly from the selected dB range to brightness. The legend
+samples the same color curves at −12 dBFS.
 
 Command 92 selects the plot and ordered pair independently of the ordinary
 channel preference. Pair frames (0xA3) extend the 0xA2 header with that same

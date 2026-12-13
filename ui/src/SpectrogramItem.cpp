@@ -1338,17 +1338,18 @@ const quint8 *pairPeak(const quint8 *column, std::pair<int, int> range) {
     return peak;
 }
 
-// The spectral plots mix three bands. Hold back the quieter ones so a
-// weak background doesn't whiten a strong trace. The midpoint is about
-// three quarters up the spectrogram scale, with a soft shoulder above it.
+// These are already three colour channels. Applying the spectrogram
+// palette's contrast curve before their own makes quiet tails disappear.
+// Shape the selected dB range once, leaving room for bright peaks.
 quint8 pairIntensity(int level, double range) {
     if (!level) {
         return 0;
     }
     const double db = (level - 1) * 150.0 / 254.0 - 150.0;
-    const double x = SpectrogramColorMap::position(db, range);
-    const double power = x * x;
-    return static_cast<quint8>(qRound(255 * power / (power + 8 * (1 - x) * (1 - x))));
+    const double x = std::clamp(1.0 + db / SpectrogramColorMap::clampedDbRange(range), 0.0, 1.0);
+    const double signal = std::pow(x, 2.5);
+    const double headroom = 3.5 * std::pow(1.0 - x, 1.5);
+    return static_cast<quint8>(qRound(255 * signal / (signal + headroom)));
 }
 
 void rasterPair(const CanvasColumn &out, const SpectrogramProjection &projection,

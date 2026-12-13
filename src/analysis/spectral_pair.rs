@@ -85,6 +85,8 @@ pub(super) struct PairProjection {
     pub pair: SpectralPair,
     weights: Vec<[f32; 3]>,
     floor: f32,
+    // Two guard rows at either edge for the vertical filter.
+    axis: Vec<[f32; 5]>,
     row: Vec<f32>,
 }
 
@@ -98,6 +100,7 @@ impl PairProjection {
                 .collect(),
             // -100 dBFS, relative to a full-scale windowed sinusoid.
             floor: (small_usize_to_f32(size) * 0.35875 * 0.5 * 1e-5).powi(2),
+            axis: vec![[0.; 5]; ROWS + 4],
             row: vec![0.; ROWS * 5],
         }
     }
@@ -121,8 +124,8 @@ impl PairProjection {
         Some(((1. - position) * 180., peak))
     }
 
-    fn project(&mut self, left: &[Complex32], right: &[Complex32]) {
-        self.row.fill(0.);
+    fn project(&mut self, left: &[Complex32], right: &[Complex32], windows_per_column: f64) {
+        self.axis.fill([0.; 5]);
         for (bin, ((&a, &b), &color)) in left
             .iter()
             .zip(right)
@@ -141,28 +144,55 @@ impl PairProjection {
             let bin = small_usize_to_f32(bin);
             let magnitude = power.sqrt();
             let rgb = color.map(|weight| weight * magnitude);
-            Self::add(&mut self.row, lower, power, bin, rgb, 1. - fraction);
-            if lower < ROWS - 1 {
-                Self::add(&mut self.row, lower + 1, power, bin, rgb, fraction);
-            }
+            Self::add(&mut self.axis[lower + 2], power, bin, rgb, 1. - fraction);
+            Self::add(&mut self.axis[lower + 3], power, bin, rgb, fraction);
         }
         // Opposite polarity is a single position, shared by both ends of
         // the phase axis. Include contributions from either side of the wrap.
         if self.pair.phase {
-            let (rows, last) = self.row.split_at_mut((ROWS - 1) * 5);
-            let first = &mut rows[..5];
+            let mut seam = self.axis[2];
+            let last = self.axis[ROWS + 1];
             for i in 0..3 {
-                first[i] += last[i];
+                seam[i] += last[i];
             }
-            if last[3] > first[3] {
-                first[3..].copy_from_slice(&last[3..]);
+            if last[3] > seam[3] {
+                seam[3..].copy_from_slice(&last[3..]);
             }
-            last.copy_from_slice(first);
+            self.axis[2] = seam;
+            self.axis[ROWS + 1] = seam;
+            self.axis.copy_within((ROWS - 1)..=ROWS, 0);
+            self.axis.copy_within(3..5, ROWS + 2);
+        }
+        // A five-tap binomial kernel approximates a Gaussian one row
+        // wide. Filter each window in linear amplitude, retaining sharp
+        // peaks. Filtering the axis once avoids extra work per FFT bin.
+        // With fewer than two windows per column the peak hold has
+        // little coverage. Increase the filter gain up to 2x at one
+        // window. The gain is bounded to [1, 2] and fits in f32.
+        #[allow(clippy::cast_possible_truncation)]
+        let spread = (2. / windows_per_column).max(1.) as f32 / 16.;
+        let near = spread * 4.;
+        let far = spread;
+        for (out, window) in self.row.chunks_exact_mut(5).zip(self.axis.windows(5)) {
+            let center = window[2];
+            for i in 0..3 {
+                let neighbours = window[1][i] + window[3][i];
+                let edges = window[0][i] + window[4][i];
+                out[i] = center[i].max(spread * (6. * center[i] + 4. * neighbours + edges));
+            }
+            out[3..].copy_from_slice(&center[3..]);
+            // Compare peak contributions in power units.
+            for (index, weight) in [(1, near), (3, near), (0, far), (4, far)] {
+                let power = window[index][3] * weight * weight;
+                if power > out[3] {
+                    out[3] = power;
+                    out[4] = window[index][4];
+                }
+            }
         }
     }
 
-    fn add(rows: &mut [f32], index: usize, power: f32, bin: f32, rgb: [f32; 3], share: f32) {
-        let row = &mut rows[index * 5..][..5];
+    fn add(row: &mut [f32; 5], power: f32, bin: f32, rgb: [f32; 3], share: f32) {
         for i in 0..3 {
             row[i] += share * rgb[i];
         }
@@ -196,7 +226,11 @@ impl PairProjection {
             return None;
         }
         let size = left.fft_size();
-        self.project(left.take_complex()?, right.take_complex()?);
+        self.project(
+            left.take_complex()?,
+            right.take_complex()?,
+            hold.output_interval(),
+        );
         let Some(row) = hold.push_with(&self.row, Self::hold_rows) else {
             return Some(false);
         };
@@ -259,7 +293,14 @@ mod tests {
         }
         let inverted = tone(true, 1., -1., 0., 47);
         assert!(inverted[3].min(inverted[360 * 6 + 3]) > 240);
+        // A polarity-inverted tone has one continuous footprint across
+        // the seam. Hard pan, in contrast, must stay on its own edge.
+        assert_eq!(&inverted[..6], &inverted[360 * 6..]);
+        assert!(inverted[6 + 1] > 0 && inverted[359 * 6 + 1] > 0);
         assert_eq!(inverted[180 * 6 + 3], 0);
+        let hard_left = tone(false, 1., 0., 0., 47);
+        assert!(hard_left[359 * 6 + 1] > 0);
+        assert!(hard_left[..2 * 6].iter().all(|&v| v == 0));
         for (phase, a, b) in [
             (true, 1., 0.),
             (true, 1e-7, 1.),
@@ -310,7 +351,7 @@ mod tests {
             let b = Complex32::new(1., -1.);
             let left = [Complex32::default(), a, b];
             let right = [Complex32::default(), b, a];
-            plot.project(&left, &right);
+            plot.project(&left, &right, 1.);
 
             assert!(plot.row.chunks_exact(5).take(180).any(|p| p[3] > 0.));
             assert_eq!(plot.row[180 * 5 + 3], 0.);
@@ -346,14 +387,26 @@ mod tests {
         spectrum[4].re = 10.;
         spectrum[137].re = 5.;
         spectrum[138].re = 5.;
-        plot.project(&spectrum, &spectrum);
+        plot.project(&spectrum, &spectrum, 1.);
         let mut column = Vec::new();
         append_pair(&mut column, &plot.row, 2048);
-        let pixel = &column[180 * 6..];
+        let pixel = &column[180 * 6..][..6];
         let red = 5. * (plot.weights[137][0] + plot.weights[138][0]);
         assert_eq!(pixel[0], reference_level(red * red, 2048));
         assert!(pixel[2] > 0);
         assert_eq!(pixel[3], reference_level(10. * 10., 2048));
         assert_eq!(u16::from_le_bytes([pixel[4], pixel[5]]), 4);
+
+        // A finer time scale fills in the shoulders, without moving or
+        // amplifying the isolated peak or changing its readout.
+        let shoulder = &column[181 * 6..][..6];
+        assert!(shoulder[0] > 0 && shoulder[0] < pixel[0]);
+        assert!(shoulder[3] < pixel[3]);
+        assert_eq!(&shoulder[4..], &pixel[4..]);
+        plot.project(&spectrum, &spectrum, 4.);
+        let mut wide = Vec::new();
+        append_pair(&mut wide, &plot.row, 2048);
+        assert_eq!(&wide[180 * 6..][..6], pixel);
+        assert!(wide[181 * 6] < shoulder[0]);
     }
 }
