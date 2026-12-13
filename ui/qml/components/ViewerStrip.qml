@@ -255,6 +255,7 @@ Rectangle {
 
     Components.ViewerControls {
         id: controls
+        availableWidth: root.width - 2 * anchors.rightMargin
         objectName: "viewerStripControls"
         anchors.right: parent.right
         // 8 px in from the screen's edge (at 4 px, Close's focus ring met

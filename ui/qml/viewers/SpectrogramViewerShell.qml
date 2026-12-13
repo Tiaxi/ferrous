@@ -20,6 +20,7 @@ Item {
     required property string titleText
     required property var closeViewer
     property int visualizationMode: 0
+    property bool pairAvailable: false
     property var setVisualizationMode: function(mode) {}
     property var displaySleepInhibitor: null
     property bool displaySleepInhibitionEnabled: true
@@ -295,7 +296,8 @@ Item {
             if (from < 0 || modeButtons.count < 2) {
                 return
             }
-            const next = (from + step + modeButtons.count) % modeButtons.count
+            const count = root.pairAvailable ? modeButtons.count : 2
+            const next = (from + step + count) % count
             // The focus first, so the button it leaves is no longer focused
             // when it stops being a Tab stop.
             modeButtons.itemAt(next).forceActiveFocus(Qt.TabFocusReason)
@@ -348,6 +350,8 @@ Item {
                 // Its owner binds `checked` to the mode and chooses on a
                 // click; choosing the chosen one again leaves it chosen.
                 segment: true
+                enabled: index < 2 || root.pairAvailable
+                opacity: enabled ? 1 : 0.4
                 checked: root.visualizationMode === index
                 // Only the chosen mode's button is a Tab stop; a click on
                 // the other takes the focus, as the viewer's buttons do. One

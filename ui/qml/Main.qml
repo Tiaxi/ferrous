@@ -481,6 +481,8 @@ ApplicationWindow {
         function setShowSpectrogramCrosshair(value) { showSpectrogramCrosshair = value }
         function setShowSpectrogramScale(value) { showSpectrogramScale = value }
         function setSpectrogramZoomEnabled(value) { spectrogramZoomEnabled = value }
+        property int spectralPlotTag: 0
+        function setSpectralPlot(tag) { spectralPlotTag = tag }
         function setSpectrogramZoomLevel(level) {}
         function setSpectrogramWidgetWidth(width) {}
         function registerSpectrogramItem(item, channelIndex) {}
@@ -1198,7 +1200,7 @@ ApplicationWindow {
         text: I18n.i18nc("@action:inmenu visualization mode", "&Spectrogram")
         defaultKeyBindings: ["Ctrl+1"]
         checkable: true
-        checked: viewerController.visualizationMode === 0
+        checked: viewerController.shownMode === 0
         ActionGroup.group: visualizationModeGroup
         onTriggered: viewerController.setVisualizationMode(0)
     }
@@ -1210,9 +1212,35 @@ ApplicationWindow {
         text: I18n.i18nc("@action:inmenu visualization mode", "&Waveform")
         defaultKeyBindings: ["Ctrl+2"]
         checkable: true
-        checked: viewerController.visualizationMode === 1
+        checked: viewerController.shownMode === 1
         ActionGroup.group: visualizationModeGroup
         onTriggered: viewerController.setVisualizationMode(1)
+    }
+    Components.ShortcutAction {
+        id: spectralPanModeAction
+        objectName: "spectralPanModeAction"
+        shortcutId: "spectral_pan_mode"
+        overrides: root.keyboardShortcutOverrides
+        text: I18n.i18nc("@action:inmenu visualization mode", "Spectral &Pan")
+        defaultKeyBindings: ["Ctrl+3"]
+        enabled: viewerController.pairAvailable
+        checkable: true
+        checked: viewerController.shownMode === 2
+        ActionGroup.group: visualizationModeGroup
+        onTriggered: viewerController.setVisualizationMode(2)
+    }
+    Components.ShortcutAction {
+        id: spectralPhaseModeAction
+        objectName: "spectralPhaseModeAction"
+        shortcutId: "spectral_phase_mode"
+        overrides: root.keyboardShortcutOverrides
+        text: I18n.i18nc("@action:inmenu visualization mode", "Spectral P&hase")
+        defaultKeyBindings: ["Ctrl+4"]
+        enabled: viewerController.pairAvailable
+        checkable: true
+        checked: viewerController.shownMode === 3
+        ActionGroup.group: visualizationModeGroup
+        onTriggered: viewerController.setVisualizationMode(3)
     }
     Components.ShortcutAction {
         id: showLevelMeterAction
@@ -1233,7 +1261,7 @@ ApplicationWindow {
         text: I18n.i18nc("@action:inmenu", "Show Frequency and &Time Scale")
         checkable: true
         checked: uiBridge.showSpectrogramScale
-        enabled: viewerController.visualizationMode === 0
+        enabled: viewerController.shownMode === 0
         onTriggered: uiBridge.setShowSpectrogramScale(checked)
     }
     Components.ShortcutAction {
@@ -1570,7 +1598,7 @@ ApplicationWindow {
             name: "view",
             title: I18n.i18nc("@title:group keyboard shortcuts of the View menu", "View"),
             actions: [
-                visualizationViewerAction, albumArtViewerAction, spectrogramModeAction, waveformModeAction,
+                visualizationViewerAction, albumArtViewerAction, spectrogramModeAction, waveformModeAction, spectralPanModeAction, spectralPhaseModeAction,
                 showLevelMeterAction, showScaleAction, autoCenterSelectionAction, resetZoomAction,
                 followPlayheadAction, lockPanesAction
             ]
@@ -1615,7 +1643,7 @@ ApplicationWindow {
         seekBackwardAction, seekForwardAction,
         volumeUpAction, volumeDownAction, muteAction,
         visualizationViewerAction, albumArtViewerAction,
-        spectrogramModeAction, waveformModeAction, resetZoomAction, followPlayheadAction,
+        spectrogramModeAction, waveformModeAction, spectralPanModeAction, spectralPhaseModeAction, resetZoomAction, followPlayheadAction,
         quitAction
     ]
     // Whether Plasma's Global Menu takes the menus (GlobalMenu.h). Tests
@@ -1717,6 +1745,8 @@ ApplicationWindow {
                 action: waveformModeAction
                 Accessible.description: I18n.i18nc("@info", "Visualization")
             }
+            Components.AppMenuItem { action: spectralPanModeAction }
+            Components.AppMenuItem { action: spectralPhaseModeAction }
             MenuSeparator {}
             Components.AppMenuItem { action: showLevelMeterAction }
             Components.AppMenuItem { action: showScaleAction }
@@ -2171,7 +2201,7 @@ ApplicationWindow {
                     SplitView.minimumHeight: root.visualizationMinimumHeight
                     openViewer: viewerController.openSpectrogramViewer
                     uiPalette: root.uiPalette
-                    visualizationMode: viewerController.visualizationMode
+                    visualizationMode: viewerController.shownMode
                     visualization: visualizationSurface
                     // Under the viewer in this window, which fades in over
                     // the pane; the one over the whole screen covers it.
@@ -2232,7 +2262,7 @@ ApplicationWindow {
         readonly property size reservedCorner: visualizationSurface.inViewer
             ? spectrogramViewerShell.reservedCorner
             : Qt.size(plotLayer.reservedCorner.width - plotLayer.meterWidth, plotLayer.reservedCorner.height)
-        readonly property bool spectrogramShown: viewerController.visualizationMode === 0
+        readonly property bool spectrogramShown: viewerController.shownMode !== 1
         // Whether the shown plot draws nothing of another size: the
         // spectrogram's canvas is rasterized for its size and zoom (its
         // canvasCurrent); the waveform draws at its size at once, and
@@ -2271,7 +2301,7 @@ ApplicationWindow {
         // it keeps the detail it has, and fetches the detail of a new track's
         // lanes once its overview comes, so that frame is the first one after
         // the click, from a track's first switch on.
-        readonly property int chosenMode: viewerController.visualizationMode
+        readonly property int chosenMode: viewerController.shownMode === 1 ? 1 : 0
         // The plot that shows whole, under the chosen one while it comes in.
         property int settledMode: -1
         // How far the chosen plot has come in over the settled one.
@@ -2280,7 +2310,7 @@ ApplicationWindow {
         // rather than as a binding last left them.
         function isModeSwitching() {
             return visualizationSurface.settledMode >= 0
-                && viewerController.visualizationMode !== visualizationSurface.settledMode
+                && visualizationSurface.chosenMode !== visualizationSurface.settledMode
         }
         function plotAwaitsData(mode) {
             return mode === 0 ? spectrogramSurface.awaitingData : waveformSurface.awaitingData
@@ -2299,14 +2329,14 @@ ApplicationWindow {
         function chosenPlotWaits() {
             return visualizationSurface.isModeSwitching()
                 && plotLayer.trackLoaded
-                && !visualizationSurface.plotCanComeIn(viewerController.visualizationMode)
+                && !visualizationSurface.plotCanComeIn(visualizationSurface.chosenMode)
                 && !visualizationSurface.plotAwaitsData(visualizationSurface.settledMode)
         }
         readonly property bool modeSwitching: visualizationSurface.isModeSwitching()
         // What the switch follows: the mode chosen, and whether each plot
         // has data to show. Not what it sets itself, so that settling in a
         // handler of it is no binding loop.
-        readonly property var modeInputs: [viewerController.visualizationMode, plotLayer.trackLoaded,
+        readonly property var modeInputs: [visualizationSurface.chosenMode, plotLayer.trackLoaded,
             spectrogramSurface.awaitingData, waveformSurface.awaitingData]
         readonly property NumberAnimation modeFadeAnimation: NumberAnimation {
             objectName: "visualizationModeFade"
@@ -2320,7 +2350,7 @@ ApplicationWindow {
         }
         function settleMode() {
             visualizationSurface.modeFadeAnimation.stop()
-            visualizationSurface.settledMode = viewerController.visualizationMode
+            visualizationSurface.settledMode = visualizationSurface.chosenMode
             visualizationSurface.modeFade = 0
         }
         function followMode() {
@@ -2350,7 +2380,7 @@ ApplicationWindow {
             }
         }
         Component.onCompleted: {
-            visualizationSurface.settledMode = viewerController.visualizationMode
+            visualizationSurface.settledMode = visualizationSurface.chosenMode
         }
         // Whether `mode`'s plot shows: chosen, coming in or whole, or
         // settled while the other comes in. The chosen plot's shows
@@ -2523,8 +2553,12 @@ ApplicationWindow {
             id: spectrogramSurface
             objectName: "mainSpectrogramSurface"
             Accessible.role: Accessible.Graphic
-            Accessible.name: I18n.i18nc("@label", "Spectrogram")
-            Accessible.description: I18n.i18nc("@info", "Frequencies of the playing track over time")
+            paired: viewerController.spectralMode >= 2
+            Accessible.name: viewerController.spectralMode === 2 ? I18n.i18nc("@label", "Spectral Pan")
+                : viewerController.spectralMode === 3 ? I18n.i18nc("@label", "Spectral Phase")
+                : I18n.i18nc("@label", "Spectrogram")
+            Accessible.description: paired ? I18n.i18nc("@info", "Color indicates frequency and brightness indicates signal strength.")
+                : I18n.i18nc("@info", "Frequencies of the playing track over time")
             anchors.fill: parent
             plotWidth: plotLayer.plotWidth
             textScale: plotLayer.textScale
@@ -2624,7 +2658,10 @@ ApplicationWindow {
             uiBridge: root.uiBridge
             uiPalette: root.uiPalette
             clock: playbackController.playbackClock
-            visualizationMode: viewerController.visualizationMode
+            visualizationMode: viewerController.shownMode
+            pairController: viewerController
+            spectrum: spectrogramSurface.viewPlot
+            pairCorner: visualizationSurface.reservedCorner
             setVisualizationMode: viewerController.setVisualizationMode
             controlsVisible: spectrogramViewerShell.fullscreenControlsVisible
             controlsLevel: spectrogramViewerShell.fullscreenControlsLevel
@@ -2680,7 +2717,8 @@ ApplicationWindow {
         useWholeScreenViewerMode: root.useWholeScreenViewerMode
         titleText: root.titleFor(root.visualizationViewerName)
         closeViewer: viewerController.closeSpectrogramViewer
-        visualizationMode: viewerController.visualizationMode
+        visualizationMode: viewerController.shownMode
+        pairAvailable: viewerController.pairAvailable
         setVisualizationMode: viewerController.setVisualizationMode
         displaySleepInhibitor: root.displaySleepInhibitorApi
         displaySleepInhibitionEnabled: root.uiBridge.preventDisplaySleepInFullscreen

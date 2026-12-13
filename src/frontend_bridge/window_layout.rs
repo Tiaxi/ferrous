@@ -30,7 +30,7 @@ pub struct WindowLayout {
     /// The queue's height as a share of the height it shares with the
     /// visualization; `None` for the default.
     pub queue_height_ratio: Option<f32>,
-    /// 0 for the spectrogram, 1 for the waveform.
+    /// 0 for the spectrogram, 1 for the waveform, 2 for pan, 3 for phase.
     pub visualization_mode: u8,
     /// Whether the queue keeps the current track in view.
     pub follow_current_track: bool,
@@ -130,7 +130,7 @@ pub(super) fn parse_setting(layout: &mut WindowLayout, key: &str, value: &str) -
             }
         }
         "visualization_mode" => {
-            if let Some(mode) = value.parse::<u8>().ok().filter(|mode| *mode <= 1) {
+            if let Some(mode) = value.parse::<u8>().ok().filter(|mode| *mode <= 3) {
                 layout.visualization_mode = mode;
             }
         }
@@ -210,7 +210,7 @@ mod tests {
             maximized: true,
             sidebar_width_ratio: Some(0.31),
             queue_height_ratio: Some(0.5),
-            visualization_mode: 1,
+            visualization_mode: 3,
             follow_current_track: false,
             panes_locked: true,
         };
@@ -230,7 +230,7 @@ mod tests {
              window_maximized=yes\n\
              sidebar_width_ratio=NaN\n\
              queue_height_ratio=inf\n\
-             visualization_mode=2\n\
+             visualization_mode=4\n\
              follow_current_track=\n\
              panes_locked=locked\n",
         );

@@ -47,10 +47,58 @@ QtObject {
     readonly property string albumArtSourceKind: !root.albumArtViewerShowsCurrentTrack
         ? "itunes"
         : ((root.albumArtViewerFileInfo || ({})).embeddedCover === true ? "embedded" : "folder")
+    // Save the listener's choice. Mono temporarily shows the spectrogram
+    // without replacing that choice, even across a layout save.
     property int visualizationMode: 0
+    // At a gapless handover the new path can arrive before its metadata.
+    // Keep the ordered pair until the new layout is known or the queue clears.
+    readonly property var reportedLayout: {
+        if (!root.uiBridge.currentTrackPath)
+            return { count: 0, labels: [] }
+        const count = root.uiBridge.currentTrackChannels
+        return count > 0 ? { count, labels: root.uiBridge.currentTrackChannelLabels || [] } : null
+    }
+    property var channelLayout: ({ count: 0, labels: [] })
+    onReportedLayoutChanged: {
+        if (root.reportedLayout !== null)
+            root.channelLayout = root.reportedLayout
+    }
+    readonly property int channelCount: root.channelLayout.count
+    readonly property bool pairAvailable: root.channelCount >= 2
+    readonly property int shownMode: root.visualizationMode >= 2 && !root.pairAvailable
+        ? 0 : root.visualizationMode
+    property var selectedPair: []
+    readonly property var channels: {
+        const labels = root.channelLayout.labels
+        if (root.selectedPair.length === 2 && root.selectedPair[0] < root.channelCount
+                && root.selectedPair[1] < root.channelCount)
+            return root.selectedPair
+        const l = labels.indexOf("L")
+        const r = labels.indexOf("R")
+        return labels.length === root.channelCount && l >= 0 && r >= 0 ? [l, r] : [0, 1]
+    }
+    function chooseChannel(side, channel) {
+        const pair = root.channels.slice()
+        if (pair[1 - side] === channel)
+            pair[1 - side] = pair[side]
+        pair[side] = channel
+        root.selectedPair = pair
+    }
+    // The last spectral plot stays live beneath the waveform.
+    property int lastSpectrum: 0
+    onVisualizationModeChanged: {
+        if (root.visualizationMode !== 1)
+            root.lastSpectrum = root.visualizationMode
+    }
+    readonly property int spectralMode: root.pairAvailable
+        ? (root.shownMode === 1 ? root.lastSpectrum : root.shownMode) : 0
+    readonly property int spectralTag: root.spectralMode < 2 ? 0
+        : root.spectralMode | (root.channels[0] << 8) | (root.channels[1] << 16)
+    onSpectralTagChanged: root.uiBridge.setSpectralPlot(root.spectralTag)
 
     function setVisualizationMode(mode) {
-        root.visualizationMode = Math.max(0, Math.min(1, mode))
+        if (mode >= 0 && (mode < 2 || (root.pairAvailable && mode <= 3)))
+            root.visualizationMode = mode
     }
 
     function closeAlbumArtViewer() {

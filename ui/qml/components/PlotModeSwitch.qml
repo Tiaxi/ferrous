@@ -6,8 +6,8 @@ import "." as Components
 import "../logic/KeyUtils.js" as KeyUtils
 import "../logic/VisualizationModes.js" as VisualizationModes
 
-// The visualization's mode switch: two tool buttons on one plate,
-// Spectrogram and Waveform, the current one checked, as a neutral plate
+// The visualization's mode switch: four tool buttons on one plate,
+// Spectrogram, Waveform, Spectral Pan and Spectral Phase, the current one checked, as a neutral plate
 // (PlotToolButton's `segment`). Set `revealed` from the pane's pointer and
 // `focusInside`: hidden, the switch stays a Tab stop. It is one stop, as a
 // group of radio buttons is: Tab reaches the chosen mode's button, and Left
@@ -24,6 +24,7 @@ Components.PlotPlate {
     padding: 4
     contentSpacing: 4
 
+    property bool pairAvailable: false
     required property int selectedMode
     required property var setMode
     property var pointerActivity: null
@@ -62,7 +63,8 @@ Components.PlotPlate {
         if (from < 0 || buttons.count < 2) {
             return
         }
-        const next = (from + step + buttons.count) % buttons.count
+        const count = root.pairAvailable ? buttons.count : 2
+        const next = (from + step + count) % count
         // The focus first, so the button it leaves is no longer focused
         // when it stops being a Tab stop.
         buttons.itemAt(next).forceActiveFocus(Qt.TabFocusReason)
@@ -117,6 +119,8 @@ Components.PlotPlate {
             segment: true
             plate: root
             toolTipBounds: root.toolTipBounds
+            enabled: index < 2 || root.pairAvailable
+            opacity: enabled ? 1 : 0.4
             checked: root.selectedMode === index
             // Only the chosen mode's button is a Tab stop. One with the
             // focus stays one until the focus has gone to the chosen one

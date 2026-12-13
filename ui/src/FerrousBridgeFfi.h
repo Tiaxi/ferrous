@@ -9,6 +9,8 @@ extern "C" {
 struct FerrousFfiBridge;
 struct FerrousFfiRenameGate;
 
+// Pair plot legend at -12 dBFS, red in the low byte, then green and blue.
+std::uint32_t ferrous_ffi_spectral_prism(float hz);
 std::uint64_t ferrous_ffi_spectrogram_ring_capacity(
     std::uint32_t width, std::uint32_t sampleRate, std::uint32_t hop,
     std::uint32_t bins, std::uint32_t channels, double zoom, bool centered);

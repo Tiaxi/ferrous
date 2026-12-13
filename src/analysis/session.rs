@@ -19,10 +19,11 @@ use super::decoders::{
     AudioTimeline, TrackLength,
 };
 use super::fft::{PeakHoldResampler, StftComputer};
-use super::frequency_cap::shown_bins;
 use super::output::{AnalysisEventOutput, AnalysisOutputs};
+use super::quantize::append_pair;
 use super::quantize::append_quantized_row;
 use super::retention::{lookahead_seconds, SpectrogramBufferConfig, SpectrogramBufferLimits};
+use super::spectral_pair::{PairProjection, SpectralView};
 use super::stft_batch;
 use super::track_io::{source_stamp, TrackFormat};
 use super::{
@@ -178,12 +179,30 @@ const MAX_PENDING_FRAMES: usize = 1 << 20;
 fn enqueue_audio(
     stfts: &mut [StftComputer],
     audio: &AudioFrames,
-    view_mode: SpectrogramViewMode,
+    view_mode: SpectralView,
 ) -> Result<(), String> {
     let frames = audio.analysis_frames();
     for (channel, stft) in stfts.iter_mut().enumerate() {
         stft.enqueue_with(frames, |pending, first| {
-            audio.extend_analysis_channel(pending, channel, view_mode, first);
+            if let Some(pair) = view_mode.pair {
+                if pair.available(audio.channels) {
+                    let source = if channel == 0 {
+                        pair.first
+                    } else {
+                        pair.second
+                    };
+                    audio.extend_analysis_channel(
+                        pending,
+                        usize::from(source),
+                        SpectrogramViewMode::PerChannel,
+                        first,
+                    );
+                } else {
+                    pending.resize(pending.len() + frames - first, 0.);
+                }
+            } else {
+                audio.extend_analysis_channel(pending, channel, view_mode.mode, first);
+            }
         });
         if stft.pending_len() > stft.fft_size() + MAX_PENDING_FRAMES {
             return Err(format!(
@@ -258,7 +277,7 @@ pub(super) enum SpectrogramWorkerCommand {
         view_anchor: Option<f64>,
         emit_initial_reset: bool,
         clear_history_on_reset: bool,
-        view_mode: SpectrogramViewMode,
+        view_mode: SpectralView,
         display_mode: SpectrogramDisplayMode,
         handoff: SessionHandoff,
     },
@@ -431,6 +450,7 @@ pub(super) struct SpectrogramWorkerHandles {
 /// Bundles both mutable accumulation state and immutable session
 /// parameters so that helper functions stay under the argument limit.
 struct StagingChunkState {
+    projection: Option<PairProjection>,
     // Immutable session parameters.
     fft_size: usize,
     bins_per_column: usize,
@@ -459,6 +479,7 @@ impl StagingChunkState {
         let coverage =
             seconds_from_frames(self.total_covered_samples, u64::from(self.effective_rate));
         Some(PrecomputedSpectrogramChunk {
+            pair: self.projection.as_ref().map(|p| p.pair),
             track_token: 0,
             generation: 0,
             columns_u8: std::mem::take(&mut self.chunk_buf),
@@ -490,12 +511,16 @@ impl StagingChunkState {
 /// Consume one synchronized row across channels directly into the byte batch.
 /// Returns None when more audio is needed, or whether resampling emitted a column.
 fn append_stft_column(
+    projection: Option<&mut PairProjection>,
     stfts: &mut [StftComputer],
     resamplers: &mut [PeakHoldResampler],
     chunk: &mut Vec<u8>,
     bins: usize,
     fft_size: usize,
 ) -> Option<bool> {
+    if let Some(pair) = projection {
+        return pair.append(stfts, resamplers.first_mut()?, chunk);
+    }
     if stfts.is_empty() || !stfts.iter().all(StftComputer::has_row) {
         return None;
     }
@@ -532,6 +557,7 @@ fn staging_drain_stft_rows(
         return false;
     }
     while let Some(emitted) = append_stft_column(
+        state.projection.as_mut(),
         stfts,
         resamplers,
         &mut state.chunk_buf,
@@ -549,6 +575,7 @@ fn staging_drain_stft_rows(
             let coverage =
                 seconds_from_frames(state.total_covered_samples, u64::from(state.effective_rate));
             let chunk = PrecomputedSpectrogramChunk {
+                pair: state.projection.as_ref().map(|p| p.pair),
                 track_token: 0,
                 generation: 0,
                 columns_u8: std::mem::take(&mut state.chunk_buf),
@@ -594,7 +621,7 @@ fn centered_staging_decode(
     fft_size: usize,
     frequency_cap: bool,
     zoom_level: f32,
-    view_mode: SpectrogramViewMode,
+    view_mode: SpectralView,
     stop: &AtomicBool,
     tx: &Sender<PrecomputedSpectrogramChunk>,
 ) {
@@ -608,18 +635,22 @@ fn centered_staging_decode(
     };
 
     let effective_rate = u32::try_from(native_sample_rate).unwrap_or(48_000);
-    let channel_count = match view_mode {
-        SpectrogramViewMode::Downmix => 1,
-        SpectrogramViewMode::PerChannel => native_channels,
-    };
-    let bins_per_column = shown_bins(fft_size, effective_rate, frequency_cap);
+    let channel_count = view_mode.lanes(native_channels);
+    let bins_per_column = view_mode.column_bytes(fft_size, effective_rate, frequency_cap);
+    let projection = view_mode
+        .pair
+        .map(|pair| PairProjection::new(pair, fft_size, effective_rate, frequency_cap));
     let ColumnHops {
         stft_hop: hop_size,
         output_interval,
         effective_hop,
     } = column_hops(fft_size, zoom_level, effective_rate);
 
-    let mut stfts: Vec<StftComputer> = (0..channel_count)
+    let mut stfts: Vec<StftComputer> = (0..if projection.is_some() {
+        2
+    } else {
+        channel_count
+    })
         .map(|_| StftComputer::new(fft_size, hop_size))
         .collect();
     let mut resamplers: Vec<PeakHoldResampler> = (0..channel_count)
@@ -629,6 +660,7 @@ fn centered_staging_decode(
     let total_columns_estimate = scale_columns_estimate(length.columns, effective_hop);
 
     let mut state = StagingChunkState {
+        projection,
         fft_size,
         bins_per_column,
         channel_count,
@@ -709,7 +741,7 @@ pub(super) fn spawn_centered_staging_worker(
     fft_size: usize,
     frequency_cap: bool,
     zoom_level: f32,
-    view_mode: SpectrogramViewMode,
+    view_mode: SpectralView,
     stop: Arc<AtomicBool>,
     open_gate: Option<Receiver<()>>,
 ) -> Option<(Receiver<PrecomputedSpectrogramChunk>, JoinableThread)> {
@@ -1112,6 +1144,7 @@ fn queue_session_command(
 
 /// Holds decode state for a spectrogram session.
 struct SpectrogramSessionState {
+    projection: Option<PairProjection>,
     track_token: u64,
     /// The file being decoded.
     path: PathBuf,
@@ -1121,7 +1154,7 @@ struct SpectrogramSessionState {
     effective_hop: usize,
     zoom_level: f32,
     widget_width: u32,
-    view_mode: SpectrogramViewMode,
+    view_mode: SpectralView,
     display_mode: SpectrogramDisplayMode,
     channel_count: usize,
     bins_per_column: usize,
@@ -1530,7 +1563,10 @@ fn run_session(
     let mut file_format = (native_sample_rate, native_channels, length);
 
     let effective_rate = u32::try_from(native_sample_rate).unwrap_or(48_000);
-    let bins_per_column = shown_bins(fft_size, effective_rate, frequency_cap);
+    let bins_per_column = view_mode.column_bytes(fft_size, effective_rate, frequency_cap);
+    let projection = view_mode
+        .pair
+        .map(|pair| PairProjection::new(pair, fft_size, effective_rate, frequency_cap));
 
     publish_track_length(track_length_out, gen, path, length, effective_rate);
     let _ = reports.send(SessionReport::Opened {
@@ -1545,10 +1581,7 @@ fn run_session(
         continued_at: None,
     });
 
-    let actual_channel_count = match view_mode {
-        SpectrogramViewMode::Downmix => 1,
-        SpectrogramViewMode::PerChannel => native_channels,
-    };
+    let actual_channel_count = view_mode.lanes(native_channels);
     let ColumnHops {
         stft_hop: hop_size,
         output_interval,
@@ -1661,6 +1694,7 @@ fn run_session(
     }
 
     let mut session = SpectrogramSessionState {
+        projection,
         track_token,
         path: path.clone(),
         gen,
@@ -1683,7 +1717,11 @@ fn run_session(
         columns_produced: first_column,
         session_start_column: start_column,
         ring_end_at_reset,
-        stfts: (0..actual_channel_count)
+        stfts: (0..if view_mode.pair.is_some() {
+            2
+        } else {
+            actual_channel_count
+        })
             .map(|_| StftComputer::new(fft_size, hop_size))
             .collect(),
         resamplers: (0..actual_channel_count)
@@ -1727,6 +1765,7 @@ fn run_session(
     // UI's ring counts the columns of a backfill from.
     let _ = event_tx.send(AnalysisEvent::PrecomputedSpectrogramChunk(
         PrecomputedSpectrogramChunk {
+            pair: view_mode.pair,
             track_token,
             generation: gen,
             columns_u8: Vec::new(),
@@ -1805,10 +1844,14 @@ fn run_session(
                     channels: *ch,
                 });
                 let compatible = opened.as_ref().is_some_and(|(_, sr, ch, _)| {
-                    let eff_ch = match session.view_mode {
-                        SpectrogramViewMode::Downmix => 1,
-                        SpectrogramViewMode::PerChannel => *ch,
-                    };
+                    if session
+                        .view_mode
+                        .pair
+                        .is_some_and(|pair| !pair.available(*ch))
+                    {
+                        return false;
+                    }
+                    let eff_ch = session.view_mode.lanes(*ch);
                     *sr == u64::from(session.effective_rate) && eff_ch == session.channel_count
                 });
                 let (Some((new_source, new_rate, new_channels, new_length)), Some(format), true) =
@@ -2003,6 +2046,7 @@ fn fail_session(
     };
     let _ = event_tx.send(AnalysisEvent::PrecomputedSpectrogramChunk(
         PrecomputedSpectrogramChunk {
+            pair: None,
             track_token: failure.track_token,
             generation: failure.generation,
             columns_u8: Vec::new(),
@@ -2957,6 +3001,7 @@ fn handle_session_seek(
     // Emit buffer_reset chunk.
     let _ = event_tx.send(AnalysisEvent::PrecomputedSpectrogramChunk(
         PrecomputedSpectrogramChunk {
+            pair: session.view_mode.pair,
             track_token: session.track_token,
             generation: session.gen,
             columns_u8: Vec::new(),
@@ -3520,6 +3565,29 @@ fn session_drain_stft_rows(
     columns_produced_out: &AtomicU64,
     helpers: bool,
 ) {
+    if session.projection.is_some() {
+        while columns_before_park(session) > 0 {
+            match append_stft_column(
+                session.projection.as_mut(),
+                &mut session.stfts,
+                &mut session.resamplers,
+                &mut session.chunk_buf,
+                session.bins_per_column,
+                session.fft_size,
+            ) {
+                None => break,
+                Some(false) => {}
+                Some(true) => {
+                    session.chunk_columns += 1;
+                    session.columns_produced += 1;
+                    if session.chunk_columns >= session.target_chunk_columns {
+                        session_send_full_chunk(session, event_tx, columns_produced_out);
+                    }
+                }
+            }
+        }
+        return;
+    }
     stft_batch::with_thread_batcher(|batcher| loop {
         let allowed = columns_before_park(session);
         let max_columns = usize::try_from(allowed)
@@ -3638,6 +3706,7 @@ fn session_send_full_chunk(
     let start_col_u32 = u64_to_u32_saturating(session.chunk_start_index);
     let sent = event_tx.send(AnalysisEvent::PrecomputedSpectrogramChunk(
         PrecomputedSpectrogramChunk {
+            pair: session.view_mode.pair,
             track_token: session.track_token,
             generation: session.gen,
             columns_u8: std::mem::take(&mut session.chunk_buf),
@@ -3828,6 +3897,10 @@ fn append_partial_interval(session: &mut SpectrogramSessionState) -> bool {
     if partial {
         for maybe_row in &flushed {
             let row = maybe_row.as_ref().unwrap();
+            if session.projection.is_some() {
+                append_pair(&mut session.chunk_buf, row, session.fft_size);
+                continue;
+            }
             append_quantized_row(
                 &mut session.chunk_buf,
                 row,
@@ -3857,6 +3930,7 @@ fn session_emit_pending_chunk(
         let start_col_u32 = u64_to_u32_saturating(session.chunk_start_index);
         let sent = event_tx.send(AnalysisEvent::PrecomputedSpectrogramChunk(
             PrecomputedSpectrogramChunk {
+                pair: session.view_mode.pair,
                 track_token: session.track_token,
                 generation: session.gen,
                 columns_u8: std::mem::take(&mut session.chunk_buf),
@@ -3918,6 +3992,7 @@ fn session_flush_token(
     // Emit a 0-column metadata chunk with the new token.
     let _ = event_tx.send(AnalysisEvent::PrecomputedSpectrogramChunk(
         PrecomputedSpectrogramChunk {
+            pair: session.view_mode.pair,
             track_token: session.track_token,
             generation: session.gen,
             columns_u8: Vec::new(),
@@ -3965,6 +4040,7 @@ fn session_emit_finalize_chunk(
     let final_cols = u64_to_u32_saturating(decoded_frontier(session));
     let _ = event_tx.send(AnalysisEvent::PrecomputedSpectrogramChunk(
         PrecomputedSpectrogramChunk {
+            pair: session.view_mode.pair,
             track_token: session.track_token,
             generation: session.gen,
             columns_u8: Vec::new(),
@@ -4065,7 +4141,7 @@ mod tests {
                         view_anchor: None,
                         emit_initial_reset: true,
                         clear_history_on_reset: true,
-                        view_mode: SpectrogramViewMode::Downmix,
+                        view_mode: SpectrogramViewMode::Downmix.into(),
                         display_mode: mode,
                         handoff: SessionHandoff::default(),
                     })
@@ -4269,7 +4345,7 @@ mod tests {
             view_anchor: None,
             emit_initial_reset: true,
             clear_history_on_reset: true,
-            view_mode: SpectrogramViewMode::Downmix,
+            view_mode: SpectrogramViewMode::Downmix.into(),
             display_mode: SpectrogramDisplayMode::Rolling,
             handoff: SessionHandoff::default(),
         };
@@ -4363,7 +4439,7 @@ mod tests {
                     view_anchor: None,
                     emit_initial_reset: true,
                     clear_history_on_reset: true,
-                    view_mode: SpectrogramViewMode::Downmix,
+                    view_mode: SpectrogramViewMode::Downmix.into(),
                     display_mode: mode,
                     handoff: SessionHandoff::default(),
                 };
@@ -4518,7 +4594,7 @@ mod tests {
                     view_anchor: None,
                     emit_initial_reset: true,
                     clear_history_on_reset: true,
-                    view_mode: SpectrogramViewMode::PerChannel,
+                    view_mode: SpectrogramViewMode::PerChannel.into(),
                     display_mode: mode,
                     handoff: SessionHandoff::default(),
                 };
@@ -4706,7 +4782,7 @@ mod tests {
             view_anchor: None,
             emit_initial_reset: true,
             clear_history_on_reset: true,
-            view_mode: SpectrogramViewMode::PerChannel,
+            view_mode: SpectrogramViewMode::PerChannel.into(),
             display_mode: SpectrogramDisplayMode::Centered,
             handoff: SessionHandoff::default(),
         };
@@ -4799,13 +4875,13 @@ mod tests {
         let mut bytes = Vec::new();
         stfts[0].enqueue_samples(&[0.25; 512]);
         assert_eq!(
-            append_stft_column(&mut stfts, &mut resamplers, &mut bytes, 257, 512),
+            append_stft_column(None, &mut stfts, &mut resamplers, &mut bytes, 257, 512),
             None
         );
         assert!(stfts[0].has_row());
         stfts[1].enqueue_samples(&[0.25; 512]);
         assert_eq!(
-            append_stft_column(&mut stfts, &mut resamplers, &mut bytes, 257, 512),
+            append_stft_column(None, &mut stfts, &mut resamplers, &mut bytes, 257, 512),
             Some(true)
         );
         assert_eq!(bytes.len(), 514);
@@ -4816,6 +4892,7 @@ mod tests {
     #[test]
     fn explicit_seek_command_forces_seek_even_inside_lookahead() {
         let mut session = SpectrogramSessionState {
+            projection: None,
             track_token: 1,
             path: PathBuf::new(),
             gen: 1,
@@ -4824,7 +4901,7 @@ mod tests {
             effective_hop: 1_024,
             zoom_level: 1.0,
             widget_width: 1920,
-            view_mode: SpectrogramViewMode::Downmix,
+            view_mode: SpectrogramViewMode::Downmix.into(),
             display_mode: SpectrogramDisplayMode::Rolling,
             channel_count: 1,
             bins_per_column: 1_025,
@@ -4925,6 +5002,7 @@ mod tests {
     #[test]
     fn post_reset_window_tracks_decoded_columns() {
         let mut session = SpectrogramSessionState {
+            projection: None,
             track_token: 7,
             path: PathBuf::new(),
             gen: 1,
@@ -4933,7 +5011,7 @@ mod tests {
             effective_hop: 1_024,
             zoom_level: 1.0,
             widget_width: 1920,
-            view_mode: SpectrogramViewMode::Downmix,
+            view_mode: SpectrogramViewMode::Downmix.into(),
             display_mode: SpectrogramDisplayMode::Rolling,
             channel_count: 1,
             bins_per_column: 1_025,
@@ -5017,6 +5095,7 @@ mod tests {
     fn rolling_mode_keeps_partial_chunk_buffered_while_parked() {
         let (event_tx, event_rx) = unbounded::<AnalysisEvent>();
         let mut session = SpectrogramSessionState {
+            projection: None,
             track_token: 7,
             path: PathBuf::new(),
             gen: 1,
@@ -5025,7 +5104,7 @@ mod tests {
             effective_hop: 1_024,
             zoom_level: 1.0,
             widget_width: 1920,
-            view_mode: SpectrogramViewMode::Downmix,
+            view_mode: SpectrogramViewMode::Downmix.into(),
             display_mode: SpectrogramDisplayMode::Rolling,
             channel_count: 1,
             bins_per_column: 1_025,
@@ -5081,6 +5160,7 @@ mod tests {
     fn centered_mode_flushes_partial_chunk_before_park() {
         let (event_tx, event_rx) = unbounded::<AnalysisEvent>();
         let mut session = SpectrogramSessionState {
+            projection: None,
             track_token: 7,
             path: PathBuf::new(),
             gen: 1,
@@ -5089,7 +5169,7 @@ mod tests {
             effective_hop: 1_024,
             zoom_level: 1.0,
             widget_width: 1920,
-            view_mode: SpectrogramViewMode::Downmix,
+            view_mode: SpectrogramViewMode::Downmix.into(),
             display_mode: SpectrogramDisplayMode::Centered,
             channel_count: 1,
             bins_per_column: 1_025,
@@ -5176,6 +5256,7 @@ mod tests {
     /// Helper: creates a minimal `SpectrogramSessionState` for command tests.
     fn make_test_session() -> SpectrogramSessionState {
         SpectrogramSessionState {
+            projection: None,
             track_token: 1,
             path: PathBuf::new(),
             gen: 1,
@@ -5184,7 +5265,7 @@ mod tests {
             effective_hop: 1_024,
             zoom_level: 1.0,
             widget_width: 1920,
-            view_mode: SpectrogramViewMode::Downmix,
+            view_mode: SpectrogramViewMode::Downmix.into(),
             display_mode: SpectrogramDisplayMode::Rolling,
             channel_count: 1,
             bins_per_column: 1_025,
@@ -5990,7 +6071,7 @@ mod tests {
             view_anchor: None,
             emit_initial_reset: true,
             clear_history_on_reset: true,
-            view_mode: SpectrogramViewMode::Downmix,
+            view_mode: SpectrogramViewMode::Downmix.into(),
             display_mode: SpectrogramDisplayMode::Rolling,
             handoff: SessionHandoff::default(),
         })
@@ -6020,7 +6101,7 @@ mod tests {
             view_anchor: None,
             emit_initial_reset: true,
             clear_history_on_reset: true,
-            view_mode: SpectrogramViewMode::Downmix,
+            view_mode: SpectrogramViewMode::Downmix.into(),
             display_mode: SpectrogramDisplayMode::Centered,
             handoff: SessionHandoff::default(),
         })
@@ -6039,7 +6120,7 @@ mod tests {
             view_anchor: None,
             emit_initial_reset: true,
             clear_history_on_reset: true,
-            view_mode: SpectrogramViewMode::Downmix,
+            view_mode: SpectrogramViewMode::Downmix.into(),
             display_mode: SpectrogramDisplayMode::Centered,
             handoff: SessionHandoff::default(),
         })
@@ -6085,7 +6166,7 @@ mod tests {
             view_anchor: None,
             emit_initial_reset: true,
             clear_history_on_reset: true,
-            view_mode: SpectrogramViewMode::Downmix,
+            view_mode: SpectrogramViewMode::Downmix.into(),
             display_mode: SpectrogramDisplayMode::Centered,
             handoff: SessionHandoff::default(),
         };
@@ -6103,7 +6184,7 @@ mod tests {
             view_anchor: None,
             emit_initial_reset: true,
             clear_history_on_reset: true,
-            view_mode: SpectrogramViewMode::Downmix,
+            view_mode: SpectrogramViewMode::Downmix.into(),
             display_mode: SpectrogramDisplayMode::Centered,
             handoff: SessionHandoff::default(),
         })
@@ -6142,7 +6223,7 @@ mod tests {
             view_anchor: None,
             emit_initial_reset: true,
             clear_history_on_reset: true,
-            view_mode: SpectrogramViewMode::Downmix,
+            view_mode: SpectrogramViewMode::Downmix.into(),
             display_mode: SpectrogramDisplayMode::Centered,
             handoff: SessionHandoff::default(),
         };
@@ -6380,7 +6461,7 @@ mod tests {
             view_anchor: None,
             emit_initial_reset: true,
             clear_history_on_reset: true,
-            view_mode: SpectrogramViewMode::Downmix,
+            view_mode: SpectrogramViewMode::Downmix.into(),
             display_mode: SpectrogramDisplayMode::Rolling,
             handoff: SessionHandoff::default(),
         }
@@ -6602,6 +6683,7 @@ mod tests {
                 .collect();
             let mut resamplers: Vec<_> = (0..2).map(|_| PeakHoldResampler::new(1.0)).collect();
             let mut state = StagingChunkState {
+                projection: None,
                 fft_size,
                 bins_per_column: bins,
                 channel_count: 2,
@@ -6903,7 +6985,7 @@ mod tests {
         {
             *token = track_token;
             *channel_count = 6;
-            *view_mode = SpectrogramViewMode::PerChannel;
+            *view_mode = SpectrogramViewMode::PerChannel.into();
             *mode = display_mode;
         }
         command
@@ -7081,7 +7163,7 @@ mod tests {
             assert_eq!(channels, 6);
             let mut session = make_test_session();
             session.display_mode = SpectrogramDisplayMode::Centered;
-            session.view_mode = SpectrogramViewMode::PerChannel;
+            session.view_mode = SpectrogramViewMode::PerChannel.into();
             session.channel_count = 6;
             assert_eq!(rate, 22_050);
             session.effective_rate = 22_050;
@@ -7631,6 +7713,7 @@ mod tests {
 
         let mut switch = session_on(&path, 8, 1);
         let staged = PrecomputedSpectrogramChunk {
+            pair: None,
             track_token: 8,
             generation: 1,
             columns_u8: vec![0; 257],
@@ -8556,7 +8639,7 @@ mod tests {
             512,
             false,
             8.0,
-            SpectrogramViewMode::Downmix,
+            SpectrogramViewMode::Downmix.into(),
             &AtomicBool::new(false),
             &tx,
         );
@@ -8629,7 +8712,7 @@ mod tests {
                 } = &mut command
                 {
                     *cap = frequency_cap;
-                    *mode = view_mode;
+                    *mode = view_mode.into();
                     *channel_count = channels;
                 }
                 let worker = QueuedWorker::start(vec![command]);
@@ -8665,7 +8748,7 @@ mod tests {
             512,
             true,
             1.0,
-            SpectrogramViewMode::PerChannel,
+            SpectrogramViewMode::PerChannel.into(),
             &AtomicBool::new(false),
             &tx,
         );
@@ -8789,7 +8872,7 @@ mod tests {
         session.hop_size = 64;
         session.effective_hop = 64;
         session.zoom_level = 2.0;
-        session.view_mode = SpectrogramViewMode::PerChannel;
+        session.view_mode = SpectrogramViewMode::PerChannel.into();
         session.display_mode = SpectrogramDisplayMode::Centered;
         session.decode_rate_limit = f64::INFINITY;
         session.channel_count = 2;
@@ -9073,7 +9156,7 @@ mod tests {
         enqueue_leading_silence(&mut stfts, leading_silence);
         for (index, packet) in packets.iter().enumerate() {
             reference.enqueue(packet, view_mode);
-            enqueue_audio(&mut stfts, packet, view_mode).unwrap();
+            enqueue_audio(&mut stfts, packet, view_mode.into()).unwrap();
             for (channel, (actual, expected)) in stfts.iter().zip(&reference.stfts).enumerate() {
                 assert!(
                     actual
@@ -9088,8 +9171,15 @@ mod tests {
                 );
             }
             reference.drain();
-            while append_stft_column(&mut stfts, &mut resamplers, &mut bytes, bins, fft_size)
-                .is_some()
+            while append_stft_column(
+                None,
+                &mut stfts,
+                &mut resamplers,
+                &mut bytes,
+                bins,
+                fft_size,
+            )
+            .is_some()
             {}
             assert_eq!(
                 bytes, reference.bytes,
@@ -9328,7 +9418,7 @@ mod tests {
                 frames,
                 channels: 2,
             };
-            enqueue_audio(&mut stfts, &audio, view_mode).unwrap();
+            enqueue_audio(&mut stfts, &audio, view_mode.into()).unwrap();
             for stft in &mut stfts {
                 stft.reset();
             }
@@ -9416,7 +9506,7 @@ mod tests {
         {
             *channel_count = channels;
             *zoom_level = BACKFILL_ZOOM;
-            *view_mode = SpectrogramViewMode::PerChannel;
+            *view_mode = SpectrogramViewMode::PerChannel.into();
             *display_mode = SpectrogramDisplayMode::Centered;
             *widget_width = BACKFILL_WIDTH;
             *start_seconds = backfill_start_seconds(target);
@@ -10070,6 +10160,72 @@ mod tests {
         {
             assert_eq!(index, reference_index);
             assert!(bytes == reference_bytes, "column {index}");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn pair_columns_use_the_selected_channels_through_staging_and_repeat_one() {
+        let samples: Vec<i16> = (0..24_000)
+            .flat_map(|frame| {
+                let tone = if frame % 48 < 24 { 6000 } else { -6000 };
+                [0, tone, 0, -tone]
+            })
+            .collect();
+        let path = super::super::waveform_window::tests::write_test_wave(&samples, 48_000, 4);
+        for phase in [false, true] {
+            let pair = super::super::SpectralPair {
+                phase,
+                first: 3,
+                second: 1,
+            };
+            let view = SpectralView {
+                mode: SpectrogramViewMode::Downmix,
+                pair: Some(pair),
+            };
+            let check = |chunk: &PrecomputedSpectrogramChunk| {
+                assert_eq!(chunk.pair, Some(pair));
+                assert_eq!(chunk.channel_count, 1);
+                let width = super::super::spectral_pair::COLUMN_BYTES;
+                assert_eq!(
+                    chunk.columns_u8.len(),
+                    usize::from(chunk.column_count) * width
+                );
+                for column in chunk.columns_u8.chunks_exact(width) {
+                    let center = column[180 * 6 + 3];
+                    let edge = column[3].max(column[360 * 6 + 3]);
+                    if phase {
+                        assert!(edge > center);
+                    } else {
+                        assert!(center > edge);
+                    }
+                }
+            };
+            let (tx, rx) = unbounded();
+            centered_staging_decode(&path, 2048, false, 1., view, &AtomicBool::new(false), &tx);
+            let staged = rx.try_iter().collect::<Vec<_>>();
+            assert!(!staged.is_empty());
+            staged.iter().for_each(check);
+            let mut command = test_new_track(&path.to_string_lossy(), 1);
+            if let SpectrogramWorkerCommand::NewTrack { view_mode, .. } = &mut command {
+                *view_mode = view;
+            }
+            let (tx, rx) = unbounded();
+            tx.send(SpectrogramWorkerCommand::ContinueWithFile {
+                path: path.clone(),
+                track_token: 30,
+            })
+            .unwrap();
+            let chunks = run_watched_session(
+                command,
+                1,
+                (tx, rx),
+                &Arc::new(AtomicU64::new(1)),
+                |_| {},
+                |chunks| chunks.iter().filter(|c| c.complete).count() == 2,
+            );
+            chunks.iter().for_each(check);
+            assert!(chunks.iter().any(|c| c.column_count > 0));
         }
         std::fs::remove_file(path).unwrap();
     }
@@ -11017,7 +11173,7 @@ mod tests {
         state.active_track_token = 1;
         state.active_session_effective_rate = BACKFILL_RATE;
         state.active_session_channel_count = 2;
-        state.spectrogram_view_mode = SpectrogramViewMode::PerChannel;
+        state.spectral_view.mode = SpectrogramViewMode::PerChannel;
         state.fft_size = 2_048;
         state.zoom_level = BACKFILL_ZOOM;
         state.spectrogram_widget_width = BACKFILL_WIDTH;
@@ -11315,7 +11471,7 @@ mod tests {
         state.active_track_token = 1;
         state.active_session_effective_rate = rate;
         state.active_session_channel_count = 1;
-        state.spectrogram_view_mode = SpectrogramViewMode::Downmix;
+        state.spectral_view.mode = SpectrogramViewMode::Downmix;
         state.fft_size = 2_048;
         state.zoom_level = zoom;
         state.spectrogram_widget_width = width;
@@ -11551,7 +11707,7 @@ mod tests {
         state.active_track_token = 1;
         state.active_session_effective_rate = rate;
         state.active_session_channel_count = 1;
-        state.spectrogram_view_mode = SpectrogramViewMode::Downmix;
+        state.spectral_view.mode = SpectrogramViewMode::Downmix;
         state.fft_size = 2_048;
         state.zoom_level = 1.0;
         state.spectrogram_widget_width = width;

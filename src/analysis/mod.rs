@@ -11,6 +11,7 @@ pub(crate) mod format_probe;
 mod frequency_cap;
 mod output;
 mod quantize;
+pub(crate) use quantize::prism_levels;
 pub(crate) mod retention;
 use output::{resets_spectral_stream, AnalysisEventOutput, AnalysisOutputs};
 #[cfg(feature = "gst")]
@@ -18,6 +19,9 @@ mod gst_lifecycle;
 #[cfg(feature = "gst")]
 mod gst_waveform;
 mod session;
+pub(crate) mod spectral_pair;
+pub use spectral_pair::SpectralPair;
+use spectral_pair::SpectralView;
 mod stft_batch;
 pub(crate) mod stream_end;
 #[cfg(test)]
@@ -195,6 +199,7 @@ pub enum AnalysisCommand {
     SetSpectrogramWidgetWidth(u32),
     SetSpectrogramActive(bool),
     SetSpectrogramViewMode(SpectrogramViewMode),
+    SetSpectralPlot(Option<SpectralPair>),
     SetSpectrogramDisplayMode(SpectrogramDisplayMode),
     RestartCurrentTrack {
         position_seconds: f64,
@@ -310,6 +315,7 @@ pub enum ColumnPlacement {
 
 #[derive(Debug, Clone)]
 pub struct PrecomputedSpectrogramChunk {
+    pub pair: Option<SpectralPair>,
     pub track_token: u64,
     pub generation: u64,
     /// Packed column data: `column_count` × `channel_count` × `bins_per_column` bytes.
@@ -495,7 +501,7 @@ struct AnalysisRuntimeState {
     /// carries it, so the UI's ring holds what the session sends. A
     /// narrower widget gets a narrower lookahead from its next session.
     spectrogram_session_widget_width: u32,
-    spectrogram_view_mode: SpectrogramViewMode,
+    spectral_view: SpectralView,
     spectrogram_active: bool,
     /// Where deactivations are published for the frontend.
     spectrogram_stops: Arc<SpectrogramStops>,
@@ -833,7 +839,7 @@ impl AnalysisRuntimeState {
             zoom_level: 1.0,
             spectrogram_widget_width: 1920,
             spectrogram_session_widget_width: 1920,
-            spectrogram_view_mode: SpectrogramViewMode::Downmix,
+            spectral_view: SpectralView::default(),
             spectrogram_active: true,
             spectrogram_stops: Arc::default(),
             active_track_token: 0,
@@ -995,17 +1001,17 @@ impl AnalysisRuntimeState {
                     self.spectrogram_restart_start_seconds(self.spectrogram_view_position(), ctx);
                 self.start_spectrogram_session_with_target(start, target, true, true, ctx);
             }
+            AnalysisCommand::SetSpectralPlot(pair) => {
+                if self.spectral_view.pair != pair {
+                    self.spectral_view.pair = pair;
+                    self.restart_spectral_view(ctx);
+                }
+            }
             AnalysisCommand::SetSpectrogramViewMode(view_mode) => {
-                self.clear_early_continuation(ctx);
-                self.cancel_centered_staging();
-                profile_eprintln!("[analysis] SetSpectrogramViewMode({view_mode:?})");
-                self.spectrogram_view_mode = view_mode;
-                self.reset_spectrogram_state();
-                self.emit_snapshot(ctx.event_tx, true);
-                let target = self.last_spectrogram_position;
-                let start =
-                    self.spectrogram_restart_start_seconds(self.spectrogram_view_position(), ctx);
-                self.start_spectrogram_session_with_target(start, target, true, true, ctx);
+                self.spectral_view.mode = view_mode;
+                if self.spectral_view.pair.is_none() {
+                    self.restart_spectral_view(ctx);
+                }
             }
             AnalysisCommand::SetSpectrogramDisplayMode(mode) => {
                 self.clear_early_continuation(ctx);
@@ -1323,10 +1329,14 @@ impl AnalysisRuntimeState {
             );
             return;
         };
-        let cand_channel_count = match self.spectrogram_view_mode {
-            SpectrogramViewMode::Downmix => 1,
-            SpectrogramViewMode::PerChannel => channels,
-        };
+        if self
+            .spectral_view
+            .pair
+            .is_some_and(|pair| !pair.available(channels))
+        {
+            return;
+        }
+        let cand_channel_count = self.spectral_view.lanes(channels);
         if sample_rate != self.active_session_effective_rate
             || cand_channel_count != self.active_session_channel_count
         {
@@ -1378,7 +1388,7 @@ impl AnalysisRuntimeState {
             self.fft_size,
             self.frequency_cap,
             self.zoom_level,
-            self.spectrogram_view_mode,
+            self.spectral_view,
             Arc::clone(&stop),
             open_gate,
         ) else {
@@ -1722,10 +1732,7 @@ impl AnalysisRuntimeState {
             return;
         };
         self.active_session_effective_rate = sample_rate;
-        self.active_session_channel_count = match self.spectrogram_view_mode {
-            SpectrogramViewMode::Downmix => 1,
-            SpectrogramViewMode::PerChannel => channels,
-        };
+        self.active_session_channel_count = self.spectral_view.lanes(channels);
     }
 
     /// Ask the file helper for the new track's stamp, its saved waveform,
@@ -2084,7 +2091,7 @@ impl AnalysisRuntimeState {
                 view_anchor: self.spectrogram_view_anchor,
                 emit_initial_reset: start.emit_initial_reset,
                 clear_history_on_reset: start.clear_history_on_reset,
-                view_mode: self.spectrogram_view_mode,
+                view_mode: self.spectral_view,
                 display_mode: self.display_mode,
                 handoff,
             });
@@ -2185,7 +2192,7 @@ impl AnalysisRuntimeState {
             width: self.spectrogram_session_widget_width,
             sample_rate: self.current_session_rate(),
             hop: u32::try_from(self.effective_hop_for_current_zoom()?).ok()?,
-            bins: u32::try_from(frequency_cap::shown_bins(
+            bins: u32::try_from(self.spectral_view.column_bytes(
                 self.fft_size,
                 self.current_session_rate(),
                 self.frequency_cap,
@@ -2534,6 +2541,7 @@ impl AnalysisRuntimeState {
         let channel_count =
             u8::try_from(self.active_session_channel_count.max(1)).unwrap_or(u8::MAX);
         let hand_over = (replaced_token != 0).then(|| PrecomputedSpectrogramChunk {
+            pair: self.spectral_view.pair,
             track_token: self.active_track_token,
             generation: 0,
             columns_u8: Vec::new(),
@@ -2560,6 +2568,7 @@ impl AnalysisRuntimeState {
         // once, before the next render frame, and clears the ring unless
         // the ring keeps its columns.
         let clear_ring = PrecomputedSpectrogramChunk {
+            pair: self.spectral_view.pair,
             track_token: self.active_track_token,
             generation: 0,
             columns_u8: Vec::new(),
@@ -2694,6 +2703,21 @@ impl AnalysisRuntimeState {
             peaks: self.snapshot.waveform_peaks.clone(),
             coverage_seconds: self.snapshot.waveform_coverage_seconds,
         });
+    }
+
+    fn restart_spectral_view(&mut self, ctx: &AnalysisContext<'_>) {
+        self.clear_early_continuation(ctx);
+        self.cancel_centered_staging();
+        self.reset_spectrogram_state();
+        self.emit_snapshot(ctx.event_tx, true);
+        let start = self.spectrogram_restart_start_seconds(self.spectrogram_view_position(), ctx);
+        self.start_spectrogram_session_with_target(
+            start,
+            self.last_spectrogram_position,
+            true,
+            true,
+            ctx,
+        );
     }
 
     fn reset_spectrogram_state(&mut self) {
@@ -6668,7 +6692,7 @@ mod tests {
         state.active_track_token = 1;
         state.active_session_effective_rate = 96_000;
         state.active_session_channel_count = 6;
-        state.spectrogram_view_mode = SpectrogramViewMode::PerChannel;
+        state.spectral_view.mode = SpectrogramViewMode::PerChannel;
         state.fft_size = 2_048;
 
         let (event_tx, _event_rx) = unbounded::<AnalysisEvent>();
@@ -7238,6 +7262,7 @@ mod tests {
 
     fn staged_chunk() -> PrecomputedSpectrogramChunk {
         PrecomputedSpectrogramChunk {
+            pair: None,
             track_token: 0,
             generation: 0,
             columns_u8: vec![0; 12],
@@ -9560,7 +9585,7 @@ mod tests {
             let ctx = channels.ctx();
             let mut state = playing_state(mode, a);
             state.active_session_effective_rate = 44_100;
-            state.spectrogram_view_mode = SpectrogramViewMode::PerChannel;
+            state.spectral_view.mode = SpectrogramViewMode::PerChannel;
             state.active_session_channel_count = 1;
             // The helper could not read B before; the switch cannot know.
             state
@@ -9648,7 +9673,7 @@ mod tests {
             let mut state = playing_state(SpectrogramDisplayMode::Rolling, a);
             // A's session.
             channels.generation.store(1, Ordering::Relaxed);
-            state.spectrogram_view_mode = SpectrogramViewMode::PerChannel;
+            state.spectral_view.mode = SpectrogramViewMode::PerChannel;
             state.active_session_channel_count = 2;
             state.last_spectrogram_position = 200.0;
             // B was probed in stereo, and has been replaced by a 5.1 file

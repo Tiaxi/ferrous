@@ -2501,6 +2501,8 @@ void UiMenusTest::checkMenusListTheirItemsInOrder(QQuickWindow *window) {
                  QStringLiteral("heading|Visualization"),
                  QStringLiteral("radio|Spectrogram|Ctrl+1|"),
                  QStringLiteral("radio|Waveform|Ctrl+2|"),
+                 QStringLiteral("radio|Spectral Pan|Ctrl+3|"),
+                 QStringLiteral("radio|Spectral Phase|Ctrl+4|"),
                  QStringLiteral("sep"),
                  QStringLiteral("check|Show Level Meter||"),
                  QStringLiteral("check|Show Frequency and Time Scale||"),

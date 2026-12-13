@@ -18,6 +18,12 @@ function modes(assetsUrl) {
           largeIconSource: assetsUrl + "spectrogram-large-symbolic.svg" },
         { name: FerrousUi.I18n.i18nc("@option:radio visualization mode", "Waveform"),
           iconName: "", iconSource: assetsUrl + "waveform-symbolic.svg",
-          largeIconSource: assetsUrl + "waveform-large-symbolic.svg" }
+          largeIconSource: assetsUrl + "waveform-large-symbolic.svg" },
+        { name: FerrousUi.I18n.i18nc("@option:radio visualization mode", "Spectral Pan"),
+          iconName: "", iconSource: assetsUrl + "spectral-pan-symbolic.svg",
+          largeIconSource: assetsUrl + "spectral-pan-symbolic.svg" },
+        { name: FerrousUi.I18n.i18nc("@option:radio visualization mode", "Spectral Phase"),
+          iconName: "", iconSource: assetsUrl + "spectral-phase-symbolic.svg",
+          largeIconSource: assetsUrl + "spectral-phase-symbolic.svg" }
     ]
 }

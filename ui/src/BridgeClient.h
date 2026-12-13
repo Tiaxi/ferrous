@@ -551,6 +551,7 @@ public:
     Q_INVOKABLE void setShowSpectrogramScale(bool value);
     Q_INVOKABLE void setSpectrogramZoomEnabled(bool value);
     Q_INVOKABLE void setSpectrogramFrequencyCap(bool value);
+    Q_INVOKABLE void setSpectralPlot(quint32 tag);
     Q_INVOKABLE void setSpectrogramZoomLevel(float level);
     Q_INVOKABLE void setSpectrogramWidgetWidth(int width);
     // Where the centered spectrogram of the track of `trackToken` is
@@ -1493,6 +1494,7 @@ private:
     QString m_deferredSearchSuggestion;
     QString m_globalSearchSuggestion;
     QString m_globalSearchResultsQuery;
+    quint32 m_spectralPlot{0};
     QVector<SpectrogramRoute> m_spectrogramRoutes;
     QSet<QQuickWindow *> m_spectrogramWindows;
     // The views whose anchors are sent (SpectrogramViewFollow).

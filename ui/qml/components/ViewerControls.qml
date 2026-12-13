@@ -30,6 +30,7 @@ Item {
     // Whether the view does not follow the playhead, as the plot's zoom
     // plate says, and Follow Playhead's shortcut for that.
     property bool noticeShown: false
+    property real availableWidth: Infinity
     property string followShortcut: ""
     property string resetToolTip: I18n.i18nc("@info:tooltip", "Reset Zoom")
     property var errorController: null
@@ -163,6 +164,13 @@ Item {
         uiPalette: root.uiPalette
         plotColors: root.plotColors
         pointSize: root.readoutPointSize
+        // The extra modes leave less space for the notice in a narrow
+        // fullscreen strip. Keep the buttons and the zoom readout anchored.
+        maximumTextWidth: root.availableWidth - root._afterIssues
+            - (root.readoutShown ? readout.width + root.spacing : 0)
+            - (root.resetShown ? resetButton.width : 0)
+            - viewerControlsRow.implicitWidth - closeButton.width
+            - 2 * (2 * root.dividerGap + 1) - 7
         shortcut: root.followShortcut
         divided: root.readoutShown
         inset: root._dividerInset

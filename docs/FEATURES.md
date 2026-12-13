@@ -138,10 +138,29 @@ and write tags, use a tool such as [rsgain](https://github.com/complexlogic/rsga
 ## Spectrogram and waveform
 
 Press `Ctrl+1` for the spectrogram or `Ctrl+2` for the waveform. The wheel zooms
-in and out, down to individual samples in the waveform. Double-click either plot
+in and out, down to individual samples in the waveform. Double-click a plot
 to open its viewer. After zooming, switch plots to inspect the same passage.
 If the waveform shows more time or finer detail than the spectrogram can,
 switch back to return to the original waveform view.
+
+For stereo and multichannel recordings, two more plots show how the channels
+differ over time. Switch between them with the buttons on the plot or the **View**
+menu. On mono tracks Ferrous shows the spectrogram until a pair is available
+again. Choosing another plot changes which one Ferrous remembers.
+
+- **Spectral Pan** (`Ctrl+3`) shows the first channel at the top and the second
+  at the bottom. Equal levels appear in the center, even with opposite polarity.
+- **Spectral Phase** (`Ctrl+4`) shows the second channel’s phase relative to the
+  first, from −180° at the top through 0° in the center to +180° at the bottom.
+  The guides mark ±90°. Opposite polarity appears at the edges, where equally
+  strong signals cancel in mono. The plot leaves gaps where either signal is
+  too quiet for a useful reading.
+
+Blue shows bass, green the midrange and red the treble. Brighter traces show
+stronger signals. Where colors mix, the crosshair reports the strongest
+contributing frequency. For more than two channels, use the two selectors
+on the plot to choose a pair. Choosing the other selector’s channel swaps
+the pair. This has no effect on playback.
 
 Under **Settings › Configure Ferrous… › Visualization**, choose how to see the track.
 
@@ -150,7 +169,7 @@ Under **Settings › Configure Ferrous… › Visualization**, choose how to see
 | **Rolling** | Shows the sound up to the playhead as the track plays |
 | **Centered** | Shows the passage around the playhead and lets you explore ahead |
 | **Downmix** or **Per channel** | Combine the channels in one view or give each its own lane with mute and solo controls |
-| **Crosshair on hover** | Read the time and level under the pointer, plus frequency in the spectrogram |
+| **Crosshair on hover** | Read the time and level under the pointer, plus frequency in the spectral plots |
 
 You can also change the FFT window, dynamic range and frequency scale. **Limit to
 22.05 or 24 kHz** hides higher frequencies in high-resolution recordings.

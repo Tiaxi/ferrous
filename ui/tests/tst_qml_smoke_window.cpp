@@ -123,10 +123,14 @@ void WindowSmokeTest::loadsMainQmlWithFallbackBridge() {
     }
     QVERIFY2(modeSwitch != nullptr, "Visualization mode switch was not created");
     QCOMPARE(modeSwitch->property("selectedMode").toInt(), 0);
-    // Two 24 px tool buttons on one plate, 4 px apart with 4 px around,
-    // which keeps a focus ring inside it with 1 px of plate outside it.
-    QCOMPARE(modeSwitch->property("width").toDouble(), 60.0);
-    QCOMPARE(modeSwitch->property("height").toDouble(), 32.0);
+    auto *plate = qobject_cast<QQuickItem *>(modeSwitch);
+    QVERIFY(plate);
+    for (int i = 0; i < 4; ++i) {
+        auto *button = itemNamed(plate, QStringLiteral("visualizationModeButton%1").arg(i));
+        QVERIFY(button);
+        QVERIFY(sceneRectOf(plate).contains(sceneRectOf(button)));
+        QCOMPARE(button->isEnabled(), i < 2);
+    }
     QCOMPARE(modeSwitch->property("pointerHovered").toBool(), false);
     QJSValue setMode = qvariant_cast<QJSValue>(modeSwitch->property("setMode"));
     QVERIFY(setMode.isCallable());

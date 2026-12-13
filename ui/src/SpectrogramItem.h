@@ -633,6 +633,10 @@ public:
         int endColumn = 0,
         bool placedByColumn = false,
         quint64 replacesToken = 0);
+    static constexpr int PairRows = 361;
+    static constexpr int PairBytes = PairRows * 6;
+    void setSpectralPlot(quint32 tag);
+    Q_INVOKABLE QColor prismColor(double hz, double range) const;
     Q_INVOKABLE void clearPrecomputed();
 
     Q_INVOKABLE void reset();
@@ -1444,6 +1448,7 @@ private:
 #endif
 
     double m_dbRange{132.0};
+    quint32 m_spectralPlot{0};
     bool m_logScale{false};
     // The rate the frequency mapping, grid and crosshair use: the analysis
     // session's once it is known, else playback's.

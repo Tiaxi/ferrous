@@ -116,6 +116,12 @@ pub(super) fn handle_bridge_command(
                     .command(AnalysisCommand::SetSpectrogramWidgetWidth(width));
                 true
             }
+            BridgeAnalysisCommand::SetSpectralPlot(pair) => {
+                context
+                    .analysis
+                    .command(AnalysisCommand::SetSpectralPlot(pair));
+                false
+            }
             BridgeAnalysisCommand::SetSpectrogramViewAnchor {
                 track_token,
                 center_seconds,

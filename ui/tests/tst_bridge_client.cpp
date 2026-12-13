@@ -264,6 +264,7 @@ private slots:
     void keyboardShortcutsAreDecodedFromTheSettingsWithinTheirBounds();
     void keyboardShortcutsKeepTheNewestWhileAcksAreLate();
     void spectrogramActivityFollowsVisibleItemsAndWindows();
+    void spectralPlotRejectsOtherPairs();
     void spectrogramViewAnchorsReachTheBackend();
     void spectrogramActivityStopsForAWindowOffScreen();
     void spectrogramPanesOnScreenKeepTheirHistoryWhileAnotherWindowIsAway();
@@ -641,6 +642,38 @@ void BridgeClientTest::spectrogramActivityFollowsVisibleItemsAndWindows() {
 // when the view follows the playhead again. The layout is the one
 // view_anchor_command_decodes_its_track_and_anchor in
 // src/frontend_bridge/ffi.rs reads.
+void BridgeClientTest::spectralPlotRejectsOtherPairs() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    QByteArray sent;
+    client.m_sendCommandOverride = [&sent](const QByteArray &command) {
+        sent = command;
+        return true;
+    };
+    SpectrogramItem item;
+    item.setWidth(320);
+    client.registerSpectrogramItem(&item, 0);
+    constexpr quint32 pan = 2 | (5 << 8) | (1 << 16);
+    client.setSpectralPlot(pan);
+    QCOMPARE(sent.size(), 10);
+    QCOMPARE(qFromLittleEndian<quint16>(sent.constData()), quint16(92));
+    QCOMPARE(qFromLittleEndian<quint32>(sent.constData() + 6), pan);
+    QByteArray raw = makePrecomputedFrame(SpectrogramItem::PairBytes, 1, 2, 0, 12, 42, 7);
+    QVERIFY(!client.parsePrecomputedSpectrogramFrame(raw).valid);
+    raw[4] = char(0xA3);
+    raw.insert(78, QByteArray(4, char(0)));
+    qToLittleEndian<quint32>(quint32(raw.size() - 4), raw.data());
+    qToLittleEndian<quint32>(pan, raw.data() + 78);
+    QVERIFY(client.parsePrecomputedSpectrogramFrame(raw).valid);
+    QVERIFY(item.m_precomputedReady);
+    client.setSpectralPlot(pan + 1);
+    QVERIFY(!item.m_precomputedReady);
+    QVERIFY(!client.parsePrecomputedSpectrogramFrame(raw).valid);
+    client.setSpectralPlot(pan - (1 << 8));
+    QVERIFY(!client.parsePrecomputedSpectrogramFrame(raw).valid);
+    QVERIFY(!item.m_precomputedReady);
+}
+
 void BridgeClientTest::spectrogramViewAnchorsReachTheBackend() {
     const QByteArray encoded = BinaryBridgeCodec::encodeCommandSpectrogramViewAnchor(7, 42.5);
     QCOMPARE(encoded.size(), 6 + 17);
@@ -2126,7 +2159,7 @@ void BridgeClientTest::windowLayoutIsSentAsTheBackendReadsIt() {
     QCOMPARE(quint8(second[17]), quint8(0));
     QVERIFY(f32(second + 18) < 0.0F);
     QVERIFY(f32(second + 22) < 0.0F);
-    QCOMPARE(quint8(second[26]), quint8(1));
+    QCOMPARE(quint8(second[26]), quint8(3));
     // Following the current track is the default, and unlocked panes.
     QCOMPARE(quint8(second[27]), quint8(1));
     QCOMPARE(quint8(second[28]), quint8(0));

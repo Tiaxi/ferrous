@@ -5,6 +5,7 @@ import QtQuick.Controls 2.15
 import FerrousUi 1.0
 import org.kde.kirigami 2.20 as Kirigami
 import "../components" as Components
+import "." as Viewers
 import "../logic/PlotLanes.js" as PlotLanes
 
 // What is drawn on the visualization, in the plot's own colours: the lane
@@ -21,6 +22,9 @@ Item {
     required property var uiPalette
     property var clock: null
     property int visualizationMode: 0
+    property var pairController: null
+    property QtObject spectrum: null
+    property size pairCorner: Qt.size(0, 0)
     property var setVisualizationMode: function(mode) {}
     // The lanes of the plot, and each one's label ("" for none).
     property int laneCount: 1
@@ -29,7 +33,7 @@ Item {
     // mixed: the lane is named "Mixed", on the lane heads' plate, so the one
     // trace says what it maps (unnamed, it read as one channel's or a mono
     // file's). It has no Mute or Solo, which are a channel's.
-    readonly property bool mixedLane: root.laneCount === 1 && (root.laneLabels[0] || "").length === 0
+    readonly property bool mixedLane: root.visualizationMode < 2 && root.laneCount === 1 && (root.laneLabels[0] || "").length === 0
         && root.uiBridge.currentTrackChannels > 1
     readonly property var shownLaneLabels: root.mixedLane
         ? [I18n.i18nc("@label the plot's one lane, all of a track's channels mixed together", "Mixed")]
@@ -223,7 +227,7 @@ Item {
     // Whether the pointer is on one of the plot's plates: a lane's label or
     // its buttons, the mode switch or the zoom, or the viewer's own plate.
     readonly property bool plateHovered: {
-        if (root.viewerPlateHovered || modeSwitch.pointerHovered
+        if ((pairOverlay.item && pairOverlay.item.channelHovered) || root.viewerPlateHovered || modeSwitch.pointerHovered
                 || (zoomPlate.visible && zoomPlate.pointerHovered))
             return true
         for (let i = 0; i < laneHeads.count; ++i) {
@@ -382,6 +386,7 @@ Item {
     // for the plot's crosshair time to keep clear of; empty while it shows
     // none.
     readonly property rect lowestLaneHeadBounds: {
+        if (pairOverlay.item) return pairOverlay.item.legendBounds
         const index = laneHeads.count - 1
         const head = index >= 0 ? laneHeads.itemAt(index) : null
         if (!head || !head.visible) {
@@ -404,6 +409,24 @@ Item {
             }
         }
         return foot
+    }
+
+    Loader {
+        id: pairOverlay
+        active: root.visualizationMode >= 2 && root.pairController !== null
+        width: root.plotWidth
+        height: root.height
+        z: 1
+        sourceComponent: Viewers.SpectralPairOverlay {
+            controller: root.pairController
+            colors: root.plotColors
+            topInset: root.topInset
+            plot: root.spectrum
+            corner: root.pairCorner
+            readoutY: root.plotPointerOn && root.uiBridge.showSpectrogramCrosshair
+                ? root.pointerPosition.y : -100
+            controlsLevel: root.controlsLevel
+        }
     }
 
     // The lane labels, with Mute and Solo: the plot's first Tab stops.
@@ -558,6 +581,7 @@ Item {
         fadeLevel: root.controlsLevel
         plotColors: root.plotColors
         uiPalette: root.uiPalette
+        pairAvailable: root.pairController !== null && root.pairController.pairAvailable
         selectedMode: root.visualizationMode
         setMode: root.setVisualizationMode
         pointerActivity: root.pointerActivity
