@@ -33,6 +33,7 @@ Text fields keep their editing keys. When a button has focus, `Space` presses it
 | Action | Keys |
 | --- | --- |
 | Open files | `Ctrl+O` |
+| Save queue as playlist | `Ctrl+Shift+S` |
 | Find in Library | `Ctrl+F` |
 | Find in Queue | `Ctrl+J` |
 | [Undo or redo a queue change](FEATURES.md#undo-and-redo) | `Ctrl+Z` or `Ctrl+Shift+Z` |

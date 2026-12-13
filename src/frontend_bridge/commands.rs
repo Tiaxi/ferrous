@@ -68,6 +68,7 @@ pub(super) fn handle_bridge_command(
         // The runtime answers, resolves, or hands these to its workers
         // before commands get here.
         BridgeCommand::SaveState(_)
+        | BridgeCommand::SaveQueueAsPlaylist { .. }
         | BridgeCommand::QueueSearch { .. }
         | BridgeCommand::QueueAt { .. }
         | BridgeCommand::SelectQueueAt { .. }
@@ -1842,6 +1843,63 @@ mod tests {
         fs::File::create(path)
             .and_then(|mut file| file.write_all(bytes))
             .expect("write stub file");
+    }
+
+    #[test]
+    fn exported_queue_round_trips_relative_and_external_tracks_in_order() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = test_dir("playlist-export");
+        let folder = root.join("collection");
+        fs::create_dir_all(folder.join("Album")).unwrap();
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&folder, &alias).unwrap();
+        let playlist = alias.join("set.m3u8");
+        let first = folder.join("Album/01 - Kesäilta.flac");
+        let outside = root.join("Other: track.mp3");
+        let tracks = vec![
+            first.clone(),
+            outside.clone(),
+            first,
+            folder.join("#intro.flac"),
+            folder.join("  spaces.flac"),
+            folder.join("file:test.flac"),
+            folder.join("two\nlines.flac"),
+            folder.join(std::ffi::OsStr::from_bytes(b"raw-\xff.flac")),
+        ];
+        for track in &tracks {
+            write_stub(track, b"fixture");
+        }
+        let save = super::super::playlist_export::save;
+        // The folder may appear both as chosen and as resolved on import.
+        save(&playlist, &[alias.join("Album/01 - Kesäilta.flac")]).unwrap();
+        assert_eq!(
+            fs::read_to_string(&playlist).unwrap(),
+            "#EXTM3U\nAlbum/01 - Kesäilta.flac\n"
+        );
+        save(&playlist, &tracks).unwrap();
+        let text = fs::read_to_string(&playlist).unwrap();
+        assert_eq!(text.lines().nth(1), Some("Album/01 - Kesäilta.flac"));
+        assert_eq!(text.lines().nth(2), outside.to_str());
+        assert_eq!(text.lines().count(), tracks.len() + 1);
+        let imported = expand_import_paths(vec![playlist]);
+        assert_eq!(imported.skipped_count(), 0);
+        assert_eq!(imported.tracks, tracks);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn playlist_export_does_not_follow_a_link_over_another_file() {
+        let root = test_dir("playlist-link");
+        fs::create_dir_all(&root).unwrap();
+        let original = root.join("original.m3u8");
+        let link = root.join("link.m3u8");
+        write_stub(&original, b"previous playlist");
+        std::os::unix::fs::symlink(&original, &link).unwrap();
+        assert!(super::super::playlist_export::save(&link, &[root.join("track.flac")]).is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"previous playlist");
+        assert!(link.is_symlink());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -14,6 +14,12 @@ Dolphin or the command line while Ferrous is running. To keep the current queue,
 choose **File › Add Files to Queue…**, **File › Add Folder to Queue…** or drag
 files into place. Ferrous also imports M3U and M3U8 playlists.
 
+Choose **File › Save Queue as Playlist…** (`Ctrl+Shift+S`) to save a UTF-8 M3U8
+playlist. It keeps the queue order and repeated tracks, even with shuffle or
+Play Next enabled. Tracks in the playlist’s folder or its subfolders use relative
+paths so you can move them together. Other tracks use absolute paths.
+To return to the saved queue, choose **File › Open Files…** and open the playlist.
+
 - Tracks with the same file extension, such as two FLAC files, play gaplessly.
 - Choose **Playback › Stop After Current Track** to finish the song and stop once, even with repeat on. Cancel it in the menu or status bar. Pausing and seeking keep it on. Stopping or changing tracks clears it. **Play** starts the finished song again, with shuffle and Play Next marks intact.
 - The **Playback** menu controls shuffle and repeat. You can repeat one track or the whole queue.
