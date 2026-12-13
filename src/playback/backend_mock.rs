@@ -119,6 +119,10 @@ fn spawn_with_clock(
             }
             last_tick = tick;
             runtime.handle_command(cmd);
+            if runtime.track_change.is_some() || runtime.snapshot.state == PlaybackState::Stopped {
+                runtime.snapshot.stop_after_current = false;
+                let _ = runtime.queue.set_stop_after_current(false);
+            }
             runtime.snapshot.play_next = runtime.queue.play_next();
             // The simulated position is where playback is now, and
             // advances while it plays.
@@ -188,6 +192,15 @@ impl MockPlaybackRuntime {
         }
     }
 
+    fn remap_paths(&mut self, renames: &super::PathRenames) {
+        self.queue.remap_paths(renames);
+        if let Some(current) = self.snapshot.current.as_mut() {
+            super::remap_path(current, renames);
+        }
+        // The loop sends the remapped snapshot after this.
+        let _ = self.event_tx.send(PlaybackEvent::PathsRemapped);
+    }
+
     fn handle_command(&mut self, cmd: PlaybackCommand) {
         if cmd.edits_queue() {
             self.snapshot.queue_commands += 1;
@@ -203,14 +216,7 @@ impl MockPlaybackRuntime {
             }
             PlaybackCommand::AddToQueue(paths) => self.add_to_queue(paths, false),
             PlaybackCommand::AddToQueuePlayNext(paths) => self.add_to_queue(paths, true),
-            PlaybackCommand::RemapPaths(renames) => {
-                self.queue.remap_paths(&renames);
-                if let Some(current) = self.snapshot.current.as_mut() {
-                    super::remap_path(current, &renames);
-                }
-                // The loop sends the remapped snapshot after this.
-                let _ = self.event_tx.send(PlaybackEvent::PathsRemapped);
-            }
+            PlaybackCommand::RemapPaths(renames) => self.remap_paths(&renames),
             PlaybackCommand::RestoreQueue {
                 paths,
                 current,
@@ -283,10 +289,23 @@ impl MockPlaybackRuntime {
                 self.continue_after_cancelled_advance(cancelled);
                 self.snapshot.shuffle_enabled = self.queue.shuffle_enabled();
             }
+            PlaybackCommand::SetStopAfterCurrent {
+                track_token,
+                enabled,
+            } => self.set_stop_after_current(track_token, enabled),
             PlaybackCommand::ToggleChannelMute(ch) => self.toggle_channel_mute(ch),
             PlaybackCommand::SoloChannel(ch) => self.solo_channel(ch),
             PlaybackCommand::Poll => self.poll(),
         }
+    }
+    fn set_stop_after_current(&mut self, track_token: u64, enabled: bool) {
+        let cancelled = super::set_stop_after_current(
+            &mut self.queue,
+            &mut self.snapshot,
+            track_token,
+            enabled,
+        );
+        self.continue_after_cancelled_advance(cancelled);
     }
     fn play(&mut self) {
         self.snapshot.state = PlaybackState::Playing;

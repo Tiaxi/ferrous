@@ -174,6 +174,7 @@ pub enum BridgePlaybackCommand {
     SetVolume(f32),
     SetRepeatMode(RepeatMode),
     SetShuffle(bool),
+    SetStopAfterCurrent { play_serial: u64, enabled: bool },
     ToggleChannelMute(u8),
     SoloChannel(u8),
 }
@@ -9973,6 +9974,40 @@ mod tests {
                 ..PlaybackSnapshot::default()
             },
         )
+    }
+
+    #[test]
+    fn stop_after_current_only_reaches_the_play_the_ui_saw() {
+        let _guard = test_guard();
+        let mut runtime = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
+        cut_off_workers(&mut runtime, &[]);
+        let (event_tx, _event_rx) = bounded::<BridgeEvent>(64);
+        let (engine_tx, engine_rx) = unbounded();
+        runtime.playback = PlaybackEngine::from_command_sender(engine_tx);
+        runtime.state.play_serial = 4;
+        runtime.state.playback.track_token = 2;
+        for play_serial in [3, 4] {
+            runtime.handle_wake(
+                BridgeLoopWake::Command(BridgeCommand::Playback(
+                    BridgePlaybackCommand::SetStopAfterCurrent {
+                        play_serial,
+                        enabled: true,
+                    },
+                )),
+                &event_tx,
+            );
+        }
+        let requests: Vec<_> = engine_rx
+            .try_iter()
+            .filter_map(|command| match command {
+                PlaybackCommand::SetStopAfterCurrent {
+                    track_token,
+                    enabled,
+                } => Some((track_token, enabled)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(requests, [(2, true)]);
     }
 
     #[test]

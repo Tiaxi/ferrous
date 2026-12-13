@@ -15,6 +15,7 @@ choose **File › Add Files to Queue…**, **File › Add Folder to Queue…** o
 files into place. Ferrous also imports M3U and M3U8 playlists.
 
 - Tracks with the same file extension, such as two FLAC files, play gaplessly.
+- Choose **Playback › Stop After Current Track** to finish the song and stop once, even with repeat on. Cancel it in the menu or status bar. Pausing and seeking keep it on. Stopping or changing tracks clears it. **Play** starts the finished song again, with shuffle and Play Next marks intact.
 - The **Playback** menu controls shuffle and repeat. You can repeat one track or the whole queue.
 - **View › Follow Current Track in Queue** keeps the playing row in view.
 - When you reopen Ferrous, it restores the queue, playback position, shuffle and repeat settings.

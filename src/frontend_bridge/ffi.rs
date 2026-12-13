@@ -2345,6 +2345,14 @@ fn parse_playback_command(
             BridgeCommand::Playback(BridgePlaybackCommand::SetRepeatMode(mode))
         }
         26 => BridgeCommand::Playback(BridgePlaybackCommand::SetShuffle(reader.read_u8()? != 0)),
+        89 => BridgeCommand::Playback(BridgePlaybackCommand::SetStopAfterCurrent {
+            play_serial: reader.read_u64()?,
+            enabled: match reader.read_u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err("invalid stop after current flag".to_string()),
+            },
+        }),
         53 => {
             let ch = reader.read_u8()?;
             BridgeCommand::Playback(BridgePlaybackCommand::ToggleChannelMute(ch))
@@ -3264,6 +3272,7 @@ fn encode_playback_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     push_u8(&mut out, u8::from(snapshot.playback.position_advancing));
     push_u64(&mut out, snapshot.play_serial);
     push_replay_gain_report(&mut out, snapshot.playback.replay_gain.as_ref());
+    push_u8(&mut out, u8::from(snapshot.playback.stop_after_current));
     out
 }
 
@@ -4251,6 +4260,7 @@ mod tests {
                 volume: 0.75,
                 repeat_mode: RepeatMode::Off,
                 shuffle_enabled: false,
+                stop_after_current: false,
                 muted_channels_mask: 0,
                 soloed_channels_mask: 0,
                 track_token: 7,
@@ -6688,7 +6698,26 @@ mod tests {
     }
 
     #[test]
-    fn playback_section_ends_with_the_applied_replay_gain_and_its_track() {
+    fn stop_after_current_command_names_the_play() {
+        let mut payload = 42_u64.to_le_bytes().to_vec();
+        let parse = |bytes: &[u8]| parse_binary_command(&encode_command(89, bytes));
+        assert!(parse(&payload).is_err());
+        payload.push(1);
+        assert!(matches!(
+            parse(&payload),
+            Ok(Some(BridgeCommand::Playback(
+                BridgePlaybackCommand::SetStopAfterCurrent {
+                    play_serial: 42,
+                    enabled: true
+                }
+            )))
+        ));
+        payload[8] = 2;
+        assert!(parse(&payload).is_err());
+    }
+
+    #[test]
+    fn playback_section_reports_the_applied_replay_gain_and_its_track() {
         use crate::playback::{AppliedGain, GainSource};
 
         let mut snapshot = sample_snapshot();
@@ -6697,6 +6726,7 @@ mod tests {
         expected.extend([0; 12]);
         expected.extend([0, 0]);
         expected.extend([0; 8]);
+        expected.push(0); // Stop after current
         assert!(none.ends_with(&expected), "{none:?}");
 
         for (auto, code) in [
@@ -6726,6 +6756,7 @@ mod tests {
             assert_eq!(reader.read_u8().unwrap(), 1);
             assert_eq!(reader.read_u8().unwrap(), code, "{auto:?}");
             assert_eq!(reader.read_u64().unwrap(), 7);
+            assert_eq!(reader.read_u8().unwrap(), 0);
             reader.expect_done().unwrap();
         }
     }
@@ -9794,6 +9825,7 @@ mod tests {
         playback_position_sampled_at_ns: u64,
         playback_position_advancing: bool,
         playback_play_serial: u64,
+        stop_after_current: bool,
         settings_channel_buttons_visibility: u8,
     }
 
@@ -9808,6 +9840,7 @@ mod tests {
             playback_position_sampled_at_ns: 0,
             playback_position_advancing: false,
             playback_play_serial: 0,
+            stop_after_current: false,
             settings_channel_buttons_visibility: 1,
         };
         // Skip 12-byte header (magic 4 + total_len 4 + section_mask 2 + reserved 2).
@@ -9857,7 +9890,12 @@ mod tests {
             // The applied ReplayGain: its source, three gains, whether the
             // peak limited it, the gain Auto chose, and its track.
             p += 1 + 12 + 1 + 1 + 8;
-            assert_eq!(p, section_len, "the ReplayGain ends the playback section");
+            result.stop_after_current = s[p] != 0;
+            assert_eq!(
+                p + 1,
+                section_len,
+                "stop after current ends the playback section"
+            );
             offset += section_len;
         }
         // Skip remaining sections before settings.  Sections appear in
@@ -9924,9 +9962,11 @@ mod tests {
     fn snapshot_encodes_play_serial() {
         let mut snapshot = sample_snapshot();
         snapshot.play_serial = u64::MAX - 4;
+        snapshot.playback.stop_after_current = true;
         let encoded = encode_binary_snapshot(&snapshot, None);
         let decoded = decode_binary_snapshot_for_test(&encoded);
         assert_eq!(decoded.playback_play_serial, u64::MAX - 4);
+        assert!(decoded.stop_after_current);
         assert_eq!(decoded.playback_track_token, 7);
         assert!(decoded.playback_position_advancing);
     }

@@ -177,6 +177,21 @@ fn handle_playback_bridge_command(
                 .playback
                 .command(PlaybackCommand::SetShuffle(*enabled));
         }
+        BridgePlaybackCommand::SetStopAfterCurrent {
+            play_serial,
+            enabled,
+        } => {
+            // A stopped track can play again under its old track token.
+            // Check the UI's play here and the track again at the engine.
+            if *play_serial == state.play_serial {
+                context
+                    .playback
+                    .command(PlaybackCommand::SetStopAfterCurrent {
+                        track_token: state.playback.track_token,
+                        enabled: *enabled,
+                    });
+            }
+        }
         BridgePlaybackCommand::ToggleChannelMute(ch) => {
             context
                 .playback

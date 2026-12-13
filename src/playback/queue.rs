@@ -401,6 +401,7 @@ pub(crate) struct GaplessQueue {
     cursor: Cursor,
     repeat_mode: RepeatMode,
     shuffle_enabled: bool,
+    stop_after_current: bool,
     /// Successors in the order the pipeline plays them. A short successor
     /// can finish feeding the pipeline before it is audible, so more than
     /// one can be staged.
@@ -420,6 +421,7 @@ impl GaplessQueue {
             cursor: Cursor::default(),
             repeat_mode: RepeatMode::Off,
             shuffle_enabled: false,
+            stop_after_current: false,
             pending: VecDeque::new(),
             handoffs_held: false,
             failed: HashSet::new(),
@@ -556,6 +558,17 @@ impl GaplessQueue {
             index: self.cursor.index,
             cancelled,
         })
+    }
+
+    /// Change the rule and withdraw the entire staged chain under the
+    /// same lock as the streaming thread's handoff. The committed cursor
+    /// still holds the unspent shuffle picks and Play Next marks.
+    pub(crate) fn set_stop_after_current(&mut self, enabled: bool) -> Option<CancelledAdvance> {
+        self.stop_after_current = enabled;
+        if enabled {
+            return self.cancel_pending();
+        }
+        None
     }
 
     /// Drop every staged successor so the committed track stays current.
@@ -940,6 +953,11 @@ impl GaplessQueue {
     /// is left unfailed. A shuffled advance can revisit a failed row when
     /// it refreshes its pool, so a fixed number of advances is no bound.
     fn natural_successor(&self, from: &Cursor) -> Option<(Cursor, bool)> {
+        // Covers both about-to-finish and a fresh choice at end of stream,
+        // including a failed current track. Manual navigation is independent.
+        if self.stop_after_current {
+            return None;
+        }
         let len = self.queue.len();
         let rules = self.rules();
         let mut cursor = from.clone();
@@ -1714,6 +1732,29 @@ mod tests {
         assert_eq!(queue.stage_natural(gapless).unwrap().path, duplicate);
         assert_eq!(committed_index(&mut queue), Some(1));
         assert_eq!(queue.stage_natural(gapless), None);
+    }
+
+    #[test]
+    fn stop_after_current_withdraws_the_chain_without_spending_a_pick() {
+        for mode in [RepeatMode::Off, RepeatMode::All, RepeatMode::One] {
+            let (mut queue, _) = queue_of(4);
+            queue.seed_shuffle(42);
+            queue.set_shuffle_enabled(true);
+            queue.set_repeat_mode(mode);
+            queue.set_play_next(vec![2]);
+            let before = queue.cursor.clone();
+            assert!(queue.stage_natural(gapless).is_some());
+            assert!(queue.stage_natural(gapless).is_some());
+            assert_eq!(queue.set_stop_after_current(true), HANDED);
+            assert!(queue.commit_gapless().is_none());
+            assert!(queue.stage_natural(gapless).is_none());
+            assert!(queue.take_eos_successor().is_none());
+            assert_eq!(queue.cursor, before);
+
+            queue.set_stop_after_current(false);
+            assert_eq!(queue.take_eos_successor().unwrap().index, 2);
+            assert!(queue.play_next().is_empty());
+        }
     }
 
     #[test]

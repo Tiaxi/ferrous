@@ -252,6 +252,8 @@ enum CommandId : quint16 {
     // Whether a scrobble is sent to Last.fm once its play ends rather than
     // as soon as the play qualifies (u8).
     CmdSetLastFmSendScrobblesAtPlayEnd = 88,
+    // u64 play serial, u8 enabled.
+    CmdSetStopAfterCurrent = 89,
 };
 
 // How ReplayGain levels playback. Mirrors ReplayGainMode in
@@ -382,6 +384,7 @@ struct DecodedPlayback {
     float volume{1.0f};
     int repeatMode{0};
     bool shuffleEnabled{false};
+    bool stopAfterCurrent{false};
     int currentQueueIndex{-1};
     QString currentPath;
     quint64 mutedChannelsMask{0};
@@ -934,6 +937,7 @@ QByteArray encodeCommandU8(quint16 cmdId, quint8 value);
 QByteArray encodeCommandI32(quint16 cmdId, qint32 value);
 QByteArray encodeCommandU32(quint16 cmdId, quint32 value);
 QByteArray encodeCommandU64(quint16 cmdId, quint64 value);
+QByteArray encodeCommandStopAfterCurrent(quint64 playSerial, bool enabled);
 QByteArray encodeCommandF32(quint16 cmdId, float value);
 QByteArray encodeCommandF64(quint16 cmdId, double value);
 // CmdSetSpectrogramViewAnchor: the u64 token of the track the view is of, a
