@@ -3084,7 +3084,13 @@ void UiMenusTest::checkStandardKeysTriggerTheirActionsByEveryBinding(QQuickWindo
     QObject *fileDialog = child(window, "externalFileDialog");
     QVERIFY(search != nullptr && fileDialog != nullptr);
     const QStringList filters = fileDialog->property("nameFilters").toStringList();
-    QVERIFY(filters.size() >= 2);
+    QVERIFY(filters.size() >= 3);
+    for (const auto &filter : {filters.at(0), filters.at(2)}) {
+        const auto patterns = filter.section(QLatin1Char('('), -1).chopped(1).split(QLatin1Char(' '));
+        for (const char *name : {"a.mkv", "a.mp4", "a.mov", "a.webm", "a.avi"}) {
+            QVERIFY2(QDir::match(patterns, QString::fromLatin1(name)), name);
+        }
+    }
     for (const QString &filter : filters.mid(0, 2)) {
         const auto patterns = filter.section(QLatin1Char('('), -1).chopped(1).split(QLatin1Char(' '));
         for (const char *name : {"a.aif", "a.aiff", "a.aifc", "a.wv", "a.ape", "a.wma", "a.mka", "a.m4b", "a.au", "a.mogg"}) {

@@ -298,6 +298,21 @@ void WaveformEditorItem::setSourcePath(const QString &value) {
         QMutexLocker lock(&m_stateMutex);
         if (m_sourcePath == value) return;
         m_sourcePath = value;
+    }
+    resetSource();
+    emit sourcePathChanged();
+}
+
+void WaveformEditorItem::setAudioTrack(quint32 value) {
+    if (m_audioTrack == value) return;
+    m_audioTrack = value;
+    resetSource();
+    emit audioTrackChanged();
+}
+
+void WaveformEditorItem::resetSource() {
+    {
+        QMutexLocker lock(&m_stateMutex);
         // Another track: the view follows its playhead.
         reattachLocked();
         invalidateDetailRequestLocked();
@@ -318,7 +333,6 @@ void WaveformEditorItem::setSourcePath(const QString &value) {
         emit pictureReadyChanged();
     }
     publishDetached();
-    emit sourcePathChanged();
     emit channelCountChanged();
     emit sampleRateHzChanged();
     emit samplePointsVisibleChanged();
@@ -904,13 +918,13 @@ void WaveformEditorItem::geometryChange(const QRectF &newGeometry, const QRectF 
     }
 }
 
-QByteArray WaveformEditorItem::decodeWindow(const QString &path, double startSeconds,
+QByteArray WaveformEditorItem::decodeWindow(const QString &path, quint32 audioTrack, double startSeconds,
                                              double endSeconds, int maxPoints, const std::shared_ptr<std::atomic_bool> &cancelled) {
     const QByteArray encodedPath = path.toUtf8();
     std::size_t length = 0;
     std::uint8_t *data = ferrous_ffi_waveform_window_cancellable(
         reinterpret_cast<const std::uint8_t *>(encodedPath.constData()),
-        static_cast<std::size_t>(encodedPath.size()), startSeconds, endSeconds,
+        static_cast<std::size_t>(encodedPath.size()), audioTrack, startSeconds, endSeconds,
         static_cast<std::uint32_t>(std::max(1, maxPoints)), &length,
         [](const void *context) { return static_cast<const std::atomic_bool *>(context)->load(); },
         cancelled.get());
@@ -1233,9 +1247,9 @@ bool WaveformEditorItem::startDetailRequest() {
         }
     });
     watcher->setFuture(QtConcurrent::run(
-        [decode = m_decodeWindow, path, requestStart, requestEnd, points, cancelled]() {
+        [decode = m_decodeWindow, path, audioTrack = m_audioTrack, requestStart, requestEnd, points, cancelled]() {
             auto decoded = std::make_shared<DecodedWindow>();
-            const QByteArray bytes = decode(path, requestStart, requestEnd, points, cancelled);
+            const QByteArray bytes = decode(path, audioTrack, requestStart, requestEnd, points, cancelled);
             decoded->bytes = bytes.size();
             decoded->parsed = parseWindow(bytes, &decoded->window);
             return decoded;

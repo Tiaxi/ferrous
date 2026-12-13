@@ -165,3 +165,20 @@ for n in 8 10; do
       -c:a libvorbis -q:a 3 -map_metadata -1 -bitexact -f ogg "channels-$n.mogg")
 done
 ```
+
+## Local video
+
+The picture lasts four seconds. In `tracks.mkv` the first audio track plays
+440 Hz for two seconds in mono and the second (the default) plays 880 Hz
+for three seconds in stereo. The other videos contain one second of audio
+or, for `silent.webm`, none. Generate with FFmpeg using Bash.
+
+```bash
+video() { ffmpeg -v error -f lavfi -i color=black:s=32x32:r=2:d=4 "$@"; }
+video -c:v libvpx-vp9 silent.webm
+video -f lavfi -i sine=f=440:r=16000:d=2 -f lavfi -i sine=f=880:r=16000:d=3 -map 0 -map 1 -map 2 -c:v libvpx-vp9 -c:a flac -ac:a:1 2 -metadata title="Film" -metadata:s:a:0 language=eng -metadata:s:a:0 title=Main -metadata:s:a:1 language=fin -metadata:s:a:1 title=Commentary -disposition:a:0 0 -disposition:a:1 default tracks.mkv
+video -f lavfi -i sine=f=440:r=48000:d=1 -c:v libvpx-vp9 -c:a libopus -b:a 24k tone.webm
+ffmpeg -v error -i tone.webm -c copy tone.mp4
+video -f lavfi -i sine=f=440:r=8000:d=1 -c:v mjpeg -c:a pcm_s16le tone.mov
+ffmpeg -v error -i tone.mov -c copy tone.avi
+```

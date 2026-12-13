@@ -238,9 +238,8 @@ bool decodePlaybackSection(const QByteArray &payload, DecodedPlayback *out) {
     if (!reader.atEnd() && (!reader.readU8(&stopAfterCurrent) || stopAfterCurrent > 1)) {
         return false;
     }
-    if (!reader.atEnd()) {
-        return false;
-    }
+    if (!reader.atEnd() && !reader.readU32(&out->audioTrack)) return false;
+    if (!reader.atEnd()) return false;
     out->stopAfterCurrent = stopAfterCurrent != 0;
     out->replayGainSource = static_cast<int>(replayGainSource);
     out->replayGainDb = replayGainDb;
@@ -571,6 +570,23 @@ bool decodeMetadataSection(const QByteArray &payload, DecodedMetadata *out) {
     if (!reader.atEnd() && !reader.readU32(&trackTotal)) return false;
     quint8 coverNamed = 0;
     if (!reader.atEnd() && (!reader.readU8(&coverNamed) || coverNamed > 1)) return false;
+    out->audioTracks.clear();
+    if (!reader.atEnd()) {
+        quint16 tracks = 0;
+        if (!reader.readU16(&tracks) || tracks * 15 > reader.remaining()) return false;
+        for (int i = 0; i < tracks; ++i) {
+            QString language, title, codec;
+            quint8 count, preferred, unavailable;
+            if (!reader.readUtf8(&language) || !reader.readUtf8(&title) || !reader.readUtf8(&codec)
+                || !reader.readU8(&count) || !reader.readU8(&preferred) || preferred > 1
+                || !reader.readU8(&unavailable) || unavailable > 1) return false;
+            out->audioTracks.append(QVariantMap{
+                {QStringLiteral("number"), i + 1}, {QStringLiteral("language"), language},
+                {QStringLiteral("title"), title}, {QStringLiteral("codec"), codec},
+                {QStringLiteral("channels"), count}, {QStringLiteral("preferred"), preferred != 0},
+                {QStringLiteral("unavailable"), unavailable != 0}});
+        }
+    }
     if (!reader.atEnd()) return false;
     out->present = true;
     out->sampleRateHz = static_cast<int>(sampleRateHz);
@@ -754,9 +770,11 @@ bool decodeSettingsSection(const QByteArray &payload, DecodedSettings *out) {
     if (!reader.atEnd() && !reader.readU8(&lastFmSendScrobblesAtPlayEnd)) {
         return false;
     }
+    quint8 includeVideos = 0;
     quint8 showFrequencyLegend = 1;
     if ((!reader.atEnd() && !readAudioOutput(reader, out))
         || (!reader.atEnd() && (!reader.readU8(&showFrequencyLegend) || showFrequencyLegend > 1))
+        || (!reader.atEnd() && (!reader.readU8(&includeVideos) || includeVideos > 1))
         || !reader.atEnd()) {
         return false;
     }
@@ -772,6 +790,7 @@ bool decodeSettingsSection(const QByteArray &payload, DecodedSettings *out) {
     out->systemMediaControlsEnabled = systemMediaControlsEnabled != 0;
     out->showSpectrogramCrosshair = showSpectrogramCrosshair != 0;
     out->showSpectrogramScale = showSpectrogramScale != 0;
+    out->includeVideos = includeVideos != 0;
     out->showFrequencyLegend = showFrequencyLegend != 0;
     out->channelButtonsVisibility = std::clamp(static_cast<int>(channelButtonsVisibility), 0, 2);
     out->spectrogramZoomEnabled = spectrogramZoomEnabled != 0;
@@ -989,6 +1008,13 @@ QByteArray encodeCommandU32(quint16 cmdId, quint32 value) {
     payload.reserve(4);
     appendLe<quint32>(payload, value);
     return finalizeCommand(cmdId, payload);
+}
+
+QByteArray encodeCommandSelectAudioTrack(quint64 token, quint32 number) {
+    QByteArray payload;
+    appendLe<quint64>(payload, token);
+    appendLe<quint32>(payload, number);
+    return finalizeCommand(CmdSelectAudioTrack, payload);
 }
 
 QByteArray encodeCommandStopAfterCurrent(quint64 playSerial, bool enabled) {

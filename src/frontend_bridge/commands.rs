@@ -184,6 +184,24 @@ fn handle_playback_bridge_command(
                 .playback
                 .command(PlaybackCommand::SetShuffle(*enabled));
         }
+        BridgePlaybackCommand::SelectAudioTrack {
+            track_token,
+            number,
+        } => {
+            if state.metadata.video_token == Some(*track_token)
+                && number
+                    .checked_sub(1)
+                    .and_then(|i| state.metadata.audio_tracks.get(i as usize))
+                    .is_some_and(|t| {
+                        !(t.unavailable || t.default && state.playback.audio_track == 0)
+                    })
+            {
+                context.playback.command(PlaybackCommand::SelectAudioTrack {
+                    track_token: *track_token,
+                    number: *number,
+                });
+            }
+        }
         BridgePlaybackCommand::SetStopAfterCurrent {
             play_serial,
             enabled,
@@ -230,6 +248,9 @@ fn handle_load_settings_from_disk(state: &mut BridgeState, context: &mut BridgeC
         send_error(context.event_tx, failure.bridge_error());
         return;
     }
+    context
+        .library
+        .set_include_videos(state.settings.include_videos);
     context
         .library
         .set_watching(state.settings.library_watch_enabled);
@@ -430,6 +451,14 @@ fn handle_settings_bridge_command(
         BridgeSettingsCommand::SetLibrarySortMode(mode) => {
             state.settings.library_sort_mode = *mode;
             *context.settings_dirty = true;
+        }
+        BridgeSettingsCommand::SetIncludeVideos(enabled) => {
+            if state.settings.include_videos != *enabled {
+                state.settings.include_videos = *enabled;
+                context.library.set_include_videos(*enabled);
+                context.library.command(LibraryCommand::RescanAll);
+                *context.settings_dirty = true;
+            }
         }
         BridgeSettingsCommand::SetLibraryWatchEnabled(enabled) => {
             set_library_watching(state, context, *enabled);
@@ -1090,6 +1119,8 @@ pub(super) struct ImportExpandOutcome {
     missing_count: usize,
     unsupported_count: usize,
     unsupported_mogg: bool,
+    include_videos: bool,
+    no_audio: bool,
     unreadable_count: usize,
     non_local_url_count: usize,
     invalid_playlist_count: usize,
@@ -1124,6 +1155,17 @@ impl ImportExpandOutcome {
     }
 
     fn accepts_variant(&mut self, path: &Path) -> bool {
+        if crate::video::is_video(path) {
+            match crate::video::has_audio(path) {
+                Some(true) => return true,
+                Some(false) => {
+                    self.no_audio = true;
+                    self.push_unsupported();
+                }
+                None => self.push_unreadable(),
+            }
+            return false;
+        }
         match crate::mogg::supported(path) {
             Ok(true) => return true,
             Ok(false) => {
@@ -1299,7 +1341,11 @@ fn append_folder_tracks(
             continue;
         }
         let path = entry.path();
-        if is_playlist_file(path) || !is_track_candidate(path) || !outcome.accepts_variant(path) {
+        if (!outcome.include_videos && crate::video::is_video(path))
+            || is_playlist_file(path)
+            || !is_track_candidate(path)
+            || !outcome.accepts_variant(path)
+        {
             continue;
         }
         let track = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -1386,15 +1432,19 @@ fn append_import_path(
 
 #[cfg(test)]
 fn expand_import_paths(paths: Vec<PathBuf>) -> ImportExpandOutcome {
-    expand_import_paths_cancellable(paths, &|| false)
+    expand_import_paths_cancellable(paths, false, &|| false)
 }
 
 pub(super) fn expand_import_paths_cancellable(
     paths: Vec<PathBuf>,
+    include_videos: bool,
     cancelled: &impl Fn() -> bool,
 ) -> ImportExpandOutcome {
     let mut active_playlists = HashSet::new();
-    let mut outcome = ImportExpandOutcome::default();
+    let mut outcome = ImportExpandOutcome {
+        include_videos,
+        ..ImportExpandOutcome::default()
+    };
     for raw_path in paths {
         if cancelled() {
             break;
@@ -1437,7 +1487,9 @@ pub(super) fn format_import_warning(action: &str, outcome: &ImportExpandOutcome)
         ));
     }
     let joined = parts.join(", ");
-    let reason = if outcome.unsupported_mogg {
+    let reason = if outcome.no_audio {
+        ". [video-no-audio]".to_owned()
+    } else if outcome.unsupported_mogg {
         format!(". {}", crate::mogg::UNSUPPORTED)
     } else {
         String::new()
@@ -1508,7 +1560,9 @@ pub(super) fn validate_queue_details(
         if cancelled() {
             return Vec::new();
         }
-        let fingerprint = if library_paths.contains(path.as_path()) || !is_supported_audio(path) {
+        let fingerprint = if library_paths.contains(path.as_path())
+            || !(is_supported_audio(path) || crate::video::is_video(path))
+        {
             None
         } else {
             path.is_file()
@@ -1954,7 +2008,8 @@ mod tests {
 
     #[test]
     fn cancelled_import_does_not_inspect_paths() {
-        let outcome = expand_import_paths_cancellable(vec![p("/missing/fixture.m3u")], &|| true);
+        let outcome =
+            expand_import_paths_cancellable(vec![p("/missing/fixture.m3u")], false, &|| true);
         assert_eq!(outcome, ImportExpandOutcome::default());
     }
 
@@ -2153,6 +2208,33 @@ mod tests {
         assert_eq!(listed.tracks, [live, track]);
         assert_eq!(listed.unsupported_count, 2);
         fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn video_imports_are_explicit_unless_the_folder_setting_is_on() {
+        let folder = test_dir("video-import");
+        fs::create_dir_all(&folder).unwrap();
+        let video = folder.join("clip.MKV");
+        let silent = folder.join("silent.webm");
+        write_stub(&video, include_bytes!("../analysis/fixtures/tracks.mkv"));
+        write_stub(&silent, include_bytes!("../analysis/fixtures/silent.webm"));
+        assert!(expand_import_paths(vec![folder.clone()]).tracks.is_empty());
+        let playlist = folder.join("list.m3u");
+        fs::write(&playlist, b"clip.MKV\n").unwrap();
+        for path in [&video, &playlist] {
+            assert_eq!(
+                expand_import_paths(vec![path.clone()]).tracks,
+                std::slice::from_ref(&video)
+            );
+        }
+        let result = expand_import_paths_cancellable(vec![folder.clone()], true, &|| false);
+        assert_eq!(result.tracks, std::slice::from_ref(&video));
+        assert!(format_import_warning("append", &result)
+            .unwrap()
+            .contains("[video-no-audio]"));
+        assert!(crate::tag_write::check_editable_format(&video).is_err());
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

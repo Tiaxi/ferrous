@@ -910,7 +910,7 @@ void WaveformSmokeTest::waveformEditorCancelsAndBoundsObsoleteDecodes() {
     item.setDurationSeconds(10.0);
     auto gate = std::make_shared<QSemaphore>();
     auto started = std::make_shared<std::atomic_int>(0);
-    item.m_decodeWindow = [gate, started](const QString &, double, double, int,
+    item.m_decodeWindow = [gate, started](const QString &, quint32, double, double, int,
                                         const std::shared_ptr<std::atomic_bool> &) {
         ++*started;
         gate->tryAcquire(1, 5000);
@@ -969,7 +969,7 @@ void WaveformSmokeTest::waveformEditorDetailArrivesWhileScrolling() {
     // Frames ask for detail as the view moves; nothing else does.
     item.m_requestTimer.blockSignals(true);
     auto gate = std::make_shared<QSemaphore>();
-    item.m_decodeWindow = [gate, window](const QString &, double start, double end, int points,
+    item.m_decodeWindow = [gate, window](const QString &, quint32, double start, double end, int points,
                                          const std::shared_ptr<std::atomic_bool> &) {
         gate->tryAcquire(1, 5000);
         return window(start, end, points);
@@ -1010,7 +1010,7 @@ void WaveformSmokeTest::waveformEditorDetailArrivesWhileScrolling() {
 void WaveformSmokeTest::waveformEditorSignalsWithoutItsStateLocked() {
     WaveformEditorItem item;
     StateMutexProbe probe(&item, &item.m_stateMutex);
-    item.m_decodeWindow = [](const QString &, double start, double end, int,
+    item.m_decodeWindow = [](const QString &, quint32, double start, double end, int,
                              const std::shared_ptr<std::atomic_bool> &) {
         QByteArray bytes("WVF2", 4);
         appendLe<quint32>(bytes, 48'000);
@@ -1250,11 +1250,11 @@ void WaveformSmokeTest::waveformEditorCachedDecoderPreservesOverlappingSamples()
     const auto cancelled = std::make_shared<std::atomic_bool>(false);
     WaveformEditorItem::DetailWindow full;
     QVERIFY(WaveformEditorItem::parseWindow(WaveformEditorItem::decodeWindow(
-        file.fileName(), 0.0, 0.6, 30'000, cancelled), &full));
+        file.fileName(), 0, 0.0, 0.6, 30'000, cancelled), &full));
     for (int request = 0; request < 2; ++request) {
         WaveformEditorItem item;
         QVERIFY(WaveformEditorItem::parseWindow(WaveformEditorItem::decodeWindow(
-            file.fileName(), 0.25, 0.5, 12'000, cancelled), &item.m_detail));
+            file.fileName(), 0, 0.25, 0.5, 12'000, cancelled), &item.m_detail));
         QCOMPARE(item.m_detail.framesPerPoint, quint32(1));
         QCOMPARE(item.m_detail.channelCount, 2);
         for (size_t index = 0; index < item.m_detail.extrema.size(); ++index) {
@@ -1274,7 +1274,7 @@ void WaveformSmokeTest::waveformEditorCachedDecoderPreservesOverlappingSamples()
             const auto [requestStart, requestEnd] = item.requestRangeLocked(start, end);
             const int points = item.detailRequestPointCountLocked(requestStart, requestEnd);
             QVERIFY(WaveformEditorItem::parseWindow(WaveformEditorItem::decodeWindow(
-                file.fileName(), requestStart, requestEnd, points, cancelled), &item.m_detail));
+                file.fileName(), 0, requestStart, requestEnd, points, cancelled), &item.m_detail));
             const quint32 bin = item.m_detail.framesPerPoint;
             QVERIFY(bin != 0 && (bin & (bin - 1)) == 0);
             QVERIFY(item.m_detail.pointCount <= points);
@@ -1283,7 +1283,7 @@ void WaveformSmokeTest::waveformEditorCachedDecoderPreservesOverlappingSamples()
     }
     cancelled->store(true);
     QVERIFY(WaveformEditorItem::decodeWindow(
-        file.fileName(), 0.25, 0.5, 12'000, cancelled).isEmpty());
+        file.fileName(), 0, 0.25, 0.5, 12'000, cancelled).isEmpty());
 }
 
 void WaveformSmokeTest::waveformEditorParsesSignedSampleWindow() {
@@ -3777,7 +3777,7 @@ void WaveformSmokeTest::modeSwitchKeepsTheSpectrogramUntilTheWaveformHasItsPictu
     // the gate opens.
     auto gate = std::make_shared<QSemaphore>();
     auto started = std::make_shared<std::atomic_int>(0);
-    waveform->m_decodeWindow = [gate, started, decodes](const QString &, double start, double end,
+    waveform->m_decodeWindow = [gate, started, decodes](const QString &, quint32, double start, double end,
                                    int maxPoints, const std::shared_ptr<std::atomic_bool> &) {
         ++*started;
         gate->tryAcquire(1, 10'000);
@@ -4051,7 +4051,7 @@ void WaveformSmokeTest::modeSwitchSettlesOnAnOverviewThatEndsEmpty() {
     SteppedAnimationDriver animations;
     const auto settle = [&animations]() { (void)animations.step(300); };
     // The file's detail cannot be read either.
-    waveform->m_decodeWindow = [](const QString &, double, double, int,
+    waveform->m_decodeWindow = [](const QString &, quint32, double, double, int,
                                   const std::shared_ptr<std::atomic_bool> &) {
         return QByteArray("not a window");
     };
@@ -4156,7 +4156,7 @@ void WaveformSmokeTest::hiddenWaveformFetchesTheDetailItsFirstSwitchNeeds() {
     // for, in order.
     auto decoded = std::make_shared<QStringList>();
     auto decodedMutex = std::make_shared<QMutex>();
-    waveform->m_decodeWindow = [decoded, decodedMutex, channels](const QString &path, double start, double end,
+    waveform->m_decodeWindow = [decoded, decodedMutex, channels](const QString &path, quint32, double start, double end,
                                                                  int maxPoints, const std::shared_ptr<std::atomic_bool> &) {
         {
             QMutexLocker lock(decodedMutex.get());

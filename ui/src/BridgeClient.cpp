@@ -599,7 +599,11 @@ QString playbackStateText(int state, const QString &fallback) {
 constexpr QLatin1StringView unsupportedMogg("[unsupported-mogg]");
 
 QString translatedFileProblem(QString message) {
-    if (message.endsWith(unsupportedMogg)) {
+    constexpr QLatin1StringView noAudio("[video-no-audio]");
+    if (message.endsWith(noAudio)) {
+        message.chop(noAudio.size());
+        message += i18nc("@info", "Videos without audio tracks cannot be played.");
+    } else if (message.endsWith(unsupportedMogg)) {
         message.chop(unsupportedMogg.size());
         message += i18nc("@info", "Ferrous can only play standalone, unencrypted Ogg Vorbis recordings in MOGG files.");
     }
@@ -671,8 +675,7 @@ QString formatLabelFromPath(const QString &path) {
     if (ext == QStringLiteral("m4a")
         || ext == QStringLiteral("m4b")
         || ext == QStringLiteral("m4p")
-        || ext == QStringLiteral("m4r")
-        || ext == QStringLiteral("mp4")) {
+        || ext == QStringLiteral("m4r")) {
         return QStringLiteral("AAC");
     }
     if (ext == QStringLiteral("aif")
@@ -2848,6 +2851,7 @@ QVariantMap BridgeClient::settingDefaults() const {
         {QStringLiteral("showFrequencyLegend"), defaults.showFrequencyLegend},
         {QStringLiteral("channelButtonsVisibility"), defaults.channelButtonsVisibility},
         {QStringLiteral("spectrogramZoomEnabled"), defaults.spectrogramZoomEnabled},
+        {QStringLiteral("includeVideos"), defaults.includeVideos},
         {QStringLiteral("libraryWatchEnabled"), defaults.libraryWatchEnabled},
         {QStringLiteral("spectrogramFrequencyCap"), defaults.spectrogramFrequencyCap},
         {QStringLiteral("lastFmShowScrobbleProgress"), defaults.lastFmShowScrobbleProgress},
@@ -3223,6 +3227,19 @@ void BridgeClient::setSystemMediaControlsEnabled(bool value) {
     sendBinaryCommand(BinaryBridgeCodec::encodeCommandU8(
         BinaryBridgeCodec::CmdSetSystemMediaControls,
         static_cast<quint8>(value ? 1 : 0)));
+}
+
+void BridgeClient::setIncludeVideos(bool value) {
+    if (m_includeVideos == value) return;
+    m_includeVideos = value;
+    scheduleSnapshotChanged();
+    sendBinaryCommand(BinaryBridgeCodec::encodeCommandU8(BinaryBridgeCodec::CmdSetIncludeVideos, value));
+}
+
+void BridgeClient::selectAudioTrack(int number) {
+    if (number < 1 || number > m_audioTracks.size()) return;
+    sendBinaryCommand(BinaryBridgeCodec::encodeCommandSelectAudioTrack(
+        m_currentTrackToken, static_cast<quint32>(number)));
 }
 
 void BridgeClient::setLibraryWatchEnabled(bool value) {
@@ -6566,6 +6583,11 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         && (currentPathChanged || trackTokenChanged)
         && !currentPath.isEmpty();
     if (snapshot.playback.present) {
+        if (m_audioTrack != snapshot.playback.audioTrack) {
+            m_audioTrack = snapshot.playback.audioTrack;
+            changed = true;
+            trackIdentitySignalChanged = true;
+        }
         m_currentTrackToken = snapshot.playback.trackToken;
         m_lastTrackToken = std::max(m_lastTrackToken, m_currentTrackToken);
         // The waveform state held may be this track's, or no longer be
@@ -7076,6 +7098,27 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         changed = true;
         trackMetadataSignalChanged = true;
     }
+    if (metadataMatchesCurrentPath || trackTokenChanged || currentPathChanged) {
+        QVariantList tracks;
+        if (metadataMatchesCurrentPath) {
+            for (const auto &entry : snapshot.metadata.audioTracks) {
+                QVariantMap track = entry.toMap();
+                const QString code = track.value(QStringLiteral("language")).toString();
+                const auto language = QLocale::codeToLanguage(code);
+                const QString name = language == QLocale::AnyLanguage || language == QLocale::C
+                    ? QString{} : QLocale::languageToString(language);
+                track.insert(QStringLiteral("language"), name);
+                track.insert(QStringLiteral("layout"),
+                             channelLayoutText(track.value(QStringLiteral("channels")).toInt(), {}));
+                tracks.append(track);
+            }
+        }
+        if (m_audioTracks != tracks) {
+            m_audioTracks = tracks;
+            changed = true;
+            trackMetadataSignalChanged = true;
+        }
+    }
     if (m_currentTrackFormatLabel != nextTrackFormatLabel) {
         m_currentTrackFormatLabel = nextTrackFormatLabel;
         changed = true;
@@ -7254,6 +7297,11 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
     if (m_showLevelMeter != showLevelMeter) {
         m_showLevelMeter = showLevelMeter;
         changed = true;
+    }
+    if (snapshot.settings.present && m_includeVideos != snapshot.settings.includeVideos) {
+        m_includeVideos = snapshot.settings.includeVideos;
+        changed = true;
+        snapshotSignalChanged = true;
     }
     const bool libraryWatchEnabled =
         snapshot.settings.present ? snapshot.settings.libraryWatchEnabled : m_libraryWatchEnabled;

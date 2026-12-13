@@ -205,6 +205,20 @@ impl QueueRelay {
                 self.revision = Some(snapshot.queue_revision);
             }
         }
+        // The indices describe the finished batch, after inserts and moves.
+        for (&index, length) in snapshot.audio_lengths.iter() {
+            if let Some(row) = self.rows.get_mut(index) {
+                let seconds = Some(length.as_secs_f32());
+                if row.length_seconds != seconds {
+                    row.length_seconds = seconds;
+                    push_op(batch, |out| {
+                        out.push(OP_UPDATE);
+                        push_u32(out, clamp_u32(index));
+                        row.encode(out);
+                    });
+                }
+            }
+        }
     }
 
     fn lose_track(&mut self, batch: &mut Option<QueueBatch>) {

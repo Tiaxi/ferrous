@@ -43,6 +43,9 @@ pub(crate) use tests::{write_numbered_test_wave, write_tagged_test_wave};
 
 #[derive(Debug, Clone, Default)]
 pub struct TrackMetadata {
+    pub(crate) video_token: Option<u64>,
+    pub(crate) audio_tracks: Vec<crate::video::Track>,
+    pub(crate) video_duration: Option<std::time::Duration>,
     pub source_path: Option<String>,
     pub title: String,
     pub artist: String,
@@ -90,7 +93,7 @@ pub enum MetadataEvent {
 }
 
 pub struct MetadataService {
-    tx: Sender<PathBuf>,
+    tx: Sender<(PathBuf, u32, u64)>,
 }
 
 impl MetadataService {
@@ -108,7 +111,7 @@ impl MetadataService {
     }
 
     fn spawn(before_read: impl Fn(&Path) + Send + 'static) -> (Self, Receiver<MetadataEvent>) {
-        let (req_tx, req_rx) = unbounded::<PathBuf>();
+        let (req_tx, req_rx) = unbounded::<(PathBuf, u32, u64)>();
         let (event_tx, event_rx) = unbounded::<MetadataEvent>();
 
         crate::worker_thread::spawn_worker("ferrous-metadata", move || {
@@ -119,7 +122,10 @@ impl MetadataService {
     }
 
     pub fn request(&self, path: PathBuf) {
-        let _ = self.tx.send(path);
+        self.request_track(path, 0, 0);
+    }
+    pub(crate) fn request_track(&self, path: PathBuf, number: u32, token: u64) {
+        let _ = self.tx.send((path, number, token));
     }
 }
 
@@ -147,13 +153,15 @@ impl TrackMetadata {
 }
 
 fn run_metadata_worker(
-    req_rx: &Receiver<PathBuf>,
+    req_rx: &Receiver<(PathBuf, u32, u64)>,
     event_tx: &Sender<MetadataEvent>,
     before_read: impl Fn(&Path),
 ) {
-    while let Ok(mut path) = req_rx.recv() {
+    while let Ok((mut path, mut number, mut token)) = req_rx.recv() {
         let mut superseded = Vec::new();
-        while let Ok(newer_path) = req_rx.try_recv() {
+        while let Ok((newer_path, n, t)) = req_rx.try_recv() {
+            number = n;
+            token = t;
             superseded.push(std::mem::replace(&mut path, newer_path));
         }
         // Only the newest request is read. Whoever asked for the others
@@ -165,9 +173,9 @@ fn run_metadata_worker(
         }
 
         before_read(&path);
-        let mut metadata = load_metadata_for_path(&path);
+        let mut metadata = load_selected_metadata(&path, number, token);
         let _ = event_tx.send(MetadataEvent::Loaded(Box::new(metadata.clone())));
-        metadata.channel_labels = crate::analysis::probe_source_channel_labels(&path);
+        metadata.channel_labels = crate::analysis::selected_channel_labels(&path, number);
         if !metadata.channel_labels.is_empty() {
             metadata.channels = u8::try_from(metadata.channel_labels.len()).ok();
             let _ = event_tx.send(MetadataEvent::Loaded(Box::new(metadata.clone())));
@@ -185,6 +193,10 @@ fn run_metadata_worker(
 /// empty: what stands in for it is the UI's to choose, and Last.fm must not
 /// be sent a stand-in as the track's title or artist.
 pub(crate) fn load_metadata_for_path(path: &Path) -> TrackMetadata {
+    load_selected_metadata(path, 0, 0)
+}
+
+fn load_selected_metadata(path: &Path, number: u32, token: u64) -> TrackMetadata {
     let mut metadata = TrackMetadata {
         source_path: Some(path.to_string_lossy().to_string()),
         ..TrackMetadata::default()
@@ -199,8 +211,22 @@ pub(crate) fn load_metadata_for_path(path: &Path) -> TrackMetadata {
             .into_cover()
             .map(|cover_path| cover_path.to_string_lossy().into_owned());
     }
-    if let Ok(tagged) = FileTags::read(path) {
+    metadata.video_token = crate::video::is_video(path).then_some(token);
+    #[cfg(feature = "gst")]
+    let tags = if metadata.video_token.is_some() {
+        FileTags::video(path, number, &mut metadata).ok()
+    } else {
+        FileTags::read(path).ok()
+    };
+    #[cfg(not(feature = "gst"))]
+    let tags = FileTags::read(path).ok();
+    if let Some(tagged) = tags {
         apply_file_tags(path, &tagged, &mut metadata);
+        if let Some(track) = metadata.audio_tracks.iter().enumerate().find_map(|(i, t)| {
+            ((number == 0 && t.default) || i + 1 == number as usize).then_some(t)
+        }) {
+            metadata.format_label.clone_from(&track.codec);
+        }
         if metadata.cover_art_path.is_none() {
             metadata.cover_art_path = tagged
                 .preferred()
@@ -349,7 +375,10 @@ fn apply_technical_details(
         return;
     }
 
-    if uses_discoverer(path) || !needs_stream_details_probe(metadata) {
+    if crate::video::is_video(path)
+        || uses_discoverer(path)
+        || !needs_stream_details_probe(metadata)
+    {
         metadata.current_bitrate_kbps = metadata.current_bitrate_kbps.or(metadata.bitrate_kbps);
         return;
     }
@@ -575,7 +604,7 @@ fn format_label_from_extension(extension: Option<&str>) -> String {
         "alac" => "ALAC".to_string(),
         "dts" => raw_surround_format_label(Path::new("a.dts")),
         "flac" => "FLAC".to_string(),
-        "aac" | "m4a" | "m4b" | "m4p" | "m4r" | "mp4" => "AAC".to_string(),
+        "aac" | "m4a" | "m4b" | "m4p" | "m4r" => "AAC".to_string(),
         "mp1" => "MP1".to_string(),
         "mp2" => "MP2".to_string(),
         "mp3" => "MP3".to_string(),
@@ -1088,7 +1117,9 @@ mod tests {
         let (event_tx, event_rx) = crossbeam_channel::unbounded();
         // All queued while the worker is busy: only the newest is read.
         for path in [&first, &second, &first, &newest, &newest] {
-            request_tx.send(path.clone()).expect("queue request");
+            request_tx
+                .send((path.clone(), 0, 0))
+                .expect("queue request");
         }
         drop(request_tx);
         run_metadata_worker(&request_rx, &event_tx, |_| {});
@@ -1151,7 +1182,9 @@ mod tests {
         {
             let (request_tx, request_rx) = crossbeam_channel::unbounded();
             let (event_tx, event_rx) = crossbeam_channel::unbounded();
-            request_tx.send(track.clone()).expect("queue request");
+            request_tx
+                .send((track.clone(), 0, 0))
+                .expect("queue request");
             drop(request_tx);
 
             // Run the worker loop on this thread so the allocator counts it.

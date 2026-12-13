@@ -83,7 +83,7 @@ Components.DialogWindow {
         // for the two audio output settings sent together. Changes
         // wait in `pending` until they are applied.
         readonly property var keys: [
-            "libraryWatchEnabled", "librarySortMode",
+            "libraryWatchEnabled", "includeVideos", "librarySortMode",
             "spectrogramViewMode", "spectrogramDisplayMode", "fftSize", "dbRange",
             "logScale", "spectrogramFrequencyCap", "showSpectrogramScale", "showFrequencyLegend",
             "showSpectrogramCrosshair", "showFps", "spectrogramZoomEnabled",

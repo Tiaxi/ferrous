@@ -326,6 +326,11 @@ ApplicationWindow {
         property int channelButtonsVisibility: 1
         property bool systemMediaControlsEnabled: true
         property bool libraryWatchEnabled: true
+        property bool includeVideos: false
+        property var audioTracks: []
+        property int audioTrack: 0
+        function selectAudioTrack(number) { audioTrack = number }
+        function setIncludeVideos(value) { includeVideos = value }
         property var queueColumnWidths: ({})
         property var keyboardShortcuts: ({})
         property bool lastFmScrobblingEnabled: false
@@ -470,7 +475,7 @@ ApplicationWindow {
                 preventDisplaySleepInFullscreen: true, showFullscreenTitleStrip: false,
                 stretchShortTracks: true, showSpectrogramCrosshair: false,
                 showSpectrogramScale: false, showFrequencyLegend: true, channelButtonsVisibility: 1,
-                spectrogramZoomEnabled: true, libraryWatchEnabled: true,
+                spectrogramZoomEnabled: true, libraryWatchEnabled: true, includeVideos: false,
                 spectrogramFrequencyCap: false, lastFmShowScrobbleProgress: true,
                 lastFmNowPlayingShortTracks: true, lastFmSendScrobblesAtPlayEnd: false,
                 audioOutputId: "", pauseOnOutputDisconnect: true,
@@ -1749,7 +1754,12 @@ ApplicationWindow {
             Components.AppMenuItem { action: lockPanesAction }
         }
         Components.AppMenu {
+            id: playbackMenu
             objectName: "playbackMenu"
+            readonly property Components.AudioTrackItems soundtracks: Components.AudioTrackItems {
+                uiBridge: root.uiBridge
+                targetMenu: playbackMenu
+            }
             title: I18n.i18nc("@title:menu", "&Playback")
             // Off where they cannot act, here and on the transport: the
             // actions stay on for the shortcuts.
@@ -1942,11 +1952,15 @@ ApplicationWindow {
         fileMode: Platform.FileDialog.OpenFiles
         readonly property string audioPatterns: "*.mp3 *.flac *.m4a *.aac *.ogg *.mogg *.opus *.wav *.ac3 *.dts"
             + " *.aif *.aiff *.aifc *.wv *.ape *.wma *.mka *.m4b *.au"
+        readonly property string videoPatterns: "*.mkv *.mp4 *.mov *.webm *.avi"
         nameFilters: [
             I18n.i18nc("@item:inlistbox file type filter; keep the patterns in parentheses",
-                "Audio and Playlist Files (%1)", externalFileDialog.audioPatterns + " *.m3u *.m3u8"),
+                "Media and Playlist Files (%1)", externalFileDialog.audioPatterns + " "
+                    + externalFileDialog.videoPatterns + " *.m3u *.m3u8"),
             I18n.i18nc("@item:inlistbox file type filter; keep the patterns in parentheses",
                 "Audio Files (%1)", externalFileDialog.audioPatterns),
+            I18n.i18nc("@item:inlistbox file type filter; keep the patterns in parentheses",
+                "Video Files (%1)", externalFileDialog.videoPatterns),
             I18n.i18nc("@item:inlistbox file type filter; keep the patterns in parentheses",
                 "Playlist Files (%1)", "*.m3u *.m3u8"),
             I18n.i18nc("@item:inlistbox file type filter; keep the patterns in parentheses",

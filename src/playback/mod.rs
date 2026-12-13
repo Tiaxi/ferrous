@@ -92,6 +92,7 @@ impl FileStamp {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlaybackSnapshot {
+    pub audio_track: u32,
     pub state: PlaybackState,
     /// Where the pipeline was at `position_sampled_at`, as it reported it.
     /// The engine does not smooth or extrapolate it; the UI does, once.
@@ -160,6 +161,10 @@ pub type PathRenames = HashMap<PathBuf, PathBuf>;
 
 #[derive(Debug, Clone)]
 pub enum PlaybackCommand {
+    SelectAudioTrack {
+        track_token: u64,
+        number: u32,
+    },
     /// Replace the queue with `paths` and open its first row from its
     /// start, keeping the playback state: a stopped player stays stopped
     /// and a paused one paused.
@@ -310,6 +315,7 @@ impl PlaybackCommand {
 
 #[derive(Debug, Clone)]
 pub enum TrackChangeKind {
+    AudioTrack,
     Manual,
     /// Same-format gapless: decoder reused, audio stream is continuous.
     Gapless,
@@ -1739,6 +1745,7 @@ mod tests {
                     *queue_index,
                     match kind {
                         TrackChangeKind::Manual => "manual",
+                        TrackChangeKind::AudioTrack => "audio track",
                         TrackChangeKind::Gapless => "gapless",
                         TrackChangeKind::Natural => "natural",
                     },
@@ -2083,6 +2090,8 @@ pub(crate) mod source_activation;
 mod source_gain_tags;
 #[cfg(feature = "gst")]
 mod stream_volume;
+#[cfg(feature = "gst")]
+mod video_source;
 
 #[cfg(not(feature = "gst"))]
 #[path = "backend_mock.rs"]

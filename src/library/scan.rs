@@ -534,6 +534,9 @@ pub(super) enum ScanDirective {
 
 /// Lets the library worker act on commands while a scan runs.
 pub(super) trait ScanControl {
+    fn include_videos(&self) -> bool {
+        false
+    }
     /// Called between files and batches, while the scan holds no write lock
     /// and the database has everything it committed. May run commands that
     /// must not wait for the scan, such as removing or renaming a root,
@@ -1063,6 +1066,9 @@ fn scan_result(problems: &[String]) -> Result<(), String> {
 /// Receives what a scan of one root does: its progress, the rows each batch
 /// committed, and the checks for commands between files.
 trait ScanSink {
+    fn include_videos(&self) -> bool {
+        false
+    }
     fn progress(&mut self, conn: &Connection, progress: RootScanProgress);
     fn committed(&mut self, root: &Path, rows: Vec<(MetadataTask, IndexedTrack)>);
     /// Indexed files that were found changed on disk and read again, in the
@@ -1128,6 +1134,9 @@ impl<'a> SnapshotSink<'a> {
 }
 
 impl ScanSink for SnapshotSink<'_> {
+    fn include_videos(&self) -> bool {
+        self.control.include_videos()
+    }
     fn progress(&mut self, conn: &Connection, progress: RootScanProgress) {
         let (idx, roots_total) = self.position;
         let (discovered, processed, total) = self.run_progress.of(&progress);
@@ -3493,7 +3502,10 @@ enum WalkStep {
 /// tell which of the paths that reach a file through links, or through
 /// hard links, a walk of the whole root indexes, so it keeps such paths and
 /// sets `needs_full_scan` instead.
-struct LibraryWalk {
+struct LibraryWalk<'a> {
+    /// When folder video import is on, unchanged indexed videos have
+    /// already passed the audio check and need no demux during the walk.
+    videos: Option<&'a HashMap<String, ExistingTrackScanState>>,
     walk: Option<walkdir::IntoIter>,
     root: PathBuf,
     /// The paths a scoped walk has yet to walk.
@@ -3525,7 +3537,39 @@ struct LibraryWalk {
     first_enclosing_link: Option<String>,
 }
 
-impl LibraryWalk {
+impl LibraryWalk<'_> {
+    fn accepts_video(
+        &mut self,
+        path: &Path,
+        metadata: &std::io::Result<std::fs::Metadata>,
+    ) -> bool {
+        if let Some(existing) = self.videos {
+            if let (Ok(metadata), Some(seen)) =
+                (metadata, existing.get(path.to_string_lossy().as_ref()))
+            {
+                let fingerprint = fingerprint_of(metadata);
+                if seen.row.file_id == Some(FileId::of(metadata))
+                    && seen.row.size_bytes == fingerprint.size_bytes
+                    && seen.row.mtime_ns == fingerprint.mtime_ns
+                {
+                    return true;
+                }
+            }
+            match crate::video::has_audio(path) {
+                Some(true) => return true,
+                Some(false) => (),
+                None => {
+                    self.record_unreadable(
+                        path.to_path_buf(),
+                        &"Could not read the video’s audio tracks.",
+                    );
+                    return false;
+                }
+            }
+        }
+        self.non_tracks.insert(path.to_path_buf());
+        false
+    }
     /// A walk of `root`, one of `roots`, the paths of the library's roots.
     fn new(root: &Path, roots: &[PathBuf]) -> Self {
         let other_roots: Vec<PathBuf> = roots
@@ -3534,6 +3578,7 @@ impl LibraryWalk {
             .cloned()
             .collect();
         Self {
+            videos: None,
             walk: Some(walk_from(root)),
             root: root.to_path_buf(),
             starts: VecDeque::new(),
@@ -3695,9 +3740,15 @@ impl LibraryWalk {
             });
             return WalkStep::Continue;
         }
-        if !entry.file_type().is_file() || !is_supported_audio(path) {
+        if !entry.file_type().is_file()
+            || !(is_supported_audio(path) || crate::video::is_video(path))
+        {
             return WalkStep::Continue;
         }
+        self.visit_file(path, via_link)
+    }
+
+    fn visit_file(&mut self, path: &Path, via_link: bool) -> WalkStep {
         let may_be_sidecar = match apple_double_check(path) {
             Some(true) => {
                 self.non_tracks.insert(path.to_path_buf());
@@ -3723,6 +3774,9 @@ impl LibraryWalk {
             }
         }
         let metadata = fs::metadata(path);
+        if crate::video::is_video(path) && !self.accepts_video(path, &metadata) {
+            return WalkStep::Continue;
+        }
         // Nor does a file too short to hold audio, such as one an interrupted
         // copy left empty on such a mount point; it is still indexed too.
         let may_hold_audio = metadata
@@ -3818,7 +3872,7 @@ impl LibraryWalk {
     }
 }
 
-impl Iterator for LibraryWalk {
+impl Iterator for LibraryWalk<'_> {
     type Item = ScanCandidate;
 
     fn next(&mut self) -> Option<ScanCandidate> {
@@ -4461,6 +4515,9 @@ fn scan_root_in(
         Some(scope) => LibraryWalk::scoped(&root, scope, &roots),
         None => LibraryWalk::new(&root, &roots),
     };
+    if sink.include_videos() {
+        walk.videos = Some(&existing);
+    }
 
     // Unchanged files whose identity changed, with no other row of their
     // size and time: decided once the walk has found the new files and
@@ -4727,7 +4784,7 @@ fn still_duplicated(
 /// on a network share can stall. Returns `None` when `sink` stops the scan.
 fn linked_duplicate_rows(
     conn: &Connection,
-    walk: &LibraryWalk,
+    walk: &LibraryWalk<'_>,
     existing: &HashMap<String, ExistingTrackScanState>,
     sink: &mut dyn ScanSink,
 ) -> Result<Option<Vec<LinkedDuplicate>>, String> {
@@ -4796,11 +4853,13 @@ fn linked_duplicate_rows(
 /// It reads MOGG files and files named `._*`, so call it only from worker threads; the
 /// bridge and UI threads use [`is_supported_audio`].
 pub(crate) fn is_audio_track_file(path: &Path) -> bool {
-    is_track_candidate(path) && crate::mogg::supported(path).unwrap_or(false)
+    !crate::video::is_video(path)
+        && is_track_candidate(path)
+        && crate::mogg::supported(path).unwrap_or(false)
 }
 
 pub(crate) fn is_track_candidate(path: &Path) -> bool {
-    is_supported_audio(path) && !is_apple_double_sidecar(path)
+    (is_supported_audio(path) || crate::video::is_video(path)) && !is_apple_double_sidecar(path)
 }
 
 /// Whether `path` is an `AppleDouble` file, which macOS writes as `._<name>`
@@ -5370,6 +5429,7 @@ pub(crate) fn read_library_snapshot_from_db() -> Result<LibrarySnapshot, String>
 /// Feeds a scan's progress and the rows it writes to closures.
 #[cfg(test)]
 struct ClosureSink<'a, F, U> {
+    include_videos: bool,
     on_progress: &'a mut F,
     on_upsert: &'a mut U,
 }
@@ -5380,6 +5440,9 @@ where
     F: FnMut(RootScanProgress),
     U: FnMut(&MetadataTask, &IndexedTrack),
 {
+    fn include_videos(&self) -> bool {
+        self.include_videos
+    }
     fn progress(&mut self, _conn: &Connection, progress: RootScanProgress) {
         (self.on_progress)(progress);
     }
@@ -5414,6 +5477,7 @@ where
         root,
         covers,
         &mut ClosureSink {
+            include_videos: false,
             on_progress,
             on_upsert,
         },
@@ -5714,6 +5778,41 @@ mod tests {
         assert_eq!(last.processed, 3);
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn video_scan_is_opt_in_and_removes_only_the_index_entry() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let root = test_dir("video-scan");
+        fs::create_dir_all(&root).unwrap();
+        let video = root.join("track.mkv");
+        write_stub(&video, include_bytes!("../analysis/fixtures/tracks.mkv"));
+        write_stub(
+            &root.join("silent.webm"),
+            include_bytes!("../analysis/fixtures/silent.webm"),
+        );
+        for include_videos in [false, true, false] {
+            let mut sink = ClosureSink {
+                include_videos,
+                on_progress: &mut |_: RootScanProgress| {},
+                on_upsert: &mut |_: &MetadataTask, _: &IndexedTrack| {},
+            };
+            super::scan_root(&conn, &root, None, &mut sink).unwrap();
+            let mut snapshot = LibrarySnapshot::default();
+            load_snapshot(&conn, &mut snapshot);
+            assert_eq!(snapshot.tracks.len(), usize::from(include_videos));
+            if include_videos {
+                assert_eq!(snapshot.tracks[0].path, video);
+                assert_eq!(snapshot.tracks[0].duration_secs, Some(3.0));
+            }
+        }
+        assert_eq!(
+            fs::read(video).unwrap(),
+            include_bytes!("../analysis/fixtures/tracks.mkv")
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -584,7 +584,8 @@ void AppIconTest::desktopFileNamesTheIcon() {
     QVERIFY(lines.contains(QStringLiteral("Icon=ferrous")));
     const QStringList types = lines.filter(QStringLiteral("MimeType=")).join(QString()).section(QLatin1Char('='), 1)
                                   .split(QLatin1Char(';'));
-    for (const auto *type : {"audio/x-aiff", "audio/x-aifc", "audio/x-wavpack", "audio/x-ape", "audio/x-ms-wma",
+    for (const auto *type : {"video/x-matroska", "video/mp4", "video/quicktime", "video/webm", "video/x-msvideo",
+                             "audio/x-aiff", "audio/x-aifc", "audio/x-wavpack", "audio/x-ape", "audio/x-ms-wma",
                              "audio/matroska", "audio/x-m4b", "audio/basic"}) {
         QVERIFY2(types.contains(QString::fromLatin1(type)), type);
     }

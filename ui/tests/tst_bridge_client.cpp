@@ -253,6 +253,7 @@ private slots:
     void replayGainSettingsAreSentAndDecodedAsTheBackendHasThem();
     void lastFmNowPlayingShortTracksIsSentAndEndsTheSettingsSection();
     void lastFmSendScrobblesAtPlayEndIsSentAndEndsTheSettingsSection();
+    void videoSoundtrackUsesTheCurrentPlayToken();
     void appliedReplayGainIsShownForTheCurrentTrackOnly();
     void lastFmScrobbleIndicatorIsDecodedAsTheBackendSendsIt();
     void lastFmScrobbleIndicatorFollowsSnapshotsAndPausingIsSent();
@@ -3508,6 +3509,46 @@ void BridgeClientTest::lastFmSendScrobblesAtPlayEndIsSentAndEndsTheSettingsSecti
     snapshot.settings.lastFmSendScrobblesAtPlayEnd = false;
     QVERIFY(client.processBinarySnapshot(snapshot));
     QVERIFY(!client.lastFmSendScrobblesAtPlayEnd());
+}
+
+void BridgeClientTest::videoSoundtrackUsesTheCurrentPlayToken() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    QList<QByteArray> sent;
+    client.m_sendCommandOverride = [&sent](const QByteArray &payload) {
+        sent.push_back(payload);
+        return true;
+    };
+    BinaryBridgeCodec::DecodedSnapshot snapshot;
+    snapshot.playback.present = true;
+    snapshot.playback.state = 1;
+    snapshot.playback.currentPath = QStringLiteral("/music/clip.mkv");
+    snapshot.playback.trackToken = 25;
+    snapshot.metadata.present = true;
+    snapshot.metadata.sourcePath = snapshot.playback.currentPath;
+    snapshot.metadata.audioTracks = {
+        QVariantMap{{QStringLiteral("language"), QStringLiteral("en")}},
+        QVariantMap{{QStringLiteral("language"), QStringLiteral("fi")}}};
+    QVERIFY(client.processBinarySnapshot(snapshot));
+    QCOMPARE(client.audioTracks().size(), 2);
+    client.selectAudioTrack(3);
+    QVERIFY(sent.isEmpty());
+    client.selectAudioTrack(2);
+    QCOMPARE(sent.size(), 1);
+    QCOMPARE(qFromLittleEndian<quint16>(sent[0].constData()), quint16(94));
+    const auto *payload = sent[0].constData() + BinaryBridgeCodec::kCommandHeaderBytes;
+    QCOMPARE(qFromLittleEndian<quint64>(payload), quint64(25));
+    QCOMPARE(qFromLittleEndian<quint32>(payload + 8), quint32(2));
+    snapshot.playback.audioTrack = 2;
+    snapshot.playback.trackToken = 26;
+    QVERIFY(client.processBinarySnapshot(snapshot));
+    QCOMPARE(client.audioTrack(), quint32(2));
+    snapshot.playback.currentPath = QStringLiteral("/music/song.ogg");
+    snapshot.playback.trackToken = 27;
+    snapshot.playback.audioTrack = 0;
+    QVERIFY(client.processBinarySnapshot(snapshot));
+    QVERIFY(client.audioTracks().isEmpty());
+    QCOMPARE(client.audioTrack(), quint32(0));
 }
 
 void BridgeClientTest::appliedReplayGainIsShownForTheCurrentTrackOnly() {
@@ -11247,6 +11288,9 @@ void BridgeClientTest::playbackErrorPacketReachesBridgeError() {
     client.processBinarySnapshot(decoded);
     QCOMPARE(errors.count(), 3);
     QVERIFY(errors.last().at(0).toString().contains(QStringLiteral("unencrypted Ogg Vorbis")));
+    decoded.errorMessage = QStringLiteral("Import skipped all entries. [video-no-audio]");
+    client.processBinarySnapshot(decoded);
+    QVERIFY(errors.last().at(0).toString().contains(QStringLiteral("without audio tracks")));
     // A flag past 1 is refused.
     QVERIFY(!BinaryBridgeCodec::decodeSnapshotPacket(packetWith(1, 0, 2), &decoded, &error));
 
@@ -11561,7 +11605,8 @@ void BridgeClientTest::settingDefaultsAreANewBackendsSettings() {
     QVERIFY(snapshots.wait(5000));
     // Configure Ferrous's Defaults: what the backend starts with.
     const QVariantMap defaults = client->settingDefaults();
-    QCOMPARE(defaults.size(), 30);
+    QCOMPARE(defaults.size(), 31);
+    QCOMPARE(defaults.value(QStringLiteral("includeVideos")), QVariant(false));
     QCOMPARE(defaults.value(QStringLiteral("showFrequencyLegend")), QVariant(true));
     QCOMPARE(defaults.value(QStringLiteral("audioOutputId")).toString(), QString());
     QCOMPARE(defaults.value(QStringLiteral("pauseOnOutputDisconnect")), QVariant(true));

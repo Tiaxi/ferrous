@@ -218,6 +218,12 @@ impl Releases {
             let source = values.get(1)?.get::<gst::Element>().ok()?;
             if let Some(source) = source.downcast_ref::<FileSource>() {
                 source.imp().set_releases(Arc::clone(&releases));
+            } else if let Some(file) = source
+                .downcast_ref::<super::video_source::VideoSource>()
+                .and_then(|bin| bin.by_name("video-file"))
+                .and_then(|file| file.downcast::<FileSource>().ok())
+            {
+                file.imp().set_releases(Arc::clone(&releases));
             }
             None
         });

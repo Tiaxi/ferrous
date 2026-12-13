@@ -202,7 +202,9 @@ RUSTUP_TOOLCHAIN=fedora ./scripts/build-rpm.sh
 
 The Flatpak includes its own codecs. The RPM and source builds use your system’s
 GStreamer plugins. See [supported formats](FEATURES.md#supported-formats) for
-codec requirements and limits on tag editing.
+codec requirements and limits on tag editing. The Good plugins
+(`gstreamer1-plugins-good`) read Matroska, WebM, MP4, MOV and AVI containers.
+You need a decoder for the audio track you choose. No video decoder is required.
 
 ## Data locations
 

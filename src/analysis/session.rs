@@ -337,6 +337,7 @@ pub(super) enum SpectrogramWorkerCommand {
 /// receives stays in order, and nothing waits on the analysis thread.
 #[derive(Debug, Clone, Default)]
 pub(super) struct SessionHandoff {
+    pub(super) audio_track: u32,
     /// Before switching, publish the decoded extent of the session this one
     /// replaces, for its track: a centered gapless switch shows the new
     /// track's columns next.
@@ -1366,10 +1367,11 @@ struct OpenFile {
 }
 
 impl OpenFile {
-    fn open(path: &Path) -> Option<Self> {
+    fn open(path: &Path, audio_track: u32) -> Option<Self> {
         #[cfg(test)]
         decode_test_hooks::wait_to_open(path);
-        let (source, sample_rate, channels, length) = open_audio_file(path)?;
+        let (source, sample_rate, channels, length) =
+            super::decoders::open_selected_audio(path, audio_track)?;
         Some(Self {
             path: path.to_path_buf(),
             stamp: source_stamp(path),
@@ -1487,6 +1489,7 @@ fn run_session(
     let SpectrogramWorkerCommand::NewTrack { handoff, .. } = initial_cmd else {
         return ended(None);
     };
+    let audio_track = handoff.audio_track;
     let ring_end_seconds = handoff.ring_end_seconds.filter(|_| ring_by_column);
     // Emitted before the file opens, which can take a while.
     for chunk in std::mem::take(&mut handoff.prelude) {
@@ -1523,7 +1526,9 @@ fn run_session(
 
     // A file the session before left open is sought rather than opened
     // again, which keeps what its decoder knows of the file.
-    let kept = kept.and_then(|file| file.of(path));
+    let kept = kept
+        .filter(|_| !crate::video::is_video(path))
+        .and_then(|file| file.of(path));
     let reused = kept.is_some();
     let Some(OpenFile {
         mut source,
@@ -1532,7 +1537,7 @@ fn run_session(
         length,
         stamp,
         ..
-    }) = kept.or_else(|| OpenFile::open(path))
+    }) = kept.or_else(|| OpenFile::open(path, audio_track))
     else {
         let cause = match std::fs::File::open(path) {
             Err(error) => FailureCause::Unopenable(error),
@@ -1637,7 +1642,11 @@ fn run_session(
             zoom_level,
             effective_rate,
             track_length_out
-                .frames_of(path, effective_rate)
+                .frames_since(
+                    path,
+                    effective_rate,
+                    if crate::video::is_video(path) { gen } else { 0 },
+                )
                 .map(|frames| {
                     centered_view::decoded_end_column(frames, fft_size, zoom_level, effective_rate)
                 }),
@@ -1664,7 +1673,7 @@ fn run_session(
         let mut sought = source.seek_to_frame(seek_frame, effective_rate);
         // One that does not seek is opened again, as a new session reads it.
         if sought.is_err() && reused {
-            if let Some(file) = OpenFile::open(path).filter(|file| {
+            if let Some(file) = OpenFile::open(path, audio_track).filter(|file| {
                 (file.sample_rate, file.channels) == (native_sample_rate, native_channels)
             }) {
                 source = file.source;
@@ -1708,7 +1717,11 @@ fn run_session(
         channel_count: actual_channel_count,
         bins_per_column,
         total_columns_estimate,
-        track_frames: track_length_out.frames_of(path, effective_rate),
+        track_frames: track_length_out.frames_since(
+            path,
+            effective_rate,
+            if crate::video::is_video(path) { gen } else { 0 },
+        ),
         effective_rate,
         cols_per_second,
         target_position_seconds,
@@ -2149,11 +2162,19 @@ impl PublishedTrackLength {
     /// The frames published of the file at `path`, if they are at `rate`;
     /// `None` for a length of another file, or of the file at another rate.
     pub(super) fn frames_of(&self, path: &Path, rate: u32) -> Option<u64> {
+        self.frames_since(path, rate, 0)
+    }
+
+    pub(super) fn frames_since(&self, path: &Path, rate: u32, generation: u64) -> Option<u64> {
         self.latest
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .filter(|published| published.path == path && published.rate == rate)
+            .filter(|published| {
+                published.path == path
+                    && published.rate == rate
+                    && published.generation >= generation
+            })
             .map(|published| published.frames)
     }
 }

@@ -2377,7 +2377,7 @@ void WaveformSceneGraphSmokeTest::waveformSceneGraphKeepsSampleChunksAcrossDetai
     item.setChannelCountHint(kLanes);
     auto gate = std::make_shared<QSemaphore>();
     auto held = std::make_shared<std::atomic_bool>(false);
-    item.m_decodeWindow = [gate, held](const QString &, double start, double end, int points,
+    item.m_decodeWindow = [gate, held](const QString &, quint32, double start, double end, int points,
                                        const std::shared_ptr<std::atomic_bool> &) {
         if (held->load()) gate->tryAcquire(1, 5000);
         return sampleDetailWindow(kRate, kLanes, start, end, points);
@@ -2745,7 +2745,7 @@ void WaveformSceneGraphSmokeTest::waveformEditorDetailStaysAheadOfSamplePlayback
     auto gate = std::make_shared<QSemaphore>();
     // Windows arrive at once until playback starts.
     auto held = std::make_shared<std::atomic_bool>(false);
-    item.m_decodeWindow = [gate, held, rate](const QString &, double start, double end, int points,
+    item.m_decodeWindow = [gate, held, rate](const QString &, quint32, double start, double end, int points,
                                              const std::shared_ptr<std::atomic_bool> &) {
         if (held->load()) gate->tryAcquire(1, 5000);
         return sampleDetailWindow(rate, kChannels, start, end, points);
@@ -2832,7 +2832,7 @@ void WaveformSceneGraphSmokeTest::waveformEditorDeferredZoomOutLandsWhilePlaying
     item.setChannelCountHint(kChannels);
     auto gate = std::make_shared<QSemaphore>();
     auto held = std::make_shared<std::atomic_bool>(false);
-    item.m_decodeWindow = [gate, held](const QString &, double start, double end, int points,
+    item.m_decodeWindow = [gate, held](const QString &, quint32, double start, double end, int points,
                                        const std::shared_ptr<std::atomic_bool> &) {
         if (held->load()) gate->tryAcquire(1, 5000);
         return sampleDetailWindow(kRate, kChannels, start, end, points);
@@ -2930,7 +2930,7 @@ void WaveformSceneGraphSmokeTest::waveformEditorZoomOutWhilePlayingHoldsTheTiled
     item.setChannelCountHint(kChannels);
     auto gate = std::make_shared<QSemaphore>();
     auto held = std::make_shared<std::atomic_bool>(false);
-    item.m_decodeWindow = [gate, held](const QString &, double start, double end, int points,
+    item.m_decodeWindow = [gate, held](const QString &, quint32, double start, double end, int points,
                                        const std::shared_ptr<std::atomic_bool> &) {
         if (held->load()) gate->tryAcquire(1, 5000);
         return sampleDetailWindow(kRate, kChannels, start, end, points);
@@ -3044,7 +3044,7 @@ void WaveformSceneGraphSmokeTest::waveformEditorDetailLandingsKeepThePlaybackTil
     item.setChannelCountHint(kChannels);
     item.setOverviewComplete(true);
     item.setOverviewData(QByteArray(8192, static_cast<char>(160)));
-    item.m_decodeWindow = [](const QString &, double start, double end, int points,
+    item.m_decodeWindow = [](const QString &, quint32, double start, double end, int points,
                              const std::shared_ptr<std::atomic_bool> &) {
         return sampleDetailWindow(kRate, kChannels, start, end, points);
     };
@@ -3165,7 +3165,7 @@ void WaveformSceneGraphSmokeTest::waveformEditorLateDetailDrawsNoRasterEachFrame
     item.setOverviewData(QByteArray(8192, static_cast<char>(160)));
     auto gate = std::make_shared<QSemaphore>();
     auto held = std::make_shared<std::atomic_bool>(false);
-    item.m_decodeWindow = [gate, held](const QString &, double start, double end, int points,
+    item.m_decodeWindow = [gate, held](const QString &, quint32, double start, double end, int points,
                                        const std::shared_ptr<std::atomic_bool> &) {
         if (held->load()) gate->tryAcquire(1, 5000);
         return sampleDetailWindow(kRate, kChannels, start, end, points);
@@ -3265,7 +3265,7 @@ void WaveformSceneGraphSmokeTest::waveformEditorPauseRedrawsTheRasterPlaybackLef
     item.setOverviewComplete(true);
     item.setOverviewData(QByteArray(4096, static_cast<char>(255)));
     auto gate = std::make_shared<QSemaphore>();
-    item.m_decodeWindow = [gate, requestFails](const QString &, double, double, int,
+    item.m_decodeWindow = [gate, requestFails](const QString &, quint32, double, double, int,
                                                const std::shared_ptr<std::atomic_bool> &) {
         // A request that fails replies with nothing; one whose window
         // never comes waits for the end of the test.
@@ -3819,12 +3819,12 @@ QByteArray syntheticTenSecondWav() {
 // `gate`; `started` counts them.
 void holdTestDecodes(WaveformEditorItem &item, const std::shared_ptr<QSemaphore> &gate,
                      const std::shared_ptr<std::atomic_int> &started) {
-    item.m_decodeWindow = [gate, started](const QString &path, double start, double end,
+    item.m_decodeWindow = [gate, started](const QString &path, quint32, double start, double end,
                                           int points,
                                           const std::shared_ptr<std::atomic_bool> &cancelled) {
         ++*started;
         gate->tryAcquire(1, 5000);
-        return WaveformEditorItem::decodeWindow(path, start, end, points, cancelled);
+        return WaveformEditorItem::decodeWindow(path, 0, start, end, points, cancelled);
     };
 }
 
@@ -3999,7 +3999,7 @@ void WaveformSceneGraphSmokeTest::waveformEditorReadsItsFileOnlyWhileShown() {
     TestTime time;
     auto *item = new WaveformEditorItem(shown.contentItem());
     time.drive(*item);
-    item->m_decodeWindow = [](const QString &, double, double, int,
+    item->m_decodeWindow = [](const QString &, quint32, double, double, int,
                               const std::shared_ptr<std::atomic_bool> &) { return QByteArray(); };
     item->setWidth(400);
     item->setHeight(100);
@@ -4354,7 +4354,7 @@ void WaveformSceneGraphSmokeTest::waveformEditorFastScrollShowsArrivalsWithItsNe
     item.setHeight(100);
     item.setDurationSeconds(10.0);
     item.m_refreshRateHz = 360.0;
-    item.m_decodeWindow = [](const QString &, double start, double end, int points,
+    item.m_decodeWindow = [](const QString &, quint32, double start, double end, int points,
                              const std::shared_ptr<std::atomic_bool> &) {
         return sampleDetailWindow(kRate, 1, start, end, points);
     };

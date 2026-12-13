@@ -86,6 +86,8 @@ ApplicationWindow {
         id: bridge
         objectName: "bridge"
         property bool libraryWatchEnabled: true
+        property bool includeVideos: false
+        function setIncludeVideos(value) { includeVideos = value }
         property int watchToggles: 0
         property int librarySortMode: 0
         property var libraryRootEntries: [
@@ -135,6 +137,11 @@ ApplicationWindow {
     QObject *bridge = root->findChild<QObject *>(QStringLiteral("bridge"));
     QVERIFY(bridge != nullptr);
 
+    auto *videos = findQuickItemByObjectName(harness, QStringLiteral("includeVideosCheckBox"));
+    QVERIFY(videos && !videos->property("checked").toBool());
+    videos->setProperty("checked", true);
+    QVERIFY(QMetaObject::invokeMethod(videos, "toggled"));
+    QVERIFY(bridge->property("includeVideos").toBool());
     QQuickItem *checkBox = findQuickItemByObjectName(harness, QStringLiteral("libraryWatchCheckBox"));
     QVERIFY(checkBox != nullptr);
     QVERIFY(checkBox->property("checked").toBool());

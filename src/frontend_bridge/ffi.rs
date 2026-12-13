@@ -2052,6 +2052,7 @@ pub unsafe extern "C" fn ferrous_ffi_tag_editor_free_buffer(ptr: *mut c_uchar, l
 pub unsafe extern "C" fn ferrous_ffi_waveform_window_cancellable(
     path_ptr: *const c_uchar,
     path_len: usize,
+    audio_track: u32,
     start_seconds: f64,
     end_seconds: f64,
     max_points: u32,
@@ -2083,6 +2084,7 @@ pub unsafe extern "C" fn ferrous_ffi_waveform_window_cancellable(
             };
             let Ok(window) = crate::analysis::decode_waveform_window_cancellable(
                 &PathBuf::from(path),
+                audio_track,
                 start_seconds,
                 end_seconds,
                 usize::try_from(max_points).unwrap_or(usize::MAX),
@@ -2361,6 +2363,10 @@ fn parse_playback_command(
             BridgeCommand::Playback(BridgePlaybackCommand::SetRepeatMode(mode))
         }
         26 => BridgeCommand::Playback(BridgePlaybackCommand::SetShuffle(reader.read_u8()? != 0)),
+        94 => BridgeCommand::Playback(BridgePlaybackCommand::SelectAudioTrack {
+            track_token: reader.read_u64()?,
+            number: reader.read_u32()?,
+        }),
         89 => BridgeCommand::Playback(BridgePlaybackCommand::SetStopAfterCurrent {
             play_serial: reader.read_u64()?,
             enabled: match reader.read_u8()? {
@@ -2752,6 +2758,7 @@ fn parse_settings_command(
                 pause_on_disconnect,
             })
         }
+        95 => BridgeSettingsCommand::SetIncludeVideos(reader.read_u8()? != 0),
         93 => BridgeSettingsCommand::SetShowFrequencyLegend(reader.read_u8()? != 0),
         _ => return Ok(None),
     };
@@ -3340,6 +3347,9 @@ fn encode_playback_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     push_u64(&mut out, snapshot.play_serial);
     push_replay_gain_report(&mut out, snapshot.playback.replay_gain.as_ref());
     push_u8(&mut out, u8::from(snapshot.playback.stop_after_current));
+    if snapshot.playback.audio_track != 0 {
+        push_u32(&mut out, snapshot.playback.audio_track);
+    }
     out
 }
 
@@ -3560,6 +3570,18 @@ fn encode_metadata_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
             .as_deref()
             .is_some_and(|path| crate::folder_cover::has_cover_name(std::path::Path::new(path))),
     ));
+    if !snapshot.metadata.audio_tracks.is_empty() {
+        let tracks = &snapshot.metadata.audio_tracks;
+        push_u16(&mut out, clamp_u16(tracks.len()));
+        for track in tracks.iter().take(usize::from(u16::MAX)) {
+            push_string(&mut out, &track.language);
+            push_string(&mut out, &track.title);
+            push_string(&mut out, &track.codec);
+            push_u8(&mut out, track.channels);
+            push_u8(&mut out, u8::from(track.default));
+            push_u8(&mut out, u8::from(track.unavailable));
+        }
+    }
     out
 }
 
@@ -3669,6 +3691,7 @@ fn encode_settings_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
         &mut out,
         u8::from(snapshot.settings.display.show_frequency_legend),
     );
+    push_u8(&mut out, u8::from(snapshot.settings.include_videos));
     out
 }
 
@@ -4345,6 +4368,7 @@ mod tests {
             audio_devices: Arc::default(),
             play_serial: 0,
             playback: PlaybackSnapshot {
+                audio_track: 0,
                 state: PlaybackState::Playing,
                 position: Duration::from_secs(12),
                 duration: Duration::from_secs(180),
@@ -4376,6 +4400,9 @@ mod tests {
                 track_token: 0,
             },
             metadata: crate::metadata::TrackMetadata {
+                video_token: None,
+                video_duration: None,
+                audio_tracks: Vec::new(),
                 source_path: Some("/music/a.flac".to_string()),
                 title: "Sample Track".to_string(),
                 artist: "Sample Artist".to_string(),
@@ -4422,6 +4449,7 @@ mod tests {
                 ..crate::library::LibraryStatus::default()
             },
             queue_details: Arc::default(),
+            audio_lengths: Arc::default(),
             library_artist_count: 1,
             library_album_count: 1,
             library_root_track_counts: Arc::new(std::collections::HashMap::from([(
@@ -4471,6 +4499,7 @@ mod tests {
                 },
                 library_sort_mode: LibrarySortMode::Year,
                 library_watch_enabled: true,
+                include_videos: false,
                 integrations: super::super::BridgeIntegrationSettings {
                     system_media_controls_enabled: true,
                     lastfm_scrobbling_enabled: true,
@@ -4711,6 +4740,26 @@ mod tests {
             Some(BridgeCommand::Queue(BridgeQueueCommand::ClearPlayNext))
         ));
         assert!(parse_binary_command(&encode_command(84, &[0])).is_err());
+    }
+
+    #[test]
+    fn video_audio_selection_needs_a_token_and_a_track_number() {
+        let mut payload = Vec::new();
+        push_u64(&mut payload, 0x1_0000_0002);
+        push_u32(&mut payload, 2);
+        let parse = |bytes: &[u8]| parse_binary_command(&encode_command(94, bytes));
+        assert!(matches!(
+            parse(&payload).unwrap(),
+            Some(BridgeCommand::Playback(
+                BridgePlaybackCommand::SelectAudioTrack {
+                    track_token: 0x1_0000_0002,
+                    number: 2
+                }
+            ))
+        ));
+        assert!(parse(&payload[..11]).is_err());
+        payload.push(0);
+        assert!(parse(&payload).is_err());
     }
 
     #[test]
@@ -6460,7 +6509,7 @@ mod tests {
     #[test]
     fn switch_setting_commands_and_snapshot_share_protocol() {
         let after_flags = SETTINGS_VOLUME_REQUESTS_BYTES + SETTINGS_NO_KEYBOARD_SHORTCUTS_BYTES;
-        let switches: [SwitchProtocol; 9] = [
+        let switches: [SwitchProtocol; 10] = [
             // Followed by library watching and the queue's column widths.
             (
                 65,
@@ -6506,18 +6555,24 @@ mod tests {
                 87,
                 BridgeSettingsCommand::SetLastFmNowPlayingShortTracks,
                 |settings, on| settings.integrations.lastfm_now_playing_short_tracks = on,
-                3 + SETTINGS_AUDIO_OUTPUT_BYTES,
+                4 + SETTINGS_AUDIO_OUTPUT_BYTES,
             ),
             (
                 88,
                 BridgeSettingsCommand::SetLastFmSendScrobblesAtPlayEnd,
                 |settings, on| settings.integrations.lastfm_send_scrobbles_at_play_end = on,
-                2 + SETTINGS_AUDIO_OUTPUT_BYTES,
+                3 + SETTINGS_AUDIO_OUTPUT_BYTES,
             ),
             (
                 93,
                 BridgeSettingsCommand::SetShowFrequencyLegend,
                 |settings, on| settings.display.show_frequency_legend = on,
+                2,
+            ),
+            (
+                95,
+                BridgeSettingsCommand::SetIncludeVideos,
+                |settings, on| settings.include_videos = on,
                 1,
             ),
         ];
@@ -6556,8 +6611,8 @@ mod tests {
     /// shows the gain.
     const SETTINGS_REPLAY_GAIN_BYTES: usize = 10;
 
-    // Two Last.fm flags, audio output and the frequency legend flag.
-    const SETTINGS_AFTER_REPLAY_GAIN_BYTES: usize = 2 + SETTINGS_AUDIO_OUTPUT_BYTES + 1;
+    // Two Last.fm flags, audio output, the frequency legend and folder video import.
+    const SETTINGS_AFTER_REPLAY_GAIN_BYTES: usize = 2 + SETTINGS_AUDIO_OUTPUT_BYTES + 2;
     // Two empty strings, the disconnect policy and an empty device list.
     const SETTINGS_AUDIO_OUTPUT_BYTES: usize = 13;
 
@@ -6783,7 +6838,7 @@ mod tests {
             let mut tail = Vec::new();
             push_audio_output(&mut tail, &snapshot);
             let settings = encode_settings_section(&snapshot);
-            assert!(settings[..settings.len() - 1].ends_with(&tail));
+            assert!(settings[..settings.len() - 2].ends_with(&tail));
             let mut list = Vec::new();
             push_u32(&mut list, 1);
             push_string(&mut list, &dac.id);
