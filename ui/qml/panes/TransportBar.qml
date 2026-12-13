@@ -812,7 +812,7 @@ ToolBar {
         // action in the tooltip's text, and its shortcut after it in the
         // tooltip's secondary text, 12 px on, as a menu sets a shortcut
         // apart from its item, with no dot between.
-        contentItem: Row {
+        plainContent: Row {
             spacing: bandToolTip.shortcut.length > 0 ? root.uiPalette.scaledSize(12) : 0
 
             Label {

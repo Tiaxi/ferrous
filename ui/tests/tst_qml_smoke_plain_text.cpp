@@ -32,8 +32,8 @@ private slots:
     void searchShowsMarkupLiterally();
     void textFromBeforeTheWindowShowsLiterally();
     void ordinaryTextLooksAsWithAutoText();
-    void plainToolTipsReadAsTheStyles_data();
-    void plainToolTipsReadAsTheStyles();
+    void toolTipsKeepTheOriginalText_data();
+    void toolTipsKeepTheOriginalText();
     void everyTextItemStatesASafeFormat_data();
     void everyTextItemStatesASafeFormat();
     void theFormatCheckFindsAnUnsafeItem_data();
@@ -430,11 +430,14 @@ TextItemScan scanTextItems(const QString &source, const QString &file) {
                 scan.problems << where + QStringLiteral(" states no textFormat");
             }
             if (wrappers.contains(object.type) && file != wrappers.value(object.type)
-                && !(object.type == QLatin1String("ToolTip") && object.hasContent)) {
+                && !(object.type == QLatin1String("ToolTip") && object.hasContent && !object.hasText)) {
                 scan.problems << where + QStringLiteral(" renders markup; use a plain component instead");
             }
             if (plainComponents.contains(object.type) && object.hasText) {
                 scan.problems << where + QStringLiteral(" takes a message, not a text");
+            }
+            if (object.type == QLatin1String("PlainToolTip") && object.hasContent) {
+                scan.problems << where + QStringLiteral(" takes plainContent so the original label can be made plain");
             }
         } else if (match.capturedStart(1) >= 0) {
             open.last().hasFormat = true;
@@ -805,11 +808,13 @@ void PlainTextSmokeTest::ordinaryTextLooksAsWithAutoText() {
     QCOMPARE(settled(), plain);
 }
 
-void PlainTextSmokeTest::plainToolTipsReadAsTheStyles_data() {
+void PlainTextSmokeTest::toolTipsKeepTheOriginalText_data() {
     QTest::addColumn<QString>("text");
     QTest::newRow("ampersand") << QStringLiteral("Salt & Stone");
     QTest::newRow("ampersand in a word") << QStringLiteral("R&B Classics of 1994");
     QTest::newRow("ampersand in the last word but one") << QStringLiteral("Rock&Roll Party");
+    QTest::newRow("double ampersand") << QStringLiteral("Rock && Roll");
+    QTest::newRow("markup") << QStringLiteral("<b>R&B</b>");
     QTest::newRow("quotes") << QStringLiteral("It's the \"Harbour\" < 3 > 2");
     QTest::newRow("lines") << QStringLiteral("Title\nArtist\nAlbum");
     QTest::newRow("long") << QStringLiteral("/fixture/a folder with a long name/and one in it/with a longer name still.flac");
@@ -817,9 +822,9 @@ void PlainTextSmokeTest::plainToolTipsReadAsTheStyles_data() {
     QTest::newRow("CJK") << QString::fromUtf8("東京の夜");
 }
 
-// Both ways to a plain tooltip give what the style's tooltip gives for text
-// that is not markup.
-void PlainTextSmokeTest::plainToolTipsReadAsTheStyles() {
+// Both ways to a tooltip keep the text and lay it out alike. The style's
+// unmodified label can strip a mnemonic marker from an ordinary name.
+void PlainTextSmokeTest::toolTipsKeepTheOriginalText() {
     QFETCH(QString, text);
     QQmlEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("sample"), text);
@@ -834,13 +839,13 @@ ApplicationWindow {
     width: 600
     height: 400
     visible: true
-    property var tips: [styles, plain, shared.ToolTip.toolTip]
-    ToolTip { id: styles; visible: true; text: sample }
-    Components.PlainToolTip { id: plain; visible: true; message: sample }
+    property var tips: [plain, shared.ToolTip.toolTip]
+    Components.PlainToolTip { id: plain; visible: true; delay: 0; message: sample }
     Item {
         id: shared
+        ToolTip.delay: 0
         Component.onCompleted: {
-            PlainText.apply(ToolTip.toolTip.contentItem)
+            PlainText.apply(ToolTip.toolTip.contentItem, ToolTip.toolTip)
             ToolTip.show(sample)
         }
     }
@@ -848,27 +853,29 @@ ApplicationWindow {
 )QML"), QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/ToolTipHarness.qml")),
         &error));
     QVERIFY2(root != nullptr, qPrintable(error));
-    QTest::qWait(50);
     const QVariantList tips = root->property("tips").value<QJSValue>().toVariant().toList();
-    QCOMPARE(tips.size(), 3);
+    QCOMPARE(tips.size(), 2);
     QList<QVariantList> read;
     for (const QVariant &tip : tips) {
-        auto *content = qvariant_cast<QQuickItem *>(qvariant_cast<QObject *>(tip)->property("contentItem"));
+        auto *popup = qvariant_cast<QObject *>(tip);
+        QVERIFY(popup != nullptr);
+        QTRY_VERIFY(popup->property("visible").toBool());
+        auto *content = qvariant_cast<QQuickItem *>(popup->property("contentItem"));
         QVERIFY(content != nullptr);
         QList<QQuickItem *> items;
         collectQuickItems(content, &items);
         for (QQuickItem *item : std::as_const(items)) {
             if (item->inherits("QQuickText")) {
-                read << QVariantList{item->property("text"), item->property("contentWidth"),
+                QCOMPARE(item->property("text").toString(), text);
+                QCOMPARE(item->property("textFormat").toInt(), int(Qt::PlainText));
+                read << QVariantList{item->property("contentWidth"),
                                      item->property("contentHeight"), item->property("lineCount"),
                                      content->implicitWidth(), content->implicitHeight()};
             }
         }
     }
-    QCOMPARE(read.size(), 3);
-    QCOMPARE(read[1][0].toString(), text);
+    QCOMPARE(read.size(), 2);
     QCOMPARE(read[1], read[0]);
-    QCOMPARE(read[2], read[0]);
 }
 
 void PlainTextSmokeTest::everyTextItemStatesASafeFormat_data() {
@@ -915,8 +922,12 @@ void PlainTextSmokeTest::theFormatCheckFindsAnUnsafeItem_data() {
     QTest::newRow("format of a child") << QStringLiteral("Label { Text { textFormat: Text.PlainText } }") << false;
     QTest::newRow("format in a comment") << QStringLiteral("Text {\n // textFormat: Text.PlainText\n}") << false;
     QTest::newRow("tooltip") << QStringLiteral("ToolTip { text: name }") << false;
+    QTest::newRow("tooltip with a replaced label")
+        << QStringLiteral("ToolTip { contentItem: Item {} text: name }") << false;
     QTest::newRow("inline message") << QStringLiteral("Kirigami.InlineMessage { text: name }") << false;
     QTest::newRow("plain tooltip given a text") << QStringLiteral("Components.PlainToolTip { text: name }") << false;
+    QTest::newRow("plain tooltip with a replaced label")
+        << QStringLiteral("PlainToolTip { contentItem: Item {} }") << false;
     QTest::newRow("plain message given a text") << QStringLiteral("PlainInlineMessage {\n text: name\n}") << false;
     QTest::newRow("plain tooltip given a message") << QStringLiteral("Components.PlainToolTip { message: name }") << true;
     QTest::newRow("plain") << QStringLiteral("Label { text: \"{\" + name; textFormat: Text.PlainText }") << true;

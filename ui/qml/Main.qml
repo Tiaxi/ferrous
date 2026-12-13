@@ -2004,7 +2004,7 @@ ApplicationWindow {
     // style leaves AutoText: it turns plain before any text reaches it.
     Item {
         visible: false
-        Component.onCompleted: PlainText.apply(ToolTip.toolTip.contentItem)
+        Component.onCompleted: PlainText.apply(ToolTip.toolTip.contentItem, ToolTip.toolTip)
     }
 
     footer: Panes.StatusBar {

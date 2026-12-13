@@ -6,15 +6,12 @@ import org.kde.kirigami 2.20 as Kirigami
 import "../logic/PlainText.js" as PlainText
 
 // A tooltip of the style's that shows its text as it is, never as markup.
-// Set `message`, not `text`: the text waits until the style's label is
-// plain, as that label would lay out markup as soon as it is made.
+// Set message and, for a layout of your own, plainContent. The style's
+// label can keep following text even after its content item is replaced.
 ToolTip {
     id: root
 
     property string message: ""
-    property bool labelIsPlain: false
-
-    text: root.labelIsPlain ? root.message : ""
 
     // The longest line before the text wraps: the style's 14 grid units,
     // of the tooltip's own font rather than the platform's, so that it
@@ -31,7 +28,7 @@ ToolTip {
     // The style's label, wrapping at maxLineWidth, and plain: the text of
     // the tooltip as it is (the style's strips what looks like a mnemonic
     // "&" from it, as from a file name).
-    contentItem: Item {
+    property Item plainContent: Item {
         implicitWidth: Math.min(root.maxLineWidth, label.contentWidth)
         implicitHeight: label.implicitHeight
 
@@ -55,7 +52,10 @@ ToolTip {
     }
 
     Component.onCompleted: {
+        // Make the original label plain while it is still reachable and
+        // before either label sees the message (#1141).
         PlainText.apply(root.contentItem)
-        root.labelIsPlain = true
+        root.contentItem = root.plainContent
+        root.text = Qt.binding(() => root.message)
     }
 }
