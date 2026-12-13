@@ -1931,24 +1931,102 @@ void LibraryQueueSmokeTest::checkWheelScrollsListsByTheWheelDelta(QQuickWindow *
     auto *hints = QGuiApplication::styleHints();
     const int lines = hints->wheelScrollLines();
     const auto restoreLines = qScopeGuard([=] { hints->setWheelScrollLines(lines); });
+    auto *units = kirigamiUnitsOf(window);
+    QVERIFY(units != nullptr);
+    const int duration = units->shortDuration();
+    const int notch = step * lines;
+    SteppedAnimationDriver animations;
+    const auto turn = [&](int direction) {
+        return sendWheel(window, center, QPoint(0, 15 * direction), QPoint(0, 120 * direction),
+                         Qt::NoScrollPhase, &seatPointer);
+    };
     qreal before = contentY();
-    QVERIFY(sendWheel(window, center, QPoint(0, -15), QPoint(0, -120), Qt::NoScrollPhase, &seatPointer));
-    QCOMPARE(contentY() - before, step * lines);
+    QVERIFY(turn(-1));
+    if (duration > 0) {
+        // The queue keeps Plasma's durations. The library runs with motion off.
+        QCOMPARE(contentY(), before);
+        QVERIFY(animations.step(duration / 2));
+        QVERIFY(contentY() > before && contentY() < before + notch);
+        QVERIFY(animations.step(duration - duration / 2));
+    }
+    QCOMPARE(contentY() - before, notch);
 
-    // The same deltas in a finger gesture carry a pixel distance.
+    if (duration > 0) {
+        // Rapid ticks extend one move, finishing a short duration after
+        // the last tick even if several arrived between frames.
+        before = contentY();
+        QVERIFY(turn(-1));
+        QVERIFY(animations.step(duration / 2));
+        const qreal midway = contentY();
+        QVERIFY(turn(-1));
+        QVERIFY(turn(-1));
+        QCOMPARE(contentY(), midway);
+        QVERIFY(animations.step(duration));
+        QCOMPARE(contentY() - before, 3 * notch);
+
+        // A reversal starts at the displayed row and discards the rest
+        // of the old move. There is no queued motion to play afterwards.
+        QVERIFY(turn(-1));
+        QVERIFY(animations.step(duration / 2));
+        before = contentY();
+        QVERIFY(turn(1));
+        QCOMPARE(contentY(), before);
+        QVERIFY(animations.step(duration / 2));
+        QVERIFY(contentY() < before && contentY() > before - notch);
+        QVERIFY(animations.step(duration));
+        QCOMPARE(before - contentY(), notch);
+
+        // Pressing the scrollbar takes over before the thumb even moves.
+        QVERIFY(turn(-1));
+        QVERIFY(animations.step(duration / 2));
+        auto *thumb = firstVisibleItemNamed(view, QStringLiteral("laneScrollBarThumb"));
+        QVERIFY(thumb != nullptr);
+        const QPoint point = sceneRectOf(thumb).center().toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, point);
+        before = contentY();
+        QVERIFY(animations.step(duration));
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, point);
+        QCOMPARE(contentY(), before);
+
+        // A direct reposition, such as a reveal, also takes over.
+        QVERIFY(turn(-1));
+        QVERIFY(animations.step(duration / 2));
+        view->setProperty("contentY", notch);
+        QVERIFY(animations.step(duration));
+        QCOMPARE(contentY(), notch);
+
+        QVERIFY(turn(-1));
+        QVERIFY(animations.step(duration / 2));
+    }
+    // The same deltas in a finger gesture move by pixels immediately
+    // and end any wheel motion in progress.
     before = contentY();
     QVERIFY(sendWheel(window, center, QPoint(0, -15), QPoint(0, -120), Qt::ScrollUpdate, &seatPointer));
     QCOMPARE(contentY() - before, 15.0);
+    if (duration > 0) {
+        QVERIFY(animations.step(duration));
+        QCOMPARE(contentY() - before, 15.0);
+
+        // Turning off Plasma animations completes the pending tick.
+        const auto restoreDuration = qScopeGuard([=] { units->setShortDuration(duration); });
+        before = contentY();
+        QVERIFY(turn(-1));
+        QVERIFY(animations.step(duration / 2));
+        units->setShortDuration(0);
+        QCOMPARE(contentY() - before, notch);
+    }
 
     // A speed change and a change to Qt's line count each apply once.
     hints->setWheelScrollLines(2);
     before = contentY();
     QVERIFY(sendWheel(window, center, QPoint(0, -30), QPoint(0, -240)));
+    (void)animations.step(duration);
     QCOMPARE(contentY() - before, 4 * step);
 
     // A high-resolution wheel reports an eighth of a notch.
     before = contentY();
     QVERIFY(sendWheel(window, center, QPoint(0, -2), QPoint(0, -15)));
+    (void)animations.step(duration);
     QVERIFY(std::abs(contentY() - before - 2 * step / 8.0) <= 1.0);
 
     // Steps smaller than a pixel add up instead of being rounded away.
@@ -1956,6 +2034,7 @@ void LibraryQueueSmokeTest::checkWheelScrollsListsByTheWheelDelta(QQuickWindow *
     for (int i = 0; i < 10; ++i) {
         QVERIFY(sendWheel(window, center, QPoint(), QPoint(0, -1)));
     }
+    (void)animations.step(duration);
     QVERIFY(std::abs(contentY() - before - 2 * step / 12.0) <= 1.0);
 
     // A touchpad gesture uses pixels even with an angle. Pixel-only
@@ -1970,6 +2049,7 @@ void LibraryQueueSmokeTest::checkWheelScrollsListsByTheWheelDelta(QQuickWindow *
     // A very fast wheel must not skip over a whole view of tracks.
     before = contentY();
     QVERIFY(sendWheel(window, center, QPoint(0, -300), QPoint(0, -2400)));
+    (void)animations.step(duration);
     QVERIFY(std::abs(contentY() - before - view->height()) <= 1.0);
 
     // Horizontal scrolling does not scroll the list.
@@ -1992,11 +2072,20 @@ void LibraryQueueSmokeTest::checkQueueKeysReachBothEndsAndOpenTheContextMenu(QQu
     QTest::keyClick(window, Qt::Key_Down);
     QTest::keyClick(window, Qt::Key_End);
     QTRY_COMPARE(callIntFunction(controller, "primarySelectedIndex"), 299);
+
+    // Home interrupts the wheel and keeps the first row in view.
+    SteppedAnimationDriver animations;
+    auto *units = kirigamiUnitsOf(window);
+    QVERIFY(units != nullptr && units->shortDuration() > 0);
+    QVERIFY(sendWheel(window, sceneRectOf(view).center(), QPoint(), QPoint(0, 120)));
+    QVERIFY(animations.step(units->shortDuration() / 2));
     QTest::keyClick(window, Qt::Key_Home);
     QTRY_COMPARE(callIntFunction(controller, "primarySelectedIndex"), 0);
+    QTRY_COMPARE(view->property("contentY").toReal(), 0.0);
+    QVERIFY(animations.step(units->shortDuration()));
+    QCOMPARE(view->property("contentY").toReal(), 0.0);
 
     // The menu's fades in animation time, each to its end.
-    SteppedAnimationDriver animations;
     const auto settle = [&animations] { (void)animations.step(1000); };
     const auto menuVisible = [window] { return anyMenuVisible(window, QStringLiteral("playlistContextMenu")); };
     QVERIFY(!menuVisible());

@@ -2393,12 +2393,27 @@ void SearchPaletteTest::wheelScrollsResultsByTheFontAndStopsWhileBusy() {
         QSpontaneKeyEvent::setSpontaneous(&event);
         QCoreApplication::sendEvent(harness.window, &event);
     };
+    SteppedAnimationDriver animations;
+    QQmlExpression shortDuration(qmlContext(harness.dialog), harness.dialog,
+                                 QStringLiteral("Kirigami.Units.shortDuration"));
+    const int duration = shortDuration.evaluate().toInt();
+    QVERIFY(duration > 0);
     const qreal start = contentY();
     scroll();
+    QVERIFY(animations.step(duration / 2));
+    QVERIFY(contentY() > start && contentY() < start + distance);
+    QVERIFY(animations.step(duration - duration / 2));
     QCOMPARE(contentY() - start, distance);
+
+    // A new query interrupts a scroll even before the old rows go away.
+    scroll();
+    QVERIFY(animations.step(duration / 2));
+    const qreal stopped = contentY();
+    QVERIFY(stopped > start + distance);
     harness.bridge->setProperty("globalSearchBusy", true);
     scroll();
-    QCOMPARE(contentY() - start, distance);
+    QVERIFY(animations.step(duration));
+    QCOMPARE(contentY(), stopped);
 }
 
 void SearchPaletteTest::staleAndBusyResultsDoNotAct() {
