@@ -2021,22 +2021,23 @@ void WaveformFollowSmokeTest::pausedPanMovesTheCrosshair() {
     item->setCrosshairEnabled(true);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
-    QSignalSpy frames(&window, &QQuickWindow::frameSwapped);
-    // Paused, the window draws nothing more once it has settled.
-    const auto settle = [&frames]() {
-        for (int attempt = 0; attempt < 50; ++attempt) {
-            frames.clear();
-            QTest::qWait(100);
-            if (frames.isEmpty()) return true;
-        }
-        return false;
+    // At fractional scales the line is at the left of the device pixel
+    // under the pointer, which can be a fraction of a logical pixel away.
+    const double scale = window.effectiveDevicePixelRatio();
+    const auto drawnColumn = [item, scale]() {
+        QMutexLocker lock(&item->m_stateMutex);
+        return item->m_drawnCrosshair.valid ? qRound(item->m_drawnCrosshair.lineX * scale) : -1;
     };
     const QPoint press(200, 60);
     QTest::mouseMove(&window, press);
-    QVERIFY(settle());
     QTest::mousePress(&window, Qt::MiddleButton, Qt::NoModifier, press);
     QVERIFY(item->m_panPressed);
-    QVERIFY(settle());
+    // Let the window draw the press before moving the pointer. The move
+    // must ask for a frame of its own.
+    QSignalSpy frames(&window, &QQuickWindow::frameSwapped);
+    window.update();
+    QVERIFY(frames.wait());
+    QCOMPARE(drawnColumn(), qFloor(press.x() * scale));
 
     // The crosshair follows the pointer, although the view stays.
     const QPoint moved(press.x() + moveBy, press.y());
@@ -2048,7 +2049,7 @@ void WaveformFollowSmokeTest::pausedPanMovesTheCrosshair() {
         QMutexLocker lock(&item->m_stateMutex);
         QCOMPARE(item->m_hoverPosition, QPointF(moved));
     }
-    QTRY_VERIFY_WITH_TIMEOUT(!frames.isEmpty(), 2000);
+    QTRY_COMPARE_WITH_TIMEOUT(drawnColumn(), qFloor(moved.x() * scale), 2000);
     QTest::mouseRelease(&window, Qt::MiddleButton, Qt::NoModifier, moved);
 }
 
