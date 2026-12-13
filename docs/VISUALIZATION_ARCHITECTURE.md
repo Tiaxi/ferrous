@@ -236,6 +236,14 @@ lookahead, the ring keeps one view of history in centered mode and two in
 rolling mode. The calculation uses at least 1,920 logical pixels. Opening
 a wider viewer grows the ring. It can shrink on a reset that clears history.
 
+The first lane can also keep one ring per inactive single-lane plot
+(downmix, Pan or Phase). Only the selected plot receives new columns.
+On return, the lane can redraw matching columns while the worker refills
+the view. The ordered channel pair, track token and column spacing must
+match. Changing tracks, switching between Rolling and Centered, or
+changing the FFT size or frequency cap discards the saved rings.
+Taking the window off screen releases them along with the active ring.
+
 These budgets exclude the rendered images, decoder state and work in flight.
 On glibc, [allocator setup](../ui/src/HeapAllocator.cpp) sets the mapping and
 trim thresholds to 128 KiB unless overridden through `GLIBC_TUNABLES`.

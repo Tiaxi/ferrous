@@ -3021,7 +3021,7 @@ void BridgeClient::setSpectralPlot(quint32 tag) {
     m_spectralPlot = tag;
     for (const auto &route : std::as_const(m_spectrogramRoutes)) {
         if (auto *item = qobject_cast<SpectrogramItem *>(route.item.data())) {
-            item->setSpectralPlot(tag);
+            item->setSpectralPlot(tag, spectrogramViewMode() == 1);
         }
     }
 }

@@ -2862,6 +2862,7 @@ void SpectrogramItem::clockStateChanged() {
         const PlaybackClockState previous = m_clockState;
         const double previousPosition = currentRenderPositionSecondsLocked(now);
         if (next.trackToken != previous.trackToken) {
+            discardSavedPlotsLocked();
             // Where the previous track goes on, in case its successor
             // follows it gaplessly. A zoom's restart of that successor holds
             // the playhead at its data, which does not tell where the
@@ -3325,10 +3326,9 @@ bool SpectrogramItem::ringColumnsAddressedForLocked(quint64 trackToken) const {
         && m_ringTrackToken.size() == static_cast<size_t>(m_ringCapacity);
 }
 
-bool SpectrogramItem::resetKeepsColumnsLocked(bool clearHistoryOnReset, int bins,
-    int channelCount, int hopSize, int sampleRate, int fftSize) const {
-    return !clearHistoryOnReset
-        && bins > 0
+bool SpectrogramItem::ringMatchesFormatLocked(int bins, int channelCount,
+    int hopSize, int sampleRate, int fftSize) const {
+    return bins > 0
         && bins == m_ring.bins()
         && channelCount > 0
         && channelCount == m_ringChannelCount
@@ -3501,6 +3501,8 @@ void SpectrogramItem::setDisplayMode(int value) {
     {
         QMutexLocker lock(&m_stateMutex);
         const int previousMode = m_displayMode;
+        // Only the active ring is re-anchored for the new display.
+        discardSavedPlotsLocked();
         m_displayMode = clamped;
         if (previousMode == 1 && clamped == 0) {
             renumberRingForRollingHistoryLocked();
@@ -3835,6 +3837,7 @@ void SpectrogramItem::setAnalysisFftSize(int value) {
     }
     {
         QMutexLocker lock(&m_stateMutex);
+        discardSavedPlotsLocked();
         m_analysisFftSize = value;
     }
     emit analysisFftSizeChanged();
@@ -3851,6 +3854,7 @@ void SpectrogramItem::setFrequencyCap(bool value) {
     }
     {
         QMutexLocker lock(&m_stateMutex);
+        discardSavedPlotsLocked();
         m_frequencyCap = value;
     }
     emit frequencyCapChanged();
@@ -4840,6 +4844,12 @@ void SpectrogramItem::applyPrecomputedChunk(const PrecomputedChunk &chunk) {
     // below, which would otherwise recreate the ring from stale data.
     // Whether the reset is a centered refill's that kept the ring.
     bool resetOfCenteredRefill = false;
+    // The only other gate with a populated ring is a plot switch. Its
+    // worker has restarted, but the lane already holds that representation.
+    const bool resumesPlot = m_awaitingWorkerReset && !m_awaitingCenteredRefillReset
+        && m_ringCapacity > 0 && bufferReset && trackToken != 0 && trackToken == m_precomputedTrackToken
+        && m_precomputedFrequencyCap == m_frequencyCap
+        && ringMatchesFormatLocked(bins, columns > 0 ? channelCount : 1, hopSize, sampleRate, fftSize);
     if (m_awaitingWorkerReset) {
         if (bufferReset && columns <= 0 && bins <= 0) {
             // The session ends again, as when it cannot read its file or
@@ -5146,7 +5156,7 @@ void SpectrogramItem::applyPrecomputedChunk(const PrecomputedChunk &chunk) {
         // matching data, which shows up as a blank flash on backward seeks.
         // A reset that replaces one still waiting clears the history if
         // either does: the ring's columns are of the settings before both.
-        m_precomputedPendingResetClearHistory = clearHistoryOnReset
+        m_precomputedPendingResetClearHistory = (clearHistoryOnReset && !resumesPlot)
             || (m_precomputedResetPending && m_precomputedPendingResetClearHistory);
         m_precomputedResetPending = true;
         m_precomputedPendingResetStartIndex = startIndex;
@@ -5160,8 +5170,10 @@ void SpectrogramItem::applyPrecomputedChunk(const PrecomputedChunk &chunk) {
         m_precomputedPendingResetByColumn =
             m_displayMode == 1 || resetOfCenteredRefill || placedByColumn;
     } else if (bufferReset) {
+        const int room = resumesPlot
+            ? ringCapacityForLocked(sessionWidth, sampleRate, hopSize, bins, channelCount) : 0;
         applyPrecomputedResetLocked(startIndex, bins, trackToken, generation,
-            clearHistoryOnReset, hopSize, m_displayMode == 1 || placedByColumn, 0);
+            clearHistoryOnReset && !resumesPlot, hopSize, m_displayMode == 1 || placedByColumn, room);
         m_precomputedResetPending = false;
         m_precomputedPendingResetStartIndex = 0;
         m_precomputedPendingResetBins = 0;
@@ -5197,8 +5209,8 @@ void SpectrogramItem::applyPrecomputedChunk(const PrecomputedChunk &chunk) {
                 : generation,
             m_precomputedPendingResetClearHistory, hopSize,
             m_precomputedPendingResetByColumn,
-            resetKeepsColumnsLocked(m_precomputedPendingResetClearHistory, bins, channelCount,
-                hopSize, sampleRate, fftSize)
+            !m_precomputedPendingResetClearHistory
+                    && ringMatchesFormatLocked(bins, channelCount, hopSize, sampleRate, fftSize)
                 ? ringCapacityForLocked(sessionWidth, sampleRate, hopSize, bins, channelCount)
                 : 0);
         m_precomputedResetPending = false;
@@ -5320,6 +5332,9 @@ void SpectrogramItem::applyPrecomputedChunk(const PrecomputedChunk &chunk) {
 
     // Only update rate/hop from chunks that carry actual column data.
     if (columns > 0) {
+        if (appliedReset || appliedImplicitReset) {
+            m_precomputedFrequencyCap = m_frequencyCap;
+        }
         if (sampleRate > 0) {
             m_precomputedSampleRateHz = sampleRate;
             m_precomputedSampleRateKnown = true;
@@ -5809,26 +5824,93 @@ QColor SpectrogramItem::prismColor(double hz, double range) const {
     return QColor(component(rgb), component(rgb >> 8), component(rgb >> 16));
 }
 
-void SpectrogramItem::setSpectralPlot(quint32 tag) {
-    {
-        QMutexLocker lock(&m_stateMutex);
-        if (m_spectralPlot == tag) {
-            return;
+void SpectrogramItem::discardSavedPlotsLocked() {
+    for (auto &plot : m_savedPlots) {
+        if (plot) {
+            spectrogramRasterPool().start([old = std::move(plot)]() {});
         }
-        m_spectralPlot = tag;
-        invalidateMapping();
-        m_freqGridDirty = true;
-        m_crosshairDirty = true;
     }
-    // A different representation invalidates the entire ring and any
-    // pending raster, but leaves zoom and the detached view anchor alone.
-    clearPrecomputed();
+}
+
+void SpectrogramItem::setSpectralPlot(quint32 tag, bool perChannel) {
+    QMutexLocker lock(&m_stateMutex);
+    if (m_spectralPlot == tag) {
+        return;
+    }
+    const bool wasReady = m_precomputedReady;
+    const int oldRate = m_sampleRateHz;
+    const auto token = m_precomputedTrackToken;
+    const auto generation = m_precomputedCommittedGeneration;
+    const bool currentTrack = token != 0 && (!m_clockState.trackToken || token == m_clockState.trackToken);
+    const auto slot = [](quint32 plot) -> size_t {
+        return plot == 0 ? 0 : (plot & 255U) == 2 ? 1 : 2;
+    };
+    auto &active = static_cast<SpectrogramColumns &>(*this);
+    // A restart counts columns from the playing file, not a continuous
+    // gapless timeline. Never give a previous play's history to a new one.
+    if (currentTrack && wasReady && m_ringCapacity > 0 && m_ringChannelCount == 1
+        && !m_gaplessContinuationPending && m_gaplessPositionOffset == 0
+        && m_precomputedFrequencyCap == m_frequencyCap
+        && (!m_precomputedFftSize || m_precomputedFftSize == m_analysisFftSize)) {
+        auto &saved = m_savedPlots[slot(m_spectralPlot)];
+        saved = std::make_unique<SpectrogramColumns>(std::move(active));
+    }
+    clearPrecomputedLocked();
+    m_spectralPlot = tag;
+    m_precomputedTrackToken = token;
+    m_precomputedCommittedGeneration = generation;
+    auto saved = std::move(m_savedPlots[slot(tag)]);
+    // The downmix cannot stand in for the first of several channels.
+    if (saved && currentTrack && (tag != 0 || !perChannel)
+        && saved->m_spectralPlot == tag && saved->m_precomputedTrackToken == token
+        && saved->m_precomputedHopSize == columnHopForZoomLocked(backendZoomForRequestLocked())) {
+        active = std::move(*saved);
+        m_precomputedReady = true;
+        m_sampleRateHz = m_precomputedSampleRateHz;
+        m_renderZoomLevel = renderZoomForZoomLocked(backendZoomForRequestLocked());
+        // The worker starts a fresh generation for this plot. Its reset
+        // decides whether the restored columns can stay through the refill.
+        m_awaitingWorkerReset = true;
+        m_awaitingCenteredRefillReset = false;
+    } else if (saved) {
+        spectrogramRasterPool().start([old = std::move(saved)]() {});
+    }
+    invalidateMapping();
+    m_freqGridDirty = true;
+    m_crosshairDirty = true;
+    const bool readyChanged = wasReady != m_precomputedReady;
+    const bool rateChanged = oldRate != m_sampleRateHz;
+    lock.unlock();
+    setColumnsShown(false);
+    if (readyChanged) {
+        emit precomputedReadyChanged();
+    }
+    if (rateChanged) {
+        emit sampleRateHzChanged();
+    }
+    update();
 }
 
 void SpectrogramItem::clearPrecomputed() {
+    QMutexLocker lock(&m_stateMutex);
+    const bool wasReady = m_precomputedReady;
+    const int oldRate = m_sampleRateHz;
+    discardSavedPlotsLocked();
+    clearPrecomputedLocked();
+    const bool rateChanged = oldRate != m_sampleRateHz;
+    lock.unlock();
+    if (wasReady) {
+        emit precomputedReadyChanged();
+    }
+    if (rateChanged) {
+        emit sampleRateHzChanged();
+    }
+    update();
+}
+
+void SpectrogramItem::clearPrecomputedLocked() {
     FERROUS_SPECTROGRAM_LOGF(stderr, "[Qt-clearPrecomputed] ringCap=%d ready=%d\n",
         m_ringCapacity, m_precomputedReady ? 1 : 0);
-    QMutexLocker lock(&m_stateMutex);
     dropCenteredSuccessorLocked();
     m_ring.clear();
     ++m_ringGeneration;
@@ -5888,18 +5970,9 @@ void SpectrogramItem::clearPrecomputed() {
         m_freqGridDirty = true;
         m_crosshairDirty = true;
     }
-    const bool wasReady = m_precomputedReady;
     m_precomputedReady = false;
     publishViewFilledLocked(false);
     invalidateCanvas();
-    lock.unlock();
-    if (wasReady) {
-        emit precomputedReadyChanged();
-    }
-    if (rateChanged) {
-        emit sampleRateHzChanged();
-    }
-    update();
 }
 
 bool SpectrogramItem::resetRestartsForZoomLocked(quint64 trackToken, int hopSize) const {
@@ -10705,6 +10778,7 @@ bool SpectrogramItem::storageReleased() const {
 }
 
 void SpectrogramItem::releaseStorageLocked() {
+    discardSavedPlotsLocked();
     m_storageReleased = true;
     dropCenteredSuccessorLocked();
     // Freeing a ring of a few thousand blocks, and a canvas, takes a few

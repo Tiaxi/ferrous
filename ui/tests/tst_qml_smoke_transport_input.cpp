@@ -6406,13 +6406,11 @@ void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
             bridge->setProperty("spectrogramViewMode", 1);
         viewer->setProperty("visualizationMode", mode);
         QCOMPARE(viewer->property("shownMode").toInt(), mode);
-        // Returning to Per Channel creates new lanes on the shared view.
+        // Returning to Per Channel keeps the first lane's analysis
+        // through the layout change, before any new columns arrive.
         auto *current = qobject_cast<SpectrogramItem *>(surface->property("viewPlot").value<QObject *>());
-        QVERIFY(current && current->detached());
-        if (plot != current) {
-            plot = current;
-            feedColumnStripes(*plot);
-        }
+        QVERIFY(current && current->detached() && current->precomputedReady());
+        plot = current;
         QTRY_VERIFY(std::abs(plot->visibleStartSeconds() - 26.0) < 0.05);
         QTRY_VERIFY(std::abs(plot->visibleEndSeconds() - 34.0) < 0.05);
     }

@@ -30,6 +30,7 @@ private slots:
     void spectrogramTimeScaleStaysThroughZoomPreviews();
     void spectrogramVisibleRangeIsTheViewAFrameShows();
     void spectralPairPreservesColorsAndOrientation();
+    void spectralPlotsRetainTheirOwnColumns();
     void spectrogramDynamicRangePreservesSilence();
     void spectrogramProjectionSharesImmutableSettingsAndReleasesUnusedPlans();
     void spectrogramProjectionWritesPreserveSharedCanvasImages();
@@ -1525,6 +1526,61 @@ void SpectrogramCanvasSmokeTest::spectralPairPreservesColorsAndOrientation() {
             item.feedPrecomputedChunk(data, bins, 0, 1, 1, 100, 48'000, 1024, false, false, 1);
             QCOMPARE(item.m_canvas.pixel(1, 90), qRgb(0, 255, 0));
         }
+    }
+}
+
+void SpectrogramCanvasSmokeTest::spectralPlotsRetainTheirOwnColumns() {
+    constexpr quint32 pan = 2 | (1 << 16);
+    constexpr quint32 phase = 3 | (1 << 16);
+    constexpr int bins = SpectrogramItem::PairBytes;
+    for (int display : {0, 1}) {
+        SpectrogramItem item;
+        item.setWidth(320);
+        item.setHeight(180);
+        item.setDisplayMode(display);
+        setTestPosition(item, 1.0, 42);
+        const auto feed = [&](int start, int count, char value, bool reset, quint64 generation) {
+            item.feedPrecomputedChunk(QByteArray(count * bins, value), bins, 0, count, start,
+                1000, 48'000, 1024, false, reset, 42, reset, generation, 320, 8192);
+        };
+        const auto check = [&](int column, int value) {
+            QVERIFY(item.precomputedReady());
+            const auto *data = item.ringColumnLocked(column, display == 0);
+            QVERIFY(data);
+            QCOMPARE(data[0], value);
+        };
+        item.setSpectralPlot(pan);
+        feed(0, 100, 11, true, 1);
+        item.setSpectralPlot(phase);
+        QVERIFY(!item.precomputedReady());
+        feed(0, 100, 22, true, 2);
+        item.setSpectralPlot(0);
+        QVERIFY(!item.precomputedReady());
+        item.setSpectralPlot(pan);
+        check(10, 11);
+        // An older generation, then the new worker's metadata and first
+        // columns at the playhead. The rest of the view must stay intact.
+        feed(0, 100, 33, true, 1);
+        check(10, 11);
+        feed(display ? 0 : 46, 0, 0, true, 3);
+        feed(46, 2, 44, false, 3);
+        check(10, 11);
+        check(47, 44);
+        item.setSpectralPlot(phase);
+        check(10, 22);
+        item.setSpectralPlot(pan);
+        check(10, 11);
+        item.setSpectralPlot(phase | (2 << 16));
+        QVERIFY(!item.precomputedReady());
+        // The pair stride is the same on either side of a band change.
+        item.setFrequencyCap(true);
+        item.setSpectralPlot(pan);
+        QVERIFY(!item.precomputedReady());
+        feed(0, 100, 55, true, 4);
+        item.setSpectralPlot(phase);
+        setTestPosition(item, 0.0, 43);
+        item.setSpectralPlot(pan);
+        QVERIFY(!item.precomputedReady());
     }
 }
 
