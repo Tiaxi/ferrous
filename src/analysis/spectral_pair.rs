@@ -61,8 +61,9 @@ impl SpectralView {
     }
 }
 
-// A raised cosine on a logarithmic frequency scale. The high end also
-// picks up blue. These weights apply to amplitudes *before* dB conversion.
+// Raised cosines on a logarithmic frequency scale. Give mids and highs
+// equal gain and leave headroom for the stronger bass bins. The blue
+// that returns at the top of the spectrum is independent of the bass.
 pub(crate) fn prism(hz: f32) -> [f32; 3] {
     let ramp = |a: f32, b: f32| ((hz / a).ln() / (b / a).ln()).clamp(0.0, 1.0);
     let ease = |t: f32| (1.0 - (std::f32::consts::PI * t).cos()) * 0.5;
@@ -72,13 +73,14 @@ pub(crate) fn prism(hz: f32) -> [f32; 3] {
     let top = ramp(3200., 24000.);
     [
         ease(high - top),
-        0.707 * ease(mid - high),
-        ease(low - mid + 0.3 * top),
+        ease(mid - high),
+        0.6 * ease(low - mid) + ease(0.3 * top),
     ]
 }
 
-// In each row R,G,B are summed powers. Keep the loudest contributing
-// bin separately for the readout: the mixed colour has no unique frequency.
+// Sum magnitudes for colour so a single strong bass bin doesn't drown
+// out many quieter bins in the same row. Keep the unweighted peak power
+// and its bin for the readout and for choosing the window to show.
 pub(super) struct PairProjection {
     pub pair: SpectralPair,
     weights: Vec<[f32; 3]>,
@@ -92,7 +94,7 @@ impl PairProjection {
         Self {
             pair,
             weights: (0..shown_bins(size, rate, capped))
-                .map(|bin| prism(small_usize_to_f32(bin) * hz).map(|w| w * w))
+                .map(|bin| prism(small_usize_to_f32(bin) * hz))
                 .collect(),
             // -100 dBFS, relative to a full-scale windowed sinusoid.
             floor: (small_usize_to_f32(size) * 0.35875 * 0.5 * 1e-5).powi(2),
@@ -137,9 +139,11 @@ impl PairProjection {
             let lower = y as usize;
             let fraction = y - small_usize_to_f32(lower);
             let bin = small_usize_to_f32(bin);
-            Self::add(&mut self.row, lower, power * (1. - fraction), bin, color);
+            let magnitude = power.sqrt();
+            let rgb = color.map(|weight| weight * magnitude);
+            Self::add(&mut self.row, lower, power, bin, rgb, 1. - fraction);
             if lower < ROWS - 1 {
-                Self::add(&mut self.row, lower + 1, power * fraction, bin, color);
+                Self::add(&mut self.row, lower + 1, power, bin, rgb, fraction);
             }
         }
         // Opposite polarity is a single position, shared by both ends of
@@ -157,11 +161,12 @@ impl PairProjection {
         }
     }
 
-    fn add(rows: &mut [f32], index: usize, power: f32, bin: f32, color: [f32; 3]) {
+    fn add(rows: &mut [f32], index: usize, power: f32, bin: f32, rgb: [f32; 3], share: f32) {
         let row = &mut rows[index * 5..][..5];
         for i in 0..3 {
-            row[i] += power * color[i];
+            row[i] += share * rgb[i];
         }
+        let power = share * power;
         if power > row[3] {
             row[3] = power;
             row[4] = bin;
@@ -315,6 +320,8 @@ mod tests {
 
     #[test]
     fn prism_distinguishes_bass_mids_and_treble_and_mixes_coincident_tones() {
+        use crate::analysis::quantize::reference_level;
+
         for (bin, channel) in [(4, 2), (47, 1), (137, 0)] {
             let column = tone(false, 1., 1., 0., bin);
             let rgb = &column[180 * 6..][..3];
@@ -334,11 +341,19 @@ mod tests {
             false,
         );
         let mut spectrum = vec![Complex32::default(); 1025];
+        // Several weaker treble bins add up in colour while the single
+        // louder bass bin still supplies the frequency and dB readout.
         spectrum[4].re = 10.;
         spectrum[137].re = 5.;
+        spectrum[138].re = 5.;
         plot.project(&spectrum, &spectrum);
-        let pixel = &plot.row[180 * 5..];
-        assert!(pixel[0] > 0. && pixel[2] > 0.);
-        assert!((pixel[4] - 4.).abs() < f32::EPSILON);
+        let mut column = Vec::new();
+        append_pair(&mut column, &plot.row, 2048);
+        let pixel = &column[180 * 6..];
+        let red = 5. * (plot.weights[137][0] + plot.weights[138][0]);
+        assert_eq!(pixel[0], reference_level(red * red, 2048));
+        assert!(pixel[2] > 0);
+        assert_eq!(pixel[3], reference_level(10. * 10., 2048));
+        assert_eq!(u16::from_le_bytes([pixel[4], pixel[5]]), 4);
     }
 }

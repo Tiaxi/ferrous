@@ -84,9 +84,11 @@ magnitude. Phase is the angle of the second bin times the conjugate of the
 first. Both channels must reach −100 dBFS in that bin. An unavailable
 channel silences the pair instead of duplicating a mono signal.
 
-The worker splits the stronger channel’s power between the two nearest
-positions on a 361-row axis. It sums the frequency-weighted powers in
-three overlapping bands within each FFT window. For each row, the window
+The worker splits each bin between the two nearest positions on a 361-row
+axis. Within a window, it adds the stronger channel’s frequency-weighted
+magnitudes in three overlapping bands. This lets several quieter bins
+contribute color alongside a strong bass tone. The peak comparison uses
+the bin’s power before frequency weighting. For each row, the window
 with the strongest individual contribution supplies all three color levels
 and the crosshair’s peak and FFT bin. This keeps simultaneous tones mixed
 without turning successive tones white when zoomed out. Qt uses the same
