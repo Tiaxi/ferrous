@@ -836,6 +836,9 @@ double WaveformEditorItem::maximumZoomLevel() const { QMutexLocker lock(&m_state
 void WaveformEditorItem::setHoverPosition(double x, double y, bool active) {
     {
         QMutexLocker lock(&m_stateMutex);
+        // Qt Quick can repeat a hover after a frame. Asking for another
+        // frame in return kept even a paused view drawing (#1143).
+        if (m_hoverActive == active && m_hoverPosition.x() == x && m_hoverPosition.y() == y) return;
         m_hoverActive = active;
         m_hoverPosition = QPointF(x, y);
     }
@@ -4579,7 +4582,10 @@ void WaveformEditorItem::drawFpsOverlay(
     painter.drawText(QPointF(counter.x(), counter.y() + metrics.ascent()), text);
 }
 
-void WaveformEditorItem::hoverMoveEvent(QHoverEvent *event) { { QMutexLocker lock(&m_stateMutex); m_hoverActive = true; m_hoverPosition = event->position(); } publishPointerOn(); if (m_crosshairEnabled) update(); }
+void WaveformEditorItem::hoverMoveEvent(QHoverEvent *event) {
+    setHoverPosition(event->position().x(), event->position().y(), true);
+}
+
 void WaveformEditorItem::hoverEnterEvent(QHoverEvent *event) { hoverMoveEvent(event); }
 void WaveformEditorItem::hoverLeaveEvent(QHoverEvent *) { { QMutexLocker lock(&m_stateMutex); m_hoverActive = false; } publishPointerOn(); update(); }
 

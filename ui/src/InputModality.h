@@ -98,11 +98,10 @@ private:
 // Where a HoverHandler's pointer is, told only when it changes; QML has it
 // as FerrousUi's HoverPosition, with the handler as `handler`.
 //
-// Qt Quick hovers what is under a resting pointer again at every frame in
-// which an item changed, which is every frame while playback moves the
-// views, and a HoverHandler tells its `point` as changed at each of those
-// hovers. Bound to the point, QML ran at every frame and left garbage that
-// made the JavaScript engine collect it in the middle of a frame (#907).
+// Qt Quick can repeat a hover under a resting pointer as often as every
+// frame while playback moves the views. A HoverHandler reports its `point`
+// as changed each time. Bound to the point, QML ran at every frame and
+// made the JavaScript engine collect garbage mid-frame (#907).
 // This follows the handler in C++ and tells `hovered`, `position` (in the
 // handler's parent) and `scenePosition` only when they change. They change
 // together: when any of them is told, all three are already new.

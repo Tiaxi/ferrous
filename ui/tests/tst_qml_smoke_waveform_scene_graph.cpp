@@ -5019,15 +5019,25 @@ void WaveformSceneGraphSmokeTest::waveformEditorFollowingViewShowsJumpsAndPauses
 
 void WaveformSceneGraphSmokeTest::waveformEditorInteractionDrawsAtOnceWhileFollowing() {
     // 10000 s over 400 pixels, zoomed in twice and following the playhead:
-    // the next pixel is 25 s away, so any frame in the meantime is one an
-    // interaction asked for. Each draws at once.
+    // the next pixel is 25 s away. Each interaction draws at once.
+    // Qt may hover the offscreen platform's initial pointer well after
+    // exposure. Only the interactions below should reach the waveform.
+    movePointerOffTheWindows();
     QQuickWindow window;
     window.resize(400, 100);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
-    int frames = 0;
-    const FrameSampler counting(&window, [&frames]() { ++frames; });
-    auto *item = new WaveformEditorItem(window.contentItem());
+    // Count paints of the waveform itself. The window can draw a frame
+    // without repainting the item, for example to learn its refresh grid.
+    struct Waveform final : WaveformEditorItem {
+        using WaveformEditorItem::WaveformEditorItem;
+        std::atomic_int paints{0};
+        QSGNode *updatePaintNode(QSGNode *node, UpdatePaintNodeData *data) override {
+            ++paints;
+            return WaveformEditorItem::updatePaintNode(node, data);
+        }
+    };
+    auto *item = new Waveform(window.contentItem());
     item->setWidth(400);
     item->setHeight(100);
     item->setDurationSeconds(20'000.0);
@@ -5038,31 +5048,43 @@ void WaveformSceneGraphSmokeTest::waveformEditorInteractionDrawsAtOnceWhileFollo
     setTestPosition(*item, 10'000.0);
     item->setPlaying(true);
     setTestPosition(*item, 10'000.0);
-    // Every frame the window could draw would be 9 in 150 ms.
-    const auto settlesWithoutFrames = [&]() {
-        QTest::qWait(100);
-        frames = 0;
-        QTest::qWait(150);
-        return frames == 0;
+    const auto staysIdle = [&]() {
+        const auto waitingForPlayhead = [item]() {
+            return item->m_frameScheduler && item->m_frameScheduler->dueNs(item) > monotonicNowNs();
+        };
+        if (item->playing() && !QTest::qWaitFor(waitingForPlayhead)) return false;
+        // Give the window a frame to draw any pending item update.
+        const int before = item->paints.load();
+        QSignalSpy frames(&window, &QQuickWindow::frameSwapped);
+        window.update();
+        return frames.wait() && item->paints == before;
     };
     const auto drawsAtOnce = [&](const std::function<void()> &interact) {
-        QTest::qWait(50);
-        frames = 0;
+        const int before = item->paints.load();
         interact();
-        return QTest::qWaitFor([&frames]() { return frames > 0; }, 500);
+        return QTest::qWaitFor([&]() { return item->paints > before; }, 500);
     };
-    QVERIFY(settlesWithoutFrames());
-    QVERIFY(item->m_frameScheduler != nullptr);
+    QVERIFY(staysIdle());
     QCOMPARE(item->m_frameScheduler->parent(), &window);
-    QVERIFY(item->m_frameScheduler->dueNs(item) >= 0);
     QVERIFY(drawsAtOnce([item]() { item->setHoverPosition(120.0, 40.0, true); }));
+
+    // Repeat the hover as Qt Quick can while the pointer rests (#1143).
+    const QPointF point(120, 40);
+    QHoverEvent hover(QEvent::HoverMove, point, point, point);
+    item->hoverMoveEvent(&hover);
+    QVERIFY(staysIdle());
+    // Paused too, when there is no playback frame to wake the view.
+    QVERIFY(drawsAtOnce([item]() { item->setPlaying(false); }));
+    item->hoverMoveEvent(&hover);
+    QVERIFY(staysIdle());
+    QVERIFY(drawsAtOnce([item]() { item->setPlaying(true); }));
     QVERIFY(drawsAtOnce([item]() { item->setHoverPosition(121.0, 41.0, true); }));
     QVERIFY(drawsAtOnce([item]() { item->setHoverPosition(121.0, 41.0, false); }));
     QVERIFY(drawsAtOnce([item]() { item->setZoomLevel(4.0); }));
-    QVERIFY(settlesWithoutFrames());
+    QVERIFY(staysIdle());
     QVERIFY(drawsAtOnce([item]() { setTestPositionAgo(*item, 5'000.0, 0.0); }));
     QVERIFY(drawsAtOnce([item]() { item->setWidth(380); }));
-    QVERIFY(settlesWithoutFrames());
+    QVERIFY(staysIdle());
 
     // In another window, such as the fullscreen viewer, it waits on that
     // window's schedule.
