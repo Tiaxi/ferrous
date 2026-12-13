@@ -19,12 +19,12 @@ MouseArea {
     property real remainder: 0
 
     onWheel: function(wheel) {
-        // Wayland supplies pixels even for a mouse wheel. Its angle already
-        // includes Plasma's speed factor. Finger gestures have scroll phases.
-        const gesture = wheel.phase !== Qt.NoScrollPhase || wheel.device.type === PointerDevice.TouchPad
+        // Qt Wayland can label every pointer on the seat as a touchpad.
+        // Finger scrolling has phases. A mouse wheel has none, and its
+        // angle includes Plasma's speed factor even when it also sends pixels.
         const list = root.view
         let delta = wheel.pixelDelta.y
-        if (!gesture && wheel.angleDelta.y !== 0) {
+        if (wheel.phase === Qt.NoScrollPhase && wheel.angleDelta.y !== 0) {
             const distance = WheelUtils.verticalNotches(wheel, root.pixelsPerNotch) * root.pixelsPerNotch
             // Like a Qt scrollbar, never skip a page at high wheel speeds.
             delta = Math.max(-list.height, Math.min(list.height, distance))

@@ -768,9 +768,10 @@ QQuickWindow *viewerWindowNamed(QQmlApplicationEngine &engine, const QString &na
 }
 
 bool sendWheel(QQuickWindow *window, QPointF scenePosition, QPoint pixelDelta, QPoint angleDelta,
-               Qt::ScrollPhase phase) {
+               Qt::ScrollPhase phase, const QPointingDevice *device) {
     QWheelEvent event(scenePosition, window->mapToGlobal(scenePosition),
-                      pixelDelta, angleDelta, Qt::NoButton, Qt::NoModifier, phase, false);
+                      pixelDelta, angleDelta, Qt::NoButton, Qt::NoModifier, phase, false,
+                      Qt::MouseEventNotSynthesized, device);
     QSpontaneKeyEvent::setSpontaneous(&event);
     QCoreApplication::sendEvent(window, &event);
     return event.isAccepted();

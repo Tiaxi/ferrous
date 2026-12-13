@@ -1923,15 +1923,22 @@ void LibraryQueueSmokeTest::checkWheelScrollsListsByTheWheelDelta(QQuickWindow *
     QTRY_VERIFY(view->property("contentHeight").toReal() > view->height() * 3);
     const QPointF center = view->mapToScene(QPointF(view->width() / 2, view->height() / 2));
     const auto contentY = [view]() { return view->property("contentY").toReal(); };
-    // Qt Wayland reports both deltas for a mouse. The angle carries the
-    // wheel movement, including the speed applied by the compositor.
+    // Qt Wayland can report the same seat pointer for a mouse wheel and
+    // a finger gesture, even when the pointer is labelled as a touchpad.
+    const QPointingDevice seatPointer(QStringLiteral("seat pointer"), 42, QInputDevice::DeviceType::TouchPad,
+                                      QPointingDevice::PointerType::Finger, QInputDevice::Capability::Position, 10, 0);
     const int step = 2 * QFontMetrics(window->property("font").value<QFont>()).height();
     auto *hints = QGuiApplication::styleHints();
     const int lines = hints->wheelScrollLines();
     const auto restoreLines = qScopeGuard([=] { hints->setWheelScrollLines(lines); });
     qreal before = contentY();
-    QVERIFY(sendWheel(window, center, QPoint(0, -15), QPoint(0, -120)));
+    QVERIFY(sendWheel(window, center, QPoint(0, -15), QPoint(0, -120), Qt::NoScrollPhase, &seatPointer));
     QCOMPARE(contentY() - before, step * lines);
+
+    // The same deltas in a finger gesture carry a pixel distance.
+    before = contentY();
+    QVERIFY(sendWheel(window, center, QPoint(0, -15), QPoint(0, -120), Qt::ScrollUpdate, &seatPointer));
+    QCOMPARE(contentY() - before, 15.0);
 
     // A speed change and a change to Qt's line count each apply once.
     hints->setWheelScrollLines(2);
