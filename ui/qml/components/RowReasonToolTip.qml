@@ -65,7 +65,7 @@ PlainToolTip {
         font: root.font
     }
 
-    contentItem: Label {
+    plainContent: Label {
         id: reasonLabel
         objectName: "rowReasonLabel"
         textFormat: Text.PlainText

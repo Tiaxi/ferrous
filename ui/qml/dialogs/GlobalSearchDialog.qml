@@ -791,7 +791,7 @@ Components.SearchPalette {
             const room = beside >= readable ? beside : root.availableWidth - 2 * root.sideInset - sides
             return Math.floor(Math.min(root.uiPalette.scaledSize(320), room))
         }
-        contentItem: Item {
+        plainContent: Item {
             implicitWidth: toolTipLabel.width
             implicitHeight: toolTipLabel.implicitHeight
             Label {
