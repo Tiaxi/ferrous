@@ -6379,8 +6379,20 @@ void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
     QVERIFY(plot);
     feedColumnStripes(*plot);
     QTRY_VERIFY(plot->width() > 100 && std::isfinite(plot->visibleStartSeconds()));
+    // No wheel input yet. The initial scale transfers in both displays,
+    // without turning the return trip into a manual spectrogram zoom.
+    for (int display : {0, 1}) {
+        bridge->setProperty("spectrogramDisplayMode", display);
+        const double span = plot->spanAtZoom(plot->defaultZoomLevel());
+        QVERIFY(span > 0 && span < wave->durationSeconds());
+        viewer->setProperty("visualizationMode", 1);
+        QTRY_VERIFY(wave->isVisible());
+        QCOMPARE(wave->durationSeconds() / wave->zoomLevel(), span);
+        viewer->setProperty("visualizationMode", 0);
+        QVERIFY(!surface->property("zoomChosen").toBool());
+        wave->resetZoom();
+    }
     viewer->setProperty("visualizationMode", 1);
-    QTRY_VERIFY(wave->isVisible());
     wave->setZoomLevel(229.0 / 8.0);
     wave->centerViewOn(30.0);
     QVERIFY(wave->detached());
@@ -6471,6 +6483,12 @@ void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
     viewer->setProperty("visualizationMode", 0);
     viewer->setProperty("visualizationMode", 1);
     QCOMPARE(wave->zoomLevel(), 1.0);
+    // A deliberate whole-track view belongs to this play, including
+    // when the next play is of the same file.
+    bridge->setProperty("currentPlaySerial", bridge->property("currentPlaySerial").toDouble() + 1);
+    viewer->setProperty("visualizationMode", 0);
+    viewer->setProperty("visualizationMode", 1);
+    QVERIFY(wave->zoomLevel() > 1.0);
 }
 
 // A focused library takes the letters typed for its type-ahead, F too,

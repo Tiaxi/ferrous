@@ -317,18 +317,19 @@ waveform so switching back is immediate. While covered, it ignores input
 and stays out of the accessibility tree. Switching to the waveform keeps
 the spectrogram visible until the waveform has a picture to show.
 
-After a zoom, switching plots transfers the requested span in seconds.
-The waveform divides the track duration by its zoom factor. The spectrogram
-uses the width and the sample spacing of its columns at the requested zoom,
+Switching plots transfers the requested span in seconds, including the
+initial span of the spectral plot. The waveform divides the track duration
+by its zoom factor. The spectrogram uses the width and the sample spacing
+of its columns at the requested zoom,
 including while it waits for new columns. At either spectrogram zoom limit,
 the waveform keeps its own scale for the return trip. Reset Zoom restores
-the paired defaults. An automatic change to one plot’s default leaves
-the other plot’s zoom alone.
+the paired defaults. An explicit reset or a wheel zoom out to the whole
+waveform keeps that choice on a round trip during the same play.
 
-While the window is on screen, a hidden waveform can fetch whole-track
-detail for its first appearance. It does this when the overview alone
-cannot draw the channels or mix accurately. The editor keeps the result
-and releases its reader.
+While the window is on screen, a hidden waveform can fetch detail at
+the initial scale for its first appearance. It does this when the overview
+alone cannot draw the channels or mix accurately. The editor keeps the
+result and releases its reader.
 
 [WindowPresence](../ui/src/WindowPresence.cpp) checks visibility, minimization
 and exposure. A previously exposed window gets two seconds of grace if it

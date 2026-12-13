@@ -755,9 +755,8 @@ private:
     // picture: so that the mode switch to it has its picture at the click
     // (otherwise the first switch of a track to the per-channel view held
     // the spectrogram some 200 ms for that decode, later ones a frame). It
-    // does so once the track's overview has begun to come, and only for a
-    // view of the whole track, which playback does not move: it never
-    // follows playback while hidden, and draws nothing until shown.
+    // does so once the track's overview has begun to come. It never follows
+    // playback while hidden, and draws nothing until shown.
     void updateStandbyFetch();
     bool standbyFetchWantedLocked() const;
     // The window's scheduler, or the item's own outside a window.

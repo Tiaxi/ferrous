@@ -2423,7 +2423,9 @@ ApplicationWindow {
         // A deliberate reset returns the paired plots to their defaults.
         // Simply entering a different viewer or starting another track
         // does not reset a zoom chosen in the other plot.
+        property real wholeTrackPlay: -1
         function resetZoom() {
+            visualizationSurface.wholeTrackPlay = root.uiBridge.currentPlaySerial
             if (visualizationSurface.spectrogramShown)
                 spectrogramSurface.resetZoom()
             else
@@ -2480,14 +2482,42 @@ ApplicationWindow {
         Connections {
             target: waveformSurface.waveformItem
             function onWheelZoomed() {
-                if (waveformSurface.waveformItem.zoomLevel === 1)
+                if (waveformSurface.waveformItem.zoomLevel === 1) {
+                    visualizationSurface.wholeTrackPlay = root.uiBridge.currentPlaySerial
                     spectrogramSurface.chooseZoom(0)
+                }
             }
         }
 
+        // Prepare the hidden waveform at the initial spectrum's scale, so
+        // its first detail window has the resolution the switch will need.
+        // Leave an independent waveform zoom alone across automatic resets.
+        property real lastDefaultWaveformZoom: 1
+        readonly property real defaultWaveformZoom: {
+            const spectrum = spectrogramSurface.viewPlot
+            if (!spectrum || !spectrum.precomputedReady || !plotLayer.trackLoaded
+                    || spectrum.width <= 0 || spectrum.sampleRateHz <= 0)
+                return 0
+            const span = spectrum.spanAtZoom(spectrum.defaultZoomLevel)
+            return span > 0 ? waveformSurface.waveformItem.durationSeconds / span : 0
+        }
+        function useDefaultScale() {
+            const wave = waveformSurface.waveformItem
+            if (visualizationSurface.defaultWaveformZoom > 0
+                    && visualizationSurface.wholeTrackPlay !== root.uiBridge.currentPlaySerial
+                    && (wave.zoomLevel === 1 || wave.zoomLevel === visualizationSurface.lastDefaultWaveformZoom)) {
+                wave.zoomLevel = visualizationSurface.defaultWaveformZoom
+                visualizationSurface.lastDefaultWaveformZoom = wave.zoomLevel
+            }
+        }
+        onDefaultWaveformZoomChanged: {
+            if (visualizationSurface.spectrogramShown && !spectrogramSurface.zoomChosen)
+                visualizationSurface.useDefaultScale()
+        }
+
         // Switch in seconds. A waveform's 1× is the track, a spectrogram's
-        // is a fixed time per pixel. Each keeps its usual initial view until
-        // the user zooms or moves it. Rolling always ends at the playhead.
+        // is a fixed time per pixel. Even the initial spectrum has a span
+        // to transfer. Rolling always ends at the playhead.
         onSpectrogramShownChanged: {
             const spectrum = spectrogramSurface.viewPlot
             const wave = waveformSurface.waveformItem
@@ -2506,12 +2536,13 @@ ApplicationWindow {
                         Math.min(spectrum.maximumZoomLevel, requested))
                     // A round trip through the waveform need not restart
                     // analysis just to round the zoom to a whole sample hop.
-                    if (wave.zoomLevel > 1 && (!spectrogramSurface.zoomChosen
-                            || spectrum.spanAtZoom(projected) !== span)) {
+                    if (wave.zoomLevel > 1 && spectrum.spanAtZoom(projected) !== span) {
                         spectrogramSurface.chooseZoom(projected)
                     }
                     spectrum.centerViewOn(center)
-                } else if (spectrogramSurface.zoomChosen || isFinite(center)) {
+                } else if (!spectrogramSurface.zoomChosen && !isFinite(center)) {
+                    visualizationSurface.useDefaultScale()
+                } else {
                     // A round trip through either limit preserves the wider
                     // or finer waveform view that the spectrogram cannot show.
                     const minimum = spectrum.minimumZoomLevel()
