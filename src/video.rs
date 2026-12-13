@@ -167,6 +167,16 @@ mod backend {
         })
     }
 
+    pub(crate) fn can_decode(caps: &gst::CapsRef) -> bool {
+        caps.structure(0).is_some_and(|s| s.name() == "audio/x-raw")
+            || gst::ElementFactory::factories_with_type(
+                gst::ElementFactoryType::DECODER | gst::ElementFactoryType::MEDIA_AUDIO,
+                gst::Rank::MARGINAL,
+            )
+            .iter()
+            .any(|factory| factory.can_sink_any_caps(caps))
+    }
+
     fn describe(pad: &gst::Pad) -> Option<Stream> {
         let caps = pad.current_caps()?;
         let format = caps.structure(0)?;
@@ -208,13 +218,7 @@ mod backend {
             "audio/x-eac3" => "E-AC-3".to_owned(),
             _ => gstreamer_pbutils::pb_utils_get_codec_description(&caps).to_string(),
         };
-        track.unavailable = format.name() != "audio/x-raw"
-            && !gst::ElementFactory::factories_with_type(
-                gst::ElementFactoryType::DECODER | gst::ElementFactoryType::MEDIA_AUDIO,
-                gst::Rank::MARGINAL,
-            )
-            .iter()
-            .any(|factory| factory.can_sink_any_caps(&caps));
+        track.unavailable = !can_decode(&caps);
         Some(Stream {
             track,
             rate: format

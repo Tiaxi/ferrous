@@ -274,7 +274,6 @@ private:
     double currentPosition(Clock::time_point now) const;
     void clockStateChanged();
 
-    void resetSource();
     quint32 m_audioTrack{0};
     QString m_sourcePath;
     QPointer<PlaybackClock> m_clock;

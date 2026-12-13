@@ -3022,15 +3022,20 @@ impl GstPlaybackRuntime {
             self.emit_snapshot();
             return;
         }
-        // Keep a failed video selected so an unavailable default can be
-        // replaced through Audio Track without reopening the file.
-        let next = self.queue_state.lock().ok().and_then(|mut queue| {
-            if failed.as_deref().is_some_and(crate::video::is_video) && !not_found {
-                None
-            } else {
-                queue.skip_failed_current()
-            }
+        // Keep a failed video selected only if Audio Track offers a way
+        // to play it. Query the pipeline outside the queue lock.
+        let alternative = failed.as_deref().is_some_and(|path| {
+            crate::video::is_video(path)
+                && super::video_source::has_alternative(&self.playbin, path)
         });
+        let next = if alternative {
+            None
+        } else {
+            self.queue_state
+                .lock()
+                .ok()
+                .and_then(|mut queue| queue.skip_failed_current())
+        };
         if let Some(next) = next {
             self.report_failure(failed, detail, PlaybackErrorOutcome::Skipped);
             self.release_staged_spectrogram(next.cancelled, false);
@@ -4602,7 +4607,7 @@ fn input_file(src: Option<&gst::Object>) -> Option<PathBuf> {
                 .map(String::from),
         };
         if let Some(uri) = uri {
-            return url::Url::parse(&uri).ok()?.to_file_path().ok();
+            return super::video_source::file_path(&uri);
         }
         element = element.parent()?.downcast::<gst::Element>().ok()?;
     }
@@ -4614,7 +4619,7 @@ fn stream_file(pad: &gst::Pad) -> Option<PathBuf> {
     if !pad.query(&mut query) {
         return None;
     }
-    url::Url::parse(&query.uri()?).ok()?.to_file_path().ok()
+    super::video_source::file_path(&query.uri()?)
 }
 
 fn configure_playbin_flags(playbin: &gst::Element) {
@@ -8208,6 +8213,33 @@ mod engine_tests {
     }
 
     #[test]
+    fn video_without_audio_is_skipped_even_during_gapless_preroll() {
+        let fixtures = Fixtures::new("video-failure");
+        let silent = fixtures.dir.join("silent #2.mkv");
+        std::fs::write(&silent, include_bytes!("../analysis/fixtures/silent.webm")).unwrap();
+        let first = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/analysis/fixtures/tracks.mkv");
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::PlayQueue(vec![
+            first.clone(),
+            silent.clone(),
+        ]));
+        let error = engine.wait_for_errors(1);
+        assert_eq!(error.path.as_ref(), Some(&silent));
+        assert_eq!(error.outcome, PlaybackErrorOutcome::Skipped);
+        assert_eq!(engine.snapshot.current.as_ref(), Some(&first));
+
+        engine.send(PlaybackCommand::PlayQueue(vec![
+            silent,
+            fixtures.wav("next.wav", 5_000),
+        ]));
+        assert_eq!(
+            engine.wait_for_errors(2).outcome,
+            PlaybackErrorOutcome::Skipped
+        );
+        engine.wait_for_playing(1, millis(5_000));
+    }
+
+    #[test]
     fn video_with_unavailable_default_can_play_another_track() {
         let fixtures = Fixtures::new("video-unavailable");
         let path = fixtures.dir.join("unavailable.mkv");
@@ -8220,7 +8252,10 @@ mod engine_tests {
         assert!(tracks[1].track.default && tracks[1].track.unavailable);
         assert!(!tracks[0].track.unavailable);
         let mut engine = Engine::start();
-        engine.send(PlaybackCommand::PlayQueue(vec![path.clone()]));
+        engine.send(PlaybackCommand::PlayQueue(vec![
+            path.clone(),
+            fixtures.wav("next.wav", 5_000),
+        ]));
         let track_token = engine.wait_for_changes(1).token;
         engine.wait_for_errors(1);
         engine.wait_until("unavailable decoder", |e| {

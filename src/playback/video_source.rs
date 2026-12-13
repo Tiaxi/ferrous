@@ -5,6 +5,7 @@
 //! video and other soundtracks have drained, losing a gapless handover.
 
 use gstreamer::{self as gst, glib, prelude::*};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 glib::wrapper! {
@@ -24,6 +25,39 @@ pub(super) fn uri(file: &str, number: u32) -> String {
         )
     });
     format!("ferrous-video://{number}/{file}")
+}
+
+fn split_uri(uri: &str) -> Option<(u32, &str)> {
+    let (number, file) = uri.strip_prefix("ferrous-video://")?.split_once('/')?;
+    Some((number.parse().ok()?, file))
+}
+
+/// Both the wrapper and its file source can report the same input.
+pub(super) fn file_path(uri: &str) -> Option<PathBuf> {
+    let file = split_uri(uri).map_or(uri, |(_, file)| file);
+    url::Url::parse(file).ok()?.to_file_path().ok()
+}
+
+/// On failure, check the existing demuxer without opening the file again.
+/// Only the chosen audio pad is linked to the source's output.
+pub(super) fn has_alternative(playbin: &gst::Element, path: &Path) -> bool {
+    let Some(bin) = playbin.downcast_ref::<gst::Bin>() else {
+        return false;
+    };
+    bin.iterate_recurse()
+        .into_iter()
+        .flatten()
+        .filter_map(|element| element.downcast::<VideoSource>().ok())
+        .filter(|source| source.uri().and_then(|uri| file_path(&uri)).as_deref() == Some(path))
+        .flat_map(|source| source.children())
+        .flat_map(|child| child.src_pads())
+        .any(|pad| {
+            pad.name().starts_with("audio_")
+                && !pad.is_linked()
+                && pad
+                    .current_caps()
+                    .is_some_and(|caps| crate::video::can_decode(&caps))
+        })
 }
 
 mod imp {
@@ -89,11 +123,8 @@ mod imp {
     }
     impl VideoSource {
         fn configure(&self, uri: &str) -> anyhow::Result<()> {
-            let (number, file) = uri
-                .strip_prefix("ferrous-video://")
-                .and_then(|s| s.split_once('/'))
-                .ok_or_else(|| anyhow::anyhow!("Invalid soundtrack URI"))?;
-            let number = number.parse::<u32>()?;
+            let (number, file) =
+                super::split_uri(uri).ok_or_else(|| anyhow::anyhow!("Invalid soundtrack URI"))?;
             let (path, host) = glib::filename_from_uri(file)?;
             anyhow::ensure!(host.is_none(), "Only local videos are supported");
             let bin = self.obj();

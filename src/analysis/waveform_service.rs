@@ -1083,14 +1083,12 @@ impl ServiceSlot {
         released
     }
 
-    /// Keep `prefill` for the next session of its file, unless the slot
-    /// holds more of that file already. Returns the summaries it does not
-    /// keep.
+    /// A closing session must not displace a newer overview for another
+    /// soundtrack or a more complete one for the same source.
     fn keep_prefill(&mut self, prefill: CoarsePrefill) -> Option<CoarsePrefill> {
         match &self.prefill {
             Some(kept)
-                if kept.identity.path == prefill.identity.path
-                    && kept.tiles.len() >= prefill.tiles.len() =>
+                if kept.identity != prefill.identity || kept.tiles.len() >= prefill.tiles.len() =>
             {
                 Some(prefill)
             }
