@@ -335,6 +335,7 @@ scrolling and seeks directly from the [playback clock](VISUALIZATION_ARCHITECTUR
 | Press, selection, focus, meter or scale toggle | Immediate |
 | Hover, search palette and its backdrop, Play and Pause glyphs | `shortDuration`. Fade the two glyphs using one progress value so the button never goes blank. |
 | Playing track changes | [Fade the old row’s amber](../ui/qml/components/NowFadeOut.qml) over `shortDuration`. Cross-fade to the new row in the queue. Mark the new row immediately in the tree. |
+| Wheel scrolling in the library, queue and search results | Ease out over `shortDuration`. Further ticks extend the destination. A reversal starts at the displayed position. Touchpad gestures, scrollbar drags and keyboard navigation move the list immediately. |
 | Tree expands or collapses | Move the rows below the children over `longDuration`. |
 | Queue reorder | Slide displaced rows over `shortDuration` during a drag. Apply keyboard moves immediately. |
 | Spectrogram and waveform switch | Fade the waveform over the live spectrogram in `shortDuration`. Keep the labels, switch and meter in place. |

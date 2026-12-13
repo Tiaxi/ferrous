@@ -573,7 +573,6 @@ Item {
         openAlbumArtViewer: function() {}
         snappyScrollFlickDeceleration: 18000
         snappyScrollMaxFlickVelocity: 1400
-        stepScrollView: function(view, wheel, stepSize, stepsPerWheel) {}
         addLibraryFolderAction: addLibraryFolderAction
     }
 
@@ -591,7 +590,6 @@ Item {
         playlistOrderColumnWidth: 34
         playlistOrderText: function(index) { return String(index + 1) }
         libraryController: libraryController
-        stepScrollView: function(view, wheel, stepSize, stepsPerWheel) {}
         snappyScrollFlickDeceleration: 18000
         snappyScrollMaxFlickVelocity: 1400
         droppedExternalPaths: function(drop) { return [] }

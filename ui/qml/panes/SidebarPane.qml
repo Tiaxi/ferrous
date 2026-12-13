@@ -21,7 +21,6 @@ Rectangle {
     required property var openAlbumArtViewer
     required property real snappyScrollFlickDeceleration
     required property real snappyScrollMaxFlickVelocity
-    required property var stepScrollView
     required property var addLibraryFolderAction
     // The tracks the playback failed to read, which the tree marks.
     property var errorController: null
@@ -64,7 +63,6 @@ Rectangle {
             uiPalette: root.uiPalette
             snappyScrollFlickDeceleration: root.snappyScrollFlickDeceleration
             snappyScrollMaxFlickVelocity: root.snappyScrollMaxFlickVelocity
-            stepScrollView: root.stepScrollView
             addLibraryFolderAction: root.addLibraryFolderAction
             narrow: nowPlaying.narrow
             errorController: root.errorController

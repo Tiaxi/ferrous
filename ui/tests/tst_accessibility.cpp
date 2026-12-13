@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QFile>
 #include <QFont>
+#include <QFontMetrics>
 #include <QJSValue>
 #include <QMutex>
 #include <QMutexLocker>
@@ -3647,11 +3648,12 @@ void AccessibilityTest::rowHeightsAndScrollingFollowTheFont() {
         QCOMPARE(callReal(libraryController, "pageStep"),
                  std::floor(library->height() / expectedRowHeight) - 1);
 
-        // A wheel notch scrolls three rows.
+        // Wheel steps follow the text height, independent of row padding.
         queue->setProperty("contentY", 0.0);
         const QPointF center = queue->mapToScene(QPointF(queue->width() / 2, queue->height() / 2));
         QVERIFY(sendWheel(window, center, QPoint(0, -120)));
-        QCOMPARE(queue->property("contentY").toReal(), 3 * expectedRowHeight);
+        const QFontMetrics metrics(window->property("font").value<QFont>());
+        QCOMPARE(queue->property("contentY").toReal(), 2 * metrics.height() * QApplication::wheelScrollLines());
 
         // Keeping a row in view scrolls to its row.
         queue->setProperty("contentY", 0.0);

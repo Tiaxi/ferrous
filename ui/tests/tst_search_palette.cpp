@@ -14,6 +14,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFont>
+#include <QFontMetrics>
 #include <QImage>
 #include <QLocale>
 #include <QMutex>
@@ -563,6 +564,7 @@ private slots:
     void menuKeyOpensTheSelectedResultsMenu();
     void resultMenuNamesWhatItActsOn();
     void resultMenuLeavesItsRowTheInactiveSelection();
+    void wheelScrollsResultsByTheFontAndStopsWhileBusy();
     void staleAndBusyResultsDoNotAct();
     void enterWhileSearchingActsOnTheQueryAsTyped();
     void staleRowsHaveTheInactiveSelection();
@@ -2369,6 +2371,49 @@ void SearchPaletteTest::resultMenuLeavesItsRowTheInactiveSelection() {
     settle();
     QTRY_VERIFY(!menuVisible.evaluate().toBool());
     QCOMPARE(tintOf(index), hex(harness.token("selection")));
+}
+
+void SearchPaletteTest::wheelScrollsResultsByTheFontAndStopsWhileBusy() {
+    Harness harness;
+    QString errorText;
+    QVERIFY2(harness.load(kBreezeDark, &errorText, 1600, 420), qPrintable(errorText));
+    QVERIFY(harness.open());
+    harness.search(QStringLiteral("mer"), merRows(harness.coverUrl), {1, 4, 8});
+    QQuickItem *view = harness.view();
+    QTRY_VERIFY(view->isVisible());
+    harness.drawFrame();
+    const int distance = 2 * QFontMetrics(harness.window->property("font").value<QFont>()).height()
+        * QApplication::wheelScrollLines();
+    QVERIFY(view->property("contentHeight").toReal() - view->height() > distance);
+    const auto contentY = [view] { return view->property("contentY").toReal(); };
+    const auto scroll = [&] {
+        const QPoint point = sceneCentre(view);
+        QWheelEvent event(point, harness.window->mapToGlobal(point), QPoint(0, -15), QPoint(0, -120),
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QSpontaneKeyEvent::setSpontaneous(&event);
+        QCoreApplication::sendEvent(harness.window, &event);
+    };
+    SteppedAnimationDriver animations;
+    QQmlExpression shortDuration(qmlContext(harness.dialog), harness.dialog,
+                                 QStringLiteral("Kirigami.Units.shortDuration"));
+    const int duration = shortDuration.evaluate().toInt();
+    QVERIFY(duration > 0);
+    const qreal start = contentY();
+    scroll();
+    QVERIFY(animations.step(duration / 2));
+    QVERIFY(contentY() > start && contentY() < start + distance);
+    QVERIFY(animations.step(duration - duration / 2));
+    QCOMPARE(contentY() - start, distance);
+
+    // A new query interrupts a scroll even before the old rows go away.
+    scroll();
+    QVERIFY(animations.step(duration / 2));
+    const qreal stopped = contentY();
+    QVERIFY(stopped > start + distance);
+    harness.bridge->setProperty("globalSearchBusy", true);
+    scroll();
+    QVERIFY(animations.step(duration));
+    QCOMPARE(contentY(), stopped);
 }
 
 void SearchPaletteTest::staleAndBusyResultsDoNotAct() {

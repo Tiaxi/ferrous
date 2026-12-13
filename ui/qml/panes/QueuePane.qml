@@ -21,7 +21,6 @@ Rectangle {
     required property int playlistOrderColumnWidth
     required property var playlistOrderText
     required property var libraryController
-    required property var stepScrollView
     // The keys of the window's Move Up and Move Down, which the context
     // menu shows beside its own.
     property string moveUpKeyHint: ""
@@ -1315,13 +1314,9 @@ Rectangle {
                     }
                 }
 
-                MouseArea {
-                    anchors.fill: parent
-                    acceptedButtons: Qt.NoButton
-                    preventStealing: true
-                    onWheel: function(wheel) {
-                        root.stepScrollView(playlistView, wheel, playlistView.rowHeight, 3)
-                    }
+                Components.ListWheelArea {
+                    view: playlistView
+                    pixelsPerNotch: root.uiPalette.wheelScrollDistance
                 }
 
                 delegate: Item {

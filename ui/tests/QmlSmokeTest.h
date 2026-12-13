@@ -546,7 +546,9 @@ QQuickWindow *loadActiveMainWindow(QQmlApplicationEngine &engine, LibraryTreeMod
 QQuickWindow *viewerWindowNamed(QQmlApplicationEngine &engine, const QString &name);
 
 // Sends a wheel event at `scenePosition`; returns whether something took it.
-bool sendWheel(QQuickWindow *window, QPointF scenePosition, QPoint pixelDelta, QPoint angleDelta);
+bool sendWheel(QQuickWindow *window, QPointF scenePosition, QPoint pixelDelta, QPoint angleDelta,
+               Qt::ScrollPhase phase = Qt::NoScrollPhase,
+               const QPointingDevice *device = QPointingDevice::primaryPointingDevice());
 
 bool anyMenuVisible(QObject *root, const QString &objectName);
 
