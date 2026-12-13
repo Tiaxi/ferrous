@@ -7,6 +7,7 @@
 #include <QTimer>
 
 #include <limits>
+#include <utility>
 
 #include "PlaybackClock.h"
 #include "ViewFollow.h"
@@ -48,7 +49,7 @@ public:
 
     struct Snapshot {
         ViewFollow::State state;
-        // Detached: the time that stays at anchorFraction of the view's width.
+        // Detached or parked: the time held at anchorFraction of the width.
         double anchorSeconds{0.0};
         double anchorFraction{0.5};
         // Where the playhead starts the glide back, or infinity for none,
@@ -103,8 +104,10 @@ public:
     void noteOwnSeek(double seconds);
     // The clock moved to `next`, `nowNs` on its clock: a seek other than the
     // plot's own, a stop or a track change follows the playhead again. Each
-    // lane tells it; it takes a state once.
-    void clockChanged(const PlaybackClockState &next, qint64 nowNs);
+    // lane tells it; it takes a state once. On scrub release it keeps
+    // the last frame's drawnRange until playback advances again.
+    void clockChanged(const PlaybackClockState &next, qint64 nowNs,
+                      std::pair<double, double> drawnRange = {});
     // The view follows the playhead again, at once.
     void reattach();
     Q_INVOKABLE void followPlayhead() { reattach(); }

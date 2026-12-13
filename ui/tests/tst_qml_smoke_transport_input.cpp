@@ -33,6 +33,9 @@ private slots:
     void visualizationModeSwitchStaysClearOfTheCornerOverlays();
     void visualizationModeSwitchShowsOnlyWithThePointerOrFocus();
     void visualizationModeSwitchShowsBeforeAnyAudio();
+    void plotScrubUsesPressTimeAndSignedDisplacement();
+    void plotScrubAfterFullscreenDoubleClick_data();
+    void plotScrubAfterFullscreenDoubleClick();
     void visualizationModeSwitchLeavesTheCornerToTheView();
     void viewersShowTheTrackInATitleStripOverTheWholeScreen();
     void viewerModeSwitchStaysWhileThePointerIsOnTheViewersControls();
@@ -1244,6 +1247,54 @@ void TransportInputSmokeTest::visualizationModeSwitchShowsBeforeAnyAudio() {
     QTRY_VERIFY(waveform->isVisible());
     QTRY_VERIFY(!visibleItemsNamed(window->contentItem(), QStringLiteral("plotLaneHead")).isEmpty());
     QTRY_VERIFY(!visibleItemsNamed(window->contentItem(), QStringLiteral("plotLaneButtons")).isEmpty());
+}
+
+void TransportInputSmokeTest::plotScrubUsesPressTimeAndSignedDisplacement() {
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    auto *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY(window);
+    auto *bridge = window->property("uiBridge").value<QObject *>();
+    auto *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    auto *overlay = window->findChild<QQuickItem *>(QStringLiteral("plotScrub"));
+    QVERIFY(bridge && viewer && overlay);
+    setPlayingTrack(bridge);
+    bridge->setProperty("durationSeconds", 100.0);
+    bridge->setProperty("spectrogramDisplayMode", 0);
+    viewer->setProperty("visualizationMode", 0);
+    QTRY_VERIFY(overlay->width() > 200);
+    QVERIFY(!overlay->isEnabled());
+    // Rolling is a spectral plot setting. Waveform scrubs still work.
+    viewer->setProperty("visualizationMode", 1);
+    QTRY_VERIFY(overlay->isEnabled());
+    auto *wave = qobject_cast<WaveformEditorItem *>(overlay->property("plot").value<QObject *>());
+    QVERIFY(wave);
+    const QPoint press = sceneRectOf(overlay).center().toPoint();
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, press - QPoint(80, 0));
+    QCOMPARE(bridge->property("scrubStart").toDouble(), -1.0);
+    const double origin = wave->scrubTimeAt(wave->mapFromScene(press).x());
+    QVERIFY(origin > 0);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, press);
+    QTest::mouseMove(window, press + QPoint(60, 0));
+    QTRY_VERIFY(bridge->property("scrubbing").toBool());
+    QCOMPARE(bridge->property("scrubStart").toDouble(), origin);
+    QVERIFY(bridge->property("scrubRate").toDouble() > 0);
+    QTest::mouseMove(window, press);
+    QTRY_COMPARE(bridge->property("scrubRate").toDouble(), 0.0);
+    QTest::mouseMove(window, press - QPoint(60, 0));
+    QTRY_VERIFY(bridge->property("scrubRate").toDouble() < 0);
+    QCOMPARE(bridge->property("scrubStart").toDouble(), origin);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, press - QPoint(60, 0));
+    QTRY_VERIFY(!bridge->property("scrubbing").toBool());
+    QCOMPARE(bridge->property("lastSeekSeconds").toDouble(), -1.0);
+
+    // A repeat of the same file between the press and the drag must not
+    // scrub the new play at the old one's time.
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, press);
+    bridge->setProperty("currentPlaySerial", bridge->property("currentPlaySerial").toDouble() + 1);
+    QTest::mouseMove(window, press + QPoint(70, 0));
+    QVERIFY(!bridge->property("scrubbing").toBool());
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, press + QPoint(70, 0));
 }
 
 void TransportInputSmokeTest::visualizationModeSwitchLeavesTheCornerToTheView() {
@@ -4804,6 +4855,49 @@ void setSharedPosition(PlaybackClock &clock, double seconds, quint64 token = 0) 
 }
 
 } // namespace
+
+void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick_data() {
+    QTest::addColumn<int>("mode");
+    QTest::newRow("spectrogram") << 0;
+    QTest::newRow("waveform") << 1;
+}
+
+void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick() {
+    QFETCH(int, mode);
+    PlaybackClock clock;
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    PlotCorner corner;
+    const QString error = loadPlotCorner(engine, libraryModel, mode, corner);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    auto *bridge = corner.window->property("uiBridge").value<QObject *>();
+    auto *overlay = corner.window->findChild<QQuickItem *>(QStringLiteral("plotScrub"));
+    QVERIFY(bridge && overlay);
+    bridge->setProperty("viewerFullscreenMode", 1);
+    QVERIFY(shareClock(corner.window, clock, 2.0));
+    auto *lane = qobject_cast<SpectrogramItem *>(overlay->property("plot").value<QObject *>());
+    if (mode == 0) QVERIFY(lane && movedViewDrawn(corner.window, lane));
+    const auto at = [overlay](double fraction) {
+        return overlay->mapToScene(QPointF(overlay->width() * fraction, overlay->height() * 0.6)).toPoint();
+    };
+    QTest::mouseDClick(corner.window, Qt::LeftButton, Qt::NoModifier, at(0.25));
+    auto *fullscreen = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
+    QVERIFY(fullscreen && QTest::qWaitForWindowActive(fullscreen));
+    QTRY_COMPARE(overlay->window(), fullscreen);
+    if (lane) QVERIFY(movedViewDrawn(fullscreen, lane));
+    const QPoint press = at(0.75);
+    const double origin = lane ? lane->scrubTimeAt(lane->mapFromScene(press).x())
+                               : corner.waveform->scrubTimeAt(corner.waveform->mapFromScene(press).x());
+    QVERIFY(origin > 0.0);
+    QTest::mouseMove(fullscreen, press);
+    QTest::mousePress(fullscreen, Qt::LeftButton, Qt::NoModifier, press);
+    QTest::mouseMove(fullscreen, press + QPoint(60, 0));
+    QTRY_VERIFY(bridge->property("scrubbing").toBool());
+    const double started = bridge->property("scrubStart").toDouble();
+    QTest::mouseRelease(fullscreen, Qt::LeftButton, Qt::NoModifier, press + QPoint(60, 0));
+    QCOMPARE(started, origin);
+    QVERIFY(!bridge->property("scrubbing").toBool());
+}
 
 void TransportInputSmokeTest::plotsTellFollowingAgainInOneOrder_data() {
     QTest::addColumn<int>("mode");

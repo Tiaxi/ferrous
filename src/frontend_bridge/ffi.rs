@@ -2347,6 +2347,40 @@ fn parse_playback_command(
             }
             BridgeCommand::Playback(BridgePlaybackCommand::SetVolume(parse_f32(value)?))
         }
+        96..=98 => {
+            use crate::playback::ScrubCommand;
+            let id = reader.read_u64()?;
+            if id == 0 {
+                return Err("missing scrub id".into());
+            }
+            let rate = if cmd_id == 98 {
+                0.0
+            } else {
+                reader.read_f64()?
+            };
+            if !(-1.0..=1.0).contains(&rate) {
+                return Err("invalid scrub rate".into());
+            }
+            let command = match cmd_id {
+                96 => {
+                    let track_token = reader.read_u64()?;
+                    let origin = Duration::try_from_secs_f64(reader.read_f64()?)
+                        .map_err(|_| "invalid scrub position")?;
+                    if track_token == 0 || origin.as_secs() > u64::from(u32::MAX) {
+                        return Err("invalid scrub origin".into());
+                    }
+                    ScrubCommand::Begin {
+                        id,
+                        track_token,
+                        origin,
+                        rate,
+                    }
+                }
+                97 => ScrubCommand::Rate { id, rate },
+                _ => ScrubCommand::End { id },
+            };
+            BridgeCommand::Playback(BridgePlaybackCommand::Scrub(command))
+        }
         7 => {
             // Rejects negative, infinite and NaN values, and ones too large
             // for a `Duration`, which no track reaches.
@@ -3347,8 +3381,12 @@ fn encode_playback_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     push_u64(&mut out, snapshot.play_serial);
     push_replay_gain_report(&mut out, snapshot.playback.replay_gain.as_ref());
     push_u8(&mut out, u8::from(snapshot.playback.stop_after_current));
-    if snapshot.playback.audio_track != 0 {
+    if snapshot.playback.audio_track != 0 || snapshot.playback.scrub_id != 0 {
         push_u32(&mut out, snapshot.playback.audio_track);
+    }
+    if snapshot.playback.scrub_id != 0 {
+        push_u64(&mut out, snapshot.playback.scrub_id);
+        push_f64(&mut out, snapshot.playback.scrub_rate);
     }
     out
 }
@@ -4369,6 +4407,9 @@ mod tests {
             play_serial: 0,
             playback: PlaybackSnapshot {
                 audio_track: 0,
+                scrub_id: 0,
+                scrub_rate: 0.0,
+                scrub_travel: Duration::ZERO,
                 state: PlaybackState::Playing,
                 position: Duration::from_secs(12),
                 duration: Duration::from_secs(180),
@@ -5744,6 +5785,33 @@ mod tests {
             BridgeCommand::Library(BridgeLibraryCommand::AppendAllTracks) => {}
             other => panic!("unexpected command: {other:?}"),
         }
+    }
+
+    #[test]
+    fn scrub_commands_reject_bad_targets_rates_and_trailing_bytes() {
+        let mut payload = 9_u64.to_le_bytes().to_vec();
+        assert!(parse_binary_command(&encode_command(98, &payload)).is_ok());
+        for speed in [f64::NAN, 1.01, -1.01, f64::INFINITY] {
+            let mut bad = payload.clone();
+            push_f64(&mut bad, speed);
+            assert!(parse_binary_command(&encode_command(97, &bad)).is_err());
+        }
+        push_f64(&mut payload, -0.2);
+        assert!(parse_binary_command(&encode_command(97, &payload)).is_ok());
+        push_u64(&mut payload, 42);
+        push_f64(&mut payload, 1.25);
+        assert!(matches!(
+            parse_binary_command(&encode_command(96, &payload)),
+            Ok(Some(BridgeCommand::Playback(BridgePlaybackCommand::Scrub(
+                crate::playback::ScrubCommand::Begin {
+                    track_token: 42,
+                    id: 9,
+                    ..
+                }
+            ))))
+        ));
+        payload.push(0);
+        assert!(parse_binary_command(&encode_command(96, &payload)).is_err());
     }
 
     #[test]
@@ -10058,6 +10126,8 @@ mod tests {
         playback_position_sampled_at_ns: u64,
         playback_position_advancing: bool,
         playback_play_serial: u64,
+        audio_track: u32,
+        scrub: Option<(u64, f64)>,
         stop_after_current: bool,
         settings_channel_buttons_visibility: u8,
     }
@@ -10073,6 +10143,8 @@ mod tests {
             playback_position_sampled_at_ns: 0,
             playback_position_advancing: false,
             playback_play_serial: 0,
+            audio_track: 0,
+            scrub: None,
             stop_after_current: false,
             settings_channel_buttons_visibility: 1,
         };
@@ -10124,11 +10196,14 @@ mod tests {
             // peak limited it, the gain Auto chose, and its track.
             p += 1 + 12 + 1 + 1 + 8;
             result.stop_after_current = s[p] != 0;
-            assert_eq!(
-                p + 1,
-                section_len,
-                "stop after current ends the playback section"
-            );
+            p += 1;
+            if p < section_len {
+                result.audio_track = read_u32(s, &mut p);
+            }
+            if p < section_len {
+                result.scrub = Some((read_u64(s, &mut p), read_f64(s, &mut p)));
+            }
+            assert_eq!(p, section_len);
             offset += section_len;
         }
         // Skip remaining sections before settings.  Sections appear in
@@ -10228,8 +10303,21 @@ mod tests {
             assert!((decoded.playback_position - 12.345_678).abs() < 1e-9);
             assert_eq!(decoded.playback_position_sampled_at_ns, u64::MAX - 4);
             assert_eq!(decoded.playback_position_advancing, advancing);
+            assert!(decoded.scrub.is_none());
             assert_eq!(decoded.playback_seek_landed_serial, 2);
         }
+        snapshot.playback.position_advancing = false;
+        snapshot.playback.scrub_id = 9;
+        snapshot.playback.scrub_rate = -0.5;
+        let encoded = encode_binary_snapshot(&snapshot, None);
+        let decoded = decode_binary_snapshot_for_test(&encoded);
+        assert_eq!(decoded.scrub, Some((9, -0.5)));
+        assert_eq!(decoded.audio_track, 0);
+        snapshot.playback.audio_track = 2;
+        let encoded = encode_binary_snapshot(&snapshot, None);
+        let decoded = decode_binary_snapshot_for_test(&encoded);
+        assert_eq!(decoded.audio_track, 2);
+        assert_eq!(decoded.scrub, Some((9, -0.5)));
     }
 
     #[test]

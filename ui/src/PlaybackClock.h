@@ -25,6 +25,8 @@ struct PlaybackSample {
     bool advancing{false};
     double durationSeconds{0.0};
     quint64 trackToken{0};
+    bool scrubbing{false};
+    double scrubRate{0.0};
 };
 
 // Where playback is: anchorSeconds at anchorNs, advancing by rate seconds per
@@ -38,8 +40,12 @@ struct PlaybackClockState {
     // Changes whenever the position jumps: a seek, a track change, a stop,
     // or a correction too large to make up gradually.
     quint64 epoch{0};
+    bool scrubbing{false};
 
-    bool advancing() const { return rate > 0.0; }
+    // Ordinary playback and its forward-only scheduling are suspended
+    // during a scrub. The plots still follow the moving audio both ways.
+    bool advancing() const { return !scrubbing && rate > 0.0; }
+    bool scrubMoving() const { return scrubbing && rate != 0.0; }
     // Clamped to [0, duration]; constant before anchorNs.
     double positionAt(qint64 nowNs) const;
     // The first time positionAt reaches `position`: the lowest time if it

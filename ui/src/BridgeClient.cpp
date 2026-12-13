@@ -599,6 +599,9 @@ QString playbackStateText(int state, const QString &fallback) {
 constexpr QLatin1StringView unsupportedMogg("[unsupported-mogg]");
 
 QString translatedFileProblem(QString message) {
+    if (message == QLatin1StringView("[scrub-failed]")) {
+        return i18nc("@info", "Couldn’t scrub this track.");
+    }
     constexpr QLatin1StringView noAudio("[video-no-audio]");
     if (message.endsWith(noAudio)) {
         message.chop(noAudio.size());
@@ -2682,6 +2685,36 @@ void BridgeClient::previous() {
     }
 #endif
     sendBinaryCommand(BinaryBridgeCodec::encodeCommandNoPayload(BinaryBridgeCodec::CmdPrevious));
+}
+
+bool BridgeClient::beginScrub(double seconds, double rate) {
+    if (!m_currentTrackToken || !std::isfinite(seconds) || seconds < 0.0
+        || !std::isfinite(rate) || std::abs(rate) > 1.0
+        || (m_durationSeconds > 0 && seconds > m_durationSeconds)) {
+        return false;
+    }
+    const quint64 id = ++m_scrubSerial;
+    if (!sendBinaryCommand(BinaryBridgeCodec::encodeScrub(
+            BinaryBridgeCodec::CmdBeginScrub, id, rate, m_currentTrackToken, seconds))) {
+        return false;
+    }
+    m_requestedScrub = id;
+    return true;
+}
+
+void BridgeClient::setScrubRate(double rate) {
+    if (m_requestedScrub && std::isfinite(rate) && std::abs(rate) <= 1.0) {
+        sendBinaryCommand(BinaryBridgeCodec::encodeScrub(
+            BinaryBridgeCodec::CmdScrubRate, m_requestedScrub, rate));
+    }
+}
+
+void BridgeClient::endScrub() {
+    if (m_requestedScrub) {
+        sendBinaryCommand(BinaryBridgeCodec::encodeScrub(
+            BinaryBridgeCodec::CmdEndScrub, m_requestedScrub));
+        m_requestedScrub = 0;
+    }
 }
 
 void BridgeClient::seek(double seconds) {
@@ -6658,7 +6691,16 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         && !stoppedTransition && !playbackTrackChanged;
 
     if (snapshot.playback.present) {
-        if (m_pendingSeek) {
+        const bool scrub = snapshot.playback.scrubId != 0;
+        // A new gesture jumps to the press. Its final paused report can
+        // correct a little extrapolation without starting another seek.
+        const bool scrubStarted = scrub && m_activeScrub != snapshot.playback.scrubId;
+        const bool wasScrubbing = scrubbing();
+        m_activeScrub = snapshot.playback.scrubId;
+        if (scrub != wasScrubbing) {
+            emit scrubbingChanged();
+        }
+        if (m_pendingSeek && !scrub) {
             // Describes playback before the pending seek, whose target the
             // clock holds.
             m_playbackClock->setDurationSeconds(dur);
@@ -6669,9 +6711,11 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
             sample.advancing = snapshot.playback.positionAdvancing && !isStopped;
             sample.durationSeconds = dur;
             sample.trackToken = snapshot.playback.trackToken;
+            sample.scrubbing = scrub;
+            sample.scrubRate = snapshot.playback.scrubRate;
             m_playbackClock->applySample(
                 sample,
-                stoppedTransition || playbackTrackChanged || seekFinished || reportSeekLanding);
+                scrubStarted || stoppedTransition || playbackTrackChanged || seekFinished || reportSeekLanding);
             changed = true;
         }
     }

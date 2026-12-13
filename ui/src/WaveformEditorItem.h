@@ -270,6 +270,7 @@ public:
     // The view follows the playhead again, at once.
     Q_INVOKABLE void followPlayhead();
     Q_INVOKABLE void centerViewOn(double seconds);
+    Q_INVOKABLE double scrubTimeAt(double x) const;
     Q_INVOKABLE double maximumZoomLevel() const;
     Q_INVOKABLE void setHoverPosition(double x, double y, bool active);
 
@@ -920,6 +921,8 @@ private:
     QMetaObject::Connection m_clockConnection;
     // A copy of the clock's state, which the render thread evaluates.
     PlaybackClockState m_clockState;
+    ViewFollow::ScrubEdge m_scrubEdge;
+    bool scrubAnimatingLocked() const { return m_clockState.scrubMoving() || m_scrubEdge.active(); }
     double m_durationSeconds{0.0};
     double m_zoomLevel{1.0};
     double m_presentedZoomLevel{1.0};
@@ -1171,7 +1174,7 @@ private:
     // The view publishVisibleRange last published, on the GUI thread.
     double m_visibleStartSeconds{std::numeric_limits<double>::quiet_NaN()};
     double m_visibleEndSeconds{std::numeric_limits<double>::quiet_NaN()};
-    // The part of the track the last frame showed, for tests.
+    // The part of the track the last frame showed. The scrub gesture starts here.
     std::pair<double, double> m_drawnRange{std::numeric_limits<double>::quiet_NaN(),
         std::numeric_limits<double>::quiet_NaN()};
     std::atomic_bool m_guiContinuationQueued{false};

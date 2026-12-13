@@ -24,6 +24,8 @@ mod session;
 pub(crate) mod spectral_pair;
 pub use spectral_pair::SpectralPair;
 use spectral_pair::SpectralView;
+#[cfg(feature = "gst")]
+pub(crate) mod scrub_pcm;
 mod stft_batch;
 pub(crate) mod stream_end;
 #[cfg(test)]
@@ -33,6 +35,8 @@ mod waveform_prefill;
 mod waveform_pyramid;
 mod waveform_service;
 mod waveform_window;
+#[cfg(all(test, feature = "gst"))]
+pub(crate) use waveform_window::tests::write_test_wave;
 
 fn is_matroska(path: &Path) -> bool {
     path.extension().is_some_and(|ext| {

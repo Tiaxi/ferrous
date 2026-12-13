@@ -79,6 +79,23 @@ Use `Up` and `Down` to choose one. `Left` widens the column to its right,
 The wheel zooms the plot around the playhead. After you pan away, it zooms around
 the pointer. A band on the seek bar shows which part of the track you’re looking at.
 
+### Scrub through a track
+
+In the waveform or a **Centered** spectral plot, hold the left mouse button
+and drag horizontally. A dotted yellow line marks where you pressed.
+Move right to hear the track forwards or left to hear it backwards.
+The farther you drag, the faster it plays, up to normal speed.
+Hold the pointer still to keep that speed. Move it back to the press position
+to slow to silence. The playhead shows what you hear.
+
+Release to pause there, even if the track was stopped when you began.
+The view stays where you left it, ready for another scrub. Press `Space` to
+play from that point. The waveform and **Centered** plots glide back to
+following the playhead. A single click leaves playback alone.
+
+**Rolling** shows playback history. To scrub, switch to the waveform or
+choose **Centered** in [Visualization settings](FEATURES.md#spectrogram-and-waveform).
+
 ### Explore a passage while the music plays
 
 Use the waveform or **Centered** mode in a spectral plot. Panning and autoscroll

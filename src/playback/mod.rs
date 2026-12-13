@@ -93,6 +93,12 @@ impl FileStamp {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlaybackSnapshot {
     pub audio_track: u32,
+    /// Source audio traversed during scrubs of this play, in either direction.
+    pub scrub_travel: Duration,
+    /// Nonzero while the scrub output owns the playhead.
+    pub scrub_id: u64,
+    /// Signed source seconds per output second at the sampled position.
+    pub scrub_rate: f64,
     pub state: PlaybackState,
     /// Where the pipeline was at `position_sampled_at`, as it reported it.
     /// The engine does not smooth or extrapolate it; the UI does, once.
@@ -159,12 +165,31 @@ pub struct ReplayGainReport {
 /// New paths of renamed files, keyed by their old paths.
 pub type PathRenames = HashMap<PathBuf, PathBuf>;
 
+/// The gesture id keeps a late release from ending a newer drag.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScrubCommand {
+    Begin {
+        id: u64,
+        track_token: u64,
+        origin: Duration,
+        rate: f64,
+    },
+    Rate {
+        id: u64,
+        rate: f64,
+    },
+    End {
+        id: u64,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub enum PlaybackCommand {
     SelectAudioTrack {
         track_token: u64,
         number: u32,
     },
+    Scrub(ScrubCommand),
     /// Replace the queue with `paths` and open its first row from its
     /// start, keeping the playback state: a stopped player stays stopped
     /// and a paused one paused.
@@ -289,6 +314,15 @@ pub enum PlaybackCommand {
 }
 
 impl PlaybackCommand {
+    /// These commands act on the play that owns the scrub. Stop and track
+    /// replacement instead tear it down with the rest of the play.
+    fn interrupts_scrub(&self) -> bool {
+        matches!(
+            self,
+            Self::Play | Self::Pause | Self::Seek(_) | Self::Next | Self::Previous
+        )
+    }
+
     /// Whether the command edits the queue's rows or the rows marked to
     /// play next, which [`PlaybackSnapshot::queue_commands`] counts.
     #[must_use]
@@ -403,6 +437,7 @@ pub enum PlaybackErrorOutcome {
     /// A [`PlaybackCommand::Cue`] found no file to open, so the track stays
     /// stopped at its start.
     NotResumed,
+    ScrubFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -435,6 +470,7 @@ impl PlaybackError {
             PlaybackErrorOutcome::EngineUnavailable => {
                 format!("Playback is unavailable: {detail}.")
             }
+            PlaybackErrorOutcome::ScrubFailed => "Couldn’t scrub this track.".into(),
             PlaybackErrorOutcome::NotResumed => match self.path.as_deref() {
                 // The whole path, which names the drive that may be gone.
                 Some(path) => format!(
@@ -464,6 +500,7 @@ impl PlaybackError {
         match self.outcome {
             PlaybackErrorOutcome::Skipped
             | PlaybackErrorOutcome::Stopped
+            | PlaybackErrorOutcome::ScrubFailed
             | PlaybackErrorOutcome::StoppedAfterFailures(_) => {
                 self.detail.trim().trim_end_matches('.')
             }
@@ -1083,6 +1120,38 @@ mod tests {
             super::backend::spawn_engine_with_clock(analysis_tx, event_tx, exit_tx, &clock)
         }));
         (engine, rx, clock)
+    }
+
+    #[test]
+    fn scrubbing_counts_distance_while_held_and_parks_without_changing_tracks() {
+        use super::ScrubCommand;
+        let (engine, rx, clock) = make_clocked_engine();
+        engine.command(PlaybackCommand::LoadQueue(vec![PathBuf::from(
+            "/fixture/a.wav",
+        )]));
+        let loaded = recv_snapshot(&rx).unwrap();
+        engine.command(PlaybackCommand::Scrub(ScrubCommand::Begin {
+            id: 8,
+            track_token: loaded.track_token,
+            origin: Duration::from_secs(30),
+            rate: 0.2,
+        }));
+        let started = recv_snapshot(&rx).unwrap();
+        assert_eq!(started.scrub_travel, Duration::ZERO);
+        clock.advance(Duration::from_secs(25));
+        engine.command(PlaybackCommand::Scrub(ScrubCommand::Rate {
+            id: 8,
+            rate: -0.5,
+        }));
+        let forward = recv_snapshot(&rx).unwrap();
+        assert_eq!(forward.position, Duration::from_secs(35));
+        clock.advance(Duration::from_secs(10));
+        engine.command(PlaybackCommand::Scrub(ScrubCommand::End { id: 8 }));
+        let parked = recv_snapshot(&rx).unwrap();
+        assert_eq!(parked.state, PlaybackState::Paused);
+        assert_eq!(parked.position, Duration::from_secs(30));
+        assert_eq!(parked.scrub_travel, Duration::from_secs(10));
+        assert_eq!(parked.track_token, loaded.track_token);
     }
 
     #[test]
@@ -2082,6 +2151,8 @@ pub(crate) mod parsebin_stall;
 #[cfg(all(test, feature = "gst"))]
 pub(crate) mod pipeline_trace;
 mod queue;
+#[cfg(feature = "gst")]
+mod scrub;
 #[cfg(feature = "gst")]
 mod seek_locate;
 #[cfg(feature = "gst")]

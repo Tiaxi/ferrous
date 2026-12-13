@@ -3,6 +3,7 @@
 #include "BinaryBridgeCodec.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -239,7 +240,14 @@ bool decodePlaybackSection(const QByteArray &payload, DecodedPlayback *out) {
         return false;
     }
     if (!reader.atEnd() && !reader.readU32(&out->audioTrack)) return false;
-    if (!reader.atEnd()) return false;
+    if (!reader.atEnd() && (!reader.readU64(&out->scrubId) || !out->scrubId
+                            || !reader.readF64(&out->scrubRate)
+                            || !std::isfinite(out->scrubRate) || std::abs(out->scrubRate) > 1.0)) {
+        return false;
+    }
+    if (!reader.atEnd()) {
+        return false;
+    }
     out->stopAfterCurrent = stopAfterCurrent != 0;
     out->replayGainSource = static_cast<int>(replayGainSource);
     out->replayGainDb = replayGainDb;
@@ -1049,6 +1057,19 @@ QByteArray encodeCommandF64(quint16 cmdId, double value) {
     std::memcpy(&bits, &value, sizeof(bits));
     appendLe<quint64>(payload, bits);
     return finalizeCommand(cmdId, payload);
+}
+
+QByteArray encodeScrub(CommandId command, quint64 id, double rate, quint64 trackToken, double origin) {
+    QByteArray payload;
+    appendLe<quint64>(payload, id);
+    if (command != CmdEndScrub) {
+        appendLe<quint64>(payload, std::bit_cast<quint64>(rate));
+    }
+    if (command == CmdBeginScrub) {
+        appendLe<quint64>(payload, trackToken);
+        appendLe<quint64>(payload, std::bit_cast<quint64>(origin));
+    }
+    return finalizeCommand(command, payload);
 }
 
 QByteArray encodeCommandSpectrogramViewAnchor(quint64 trackToken, double centerSeconds) {

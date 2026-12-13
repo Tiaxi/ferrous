@@ -448,6 +448,17 @@ ApplicationWindow {
         function next() {}
         function previous() {}
         // Where the latest seek went, for tests; -1 before any.
+        property bool scrubbing: false
+        property real scrubStart: -1
+        property real scrubRate: 0
+        function beginScrub(seconds, rate) {
+            scrubStart = seconds
+            scrubRate = rate
+            scrubbing = true
+            return true
+        }
+        function setScrubRate(rate) { scrubRate = rate }
+        function endScrub() { scrubbing = false }
         property real lastSeekSeconds: -1
         function seek(seconds) { lastSeekSeconds = seconds }
         function setVolume(value) { volume = value }
@@ -2623,7 +2634,7 @@ ApplicationWindow {
             laneHeadBounds: plotLayer.lowestLaneHeadBounds
             laneHeadsFoot: plotLayer.laneHeadsFoot
             markerSeconds: plotLayer.cutSeconds
-            crosshairLevel: plotLayer.crosshairLevel
+            crosshairLevel: scrub.engaged ? 0 : plotLayer.crosshairLevel
             uiBridge: root.uiBridge
             uiPalette: root.uiPalette
             clock: playbackController.playbackClock
@@ -2657,7 +2668,7 @@ ApplicationWindow {
             reservedCorner: visualizationSurface.reservedCorner
             laneHeadBounds: plotLayer.lowestLaneHeadBounds
             markerSeconds: plotLayer.cutSeconds
-            crosshairLevel: plotLayer.crosshairLevel
+            crosshairLevel: scrub.engaged ? 0 : plotLayer.crosshairLevel
             uiBridge: root.uiBridge
             uiPalette: root.uiPalette
             clock: playbackController.playbackClock
@@ -2666,6 +2677,23 @@ ApplicationWindow {
                 plotLayer.plotSeeked()
                 playbackController.seekCommitted(seconds)
             }
+        }
+
+        Viewers.ScrubOverlay {
+            id: scrub
+            objectName: "plotScrub"
+            z: 1.25
+            width: plotLayer.plotWidth
+            height: parent.height
+            enabled: (!visualizationSurface.spectrogramShown || root.uiBridge.spectrogramDisplayMode === 1)
+                && !visualizationSurface.panPressed && !visualizationSurface.autoscrolling
+            bridge: root.uiBridge
+            plot: visualizationSurface.spectrogramShown ? spectrogramSurface.viewPlot : waveformSurface.waveformItem
+            colors: plotLayer.plotColors
+            dark: visualizationSurface.spectrogramShown || waveformSurface._plotIsDark
+            topInset: plotLayer.topInset
+            cutSeconds: plotLayer.cutSeconds
+            onEngagedChanged: if (engaged) plotLayer.plotSeeked()
         }
 
         // A press of any button, or the wheel, on the plot in the pane takes
@@ -2717,7 +2745,7 @@ ApplicationWindow {
                 ? spectrogramSurface.laneCount : waveformSurface.laneCount
             laneLabels: visualizationSurface.spectrogramShown
                 ? spectrogramSurface.laneLabels : waveformSurface.laneLabels
-            hoveredLane: visualizationSurface.spectrogramShown
+            hoveredLane: scrub.engaged ? -1 : visualizationSurface.spectrogramShown
                 ? spectrogramSurface.hoveredLane : waveformSurface.hoveredLane
             plotPointerOn: visualizationSurface.spectrogramShown
                 ? spectrogramSurface.pointerOn : waveformSurface.pointerOn

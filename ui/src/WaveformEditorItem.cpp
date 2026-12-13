@@ -406,9 +406,8 @@ void WaveformEditorItem::clockStateChanged() {
         QMutexLocker lock(&m_stateMutex);
         // A sample that only corrects the course of playback moves nothing
         // at once: the playback frames follow it.
-        courseCorrection = m_playing
-            && state.advancing()
-            && m_clockState.advancing()
+        courseCorrection = ((m_playing && state.advancing() && m_clockState.advancing())
+                            || (state.scrubMoving() && m_clockState.scrubMoving()))
             && state.trackToken == m_clockState.trackToken
             && state.epoch == m_clockState.epoch
             && state.durationSeconds == m_clockState.durationSeconds;
@@ -418,8 +417,24 @@ void WaveformEditorItem::clockStateChanged() {
         const bool explicitSeek = state.epoch != m_clockState.epoch || trackChanged;
         const auto previousRange = visibleRangeLocked();
         const double previousPosition = displayedPositionSecondsLocked(nowNs);
+        const bool released = m_clockState.scrubbing && !state.scrubbing
+            && !state.advancing() && !explicitSeek;
+        if (state.scrubbing != m_clockState.scrubbing || trackChanged) {
+            m_scrubEdge = state.scrubbing
+                ? ViewFollow::ScrubEdge::begin(state.positionAt(nowNs), m_drawnRange.first, m_drawnRange.second, nowNs)
+                : ViewFollow::ScrubEdge{};
+        }
         m_clockState = state;
-        if (m_follow != Follow::Playhead) {
+        if (released) {
+            reattachLocked();
+            const auto parked = ViewFollow::parkScrub(
+                state.positionAt(nowNs), m_drawnRange.first, m_drawnRange.second);
+            m_follow = parked.mode;
+            m_glideFrom = parked.glideFrom;
+            m_glideFromFraction = parked.glideFromFraction;
+        } else if (m_follow == Follow::Parked && state.advancing() && !explicitSeek) {
+            m_follow = Follow::Gliding;
+        } else if (m_follow != Follow::Playhead) {
             const double position = displayedPositionSecondsLocked(nowNs);
             const auto near = [this](double seconds) {
                 return std::abs(seconds - m_ownSeekSeconds) <= kOwnSeekToleranceSeconds;
@@ -1421,6 +1436,7 @@ double WaveformEditorItem::glidingStartLocked(
 double WaveformEditorItem::viewSpeedLocked(double span, double position) const {
     const FollowState state = followStateLocked(m_presentedZoomLevel, position);
     switch (state.mode) {
+    case Follow::Parked:
     case Follow::Detached:
         return 0.0;
     case Follow::Gliding:
@@ -1648,9 +1664,17 @@ std::pair<double, double> WaveformEditorItem::visibleRangeForZoomLocked(
     const double span = visibleSpanForZoomLocked(zoomLevel);
     if (span >= m_durationSeconds) return {0.0, m_durationSeconds};
     const double position = displayedPositionSecondsLocked(nowNs);
+    if (m_clockState.scrubbing) {
+        const double left = m_scrubEdge.start(m_drawnRange.first, span, position, nowNs);
+        const double start = std::clamp(left, 0.0, m_durationSeconds - span);
+        return {start, start + span};
+    }
     const FollowState state = followStateLocked(zoomLevel, position);
     double start = 0.0;
     switch (state.mode) {
+    case Follow::Parked:
+        start = state.parkedStart(span);
+        break;
     case Follow::Detached:
         start = detachedStartLocked(span);
         break;
@@ -1920,7 +1944,7 @@ bool WaveformEditorItem::renderDetailDirectlyLocked(
     // rest of the view left empty, as playback tiles are kept (see
     // playbackTilesEligibleLocked): a raster of the view in their place
     // would be drawn and uploaded for every frame.
-    return m_playing
+    return (m_playing || scrubAnimatingLocked())
         && visibleStart < m_detail.endSeconds
         && visibleEnd > m_detail.startSeconds;
 }
@@ -2223,7 +2247,7 @@ void WaveformEditorItem::handleWindowFrameSwapped() {
 #endif
     {
         QMutexLocker lock(&m_stateMutex);
-        if (!m_playing) return;
+        if (!m_playing && !scrubAnimatingLocked()) return;
         const auto [start, end] = visibleRangeLocked();
         const auto [requestStart, requestEnd] = detailRequestVisibleRangeLocked();
         request = !detailOrPendingRequestCoversLocked(requestStart, requestEnd);
@@ -2296,8 +2320,8 @@ double WaveformEditorItem::frameChangeSecondsLocked(
         ? FollowState{} : followStateLocked(m_presentedZoomLevel, position);
     if (follow.mode == Follow::Gliding
         && glidingStartLocked(span, position, follow) < m_durationSeconds - span) {
-        // Gliding back, the view moves on by more than the playhead does,
-        // by a column at a time of its own: each frame differs from the
+        // Gliding back, the view moves at its own speed, a column
+        // at a time: each frame differs from the
         // last, until it follows again.
         return std::nextafter(position, std::numeric_limits<double>::infinity());
     }
@@ -2325,6 +2349,9 @@ double WaveformEditorItem::frameChangeSecondsLocked(
 }
 
 qint64 WaveformEditorItem::playbackFrameDelayNsLocked(qint64 nowNs) const {
+    // The cached next-column deadline assumes forward playback. A shuttle
+    // can reverse inside that column and follows the window refresh.
+    if (scrubAnimatingLocked()) return 0;
     if (m_zoomOutHandoffPending || !m_stagedCache.isNull()) return 0;
     // From the frame on screen: once playback has passed where it stops
     // being current, the next frame is due, even before this is called.
@@ -2346,7 +2373,7 @@ int WaveformEditorItem::fastScrollRefreshDivisor(double refreshRateHz) {
 double WaveformEditorItem::scrollPixelsPerSecondLocked(int width, double position) const {
     const double span = visibleSpanForZoomLocked(m_presentedZoomLevel);
     return span > 0.0
-        ? static_cast<double>(width) / span * viewSpeedLocked(span, position)
+        ? static_cast<double>(width) / span * std::abs(viewSpeedLocked(span, position))
         : 0.0;
 }
 
@@ -2995,6 +3022,7 @@ void WaveformEditorItem::paint(QPainter *painter) {
         presentationCommitted = advanceStagedCacheLocked(frameNs);
         std::tie(visibleStart, visibleEnd) = visibleRangeLocked(frameNs);
         m_drawnRange = {visibleStart, visibleEnd};
+        m_scrubEdge.frameDrawn(frameNs);
         directDetail = renderDetailDirectlyLocked(visibleStart, visibleEnd);
 #if defined(FERROUS_ENABLE_PROFILE_LOGS) && FERROUS_ENABLE_PROFILE_LOGS
         profileEnabled = m_profile.enabled;
@@ -3415,7 +3443,7 @@ void WaveformEditorItem::paint(QPainter *painter) {
 
 bool WaveformEditorItem::playbackTilesEligibleLocked(
     double visibleStart, double visibleEnd) const {
-    if (!m_playing
+    if ((!m_playing && !scrubAnimatingLocked())
         || m_presentedZoomLevel <= 1.0001
         || renderDetailDirectlyLocked(visibleStart, visibleEnd)) {
         return false;
@@ -3508,7 +3536,7 @@ WaveformEditorItem::PlaybackTile WaveformEditorItem::renderPlaybackTile(
 
 int WaveformEditorItem::playbackTilesAheadLocked(
     double visibleStart, double visibleEnd) const {
-    if (!m_playing || m_playbackTileSecondsPerPixel <= 0.0) return 0;
+    if ((!m_playing && !scrubAnimatingLocked()) || m_playbackTileSecondsPerPixel <= 0.0) return 0;
     const double tileDuration = m_playbackTileSecondsPerPixel
         * static_cast<double>(kPlaybackTileWidth);
     // Where playback takes the view while the workers make its tiles, up
@@ -3532,8 +3560,10 @@ int WaveformEditorItem::renderMissingPlaybackTilesLocked(
     const qint64 lastVisible = static_cast<qint64>(std::floor(
         std::max(visibleStart, visibleEnd - 1.0e-12) / tileDuration));
     const int ahead = playbackTilesAheadLocked(visibleStart, visibleEnd);
-    const qint64 firstWanted = firstVisible - kPlaybackTilePrefetch;
-    const qint64 lastWanted = lastVisible + std::max(ahead, kPlaybackTilePrefetch);
+    const bool reverse = m_clockState.rate < 0.0;
+    const int lookahead = std::max(ahead, kPlaybackTilePrefetch);
+    const qint64 firstWanted = firstVisible - (reverse ? lookahead : kPlaybackTilePrefetch);
+    const qint64 lastWanted = lastVisible + (reverse ? kPlaybackTilePrefetch : lookahead);
 
     for (auto iterator = m_playbackTiles.begin();
          iterator != m_playbackTiles.end();) {
@@ -3557,11 +3587,11 @@ int WaveformEditorItem::renderMissingPlaybackTilesLocked(
         candidates.push_back(tile);
     }
     for (int margin = 1; margin <= ahead; ++margin) {
-        candidates.push_back(lastVisible + margin);
+        candidates.push_back(reverse ? firstVisible - margin : lastVisible + margin);
     }
     for (int margin = 1; margin <= kPlaybackTilePrefetch; ++margin) {
-        candidates.push_back(firstVisible - margin);
-        if (margin > ahead) candidates.push_back(lastVisible + margin);
+        if (!reverse || margin > ahead) candidates.push_back(firstVisible - margin);
+        if (reverse || margin > ahead) candidates.push_back(lastVisible + margin);
     }
 
     struct Job {
@@ -4604,6 +4634,14 @@ void WaveformEditorItem::hoverMoveEvent(QHoverEvent *event) {
 
 void WaveformEditorItem::hoverEnterEvent(QHoverEvent *event) { hoverMoveEvent(event); }
 void WaveformEditorItem::hoverLeaveEvent(QHoverEvent *) { { QMutexLocker lock(&m_stateMutex); m_hoverActive = false; } publishPointerOn(); update(); }
+
+double WaveformEditorItem::scrubTimeAt(double x) const {
+    QMutexLocker lock(&m_stateMutex);
+    if (!std::isfinite(x) || x < 0.0 || x >= width()) return -1.0;
+    const auto [start, end] = visibleRangeLocked();
+    const TimeAxis axis{start, end, std::max(1, static_cast<int>(std::floor(width()))), renderScaleLocked()};
+    return end > start ? axis.timeAt(axis.columnAt(x)) : -1.0;
+}
 
 void WaveformEditorItem::mousePressEvent(QMouseEvent *event) {
     if (event->button() == Qt::MiddleButton) {

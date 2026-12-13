@@ -383,6 +383,7 @@ private slots:
     void profileDiagnosticsBypassUiThreadDiskQueue();
     void clearDiagnosticsDropsPendingDiskWrites();
     void reportedErrorsAreLoggedWithTheirCategoryAndSeverity();
+    void scrubCommandsStayWithTheirGestureAndLeaveTheSeekSerialAlone();
     void pendingSeekIgnoresStalePlaybackSnapshotUntilTargetArrives();
     void seekThatDoesNotLandReleasesThePlayhead();
     void seekLandingElsewhereReanchorsThePlayhead();
@@ -8199,6 +8200,58 @@ void BridgeClientTest::clearDiagnosticsDropsPendingDiskWrites() {
     QVERIFY(lines.first().contains(QStringLiteral("[ui] diagnostics cleared")));
 }
 
+void BridgeClientTest::scrubCommandsStayWithTheirGestureAndLeaveTheSeekSerialAlone() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    QList<QByteArray> commands;
+    client.m_sendCommandOverride = [&](const QByteArray &packet) {
+        commands.append(packet);
+        return true;
+    };
+    QVERIFY(!client.beginScrub(3.0, 0.5));
+    auto snapshot = playbackSnapshot(QStringLiteral("/fixtures/scrub.wav"), 0.0, 7);
+    snapshot.playback.state = 0;
+    client.processBinarySnapshot(snapshot);
+    commands.clear();
+    QVERIFY(!client.beginScrub(-1.0, 0.5));
+    QVERIFY(client.beginScrub(3.0, 0.5));
+    client.setScrubRate(-0.2);
+    client.endScrub();
+    client.setScrubRate(1.0);
+    client.endScrub();
+    QCOMPARE(commands.size(), 3);
+    using namespace BinaryBridgeCodec;
+    QCOMPARE(commands.at(0), encodeScrub(CmdBeginScrub, 1, 0.5, 7, 3.0));
+    QCOMPARE(commands.at(1), encodeScrub(CmdScrubRate, 1, -0.2));
+    QCOMPARE(commands.at(2), encodeScrub(CmdEndScrub, 1));
+    QCOMPARE(client.m_seeksSent, quint64(0));
+    snapshot.playback.state = 2;
+    snapshot.playback.positionAdvancing = false;
+    qint64 now = monotonicNowNs();
+    client.playbackClock()->setTimeSource([&now]() { return now; });
+    snapshot.playback.scrubId = 1;
+    snapshot.playback.scrubRate = -0.5;
+    snapshot.playback.positionSampledAtNs = now;
+    snapshot.playback.positionSeconds = 2.5;
+    client.processBinarySnapshot(snapshot);
+    QVERIFY(client.scrubbing());
+    QCOMPARE(clockPosition(client), 2.5);
+    now += 20'000'000;
+    QCOMPARE(clockPosition(client), 2.49);
+    // Delivery of the paused report can lag the last audible sample.
+    // Correct the playhead without treating release as a seek.
+    const auto epoch = client.playbackClock()->state().epoch;
+    now += 80'000'000;
+    snapshot.playback.scrubId = 0;
+    snapshot.playback.scrubRate = 0.0;
+    snapshot.playback.positionSeconds = 2.49;
+    client.processBinarySnapshot(snapshot);
+    QVERIFY(!client.scrubbing());
+    QVERIFY(!client.playbackClock()->advancing());
+    QCOMPARE(clockPosition(client), 2.49);
+    QCOMPARE(client.playbackClock()->state().epoch, epoch);
+}
+
 void BridgeClientTest::pendingSeekIgnoresStalePlaybackSnapshotUntilTargetArrives() {
     BridgeClient client;
     isolateBridgeClient(client);
@@ -12734,6 +12787,23 @@ void BridgeClientTest::testPlaybackTrackTokenDecoding()
     QVERIFY(decode(payload, &armed));
     QVERIFY(armed.playback.stopAfterCurrent);
     QVERIFY(!decode(payload + QByteArray(1, '\0'), &truncated));
+    appendLe(quint32(2)); // selected audio track precedes the optional scrub fields
+    appendLe(quint64(9));
+    QVERIFY(!decode(payload, &truncated));
+    const auto scrubTail = payload.size();
+    for (double rate : {-1.0, -0.2, 0.0, 1.0, 1.01, std::numeric_limits<double>::quiet_NaN()}) {
+        payload.resize(scrubTail);
+        appendLe(rate);
+        BinaryBridgeCodec::DecodedSnapshot scrub;
+        if (std::abs(rate) <= 1.0) {
+            QVERIFY(decode(payload, &scrub));
+            QCOMPARE(scrub.playback.audioTrack, quint32(2));
+            QCOMPARE(scrub.playback.scrubId, quint64(9));
+            QCOMPARE(scrub.playback.scrubRate, rate);
+        } else {
+            QVERIFY(!decode(payload, &scrub));
+        }
+    }
     payload = withoutGain;
 
     payload.chop(8);

@@ -3,16 +3,33 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <limits>
 
 // How a zoomed plot's view is placed against the playhead: it follows the
-// playhead, stays where a middle-drag moved it, or glides back to the
+// playhead, stays where a pan or scrub left it, or glides back to the
 // playhead from there. The waveform editor and the centered spectrogram
 // share this arithmetic; each reckons from its own view where a detached
 // view's playhead starts the glide back.
 namespace ViewFollow {
 
-enum class Mode { Playhead, Detached, Gliding };
+enum class Mode { Playhead, Detached, Parked, Gliding };
+
+inline bool stationary(Mode mode) {
+    return mode == Mode::Detached || mode == Mode::Parked;
+}
+
+inline constexpr double kScrubMargin = 0.04;
+
+// Hold the audio under a scrub press still until the moving playhead
+// reaches either margin. Reversing then crosses the view just scrolled
+// into sight.
+inline double scrubStart(double lastStart, double span, double position,
+                         double left = kScrubMargin, double right = kScrubMargin) {
+    const double start = std::isfinite(lastStart) ? lastStart : position - span / 2;
+    return std::clamp(start, position - span + span * right, position - span * left);
+}
 
 // Where in a detached view's width the playhead, moving through it, starts
 // the glide back to following it.
@@ -23,11 +40,23 @@ inline constexpr double kReattachGlideSeconds = 2.0;
 
 struct State {
     Mode mode{Mode::Playhead};
-    // Gliding: where the playhead was as the glide began, in the track and
-    // in the view's width.
+    // Parked or gliding: the playhead's starting position in the track
+    // and in the view's width.
     double glideFrom{0.0};
     double glideFromFraction{kReattachViewFraction};
+
+    double parkedStart(double span) const { return glideFrom - glideFromFraction * span; }
 };
+
+// A released scrub holds the last drawn view, with the playhead at its
+// final fraction. Unlike a pan, it glides as soon as playback resumes.
+// A cue can land a little beyond the last frame at deep zoom.
+inline State parkScrub(double position, double start, double end) {
+    if (!(end > start)) return {};
+    const double span = end - start;
+    if (position < start || position >= end) start = scrubStart(start, span, position);
+    return {Mode::Parked, position, (position - start) / span};
+}
 
 // Which point of a detached view glides it back, as the user lets go of it
 // (#798). A playhead left of the re-attach point glides it back there. One
@@ -104,6 +133,38 @@ inline double glideEase(double progress) {
     return progress * progress * (3.0 - 2.0 * progress);
 }
 
+// A press inside a scrolling margin starts with just the space that was
+// already there. Ease that margin back to its normal width on the frame
+// clock, even if the scrub has stopped moving. Only the boundary moves:
+// turning back into the view leaves the last drawn range in place.
+struct ScrubEdge {
+    static constexpr std::int64_t durationNs = 180'000'000;
+    std::int64_t beganNs{0};
+    double left{kScrubMargin};
+    double right{kScrubMargin};
+
+    static ScrubEdge begin(double position, double start, double end, std::int64_t nowNs) {
+        if (!(end > start) || position < start || position >= end) return {};
+        const double fraction = (position - start) / (end - start);
+        return {nowNs, std::min(fraction, kScrubMargin), std::min(1.0 - fraction, kScrubMargin)};
+    }
+
+    bool active() const { return left < kScrubMargin || right < kScrubMargin; }
+
+    double start(double lastStart, double span, double position, std::int64_t nowNs) const {
+        if (!active()) return scrubStart(lastStart, span, position);
+        const double elapsed = static_cast<double>(nowNs - beganNs) / durationNs;
+        const double ease = glideEase(std::clamp(elapsed, 0.0, 1.0));
+        return scrubStart(lastStart, span, position,
+                          std::lerp(left, kScrubMargin, ease), std::lerp(right, kScrubMargin, ease));
+    }
+
+    // Keep requesting frames through the one that shows the full margin.
+    void frameDrawn(std::int64_t nowNs) {
+        if (active() && nowNs - beganNs >= durationNs) *this = {};
+    }
+};
+
 inline double glideEaseSlope(double progress) {
     return 6.0 * progress * (1.0 - progress);
 }
@@ -115,7 +176,7 @@ inline double glideProgress(double position, double from) {
 }
 
 // Where in the view's width the playhead is while the view glides back in
-// `state`: from where the glide began to the middle, never further right,
+// `state`: from where the glide began to the middle, from either side,
 // so that it never leaves the view, however deep the zoom.
 inline double glidePlayheadFraction(double position, const State &state) {
     return state.glideFromFraction
@@ -123,8 +184,7 @@ inline double glidePlayheadFraction(double position, const State &state) {
 }
 
 // How fast a view `span` seconds wide moves while it glides back in
-// `state`, over playback's speed: faster than playback, as the playhead
-// moves to the middle, and at playback's at both ends.
+// `state`, relative to playback. A glide from the left can move backwards.
 inline double glideViewSpeed(double span, double position, const State &state) {
     return 1.0 + (state.glideFromFraction - 0.5) * span
         * glideEaseSlope(glideProgress(position, state.glideFrom)) / kReattachGlideSeconds;

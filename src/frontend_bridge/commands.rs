@@ -166,6 +166,9 @@ fn handle_playback_bridge_command(
         BridgePlaybackCommand::Stop => context.playback.command(PlaybackCommand::Stop),
         BridgePlaybackCommand::Next => context.playback.command(PlaybackCommand::Next),
         BridgePlaybackCommand::Previous => context.playback.command(PlaybackCommand::Previous),
+        BridgePlaybackCommand::Scrub(command) => {
+            context.playback.command(PlaybackCommand::Scrub(*command));
+        }
         BridgePlaybackCommand::Seek(pos) => {
             context.playback.command(PlaybackCommand::Seek(*pos));
         }

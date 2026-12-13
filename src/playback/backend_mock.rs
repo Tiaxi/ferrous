@@ -117,11 +117,33 @@ fn spawn_with_clock(
                     .position
                     .saturating_add(tick.saturating_duration_since(last_tick));
             }
+            if runtime.snapshot.scrub_id != 0 {
+                let elapsed = tick
+                    .saturating_duration_since(last_tick)
+                    .mul_f64(runtime.snapshot.scrub_rate.abs());
+                let snap = &mut runtime.snapshot;
+                let position = if snap.scrub_rate < 0.0 {
+                    snap.position.saturating_sub(elapsed)
+                } else {
+                    snap.position.saturating_add(elapsed).min(snap.duration)
+                };
+                snap.scrub_travel += position.abs_diff(snap.position);
+                snap.position = position;
+            }
             last_tick = tick;
             runtime.handle_command(cmd);
             if runtime.track_change.is_some() || runtime.snapshot.state == PlaybackState::Stopped {
+                runtime.snapshot.scrub_id = 0;
+                runtime.snapshot.scrub_travel = Duration::ZERO;
                 runtime.snapshot.stop_after_current = false;
                 let _ = runtime.queue.set_stop_after_current(false);
+            }
+            let snap = &mut runtime.snapshot;
+            if snap.scrub_id == 0
+                || (snap.scrub_rate < 0.0 && snap.position.is_zero())
+                || (snap.scrub_rate > 0.0 && snap.position >= snap.duration)
+            {
+                snap.scrub_rate = 0.0;
             }
             runtime.snapshot.play_next = runtime.queue.play_next();
             // The simulated position is where playback is now, and
@@ -201,9 +223,44 @@ impl MockPlaybackRuntime {
         let _ = self.event_tx.send(PlaybackEvent::PathsRemapped);
     }
 
+    fn scrub(&mut self, command: super::ScrubCommand) {
+        use super::ScrubCommand;
+        match command {
+            ScrubCommand::Begin {
+                id,
+                track_token,
+                origin,
+                rate,
+            } if self.snapshot.current.is_some()
+                && self.snapshot.track_token == track_token
+                && id != 0
+                && rate.is_finite() =>
+            {
+                self.snapshot.state = PlaybackState::Paused;
+                self.snapshot.current_queue_index = self.queue.current_index();
+                self.snapshot.position = origin.min(self.snapshot.duration);
+                self.snapshot.scrub_id = id;
+                self.snapshot.scrub_rate = rate.clamp(-1.0, 1.0);
+            }
+            ScrubCommand::Rate { id, rate } if id == self.snapshot.scrub_id && rate.is_finite() => {
+                self.snapshot.scrub_rate = rate.clamp(-1.0, 1.0);
+            }
+            ScrubCommand::End { id } if id == self.snapshot.scrub_id => {
+                self.snapshot.scrub_id = 0;
+                let _ = self.event_tx.send(PlaybackEvent::Seeked {
+                    position: self.snapshot.position,
+                });
+            }
+            _ => {}
+        }
+    }
+
     fn handle_command(&mut self, cmd: PlaybackCommand) {
         if cmd.edits_queue() {
             self.snapshot.queue_commands += 1;
+        }
+        if cmd.interrupts_scrub() {
+            self.snapshot.scrub_id = 0;
         }
         match cmd {
             PlaybackCommand::LoadQueue(paths) => self.load_queue(paths, 0),
@@ -272,6 +329,7 @@ impl MockPlaybackRuntime {
                 }
             }
             PlaybackCommand::Stop => self.stop(),
+            PlaybackCommand::Scrub(command) => self.scrub(command),
             PlaybackCommand::Seek(pos) => self.seek(pos),
             PlaybackCommand::Cue { position, expected } => self.cue(position, expected),
             PlaybackCommand::SetVolume(vol) => {

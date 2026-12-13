@@ -435,7 +435,7 @@ impl WaveformSession {
         Self::open_track(path, 0)
     }
 
-    fn open_track(path: &Path, audio_track: u32) -> anyhow::Result<Self> {
+    pub(super) fn open_track(path: &Path, audio_track: u32) -> anyhow::Result<Self> {
         let mut identity = SourceIdentity::of(path, &std::fs::File::open(path)?.metadata()?)?;
         #[cfg(test)]
         test_hooks::identified();
@@ -477,6 +477,71 @@ impl WaveformSession {
         // Cache updates are single statements; a panic between them leaves
         // at worst a byte count that evicts early.
         self.caches.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The scrub stream needs speaker positions in decoder order. In
+    /// particular, 5.1 with side speakers and 5.1 with rear speakers have
+    /// identical channel counts.
+    #[cfg(feature = "gst")]
+    pub(super) fn channel_positions(&self) -> Vec<gstreamer_audio::AudioChannelPosition> {
+        use gstreamer::prelude::*;
+        use gstreamer_audio::AudioChannelPosition as P;
+        let decoder = self.decoder.lock().unwrap_or_else(PoisonError::into_inner);
+        match &decoder.source {
+            AudioFrameSource::Gst { appsink, .. } => appsink
+                .static_pad("sink")
+                .and_then(|pad| pad.current_caps())
+                .and_then(|caps| gstreamer_audio::AudioInfo::from_caps(&caps).ok())
+                .and_then(|info| info.positions().map(<[_]>::to_vec))
+                .unwrap_or_default(),
+            AudioFrameSource::Symphonia {
+                format, track_id, ..
+            } => {
+                // In the order of Symphonia's Channels bits.
+                const POSITIONS: [P; 26] = [
+                    P::FrontLeft,
+                    P::FrontRight,
+                    P::FrontCenter,
+                    P::Lfe1,
+                    P::RearLeft,
+                    P::RearRight,
+                    P::FrontLeftOfCenter,
+                    P::FrontRightOfCenter,
+                    P::RearCenter,
+                    P::SideLeft,
+                    P::SideRight,
+                    P::TopCenter,
+                    P::TopFrontLeft,
+                    P::TopFrontCenter,
+                    P::TopFrontRight,
+                    P::TopRearLeft,
+                    P::TopRearCenter,
+                    P::TopRearRight,
+                    P::SurroundLeft,
+                    P::SurroundRight,
+                    P::WideLeft,
+                    P::WideRight,
+                    P::None,
+                    P::None,
+                    P::None,
+                    P::Lfe2,
+                ];
+                format
+                    .tracks()
+                    .iter()
+                    .find(|t| t.id == *track_id)
+                    .and_then(|t| t.codec_params.channels)
+                    .map(|channels| {
+                        channels
+                            .iter()
+                            .filter_map(|ch| {
+                                POSITIONS.get(ch.bits().trailing_zeros() as usize).copied()
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
+        }
     }
 
     /// The PCM of tile `index`, for a window that reads it at sample
@@ -731,7 +796,7 @@ impl WaveformSession {
         self.adopted.load(Ordering::Relaxed)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "gst"))]
     pub(super) fn eof_frame(&self) -> Option<u64> {
         self.caches().eof_frame
     }

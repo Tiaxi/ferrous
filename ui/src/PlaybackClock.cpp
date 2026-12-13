@@ -39,10 +39,10 @@ double PlaybackClockState::positionAt(qint64 nowNs) const {
 }
 
 std::optional<qint64> PlaybackClockState::reachesAt(double position) const {
-    if (positionAt(anchorNs) >= position) {
+    if (rate < 0.0 ? positionAt(anchorNs) <= position : positionAt(anchorNs) >= position) {
         return std::numeric_limits<qint64>::min();
     }
-    if (!advancing() || (durationSeconds > 0.0 && position > durationSeconds)) {
+    if (rate == 0.0 || position < 0.0 || (durationSeconds > 0.0 && position > durationSeconds)) {
         return std::nullopt;
     }
     const double untilNs = std::ceil((position - anchorSeconds) / rate * kNanosPerSecond);
@@ -78,11 +78,12 @@ void PlaybackClock::applySample(const PlaybackSample &sample, bool jump) {
         ? std::max(0.0, sample.durationSeconds)
         : 0.0;
     sampled.trackToken = sample.trackToken;
+    sampled.scrubbing = sample.scrubbing;
     sampled.anchorSeconds = std::isfinite(sample.positionSeconds)
         ? std::max(0.0, sample.positionSeconds)
         : 0.0;
     sampled.anchorNs = sample.sampledAtNs > 0 ? sample.sampledAtNs : now;
-    sampled.rate = sample.advancing ? 1.0 : 0.0;
+    sampled.rate = sample.scrubbing ? sample.scrubRate : (sample.advancing ? 1.0 : 0.0);
 
     const bool trackChanged = sample.trackToken != m_state.trackToken;
     const double displayed = m_state.positionAt(now);
@@ -98,15 +99,19 @@ void PlaybackClock::applySample(const PlaybackSample &sample, bool jump) {
         setState(scheduled);
         return;
     }
-    if (!jump && !trackChanged && sample.advancing && m_state.advancing()
-        && std::abs(error) <= kMaxSlewErrorSeconds) {
+    // Slew small timing corrections from the displayed position in either
+    // direction. A reversal, a stationary head or a new gesture takes its
+    // own anchor immediately, without carrying the old velocity across.
+    const bool continuing = sampled.scrubbing == m_state.scrubbing
+        && sampled.rate * m_state.rate > 0.0;
+    if (!jump && !trackChanged && continuing && std::abs(error) <= kMaxSlewErrorSeconds) {
         // Make the difference up by the next samples, from where the
         // position is shown now, so that it neither steps nor goes back.
         PlaybackClockState slewed = sampled;
         slewed.anchorSeconds = displayed;
         slewed.anchorNs = now;
-        slewed.rate = 1.0 + std::clamp(
-            error / kSlewHorizonSeconds, -kMaxRateOffset, kMaxRateOffset);
+        const double limit = kMaxRateOffset * std::abs(sampled.rate);
+        slewed.rate = sampled.rate + std::clamp(error / kSlewHorizonSeconds, -limit, limit);
         slewed.epoch = m_state.epoch;
         setState(slewed);
         return;
@@ -123,6 +128,7 @@ void PlaybackClock::holdAt(double positionSeconds) {
     held.anchorSeconds = std::isfinite(positionSeconds) ? std::max(0.0, positionSeconds) : 0.0;
     held.anchorNs = nowNs();
     held.rate = 0.0;
+    held.scrubbing = false;
     held.epoch = m_state.epoch + 1;
     setState(held);
 }
@@ -145,6 +151,8 @@ void PlaybackClock::setState(const PlaybackClockState &state) {
     // A correction of the advancing position moves positionSeconds by its
     // steps; anything else shows where the position is now.
     update(jumped
+           || state.scrubbing != previous.scrubbing
+           || state.scrubMoving() != previous.scrubMoving()
            || state.advancing() != previous.advancing()
            || state.durationSeconds != previous.durationSeconds);
     if (jumped) {
@@ -235,7 +243,7 @@ void PlaybackClock::update(bool exact) {
 }
 
 void PlaybackClock::scheduleTick(qint64 now, double position) {
-    if (!m_state.advancing() || !m_frameUpdatesEnabled) {
+    if (m_state.rate == 0.0 || !m_frameUpdatesEnabled) {
         m_tickTimer.stop();
         m_nextTickNs.reset();
         return;
@@ -254,7 +262,10 @@ void PlaybackClock::scheduleTick(qint64 now, double position) {
     // one, the position reaches its end but never goes past it.
     const double nextSecond = std::floor(position) + 1.0;
     const double duration = m_state.durationSeconds;
-    if (duration <= 0.0 || nextSecond + kPastBoundarySeconds <= duration) {
+    const bool reverse = m_state.rate < 0.0;
+    if (reverse) {
+        consider(m_state.reachesAt(std::floor(position) - kPastBoundarySeconds));
+    } else if (duration <= 0.0 || nextSecond + kPastBoundarySeconds <= duration) {
         consider(m_state.reachesAt(nextSecond + kPastBoundarySeconds));
     } else if (nextSecond <= duration) {
         consider(m_state.reachesAt(duration));
@@ -267,9 +278,10 @@ void PlaybackClock::scheduleTick(qint64 now, double position) {
             // A step that waits for its frame.
             step = now;
         } else if (m_positionStepSeconds > 0.0) {
+            const double direction = reverse ? -1.0 : 1.0;
             step = m_state.reachesAt(
-                (std::floor(position / m_positionStepSeconds + 0.5) + 0.5) * m_positionStepSeconds
-                + kPastBoundarySeconds);
+                (std::floor(position / m_positionStepSeconds + 0.5) + direction * 0.5) * m_positionStepSeconds
+                + direction * kPastBoundarySeconds);
         } else {
             step = now + frameNs;
         }

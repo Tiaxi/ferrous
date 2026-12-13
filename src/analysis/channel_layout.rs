@@ -168,6 +168,17 @@ mod tests {
                 .join(format!("ferrous-layout-{}-{mask}.wav", std::process::id()));
             std::fs::write(&path, bytes).expect("write generated WAV fixture");
             let actual = probe_source_channel_labels(&path);
+            #[cfg(feature = "gst")]
+            {
+                use gstreamer_audio::AudioChannelPosition as P;
+                let pcm =
+                    crate::analysis::scrub_pcm::Samples::open(&path, 0, std::time::Duration::ZERO)
+                        .unwrap();
+                let mut positions = [P::None; 6];
+                gstreamer::init().unwrap();
+                P::positions_from_mask(pcm.mask, &mut positions).unwrap();
+                assert_eq!(positions.map(gst_channel_label), expected);
+            }
             std::fs::remove_file(path).expect("remove generated WAV fixture");
             assert_eq!(actual, expected);
         }

@@ -703,6 +703,7 @@ public:
     // view. Use the requested hop even while the previous canvas shows.
     Q_INVOKABLE double spanAtZoom(double zoom) const;
     Q_INVOKABLE void centerViewOn(double seconds);
+    Q_INVOKABLE double scrubTimeAt(double x) const;
     // The deepest zoom the wheel goes to: 16, or the default zoom where that
     // is deeper.
     double maximumZoomLevel() const;
@@ -874,7 +875,7 @@ private:
     static CenteredDisplayRange followedDisplayRange(
         const SpectrogramViewFollow::Snapshot &follow,
         double positionSeconds,
-        int visibleWindowCols,
+        int canvasWidth,
         qint64 maxColCount,
         qint64 estimateCount,
         double columnsPerSecond,
@@ -958,7 +959,8 @@ private:
         int canvasWidth,
         int canvasHeight,
         double canvasZoom,
-        double columnsPerSecond) const;
+        double columnsPerSecond,
+        qint64 frameNs = -1) const;
 
     void rebuildPalette();
     void invalidateMapping();
@@ -1679,6 +1681,8 @@ private:
     QMetaObject::Connection m_clockConnection;
     // A copy of the clock's state, which the render thread evaluates.
     PlaybackClockState m_clockState;
+    ViewFollow::ScrubEdge m_scrubEdge;
+    bool scrubAnimatingLocked() const { return m_clockState.scrubMoving() || m_scrubEdge.active(); }
     // The playback travel up to m_playbackTravelAt; the shown position's
     // course since then adds the rest.
     double m_playbackTravelSeconds{0.0};
@@ -1850,7 +1854,7 @@ private:
     };
     std::optional<FollowedAgainFrom> m_followedAgainFrom;
     bool m_showsMovedView{false};
-    // The part of the track the last frame showed, for tests.
+    // The part of the track the last frame showed. The scrub gesture starts here.
     std::pair<double, double> m_drawnRange{std::numeric_limits<double>::quiet_NaN(),
         std::numeric_limits<double>::quiet_NaN()};
 

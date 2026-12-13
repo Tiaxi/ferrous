@@ -19,7 +19,7 @@ qint64 steadyMs() {
 bool sameClockState(const PlaybackClockState &a, const PlaybackClockState &b) {
     return a.anchorSeconds == b.anchorSeconds && a.anchorNs == b.anchorNs && a.rate == b.rate
         && a.durationSeconds == b.durationSeconds && a.trackToken == b.trackToken
-        && a.epoch == b.epoch;
+        && a.epoch == b.epoch && a.scrubbing == b.scrubbing;
 }
 
 } // namespace
@@ -177,7 +177,8 @@ void SpectrogramViewFollow::noteOwnSeek(double seconds) {
     }
 }
 
-void SpectrogramViewFollow::clockChanged(const PlaybackClockState &next, qint64 nowNs) {
+void SpectrogramViewFollow::clockChanged(const PlaybackClockState &next, qint64 nowNs,
+                                         std::pair<double, double> drawnRange) {
     bool placementChanged = false;
     bool sameTrack = false;
     {
@@ -190,35 +191,54 @@ void SpectrogramViewFollow::clockChanged(const PlaybackClockState &next, qint64 
         const bool known = m_clockKnown;
         m_clockState = next;
         m_clockKnown = true;
-        if (!known || m_state.mode == ViewFollow::Mode::Playhead) {
-            return;
-        }
+        if (!known) return;
         const bool trackChanged = next.trackToken != previous.trackToken;
         const bool explicitSeek = next.epoch != previous.epoch || trackChanged;
-        const double previousPosition = previous.positionAt(nowNs);
-        const double position = next.positionAt(nowNs);
-        const auto near = [this](double seconds) {
-            return std::abs(seconds - m_ownSeekSeconds) <= ViewFollow::kOwnSeekToleranceSeconds;
-        };
-        const bool ownSeek = !std::isnan(m_ownSeekSeconds) && near(position)
-            && (!explicitSeek || !m_ownSeekLanded || near(previousPosition));
-        if (explicitSeek) {
-            // The plot's own seek, as it lands and as the engine confirms
-            // it, keeps a detached view where it is. Any other jump, such
-            // as a seek from the seek bar, the keyboard or MPRIS, a stop or
-            // a track change, including a gapless successor and Repeat-One,
-            // brings it back to the playhead.
-            if (ownSeek && !trackChanged && m_state.mode == ViewFollow::Mode::Detached) {
-                m_ownSeekLanded = true;
-                armLocked(position);
-            } else {
-                reattachLocked();
-                sameTrack = !trackChanged;
-            }
+        if (previous.scrubbing && !next.scrubbing && !next.advancing() && !explicitSeek) {
+            reattachLocked();
+            m_state = ViewFollow::parkScrub(
+                next.positionAt(nowNs), drawnRange.first, drawnRange.second);
+            // Keep the playhead at the same place in the width as zoom
+            // changes. Holding the old left edge would zoom it out of view.
+            m_anchorSeconds = m_state.glideFrom;
+            m_anchorFraction = m_state.glideFromFraction;
             placementChanged = true;
-        } else if (!ownSeek) {
-            // Playback has moved on from it: a later seek there is another's.
-            m_ownSeekSeconds = std::numeric_limits<double>::quiet_NaN();
+        } else if (m_state.mode == ViewFollow::Mode::Parked && next.scrubbing) {
+            // A new press can be close enough to leave the clock epoch
+            // unchanged. The decoder follows the scrub again immediately.
+            reattachLocked();
+            placementChanged = true;
+        } else if (m_state.mode == ViewFollow::Mode::Parked && next.advancing() && !explicitSeek) {
+            m_state.mode = ViewFollow::Mode::Gliding;
+            placementChanged = true;
+        } else if (m_state.mode == ViewFollow::Mode::Playhead) {
+            return;
+        } else {
+            const double previousPosition = previous.positionAt(nowNs);
+            const double position = next.positionAt(nowNs);
+            const auto near = [this](double seconds) {
+                return std::abs(seconds - m_ownSeekSeconds) <= ViewFollow::kOwnSeekToleranceSeconds;
+            };
+            const bool ownSeek = !std::isnan(m_ownSeekSeconds) && near(position)
+                && (!explicitSeek || !m_ownSeekLanded || near(previousPosition));
+            if (explicitSeek) {
+                // The plot's own seek, as it lands and as the engine confirms
+                // it, keeps a detached view where it is. Any other jump, such
+                // as a seek from the seek bar, the keyboard or MPRIS, a stop or
+                // a track change, including a gapless successor and Repeat-One,
+                // brings it back to the playhead.
+                if (ownSeek && !trackChanged && m_state.mode == ViewFollow::Mode::Detached) {
+                    m_ownSeekLanded = true;
+                    armLocked(position);
+                } else {
+                    reattachLocked();
+                    sameTrack = !trackChanged;
+                }
+                placementChanged = true;
+            } else if (!ownSeek) {
+                // Playback has moved on from it: a later seek there is another's.
+                m_ownSeekSeconds = std::numeric_limits<double>::quiet_NaN();
+            }
         }
     }
     if (placementChanged) {
@@ -309,7 +329,9 @@ void SpectrogramViewFollow::sendBackendAnchor() {
     {
         QMutexLocker lock(&m_mutex);
         token = m_clockState.trackToken;
-        if (m_state.mode == ViewFollow::Mode::Detached && m_spanSeconds > 0.0) {
+        // An off-center parked playhead can leave part of the view
+        // outside a decode window centered on the playhead.
+        if (ViewFollow::stationary(m_state.mode) && m_spanSeconds > 0.0) {
             center = detachedLeftLocked() + 0.5 * m_spanSeconds;
         }
     }
