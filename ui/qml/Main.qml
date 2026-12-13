@@ -320,6 +320,7 @@ ApplicationWindow {
         property bool showLevelMeter: false
         property bool showSpectrogramCrosshair: false
         property bool showSpectrogramScale: false
+        property bool showFrequencyLegend: true
         property bool spectrogramZoomEnabled: true
         property var soloedChannels: []
         property double mutedChannelsMask: 0
@@ -469,7 +470,7 @@ ApplicationWindow {
                 showLevelMeter: false, librarySortMode: 0, systemMediaControlsEnabled: true,
                 preventDisplaySleepInFullscreen: true, showFullscreenTitleStrip: false,
                 stretchShortTracks: true, showSpectrogramCrosshair: false,
-                showSpectrogramScale: false, channelButtonsVisibility: 1,
+                showSpectrogramScale: false, showFrequencyLegend: true, channelButtonsVisibility: 1,
                 spectrogramZoomEnabled: true, libraryWatchEnabled: true,
                 spectrogramFrequencyCap: false, lastFmShowScrobbleProgress: true,
                 lastFmNowPlayingShortTracks: true, lastFmSendScrobblesAtPlayEnd: false,
@@ -479,6 +480,7 @@ ApplicationWindow {
             }
         }
         function setShowSpectrogramCrosshair(value) { showSpectrogramCrosshair = value }
+        function setShowFrequencyLegend(value) { showFrequencyLegend = value }
         function setShowSpectrogramScale(value) { showSpectrogramScale = value }
         function setSpectrogramZoomEnabled(value) { spectrogramZoomEnabled = value }
         property int spectralPlotTag: 0
@@ -1252,17 +1254,27 @@ ApplicationWindow {
         checked: uiBridge.showLevelMeter
         onTriggered: uiBridge.setShowLevelMeter(checked)
     }
-    // The scale is the spectrogram's only: the waveform has none.
     Components.ShortcutAction {
         id: showScaleAction
         objectName: "showScaleAction"
         shortcutId: "show_scale"
         overrides: root.keyboardShortcutOverrides
-        text: I18n.i18nc("@action:inmenu", "Show Frequency and &Time Scale")
+        text: I18n.i18nc("@action:inmenu", "Show Axis Labels and &Time Scale")
         checkable: true
         checked: uiBridge.showSpectrogramScale
-        enabled: viewerController.shownMode === 0
+        enabled: viewerController.shownMode !== 1
         onTriggered: uiBridge.setShowSpectrogramScale(checked)
+    }
+    Components.ShortcutAction {
+        id: showFrequencyLegendAction
+        objectName: "showFrequencyLegendAction"
+        shortcutId: "show_frequency_legend"
+        overrides: root.keyboardShortcutOverrides
+        text: I18n.i18nc("@action:inmenu", "Show Frequency Le&gend")
+        checkable: true
+        checked: uiBridge.showFrequencyLegend
+        enabled: viewerController.shownMode >= 2
+        onTriggered: uiBridge.setShowFrequencyLegend(checked)
     }
     Components.ShortcutAction {
         id: autoCenterSelectionAction
@@ -1599,7 +1611,8 @@ ApplicationWindow {
             title: I18n.i18nc("@title:group keyboard shortcuts of the View menu", "View"),
             actions: [
                 visualizationViewerAction, albumArtViewerAction, spectrogramModeAction, waveformModeAction, spectralPanModeAction, spectralPhaseModeAction,
-                showLevelMeterAction, showScaleAction, autoCenterSelectionAction, resetZoomAction,
+                showLevelMeterAction, showScaleAction, showFrequencyLegendAction,
+                autoCenterSelectionAction, resetZoomAction,
                 followPlayheadAction, lockPanesAction
             ]
         },
@@ -1750,6 +1763,7 @@ ApplicationWindow {
             MenuSeparator {}
             Components.AppMenuItem { action: showLevelMeterAction }
             Components.AppMenuItem { action: showScaleAction }
+            Components.AppMenuItem { action: showFrequencyLegendAction }
             MenuSeparator {}
             // By what they act on: the plot, then the queue. Two items
             // that follow read as one another's variants in one group.

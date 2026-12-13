@@ -2736,6 +2736,7 @@ void UiDialogsTest::everyConfigureSettingReachesTheBridge() {
         {kVisualizationPage, "spectrogramLogScaleCheckBox", "logScale"},
         {kVisualizationPage, "spectrogramFrequencyCapCheckBox", "spectrogramFrequencyCap"},
         {kVisualizationPage, "spectrogramScaleCheckBox", "showSpectrogramScale"},
+        {kVisualizationPage, "frequencyLegendCheckBox", "showFrequencyLegend"},
         {kVisualizationPage, "spectrogramCrosshairCheckBox", "showSpectrogramCrosshair"},
         {kVisualizationPage, "spectrogramFpsCheckBox", "showFps"},
         {kVisualizationPage, "spectrogramZoomCheckBox", "spectrogramZoomEnabled"},
@@ -3509,7 +3510,8 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
              QStringLiteral("spectrogramFftComboBox"), QStringLiteral("dbRangeSlider"),
              QStringLiteral("spectrogramLogScaleCheckBox"), QStringLiteral("spectrogramFrequencyCapCheckBox"),
              QStringLiteral("visualizationDisplayHeading"), QStringLiteral("spectrogramDisplayComboBox"),
-             QStringLiteral("spectrogramScaleCheckBox"), QStringLiteral("spectrogramFpsCheckBox"),
+             QStringLiteral("spectrogramScaleCheckBox"), QStringLiteral("frequencyLegendCheckBox"),
+             QStringLiteral("spectrogramFpsCheckBox"),
              QStringLiteral("spectrogramCrosshairCheckBox"), QStringLiteral("showLevelMeterCheckBox"),
              QStringLiteral("visualizationInteractionHeading"), QStringLiteral("channelButtonsComboBox"),
              QStringLiteral("spectrogramZoomCheckBox"), QStringLiteral("stretchShortTracksCheckBox")}},
@@ -3626,10 +3628,10 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
     }
     // Within a group, the rows are 4 px apart; a help text is 4 px under
     // its control and 12 px above the next row.
-    // The Show group's three check boxes are together, the crosshair's last
+    // The Show group's check boxes are together, the crosshair's last
     // with its help under it (which read as Frame rate's while that was
     // between them; before, Frame rate stood apart under the help).
-    QVERIFY(gapIs(named("spectrogramScaleCheckBox"), named("spectrogramFpsCheckBox"), 4));
+    QVERIFY(gapIs(named("frequencyLegendCheckBox"), named("spectrogramFpsCheckBox"), 4));
     QVERIFY(gapIs(named("spectrogramFpsCheckBox"), named("spectrogramCrosshairCheckBox"), 4));
     QVERIFY(gapIs(named("spectrogramCrosshairCheckBox"), crosshairHelp, 4));
     QVERIFY(gapIs(crosshairHelp, named("showLevelMeterCheckBox"), 12));

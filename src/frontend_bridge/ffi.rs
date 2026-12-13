@@ -2752,6 +2752,7 @@ fn parse_settings_command(
                 pause_on_disconnect,
             })
         }
+        93 => BridgeSettingsCommand::SetShowFrequencyLegend(reader.read_u8()? != 0),
         _ => return Ok(None),
     };
     reader.expect_done()?;
@@ -3664,6 +3665,10 @@ fn encode_settings_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
         u8::from(integrations.lastfm_send_scrobbles_at_play_end),
     );
     push_audio_output(&mut out, snapshot);
+    push_u8(
+        &mut out,
+        u8::from(snapshot.settings.display.show_frequency_legend),
+    );
     out
 }
 
@@ -4458,6 +4463,7 @@ mod tests {
                     show_fullscreen_title_strip: true,
                     show_spectrogram_crosshair: false,
                     show_spectrogram_scale: false,
+                    show_frequency_legend: true,
                     channel_buttons_visibility: 1,
                     spectrogram_zoom_enabled: true,
                     spectrogram_frequency_cap: false,
@@ -6454,7 +6460,7 @@ mod tests {
     #[test]
     fn switch_setting_commands_and_snapshot_share_protocol() {
         let after_flags = SETTINGS_VOLUME_REQUESTS_BYTES + SETTINGS_NO_KEYBOARD_SHORTCUTS_BYTES;
-        let switches: [SwitchProtocol; 8] = [
+        let switches: [SwitchProtocol; 9] = [
             // Followed by library watching and the queue's column widths.
             (
                 65,
@@ -6500,13 +6506,19 @@ mod tests {
                 87,
                 BridgeSettingsCommand::SetLastFmNowPlayingShortTracks,
                 |settings, on| settings.integrations.lastfm_now_playing_short_tracks = on,
-                2 + SETTINGS_AUDIO_OUTPUT_BYTES,
+                3 + SETTINGS_AUDIO_OUTPUT_BYTES,
             ),
             (
                 88,
                 BridgeSettingsCommand::SetLastFmSendScrobblesAtPlayEnd,
                 |settings, on| settings.integrations.lastfm_send_scrobbles_at_play_end = on,
-                1 + SETTINGS_AUDIO_OUTPUT_BYTES,
+                2 + SETTINGS_AUDIO_OUTPUT_BYTES,
+            ),
+            (
+                93,
+                BridgeSettingsCommand::SetShowFrequencyLegend,
+                |settings, on| settings.display.show_frequency_legend = on,
+                1,
             ),
         ];
         for (id, command, set, from_end) in switches {
@@ -6544,10 +6556,8 @@ mod tests {
     /// shows the gain.
     const SETTINGS_REPLAY_GAIN_BYTES: usize = 10;
 
-    /// The bytes after the ReplayGain settings, which end the settings
-    /// section: whether a track too short to scrobble shows as now playing,
-    /// and whether a scrobble is sent once its play ends.
-    const SETTINGS_AFTER_REPLAY_GAIN_BYTES: usize = 2 + SETTINGS_AUDIO_OUTPUT_BYTES;
+    // Two Last.fm flags, audio output and the frequency legend flag.
+    const SETTINGS_AFTER_REPLAY_GAIN_BYTES: usize = 2 + SETTINGS_AUDIO_OUTPUT_BYTES + 1;
     // Two empty strings, the disconnect policy and an empty device list.
     const SETTINGS_AUDIO_OUTPUT_BYTES: usize = 13;
 
@@ -6772,7 +6782,8 @@ mod tests {
             };
             let mut tail = Vec::new();
             push_audio_output(&mut tail, &snapshot);
-            assert!(encode_settings_section(&snapshot).ends_with(&tail));
+            let settings = encode_settings_section(&snapshot);
+            assert!(settings[..settings.len() - 1].ends_with(&tail));
             let mut list = Vec::new();
             push_u32(&mut list, 1);
             push_string(&mut list, &dac.id);

@@ -418,6 +418,7 @@ fn handle_settings_bridge_command(
         | BridgeSettingsCommand::SetShowFps(_)
         | BridgeSettingsCommand::SetShowSpectrogramCrosshair(_)
         | BridgeSettingsCommand::SetShowSpectrogramScale(_)
+        | BridgeSettingsCommand::SetShowFrequencyLegend(_)
         | BridgeSettingsCommand::SetChannelButtonsVisibility(_)
         | BridgeSettingsCommand::SetSpectrogramZoomEnabled(_) => {
             handle_display_settings_command(cmd, state, context);
@@ -493,6 +494,10 @@ fn handle_display_settings_command(
         }
         BridgeSettingsCommand::SetShowSpectrogramScale(enabled) => {
             state.settings.display.show_spectrogram_scale = *enabled;
+            *context.settings_dirty = true;
+        }
+        BridgeSettingsCommand::SetShowFrequencyLegend(enabled) => {
+            state.settings.display.show_frequency_legend = *enabled;
             *context.settings_dirty = true;
         }
         BridgeSettingsCommand::SetChannelButtonsVisibility(value) => {

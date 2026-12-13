@@ -77,7 +77,7 @@ pub(crate) fn prism(hz: f32) -> [f32; 3] {
     ]
 }
 
-// In each row R,G,B are summed magnitudes. Keep the loudest contributing
+// In each row R,G,B are summed powers. Keep the loudest contributing
 // bin separately for the readout: the mixed colour has no unique frequency.
 pub(super) struct PairProjection {
     pub pair: SpectralPair,
@@ -92,19 +92,19 @@ impl PairProjection {
         Self {
             pair,
             weights: (0..shown_bins(size, rate, capped))
-                .map(|bin| prism(small_usize_to_f32(bin) * hz))
+                .map(|bin| prism(small_usize_to_f32(bin) * hz).map(|w| w * w))
                 .collect(),
             // -100 dBFS, relative to a full-scale windowed sinusoid.
-            floor: small_usize_to_f32(size) * 0.35875 * 0.5 * 1e-5,
+            floor: (small_usize_to_f32(size) * 0.35875 * 0.5 * 1e-5).powi(2),
             row: vec![0.; ROWS * 5],
         }
     }
 
     // Rows run bottom to top, matching the spectrogram's storage order.
     fn point(&self, a: Complex32, b: Complex32) -> Option<(f32, f32)> {
-        let (left, right) = (a.norm(), b.norm());
+        let (left, right) = (a.norm_sqr(), b.norm_sqr());
         let peak = left.max(right);
-        if !peak.is_finite() || peak <= 0. || !left.is_finite() || !right.is_finite() {
+        if peak <= 0. || !left.is_finite() || !right.is_finite() {
             return None;
         }
         let position = if self.pair.phase {
@@ -113,66 +113,67 @@ impl PairProjection {
             }
             (b * a.conj()).arg() / std::f32::consts::PI
         } else {
-            (right - left) / peak
+            // (|b| - |a|) / max(|a|, |b|), with a single square root.
+            (1. - (left.min(right) / peak).sqrt()).copysign(right - left)
         };
         Some(((1. - position) * 180., peak))
     }
 
     fn project(&mut self, left: &[Complex32], right: &[Complex32]) {
         self.row.fill(0.);
-        let mut previous: Option<(f32, f32)> = None;
-        for (bin, (&a, &b)) in left
+        for (bin, ((&a, &b), &color)) in left
             .iter()
             .zip(right)
+            .zip(&self.weights)
             .enumerate()
-            .take(self.weights.len())
             .skip(1)
         {
-            let Some((y, level)) = self.point(a, b) else {
-                previous = None;
+            let Some((y, power)) = self.point(a, b) else {
                 continue;
             };
-            let color = self.weights[bin];
-            // Interpolate adjacent bins, never across the phase discontinuity.
-            if let Some((prev, amplitude)) = previous {
-                if !self.pair.phase || (y - prev).abs() < 180. {
-                    self.add((y + prev) * 0.5, (level + amplitude) * 0.5, bin, color);
-                }
+            // Share a bin between its two nearest rows. Neighbouring FFT
+            // bins may have unrelated positions, so never draw between them.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let lower = y as usize;
+            let fraction = y - small_usize_to_f32(lower);
+            let bin = small_usize_to_f32(bin);
+            Self::add(&mut self.row, lower, power * (1. - fraction), bin, color);
+            if lower < ROWS - 1 {
+                Self::add(&mut self.row, lower + 1, power * fraction, bin, color);
             }
-            self.add(y, level, bin, color);
-            // The phase axis wraps. A trace at opposite polarity belongs
-            // on both edges, including when the FFT gives signed zero.
-            if self.pair.phase && (y - 180.).abs() > 178.5 {
-                self.add(
-                    if y < 180. { y + 360. } else { y - 360. },
-                    level,
-                    bin,
-                    color,
-                );
-            }
-            previous = Some((y, level));
         }
-        for row in self.row.chunks_exact_mut(5) {
-            for v in &mut row[..4] {
-                *v *= *v;
+        // Opposite polarity is a single position, shared by both ends of
+        // the phase axis. Include contributions from either side of the wrap.
+        if self.pair.phase {
+            let (rows, last) = self.row.split_at_mut((ROWS - 1) * 5);
+            let first = &mut rows[..5];
+            for i in 0..3 {
+                first[i] += last[i];
             }
+            if last[3] > first[3] {
+                first[3..].copy_from_slice(&last[3..]);
+            }
+            last.copy_from_slice(first);
         }
     }
 
-    fn add(&mut self, y: f32, level: f32, bin: usize, color: [f32; 3]) {
-        // The clamped position lies within the 361-row axis.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let center = y.round().clamp(0., 360.) as usize;
-        for i in center.saturating_sub(1)..=(center + 1).min(ROWS - 1) {
-            let distance = (y - small_usize_to_f32(i)).abs();
-            let strength = level * (1. - distance / 1.5).max(0.).powi(2);
-            let row = &mut self.row[i * 5..][..5];
-            for (dst, weight) in row.iter_mut().zip(color) {
-                *dst += strength * weight;
-            }
-            if strength > row[3] {
-                row[3] = strength;
-                row[4] = small_usize_to_f32(bin);
+    fn add(rows: &mut [f32], index: usize, power: f32, bin: f32, color: [f32; 3]) {
+        let row = &mut rows[index * 5..][..5];
+        for i in 0..3 {
+            row[i] += power * color[i];
+        }
+        if power > row[3] {
+            row[3] = power;
+            row[4] = bin;
+        }
+    }
+
+    // Keep a single instant's colour together with its peak and frequency.
+    // Independent maxima would turn successive red, green and blue tones white.
+    fn hold_rows(peak: &mut [f32], row: &[f32]) {
+        for (p, r) in peak.chunks_exact_mut(5).zip(row.chunks_exact(5)) {
+            if r[3] > p[3] {
+                p.copy_from_slice(r);
             }
         }
     }
@@ -191,16 +192,7 @@ impl PairProjection {
         }
         let size = left.fft_size();
         self.project(left.take_complex()?, right.take_complex()?);
-        let Some(row) = hold.push_with(&self.row, |peak, row| {
-            for (p, r) in peak.chunks_exact_mut(5).zip(row.chunks_exact(5)) {
-                if r[3] > p[3] {
-                    p[4] = r[4];
-                }
-                for i in 0..4 {
-                    p[i] = p[i].max(r[i]);
-                }
-            }
-        }) else {
+        let Some(row) = hold.push_with(&self.row, Self::hold_rows) else {
             return Some(false);
         };
         append_pair(chunk, row, size);
@@ -270,6 +262,54 @@ mod tests {
             (false, 0., 0.),
         ] {
             assert!(tone(phase, a, b, 0., 47).iter().all(|&v| v == 0));
+        }
+    }
+
+    #[test]
+    fn held_colour_and_readout_come_from_the_same_window() {
+        let mut hold = PeakHoldResampler::new(2.5);
+        let red = [4., 0., 0., 4., 137.];
+        let green = [0., 2., 0., 3., 47.];
+        let blue = [0., 0., 1., 1., 4.];
+        let silent = [0.; 5];
+        for row in [&green, &red] {
+            assert!(hold.push_with(row, PairProjection::hold_rows).is_none());
+        }
+        assert_eq!(
+            hold.push_with(&blue, PairProjection::hold_rows),
+            Some(red.as_slice())
+        );
+        // The boundary window also contributes to the next interval.
+        assert!(hold.push_with(&silent, PairProjection::hold_rows).is_none());
+        assert_eq!(
+            hold.push_with(&silent, PairProjection::hold_rows),
+            Some(blue.as_slice())
+        );
+    }
+
+    #[test]
+    fn neighbouring_bins_do_not_invent_a_position_between_them() {
+        for phase in [false, true] {
+            let mut plot = PairProjection::new(
+                SpectralPair {
+                    phase,
+                    first: 0,
+                    second: 1,
+                },
+                2048,
+                48_000,
+                false,
+            );
+            // Swapping the channels mirrors both pan and phase about zero.
+            let a = Complex32::new(2., 0.);
+            let b = Complex32::new(1., -1.);
+            let left = [Complex32::default(), a, b];
+            let right = [Complex32::default(), b, a];
+            plot.project(&left, &right);
+
+            assert!(plot.row.chunks_exact(5).take(180).any(|p| p[3] > 0.));
+            assert_eq!(plot.row[180 * 5 + 3], 0.);
+            assert!(plot.row.chunks_exact(5).skip(181).any(|p| p[3] > 0.));
         }
     }
 

@@ -84,11 +84,14 @@ magnitude. Phase is the angle of the second bin times the conjugate of the
 first. Both channels must reach −100 dBFS in that bin. An unavailable
 channel silences the pair instead of duplicating a mono signal.
 
-The stronger magnitude contributes to three overlapping frequency bands.
-The worker sums their red, green and blue contributions independently on
-a 361-row axis and keeps each component’s peak over the column interval.
-The legend samples the same curves at −12 dBFS. A separate peak and FFT bin
-identify the strongest contribution for the crosshair.
+The worker splits the stronger channel’s power between the two nearest
+positions on a 361-row axis. It sums the frequency-weighted powers in
+three overlapping bands within each FFT window. For each row, the window
+with the strongest individual contribution supplies all three color levels
+and the crosshair’s peak and FFT bin. This keeps simultaneous tones mixed
+without turning successive tones white when zoomed out. Qt uses the same
+peak selection when several rows or columns share a pixel. The legend
+samples the plot’s color curves at −12 dBFS.
 
 Command 92 selects the plot and ordered pair independently of the ordinary
 channel preference. Pair frames (0xA3) extend the 0xA2 header with that same
@@ -438,7 +441,9 @@ keeps each node within Qt’s 16-bit index range.
 [PlotLayer.qml](../ui/qml/viewers/PlotLayer.qml) provides the lane labels,
 Mute and Solo buttons, plot switch, meter and end-of-file warning. Both
 plots use the same [lane boundaries](../ui/qml/logic/PlotLanes.js).
-Only the spectrogram draws a frequency and time scale. See the
+The spectral plots share a time scale. The same setting controls the
+spectrogram’s frequency scale and the pan and phase labels and guides.
+The pair plots have an independent frequency legend. See the
 [design guide](UI_DESIGN.md#visualization-and-viewers) for layout and
 [plot colours](UI_DESIGN.md#plot-colours).
 

@@ -85,7 +85,7 @@ Components.DialogWindow {
         readonly property var keys: [
             "libraryWatchEnabled", "librarySortMode",
             "spectrogramViewMode", "spectrogramDisplayMode", "fftSize", "dbRange",
-            "logScale", "spectrogramFrequencyCap", "showSpectrogramScale",
+            "logScale", "spectrogramFrequencyCap", "showSpectrogramScale", "showFrequencyLegend",
             "showSpectrogramCrosshair", "showFps", "spectrogramZoomEnabled",
             "channelButtonsVisibility",
             "viewerFullscreenMode", "showFullscreenTitleStrip", "preventDisplaySleepInFullscreen",

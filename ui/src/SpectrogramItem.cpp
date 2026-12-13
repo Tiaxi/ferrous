@@ -1307,38 +1307,71 @@ private:
     size_t m_nextEntry{0};
 };
 
-// Pair columns carry RGB levels independently, followed by the peak
-// level and bin for the pointer. Reduce only the three colour components.
-using PairLevels = std::array<int, 3>;
-
-PairLevels pairLevels(const quint8 *column, std::pair<int, int> range) {
-    PairLevels result{};
-    for (int row = range.first; row <= range.second; ++row) {
-        for (size_t c = 0; c < result.size(); ++c) {
-            result[c] = std::max(result[c], int(column[6 * row + c]));
-        }
+// The crosshair and the raster must choose from the same rows when the
+// plot is shorter than its axis.
+std::pair<int, int> mappedBinRange(const std::vector<int> &map, int row, int bins) {
+    const int size = static_cast<int>(map.size());
+    if (row < 0 || row >= size) {
+        return {0, 0};
     }
-    return result;
+    const int center = map[static_cast<size_t>(row)];
+    const int previous = row > 0 ? map[static_cast<size_t>(row - 1)] : center;
+    const int next = row + 1 < size ? map[static_cast<size_t>(row + 1)] : center;
+    int lo = previous + (center - previous) / 2;
+    int hi = center + (next - center) / 2;
+    if (lo == previous && previous != center) lo = center;
+    if (hi == next && next != center) hi = center;
+    if (lo > hi) std::swap(lo, hi);
+    return {std::clamp(lo, 0, bins - 1), std::clamp(hi, 0, bins - 1)};
 }
 
-QRgb pairColor(const SpectrogramProjection &projection, PairLevels rgb) {
-    const auto &levels = projection.levels;
-    return qRgb(levels[rgb[0]], levels[rgb[1]], levels[rgb[2]]);
+// A pair pixel is RGB, peak level and bin. Select one peak across all
+// contributing rows and columns, just as the worker does across windows.
+const quint8 *pairPeak(const quint8 *column, std::pair<int, int> range) {
+    const auto *peak = column + 6 * range.first;
+    for (int row = range.first + 1; row <= range.second; ++row) {
+        const auto *candidate = column + 6 * row;
+        if (candidate[3] > peak[3]) {
+            peak = candidate;
+        }
+    }
+    return peak;
+}
+
+// The spectral plots mix three bands. Hold back the quieter ones so a
+// weak background doesn't whiten a strong trace. The midpoint is about
+// three quarters up the spectrogram scale, with a soft shoulder above it.
+quint8 pairIntensity(int level, double range) {
+    if (!level) {
+        return 0;
+    }
+    const double db = (level - 1) * 150.0 / 254.0 - 150.0;
+    const double x = SpectrogramColorMap::position(db, range);
+    const double power = x * x;
+    return static_cast<quint8>(qRound(255 * power / (power + 8 * (1 - x) * (1 - x))));
 }
 
 void rasterPair(const CanvasColumn &out, const SpectrogramProjection &projection,
     const quint8 *const *columns, int count, double blend = -1.) {
+    const auto &levels = projection.levels;
     for (int y = 0; y < out.height; ++y) {
         const auto range = projection.binRanges[static_cast<size_t>(y)];
-        auto rgb = pairLevels(columns[0], range);
+        const auto *peak = pairPeak(columns[0], range);
+        if (blend >= 0) {
+            const auto *next = pairPeak(columns[1], range);
+            const auto component = [&](int c) {
+                return roundNonNegative(std::lerp(double(levels[peak[c]]), double(levels[next[c]]), blend));
+            };
+            out.set(y, qRgb(component(0), component(1), component(2)));
+            continue;
+        }
         for (int i = 1; i < count; ++i) {
-            const auto next = pairLevels(columns[i], range);
-            for (size_t c = 0; c < rgb.size(); ++c) {
-                rgb[c] = blend < 0 ? std::max(rgb[c], next[c])
-                    : roundNonNegative(std::lerp(double(rgb[c]), double(next[c]), blend));
+            const auto *candidate = pairPeak(columns[i], range);
+            if (candidate[3] > peak[3]) {
+                peak = candidate;
             }
         }
-        out.set(y, pairColor(projection, rgb));
+        out.set(y, qRgb(levels[peak[0]], levels[peak[1]], levels[peak[2]]));
     }
 }
 
@@ -5770,9 +5803,7 @@ bool SpectrogramItem::chunkLeavesLastFrameLocked(const ShownDataState &before,
 QColor SpectrogramItem::prismColor(double hz, double range) const {
     const auto rgb = ferrous_ffi_spectral_prism(static_cast<float>(hz));
     const auto component = [range](quint32 value) {
-        const int level = static_cast<int>(value & 255U);
-        const double db = (level - 1) * 150.0 / 254.0 - 150.0;
-        return level ? qRound(255 * SpectrogramColorMap::position(db, range)) : 0;
+        return pairIntensity(static_cast<int>(value & 255U), range);
     };
     return QColor(component(rgb), component(rgb >> 8), component(rgb >> 16));
 }
@@ -8377,7 +8408,7 @@ void SpectrogramItem::updateCrosshairOverlayLocked(
                     ? i18nc("@info phase difference in degrees", "%1°", 180 - index)
                     : i18nc("@info pan from left to right", "%1%", qRound((180 - index) / 1.8));
                 if (bins && binCount == PairBytes && index >= 0 && index < PairRows) {
-                    const auto *pixel = bins + 6 * index;
+                    const auto *pixel = pairPeak(bins, mappedBinRange(m_iToBin, row, PairRows));
                     if (pixel[3]) {
                         const int peak = pixel[4] + 256 * pixel[5];
                         coordinate = i18nc("@info %1 is pan or phase, %2 the strongest frequency", "%1, %2",
@@ -9244,34 +9275,23 @@ std::shared_ptr<const SpectrogramProjection> SpectrogramItem::precomputedProject
     projection->key = key;
     projection->paired = m_spectralPlot != 0 && m_precomputedBinsPerColumn == PairBytes;
     projection->binRanges.reserve(static_cast<size_t>(std::max(0, height)));
-    const int mapSize = static_cast<int>(m_iToBin.size());
     const int bins = projection->paired ? PairRows : std::max(1, m_precomputedBinsPerColumn);
     for (int y = 0; y < height; ++y) {
-        const int mi = height - 1 - y;
-        int lo = 0;
-        int hi = 0;
-        if (mi >= 0 && mi < mapSize) {
-            const int center = m_iToBin[static_cast<size_t>(mi)];
-            const int previous = mi > 0 ? m_iToBin[static_cast<size_t>(mi - 1)] : center;
-            const int next = mi + 1 < mapSize ? m_iToBin[static_cast<size_t>(mi + 1)] : center;
-            lo = previous + (center - previous) / 2;
-            hi = center + (next - center) / 2;
-            if (lo == previous && previous != center) lo = center;
-            if (hi == next && next != center) hi = center;
-            if (lo > hi) std::swap(lo, hi);
-            lo = std::clamp(lo, 0, bins - 1);
-            hi = std::clamp(hi, 0, bins - 1);
-        }
-        projection->binRanges.emplace_back(lo, hi);
+        projection->binRanges.push_back(mappedBinRange(m_iToBin, height - 1 - y, bins));
     }
-    const auto remap = buildPrecomputedDbRemapLocked();
-    projection->levels = remap;
-    const auto &palette = m_channelMuted ? m_palette32Gray : m_palette32;
-    const double scale = static_cast<double>(kGradientTableSize) / 255.0;
-    for (size_t raw = 0; raw < projection->colors.size(); ++raw) {
-        const int paletteIndex = std::clamp(kGradientTableSize
-            - static_cast<int>(std::lround(scale * remap[raw])), 0, kGradientTableSize - 1);
-        projection->colors[raw] = palette[static_cast<size_t>(paletteIndex)];
+    if (projection->paired) {
+        for (size_t raw = 0; raw < projection->levels.size(); ++raw) {
+            projection->levels[raw] = pairIntensity(static_cast<int>(raw), m_dbRange);
+        }
+    } else {
+        const auto remap = buildPrecomputedDbRemapLocked();
+        const auto &palette = m_channelMuted ? m_palette32Gray : m_palette32;
+        const double scale = static_cast<double>(kGradientTableSize) / 255.0;
+        for (size_t raw = 0; raw < projection->colors.size(); ++raw) {
+            const int paletteIndex = std::clamp(kGradientTableSize
+                - static_cast<int>(std::lround(scale * remap[raw])), 0, kGradientTableSize - 1);
+            projection->colors[raw] = palette[static_cast<size_t>(paletteIndex)];
+        }
     }
     m_precomputedProjection = projection;
     cache[key] = projection;

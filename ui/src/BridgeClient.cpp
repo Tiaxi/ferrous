@@ -2267,6 +2267,10 @@ bool BridgeClient::showSpectrogramScale() const {
     return m_showSpectrogramScale;
 }
 
+bool BridgeClient::showFrequencyLegend() const {
+    return m_showFrequencyLegend;
+}
+
 bool BridgeClient::spectrogramZoomEnabled() const {
     return m_spectrogramZoomEnabled;
 }
@@ -2841,6 +2845,7 @@ QVariantMap BridgeClient::settingDefaults() const {
         {QStringLiteral("stretchShortTracks"), defaults.stretchShortTracks},
         {QStringLiteral("showSpectrogramCrosshair"), defaults.showSpectrogramCrosshair},
         {QStringLiteral("showSpectrogramScale"), defaults.showSpectrogramScale},
+        {QStringLiteral("showFrequencyLegend"), defaults.showFrequencyLegend},
         {QStringLiteral("channelButtonsVisibility"), defaults.channelButtonsVisibility},
         {QStringLiteral("spectrogramZoomEnabled"), defaults.spectrogramZoomEnabled},
         {QStringLiteral("libraryWatchEnabled"), defaults.libraryWatchEnabled},
@@ -2969,6 +2974,16 @@ void BridgeClient::setShowSpectrogramScale(bool value) {
     }
     sendBinaryCommand(BinaryBridgeCodec::encodeCommandU8(
         BinaryBridgeCodec::CmdSetSpectrogramScale,
+        static_cast<quint8>(value ? 1 : 0)));
+}
+
+void BridgeClient::setShowFrequencyLegend(bool value) {
+    if (m_showFrequencyLegend != value) {
+        m_showFrequencyLegend = value;
+        scheduleSnapshotChanged();
+    }
+    sendBinaryCommand(BinaryBridgeCodec::encodeCommandU8(
+        BinaryBridgeCodec::CmdSetFrequencyLegend,
         static_cast<quint8>(value ? 1 : 0)));
 }
 
@@ -7276,6 +7291,15 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         : m_showSpectrogramScale;
     if (m_showSpectrogramScale != showSpectrogramScale) {
         m_showSpectrogramScale = showSpectrogramScale;
+        changed = true;
+        snapshotSignalChanged = true;
+    }
+
+    const bool showFrequencyLegend = snapshot.settings.present
+        ? snapshot.settings.showFrequencyLegend
+        : m_showFrequencyLegend;
+    if (m_showFrequencyLegend != showFrequencyLegend) {
+        m_showFrequencyLegend = showFrequencyLegend;
         changed = true;
         snapshotSignalChanged = true;
     }

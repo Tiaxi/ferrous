@@ -196,6 +196,7 @@ class BridgeClient : public QObject {
     Q_PROPERTY(bool showLevelMeter READ showLevelMeter NOTIFY snapshotChanged)
     Q_PROPERTY(bool showSpectrogramCrosshair READ showSpectrogramCrosshair NOTIFY snapshotChanged)
     Q_PROPERTY(bool showSpectrogramScale READ showSpectrogramScale NOTIFY snapshotChanged)
+    Q_PROPERTY(bool showFrequencyLegend READ showFrequencyLegend NOTIFY snapshotChanged)
     Q_PROPERTY(bool spectrogramZoomEnabled READ spectrogramZoomEnabled NOTIFY snapshotChanged)
     // Whether the spectrogram shows only the audible band of the track's
     // rate family: up to 22.05 kHz for the 44.1 kHz family, 24 kHz for
@@ -429,6 +430,7 @@ public:
     bool showLevelMeter() const;
     bool showSpectrogramCrosshair() const;
     bool showSpectrogramScale() const;
+    bool showFrequencyLegend() const;
     bool spectrogramZoomEnabled() const;
     bool spectrogramFrequencyCap() const;
     bool systemMediaControlsEnabled() const;
@@ -549,6 +551,7 @@ public:
     Q_INVOKABLE void setShowLevelMeter(bool value);
     Q_INVOKABLE void setShowSpectrogramCrosshair(bool value);
     Q_INVOKABLE void setShowSpectrogramScale(bool value);
+    Q_INVOKABLE void setShowFrequencyLegend(bool value);
     Q_INVOKABLE void setSpectrogramZoomEnabled(bool value);
     Q_INVOKABLE void setSpectrogramFrequencyCap(bool value);
     Q_INVOKABLE void setSpectralPlot(quint32 tag);
@@ -1294,6 +1297,7 @@ private:
     bool m_showLevelMeter{false};
     bool m_showSpectrogramCrosshair{false};
     bool m_showSpectrogramScale{false};
+    bool m_showFrequencyLegend{true};
     bool m_spectrogramZoomEnabled{true};
     bool m_spectrogramFrequencyCap{false};
     bool m_systemMediaControlsEnabled{true};

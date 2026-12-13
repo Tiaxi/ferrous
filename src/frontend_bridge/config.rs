@@ -690,6 +690,7 @@ pub(super) fn parse_settings_text(settings: &mut BridgeSettings, text: &str) {
         };
         let key = k.trim();
         let value = v.trim();
+        let display = &mut settings.display;
         match key {
             "audio_output" => {
                 settings.audio_output.device = serde_json::from_str::<(String, String)>(value)
@@ -726,36 +727,30 @@ pub(super) fn parse_settings_text(settings: &mut BridgeSettings, text: &str) {
                     settings.db_range = x.clamp(50.0, 150.0);
                 }
             }
-            "log_scale" => parse_flag(value, &mut settings.display.log_scale),
-            "show_level_meter" => parse_flag(value, &mut settings.display.show_level_meter),
-            "show_fps" => parse_flag(value, &mut settings.display.show_fps),
-            "prevent_display_sleep_in_fullscreen" => parse_flag(
-                value,
-                &mut settings.display.prevent_display_sleep_in_fullscreen,
-            ),
+            "log_scale" => parse_flag(value, &mut display.log_scale),
+            "show_level_meter" => parse_flag(value, &mut display.show_level_meter),
+            "show_fps" => parse_flag(value, &mut display.show_fps),
+            "prevent_display_sleep_in_fullscreen" => {
+                parse_flag(value, &mut display.prevent_display_sleep_in_fullscreen);
+            }
             "show_fullscreen_title_strip" => {
-                parse_flag(value, &mut settings.display.show_fullscreen_title_strip);
+                parse_flag(value, &mut display.show_fullscreen_title_strip);
             }
             "show_spectrogram_crosshair" => {
-                parse_flag(value, &mut settings.display.show_spectrogram_crosshair);
+                parse_flag(value, &mut display.show_spectrogram_crosshair);
             }
-            "show_spectrogram_scale" => {
-                parse_flag(value, &mut settings.display.show_spectrogram_scale);
-            }
+            "show_frequency_legend" => parse_flag(value, &mut display.show_frequency_legend),
+            "show_spectrogram_scale" => parse_flag(value, &mut display.show_spectrogram_scale),
             "channel_buttons_visibility" => {
                 if let Ok(x) = value.parse::<u8>() {
-                    settings.display.channel_buttons_visibility = x.min(2);
+                    display.channel_buttons_visibility = x.min(2);
                 }
             }
-            "spectrogram_zoom_enabled" => {
-                parse_flag(value, &mut settings.display.spectrogram_zoom_enabled);
-            }
+            "spectrogram_zoom_enabled" => parse_flag(value, &mut display.spectrogram_zoom_enabled),
             "spectrogram_frequency_cap" => {
-                parse_flag(value, &mut settings.display.spectrogram_frequency_cap);
+                parse_flag(value, &mut display.spectrogram_frequency_cap);
             }
-            "stretch_short_tracks" => {
-                parse_flag(value, &mut settings.display.stretch_short_tracks);
-            }
+            "stretch_short_tracks" => parse_flag(value, &mut display.stretch_short_tracks),
             "system_media_controls_enabled" => parse_flag(
                 value,
                 &mut settings.integrations.system_media_controls_enabled,
@@ -892,7 +887,7 @@ fn write_config_file(path: &Path, bytes: &[u8]) -> Result<(), SaveFailure> {
 pub(super) fn format_settings_text(settings: &BridgeSettings) -> String {
     // `volume` keeps the linear gain so older builds play at the same loudness.
     let mut text = format!(
-        "volume_cubic={:.4}\nvolume={:.6}\nfft_size={}\nspectrogram_view_mode={}\nspectrogram_display_mode={}\nviewer_fullscreen_mode={}\ndb_range={:.2}\nlog_scale={}\nshow_fps={}\nshow_level_meter={}\nprevent_display_sleep_in_fullscreen={}\nshow_fullscreen_title_strip={}\nshow_spectrogram_crosshair={}\nshow_spectrogram_scale={}\nchannel_buttons_visibility={}\nspectrogram_zoom_enabled={}\nspectrogram_frequency_cap={}\nstretch_short_tracks={}\nsystem_media_controls_enabled={}\nlibrary_sort_mode={}\nlastfm_scrobbling_enabled={}\nlastfm_username={}\nlastfm_show_scrobble_progress={}\nlastfm_now_playing_short_tracks={}\nlastfm_send_scrobbles_at_play_end={}\nlibrary_watch_enabled={}\nreplaygain_mode={}\nreplaygain_preamp_db={:.1}\nreplaygain_untagged_db={:.1}\nreplaygain_show_in_status_bar={}\n",
+        "volume_cubic={:.4}\nvolume={:.6}\nfft_size={}\nspectrogram_view_mode={}\nspectrogram_display_mode={}\nviewer_fullscreen_mode={}\ndb_range={:.2}\nlog_scale={}\nshow_fps={}\nshow_level_meter={}\nprevent_display_sleep_in_fullscreen={}\nshow_fullscreen_title_strip={}\nshow_spectrogram_crosshair={}\nshow_spectrogram_scale={}\nshow_frequency_legend={}\nchannel_buttons_visibility={}\nspectrogram_zoom_enabled={}\nspectrogram_frequency_cap={}\nstretch_short_tracks={}\nsystem_media_controls_enabled={}\nlibrary_sort_mode={}\nlastfm_scrobbling_enabled={}\nlastfm_username={}\nlastfm_show_scrobble_progress={}\nlastfm_now_playing_short_tracks={}\nlastfm_send_scrobbles_at_play_end={}\nlibrary_watch_enabled={}\nreplaygain_mode={}\nreplaygain_preamp_db={:.1}\nreplaygain_untagged_db={:.1}\nreplaygain_show_in_status_bar={}\n",
         settings.volume,
         volume_level_to_gain(settings.volume),
         settings.fft_size,
@@ -907,6 +902,7 @@ pub(super) fn format_settings_text(settings: &BridgeSettings) -> String {
         i32::from(settings.display.show_fullscreen_title_strip),
         i32::from(settings.display.show_spectrogram_crosshair),
         i32::from(settings.display.show_spectrogram_scale),
+        i32::from(settings.display.show_frequency_legend),
         settings.display.channel_buttons_visibility,
         i32::from(settings.display.spectrogram_zoom_enabled),
         i32::from(settings.display.spectrogram_frequency_cap),
@@ -1032,6 +1028,7 @@ mod tests {
                 show_fullscreen_title_strip: false,
                 show_spectrogram_crosshair: true,
                 show_spectrogram_scale: true,
+                show_frequency_legend: false,
                 channel_buttons_visibility: 1,
                 spectrogram_zoom_enabled: true,
                 spectrogram_frequency_cap: true,
@@ -1072,6 +1069,7 @@ mod tests {
         assert!(!parsed.display.show_fullscreen_title_strip);
         assert!(parsed.display.show_spectrogram_crosshair);
         assert!(parsed.display.show_spectrogram_scale);
+        assert!(!parsed.display.show_frequency_legend);
         assert!(parsed.display.spectrogram_zoom_enabled);
         assert!(parsed.display.spectrogram_frequency_cap);
         assert!(!parsed.display.stretch_short_tracks);
@@ -1508,6 +1506,7 @@ mod tests {
                 show_fullscreen_title_strip: true,
                 show_spectrogram_crosshair: true,
                 show_spectrogram_scale: true,
+                show_frequency_legend: false,
                 channel_buttons_visibility: 1,
                 spectrogram_zoom_enabled: true,
                 spectrogram_frequency_cap: false,
@@ -1520,12 +1519,14 @@ mod tests {
         parse_settings_text(&mut parsed, &text);
         assert!(parsed.display.show_spectrogram_crosshair);
         assert!(parsed.display.show_spectrogram_scale);
+        assert!(!parsed.display.show_frequency_legend);
 
         // Verify defaults when keys are absent.
         let mut empty_parsed = BridgeSettings::default();
         parse_settings_text(&mut empty_parsed, "volume=1.0\n");
         assert!(!empty_parsed.display.show_spectrogram_crosshair);
         assert!(!empty_parsed.display.show_spectrogram_scale);
+        assert!(empty_parsed.display.show_frequency_legend);
     }
 
     #[test]

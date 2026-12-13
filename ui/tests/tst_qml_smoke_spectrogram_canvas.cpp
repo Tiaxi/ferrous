@@ -1499,8 +1499,12 @@ void SpectrogramCanvasSmokeTest::spectralPairPreservesColorsAndOrientation() {
         item.setSpectralPlot(2 | (1 << 16));
         constexpr int bins = SpectrogramItem::PairBytes;
         QByteArray data(bins, char(0));
-        data[0] = char(255);
-        data[bins - 6 + 2] = char(255);
+        // Each end pixel covers adjacent rows. A weaker peak of a
+        // different colour must not turn a red or blue peak white.
+        data[0] = data[3] = char(255);
+        data[6 + 1] = data[6 + 3] = char(210);
+        data[bins - 6 + 2] = data[bins - 6 + 3] = char(255);
+        data[bins - 12] = data[bins - 12 + 3] = char(210);
         item.feedPrecomputedChunk(data, bins, 0, 1, 0, 100, 48'000, 1024, false, true, 1);
         item.m_binsPerColumn = bins;
         item.ensureMapping(181);
@@ -1510,7 +1514,7 @@ void SpectrogramCanvasSmokeTest::spectralPairPreservesColorsAndOrientation() {
         QCOMPARE(item.m_canvas.pixel(0, 180), qRgb(255, 0, 0));
         if (!rolling) {
             // The rest of a centered view arrives after the first raster.
-            data[180 * 6 + 1] = char(255);
+            data[180 * 6 + 1] = data[180 * 6 + 3] = char(255);
             item.feedPrecomputedChunk(data, bins, 0, 1, 1, 100, 48'000, 1024, false, false, 1);
             QCOMPARE(item.m_canvas.pixel(1, 90), qRgb(0, 255, 0));
         }
