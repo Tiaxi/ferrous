@@ -1011,6 +1011,11 @@ QtObject {
     // count in rows all use it, so they follow the font size.
     readonly property real rowHeight: Math.round(root._baseFontMetrics.height)
         + 2 * Kirigami.Units.smallSpacing
+    // Dolphin's list step is twice the font height per system scroll line.
+    // QFontMetrics rounds the ascent and descent separately. Plasma
+    // applies the mouse's speed to the wheel angle.
+    readonly property real wheelScrollDistance: 2 * Application.styleHints.wheelScrollLines
+        * (Math.round(root._baseFontMetrics.ascent) + Math.round(root._baseFontMetrics.descent))
     // Kirigami's grid unit on the window's font: the height of a line of
     // it, made even, as Kirigami.Units.gridUnit is of the platform's font;
     // 18 px with the default 10 pt font, 44 px at 24 pt.

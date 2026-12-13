@@ -299,6 +299,7 @@ qt_add_qml_module(ferrous_ui_qml
         qml/components/KeyScrollView.qml
         qml/components/KeyHintMenuItem.qml
         qml/components/LaneScrollBar.qml
+        qml/components/ListWheelArea.qml
         qml/components/MenuHeading.qml
         qml/components/NoCoverTile.qml
         qml/components/NowFadeOut.qml

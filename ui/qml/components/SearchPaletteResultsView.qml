@@ -29,6 +29,10 @@ ListView {
     // scrolling. The view stays enabled: a disabled Kirigami icon draws
     // dimmed, so the glyphs dimmed on each keystroke.
     interactive: !root.searchPalette.searching
+    Components.ListWheelArea {
+        view: root
+        pixelsPerNotch: root.searchPalette.uiPalette.wheelScrollDistance
+    }
     // The busy indicator of a slow search: the rows it is to replace dim.
     // A keystroke's search takes tens of milliseconds, and dimming for it
     // flashed the list, so the indicator has a threshold, the animation's

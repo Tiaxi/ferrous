@@ -15,7 +15,6 @@ import "logic/ErrorUtils.js" as ErrorUtils
 import "logic/FormatUtils.js" as FormatUtils
 import "logic/PathUtils.js" as PathUtils
 import "logic/PlainText.js" as PlainText
-import "logic/WheelUtils.js" as WheelUtils
 import "panes" as Panes
 import "viewers" as Viewers
 
@@ -791,33 +790,6 @@ ApplicationWindow {
         font.pointSize: uiPalette.basePointSize
         font.features: uiPalette.tabularFigures
         text: FormatUtils.playlistOrderText(Math.max(998, uiBridge.queueLength - 1))
-    }
-
-    // Scroll left over from earlier wheel events that the view has not
-    // shown yet: pixel-aligned views round each small touchpad or
-    // high-resolution wheel step away otherwise.
-    property var wheelScrollRemainder: ({ view: null, pixels: 0 })
-
-    function stepScrollView(view, wheel, rowHeight, rowsPerStep) {
-        if (!view || !wheel) {
-            return
-        }
-        const rowPx = Math.max(8, rowHeight || 24)
-        const notchPx = rowPx * Math.max(1, rowsPerStep || 1)
-        const deltaPx = WheelUtils.verticalScrollPixels(wheel, notchPx)
-        if (deltaPx === 0) {
-            // Horizontal scrolling is for someone else.
-            wheel.accepted = false
-            return
-        }
-        wheel.accepted = true
-        const minY = view.originY || 0
-        const maxY = minY + Math.max(0, view.contentHeight - view.height)
-        const remainder = root.wheelScrollRemainder
-        const carried = remainder.view === view ? remainder.pixels : 0
-        const targetY = Math.max(minY, Math.min(maxY, view.contentY + carried - deltaPx))
-        view.contentY = targetY
-        root.wheelScrollRemainder = { view: view, pixels: targetY - view.contentY }
     }
 
     function openDiagnostics() {
@@ -2156,7 +2128,6 @@ ApplicationWindow {
                 openAlbumArtViewer: viewerController.openAlbumArtViewer
                 snappyScrollFlickDeceleration: root.snappyScrollFlickDeceleration
                 snappyScrollMaxFlickVelocity: root.snappyScrollMaxFlickVelocity
-                stepScrollView: root.stepScrollView
                 addLibraryFolderAction: addLibraryFolderAction
                 errorController: errorController
             }
@@ -2193,7 +2164,6 @@ ApplicationWindow {
                     playlistOrderColumnWidth: root.playlistOrderColumnWidth
                     playlistOrderText: FormatUtils.playlistOrderText
                     libraryController: libraryController
-                    stepScrollView: root.stepScrollView
                     moveUpKeyHint: moveTrackUpAction.primaryKeyBinding
                     moveDownKeyHint: moveTrackDownAction.primaryKeyBinding
                     snappyScrollFlickDeceleration: root.snappyScrollFlickDeceleration

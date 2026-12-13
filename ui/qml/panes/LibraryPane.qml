@@ -34,7 +34,6 @@ Rectangle {
     required property var uiPalette
     required property real snappyScrollFlickDeceleration
     required property real snappyScrollMaxFlickVelocity
-    required property var stepScrollView
     required property var addLibraryFolderAction
     // The tracks the playback failed to read, from the issue history.
     property var errorController: null
@@ -461,13 +460,9 @@ Rectangle {
                     }
                 }
 
-                MouseArea {
-                    anchors.fill: parent
-                    acceptedButtons: Qt.NoButton
-                    preventStealing: true
-                    onWheel: function(wheel) {
-                        root.stepScrollView(libraryAlbumView, wheel, libraryAlbumView.rowHeight, 3)
-                    }
+                Components.ListWheelArea {
+                    view: libraryAlbumView
+                    pixelsPerNotch: root.uiPalette.wheelScrollDistance
                 }
 
                 // Typing selects by type-ahead, before shortcuts of a

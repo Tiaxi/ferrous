@@ -21,18 +21,3 @@ function verticalNotches(wheel, pixelsPerNotch) {
     }
     return 0
 }
-
-// How far a wheel event scrolls vertically, in pixels. Positive is away
-// from the user. Touchpads report the pixels to scroll; a wheel notch
-// scrolls notchPixels.
-function verticalScrollPixels(wheel, notchPixels) {
-    if (!wheel) {
-        return 0
-    }
-    const pixelY = wheel.pixelDelta ? (wheel.pixelDelta.y || 0) : 0
-    if (pixelY !== 0) {
-        return pixelY
-    }
-    const angleY = wheel.angleDelta ? (wheel.angleDelta.y || 0) : 0
-    return angleY / angleUnitsPerNotch * notchPixels
-}
