@@ -442,6 +442,9 @@ impl AudioFrameSource {
     #[cfg(feature = "gst")]
     pub(super) fn query_duration_ns(&self) -> Option<u64> {
         match self {
+            // The container can outlast the selected track. Its own
+            // duration was read at preroll from the audio pad.
+            Self::Gst { path, .. } if crate::video::is_video(path) => None,
             Self::Gst { pipeline, .. } => pipeline
                 .query_duration::<gst::ClockTime>()
                 .map(gst::ClockTime::nseconds),
@@ -742,9 +745,20 @@ impl Drop for AudioFrameSource {
 /// `GStreamer` for formats Symphonia cannot decode (AC3/DTS).
 /// Returns `(source, native_sample_rate, native_channels, length)`.
 pub(super) fn open_audio_file(path: &Path) -> Option<(AudioFrameSource, u64, usize, TrackLength)> {
+    open_selected_audio(path, 0)
+}
+
+pub(super) fn open_selected_audio(
+    path: &Path,
+    audio_track: u32,
+) -> Option<(AudioFrameSource, u64, usize, TrackLength)> {
+    #[cfg(not(feature = "gst"))]
+    let _ = audio_track;
     #[cfg(feature = "gst")]
     if super::prefer_gstreamer(path) {
-        return open_gstreamer_file(path);
+        gst::init().ok()?;
+        configure_raw_surround_decoding();
+        return open_selected_pipeline(path, gst::Pipeline::new(), audio_track);
     }
     if let Some(sf) = open_symphonia_file(path) {
         return Some((
@@ -887,6 +901,15 @@ fn open_gstreamer_pipeline(
     path: &Path,
     pipeline: gst::Pipeline,
 ) -> Option<(AudioFrameSource, u64, usize, TrackLength)> {
+    open_selected_pipeline(path, pipeline, 0)
+}
+
+#[cfg(feature = "gst")]
+fn open_selected_pipeline(
+    path: &Path,
+    pipeline: gst::Pipeline,
+    audio_track: u32,
+) -> Option<(AudioFrameSource, u64, usize, TrackLength)> {
     prepare_ac3_frames(pipeline.upcast_ref());
     // Seeks in a raw AC3 file read from the second before their target
     // rather than from the last frame read.
@@ -895,7 +918,7 @@ fn open_gstreamer_pipeline(
     src.set_property("location", path.to_string_lossy().to_string());
     filter_raw_surround_source(&src);
 
-    let decode = start_gstreamer_decode(path, pipeline, &src).ok()?;
+    let decode = start_gstreamer_decode(path, pipeline, &src, audio_track).ok()?;
     // The parser of a raw AC3/DTS file has seen too few frames to tell its
     // duration yet.
     let duration_ns = decode
@@ -935,6 +958,7 @@ pub(super) fn start_gstreamer_decode(
     path: &Path,
     pipeline: gst::Pipeline,
     src: &gst::Element,
+    audio_track: u32,
 ) -> anyhow::Result<GstDecode> {
     let shutdown = super::gst_lifecycle::PipelineShutdown::new(&pipeline);
     let element = |name: &str| {
@@ -942,6 +966,7 @@ pub(super) fn start_gstreamer_decode(
             .build()
             .map_err(|_| anyhow::anyhow!("missing {name} element"))
     };
+    let video = crate::video::is_video(path);
     let decodebin = element("decodebin")?;
     let conv = element("audioconvert")?;
     let resample = element("audioresample")?;
@@ -954,6 +979,14 @@ pub(super) fn start_gstreamer_decode(
 
     let appsink = analysis_decode_sink();
 
+    let audio;
+    let src = if video {
+        audio = gst::Bin::new();
+        crate::video::expose_audio(&audio, src, path, audio_track)?;
+        audio.upcast_ref::<gst::Element>()
+    } else {
+        src
+    };
     pipeline.add_many([
         src,
         &decodebin,
@@ -963,30 +996,8 @@ pub(super) fn start_gstreamer_decode(
         appsink.upcast_ref(),
     ])?;
     src.link(&decodebin)?;
+    link_audio_decoder(&decodebin, &conv)?;
     gst::Element::link_many([&conv, &resample, &capsfilter, appsink.upcast_ref()])?;
-
-    // Dynamic pad linking for decodebin → audioconvert.
-    let conv_sink_pad = conv
-        .static_pad("sink")
-        .ok_or_else(|| anyhow::anyhow!("missing audioconvert sink pad"))?;
-    decodebin.connect_pad_added(move |_dbin, src_pad| {
-        if conv_sink_pad.is_linked() {
-            return;
-        }
-        let Some(caps) = src_pad
-            .current_caps()
-            .or_else(|| Some(src_pad.query_caps(None)))
-        else {
-            return;
-        };
-        let Some(structure) = caps.structure(0) else {
-            return;
-        };
-        if !structure.name().starts_with("audio/") {
-            return;
-        }
-        let _ = src_pad.link(&conv_sink_pad);
-    });
 
     // Transition to PAUSED so decodebin can negotiate.
     pipeline.set_state(gst::State::Paused)?;
@@ -1012,9 +1023,18 @@ pub(super) fn start_gstreamer_decode(
         .and_then(|channels| usize::try_from(channels).ok())
         .filter(|&channels| channels > 0)
         .ok_or_else(|| anyhow::anyhow!("no channel count in the audio caps"))?;
-    let duration_ns = pipeline
-        .query_duration::<gst::ClockTime>()
-        .map(gst::ClockTime::nseconds);
+    let duration_ns = if video {
+        crate::video::duration(
+            &conv
+                .static_pad("sink")
+                .ok_or_else(|| anyhow::anyhow!("missing converter pad"))?,
+        )
+        .and_then(|d| u64::try_from(d.as_nanos()).ok())
+    } else {
+        pipeline
+            .query_duration::<gst::ClockTime>()
+            .map(gst::ClockTime::nseconds)
+    };
     // Keep the rate the stream starts at, which it negotiated already.
     let caps = gst::Caps::builder("audio/x-raw")
         .field("format", "F32LE")
@@ -1044,6 +1064,34 @@ pub(super) fn start_gstreamer_decode(
         channels,
         duration_ns,
     })
+}
+
+#[cfg(feature = "gst")]
+fn link_audio_decoder(decodebin: &gst::Element, conv: &gst::Element) -> anyhow::Result<()> {
+    // Dynamic pad linking for decodebin → audioconvert.
+    let conv_sink_pad = conv
+        .static_pad("sink")
+        .ok_or_else(|| anyhow::anyhow!("missing audioconvert sink pad"))?;
+    decodebin.connect_pad_added(move |_dbin, src_pad| {
+        if conv_sink_pad.is_linked() {
+            return;
+        }
+        let Some(caps) = src_pad
+            .current_caps()
+            .or_else(|| Some(src_pad.query_caps(None)))
+        else {
+            return;
+        };
+        let Some(structure) = caps.structure(0) else {
+            return;
+        };
+        if !structure.name().starts_with("audio/") {
+            return;
+        }
+        let _ = src_pad.link(&conv_sink_pad);
+    });
+
+    Ok(())
 }
 
 /// The duration of a raw AC3/DTS file, from its first frame header and the
@@ -1412,6 +1460,7 @@ mod tests {
             Path::new("rate-change.raw"),
             gst::Pipeline::new(),
             src.upcast_ref(),
+            0,
         )
         .expect("start decode");
         assert_eq!(decode.sample_rate, 96_000);
@@ -1884,6 +1933,31 @@ mod tests {
         // 0.1 s, 44 whole cycles of the 440 Hz tone, from its middle.
         let share = tone_share(&samples[8_820..13_230], 44_100, 440.0);
         assert!(share > 0.9, "the tone has {share} of the power");
+    }
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn video_analysis_follows_the_selected_tone() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/analysis/fixtures/tracks.mkv");
+        for (number, channels, hz) in [(0, 2, 880.0), (1, 1, 440.0), (2, 2, 880.0)] {
+            let (mut decoder, rate, count, length) = open_selected_audio(&path, number).unwrap();
+            assert_eq!(count, channels);
+            assert_eq!(
+                length.frames,
+                Some(if channels == 1 { 2 * rate } else { 3 * rate })
+            );
+            let mut samples = Vec::new();
+            while samples.len() < 8000 {
+                match decoder.next_frames().unwrap() {
+                    AudioRead::Frames(frames) => {
+                        samples.extend(frames.samples.into_iter().step_by(channels))
+                    }
+                    AudioRead::Pending => (),
+                    AudioRead::Eof => panic!("too short"),
+                }
+            }
+            assert!(crate::raw_audio::tone_share(&samples[..8000], 16000, hz) > 0.95);
+        }
     }
 
     #[cfg(feature = "gst")]

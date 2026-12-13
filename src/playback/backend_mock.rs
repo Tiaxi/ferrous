@@ -278,7 +278,9 @@ impl MockPlaybackRuntime {
                 self.snapshot.volume = vol.clamp(0.0, 1.0);
             }
             // The mock plays no audio, so it applies and reports no gain.
-            PlaybackCommand::SetReplayGain(_) | PlaybackCommand::SetAudioOutput(_) => {}
+            PlaybackCommand::SelectAudioTrack { .. }
+            | PlaybackCommand::SetReplayGain(_)
+            | PlaybackCommand::SetAudioOutput(_) => {}
             PlaybackCommand::SetRepeatMode(mode) => {
                 let cancelled = self.queue.set_repeat_mode(mode);
                 self.continue_after_cancelled_advance(cancelled);

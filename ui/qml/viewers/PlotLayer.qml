@@ -763,6 +763,7 @@ Item {
         // with the marks' ticks alone, still reserved.
         active: root.trackLoaded && root.uiBridge.connected
             && root.uiBridge.playbackState === "Playing"
+        audioTrack: root.uiBridge.audioTrack || 0
         sourcePath: visible && root.trackLoaded ? root.uiBridge.currentTrackPath : ""
         clock: root.clock
         durationSeconds: root.uiBridge.durationSeconds

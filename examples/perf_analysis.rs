@@ -375,6 +375,7 @@ fn run_analysis(options: &Options) -> Result<Fields, String> {
     engine.command(AnalysisCommand::SetSpectrogramActive(true));
     let started = Instant::now();
     engine.command(AnalysisCommand::SetTrack {
+        audio_track: 0,
         path: options.file.clone(),
         reset_spectrogram: true,
         track_token: 1,
@@ -893,6 +894,7 @@ fn decode_window(path: &str, start: f64, end: f64, points: u32) -> (Duration, us
         ferrous::frontend_bridge::ffi::ferrous_ffi_waveform_window_cancellable(
             path.as_ptr(),
             path.len(),
+            0,
             start,
             end,
             points,
@@ -970,6 +972,7 @@ fn run_overview_window(options: &Options) -> Result<Fields, String> {
     engine.command(AnalysisCommand::SetSpectrogramActive(false));
     let started = Instant::now();
     engine.command(AnalysisCommand::SetTrack {
+        audio_track: 0,
         path: options.file.clone(),
         reset_spectrogram: true,
         track_token: 1,

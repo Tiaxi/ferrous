@@ -120,7 +120,7 @@ std::uint8_t *ferrous_ffi_properties_load(
     const void *context);
 std::uint8_t *ferrous_ffi_waveform_window_cancellable(
     const std::uint8_t *path_ptr, std::size_t path_len,
-    double start_seconds, double end_seconds, std::uint32_t max_points,
+    std::uint32_t audio_track, double start_seconds, double end_seconds, std::uint32_t max_points,
     std::size_t *len_out, bool (*cancelled)(const void *), const void *context);
 void ferrous_ffi_waveform_window_free(std::uint8_t *ptr, std::size_t len);
 void ferrous_ffi_waveform_reader_retain(

@@ -68,6 +68,7 @@
 // scrollbar).
 class LevelMeterItem : public QQuickItem {
     Q_OBJECT
+    Q_PROPERTY(quint32 audioTrack READ audioTrack WRITE setAudioTrack NOTIFY audioTrackChanged)
     Q_PROPERTY(QString sourcePath READ sourcePath WRITE setSourcePath NOTIFY sourcePathChanged)
     // The lanes of the visualization, each with its column: one per channel,
     // or one for all of them, which shows the loudest.
@@ -188,6 +189,8 @@ public:
     double durationSeconds() const { return m_durationSeconds; }
     bool playing() const { return m_playing; }
     int channelCountHint() const { return m_channelCountHint; }
+    quint32 audioTrack() const { return m_audioTrack; }
+    void setAudioTrack(quint32 value);
     void setSourcePath(const QString &value);
     void setClock(PlaybackClock *value);
     void setDurationSeconds(double value);
@@ -195,6 +198,7 @@ public:
     void setChannelCountHint(int value);
 
 signals:
+    void audioTrackChanged();
     void sourcePathChanged();
     void clockChanged();
     void durationSecondsChanged();
@@ -240,7 +244,7 @@ private:
         std::vector<float> peaksDb;
     };
 
-    static Window decodeWindow(const QString &path, double start, double end,
+    static Window decodeWindow(const QString &path, quint32 audioTrack, double start, double end,
                                const Cancellation &cancelled);
     static Window parseWindow(const QByteArray &bytes);
     void reset();
@@ -270,6 +274,8 @@ private:
     double currentPosition(Clock::time_point now) const;
     void clockStateChanged();
 
+    void resetSource();
+    quint32 m_audioTrack{0};
     QString m_sourcePath;
     QPointer<PlaybackClock> m_clock;
     // The clock's epoch the meter last followed; a new one is a jump.
@@ -321,5 +327,5 @@ private:
     QMetaObject::Connection m_visibilityConnection;
     QMetaObject::Connection m_clockConnection;
     WaveformReaderLease m_readerLease{WaveformReaderLease::Kind::Meter};
-    std::function<Window(const QString &, double, double, const Cancellation &)> m_decodeWindow{decodeWindow};
+    std::function<Window(const QString &, quint32, double, double, const Cancellation &)> m_decodeWindow{decodeWindow};
 };

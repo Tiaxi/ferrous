@@ -283,6 +283,7 @@ impl TilePcm {
 /// waveform detail service, if it is asked to.
 #[derive(Default)]
 pub(super) struct PrefillSlot<'a> {
+    pub(super) audio_track: u32,
     /// Takes the summaries as soon as they are built, before the decode
     /// sends its last update. Without it, none are built.
     sink: Option<&'a mut dyn FnMut(CoarsePrefill)>,
@@ -317,7 +318,8 @@ impl<'a> PrefillSlot<'a> {
         gstreamer: bool,
     ) -> Option<PrefillBuilder> {
         let (path, metadata) = self.opened.as_ref().filter(|_| self.sink.is_some())?;
-        let builder = PrefillBuilder::new(path, metadata, rate, channels, gstreamer)?;
+        let mut builder = PrefillBuilder::new(path, metadata, rate, channels, gstreamer)?;
+        builder.identity.audio_track = self.audio_track;
         #[cfg(test)]
         let builder = match self.budget {
             Some(budget) => builder.within(budget),
@@ -926,6 +928,7 @@ mod tests {
             let offered = Cell::new(None);
             decode_overview_job(
                 &path,
+                0,
                 &|| superseded && sent.get() > 0,
                 |update| {
                     sent.set(sent.get() + 1);

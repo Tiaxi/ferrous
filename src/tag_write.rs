@@ -27,7 +27,7 @@ use crate::vorbis_comment_scan::skipped_comments;
 /// Discovery supplies read-only metadata for formats without a native
 /// writer. Refuse before a tag edit or an album-wide artwork change.
 pub(crate) fn check_editable_format(path: &Path) -> Result<(), String> {
-    if crate::metadata::uses_discoverer(path) {
+    if crate::video::is_video(path) || crate::metadata::uses_discoverer(path) {
         return Err(format!(
             "Tags in {} files are read-only in Ferrous.",
             crate::metadata::format_label_for_extension(path)

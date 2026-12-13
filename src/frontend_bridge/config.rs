@@ -760,6 +760,7 @@ pub(super) fn parse_settings_text(settings: &mut BridgeSettings, text: &str) {
                     settings.library_sort_mode = LibrarySortMode::from_i32(x);
                 }
             }
+            "include_videos" => parse_flag(value, &mut settings.include_videos),
             "library_watch_enabled" => parse_flag(value, &mut settings.library_watch_enabled),
             _ if parse_lastfm_setting(&mut settings.integrations, key, value) => {}
             _ if parse_replay_gain_setting(settings, key, value) => {}
@@ -887,7 +888,7 @@ fn write_config_file(path: &Path, bytes: &[u8]) -> Result<(), SaveFailure> {
 pub(super) fn format_settings_text(settings: &BridgeSettings) -> String {
     // `volume` keeps the linear gain so older builds play at the same loudness.
     let mut text = format!(
-        "volume_cubic={:.4}\nvolume={:.6}\nfft_size={}\nspectrogram_view_mode={}\nspectrogram_display_mode={}\nviewer_fullscreen_mode={}\ndb_range={:.2}\nlog_scale={}\nshow_fps={}\nshow_level_meter={}\nprevent_display_sleep_in_fullscreen={}\nshow_fullscreen_title_strip={}\nshow_spectrogram_crosshair={}\nshow_spectrogram_scale={}\nshow_frequency_legend={}\nchannel_buttons_visibility={}\nspectrogram_zoom_enabled={}\nspectrogram_frequency_cap={}\nstretch_short_tracks={}\nsystem_media_controls_enabled={}\nlibrary_sort_mode={}\nlastfm_scrobbling_enabled={}\nlastfm_username={}\nlastfm_show_scrobble_progress={}\nlastfm_now_playing_short_tracks={}\nlastfm_send_scrobbles_at_play_end={}\nlibrary_watch_enabled={}\nreplaygain_mode={}\nreplaygain_preamp_db={:.1}\nreplaygain_untagged_db={:.1}\nreplaygain_show_in_status_bar={}\n",
+        "volume_cubic={:.4}\nvolume={:.6}\nfft_size={}\nspectrogram_view_mode={}\nspectrogram_display_mode={}\nviewer_fullscreen_mode={}\ndb_range={:.2}\nlog_scale={}\nshow_fps={}\nshow_level_meter={}\nprevent_display_sleep_in_fullscreen={}\nshow_fullscreen_title_strip={}\nshow_spectrogram_crosshair={}\nshow_spectrogram_scale={}\nshow_frequency_legend={}\nchannel_buttons_visibility={}\nspectrogram_zoom_enabled={}\nspectrogram_frequency_cap={}\nstretch_short_tracks={}\nsystem_media_controls_enabled={}\nlibrary_sort_mode={}\nlastfm_scrobbling_enabled={}\nlastfm_username={}\nlastfm_show_scrobble_progress={}\nlastfm_now_playing_short_tracks={}\nlastfm_send_scrobbles_at_play_end={}\nlibrary_watch_enabled={}\ninclude_videos={}\nreplaygain_mode={}\nreplaygain_preamp_db={:.1}\nreplaygain_untagged_db={:.1}\nreplaygain_show_in_status_bar={}\n",
         settings.volume,
         volume_level_to_gain(settings.volume),
         settings.fft_size,
@@ -914,7 +915,7 @@ pub(super) fn format_settings_text(settings: &BridgeSettings) -> String {
         i32::from(settings.integrations.lastfm_show_scrobble_progress),
         i32::from(settings.integrations.lastfm_now_playing_short_tracks),
         i32::from(settings.integrations.lastfm_send_scrobbles_at_play_end),
-        i32::from(settings.library_watch_enabled),
+        i32::from(settings.library_watch_enabled),i32::from(settings.include_videos),
         settings.replay_gain.mode.settings_value(),
         settings.replay_gain.preamp_db,
         settings.replay_gain.untagged_db,
@@ -1036,6 +1037,7 @@ mod tests {
             },
             library_sort_mode: LibrarySortMode::Title,
             library_watch_enabled: false,
+            include_videos: true,
             integrations: BridgeIntegrationSettings {
                 system_media_controls_enabled: false,
                 lastfm_scrobbling_enabled: true,

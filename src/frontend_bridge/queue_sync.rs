@@ -16,9 +16,10 @@
 //! sent. [`QueueSync::engine_revision`] tells which revision the rows of
 //! one of its reports are at, so they can be followed to the rows now.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::{BridgeQueueCommand, RowsMove};
 
@@ -244,6 +245,8 @@ impl RowMap {
 /// journal of recent structural edits.
 #[derive(Debug, Clone)]
 pub(super) struct QueueSync {
+    /// Only rows whose selected soundtrack overrides the library duration.
+    pub(super) audio_lengths: Arc<HashMap<usize, Duration>>,
     revision: u64,
     sent_revision: u64,
     pending: Pending,
@@ -276,6 +279,7 @@ impl Default for QueueSync {
     /// revision is 1, so the UI's 0 means it has none.
     fn default() -> Self {
         Self {
+            audio_lengths: Arc::default(),
             revision: 1,
             sent_revision: 0,
             pending: Pending::Full,
@@ -424,6 +428,14 @@ impl QueueSync {
     }
 
     fn push_journal(&mut self, row_map: RowMap) {
+        if !self.audio_lengths.is_empty() {
+            self.audio_lengths = Arc::new(
+                self.audio_lengths
+                    .iter()
+                    .filter_map(|(&i, &d)| row_map.map(i).map(|row| (row, d)))
+                    .collect(),
+            );
+        }
         self.journal_indices += row_map.indices();
         self.journal.push_back((self.revision, row_map));
         while self.journal.len() > MAX_JOURNAL_EDITS || self.journal_indices > MAX_JOURNAL_INDICES {

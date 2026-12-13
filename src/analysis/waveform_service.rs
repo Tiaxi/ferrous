@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use super::decoders::{open_audio_file, AudioFrameSource, AudioFrames, AudioRead};
+use super::decoders::{AudioFrameSource, AudioFrames, AudioRead};
 use super::usize_to_u64;
 use super::waveform_prefill::CoarsePrefill;
 use super::waveform_pyramid::{PyramidTile, COARSE_SUMMARY_FRAMES};
@@ -131,6 +131,7 @@ fn lock_service() -> MutexGuard<'static, ServiceSlot> {
 /// and modification time, such as a save of other tags, from the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SourceIdentity {
+    pub(super) audio_track: u32,
     path: PathBuf,
     length: u64,
     modified: SystemTime,
@@ -148,6 +149,7 @@ impl SourceIdentity {
     pub(super) fn made_up(path: &str) -> Self {
         Self {
             path: PathBuf::from(path),
+            audio_track: 0,
             length: 0,
             modified: SystemTime::UNIX_EPOCH,
             file: FileId::from_numbers(0, 0),
@@ -160,6 +162,7 @@ impl SourceIdentity {
     pub(super) fn of(path: &Path, metadata: &std::fs::Metadata) -> std::io::Result<Self> {
         Ok(Self {
             path: path.to_path_buf(),
+            audio_track: 0,
             length: metadata.len(),
             modified: metadata.modified()?,
             file: FileId::of(metadata),
@@ -427,14 +430,21 @@ impl WaveformSession {
     /// opened here reads. The decoders open the path themselves, so the
     /// identity is confirmed only if the path still holds that file once
     /// they have opened it.
+    #[cfg(test)]
     pub(super) fn open(path: &Path) -> anyhow::Result<Self> {
-        let identity = SourceIdentity::of(path, &std::fs::File::open(path)?.metadata()?)?;
+        Self::open_track(path, 0)
+    }
+
+    fn open_track(path: &Path, audio_track: u32) -> anyhow::Result<Self> {
+        let mut identity = SourceIdentity::of(path, &std::fs::File::open(path)?.metadata()?)?;
         #[cfg(test)]
         test_hooks::identified();
         let (mut source, rate, channels, _) =
-            open_audio_file(path).ok_or_else(|| anyhow::anyhow!("unsupported audio file"))?;
+            super::decoders::open_selected_audio(path, audio_track)
+                .ok_or_else(|| anyhow::anyhow!("unsupported audio file"))?;
         let pending = first_frames(&mut source)?;
         let confirmed = SourceIdentity::read(path).is_ok_and(|now| now == identity);
+        identity.audio_track = audio_track;
         Ok(Self {
             identity,
             sample_rate: session_sample_rate(rate),
@@ -1193,13 +1203,23 @@ impl Drop for OpeningGuard<'_> {
 
 /// The session of `service` for the file at `path`, opened if it is not
 /// open.
+#[cfg(test)]
 pub(super) fn shared_session(
     service: &Service,
     path: &Path,
     cancelled: &impl Fn() -> bool,
 ) -> anyhow::Result<Arc<WaveformSession>> {
+    selected_session(service, path, 0, cancelled)
+}
+fn selected_session(
+    service: &Service,
+    path: &Path,
+    audio_track: u32,
+    cancelled: &impl Fn() -> bool,
+) -> anyhow::Result<Arc<WaveformSession>> {
     anyhow::ensure!(!cancelled(), "waveform decode cancelled");
-    let identity = SourceIdentity::read(path)?;
+    let mut identity = SourceIdentity::read(path)?;
+    identity.audio_track = audio_track;
     let mut slot = service.lock();
     loop {
         // Before every wait and before opening: a request cancelled while
@@ -1234,7 +1254,7 @@ pub(super) fn shared_session(
     let opening = OpeningGuard(service);
     #[cfg(test)]
     test_hooks::opening();
-    let session = Arc::new(WaveformSession::open(path)?);
+    let session = Arc::new(WaveformSession::open_track(path, audio_track)?);
     let mut slot = service.lock();
     // A request cancelled meanwhile, as when its reader went away, leaves
     // nothing behind that nothing would read.
@@ -1253,10 +1273,11 @@ pub(super) fn shared_session(
 
 pub(super) fn with_session<T>(
     path: &Path,
+    audio_track: u32,
     cancelled: &impl Fn() -> bool,
     operation: impl FnOnce(&WaveformSession) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    let session = shared_session(&SERVICE, path, cancelled)?;
+    let session = selected_session(&SERVICE, path, audio_track, cancelled)?;
     operation(&session)
 }
 
@@ -2067,9 +2088,12 @@ mod tests {
         // As while another request opens a file.
         let guard = lock_service();
         let error = std::thread::spawn(|| {
-            with_session(Path::new("/missing/cancelled-busy.wav"), &|| true, |_| {
-                Ok(())
-            })
+            with_session(
+                Path::new("/missing/cancelled-busy.wav"),
+                0,
+                &|| true,
+                |_| Ok(()),
+            )
         })
         .join()
         .expect("worker")

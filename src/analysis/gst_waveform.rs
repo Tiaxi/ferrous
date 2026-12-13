@@ -35,6 +35,7 @@ const UNKNOWN_DURATION_SECONDS: u64 = 240;
 /// it at the path meanwhile.
 fn start_overview_decode(
     path: &Path,
+    audio_track: u32,
     pipeline: gst::Pipeline,
 ) -> anyhow::Result<(GstDecode, FileSource)> {
     let mut file = std::fs::File::open(path)
@@ -50,7 +51,7 @@ fn start_overview_decode(
     test_hooks::source_built();
     // The peaks of a stream whose rate changes mid-stream stay on one time
     // line, and are exact where the rate is the one it started at.
-    let decode = start_gstreamer_decode(path, pipeline, &src)?;
+    let decode = start_gstreamer_decode(path, pipeline, &src, audio_track)?;
     Ok((decode, file_source))
 }
 
@@ -111,7 +112,7 @@ where
     F: FnMut(Vec<f32>, f32, OverviewProgress) -> bool,
     C: FnMut() -> bool,
 {
-    let (decode, file_source) = start_overview_decode(path, pipeline)?;
+    let (decode, file_source) = start_overview_decode(path, prefill.audio_track, pipeline)?;
     // The source opened the file when the pipeline started.
     let metadata = file_source.opened_metadata();
     source.set(metadata.as_ref().and_then(stamp_of));
@@ -267,7 +268,7 @@ pub(super) fn overview_failing_after(
         });
     });
 
-    let (decode, file_source) = start_overview_decode(path, pipeline).expect("start the decode");
+    let (decode, file_source) = start_overview_decode(path, 0, pipeline).expect("start the decode");
     let mut built = None;
     let mut sink = |_| built = Some(());
     let mut prefill = PrefillSlot::offering(&mut sink);
@@ -386,7 +387,7 @@ mod tests {
         let folder = crate::paths::test_root().join("waveform-startup");
         std::fs::create_dir_all(&folder).expect("folder");
         let pipeline = gst::Pipeline::new();
-        assert!(start_overview_decode(&folder, pipeline.clone()).is_err());
+        assert!(start_overview_decode(&folder, 0, pipeline.clone()).is_err());
         assert_eq!(pipeline.current_state(), gst::State::Null);
     }
 

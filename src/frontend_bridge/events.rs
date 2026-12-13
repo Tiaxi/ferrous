@@ -250,6 +250,7 @@ pub(super) fn process_playback_event(
             // so no snapshot the UI is sent shows the new row in the state
             // of the track before.
             let queue_index = engine_row_now(state, snapshot.queue_commands, queue_index);
+            state.playback.audio_track = snapshot.audio_track;
             process_track_change(
                 path,
                 queue_index,
@@ -331,14 +332,20 @@ fn process_track_change(
     state.last_track_change.generation = state.last_track_change.generation.wrapping_add(1);
     state.last_track_change.path = Some(path.clone());
     state.last_track_change.track_token = track_token;
-    state.play_serial = state.play_serial.wrapping_add(1);
+    if !matches!(kind, TrackChangeKind::AudioTrack) {
+        state.play_serial = state.play_serial.wrapping_add(1);
+    }
+    if state.metadata.video_token.is_some() || crate::video::is_video(&path) {
+        state.metadata = crate::metadata::TrackMetadata::default();
+    }
     note_track_change_read(state, &path, track_token);
-    metadata.request(path.clone());
+    metadata.request_track(path.clone(), state.playback.audio_track, track_token);
     // A track starts: check the queue's files again, since they may
     // have changed on disk since they were last checked.
     super::sync_queue_details(state);
-    let is_gapless = matches!(kind, TrackChangeKind::Gapless);
-    let reset_spectrogram = matches!(kind, TrackChangeKind::Manual);
+    let video = crate::video::is_video(&path);
+    let is_gapless = !video && matches!(kind, TrackChangeKind::Gapless);
+    let reset_spectrogram = video || matches!(kind, TrackChangeKind::Manual);
     if state.playback.state == PlaybackState::Stopped {
         profile_eprintln!("[bridge] TrackChanged while Stopped → deferred token={track_token}",);
         state.pending_waveform_track = Some(PendingWaveformTrack {
@@ -354,6 +361,7 @@ fn process_track_change(
         );
         state.pending_waveform_track = None;
         analysis.command(AnalysisCommand::SetTrack {
+            audio_track: state.playback.audio_track,
             path,
             reset_spectrogram,
             track_token,
@@ -458,11 +466,46 @@ fn take_engine_rows(snapshot: &mut PlaybackSnapshot, state: &mut BridgeState) ->
     take_engine_marks(snapshot, state)
 }
 
+fn apply_video_duration(
+    snapshot: &mut PlaybackSnapshot,
+    metadata: &crate::metadata::TrackMetadata,
+) {
+    if metadata.video_token == Some(snapshot.track_token) {
+        if let Some(duration) = metadata.video_duration {
+            snapshot.duration = duration;
+        }
+    }
+}
+
+fn fire_pending_track_change(state: &mut BridgeState, analysis: &AnalysisEngine) -> bool {
+    let mut fired_pending_track_change = false;
+    if let Some(pending) = state.pending_waveform_track.take() {
+        if state.playback.current.as_ref() == Some(&pending.path) {
+            fired_pending_track_change = true;
+            profile_eprintln!(
+                "[bridge] deferred pending_waveform_track firing → SetTrack token={}",
+                pending.track_token,
+            );
+            analysis.command(AnalysisCommand::SetTrack {
+                audio_track: state.playback.audio_track,
+                path: pending.path,
+                reset_spectrogram: pending.reset_spectrogram,
+                track_token: pending.track_token,
+                gapless: false,
+            });
+        } else {
+            profile_eprintln!("[bridge] deferred pending_waveform_track SKIPPED (path mismatch)",);
+        }
+    }
+    fired_pending_track_change
+}
+
 fn process_playback_snapshot_event(
     mut snapshot: PlaybackSnapshot,
     analysis: &AnalysisEngine,
     state: &mut BridgeState,
 ) -> SnapshotUrgency {
+    apply_video_duration(&mut snapshot, &state.metadata);
     let next_state = snapshot.state;
     // The queue numbers the rows marked to play next.
     let mut urgency = if take_engine_rows(&mut snapshot, state) {
@@ -517,24 +560,7 @@ fn process_playback_snapshot_event(
         // missing until the next track.
         return urgency;
     }
-    let mut fired_pending_track_change = false;
-    if let Some(pending) = state.pending_waveform_track.take() {
-        if state.playback.current.as_ref() == Some(&pending.path) {
-            fired_pending_track_change = true;
-            profile_eprintln!(
-                "[bridge] deferred pending_waveform_track firing → SetTrack token={}",
-                pending.track_token,
-            );
-            analysis.command(AnalysisCommand::SetTrack {
-                path: pending.path,
-                reset_spectrogram: pending.reset_spectrogram,
-                track_token: pending.track_token,
-                gapless: false,
-            });
-        } else {
-            profile_eprintln!("[bridge] deferred pending_waveform_track SKIPPED (path mismatch)",);
-        }
-    }
+    let fired_pending_track_change = fire_pending_track_change(state, analysis);
     let replayed_same_track_from_stop = previous_playback.state == PlaybackState::Stopped
         && next_state == PlaybackState::Playing
         && previous_playback.current.is_some()
@@ -739,6 +765,35 @@ pub(super) fn process_metadata_event(
 ) -> SnapshotUrgency {
     match event {
         MetadataEvent::Loaded(mut metadata) => {
+            if let Some(token) = metadata.video_token {
+                if token != state.playback.track_token {
+                    return SnapshotUrgency::None;
+                }
+                apply_video_duration(&mut state.playback, &metadata);
+                // The library describes the default. A choice belongs to
+                // just this occurrence of the file, even among duplicates.
+                if let Some(row) = super::queue::current_row(state) {
+                    let duration = metadata
+                        .video_duration
+                        .filter(|_| state.playback.audio_track != 0);
+                    let lengths = &mut state.queue_sync.audio_lengths;
+                    if lengths.get(&row).copied() != duration {
+                        if let Some(duration) = duration {
+                            Arc::make_mut(lengths).insert(row, duration);
+                        } else {
+                            Arc::make_mut(lengths).remove(&row);
+                        }
+                        state.refresh_queue_rows();
+                    }
+                }
+            } else if state
+                .playback
+                .current
+                .as_deref()
+                .is_some_and(crate::video::is_video)
+            {
+                return SnapshotUrgency::None;
+            }
             keep_newer_cover(state, &mut metadata);
             state.metadata = *metadata;
             SnapshotUrgency::Immediate
@@ -1363,7 +1418,8 @@ pub(super) fn playing_file(state: &mut BridgeState) -> Option<PathBuf> {
 pub(super) fn request_playing_metadata(state: &mut BridgeState, metadata: &MetadataService) {
     if let Some(read) = playing_file_read(state) {
         read.read = PlayingFileReadState::Asked;
-        metadata.request(read.path.clone());
+        let path = read.path.clone();
+        metadata.request_track(path, state.playback.audio_track, state.playback.track_token);
     }
 }
 
@@ -2212,6 +2268,35 @@ mod tests {
             ),
             "{commands:?}"
         );
+    }
+
+    #[test]
+    fn video_metadata_follows_its_play_and_its_queue_row() {
+        let mut state = BridgeState::default();
+        let path = PathBuf::from("/music/clip.mkv");
+        state.queue = vec![path.clone(), path.clone()];
+        state.playback.current = Some(path);
+        state.playback.current_queue_index = Some(1);
+        state.playback.track_token = 2;
+        state.playback.audio_track = 1;
+        for (token, length) in [(2, 2), (1, 3)] {
+            let metadata = crate::metadata::TrackMetadata {
+                video_token: Some(token),
+                video_duration: Some(Duration::from_secs(length)),
+                ..Default::default()
+            };
+            process_metadata_event(MetadataEvent::Loaded(Box::new(metadata)), &mut state);
+        }
+        assert_eq!(state.playback.duration, Duration::from_secs(2));
+        assert_eq!(state.queue_sync.audio_lengths.len(), 1);
+        assert!(state.queue_sync.audio_lengths.contains_key(&1));
+        state.queue_sync.record(
+            crate::frontend_bridge::queue_sync::QueueEdit::Move { from: 1, to: 0 },
+            2,
+        );
+        assert_eq!(state.queue_sync.audio_lengths[&0], Duration::from_secs(2));
+        state.queue_sync.reset();
+        assert!(state.queue_sync.audio_lengths.is_empty());
     }
 
     #[test]

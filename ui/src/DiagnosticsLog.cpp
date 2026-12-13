@@ -88,7 +88,8 @@ constexpr std::array<QLatin1StringView, 7> kSystemPrefixes{
 // files: audio, playlists and pictures. It must include every audio
 // extension the library accepts (`is_supported_audio` in
 // src/library/scan.rs).
-constexpr std::array<QLatin1StringView, 32> kFileExtensions{
+constexpr std::array<QLatin1StringView, 36> kFileExtensions{
+    QLatin1StringView("mkv"), QLatin1StringView("mov"), QLatin1StringView("avi"), QLatin1StringView("webm"),
     QLatin1StringView("flac"), QLatin1StringView("mp3"),  QLatin1StringView("ogg"),
     QLatin1StringView("oga"),  QLatin1StringView("opus"), QLatin1StringView("m4a"),
     QLatin1StringView("m4b"),  QLatin1StringView("mp4"),  QLatin1StringView("aac"),

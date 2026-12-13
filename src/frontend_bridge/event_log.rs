@@ -55,6 +55,7 @@ fn track_change_cause(state: &BridgeState, path: &Path, kind: &TrackChangeKind) 
     match kind {
         TrackChangeKind::Manual if state.restored_track_pending => "restored session",
         TrackChangeKind::Manual => "user",
+        TrackChangeKind::AudioTrack => "audio track",
         TrackChangeKind::Gapless | TrackChangeKind::Natural
             if state.playback.repeat_mode == RepeatMode::One
                 && state.last_track_change.path.as_deref() == Some(path) =>

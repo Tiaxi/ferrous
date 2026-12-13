@@ -114,6 +114,7 @@ pub(super) struct WatchHandle {
     /// sent under its lock, so that a reader knows that a later change is
     /// sent after the messages it sent before it read.
     enabled: Arc<Mutex<bool>>,
+    pub(super) include_videos: Arc<AtomicBool>,
 }
 
 impl WatchHandle {
@@ -157,6 +158,7 @@ impl WatchService {
         let mut watcher = Watcher::new(tuning, messages, commands_tx, Arc::clone(&stop));
         watcher.roots_watched = Some(roots_watched_tx);
         let waker = watcher.waker.clone();
+        let include_videos = Arc::clone(&watcher.include_videos);
         let thread =
             crate::worker_thread::spawn_worker("ferrous-library-watch", move || watcher.run());
         (
@@ -165,6 +167,7 @@ impl WatchService {
                     tx,
                     waker,
                     enabled: Arc::new(Mutex::new(false)),
+                    include_videos,
                 },
                 stop,
                 thread,
@@ -556,6 +559,7 @@ struct Watcher {
     roots_messages: u64,
     tuning: WatchTuning,
     enabled: bool,
+    include_videos: Arc<AtomicBool>,
     /// The configured roots, once the worker sent them.
     roots: Option<Vec<PathBuf>>,
     /// Whether every root was rescanned since watching was turned on.
@@ -607,6 +611,7 @@ impl Watcher {
             roots_messages: 0,
             tuning,
             enabled: false,
+            include_videos: Arc::default(),
             roots: None,
             caught_up: false,
             table: WatchTable::default(),
@@ -1180,7 +1185,9 @@ impl Watcher {
             self.pending.add(&root, path, now, self.tuning.max_paths);
             return;
         }
-        if is_supported_audio(&path) {
+        if is_supported_audio(&path)
+            || (self.include_videos.load(Ordering::Relaxed) && crate::video::is_video(&path))
+        {
             self.pending.add(&root, path, now, self.tuning.max_paths);
         } else if is_cover_image(&path) {
             // An image added, removed, renamed or rewritten can change the

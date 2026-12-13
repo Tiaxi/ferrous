@@ -307,6 +307,7 @@ pub(crate) fn same_audio_extension(a: &Path, b: &Path) -> bool {
 /// A successor staged before the track ahead of it ends.
 #[derive(Debug, Clone)]
 struct PendingAdvance {
+    audio_track: u32,
     path: PathBuf,
     cursor: Cursor,
     handoff: Handoff,
@@ -397,6 +398,8 @@ pub(crate) struct Removal {
 /// the successors staged ahead of the committed track.
 #[cfg_attr(test, derive(Clone))]
 pub(crate) struct GaplessQueue {
+    /// One-based soundtrack overrides follow queue rows, including duplicates.
+    audio_tracks: Vec<u32>,
     queue: Vec<PathBuf>,
     cursor: Cursor,
     repeat_mode: RepeatMode,
@@ -417,6 +420,7 @@ pub(crate) struct GaplessQueue {
 impl GaplessQueue {
     pub(crate) fn new() -> Self {
         Self {
+            audio_tracks: Vec::new(),
             queue: Vec::new(),
             cursor: Cursor::default(),
             repeat_mode: RepeatMode::Off,
@@ -447,6 +451,27 @@ impl GaplessQueue {
 
     pub(crate) fn shuffle_enabled(&self) -> bool {
         self.shuffle_enabled
+    }
+
+    #[cfg(feature = "gst")]
+    pub(crate) fn audio_track(&self) -> u32 {
+        self.audio_tracks
+            .get(self.cursor.index)
+            .copied()
+            .unwrap_or_default()
+    }
+    #[cfg(feature = "gst")]
+    pub(crate) fn set_audio_track(&mut self, number: u32) {
+        if let Some(track) = self.audio_tracks.get_mut(self.cursor.index) {
+            *track = number;
+        }
+    }
+    #[cfg(feature = "gst")]
+    pub(crate) fn feeding_audio_track(&self) -> u32 {
+        self.audio_tracks
+            .get(self.feeding().index)
+            .copied()
+            .unwrap_or_default()
     }
 
     pub(crate) fn current(&self) -> Option<PathBuf> {
@@ -592,6 +617,7 @@ impl GaplessQueue {
     ) -> Option<CancelledAdvance> {
         let cancelled = self.cancel_pending();
         self.cursor.index = if current < queue.len() { current } else { 0 };
+        self.audio_tracks = vec![0; queue.len()];
         self.queue = queue;
         self.cursor.pick = TrackPick::Other;
         self.cursor.play_next = Arc::default();
@@ -636,6 +662,21 @@ impl GaplessQueue {
         let list = play_next::restored(&self.cursor.play_next, marks, queue.len());
         // Rows put back keep the rows around them, and the jumps between.
         let stayed = play_next::reinserted_rows(marks, queue.len());
+        let mut choices = vec![0; queue.len()];
+        if let Some(rows) = &stayed {
+            for (&new, &track) in rows.iter().zip(&self.audio_tracks) {
+                if let Some(choice) = choices.get_mut(new) {
+                    *choice = track;
+                }
+            }
+        } else if let Some(choice) = choices.get_mut(current) {
+            *choice = self
+                .audio_tracks
+                .get(self.cursor.index)
+                .copied()
+                .unwrap_or_default();
+        }
+        self.audio_tracks = choices;
         self.queue = queue;
         self.cursor.index = current;
         self.cursor.play_next = list.into();
@@ -690,6 +731,7 @@ impl GaplessQueue {
     fn append_rows(&mut self, items: Vec<PathBuf>) -> std::ops::Range<usize> {
         let at = self.queue.len();
         self.queue.extend(items);
+        self.audio_tracks.resize(self.queue.len(), 0);
         let len = self.queue.len();
         self.for_each_cursor(|cursor| cursor.shuffle_pool.extend(at.max(1)..len));
         at..len
@@ -716,6 +758,7 @@ impl GaplessQueue {
     pub(crate) fn clear(&mut self) -> Option<CancelledAdvance> {
         let cancelled = self.cancel_pending();
         self.queue.clear();
+        self.audio_tracks.clear();
         self.cursor = Cursor {
             rng_state: self.cursor.rng_state,
             ..Cursor::default()
@@ -799,6 +842,12 @@ impl GaplessQueue {
                     .then(|| row - removed.partition_point(|removed| *removed < row))
             });
         });
+        let mut row = 0;
+        self.audio_tracks.retain(|_| {
+            let keep = removed.binary_search(&row).is_err();
+            row += 1;
+            keep
+        });
         self.cursor.index =
             super::remove_queue_indices(&mut self.queue, Some(self.cursor.index), &removed)
                 .unwrap_or(0);
@@ -821,6 +870,8 @@ impl GaplessQueue {
         if from >= len || to >= len || from == to {
             return None;
         }
+        let track = self.audio_tracks.remove(from);
+        self.audio_tracks.insert(to, track);
         let item = self.queue.remove(from);
         self.queue.insert(to, item);
         let remap = |index: usize| {
@@ -850,6 +901,7 @@ impl GaplessQueue {
     pub(crate) fn reorder(&mut self, order: &[usize]) -> Option<CancelledAdvance> {
         let len = self.queue.len();
         let positions = super::reorder_positions(order, len)?;
+        self.audio_tracks = order.iter().map(|&i| self.audio_tracks[i]).collect();
         let mut old = std::mem::take(&mut self.queue);
         self.queue = order
             .iter()
@@ -875,6 +927,8 @@ impl GaplessQueue {
         let at = at.min(self.queue.len());
         let count = items.len();
         let was_empty = self.queue.is_empty();
+        self.audio_tracks
+            .splice(at..at, std::iter::repeat_n(0, count));
         self.queue.splice(at..at, items);
         let len = self.queue.len();
         self.for_each_cursor(|cursor| {
@@ -1033,6 +1087,7 @@ impl GaplessQueue {
         let staged_spectrogram = handoff == Handoff::Gapless && self.pending.is_empty();
         let pick = cursor.pick;
         self.pending.push_back(PendingAdvance {
+            audio_track: self.audio_tracks[cursor.index],
             path: path.clone(),
             cursor,
             handoff,
@@ -1132,7 +1187,8 @@ impl GaplessQueue {
                         self.sequential_successor(previous) == Some(pending.cursor.index)
                     }
             };
-            let in_place = self.queue.get(pending.cursor.index) == Some(&pending.path);
+            let in_place = self.queue.get(pending.cursor.index) == Some(&pending.path)
+                && self.audio_tracks.get(pending.cursor.index) == Some(&pending.audio_track);
             if !in_place {
                 cut = Some(position);
                 break;
@@ -1167,6 +1223,7 @@ impl GaplessQueue {
         // The pipeline plays the file it was given, so another row that
         // holds it can take its place.
         if self.queue.get(cursor.index) != Some(&self.pending[position].path)
+            || self.audio_tracks.get(cursor.index) != Some(&self.pending[position].audio_track)
             || cursor.pick != self.pending[position].cursor.pick
         {
             return false;
@@ -1717,6 +1774,28 @@ mod tests {
             None
         );
         assert_eq!(committed_index(&mut queue), Some(1));
+    }
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn video_choices_follow_only_the_selected_occurrence() {
+        let mut queue = GaplessQueue::new();
+        let file = PathBuf::from("/fixtures/clip.mkv");
+        queue.set_queue(vec![file.clone(), file.clone()]);
+        queue.set_audio_track(2);
+        queue.move_item(0, 1);
+        assert_eq!(queue.audio_track(), 2);
+        queue.set_current(0);
+        assert_eq!(queue.audio_track(), 0);
+        queue.stage_natural(gapless).unwrap();
+        assert_eq!(queue.feeding_audio_track(), 2);
+        // An identical path with the default track cannot inherit that handover.
+        assert_eq!(queue.insert(1, vec![file.clone()]), HANDED);
+        queue.remove_many(&[1]);
+        queue.set_current(1);
+        assert_eq!(queue.audio_track(), 2);
+        queue.set_queue(vec![file]);
+        assert_eq!(queue.audio_track(), 0);
     }
 
     #[test]

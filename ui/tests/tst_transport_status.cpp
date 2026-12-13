@@ -149,6 +149,9 @@ ApplicationWindow {
         property bool stopAfterCurrent: false
         property string currentTrackFormatLabel: "FLAC"
         property string currentTrackChannelLayoutText: "Stereo"
+        property var audioTracks: []
+        property int audioTrack: 0
+        function selectAudioTrack(number) { audioTrack = number }
         property int currentTrackBitDepth: 16
         property int currentTrackSampleRateHz: 44100
         property int currentTrackCurrentBitrateKbps: 557
@@ -557,6 +560,7 @@ private slots:
     void statusBarPlaybackStateKeepsItsRoom_data();
     void statusBarPlaybackStateKeepsItsRoom();
     void statusBarShowsRepeatAndShuffleInWords();
+    void statusBarSelectsVideoAudio();
     void statusBarFormatShowsWhatFitsWhole();
     void statusBarShowsTheReplayGainAfterTheFormatAndInItsTooltip();
     void statusBarFormatGivesItsReplayGainToTheKeyboard();
@@ -3383,6 +3387,39 @@ void TransportStatusTest::statusBarFormatIsATabStopOnlyWhereFocusShowsMore() {
 // allows (at 1000 px it showed "FLAC" alone, with most of the bar empty).
 // With the room, all of it; with less, it drops parts from the end, each
 // only once it no longer fits, and never cuts one.
+void TransportStatusTest::statusBarSelectsVideoAudio() {
+    Harness harness;
+    QVERIFY2(harness.load(), qPrintable(harness.error));
+    auto *format = harness.item(QStringLiteral("statusBarFormat"));
+    auto *menu = harness.root->findChild<QObject *>(QStringLiteral("statusAudioTrackMenu"));
+    QVERIFY(format && menu);
+    const QVariantMap main{{QStringLiteral("language"), QStringLiteral("English")},
+                           {QStringLiteral("preferred"), false}};
+    const QVariantMap other{{QStringLiteral("language"), QStringLiteral("Finnish")},
+                            {QStringLiteral("title"), QStringLiteral("Commentary")},
+                            {QStringLiteral("preferred"), true}};
+    QVERIFY(harness.bridge->setProperty("audioTracks", QVariantList{other}));
+    QTRY_VERIFY(format->property("text").toString().contains(QStringLiteral("Finnish")));
+    QCOMPARE(menu->property("count").toInt(), 0);
+    QVERIFY(harness.bridge->setProperty("audioTracks", QVariantList{main, other}));
+    QTRY_COMPARE(menu->property("count").toInt(), 3);
+    QTest::mouseClick(harness.window, Qt::RightButton, Qt::NoModifier, sceneCentre(format));
+    QTRY_VERIFY(menu->property("visible").toBool());
+    QVERIFY(evaluateOn(format, QStringLiteral("trackMenu.itemAt(2).checked")).toBool());
+    evaluateOn(format, QStringLiteral("trackMenu.itemAt(1).triggered()"));
+    QTRY_COMPARE(harness.bridge->property("audioTrack").toInt(), 1);
+    QTRY_VERIFY(format->property("text").toString().contains(QStringLiteral("English")));
+    QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    format->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(format->hasActiveFocus());
+    QTest::keyClick(harness.window, Qt::Key_F10, Qt::ShiftModifier);
+    QTRY_VERIFY(menu->property("visible").toBool());
+    QVERIFY(harness.bridge->setProperty("audioTracks", QVariantList{}));
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    QVERIFY(!format->property("text").toString().contains(QStringLiteral("English")));
+}
+
 void TransportStatusTest::statusBarFormatShowsWhatFitsWhole() {
     Harness harness;
     QVERIFY2(harness.load(kBreezeDark, 1000), qPrintable(harness.error));

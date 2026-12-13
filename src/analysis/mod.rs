@@ -4,7 +4,9 @@ mod cache;
 mod centered_view;
 mod channel_layout;
 mod column_hop;
+#[cfg(all(test, feature = "gst"))]
 pub(crate) use channel_layout::probe_source_channel_labels;
+pub(crate) use channel_layout::selected_channel_labels;
 mod decoders;
 mod fft;
 pub(crate) mod format_probe;
@@ -44,7 +46,7 @@ fn is_matroska(path: &Path) -> bool {
 /// channel map beyond 7.1. Use playback's decoder order for all MOGG views.
 #[cfg(feature = "gst")]
 fn prefer_gstreamer(path: &Path) -> bool {
-    is_raw_surround_file(path) || crate::mogg::is_mogg(path)
+    is_raw_surround_file(path) || crate::mogg::is_mogg(path) || crate::video::is_video(path)
 }
 
 pub(crate) use waveform_service::{release_reader, release_unread, retain_reader, WaveformReader};
@@ -178,6 +180,7 @@ fn log_empty_overview(path: Option<&Path>) {
 #[derive(Debug, Clone)]
 pub enum AnalysisCommand {
     SetTrack {
+        audio_track: u32,
         path: PathBuf,
         reset_spectrogram: bool,
         track_token: u64,
@@ -472,6 +475,7 @@ pub fn accepted_spectrogram_zoom(current: f32, requested: f32) -> Option<f32> {
 
 #[derive(Debug, Clone)]
 struct WaveformDecodeJob {
+    audio_track: u32,
     track_token: u64,
     path: PathBuf,
     /// Whether to decode the overview, which a saved one makes needless.
@@ -507,6 +511,7 @@ struct AnalysisRuntimeState {
     spectrogram_stops: Arc<SpectrogramStops>,
     active_track_token: u64,
     active_track_path: Option<PathBuf>,
+    audio_track: u32,
     /// The first token of the plays of the active file one after another,
     /// each a replay of the one before (the active token where it is not a
     /// replay): a hand-over gives the UI the columns of any of them, as it
@@ -844,6 +849,7 @@ impl AnalysisRuntimeState {
             spectrogram_stops: Arc::default(),
             active_track_token: 0,
             active_track_path: None,
+            audio_track: 0,
             replay_origin_token: 0,
             display_mode: SpectrogramDisplayMode::Rolling,
             track_io,
@@ -884,6 +890,7 @@ impl AnalysisRuntimeState {
     fn handle_command(&mut self, cmd: AnalysisCommand, ctx: &AnalysisContext<'_>) {
         match cmd {
             AnalysisCommand::SetTrack {
+                audio_track,
                 ref path,
                 reset_spectrogram,
                 track_token,
@@ -893,6 +900,7 @@ impl AnalysisRuntimeState {
                     "[analysis] SetTrack path={} token={track_token} gapless={gapless} reset_spec={reset_spectrogram}",
                     path.file_name().unwrap_or_default().to_string_lossy(),
                 );
+                self.audio_track = audio_track;
                 self.handle_track_change(
                     path.clone(),
                     reset_spectrogram,
@@ -1245,6 +1253,11 @@ impl AnalysisRuntimeState {
     /// file helper found before is used at once; otherwise the helper
     /// probes the file, and the staging continues when it answers.
     fn handle_prepare_gapless_continuation(&mut self, path: PathBuf, ctx: &AnalysisContext<'_>) {
+        // A video can have several timelines and formats for the same path.
+        // Start its decoder once the engine commits the selected audio.
+        if crate::video::is_video(&path) {
+            return;
+        }
         if !self.spectrogram_active {
             return;
         }
@@ -1583,13 +1596,16 @@ impl AnalysisRuntimeState {
                 None => false,
             };
         // Decided before the track's token and file are the new one's.
-        let replayed_token = self.replayed_track_token(&path, gapless).map(|replayed| {
-            if (1..=replayed).contains(&self.replay_origin_token) {
-                self.replay_origin_token
-            } else {
-                replayed
-            }
-        });
+        let replayed_token = self
+            .replayed_track_token(&path, gapless)
+            .filter(|_| !crate::video::is_video(&path))
+            .map(|replayed| {
+                if (1..=replayed).contains(&self.replay_origin_token) {
+                    self.replay_origin_token
+                } else {
+                    replayed
+                }
+            });
         self.replay_origin_token = replayed_token.unwrap_or(track_token);
 
         self.active_track_token = track_token;
@@ -1747,6 +1763,7 @@ impl AnalysisRuntimeState {
     ) {
         self.pending_track_load = Some(track_token);
         let request = TrackIoRequest::LoadTrack {
+            audio_track: self.audio_track,
             track_token,
             path,
             probed_at,
@@ -1814,6 +1831,7 @@ impl AnalysisRuntimeState {
             self.emit_snapshot(ctx.event_tx, true);
             // The decode worker drops what it built for the last track.
             let _ = ctx.waveform_job_tx.send(WaveformDecodeJob {
+                audio_track: self.audio_track,
                 track_token,
                 path,
                 decode: false,
@@ -1821,6 +1839,7 @@ impl AnalysisRuntimeState {
             return;
         }
         let _ = ctx.waveform_job_tx.send(WaveformDecodeJob {
+            audio_track: self.audio_track,
             track_token,
             path,
             decode: true,
@@ -1852,6 +1871,7 @@ impl AnalysisRuntimeState {
         ) {
             if track_token == self.active_track_token {
                 let _ = ctx.waveform_job_tx.send(WaveformDecodeJob {
+                    audio_track: self.audio_track,
                     track_token,
                     path,
                     decode: true,
@@ -2071,6 +2091,7 @@ impl AnalysisRuntimeState {
                 + 1
         };
         let mut handoff = start.handoff;
+        handoff.audio_track = self.audio_track;
         for chunk in &mut handoff.prelude {
             chunk.generation = generation;
             chunk.widget_width = self.spectrogram_session_widget_width;
@@ -2136,7 +2157,17 @@ impl AnalysisRuntimeState {
         let end = self
             .active_track_path
             .as_deref()
-            .and_then(|path| ctx.spectrogram_track_length.frames_of(path, rate))
+            .and_then(|path| {
+                if crate::video::is_video(path) {
+                    ctx.spectrogram_track_length.frames_since(
+                        path,
+                        rate,
+                        ctx.spectrogram_decode_generation.load(Ordering::Relaxed),
+                    )
+                } else {
+                    ctx.spectrogram_track_length.frames_of(path, rate)
+                }
+            })
             .map(|frames| {
                 centered_view::decoded_end_column(frames, self.fft_size, self.zoom_level, rate)
             });
@@ -2698,6 +2729,7 @@ impl AnalysisRuntimeState {
             return;
         };
         let _ = self.track_io.send(TrackIoRequest::SaveWaveform {
+            audio_track: self.audio_track,
             path,
             stamp: source,
             peaks: self.snapshot.waveform_peaks.clone(),
@@ -2764,6 +2796,7 @@ fn spawn_waveform_decode_worker(
             };
             decode_overview_job(
                 &job.path,
+                job.audio_track,
                 &superseded,
                 |update| {
                     let _ = waveform_tx.send(AnalysisCommand::WaveformProgress {
@@ -2785,6 +2818,7 @@ fn spawn_waveform_decode_worker(
 /// is complete finds them.
 fn decode_overview_job(
     path: &Path,
+    audio_track: u32,
     superseded: &dyn Fn() -> bool,
     mut send: impl FnMut(WaveformUpdate),
     offer: impl FnOnce(waveform_prefill::CoarsePrefill),
@@ -2799,6 +2833,7 @@ fn decode_overview_job(
         }
     };
     let mut prefill = PrefillSlot::offering(&mut sink);
+    prefill.audio_track = audio_track;
     let mut ended = false;
     let _ = decode_waveform_peaks_stream(
         path,
@@ -3416,7 +3451,7 @@ mod tests {
             assert!(loudest > 0.05, "{name}: {loudest}");
 
             // The detail view and level meter decode it as well.
-            let window = decode_waveform_window_cancellable(&path, 0.0, 0.1, 64, &|| false)
+            let window = decode_waveform_window_cancellable(&path, 0, 0.0, 0.1, 64, &|| false)
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
             assert!(
                 window.extrema.iter().any(|&value| value > 0.05),
@@ -3533,6 +3568,54 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "gst")]
+    #[test]
+    fn video_track_switch_replaces_overview_and_spectrum_in_both_modes() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/analysis/fixtures/tracks.mkv");
+        for mode in [
+            SpectrogramDisplayMode::Rolling,
+            SpectrogramDisplayMode::Centered,
+        ] {
+            let (engine, events) = AnalysisEngine::new();
+            engine.command(AnalysisCommand::SetSpectrogramActive(true));
+            engine.command(AnalysisCommand::SetSpectrogramDisplayMode(mode));
+            engine.command(AnalysisCommand::SetSpectrogramWidgetWidth(800));
+            for (track_token, audio_track, frames) in [(1, 0, 48000), (2, 1, 32000)] {
+                engine.command(AnalysisCommand::SetTrack {
+                    path: path.clone(),
+                    audio_track,
+                    track_token,
+                    reset_spectrogram: true,
+                    gapless: false,
+                });
+                engine.command(AnalysisCommand::PositionUpdate(0.5));
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                let (mut overview, mut spectrum) = (false, false);
+                while !overview || !spectrum {
+                    match events
+                        .recv_deadline(deadline)
+                        .expect("selected audio analysed")
+                    {
+                        AnalysisEvent::Snapshot(s)
+                            if s.track_token == track_token && s.waveform_complete =>
+                        {
+                            assert!(!s.waveform_peaks.is_empty());
+                            overview = true;
+                        }
+                        AnalysisEvent::PrecomputedSpectrogramChunk(c)
+                            if c.track_token == track_token && c.column_count > 0 =>
+                        {
+                            assert_eq!(c.track_frames, frames, "{mode:?} token {track_token}");
+                            spectrum = true;
+                        }
+                        AnalysisEvent::WorkerFailed(error) => panic!("{error}"),
+                        _ => (),
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn dropping_a_busy_engine_stops_its_decodes_and_blocked_sends() {
         let path = write_engine_test_wave(10, 16_000);
@@ -3546,6 +3629,7 @@ mod tests {
                 stops: Arc::default(),
             }));
         engine.command(AnalysisCommand::SetTrack {
+            audio_track: 0,
             path: path.clone(),
             reset_spectrogram: true,
             track_token: 1,
@@ -3642,6 +3726,7 @@ mod tests {
         let (engine, event_rx) = AnalysisEngine::new();
 
         engine.command(AnalysisCommand::SetTrack {
+            audio_track: 0,
             path: path.clone(),
             reset_spectrogram: true,
             track_token: 1,
@@ -3728,6 +3813,7 @@ mod tests {
         engine.command(AnalysisCommand::SetSpectrogramWidgetWidth(WIDTH));
         engine.command(AnalysisCommand::SetSpectrogramZoomLevel(16.0));
         engine.command(AnalysisCommand::SetTrack {
+            audio_track: 0,
             path: path.clone(),
             reset_spectrogram: true,
             track_token: 1,
@@ -3797,6 +3883,7 @@ mod tests {
         ));
         engine.command(AnalysisCommand::SetSpectrogramWidgetWidth(1_165));
         engine.command(AnalysisCommand::SetTrack {
+            audio_track: 0,
             path: path.to_path_buf(),
             reset_spectrogram: true,
             track_token: 1,
@@ -3990,6 +4077,7 @@ mod tests {
         ));
         engine.command(AnalysisCommand::SetSpectrogramWidgetWidth(1_165));
         engine.command(AnalysisCommand::SetTrack {
+            audio_track: 0,
             path: path.to_path_buf(),
             reset_spectrogram: true,
             track_token: 1,
@@ -4174,6 +4262,7 @@ mod tests {
         ));
         engine.command(AnalysisCommand::SetSpectrogramWidgetWidth(width));
         engine.command(AnalysisCommand::SetTrack {
+            audio_track: 0,
             path: path.to_path_buf(),
             reset_spectrogram: true,
             track_token: 1,
@@ -4455,6 +4544,7 @@ mod tests {
             state.handle_command(AnalysisCommand::SetSpectrogramDisplayMode(mode), &ctx);
             state.handle_command(
                 AnalysisCommand::SetTrack {
+                    audio_track: 0,
                     path: PathBuf::from("/tmp/cleared.flac"),
                     reset_spectrogram: true,
                     track_token: 1,
@@ -4521,6 +4611,7 @@ mod tests {
 
             state.handle_command(
                 AnalysisCommand::SetTrack {
+                    audio_track: 0,
                     path: PathBuf::from("/tmp/next.flac"),
                     reset_spectrogram: true,
                     track_token: 2,
@@ -4784,6 +4875,7 @@ mod tests {
         assert_eq!(state.spectrogram_view_anchor, Some(40.0));
         state.handle_command(
             AnalysisCommand::SetTrack {
+                audio_track: 0,
                 path: PathBuf::from("/tmp/next.flac"),
                 reset_spectrogram: true,
                 track_token: 4,
@@ -4955,6 +5047,7 @@ mod tests {
             other => panic!("expected a spectral chunk, got {other:?}"),
         };
         engine.command(AnalysisCommand::SetTrack {
+            audio_track: 0,
             path: path.clone(),
             reset_spectrogram: true,
             track_token: 1,
@@ -5018,6 +5111,7 @@ mod tests {
                 stops: Arc::default(),
             }));
         engine.command(AnalysisCommand::SetTrack {
+            audio_track: 0,
             path: path.clone(),
             reset_spectrogram: true,
             track_token: 1,
@@ -5306,6 +5400,7 @@ mod tests {
             for token in 1..=4 {
                 engine.command(AnalysisCommand::SetSpectrogramActive(false));
                 engine.command(AnalysisCommand::SetTrack {
+                    audio_track: 0,
                     path: paths[usize::try_from(token % 2).unwrap()].clone(),
                     reset_spectrogram: true,
                     track_token: token,
@@ -7235,6 +7330,7 @@ mod tests {
             };
             engine.command(AnalysisCommand::SetSpectrogramDisplayMode(mode));
             engine.command(AnalysisCommand::SetTrack {
+                audio_track: 0,
                 path: old.clone(),
                 reset_spectrogram: true,
                 track_token: 1,
@@ -7366,6 +7462,7 @@ mod tests {
                 // The engine reports the switch at the new path.
                 state.handle_command(
                     AnalysisCommand::SetTrack {
+                        audio_track: 0,
                         path: successor_new.to_path_buf(),
                         reset_spectrogram: false,
                         track_token: 2,
@@ -7415,6 +7512,7 @@ mod tests {
                     continued_at: Some(200.4),
                 };
                 let set_track = |path: &Path| AnalysisCommand::SetTrack {
+                    audio_track: 0,
                     path: path.to_path_buf(),
                     reset_spectrogram: false,
                     track_token: 2,
@@ -7645,6 +7743,7 @@ mod tests {
         stage_successor(&mut state, b);
         state.handle_command(
             AnalysisCommand::SetTrack {
+                audio_track: 0,
                 path: b.to_path_buf(),
                 reset_spectrogram: false,
                 track_token: 2,
@@ -7699,6 +7798,7 @@ mod tests {
             // The staged file is at A now.
             state.handle_command(
                 AnalysisCommand::SetTrack {
+                    audio_track: 0,
                     path: a.to_path_buf(),
                     reset_spectrogram: false,
                     track_token: 2,
@@ -7876,6 +7976,7 @@ mod tests {
         engine.command(AnalysisCommand::SetSpectrogramDisplayMode(mode));
         engine.command(AnalysisCommand::SetSpectrogramWidgetWidth(BURST_VIEW_WIDTH));
         engine.command(AnalysisCommand::SetTrack {
+            audio_track: 0,
             path: path.clone(),
             reset_spectrogram: true,
             track_token: 1,
@@ -8176,7 +8277,7 @@ mod tests {
         state.handle_waveform_progress(4, done(vec![0.25; 12], 180.0, true), ctx.event_tx);
         assert!(matches!(
             only_track_io_request(&state),
-            TrackIoRequest::SaveWaveform { path: saved, peaks, coverage_seconds, stamp }
+            TrackIoRequest::SaveWaveform { path: saved, peaks, coverage_seconds, stamp,.. }
                 if saved == path && peaks == [0.25; 12]
                     && (coverage_seconds - 180.0).abs() < f32::EPSILON
                     && stamp == Some(decoded_stamp())
@@ -8276,7 +8377,7 @@ mod tests {
         for path in [&garbage, &missing] {
             for superseded in [false, true] {
                 let mut updates = Vec::new();
-                decode_overview_job(path, &|| superseded, |update| updates.push(update), drop);
+                decode_overview_job(path, 0, &|| superseded, |update| updates.push(update), drop);
                 if superseded {
                     assert!(updates.is_empty(), "{path:?}: {updates:?}");
                     continue;
@@ -9319,6 +9420,7 @@ mod tests {
         engine.command(AnalysisCommand::SetSpectrogramViewMode(view));
         engine.command(AnalysisCommand::SetSpectrogramDisplayMode(mode));
         let set_track = |path: &Path, track_token, gapless: bool| AnalysisCommand::SetTrack {
+            audio_track: 0,
             path: path.to_path_buf(),
             reset_spectrogram: !gapless,
             track_token,
@@ -9505,6 +9607,7 @@ mod tests {
             let (engine, events) = AnalysisEngine::new();
             engine.command(AnalysisCommand::SetSpectrogramDisplayMode(mode));
             engine.command(AnalysisCommand::SetTrack {
+                audio_track: 0,
                 path: broken.clone(),
                 reset_spectrogram: true,
                 track_token: 1,
@@ -9535,6 +9638,7 @@ mod tests {
 
             // The worker is still there for the next track.
             engine.command(AnalysisCommand::SetTrack {
+                audio_track: 0,
                 path: good.clone(),
                 reset_spectrogram: true,
                 track_token: 2,
@@ -9807,6 +9911,7 @@ mod tests {
                 state.formats.insert(b.clone(), TrackFormat::Unknown, None);
                 state.handle_command(
                     AnalysisCommand::SetTrack {
+                        audio_track: 0,
                         path: b.clone(),
                         reset_spectrogram: false,
                         track_token: 2,

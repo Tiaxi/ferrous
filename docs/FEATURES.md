@@ -317,6 +317,19 @@ Ferrous plays MP3, FLAC, M4A/AAC, Ogg Vorbis, Opus, WAV, Monkey’s Audio
 | AIFF and AIFF-C (`.aif`, `.aiff`, `.aifc`) | Compressed AIFF-C needs a decoder for the codec inside the file. |
 | WavPack (`.wv`) | Ferrous plays the standalone stream without applying a separate `.wvc` correction file. |
 | WMA, Matroska audio (`.mka`) and Sun/NeXT audio (`.au`) | Read-only in Ferrous. Playback and visualization depend on the codec inside the file. |
+| MKV, MP4, MOV, WebM and AVI | Ferrous plays the selected audio track only. Tags and embedded artwork are read-only. |
+
+Open a local video, drop it on Ferrous or add it to the queue. With several
+soundtracks, choose one under **Playback → Audio Track**, or right-click
+the format in the status bar. With keyboard focus there, press **Shift+F10**.
+The menu shows which audio track is selected and marks missing decoders.
+The file’s default plays first. Your selection stays with that queue entry,
+including on Repeat One. Opening the file again starts with its default.
+
+To include videos in library scans and when adding folders to the queue,
+enable **Include videos in folder scans** in
+**Configure Ferrous → Library**. This is off by default. You can always
+add individual videos and playlists that name them.
 
 For multichannel MOGG recordings, choose **Per channel** to inspect, mute or
 solo each channel before mixing. Eight-channel Vorbis uses the 7.1 speaker

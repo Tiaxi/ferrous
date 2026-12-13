@@ -1138,6 +1138,7 @@ impl GstPlaybackRuntime {
         if matches!(kind, TrackChangeKind::Manual) {
             self.reset_channel_mute_state();
         }
+        self.snapshot.audio_track = self.queue_state.lock().map_or(0, |q| q.audio_track());
         self.snapshot.current_queue_index = Some(queue_index);
         self.snapshot.track_token = track_token;
         self.switch_track(path.as_path(), &uri, force_play);
@@ -1153,6 +1154,7 @@ impl GstPlaybackRuntime {
         self.startup_ramp_hold_left = None;
         self.buffering_active = false;
         self.reset_channel_mute_state();
+        self.snapshot.audio_track = 0;
         self.snapshot.current = None;
         self.snapshot.current_file = None;
         self.snapshot.current_queue_index = None;
@@ -2235,7 +2237,14 @@ impl GstPlaybackRuntime {
             .lock()
             .map_or(TrackPick::default(), |queue| queue.current_pick());
         self.gain_stage.start_run(pick);
-        self.playbin.set_property("uri", uri);
+        if crate::video::is_video(path) {
+            self.playbin.set_property(
+                "uri",
+                super::video_source::uri(uri, self.snapshot.audio_track),
+            );
+        } else {
+            self.playbin.set_property("uri", uri);
+        }
     }
 
     /// Account for a new pipeline run after the pipeline was stopped:
@@ -2337,6 +2346,7 @@ impl GstPlaybackRuntime {
         self.clear_recent_seek_trace();
         self.snapshot.current = Some(committed.path.clone());
         self.snapshot.current_file = FileStamp::of(&committed.path);
+        self.snapshot.audio_track = self.queue_state.lock().map_or(0, |q| q.audio_track());
         self.snapshot.current_queue_index = Some(committed.index);
         self.snapshot.track_token = track_token;
         let advancing = self.pipeline_advancing();
@@ -2359,6 +2369,17 @@ impl GstPlaybackRuntime {
     /// and is not announced. The duration the current stream's parser last
     /// reported is used then.
     fn current_duration(&self) -> Option<Duration> {
+        if self
+            .snapshot
+            .current
+            .as_deref()
+            .is_some_and(crate::video::is_video)
+        {
+            let sink = self
+                .playbin
+                .property::<Option<gst::Element>>("audio-sink")?;
+            return crate::video::duration(&sink.static_pad("sink")?);
+        }
         let handed = self
             .queue_state
             .lock()
@@ -2504,6 +2525,42 @@ impl GstPlaybackRuntime {
                 OutputRise::Silenced | OutputRise::SilencedUntilPreroll => false,
             }
             && self.output_applies_volume() == Some(true)
+    }
+
+    fn select_audio_track(&mut self, token: u64, number: u32) {
+        let Some(path) = self.snapshot.current.clone() else {
+            return;
+        };
+        if token != self.snapshot.track_token
+            || !crate::video::is_video(&path)
+            || number == self.snapshot.audio_track
+        {
+            return;
+        }
+        // A stopped play has no playing-row marker. Its queue cursor
+        // still identifies the row, including after a missing decoder.
+        let Some(index) = self.queue_state.lock().ok().and_then(|mut queue| {
+            let index = queue.current_index()?;
+            if queue.path_at(index) != Some(&path) {
+                return None;
+            }
+            queue.set_audio_track(number);
+            Some(index)
+        }) else {
+            return;
+        };
+        self.reset_failures();
+        self.snapshot.audio_track = number;
+        self.reset_channel_mute_state();
+        self.snapshot.current_bitrate_kbps = None;
+        self.snapshot.duration = Duration::ZERO;
+        let token = self.advance_track_token();
+        self.snapshot.track_token = token;
+        if self.snapshot.state != PlaybackState::Stopped {
+            self.restart = Some(RunRestart::Required);
+            self.restart_at_current_position();
+        }
+        self.emit_track_changed(path, index, TrackChangeKind::AudioTrack, token);
     }
 
     fn set_repeat_mode(&mut self, mode: RepeatMode) {
@@ -2965,11 +3022,15 @@ impl GstPlaybackRuntime {
             self.emit_snapshot();
             return;
         }
-        let next = self
-            .queue_state
-            .lock()
-            .ok()
-            .and_then(|mut queue| queue.skip_failed_current());
+        // Keep a failed video selected so an unavailable default can be
+        // replaced through Audio Track without reopening the file.
+        let next = self.queue_state.lock().ok().and_then(|mut queue| {
+            if failed.as_deref().is_some_and(crate::video::is_video) && !not_found {
+                None
+            } else {
+                queue.skip_failed_current()
+            }
+        });
         if let Some(next) = next {
             self.report_failure(failed, detail, PlaybackErrorOutcome::Skipped);
             self.release_staged_spectrogram(next.cancelled, false);
@@ -2999,6 +3060,14 @@ impl GstPlaybackRuntime {
                 self.navigate(&moves);
             }
         }
+    }
+
+    fn set_stop_after_current(&mut self, track_token: u64, enabled: bool) {
+        let cancelled = self.queue_state.lock().ok().and_then(|mut queue| {
+            super::set_stop_after_current(&mut queue, &mut self.snapshot, track_token, enabled)
+        });
+        self.continue_after_cancelled_advance(cancelled);
+        self.emit_snapshot();
     }
 
     fn apply_command(&mut self, cmd: PlaybackCommand) {
@@ -3056,6 +3125,10 @@ impl GstPlaybackRuntime {
             PlaybackCommand::Play => self.play(),
             PlaybackCommand::Pause => self.pause(),
             PlaybackCommand::Stop => self.stop(),
+            PlaybackCommand::SelectAudioTrack {
+                track_token,
+                number,
+            } => self.select_audio_track(track_token, number),
             PlaybackCommand::Seek(pos) => self.seek(pos, 1),
             PlaybackCommand::Cue { position, expected } => self.cue(position, expected),
             PlaybackCommand::SetVolume(volume) => self.set_volume(volume),
@@ -3068,18 +3141,7 @@ impl GstPlaybackRuntime {
             PlaybackCommand::SetStopAfterCurrent {
                 track_token,
                 enabled,
-            } => {
-                let cancelled = self.queue_state.lock().ok().and_then(|mut queue| {
-                    super::set_stop_after_current(
-                        &mut queue,
-                        &mut self.snapshot,
-                        track_token,
-                        enabled,
-                    )
-                });
-                self.continue_after_cancelled_advance(cancelled);
-                self.emit_snapshot();
-            }
+            } => self.set_stop_after_current(track_token, enabled),
             PlaybackCommand::ToggleChannelMute(ch) => {
                 let mut mix = self.output_mix.load();
                 mix.toggle_mute(ch);
@@ -3701,7 +3763,10 @@ fn stage_successor(
     if staged.handoff != Handoff::Gapless {
         return None;
     }
-    let uri = file_uri(&staged.path)?;
+    let mut uri = file_uri(&staged.path)?;
+    if crate::video::is_video(&staged.path) {
+        uri = super::video_source::uri(&uri, queue.feeding_audio_track());
+    }
     let stream = stream_durations
         .lock()
         .ok()
@@ -8112,6 +8177,96 @@ mod engine_tests {
         assert_eq!(engine.snapshot.current.as_ref(), Some(&a));
         engine.send(PlaybackCommand::Next);
         assert_change(&engine.wait_for_changes(2), &c, 2, Expect::Manual);
+    }
+
+    #[test]
+    fn video_audio_plays_without_video_decoders() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/analysis/fixtures");
+        for ext in ["webm", "mp4", "mov", "avi"] {
+            let video = folder.join(format!("tone.{ext}"));
+            let mut engine = Engine::start();
+            let video_decoder = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let seen = Arc::clone(&video_decoder);
+            engine
+                .playbin
+                .connect("deep-element-added", false, move |values| {
+                    let element = values.get(2)?.get::<gst::Element>().ok()?;
+                    if element.factory()?.klass().contains("Decoder/Video") {
+                        seen.store(true, Ordering::Relaxed);
+                    }
+                    None
+                });
+            let output = record_output(&engine.playbin);
+            engine.send(PlaybackCommand::PlayQueue(vec![video]));
+            engine.wait_until("video audio did not start", |e| {
+                !e.errors.is_empty() || output.lock().unwrap().iter().any(|b| b.peak > 0.01)
+            });
+            assert!(engine.errors.is_empty(), "{ext}: {:?}", engine.errors);
+            assert!(!video_decoder.load(Ordering::Relaxed), "{ext}");
+            engine.wait_for_playing(0, millis(1000));
+        }
+    }
+
+    #[test]
+    fn video_with_unavailable_default_can_play_another_track() {
+        let fixtures = Fixtures::new("video-unavailable");
+        let path = fixtures.dir.join("unavailable.mkv");
+        let mut bytes = include_bytes!("../analysis/fixtures/tracks.mkv").to_vec();
+        // Keep the Matroska track entry but name a nonexistent codec.
+        let offset = bytes.windows(6).rposition(|id| id == b"A_FLAC").unwrap();
+        bytes[offset..offset + 6].copy_from_slice(b"A_NONE");
+        std::fs::write(&path, bytes).unwrap();
+        let tracks = crate::video::inspect(&path).unwrap();
+        assert!(tracks[1].track.default && tracks[1].track.unavailable);
+        assert!(!tracks[0].track.unavailable);
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::PlayQueue(vec![path.clone()]));
+        let track_token = engine.wait_for_changes(1).token;
+        engine.wait_for_errors(1);
+        engine.wait_until("unavailable decoder", |e| {
+            e.snapshot.state == PlaybackState::Stopped
+        });
+        assert_eq!(engine.snapshot.current.as_ref(), Some(&path));
+        engine.send(PlaybackCommand::SelectAudioTrack {
+            track_token,
+            number: 1,
+        });
+        engine.wait_for_changes(2);
+        engine.send(PlaybackCommand::Play);
+        engine.wait_for_playing(0, millis(2000));
+        assert_eq!(engine.snapshot.audio_track, 1);
+        assert_eq!(engine.errors.len(), 1);
+    }
+
+    #[test]
+    fn video_audio_switch_keeps_pause_and_repeat_one() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/analysis/fixtures/tracks.mkv");
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::SetRepeatMode(RepeatMode::One));
+        engine.send(PlaybackCommand::PlayQueue(vec![path.clone()]));
+        let track_token = engine.wait_for_changes(1).token;
+        engine.wait_for_playing(0, millis(3000));
+        engine.send(PlaybackCommand::Seek(millis(700)));
+        engine.wait_until("seek", |e| !e.seeked.is_empty());
+        engine.send(PlaybackCommand::Pause);
+        engine.wait_until("paused", |e| e.snapshot.state == PlaybackState::Paused);
+        engine.send(PlaybackCommand::SelectAudioTrack {
+            track_token,
+            number: 1,
+        });
+        let choice = engine.wait_for_changes(2);
+        assert!(matches!(choice.kind, TrackChangeKind::AudioTrack));
+        engine.wait_for_playing(0, millis(2000));
+        assert_eq!(engine.snapshot.state, PlaybackState::Paused);
+        assert!(
+            engine.snapshot.position >= millis(600),
+            "{:?}",
+            engine.snapshot
+        );
+        engine.send(PlaybackCommand::Play);
+        assert_change(&engine.wait_for_changes(3), &path, 0, Expect::Gapless);
+        assert_eq!(engine.snapshot.audio_track, 1);
+        assert!(engine.errors.is_empty(), "{:?}", engine.errors);
     }
 
     #[test]

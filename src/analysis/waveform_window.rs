@@ -183,11 +183,12 @@ pub(crate) fn decode_waveform_window(
     end_seconds: f64,
     max_points: usize,
 ) -> anyhow::Result<WaveformWindow> {
-    decode_waveform_window_cancellable(path, start_seconds, end_seconds, max_points, &|| false)
+    decode_waveform_window_cancellable(path, 0, start_seconds, end_seconds, max_points, &|| false)
 }
 
 pub(crate) fn decode_waveform_window_cancellable(
     path: &Path,
+    audio_track: u32,
     start_seconds: f64,
     end_seconds: f64,
     max_points: usize,
@@ -198,7 +199,7 @@ pub(crate) fn decode_waveform_window_cancellable(
     anyhow::ensure!(max_points > 0);
 
     anyhow::ensure!(!cancelled(), "waveform decode cancelled");
-    with_session(path, cancelled, |session| {
+    with_session(path, audio_track, cancelled, |session| {
         decode_window(session, start_seconds, end_seconds, max_points, cancelled)
     })
 }
@@ -675,6 +676,7 @@ pub(super) mod tests {
     fn cancelled_window_does_not_open_the_source() {
         let error = decode_waveform_window_cancellable(
             Path::new("/missing/cancelled.wav"),
+            0,
             0.0,
             1.0,
             100,
@@ -688,7 +690,7 @@ pub(super) mod tests {
     fn window_decode_observes_cancellation_between_packets() {
         let path = write_test_wave(&vec![100; 48_003], 48_000, 1);
         let checks = std::cell::Cell::new(0);
-        let result = decode_waveform_window_cancellable(&path, 0.0, 1.0, 100, &|| {
+        let result = decode_waveform_window_cancellable(&path, 0, 0.0, 1.0, 100, &|| {
             checks.set(checks.get() + 1);
             checks.get() > 2
         });

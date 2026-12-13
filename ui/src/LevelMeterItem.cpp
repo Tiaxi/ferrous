@@ -259,6 +259,13 @@ void LevelMeterItem::setSourcePath(const QString &value) {
     emit sourcePathChanged();
 }
 
+void LevelMeterItem::setAudioTrack(quint32 value) {
+    if (m_audioTrack == value) return;
+    m_audioTrack = value;
+    reset();
+    emit audioTrackChanged();
+}
+
 void LevelMeterItem::setClock(PlaybackClock *value) {
     if (m_clock == value) return;
     disconnect(m_clockConnection);
@@ -631,18 +638,18 @@ void LevelMeterItem::requestWindow(double position) {
         }
         scheduleTick();
     });
-    watcher->setFuture(QtConcurrent::run([decode = m_decodeWindow, path, start, end, cancelled] {
-        return decode(path, start, end, cancelled);
+    watcher->setFuture(QtConcurrent::run([decode = m_decodeWindow, path, audioTrack = m_audioTrack, start, end, cancelled] {
+        return decode(path, audioTrack, start, end, cancelled);
     }));
 }
 
 LevelMeterItem::Window LevelMeterItem::decodeWindow(
-    const QString &path, double start, double end, const Cancellation &cancelled) {
+    const QString &path, quint32 audioTrack, double start, double end, const Cancellation &cancelled) {
     const QByteArray encodedPath = path.toUtf8();
     std::size_t length = 0;
     auto *data = ferrous_ffi_waveform_window_cancellable(
         reinterpret_cast<const std::uint8_t *>(encodedPath.constData()),
-        static_cast<std::size_t>(encodedPath.size()), start, end, 2048, &length,
+        static_cast<std::size_t>(encodedPath.size()), audioTrack, start, end, 2048, &length,
         [](const void *context) { return static_cast<const std::atomic_bool *>(context)->load(); },
         cancelled.get());
     if (!data) return {};

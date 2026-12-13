@@ -68,6 +68,7 @@ pub(super) enum TrackIoRequest {
     /// format unless the file still has `probed_at`, the stamp it had when
     /// the format the analysis thread knows was read.
     LoadTrack {
+        audio_track: u32,
         track_token: u64,
         path: PathBuf,
         probed_at: Option<WaveformSourceStamp>,
@@ -80,6 +81,7 @@ pub(super) enum TrackIoRequest {
     /// Keep a waveform whose decode reached the end of the file, covering
     /// `coverage_seconds` of audio, for when its file plays again.
     SaveWaveform {
+        audio_track: u32,
         path: PathBuf,
         stamp: Option<WaveformSourceStamp>,
         peaks: Vec<f32>,
@@ -121,6 +123,17 @@ pub(super) struct TrackIo {
     writes_since_prune: usize,
 }
 
+// Cache keys of ordinary files are absolute paths. Give each alternate
+// soundtrack its own namespace in both the LRU and the SQLite key space.
+// These keys are never passed to a decoder or the filesystem.
+fn cache_key(path: PathBuf, audio_track: u32) -> PathBuf {
+    if audio_track == 0 {
+        path
+    } else {
+        PathBuf::from(format!("ferrous:audio/{audio_track}/{}", path.display()))
+    }
+}
+
 impl TrackIo {
     pub(super) fn new(db: Option<Connection>) -> Self {
         Self {
@@ -134,6 +147,7 @@ impl TrackIo {
     pub(super) fn handle(&mut self, request: TrackIoRequest) -> Option<TrackIoReply> {
         match request {
             TrackIoRequest::LoadTrack {
+                audio_track,
                 track_token,
                 path,
                 probed_at,
@@ -141,7 +155,7 @@ impl TrackIo {
                 let stamp = source_stamp(&path);
                 let unchanged = probed_at.is_some() && probed_at == stamp;
                 let format = (!unchanged).then(|| probe_format(&path));
-                let peaks = self.saved_waveform(&path, stamp);
+                let peaks = self.saved_waveform(&cache_key(path, audio_track), stamp);
                 Some(TrackIoReply::TrackLoaded {
                     track_token,
                     stamp,
@@ -157,12 +171,18 @@ impl TrackIo {
                 })
             }
             TrackIoRequest::SaveWaveform {
+                audio_track,
                 path,
                 stamp,
                 peaks,
                 coverage_seconds,
             } => {
-                self.save_waveform(&path, stamp, peaks, coverage_seconds);
+                self.save_waveform(
+                    &cache_key(path, audio_track),
+                    stamp,
+                    peaks,
+                    coverage_seconds,
+                );
                 None
             }
             TrackIoRequest::RemapPaths(renames) => {
@@ -320,6 +340,9 @@ impl FormatCache {
         format: TrackFormat,
         stamp: Option<WaveformSourceStamp>,
     ) {
+        if crate::video::is_video(&path) {
+            return;
+        }
         self.entries.retain(|(cached, _)| *cached != path);
         if self.entries.len() >= FORMAT_CACHE_ENTRIES {
             self.entries.remove(0);
@@ -357,6 +380,38 @@ mod tests {
         let db = Connection::open_in_memory().expect("database");
         init_waveform_cache_schema(&db).expect("schema");
         db
+    }
+
+    #[test]
+    fn video_waveforms_never_cross_soundtracks() {
+        let mut io = TrackIo::new(Some(database()));
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/analysis/fixtures/tracks.mkv");
+        let stamp = source_stamp(&path);
+        for (audio_track, peak) in [(0, 0.2), (1, 0.6)] {
+            io.handle(TrackIoRequest::SaveWaveform {
+                path: path.clone(),
+                audio_track,
+                stamp,
+                peaks: vec![peak],
+                coverage_seconds: 2.0,
+            });
+        }
+        for _ in 0..2 {
+            for (audio_track, want) in [(0, Some(vec![0.2])), (1, Some(vec![0.6])), (2, None)] {
+                let Some(TrackIoReply::TrackLoaded { peaks, .. }) =
+                    io.handle(TrackIoRequest::LoadTrack {
+                        path: path.clone(),
+                        track_token: 1,
+                        audio_track,
+                        probed_at: stamp,
+                    })
+                else {
+                    panic!()
+                };
+                assert_eq!(peaks, want);
+            }
+            io = TrackIo::new(io.db.take());
+        }
     }
 
     #[test]
@@ -641,6 +696,7 @@ mod tests {
         // waveform saved for the file it replaced, before the decode ends.
         crate::library::index_tracks_for_test(&folder, std::slice::from_ref(&track));
         io.handle(TrackIoRequest::SaveWaveform {
+            audio_track: 0,
             path: track.clone(),
             stamp: decoded,
             peaks: vec![0.1],
@@ -655,6 +711,7 @@ mod tests {
 
         // The decode of the file there now is saved.
         reopened.handle(TrackIoRequest::SaveWaveform {
+            audio_track: 0,
             path: track.clone(),
             stamp: replacement,
             peaks: vec![0.2],
@@ -681,6 +738,7 @@ mod tests {
         };
         for (probed_at, probes) in [(None, true), (Some(older), true), (Some(current), false)] {
             let reply = io.handle(TrackIoRequest::LoadTrack {
+                audio_track: 0,
                 track_token: 3,
                 path: path.clone(),
                 probed_at,
@@ -706,6 +764,7 @@ mod tests {
     #[test]
     fn only_the_latest_load_and_probe_of_a_batch_run() {
         let load = |track_token| TrackIoRequest::LoadTrack {
+            audio_track: 0,
             track_token,
             path: PathBuf::from("/music/a.flac"),
             probed_at: None,
@@ -715,6 +774,7 @@ mod tests {
             path: PathBuf::from("/music/b.flac"),
         };
         let save = TrackIoRequest::SaveWaveform {
+            audio_track: 0,
             path: PathBuf::from("/music/a.flac"),
             stamp: None,
             peaks: vec![0.5],

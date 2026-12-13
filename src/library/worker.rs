@@ -449,6 +449,13 @@ impl Control {
 }
 
 impl ScanControl for Control {
+    fn include_videos(&self) -> bool {
+        self.watcher.as_ref().is_some_and(|handle| {
+            handle
+                .include_videos
+                .load(std::sync::atomic::Ordering::Relaxed)
+        })
+    }
     fn poll(
         &mut self,
         conn: &Connection,

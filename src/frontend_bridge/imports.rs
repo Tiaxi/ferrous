@@ -63,6 +63,7 @@ struct PendingChange {
 }
 
 struct ImportJob {
+    include_videos: bool,
     /// The inputs as the filesystem was after rename `base`.
     paths: Vec<PathBuf>,
     placement: QueuePlacement,
@@ -372,6 +373,7 @@ impl ImportGate {
 }
 
 pub(super) struct ImportWorker {
+    pub(super) include_videos: bool,
     tx: Sender<ImportJob>,
     pub(super) results: Receiver<ImportMessage>,
     gate: Arc<ImportGate>,
@@ -394,12 +396,13 @@ impl ImportWorker {
         let reader = Arc::clone(&gate);
         crate::worker_thread::spawn_worker("ferrous-import", move || {
             while let Ok(job) = rx.recv() {
+                let include_videos = job.include_videos;
                 let expand = |paths: Vec<PathBuf>, cancelled: &dyn Fn() -> bool| {
                     // A panic fails this import alone, which still completes,
                     // so the changes queued behind it are not held up.
                     let count = paths.len();
                     crate::panic_guard::catch("importing files", || {
-                        expand_import_paths_cancellable(paths, &cancelled)
+                        expand_import_paths_cancellable(paths, include_videos, &cancelled)
                     })
                     .unwrap_or_else(|_| ImportExpandOutcome::all_unreadable(count))
                 };
@@ -421,6 +424,7 @@ impl ImportWorker {
             tx,
             results,
             gate,
+            include_videos: false,
             renamed: 0,
             generation,
             next_id: 0,
@@ -484,6 +488,7 @@ impl ImportWorker {
     ) -> Result<(), String> {
         self.tx
             .send(ImportJob {
+                include_videos: self.include_videos,
                 paths,
                 placement,
                 id,
@@ -588,6 +593,7 @@ fn run_import(
     mut expand: impl FnMut(Vec<PathBuf>, &dyn Fn() -> bool) -> ImportExpandOutcome,
 ) -> ControlFlow<()> {
     let ImportJob {
+        include_videos: _,
         mut paths,
         placement,
         id,
@@ -919,6 +925,7 @@ mod tests {
         let mut result = finish(&job, Vec::new());
         result.outcome = super::super::commands::expand_import_paths_cancellable(
             vec![p("/definitely/missing/ferrous-import.flac")],
+            false,
             &|| false,
         );
         let changes = worker.complete(result);

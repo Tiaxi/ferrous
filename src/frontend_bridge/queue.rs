@@ -270,7 +270,7 @@ fn added_rows(at: usize, tracks: &[PathBuf]) -> Before {
 /// A stopped engine reports the track but no row, so the row it last
 /// reported stands for it, followed through the edits since; the first row
 /// with its path only when that row is lost.
-fn current_row(state: &BridgeState) -> Option<usize> {
+pub(super) fn current_row(state: &BridgeState) -> Option<usize> {
     let path = state.playback.current.as_ref();
     let holds_path = |row: &usize| path.is_none_or(|path| state.queue.get(*row) == Some(path));
     state

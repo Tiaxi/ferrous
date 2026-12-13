@@ -127,7 +127,7 @@ struct PlayingMeter : MeterFixture {
     explicit PlayingMeter(std::function<float(double)> db) {
         item.setClock(&clock);
         item.setDurationSeconds(100);
-        item.m_decodeWindow = [db](const QString &, double start, double end,
+        item.m_decodeWindow = [db](const QString &, quint32, double start, double end,
                                    const LevelMeterItem::Cancellation &) {
             return levelWindow(start, end, db);
         };
@@ -466,7 +466,7 @@ void LevelMeterTest::rustDecoderProvidesAllChannelsAndHonorsCancellation() {
     const auto path = dir.filePath(QStringLiteral("surround.wav"));
     QVERIFY(writeWave(path));
     const auto cancelled = std::make_shared<std::atomic_bool>(false);
-    const auto data = LevelMeterItem::decodeWindow(path, 0.123, 0.8, cancelled);
+    const auto data = LevelMeterItem::decodeWindow(path, 0, 0.123, 0.8, cancelled);
     QCOMPARE(data.channels, 8);
     QVERIFY(data.step < 0.002);
     QVERIFY(data.start >= 0.123);
@@ -474,7 +474,7 @@ void LevelMeterTest::rustDecoderProvidesAllChannelsAndHonorsCancellation() {
         QVERIFY(std::abs(data.peaksDb[i] + 6.020599913 * (i % 8 + 1)) < 0.0001);
     }
     cancelled->store(true);
-    QCOMPARE(LevelMeterItem::decodeWindow(path, 0.0, 1.0, cancelled).channels, 0);
+    QCOMPARE(LevelMeterItem::decodeWindow(path, 0, 0.0, 1.0, cancelled).channels, 0);
 }
 
 void LevelMeterTest::consumesOnlyAudibleBinsAndClearsDiscontinuities() {
@@ -564,7 +564,7 @@ void LevelMeterTest::requestsAreBoundedAndObsoleteResultsAreDiscarded() {
     item.setDurationSeconds(10);
     auto gate = std::make_shared<QSemaphore>();
     auto started = std::make_shared<std::atomic_int>(0);
-    item.m_decodeWindow = [gate, started](const QString &, double, double, const LevelMeterItem::Cancellation &) {
+    item.m_decodeWindow = [gate, started](const QString &, quint32, double, double, const LevelMeterItem::Cancellation &) {
         ++*started;
         gate->tryAcquire(1, 5000);
         return LevelMeterItem::Window{0, 2, 0.001, 2, std::vector<float>(4000, 0)};
@@ -607,7 +607,7 @@ void LevelMeterTest::destructionCancelsPendingDecode() {
     auto started = std::make_shared<std::atomic_bool>(false);
     auto finished = std::make_shared<std::atomic_bool>(false);
     auto gate = std::make_shared<QSemaphore>();
-    item->m_decodeWindow = [started, finished, gate](const QString &, double, double, const LevelMeterItem::Cancellation &) {
+    item->m_decodeWindow = [started, finished, gate](const QString &, quint32, double, double, const LevelMeterItem::Cancellation &) {
         started->store(true);
         gate->tryAcquire(1, 5000);
         finished->store(true);
@@ -636,7 +636,7 @@ void LevelMeterTest::readsItsFileOnlyWhileVisibleForPlayback() {
     item->setClock(&clock);
     item->setSize(QSizeF(400, 20));
     item->setDurationSeconds(10);
-    item->m_decodeWindow = [](const QString &, double, double, const LevelMeterItem::Cancellation &) {
+    item->m_decodeWindow = [](const QString &, quint32, double, double, const LevelMeterItem::Cancellation &) {
         return LevelMeterItem::Window{};
     };
     item->setPlaying(true);

@@ -35,5 +35,6 @@ pub mod tag_editor;
 mod tag_write;
 #[cfg(test)]
 mod test_alloc;
+mod video;
 mod vorbis_comment_scan;
 mod worker_thread;

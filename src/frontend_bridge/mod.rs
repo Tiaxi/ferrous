@@ -181,6 +181,7 @@ pub enum BridgePlaybackCommand {
     SetVolume(f32),
     SetRepeatMode(RepeatMode),
     SetShuffle(bool),
+    SelectAudioTrack { track_token: u64, number: u32 },
     SetStopAfterCurrent { play_serial: u64, enabled: bool },
     ToggleChannelMute(u8),
     SoloChannel(u8),
@@ -411,6 +412,7 @@ pub enum BridgeSettingsCommand {
     SetChannelButtonsVisibility(u8),
     SetSpectrogramZoomEnabled(bool),
     SetLibraryWatchEnabled(bool),
+    SetIncludeVideos(bool),
     SetWindowLayout(WindowLayout),
     /// The widths of the queue's columns the user resized; the others keep
     /// the UI's defaults. `generation` numbers the UI's requests, and the
@@ -618,6 +620,7 @@ pub struct BridgeSnapshot {
     pub library: Arc<LibrarySnapshot>,
     pub library_status: LibraryStatus,
     pub(crate) queue_details: Arc<HashMap<PathBuf, IndexedTrack>>,
+    pub(crate) audio_lengths: Arc<HashMap<usize, Duration>>,
     pub library_artist_count: usize,
     pub library_album_count: usize,
     /// The tracks of each library root.
@@ -823,6 +826,7 @@ pub struct BridgeSettings {
     /// Whether the library watches its roots for changes, and rescans them
     /// at startup.
     pub library_watch_enabled: bool,
+    pub include_videos: bool,
     pub integrations: BridgeIntegrationSettings,
     /// The main window's layout, which only the UI uses.
     pub window: WindowLayout,
@@ -873,6 +877,7 @@ impl Default for BridgeSettings {
             },
             library_sort_mode: LibrarySortMode::Year,
             library_watch_enabled: true,
+            include_videos: false,
             integrations: BridgeIntegrationSettings {
                 system_media_controls_enabled: true,
                 lastfm_scrobbling_enabled: false,
@@ -1160,6 +1165,7 @@ impl BridgeState {
             library: self.library.clone(),
             library_status: self.library_status.clone(),
             queue_details: self.queue_details.clone(),
+            audio_lengths: Arc::clone(&self.queue_sync.audio_lengths),
             library_artist_count: self.library_artist_count,
             library_album_count: self.library_album_count,
             library_root_track_counts: Arc::clone(&self.library_root_track_counts),
@@ -1199,6 +1205,9 @@ impl BridgeState {
 
 fn metadata_for_snapshot(metadata: &TrackMetadata) -> TrackMetadata {
     TrackMetadata {
+        video_token: metadata.video_token,
+        video_duration: metadata.video_duration,
+        audio_tracks: metadata.audio_tracks.clone(),
         source_path: metadata.source_path.clone(),
         title: metadata.title.clone(),
         artist: metadata.artist.clone(),
@@ -1749,6 +1758,7 @@ impl BridgeLoopRuntime {
         let watching = state.settings.library_watch_enabled && options.library_watching;
         #[cfg(not(test))]
         let watching = state.settings.library_watch_enabled;
+        library.set_include_videos(state.settings.include_videos);
         library.set_watching(watching);
 
         let playing_poll_interval = env_duration_ms("FERROUS_PLAYBACK_POLL_MS", 40, 8, 500);
@@ -2194,6 +2204,7 @@ impl BridgeLoopRuntime {
             );
             return SnapshotUrgency::None;
         }
+        self.imports.include_videos = self.state.settings.include_videos;
         match self.imports.submit(request) {
             Ok(changes) => self.apply_queue_changes(changes, event_tx),
             Err(error) => {
@@ -2617,7 +2628,11 @@ impl BridgeLoopRuntime {
     /// the metadata shown was read in; see [`events::metadata_to_read_again`].
     fn read_playing_metadata_again(&mut self) {
         if let Some(path) = events::metadata_to_read_again(&mut self.state) {
-            self.metadata.request(path);
+            self.metadata.request_track(
+                path,
+                self.state.playback.audio_track,
+                self.state.playback.track_token,
+            );
         }
     }
 

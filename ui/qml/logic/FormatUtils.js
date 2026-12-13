@@ -121,3 +121,19 @@ function repeatModeText(mode) {
         return FerrousUi.I18n.i18nc("@info:status", "Repeat off")
     }
 }
+
+function audioTrackName(track) {
+    const title = (track.title || "").trim()
+    const language = track.language || ""
+    if (language && title && language !== title)
+        return FerrousUi.I18n.i18nc("@info audio language and track name", "%1 — %2", language, title)
+    return language || title || FerrousUi.I18n.i18nc("@info unnamed audio track", "Track %1", track.number || 1)
+}
+
+function audioTrackLabel(track) {
+    const details = [track.codec, track.layout].filter(Boolean).join(" ")
+    const label = [audioTrackName(track), details].filter(Boolean).join(fieldSeparator)
+    return track.unavailable
+        ? FerrousUi.I18n.i18nc("@item:inmenu missing audio codec", "%1 (Decoder unavailable)", label)
+        : label
+}

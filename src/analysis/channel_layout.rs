@@ -2,16 +2,21 @@
 
 use std::path::Path;
 
-use super::decoders::{open_audio_file, AudioFrameSource};
+use super::decoders::{open_selected_audio, AudioFrameSource};
 use symphonia::core::audio::Channels;
 
 /// Read positions from the same decoder selection and native channel order used
 /// by waveform and spectrogram analysis. Called only on the metadata worker.
+#[cfg(test)]
 pub(crate) fn probe_source_channel_labels(path: &Path) -> Vec<String> {
+    selected_channel_labels(path, 0)
+}
+
+pub(crate) fn selected_channel_labels(path: &Path, audio_track: u32) -> Vec<String> {
     if !path.is_file() {
         return Vec::new();
     }
-    let Some((source, _, count, _)) = open_audio_file(path) else {
+    let Some((source, _, count, _)) = open_selected_audio(path, audio_track) else {
         return Vec::new();
     };
     let labels = match &source {

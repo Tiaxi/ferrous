@@ -138,6 +138,7 @@ Item {
         // Hidden too: the item decodes nothing while it is not shown, and
         // keeps the detail it has, so that the mode switch back draws it at
         // once. A new track while hidden clears it.
+        audioTrack: root.uiBridge.audioTrack || 0
         sourcePath: root.uiBridge.currentTrackPath
         overviewData: root.uiBridge.waveformPeaksPacked
         overviewCoverageSeconds: root.uiBridge.waveformCoverageSeconds

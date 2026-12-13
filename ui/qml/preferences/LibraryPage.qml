@@ -516,6 +516,14 @@ Preferences.PreferencesPage {
             + "are rescanned every 30 minutes instead.")
     }
 
+    CheckBox {
+        objectName: "includeVideosCheckBox"
+        Kirigami.FormData.label: " "
+        text: I18n.i18nc("@option:check", "Include videos in folder scans")
+        checked: root.settings.value("includeVideos") === true
+        onToggled: root.settings.setValue("includeVideos", checked)
+    }
+
     Components.DialogComboBox {
         objectName: "librarySortComboBox"
         Kirigami.FormData.label: I18n.i18nc("@label:listbox", "Sort albums by:")

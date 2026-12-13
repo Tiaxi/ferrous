@@ -49,6 +49,7 @@ class QWheelEvent;
 
 class WaveformEditorItem : public QQuickItem, public PlaybackFrameScheduler::Client {
     Q_OBJECT
+    Q_PROPERTY(quint32 audioTrack READ audioTrack WRITE setAudioTrack NOTIFY audioTrackChanged)
     Q_PROPERTY(QString sourcePath READ sourcePath WRITE setSourcePath NOTIFY sourcePathChanged)
     Q_PROPERTY(QByteArray overviewData READ overviewData WRITE setOverviewData NOTIFY overviewDataChanged)
     Q_PROPERTY(double overviewCoverageSeconds READ overviewCoverageSeconds WRITE setOverviewCoverageSeconds NOTIFY overviewCoverageChanged)
@@ -173,6 +174,8 @@ public:
 
     QString sourcePath() const;
     bool pictureReady() const;
+    quint32 audioTrack() const { return m_audioTrack; }
+    void setAudioTrack(quint32 value);
     void setSourcePath(const QString &value);
     QByteArray overviewData() const;
     void setOverviewData(const QByteArray &value);
@@ -274,6 +277,7 @@ public:
     void paint(QPainter *painter);
 
 signals:
+    void audioTrackChanged();
     void sourcePathChanged();
     void overviewDataChanged();
     void overviewCoverageChanged();
@@ -511,7 +515,7 @@ private:
     };
 
     static QByteArray decodeWindow(
-        const QString &path, double startSeconds, double endSeconds, int maxPoints, const std::shared_ptr<std::atomic_bool> &cancelled);
+        const QString &path, quint32 audioTrack, double startSeconds, double endSeconds, int maxPoints, const std::shared_ptr<std::atomic_bool> &cancelled);
     static bool parseWindow(const QByteArray &bytes, DetailWindow *window);
     void scheduleDetailRequest(bool immediate = false);
     void requestDetailWindow();
@@ -904,6 +908,8 @@ private:
     bool channelIsMutedLocked(int channel) const;
 
     mutable QMutex m_stateMutex;
+    void resetSource();
+    quint32 m_audioTrack{0};
     QString m_sourcePath;
     QByteArray m_overviewData;
     double m_overviewCoverageSeconds{0.0};
@@ -1123,7 +1129,7 @@ private:
     void invalidateDetailRequestLocked();
     std::shared_ptr<std::atomic_bool> m_decodeCancelled;
     bool m_decodeActive{false};
-    std::function<QByteArray(const QString &, double, double, int,
+    std::function<QByteArray(const QString &, quint32, double, double, int,
                             const std::shared_ptr<std::atomic_bool> &)> m_decodeWindow{decodeWindow};
     quint64 m_requestGeneration{0};
     bool m_requestInFlight{false};

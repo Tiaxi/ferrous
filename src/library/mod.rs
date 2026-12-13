@@ -550,6 +550,13 @@ impl LibraryService {
         )
     }
 
+    pub(crate) fn set_include_videos(&self, include: bool) {
+        self.watcher
+            .handle()
+            .include_videos
+            .store(include, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub fn command(&self, cmd: LibraryCommand) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(cmd);

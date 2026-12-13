@@ -100,6 +100,9 @@ class BridgeClient : public QObject {
     // it, or empty without a row: for a track that is stopped, whose
     // length the engine may not have.
     Q_PROPERTY(QString playingQueueLengthText READ playingQueueLengthText NOTIFY queueChanged)
+    Q_PROPERTY(QVariantList audioTracks READ audioTracks NOTIFY trackMetadataChanged)
+    Q_PROPERTY(quint32 audioTrack READ audioTrack NOTIFY trackIdentityChanged)
+    Q_PROPERTY(bool includeVideos READ includeVideos NOTIFY snapshotChanged)
     Q_PROPERTY(QString currentTrackPath READ currentTrackPath NOTIFY trackIdentityChanged)
     // Changes whenever a play starts: on every track change, also when the
     // same file plays again, and when a stopped track plays again. A seek, a
@@ -435,6 +438,9 @@ public:
     bool spectrogramFrequencyCap() const;
     bool systemMediaControlsEnabled() const;
     bool libraryWatchEnabled() const;
+    bool includeVideos() const { return m_includeVideos; }
+    quint32 audioTrack() const { return m_audioTrack; }
+    QVariantList audioTracks() const { return m_audioTracks; }
     QVariantMap queueColumnWidths() const;
     QVariantMap keyboardShortcuts() const;
     bool lastFmScrobblingEnabled() const;
@@ -564,6 +570,8 @@ public:
     Q_INVOKABLE void registerSpectrogramItem(QObject *item, int channelIndex);
     Q_INVOKABLE void unregisterSpectrogramItem(QObject *item);
     Q_INVOKABLE void setSystemMediaControlsEnabled(bool value);
+    Q_INVOKABLE void setIncludeVideos(bool value);
+    Q_INVOKABLE void selectAudioTrack(int number);
     Q_INVOKABLE void setLibraryWatchEnabled(bool value);
     // Keep `width` for the queue's "artist", "album" or "length" column, to
     // save it with the settings; 0 restores its default. A width out of the
@@ -1436,6 +1444,9 @@ private:
     QString m_libraryLastError;
     // The roots and reasons already reported or logged for this session.
     QSet<QString> m_reportedRootWarnings;
+    bool m_includeVideos{false};
+    QVariantList m_audioTracks;
+    quint32 m_audioTrack{0};
     bool m_libraryWatchEnabled{true};
     QString m_pendingAddRootPath;
     qint64 m_pendingAddRootIssuedMs{0};

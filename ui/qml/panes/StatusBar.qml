@@ -161,6 +161,12 @@ ToolBar {
         || (Number(root.uiBridge.queueLength) > 0 && (root.uiBridge.currentTrackPath || "").length > 0)
 
     readonly property string channelText: (root.uiBridge.currentTrackChannelLayoutText || "").trim()
+    readonly property var tracks: root.uiBridge.audioTracks || []
+    readonly property var soundtrack: root.uiBridge.audioTrack > 0
+        ? root.tracks[root.uiBridge.audioTrack - 1] : root.tracks.find(track => track.preferred)
+    readonly property bool canSelectTrack: root.tracks.length > 1
+    readonly property string trackLabel: !root.soundtrack ? root.channelText
+        : [FormatUtils.audioTrackName(root.soundtrack), root.channelText].filter(Boolean).join(FormatUtils.fieldSeparator)
     readonly property string formatLabel: (root.uiBridge.currentTrackFormatLabel || "").trim()
     readonly property string bitDepthSampleRateText: FormatUtils.formatBitDepthSampleRateText(
         root.uiBridge.currentTrackBitDepth, root.uiBridge.currentTrackSampleRateHz)
@@ -283,8 +289,8 @@ ToolBar {
         if (root.bitDepthSampleRateText.length > 0) {
             parts.push(root.bitDepthSampleRateText)
         }
-        if (root.channelText.length > 0) {
-            parts.push(root.channelText)
+        if (root.trackLabel.length > 0) {
+            parts.push(root.trackLabel)
         }
         if (root.bitrateKbps > 0) {
             parts.push(root.bitrateText(root.bitrateKbps))
@@ -677,15 +683,42 @@ ToolBar {
                 // keyboard focus shows more than the bar does, and with
                 // nothing, no stop.
                 readonly property string toolTipText: [
-                    formatGroup.shownCount < root.trackFormatParts.length
+                    formatGroup.shownCount < root.trackFormatParts.length || root.soundtrack
                         ? root.trackFormatParts.join(FormatUtils.fieldSeparator) : "",
+                    root.canSelectTrack ? I18n.i18nc("@info:tooltip", "Right-click to select an audio track.") : "",
                     root.replayGainToolTipText
                 ].filter(line => line.length > 0).join("\n")
                 readonly property bool focusRevealsMore: formatGroup.toolTipText.length > 0
                 // A stop while it holds focus too, which Qt keeps on an item
                 // that has it, until Tab moves on.
                 focusPolicy: formatGroup.focusRevealsMore || formatGroup.activeFocus ? Qt.TabFocus : Qt.NoFocus
-                Accessible.role: Accessible.StaticText
+                Accessible.role: root.canSelectTrack ? Accessible.Button : Accessible.StaticText
+                Accessible.onPressAction: openTrackMenu()
+                function openTrackMenu() {
+                    if (root.canSelectTrack)
+                        trackMenu.popupAt(formatGroup, 0, 0)
+                }
+                Keys.onPressed: event => {
+                    if (root.canSelectTrack && (event.key === Qt.Key_Menu
+                            || (event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier))) {
+                        openTrackMenu()
+                        event.accepted = true
+                    }
+                }
+                TapHandler {
+                    enabled: root.canSelectTrack
+                    acceptedButtons: Qt.RightButton
+                    onTapped: point => trackMenu.popupAt(formatGroup, point.position.x, point.position.y)
+                }
+                Components.AppMenu {
+                    id: trackMenu
+                    objectName: "statusAudioTrackMenu"
+                    readonly property Components.AudioTrackItems choices: Components.AudioTrackItems {
+                        uiBridge: root.uiBridge
+                        targetMenu: trackMenu
+                    }
+                    onCountChanged: if (count === 0) close()
+                }
                 // The format and the gain, whether the bar shows the gain,
                 // shows it only in the tooltip, or has no room for it.
                 Accessible.name: (root.replayGainText.length > 0
@@ -707,7 +740,23 @@ ToolBar {
                 readonly property int bitrateAt: root.bitrateKbps > 0 ? root.trackFormatParts.length - 1 : -1
                 readonly property string bitrateRoomText:
                     root.bitrateText(Math.max(root.bitrateKbps, Math.pow(10, root.bitrateDigits) - 1))
-                readonly property var measuredParts: root.formatParts.map((part, i) =>
+                readonly property var fullParts: root.formatParts.map((part, i) =>
+                    i === formatGroup.bitrateAt ? formatGroup.bitrateRoomText : part)
+                // Keep the full label for layout, the tooltip and accessibility.
+                // Drop the title first, then the language, before losing the layout.
+                readonly property var displayParts: {
+                    const parts = root.formatParts.slice()
+                    const at = root.soundtrack ? parts.indexOf(root.trackLabel) : -1
+                    if (at >= 0 && root.channelText) {
+                        const fits = () => widthOf(parts.slice(0, at + 1).join(FormatUtils.fieldSeparator)) <= room
+                        if (!fits())
+                            parts[at] = [root.soundtrack.language, root.channelText].filter(Boolean).join(FormatUtils.fieldSeparator)
+                        if (!fits())
+                            parts[at] = root.channelText
+                    }
+                    return parts
+                }
+                readonly property var measuredParts: displayParts.map((part, i) =>
                     i === formatGroup.bitrateAt ? formatGroup.bitrateRoomText : part)
                 // The bitrate's label is as wide as that room, its text at
                 // the start of it and the room after it, as before the
@@ -716,8 +765,8 @@ ToolBar {
                 readonly property real bitrateRoomWidth: formatGroup.bitrateAt >= 0 && formatMetrics.font
                     ? formatMetrics.advanceWidth(formatGroup.bitrateRoomText) : 0
                 // All of it, with a bitrate's room also while none is known.
-                readonly property real wholeWidth: formatGroup.partEnds.length === 0 ? 0
-                    : formatGroup.partEnds[formatGroup.partEnds.length - 1] + (root.bitrateKbps > 0 ? 0
+                readonly property real wholeWidth: formatGroup.fullParts.length === 0 ? 0
+                    : formatGroup.widthOf(formatGroup.fullParts.join(FormatUtils.fieldSeparator)) + (root.bitrateKbps > 0 ? 0
                         : formatGroup.widthOf(FormatUtils.fieldSeparator) + root.bitrateRoom)
                 // In whole pixels of the font as it is: advanceWidth() alone
                 // tells no binding that the font it measures in has changed,
@@ -735,7 +784,7 @@ ToolBar {
                     }
                     return ends.length
                 }
-                readonly property var shownParts: root.formatParts.slice(0, formatGroup.shownCount)
+                readonly property var shownParts: formatGroup.displayParts.slice(0, formatGroup.shownCount)
                 // Whether the ReplayGain shows as the last of the parts, and
                 // where it starts, after its separator, and ends: as the
                 // parts are drawn, with the bitrate's room.

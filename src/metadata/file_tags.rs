@@ -26,10 +26,41 @@ impl FileTags {
 
     fn open(path: &Path) -> lofty::error::Result<Self> {
         #[cfg(feature = "gst")]
+        if crate::video::is_video(path) {
+            return Self::video(path, 0, &mut super::TrackMetadata::default()).map_err(Into::into);
+        }
+        #[cfg(feature = "gst")]
         if super::uses_discoverer(path) {
             return discover(path).map_err(Into::into);
         }
         crate::panic_guard::open_tags(path).map(Self::Native)
+    }
+
+    #[cfg(feature = "gst")]
+    pub(super) fn video(
+        path: &Path,
+        number: u32,
+        metadata: &mut super::TrackMetadata,
+    ) -> std::io::Result<Self> {
+        let streams = crate::video::inspect(path).map_err(std::io::Error::other)?;
+        let stream = if number == 0 {
+            streams.iter().find(|s| s.track.default)
+        } else {
+            streams.get(number as usize - 1)
+        }
+        .ok_or_else(|| std::io::Error::other("No audio track in this video."))?;
+        metadata.video_duration = stream.duration;
+        metadata.audio_tracks = streams.iter().map(|s| s.track.clone()).collect();
+        let properties = FileProperties::new(
+            stream.duration.unwrap_or_default(),
+            None,
+            stream.bitrate,
+            stream.rate,
+            None,
+            Some(stream.track.channels).filter(|n| *n != 0),
+            None,
+        );
+        Ok(Self::Discovered(properties, import_tags(&stream.tags)))
     }
 
     pub(crate) fn properties(&self) -> &FileProperties {

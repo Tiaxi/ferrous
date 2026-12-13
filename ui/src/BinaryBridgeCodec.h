@@ -264,6 +264,9 @@ enum CommandId : quint16 {
     // u32 LE: mode (0 ordinary, 2 Pan, 3 Phase), first and second channel, reserved.
     CmdSetSpectralPlot = 92,
     CmdSetFrequencyLegend = 93,
+    // u64 track token followed by the one-based u32 audio track.
+    CmdSelectAudioTrack = 94,
+    CmdSetIncludeVideos = 95,
 };
 
 enum PlaylistSaveResult : quint8 {
@@ -401,6 +404,7 @@ struct DecodedPlayback {
     int repeatMode{0};
     bool shuffleEnabled{false};
     bool stopAfterCurrent{false};
+    quint32 audioTrack{0};
     int currentQueueIndex{-1};
     QString currentPath;
     quint64 mutedChannelsMask{0};
@@ -569,6 +573,7 @@ struct DecodedMetadata {
     int bitrateKbps{0};
     int channels{0};
     QStringList channelLabels;
+    QVariantList audioTracks;
     int bitDepth{0};
     QString formatLabel;
     int currentBitrateKbps{0};
@@ -614,6 +619,7 @@ struct DecodedSettings {
     int channelButtonsVisibility{1};
     bool spectrogramZoomEnabled{true};
     bool libraryWatchEnabled{true};
+    bool includeVideos{false};
     bool spectrogramFrequencyCap{false};
     bool lastFmShowScrobbleProgress{true};
     bool showFullscreenTitleStrip{false};
@@ -958,6 +964,7 @@ QByteArray encodeCommandU8(quint16 cmdId, quint8 value);
 QByteArray encodeCommandI32(quint16 cmdId, qint32 value);
 QByteArray encodeCommandU32(quint16 cmdId, quint32 value);
 QByteArray encodeCommandU64(quint16 cmdId, quint64 value);
+QByteArray encodeCommandSelectAudioTrack(quint64 token, quint32 number);
 QByteArray encodeCommandStopAfterCurrent(quint64 playSerial, bool enabled);
 QByteArray encodeCommandF32(quint16 cmdId, float value);
 QByteArray encodeCommandF64(quint16 cmdId, double value);
