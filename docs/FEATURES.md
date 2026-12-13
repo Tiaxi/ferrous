@@ -169,7 +169,11 @@ Under **Settings › Configure Ferrous… › Visualization**, choose how to see
 | **Rolling** | Shows the sound up to the playhead as the track plays |
 | **Centered** | Shows the passage around the playhead and lets you explore ahead |
 | **Downmix** or **Per channel** | Combine the channels in one view or give each its own lane with mute and solo controls |
+| **Axis labels and time scale** | Show the time scale and the frequency, pan or phase axis for the current spectral plot |
+| **Frequency legend in Pan and Phase** | Show the color key in the lower left, independently of the axes |
 | **Crosshair on hover** | Read the time and level under the pointer, plus frequency in the spectral plots |
+
+Both the axes and the frequency legend can also be toggled from **View**.
 
 You can also change the FFT window, dynamic range and frequency scale. **Limit to
 22.05 or 24 kHz** hides higher frequencies in high-resolution recordings.

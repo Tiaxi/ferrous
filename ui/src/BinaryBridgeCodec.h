@@ -263,6 +263,7 @@ enum CommandId : quint16 {
     CmdSetAudioOutput = 91,
     // u32 LE: mode (0 ordinary, 2 Pan, 3 Phase), first and second channel, reserved.
     CmdSetSpectralPlot = 92,
+    CmdSetFrequencyLegend = 93,
 };
 
 enum PlaylistSaveResult : quint8 {
@@ -609,6 +610,7 @@ struct DecodedSettings {
     bool preventDisplaySleepInFullscreen{true};
     bool showSpectrogramCrosshair{false};
     bool showSpectrogramScale{false};
+    bool showFrequencyLegend{true};
     int channelButtonsVisibility{1};
     bool spectrogramZoomEnabled{true};
     bool libraryWatchEnabled{true};

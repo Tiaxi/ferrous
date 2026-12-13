@@ -90,7 +90,11 @@ Preferences.PageMeasure {
 
     Preferences.MeasureCheckBox {
         Kirigami.FormData.label: I18n.i18nc("@label", "Show:")
-        text: I18n.i18nc("@option:check", "Frequency and time scale")
+        text: I18n.i18nc("@option:check", "Axis labels and time scale")
+    }
+
+    Preferences.MeasureCheckBox {
+        text: I18n.i18nc("@option:check", "Frequency legend in Pan and Phase")
     }
 
     Preferences.MeasureCheckBox {

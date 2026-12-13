@@ -404,6 +404,7 @@ pub enum BridgeSettingsCommand {
     SetShowLevelMeter(bool),
     SetShowSpectrogramCrosshair(bool),
     SetShowSpectrogramScale(bool),
+    SetShowFrequencyLegend(bool),
     SetSystemMediaControlsEnabled(bool),
     SetLibrarySortMode(LibrarySortMode),
     SetLastFmScrobblingEnabled(bool),
@@ -773,6 +774,7 @@ pub struct BridgeDisplaySettings {
     pub show_fullscreen_title_strip: bool,
     pub show_spectrogram_crosshair: bool,
     pub show_spectrogram_scale: bool,
+    pub show_frequency_legend: bool,
     pub channel_buttons_visibility: u8,
     pub spectrogram_zoom_enabled: bool,
     /// Whether the spectrogram shows only the audible band of the track's
@@ -863,6 +865,7 @@ impl Default for BridgeSettings {
                 show_fullscreen_title_strip: false,
                 show_spectrogram_crosshair: false,
                 show_spectrogram_scale: false,
+                show_frequency_legend: true,
                 channel_buttons_visibility: 1,
                 spectrogram_zoom_enabled: true,
                 spectrogram_frequency_cap: false,

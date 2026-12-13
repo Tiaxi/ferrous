@@ -3288,6 +3288,15 @@ void BridgeClientTest::audioOutputPreferenceAndDevicesReachTheDialog() {
     QVERIFY(!client.pauseOnOutputDisconnect());
     QCOMPARE(client.audioDevices().size(), 1);
     QCOMPARE(client.audioDevices().first().toMap().value(QStringLiteral("id")), QStringLiteral("usb.1"));
+    // The frequency legend flag follows the variable-length device list.
+    // Earlier snapshots omit it and retain the original visible legend.
+    QVERIFY(client.showFrequencyLegend());
+    QVERIFY(decode(settings + char(0), &snapshot));
+    QVERIFY(client.processBinarySnapshot(snapshot));
+    QVERIFY(!client.showFrequencyLegend());
+    client.setShowFrequencyLegend(true);
+    QCOMPARE(qFromLittleEndian<quint16>(sent.constData()), quint16(93));
+    QCOMPARE(sent.mid(BinaryBridgeCodec::kCommandHeaderBytes), QByteArray(1, char(1)));
     QVERIFY(!decode(settings.chopped(1), &snapshot));
     QVERIFY(!decode(settings + 'x', &snapshot));
     client.setAudioOutput({}, {}, true);
@@ -11540,7 +11549,8 @@ void BridgeClientTest::settingDefaultsAreANewBackendsSettings() {
     QVERIFY(snapshots.wait(5000));
     // Configure Ferrous's Defaults: what the backend starts with.
     const QVariantMap defaults = client->settingDefaults();
-    QCOMPARE(defaults.size(), 29);
+    QCOMPARE(defaults.size(), 30);
+    QCOMPARE(defaults.value(QStringLiteral("showFrequencyLegend")), QVariant(true));
     QCOMPARE(defaults.value(QStringLiteral("audioOutputId")).toString(), QString());
     QCOMPARE(defaults.value(QStringLiteral("pauseOnOutputDisconnect")), QVariant(true));
     // The level meter is off for new installs.

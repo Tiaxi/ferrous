@@ -754,7 +754,10 @@ bool decodeSettingsSection(const QByteArray &payload, DecodedSettings *out) {
     if (!reader.atEnd() && !reader.readU8(&lastFmSendScrobblesAtPlayEnd)) {
         return false;
     }
-    if ((!reader.atEnd() && !readAudioOutput(reader, out)) || !reader.atEnd()) {
+    quint8 showFrequencyLegend = 1;
+    if ((!reader.atEnd() && !readAudioOutput(reader, out))
+        || (!reader.atEnd() && (!reader.readU8(&showFrequencyLegend) || showFrequencyLegend > 1))
+        || !reader.atEnd()) {
         return false;
     }
     out->present = true;
@@ -769,6 +772,7 @@ bool decodeSettingsSection(const QByteArray &payload, DecodedSettings *out) {
     out->systemMediaControlsEnabled = systemMediaControlsEnabled != 0;
     out->showSpectrogramCrosshair = showSpectrogramCrosshair != 0;
     out->showSpectrogramScale = showSpectrogramScale != 0;
+    out->showFrequencyLegend = showFrequencyLegend != 0;
     out->channelButtonsVisibility = std::clamp(static_cast<int>(channelButtonsVisibility), 0, 2);
     out->spectrogramZoomEnabled = spectrogramZoomEnabled != 0;
     out->preventDisplaySleepInFullscreen = preventDisplaySleepInFullscreen != 0;

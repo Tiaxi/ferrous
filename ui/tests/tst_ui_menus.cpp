@@ -2505,7 +2505,8 @@ void UiMenusTest::checkMenusListTheirItemsInOrder(QQuickWindow *window) {
                  QStringLiteral("radio|Spectral Phase|Ctrl+4|"),
                  QStringLiteral("sep"),
                  QStringLiteral("check|Show Level Meter||"),
-                 QStringLiteral("check|Show Frequency and Time Scale||"),
+                 QStringLiteral("check|Show Axis Labels and Time Scale||"),
+                 QStringLiteral("check|Show Frequency Legend||"),
                  // The plot's two, each with a line glyph (with Reset
                  // Zoom's alone, the pair read as a command and a stray),
                  // then the queue's.
@@ -2848,7 +2849,7 @@ void UiMenusTest::checkScaleItemIsOffInWaveformMode(QQuickWindow *window) {
     QObject *viewer = child(window, "viewerController");
     QObject *scale = child(window, "showScaleAction");
     QObject *meter = child(window, "showLevelMeterAction");
-    QQuickItem *scaleItem = menuItemWithText(menuNamed(window, "viewMenu"), QStringLiteral("Show Frequency and Time Scale"));
+    QQuickItem *scaleItem = menuItemWithText(menuNamed(window, "viewMenu"), QStringLiteral("Show Axis Labels and Time Scale"));
     QVERIFY(scale != nullptr && meter != nullptr && scaleItem != nullptr);
 
     QVERIFY(scale->property("enabled").toBool());

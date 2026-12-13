@@ -423,6 +423,9 @@ Item {
             topInset: root.topInset
             plot: root.spectrum
             corner: root.pairCorner
+            cornerShown: root.controlsInViewer ? root.controlsLevel > 0
+                : (modeSwitch.visible && modeSwitch.opacity > 0)
+                  || (zoomPlate.visible && zoomPlate.opacity > 0)
             readoutY: root.plotPointerOn && root.uiBridge.showSpectrogramCrosshair
                 ? root.pointerPosition.y : -100
             controlsLevel: root.controlsLevel

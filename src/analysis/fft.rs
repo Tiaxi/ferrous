@@ -177,6 +177,10 @@ impl PeakHoldResampler {
         }
     }
 
+    pub(super) fn output_interval(&self) -> f64 {
+        self.output_interval
+    }
+
     pub(super) fn reset_at_column(&mut self, column: u64, input_hop: usize, output_hop: usize) {
         let offset =
             column.saturating_mul(usize_to_u64(output_hop)) % usize_to_u64(input_hop.max(1));

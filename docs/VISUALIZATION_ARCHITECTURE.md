@@ -84,11 +84,24 @@ magnitude. Phase is the angle of the second bin times the conjugate of the
 first. Both channels must reach −100 dBFS in that bin. An unavailable
 channel silences the pair instead of duplicating a mono signal.
 
-The stronger magnitude contributes to three overlapping frequency bands.
-The worker sums their red, green and blue contributions independently on
-a 361-row axis and keeps each component’s peak over the column interval.
-The legend samples the same curves at −12 dBFS. A separate peak and FFT bin
-identify the strongest contribution for the crosshair.
+The worker splits each bin between the two nearest positions on a 361-row
+axis. Within a window, it adds the stronger channel’s frequency-weighted
+magnitudes in three overlapping bands. A five-tap binomial filter spreads
+each trace along the axis before conversion to dB. It wraps at ±180° in
+Phase and stops at the channel edges in Pan. Each row retains at least
+its original magnitude. When a column covers fewer than two windows,
+the filter gives neighboring rows more weight to keep sparse traces visible.
+
+Bins at or below 30 Hz have no color and do not compete for the peak.
+The worker splits each bin’s power between its two rows and uses squared
+filter weights for neighboring rows. The strongest contribution selects one
+window for all three colors and the peak readout. This keeps simultaneous
+tones mixed without turning successive tones white when zoomed out.
+
+Qt paints the strongest peak when several rows or columns share a pixel.
+The crosshair uses the rows in that pixel at the pointer’s time. Qt maps
+the selected dB range directly to brightness. The legend samples the
+same color curves at −12 dBFS.
 
 Command 92 selects the plot and ordered pair independently of the ordinary
 channel preference. Pair frames (0xA3) extend the 0xA2 header with that same
@@ -438,7 +451,9 @@ keeps each node within Qt’s 16-bit index range.
 [PlotLayer.qml](../ui/qml/viewers/PlotLayer.qml) provides the lane labels,
 Mute and Solo buttons, plot switch, meter and end-of-file warning. Both
 plots use the same [lane boundaries](../ui/qml/logic/PlotLanes.js).
-Only the spectrogram draws a frequency and time scale. See the
+The spectral plots share a time scale. The same setting controls the
+spectrogram’s frequency scale and the pan and phase labels and guides.
+The pair plots have an independent frequency legend. See the
 [design guide](UI_DESIGN.md#visualization-and-viewers) for layout and
 [plot colours](UI_DESIGN.md#plot-colours).
 

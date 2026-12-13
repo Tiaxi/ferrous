@@ -6253,6 +6253,38 @@ void TransportInputSmokeTest::spectralPairsFollowTheTrackLayout() {
     QTRY_COMPARE(viewer->property("shownMode").toInt(), 2);
     QTRY_COMPARE(surface->property("laneCount").toInt(), 1);
     QTRY_VERIFY(visibleItemNamed(window, QStringLiteral("spectralFrequencyLegend")));
+    auto *scale = window->findChild<QObject *>(QStringLiteral("showScaleAction"));
+    auto *legend = window->findChild<QObject *>(QStringLiteral("showFrequencyLegendAction"));
+    auto *switchPlate = visibleItemNamed(window, QStringLiteral("visualizationModeSwitch"));
+    QVERIFY(scale && legend && switchPlate);
+    const auto checkOverlays = [&] {
+        SteppedAnimationDriver animations;
+        const auto axis = [window](int i) {
+            return visibleItemNamed(window, QStringLiteral("spectralAxisLabel%1").arg(i));
+        };
+        QVERIFY(scale->property("enabled").toBool() && legend->property("enabled").toBool());
+        QVERIFY(!axis(0) && !axis(2));
+        QVERIFY(QMetaObject::invokeMethod(scale, "trigger"));
+        QTest::mouseMove(window, sceneRectOf(surface).center().toPoint());
+        (void)animations.step(1000);
+        QTRY_VERIFY(axis(0) && axis(2));
+        QCOMPARE(switchPlate->opacity(), 1.);
+        QVERIFY(sceneRectOf(axis(0)).right() < sceneRectOf(switchPlate).left());
+        QTest::mouseMove(window, QPoint(4, 4));
+        (void)animations.step(1000);
+        QCOMPARE(switchPlate->opacity(), 0.);
+        QTRY_VERIFY(axis(0) && axis(2));
+        QCOMPARE(sceneRectOf(axis(0)).right(), sceneRectOf(axis(2)).right());
+
+        QVERIFY(QMetaObject::invokeMethod(legend, "trigger"));
+        QVERIFY(!visibleItemNamed(window, QStringLiteral("spectralFrequencyLegend")));
+        QVERIFY(axis(0));
+        QVERIFY(QMetaObject::invokeMethod(scale, "trigger"));
+        QVERIFY(!axis(0) && !axis(2));
+        QVERIFY(QMetaObject::invokeMethod(legend, "trigger"));
+        QVERIFY(visibleItemNamed(window, QStringLiteral("spectralFrequencyLegend")));
+    };
+    checkOverlays();
     auto *first = visibleItemNamed(window, QStringLiteral("spectralChannel0"));
     auto *second = visibleItemNamed(window, QStringLiteral("spectralChannel1"));
     QVERIFY(first && second);
@@ -6284,7 +6316,28 @@ void TransportInputSmokeTest::spectralPairsFollowTheTrackLayout() {
     checkSelectors(next);
     QTest::keyClick(window, Qt::Key_4, Qt::ControlModifier);
     QTRY_COMPARE(bridge->property("spectralPlotTag").toInt(), 3 | pair);
+    checkOverlays();
+    // In a narrow pane the selectors keep their place below the corner
+    // as it appears. In a viewer a focused selector outlasts the strip.
+    auto *layer = switchPlate->parentItem();
+    QVERIFY(layer->setProperty("pairCorner", QSizeF(layer->width(), switchPlate->height())));
+    const qreal restingTop = sceneRectOf(first).top();
+    {
+        SteppedAnimationDriver animations;
+        QTest::mouseMove(window, sceneRectOf(surface).center().toPoint());
+        (void)animations.step(1000);
+        QCOMPARE(switchPlate->opacity(), 1.);
+        QCOMPARE(sceneRectOf(first).top(), restingTop);
+    }
+    QVERIFY(layer->setProperty("pairCorner", QSizeF(0, 0)));
+    QVERIFY(layer->setProperty("topInset", switchPlate->height()));
+    first->forceActiveFocus();
+    const qreal focusedTop = sceneRectOf(first).top();
+    QVERIFY(layer->setProperty("controlsLevel", 0.));
+    QCOMPARE(sceneRectOf(first).top(), focusedTop);
+
     bridge->setProperty("currentTrackChannels", 1);
+    QTRY_VERIFY(!legend->property("enabled").toBool());
     QTRY_COMPARE(viewer->property("shownMode").toInt(), 0);
     QCOMPARE(viewer->property("visualizationMode").toInt(), 3);
     QCOMPARE(bridge->property("spectralPlotTag").toInt(), 0);

@@ -12,9 +12,13 @@ Item {
     required property real topInset
     required property var plot
     required property size corner
+    // Only the label follows the fade. Keep the selectors in place while
+    // the pointer approaches them or a channel popup stays open.
+    required property bool cornerShown
     required property real readoutY
     readonly property bool channelHovered: pair.visible && (first.hovered || second.hovered)
-    readonly property rect legendBounds: Qt.rect(legend.x, legend.y, legend.width, legend.height)
+    readonly property rect legendBounds: legend.visible
+        ? Qt.rect(legend.x, legend.y, legend.width, legend.height) : Qt.rect(0, 0, 0, 0)
     required property real controlsLevel
     readonly property bool phase: controller.shownMode === 3
     readonly property var labels: {
@@ -75,7 +79,7 @@ Item {
             required property string modelData
             width: root.width
             y: Math.round(index * (root.height - 1) / 4)
-            visible: modelData.length > 0
+            visible: root.controller.uiBridge.showSpectrogramScale && modelData.length > 0
             Rectangle {
                 visible: parent.index > 0 && parent.index < 4
                 width: parent.width
@@ -84,13 +88,14 @@ Item {
                 opacity: 0.6
             }
             Caption {
+                objectName: "spectralAxisLabel" + parent.index
                 anchors.right: parent.right
-                anchors.rightMargin: 8 + (parent.index === 0 ? root.corner.width : 0)
-                y: parent.index === 0 ? root.topInset + 4
+                anchors.rightMargin: 8 + (parent.index === 0 && root.cornerShown ? root.corner.width : 0)
+                y: parent.index === 0 ? (root.cornerShown ? root.topInset : 0) + 4
                     : parent.index === 4 ? -height - 4 : -height / 2
                 visible: Math.abs(root.readoutY - (parent.y + y + height / 2)) > height + 6
                     && (parent.index === 2 || root.height / 4 > height + 4)
-                    && (parent.index !== 0 || !pair.visible || x > pair.x + pair.width + 4)
+                    && (parent.index !== 0 || !pair.visible || pair.opacity === 0 || x > pair.x + pair.width + 4)
                 text: parent.modelData
             }
         }
@@ -99,6 +104,7 @@ Item {
     Rectangle {
         id: legend
         objectName: "spectralFrequencyLegend"
+        visible: root.controller.uiBridge.showFrequencyLegend
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.margins: 6

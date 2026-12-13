@@ -165,7 +165,10 @@ pub(super) fn append_pair(out: &mut Vec<u8>, row: &[f32], size: usize) {
     with_quantizer(size, |quantizer| {
         for pixel in row.chunks_exact(5) {
             // RGB levels, strongest level, then the little-endian FFT bin.
-            out.extend(pixel[..4].iter().map(|&power| quantizer.level(power)));
+            // Convert the three summed magnitudes to power only once,
+            // after peak hold. The readout is already in power units.
+            out.extend(pixel[..3].iter().map(|&v| quantizer.level(v * v)));
+            out.push(quantizer.level(pixel[3]));
             // Bin indices are exact u16 values stored in the peak row.
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let bin = pixel[4] as u16;

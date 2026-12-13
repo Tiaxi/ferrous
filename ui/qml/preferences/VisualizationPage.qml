@@ -117,9 +117,16 @@ Preferences.PreferencesPage {
     CheckBox {
         objectName: "spectrogramScaleCheckBox"
         Kirigami.FormData.label: I18n.i18nc("@label", "Show:")
-        text: I18n.i18nc("@option:check", "Frequency and time scale")
+        text: I18n.i18nc("@option:check", "Axis labels and time scale")
         checked: root.settings.value("showSpectrogramScale")
         onToggled: root.settings.setValue("showSpectrogramScale", checked)
+    }
+
+    CheckBox {
+        objectName: "frequencyLegendCheckBox"
+        text: I18n.i18nc("@option:check", "Frequency legend in Pan and Phase")
+        checked: root.settings.value("showFrequencyLegend")
+        onToggled: root.settings.setValue("showFrequencyLegend", checked)
     }
 
     CheckBox {
@@ -129,7 +136,7 @@ Preferences.PreferencesPage {
         onToggled: root.settings.setValue("showFps", checked)
     }
 
-    // The last of the Show group's three, which stay together, so that its
+    // The last of the Show group, which stay together, so that its
     // help is under it (under Frame rate, it read as that one's; before
     // Frame rate, it set that apart).
     CheckBox {
