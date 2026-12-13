@@ -1793,19 +1793,25 @@ void UiMenusTest::comboDescriptionReadsOnTheHighlight() {
     // The list, as drawn: in a window of its own where menus are windows.
     QQuickItem *listContent = list->property("contentItem").value<QQuickItem *>();
     QVERIFY(listContent != nullptr && listContent->window() != nullptr);
+    const QStringList descriptions = combo->property("descriptions").toStringList();
+    QCOMPARE(descriptions.size(), 4);
+    QTRY_COMPARE(listViewRows(listContent).size(), descriptions.size());
     QQuickWindow *listWindow = listContent->window();
     const QImage image = listWindow->grabWindow();
     const qreal scale = static_cast<qreal>(image.width()) / listWindow->width();
     const auto drawnAt = [&](const QPointF &at) {
         return image.pixelColor(static_cast<int>(at.x() * scale), static_cast<int>(at.y() * scale));
     };
-    for (int i = 0; i < combo->property("count").toInt(); ++i) {
-        QQuickItem *row = nullptr;
-        QVERIFY(QMetaObject::invokeMethod(list, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i)));
-        QVERIFY(row != nullptr);
+    const QList<QQuickItem *> rows = listViewRows(listContent);
+    for (int i = 0; i < rows.size(); ++i) {
+        QQuickItem *row = rows[i];
         QQuickItem *words = childNamed(row, "appMenuItemLabel");
         QQuickItem *description = childNamed(row, "appMenuItemDescription");
-        QVERIFY(words != nullptr && description != nullptr && description->isVisible());
+        QVERIFY(words != nullptr && words->isVisible() && description != nullptr && description->isVisible());
+        QString choice;
+        QVERIFY(QMetaObject::invokeMethod(combo, "textAt", Q_RETURN_ARG(QString, choice), Q_ARG(int, i)));
+        QCOMPARE(words->property("text").toString(), choice);
+        QCOMPARE(description->property("text").toString(), descriptions[i]);
         // A step smaller than the words, 2 px under them: at their size,
         // right under them, it read as a second name.
         const QFont wordsFont = words->property("font").value<QFont>();
@@ -1839,8 +1845,11 @@ void UiMenusTest::comboDescriptionReadsOnTheHighlight() {
         QVERIFY2(ratio >= 5.5, qPrintable(where));
         QVERIFY2(ratio <= inkRatio * 0.8, qPrintable(where));
     }
-    QTest::keyClick(window, Qt::Key_Escape);
+    // Even the shortest choice takes a click at the far end of the row.
+    const QPoint at(qRound(sceneRect(listContent).right()) - 2, sceneCentre(rows.first()).y());
+    QTest::mouseClick(listWindow, Qt::LeftButton, Qt::NoModifier, at);
     QTRY_VERIFY(!list->property("visible").toBool());
+    QCOMPARE(combo->property("currentIndex").toInt(), 0);
 }
 
 void UiMenusTest::shortcutsKeepAGapFromTheWords_data() {
