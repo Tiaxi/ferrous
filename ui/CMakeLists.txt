@@ -256,6 +256,14 @@ qt_add_resources(ferrous_app_icon ferrous_app_icon_resources
 )
 target_link_libraries(ferrous PRIVATE ferrous_app_icon)
 
+# Qt 6.12 generates lookup validation even with --only-bytecode below.
+# There are no native bindings to validate, but in Debug the empty loop
+# still links a private Qt symbol.
+set(_ferrous_qml_options "")
+if(Qt6_VERSION VERSION_GREATER_EQUAL 6.12)
+    list(APPEND _ferrous_qml_options NO_GENERATE_AOT_VALIDATION)
+endif()
+
 # The QML module is a library of its own, which the app and the test that
 # loads the module as the app does both link. They link the whole archive:
 # nothing refers to its compiled QML or its type registration, which the
@@ -265,6 +273,7 @@ qt_add_qml_module(ferrous_ui_qml
     URI FerrousUi
     VERSION 1.0
     NO_PLUGIN
+    ${_ferrous_qml_options}
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/FerrousUi"
     QML_FILES
         qml/Main.qml
